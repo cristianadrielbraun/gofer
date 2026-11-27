@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	mailtransport "github.com/cristianadrielbraun/gofer/internal/mail/transport"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
@@ -38,7 +39,13 @@ func (h *Handler) adminUserMailboxes(ctx context.Context, actor *auth.User, pers
 			SyncEnabled: mailbox.SyncEnabled, SyncError: mailbox.SyncError, SyncErrorAt: mailbox.SyncErrorAt,
 			Hidden: mailbox.Hidden, CreatedAt: mailbox.CreatedAt, Unlimited: !allowlist.Limited(),
 		}
-		if view.Proxy, err = proxies.label(mailbox.ProxyID); err != nil {
+		choice := mailbox.ProxyID
+		if choice == storage.AccountProxyDefault && len(mailbox.GroupProxyChain) > 0 {
+			if choice, err = config.ResolveProxyChainChoice(ctx, h.db, person.ID, mailbox.GroupProxyChain); err != nil {
+				return nil, false, err
+			}
+		}
+		if view.Proxy, err = proxies.label(choice); err != nil {
 			return nil, false, err
 		}
 		if !view.Unlimited {

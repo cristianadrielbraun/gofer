@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 165
+	return version >= 105 && version <= 166
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -277,6 +277,9 @@ func inspectUserStorageMigration(ctx context.Context, source *DB) (report UserSt
 		}
 	}
 	for _, link := range userStorageMigrationOptionalLinks {
+		if link.parent == "account_groups" && report.SchemaVersion < 166 {
+			continue // Account groups were added in migrateV165ToV166.
+		}
 		if present[link.child] {
 			if err := migrationCheckLink(ctx, tx, link, present, false); err != nil {
 				return report, err
@@ -481,6 +484,9 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	if version < 165 && table.Name == "message_mutations" {
 		missing = append(missing, "target_flag_color", "target_flag_copy")
 	}
+	if version < 166 && table.Name == "accounts" {
+		missing = append(missing, "group_id", "background_sync_enabled")
+	}
 	for _, name := range missing {
 		if actual[name] {
 			continue
@@ -603,6 +609,9 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			}
 			if strings.HasPrefix(name, "mcp_") && version < 164 {
 				continue // Added empty by migrateV163ToV164.
+			}
+			if name == "account_groups" && version < 166 {
+				continue // Added empty by migrateV165ToV166.
 			}
 			return migrationSourceError(name, "required shared table is missing")
 		}
