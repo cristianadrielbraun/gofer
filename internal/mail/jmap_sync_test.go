@@ -771,6 +771,29 @@ func TestSyncResumesInterruptedJMAPImport(t *testing.T) {
 	}
 }
 
+func TestSyncRestartsJMAPImportWhenCheckpointHasNoReceivedDate(t *testing.T) {
+	f, server := jmapImportFixture(t)
+	// The first page was stored, but its last email had no usable date.
+	const cursor = `{"state":"es-before","anchor":"e2","receivedAt":"0001-01-01T00:00:00Z"}`
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.SaveLabelSyncCursor(t.Context(), f.ids["alice"], storage.LabelProviderJMAP, jmapImportScope, cursor)
+	})
+	server.emailState = "es-later"
+
+	if err := f.worker.Sync(t.Context(), "alice", f.ids["alice"]); err != nil {
+		t.Fatalf("resumed Sync() error = %v", err)
+	}
+	if got := storedJMAPIDs(t, f); got != "e1,e2,e3,e4,e5" {
+		t.Fatalf("stored %s, want every email", got)
+	}
+	if len(server.queryLog) == 0 || server.queryLog[0].anchor != "" || server.queryLog[0].after != nil {
+		t.Fatalf("expected the import to restart without a date filter: %+v", server.queryLog)
+	}
+	if got := jmapCursor(t, f, jmapEmailScope); got != "es-before" {
+		t.Fatalf("email cursor = %q, want the state read before the first attempt", got)
+	}
+}
+
 // When the email the import stopped at is deleted before it continues, the
 // import continues from that email's date and skips nothing.
 func TestSyncResumesJMAPImportAfterItsEmailIsDeleted(t *testing.T) {
