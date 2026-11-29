@@ -51,6 +51,10 @@ type IdleWatcher struct {
 	onStatus   func(IdleWatcherStatus)
 	refreshIn  time.Duration
 	connect    func(*models.AccountConfig, string, *imapclient.Options) (*imapclient.Client, error)
+	// passwordFor, when set, supplies the credential for each connection, so
+	// an OAuth access token that has expired is replaced before the next
+	// attempt instead of failing every reconnect.
+	passwordFor func(context.Context) (string, error)
 
 	// A watch with a mailbox limit shares the folders its mailbox may watch
 	// with the other watches of that mailbox, by rank.
@@ -79,6 +83,14 @@ func NewIdleWatcher(cfg *models.AccountConfig, password, remoteName string, onNo
 		onStatus:   onStatus,
 		refreshIn:  idleRefreshInterval,
 	}
+}
+
+// WithPasswordSource makes each connection ask for its credential instead of
+// using the one the watch was made with. A failed lookup is a connection error,
+// so the watch retries with backoff like any other.
+func (w *IdleWatcher) WithPasswordSource(passwordFor func(context.Context) (string, error)) *IdleWatcher {
+	w.passwordFor = passwordFor
+	return w
 }
 
 // WithMailboxLimit makes the watch one of its mailbox's, which may watch only
@@ -275,7 +287,15 @@ func (w *IdleWatcher) run(ctx context.Context, limits *idleLimits, member *idleM
 			return connectWithContext(ctx, cfg, password, options)
 		}
 	}
-	c, err := connect(w.config, w.password, options)
+	password := w.password
+	if w.passwordFor != nil {
+		fresh, err := w.passwordFor(ctx)
+		if err != nil {
+			return &idleRunError{code: "connection_error", reason: "the IDLE connection could not be established", err: fmt.Errorf("sign-in: %w", err)}
+		}
+		password = fresh
+	}
+	c, err := connect(w.config, password, options)
 	if err != nil {
 		return &idleRunError{code: "connection_error", reason: "the IDLE connection could not be established", err: fmt.Errorf("connect: %w", err)}
 	}

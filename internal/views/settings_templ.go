@@ -31444,7 +31444,7 @@ func syncSettingsHasConfigurableFolderModes(settings models.SyncSettings) bool {
 
 func syncSettingsAccountUsesProviderAPI(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "gmail", "outlook", providers.ProviderJMAP:
+	case "outlook", providers.ProviderJMAP:
 		return true
 	default:
 		return false

@@ -716,10 +716,10 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 		log.Printf("idle %s: skipping IMAP IDLE for Graph-first Outlook sync", accountID)
 		return
 	}
-	if o.shouldUseGmailAPIMail(cfg) {
-		log.Printf("idle %s: skipping IMAP IDLE for Gmail API-first sync", accountID)
-		return
-	}
+	// A Gmail API account watches its selected folders the same way an IMAP
+	// account does. A watch only says that mail changed; the Gmail API sync
+	// still fetches it.
+	gmailAPI := o.shouldUseGmailAPIMail(cfg)
 
 	password, err := o.resolvePassword(ctx, cfg, accountID)
 	if err != nil {
@@ -779,15 +779,27 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 
 		folderID := folder.ID
 		remoteName := folder.RemoteID
+		onNotify := func() { o.markIMAPFolderDirty(watcherCtx, accountID, folderID, remoteName) }
+		if gmailAPI {
+			// Gmail API mail is synced through the account, not an IMAP folder, so a
+			// change on a watched label starts the account's sync.
+			onNotify = func() { o.requestPushSync(watcherCtx, accountID) }
+		}
 		watcher := factory(
 			cfg,
 			password,
 			remoteName,
-			func() { o.markIMAPFolderDirty(watcherCtx, accountID, folderID, remoteName) },
+			onNotify,
 			func(status imap.IdleWatcherStatus) { o.updateIDLEFolderStatus(accountID, folderID, remoteName, status) },
 		)
 		if limited, ok := watcher.(*imap.IdleWatcher); ok {
 			limited.WithMailboxLimit(idleFolderRank(ranks, folderID), limitStore)
+			if gmailAPI {
+				// The OAuth token expires; each connection asks for a fresh one.
+				limited.WithPasswordSource(func(ctx context.Context) (string, error) {
+					return o.resolvePassword(ctx, cfg, accountID)
+				})
+			}
 		}
 		watchers = append(watchers, watcher)
 		folderIDs[folderID] = true

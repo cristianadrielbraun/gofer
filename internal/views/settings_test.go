@@ -439,7 +439,7 @@ func TestIdleFallbackTooltipIncludesTemporaryRetry(t *testing.T) {
 	}
 }
 
-func TestSettingsSyncTabRendersGmailAPIInfoInsteadOfFolderModes(t *testing.T) {
+func TestSettingsSyncTabRendersGmailFolderModes(t *testing.T) {
 	settings := models.SyncSettings{
 		SyncIntervalMinutes: 5,
 		Accounts: []models.AccountSyncStatus{
@@ -460,23 +460,23 @@ func TestSettingsSyncTabRendersGmailAPIInfoInsteadOfFolderModes(t *testing.T) {
 		t.Fatalf("SettingsSyncTab.Render() error = %v", err)
 	}
 	html := out.String()
+	// Gmail accounts choose their real-time folders the same way IMAP accounts
+	// do, so they get the same folder grid and no separate API card.
 	for _, want := range []string{
-		"Gmail API sync",
-		"Gmail sync uses Gmail API history changes instead of per-folder IMAP IDLE.",
+		`data-idle-zone="acc-gmail"`,
+		`data-poll-zone="acc-gmail"`,
+		`data-folder-id="acc_gmail_inbox"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("rendered Gmail sync card missing %q: %s", want, html)
 		}
 	}
 	for _, notWant := range []string{
-		`data-idle-zone="acc-gmail"`,
-		`data-poll-zone="acc-gmail"`,
-		`data-folder-id="acc_gmail_inbox"`,
-		"Real-time note",
-		"Each real-time folder holds open a persistent IMAP connection.",
+		"Gmail API sync",
+		"Gmail sync uses Gmail API history changes instead of per-folder IMAP IDLE.",
 	} {
 		if strings.Contains(html, notWant) {
-			t.Fatalf("Gmail sync card should not render folder mode control %q: %s", notWant, html)
+			t.Fatalf("Gmail sync card should not render the old API card %q: %s", notWant, html)
 		}
 	}
 }

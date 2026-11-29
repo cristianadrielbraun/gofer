@@ -357,7 +357,10 @@ func (s *UserIMAP) stopAllWatches() {
 func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope) error {
 	s.mu.Lock()
 	jmapAccount := scope.config.Provider == providers.ProviderJMAP
-	if (scope.config.Provider != "imap" && !jmapAccount) || scope.config.AuthMethod != "plain" {
+	// A Gmail account signed in with OAuth gets at most one watch, on its
+	// Inbox, and only when its owner chose real-time notifications.
+	gmailAPI := scope.config.Provider == providers.ProviderGmail && scope.config.AuthMethod == "oauth2" && scope.tokens != nil
+	if (scope.config.Provider != "imap" && !jmapAccount && !gmailAPI) || (!gmailAPI && scope.config.AuthMethod != "plain") {
 		s.stopWatchesLocked(scope.id)
 		s.mu.Unlock()
 		return nil
@@ -453,6 +456,13 @@ func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope) e
 			s.mu.Lock()
 			if s.watches[key] == w && watchCtx.Err() == nil {
 				w.dirty = true
+				if gmailAPI {
+					// Gmail API mail is synced through the account, not an IMAP folder,
+					// so a change queues the account's sync.
+					if err := s.enqueueLocked(userIMAPJob{scope.owner, scope.id}, true); err != nil {
+						log.Printf("gmail watch account=%s: queue sync: %v", scope.id, err)
+					}
+				}
 			}
 			s.mu.Unlock()
 			s.wakeBackground()
@@ -491,8 +501,18 @@ func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope) e
 			}
 			w.watcher = watcher
 		} else {
-			w.watcher = imap.NewIdleWatcher(scope.config, scope.password, folder.RemoteID, onNotify, onStatus).
+			password := scope.password
+			idle := imap.NewIdleWatcher(scope.config, password, folder.RemoteID, onNotify, onStatus).
 				WithMailboxLimit(idleFolderRank(ranks, folder.ID), userIdleLimitStore{accounts: scope.accounts, owner: scope.owner, accountID: scope.id})
+			if gmailAPI {
+				// Gmail signs in with an OAuth token that expires, so each connection
+				// asks for a fresh one.
+				tokens, account := scope.tokens, scope.id
+				idle.WithPasswordSource(func(ctx context.Context) (string, error) {
+					return tokens.GetOAuthTokenForAccount(ctx, account)
+				})
+			}
+			w.watcher = idle
 		}
 		s.watches[key] = w
 		s.idleCount++
