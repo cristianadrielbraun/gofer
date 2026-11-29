@@ -291,6 +291,11 @@ func (o *SyncOrchestrator) importJMAPEmails(ctx context.Context, accountID strin
 			return err
 		}
 		progress.State = before.State
+	} else if progress.ReceivedAt.IsZero() {
+		// Rebuild the seen list by replaying from the start when the
+		// checkpoint has no date for the query filter.
+		log.Printf("jmap sync %s: restarting import from checkpoint with no received date", accountID)
+		progress.jmapPagePoint = jmapPagePoint{}
 	} else {
 		// The cleanup below needs every email this import has seen, and the
 		// earlier attempts' list is gone. Those emails were all received at
