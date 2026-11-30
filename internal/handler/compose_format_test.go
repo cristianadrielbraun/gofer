@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -276,6 +277,54 @@ func TestSentMarkdownDraftCountsAsUnchanged(t *testing.T) {
 	}
 	if !h.deliveredSnapshotMatchesDraft(t.Context(), send) {
 		t.Fatal("the sent Markdown message doesn't match its draft, which would stay in Drafts")
+	}
+}
+
+// A plain-text draft read back from the server has CRLF line breaks, as MIME
+// carries text, while the compose form sends the same text with LF. Sent
+// unchanged, it still counts as unchanged and leaves Drafts.
+func TestSentPlainTextDraftIgnoresLineBreakStyle(t *testing.T) {
+	h, db := newDraftTestHandler(t)
+	form := url.Values{
+		"account_id": {"victim-account"}, "to": {"recipient@example.com"}, "subject": {"Plans"},
+		"body": {"Lunch on Friday?\nI'll book a table.\nSee you there"}, "compose_format": {"plain"},
+	}
+	form.Set("draft_id", saveTestDraft(t, h, form))
+	id, err := db.GetMessageLocalIDByInternetIDInternal(t.Context(), "victim-account", form.Get("draft_id"))
+	if err != nil || id <= 0 {
+		t.Fatalf("draft id = %d, %v", id, err)
+	}
+	var textPath string
+	if err := db.Read().QueryRow(`SELECT COALESCE(body_text_path, '') FROM messages WHERE id = ?`, id).Scan(&textPath); err != nil || textPath == "" {
+		t.Fatalf("draft text path = %q, %v", textPath, err)
+	}
+	storeDraftText := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(textPath, []byte(text), 0o600); err != nil {
+			t.Fatalf("store draft text: %v", err)
+		}
+	}
+	storeDraftText("Lunch on Friday?\r\nI'll book a table.\r\nSee you there")
+
+	rec := httptest.NewRecorder()
+	h.handleCompose(rec, composeIdentityRequest(t, "/compose", form))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("send status = %d body = %q", rec.Code, rec.Body.String())
+	}
+	var response map[string]string
+	_ = json.NewDecoder(rec.Body).Decode(&response)
+	send, err := db.GetOutgoingSend(t.Context(), response["send_id"])
+	if err != nil {
+		t.Fatalf("GetOutgoingSend() error = %v", err)
+	}
+	if !h.deliveredSnapshotMatchesDraft(t.Context(), send) {
+		t.Fatal("the sent message doesn't match its draft by line breaks alone, so the draft would stay in Drafts")
+	}
+
+	// A change to the words still counts.
+	storeDraftText("Lunch on Friday?\r\nI'll book a table.\r\nSee you at noon")
+	if h.deliveredSnapshotMatchesDraft(t.Context(), send) {
+		t.Fatal("a draft edited during delivery counts as unchanged")
 	}
 }
 
