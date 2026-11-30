@@ -5181,6 +5181,7 @@ func newRemoteResourceDownloader(allowPrivate netguard.PrivatePolicy, pick ...fu
 		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 			return nil, fmt.Errorf("remote resource has unsupported scheme %q", req.URL.Scheme)
 		}
+		req.URL.RawQuery = encodeQueryLikeBrowser(req.URL.RawQuery)
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
@@ -5195,6 +5196,29 @@ func newRemoteResourceDownloader(allowPrivate netguard.PrivatePolicy, pick ...fu
 		}
 		return data, err
 	}
+}
+
+// encodeQueryLikeBrowser percent-encodes the characters of a query that a
+// browser encodes before sending it: spaces, quotes, angle brackets and
+// anything outside ASCII. Mail often has image addresses with a space in
+// them, which browsers load fine, but Go sends a query as written and servers
+// refuse the request. What is already percent-encoded, and "+", stay as they
+// are.
+func encodeQueryLikeBrowser(query string) string {
+	const hexDigits = "0123456789ABCDEF"
+	var encoded strings.Builder
+	for i := 0; i < len(query); i++ {
+		c := query[i]
+		switch {
+		case c <= ' ', c >= 0x7f, c == '"', c == '\'', c == '<', c == '>':
+			encoded.WriteByte('%')
+			encoded.WriteByte(hexDigits[c>>4])
+			encoded.WriteByte(hexDigits[c&0x0f])
+		default:
+			encoded.WriteByte(c)
+		}
+	}
+	return encoded.String()
 }
 
 // errEmptyRemoteResource is a remote resource that came back empty.
