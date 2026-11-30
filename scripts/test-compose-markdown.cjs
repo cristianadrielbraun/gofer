@@ -130,6 +130,9 @@ assert.equal(context._composeValsFromDraft({ body: 'Pack **boots**' }).compose_f
 assert.equal(context._composeValsFromDraft({ body: 'Pack', html_body: '<p>Pack</p>' }).compose_format, 'html')
 settings.compose_format = 'plain'
 assert.equal(context._composeValsFromDraft({ body: 'Pack **boots**' }).compose_format, 'plain')
+// A draft the server knows was written in Markdown, by its HTML, opens in
+// Markdown whatever the default format.
+assert.equal(context._composeValsFromDraft({ body: 'Pack **boots**', html_body: '<p>Pack <strong>boots</strong></p>', compose_format: 'markdown' }).compose_format, 'markdown')
 settings.compose_format = 'nonsense'
 assert.equal(context.composeDefaultFormat(), 'html')
 assert.equal(context.composeDefaultTextFormat(), 'plain')

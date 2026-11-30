@@ -5693,12 +5693,10 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		draftID = message.NewMessageID()
 	}
 	body := r.FormValue("body")
-	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
-	if composeTextOnly(r) {
-		htmlBody = ""
-	}
-	if htmlBody != "" {
-		htmlBody = string(message.SanitizeOutgoingHTML([]byte(htmlBody)))
+	htmlBody, err := composeDraftHTML(r, body)
+	if err != nil {
+		log.Printf("compose: %v", err)
+		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: i18n.T(ctx, "compose.markdown.render_failed")}
 	}
 	subject := r.FormValue("subject")
 	snippet := sentSnippet(body, subject)
@@ -5877,8 +5875,8 @@ func (h *Handler) handleComposeMarkdown(w http.ResponseWriter, r *http.Request) 
 }
 
 // composeTextOnly says whether the message was written as text, in plain
-// text or Markdown mode. Its draft keeps the text alone, with no HTML part;
-// sending adds HTML only for Markdown (composeMarkdown).
+// text or Markdown mode. Plain text is sent and saved as the text alone;
+// Markdown together with the HTML it makes (composeMarkdown).
 func composeTextOnly(r *http.Request) bool {
 	format := r.FormValue("compose_format")
 	return format == "plain" || format == "markdown"
@@ -5888,6 +5886,49 @@ func composeTextOnly(r *http.Request) bool {
 // whose text is sent together with the HTML it makes.
 func composeMarkdown(r *http.Request) bool {
 	return r.FormValue("compose_format") == "markdown"
+}
+
+// composeMarkdownHTML is the HTML Markdown text is sent with, cleaned as
+// the rich editor's is; "" for empty text.
+func composeMarkdownHTML(text string) (string, error) {
+	rendered, err := message.RenderMarkdown(text)
+	if err != nil || rendered == "" {
+		return "", err
+	}
+	return string(message.SanitizeOutgoingHTML([]byte(rendered))), nil
+}
+
+// composeDraftHTML is the HTML part a draft keeps: the editor's in HTML
+// mode, none in plain text, and in Markdown the HTML its text makes. A
+// Markdown draft is so the whole message wherever it is sent or read from:
+// a scheduled send, the check that a sent draft is unchanged, another mail
+// program. composeDraftFormat tells it apart when it is opened again.
+func composeDraftHTML(r *http.Request, body string) (string, error) {
+	if composeMarkdown(r) {
+		return composeMarkdownHTML(body)
+	}
+	html := strings.TrimSpace(r.FormValue("html_body"))
+	if composeTextOnly(r) || html == "" {
+		return "", nil
+	}
+	return string(message.SanitizeOutgoingHTML([]byte(html))), nil
+}
+
+// composeDraftFormat is "markdown" for a draft whose HTML part is the one
+// its text makes as Markdown, which was written in Markdown, and "" for any
+// other, which compose opens in HTML or plain text by whether it has HTML.
+// The <html><body> a message is sent in doesn't count. A draft whose HTML a
+// mail server changed opens in HTML, with nothing lost.
+func composeDraftFormat(text, html string) string {
+	html = strings.TrimSpace(html)
+	html = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(html, "<html><body>"), "</body></html>"))
+	if html == "" || strings.TrimSpace(text) == "" {
+		return ""
+	}
+	if want, err := composeMarkdownHTML(text); err != nil || strings.TrimSpace(want) != html {
+		return ""
+	}
+	return "markdown"
 }
 
 func validateComposeMessageSize(attachments []message.OutgoingAttachment, body, htmlBody string) error {
@@ -6229,10 +6270,12 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 		"subject":       email.Subject,
 		"body":          email.TextBody,
 		"html_body":     email.HTMLBody,
-		"in_reply_to":   email.InReplyTo,
-		"references":    email.References,
-		"attachments":   attachments,
-		"inline_images": inlineImages,
+		// A draft written in Markdown opens in Markdown again.
+		"compose_format": composeDraftFormat(email.TextBody, email.HTMLBody),
+		"in_reply_to":    email.InReplyTo,
+		"references":     email.References,
+		"attachments":    attachments,
+		"inline_images":  inlineImages,
 	})
 }
 

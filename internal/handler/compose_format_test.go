@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	gomail "github.com/emersion/go-message/mail"
 
@@ -172,7 +173,10 @@ func TestHandleComposeSendsMarkdownWithItsHTML(t *testing.T) {
 	}
 }
 
-func TestComposeDraftInMarkdownSavesTheTextAlone(t *testing.T) {
+// newDraftTestHandler is a handler whose account has a Drafts folder to
+// save drafts in.
+func newDraftTestHandler(t *testing.T) (*Handler, *storage.DB) {
+	t.Helper()
 	h, db := newAccountOwnershipTestHandler(t)
 	h.blobStore = store.NewBlobStore(filepath.Join(t.TempDir(), "blobs"))
 	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
@@ -181,24 +185,148 @@ func TestComposeDraftInMarkdownSavesTheTextAlone(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("UpsertFolders() error = %v", err)
 	}
+	return h, db
+}
+
+// saveTestDraft saves a draft as compose does and gives its Message-ID.
+func saveTestDraft(t *testing.T, h *Handler, form url.Values) string {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	h.handleComposeDraft(rec, composeIdentityRequest(t, "/compose/draft", url.Values{
-		"account_id": {"victim-account"}, "to": {"recipient@example.com"}, "subject": {"Markdown draft"},
-		"body": {"Pack **boots**"}, "html_body": {"<p>Pack <b>boots</b></p>"}, "compose_format": {"markdown"},
-	}))
+	h.handleComposeDraft(rec, composeIdentityRequest(t, "/compose/draft", form))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("draft status = %d body = %q", rec.Code, rec.Body.String())
 	}
+	var response map[string]string
+	_ = json.NewDecoder(rec.Body).Decode(&response)
+	return response["draft_id"]
+}
+
+// openTestDraft opens the draft with a subject as compose does.
+func openTestDraft(t *testing.T, h *Handler, db *storage.DB, subject string) map[string]any {
+	t.Helper()
+	var localID int64
+	if err := db.Read().QueryRow(`SELECT id FROM messages WHERE account_id = 'victim-account' AND subject = ?`, subject).Scan(&localID); err != nil {
+		t.Fatalf("draft row %q: %v", subject, err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/drafts/"+strconv.FormatInt(localID, 10), nil)
+	req.SetPathValue("id", strconv.FormatInt(localID, 10))
+	rec := httptest.NewRecorder()
+	h.handleGetDraft(rec, ownerRequest(req))
+	var draft map[string]any
+	if err := json.NewDecoder(rec.Body).Decode(&draft); err != nil {
+		t.Fatalf("decode draft: %v", err)
+	}
+	return draft
+}
+
+func TestComposeDraftInMarkdownKeepsItsHTMLAndReopensInMarkdown(t *testing.T) {
+	h, db := newDraftTestHandler(t)
+	saveTestDraft(t, h, url.Values{
+		"account_id": {"victim-account"}, "to": {"recipient@example.com"}, "subject": {"Markdown draft"},
+		"body": {"Pack **boots**"}, "html_body": {"<p>Pack <b>boots</b></p>"}, "compose_format": {"markdown"},
+	})
 	var operationMIME []byte
 	if err := db.Read().QueryRow(`SELECT mime_data FROM imap_draft_operations WHERE account_id = 'victim-account'`).Scan(&operationMIME); err != nil {
 		t.Fatalf("queued draft: %v", err)
 	}
-	// The draft keeps the Markdown itself, so it reopens as written.
-	if contentType := mimeContentType(t, operationMIME); contentType != "text/plain" {
-		t.Fatalf("draft Content-Type = %q", contentType)
+	// The draft is the whole message, as it would be sent: the Markdown as
+	// written, and the HTML the server makes of it, not the form's.
+	parts := mimeParts(t, operationMIME)
+	if !strings.Contains(parts["text/plain"], "Pack **boots**") {
+		t.Fatalf("draft text = %q, want the Markdown", parts["text/plain"])
 	}
-	if !bytes.Contains(operationMIME, []byte("Pack **boots**")) {
-		t.Fatalf("draft MIME = %q, want the Markdown", operationMIME)
+	if !strings.Contains(parts["text/html"], "<strong>boots</strong>") || strings.Contains(parts["text/html"], "<b>boots</b>") {
+		t.Fatalf("draft HTML = %q, want the Markdown's", parts["text/html"])
+	}
+	// It opens in Markdown again; a draft written in HTML opens in HTML.
+	if format := openTestDraft(t, h, db, "Markdown draft")["compose_format"]; format != "markdown" {
+		t.Fatalf("Markdown draft compose_format = %v", format)
+	}
+	saveTestDraft(t, h, url.Values{
+		"account_id": {"victim-account"}, "to": {"recipient@example.com"}, "subject": {"HTML draft"},
+		"body": {"Pack boots"}, "html_body": {"<p>Pack <b>boots</b></p>"}, "compose_format": {"html"},
+	})
+	if format := openTestDraft(t, h, db, "HTML draft")["compose_format"]; format != "" {
+		t.Fatalf("HTML draft compose_format = %v", format)
+	}
+}
+
+// A Markdown message sent from its saved draft leaves the draft unchanged,
+// so the draft is taken out of Drafts once it is sent.
+func TestSentMarkdownDraftCountsAsUnchanged(t *testing.T) {
+	h, db := newDraftTestHandler(t)
+	form := url.Values{
+		"account_id": {"victim-account"}, "to": {"recipient@example.com"}, "subject": {"Plans"},
+		"body": {"**Lunch** on Friday"}, "compose_format": {"markdown"},
+	}
+	form.Set("draft_id", saveTestDraft(t, h, form))
+	rec := httptest.NewRecorder()
+	h.handleCompose(rec, composeIdentityRequest(t, "/compose", form))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("send status = %d body = %q", rec.Code, rec.Body.String())
+	}
+	var response map[string]string
+	_ = json.NewDecoder(rec.Body).Decode(&response)
+	send, err := db.GetOutgoingSend(t.Context(), response["send_id"])
+	if err != nil {
+		t.Fatalf("GetOutgoingSend() error = %v", err)
+	}
+	if send.MessageID <= 0 {
+		t.Fatalf("send has no draft: %#v", send)
+	}
+	if !h.deliveredSnapshotMatchesDraft(t.Context(), send) {
+		t.Fatal("the sent Markdown message doesn't match its draft, which would stay in Drafts")
+	}
+}
+
+// A scheduled Markdown message is sent as Markdown is: its HTML made of
+// its text, not the text alone.
+func TestScheduledMarkdownIsSentWithItsHTML(t *testing.T) {
+	h, db := newDraftTestHandler(t)
+	tomorrow := time.Now().UTC().Add(24 * time.Hour).Truncate(5 * time.Minute)
+	rec := httptest.NewRecorder()
+	h.handleComposeSchedule(rec, composeIdentityRequest(t, "/compose/schedule", url.Values{
+		"account_id": {"victim-account"}, "to": {"recipient@example.com"}, "subject": {"Later"},
+		"body": {"**Lunch** on Friday"}, "compose_format": {"markdown"},
+		"schedule_timezone": {"UTC"}, "schedule_date": {tomorrow.Format("2006-01-02")}, "schedule_hour": {strconv.Itoa(tomorrow.Hour())}, "schedule_minute": {strconv.Itoa(tomorrow.Minute())},
+	}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("schedule status = %d body = %q", rec.Code, rec.Body.String())
+	}
+	var localID int64
+	if err := db.Read().QueryRow(`SELECT id FROM messages WHERE account_id = 'victim-account' AND subject = 'Later'`).Scan(&localID); err != nil {
+		t.Fatalf("draft row: %v", err)
+	}
+	queued, err := db.OutgoingSendForMessageInternal(t.Context(), localID)
+	if err != nil || queued == nil {
+		t.Fatalf("queued = %v, %v", queued, err)
+	}
+	parts := mimeParts(t, queued.MIMEData)
+	if !strings.Contains(parts["text/html"], "<strong>Lunch</strong>") {
+		t.Fatalf("scheduled HTML = %q, want the Markdown's", parts["text/html"])
+	}
+	if !strings.Contains(strings.ReplaceAll(parts["text/plain"], "\r\n", "\n"), "**Lunch** on Friday") {
+		t.Fatalf("scheduled text = %q, want the Markdown as written", parts["text/plain"])
+	}
+}
+
+func TestComposeDraftFormat(t *testing.T) {
+	html, err := composeMarkdownHTML("Pack **boots**")
+	if err != nil {
+		t.Fatalf("composeMarkdownHTML() error = %v", err)
+	}
+	for _, tc := range []struct {
+		name, text, html, want string
+	}{
+		{"the HTML its text makes", "Pack **boots**", html, "markdown"},
+		{"sent in <html><body>", "Pack **boots**", "<html><body>" + html + "</body></html>", "markdown"},
+		{"other HTML", "Pack **boots**", "<p>Pack <b>boots</b></p>", ""},
+		{"text alone", "Pack **boots**", "", ""},
+		{"HTML alone", "", html, ""},
+	} {
+		if got := composeDraftFormat(tc.text, tc.html); got != tc.want {
+			t.Errorf("%s: composeDraftFormat() = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -280,9 +408,9 @@ func TestComposeDraftInMarkdownKeepsItsImages(t *testing.T) {
 	if err := db.Read().QueryRow(`SELECT mime_data FROM imap_draft_operations WHERE account_id = 'victim-account'`).Scan(&operationMIME); err != nil {
 		t.Fatalf("queued draft: %v", err)
 	}
-	// The text and its image, with no HTML: compose reopens it in Markdown.
+	// The text, its HTML showing the image by its Content-ID, and the image.
 	parts := mimeParts(t, operationMIME)
-	if parts["text/html"] != "" || parts["image/png"] == "" || !bytes.Contains(operationMIME, []byte("Content-Id: <inline-map@gofer>")) {
-		t.Fatalf("draft MIME = %q, want the text and the image only", operationMIME)
+	if !strings.Contains(parts["text/html"], `<img src="cid:inline-map@gofer"`) || parts["image/png"] == "" || !bytes.Contains(operationMIME, []byte("Content-Id: <inline-map@gofer>")) {
+		t.Fatalf("draft MIME = %q, want the text, its HTML and the image", operationMIME)
 	}
 }

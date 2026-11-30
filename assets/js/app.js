@@ -20976,8 +20976,8 @@ function syncComposeEditor(editor) {
 
 // Plain text mode writes the message as text alone: the editor takes only
 // text, and sending or saving leaves out the HTML part. Markdown mode writes
-// text too, which is sent together with the HTML it makes; its draft keeps
-// the text alone.
+// text too, which is sent and saved together with the HTML the server makes
+// of it.
 function composeFormat(form) {
   var field = form && form.querySelector("[data-compose-format-field]")
   return _composeKnownFormat(field && field.value) || "html"
@@ -25044,10 +25044,11 @@ function _composeValsFromDraft(draft) {
     subject: draft.subject || "",
     body: draft.body || "",
     html_body: draft.html_body || "",
-    // A draft keeps its format: one saved with text alone reopens as text
-    // (composeDefaultTextFormat), and one whose text names its inline
-    // images as Markdown, which sends them.
-    compose_format: String(draft.html_body || "").trim() ? "html" : (String(draft.body || "").trim() ? (_composeDraftHasMarkdownImages(draft) ? "markdown" : composeDefaultTextFormat()) : ""),
+    // A draft keeps its format: one written in Markdown reopens in it (the
+    // server knows it by its HTML, the one its text makes), one with HTML in
+    // HTML, and one saved with text alone as text (composeDefaultTextFormat),
+    // or as Markdown when its text names its inline images, which sends them.
+    compose_format: draft.compose_format === "markdown" ? "markdown" : String(draft.html_body || "").trim() ? "html" : (String(draft.body || "").trim() ? (_composeDraftHasMarkdownImages(draft) ? "markdown" : composeDefaultTextFormat()) : ""),
     compose_mode: draft.compose_mode || "new",
     in_reply_to: draft.in_reply_to || "",
     references: draft.references || "",

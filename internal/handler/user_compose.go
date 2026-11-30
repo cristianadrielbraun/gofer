@@ -132,12 +132,11 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	if draftID == "" {
 		draftID = message.NewMessageID()
 	}
-	body, html := r.FormValue("body"), strings.TrimSpace(r.FormValue("html_body"))
-	if composeTextOnly(r) {
-		html = ""
-	}
-	if html != "" {
-		html = string(message.SanitizeOutgoingHTML([]byte(html)))
+	body := r.FormValue("body")
+	html, err := composeDraftHTML(r, body)
+	if err != nil {
+		log.Printf("compose: %v", err)
+		return fail(500, i18n.T(ctx, "compose.markdown.render_failed"))
 	}
 	attachments, _, err := h.collectComposeAttachments(r)
 	if err != nil {
