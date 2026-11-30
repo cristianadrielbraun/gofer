@@ -5388,6 +5388,15 @@ html[data-mail-calendar-over] .mail-calendar-grip {
    Below the lg breakpoint the sidebar becomes a drawer opened from a top bar, and
    two-pane sections show one pane at a time. */
 
+/* The app shell fills the window and scrolls its own panes. The document
+   itself must not scroll too, or the whole page (sidebar included) moves
+   once a pane's content is taller than the window, as on the Sync tab. */
+html:has(> body > #app-shell),
+body:has(> #app-shell) {
+  height: 100%;
+  overflow: hidden;
+}
+
 .mobile-topbar,
 .mobile-nav-backdrop,
 .mobile-back-button {
