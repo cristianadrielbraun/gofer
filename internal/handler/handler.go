@@ -3428,6 +3428,7 @@ func (h *Handler) handleAccountSignatures(w http.ResponseWriter, r *http.Request
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_signatures"), http.StatusInternalServerError)
 		return
 	}
+	withSignatureFormats(signatures)
 	mode := r.URL.Query().Get("mode")
 	var defaultSignature *models.Signature
 	if sig, ok, err := h.db.GetComposeSignature(ctx, userID, accountID, mode); err == nil && ok {
@@ -3450,6 +3451,9 @@ func (h *Handler) handleAccountSignatures(w http.ResponseWriter, r *http.Request
 				defaultSignature = &sig
 			}
 		}
+	}
+	if defaultSignature != nil {
+		defaultSignature.Format = signatureFormat(*defaultSignature)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
@@ -3486,7 +3490,7 @@ func (h *Handler) handleManageAccountSignatures(w http.ResponseWriter, r *http.R
 		return
 	}
 	w.Header().Set("Content-Type", "text/html")
-	views.AccountSignaturesDialog(models.AccountSignatureData{Account: *account, Signatures: signatures, Settings: settings}).Render(ctx, w)
+	views.AccountSignaturesDialog(models.AccountSignatureData{Account: *account, Signatures: withSignatureFormats(signatures), Settings: settings}).Render(ctx, w)
 }
 
 func (h *Handler) handleManageSignaturesSettings(w http.ResponseWriter, r *http.Request) {
@@ -3507,14 +3511,27 @@ func (h *Handler) handleSaveSignature(w http.ResponseWriter, r *http.Request) {
 	}
 	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
 	textBody := strings.TrimSpace(r.FormValue("text_body"))
-	if htmlBody == "" && textBody != "" {
-		htmlBody = plainTextToSignatureHTML(textBody)
-	}
-	if htmlBody != "" {
-		htmlBody = string(message.SanitizeHTML([]byte(htmlBody)))
-	}
-	if textBody == "" {
-		textBody = signatureHTMLToText(htmlBody)
+	if r.FormValue("format") == "markdown" {
+		// Written in Markdown: the text is the Markdown, and the HTML the
+		// one it makes, so the signature works in every format.
+		var err error
+		if htmlBody, err = signatureMarkdownHTML(textBody); err != nil {
+			log.Printf("signature: %v", err)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": i18n.T(r.Context(), "compose.markdown.render_failed")})
+			return
+		}
+	} else {
+		if htmlBody == "" && textBody != "" {
+			htmlBody = plainTextToSignatureHTML(textBody)
+		}
+		if htmlBody != "" {
+			htmlBody = string(message.SanitizeHTML([]byte(htmlBody)))
+		}
+		if textBody == "" {
+			textBody = signatureHTMLToText(htmlBody)
+		}
 	}
 	sig, err := h.db.SaveSignatureGuarded(r.Context(), h.userID(r.Context()), models.Signature{
 		ID:       strings.TrimSpace(r.FormValue("id")),
@@ -3532,8 +3549,41 @@ func (h *Handler) handleSaveSignature(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"error": serverText(r.Context(), err.Error())})
 		return
 	}
+	sig.Format = signatureFormat(sig)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(sig)
+}
+
+// signatureMarkdownHTML is the HTML a signature written in Markdown is
+// saved with: the HTML a message's Markdown makes, cleaned as any
+// signature's HTML is.
+func signatureMarkdownHTML(text string) (string, error) {
+	html, err := composeMarkdownHTML(text)
+	if err != nil || html == "" {
+		return "", err
+	}
+	return string(message.SanitizeHTML([]byte(html))), nil
+}
+
+// signatureFormat is "markdown" for a signature written in Markdown, whose
+// HTML is the one its text makes, and "" for any other.
+func signatureFormat(sig models.Signature) string {
+	if strings.TrimSpace(sig.HTMLBody) == "" || strings.TrimSpace(sig.TextBody) == "" {
+		return ""
+	}
+	if want, err := signatureMarkdownHTML(sig.TextBody); err != nil || strings.TrimSpace(want) != strings.TrimSpace(sig.HTMLBody) {
+		return ""
+	}
+	return "markdown"
+}
+
+// withSignatureFormats says of each signature whether it was written in
+// Markdown, for the signature editor and compose.
+func withSignatureFormats(signatures []models.Signature) []models.Signature {
+	for i := range signatures {
+		signatures[i].Format = signatureFormat(signatures[i])
+	}
+	return signatures
 }
 
 func (h *Handler) handleDeleteSignature(w http.ResponseWriter, r *http.Request) {
@@ -4161,6 +4211,7 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 func (h *Handler) buildAccountSignatureData(ctx context.Context, accounts []models.Account) []models.AccountSignatureData {
 	userID := h.userID(ctx)
 	signatures, _ := h.db.ListSignatures(ctx, userID)
+	withSignatureFormats(signatures)
 	data := make([]models.AccountSignatureData, 0, len(accounts))
 	for _, account := range accounts {
 		if account.Provider == providers.ProviderLocal {

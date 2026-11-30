@@ -210,6 +210,10 @@ type Signature struct {
 	TextBody  string `json:"text_body"`
 	CreatedAt string `json:"created_at,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
+	// Format is "markdown" for a signature written in Markdown, whose
+	// TextBody is the Markdown and HTMLBody the HTML it makes. It isn't
+	// stored: the handler tells it from the two (signatureFormat).
+	Format string `json:"format,omitempty"`
 }
 
 // Identity is a further From address an account sends as. The account's own

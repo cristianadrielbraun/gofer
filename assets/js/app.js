@@ -19850,7 +19850,10 @@ function loadComposeSignatures(form, refresh) {
 // HTML otherwise.
 function composeSignatureHTML(sig, source, format) {
   var html = ""
-  if (format === "plain") html = _composePlainToHTML((sig && sig.text_body) || _composeHTMLText((sig && sig.html_body) || ""))
+  // A signature written in Markdown keeps its Markdown as its text; plain
+  // text gets the text its HTML shows instead, without the marks.
+  var text = sig && sig.format !== "markdown" ? sig.text_body : ""
+  if (format === "plain") html = _composePlainToHTML(text || _composeHTMLText((sig && sig.html_body) || ""))
   else if (format === "markdown") html = _composePlainToHTML((sig && sig.html_body ? _composeHTMLMarkdown(sig.html_body) : "") || (sig && sig.text_body) || "")
   else html = sig && sig.html_body ? _sanitizeComposeHTML(sig.html_body, true) : _composePlainToHTML((sig && sig.text_body) || "")
   return '<div data-gofer-signature="' + source + '" data-signature-id="' + _escapeComposeHTML(sig.id || "") + '" data-signature-html="' + _escapeComposeHTML(html) + '">' + html + '</div>'
