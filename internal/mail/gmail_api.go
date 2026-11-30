@@ -1528,12 +1528,22 @@ func gmailAPIMessageToProviderSyncs(accountID string, msg gmailAPIMessage, label
 		copy.FolderID = target.Folder.ID
 		out = append(out, copy)
 	}
-	for _, labelID := range msg.LabelIDs {
-		addForLabel(strings.ToUpper(strings.TrimSpace(labelID)))
-		addForLabel(strings.TrimSpace(labelID))
-	}
-	if gmailAPIMessageIsArchived(labelSet) {
-		addForLabel("ARCHIVE")
+	// Gmail shows a message in Trash or Spam there alone, whatever other
+	// labels it keeps. A draft discarded in Gmail is a draft moved to Trash,
+	// with DRAFT still on it, and a trashed sent message keeps SENT.
+	switch {
+	case labelSet["TRASH"]:
+		addForLabel("TRASH")
+	case labelSet["SPAM"]:
+		addForLabel("SPAM")
+	default:
+		for _, labelID := range msg.LabelIDs {
+			addForLabel(strings.ToUpper(strings.TrimSpace(labelID)))
+			addForLabel(strings.TrimSpace(labelID))
+		}
+		if gmailAPIMessageIsArchived(labelSet) {
+			addForLabel("ARCHIVE")
+		}
 	}
 	return out
 }
