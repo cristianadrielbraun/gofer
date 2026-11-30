@@ -63,13 +63,13 @@ Shortcuts are inactive while typing in a text field or while a dialog is open.
 
 | | Mail | Contacts | Calendar | New mail | Signing in |
 | --- | --- | --- | --- | --- | --- |
-| **Gmail** | Gmail API | Google People API | Google Calendar API | scheduled checks for the whole account | your own OAuth app, for now |
-| **Outlook** | Microsoft Graph | Microsoft Graph | Microsoft Graph | webhooks, or scheduled checks | sign in with Microsoft, nothing to set up |
+| **Gmail** | Gmail API | Google People API | Google Calendar API | IDLE, plus scheduled checks | your own OAuth app, for now |
+| **Outlook** | Microsoft Graph | Microsoft Graph | Microsoft Graph | webhooks, or IDLE plus scheduled checks | sign in with Microsoft, nothing to set up |
 | **iCloud** | IMAP/SMTP | CardDAV | CalDAV | IDLE, plus scheduled checks | app-specific password |
 | **JMAP** (Fastmail, Stalwart…) | Gofer's JMAP client | Gofer's JMAP client | Gofer's JMAP client, or CalDAV | JMAP push (EventSource), plus scheduled checks | password or API token |
 | **IMAP/SMTP** | [go-imap](https://github.com/emersion/go-imap) and [go-smtp](https://github.com/emersion/go-smtp) | CardDAV, if you have a server | CalDAV, if you have a server | IDLE, plus scheduled checks | password |
 
-Outlook webhooks are off until you set `GOFER_OUTLOOK_WEBHOOKS=true`, and they need an install reachable over HTTPS ([details](./docs/setup.md#outlook-change-notifications)). IMAP servers that don't mark their Sent or Trash folders let you pick them yourself.
+Outlook webhooks are off until you set `GOFER_OUTLOOK_WEBHOOKS=true`, and they need an install reachable over HTTPS ([details](./docs/setup.md#outlook-change-notifications)). Without them, Outlook watches the folders you choose with IDLE, the way IMAP accounts do. IMAP servers that don't mark their Sent or Trash folders let you pick them yourself.
 
 > [!NOTE]
 > Without a mailbox, you can still add a CalDAV or CardDAV server as an account of its own, for calendars or contacts only. You can also subscribe to a calendar by its `.ics` link. It's read-only, and Gofer refreshes it as often as you choose, from every 15 minutes to once a day.

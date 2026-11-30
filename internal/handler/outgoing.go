@@ -932,6 +932,10 @@ func (h *Handler) deliveredSnapshotMatchesDraft(ctx context.Context, send storag
 	current.Date = delivered.Date
 	// The draft keeps no way of sending, so only what was sent is compared.
 	current.IdentityID, current.IdentitySMTP = delivered.IdentityID, delivered.IdentitySMTP
+	// Line breaks don't count. A draft read back from the server has CRLF, as
+	// MIME carries text, while the compose form sends the same text with LF.
+	current.TextBody, current.HTMLBody = unixLineBreaks(current.TextBody), unixLineBreaks(current.HTMLBody)
+	delivered.TextBody, delivered.HTMLBody = unixLineBreaks(delivered.TextBody), unixLineBreaks(delivered.HTMLBody)
 	// Text-only compose adds a generated HTML view at delivery. That view is
 	// equivalent to the unchanged draft's text, not a newer unsent edit.
 	if current.HTMLBody == "" && current.TextBody != "" {
@@ -946,6 +950,11 @@ func (h *Handler) deliveredSnapshotMatchesDraft(ctx context.Context, send storag
 	}
 	deliveredJSON, err := json.Marshal(delivered)
 	return err == nil && bytes.Equal(currentJSON, deliveredJSON)
+}
+
+// unixLineBreaks turns CRLF and lone CR line breaks into LF.
+func unixLineBreaks(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
 func (h *Handler) outgoingMessageFromDraft(ctx context.Context, localMessageID int64) (*message.OutgoingMessage, error) {

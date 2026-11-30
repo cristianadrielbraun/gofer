@@ -75,7 +75,23 @@ func (p *UserProviderMail) Send(ctx context.Context, mime []byte) UserProviderSe
 		return result // No mail request was made.
 	}
 	endpoint, contentType := gmailAPIBaseURL+"/users/me/messages/send", "application/json"
-	body, err := json.Marshal(map[string]string{"raw": base64.RawURLEncoding.EncodeToString(mime)})
+	threadID := ""
+	if scope.config.Provider == "gmail" {
+		if err := scope.call(ctx, func(db *storage.DB) error {
+			threadID = GmailReplyThreadID(ctx, db, scope.id, mime)
+			return nil
+		}); err != nil {
+			log.Printf("gmail reply thread account=%s: %v", scope.id, err)
+		}
+	}
+	gmailBody := func(threadID string) ([]byte, error) {
+		payload := map[string]string{"raw": base64.RawURLEncoding.EncodeToString(mime)}
+		if threadID != "" {
+			payload["threadId"] = threadID
+		}
+		return json.Marshal(payload)
+	}
+	body, err := gmailBody(threadID)
 	if err != nil {
 		result.Error = err
 		return result
@@ -89,7 +105,7 @@ func (p *UserProviderMail) Send(ctx context.Context, mime []byte) UserProviderSe
 	}
 	var wireErr error
 	attempted, accepted := false, false
-	err = o.outlookRequest(ctx, token, func(access string) error {
+	deliver := func(access string) error {
 		if err := scope.call(ctx, func(*storage.DB) error { return nil }); err != nil {
 			return err
 		}
@@ -101,7 +117,17 @@ func (p *UserProviderMail) Send(ctx context.Context, mime []byte) UserProviderSe
 		token = access
 		accepted, wireErr = providerMailRaw(ctx, http.MethodPost, endpoint, access, contentType, headers, body, &response)
 		return wireErr
-	})
+	}
+	err = o.outlookRequest(ctx, token, deliver)
+	if status, definitive := providerAPIStatus(wireErr); !accepted && threadID != "" && definitive && GmailRefusedThread(status) {
+		log.Printf("gmail send account=%s: Gmail refused the reply's thread (HTTP %d), sending it without one", scope.id, status)
+		if body, err = gmailBody(""); err != nil {
+			result.Error = err
+			return result
+		}
+		attempted, wireErr = false, nil
+		err = o.outlookRequest(ctx, token, deliver)
+	}
 	if accepted {
 		// A success status confirms acceptance even if the optional identity body
 		// is missing or corrupt. Recover its ID during Sent reconciliation.

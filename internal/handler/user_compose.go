@@ -132,12 +132,11 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	if draftID == "" {
 		draftID = message.NewMessageID()
 	}
-	body, html := r.FormValue("body"), strings.TrimSpace(r.FormValue("html_body"))
-	if composePlainText(r) {
-		html = ""
-	}
-	if html != "" {
-		html = string(message.SanitizeOutgoingHTML([]byte(html)))
+	body := r.FormValue("body")
+	html, err := composeDraftHTML(r, body)
+	if err != nil {
+		log.Printf("compose: %v", err)
+		return fail(500, i18n.T(ctx, "compose.markdown.render_failed"))
 	}
 	attachments, _, err := h.collectComposeAttachments(r)
 	if err != nil {
@@ -326,4 +325,6 @@ func (h *Handler) registerUserCompose(private func(string, http.HandlerFunc)) {
 	local := &Handler{auth: h.auth, blobStore: h.blobStore}
 	private("GET /compose/attachments/{id}/preview", local.handleComposeAttachmentPreview)
 	private("DELETE /compose/attachments/{id}", local.handleComposeAttachmentDelete)
+	// The Markdown preview reads and keeps nothing of the user's.
+	private("POST /compose/markdown", local.handleComposeMarkdown)
 }

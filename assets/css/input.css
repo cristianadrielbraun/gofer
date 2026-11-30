@@ -991,11 +991,19 @@
   font-size: 0.85em;
 }
 
+/* Images sit in the line, as they do in the sent message and in mail apps,
+   so text beside an image stays beside it. Tailwind's base styles make
+   every image a block, which put the text after one on a line of its own
+   here only. */
+.compose-rich-editor img,
+[data-signature-editor] img {
+  display: inline;
+  vertical-align: baseline;
+}
+
 .compose-rich-editor img[data-compose-inline-image]:not([data-compose-inline-quoted]) {
-  display: block;
   max-width: 100%;
   height: auto;
-  margin: 0.65rem 0;
   border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
@@ -1009,6 +1017,11 @@
 
 .compose-rich-editor img[data-compose-remote-src] {
   display: none;
+}
+
+/* The pointer is over a checklist box, which a click ticks (app.js). */
+.compose-rich-editor[data-compose-over-box] {
+  cursor: pointer;
 }
 
 .compose-float-toolbar {
@@ -1130,11 +1143,28 @@
   list-style: square;
 }
 
-/* Plain text mode: the editor takes text only, keeps the spaces and line
-   breaks as typed, and the formatting tools hide. */
-[data-compose-format="plain"] [data-compose-rich-only],
-[data-compose-format="plain"] .compose-attachment-actions {
+/* Plain text and Markdown mode: the editor takes text only and keeps the
+   spaces and line breaks as typed. Plain text's formatting tools hide;
+   Markdown keeps those it can write as Markdown, and hides colors, sizes
+   and alignment. */
+[data-compose-format="plain"] [data-compose-html-only],
+[data-compose-format="plain"] .compose-attachment-actions,
+[data-compose-format="markdown"] [data-compose-html-only],
+[data-compose-format="markdown"] .compose-attachment-actions {
   display: none;
+}
+
+[data-compose-format="plain"] [data-compose-not-plain] {
+  display: none;
+}
+
+/* Markdown's Preview button shows in Markdown mode only. */
+[data-compose-markdown-only] {
+  display: none;
+}
+
+[data-compose-format="markdown"] [data-compose-markdown-only] {
+  display: contents;
 }
 
 /* The toolbar's parts keep their size; a lack of room folds them into the
@@ -1148,19 +1178,48 @@
   display: none;
 }
 
-/* The format button names the format it switches to. */
-[data-compose-format-to-html],
-[data-compose-format="plain"] [data-compose-format-to-plain] {
+/* The format menu's button names the current format, and its menu checks
+   it. A form not yet set up is in HTML. */
+[data-compose-format-label] {
   display: none;
 }
 
-[data-compose-format="plain"] [data-compose-format-to-html] {
+[data-compose-format-label="html"],
+[data-compose-format="plain"] [data-compose-format-label="plain"],
+[data-compose-format="markdown"] [data-compose-format-label="markdown"] {
   display: contents;
+}
+
+[data-compose-format="plain"] [data-compose-format-label="html"],
+[data-compose-format="markdown"] [data-compose-format-label="html"] {
+  display: none;
+}
+
+[data-compose-format-check] {
+  display: flex;
+  visibility: hidden;
+}
+
+[data-compose-format-check="html"],
+[data-compose-format="plain"] [data-compose-format-check="plain"],
+[data-compose-format="markdown"] [data-compose-format-check="markdown"] {
+  visibility: visible;
+}
+
+[data-compose-format="plain"] [data-compose-format-check="html"],
+[data-compose-format="markdown"] [data-compose-format-check="html"] {
+  visibility: hidden;
 }
 
 .compose-rich-editor[data-compose-plain-mode] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Markdown is written in the theme's monospace font, so its marks and
+   table columns line up. */
+.compose-rich-editor[data-compose-markdown-mode] {
+  font-family: var(--font-mono);
 }
 
 /* A link in the signature editor looks like one too, so a kept link isn't
@@ -5335,6 +5394,15 @@ html[data-mail-calendar-over] .mail-calendar-grip {
    Below the lg breakpoint the sidebar becomes a drawer opened from a top bar, and
    two-pane sections show one pane at a time. */
 
+/* The app shell fills the window and scrolls its own panes. The document
+   itself must not scroll too, or the whole page (sidebar included) moves
+   once a pane's content is taller than the window, as on the Sync tab. */
+html:has(> body > #app-shell),
+body:has(> #app-shell) {
+  height: 100%;
+  overflow: hidden;
+}
+
 .mobile-topbar,
 .mobile-nav-backdrop,
 .mobile-back-button {
@@ -8983,6 +9051,49 @@ aside [data-sidebar-account-toggle][data-mail-drop-active] {
 
 .login-submit-labels {
   display: grid;
+}
+
+/* Outlook sync settings: the chosen way to learn about new mail opens under
+   its name, and the other folds to its name and info button. The radios
+   decide it, so it moves as soon as one is picked. */
+.outlook-push-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 280ms cubic-bezier(0.2, 0, 0, 1), opacity 160ms ease, visibility 0s linear 280ms;
+}
+
+/* Room for focus rings, which the clipping would otherwise cut off. */
+.outlook-push-reveal > * {
+  min-height: 0;
+  overflow: hidden;
+  margin: -4px;
+  padding: 4px;
+}
+
+.outlook-push-option:has(> [data-outlook-push-choice] input:checked) > .outlook-push-reveal {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows 280ms cubic-bezier(0.2, 0, 0, 1), opacity 240ms ease 80ms;
+}
+
+.outlook-push-option [data-outlook-push-folded] {
+  transition: opacity 160ms ease, visibility 0s;
+}
+
+.outlook-push-option:has(> [data-outlook-push-choice] input:checked) [data-outlook-push-folded] {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 160ms ease, visibility 0s linear 160ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .outlook-push-reveal,
+  .outlook-push-option [data-outlook-push-folded] {
+    transition: none !important;
+  }
 }
 
 .login-submit-label {
