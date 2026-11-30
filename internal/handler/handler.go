@@ -706,6 +706,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /compose/schedule", h.handleComposeSchedule)
 	mux.HandleFunc("POST /compose/draft", h.handleComposeDraft)
 	mux.HandleFunc("POST /compose/draft/discard", h.handleDiscardComposeDraft)
+	mux.HandleFunc("POST /compose/markdown", h.handleComposeMarkdown)
 	mux.HandleFunc("GET /api/drafts/{id}", h.handleGetDraft)
 	mux.HandleFunc("DELETE /api/drafts/{id}", h.handleDeleteDraft)
 	mux.HandleFunc("POST /api/messages/read", h.handleMarkMessagesRead)
@@ -5693,7 +5694,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 	}
 	body := r.FormValue("body")
 	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
-	if composePlainText(r) {
+	if composeTextOnly(r) {
 		htmlBody = ""
 	}
 	if htmlBody != "" {
@@ -5852,10 +5853,41 @@ func draftRecipients(addrs []*netmail.Address) []storage.Recipient {
 	return recipients
 }
 
-// composePlainText says whether the message was written in plain text mode,
-// which sends and saves the text alone, with no HTML part.
-func composePlainText(r *http.Request) bool {
-	return r.FormValue("compose_format") == "plain"
+// composeMarkdownMaxBytes bounds the text the Markdown preview takes: far
+// more than any message, so it only turns away what isn't one.
+const composeMarkdownMaxBytes = 4 << 20
+
+// handleComposeMarkdown gives the HTML that Markdown in the form's "body"
+// makes when sent, for compose's preview and for switching a message to rich
+// text. It reads and keeps nothing, so it works the same for every account.
+func (h *Handler) handleComposeMarkdown(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, composeMarkdownMaxBytes)
+	if err := r.ParseForm(); err != nil {
+		writeComposeJSONError(w, r, http.StatusBadRequest, "invalid form data")
+		return
+	}
+	rendered, err := message.RenderMarkdown(r.PostFormValue("body"))
+	if err != nil {
+		log.Printf("compose preview: %v", err)
+		writeComposeJSONError(w, r, http.StatusInternalServerError, i18n.T(r.Context(), "compose.markdown.render_failed"))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"html": rendered})
+}
+
+// composeTextOnly says whether the message was written as text, in plain
+// text or Markdown mode. Its draft keeps the text alone, with no HTML part;
+// sending adds HTML only for Markdown (composeMarkdown).
+func composeTextOnly(r *http.Request) bool {
+	format := r.FormValue("compose_format")
+	return format == "plain" || format == "markdown"
+}
+
+// composeMarkdown says whether the message was written in Markdown mode,
+// whose text is sent together with the HTML it makes.
+func composeMarkdown(r *http.Request) bool {
+	return r.FormValue("compose_format") == "markdown"
 }
 
 func validateComposeMessageSize(attachments []message.OutgoingAttachment, body, htmlBody string) error {
@@ -6294,14 +6326,23 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 		writeComposeJSONError(w, r, http.StatusNotFound, err.Error())
 		return
 	}
-	if err := validateComposeMessageSize(attachments, r.FormValue("body"), r.FormValue("html_body")); err != nil {
+	body := r.FormValue("body")
+	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
+	if composeMarkdown(r) {
+		// Markdown mode sends the text as written, with the HTML it makes.
+		htmlBody, err = message.RenderMarkdown(body)
+		if err != nil {
+			log.Printf("compose: %v", err)
+			writeComposeJSONError(w, r, http.StatusInternalServerError, i18n.T(ctx, "compose.markdown.render_failed"))
+			return
+		}
+	}
+	if err := validateComposeMessageSize(attachments, body, htmlBody); err != nil {
 		writeComposeJSONError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	body := r.FormValue("body")
-	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
-	if composePlainText(r) {
+	if composeTextOnly(r) && !composeMarkdown(r) {
 		// Plain text mode sends the text alone, with no HTML part.
 		htmlBody = ""
 	} else if htmlBody != "" {

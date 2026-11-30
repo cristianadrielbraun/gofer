@@ -19845,9 +19845,13 @@ function loadComposeSignatures(form, refresh) {
     .catch(function () { return null })
 }
 
-function composeSignatureHTML(sig, source, plain) {
+// composeSignatureHTML gives the signature's markup for a message in format:
+// its text in plain text, its HTML written as Markdown in Markdown, and its
+// HTML otherwise.
+function composeSignatureHTML(sig, source, format) {
   var html = ""
-  if (plain) html = _composePlainToHTML((sig && sig.text_body) || _composeHTMLText((sig && sig.html_body) || ""))
+  if (format === "plain") html = _composePlainToHTML((sig && sig.text_body) || _composeHTMLText((sig && sig.html_body) || ""))
+  else if (format === "markdown") html = _composePlainToHTML((sig && sig.html_body ? _composeHTMLMarkdown(sig.html_body) : "") || (sig && sig.text_body) || "")
   else html = sig && sig.html_body ? _sanitizeComposeHTML(sig.html_body, true) : _composePlainToHTML((sig && sig.text_body) || "")
   return '<div data-gofer-signature="' + source + '" data-signature-id="' + _escapeComposeHTML(sig.id || "") + '" data-signature-html="' + _escapeComposeHTML(html) + '">' + html + '</div>'
 }
@@ -19909,8 +19913,7 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
   var editor = form && form.querySelector("[data-compose-editor]")
   if (!editor || !sig) return false
   var existing = existingComposeSignature(editor)
-  var plain = composeFormat(form) === "plain"
-  var html = composeSignatureHTML(sig, source, plain)
+  var html = composeSignatureHTML(sig, source, composeFormat(form))
   if (existing) {
     if (source === "auto" && autoComposeSignatureWasEdited(existing)) return false
     if (source === "auto") {
@@ -19974,6 +19977,7 @@ function _composeDataURLFile(dataURL, name) {
 // Signatures can embed images as data: URLs, which many mail apps refuse to
 // show. Upload each one as an inline image so it is sent as a cid: part.
 function uploadComposeSignatureImages(form) {
+  if (composeFormat(form) === "markdown") return uploadComposeMarkdownImages(form)
   var editor = form && form.querySelector("[data-compose-editor]")
   var imgs = editor ? editor.querySelectorAll('img[src^="data:"]') : []
   Array.prototype.forEach.call(imgs, function (img, index) {
@@ -20006,6 +20010,35 @@ function uploadComposeSignatureImages(form) {
         changeComposeUploadCount(form, -1)
       })
       .catch(function (err) {
+        changeComposeUploadCount(form, -1, "failed")
+        composeUploadFailed(form, composeUploadErrorMessage("insert", file, err))
+      })
+  })
+}
+
+// uploadComposeMarkdownImages uploads the signature images a Markdown
+// message names but hasn't uploaded, under the Content-ID its lines give
+// them. Sending waits for them, as for any upload.
+function uploadComposeMarkdownImages(form) {
+  var editor = form && form.querySelector("[data-compose-editor]")
+  if (!editor) return
+  _composeMarkdownCIDs(_composePlainBody(editor)).forEach(function (cid) {
+    var pending = _composeMarkdownPendingImages[cid]
+    if (!pending || pending.uploading || _composeMarkdownImages[cid]) return
+    var file = _composeDataURLFile(pending.src, "signature-image")
+    if (!file || !validateComposeUploadFile(form, file)) return
+    pending.uploading = true
+    changeComposeUploadCount(form, 1)
+    uploadComposeAttachmentFile(file, null)
+      .then(function (att) {
+        if (!att.preview_url) throw new Error("That image type cannot be previewed inline")
+        _composeRememberMarkdownImage({ id: att.id || "", existing: false, content_id: cid, filename: att.filename || file.name, content_type: att.content_type || file.type, size: Number(att.size || file.size), preview_url: att.preview_url })
+        delete _composeMarkdownPendingImages[cid]
+        syncComposeEditor(editor)
+        changeComposeUploadCount(form, -1)
+      })
+      .catch(function (err) {
+        pending.uploading = false
         changeComposeUploadCount(form, -1, "failed")
         composeUploadFailed(form, composeUploadErrorMessage("insert", file, err))
       })
@@ -20928,7 +20961,8 @@ function syncComposeEditor(editor) {
   if (!form) return
   var plain = form.querySelector('textarea[name="body"]')
   var html = form.querySelector('textarea[name="html_body"]')
-  if (composeFormat(form) === "plain") {
+  if (composeWritesText(form)) {
+    // Markdown is sent as written; the server makes its HTML.
     if (plain) plain.value = _composePlainBody(editor)
     if (html) html.value = ""
   } else {
@@ -20939,25 +20973,47 @@ function syncComposeEditor(editor) {
 }
 
 // Plain text mode writes the message as text alone: the editor takes only
-// text, and sending or saving leaves out the HTML part.
+// text, and sending or saving leaves out the HTML part. Markdown mode writes
+// text too, which is sent together with the HTML it makes; its draft keeps
+// the text alone.
 function composeFormat(form) {
   var field = form && form.querySelector("[data-compose-format-field]")
-  return field && field.value === "plain" ? "plain" : "html"
+  return _composeKnownFormat(field && field.value) || "html"
+}
+
+function _composeKnownFormat(format) {
+  return format === "plain" || format === "markdown" || format === "html" ? format : ""
+}
+
+// composeWritesText says whether the form's editor takes text only, in
+// plain text or Markdown mode.
+function composeWritesText(form) {
+  return composeFormat(form) !== "html"
 }
 
 function composeDefaultFormat() {
-  return window.GoferSettings && GoferSettings.get("compose_format") === "plain" ? "plain" : "html"
+  return (window.GoferSettings && _composeKnownFormat(GoferSettings.get("compose_format"))) || "html"
+}
+
+// A draft saved with text alone reopens in Markdown when that is the format
+// the person writes in, and in plain text otherwise. The two keep the same
+// text, so switching between them loses nothing.
+function composeDefaultTextFormat() {
+  return composeDefaultFormat() === "markdown" ? "markdown" : "plain"
 }
 
 function _applyComposeFormat(form, format) {
   if (!form) return
-  var plain = format === "plain"
+  format = _composeKnownFormat(format) || "html"
+  var plain = format !== "html"
   var field = form.querySelector("[data-compose-format-field]")
-  if (field) field.value = plain ? "plain" : "html"
-  form.dataset.composeFormat = plain ? "plain" : "html"
+  if (field) field.value = format
+  form.dataset.composeFormat = format
+  _closeComposeMarkdownPreview(form)
   var editor = form.querySelector("[data-compose-editor]")
   if (editor) {
     editor.toggleAttribute("data-compose-plain-mode", plain)
+    editor.toggleAttribute("data-compose-markdown-mode", format === "markdown")
     editor.setAttribute("contenteditable", plain ? "plaintext-only" : "true")
     // A browser without plaintext-only would stop editing; it keeps the rich
     // editor, and paste, drop and the shortcuts still keep to plain text.
@@ -21056,6 +21112,307 @@ function _composePlainBody(editor) {
   return _composeNodeText(editor).replace(/^\n+/, "").replace(/\s+$/, "")
 }
 
+// Markdown mode puts an image in the message as an ![name](cid:…) line,
+// which sends it with the message. _composeMarkdownImages knows the
+// uploaded image for each Content-ID; _composeMarkdownPendingImages holds a
+// signature's own images, saved in it as data: addresses, until they are
+// uploaded under the Content-ID their line names (uploadComposeMarkdownImages).
+var _composeMarkdownImages = {}
+var _composeMarkdownPendingImages = {}
+var _composeMarkdownDataImageCIDs = {}
+
+function _composeMarkdownImageRef(alt, cid) {
+  return "![" + _composeMarkdownText(String(alt || "").replace(/\s+/g, " ").trim()) + "](cid:" + cid + ")"
+}
+
+// _composeMarkdownCIDs lists the Content-IDs the text's image lines name,
+// each once.
+function _composeMarkdownCIDs(text) {
+  var seen = {}
+  var cids = []
+  String(text || "").replace(/!\[(?:\\.|[^\]\\])*\]\(cid:([^)\s]+)\)/g, function (match, cid) {
+    if (!seen[cid]) cids.push(cid)
+    seen[cid] = true
+    return match
+  })
+  return cids
+}
+
+// _composeInlineImageFromElement reads an image the editor sends with the
+// message, as compose's forms keep inline images.
+function _composeInlineImageFromElement(img) {
+  var existing = img.getAttribute("data-existing-attachment-id") || ""
+  return {
+    id: img.getAttribute("data-attachment-id") || existing,
+    existing: !!existing,
+    content_id: img.getAttribute("data-content-id") || "",
+    filename: img.getAttribute("data-filename") || img.getAttribute("alt") || "image",
+    content_type: img.getAttribute("data-content-type") || "image/png",
+    size: Number(img.getAttribute("data-size") || 0),
+    preview_url: img.getAttribute("data-preview-url") || img.getAttribute("src") || ""
+  }
+}
+
+function _composeRememberMarkdownImage(att) {
+  if (att && att.id && att.content_id) _composeMarkdownImages[att.content_id] = att
+}
+
+// _composeMarkdownDataImageCID gives a signature's data: image the
+// Content-ID it is sent under. The same image keeps its Content-ID, so a
+// signature put in again is not uploaded again.
+function _composeMarkdownDataImageCID(src, alt) {
+  var cid = _composeMarkdownDataImageCIDs[src]
+  if (!cid) {
+    cid = "signature-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + "@gofer"
+    _composeMarkdownDataImageCIDs[src] = cid
+    _composeMarkdownPendingImages[cid] = { src: src, alt: alt || "" }
+  }
+  return cid
+}
+
+// _composeStripMarkdownImages takes the image lines out of text that turns
+// plain text, whose images are attachments.
+function _composeStripMarkdownImages(text) {
+  return String(text || "").replace(/[ \t]*!\[(?:\\.|[^\]\\])*\]\(cid:[^)\s]+\)[ \t]*\n?/g, "")
+}
+
+// _composeMarkdownText keeps text as text in Markdown: a backslash goes
+// before the marks Markdown would act on. An underscore inside a word marks
+// nothing, so only one at a word's edge gets one; at the start of a line,
+// so do what would start a heading, quote or list.
+function _composeMarkdownText(text, lineStart) {
+  var out = String(text || "")
+    .replace(/([\\`*\[\]<~])/g, "\\$1")
+    .replace(/(^|[^0-9A-Za-z])_|_(?=[^0-9A-Za-z]|$)/g, function (match, before) { return (before === undefined ? "" : before) + "\\_" })
+  if (!lineStart) return out
+  return out
+    .replace(/^(\s*)([#>+-])(?=\s|$)/, "$1\\$2")
+    .replace(/^(\s*\d+)([.)])(?=\s|$)/, "$1\\$2")
+    .replace(/^(\s*)(-+|=+)(\s*)$/, "$1\\$2$3")
+}
+
+// _composeMarkdownWrap puts marks around text, outside its spaces, as
+// "** bold**" would mark nothing.
+function _composeMarkdownWrap(text, open, close) {
+  var parts = String(text || "").match(/^(\s*)([\s\S]*?)(\s*)$/)
+  if (!parts[2]) return text
+  return parts[1] + open + parts[2] + (close === undefined ? open : close) + parts[3]
+}
+
+// _composeMarkdownCode puts code in a fence longer than any run of
+// backticks in it.
+function _composeMarkdownFence(code, min) {
+  var longest = 0
+  String(code).replace(/`+/g, function (run) { longest = Math.max(longest, run.length); return run })
+  return new Array(Math.max(min, longest + 1) + 1).join("`")
+}
+
+function _composeMarkdownURL(href) {
+  return String(href).replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29")
+}
+
+var _COMPOSE_MARKDOWN_BLOCK = /^(BLOCKQUOTE|H[1-6]|HR|OL|PRE|TABLE|UL)$/
+
+// _composeNodeMarkdown writes compose markup as Markdown: bold, italics,
+// strikethrough, code, links, headings, quotes, lists and tables keep their
+// marks, underlines stay as HTML, and text is escaped so it reads as typed.
+// Colors, sizes and alignment are left out. Like _composeNodeText it reads
+// the markup, and with signatureMark leaves the signature out and puts the
+// mark in its place.
+function _composeNodeMarkdown(node, signatureMark, inList) {
+  var out = ""
+  var ordinal = 0
+  var start = node.tagName === "OL" ? (parseInt(node.getAttribute("start"), 10) || 1) : 1
+  function atLineStart() {
+    return !out || out.charAt(out.length - 1) === "\n"
+  }
+  function lineBreak() {
+    if (!atLineStart()) out += "\n"
+  }
+  // Lists, quotes, headings, tables and code need an empty line around
+  // them, or the next line would join them.
+  function blankLine() {
+    lineBreak()
+    if (out && !/\n\n$/.test(out)) out += "\n"
+  }
+  for (var child = node.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      // Line breaks in markup are spaces, as the browser shows them.
+      var text = child.nodeValue.replace(/ /g, " ").replace(/[ \t\r\n]+/g, " ")
+      if (atLineStart()) text = text.replace(/^ +/, "")
+      out += _composeMarkdownText(text, atLineStart())
+      continue
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) continue
+    var tag = child.tagName
+    if (tag === "BR") {
+      out += "\n"
+      continue
+    }
+    if (/^(STYLE|SCRIPT|TEMPLATE|HEAD|TITLE|META|LINK)$/.test(tag)) continue
+    if (signatureMark && child.hasAttribute("data-gofer-signature")) {
+      blankLine()
+      out += signatureMark + "\n\n"
+      continue
+    }
+    if (tag === "IMG") {
+      // A saved signature keeps a web image's address in data-remote-src.
+      var src = child.getAttribute("src") || child.getAttribute("data-remote-src") || ""
+      var alt = child.getAttribute("alt") || ""
+      if (child.hasAttribute("data-compose-inline-image")) {
+        // An image sent with the message stays, by its Content-ID. A quoted
+        // one is left out, as in plain text.
+        var att = _composeInlineImageFromElement(child)
+        if (!child.hasAttribute("data-compose-inline-quoted") && att.id && att.content_id) {
+          _composeRememberMarkdownImage(att)
+          out += _composeMarkdownImageRef(alt || att.filename, att.content_id)
+        }
+      } else if (/^data:image\//i.test(src)) {
+        out += _composeMarkdownImageRef(alt, _composeMarkdownDataImageCID(src, alt))
+      } else if (/^cid:/i.test(src)) {
+        out += _composeMarkdownImageRef(alt, src.slice(4))
+      } else if (/^https?:/i.test(src) && !child.hasAttribute("data-compose-remote-src")) {
+        out += "![" + _composeMarkdownText(alt.replace(/\s+/g, " ")) + "](" + _composeMarkdownURL(src) + ")"
+      }
+      continue
+    }
+    if (tag === "CODE" && !child.closest("pre")) {
+      var code = child.textContent.replace(/\s+/g, " ")
+      if (!code.trim()) continue
+      var ticks = _composeMarkdownFence(code, 1)
+      var pad = /^`|`$/.test(code) ? " " : ""
+      out += ticks + pad + code + pad + ticks
+      continue
+    }
+    if (tag === "PRE") {
+      var block = child.textContent.replace(/\n$/, "")
+      var fence = _composeMarkdownFence(block, 3)
+      blankLine()
+      out += fence + "\n" + block + "\n" + fence + "\n\n"
+      continue
+    }
+    if (tag === "TABLE") {
+      blankLine()
+      out += _composeTableMarkdown(child) + "\n"
+      continue
+    }
+    var inner = _composeNodeMarkdown(child, signatureMark, inList || tag === "LI")
+    if (tag === "A") {
+      var href = child.getAttribute("href") || ""
+      var address = href.replace(/^mailto:/i, "")
+      var label = inner.trim()
+      if (!href || /^(javascript|data):/i.test(href)) {
+        out += inner
+      } else if (!label) {
+        out += "<" + address + ">"
+      } else if (label === href || label === _composeMarkdownText(href) || label === _composeMarkdownText(address)) {
+        // A web or mail address is a link in Markdown as it is.
+        out += inner
+      } else {
+        out += _composeMarkdownWrap(inner, "[", "](" + _composeMarkdownURL(href) + ")")
+      }
+      continue
+    }
+    if (tag === "B" || tag === "STRONG") {
+      out += _composeMarkdownWrap(inner, "**")
+      continue
+    }
+    if (tag === "I" || tag === "EM") {
+      out += _composeMarkdownWrap(inner, "*")
+      continue
+    }
+    if (tag === "S" || tag === "STRIKE" || tag === "DEL") {
+      out += _composeMarkdownWrap(inner, "~~")
+      continue
+    }
+    if (tag === "U" || tag === "INS") {
+      out += _composeMarkdownWrap(inner, "<u>", "</u>")
+      continue
+    }
+    if (!_COMPOSE_TEXT_BLOCK.test(tag)) {
+      out += inner
+      continue
+    }
+    var spaced = _COMPOSE_MARKDOWN_BLOCK.test(tag) && !(inList && (tag === "UL" || tag === "OL"))
+    if (spaced) blankLine()
+    else lineBreak()
+    // A block's own last line break is the one after it; an empty line
+    // keeps its break.
+    if (/[^\n]\n$/.test(inner)) inner = inner.slice(0, -1)
+    if (tag === "HR") {
+      inner = "---"
+    } else if (/^H[1-6]$/.test(tag)) {
+      inner = inner.replace(/\s*\n\s*/g, " ").trim()
+      inner = inner ? new Array(Number(tag.charAt(1)) + 1).join("#") + " " + inner : ""
+    } else if (tag === "BLOCKQUOTE" && /border\s*:\s*none/i.test(child.getAttribute("style") || "")) {
+      // An indent, which Markdown hasn't got: the text stays as it is.
+      inner = inner.replace(/\n+$/, "")
+    } else if (tag === "BLOCKQUOTE") {
+      inner = inner.replace(/\n+$/, "").split("\n").map(function (line) {
+        if (!line) return ">"
+        return line.charAt(0) === ">" ? ">" + line : "> " + line
+      }).join("\n")
+    } else if (tag === "LI") {
+      var marker = node.tagName === "OL" ? (start + ordinal) + ". " : "- "
+      ordinal++
+      inner = marker + inner.replace(/^\n+/, "").replace(/\n+$/, "").split("\n").join("\n" + new Array(marker.length + 1).join(" "))
+    } else if (tag === "UL" || tag === "OL") {
+      inner = inner.replace(/\n+$/, "")
+    } else if (tag === "P") {
+      spaced = true
+    }
+    out += inner
+    if (spaced) blankLine()
+    else lineBreak()
+  }
+  return out
+}
+
+// _composeTableMarkdown writes a table as Markdown's: its first row is the
+// header, and a cell keeps its text on one line.
+function _composeTableMarkdown(table) {
+  var rows = Array.prototype.filter.call(table.querySelectorAll("tr"), function (row) { return row.closest("table") === table })
+  var lines = rows.map(function (row) {
+    return Array.prototype.filter.call(row.children, function (cell) { return cell.tagName === "TD" || cell.tagName === "TH" }).map(function (cell) {
+      return _composeNodeMarkdown(cell).replace(/\s*\n\s*/g, " ").trim().replace(/\|/g, "\\|")
+    })
+  })
+  var columns = lines.reduce(function (most, cells) { return Math.max(most, cells.length) }, 0)
+  if (!columns) return ""
+  var text = lines.map(function (cells) {
+    while (cells.length < columns) cells.push("")
+    return "| " + cells.join(" | ") + " |"
+  })
+  text.splice(1, 0, "|" + new Array(columns + 1).join(" --- |"))
+  return text.join("\n") + "\n"
+}
+
+function _composeHTMLMarkdown(html) {
+  if (!html) return ""
+  var template = document.createElement("template")
+  template.innerHTML = html
+  return _composeMarkdownTidy(_composeNodeMarkdown(template.content))
+}
+
+// _composeMarkdownTidy keeps one empty line where several were: Markdown
+// shows no more than one.
+function _composeMarkdownTidy(text) {
+  return String(text || "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "").replace(/\s+$/, "")
+}
+
+// _composeEditorLosesMarkdownFormatting says whether Markdown would drop
+// something: colors, sizes, alignment, indents or images sent with the
+// message. A signature nobody edited comes back from the saved signature.
+function _composeEditorLosesMarkdownFormatting(editor) {
+  var clone = editor.cloneNode(true)
+  var signature = clone.querySelector("[data-gofer-signature]")
+  if (signature && signature.getAttribute("data-signature-html") === signature.innerHTML) signature.remove()
+  var tableParts = /^(TABLE|TBODY|THEAD|TFOOT|TR|TD|TH)$/
+  var styled = Array.prototype.some.call(clone.querySelectorAll("[style],[align]"), function (el) { return !tableParts.test(el.tagName) })
+  // Images sent with the message stay; quoted ones are left out.
+  return styled || !!clone.querySelector("font,mark,sub,sup,img:not([src^='http']):not([data-compose-inline-image]),img[data-compose-inline-quoted],img[data-compose-remote-src]")
+}
+
 // _composeEditorLosesFormatting says whether plain text would drop
 // something: formatting, links or images. A signature nobody edited comes
 // back in its own plain text version, so it loses nothing.
@@ -21064,6 +21421,10 @@ function _composeEditorLosesFormatting(editor) {
   var signature = clone.querySelector("[data-gofer-signature]")
   if (signature && signature.getAttribute("data-signature-html") === signature.innerHTML) signature.remove()
   return !!clone.querySelector("b,strong,i,em,u,s,strike,del,ins,mark,sub,sup,font,ul,ol,a[href],img,pre,code,h1,h2,h3,h4,h5,h6,table,hr,[style]")
+}
+
+function _composeSignatureUnedited(node) {
+  return node.getAttribute("data-signature-html") === node.innerHTML
 }
 
 function _composeCachedSignature(form, id) {
@@ -21078,16 +21439,35 @@ function _composeCachedSignature(form, id) {
 
 // _composeSignatureInFormat gives the signature's markup for the other
 // format: an unedited one is rendered again from the saved signature,
-// an edited one keeps its text.
-function _composeSignatureInFormat(form, node, format) {
+// an edited one keeps its text, written as Markdown when HTML turns
+// Markdown. renderedHTML is an edited Markdown signature as HTML, which the
+// server renders (_switchComposeMarkdownToHTML).
+function _composeSignatureInFormat(form, node, format, renderedHTML) {
   var source = node.getAttribute("data-gofer-signature") || "manual"
   var id = node.getAttribute("data-signature-id") || ""
-  var unedited = node.getAttribute("data-signature-html") === node.innerHTML
+  var unedited = _composeSignatureUnedited(node)
   var sig = unedited ? _composeCachedSignature(form, id) : null
-  if (sig) return composeSignatureHTML(sig, source, format === "plain")
-  var inner = _composePlainToHTML(_composeNodeText(node).replace(/\s+$/, ""))
+  if (sig) return composeSignatureHTML(sig, source, format)
+  var text = format === "markdown" && composeFormat(form) === "html" ? _composeMarkdownTidy(_composeNodeMarkdown(node)) : _composeNodeText(node)
+  if (format === "plain") text = _composeStripMarkdownImages(text)
+  var inner = renderedHTML !== undefined ? renderedHTML : _composePlainToHTML(text.replace(/\s+$/, ""))
   var saved = unedited ? inner : (node.getAttribute("data-signature-html") || "")
   return '<div data-gofer-signature="' + _escapeComposeHTML(source) + '" data-signature-id="' + _escapeComposeHTML(id) + '" data-signature-html="' + _escapeComposeHTML(saved) + '">' + inner + '</div>'
+}
+
+// _composeMarkdownImagesToAttachments attaches the images a Markdown
+// message names when it turns plain text. text has the signature's mark in
+// its place, so the signature's images are left out.
+function _composeMarkdownImagesToAttachments(form, text) {
+  var have = {}
+  readComposeAttachments(form).forEach(function (att) { have[(att.existing ? "existing:" : "new:") + att.id] = true })
+  _composeMarkdownCIDs(text).forEach(function (cid) {
+    var att = _composeMarkdownImages[cid]
+    var key = att && (att.existing ? "existing:" : "new:") + att.id
+    if (!att || have[key]) return
+    have[key] = true
+    addComposeAttachment(form, { id: att.id, existing: att.existing, filename: att.filename, content_type: att.content_type, size: att.size, preview_url: att.preview_url })
+  })
 }
 
 // Images the user inserted stay with the message as attachments when it
@@ -21115,19 +21495,36 @@ function _composeInlineImagesToAttachments(form, editor) {
   }
 }
 
+// _switchComposeFormat rewrites the message for format. HTML becomes text
+// for plain text and Markdown for Markdown; plain text and Markdown keep the
+// text as it is, and become HTML line by line. Markdown becomes HTML as the
+// server renders it, in _switchComposeMarkdownToHTML.
 function _switchComposeFormat(form, format) {
   var editor = form && form.querySelector("[data-compose-editor]")
   if (!editor) return
+  var from = composeFormat(form)
   var mark = "\u0000gofer-signature\u0000"
   var signature = existingComposeSignature(editor)
   var signatureHTML = signature ? _composeSignatureInFormat(form, signature, format) : ""
-  if (format === "plain") _composeInlineImagesToAttachments(form, editor)
-  var parts = _composeNodeText(editor, signature ? mark : "").split(mark + "\n")
+  // Images go with the message in Markdown too; plain text attaches them.
+  if (from === "html" && format === "plain") _composeInlineImagesToAttachments(form, editor)
+  var text = from === "html" && format === "markdown"
+    ? _composeNodeMarkdown(editor, signature ? mark : "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "")
+    : _composeNodeText(editor, signature ? mark : "")
+  if (from === "markdown" && format === "plain") {
+    _composeMarkdownImagesToAttachments(form, text)
+    text = _composeStripMarkdownImages(text)
+  }
+  var parts = text.split(mark + "\n")
   var html = _composePlainToHTML(parts[0])
-  if (signature) html += signatureHTML + _composePlainToHTML(parts.slice(1).join(""))
+  if (signature) html += signatureHTML + _composePlainToHTML(parts.slice(1).join("").replace(format === "markdown" ? /^\n+/ : /^$/, ""))
   _applyComposeFormat(form, format)
   editor.innerHTML = html
-  if (format === "html") uploadComposeSignatureImages(form)
+  _finishComposeFormatSwitch(form, editor, format)
+}
+
+function _finishComposeFormatSwitch(form, editor, format) {
+  if (format !== "plain") uploadComposeSignatureImages(form)
   syncComposeEditor(editor)
   syncComposeRemoteImagesNotice(form)
   _markComposeDirty(form)
@@ -21135,26 +21532,135 @@ function _switchComposeFormat(form, format) {
   updateComposeToolbar(editor)
 }
 
-function toggleComposeFormat(el) {
+// _renderComposeMarkdown asks the server for the HTML that text makes when
+// sent, so the preview and the switch to HTML show what recipients get.
+function _renderComposeMarkdown(text) {
+  var params = new URLSearchParams()
+  params.set("body", text || "")
+  return fetch("/compose/markdown", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: params.toString()
+  }).then(function (r) {
+    return r.json().catch(function () { return {} }).then(function (data) {
+      if (!r.ok) throw new Error(data.error || goferT("js.compose.markdown.render_failed"))
+      // The line breaks between the server's tags would be text in the editor.
+      return String(data.html || "").replace(/(<br\s*\/?>)\n/gi, "$1").replace(/>\n+</g, "><").replace(/\n+$/, "")
+    })
+  })
+}
+
+function _showComposeMarkdownError(err) {
+  showGoferToast({ title: goferT("js.compose.markdown.render_failed"), description: err && err.message && err.message !== goferT("js.compose.markdown.render_failed") ? err.message : "", variant: "error", icon: "error", duration: 6000, dismissible: true })
+}
+
+// _switchComposeMarkdownToHTML turns the Markdown into the HTML it makes.
+// The editor takes no typing until it comes back, so nothing typed is lost.
+function _switchComposeMarkdownToHTML(form) {
+  var editor = form && form.querySelector("[data-compose-editor]")
+  if (!editor || form.dataset.composeFormatSwitching === "true") return
+  // A word Markdown leaves alone, as a paragraph of its own.
+  var mark = "GoferSignature" + Date.now()
+  var signature = existingComposeSignature(editor)
+  // A signature as it was saved comes back as saved; one edited here is
+  // Markdown too.
+  var saved = signature && _composeSignatureUnedited(signature) && _composeCachedSignature(form, signature.getAttribute("data-signature-id") || "")
+  var signatureText = signature && !saved ? _composeNodeText(signature).replace(/\s+$/, "") : ""
+  var text = _composeNodeText(editor, signature ? mark : "").replace(mark + "\n", "\n\n" + mark + "\n\n")
+  form.dataset.composeFormatSwitching = "true"
+  editor.setAttribute("contenteditable", "false")
+  updateComposeSendState(form)
+  Promise.all([_renderComposeMarkdown(text), signatureText ? _renderComposeMarkdown(signatureText) : ""]).then(function (rendered) {
+    var html = rendered[0]
+    // Image lines become the editor's images of the same uploads.
+    var images = readComposeInlineImages(form)
+    var toEditor = function (part) { return _sanitizeComposeHTML(_composeHTMLForEditor(part, images)) }
+    var signatureHTML = signature ? _composeSignatureInFormat(form, signature, "html", saved ? undefined : toEditor(rendered[1])) : ""
+    var parts = html.split("<p>" + mark + "</p>")
+    if (signature && parts.length < 2) parts.push("")
+    _applyComposeFormat(form, "html")
+    editor.innerHTML = toEditor(parts[0]) + (signature ? signatureHTML + toEditor(parts.slice(1).join("")) : "")
+    _finishComposeFormatSwitch(form, editor, "html")
+  }).catch(function (err) {
+    _applyComposeFormat(form, "markdown")
+    _showComposeMarkdownError(err)
+  }).then(function () {
+    delete form.dataset.composeFormatSwitching
+    updateComposeSendState(form)
+  })
+}
+
+// setComposeFormat switches the message to the format picked in the format
+// menu. What a switch would drop is named first, in a dialog.
+function setComposeFormat(el, format) {
   var form = _composeFormFrom(el)
   var editor = form && form.querySelector("[data-compose-editor]")
-  if (!editor || _composePendingUploads(form) > 0) return
-  if (composeFormat(form) === "plain") {
-    _switchComposeFormat(form, "html")
+  format = _composeKnownFormat(format)
+  if (!editor || !format || _composePendingUploads(form) > 0 || form.dataset.composeFormatSwitching === "true") return
+  var from = composeFormat(form)
+  if (from === format) return
+  if (from === "markdown" && format === "html") {
+    _switchComposeMarkdownToHTML(form)
     return
   }
-  if (!_composeEditorLosesFormatting(editor)) {
-    _switchComposeFormat(form, "plain")
+  var loses = from === "html" && (format === "plain" ? _composeEditorLosesFormatting(editor) : _composeEditorLosesMarkdownFormatting(editor))
+  if (!loses) {
+    _switchComposeFormat(form, format)
     return
   }
+  var key = format === "plain" ? "js.compose.plain" : "js.compose.markdown"
   window.goferConfirm({
-    title: goferT("js.compose.plain.title"),
-    message: goferT("js.compose.plain.message"),
-    confirmLabel: goferT("js.compose.plain.confirm"),
-    cancelLabel: goferT("js.compose.plain.cancel"),
+    title: goferT(key + ".title"),
+    message: goferT(key + ".message"),
+    confirmLabel: goferT(key + ".confirm"),
+    cancelLabel: goferT(key + ".cancel"),
   }).then(function (ok) {
-    if (ok) _switchComposeFormat(form, "plain")
+    if (ok) _switchComposeFormat(form, format)
   })
+}
+
+// toggleComposeMarkdownPreview shows the message as it will be sent, in
+// place of the Markdown, or goes back to writing.
+function toggleComposeMarkdownPreview(el) {
+  var form = _composeFormFrom(el)
+  var editor = form && form.querySelector("[data-compose-editor]")
+  var preview = form && form.querySelector("[data-compose-markdown-preview]")
+  if (!editor || !preview || composeFormat(form) !== "markdown") return
+  if (!preview.hidden) {
+    _closeComposeMarkdownPreview(form)
+    editor.focus()
+    return
+  }
+  var token = String(Date.now())
+  form.dataset.composeMarkdownPreview = token
+  _renderComposeMarkdown(_composePlainBody(editor)).then(function (html) {
+    // Writing went on, or the format changed, while it rendered.
+    if (form.dataset.composeMarkdownPreview !== token || composeFormat(form) !== "markdown") return
+    preview.innerHTML = _sanitizeComposeHTML(_composeHTMLForEditor(html, readComposeInlineImages(form)))
+    preview.hidden = false
+    editor.hidden = true
+    _setComposeMarkdownPreviewPressed(form, true)
+  }).catch(function (err) {
+    if (form.dataset.composeMarkdownPreview === token) delete form.dataset.composeMarkdownPreview
+    _showComposeMarkdownError(err)
+  })
+}
+
+function _closeComposeMarkdownPreview(form) {
+  var preview = form && form.querySelector("[data-compose-markdown-preview]")
+  var editor = form && form.querySelector("[data-compose-editor]")
+  if (form) delete form.dataset.composeMarkdownPreview
+  if (preview) {
+    preview.hidden = true
+    preview.innerHTML = ""
+  }
+  if (editor) editor.hidden = false
+  _setComposeMarkdownPreviewPressed(form, false)
+}
+
+function _setComposeMarkdownPreviewPressed(form, pressed) {
+  var button = form && form.querySelector("[data-compose-markdown-preview-toggle]")
+  if (button) button.setAttribute("aria-pressed", pressed ? "true" : "false")
 }
 
 // A toolbar marked data-toolbar-arrows is one Tab stop, as in the ARIA
@@ -21310,8 +21816,10 @@ function _setComposeEditorValue(form, plain, html, inlineImages) {
   var htmlField = form.querySelector('textarea[name="html_body"]')
   hideComposeLinkToolbar()
   hideComposeTableToolbar()
-  var plainMode = composeFormat(form) === "plain"
-  if (plainMode && !plain && html) plain = _composeHTMLText(html)
+  var format = composeFormat(form)
+  var plainMode = format !== "html"
+  ;(inlineImages || []).forEach(_composeRememberMarkdownImage)
+  if (plainMode && !plain && html) plain = format === "markdown" ? _composeHTMLMarkdown(html) : _composeHTMLText(html)
   if (plainField) plainField.value = plain || ""
   if (htmlField) htmlField.value = plainMode ? "" : (html || "")
   if (editor) {
@@ -21566,8 +22074,9 @@ function handleComposePaste(event) {
   event.preventDefault()
   var html = clipboard.getData("text/html")
   var text = clipboard.getData("text/plain")
-  if (composeFormat(_composeFormFrom(editor)) === "plain") {
-    document.execCommand("insertText", false, text || _composeHTMLText(html))
+  if (composeWritesText(_composeFormFrom(editor))) {
+    var markdown = composeFormat(_composeFormFrom(editor)) === "markdown"
+    document.execCommand("insertText", false, text || (markdown ? _composeHTMLMarkdown(html) : _composeHTMLText(html)))
   } else {
     document.execCommand("insertHTML", false, html ? _sanitizeComposeHTML(html) : _composePlainToHTML(text))
   }
@@ -21590,7 +22099,7 @@ document.addEventListener("keydown", function (event) {
     }
   }
   // Tab and Shift+Tab nest list items; elsewhere Tab still leaves the editor.
-  if (editor && event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && composeFormat(form) !== "plain") {
+  if (editor && event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && !composeWritesText(form)) {
     var tabSelection = window.getSelection && window.getSelection()
     var anchor = tabSelection && tabSelection.anchorNode
     var item = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor : anchor.parentElement)
@@ -21609,9 +22118,9 @@ document.addEventListener("keydown", function (event) {
   }
   if (!editor || (!event.ctrlKey && !event.metaKey)) return
   var key = event.key.toLowerCase()
-  if (composeFormat(form) === "plain") {
-    // Plain text has no formatting; the keys do nothing rather than the
-    // browser's own action.
+  if (composeWritesText(form)) {
+    // Plain text and Markdown have no formatting; the keys do nothing
+    // rather than the browser's own action.
     if (key === "b" || key === "i" || key === "u" || key === "k") event.preventDefault()
     return
   }
@@ -21811,7 +22320,7 @@ function updateComposeSendState(form) {
   // Switching format while an image uploads would lose it.
   var formatToggle = form.querySelector("[data-compose-format-toggle]")
   if (formatToggle) {
-    formatToggle.disabled = disabled
+    formatToggle.disabled = disabled || form.dataset.composeFormatSwitching === "true"
     syncToolbarTabStop(formatToggle.closest("[data-toolbar-arrows]"))
   }
   var root = _composeRootForForm(form)
@@ -22408,6 +22917,13 @@ function insertComposeInlineImage(form, att) {
   if (!editor) return
   editor.focus()
   _restoreComposeSelection(editor)
+  if (composeFormat(form) === "markdown") {
+    var cid = att.content_id || composeInlineContentID(att)
+    _composeRememberMarkdownImage({ id: att.id || "", existing: !!att.existing, content_id: cid, filename: att.filename || "image", content_type: att.content_type || "image/png", size: Number(att.size || 0), preview_url: att.preview_url || "" })
+    document.execCommand("insertText", false, _composeMarkdownImageRef(att.filename || goferT("js.compose.image.inline"), cid))
+    syncComposeEditor(editor)
+    return
+  }
 
   var img = document.createElement("img")
   img.src = att.preview_url
@@ -22710,7 +23226,7 @@ function syncComposeLinkToolbar() {
   var node = selection && selection.rangeCount ? selection.anchorNode : null
   var el = node && (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)
   var editor = el && el.closest ? el.closest("[data-compose-editor]") : null
-  var link = editor && composeFormat(_composeFormFrom(editor)) !== "plain" ? _composeLinkAtSelection(editor) : null
+  var link = editor && !composeWritesText(_composeFormFrom(editor)) ? _composeLinkAtSelection(editor) : null
   if (link) {
     if (link !== _selectedComposeLink) selectComposeLink(link)
     else positionComposeLinkToolbar()
@@ -22913,7 +23429,7 @@ function syncComposeTableToolbar() {
   var node = selection && selection.rangeCount ? selection.anchorNode : null
   var el = node && (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)
   var editor = el && el.closest ? el.closest("[data-compose-editor]") : null
-  var plain = !editor || composeFormat(_composeFormFrom(editor)) === "plain"
+  var plain = !editor || composeWritesText(_composeFormFrom(editor))
   // On a link in a cell, the link's bar shows instead.
   var cell = !plain && !_composeLinkAtSelection(editor) ? _composeCellAtSelection(editor) : null
   if (!cell) {
@@ -23348,6 +23864,12 @@ function readComposeAttachments(form) {
 }
 
 function readComposeInlineImages(form) {
+  // Markdown sends the uploaded images its image lines name.
+  if (composeFormat(form) === "markdown") {
+    return _composeMarkdownCIDs(_composePlainBody(form.querySelector("[data-compose-editor]"))).map(function (cid) {
+      return _composeMarkdownImages[cid]
+    }).filter(Boolean)
+  }
   var imgs = form ? form.querySelectorAll("[data-compose-editor] img[data-compose-inline-image]") : []
   var inlineImages = []
   var seen = {}
@@ -23390,6 +23912,11 @@ function syncComposeInlineImageInputs(form) {
   }
 }
 
+function _composeDraftHasMarkdownImages(draft) {
+  var cids = _composeMarkdownCIDs(draft.body || "")
+  return (draft.inline_images || []).some(function (att) { return cids.indexOf(att.content_id) >= 0 })
+}
+
 function _composeValsFromDraft(draft) {
   var oneTime = draft.one_time_from || null
   return {
@@ -23406,8 +23933,10 @@ function _composeValsFromDraft(draft) {
     subject: draft.subject || "",
     body: draft.body || "",
     html_body: draft.html_body || "",
-    // A draft keeps its format: one saved with text alone reopens as plain text.
-    compose_format: String(draft.html_body || "").trim() ? "html" : (String(draft.body || "").trim() ? "plain" : ""),
+    // A draft keeps its format: one saved with text alone reopens as text
+    // (composeDefaultTextFormat), and one whose text names its inline
+    // images as Markdown, which sends them.
+    compose_format: String(draft.html_body || "").trim() ? "html" : (String(draft.body || "").trim() ? (_composeDraftHasMarkdownImages(draft) ? "markdown" : composeDefaultTextFormat()) : ""),
     compose_mode: draft.compose_mode || "new",
     in_reply_to: draft.in_reply_to || "",
     references: draft.references || "",
@@ -24319,7 +24848,7 @@ function composeValuesFromSource(source, mode) {
     body: "",
     html_body: "",
     // Plain text messages get plain text replies and forwards.
-    compose_format: composeDefaultFormat() === "plain" || (!String(source.html_body || "").trim() && String(source.body || "").trim()) ? "plain" : "html",
+    compose_format: !String(source.html_body || "").trim() && String(source.body || "").trim() ? "plain" : composeDefaultFormat(),
     compose_mode: mode === "forward" ? "forward" : "reply",
     in_reply_to: "",
     references: "",
@@ -27231,7 +27760,7 @@ function _writeComposeFormValues(form, vals, prefix) {
   }
   if (vals.account_id) syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", vals.account_id, vals.identity_id)
   syncComposeOneTimeFrom(form)
-  _applyComposeFormat(form, vals.compose_format === "plain" || vals.compose_format === "html" ? vals.compose_format : composeDefaultFormat())
+  _applyComposeFormat(form, _composeKnownFormat(vals.compose_format) || composeDefaultFormat())
   _setComposeEditorValue(form, vals.body || "", vals.html_body || "", vals.inline_images || [])
   renderComposeAttachments(form, vals.attachments || [])
   form.dataset.composeUploadsPending = "0"

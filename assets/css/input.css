@@ -1130,11 +1130,27 @@
   list-style: square;
 }
 
-/* Plain text mode: the editor takes text only, keeps the spaces and line
-   breaks as typed, and the formatting tools hide. */
+/* Plain text and Markdown mode: the editor takes text only, keeps the
+   spaces and line breaks as typed, and the formatting tools hide. */
 [data-compose-format="plain"] [data-compose-rich-only],
-[data-compose-format="plain"] .compose-attachment-actions {
+[data-compose-format="plain"] .compose-attachment-actions,
+[data-compose-format="markdown"] [data-compose-rich-only],
+[data-compose-format="markdown"] .compose-attachment-actions {
   display: none;
+}
+
+/* The image button is for HTML and Markdown; plain text has no images. */
+[data-compose-format="plain"] [data-compose-not-plain] {
+  display: none;
+}
+
+/* Markdown's Preview button shows in Markdown mode only. */
+[data-compose-markdown-only] {
+  display: none;
+}
+
+[data-compose-format="markdown"] [data-compose-markdown-only] {
+  display: contents;
 }
 
 /* The toolbar's parts keep their size; a lack of room folds them into the
@@ -1148,19 +1164,48 @@
   display: none;
 }
 
-/* The format button names the format it switches to. */
-[data-compose-format-to-html],
-[data-compose-format="plain"] [data-compose-format-to-plain] {
+/* The format menu's button names the current format, and its menu checks
+   it. A form not yet set up is in HTML. */
+[data-compose-format-label] {
   display: none;
 }
 
-[data-compose-format="plain"] [data-compose-format-to-html] {
+[data-compose-format-label="html"],
+[data-compose-format="plain"] [data-compose-format-label="plain"],
+[data-compose-format="markdown"] [data-compose-format-label="markdown"] {
   display: contents;
+}
+
+[data-compose-format="plain"] [data-compose-format-label="html"],
+[data-compose-format="markdown"] [data-compose-format-label="html"] {
+  display: none;
+}
+
+[data-compose-format-check] {
+  display: flex;
+  visibility: hidden;
+}
+
+[data-compose-format-check="html"],
+[data-compose-format="plain"] [data-compose-format-check="plain"],
+[data-compose-format="markdown"] [data-compose-format-check="markdown"] {
+  visibility: visible;
+}
+
+[data-compose-format="plain"] [data-compose-format-check="html"],
+[data-compose-format="markdown"] [data-compose-format-check="html"] {
+  visibility: hidden;
 }
 
 .compose-rich-editor[data-compose-plain-mode] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Markdown is written in the theme's monospace font, so its marks and
+   table columns line up. */
+.compose-rich-editor[data-compose-markdown-mode] {
+  font-family: var(--font-mono);
 }
 
 /* A link in the signature editor looks like one too, so a kept link isn't
