@@ -991,11 +991,19 @@
   font-size: 0.85em;
 }
 
+/* Images sit in the line, as they do in the sent message and in mail apps,
+   so text beside an image stays beside it. Tailwind's base styles make
+   every image a block, which put the text after one on a line of its own
+   here only. */
+.compose-rich-editor img,
+[data-signature-editor] img {
+  display: inline;
+  vertical-align: baseline;
+}
+
 .compose-rich-editor img[data-compose-inline-image]:not([data-compose-inline-quoted]) {
-  display: block;
   max-width: 100%;
   height: auto;
-  margin: 0.65rem 0;
   border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
