@@ -3,6 +3,7 @@ package imap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -26,6 +27,25 @@ func TestIdleWatcherConnectsWithAFreshPassword(t *testing.T) {
 	}
 	if len(used) != 1 || used[0] != "fresh-token" {
 		t.Fatalf("connected with %q, want the fresh token", used)
+	}
+}
+
+// An account that has to sign in again is reported as such, and the watch
+// waits long before trying again, since only the person can fix it.
+func TestIdleWatcherAsksToSignInAgain(t *testing.T) {
+	watcher := NewIdleWatcher(&models.AccountConfig{}, "", "INBOX", nil, nil)
+	watcher.WithPasswordSource(func(context.Context) (string, error) {
+		return "", fmt.Errorf("%w: consent missing", ErrSignInRequired)
+	})
+	watcher.connect = func(*models.AccountConfig, string, *imapclient.Options) (*imapclient.Client, error) {
+		t.Fatal("connected without a credential")
+		return nil, nil
+	}
+
+	err := watcher.run(context.Background(), nil, nil, func() {})
+	runErr, ok := err.(*idleRunError)
+	if !ok || runErr.code != "sign_in_required" || !runErr.permanent || runErr.reason != IdleSignInRequiredReason {
+		t.Fatalf("run() error = %#v, want a permanent sign-in error", err)
 	}
 }
 

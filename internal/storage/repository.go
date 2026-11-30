@@ -4410,6 +4410,18 @@ func (db *DB) GetAccountProvider(ctx context.Context, accountID string) (string,
 	return strings.TrimSpace(provider.String), nil
 }
 
+// GetAccountEmail returns the account's address. An unknown or deleting
+// account is sql.ErrNoRows.
+func (db *DB) GetAccountEmail(ctx context.Context, accountID string) (string, error) {
+	var email string
+	err := db.Read().QueryRowContext(ctx,
+		`SELECT email_address FROM accounts WHERE id = ? AND COALESCE(is_deleting, 0) = 0`, accountID).Scan(&email)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(email), nil
+}
+
 func (db *DB) MarkEmailSyncError(ctx context.Context, accountID, message string, failedAt time.Time) error {
 	if failedAt.IsZero() {
 		failedAt = time.Now().UTC()

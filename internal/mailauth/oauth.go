@@ -61,7 +61,13 @@ func (m *Service) ExchangeMicrosoftAccountCode(ctx context.Context, code string)
 	return token, nil
 }
 
-func microsoftAccountTokenScopes() []string { return microsoftAccountTokenExchangeScopes() }
+// microsoftAccountTokenScopes are what a Microsoft sign-in asks to allow:
+// Graph, and IMAP for real-time folders. Microsoft issues a token for one
+// resource at a time, so redeeming the sign-in asks only for Graph's, and an
+// IMAP token is asked for on its own when a folder is watched.
+func microsoftAccountTokenScopes() []string {
+	return append(microsoftAccountTokenExchangeScopes(), microsoftIMAPScope)
+}
 
 func microsoftAccountTokenExchangeScopes() []string {
 	return []string{"openid", "email", "profile", "offline_access", microsoftGraphContactsScope, microsoftGraphCalendarWriteScope, microsoftGraphMailScope, microsoftGraphMailSendScope, microsoftGraphMailboxSettingsScope}

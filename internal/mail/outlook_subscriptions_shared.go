@@ -157,8 +157,11 @@ func (o *SyncOrchestrator) CheckOutlookPushServices(ctx context.Context, account
 	return o.outlookSubs.checkServices(ctx, accountID, calendar, contacts, o.tokenProvider, o.outlookSubscriptionRequest(), time.Now().UTC()), nil
 }
 
-// OutlookPushChanged applies an account's new choice between notifications
-// and scheduled checks without waiting for the next sweep.
-func (o *SyncOrchestrator) OutlookPushChanged() {
+// OutlookPushChanged applies an account's new choice between webhooks and
+// IDLE without waiting for the next sweep: its subscriptions follow the
+// choice, and a running account starts or stops watching its folders over
+// IMAP.
+func (o *SyncOrchestrator) OutlookPushChanged(accountID string) {
 	o.outlookSubs.nudge()
+	o.restartIDLEWatchersAfterFolderReconciliation(accountID)
 }

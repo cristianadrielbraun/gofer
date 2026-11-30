@@ -10,6 +10,26 @@ import (
 // or else from its name. Some servers keep every folder under a personal
 // namespace prefix such as "INBOX.", so the name is matched without it.
 func detectFolderRole(name string, delim rune, attrs []imap.MailboxAttr, namespaces []string) string {
+	if role := specialUseRole(attrs); role != "" {
+		return role
+	}
+
+	upper := strings.ToUpper(name)
+	if upper == "INBOX" {
+		return "inbox"
+	}
+
+	role := detectRoleByName(strings.ToUpper(trimNamespacePrefix(name, delim, namespaces)))
+	if role == "inbox" {
+		// Only INBOX itself is the inbox; "INBOX.Inbox" is a folder in it.
+		return "custom"
+	}
+	return role
+}
+
+// specialUseRole is the role a folder's special-use attributes give it, or ""
+// when they give none.
+func specialUseRole(attrs []imap.MailboxAttr) string {
 	for _, attr := range attrs {
 		switch attr {
 		case imap.MailboxAttrSent:
@@ -26,18 +46,7 @@ func detectFolderRole(name string, delim rune, attrs []imap.MailboxAttr, namespa
 			return "starred"
 		}
 	}
-
-	upper := strings.ToUpper(name)
-	if upper == "INBOX" {
-		return "inbox"
-	}
-
-	role := detectRoleByName(strings.ToUpper(trimNamespacePrefix(name, delim, namespaces)))
-	if role == "inbox" {
-		// Only INBOX itself is the inbox; "INBOX.Inbox" is a folder in it.
-		return "custom"
-	}
-	return role
+	return ""
 }
 
 // trimNamespacePrefix removes the personal namespace prefix from a folder

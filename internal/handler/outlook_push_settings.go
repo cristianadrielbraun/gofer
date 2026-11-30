@@ -91,7 +91,7 @@ func (h *Handler) handleOutlookPushSetting(w http.ResponseWriter, r *http.Reques
 			log.Printf("outlook push account=%s: queue sync: %v", id, err)
 		}
 	} else if h.syncer != nil {
-		h.syncer.OutlookPushChanged()
+		h.syncer.OutlookPushChanged(id)
 	}
 	h.renderOutlookPush(w, r, owner, id, false, nil, nil)
 }
