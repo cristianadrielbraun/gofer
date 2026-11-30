@@ -62,6 +62,29 @@ func TestRenderMarkdown(t *testing.T) {
 			markdown: "```\n<b>not bold</b>\n```",
 			want:     []string{"<pre><code>&lt;b&gt;not bold&lt;/b&gt;"},
 		},
+		{
+			// A Markdown reply's quote, as compose escapes it
+			// (composeMarkdownQuoteText): it reads as the message was
+			// written, older quotes nested and indents kept.
+			name: "an escaped quote shows as written",
+			markdown: "On D, Ana \\<ana@example.com> wrote:\n" +
+				"> Lunch is \\*urgent\\*, see snake_case_name\n" +
+				"> \\# 1 on the list\n" +
+				"> Menu\n> \\---\n" +
+				"> 1\\. Soup\n> \\- Bread\n" +
+				"> \u00a0\u00a0\u00a0\u00a0indented\n" +
+				"> > Earlier: \\*maybe\\*",
+			want: []string{
+				"Ana &lt;ana@example.com&gt; wrote:",
+				"Lunch is *urgent*, see snake_case_name<br/>",
+				"# 1 on the list<br/>",
+				"Menu<br/>\n---<br/>",
+				"1. Soup<br/>\n- Bread<br/>",
+				"    indented",
+				"<p>Earlier: *maybe*</p>\n</blockquote>\n</blockquote>",
+			},
+			notWant: []string{"<em>", "<h1>", "<h2>", "<hr", "<ol>", "<ul>", "<pre>", "<code>"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := RenderMarkdown(tc.markdown)

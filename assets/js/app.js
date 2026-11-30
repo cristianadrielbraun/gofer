@@ -25824,6 +25824,30 @@ function composeReplyPlain(source) {
   return "\n\n" + header + "\n" + quotedBody
 }
 
+// composeMarkdownQuoteText writes quoted text as Markdown that shows it as
+// it was written: its marks are escaped, an indent stays an indent instead
+// of making code, and the > of the quotes it has of its own stays, so they
+// show nested as in HTML. A reply's own text, written around it, is
+// Markdown as usual.
+function composeMarkdownQuoteText(text) {
+  return String(text || "").replace(/\r\n?/g, "\n").split("\n").map(function (line) {
+    var quotes = /^(?:[ \t]{0,3}>[ \t]?)*/.exec(line)[0]
+    var rest = line.slice(quotes.length)
+    var indent = /^[ \t]*/.exec(rest)[0]
+    var spaces = new Array(indent.replace(/\t/g, "    ").length + 1).join(" ")
+    return quotes + spaces + _composeMarkdownText(rest.slice(indent.length), true)
+  }).join("\n")
+}
+
+// composeReplyMarkdown is a Markdown reply's quote: the plain text quote,
+// written to show as written.
+function composeReplyMarkdown(source) {
+  var fromLine = composeAddress(source.from_name, source.from_email)
+  var header = composeQuoteAttribution(source, fromLine)
+  var quotedBody = composeMarkdownQuoteText(composeSourcePlainBody(source)).split("\n").map(function (line) { return "> " + line }).join("\n")
+  return "\n\n" + composeMarkdownQuoteText(header) + "\n" + quotedBody
+}
+
 // composeSourceRemoteAllowed says whether the reader loaded the quoted
 // message's remote content: always for it or its sender, or just now in the
 // reading pane.
@@ -25916,6 +25940,13 @@ function composeForwardPlain(source) {
   return "\n\n" + composeForwardLines(source, fromLine).join("\n") + "\n\n" + composeSourcePlainBody(source)
 }
 
+// composeForwardMarkdown is a Markdown forward's text: the plain text one,
+// written to show as written.
+function composeForwardMarkdown(source) {
+  var fromLine = composeAddress(source.from_name, source.from_email)
+  return "\n\n" + composeMarkdownQuoteText(composeForwardLines(source, fromLine).join("\n")) + "\n\n" + composeMarkdownQuoteText(composeSourcePlainBody(source))
+}
+
 // composeSourcePlainBody is the quoted message's text, made from its HTML
 // when it came without a text part.
 function composeSourcePlainBody(source) {
@@ -25974,14 +26005,15 @@ function composeValuesFromSource(source, mode) {
     vals.to = mode === "reply-all" ? composeDedupeAddresses([replyTo, source.to || ""], exclude) : composeDedupeAddresses([replyTo], exclude)
     vals.cc = mode === "reply-all" ? composeDedupeAddresses([source.cc || ""], exclude) : ""
     vals.subject = /^(Re:|(回复|答复)[:：])/i.test(source.subject || "") ? source.subject : "Re: " + (source.subject || "")
-    vals.body = composeReplyPlain(source)
+    // A Markdown reply's quote is Markdown that shows as written.
+    vals.body = vals.compose_format === "markdown" ? composeReplyMarkdown(source) : composeReplyPlain(source)
     vals.html_body = composeReplyHTML(source)
     vals.in_reply_to = composeNormalizeMessageID(source.message_id)
     vals.references = composeReferencesForReply(source)
     vals._ccVisible = !!vals.cc
   } else {
     vals.subject = /^((Fwd?|RV):|转发[:：])/i.test(source.subject || "") ? source.subject : "Fwd: " + (source.subject || "")
-    vals.body = composeForwardPlain(source)
+    vals.body = vals.compose_format === "markdown" ? composeForwardMarkdown(source) : composeForwardPlain(source)
     vals.html_body = composeForwardHTML(source)
     vals.attachments = source.attachments || []
   }
