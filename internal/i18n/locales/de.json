@@ -1821,6 +1821,7 @@
   "compose.format.align_right": "Rechts ausrichten",
   "compose.format.bold": "Fett",
   "compose.format.bullets": "Aufzählung",
+  "compose.format.checklist": "Checkliste",
   "compose.format.clear": "Formatierung entfernen",
   "compose.format.code": "Codeblock",
   "compose.format.hr": "Horizontale Linie",

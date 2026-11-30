@@ -1821,6 +1821,7 @@
   "compose.format.align_right": "Alinear a la derecha",
   "compose.format.bold": "Negrita",
   "compose.format.bullets": "Lista con viñetas",
+  "compose.format.checklist": "Lista de verificación",
   "compose.format.clear": "Quitar formato",
   "compose.format.code": "Bloque de código",
   "compose.format.hr": "Línea horizontal",

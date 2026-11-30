@@ -20741,7 +20741,7 @@ function _sanitizeComposeStyle(style) {
     "background": true, "background-color": true, "border": true, "border-bottom": true, "border-collapse": true,
     "border-left": true, "border-radius": true, "border-right": true, "border-spacing": true, "border-top": true,
     "color": true, "display": true, "font": true, "font-family": true, "font-size": true, "font-style": true,
-    "font-weight": true, "height": true, "letter-spacing": true, "line-height": true, "margin": true,
+    "font-weight": true, "height": true, "letter-spacing": true, "line-height": true, "list-style-type": true, "margin": true,
     "margin-bottom": true, "margin-left": true, "margin-right": true, "margin-top": true, "max-height": true,
     "max-width": true, "min-height": true, "min-width": true, "mso-line-height-rule": true, "opacity": true,
     "overflow": true, "padding": true, "padding-bottom": true, "padding-left": true, "padding-right": true, "padding-top": true,
@@ -20967,6 +20967,7 @@ function syncComposeEditor(editor) {
     if (plain) plain.value = _composePlainBody(editor)
     if (html) html.value = ""
   } else {
+    _syncComposeChecklist(editor)
     if (plain) plain.value = _composeEditorText(editor)
     if (html) html.value = _composeHTMLForSending(editor)
   }
@@ -21356,7 +21357,9 @@ function _composeNodeMarkdown(node, signatureMark, inList) {
     } else if (tag === "LI") {
       var marker = node.tagName === "OL" ? (start + ordinal) + ". " : "- "
       ordinal++
-      inner = marker + inner.replace(/^\n+/, "").replace(/\n+$/, "").split("\n").join("\n" + new Array(marker.length + 1).join(" "))
+      // A checklist item's box is a task's in Markdown.
+      var item = inner.replace(/^\n+/, "").replace(/\n+$/, "").replace(/^☐ ?/, "[ ] ").replace(/^☑ ?/, "[x] ")
+      inner = marker + item.split("\n").join("\n" + new Array(marker.length + 1).join(" "))
     } else if (tag === "UL" || tag === "OL") {
       inner = inner.replace(/\n+$/, "")
     } else if (tag === "P") {
@@ -21409,7 +21412,11 @@ function _composeEditorLosesMarkdownFormatting(editor) {
   var signature = clone.querySelector("[data-gofer-signature]")
   if (signature && signature.getAttribute("data-signature-html") === signature.innerHTML) signature.remove()
   var tableParts = /^(TABLE|TBODY|THEAD|TFOOT|TR|TD|TH)$/
-  var styled = Array.prototype.some.call(clone.querySelectorAll("[style],[align]"), function (el) { return !tableParts.test(el.tagName) })
+  var styled = Array.prototype.some.call(clone.querySelectorAll("[style],[align]"), function (el) {
+    // A checklist item's style only hides its bullet; Markdown has tasks.
+    var checklist = el.tagName === "LI" && !el.hasAttribute("align") && /^\s*list-style-type\s*:\s*none\s*;?\s*$/i.test(el.getAttribute("style") || "")
+    return !tableParts.test(el.tagName) && !checklist
+  })
   // Images sent with the message stay; quoted ones are left out.
   return styled || !!clone.querySelector("font,mark,sub,sup,img:not([src^='http']):not([data-compose-inline-image]),img[data-compose-inline-quoted],img[data-compose-remote-src]")
 }
@@ -21842,6 +21849,7 @@ function _setComposeEditorValue(form, plain, html, inlineImages) {
   if (htmlField) htmlField.value = plainMode ? "" : (html || "")
   if (editor) {
     editor.innerHTML = html && !plainMode ? _sanitizeComposeHTML(_composeHTMLForEditor(html, inlineImages || [])) : _composePlainToHTML(plain || "")
+    if (!plainMode) _syncComposeChecklist(editor)
   }
   syncComposeInlineImageInputs(form)
 }
@@ -22103,17 +22111,29 @@ function _composeMarkdownHeadingPlan(model, level) {
   }
 }
 
-// _composeMarkdownListPlan makes the lines a bulleted or numbered list, or
-// takes the list off when they all are one already. Numbers go on from an
-// item just above at the same depth.
-function _composeMarkdownListPlan(model, ordered) {
+// _composeMarkdownListMarker reads the marker a line starts with, after its
+// quote: its kind ("bullet", "number" or "task", a bullet with a box), its
+// indent, and its whole length, box included.
+function _composeMarkdownListMarker(rest) {
+  var marker = _COMPOSE_MARKDOWN_NUMBER.exec(rest) || _COMPOSE_MARKDOWN_BULLET.exec(rest)
+  if (!marker) return null
+  var number = /\d/.test(marker[2])
+  var box = !number && /^\[[ xX]\](?:[ \t]+|$)/.exec(rest.slice(marker[0].length))
+  return { kind: box ? "task" : number ? "number" : "bullet", indent: marker[1], length: marker[0].length + (box ? box[0].length : 0) }
+}
+
+// _composeMarkdownListPlan makes the lines a list of a kind: "bullet",
+// "number", or "task", a checklist. With all of them that kind already, it
+// takes the list off. Numbers go on from an item just above at the same
+// depth.
+function _composeMarkdownListPlan(model, kind) {
   var lines = _composeMarkdownLines(model)
   var items = _composeMarkdownTargets(lines).map(function (line) {
     var lead = _composeMarkdownQuoteLead(line.text)
     var rest = line.text.slice(lead.length)
-    return { line: line, lead: lead, rest: rest, bullet: _COMPOSE_MARKDOWN_BULLET.exec(rest), number: _COMPOSE_MARKDOWN_NUMBER.exec(rest) }
+    return { line: line, lead: lead, rest: rest, marker: _composeMarkdownListMarker(rest) }
   })
-  var listed = items.every(function (item) { return ordered ? item.number : item.bullet })
+  var listed = items.every(function (item) { return item.marker && item.marker.kind === kind })
   var counts = {}
   if (lines[0].at > 0) {
     var above = model.text.slice(0, lines[0].at - 1)
@@ -22123,17 +22143,17 @@ function _composeMarkdownListPlan(model, ordered) {
   }
   return {
     edits: items.map(function (item) {
-      var marker = item.bullet || item.number
+      var marker = item.marker
       var at = item.line.at + item.lead.length
-      if (listed) return { at: at, cut: marker[0].length, put: "" }
-      var indent = marker ? marker[1] : /^[ \t]*/.exec(item.rest)[0]
-      var put = indent + "- "
-      if (ordered) {
+      if (listed) return { at: at, cut: marker.length, put: "" }
+      if (marker && marker.kind === kind) return null
+      var indent = marker ? marker.indent : /^[ \t]*/.exec(item.rest)[0]
+      var put = indent + (kind === "task" ? "- [ ] " : "- ")
+      if (kind === "number") {
         counts[indent.length] = (counts[indent.length] || 0) + 1
         put = indent + counts[indent.length] + ". "
       }
-      var cut = marker ? marker[0].length : indent.length
-      return item.rest.slice(0, cut) === put ? null : { at: at, cut: cut, put: put }
+      return { at: at, cut: marker ? marker.length : indent.length, put: put }
     }),
   }
 }
@@ -22325,6 +22345,43 @@ function _composeMarkdownLinkPlan(model, link, shown, label, result) {
   return { edits: [{ at: from, cut: to - from, put: put }], caret: from + put.length }
 }
 
+// _composeMarkdownEnterPlan is what Enter does on a list item or a quoted
+// line: the next line starts with the same bullet, the next number, or an
+// empty task box, inside the same quote. On an empty item the marker goes,
+// which ends the list; on an empty quoted line, a level of quote goes.
+// Null elsewhere, in code, or with the caret in the marker, where Enter is
+// a plain line break.
+function _composeMarkdownEnterPlan(model) {
+  var line = _composeMarkdownLineAt(model)
+  if (model.end > line.at + line.text.length) return null
+  var inCode = _composeMarkdownFences(model.text).some(function (block) {
+    return line.at > block.open.at && (!block.close || line.at < block.close.at)
+  })
+  if (inCode) return null
+  var lead = _composeMarkdownQuoteLead(line.text)
+  var rest = line.text.slice(lead.length)
+  var number = _COMPOSE_MARKDOWN_NUMBER.exec(rest)
+  var marker = number || _COMPOSE_MARKDOWN_BULLET.exec(rest)
+  var task = marker && /^\[[ xX]\](?:[ \t]+|$)/.exec(rest.slice(marker[0].length))
+  var prefix = lead.length + (marker ? marker[0].length + (task ? task[0].length : 0) : 0)
+  if (!prefix || model.start - line.at < prefix) return null
+  if (!line.text.slice(prefix).trim()) {
+    var keep = marker ? lead : lead.replace(/>[ \t]?$/, "")
+    if (keep.indexOf(">") < 0) keep = ""
+    return { edits: [{ at: line.at, cut: line.text.length, put: keep }], caret: line.at + keep.length }
+  }
+  var next = ""
+  if (number) {
+    var delimiter = rest.charAt(number[1].length + number[2].length)
+    next = number[1] + (Number(number[2]) + 1) + delimiter + number[0].slice(number[1].length + number[2].length + 1)
+  } else if (marker) {
+    next = marker[0]
+  }
+  if (task) next += "[ ] "
+  var put = "\n" + lead + next
+  return { edits: [{ at: model.start, cut: model.end - model.start, put: put }], caret: model.start + put.length }
+}
+
 // _composeMarkdownActive says which toolbar buttons show as on: the marks
 // around the selection on the caret's line, and that line's list.
 function _composeMarkdownActive(model) {
@@ -22336,9 +22393,10 @@ function _composeMarkdownActive(model) {
   Object.keys(_COMPOSE_MARKDOWN_MARKS).forEach(function (command) {
     active[command] = !!_composeMarkdownEnclosing(spans, _COMPOSE_MARKDOWN_MARKS[command].kind, a, b)
   })
-  var rest = line.text.slice(_composeMarkdownQuoteLead(line.text).length)
-  active.insertUnorderedList = _COMPOSE_MARKDOWN_BULLET.test(rest)
-  active.insertOrderedList = _COMPOSE_MARKDOWN_NUMBER.test(rest)
+  var marker = _composeMarkdownListMarker(line.text.slice(_composeMarkdownQuoteLead(line.text).length))
+  active.insertUnorderedList = !!marker && marker.kind === "bullet"
+  active.insertOrderedList = !!marker && marker.kind === "number"
+  active.checklist = !!marker && marker.kind === "task"
   active.link = !!_composeMarkdownLinkAt(model)
   return active
 }
@@ -22349,7 +22407,9 @@ function _composeMarkdownActive(model) {
 function _composeMarkdownPlan(model, command, value) {
   if (_COMPOSE_MARKDOWN_MARKS[command]) return _composeMarkdownMarkPlan(model, _COMPOSE_MARKDOWN_MARKS[command])
   if (command === "removeFormat") return _composeMarkdownClearPlan(model)
-  if (command === "insertUnorderedList" || command === "insertOrderedList") return _composeMarkdownListPlan(model, command === "insertOrderedList")
+  if (command === "insertUnorderedList") return _composeMarkdownListPlan(model, "bullet")
+  if (command === "insertOrderedList") return _composeMarkdownListPlan(model, "number")
+  if (command === "checklist") return _composeMarkdownListPlan(model, "task")
   if (command === "indent" || command === "outdent") return _composeMarkdownIndentPlan(model, command === "indent")
   if (command === "formatBlock" && value === "blockquote") return _composeMarkdownQuotePlan(model)
   if (command === "formatBlock" && value === "pre") return _composeMarkdownCodePlan(model)
@@ -22566,6 +22626,211 @@ function _composeMarkdownRun(editor, command, value) {
   _composeMarkdownReplace(editor, model, _composeMarkdownApply(model, _composeMarkdownPlan(model, command, value)))
 }
 
+// _composeMarkdownKey handles Enter and Tab in the Markdown editor: Enter
+// goes on with a list or quote, and Tab and Shift+Tab move list items a
+// level in or out. Elsewhere Enter is a line break and Tab leaves the
+// editor; Shift+Enter is always a line break, to write on in the same item.
+// It says whether it took the key.
+function _composeMarkdownKey(editor, event) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return false
+  if (event.key !== "Tab" && (event.key !== "Enter" || event.shiftKey)) return false
+  var model = _composeMarkdownModel(editor)
+  if (!model) return false
+  if (event.key === "Tab") {
+    if (!_composeMarkdownLines(model).some(function (line) { return _composeMarkdownListItem(line.text) })) return false
+    event.preventDefault()
+    composeExec(editor, event.shiftKey ? "outdent" : "indent")
+    return true
+  }
+  var plan = _composeMarkdownEnterPlan(model)
+  if (!plan) return false
+  event.preventDefault()
+  _composeMarkdownReplace(editor, model, _composeMarkdownApply(model, plan))
+  updateComposeToolbar(editor)
+  return true
+}
+
+// A checklist item, in HTML, is a list item that starts with a box, ☐ or
+// ☑: the characters Markdown's tasks are sent as, which every mail app
+// shows. It has no bullet, as sent (_syncComposeChecklist), and a click on
+// its box ticks it.
+var COMPOSE_CHECKLIST_EMPTY = "☐"
+var COMPOSE_CHECKLIST_TICKED = "☑"
+
+// _composeChecklistBox is where a list item's box is, when the item starts
+// with one: the text node, the offset in it, and the box.
+function _composeChecklistBox(li) {
+  var walker = document.createTreeWalker(li, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) {
+    var node = walker.currentNode
+    if (node.parentNode.closest("li") !== li) return null
+    var offset = node.nodeValue.search(/[^\s ]/)
+    if (offset < 0) continue
+    var box = node.nodeValue.charAt(offset)
+    return box === COMPOSE_CHECKLIST_EMPTY || box === COMPOSE_CHECKLIST_TICKED ? { node: node, offset: offset, box: box } : null
+  }
+  return null
+}
+
+// _syncComposeChecklist hides each checklist item's bullet, and shows it
+// again on an item whose box was taken off.
+function _syncComposeChecklist(editor) {
+  editor.querySelectorAll("li").forEach(function (li) {
+    if (_composeChecklistBox(li)) {
+      if (li.style.listStyleType !== "none") li.style.listStyleType = "none"
+      if (!li.hasAttribute("data-compose-checklist")) li.setAttribute("data-compose-checklist", "")
+    } else if (li.hasAttribute("data-compose-checklist")) {
+      li.style.listStyleType = ""
+      if (!li.getAttribute("style")) li.removeAttribute("style")
+      li.removeAttribute("data-compose-checklist")
+    }
+  })
+}
+
+// _composeChecklistAtSelection is the checklist item the caret is in.
+function _composeChecklistAtSelection(editor) {
+  var selection = window.getSelection && window.getSelection()
+  var anchor = selection && selection.rangeCount ? selection.anchorNode : null
+  var el = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor : anchor.parentElement)
+  var li = el && el.closest ? el.closest("li") : null
+  return li && editor.contains(li) && _composeChecklistBox(li) ? li : null
+}
+
+// _composeSelectedItems is the list items the selection is in or runs
+// through, leaving out an item around a nested list the selection is in.
+function _composeSelectedItems(editor) {
+  var selection = window.getSelection && window.getSelection()
+  if (!selection || !selection.rangeCount) return []
+  var range = selection.getRangeAt(0)
+  if (!editor.contains(range.commonAncestorContainer)) return []
+  return Array.prototype.filter.call(editor.querySelectorAll("li"), function (li) {
+    if (!range.intersectsNode(li)) return false
+    return !Array.prototype.some.call(li.querySelectorAll("li"), function (inner) {
+      return inner.contains(range.startContainer) && inner.contains(range.endContainer)
+    })
+  })
+}
+
+// _composeSetChecklistBox puts a box at the start of a list item, swaps the
+// one there, or with box "" takes it off with its space. It goes through
+// the editor, so undo takes it back.
+function _composeSetChecklistBox(li, box) {
+  var found = _composeChecklistBox(li)
+  var range = document.createRange()
+  if (found) {
+    var end = found.offset + 1
+    if (!box && /[  ]/.test(found.node.nodeValue.charAt(end))) end++
+    range.setStart(found.node, found.offset)
+    range.setEnd(found.node, end)
+  } else if (box) {
+    range.setStart(li, 0)
+    range.collapse(true)
+    box += " "
+  } else {
+    return
+  }
+  var selection = window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+  if (box) document.execCommand("insertText", false, box)
+  else document.execCommand("delete", false)
+}
+
+function _composeSelectRange(range) {
+  if (!range) return
+  var selection = window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
+// _composeHTMLChecklist makes the selected lines a checklist, turning a
+// numbered list or plain lines into a bulleted list first; with all of them
+// checklist items already, it makes them plain lines again.
+function _composeHTMLChecklist(editor) {
+  var selection = window.getSelection()
+  var saved = selection && selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null
+  var items = _composeSelectedItems(editor)
+  if (items.length && items.every(_composeChecklistBox)) {
+    var ordered = items[0].parentNode.tagName === "OL"
+    items.forEach(function (li) { _composeSetChecklistBox(li, "") })
+    _composeSelectRange(saved)
+    document.execCommand(ordered ? "insertOrderedList" : "insertUnorderedList")
+    return
+  }
+  if (!items.length || items.some(function (li) { return li.parentNode.tagName !== "UL" })) {
+    document.execCommand("insertUnorderedList")
+    saved = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : saved
+    items = _composeSelectedItems(editor)
+  }
+  items.forEach(function (li) {
+    if (!_composeChecklistBox(li)) _composeSetChecklistBox(li, COMPOSE_CHECKLIST_EMPTY)
+  })
+  _composeSelectRange(saved)
+}
+
+// _composeChecklistEnter goes on with a checklist in HTML: Enter on an item
+// starts the next one with an empty box, and on an empty item takes its box
+// off and ends the list, as Enter on an empty item of any list does. With
+// the caret before the box, Enter is left to the editor. It says whether it
+// took the key.
+function _composeChecklistEnter(editor, event) {
+  if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return false
+  var selection = window.getSelection && window.getSelection()
+  if (!selection || !selection.rangeCount || !selection.isCollapsed) return false
+  var li = _composeChecklistAtSelection(editor)
+  var box = li && _composeChecklistBox(li)
+  if (!box || selection.getRangeAt(0).comparePoint(box.node, box.offset + 1) > 0) return false
+  event.preventDefault()
+  var own = li.cloneNode(true)
+  own.querySelectorAll("ul, ol").forEach(function (list) { list.remove() })
+  if (!own.textContent.replace(/[☐☑]/, "").trim() && !own.querySelector("img")) {
+    _composeSetChecklistBox(li, "")
+    document.execCommand("insertParagraph", false)
+  } else {
+    document.execCommand("insertParagraph", false)
+    document.execCommand("insertText", false, COMPOSE_CHECKLIST_EMPTY + " ")
+  }
+  return true
+}
+
+// _composeChecklistBoxAt is the checklist box under the pointer in an HTML
+// editor, with the range of its character, or null.
+function _composeChecklistBoxAt(event) {
+  var editor = event.target && event.target.closest ? event.target.closest("[data-compose-editor]") : null
+  if (!editor || composeWritesText(_composeFormFrom(editor))) return null
+  var li = event.target.closest("li")
+  var box = li && editor.contains(li) ? _composeChecklistBox(li) : null
+  if (!box) return null
+  var range = document.createRange()
+  range.setStart(box.node, box.offset)
+  range.setEnd(box.node, box.offset + 1)
+  var rect = range.getBoundingClientRect()
+  if (event.clientX < rect.left - 2 || event.clientX > rect.right + 2 || event.clientY < rect.top - 2 || event.clientY > rect.bottom + 2) return null
+  box.editor = editor
+  box.range = range
+  return box
+}
+
+// A click on a checklist item's box ticks it, or unticks it.
+document.addEventListener("click", function (event) {
+  var box = _composeChecklistBoxAt(event)
+  if (!box) return
+  _composeSelectRange(box.range)
+  document.execCommand("insertText", false, box.box === COMPOSE_CHECKLIST_EMPTY ? COMPOSE_CHECKLIST_TICKED : COMPOSE_CHECKLIST_EMPTY)
+})
+
+// Over a box, the pointer is a hand, as a click there ticks it; the box is
+// a character in the text, so the editor shows it (input.css).
+var _composeChecklistHover = null
+document.addEventListener("mousemove", function (event) {
+  var box = _composeChecklistBoxAt(event)
+  var editor = box ? box.editor : null
+  if (editor === _composeChecklistHover) return
+  if (_composeChecklistHover) _composeChecklistHover.removeAttribute("data-compose-over-box")
+  if (editor) editor.setAttribute("data-compose-over-box", "")
+  _composeChecklistHover = editor
+})
+
 function composeExec(el, command, value) {
   var editor = _composeEditorFrom(el)
   if (!editor) return
@@ -22573,6 +22838,8 @@ function composeExec(el, command, value) {
   _restoreComposeSelection(editor)
   if (composeFormat(_composeFormFrom(editor)) === "markdown" && command !== "undo" && command !== "redo") {
     _composeMarkdownRun(editor, command, value)
+  } else if (command === "checklist") {
+    _composeHTMLChecklist(editor)
   } else {
     document.execCommand(command, false, value || null)
   }
@@ -22818,12 +23085,15 @@ function updateComposeToolbar(editor) {
   // Markdown's buttons show the marks and list the caret is in.
   var markdown = composeFormat(form) === "markdown" ? _composeMarkdownModel(editor) : null
   var markdownActive = markdown ? _composeMarkdownActive(markdown) : null
+  // A checklist is a bulleted list to the browser; only Checklist shows on.
+  var checklist = !markdownActive && !composeWritesText(form) && !!_composeChecklistAtSelection(editor)
   var buttons = form.querySelectorAll("[data-compose-command]")
   for (var i = 0; i < buttons.length; i++) {
     var command = buttons[i].dataset.composeCommand
     var active = false
     if (markdownActive) active = !!markdownActive[command]
-    else try { active = document.queryCommandState(command) } catch (e) {}
+    else if (command === "checklist") active = checklist
+    else if (!(checklist && command === "insertUnorderedList")) try { active = document.queryCommandState(command) } catch (e) {}
     buttons[i].classList.toggle("bg-accent", active)
     buttons[i].classList.toggle("text-foreground", active)
   }
@@ -22885,6 +23155,8 @@ document.addEventListener("keydown", function (event) {
       return
     }
   }
+  if (editor && composeFormat(form) === "markdown" && _composeMarkdownKey(editor, event)) return
+  if (editor && !composeWritesText(form) && _composeChecklistEnter(editor, event)) return
   // Tab and Shift+Tab nest list items; elsewhere Tab still leaves the editor.
   if (editor && event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && !composeWritesText(form)) {
     var tabSelection = window.getSelection && window.getSelection()

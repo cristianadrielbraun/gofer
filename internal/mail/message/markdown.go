@@ -23,6 +23,9 @@ const (
 	markdownTableStyle      = "border-collapse: collapse;"
 	markdownTableCellStyle  = "border: 1px solid #d1d5db; padding: 4px 8px; min-width: 3em; vertical-align: top"
 	markdownBlockquoteStyle = "margin: 0 0 0 0.8ex; border-left: 2px solid #d1d5db; padding-left: 1ex;"
+	// A task's box stands in for its bullet, as in the compose editor's
+	// checklists.
+	markdownTaskItemStyle = "list-style-type: none"
 )
 
 var markdownRenderer = goldmark.New(
@@ -57,8 +60,8 @@ func RenderMarkdown(src string) (string, error) {
 	return string(bytes.TrimSpace(SanitizeOutgoingHTML(out.Bytes()))), nil
 }
 
-// markdownEmailStyles gives tables and quotes inline styles, as mail apps
-// ignore a message's style sheet more often than its inline styles.
+// markdownEmailStyles gives tables, quotes and tasks inline styles, as mail
+// apps ignore a message's style sheet more often than its inline styles.
 type markdownEmailStyles struct{}
 
 func (markdownEmailStyles) Transform(doc *ast.Document, _ text.Reader, _ parser.Context) {
@@ -73,9 +76,24 @@ func (markdownEmailStyles) Transform(doc *ast.Document, _ text.Reader, _ parser.
 			node.SetAttributeString("style", []byte(markdownTableCellStyle))
 		case *ast.Blockquote:
 			node.SetAttributeString("style", []byte(markdownBlockquoteStyle))
+		case *ast.ListItem:
+			if markdownIsTask(node) {
+				node.SetAttributeString("style", []byte(markdownTaskItemStyle))
+			}
 		}
 		return ast.WalkContinue, nil
 	})
+}
+
+// markdownIsTask says whether a list item is a task: its text starts with
+// a box, [ ] or [x].
+func markdownIsTask(item ast.Node) bool {
+	first := item.FirstChild()
+	if first == nil {
+		return false
+	}
+	_, ok := first.FirstChild().(*east.TaskCheckBox)
+	return ok
 }
 
 // markdownTaskBoxRenderer writes a task list's boxes as the characters ☐

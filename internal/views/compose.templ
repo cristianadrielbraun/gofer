@@ -249,6 +249,7 @@ templ ComposeToolbar() {
 			@composeToolbarSeparator()
 			@composeToolButton(i18n.T(ctx, "compose.format.bullets"), icon.List(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-compose-command": "insertUnorderedList", "data-on-click": `["composeExec","$this","insertUnorderedList"]`})
 			@composeToolButton(i18n.T(ctx, "compose.format.numbers"), icon.ListOrdered(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-compose-command": "insertOrderedList", "data-on-click": `["composeExec","$this","insertOrderedList"]`})
+			@composeToolButton(i18n.T(ctx, "compose.format.checklist"), icon.ListTodo(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-compose-command": "checklist", "data-on-click": `["composeExec","$this","checklist"]`})
 		</div>
 		@composeFoldPart("11", composeMarkdownToo) {
 			@composeTableMenu()

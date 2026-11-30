@@ -45,6 +45,12 @@ func TestRenderMarkdown(t *testing.T) {
 			notWant:  []string{"<input"},
 		},
 		{
+			// The box stands in for the bullet; other items keep theirs.
+			name:     "tasks have no bullet",
+			markdown: "- [x] Book a table\n- Bring a jacket",
+			want:     []string{`<li style="list-style-type: none">☑ Book a table</li>`, "<li>Bring a jacket</li>"},
+		},
+		{
 			// HTML written in the Markdown is cleaned as the rich editor's is.
 			name:     "html is sanitized",
 			markdown: "<u>Underlined</u> <script>alert(1)</script><a href=\"javascript:alert(1)\">x</a>",

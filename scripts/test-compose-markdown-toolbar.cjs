@@ -16,7 +16,7 @@ const slice = (start, end) => {
   return source.slice(from, to)
 }
 
-const context = vm.createContext({ Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 } })
+const context = vm.createContext({ Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 }, document: { addEventListener() {} } })
 vm.runInContext([
   slice('var _COMPOSE_TEXT_BLOCK =', '// _composeNodeText turns compose markup'),
   slice('// _composeNodeText turns compose markup', 'function _composeHTMLText('),
@@ -94,6 +94,14 @@ assert.equal(run('- «Bread\n- Cheese»', 'insertUnorderedList'), '«Bread\nChee
 assert.equal(run('- «Bread\n- Cheese»', 'insertOrderedList'), '1. «Bread\n2. Cheese»')
 assert.equal(run('«Bread\n\nCheese»', 'insertUnorderedList'), '- «Bread\n\n- Cheese»')
 assert.equal(run('‸', 'insertUnorderedList'), '- ‸')
+// Checklist: empty boxes on the lines, from bullets and numbers too, off
+// again when all are tasks, ticked or not; the list buttons turn tasks
+// into their own kind.
+assert.equal(run('«Bread\nCheese»', 'checklist'), '- [ ] «Bread\n- [ ] Cheese»')
+assert.equal(run('- «Bread\n1. Cheese»', 'checklist'), '- [ ] «Bread\n- [ ] Cheese»')
+assert.equal(run('- [ ] «Bread\n- [x] Cheese»', 'checklist'), '«Bread\nCheese»')
+assert.equal(run('- [ ] «Bread»', 'insertUnorderedList'), '- «Bread»')
+assert.equal(run('- [x] «Bread»', 'insertOrderedList'), '1. «Bread»')
 // Numbers go on from the item above.
 assert.equal(run('1. Bread\n‸Cheese', 'insertOrderedList'), '1. Bread\n2. ‸Cheese')
 
@@ -130,6 +138,35 @@ assert.equal(apply(pick, context._composeMarkdownLinkPlan(pick, null, 'menu', 'm
 const link = context._composeMarkdownLinkAt(linkModel)
 assert.equal(apply(linkModel, context._composeMarkdownLinkPlan(linkModel, link, 'the menu', 'the menu', Object.assign([], { extra: true }))), 'See the menu‸ now')
 
+// Enter goes on with a list: the same bullet, the next number with its own
+// spacing, an empty task box, inside the same quote and at the same depth.
+const enter = marked => {
+  const model = parse(marked)
+  const plan = context._composeMarkdownEnterPlan(model)
+  return plan ? apply(model, plan) : 'line break'
+}
+assert.equal(enter('- Bread‸'), '- Bread\n- ‸')
+assert.equal(enter('  * Brie‸'), '  * Brie\n  * ‸')
+assert.equal(enter('1. Bread‸'), '1. Bread\n2. ‸')
+assert.equal(enter('9)  Bread‸'), '9)  Bread\n10)  ‸')
+assert.equal(enter('- [x] Pack boots‸'), '- [x] Pack boots\n- [ ] ‸')
+assert.equal(enter('> - Bread‸'), '> - Bread\n> - ‸')
+assert.equal(enter('> See you‸'), '> See you\n> ‸')
+// In the middle of an item, the rest goes to the next one.
+assert.equal(enter('- Bre‸ad'), '- Bre\n- ‸ad')
+assert.equal(enter('- Bre«a»d'), '- Bre\n- ‸d')
+// An empty item ends the list, and an empty quoted line a level of quote.
+assert.equal(enter('- Bread\n- ‸'), '- Bread\n‸')
+assert.equal(enter('- [ ] ‸'), '‸')
+assert.equal(enter('> - ‸'), '> ‸')
+assert.equal(enter('> ‸'), '‸')
+assert.equal(enter('> > ‸'), '> ‸')
+// Elsewhere, in the marker, and in code, Enter is a line break.
+assert.equal(enter('Hello‸'), 'line break')
+assert.equal(enter('-‸ Bread'), 'line break')
+assert.equal(enter('```\n- a‸\n```'), 'line break')
+assert.equal(enter('«- Bread\nMore»'), 'line break')
+
 // The buttons show the marks and list the caret is in.
 const active = marked => context._composeMarkdownActive(parse(marked))
 assert.equal(active('**Fri‸day**').bold, true)
@@ -137,6 +174,8 @@ assert.equal(active('**Fri‸day**').italic, false)
 assert.equal(active('***b‸i***').italic, true)
 assert.equal(active('- Bre‸ad').insertUnorderedList, true)
 assert.equal(active('1. Bre‸ad').insertOrderedList, true)
+assert.equal(active('- [ ] Bre‸ad').checklist, true)
+assert.equal(active('- [ ] Bre‸ad').insertUnorderedList, false)
 assert.equal(active('[a](https://example.com‸)').link, true)
 
 // The editor's text comes from text, <br>s and blocks as compose reads it,
@@ -204,5 +243,31 @@ assert.deepEqual(typed, [
   'insertText |---|---|', 'insertLineBreak',
   'insertText |   |   |', 'insertLineBreak',
 ])
+
+// The keys: Enter goes on with a list, Tab and Shift+Tab move its items;
+// elsewhere, with Shift+Enter, Ctrl, or while an input method is writing,
+// the browser keeps the key.
+const done = []
+Object.assign(context, {
+  composeExec: (editor, command) => done.push(command),
+  _composeMarkdownReplace: (editor, model, change) => done.push(JSON.stringify(show(change.text, change.start, change.end))),
+  updateComposeToolbar() {},
+})
+const press = (marked, key, extra) => {
+  context._composeMarkdownModel = () => parse(marked)
+  let kept = true
+  const took = context._composeMarkdownKey({}, { key, ...extra, preventDefault() { kept = false } })
+  assert.equal(took, !kept)
+  return took
+}
+assert.equal(press('- Bre‸ad', 'Tab'), true)
+assert.equal(press('- Bre‸ad', 'Tab', { shiftKey: true }), true)
+assert.equal(press('Hello‸', 'Tab'), false)
+assert.equal(press('- Bread‸', 'Enter'), true)
+assert.equal(press('- Bread‸', 'Enter', { shiftKey: true }), false)
+assert.equal(press('- Bread‸', 'Enter', { ctrlKey: true }), false)
+assert.equal(press('- Bread‸', 'Enter', { isComposing: true }), false)
+assert.equal(press('Hello‸', 'Enter'), false)
+assert.deepEqual(done, ['indent', 'outdent', JSON.stringify('- Bread\n- ‸')])
 
 console.log('compose markdown toolbar ok')

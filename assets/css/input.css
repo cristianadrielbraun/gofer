@@ -1019,6 +1019,11 @@
   display: none;
 }
 
+/* The pointer is over a checklist box, which a click ticks (app.js). */
+.compose-rich-editor[data-compose-over-box] {
+  cursor: pointer;
+}
+
 .compose-float-toolbar {
   position: fixed;
   /* It opens as a popover: undo the browser's centring of one. */

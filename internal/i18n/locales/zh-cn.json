@@ -1821,6 +1821,7 @@
   "compose.format.align_right": "右对齐",
   "compose.format.bold": "粗体",
   "compose.format.bullets": "项目符号列表",
+  "compose.format.checklist": "核对清单",
   "compose.format.clear": "清除格式",
   "compose.format.code": "代码块",
   "compose.format.hr": "水平线",

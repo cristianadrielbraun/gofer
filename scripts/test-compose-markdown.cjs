@@ -97,6 +97,9 @@ assert.equal(markdown(h('div', h('h2', 'Plan'), h('ul', h('li', 'Bread'), h('li'
   '## Plan\n\n- Bread\n- Cheese\n  1. Brie\n  2. Gouda\n\nThanks')
 assert.equal(markdown(h('div', h('blockquote', h('div', 'See you'), h('div', 'there')), h('div', 'Alex'))),
   '> See you\n> there\n\nAlex')
+// A checklist item's box becomes a task's.
+assert.equal(markdown(h('div', h('ul', h('li', '☐ Pack boots'), h('li', '☑ Book a table'), h('li', 'Bring a jacket')))),
+  '- [ ] Pack boots\n- [x] Book a table\n- Bring a jacket')
 // An indent, a borderless quote, keeps its text.
 assert.equal(markdown(h('div', h('blockquote', { style: 'margin: 0 0 0 40px; border: none; padding: 0px;' }, 'Indented'))), 'Indented')
 
