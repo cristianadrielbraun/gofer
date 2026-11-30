@@ -2480,6 +2480,28 @@ func (db *DB) GetMessageLocalIDByInternetIDInternal(ctx context.Context, account
 	return id, err
 }
 
+// ProviderThreadIDForMessage returns the provider's conversation ID for the
+// account's message with a normalized Message-ID (see
+// message.NormalizeMessageID), such as Gmail's thread ID. A message Gofer
+// doesn't have, or one without such an ID, gives "".
+func (db *DB) ProviderThreadIDForMessage(ctx context.Context, accountID, normalizedMessageID string) (string, error) {
+	if strings.TrimSpace(normalizedMessageID) == "" {
+		return "", nil
+	}
+	var threadID string
+	err := db.Read().QueryRowContext(ctx,
+		`SELECT provider_thread_id FROM messages WHERE account_id = ? AND message_id_normalized = ? AND COALESCE(provider_thread_id, '') != '' LIMIT 1`,
+		accountID, normalizedMessageID,
+	).Scan(&threadID)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("load provider thread id: %w", err)
+	}
+	return strings.TrimSpace(threadID), nil
+}
+
 func normalizeLabelInput(accountID string, label LabelInput) (LabelInput, bool) {
 	label.AccountID = strings.TrimSpace(firstNonEmpty(label.AccountID, accountID))
 	label.Name = strings.TrimSpace(label.Name)

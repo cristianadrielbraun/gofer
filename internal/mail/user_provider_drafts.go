@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -352,9 +353,29 @@ func (p *UserProviderMail) SaveDraft(ctx context.Context, id string, mime []byte
 		if msg.Header.Get(gmailDraftKeyHeader) == "" {
 			upload = append([]byte(gmailDraftKeyHeader+": "+internetID+"\r\n"), mime...)
 		}
-		body, _ := json.Marshal(map[string]any{"message": map[string]string{"raw": base64.RawURLEncoding.EncodeToString(upload)}})
+		threadID := ""
+		if err := p.scope.call(ctx, func(db *storage.DB) error {
+			threadID = GmailReplyThreadID(ctx, db, p.scope.id, mime)
+			return nil
+		}); err != nil {
+			return d, err
+		}
 		var reply userGmailDraftResponse
-		if _, err := request(method, endpoint, "application/json", body, &reply); err != nil {
+		save := func(threadID string) error {
+			draft := map[string]string{"raw": base64.RawURLEncoding.EncodeToString(upload)}
+			if threadID != "" {
+				draft["threadId"] = threadID
+			}
+			body, _ := json.Marshal(map[string]any{"message": draft})
+			_, err := request(method, endpoint, "application/json", body, &reply)
+			return err
+		}
+		err := save(threadID)
+		if status, ok := providerAPIStatus(err); ok && threadID != "" && GmailRefusedThread(status) {
+			log.Printf("gmail draft account=%s: Gmail refused the reply's thread (HTTP %d), saving it without one", p.scope.id, status)
+			err = save("")
+		}
+		if err != nil {
 			return d, err
 		}
 		d = reply.draft()
