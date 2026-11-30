@@ -226,7 +226,7 @@ func (w *IdleWatcher) joinMailbox(ctx context.Context) (*idleLimits, *idleMember
 
 // IdleMailboxLimitReason explains a folder waiting for its mailbox's
 // real-time limit; %d is the limit.
-const IdleMailboxLimitReason = "this account already has as many folders in real time as its mail server has allowed (%d)"
+const IdleMailboxLimitReason = "this account already has as many folders under IMAP IDLE as its mail server has allowed (%d)"
 
 // waitForRoom waits until the watch may hold a connection. It reports false
 // when the watch ended meanwhile.

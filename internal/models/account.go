@@ -147,7 +147,7 @@ type IdleLimitStatus struct {
 }
 
 // OutlookPushSettings is an Outlook account's choice between Microsoft's
-// change notifications and scheduled checks, with the subscription's state.
+// change notifications and IMAP IDLE, with the subscription's state.
 type OutlookPushSettings struct {
 	AccountID string
 	// Enabled is the account's choice; it only takes effect while Available.
@@ -169,6 +169,9 @@ type OutlookPushSettings struct {
 	// Services are the account's calendar and contacts subscriptions, in
 	// that order, beside the mail one the fields above describe.
 	Services []OutlookPushServiceState
+	// SignInRequired is set when the account has to sign in again before its
+	// folders can be watched with IMAP IDLE.
+	SignInRequired bool
 }
 
 // OutlookPushServiceState is the state of an Outlook account's calendar or

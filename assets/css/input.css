@@ -9053,6 +9053,49 @@ aside [data-sidebar-account-toggle][data-mail-drop-active] {
   display: grid;
 }
 
+/* Outlook sync settings: the chosen way to learn about new mail opens under
+   its name, and the other folds to its name and info button. The radios
+   decide it, so it moves as soon as one is picked. */
+.outlook-push-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 280ms cubic-bezier(0.2, 0, 0, 1), opacity 160ms ease, visibility 0s linear 280ms;
+}
+
+/* Room for focus rings, which the clipping would otherwise cut off. */
+.outlook-push-reveal > * {
+  min-height: 0;
+  overflow: hidden;
+  margin: -4px;
+  padding: 4px;
+}
+
+.outlook-push-option:has(> [data-outlook-push-choice] input:checked) > .outlook-push-reveal {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows 280ms cubic-bezier(0.2, 0, 0, 1), opacity 240ms ease 80ms;
+}
+
+.outlook-push-option [data-outlook-push-folded] {
+  transition: opacity 160ms ease, visibility 0s;
+}
+
+.outlook-push-option:has(> [data-outlook-push-choice] input:checked) [data-outlook-push-folded] {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 160ms ease, visibility 0s linear 160ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .outlook-push-reveal,
+  .outlook-push-option [data-outlook-push-folded] {
+    transition: none !important;
+  }
+}
+
 .login-submit-label {
   grid-area: 1 / 1;
   text-align: center;

@@ -4260,7 +4260,9 @@ func (h *Handler) buildSyncSettings(ctx context.Context, accounts []models.Accou
 		status.Initials = account.Initials
 
 		var ranks map[string]int
-		if account.Provider == providers.ProviderIMAP {
+		// Outlook's IMAP IDLE folders are watched over IMAP too, with the same
+		// limit on how many the server allows.
+		if account.Provider == providers.ProviderIMAP || account.Provider == providers.ProviderOutlook {
 			ranks, _ = h.db.IdleFolderRanks(ctx, h.userID(ctx), account.ID)
 			limit := &models.IdleLimitStatus{IdleConnectionLimit: models.IdleConnectionLimit{Limit: imap.IdleMailboxStart()}}
 			if learned, found, err := h.db.GetIdleConnectionLimit(ctx, account.ID); err == nil && found {
@@ -4310,6 +4312,11 @@ func (h *Handler) buildSyncSettings(ctx context.Context, accounts []models.Accou
 		status.Folders = folderStatuses
 		if account.Provider == providers.ProviderOutlook {
 			status.OutlookPush = h.outlookPushSettings(ctx, account.ID)
+			for _, runtime := range idleRuntime {
+				if runtime.ReasonCode == "sign_in_required" {
+					status.OutlookPush.SignInRequired = true
+				}
+			}
 		}
 
 		accountStatuses = append(accountStatuses, status)

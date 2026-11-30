@@ -41,7 +41,7 @@ Gofer 会从 Gravatar、Libravatar、BIMI 以及发件人域名的网站图标�
 
 ## Outlook 变更通知
 
-Outlook 账户会按计划检查新邮件，并在 Gofer 打开时更频繁地检查。如果你的实例可以通过 HTTPS 从互联网访问，Microsoft 就可以在任何文件夹发生变化时立即通知 Gofer。设置 `GOFER_OUTLOOK_WEBHOOKS=true` 后，Gofer 会为每个接收邮件的 Outlook 账户创建订阅，在后台续订，并在 Microsoft 报告变化时同步该账户。这需要：
+Outlook 账户会通过 IDLE 在 Microsoft 的 IMAP 服务器上监视你在 **设置 → 同步与统一的文件夹和标签** 中放到 **IMAP IDLE** 下的文件夹，新邮件一到就能收到。其他文件夹、日历和联系人会按计划检查，并在 Gofer 打开时更频繁地检查。在 Gofer 请求 IMAP 访问权限之前连接的账户，需要从其 ⋮ 菜单重新连接一次，之后才能监视它们的文件夹。如果你的实例可以通过 HTTPS 从互联网访问，Microsoft 就可以在任何文件夹发生变化时立即通知 Gofer。设置 `GOFER_OUTLOOK_WEBHOOKS=true` 后，Gofer 会为每个接收邮件的 Outlook 账户创建订阅，在后台续订，并在 Microsoft 报告变化时同步该账户。这需要：
 
 - personal 或 managed 身份验证。
 - `GOFER_BASE_URL` 使用公网主机名或地址，通过 HTTPS 提供服务，并且证书受 Microsoft 信任。自签名证书和内网地址都无法使用。
