@@ -23117,6 +23117,46 @@ function updateComposeToolbar(editor) {
   }
 }
 
+// _composePastedLink is the address a paste is, when it is one web or mail
+// address and nothing else, or "".
+function _composePastedLink(text) {
+  var value = String(text || "").trim()
+  if (!value || /\s/.test(value)) return ""
+  if (!/^(https?:\/\/|mailto:)/i.test(value) && !/^www\.[^.]+\./i.test(value) && !/^[^@]+@[^@]+\.[^@.]+$/.test(value)) return ""
+  return _normalizeLinkAddress(value)
+}
+
+// _composePasteLink makes the selected text a link to an address pasted
+// over it, as other editors do, rather than putting the address in its
+// place; pasted over a link's text in Markdown, it changes that link's
+// address. It says whether it did: with nothing selected, an address
+// selected, lines selected in Markdown, or in plain text, the paste goes
+// in as usual.
+function _composePasteLink(editor, url) {
+  var selection = window.getSelection && window.getSelection()
+  if (!selection || !selection.rangeCount || selection.isCollapsed) return false
+  var selected = selection.toString()
+  if (!selected.trim() || _composePastedLink(selected)) return false
+  var format = composeFormat(_composeFormFrom(editor))
+  if (format === "html") {
+    document.execCommand("createLink", false, url)
+    selection.collapseToEnd()
+    return true
+  }
+  if (format !== "markdown") return false
+  var model = _composeMarkdownModel(editor)
+  var text = model ? model.text.slice(model.start, model.end) : ""
+  if (!text.trim() || text.indexOf("\n") >= 0) return false
+  // The link goes around the text, not the spaces beside it.
+  model.start += text.length - text.replace(/^\s+/, "").length
+  model.end -= text.length - text.replace(/\s+$/, "").length
+  var link = _composeMarkdownLinkAt(model)
+  var label = link ? link.label : model.text.slice(model.start, model.end)
+  var shown = link ? label.replace(/\\([!-\/:-@\[-`{-~])/g, "$1") : label
+  _composeMarkdownReplace(editor, model, _composeMarkdownApply(model, _composeMarkdownLinkPlan(model, link, shown, label, [shown, url])))
+  return true
+}
+
 function handleComposePaste(event) {
   var editor = event.currentTarget
   var clipboard = event.clipboardData || window.clipboardData
@@ -23131,6 +23171,12 @@ function handleComposePaste(event) {
   event.preventDefault()
   var html = clipboard.getData("text/html")
   var text = clipboard.getData("text/plain")
+  var pastedLink = _composePastedLink(text)
+  if (pastedLink && _composePasteLink(editor, pastedLink)) {
+    syncComposeEditor(editor)
+    updateComposeToolbar(editor)
+    return
+  }
   if (composeWritesText(_composeFormFrom(editor))) {
     var markdown = composeFormat(_composeFormFrom(editor)) === "markdown"
     _composeTypeText(text || (markdown ? _composeHTMLMarkdown(html) : _composeHTMLText(html)))

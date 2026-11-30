@@ -23,6 +23,7 @@ vm.runInContext([
   slice('function _composeMarkdownText(', 'var _COMPOSE_MARKDOWN_BLOCK'),
   slice('function _normalizeLinkAddress(', 'function pasteCalendarDescription('),
   slice("// Markdown mode's toolbar writes Markdown", 'function composeExec('),
+  slice('// _composePastedLink is', 'function handleComposePaste('),
 ].join('\n'), context)
 
 function parse(marked) {
@@ -269,5 +270,52 @@ assert.equal(press('- Bread‸', 'Enter', { ctrlKey: true }), false)
 assert.equal(press('- Bread‸', 'Enter', { isComposing: true }), false)
 assert.equal(press('Hello‸', 'Enter'), false)
 assert.deepEqual(done, ['indent', 'outdent', JSON.stringify('- Bread\n- ‸')])
+
+// A paste is a link when it is one web or mail address and nothing else.
+assert.equal(context._composePastedLink(' https://example.com/menu\n'), 'https://example.com/menu')
+assert.equal(context._composePastedLink('www.example.com'), 'https://www.example.com')
+assert.equal(context._composePastedLink('alex@example.com'), 'mailto:alex@example.com')
+assert.equal(context._composePastedLink('See https://example.com/menu'), '')
+assert.equal(context._composePastedLink('Lunch'), '')
+assert.equal(context._composePastedLink('javascript:alert(1)'), '')
+
+// Pasted over selected text, an address makes it a link: in Markdown
+// around the text, not its spaces, keeping its marks, or changing the
+// address of the link it is in; in HTML with the editor's own link.
+const pasted = []
+let selected = ''
+Object.assign(context, {
+  window: { getSelection: () => ({ rangeCount: 1, isCollapsed: !selected, toString: () => selected, collapseToEnd() { pasted.push('to the end') } }) },
+  document: { execCommand: (command, ui, value) => pasted.push(command + ' ' + value) },
+  _composeFormFrom: editor => editor.form,
+  composeFormat: form => form.format,
+  _composeMarkdownReplace: (editor, model, change) => pasted.push(show(change.text, change.start, change.end)),
+})
+const menu = 'https://example.com/menu'
+const paste = (format, marked, url = menu) => {
+  const model = parse(marked)
+  context._composeMarkdownModel = () => parse(marked)
+  selected = model.text.slice(model.start, model.end)
+  return context._composePasteLink({ form: { format } }, url)
+}
+assert.equal(paste('markdown', 'See «the menu» there'), true)
+assert.equal(paste('markdown', 'See« the menu »there'), true)
+assert.equal(paste('markdown', '«**menu**»'), true)
+assert.equal(paste('markdown', '[the «menu»](https://example.com/old)'), true)
+assert.equal(paste('html', 'See «the menu»'), true)
+assert.deepEqual(pasted.splice(0), [
+  'See [the menu](https://example.com/menu)‸ there',
+  'See [the menu](https://example.com/menu)‸ there',
+  '[**menu**](https://example.com/menu)‸',
+  '[the menu](https://example.com/menu)‸',
+  'createLink https://example.com/menu', 'to the end',
+])
+// With nothing selected, an address selected, lines in Markdown, or in
+// plain text, the paste goes in as usual.
+assert.equal(paste('markdown', 'See ‸'), false)
+assert.equal(paste('markdown', '«https://example.com/old»'), false)
+assert.equal(paste('markdown', '«one\ntwo»'), false)
+assert.equal(paste('plain', 'See «the menu»'), false)
+assert.deepEqual(pasted, [])
 
 console.log('compose markdown toolbar ok')
