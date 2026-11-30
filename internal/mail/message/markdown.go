@@ -16,11 +16,12 @@ import (
 )
 
 // The styles a Markdown table and quote get in the sent HTML. Mail apps
-// show a bare table without borders, so the cells get the ones the compose
-// editor gives its own tables.
+// show a bare table without borders, so the cells get the style the compose
+// editor gives its own tables (COMPOSE_TABLE_CELL_STYLE in app.js),
+// including its width, which keeps an empty cell from shrinking to nothing.
 const (
 	markdownTableStyle      = "border-collapse: collapse;"
-	markdownTableCellStyle  = "border: 1px solid #d1d5db; padding: 4px 8px; vertical-align: top"
+	markdownTableCellStyle  = "border: 1px solid #d1d5db; padding: 4px 8px; min-width: 3em; vertical-align: top"
 	markdownBlockquoteStyle = "margin: 0 0 0 0.8ex; border-left: 2px solid #d1d5db; padding-left: 1ex;"
 )
 

@@ -23,7 +23,14 @@ func TestRenderMarkdown(t *testing.T) {
 		{
 			name:     "tables have borders",
 			markdown: "| Day | Place |\n| --- | --- |\n| Friday | Park |",
-			want:     []string{`<table style="border-collapse: collapse;">`, `<td style="border: 1px solid #d1d5db; padding: 4px 8px; vertical-align: top">Park</td>`},
+			want:     []string{`<table style="border-collapse: collapse;">`, `<td style="border: 1px solid #d1d5db; padding: 4px 8px; min-width: 3em; vertical-align: top">Park</td>`},
+		},
+		{
+			// As wide as a cell the compose editor makes, so an empty table
+			// isn't a tiny grid.
+			name:     "empty cells keep a width",
+			markdown: "|   |   |\n|---|---|\n|   |   |",
+			want:     []string{`<th style="border: 1px solid #d1d5db; padding: 4px 8px; min-width: 3em; vertical-align: top"></th>`, `<td style="border: 1px solid #d1d5db; padding: 4px 8px; min-width: 3em; vertical-align: top"></td>`},
 		},
 		{
 			name:     "quotes have a bar",

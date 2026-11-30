@@ -41,6 +41,7 @@ class Element {
   get textContent() { return this.childNodes.map(n => n.textContent).join('') }
   getAttribute(name) { return name in this.attrs ? String(this.attrs[name]) : null }
   hasAttribute(name) { return name in this.attrs }
+  setAttribute(name, value) { this.attrs[name] = value }
   closest(tag) {
     for (let el = this; el && el.nodeType === 1; el = el.parentNode) if (el.tagName === tag.toUpperCase()) return el
     return null
@@ -169,4 +170,78 @@ const imageDraft = { body: 'Map: ![map.png](cid:inline-7@gofer)', inline_images:
 assert.equal(context._composeValsFromDraft(imageDraft).compose_format, 'markdown')
 assert.equal(context._composeValsFromDraft({ body: 'No images', inline_images: [{ id: 7, content_id: 'inline-7@gofer' }] }).compose_format, 'plain')
 
-console.log('compose markdown ok')
+// Switching formats keeps the empty lines above the signature: the line a
+// new message is written on, and the one between it and the signature.
+vm.runInContext([
+  slice('function _escapeComposeHTML(', 'function _sanitizeComposeImageStyle('),
+  slice('// _composeNodeText turns compose markup', 'function _composeHTMLText('),
+  slice('function autoComposeSignatureSpacerHTML(', 'function placeComposeCursorBeforeSignature('),
+  slice('function insertComposeSignatureWithPlacement(', 'function _composeDataURLFile('),
+  slice('function _switchComposeFormat(', 'function _finishComposeFormatSwitch('),
+  slice('// _composeEditableCells gives', '// setComposeFormat switches'),
+].join('\n'), context)
+const signatureHTML = '<div data-gofer-signature="auto">Alex</div>'
+const switched = []
+Object.assign(context, {
+  existingComposeSignature: editor => editor.children.find(child => child.hasAttribute('data-gofer-signature')) || null,
+  _composeSignatureInFormat: () => signatureHTML,
+  _composeSignatureUnedited: () => true,
+  _composeCachedSignature: () => ({}),
+  _composeInlineImagesToAttachments() {},
+  _applyComposeFormat: (form, format) => switched.push(format),
+  _finishComposeFormatSwitch() {},
+  updateComposeSendState() {},
+  _sanitizeComposeHTML: html => html,
+  _composeHTMLForEditor: html => html,
+  _showComposeMarkdownError: err => { throw err },
+  // The server's Markdown, as far as these messages need it.
+  _renderComposeMarkdown: text => Promise.resolve(text.trim().split(/\n\n+/).map(part => '<p>' + part + '</p>').join('')),
+})
+const formWith = editor => ({ dataset: {}, querySelector: () => editor })
+
+context.composeFormat = () => 'html'
+const fresh = h('div', h('p', { 'data-gofer-signature-cursor': 'true' }, h('br', {})), h('p', h('br', {})), h('div', { 'data-gofer-signature': 'auto' }, 'Alex'))
+context._switchComposeFormat(formWith(fresh), 'markdown')
+assert.equal(fresh.innerHTML, '<br><br>' + signatureHTML)
+const written = h('div', h('p', 'Hello'), h('p', h('br', {})), h('div', { 'data-gofer-signature': 'auto' }, 'Alex'))
+context._switchComposeFormat(formWith(written), 'markdown')
+assert.equal(written.innerHTML, 'Hello<br><br>' + signatureHTML)
+
+// Back to HTML, a message with nothing written gets its line to write on
+// again, and written text keeps the empty line under it.
+context.composeFormat = () => 'markdown'
+const markdownFresh = h('div', h('br', {}), h('br', {}), h('div', { 'data-gofer-signature': 'auto' }, 'Alex'))
+const markdownWritten = h('div', 'Hello', h('br', {}), h('br', {}), h('div', { 'data-gofer-signature': 'auto' }, 'Alex'))
+context._switchComposeMarkdownToHTML(formWith(markdownFresh))
+context._switchComposeMarkdownToHTML(formWith(markdownWritten))
+// An empty table's cells get a line, as the editor's own tables have, so
+// they can be clicked into and written in.
+const table = '<table><tbody><tr><th style="border: 1px solid #d1d5db"></th><td>Day</td><td> </td></tr></tbody></table>'
+context._renderComposeMarkdown = text => Promise.resolve(table + '<p>' + /GoferSignature\d+/.exec(text)[0] + '</p>')
+const markdownTable = h('div', '|   | Day |   |', h('div', { 'data-gofer-signature': 'auto' }, 'Alex'))
+context._switchComposeMarkdownToHTML(formWith(markdownTable))
+setImmediate(() => {
+  assert.equal(markdownFresh.innerHTML, context.autoComposeSignatureSpacerHTML() + signatureHTML)
+  assert.equal(markdownWritten.innerHTML, '<p>Hello</p>' + context.autoComposeSignatureGapHTML() + signatureHTML)
+  assert.equal(markdownTable.innerHTML, '<table><tbody><tr><th style="border: 1px solid #d1d5db"><br></th><td>Day</td><td><br></td></tr></tbody></table>' + signatureHTML)
+
+  // A signature picked from the menu goes into a text editor as markup,
+  // not typed as text, and into HTML with the editor's own insert.
+  const inserted = []
+  Object.assign(context, {
+    composeSignatureHTML: () => signatureHTML,
+    _restoreComposeSelection() {},
+    _composeInsertHTMLAtSelection: (editor, html) => inserted.push('markup ' + html),
+    syncComposeEditor() {},
+    uploadComposeSignatureImages() {},
+    document: { execCommand: (command, ui, html) => inserted.push(command + ' ' + html) },
+  })
+  const pickForm = { querySelector: () => ({ focus() {}, children: [] }) }
+  for (const format of ['markdown', 'plain', 'html']) {
+    context.composeFormat = () => format
+    assert.equal(context.insertComposeSignatureWithPlacement(pickForm, {}, 'manual'), true)
+  }
+  assert.deepEqual(inserted, ['markup ' + signatureHTML, 'markup ' + signatureHTML, 'insertHTML ' + signatureHTML])
+  assert.deepEqual(switched, ['markdown', 'markdown', 'html', 'html', 'html'])
+  console.log('compose markdown ok')
+})

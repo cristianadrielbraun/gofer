@@ -1138,16 +1138,17 @@
   list-style: square;
 }
 
-/* Plain text and Markdown mode: the editor takes text only, keeps the
-   spaces and line breaks as typed, and the formatting tools hide. */
-[data-compose-format="plain"] [data-compose-rich-only],
+/* Plain text and Markdown mode: the editor takes text only and keeps the
+   spaces and line breaks as typed. Plain text's formatting tools hide;
+   Markdown keeps those it can write as Markdown, and hides colors, sizes
+   and alignment. */
+[data-compose-format="plain"] [data-compose-html-only],
 [data-compose-format="plain"] .compose-attachment-actions,
-[data-compose-format="markdown"] [data-compose-rich-only],
+[data-compose-format="markdown"] [data-compose-html-only],
 [data-compose-format="markdown"] .compose-attachment-actions {
   display: none;
 }
 
-/* The image button is for HTML and Markdown; plain text has no images. */
 [data-compose-format="plain"] [data-compose-not-plain] {
   display: none;
 }

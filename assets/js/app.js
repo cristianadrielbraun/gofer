@@ -19941,7 +19941,8 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
   } else {
     editor.focus()
     _restoreComposeSelection(editor)
-    if (plain) _composeInsertHTMLAtSelection(editor, html)
+    // A text editor would take the markup as text.
+    if (composeWritesText(form)) _composeInsertHTMLAtSelection(editor, html)
     else document.execCommand("insertHTML", false, html)
   }
   if (source === "auto") placeComposeCursorBeforeSignature(editor, existingComposeSignature(editor))
@@ -21508,8 +21509,10 @@ function _switchComposeFormat(form, format) {
   var signatureHTML = signature ? _composeSignatureInFormat(form, signature, format) : ""
   // Images go with the message in Markdown too; plain text attaches them.
   if (from === "html" && format === "plain") _composeInlineImagesToAttachments(form, editor)
+  // Empty lines at the start stay, as in plain text: the first is where a
+  // new message is written, above the signature.
   var text = from === "html" && format === "markdown"
-    ? _composeNodeMarkdown(editor, signature ? mark : "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "")
+    ? _composeNodeMarkdown(editor, signature ? mark : "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n")
     : _composeNodeText(editor, signature ? mark : "")
   if (from === "markdown" && format === "plain") {
     _composeMarkdownImagesToAttachments(form, text)
@@ -21554,6 +21557,13 @@ function _showComposeMarkdownError(err) {
   showGoferToast({ title: goferT("js.compose.markdown.render_failed"), description: err && err.message && err.message !== goferT("js.compose.markdown.render_failed") ? err.message : "", variant: "error", icon: "error", duration: 6000, dismissible: true })
 }
 
+// _composeEditableCells gives each empty table cell a line break, as the
+// cells of a table made in the editor have: an empty cell has no line, so
+// it would be too short to click into and write in.
+function _composeEditableCells(html) {
+  return String(html || "").replace(/(<t[dh]\b[^>]*>)\s*(<\/t[dh]>)/gi, "$1<br>$2")
+}
+
 // _switchComposeMarkdownToHTML turns the Markdown into the HTML it makes.
 // The editor takes no typing until it comes back, so nothing typed is lost.
 function _switchComposeMarkdownToHTML(form) {
@@ -21566,7 +21576,9 @@ function _switchComposeMarkdownToHTML(form) {
   // Markdown too.
   var saved = signature && _composeSignatureUnedited(signature) && _composeCachedSignature(form, signature.getAttribute("data-signature-id") || "")
   var signatureText = signature && !saved ? _composeNodeText(signature).replace(/\s+$/, "") : ""
-  var text = _composeNodeText(editor, signature ? mark : "").replace(mark + "\n", "\n\n" + mark + "\n\n")
+  var written = _composeNodeText(editor, signature ? mark : "")
+  var aboveSignature = signature ? written.slice(0, written.indexOf(mark)) : ""
+  var text = written.replace(mark + "\n", "\n\n" + mark + "\n\n")
   form.dataset.composeFormatSwitching = "true"
   editor.setAttribute("contenteditable", "false")
   updateComposeSendState(form)
@@ -21574,12 +21586,18 @@ function _switchComposeMarkdownToHTML(form) {
     var html = rendered[0]
     // Image lines become the editor's images of the same uploads.
     var images = readComposeInlineImages(form)
-    var toEditor = function (part) { return _sanitizeComposeHTML(_composeHTMLForEditor(part, images)) }
+    var toEditor = function (part) { return _composeEditableCells(_sanitizeComposeHTML(_composeHTMLForEditor(part, images))) }
     var signatureHTML = signature ? _composeSignatureInFormat(form, signature, "html", saved ? undefined : toEditor(rendered[1])) : ""
     var parts = html.split("<p>" + mark + "</p>")
     if (signature && parts.length < 2) parts.push("")
+    // Markdown drops empty lines, but the editor keeps those above the
+    // signature: with nothing written yet, the line to write on and the
+    // one between it and the signature; after text, an empty line there.
+    var above = toEditor(parts[0])
+    if (signature && !aboveSignature.trim()) above = autoComposeSignatureSpacerHTML()
+    else if (signature && /\n[ \t]*\n\s*$/.test(aboveSignature)) above += autoComposeSignatureGapHTML()
     _applyComposeFormat(form, "html")
-    editor.innerHTML = toEditor(parts[0]) + (signature ? signatureHTML + toEditor(parts.slice(1).join("")) : "")
+    editor.innerHTML = above + (signature ? signatureHTML + toEditor(parts.slice(1).join("")) : "")
     _finishComposeFormatSwitch(form, editor, "html")
   }).catch(function (err) {
     _applyComposeFormat(form, "markdown")
@@ -21828,12 +21846,736 @@ function _setComposeEditorValue(form, plain, html, inlineImages) {
   syncComposeInlineImageInputs(form)
 }
 
+// Markdown mode's toolbar writes Markdown: a button puts its marks around
+// the selection, or at the start of the lines the selection touches, and
+// takes them off when they are there already. _composeMarkdownPlan works
+// the change out from the text and the selection alone, as offsets in the
+// text; _composeMarkdownRun types it into the editor, so undo takes it back.
+var _COMPOSE_MARKDOWN_MARKS = {
+  bold: { kind: "strong", open: "**", close: "**" },
+  italic: { kind: "em", open: "*", close: "*" },
+  strikeThrough: { kind: "strike", open: "~~", close: "~~" },
+  underline: { kind: "underline", open: "<u>", close: "</u>" },
+}
+var _COMPOSE_MARKDOWN_CODE = { kind: "code", open: "`", close: "`" }
+var _COMPOSE_MARKDOWN_BULLET = /^([ \t]*)([-*+])(?:[ \t]+|$)/
+var _COMPOSE_MARKDOWN_NUMBER = /^([ \t]*)(\d{1,9})[.)](?:[ \t]+|$)/
+var _COMPOSE_MARKDOWN_HEADING = /^ {0,3}#{1,6}(?:[ \t]+|$)/
+var _COMPOSE_MARKDOWN_PUNCT = /[!-\/:-@\[-`{-~]/
+var _COMPOSE_MARKDOWN_LINK = /(!?)\[((?:\\.|[^\]\\\n])*)\]\((<[^<>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)\)/g
+
+// _composeMarkdownLines lists the whole lines the selection touches, each
+// with where it starts. A selection that ends at the start of a line
+// leaves that line out.
+function _composeMarkdownLines(model) {
+  var text = model.text
+  var end = model.end > model.start && text.charAt(model.end - 1) === "\n" ? model.end - 1 : model.end
+  var at = model.start > 0 ? text.lastIndexOf("\n", model.start - 1) + 1 : 0
+  var to = text.indexOf("\n", end)
+  if (to < 0) to = text.length
+  return text.slice(at, Math.max(at, to)).split("\n").map(function (line) {
+    var item = { at: at, text: line }
+    at += line.length + 1
+    return item
+  })
+}
+
+// _composeMarkdownLineAt is the line the caret is on.
+function _composeMarkdownLineAt(model) {
+  var at = model.start > 0 ? model.text.lastIndexOf("\n", model.start - 1) + 1 : 0
+  var to = model.text.indexOf("\n", model.start)
+  return { at: at, text: model.text.slice(at, to < 0 ? model.text.length : to) }
+}
+
+// _composeMarkdownTargets is the lines a line format goes on: the ones with
+// text, or the caret's line when none has any, to start writing in.
+function _composeMarkdownTargets(lines) {
+  var filled = lines.filter(function (line) { return line.text.trim() })
+  return filled.length ? filled : lines.slice(0, 1)
+}
+
+// _composeMarkdownQuoteLead is the "> " a quoted line starts with; its
+// heading or list marker comes after it.
+function _composeMarkdownQuoteLead(line) {
+  return /^(?:[ \t]{0,3}>[ \t]?)*/.exec(line)[0]
+}
+
+// _composeMarkdownSpans finds a line's marked stretches, each with its kind
+// (code, strong, em, strike or underline) and where its opening and closing
+// marks are. It follows Markdown's rules closely enough for the marks the
+// toolbar writes: a backslash escapes a mark, code is found first and marks
+// nothing inside, and * and ~~ must touch the text they mark.
+function _composeMarkdownSpans(line) {
+  var spans = []
+  var runs = []
+  var tags = []
+  var punct = _COMPOSE_MARKDOWN_PUNCT
+  for (var i = 0; i < line.length;) {
+    var ch = line.charAt(i)
+    if (ch === "\\" && punct.test(line.charAt(i + 1))) {
+      i += 2
+      continue
+    }
+    if (ch === "`") {
+      var size = /^`+/.exec(line.slice(i))[0].length
+      var close = -1
+      for (var j = i + size; j < line.length;) {
+        var other = /^`*/.exec(line.slice(j))[0].length
+        if (other === size) {
+          close = j
+          break
+        }
+        j += other || 1
+      }
+      if (close < 0) {
+        i += size
+        continue
+      }
+      spans.push({ kind: "code", open: [i, i + size], close: [close, close + size] })
+      i = close + size
+      continue
+    }
+    var tag = /^<\/?u>/i.exec(line.slice(i))
+    if (tag) {
+      tags.push({ at: i, length: tag[0].length, closing: tag[0].charAt(1) === "/" })
+      i += tag[0].length
+      continue
+    }
+    if (ch === "*" || ch === "~") {
+      var length = (ch === "*" ? /^\*+/ : /^~+/).exec(line.slice(i))[0].length
+      var before = line.charAt(i - 1)
+      var after = line.charAt(i + length)
+      var spaceBefore = !before || /\s/.test(before)
+      var spaceAfter = !after || /\s/.test(after)
+      runs.push({
+        ch: ch,
+        lo: i,
+        hi: i + length,
+        length: length,
+        open: !spaceAfter && (!punct.test(after) || spaceBefore || punct.test(before)),
+        close: !spaceBefore && (!punct.test(before) || spaceAfter || punct.test(after)),
+      })
+      i += length
+      continue
+    }
+    i++
+  }
+  // A closing run takes the nearest opening one of its kind, two marks each
+  // when both have them (bold), else one (italics); an opener uses its marks
+  // nearest the text. Runs between the two can't pair any more.
+  var stack = []
+  runs.forEach(function (run) {
+    if (run.ch === "~" && run.length !== 2) return
+    for (var k = stack.length - 1; run.close && k >= 0 && run.lo < run.hi; k--) {
+      var opener = stack[k]
+      if (opener.ch !== run.ch) continue
+      var use = run.ch === "~" || (opener.hi - opener.lo >= 2 && run.hi - run.lo >= 2) ? 2 : 1
+      spans.push({ kind: run.ch === "~" ? "strike" : use === 2 ? "strong" : "em", open: [opener.hi - use, opener.hi], close: [run.lo, run.lo + use] })
+      opener.hi -= use
+      run.lo += use
+      stack.length = opener.lo < opener.hi ? k + 1 : k
+      k = stack.length
+    }
+    if (run.open && run.lo < run.hi) stack.push(run)
+  })
+  var opened = []
+  tags.forEach(function (tag) {
+    if (!tag.closing) {
+      opened.push(tag)
+    } else if (opened.length) {
+      var open = opened.pop()
+      spans.push({ kind: "underline", open: [open.at, open.at + open.length], close: [tag.at, tag.at + tag.length] })
+    }
+  })
+  return spans
+}
+
+// _composeMarkdownEnclosing is the innermost span of a kind around a..b: a
+// caret within its text, or a selection within it, marks included.
+function _composeMarkdownEnclosing(spans, kind, a, b) {
+  var found = null
+  spans.forEach(function (span) {
+    if (span.kind !== kind) return
+    var inside = a === b
+      ? span.open[1] <= a && a <= span.close[0]
+      : span.open[0] <= a && b <= span.close[1] && a <= span.close[0] && b >= span.open[1]
+    if (inside && (!found || span.open[0] >= found.open[0])) found = span
+  })
+  return found
+}
+
+// _composeMarkdownMarkPlan puts a mark around the selected text on each
+// line, inside its spaces, or takes it off when all of it has the mark. A
+// caret gets an empty pair to type in, or leaves the pair it is in.
+function _composeMarkdownMarkPlan(model, mark) {
+  var collapsed = model.start === model.end
+  var parts = []
+  _composeMarkdownLines(model).forEach(function (line) {
+    var a = Math.max(0, Math.min(line.text.length, model.start - line.at))
+    var b = Math.max(a, Math.min(line.text.length, model.end - line.at))
+    if (!collapsed && !line.text.slice(a, b).trim()) return
+    parts.push({ line: line, a: a, b: b, span: _composeMarkdownEnclosing(_composeMarkdownSpans(line.text), mark.kind, a, b) })
+  })
+  if (!parts.length) return null
+  var empty = collapsed && !parts[0].span ? _composeMarkdownEmptyPair(model.text, model.start, mark) : null
+  if (empty) return { edits: [{ at: model.start - empty[0], cut: empty[0] + empty[1], put: "" }], caret: model.start - empty[0] }
+  var edits = []
+  if (parts.every(function (part) { return part.span })) {
+    parts.forEach(function (part) {
+      var span = part.span
+      edits.push({ at: part.line.at + span.open[0], cut: span.open[1] - span.open[0], put: "" })
+      edits.push({ at: part.line.at + span.close[0], cut: span.close[1] - span.close[0], put: "" })
+    })
+    return { edits: edits }
+  }
+  var caret = null
+  parts.forEach(function (part) {
+    if (part.span) return
+    var text = part.line.text.slice(part.a, part.b)
+    var from = part.line.at + part.a + /^\s*/.exec(text)[0].length
+    var to = Math.max(from, part.line.at + part.b - /\s*$/.exec(text)[0].length)
+    var open = mark.open
+    var close = mark.close
+    if (mark.kind === "code") {
+      var code = model.text.slice(from, to)
+      var fence = _composeMarkdownFence(code, 1)
+      var pad = /^`|`$/.test(code) ? " " : ""
+      open = fence + pad
+      close = pad + fence
+    }
+    if (collapsed) {
+      edits.push({ at: from, cut: 0, put: open + close })
+      caret = from + open.length
+    } else {
+      edits.push({ at: from, cut: 0, put: open }, { at: to, cut: 0, put: close })
+    }
+  })
+  return { edits: edits, caret: caret }
+}
+
+// _composeMarkdownEmptyPair is the lengths of the empty pair of a mark the
+// caret is in, as pressing a button twice leaves, or null. "**" pairs are
+// bold, odd runs of "*" italics, so "***" is both.
+function _composeMarkdownEmptyPair(text, at, mark) {
+  var before = text.slice(0, at)
+  var after = text.slice(at)
+  if (mark.kind === "strong" || mark.kind === "em" || mark.kind === "code") {
+    var ch = mark.kind === "code" ? "`" : "*"
+    var a = before.length - before.replace(new RegExp("\\" + ch + "+$"), "").length
+    var b = after.length - after.replace(new RegExp("^\\" + ch + "+"), "").length
+    var least = Math.min(a, b)
+    if (mark.kind === "code") return a && a === b ? [a, b] : null
+    if (mark.kind === "strong" ? least >= 2 : least % 2 === 1) return [mark.open.length, mark.close.length]
+    return null
+  }
+  return before.slice(-mark.open.length) === mark.open && after.slice(0, mark.close.length) === mark.close ? [mark.open.length, mark.close.length] : null
+}
+
+// _composeMarkdownClearPlan takes the marks off what the selection touches,
+// or off the marks a caret is in. Links, headings, lists and quotes stay,
+// as they do in HTML.
+function _composeMarkdownClearPlan(model) {
+  var collapsed = model.start === model.end
+  var edits = []
+  _composeMarkdownLines(model).forEach(function (line) {
+    var a = Math.max(0, Math.min(line.text.length, model.start - line.at))
+    var b = Math.max(a, Math.min(line.text.length, model.end - line.at))
+    _composeMarkdownSpans(line.text).forEach(function (span) {
+      if (collapsed ? !(span.open[1] <= a && a <= span.close[0]) : !(span.open[0] < b && a < span.close[1])) return
+      edits.push({ at: line.at + span.open[0], cut: span.open[1] - span.open[0], put: "" })
+      edits.push({ at: line.at + span.close[0], cut: span.close[1] - span.close[0], put: "" })
+    })
+  })
+  return edits.length ? { edits: edits } : null
+}
+
+// _composeMarkdownHeadingPlan makes the lines headings of a level, 2 or 3,
+// or with level 0 text again.
+function _composeMarkdownHeadingPlan(model, level) {
+  var put = level ? new Array(level + 1).join("#") + " " : ""
+  return {
+    edits: _composeMarkdownTargets(_composeMarkdownLines(model)).map(function (line) {
+      var lead = _composeMarkdownQuoteLead(line.text).length
+      var marker = _COMPOSE_MARKDOWN_HEADING.exec(line.text.slice(lead))
+      var cut = marker ? marker[0].length : 0
+      return line.text.substr(lead, cut) === put ? null : { at: line.at + lead, cut: cut, put: put }
+    }),
+  }
+}
+
+// _composeMarkdownListPlan makes the lines a bulleted or numbered list, or
+// takes the list off when they all are one already. Numbers go on from an
+// item just above at the same depth.
+function _composeMarkdownListPlan(model, ordered) {
+  var lines = _composeMarkdownLines(model)
+  var items = _composeMarkdownTargets(lines).map(function (line) {
+    var lead = _composeMarkdownQuoteLead(line.text)
+    var rest = line.text.slice(lead.length)
+    return { line: line, lead: lead, rest: rest, bullet: _COMPOSE_MARKDOWN_BULLET.exec(rest), number: _COMPOSE_MARKDOWN_NUMBER.exec(rest) }
+  })
+  var listed = items.every(function (item) { return ordered ? item.number : item.bullet })
+  var counts = {}
+  if (lines[0].at > 0) {
+    var above = model.text.slice(0, lines[0].at - 1)
+    above = above.slice(above.lastIndexOf("\n") + 1)
+    var number = _COMPOSE_MARKDOWN_NUMBER.exec(above.slice(_composeMarkdownQuoteLead(above).length))
+    if (number) counts[number[1].length] = Number(number[2])
+  }
+  return {
+    edits: items.map(function (item) {
+      var marker = item.bullet || item.number
+      var at = item.line.at + item.lead.length
+      if (listed) return { at: at, cut: marker[0].length, put: "" }
+      var indent = marker ? marker[1] : /^[ \t]*/.exec(item.rest)[0]
+      var put = indent + "- "
+      if (ordered) {
+        counts[indent.length] = (counts[indent.length] || 0) + 1
+        put = indent + counts[indent.length] + ". "
+      }
+      var cut = marker ? marker[0].length : indent.length
+      return item.rest.slice(0, cut) === put ? null : { at: at, cut: cut, put: put }
+    }),
+  }
+}
+
+// _composeMarkdownListItem reads a list item's marker: how deep it is, and
+// how wide, which is how far an item nested under it goes in.
+function _composeMarkdownListItem(line) {
+  var marker = _COMPOSE_MARKDOWN_BULLET.exec(line) || _COMPOSE_MARKDOWN_NUMBER.exec(line)
+  if (!marker) return null
+  var least = /\d/.test(marker[2]) ? marker[2].length + 2 : 2
+  return { indent: marker[1].replace(/\t/g, "    ").length, indentText: marker[1], width: Math.max(least, marker[0].length - marker[1].length) }
+}
+
+// _composeMarkdownIndentPlan moves list items a level in, under the item
+// before them, or a level out. Other lines stay: indenting text would make
+// it code.
+function _composeMarkdownIndentPlan(model, deeper) {
+  var all = model.text.split("\n")
+  var lines = _composeMarkdownLines(model)
+  var first = model.text.slice(0, lines[0].at).split("\n").length - 1
+  return {
+    edits: lines.map(function (line, n) {
+      var item = _composeMarkdownListItem(line.text)
+      if (!item) return null
+      var target = null
+      for (var i = first + n - 1; i >= 0; i--) {
+        var other = _composeMarkdownListItem(all[i])
+        if (!other) {
+          // Text that isn't indented ends the list; empty and indented
+          // lines belong to its items.
+          if (all[i].trim() && !/^[ \t]/.test(all[i])) break
+          continue
+        }
+        if (deeper && other.indent === item.indent) {
+          target = other.indent + other.width
+          break
+        }
+        if (other.indent < item.indent) {
+          if (!deeper) target = other.indent
+          break
+        }
+      }
+      if (!deeper && target === null && item.indent > 0) target = 0
+      if (target === null || target === item.indent) return null
+      return { at: line.at, cut: item.indentText.length, put: new Array(target + 1).join(" ") }
+    }),
+  }
+}
+
+// _composeMarkdownQuotePlan quotes the lines, empty ones between them too,
+// so they stay one quote; or takes a level of quote off when all are quoted.
+function _composeMarkdownQuotePlan(model) {
+  var lines = _composeMarkdownLines(model)
+  var filled = lines.filter(function (line) { return line.text.trim() })
+  if (filled.length && filled.every(function (line) { return /^[ \t]{0,3}>/.test(line.text) })) {
+    return {
+      edits: lines.map(function (line) {
+        var mark = /^[ \t]{0,3}> ?/.exec(line.text)
+        return mark ? { at: line.at, cut: mark[0].length, put: "" } : null
+      }),
+    }
+  }
+  var first = filled.length ? lines.indexOf(filled[0]) : 0
+  var last = filled.length ? lines.indexOf(filled[filled.length - 1]) : 0
+  return {
+    edits: lines.slice(first, last + 1).map(function (line) {
+      return { at: line.at, cut: 0, put: line.text ? "> " : ">" }
+    }),
+  }
+}
+
+// _composeMarkdownFences finds the text's fenced code blocks: their opening
+// and closing lines, each with where it starts. An unclosed one runs to the
+// end of the text.
+function _composeMarkdownFences(text) {
+  var blocks = []
+  var open = null
+  var at = 0
+  text.split("\n").forEach(function (line) {
+    var fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (open) {
+      if (fence && fence[1].charAt(0) === open.mark.charAt(0) && fence[1].length >= open.mark.length && !fence[2].trim()) {
+        blocks.push({ open: open.line, close: { at: at, text: line } })
+        open = null
+      }
+    } else if (fence && !(fence[1].charAt(0) === "`" && fence[2].indexOf("`") >= 0)) {
+      open = { mark: fence[1], line: { at: at, text: line } }
+    }
+    at += line.length + 1
+  })
+  if (open) blocks.push({ open: open.line, close: null })
+  return blocks
+}
+
+// _composeMarkdownCodePlan makes code: a fenced block of the lines when the
+// selection spans several, or an empty block on an empty line, else code
+// within the line. In code already, it takes the code off.
+function _composeMarkdownCodePlan(model) {
+  var lines = _composeMarkdownLines(model)
+  var first = lines[0]
+  var last = lines[lines.length - 1]
+  var block = null
+  _composeMarkdownFences(model.text).forEach(function (fenced) {
+    if (first.at >= fenced.open.at && (!fenced.close || last.at <= fenced.close.at)) block = fenced
+  })
+  if (block) {
+    var open = block.open
+    var close = block.close
+    if (!close) return { edits: [{ at: open.at, cut: Math.min(open.text.length + 1, model.text.length - open.at), put: "" }] }
+    if (close.at === open.at + open.text.length + 1) return { edits: [{ at: open.at, cut: close.at + close.text.length - open.at, put: "" }] }
+    return { edits: [{ at: open.at, cut: open.text.length + 1, put: "" }, { at: close.at - 1, cut: close.text.length + 1, put: "" }] }
+  }
+  if (lines.length > 1) {
+    var end = last.at + last.text.length
+    var fence = _composeMarkdownFence(model.text.slice(first.at, end), 3)
+    return { edits: [{ at: first.at, cut: 0, put: fence + "\n" }, { at: end, cut: 0, put: "\n" + fence }] }
+  }
+  if (model.start === model.end && !first.text.trim()) {
+    return { edits: [{ at: first.at, cut: first.text.length, put: "```\n\n```" }], caret: first.at + 4 }
+  }
+  return _composeMarkdownMarkPlan(model, _COMPOSE_MARKDOWN_CODE)
+}
+
+// _composeMarkdownBlockPlan puts a block, a line or a table, in place of the
+// selection, with an empty line before it: "---" under text would make
+// that text a heading. A table needs one after it too, or the next line
+// would join it. caret is where the caret goes in the block; by default it
+// goes after it.
+function _composeMarkdownBlockPlan(model, block, caret, spaceAfter) {
+  var before = model.text.slice(0, model.start)
+  var after = model.text.slice(model.end)
+  var lead = !before || /\n\n$/.test(before) ? "" : /\n$/.test(before) ? "\n" : "\n\n"
+  var trail = /^\n\n/.test(after) || (!spaceAfter && /^\n/.test(after)) ? "" : /^\n/.test(after) ? "\n" : spaceAfter ? "\n\n" : "\n"
+  var put = lead + block + trail
+  var at = model.start + lead.length
+  return {
+    edits: [{ at: model.start, cut: model.end - model.start, put: put }],
+    caret: caret === undefined ? model.start + put.length + (!trail && after.charAt(0) === "\n" ? 1 : 0) : at + caret,
+  }
+}
+
+// _composeMarkdownTablePlan puts in an empty table of rows rows, the first
+// its header, and cols columns, with the caret in its first cell.
+function _composeMarkdownTablePlan(model, rows, cols) {
+  var row = "|" + new Array(cols + 1).join("   |")
+  var lines = [row, "|" + new Array(cols + 1).join("---|")]
+  for (var r = 1; r < rows; r++) lines.push(row)
+  return _composeMarkdownBlockPlan(model, lines.join("\n"), 2, true)
+}
+
+// _composeMarkdownLinkAt is the [text](address) link the selection is in,
+// on one line, with its text and address as written. An image isn't one.
+function _composeMarkdownLinkAt(model) {
+  var line = _composeMarkdownLineAt(model)
+  if (model.end > line.at + line.text.length) return null
+  var code = _composeMarkdownSpans(line.text).filter(function (span) { return span.kind === "code" })
+  var found = null
+  var match
+  _COMPOSE_MARKDOWN_LINK.lastIndex = 0
+  while ((match = _COMPOSE_MARKDOWN_LINK.exec(line.text))) {
+    var at = match.index
+    if (match[1] || code.some(function (span) { return span.open[0] <= at && at < span.close[1] })) continue
+    var start = line.at + at
+    var end = start + match[0].length
+    if (start <= model.start && model.end <= end) found = { start: start, end: end, label: match[2], address: match[3].replace(/^<|>$/g, "") }
+  }
+  return found
+}
+
+// _composeMarkdownLinkPlan writes the link the link dialog asked for, in
+// place of the selection or of the link it edits; removing a link keeps its
+// text. Text left as the dialog showed it keeps its own Markdown, and a
+// link that shows its own address is the address alone.
+function _composeMarkdownLinkPlan(model, link, shown, label, result) {
+  var from = link ? link.start : model.start
+  var to = link ? link.end : model.end
+  var put = ""
+  if (result.extra) {
+    if (!link) return null
+    put = link.label
+  } else {
+    var url = _normalizeLinkAddress(result[1])
+    if (!url) return null
+    var text = String(result[0] || "").trim()
+    var bare = url.replace(/^mailto:/i, "")
+    if (!text || text === url || text === bare) put = bare
+    else put = "[" + (text === shown ? label : _composeMarkdownText(text)) + "](" + _composeMarkdownURL(url) + ")"
+  }
+  return { edits: [{ at: from, cut: to - from, put: put }], caret: from + put.length }
+}
+
+// _composeMarkdownActive says which toolbar buttons show as on: the marks
+// around the selection on the caret's line, and that line's list.
+function _composeMarkdownActive(model) {
+  var line = _composeMarkdownLineAt(model)
+  var a = model.start - line.at
+  var b = Math.min(model.end, line.at + line.text.length) - line.at
+  var spans = _composeMarkdownSpans(line.text)
+  var active = {}
+  Object.keys(_COMPOSE_MARKDOWN_MARKS).forEach(function (command) {
+    active[command] = !!_composeMarkdownEnclosing(spans, _COMPOSE_MARKDOWN_MARKS[command].kind, a, b)
+  })
+  var rest = line.text.slice(_composeMarkdownQuoteLead(line.text).length)
+  active.insertUnorderedList = _COMPOSE_MARKDOWN_BULLET.test(rest)
+  active.insertOrderedList = _COMPOSE_MARKDOWN_NUMBER.test(rest)
+  active.link = !!_composeMarkdownLinkAt(model)
+  return active
+}
+
+// _composeMarkdownPlan is the change a toolbar command makes to the text,
+// as edits ({at, cut, put}) and maybe where the caret goes; null when it
+// changes nothing.
+function _composeMarkdownPlan(model, command, value) {
+  if (_COMPOSE_MARKDOWN_MARKS[command]) return _composeMarkdownMarkPlan(model, _COMPOSE_MARKDOWN_MARKS[command])
+  if (command === "removeFormat") return _composeMarkdownClearPlan(model)
+  if (command === "insertUnorderedList" || command === "insertOrderedList") return _composeMarkdownListPlan(model, command === "insertOrderedList")
+  if (command === "indent" || command === "outdent") return _composeMarkdownIndentPlan(model, command === "indent")
+  if (command === "formatBlock" && value === "blockquote") return _composeMarkdownQuotePlan(model)
+  if (command === "formatBlock" && value === "pre") return _composeMarkdownCodePlan(model)
+  if (command === "insertHorizontalRule") return _composeMarkdownBlockPlan(model, "---")
+  if (command === "heading") return _composeMarkdownHeadingPlan(model, value)
+  if (command === "table") return _composeMarkdownTablePlan(model, value[0], value[1])
+  return null
+}
+
+// _composeMarkdownApply turns a plan's edits into one change: the stretch
+// from..to of the text that becomes put, the new text, and the selection
+// in it. The selection keeps to its text: its start goes after what is put
+// where it starts, and its end before.
+function _composeMarkdownApply(model, plan) {
+  var edits = ((plan && plan.edits) || []).filter(Boolean).sort(function (x, y) { return x.at - y.at })
+  if (!edits.length) return null
+  var from = edits[0].at
+  var to = from
+  var put = ""
+  edits.forEach(function (edit) {
+    put += model.text.slice(to, edit.at) + edit.put
+    to = Math.max(to, edit.at + edit.cut)
+  })
+  function map(x, after) {
+    var shift = 0
+    for (var i = 0; i < edits.length; i++) {
+      var edit = edits[i]
+      if (x < edit.at) break
+      if (x === edit.at && !edit.cut) {
+        if (!after) break
+        shift += edit.put.length
+        continue
+      }
+      if (x === edit.at) return edit.at + shift + (after ? edit.put.length : 0)
+      if (x < edit.at + edit.cut) return edit.at + shift + edit.put.length
+      shift += edit.put.length - edit.cut
+    }
+    return x + shift
+  }
+  var start = plan.caret != null ? plan.caret : map(model.start, true)
+  var end = plan.caret != null || model.start === model.end ? start : Math.max(start, map(model.end, false))
+  return { from: from, to: to, put: put, text: model.text.slice(0, from) + put + model.text.slice(to), start: start, end: end }
+}
+
+// _composeTextPieces reads a text editor as _composeNodeText does, keeping
+// where each piece of the text comes from: a text node, a <br>, or the line
+// break a block adds. A place in the editor then has an offset in the text,
+// and an offset a place in the editor.
+function _composeTextPieces(node) {
+  var text = ""
+  var pieces = []
+  function lineBreak(at, offset) {
+    if (!text || text.charAt(text.length - 1) === "\n") return
+    pieces.push({ at: text.length, length: 1, node: at, offset: offset })
+    text += "\n"
+  }
+  for (var i = 0; i < node.childNodes.length; i++) {
+    var child = node.childNodes[i]
+    if (child.nodeType === Node.TEXT_NODE) {
+      if (!child.nodeValue) continue
+      pieces.push({ at: text.length, length: child.nodeValue.length, node: child, offset: 0, inText: true })
+      text += child.nodeValue.replace(/ /g, " ")
+      continue
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) continue
+    var tag = child.tagName
+    if (tag === "BR") {
+      pieces.push({ at: text.length, length: 1, node: node, offset: i })
+      text += "\n"
+      continue
+    }
+    if (/^(IMG|STYLE|SCRIPT|TEMPLATE|HEAD|TITLE|META|LINK)$/.test(tag)) continue
+    var inner = _composeTextPieces(child)
+    var block = _COMPOSE_TEXT_BLOCK.test(tag)
+    if (block) {
+      lineBreak(node, i)
+      // A block's own last line break is the one after it.
+      if (/[^\n]\n$/.test(inner.text)) {
+        inner.text = inner.text.slice(0, -1)
+        if (!--inner.pieces[inner.pieces.length - 1].length) inner.pieces.pop()
+      }
+    }
+    var base = text.length
+    inner.pieces.forEach(function (piece) {
+      piece.at += base
+      pieces.push(piece)
+    })
+    text += inner.text
+    if (block) lineBreak(child, child.childNodes.length)
+  }
+  return { root: node, text: text, pieces: pieces }
+}
+
+// _composeTextPoint is the place in the editor before the text's character
+// at, or after the last one.
+function _composeTextPoint(model, at) {
+  var pieces = model.pieces
+  var lo = 0
+  var hi = pieces.length - 1
+  var found = -1
+  while (lo <= hi) {
+    var mid = (lo + hi) >> 1
+    if (pieces[mid].at <= at) {
+      found = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  var piece = pieces[found]
+  if (piece && at < piece.at + piece.length) return { node: piece.node, offset: piece.inText ? at - piece.at : piece.offset }
+  // After the last character: the end of its text node, after its <br>, or
+  // the end of the editor.
+  if (piece && piece.inText) return { node: piece.node, offset: piece.length }
+  if (piece && piece.node.childNodes[piece.offset] && piece.node.childNodes[piece.offset].tagName === "BR") return { node: piece.node, offset: piece.offset + 1 }
+  return { node: model.root, offset: model.root.childNodes.length }
+}
+
+// _composeTextOffset is the offset in the text of a place in the editor.
+function _composeTextOffset(model, node, offset) {
+  var range = document.createRange()
+  range.setStart(node, offset)
+  var pieces = model.pieces
+  var lo = 0
+  var hi = pieces.length - 1
+  var found = -1
+  while (lo <= hi) {
+    var mid = (lo + hi) >> 1
+    if (range.comparePoint(pieces[mid].node, pieces[mid].offset) <= 0) {
+      found = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  var piece = pieces[found]
+  if (!piece) return 0
+  if (piece.inText && piece.node === node) return piece.at + Math.max(0, Math.min(offset, piece.length))
+  return range.comparePoint(piece.node, piece.offset) === 0 ? piece.at : piece.at + piece.length
+}
+
+// _composeMarkdownModel is the Markdown editor's text and selection, as
+// offsets in it; null when the editor holds markup the text can't be
+// mapped onto.
+function _composeMarkdownModel(editor) {
+  var model = _composeTextPieces(editor)
+  if (model.text !== _composeNodeText(editor)) return null
+  model.start = model.end = model.text.length
+  var selection = window.getSelection && window.getSelection()
+  var range = selection && selection.rangeCount ? selection.getRangeAt(0) : null
+  if (range && editor.contains(range.startContainer) && editor.contains(range.endContainer)) {
+    model.start = _composeTextOffset(model, range.startContainer, range.startOffset)
+    model.end = Math.max(model.start, _composeTextOffset(model, range.endContainer, range.endOffset))
+  }
+  return model
+}
+
+function _composeSelectText(model, start, end) {
+  var from = _composeTextPoint(model, start)
+  var to = _composeTextPoint(model, end)
+  var range = document.createRange()
+  range.setStart(from.node, from.offset)
+  range.setEnd(to.node, to.offset)
+  var selection = window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
+// _composeMarkdownReplace types a change into the editor, only the part
+// that differs, so the rest of the text and undo stay as they were, and
+// selects the change's selection.
+function _composeMarkdownReplace(editor, model, change) {
+  if (!change) return
+  var old = model.text.slice(change.from, change.to)
+  var put = change.put
+  var head = 0
+  while (head < old.length && head < put.length && old.charAt(head) === put.charAt(head)) head++
+  var tail = 0
+  while (tail < old.length - head && tail < put.length - head && old.charAt(old.length - 1 - tail) === put.charAt(put.length - 1 - tail)) tail++
+  // Never between the halves of an emoji.
+  if (head && /[\ud800-\udbff]/.test(old.charAt(head - 1))) head--
+  if (tail && /[\udc00-\udfff]/.test(old.charAt(old.length - tail))) tail--
+  if (head + tail < old.length || head + tail < put.length) {
+    _composeSelectText(model, change.from + head, change.to - tail)
+    var typed = put.slice(head, put.length - tail)
+    if (typed) _composeTypeText(typed)
+    else document.execCommand("delete", false)
+  }
+  _composeSelectText(_composeTextPieces(editor), change.start, change.end)
+}
+
+// _composeTypeText types text into a text editor at the selection, its line
+// breaks as line breaks. Typed as part of the text, Chrome takes each for a
+// new paragraph and splits the block it is in into copies, the signature's
+// included, which then reads as several signatures.
+function _composeTypeText(text) {
+  text = String(text).replace(/\r\n?/g, "\n")
+  var lines = text.split("\n")
+  if (lines.length > 1 && !document.queryCommandSupported("insertLineBreak")) {
+    document.execCommand("insertText", false, text)
+    return
+  }
+  lines.forEach(function (line, i) {
+    if (i) document.execCommand("insertLineBreak", false)
+    if (line) document.execCommand("insertText", false, line)
+  })
+}
+
+// _composeMarkdownRun makes a toolbar command's change to the Markdown
+// editor's text.
+function _composeMarkdownRun(editor, command, value) {
+  var model = _composeMarkdownModel(editor)
+  if (!model) return
+  _composeMarkdownReplace(editor, model, _composeMarkdownApply(model, _composeMarkdownPlan(model, command, value)))
+}
+
 function composeExec(el, command, value) {
   var editor = _composeEditorFrom(el)
   if (!editor) return
   editor.focus()
   _restoreComposeSelection(editor)
-  document.execCommand(command, false, value || null)
+  if (composeFormat(_composeFormFrom(editor)) === "markdown" && command !== "undo" && command !== "redo") {
+    _composeMarkdownRun(editor, command, value)
+  } else {
+    document.execCommand(command, false, value || null)
+  }
   syncComposeEditor(editor)
   updateComposeToolbar(editor)
 }
@@ -21901,7 +22643,11 @@ function composeSetTextSize(el, size) {
   var state = _composeEditorSelection(el)
   if (!state) return
   var editor = state.editor
-  if (size === "h2" || size === "h3") {
+  if (composeFormat(_composeFormFrom(editor)) === "markdown") {
+    // Markdown has headings, but no sizes.
+    var level = { h2: 2, h3: 3, normal: 0 }[size]
+    if (level !== undefined) _composeMarkdownRun(editor, "heading", level)
+  } else if (size === "h2" || size === "h3") {
     document.execCommand("formatBlock", false, size)
   } else if (COMPOSE_FONT_SIZES[size]) {
     document.execCommand("fontSize", false, COMPOSE_FONT_SIZES[size])
@@ -21986,6 +22732,10 @@ function composeCreateLink(el) {
   editor.focus()
   _restoreComposeSelection(editor)
   _saveComposeSelection(editor)
+  if (composeFormat(_composeFormFrom(editor)) === "markdown") {
+    _composeMarkdownLink(editor)
+    return
+  }
   var link = _composeLinkAtSelection(editor)
   var selection = window.getSelection()
   var selected = !link && selection && selection.rangeCount ? selection.toString() : ""
@@ -22028,15 +22778,52 @@ function composeCreateLink(el) {
   })
 }
 
+// _composeMarkdownLink is the link dialog in Markdown: it writes
+// [text](address), or edits or removes the link the caret is in.
+function _composeMarkdownLink(editor) {
+  var model = _composeMarkdownModel(editor)
+  if (!model) return
+  var link = _composeMarkdownLinkAt(model)
+  var label = link ? link.label : model.text.slice(model.start, model.end).replace(/\s*\n\s*/g, " ")
+  var shown = link ? label.replace(/\\([!-\/:-@\[-`{-~])/g, "$1") : label
+  var address = link ? link.address.replace(/%20/g, " ").replace(/%28/g, "(").replace(/%29/g, ")").replace(/^mailto:/i, "") : ""
+  window.goferPrompt({
+    title: goferT(link ? "js.compose.link.edit_title" : "js.compose.link.title"),
+    confirmLabel: goferT(link ? "js.compose.link.save" : "js.compose.link.confirm"),
+    fields: [
+      { label: goferT("js.compose.link.text_label"), value: shown },
+      { label: goferT("js.compose.link.label"), value: address, placeholder: goferT("js.compose.link.placeholder") },
+    ],
+    focus: shown ? 1 : 0,
+    extraLabel: link ? goferT("js.compose.link.remove") : "",
+  }).then(function (result) {
+    editor.focus()
+    _restoreComposeSelection(editor)
+    if (!result) return
+    // The dialog's answer goes where the link or selection was, as long as
+    // the text is still what the dialog was opened on.
+    var now = _composeMarkdownModel(editor)
+    if (!now || now.text !== model.text) return
+    _composeMarkdownReplace(editor, now, _composeMarkdownApply(now, _composeMarkdownLinkPlan(model, link, shown, label, result)))
+    syncComposeEditor(editor)
+    _markComposeDirty(_composeFormFrom(editor))
+    updateComposeToolbar(editor)
+  })
+}
+
 function updateComposeToolbar(editor) {
   var form = _composeFormFrom(editor)
   if (!form) return
   _saveComposeSelection(editor)
+  // Markdown's buttons show the marks and list the caret is in.
+  var markdown = composeFormat(form) === "markdown" ? _composeMarkdownModel(editor) : null
+  var markdownActive = markdown ? _composeMarkdownActive(markdown) : null
   var buttons = form.querySelectorAll("[data-compose-command]")
   for (var i = 0; i < buttons.length; i++) {
     var command = buttons[i].dataset.composeCommand
     var active = false
-    try { active = document.queryCommandState(command) } catch (e) {}
+    if (markdownActive) active = !!markdownActive[command]
+    else try { active = document.queryCommandState(command) } catch (e) {}
     buttons[i].classList.toggle("bg-accent", active)
     buttons[i].classList.toggle("text-foreground", active)
   }
@@ -22046,7 +22833,7 @@ function updateComposeToolbar(editor) {
     else if (document.queryCommandState("justifyRight")) align = "right"
   } catch (e) {}
   // The link button and its ⋯ menu copy say Edit link on a link.
-  var onLink = !!_composeLinkAtSelection(editor)
+  var onLink = markdownActive ? markdownActive.link : !!_composeLinkAtSelection(editor)
   form.querySelectorAll("[data-compose-link-insert]").forEach(function (el) { el.hidden = onLink })
   form.querySelectorAll("[data-compose-link-edit]").forEach(function (el) { el.hidden = !onLink })
   form.querySelectorAll("[data-compose-link-button]").forEach(function (button) {
@@ -22076,7 +22863,7 @@ function handleComposePaste(event) {
   var text = clipboard.getData("text/plain")
   if (composeWritesText(_composeFormFrom(editor))) {
     var markdown = composeFormat(_composeFormFrom(editor)) === "markdown"
-    document.execCommand("insertText", false, text || (markdown ? _composeHTMLMarkdown(html) : _composeHTMLText(html)))
+    _composeTypeText(text || (markdown ? _composeHTMLMarkdown(html) : _composeHTMLText(html)))
   } else {
     document.execCommand("insertHTML", false, html ? _sanitizeComposeHTML(html) : _composePlainToHTML(text))
   }
@@ -22118,9 +22905,9 @@ document.addEventListener("keydown", function (event) {
   }
   if (!editor || (!event.ctrlKey && !event.metaKey)) return
   var key = event.key.toLowerCase()
-  if (composeWritesText(form)) {
-    // Plain text and Markdown have no formatting; the keys do nothing
-    // rather than the browser's own action.
+  if (composeFormat(form) === "plain") {
+    // Plain text has no formatting; the keys do nothing rather than the
+    // browser's own action. Markdown's write their marks, as its buttons do.
     if (key === "b" || key === "i" || key === "u" || key === "k") event.preventDefault()
     return
   }
@@ -23279,6 +24066,12 @@ function composeInsertTable(el, rows, cols) {
   if (!editor) return
   editor.focus()
   _restoreComposeSelection(editor)
+  if (composeFormat(_composeFormFrom(editor)) === "markdown") {
+    _composeMarkdownRun(editor, "table", [rows, cols])
+    syncComposeEditor(editor)
+    updateComposeToolbar(editor)
+    return
+  }
   var cell = '<td style="' + COMPOSE_TABLE_CELL_STYLE + '"><br></td>'
   var row = "<tr>" + new Array(cols + 1).join(cell) + "</tr>"
   // A line after the table, to go on writing below it. The table sits in a
