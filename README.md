@@ -63,7 +63,7 @@ Shortcuts are inactive while typing in a text field or while a dialog is open.
 
 | | Mail | Contacts | Calendar | New mail | Signing in |
 | --- | --- | --- | --- | --- | --- |
-| **Gmail** | Gmail API | Google People API | Google Calendar API | scheduled checks for the whole account | your own OAuth app, for now |
+| **Gmail** | Gmail API | Google People API | Google Calendar API | IDLE, plus scheduled checks | your own OAuth app, for now |
 | **Outlook** | Microsoft Graph | Microsoft Graph | Microsoft Graph | webhooks, or IDLE plus scheduled checks | sign in with Microsoft, nothing to set up |
 | **iCloud** | IMAP/SMTP | CardDAV | CalDAV | IDLE, plus scheduled checks | app-specific password |
 | **JMAP** (Fastmail, Stalwart…) | Gofer's JMAP client | Gofer's JMAP client | Gofer's JMAP client, or CalDAV | JMAP push (EventSource), plus scheduled checks | password or API token |

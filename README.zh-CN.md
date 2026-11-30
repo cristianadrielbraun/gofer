@@ -63,7 +63,7 @@ Gofer 包含邮件、联系人和日历。你的所有账户都汇集到同一�
 
 | | 邮件 | 联系人 | 日历 | 新邮件 | 登录方式 |
 | --- | --- | --- | --- | --- | --- |
-| **Gmail** | Gmail API | Google People API | Google Calendar API | 定时检查整个账户 | 暂时需要你自己的 OAuth 应用 |
+| **Gmail** | Gmail API | Google People API | Google Calendar API | IDLE，外加定时检查 | 暂时需要你自己的 OAuth 应用 |
 | **Outlook** | Microsoft Graph | Microsoft Graph | Microsoft Graph | Webhook，或 IDLE 外加定时检查 | 使用 Microsoft 登录，无需任何设置 |
 | **iCloud** | IMAP/SMTP | CardDAV | CalDAV | IDLE，外加定时检查 | App 专用密码 |
 | **JMAP**（Fastmail、Stalwart…） | Gofer 的 JMAP 客户端 | Gofer 的 JMAP 客户端 | Gofer 的 JMAP 客户端，或 CalDAV | JMAP 推送（EventSource），外加定时检查 | 密码或 API 令牌 |
