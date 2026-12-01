@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"log"
@@ -38,11 +39,36 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		return
 	}
 	if form["flow_action"] == "reconnect" {
-		// Existing reconnect forms identify a mailbox by owner/provider/email.
-		// Resolve once and bind its opaque ID and subject into central flow state.
+		// Reconnect forms name their account. Pages from before they did name
+		// only the provider and address, which several accounts can share, so
+		// such a form is refused then rather than guessed. Resolve once and
+		// bind the ID and subject into central flow state.
 		var id string
 		err := h.userAccounts.WithUser(r.Context(), owner, func(_ *config.AccountStore, db *storage.DB) error {
-			return db.Read().QueryRowContext(r.Context(), `SELECT id FROM accounts WHERE user_id=? AND provider=? AND email_address=? COLLATE NOCASE AND auth_method='oauth2' AND COALESCE(is_deleting,0)=0`, owner, provider, form["email_address"]).Scan(&id)
+			if accountID := strings.TrimSpace(r.FormValue("account_id")); accountID != "" {
+				return db.Read().QueryRowContext(r.Context(), `SELECT id FROM accounts WHERE id=? AND user_id=? AND provider=? AND auth_method='oauth2' AND COALESCE(is_deleting,0)=0`, accountID, owner, provider).Scan(&id)
+			}
+			rows, err := db.Read().QueryContext(r.Context(), `SELECT id FROM accounts WHERE user_id=? AND provider=? AND email_address=? COLLATE NOCASE AND auth_method='oauth2' AND COALESCE(is_deleting,0)=0 LIMIT 2`, owner, provider, form["email_address"])
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			var found []string
+			for rows.Next() {
+				var candidate string
+				if err := rows.Scan(&candidate); err != nil {
+					return err
+				}
+				found = append(found, candidate)
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if len(found) != 1 {
+				return sql.ErrNoRows
+			}
+			id = found[0]
+			return nil
 		})
 		if err != nil {
 			userAccountError(w, r, err)
@@ -125,15 +151,18 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 			if err != nil {
 				return err
 			}
+			id := flow.FormData["account_id"]
+			// Signing an account in again is bound to its Google or Microsoft
+			// account, checked below, and that account's address may have
+			// changed since. Otherwise it must be the address asked for.
 			failure = "oauth_email_mismatch"
-			if email := strings.TrimSpace(flow.FormData["email_address"]); email != "" && !strings.EqualFold(email, strings.TrimSpace(req.EmailAddress)) {
+			if email := strings.TrimSpace(flow.FormData["email_address"]); (id == "" || flow.FormData["provider_account_id"] == "") && email != "" && !strings.EqualFold(email, strings.TrimSpace(req.EmailAddress)) {
 				return errors.New("authorized mailbox email does not match requested email")
 			}
 			if code := h.oauthMailAllowlistFailure(ctx, owner, provider, req.EmailAddress); code != "" {
 				failure = code
 				return errors.New("the allowed mail lists refuse this mailbox")
 			}
-			id := flow.FormData["account_id"]
 			failure = "oauth_identity_mismatch"
 			if id != "" && req.ProviderAccountID != flow.FormData["provider_account_id"] {
 				return errors.New("authorized provider identity does not match reconnect mailbox")
@@ -180,7 +209,7 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 					return err
 				}
 				failure = "oauth_metadata_failed"
-				if err := h.userAccounts.UpdateOAuthMetadata(ctx, owner, id, req); err != nil {
+				if err := h.userAccounts.UpdateOAuthSignIn(ctx, owner, id, req); err != nil {
 					return err
 				}
 				if !created {

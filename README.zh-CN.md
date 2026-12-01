@@ -63,13 +63,13 @@ Gofer 包含邮件、联系人和日历。你的所有账户都汇集到同一�
 
 | | 邮件 | 联系人 | 日历 | 新邮件 | 登录方式 |
 | --- | --- | --- | --- | --- | --- |
-| **Gmail** | Gmail API | Google People API | Google Calendar API | 定时检查整个账户 | 暂时需要你自己的 OAuth 应用 |
-| **Outlook** | Microsoft Graph | Microsoft Graph | Microsoft Graph | Webhook，或定时检查 | 使用 Microsoft 登录，无需任何设置 |
+| **Gmail** | Gmail API | Google People API | Google Calendar API | IDLE，外加定时检查 | 暂时需要你自己的 OAuth 应用 |
+| **Outlook** | Microsoft Graph | Microsoft Graph | Microsoft Graph | Webhook，或 IDLE 外加定时检查 | 使用 Microsoft 登录，无需任何设置 |
 | **iCloud** | IMAP/SMTP | CardDAV | CalDAV | IDLE，外加定时检查 | App 专用密码 |
 | **JMAP**（Fastmail、Stalwart…） | Gofer 的 JMAP 客户端 | Gofer 的 JMAP 客户端 | Gofer 的 JMAP 客户端，或 CalDAV | JMAP 推送（EventSource），外加定时检查 | 密码或 API 令牌 |
 | **IMAP/SMTP** | [go-imap](https://github.com/emersion/go-imap) 和 [go-smtp](https://github.com/emersion/go-smtp) | CardDAV（如果你有服务器） | CalDAV（如果你有服务器） | IDLE，外加定时检查 | 密码 |
 
-Outlook Webhook 默认关闭，需要设置 `GOFER_OUTLOOK_WEBHOOKS=true`，并且需要一个可以通过 HTTPS 访问的部署（[详情](./docs/setup.zh-CN.md#outlook-变更通知)）。如果 IMAP 服务器没有标记“已发送”或“回收站”文件夹，你可以自己选择。
+Outlook Webhook 默认关闭，需要设置 `GOFER_OUTLOOK_WEBHOOKS=true`，并且需要一个可以通过 HTTPS 访问的部署（[详情](./docs/setup.zh-CN.md#outlook-变更通知)）。没有 Webhook 时，Outlook 会像 IMAP 账户一样通过 IDLE 监视你选择的文件夹。如果 IMAP 服务器没有标记“已发送”或“回收站”文件夹，你可以自己选择。
 
 > [!NOTE]
 > 即使没有邮箱，你也可以把 CalDAV 或 CardDAV 服务器单独添加为一个账户，只用于日历或联系人。你还可以通过 `.ics` 链接订阅日历。订阅的日历是只读的，Gofer 会按你选择的频率刷新它，从每 15 分钟一次到每天一次不等。

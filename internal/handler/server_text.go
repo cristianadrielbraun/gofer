@@ -965,7 +965,7 @@ var serverTextKeys = map[string]string{
 	"Processing guest reply…":                                                                                                                 "server.msg.processing_guest_reply",
 	"Queued Calendar replies require this account's SMTP credentials.":                                                                        "server.text.queued_calendar_replies_require_this_account_s_smtp",
 	"Range exceptions cannot be changed in Gofer yet.":                                                                                        "server.text.range_exceptions_cannot_be_changed_in_gofer_yet",
-	"Real-time notifications are unavailable; periodic polling is active.":                                                                    "server.msg.real_time_notifications_are_unavailable_periodic_polling",
+	"IMAP IDLE is unavailable; periodic polling is active.":                                                                                   "server.msg.real_time_notifications_are_unavailable_periodic_polling",
 	"Reconnect this Google account to grant Calendar write access.":                                                                           "server.text.reconnect_this_google_account_to_grant_calendar_write",
 	"Reconnect this Outlook account to grant Calendar write access.":                                                                          "server.text.reconnect_this_outlook_account_to_grant_calendar_write",
 	"Reconnect this account from Accounts to grant Calendar write access.":                                                                    "server.msg.reconnect_this_account_from_accounts_to_grant",

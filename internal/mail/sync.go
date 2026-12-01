@@ -712,20 +712,33 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 		o.markAccountSyncError(ctx, accountID, err)
 		return
 	}
-	if o.shouldUseOutlookGraphMail(cfg) {
-		log.Printf("idle %s: skipping IMAP IDLE for Graph-first Outlook sync", accountID)
+	// Gmail API and Outlook accounts watch their selected folders the same
+	// way an IMAP account does. A watch only says that mail changed; the
+	// provider's API sync still fetches it.
+	outlook := o.shouldUseOutlookGraphMail(cfg)
+	if outlook && !o.outlookUsesIDLE(ctx, accountID) {
+		log.Printf("idle %s: skipping IMAP IDLE while Outlook webhooks are on", accountID)
 		return
 	}
-	if o.shouldUseGmailAPIMail(cfg) {
-		log.Printf("idle %s: skipping IMAP IDLE for Gmail API-first sync", accountID)
-		return
-	}
+	providerAPI := outlook || o.shouldUseGmailAPIMail(cfg)
 
-	password, err := o.resolvePassword(ctx, cfg, accountID)
-	if err != nil {
-		log.Printf("idle %s: password: %v", accountID, err)
-		o.markAccountSyncError(ctx, accountID, err)
-		return
+	var password string
+	if outlook {
+		// Microsoft's IMAP server needs a token of its own, which each
+		// connection asks for.
+		email, err := o.db.GetAccountEmail(ctx, accountID)
+		if err != nil {
+			log.Printf("idle %s: address: %v", accountID, err)
+			return
+		}
+		cfg = outlookIMAPConfig(cfg, email)
+	} else {
+		password, err = o.resolvePassword(ctx, cfg, accountID)
+		if err != nil {
+			log.Printf("idle %s: password: %v", accountID, err)
+			o.markAccountSyncError(ctx, accountID, err)
+			return
+		}
 	}
 
 	idleFolderIDs := o.getIdleFolderIDsForAccount(ctx, accountID)
@@ -779,15 +792,32 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 
 		folderID := folder.ID
 		remoteName := folder.RemoteID
+		onNotify := func() { o.markIMAPFolderDirty(watcherCtx, accountID, folderID, remoteName) }
+		if providerAPI {
+			// API mail is synced through the account, not an IMAP folder, so a
+			// change on a watched folder starts the account's sync.
+			onNotify = func() { o.requestPushSync(watcherCtx, accountID) }
+		}
 		watcher := factory(
 			cfg,
 			password,
 			remoteName,
-			func() { o.markIMAPFolderDirty(watcherCtx, accountID, folderID, remoteName) },
+			onNotify,
 			func(status imap.IdleWatcherStatus) { o.updateIDLEFolderStatus(accountID, folderID, remoteName, status) },
 		)
 		if limited, ok := watcher.(*imap.IdleWatcher); ok {
 			limited.WithMailboxLimit(idleFolderRank(ranks, folderID), limitStore)
+			if outlook {
+				// Outlook's folder names come from Graph, which names some
+				// special folders differently than IMAP does on Outlook.com.
+				limited.WithRole(folder.Role)
+				limited.WithPasswordSource(outlookIMAPPassword(o.tokenProvider, accountID))
+			} else if providerAPI {
+				// The OAuth token expires; each connection asks for a fresh one.
+				limited.WithPasswordSource(func(ctx context.Context) (string, error) {
+					return o.resolvePassword(ctx, cfg, accountID)
+				})
+			}
 		}
 		watchers = append(watchers, watcher)
 		folderIDs[folderID] = true

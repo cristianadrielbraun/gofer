@@ -133,6 +133,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 			needsFiles := !strings.HasPrefix(r.URL.Path, "/settings/security") && pattern != "GET /api/events" &&
 				pattern != "GET /api/avatars/{hash}" && pattern != "GET /api/provider-avatar" && pattern != "POST /api/avatars/warmup" &&
 				pattern != "POST /api/accounts/discover" &&
+				pattern != "POST /compose/markdown" &&
 				pattern != "GET /api/accounts/server-check" &&
 				pattern != "POST /api/accounts/test" &&
 				pattern != "POST /api/accounts/dav/find" &&

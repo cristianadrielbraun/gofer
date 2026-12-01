@@ -20,6 +20,15 @@ const (
 	idleMaxReconnectBackoff     = 5 * time.Minute
 )
 
+// ErrSignInRequired, wrapped by a password source's error, says the account
+// has to sign in again before it can be watched. The watch stops retrying
+// soon, since only the person can fix it.
+var ErrSignInRequired = errors.New("the account has to sign in again")
+
+// IdleSignInRequiredReason explains a folder whose account has to sign in
+// again before it can be watched.
+const IdleSignInRequiredReason = "the account has to sign in again before this folder can be watched"
+
 type IdleWatcherStatus struct {
 	Healthy    bool
 	ReasonCode string
@@ -51,6 +60,13 @@ type IdleWatcher struct {
 	onStatus   func(IdleWatcherStatus)
 	refreshIn  time.Duration
 	connect    func(*models.AccountConfig, string, *imapclient.Options) (*imapclient.Client, error)
+	// passwordFor, when set, supplies the credential for each connection, so
+	// an OAuth access token that has expired is replaced before the next
+	// attempt instead of failing every reconnect.
+	passwordFor func(context.Context) (string, error)
+	// role, when set, finds the folder by its special-use attribute when the
+	// server doesn't know remoteName.
+	role string
 
 	// A watch with a mailbox limit shares the folders its mailbox may watch
 	// with the other watches of that mailbox, by rank.
@@ -79,6 +95,24 @@ func NewIdleWatcher(cfg *models.AccountConfig, password, remoteName string, onNo
 		onStatus:   onStatus,
 		refreshIn:  idleRefreshInterval,
 	}
+}
+
+// WithPasswordSource makes each connection ask for its credential instead of
+// using the one the watch was made with. A failed lookup is a connection error,
+// so the watch retries with backoff like any other.
+func (w *IdleWatcher) WithPasswordSource(passwordFor func(context.Context) (string, error)) *IdleWatcher {
+	w.passwordFor = passwordFor
+	return w
+}
+
+// WithRole finds the folder by its role's special-use attribute when the
+// server has no folder named as the watch says. A server may name a special
+// folder differently from the provider's own API, such as "Sent" over IMAP
+// for Outlook's "Sent Items". The Inbox and ordinary folders have no such
+// attribute, so their role changes nothing.
+func (w *IdleWatcher) WithRole(role string) *IdleWatcher {
+	w.role = role
+	return w
 }
 
 // WithMailboxLimit makes the watch one of its mailbox's, which may watch only
@@ -192,7 +226,7 @@ func (w *IdleWatcher) joinMailbox(ctx context.Context) (*idleLimits, *idleMember
 
 // IdleMailboxLimitReason explains a folder waiting for its mailbox's
 // real-time limit; %d is the limit.
-const IdleMailboxLimitReason = "this account already has as many folders in real time as its mail server has allowed (%d)"
+const IdleMailboxLimitReason = "this account already has as many folders under IMAP IDLE as its mail server has allowed (%d)"
 
 // waitForRoom waits until the watch may hold a connection. It reports false
 // when the watch ended meanwhile.
@@ -275,7 +309,18 @@ func (w *IdleWatcher) run(ctx context.Context, limits *idleLimits, member *idleM
 			return connectWithContext(ctx, cfg, password, options)
 		}
 	}
-	c, err := connect(w.config, w.password, options)
+	password := w.password
+	if w.passwordFor != nil {
+		fresh, err := w.passwordFor(ctx)
+		if errors.Is(err, ErrSignInRequired) {
+			return &idleRunError{code: "sign_in_required", reason: IdleSignInRequiredReason, permanent: true, err: fmt.Errorf("sign-in: %w", err)}
+		}
+		if err != nil {
+			return &idleRunError{code: "connection_error", reason: "the IDLE connection could not be established", err: fmt.Errorf("sign-in: %w", err)}
+		}
+		password = fresh
+	}
+	c, err := connect(w.config, password, options)
 	if err != nil {
 		return &idleRunError{code: "connection_error", reason: "the IDLE connection could not be established", err: fmt.Errorf("connect: %w", err)}
 	}
@@ -295,12 +340,19 @@ func (w *IdleWatcher) run(ctx context.Context, limits *idleLimits, member *idleM
 		return &idleRunError{code: "idle_unsupported", reason: "the server does not advertise IMAP IDLE", permanent: true}
 	}
 
-	_, err = c.Select(w.remoteName, nil).Wait()
+	mailbox := w.remoteName
+	_, err = c.Select(mailbox, nil).Wait()
+	if err != nil && w.role != "" {
+		if found := specialUseMailbox(c, w.role); found != "" && found != mailbox {
+			mailbox = found
+			_, err = c.Select(mailbox, nil).Wait()
+		}
+	}
 	if err != nil {
-		return &idleRunError{code: "select_error", reason: "the folder could not be selected for IDLE", err: fmt.Errorf("select %s: %w", w.remoteName, err)}
+		return &idleRunError{code: "select_error", reason: "the folder could not be selected for IDLE", err: fmt.Errorf("select %s: %w", mailbox, err)}
 	}
 
-	log.Printf("idle: watching %s", w.remoteName)
+	log.Printf("idle: watching %s", mailbox)
 
 	for {
 		idleCmd, err := c.Idle()
@@ -341,6 +393,26 @@ func (w *IdleWatcher) run(ctx context.Context, limits *idleLimits, member *idleM
 			return errIdleSlotLost
 		}
 	}
+}
+
+// specialUseMailbox is the name of the folder whose special-use attribute
+// gives it role, or "" when the server lists none.
+func specialUseMailbox(c *imapclient.Client, role string) string {
+	var options *imap.ListOptions
+	if caps := c.Caps(); caps != nil && caps.Has(imap.CapSpecialUse) {
+		// A server may leave the attributes out unless they are asked for.
+		options = &imap.ListOptions{ReturnSpecialUse: true}
+	}
+	mailboxes, err := c.List("", "*", options).Collect()
+	if err != nil {
+		return ""
+	}
+	for _, mailbox := range mailboxes {
+		if specialUseRole(mailbox.Attrs) == role {
+			return mailbox.Mailbox
+		}
+	}
+	return ""
 }
 
 func stopIdleTimer(timer *time.Timer) {

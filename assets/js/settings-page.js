@@ -1480,6 +1480,18 @@
     movePill(pill, effectiveIDLE, true);
   }
 
+  // An Outlook account's note asks to sign in again once a watch reports
+  // that it has to, and goes away when one of its folders is watched.
+  function applyOutlookSignInNote(data) {
+    if (!data || !data.account_id) return;
+    var note = Array.prototype.find.call(document.querySelectorAll('[data-outlook-sign-in-note]'), function(candidate) {
+      return candidate.dataset.outlookSignInNote === data.account_id;
+    });
+    if (!note) return;
+    if (data.reason_code === 'sign_in_required') note.hidden = false;
+    else if (data.effective_mode === 'idle') note.hidden = true;
+  }
+
   // An IMAP account's note shows once more of its folders are chosen for
   // real time than its server allows, and names the ones that wait: Inbox
   // and then the folder order come first.
@@ -1570,6 +1582,7 @@
 
   document.addEventListener('gofer:idle-folder-status', function(e) {
     applyIDLEFolderStatus(e.detail || {});
+    applyOutlookSignInNote(e.detail || {});
   });
   if (window.goferIDLEFallbackTimer) window.clearInterval(window.goferIDLEFallbackTimer);
   window.goferIDLEFallbackTimer = window.setInterval(function() {

@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1527,12 +1528,22 @@ func gmailAPIMessageToProviderSyncs(accountID string, msg gmailAPIMessage, label
 		copy.FolderID = target.Folder.ID
 		out = append(out, copy)
 	}
-	for _, labelID := range msg.LabelIDs {
-		addForLabel(strings.ToUpper(strings.TrimSpace(labelID)))
-		addForLabel(strings.TrimSpace(labelID))
-	}
-	if gmailAPIMessageIsArchived(labelSet) {
-		addForLabel("ARCHIVE")
+	// Gmail shows a message in Trash or Spam there alone, whatever other
+	// labels it keeps. A draft discarded in Gmail is a draft moved to Trash,
+	// with DRAFT still on it, and a trashed sent message keeps SENT.
+	switch {
+	case labelSet["TRASH"]:
+		addForLabel("TRASH")
+	case labelSet["SPAM"]:
+		addForLabel("SPAM")
+	default:
+		for _, labelID := range msg.LabelIDs {
+			addForLabel(strings.ToUpper(strings.TrimSpace(labelID)))
+			addForLabel(strings.TrimSpace(labelID))
+		}
+		if gmailAPIMessageIsArchived(labelSet) {
+			addForLabel("ARCHIVE")
+		}
 	}
 	return out
 }
@@ -1795,4 +1806,35 @@ func gmailAPIInternalDate(value string, fallback time.Time) time.Time {
 		return fallback.UTC()
 	}
 	return time.UnixMilli(ms).UTC()
+}
+
+// GmailReplyThreadID returns the Gmail thread of the message that mime
+// replies to, so Gmail puts the reply in that conversation. Gmail needs the
+// thread named, besides In-Reply-To and References and a matching subject,
+// which compose checks before it keeps In-Reply-To. A message that replies
+// to nothing, or to a message Gofer doesn't have, gives "".
+func GmailReplyThreadID(ctx context.Context, db *storage.DB, accountID string, mime []byte) string {
+	parsed, err := mail.ReadMessage(bytes.NewReader(mime))
+	if err != nil {
+		return ""
+	}
+	parents := message.ParseMessageIDs(parsed.Header.Get("In-Reply-To"))
+	if len(parents) == 0 {
+		return ""
+	}
+	threadID, err := db.ProviderThreadIDForMessage(ctx, accountID, parents[0])
+	if err != nil {
+		log.Printf("gmail reply thread account=%s: %v", accountID, err)
+		return ""
+	}
+	return threadID
+}
+
+// GmailRefusedThread reports whether Gmail refused a message or draft that
+// named a thread with an HTTP status that can mean the thread is gone, such
+// as when the original was deleted in Gmail. Gmail added nothing, so the
+// caller sends it again without the thread: the reply still goes out, only
+// not in that conversation in Gmail.
+func GmailRefusedThread(status int) bool {
+	return status == http.StatusBadRequest || status == http.StatusNotFound
 }

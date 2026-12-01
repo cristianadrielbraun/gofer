@@ -1,11 +1,14 @@
 package smtp
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"time"
@@ -155,7 +158,7 @@ func NewClient(ctx context.Context, cfg *models.AccountConfig, password string) 
 			ServerName: cfg.SMTPHost,
 			MinVersion: tls.VersionTLS12,
 		}
-		client, err = smtp.NewClientStartTLS(conn, tlsConfig)
+		client, err = startTLS(conn, helloName(conn, cfg.Proxy != nil), tlsConfig)
 		if err != nil {
 			_ = conn.Close()
 			return nil, classifyPreAcceptanceError(fmt.Errorf("starttls: %w", contextError(setupCtx, err)))
@@ -175,7 +178,7 @@ func NewClient(ctx context.Context, cfg *models.AccountConfig, password string) 
 	defer stopCancellation()
 	configureTimeouts(client)
 
-	if err := client.Hello("localhost"); err != nil {
+	if err := client.Hello(helloName(conn, cfg.Proxy != nil)); err != nil {
 		_ = conn.Close()
 		return nil, classifyPreAcceptanceError(fmt.Errorf("ehlo: %w", contextError(setupCtx, err)))
 	}
@@ -213,6 +216,105 @@ func dialSMTP(ctx context.Context, dialer *net.Dialer, cfg *models.AccountConfig
 		return nil, markDeliveryError(fmt.Errorf("connect to %s: %w", addr, contextError(ctx, err)), !netguard.IsBlocked(err))
 	}
 	return conn, nil
+}
+
+// unknownHelloName is the greeting name when this side's address is unknown
+// or must not be told.
+const unknownHelloName = "[127.0.0.1]"
+
+// helloName is the name Gofer greets an SMTP server with. Some servers refuse
+// "localhost", so it is this side's address on the connection, written the
+// way Thunderbird writes it: "[192.0.2.10]" or "[IPv6:2001:db8::10]". Through
+// a proxy, that address is the one the proxy keeps from the server, so the
+// name is "[127.0.0.1]" instead, as it is when the address is unknown.
+func helloName(conn net.Conn, proxied bool) string {
+	if proxied {
+		return unknownHelloName
+	}
+	local, ok := conn.LocalAddr().(*net.TCPAddr)
+	if !ok {
+		return unknownHelloName
+	}
+	addr := local.AddrPort().Addr().Unmap().WithZone("")
+	switch {
+	case addr.Is4():
+		return "[" + addr.String() + "]"
+	case addr.Is6():
+		return "[IPv6:" + addr.String() + "]"
+	}
+	return unknownHelloName
+}
+
+// startTLS greets the server as name, switches conn to TLS and returns a
+// client on the encrypted connection, ready for Hello. go-smtp's
+// NewClientStartTLS always greets as "localhost" before STARTTLS, and some
+// servers refuse that, so Gofer speaks this first part itself. Rejected
+// replies are *smtp.SMTPError, as go-smtp's own are.
+func startTLS(conn net.Conn, name string, config *tls.Config) (*smtp.Client, error) {
+	// Cancelling the caller's context closes conn, which ends a read early.
+	if err := conn.SetDeadline(time.Now().Add(commandTimeout)); err != nil {
+		return nil, err
+	}
+	reader := textproto.NewReader(bufio.NewReader(conn))
+	if _, _, err := reader.ReadResponse(220); err != nil {
+		return nil, smtpReplyError(err)
+	}
+	if _, err := fmt.Fprintf(conn, "EHLO %s\r\n", name); err != nil {
+		return nil, err
+	}
+	_, extensions, err := reader.ReadResponse(250)
+	if err != nil {
+		return nil, smtpReplyError(err)
+	}
+	if !advertisesSTARTTLS(extensions) {
+		return nil, errors.New("server doesn't support STARTTLS")
+	}
+	if _, err := io.WriteString(conn, "STARTTLS\r\n"); err != nil {
+		return nil, err
+	}
+	if _, _, err := reader.ReadResponse(220); err != nil {
+		return nil, smtpReplyError(err)
+	}
+	tlsConn := tls.Client(conn, config)
+	if err := tlsConn.Handshake(); err != nil {
+		return nil, err
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		return nil, err
+	}
+	// go-smtp's client first reads the server's greeting. The server sent it
+	// before STARTTLS and doesn't repeat it, so the client is given one.
+	return smtp.NewClient(&greetedConn{Conn: tlsConn, reader: io.MultiReader(strings.NewReader("220 TLS started\r\n"), tlsConn)}), nil
+}
+
+// greetedConn reads a greeting line before what comes from Conn.
+type greetedConn struct {
+	net.Conn
+	reader io.Reader
+}
+
+func (c *greetedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
+// advertisesSTARTTLS reports whether an EHLO reply lists STARTTLS. Its first
+// line is the server's name, and each line after it is one extension.
+func advertisesSTARTTLS(reply string) bool {
+	lines := strings.Split(reply, "\n")
+	for _, line := range lines[1:] {
+		if fields := strings.Fields(line); len(fields) > 0 && strings.EqualFold(fields[0], "STARTTLS") {
+			return true
+		}
+	}
+	return false
+}
+
+// smtpReplyError turns an unexpected reply into the *smtp.SMTPError go-smtp
+// returns for one, so classifyPreAcceptanceError can tell 4xx from 5xx.
+func smtpReplyError(err error) error {
+	var replyErr *textproto.Error
+	if errors.As(err, &replyErr) {
+		return &smtp.SMTPError{Code: replyErr.Code, Message: replyErr.Msg}
+	}
+	return err
 }
 
 func (c *Client) Send(ctx context.Context, msg *message.OutgoingMessage) (models.SendResult, error) {
