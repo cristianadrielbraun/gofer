@@ -87,12 +87,11 @@ func (h *Handler) handlePreviewProfileImport(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ctx, owner := r.Context(), h.userID(r.Context())
-	existing, err := h.profileExistingAccounts(ctx, owner)
+	plans, err := h.profileAccountPlans(ctx, owner, file)
 	if err != nil {
 		userAccountError(w, r, err)
 		return
 	}
-	plans := h.profileAccountPlans(file, existing)
 	contacts, err := profileContacts(file)
 	if err != nil {
 		renderProfileImportError(w, r, "The contacts in this profile could not be read.")

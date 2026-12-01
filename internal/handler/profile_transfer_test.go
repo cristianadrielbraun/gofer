@@ -398,11 +398,11 @@ func TestProfileImportIntoInstallationWithTheAccount(t *testing.T) {
 	if err := h.db.SetUISettings(t.Context(), "default", map[string]string{"theme": "dark"}); err != nil {
 		t.Fatal(err)
 	}
-	existing, err := h.profileExistingAccounts(t.Context(), "default")
+	plans, err := h.profileAccountPlans(t.Context(), "default", file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for ref, plan := range h.profileAccountPlans(file, existing) {
+	for ref, plan := range plans {
 		if plan.Status != profileImportExists || !plan.CanReplace || plan.ExistingID == "" {
 			t.Fatalf("account %s plan = %+v", ref, plan)
 		}
@@ -754,14 +754,14 @@ func TestProfileJMAPAccountRoundTrip(t *testing.T) {
 	old := *file
 	old.Accounts = []profileAccount{file.Accounts[0]}
 	old.Accounts[0].JMAPSessionURL = ""
-	existing, err := target.profileExistingAccounts(ctx, "default")
+	plans, err := target.profileAccountPlans(ctx, "default", &old)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan := target.profileAccountPlans(&old, existing)[old.Accounts[0].Ref]; plan.Status != profileImportExists || plan.CanReplace {
+	if plan := plans[old.Accounts[0].Ref]; plan.Status != profileImportExists || plan.CanReplace {
 		t.Fatalf("old profile plan for a connected account = %+v", plan)
 	}
-	if plan := target.profileAccountPlans(&old, nil)[old.Accounts[0].Ref]; plan.Status != profileImportUnsupported {
+	if plan := target.profileAccountPlan(old.Accounts[0], profileExistingAccount{}, false); plan.Status != profileImportUnsupported {
 		t.Fatalf("old profile plan for a new account = %+v", plan)
 	}
 }
@@ -878,7 +878,7 @@ func TestProfileCalendarOnlyAccountRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan := target.profileAccountPlans(file, nil)[file.Accounts[0].Ref]; plan.Status != profileImportNew {
+	if plan := target.profileAccountPlan(file.Accounts[0], profileExistingAccount{}, false); plan.Status != profileImportNew {
 		t.Fatalf("plan for a new calendar-only account = %+v", plan)
 	}
 	result, err := target.importProfile(ctx, "default", file, profileImportOptions{Accounts: map[string]bool{file.Accounts[0].Ref: true}})
@@ -900,11 +900,11 @@ func TestProfileCalendarOnlyAccountRoundTrip(t *testing.T) {
 	}
 
 	// Importing it again finds it, by its login on its server.
-	existing, err := target.profileExistingAccounts(ctx, "default")
+	plans, err := target.profileAccountPlans(ctx, "default", file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan := target.profileAccountPlans(file, existing)[file.Accounts[0].Ref]; plan.Status != profileImportExists || !plan.CanReplace || plan.ExistingID != account.ID {
+	if plan := plans[file.Accounts[0].Ref]; plan.Status != profileImportExists || !plan.CanReplace || plan.ExistingID != account.ID {
 		t.Fatalf("plan for the imported account = %+v", plan)
 	}
 	if err := target.replaceProfileAccount(ctx, "default", account.ID, file.Accounts[0], nil); err != nil {
@@ -1085,5 +1085,65 @@ func TestParseProfileRefusesDamagedMailRules(t *testing.T) {
 	}
 	if _, err := parseProfile([]byte(`{"format":"gofer-profile","version":1,"mail_rules":{"format":"gofer-mail-rules","version":99,"rules":[]}}`)); err == nil || !strings.Contains(err.Error(), "newer version") {
 		t.Errorf("newer rules: err = %v", err)
+	}
+}
+
+// A profile's account is matched to the account connected to its mailbox the
+// same way, never to an account of another provider that only shares its
+// address. Without an exact match, the one account of its provider with its
+// address stands for it, so replacing can bring over a changed server.
+func TestProfileImportMatchesAccountsByMailbox(t *testing.T) {
+	target := newProfileTestHandler(t)
+	ctx := t.Context()
+	imapAt := func(host string) *models.CreateAccountRequest {
+		return &models.CreateAccountRequest{
+			Provider: "imap", EmailAddress: "lena@example.com", DisplayName: "Lena",
+			IMAPHost: host, IMAPPort: 993, IMAPTLSMode: "tls", SMTPHost: "smtp.example.com", SMTPPort: 465, SMTPTLSMode: "tls",
+			Username: "lena@example.com", Password: "secret", AuthMethod: "plain",
+		}
+	}
+	outlook, err := target.accountStore.CreateAccount(ctx, "default", &models.CreateAccountRequest{Provider: "outlook", ProviderAccountID: "ms-lena", EmailAddress: "lena@example.com", DisplayName: "Lena", AuthMethod: "oauth2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profileIMAP := func(ref, host string) profileAccount {
+		return profileAccount{Ref: ref, Provider: "imap", EmailAddress: "lena@example.com", IMAPHost: host, IMAPPort: 993, Username: "lena@example.com", AuthMethod: "plain"}
+	}
+	plan := func(account profileAccount) profileAccountPlan {
+		t.Helper()
+		plans, err := target.profileAccountPlans(ctx, "default", &profileFile{Accounts: []profileAccount{account}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plans[account.Ref]
+	}
+
+	// Only the Microsoft account has the address: the IMAP account is new.
+	if got := plan(profileIMAP("hosted", "mail.example.com")); got.Status != profileImportNew {
+		t.Fatalf("IMAP account beside a Microsoft account with its address = %+v, want new", got)
+	}
+	hosted, err := target.accountStore.CreateAccount(ctx, "default", imapAt("mail.example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := plan(profileIMAP("hosted", "mail.example.com")); got.Status != profileImportExists || got.ExistingID != hosted.ID || !got.CanReplace {
+		t.Fatalf("IMAP account connected the same way = %+v, want %s", got, hosted.ID)
+	}
+	if got := plan(profileAccount{Ref: "microsoft", Provider: "outlook", ProviderAccountID: "ms-lena", EmailAddress: "lena@example.com"}); got.Status != profileImportExists || got.ExistingID != outlook.ID {
+		t.Fatalf("Microsoft account = %+v, want %s", got, outlook.ID)
+	}
+	// The server changed: the one IMAP account with the address stands for it.
+	if got := plan(profileIMAP("moved", "new-mail.example.com")); got.Status != profileImportExists || got.ExistingID != hosted.ID || !got.CanReplace {
+		t.Fatalf("IMAP account on a changed server = %+v, want %s", got, hosted.ID)
+	}
+	// With two IMAP accounts at the address, a third server matches neither.
+	if _, err := target.accountStore.CreateAccount(ctx, "default", imapAt("backup.example.com")); err != nil {
+		t.Fatal(err)
+	}
+	if got := plan(profileIMAP("moved", "new-mail.example.com")); got.Status != profileImportNew {
+		t.Fatalf("IMAP account on a third server = %+v, want new", got)
+	}
+	if got := plan(profileIMAP("hosted", "mail.example.com")); got.ExistingID != hosted.ID {
+		t.Fatalf("IMAP account connected the same way among several = %+v, want %s", got, hosted.ID)
 	}
 }

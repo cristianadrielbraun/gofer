@@ -1786,6 +1786,28 @@ func mailboxConnectedTx(ctx context.Context, tx *sql.Tx, accountID string) (bool
 	return taken, nil
 }
 
+// ConnectedMailbox returns the ID and provider of the owner's account, not
+// being deleted, that connects to the mailbox req describes the same way
+// (sameMailboxSQL), or "" when there is none. req needs only the provider,
+// the provider's account ID, the sign-in method, the address, the login and
+// the IMAP or JMAP server.
+func (s *AccountStore) ConnectedMailbox(ctx context.Context, owner string, req *models.CreateAccountRequest) (id, provider string, err error) {
+	err = s.db.Read().QueryRowContext(ctx, `
+		WITH a(provider, provider_account_id, auth_method, email_address, username, imap_host, jmap_session_url) AS (VALUES (?, ?, ?, ?, ?, ?, ?))
+		SELECT other.id, other.provider FROM a JOIN accounts other ON other.user_id = ? AND COALESCE(other.is_deleting, 0) = 0
+		WHERE `+sameMailboxSQL("a", "other")+`
+		ORDER BY other.id LIMIT 1`,
+		strings.TrimSpace(req.Provider), strings.TrimSpace(req.ProviderAccountID), strings.TrimSpace(req.AuthMethod), strings.TrimSpace(req.EmailAddress),
+		strings.TrimSpace(req.Username), strings.TrimSpace(req.IMAPHost), strings.TrimSpace(req.JMAPSessionURL), owner).Scan(&id, &provider)
+	if err == sql.ErrNoRows {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("find connected mailbox: %w", err)
+	}
+	return id, provider, nil
+}
+
 // accountIDInUse reports whether an account that is not being deleted has id.
 func (s *AccountStore) accountIDInUse(ctx context.Context, id string) (bool, error) {
 	var inUse bool
