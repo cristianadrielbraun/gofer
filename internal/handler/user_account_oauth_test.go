@@ -140,10 +140,30 @@ func (f *userOAuthFixture) request(owner, method, path, body string) *http.Reque
 }
 func (f *userOAuthFixture) start(t *testing.T, owner, provider, action string) string {
 	t.Helper()
+	return f.startForm(t, owner, provider, action, "")
+}
+
+// startReconnect signs an account in again from its own form, which names it.
+func (f *userOAuthFixture) startReconnect(t *testing.T, owner, provider, accountID string) string {
+	t.Helper()
+	return f.startForm(t, owner, provider, "reconnect", accountID)
+}
+
+func (f *userOAuthFixture) postStart(t *testing.T, owner, provider, action, accountID string) *httptest.ResponseRecorder {
+	t.Helper()
 	path := "/api/accounts/oauth2/authorize"
 	form := url.Values{"provider": {provider}, "email_address": {"shared@mail.test"}, "display_name": {owner + " mailbox"}, "flow_action": {action}, auth.CSRFFormFieldName: {csrfProofForSession(t, f.h.auth, f.sessions[owner].Token, path)}}
+	if accountID != "" {
+		form.Set("account_id", accountID)
+	}
 	rec := httptest.NewRecorder()
 	f.h.auth.Middleware(http.HandlerFunc(f.h.handleUserAccountOAuthAuthorize)).ServeHTTP(rec, f.request(owner, "POST", path, form.Encode()))
+	return rec
+}
+
+func (f *userOAuthFixture) startForm(t *testing.T, owner, provider, action, accountID string) string {
+	t.Helper()
+	rec := f.postStart(t, owner, provider, action, accountID)
 	if rec.Code != 303 {
 		t.Fatalf("start: %d %s", rec.Code, rec.Body.String())
 	}
@@ -271,14 +291,25 @@ func TestUserOAuthRejectsStateAndIdentityConfusion(t *testing.T) {
 	if err != nil || token != "alice-grant" {
 		t.Fatalf("identity mismatch overwrote token: %q %v", token, err)
 	}
-	rec = f.callback("alice", "gmail", f.start(t, "alice", "gmail", "add"), "alice-changed")
-	if !strings.Contains(rec.Header().Get("Location"), "create_failed") || len(f.accounts(t, "alice")) != 1 {
-		t.Fatal("email collision replaced subject")
-	}
 	if f.starts.Load() != 1 {
 		t.Fatal("failed authorization started workers")
 	}
-	state = f.start(t, "alice", "gmail", "reconnect")
+	// Another Google account with the same address is another mailbox. It is
+	// added beside the first, which keeps its own sign-in.
+	assertOAuthSuccess(t, f.callback("alice", "gmail", f.start(t, "alice", "gmail", "add"), "alice-changed"))
+	if len(f.accounts(t, "alice")) != 2 {
+		t.Fatalf("accounts after adding another Google account with the address = %d, want 2", len(f.accounts(t, "alice")))
+	}
+	token, err = f.h.userCredentials.GetOAuthTokenForUser(t.Context(), "alice", id)
+	if err != nil || token != "alice-grant" {
+		t.Fatalf("another Google account replaced the first's sign-in: %q %v", token, err)
+	}
+	// With two accounts at one address, a reconnect form that names only the
+	// address can't tell them apart and is refused.
+	if rec := f.postStart(t, "alice", "gmail", "reconnect", ""); rec.Code == 303 {
+		t.Fatal("reconnect by a shared address picked an account")
+	}
+	state = f.startReconnect(t, "alice", "gmail", id)
 	if err := f.h.userStorage.BeginAccountDeletion(t.Context(), "alice", id); err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"log"
@@ -38,11 +39,36 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		return
 	}
 	if form["flow_action"] == "reconnect" {
-		// Existing reconnect forms identify a mailbox by owner/provider/email.
-		// Resolve once and bind its opaque ID and subject into central flow state.
+		// Reconnect forms name their account. Pages from before they did name
+		// only the provider and address, which several accounts can share, so
+		// such a form is refused then rather than guessed. Resolve once and
+		// bind the ID and subject into central flow state.
 		var id string
 		err := h.userAccounts.WithUser(r.Context(), owner, func(_ *config.AccountStore, db *storage.DB) error {
-			return db.Read().QueryRowContext(r.Context(), `SELECT id FROM accounts WHERE user_id=? AND provider=? AND email_address=? COLLATE NOCASE AND auth_method='oauth2' AND COALESCE(is_deleting,0)=0`, owner, provider, form["email_address"]).Scan(&id)
+			if accountID := strings.TrimSpace(r.FormValue("account_id")); accountID != "" {
+				return db.Read().QueryRowContext(r.Context(), `SELECT id FROM accounts WHERE id=? AND user_id=? AND provider=? AND auth_method='oauth2' AND COALESCE(is_deleting,0)=0`, accountID, owner, provider).Scan(&id)
+			}
+			rows, err := db.Read().QueryContext(r.Context(), `SELECT id FROM accounts WHERE user_id=? AND provider=? AND email_address=? COLLATE NOCASE AND auth_method='oauth2' AND COALESCE(is_deleting,0)=0 LIMIT 2`, owner, provider, form["email_address"])
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			var found []string
+			for rows.Next() {
+				var candidate string
+				if err := rows.Scan(&candidate); err != nil {
+					return err
+				}
+				found = append(found, candidate)
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if len(found) != 1 {
+				return sql.ErrNoRows
+			}
+			id = found[0]
+			return nil
 		})
 		if err != nil {
 			userAccountError(w, r, err)

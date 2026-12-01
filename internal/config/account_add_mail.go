@@ -81,14 +81,6 @@ func (s *AccountStore) addMail(ctx context.Context, owner, id string, req *model
 	if !accountProviderHasNoMail(provider) {
 		return ErrAccountHasMail
 	}
-	var taken int
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE user_id = ? AND id != ? AND email_address = ? COLLATE NOCASE)`,
-		owner, id, req.EmailAddress).Scan(&taken); err != nil {
-		return err
-	}
-	if taken == 1 {
-		return ErrMailboxExists
-	}
 	if err := s.keepDAVLogin(ctx, tx, owner, id, davUsername, davPassword); err != nil {
 		return err
 	}
@@ -115,6 +107,12 @@ func (s *AccountStore) addMail(ctx context.Context, owner, id string, req *model
 		req.Username, password, req.AuthMethod, req.SmtpUsername, smtpPassword,
 		req.JMAPSessionURL, id, owner); err != nil {
 		return err
+	}
+	// The mail added can't be a mailbox another account already connects to.
+	if taken, err := mailboxConnectedTx(ctx, tx, id); err != nil {
+		return err
+	} else if taken {
+		return ErrMailboxExists
 	}
 	return tx.Commit()
 }

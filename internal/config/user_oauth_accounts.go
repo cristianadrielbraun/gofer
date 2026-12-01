@@ -9,23 +9,29 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
-// FindOAuthAccount uses the exact provider identity. An email match alone must
-// never authorize replacing a different subject or a password-authenticated
-// mailbox. Callers serialize setup through the central credential service.
+// FindOAuthAccount returns the owner's account signed in to the provider's
+// account subject, or "" when there is none. Only that identity counts: an
+// account with the same address on another provider, or connected another
+// way, is a different mailbox, and an address match alone never lets a
+// sign-in replace one. Callers serialize setup through the central credential
+// service.
 func (s *UserAccountStore) FindOAuthAccount(ctx context.Context, owner, provider, subject, email string) (string, error) {
 	var id string
+	if strings.TrimSpace(subject) == "" {
+		return "", errors.New("mailbox OAuth identity is required")
+	}
 	err := s.WithUser(ctx, owner, func(_ *AccountStore, db *storage.DB) error {
-		rows, err := db.Read().QueryContext(ctx, `SELECT id,provider,provider_account_id,auth_method,email_address FROM accounts WHERE user_id=? AND COALESCE(is_deleting,0)=0 AND ((provider=? AND provider_account_id=?) OR email_address=? COLLATE NOCASE)`, owner, provider, subject, email)
+		rows, err := db.Read().QueryContext(ctx, `SELECT id,auth_method,email_address FROM accounts WHERE user_id=? AND COALESCE(is_deleting,0)=0 AND provider=? AND provider_account_id=?`, owner, provider, subject)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var candidate, p, sub, method, address string
-			if err := rows.Scan(&candidate, &p, &sub, &method, &address); err != nil {
+			var candidate, method, address string
+			if err := rows.Scan(&candidate, &method, &address); err != nil {
 				return err
 			}
-			if p != provider || sub != subject || method != "oauth2" || !strings.EqualFold(strings.TrimSpace(address), strings.TrimSpace(email)) || (id != "" && id != candidate) {
+			if method != "oauth2" || !strings.EqualFold(strings.TrimSpace(address), strings.TrimSpace(email)) || (id != "" && id != candidate) {
 				return ErrMailboxExists
 			}
 			id = candidate

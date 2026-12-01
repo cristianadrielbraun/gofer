@@ -1364,6 +1364,7 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 templ GmailReauthForm(account models.Account) {
 	<form method="POST" action="/api/accounts/oauth2/authorize" class="contents">
 		<input type="hidden" name="flow_action" value="reconnect"/>
+		<input type="hidden" name="account_id" value={ account.ID }/>
 		<input type="hidden" name="provider" value="gmail"/>
 		<input type="hidden" name="email_address" value={ account.Email }/>
 		<input type="hidden" name="display_name" value={ account.Name }/>
@@ -1384,7 +1385,7 @@ templ GmailReauthForm(account models.Account) {
 
 templ OutlookReauthForm(account models.Account) {
 	<form method="POST" action="/api/accounts/oauth2/authorize" class="contents">
-		@outlookReauthFields(account.Email, account.Name)
+		@outlookReauthFields(account.ID, account.Email, account.Name)
 		@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "submit", "data-account-secondary-action": "reconnect"}}) {
 			@icon.RefreshCw(icon.Props{Class: "size-3.5"})
 			{ i18n.T(ctx, "settings.account.reconnect") }
@@ -1393,8 +1394,9 @@ templ OutlookReauthForm(account models.Account) {
 }
 
 // outlookReauthFields are what signing an Outlook account in again posts.
-templ outlookReauthFields(email, name string) {
+templ outlookReauthFields(id, email, name string) {
 	<input type="hidden" name="flow_action" value="reconnect"/>
+	<input type="hidden" name="account_id" value={ id }/>
 	<input type="hidden" name="provider" value="outlook"/>
 	<input type="hidden" name="email_address" value={ email }/>
 	<input type="hidden" name="display_name" value={ name }/>
@@ -1646,7 +1648,7 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 				for _, account := range settings.Accounts {
 					if account.OutlookPush != nil {
 						<form id={ "outlook-reauth-" + account.AccountID } method="POST" action="/api/accounts/oauth2/authorize" class="hidden">
-							@outlookReauthFields(account.AccountEmail, account.AccountName)
+							@outlookReauthFields(account.AccountID, account.AccountEmail, account.AccountName)
 						</form>
 					}
 				}
@@ -2239,6 +2241,7 @@ templ AccountReconnectButton(account models.Account) {
 	if slices.Contains(account.ReconnectNeeds, reconnectSignIn) {
 		<form method="POST" action="/api/accounts/oauth2/authorize" class="contents">
 			<input type="hidden" name="flow_action" value="reconnect"/>
+			<input type="hidden" name="account_id" value={ account.ID }/>
 			<input type="hidden" name="provider" value={ account.Provider }/>
 			<input type="hidden" name="email_address" value={ account.Email }/>
 			<input type="hidden" name="display_name" value={ account.Name }/>
