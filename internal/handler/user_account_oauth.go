@@ -151,15 +151,18 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 			if err != nil {
 				return err
 			}
+			id := flow.FormData["account_id"]
+			// Signing an account in again is bound to its Google or Microsoft
+			// account, checked below, and that account's address may have
+			// changed since. Otherwise it must be the address asked for.
 			failure = "oauth_email_mismatch"
-			if email := strings.TrimSpace(flow.FormData["email_address"]); email != "" && !strings.EqualFold(email, strings.TrimSpace(req.EmailAddress)) {
+			if email := strings.TrimSpace(flow.FormData["email_address"]); (id == "" || flow.FormData["provider_account_id"] == "") && email != "" && !strings.EqualFold(email, strings.TrimSpace(req.EmailAddress)) {
 				return errors.New("authorized mailbox email does not match requested email")
 			}
 			if code := h.oauthMailAllowlistFailure(ctx, owner, provider, req.EmailAddress); code != "" {
 				failure = code
 				return errors.New("the allowed mail lists refuse this mailbox")
 			}
-			id := flow.FormData["account_id"]
 			failure = "oauth_identity_mismatch"
 			if id != "" && req.ProviderAccountID != flow.FormData["provider_account_id"] {
 				return errors.New("authorized provider identity does not match reconnect mailbox")
@@ -206,7 +209,7 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 					return err
 				}
 				failure = "oauth_metadata_failed"
-				if err := h.userAccounts.UpdateOAuthMetadata(ctx, owner, id, req); err != nil {
+				if err := h.userAccounts.UpdateOAuthSignIn(ctx, owner, id, req); err != nil {
 					return err
 				}
 				if !created {

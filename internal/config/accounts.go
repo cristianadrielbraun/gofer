@@ -1043,6 +1043,24 @@ func (s *AccountStore) accountOwner(ctx context.Context, accountID, userID strin
 	return owner, err
 }
 
+// OAuthAccountSubject returns the Google or Microsoft account ID stored for
+// the user's account signed in to provider with OAuth, "" for an account
+// saved before Gofer kept it. found is false when the user has no such
+// account, or it is being deleted.
+func (s *AccountStore) OAuthAccountSubject(ctx context.Context, userID, accountID, provider string) (subject string, found bool, err error) {
+	err = s.db.Read().QueryRowContext(ctx,
+		`SELECT provider_account_id FROM accounts
+		 WHERE id = ? AND user_id = ? AND provider = ? AND auth_method = 'oauth2' AND COALESCE(is_deleting, 0) = 0`,
+		accountID, userID, provider).Scan(&subject)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("load account sign-in: %w", err)
+	}
+	return strings.TrimSpace(subject), true, nil
+}
+
 // FindProviderAccountID returns the user's account signed in to the
 // provider's account providerAccountID, or "" when there is none. An account
 // saved before Gofer kept that ID matches by provider and address instead. An

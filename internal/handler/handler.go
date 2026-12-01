@@ -7997,6 +7997,9 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		"flow_action":   accountOAuthFlowAction(r.FormValue("flow_action")),
 		"return_to":     accountOAuthReturnPath(r.FormValue("return_to")),
 	}
+	if formData["flow_action"] == "reconnect" {
+		formData["account_id"] = strings.TrimSpace(r.FormValue("account_id"))
+	}
 	addProxyChoiceToFlow(r, formData)
 
 	user := auth.GetCurrentUser(r.Context())
@@ -8067,11 +8070,13 @@ func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	requestedEmail := strings.TrimSpace(strings.ToLower(formData["email_address"]))
-	googleEmail := strings.TrimSpace(strings.ToLower(info.Email))
-	if requestedEmail != "" && googleEmail != "" && requestedEmail != googleEmail {
-		log.Printf("gmail callback: requested email %q does not match authorized google account %q", formData["email_address"], info.Email)
-		http.Redirect(w, r, "/settings/accounts?error=oauth_email_mismatch", http.StatusSeeOther)
+	if code, err := h.oauthSignInMismatch(r.Context(), flow.UserID, formData, providers.ProviderGmail, info.Sub, info.Email); err != nil {
+		log.Printf("gmail callback: check account sign-in: %v", err)
+		http.Redirect(w, r, "/settings/accounts?error=create_failed", http.StatusSeeOther)
+		return
+	} else if code != "" {
+		log.Printf("gmail callback: %s: requested %q, authorized google account %q", code, formData["email_address"], info.Email)
+		http.Redirect(w, r, "/settings/accounts?error="+code, http.StatusSeeOther)
 		return
 	}
 	displayName := strings.TrimSpace(formData["display_name"])
@@ -8162,11 +8167,12 @@ func (h *Handler) finishMicrosoftAccount(ctx context.Context, flow *mailauth.Acc
 	}
 
 	outlookEmail := info.EmailAddress()
-	requestedEmail := strings.TrimSpace(strings.ToLower(formData["email_address"]))
-	authorizedEmail := strings.TrimSpace(strings.ToLower(outlookEmail))
-	if requestedEmail != "" && authorizedEmail != "" && requestedEmail != authorizedEmail {
-		log.Printf("microsoft callback: requested email %q does not match authorized microsoft account %q", formData["email_address"], outlookEmail)
-		return "/settings/accounts?error=oauth_email_mismatch"
+	if code, err := h.oauthSignInMismatch(ctx, flow.UserID, formData, providers.ProviderOutlook, info.ProviderAccountID(), outlookEmail); err != nil {
+		log.Printf("microsoft callback: check account sign-in: %v", err)
+		return "/settings/accounts?error=create_failed"
+	} else if code != "" {
+		log.Printf("microsoft callback: %s: requested %q, authorized microsoft account %q", code, formData["email_address"], outlookEmail)
+		return "/settings/accounts?error=" + code
 	}
 	displayName := strings.TrimSpace(formData["display_name"])
 	if displayName == "" {
@@ -8222,6 +8228,37 @@ func accountOAuthReturnPath(path string) string {
 		return ""
 	}
 	return path
+}
+
+// oauthSignInMismatch checks a finished Google or Microsoft sign-in against
+// what the flow asked for and returns the error code to show, or "" when it
+// may go on. Signing an account in again is bound to that account: the
+// sign-in must be to its Google or Microsoft account, and then a new address
+// is that account's new address, as after its primary address changed. A
+// flow that adds an account, or one for an account saved before Gofer kept
+// that account ID, must sign in to the address asked for.
+func (h *Handler) oauthSignInMismatch(ctx context.Context, userID string, formData map[string]string, provider, subject, email string) (string, error) {
+	if id := strings.TrimSpace(formData["account_id"]); id != "" && accountOAuthFlowAction(formData["flow_action"]) == "reconnect" {
+		stored, found, err := h.accountStore.OAuthAccountSubject(ctx, userID, id, provider)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "oauth_identity_mismatch", nil
+		}
+		if stored != "" {
+			if stored != strings.TrimSpace(subject) {
+				return "oauth_identity_mismatch", nil
+			}
+			return "", nil
+		}
+	}
+	requested := strings.TrimSpace(strings.ToLower(formData["email_address"]))
+	authorized := strings.TrimSpace(strings.ToLower(email))
+	if requested != "" && authorized != "" && requested != authorized {
+		return "oauth_email_mismatch", nil
+	}
+	return "", nil
 }
 
 func accountOAuthFlowAction(action string) string {
