@@ -716,6 +716,7 @@ var GoferSettings;
     columns: [
       { id: "accountMarker", fixed: 24 },
       { id: "starred", fixed: 24 },
+      { id: "flagColor", fixed: 24 },
       { id: "attachment", fixed: 24 },
       { id: "thread", fixed: 28 },
       { id: "from", min: 90 },
@@ -723,8 +724,9 @@ var GoferSettings;
       { id: "subject", min: 140 },
       { id: "date", min: 64 },
     ],
-    defaultIds: ["accountMarker", "starred", "attachment", "thread", "from", "to", "subject", "date"],
-    defaultWidths: "0.8,0.8,0.8,1,3,3,5,2",
+    legacyColumnIds: ["accountMarker", "starred", "attachment", "thread", "from", "to", "subject", "date"],
+    defaultIds: ["accountMarker", "starred", "flagColor", "attachment", "thread", "from", "to", "subject", "date"],
+    defaultWidths: "0.8,0.8,0.8,0.8,1,3,3,5,2",
     fallbackId: "subject",
     scrollId: "mail-list-scroll",
     // Mail's widths also reach rows drawn outside the list (the move preview).
