@@ -61,8 +61,12 @@ func (m *Manager) ChangePassword(ctx context.Context, options PasswordChangeOpti
 		}
 		return nil, ErrCurrentPasswordInvalid
 	}
+	minimum, err := m.PasswordMinimumLength(ctx, candidate.session.UserID)
+	if err != nil {
+		return nil, err
+	}
 	preparedPassword, err := PrepareNewPassword(options.NewPassword, PasswordPolicyContext{
-		Username: candidate.username,
+		Username: candidate.username, MinimumLength: minimum,
 	})
 	if err != nil {
 		return nil, err

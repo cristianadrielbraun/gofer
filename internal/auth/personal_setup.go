@@ -33,6 +33,8 @@ func (m *Manager) CompletePersonalSetup(ctx context.Context, input PersonalSetup
 	if subtle.ConstantTimeCompare([]byte(input.Password), []byte(input.PasswordConfirmation)) != 1 {
 		return nil, &SetupPasswordValidationError{Fields: map[string]string{"confirmation": "The password confirmation does not match."}}
 	}
+	// Personal mode has no policies, so the password needs Gofer's own
+	// minimum.
 	password, err := PrepareNewPassword(input.Password, PasswordPolicyContext{Username: draft.Username})
 	if err != nil {
 		return nil, &SetupPasswordValidationError{Fields: map[string]string{"password": err.Error()}}

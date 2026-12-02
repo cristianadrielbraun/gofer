@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -199,6 +200,34 @@ func SessionLengths(ctx context.Context, q Querier, userID string) (idle, lifeti
 		*read.into = length
 	}
 	return idle, lifetime, nil
+}
+
+// passwordMinimumSQL selects the person's PasswordMinimumLength as stored,
+// for the person given twice as the query's arguments.
+var passwordMinimumSQL = resolvedSQL(PasswordMinimumLength, storedRange(PasswordMinimumLength), true)
+
+// storedRange are a whole-number setting's values as they're stored.
+func storedRange(setting *Setting) []string {
+	stored := make([]string, 0, setting.Max-setting.Min+1)
+	for value := setting.Min; value <= setting.Max; value++ {
+		stored = append(stored, strconv.Itoa(value))
+	}
+	return stored
+}
+
+// PasswordMinimum is how many characters a new password of the person's
+// needs, as their policies say (PasswordMinimumLength), read with q.
+// Someone no policy reaches, or unknown, needs the built-in 15.
+func PasswordMinimum(ctx context.Context, q Querier, userID string) (int, error) {
+	var raw string
+	if err := q.QueryRowContext(ctx, passwordMinimumSQL, userID, userID).Scan(&raw); err != nil {
+		return 0, fmt.Errorf("read how long someone's password must be: %w", err)
+	}
+	value, err := PasswordMinimumLength.Decode(json.RawMessage(raw))
+	if err != nil {
+		return 0, err
+	}
+	return value.(int), nil
 }
 
 // SignInMethodsSQL selects (user_id, value_json, policy_id) for every

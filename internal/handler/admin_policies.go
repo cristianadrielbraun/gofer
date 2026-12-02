@@ -38,6 +38,7 @@ var adminPolicySettings = map[string]string{
 	policy.SignInMethods.Key:         views.AdminPolicyDialogSignInMethods,
 	policy.OwnProxies.Key:            views.AdminPolicyDialogOwnProxies,
 	policy.SecurityRetentionDays.Key: views.AdminPolicyDialogRetention,
+	policy.PasswordMinimumLength.Key: views.AdminPolicyDialogChoice,
 	policy.SessionIdleTimeout.Key:    views.AdminPolicyDialogChoice,
 	policy.SessionLifetime.Key:       views.AdminPolicyDialogChoice,
 	policy.MailAllowedServers.Key:    views.AdminPolicyDialogList,

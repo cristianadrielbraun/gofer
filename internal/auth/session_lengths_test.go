@@ -16,6 +16,22 @@ import (
 // Default policy. An empty length leaves that one unset.
 func setSessionLengths(t *testing.T, manager *Manager, policyID, idle, lifetime string, userIDs ...string) {
 	t.Helper()
+	for _, length := range []struct{ key, value string }{
+		{policy.SessionIdleTimeout.Key, idle}, {policy.SessionLifetime.Key, lifetime},
+	} {
+		stored := ""
+		if length.value != "" {
+			stored = `"` + length.value + `"`
+		}
+		setPolicyValue(t, manager, policyID, length.key, stored, userIDs...)
+	}
+}
+
+// setPolicyValue makes policyID store raw for key, or nothing when raw is
+// empty, and assigns it to userIDs; policy.DefaultID is the Default
+// policy, and a new named policy comes last.
+func setPolicyValue(t *testing.T, manager *Manager, policyID, key, raw string, userIDs ...string) {
+	t.Helper()
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := manager.db.Write().ExecContext(t.Context(), query, args...); err != nil {
@@ -26,20 +42,15 @@ func setSessionLengths(t *testing.T, manager *Manager, policyID, idle, lifetime 
 		exec(`INSERT OR IGNORE INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at)
 			VALUES (?, 'Default', 'default', 1, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, policyID)
 	} else {
-		// A new named policy comes last.
 		exec(`INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at)
 			SELECT ?, ?, ?, 0, (SELECT COALESCE(MAX(priority), 0) + 1 FROM policies), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 			WHERE NOT EXISTS (SELECT 1 FROM policies WHERE id = ?)`, policyID, policyID, policyID, policyID)
 	}
-	for _, length := range []struct{ key, value string }{
-		{policy.SessionIdleTimeout.Key, idle}, {policy.SessionLifetime.Key, lifetime},
-	} {
-		if length.value == "" {
-			exec(`DELETE FROM policy_values WHERE policy_id = ? AND setting_key = ?`, policyID, length.key)
-			continue
-		}
+	if raw == "" {
+		exec(`DELETE FROM policy_values WHERE policy_id = ? AND setting_key = ?`, policyID, key)
+	} else {
 		exec(`INSERT OR REPLACE INTO policy_values (policy_id, setting_key, value_json, updated_at)
-			VALUES (?, ?, ?, CURRENT_TIMESTAMP)`, policyID, length.key, `"`+length.value+`"`)
+			VALUES (?, ?, ?, CURRENT_TIMESTAMP)`, policyID, key, raw)
 	}
 	for _, userID := range userIDs {
 		exec(`INSERT OR IGNORE INTO policy_assignments (policy_id, target_kind, target_id, created_at)

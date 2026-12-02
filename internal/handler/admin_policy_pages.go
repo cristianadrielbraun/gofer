@@ -40,8 +40,24 @@ var adminPolicyChoices = map[string][]adminChoice{
 		{"true", "admin.policies.own_proxies.on", "admin.proxies.policy_on_detail"},
 		{"false", "admin.policies.own_proxies.off", "admin.proxies.policy_off_detail"},
 	},
-	policy.SessionIdleTimeout.Key: adminLengthChoices(policy.SessionIdleTimeout),
-	policy.SessionLifetime.Key:    adminLengthChoices(policy.SessionLifetime),
+	policy.SessionIdleTimeout.Key:    adminLengthChoices(policy.SessionIdleTimeout),
+	policy.SessionLifetime.Key:       adminLengthChoices(policy.SessionLifetime),
+	policy.PasswordMinimumLength.Key: adminPasswordLengthChoices(15, 16, 20, 24, 32, 64),
+}
+
+// adminPasswordLengthChoices are the password minimums offered, each named
+// by its number of characters. The setting takes any number from 15 to
+// 64; these are the ones people pick.
+func adminPasswordLengthChoices(lengths ...int) []adminChoice {
+	choices := make([]adminChoice, 0, len(lengths))
+	for _, length := range lengths {
+		raw, err := policy.PasswordMinimumLength.Encode(length)
+		if err != nil {
+			panic(fmt.Sprintf("handler: a password minimum of %d doesn't encode: %v", length, err))
+		}
+		choices = append(choices, adminChoice{value: string(raw), label: "admin.policies.password_length." + strconv.Itoa(length)})
+	}
+	return choices
 }
 
 // adminLengthChoices are a session length's choices, shortest first, each

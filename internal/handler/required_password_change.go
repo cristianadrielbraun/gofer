@@ -32,6 +32,12 @@ func (h *Handler) handleRequiredPasswordChange(w http.ResponseWriter, r *http.Re
 }
 
 func (h *Handler) renderRequiredPasswordChange(w http.ResponseWriter, r *http.Request, status int, message string) {
+	minimum, err := h.auth.PasswordMinimumLength(r.Context(), auth.GetCurrentUser(r.Context()).ID)
+	if err != nil {
+		log.Printf("read the password minimum for a required password change: %v", err)
+		http.Error(w, i18n.T(r.Context(), "auth.password.change_unavailable"), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -39,7 +45,7 @@ func (h *Handler) renderRequiredPasswordChange(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(status)
 	if err := views.RequiredPasswordChangePage(message,
 		auth.CSRFToken(r.Context(), http.MethodPost, auth.RequiredPasswordChangePath),
-		auth.CSRFToken(r.Context(), http.MethodPost, "/auth/logout")).Render(r.Context(), w); err != nil {
+		auth.CSRFToken(r.Context(), http.MethodPost, "/auth/logout"), minimum).Render(r.Context(), w); err != nil {
 		log.Printf("render required password change: %v", err)
 	}
 }

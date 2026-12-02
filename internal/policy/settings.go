@@ -86,6 +86,15 @@ var SessionLifetime = Enum(Spec{
 	Label: "admin.policy.setting.session_lifetime", Help: "admin.policy.setting.session_lifetime.help",
 }, "30d", "1h", "4h", "8h", "12h", "1d", "7d", "14d", "30d", "90d")
 
+// PasswordMinimumLength is how many characters a new password needs. Gofer
+// never takes fewer than 15, so a policy can only ask for more. Passwords
+// people already have keep working: a longer minimum applies the next time
+// they set one. Administrators follow the Default policy's.
+var PasswordMinimumLength = Int(Spec{
+	Key: "auth.password_min_length", Category: CategorySignIn, Kind: KindSecurity,
+	Label: "admin.policy.setting.password_min_length", Help: "admin.policy.setting.password_min_length.help",
+}, 15, 15, 64)
+
 // SessionLength is how long a SessionIdleTimeout or SessionLifetime choice
 // lasts: a number of minutes (m), hours (h) or days (d). ok is false for
 // anything else.

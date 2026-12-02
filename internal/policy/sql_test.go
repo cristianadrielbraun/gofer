@@ -3,6 +3,7 @@ package policy
 import (
 	"fmt"
 	"math/rand"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -46,8 +47,8 @@ func TestTheQueriesAgreeWithTheResolver(t *testing.T) {
 			if value, ok := randomSignInMethods(r); ok {
 				exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)`, id, SignInMethods.Key, value)
 			}
-			for _, setting := range []*Setting{SessionIdleTimeout, SessionLifetime} {
-				if value, ok := randomSessionLength(r, setting); ok {
+			for _, setting := range []*Setting{SessionIdleTimeout, SessionLifetime, PasswordMinimumLength} {
+				if value, ok := randomStoredValue(r, setting); ok {
 					exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)`, id, setting.Key, value)
 				}
 			}
@@ -75,9 +76,9 @@ func TestTheQueriesAgreeWithTheResolver(t *testing.T) {
 			exec(`INSERT OR IGNORE INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES (?, 'Default', 'default', 1, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, DefaultID)
 			exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, enforced, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`, DefaultID, SignInMethods.Key, value, r.Intn(2))
 		}
-		// The Default policy's session lengths, maybe enforced.
-		for _, setting := range []*Setting{SessionIdleTimeout, SessionLifetime} {
-			if value, ok := randomSessionLength(r, setting); ok {
+		// The Default policy's session and password lengths, maybe enforced.
+		for _, setting := range []*Setting{SessionIdleTimeout, SessionLifetime, PasswordMinimumLength} {
+			if value, ok := randomStoredValue(r, setting); ok {
 				exec(`INSERT OR IGNORE INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES (?, 'Default', 'default', 1, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, DefaultID)
 				exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, enforced, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`, DefaultID, setting.Key, value, r.Intn(2))
 			}
@@ -194,6 +195,9 @@ func TestTheQueriesAgreeWithTheResolver(t *testing.T) {
 			if idle != wantIdle || lifetime != wantLifetime {
 				t.Fatalf("round %d, %s: sessions last %v idle and %v in all by the query, %v and %v by the resolver (%s)", round, person, idle, lifetime, wantIdle, wantLifetime, effective.describe())
 			}
+			if minimum, err := PasswordMinimum(t.Context(), db.Read(), person); err != nil || minimum != effective.Int(PasswordMinimumLength) {
+				t.Fatalf("round %d, %s: passwords need %d characters by the query (%v), %d by the resolver (%s)", round, person, minimum, err, effective.Int(PasswordMinimumLength), effective.describe())
+			}
 			wantPolicy := resolvedMethods.Source.PolicyID
 			if resolvedMethods.Source.Kind == SourceDefault {
 				wantPolicy = DefaultID
@@ -218,14 +222,25 @@ func randomSignInMethods(r *rand.Rand) (string, bool) {
 	return subsets[r.Intn(len(subsets))], true
 }
 
-// randomSessionLength is a stored session length for setting, or one that
-// doesn't check, or none.
-func randomSessionLength(r *rand.Rand, setting *Setting) (string, bool) {
+// randomStoredValue is a stored value for a session length or the password
+// minimum, or one that doesn't check, or none.
+func randomStoredValue(r *rand.Rand, setting *Setting) (string, bool) {
 	switch r.Intn(4) {
 	case 0:
 		return "", false
 	case 1:
+		if setting == PasswordMinimumLength {
+			return []string{`14`, `65`, `"20"`, `20.5`}[r.Intn(4)], true
+		}
 		return []string{`"2w"`, `30`, `"0d"`}[r.Intn(3)], true
+	}
+	if setting == PasswordMinimumLength {
+		// The ends of the range, often, since they're where a query
+		// would go wrong.
+		if r.Intn(2) == 0 {
+			return strconv.Itoa([]int{setting.Min, setting.Max}[r.Intn(2)]), true
+		}
+		return strconv.Itoa(setting.Min + r.Intn(setting.Max-setting.Min+1)), true
 	}
 	return `"` + setting.Options[r.Intn(len(setting.Options))] + `"`, true
 }

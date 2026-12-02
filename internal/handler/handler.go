@@ -4049,6 +4049,11 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		OIDCLoginAvailable:      !managementSurface && h.auth.HasOIDCLogin(),
 		OIDCLoginName:           h.auth.OIDCLoginName(),
 	}
+	if data.PasswordMinimum, err = h.auth.PasswordMinimumLength(ctx, user.ID); err != nil {
+		log.Printf("read the password minimum for security settings: %v", err)
+		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
+		return
+	}
 	data.MailSecurity, err = h.ownerMailSecurityData(r)
 	if err != nil {
 		log.Printf("load personal mail security exceptions: %v", err)

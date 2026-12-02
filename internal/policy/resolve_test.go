@@ -83,7 +83,7 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 			keys = append(keys, setting.Key)
 		}
 	}
-	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.own_proxies" {
+	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.password_min_length auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.own_proxies" {
 		t.Fatalf("declared settings = %s", got)
 	}
 	empty := resolve(resolveInput{policies: []Policy{unsavedDefault()}, settings: Settings()})
@@ -91,6 +91,11 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 		strings.Join(empty.Strings(SignInMethods), " ") != "google microsoft oidc passkey password" ||
 		len(empty.Strings(MailAllowedServers)) != 0 || len(empty.Strings(MailAllowedDomains)) != 0 || len(empty.Strings(MailAllowedProviders)) != 0 {
 		t.Fatalf("with nothing set:\n%s", empty.describe())
+	}
+	// New passwords need 15 characters, as before policies, and a policy
+	// can ask for up to 64 but never fewer than 15.
+	if empty.Int(PasswordMinimumLength) != 15 || PasswordMinimumLength.Min != 15 || PasswordMinimumLength.Max != 64 {
+		t.Fatalf("auth.password_min_length with nothing set = %d, from %d to %d", empty.Int(PasswordMinimumLength), PasswordMinimumLength.Min, PasswordMinimumLength.Max)
 	}
 	// Sessions last 30 days, idle or not, as they did before policies.
 	for _, setting := range []*Setting{SessionIdleTimeout, SessionLifetime} {
