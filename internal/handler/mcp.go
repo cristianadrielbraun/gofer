@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -159,6 +160,7 @@ func (h *Handler) newMCPServer() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "gofer", Title: "Gofer", Version: buildinfo.Get().String()}, &mcp.ServerOptions{
 		Instructions: mcpInstructions,
 	})
+	server.AddReceivingMiddleware(mcpRecoverPanics)
 	h.addMCPReadTools(server)
 	h.addMCPMailWriteTools(server)
 	h.addMCPAccountTools(server)
@@ -184,3 +186,24 @@ func mcpTruncate(text string, n int) (string, bool) {
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+// mcpRecoverPanics turns a panic in a call into that call's error and logs
+// the stack. The MCP SDK recovers nothing, and one process serves every
+// user, so a bug in one tool must fail that call, not end Gofer.
+func mcpRecoverPanics(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (result mcp.Result, err error) {
+		defer func() {
+			recovered := recover()
+			if recovered == nil {
+				return
+			}
+			log.Printf("mcp: %s panicked: %v\n%s", method, recovered, debug.Stack())
+			if method == "tools/call" {
+				result, err = &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "the tool failed unexpectedly; Gofer logged the error"}}}, nil
+				return
+			}
+			result, err = nil, errors.New("internal error")
+		}()
+		return next(ctx, method, req)
+	}
+}
