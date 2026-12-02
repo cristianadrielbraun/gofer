@@ -11,6 +11,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 const (
@@ -122,5 +123,61 @@ func TestInvitationSaysALeftOutPasswordIsNotAllowed(t *testing.T) {
 	}
 	if status != auth.UserStatusPending || passwords != 0 {
 		t.Fatalf("after a refused invitation password: status %q, passwords %d", status, passwords)
+	}
+}
+
+// A change that takes a way to sign in from someone who uses it is
+// refused, saying how many people, until the form confirms it. From the
+// Users list, which doesn't ask, it's refused.
+func TestAdminPagesRefuseTakingAWayToSignInUntilConfirmed(t *testing.T) {
+	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	addBulkPeople(t, db, "active", "ines-moreau")
+	raw, err := policy.SignInMethods.Encode([]string{policy.SignInPasskey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Field team's policy allows passkeys only, and Ines signs in with a
+	// password.
+	for _, statement := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO password_credentials (user_id, password_hash, created_at, changed_at) VALUES ('ines-moreau', 'password-hash', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, nil},
+		{`INSERT INTO directory_groups (id, name, name_normalized, created_at, updated_at) VALUES ('g-field', 'Field team', 'field team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, nil},
+		{`INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES ('p-passkeys', 'Passkeys only', 'passkeys only', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, nil},
+		{`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES ('p-passkeys', ?, ?, CURRENT_TIMESTAMP)`, []any{policy.SignInMethods.Key, string(raw)}},
+		{`INSERT INTO policy_assignments (policy_id, target_kind, target_id, created_at) VALUES ('p-passkeys', 'group', 'g-field', CURRENT_TIMESTAMP)`, nil},
+	} {
+		if _, err := db.Write().ExecContext(t.Context(), statement.query, statement.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	members := func() int {
+		t.Helper()
+		var count int
+		if err := db.Read().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM directory_group_members WHERE group_id = 'g-field'`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	const refusal = "This change would stop 1 person from signing in the way they do now, so it wasn't made."
+
+	bulk := "/admin/users/bulk/add-to-group"
+	dialog := bulkDialog(t, stack, sessionCookie, bulk+"?user=ines-moreau")
+	fromList := postSecuritySettings(t, stack, bulk, url.Values{"user": {"ines-moreau"}, "group": {"g-field"}, auth.CSRFFormFieldName: {csrfProofFromForm(t, dialog, bulk)}}, sessionCookie)
+	if fromList.Code != http.StatusConflict || !strings.Contains(fromList.Body.String(), html.EscapeString(refusal)) || members() != 0 {
+		t.Fatalf("add from the Users list = %d %q, %d members", fromList.Code, fromList.Body.String(), members())
+	}
+
+	addAction := views.AdminGroupPath("g-field", "members")
+	addDialog := getSecuritySettingsPath(t, stack, views.AdminGroupAddPath("g-field", ""), sessionCookie).Body.String()
+	add := url.Values{"user_id": {"ines-moreau"}, auth.CSRFFormFieldName: {csrfProofFromForm(t, addDialog, addAction)}}
+	asks := postSecuritySettings(t, stack, addAction, add, sessionCookie)
+	if asks.Code != http.StatusConflict || !strings.Contains(asks.Body.String(), html.EscapeString(refusal)) || members() != 0 {
+		t.Fatalf("add from the group's page = %d %q, %d members", asks.Code, asks.Body.String(), members())
+	}
+	add.Set("confirm_sign_in_methods", "1")
+	if added := postSecuritySettings(t, stack, addAction, add, sessionCookie); added.Code != http.StatusSeeOther || members() != 1 {
+		t.Fatalf("confirmed add = %d %q, %d members", added.Code, added.Body.String(), members())
 	}
 }

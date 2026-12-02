@@ -815,6 +815,8 @@
   "admin.policies.enforced": "Imposto",
   "admin.policies.error.invalid": "Esse valor não pode ser salvo para esta configuração.",
   "admin.policies.error.name_taken": "Outra política já tem este nome.",
+  "admin.policies.error.sign_in_methods.one": "Esta alteração impediria {count} pessoa de entrar como entra agora, por isso não foi feita.",
+  "admin.policies.error.sign_in_methods.other": "Esta alteração impediria {count} pessoas de entrar como entram agora, por isso não foi feita.",
   "admin.policies.error.stale": "Esta política mudou enquanto você a tinha aberta. Ela é mostrada como está agora; faça a alteração novamente.",
   "admin.policies.error.unavailable": "Não foi possível: a política não existe mais ou um grupo ou pessoa escolhido não pode tê-la.",
   "admin.policies.groups_count.one": "{count} grupo",

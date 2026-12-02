@@ -302,12 +302,14 @@ func (s *Service) BulkGroup(ctx context.Context, actor Actor, action BulkAction,
 		return result, nil
 	}
 	var change *auth.GroupMembershipChange
+	// The people a group's policies newly require two-factor sign-in of
+	// set it up at their next sign-in. A change that takes a way to sign
+	// in from people who use it is refused: they could be shut out, which
+	// the bulk result doesn't ask about.
 	if action == BulkAddToGroup {
-		// The people a group's policies newly require two-factor sign-in
-		// of set it up at their next sign-in.
-		change, err = s.AddToGroup(ctx, actor, groupID, eligible, auth.TwoFactorChoice{Confirmed: true})
+		change, err = s.AddToGroup(ctx, actor, groupID, eligible, auth.TwoFactorChoice{Confirmed: true}, auth.SignInMethodsChoice{})
 	} else {
-		change, err = s.RemoveFromGroup(ctx, actor, groupID, eligible)
+		change, err = s.RemoveFromGroup(ctx, actor, groupID, eligible, auth.SignInMethodsChoice{})
 	}
 	if err != nil {
 		return nil, err

@@ -15,7 +15,7 @@ func TestGroupChangesSayWhyTheyWereRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if change, err := service.AddToGroup(ctx, actor, field.ID, []string{"milo-rivers"}, auth.TwoFactorChoice{}); err != nil || len(change.Changed) != 1 {
+	if change, err := service.AddToGroup(ctx, actor, field.ID, []string{"milo-rivers"}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{}); err != nil || len(change.Changed) != 1 {
 		t.Fatalf("AddToGroup = %+v, %v", change, err)
 	}
 	tooMany := make([]string, MaxBulkPeople+1)
@@ -34,14 +34,14 @@ func TestGroupChangesSayWhyTheyWereRefused(t *testing.T) {
 			return err
 		}, CodeInvalid},
 		{"old page", func() error { _, err := service.UpdateGroup(ctx, actor, field.ID, 9, "Field crew", ""); return err }, CodeStale},
-		{"missing group", func() error { _, err := service.DeleteGroup(ctx, actor, "no-such-group", 1); return err }, CodeUnavailable},
+		{"missing group", func() error { _, err := service.DeleteGroup(ctx, actor, "no-such-group", 1, auth.SignInMethodsChoice{}); return err }, CodeUnavailable},
 		{"an administrator", func() error {
-			_, err := service.AddToGroup(ctx, actor, field.ID, []string{"head-admin"}, auth.TwoFactorChoice{})
+			_, err := service.AddToGroup(ctx, actor, field.ID, []string{"head-admin"}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{})
 			return err
 		}, CodeUnavailable},
-		{"nobody", func() error { _, err := service.RemoveFromGroup(ctx, actor, field.ID, nil); return err }, CodeInvalid},
+		{"nobody", func() error { _, err := service.RemoveFromGroup(ctx, actor, field.ID, nil, auth.SignInMethodsChoice{}); return err }, CodeInvalid},
 		{"too many", func() error {
-			_, err := service.AddToGroup(ctx, actor, field.ID, tooMany, auth.TwoFactorChoice{})
+			_, err := service.AddToGroup(ctx, actor, field.ID, tooMany, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{})
 			return err
 		}, CodeTooMany},
 		{"webmail user", func() error {
@@ -76,7 +76,7 @@ func TestBulkGroupChangesEveryoneItAppliesToAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.AddToGroup(ctx, actor, field.ID, []string{"milo-rivers"}, auth.TwoFactorChoice{}); err != nil {
+	if _, err := service.AddToGroup(ctx, actor, field.ID, []string{"milo-rivers"}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{}); err != nil {
 		t.Fatal(err)
 	}
 

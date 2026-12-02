@@ -54,29 +54,35 @@ func (s *Service) PreviewGroupDeletion(ctx context.Context, actor Actor, groupID
 }
 
 // DeleteGroup removes a group, from the version the administrator loaded,
-// and says how many people were in it.
-func (s *Service) DeleteGroup(ctx context.Context, actor Actor, groupID string, version int64) (int, error) {
-	return s.auth.DeleteGroup(ctx, actor.UserID, actor.SessionID, groupID, version)
+// and says how many people were in it. signIn answers for the people it
+// takes a way to sign in from, through the group's policies: unconfirmed,
+// the change is refused saying what it does.
+func (s *Service) DeleteGroup(ctx context.Context, actor Actor, groupID string, version int64, signIn auth.SignInMethodsChoice) (int, error) {
+	return s.auth.DeleteGroup(ctx, actor.UserID, actor.SessionID, groupID, version, signIn)
 }
 
 // AddToGroup puts up to MaxBulkPeople people in a group: one, a list, or
-// a selection from the Users list.
-func (s *Service) AddToGroup(ctx context.Context, actor Actor, groupID string, userIDs []string, twoFactor auth.TwoFactorChoice) (*auth.GroupMembershipChange, error) {
+// a selection from the Users list. twoFactor and signIn answer for the
+// people the group's policies newly require two-factor sign-in of, and
+// those they take a way to sign in from.
+func (s *Service) AddToGroup(ctx context.Context, actor Actor, groupID string, userIDs []string, twoFactor auth.TwoFactorChoice, signIn auth.SignInMethodsChoice) (*auth.GroupMembershipChange, error) {
 	if err := checkGroupPeople(userIDs); err != nil {
 		return nil, err
 	}
 	return s.auth.AddGroupMembers(ctx, auth.ChangeGroupMembersOptions{
-		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, GroupID: groupID, UserIDs: userIDs, TwoFactor: twoFactor,
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, GroupID: groupID, UserIDs: userIDs,
+		TwoFactor: twoFactor, SignInMethods: signIn,
 	})
 }
 
-// RemoveFromGroup takes up to MaxBulkPeople people out of a group.
-func (s *Service) RemoveFromGroup(ctx context.Context, actor Actor, groupID string, userIDs []string) (*auth.GroupMembershipChange, error) {
+// RemoveFromGroup takes up to MaxBulkPeople people out of a group. signIn
+// answers for the people it takes a way to sign in from.
+func (s *Service) RemoveFromGroup(ctx context.Context, actor Actor, groupID string, userIDs []string, signIn auth.SignInMethodsChoice) (*auth.GroupMembershipChange, error) {
 	if err := checkGroupPeople(userIDs); err != nil {
 		return nil, err
 	}
 	return s.auth.RemoveGroupMembers(ctx, auth.ChangeGroupMembersOptions{
-		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, GroupID: groupID, UserIDs: userIDs,
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, GroupID: groupID, UserIDs: userIDs, SignInMethods: signIn,
 	})
 }
 

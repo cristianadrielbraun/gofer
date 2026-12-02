@@ -815,6 +815,8 @@
   "admin.policies.enforced": "Impusă",
   "admin.policies.error.invalid": "Această valoare nu poate fi salvată pentru această setare.",
   "admin.policies.error.name_taken": "Există deja o politică cu acest nume.",
+  "admin.policies.error.sign_in_methods.one": "Această modificare ar împiedica {count} persoană să se autentifice ca până acum, așa că nu a fost făcută.",
+  "admin.policies.error.sign_in_methods.other": "Modificarea nu a fost făcută: numărul de persoane care nu s-ar mai putea autentifica ca până acum este {count}.",
   "admin.policies.error.stale": "Politica s-a modificat cât timp era deschisă. Acum vezi starea actuală. Aplică din nou modificarea.",
   "admin.policies.error.unavailable": "Modificarea nu a putut fi făcută deoarece politica a dispărut sau un grup ori o persoană selectată nu o poate primi.",
   "admin.policies.groups_count.one": "{count} grup",

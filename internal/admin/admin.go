@@ -56,6 +56,10 @@ const (
 	// CodeNeedsAuthenticator: the change needs an authenticator app set
 	// up first.
 	CodeNeedsAuthenticator Code = "needs_authenticator"
+	// CodeSignInMethods: the change takes a way to sign in from people who
+	// use it, and waits to be confirmed (auth.SignInMethodsConfirmationError
+	// says what it does).
+	CodeSignInMethods Code = "sign_in_methods"
 	// CodeNameTaken: another group or policy already has the name.
 	CodeNameTaken Code = "name_taken"
 	// CodeStale: the change was made from an outdated copy; load it again.
@@ -98,6 +102,8 @@ func CodeOf(err error) Code {
 		return CodeLastAdministrator
 	case errors.Is(err, auth.ErrInstanceMFAEnrollmentNeeded):
 		return CodeNeedsAuthenticator
+	case errors.As(err, new(*auth.SignInMethodsConfirmationError)):
+		return CodeSignInMethods
 	case errors.Is(err, auth.ErrAdministratorUserInvitationTargetInvalid),
 		errors.Is(err, auth.ErrAdministratorUserMFATargetInvalid),
 		errors.Is(err, auth.ErrAdministratorUserStatusTargetInvalid),

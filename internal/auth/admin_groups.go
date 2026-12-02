@@ -80,6 +80,9 @@ type ChangeGroupMembersOptions struct {
 	// TwoFactor answers for the people adding them to the group newly
 	// requires two-factor sign-in of, through its policies.
 	TwoFactor TwoFactorChoice
+	// SignInMethods answers for the people the change takes a way to sign
+	// in from, through the group's policies.
+	SignInMethods SignInMethodsChoice
 }
 
 // ListGroups returns every group with how many people are in it.
@@ -268,25 +271,29 @@ func (m *Manager) UpdateGroup(ctx context.Context, options UpdateGroupOptions) (
 
 // DeleteGroup removes a group, from the version the administrator loaded,
 // and everyone's membership in it. It returns how many people were in it.
-func (m *Manager) DeleteGroup(ctx context.Context, actorUserID, actorSessionID, groupID string, version int64) (int, error) {
+// signIn answers for the people it takes a way to sign in from, through
+// the group's policies.
+func (m *Manager) DeleteGroup(ctx context.Context, actorUserID, actorSessionID, groupID string, version int64, signIn SignInMethodsChoice) (int, error) {
 	var members int
-	err := m.changeGroups(ctx, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, _ time.Time) error {
+	err := m.changeGroups(ctx, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		group, err := directory.Get(ctx, tx, groupID)
 		if err != nil {
 			return err
 		}
-		members, err = directory.Delete(ctx, tx, groupID, version)
-		if err != nil {
-			return err
-		}
-		// The policies it had stop applying through it, and nothing else.
-		if _, err := policy.RemoveTarget(ctx, tx, policy.Target{Kind: policy.TargetGroup, ID: groupID}); err != nil {
-			return err
-		}
-		return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
-			Action:   "group.deleted",
-			Target:   groupAuditTarget(group),
-			Metadata: map[string]any{"members": members},
+		return m.guardSignInMethods(ctx, tx, signIn, actorUserID, actorSessionID, now, groupAuditTarget(group), func() error {
+			members, err = directory.Delete(ctx, tx, groupID, version)
+			if err != nil {
+				return err
+			}
+			// The policies it had stop applying through it, and nothing else.
+			if _, err := policy.RemoveTarget(ctx, tx, policy.Target{Kind: policy.TargetGroup, ID: groupID}); err != nil {
+				return err
+			}
+			return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
+				Action:   "group.deleted",
+				Target:   groupAuditTarget(group),
+				Metadata: map[string]any{"members": members},
+			})
 		})
 	})
 	return members, err
@@ -311,12 +318,13 @@ func (m *Manager) changeGroupMembers(ctx context.Context, options ChangeGroupMem
 		if err != nil {
 			return err
 		}
-		if !add {
-			return m.changeGroupMembersTx(ctx, tx, actorUserID, actorSessionID, now, group, options.UserIDs, false, result)
+		change := func() error {
+			return m.changeGroupMembersTx(ctx, tx, actorUserID, actorSessionID, now, group, options.UserIDs, add, result)
 		}
-		return m.guardTwoFactor(ctx, tx, options.TwoFactor, actorUserID, actorSessionID, now, groupAuditTarget(group), func() error {
-			return m.changeGroupMembersTx(ctx, tx, actorUserID, actorSessionID, now, group, options.UserIDs, true, result)
-		})
+		if !add {
+			return m.guardSignInMethods(ctx, tx, options.SignInMethods, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
+		}
+		return m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
 	})
 	if err != nil {
 		return nil, err

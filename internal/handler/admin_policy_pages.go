@@ -173,6 +173,8 @@ func adminPolicyRefusal(ctx context.Context, err error, doing string) (int, stri
 		return http.StatusBadRequest, i18n.T(ctx, "admin.policies.error.invalid")
 	case admin.CodeTooMany:
 		return http.StatusBadRequest, i18n.N(ctx, "admin.groups.error.too_many", admin.MaxBulkPeople, "count", i18n.Number(ctx, admin.MaxBulkPeople))
+	case admin.CodeSignInMethods:
+		return http.StatusConflict, adminSignInMethodsRefusal(ctx, err)
 	}
 	log.Printf("%s a policy: %v", doing, err)
 	return http.StatusInternalServerError, i18n.T(ctx, "admin.groups.error.failed")
@@ -212,7 +214,7 @@ func (h *Handler) handleMoveAdminPolicy(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	order[at], order[to] = order[to], order[at]
-	if err := service.ReorderPolicies(ctx, actor, order); err != nil {
+	if err := service.ReorderPolicies(ctx, actor, order, adminSignInMethodsChoice(r)); err != nil {
 		status, message := adminPolicyRefusal(ctx, err, "moving")
 		h.renderAdminPolicies(w, r, adminPoliciesExtras{status: status, pageError: message})
 		return
@@ -571,7 +573,7 @@ func (h *Handler) handleSetNamedPolicySetting(w http.ResponseWriter, r *http.Req
 	changes := adminChoiceChanges(setting, strings.TrimSpace(r.PostFormValue("value")))
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	policyID := r.PathValue("policyID")
-	if _, err := h.adminService().SetPolicyValues(ctx, actor, policyID, version, changes, adminTwoFactorChoice(r)); err != nil {
+	if _, err := h.adminService().SetPolicyValues(ctx, actor, policyID, version, changes, adminTwoFactorChoice(r), adminSignInMethodsChoice(r)); err != nil {
 		if confirm := adminTwoFactorConfirmation(ctx, r, err); confirm != nil {
 			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: adminPolicyTabOf(setting), twoFactor: confirm})
 			return
@@ -605,9 +607,9 @@ func (h *Handler) handleChangeAdminPolicyAssignments(assign bool) http.HandlerFu
 		var change *auth.PolicyAssignmentChange
 		var err error
 		if assign {
-			change, err = service.AssignPolicy(ctx, actor, policyID, targets, adminTwoFactorChoice(r))
+			change, err = service.AssignPolicy(ctx, actor, policyID, targets, adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
 		} else {
-			change, err = service.UnassignPolicy(ctx, actor, policyID, targets)
+			change, err = service.UnassignPolicy(ctx, actor, policyID, targets, adminSignInMethodsChoice(r))
 		}
 		if confirm := adminTwoFactorConfirmation(ctx, r, err); confirm != nil {
 			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: views.AdminNamedPolicyTabAssigned, twoFactor: confirm})
@@ -683,7 +685,7 @@ func (h *Handler) handleDeleteAdminPolicy(w http.ResponseWriter, r *http.Request
 		name = detail.Policy.Name
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
-	if err := service.DeletePolicy(ctx, actor, policyID, version); err != nil {
+	if err := service.DeletePolicy(ctx, actor, policyID, version, adminSignInMethodsChoice(r)); err != nil {
 		status, message := adminPolicyRefusal(ctx, err, "deleting")
 		h.renderNamedPolicy(w, r, adminNamedPolicyExtras{
 			tab: views.AdminNamedPolicyTabDetails, status: status, pageError: message,

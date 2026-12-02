@@ -131,7 +131,7 @@ func TestGroupMembersAreWebmailUsersNotBeingDeleted(t *testing.T) {
 	if err != nil || preview.Group.MemberCount != 1 {
 		t.Fatalf("preview = %#v, %v", preview, err)
 	}
-	if _, err := manager.DeleteGroup(ctx, "administrator", session.ID, field.ID, 7); !errors.Is(err, directory.ErrStale) {
+	if _, err := manager.DeleteGroup(ctx, "administrator", session.ID, field.ID, 7, SignInMethodsChoice{}); !errors.Is(err, directory.ErrStale) {
 		t.Fatalf("delete from an old page = %v", err)
 	}
 	for _, statement := range []string{
@@ -142,7 +142,7 @@ func TestGroupMembersAreWebmailUsersNotBeingDeleted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if members, err := manager.DeleteGroup(ctx, "administrator", session.ID, field.ID, preview.Group.Version); err != nil || members != 1 {
+	if members, err := manager.DeleteGroup(ctx, "administrator", session.ID, field.ID, preview.Group.Version, SignInMethodsChoice{}); err != nil || members != 1 {
 		t.Fatalf("delete = %d, %v", members, err)
 	}
 	var assignments, policies int

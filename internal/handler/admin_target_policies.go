@@ -82,9 +82,9 @@ func (h *Handler) adminChangeTargetPolicy(r *http.Request, actor admin.Actor, ta
 	service := h.adminService()
 	targets := []policy.Target{target}
 	if assign {
-		return service.AssignPolicy(ctx, actor, policyID, targets, adminTwoFactorChoice(r))
+		return service.AssignPolicy(ctx, actor, policyID, targets, adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
 	}
-	return service.UnassignPolicy(ctx, actor, policyID, targets)
+	return service.UnassignPolicy(ctx, actor, policyID, targets, adminSignInMethodsChoice(r))
 }
 
 // errAdminNoPolicyChosen is an Assign or Remove that named no policy.

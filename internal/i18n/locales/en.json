@@ -815,6 +815,8 @@
   "admin.policies.enforced": "Enforced",
   "admin.policies.error.invalid": "That value can't be saved for this setting.",
   "admin.policies.error.name_taken": "Another policy already has this name.",
+  "admin.policies.error.sign_in_methods.one": "This change would stop {count} person from signing in the way they do now, so it wasn't made.",
+  "admin.policies.error.sign_in_methods.other": "This change would stop {count} people from signing in the way they do now, so it wasn't made.",
   "admin.policies.error.stale": "This policy changed while you had it open. It's shown as it is now; make your change again.",
   "admin.policies.error.unavailable": "That couldn't be done: the policy is gone, or a group or person chosen can't have it.",
   "admin.policies.groups_count.one": "{count} group",

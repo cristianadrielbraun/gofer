@@ -50,11 +50,11 @@ func TestPoliciesAreChangedOnlyByAdministratorsAndRecorded(t *testing.T) {
 	if err != nil || renamed.Version != 2 {
 		t.Fatalf("renamed = %#v, %v", renamed, err)
 	}
-	if err := manager.ReorderPolicies(ctx, "administrator", session.ID, []string{finance.ID, contractors.ID}); err != nil {
+	if err := manager.ReorderPolicies(ctx, "administrator", session.ID, []string{finance.ID, contractors.ID}, SignInMethodsChoice{}); err != nil {
 		t.Fatal(err)
 	}
 	// The same order again isn't recorded.
-	if err := manager.ReorderPolicies(ctx, "administrator", session.ID, []string{finance.ID, contractors.ID}); err != nil {
+	if err := manager.ReorderPolicies(ctx, "administrator", session.ID, []string{finance.ID, contractors.ID}, SignInMethodsChoice{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,10 +106,10 @@ func TestPoliciesAreChangedOnlyByAdministratorsAndRecorded(t *testing.T) {
 		t.Fatalf("Ines's settings = %v, %v", effective, err)
 	}
 
-	if err := manager.DeletePolicy(ctx, "administrator", session.ID, finance.ID, 1); !errors.Is(err, policy.ErrStale) {
+	if err := manager.DeletePolicy(ctx, "administrator", session.ID, finance.ID, 1, SignInMethodsChoice{}); !errors.Is(err, policy.ErrStale) {
 		t.Fatalf("delete from an old page = %v", err)
 	}
-	if err := manager.DeletePolicy(ctx, "administrator", session.ID, finance.ID, 2); err != nil {
+	if err := manager.DeletePolicy(ctx, "administrator", session.ID, finance.ID, 2, SignInMethodsChoice{}); err != nil {
 		t.Fatal(err)
 	}
 

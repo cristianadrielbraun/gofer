@@ -815,6 +815,8 @@
   "admin.policies.enforced": "Erzwungen",
   "admin.policies.error.invalid": "Dieser Wert kann für diese Einstellung nicht gespeichert werden.",
   "admin.policies.error.name_taken": "Eine andere Richtlinie hat bereits diesen Namen.",
+  "admin.policies.error.sign_in_methods.one": "Diese Änderung würde {count} Person daran hindern, sich wie bisher anzumelden, daher wurde sie nicht übernommen.",
+  "admin.policies.error.sign_in_methods.other": "Diese Änderung würde {count} Personen daran hindern, sich wie bisher anzumelden, daher wurde sie nicht übernommen.",
   "admin.policies.error.stale": "Diese Richtlinie wurde geändert, während du sie geöffnet hattest. Die aktuelle Version wird angezeigt. Nimm deine Änderung erneut vor.",
   "admin.policies.error.unavailable": "Das ist nicht möglich: Die Richtlinie existiert nicht mehr oder eine ausgewählte Gruppe oder Person kann sie nicht erhalten.",
   "admin.policies.groups_count.one": "{count} Gruppe",

@@ -815,6 +815,8 @@
   "admin.policies.enforced": "强制",
   "admin.policies.error.invalid": "此设置无法保存该值。",
   "admin.policies.error.name_taken": "已有其他策略使用此名称。",
+  "admin.policies.error.sign_in_methods.one": "此更改会使 {count} 人无法再用现在的方式登录，因此未执行。",
+  "admin.policies.error.sign_in_methods.other": "此更改会使 {count} 人无法再用现在的方式登录，因此未执行。",
   "admin.policies.error.stale": "此策略在您打开期间已被更改。现在显示的是最新状态，请重新进行更改。",
   "admin.policies.error.unavailable": "无法完成：策略已不存在，或所选群组或人员不能拥有它。",
   "admin.policies.groups_count.one": "{count} 个群组",

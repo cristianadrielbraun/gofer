@@ -181,6 +181,8 @@ func adminGroupRefusal(ctx context.Context, err error, doing string) (int, strin
 		return http.StatusBadRequest, i18n.T(ctx, "admin.groups.error.nobody")
 	case admin.CodeTooMany:
 		return http.StatusBadRequest, i18n.N(ctx, "admin.groups.error.too_many", admin.MaxBulkPeople, "count", i18n.Number(ctx, admin.MaxBulkPeople))
+	case admin.CodeSignInMethods:
+		return http.StatusConflict, adminSignInMethodsRefusal(ctx, err)
 	}
 	log.Printf("%s a group: %v", doing, err)
 	return http.StatusInternalServerError, i18n.T(ctx, "admin.groups.error.failed")
@@ -407,7 +409,7 @@ func (h *Handler) handleDeleteAdminGroup(w http.ResponseWriter, r *http.Request)
 		name = preview.Group.Name
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
-	if _, err := service.DeleteGroup(ctx, actor, groupID, version); err != nil {
+	if _, err := service.DeleteGroup(ctx, actor, groupID, version, adminSignInMethodsChoice(r)); err != nil {
 		status, message := adminGroupRefusal(ctx, err, "deleting")
 		h.renderAdminGroupPage(w, r, views.AdminGroupTabSettings, adminGroupExtras{
 			status: status, pageError: message, deleteOpen: admin.CodeOf(err) == admin.CodeVerificationRequired,
@@ -440,9 +442,9 @@ func (h *Handler) handleChangeAdminGroupMembers(add bool) http.HandlerFunc {
 		var change *auth.GroupMembershipChange
 		var err error
 		if add {
-			change, err = service.AddToGroup(ctx, actor, groupID, people, adminTwoFactorChoice(r))
+			change, err = service.AddToGroup(ctx, actor, groupID, people, adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
 		} else {
-			change, err = service.RemoveFromGroup(ctx, actor, groupID, people)
+			change, err = service.RemoveFromGroup(ctx, actor, groupID, people, adminSignInMethodsChoice(r))
 		}
 		if confirm := adminTwoFactorConfirmation(ctx, r, err); confirm != nil {
 			h.renderAdminGroupPage(w, r, views.AdminGroupTabMembers, adminGroupExtras{twoFactor: confirm})

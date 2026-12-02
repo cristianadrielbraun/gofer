@@ -81,6 +81,9 @@ type SetPolicyValuesOptions struct {
 	// TwoFactor answers for the people the change newly requires
 	// two-factor sign-in of.
 	TwoFactor TwoFactorChoice
+	// SignInMethods answers for the people the change takes a way to sign
+	// in from.
+	SignInMethods SignInMethodsChoice
 }
 
 // ChangePolicyAssignmentsOptions assigns a policy to groups and people, or
@@ -93,6 +96,9 @@ type ChangePolicyAssignmentsOptions struct {
 	// TwoFactor answers for the people assigning the policy newly requires
 	// two-factor sign-in of.
 	TwoFactor TwoFactorChoice
+	// SignInMethods answers for the people the change takes a way to sign
+	// in from.
+	SignInMethods SignInMethodsChoice
 }
 
 // ListPolicies returns every policy in order, the Default policy last,
@@ -239,67 +245,83 @@ func (m *Manager) UpdatePolicy(ctx context.Context, options UpdatePolicyOptions)
 
 // DeletePolicy removes a policy, its settings and its assignments, from
 // the version the administrator loaded. Deleting one that sets security
-// settings for someone takes the security permission too.
-func (m *Manager) DeletePolicy(ctx context.Context, actorUserID, actorSessionID, policyID string, version int64) error {
+// settings for someone takes the security permission too. signIn answers
+// for the people it takes a way to sign in from.
+func (m *Manager) DeletePolicy(ctx context.Context, actorUserID, actorSessionID, policyID string, version int64, signIn SignInMethodsChoice) error {
 	return m.changePolicies(ctx, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		found, err := policy.Get(ctx, tx, policyID)
 		if err != nil {
 			return err
 		}
-		values, err := policy.Values(ctx, tx, policyID)
-		if err != nil {
-			return err
-		}
-		assignments, err := policy.Assignments(ctx, tx, policyID)
-		if err != nil {
-			return err
-		}
-		if len(assignments) > 0 && policy.SetsSecurity(values) {
-			if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.PoliciesManageSecurity, now); err != nil {
-				return err
-			}
-		}
-		if err := policy.Delete(ctx, tx, policyID, version); err != nil {
-			return err
-		}
-		groups, people := 0, 0
-		for _, assignment := range assignments {
-			if assignment.Kind == policy.TargetGroup {
-				groups++
-			} else {
-				people++
-			}
-		}
-		return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
-			Action: "policy.deleted", Target: policyAuditTarget(found),
-			Metadata: map[string]any{"settings": len(values), "groups": groups, "people": people},
+		return m.guardSignInMethods(ctx, tx, signIn, actorUserID, actorSessionID, now, policyAuditTarget(found), func() error {
+			return m.deletePolicyTx(ctx, tx, actorUserID, actorSessionID, now, found, version)
 		})
+	})
+}
+
+// deletePolicyTx is DeletePolicy inside a change's transaction.
+func (m *Manager) deletePolicyTx(ctx context.Context, tx *sql.Tx, actorUserID, actorSessionID string, now time.Time, found policy.Policy, version int64) error {
+	values, err := policy.Values(ctx, tx, found.ID)
+	if err != nil {
+		return err
+	}
+	assignments, err := policy.Assignments(ctx, tx, found.ID)
+	if err != nil {
+		return err
+	}
+	if len(assignments) > 0 && policy.SetsSecurity(values) {
+		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.PoliciesManageSecurity, now); err != nil {
+			return err
+		}
+	}
+	if err := policy.Delete(ctx, tx, found.ID, version); err != nil {
+		return err
+	}
+	groups, people := 0, 0
+	for _, assignment := range assignments {
+		if assignment.Kind == policy.TargetGroup {
+			groups++
+		} else {
+			people++
+		}
+	}
+	return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
+		Action: "policy.deleted", Target: policyAuditTarget(found),
+		Metadata: map[string]any{"settings": len(values), "groups": groups, "people": people},
 	})
 }
 
 // ReorderPolicies puts the policies in the order ids gives: every policy
 // but the Default one, exactly once. An earlier policy's setting wins.
-func (m *Manager) ReorderPolicies(ctx context.Context, actorUserID, actorSessionID string, ids []string) error {
+// signIn answers for the people the new order takes a way to sign in from.
+func (m *Manager) ReorderPolicies(ctx context.Context, actorUserID, actorSessionID string, ids []string, signIn SignInMethodsChoice) error {
 	return m.changePolicies(ctx, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
-		before, err := policy.List(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if err := policy.Reorder(ctx, tx, ids); err != nil {
-			return err
-		}
-		after, err := policy.List(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if policyOrder(before) == policyOrder(after) {
-			return nil
-		}
-		return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
-			Action:  "policy.reordered",
-			Target:  audit.Target{Kind: auditTargetPolicy},
-			Changes: map[string]audit.Change{"order": {From: policyNames(before), To: policyNames(after)}},
+		return m.guardSignInMethods(ctx, tx, signIn, actorUserID, actorSessionID, now, audit.Target{Kind: auditTargetPolicy}, func() error {
+			return m.reorderPoliciesTx(ctx, tx, actorUserID, actorSessionID, ids)
 		})
+	})
+}
+
+// reorderPoliciesTx is ReorderPolicies inside a change's transaction.
+func (m *Manager) reorderPoliciesTx(ctx context.Context, tx *sql.Tx, actorUserID, actorSessionID string, ids []string) error {
+	before, err := policy.List(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := policy.Reorder(ctx, tx, ids); err != nil {
+		return err
+	}
+	after, err := policy.List(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if policyOrder(before) == policyOrder(after) {
+		return nil
+	}
+	return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
+		Action:  "policy.reordered",
+		Target:  audit.Target{Kind: auditTargetPolicy},
+		Changes: map[string]audit.Change{"order": {From: policyNames(before), To: policyNames(after)}},
 	})
 }
 
@@ -312,7 +334,7 @@ func (m *Manager) SetPolicyValues(ctx context.Context, options SetPolicyValuesOp
 		if err != nil {
 			return err
 		}
-		return m.guardTwoFactor(ctx, tx, options.TwoFactor, actorUserID, actorSessionID, now, policyAuditTarget(found), func() (err error) {
+		return m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, actorUserID, actorSessionID, now, policyAuditTarget(found), func() (err error) {
 			saved, err = m.setPolicyValuesTx(ctx, tx, actorUserID, actorSessionID, now, options.PolicyID, options.Version, options.Changes)
 			return err
 		})
@@ -390,14 +412,14 @@ func (m *Manager) changePolicyAssignments(ctx context.Context, options ChangePol
 			result, err = m.changePolicyAssignmentsTx(ctx, tx, actorUserID, actorSessionID, now, options.PolicyID, options.Targets, assign)
 			return err
 		}
-		if !assign {
-			return change()
-		}
 		found, err := policy.Get(ctx, tx, options.PolicyID)
 		if err != nil {
 			return err
 		}
-		return m.guardTwoFactor(ctx, tx, options.TwoFactor, actorUserID, actorSessionID, now, policyAuditTarget(found), change)
+		if !assign {
+			return m.guardSignInMethods(ctx, tx, options.SignInMethods, actorUserID, actorSessionID, now, policyAuditTarget(found), change)
+		}
+		return m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, actorUserID, actorSessionID, now, policyAuditTarget(found), change)
 	})
 	if err != nil {
 		return nil, err

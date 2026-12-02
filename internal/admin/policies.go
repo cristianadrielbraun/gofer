@@ -39,43 +39,51 @@ func (s *Service) UpdatePolicy(ctx context.Context, actor Actor, policyID string
 }
 
 // DeletePolicy removes a policy, from the version the administrator loaded.
-func (s *Service) DeletePolicy(ctx context.Context, actor Actor, policyID string, version int64) error {
-	return s.auth.DeletePolicy(ctx, actor.UserID, actor.SessionID, policyID, version)
+// signIn answers for the people it takes a way to sign in from:
+// unconfirmed, the change is refused saying what it does.
+func (s *Service) DeletePolicy(ctx context.Context, actor Actor, policyID string, version int64, signIn auth.SignInMethodsChoice) error {
+	return s.auth.DeletePolicy(ctx, actor.UserID, actor.SessionID, policyID, version, signIn)
 }
 
-// ReorderPolicies puts the policies in the order ids gives.
-func (s *Service) ReorderPolicies(ctx context.Context, actor Actor, ids []string) error {
-	return s.auth.ReorderPolicies(ctx, actor.UserID, actor.SessionID, ids)
+// ReorderPolicies puts the policies in the order ids gives. signIn answers
+// for the people the new order takes a way to sign in from.
+func (s *Service) ReorderPolicies(ctx context.Context, actor Actor, ids []string, signIn auth.SignInMethodsChoice) error {
+	return s.auth.ReorderPolicies(ctx, actor.UserID, actor.SessionID, ids, signIn)
 }
 
 // SetPolicyValues changes a policy's settings, from the version the
-// administrator loaded.
-func (s *Service) SetPolicyValues(ctx context.Context, actor Actor, policyID string, version int64, changes []policy.ValueChange, twoFactor auth.TwoFactorChoice) (*policy.Policy, error) {
+// administrator loaded. twoFactor and signIn answer for the people it
+// newly requires two-factor sign-in of, and those it takes a way to sign
+// in from.
+func (s *Service) SetPolicyValues(ctx context.Context, actor Actor, policyID string, version int64, changes []policy.ValueChange, twoFactor auth.TwoFactorChoice, signIn auth.SignInMethodsChoice) (*policy.Policy, error) {
 	return s.auth.SetPolicyValues(ctx, auth.SetPolicyValuesOptions{
-		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, PolicyID: policyID, Version: version, Changes: changes, TwoFactor: twoFactor,
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, PolicyID: policyID, Version: version, Changes: changes,
+		TwoFactor: twoFactor, SignInMethods: signIn,
 	})
 }
 
 // AssignPolicy gives a policy to up to MaxBulkPeople groups and people.
 // twoFactor answers for the people it newly requires two-factor sign-in
-// of: unconfirmed, the change is refused with who they are.
-func (s *Service) AssignPolicy(ctx context.Context, actor Actor, policyID string, targets []policy.Target, twoFactor auth.TwoFactorChoice) (*auth.PolicyAssignmentChange, error) {
+// of, and signIn for those it takes a way to sign in from: unconfirmed,
+// the change is refused with who they are.
+func (s *Service) AssignPolicy(ctx context.Context, actor Actor, policyID string, targets []policy.Target, twoFactor auth.TwoFactorChoice, signIn auth.SignInMethodsChoice) (*auth.PolicyAssignmentChange, error) {
 	if err := checkPolicyTargets(targets); err != nil {
 		return nil, err
 	}
 	return s.auth.AssignPolicy(ctx, auth.ChangePolicyAssignmentsOptions{
-		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, PolicyID: policyID, Targets: targets, TwoFactor: twoFactor,
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, PolicyID: policyID, Targets: targets,
+		TwoFactor: twoFactor, SignInMethods: signIn,
 	})
 }
 
 // UnassignPolicy takes a policy away from up to MaxBulkPeople groups and
-// people.
-func (s *Service) UnassignPolicy(ctx context.Context, actor Actor, policyID string, targets []policy.Target) (*auth.PolicyAssignmentChange, error) {
+// people. signIn answers for the people it takes a way to sign in from.
+func (s *Service) UnassignPolicy(ctx context.Context, actor Actor, policyID string, targets []policy.Target, signIn auth.SignInMethodsChoice) (*auth.PolicyAssignmentChange, error) {
 	if err := checkPolicyTargets(targets); err != nil {
 		return nil, err
 	}
 	return s.auth.UnassignPolicy(ctx, auth.ChangePolicyAssignmentsOptions{
-		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, PolicyID: policyID, Targets: targets,
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, PolicyID: policyID, Targets: targets, SignInMethods: signIn,
 	})
 }
 

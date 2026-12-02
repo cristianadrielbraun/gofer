@@ -815,6 +815,8 @@
   "admin.policies.enforced": "Impuesto",
   "admin.policies.error.invalid": "Ese valor no se puede guardar para este ajuste.",
   "admin.policies.error.name_taken": "Otra política ya tiene este nombre.",
+  "admin.policies.error.sign_in_methods.one": "Este cambio impediría que {count} persona inicie sesión como lo hace ahora, así que no se hizo.",
+  "admin.policies.error.sign_in_methods.other": "Este cambio impediría que {count} personas inicien sesión como lo hacen ahora, así que no se hizo.",
   "admin.policies.error.stale": "Esta política cambió mientras la tenías abierta. Se muestra como está ahora; vuelve a hacer el cambio.",
   "admin.policies.error.unavailable": "No se pudo hacer: la política ya no existe o un grupo o persona elegido no puede tenerla.",
   "admin.policies.groups_count.one": "{count} grupo",
