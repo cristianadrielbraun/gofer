@@ -72,6 +72,9 @@ type MicrosoftLoginStart struct {
 type microsoftLoginDraft struct {
 	Version      int    `json:"version"`
 	CodeVerifier string `json:"code_verifier"`
+	// EnrollmentTokenID is the reset token a federated_enrollment
+	// challenge carries; other challenges carry none.
+	EnrollmentTokenID string `json:"enrollment_token_id,omitempty"`
 }
 
 type maintainedMicrosoftIDTokenVerifier struct {
@@ -482,7 +485,7 @@ type microsoftChallengeQueryer interface {
 }
 
 func (m *Manager) currentMicrosoftAuthorizationChallenge(ctx context.Context, queryer microsoftChallengeQueryer, token string, purpose ChallengePurpose) (*PreAuthChallenge, *microsoftLoginDraft, string, error) {
-	if strings.TrimSpace(token) == "" || (purpose != ChallengePurposeFederatedLogin && purpose != ChallengePurposeFederatedLink) {
+	if strings.TrimSpace(token) == "" || (purpose != ChallengePurposeFederatedLogin && purpose != ChallengePurposeFederatedLink && purpose != ChallengePurposeFederatedEnrollment) {
 		return nil, nil, "", ErrPreAuthChallengeInvalid
 	}
 	origin, err := canonicalAuthOrigin(m.config.BaseURL)
@@ -502,11 +505,13 @@ func (m *Manager) currentMicrosoftAuthorizationChallenge(ctx context.Context, qu
 		return nil, nil, "", fmt.Errorf("load Microsoft login challenge: %w", err)
 	}
 	if (purpose == ChallengePurposeFederatedLogin && (challenge.SessionID != "" || challenge.UserID != "")) ||
-		(purpose == ChallengePurposeFederatedLink && (challenge.SessionID == "" || challenge.UserID == "")) {
+		(purpose == ChallengePurposeFederatedLink && (challenge.SessionID == "" || challenge.UserID == "")) ||
+		(purpose == ChallengePurposeFederatedEnrollment && (challenge.SessionID != "" || challenge.UserID == "")) {
 		return nil, nil, "", ErrPreAuthChallengeInvalid
 	}
 	draft, err := m.decryptMicrosoftLoginDraft(challenge, challenge.PayloadCiphertext)
-	if err != nil || !validMicrosoftLoginDraft(draft) {
+	if err != nil || !validMicrosoftLoginDraft(draft) ||
+		(purpose == ChallengePurposeFederatedEnrollment) != (strings.TrimSpace(draft.EnrollmentTokenID) != "") {
 		return nil, nil, "", ErrPreAuthChallengeInvalid
 	}
 	var nonceHash string
@@ -527,8 +532,8 @@ func (m *Manager) GetMicrosoftCallbackPurpose(ctx context.Context, token string)
 	var purpose ChallengePurpose
 	err = m.db.Read().QueryRowContext(ctx, `
 		SELECT purpose FROM auth_challenges
-		WHERE challenge_hash = ? AND purpose IN (?, ?) AND origin = ?`,
-		hashToken(token), ChallengePurposeFederatedLogin, ChallengePurposeFederatedLink, origin,
+		WHERE challenge_hash = ? AND purpose IN (?, ?, ?) AND origin = ?`,
+		hashToken(token), ChallengePurposeFederatedLogin, ChallengePurposeFederatedLink, ChallengePurposeFederatedEnrollment, origin,
 	).Scan(&purpose)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrPreAuthChallengeInvalid
@@ -657,5 +662,6 @@ func microsoftLoginDraftAAD(challenge *PreAuthChallenge) []byte {
 
 func sameMicrosoftLoginDraft(left, right *microsoftLoginDraft) bool {
 	return validMicrosoftLoginDraft(left) && validMicrosoftLoginDraft(right) &&
-		left.Version == right.Version && left.CodeVerifier == right.CodeVerifier
+		left.Version == right.Version && left.CodeVerifier == right.CodeVerifier &&
+		left.EnrollmentTokenID == right.EnrollmentTokenID
 }

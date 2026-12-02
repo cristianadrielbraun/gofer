@@ -74,7 +74,7 @@ func (m *Manager) BeginGoogleEnrollment(ctx context.Context, invitationToken str
 		if err := m.requireUserReadyForAuthenticationPolicy(ctx, tx, current.userID, currentPolicy); err != nil {
 			return err
 		}
-		return insertGoogleEnrollmentChallenge(ctx, tx, challenge, now)
+		return insertEnrollmentChallenge(ctx, tx, challenge, now)
 	})
 	if err != nil {
 		return nil, err

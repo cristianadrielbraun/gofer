@@ -13,15 +13,11 @@ import (
 )
 
 const (
-	invitationEnrollmentPath         = "/account/enroll"
-	invitationGoogleEnrollmentPath   = "/account/enroll/google"
-	invitationEnrollmentCompletePath = "/account/enroll/complete"
-	credentialRedemptionPath         = "/account/redeem"
-	credentialRedemptionGooglePath   = "/account/redeem/google"
-	credentialRedemptionCompletePath = "/account/redeem/complete"
-	// credentialRedemptionGoogleDonePath is the done page after a reset
-	// that linked Google instead of setting a password.
-	credentialRedemptionGoogleDonePath   = credentialRedemptionCompletePath + "?with=google"
+	invitationEnrollmentPath             = "/account/enroll"
+	invitationGoogleEnrollmentPath       = "/account/enroll/google"
+	invitationEnrollmentCompletePath     = "/account/enroll/complete"
+	credentialRedemptionPath             = "/account/redeem"
+	credentialRedemptionCompletePath     = "/account/redeem/complete"
 	enrollmentRedemptionFormMaximumBytes = 12 << 10
 )
 
@@ -165,86 +161,7 @@ func (h *Handler) handleCredentialRedemption(w http.ResponseWriter, r *http.Requ
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	message := ""
-	switch {
-	case r.URL.Query().Get("google_failed") == "taken":
-		message = i18n.T(r.Context(), "auth.reset.google_taken")
-	case r.URL.Query().Get("google_failed") == "1":
-		message = i18n.T(r.Context(), "auth.reset.google_failed")
-	case r.URL.Query().Get("error") == loginErrorMethodNotAllowed:
-		message = i18n.T(r.Context(), "auth.setup.method_not_allowed")
-	}
-	h.renderCredentialRedemptionPage(w, r, http.StatusOK, message)
-}
-
-// handleCredentialRedemptionGoogle sends a webmail user with a reset token
-// to Google, to link their Google account instead of setting a password.
-func (h *Handler) handleCredentialRedemptionGoogle(w http.ResponseWriter, r *http.Request) {
-	if !h.auth.IsEnabled() || !h.auth.HasGoogleLogin() {
-		http.NotFound(w, r)
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, enrollmentRedemptionFormMaximumBytes)
-	if err := r.ParseForm(); err != nil {
-		h.renderCredentialRedemptionPage(w, r, http.StatusBadRequest, i18n.T(r.Context(), "auth.reset.token_invalid"))
-		return
-	}
-	clearLegacyOAuthStateCookie(w, h.auth.Config().SecureCookies)
-	if previousToken := auth.GetPreAuthToken(r); previousToken != "" {
-		err := h.auth.TerminateGoogleAuthorizationChallenge(r.Context(), previousToken)
-		auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
-		if err != nil && !errors.Is(err, auth.ErrPreAuthChallengeInvalid) {
-			log.Printf("replace Google reset challenge: %v", err)
-			h.renderCredentialRedemptionPage(w, r, http.StatusInternalServerError, i18n.T(r.Context(), "auth.enrollment.unavailable"))
-			return
-		}
-	}
-
-	start, err := h.auth.BeginGoogleCredentialReset(r.Context(), r.PostFormValue("token"))
-	if err != nil {
-		switch {
-		case errors.Is(err, auth.ErrEnrollmentTokenInvalid):
-			h.renderCredentialRedemptionPage(w, r, http.StatusBadRequest, i18n.T(r.Context(), "auth.reset.token_invalid"))
-		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
-			h.renderCredentialRedemptionPage(w, r, http.StatusForbidden, i18n.T(r.Context(), "auth.setup.method_not_allowed"))
-		default:
-			log.Printf("start a reset with Google: %v", err)
-			h.renderCredentialRedemptionPage(w, r, http.StatusInternalServerError, i18n.T(r.Context(), "auth.enrollment.unavailable"))
-		}
-		return
-	}
-	auth.SetPreAuthCookie(
-		w, start.Challenge.Token, h.auth.Config().SecureCookies,
-		start.Challenge.ExpiresAt.Sub(start.Challenge.CreatedAt),
-	)
-	http.Redirect(w, r, start.AuthorizationURL, http.StatusSeeOther)
-}
-
-// completeGoogleCredentialReset finishes a reset that went to Google: the
-// done page when Google is linked, or back to the reset page saying why
-// not. It signs nobody in, and signs this browser out, as a password reset
-// does.
-func (h *Handler) completeGoogleCredentialReset(w http.ResponseWriter, r *http.Request, challengeToken, code string) {
-	_, err := h.auth.CompleteGoogleCredentialReset(r.Context(), challengeToken, code, r.UserAgent())
-	auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
-	if err != nil {
-		reason := auth.FederatedLoginReason(err)
-		target := credentialRedemptionPath + "?google_failed=1"
-		switch {
-		case errors.Is(err, auth.ErrFederatedIdentityConflict):
-			reason = auth.FederatedLoginFailureIdentityConflict
-			target = credentialRedemptionPath + "?google_failed=taken"
-		case reason == auth.FederatedLoginFailureMethodNotAllowed:
-			target = credentialRedemptionPath + "?error=" + loginErrorMethodNotAllowed
-		}
-		log.Printf("Google reset rejected: reason=%s", reason)
-		http.Redirect(w, r, target, http.StatusSeeOther)
-		return
-	}
-	auth.ClearSessionCookie(w, h.auth.Config().SecureCookies)
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	http.Redirect(w, r, credentialRedemptionGoogleDonePath, http.StatusSeeOther)
+	h.renderCredentialRedemptionPage(w, r, http.StatusOK, h.resetProviderMessage(r))
 }
 
 func (h *Handler) handleCredentialRedemptionSubmit(w http.ResponseWriter, r *http.Request) {
@@ -322,7 +239,11 @@ func (h *Handler) handleInvitationEnrollmentComplete(w http.ResponseWriter, r *h
 }
 
 func (h *Handler) handleCredentialRedemptionComplete(w http.ResponseWriter, r *http.Request) {
-	h.renderPasswordTokenCompletion(w, r, views.CredentialRedemptionCompletePage(r.URL.Query().Get("with") == "google"))
+	provider := ""
+	if linked, ok := resetProviderNamed(r.URL.Query().Get("with")); ok {
+		provider = h.resetProviderLabel(r.Context(), linked)
+	}
+	h.renderPasswordTokenCompletion(w, r, views.CredentialRedemptionCompletePage(provider))
 }
 
 func (h *Handler) renderPasswordTokenCompletion(w http.ResponseWriter, r *http.Request, component templ.Component) {
@@ -352,7 +273,7 @@ func (h *Handler) renderInvitationEnrollmentPage(w http.ResponseWriter, r *http.
 }
 
 func (h *Handler) renderCredentialRedemptionPage(w http.ResponseWriter, r *http.Request, status int, message string) {
-	h.renderCredentialRedemption(w, r, status, views.CredentialRedemptionData{Message: message, GoogleLoginAvailable: h.auth.HasGoogleLogin()})
+	h.renderCredentialRedemption(w, r, status, views.CredentialRedemptionData{Message: message, Providers: h.resetProviderButtons(r.Context())})
 }
 
 func (h *Handler) renderCredentialRedemption(w http.ResponseWriter, r *http.Request, status int, data views.CredentialRedemptionData) {

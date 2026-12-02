@@ -7846,8 +7846,8 @@ func (h *Handler) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/settings/security?google_linked=1", http.StatusSeeOther)
 		return
 	}
-	if purpose == auth.ChallengePurposeFederatedEnrollment && h.auth.GoogleChallengeIsReset(r.Context(), preAuthToken) {
-		h.completeGoogleCredentialReset(w, r, preAuthToken, code)
+	if purpose == auth.ChallengePurposeFederatedEnrollment && h.auth.EnrollmentChallengeIsReset(r.Context(), preAuthToken) {
+		h.completeProviderCredentialReset(w, r, googleResetProvider, preAuthToken, code)
 		return
 	}
 	if purpose == auth.ChallengePurposeFederatedEnrollment {
@@ -7935,7 +7935,7 @@ func (h *Handler) rejectGoogleCallback(
 	token, reason string,
 	terminate bool,
 ) {
-	resetting := purpose == auth.ChallengePurposeFederatedEnrollment && h.auth.GoogleChallengeIsReset(r.Context(), token)
+	resetting := purpose == auth.ChallengePurposeFederatedEnrollment && h.auth.EnrollmentChallengeIsReset(r.Context(), token)
 	if terminate && token != "" {
 		if err := h.auth.TerminateGoogleAuthorizationChallenge(r.Context(), token); err != nil && !errors.Is(err, auth.ErrPreAuthChallengeInvalid) {
 			reason = "challenge_termination_failed"
@@ -7943,8 +7943,7 @@ func (h *Handler) rejectGoogleCallback(
 	}
 	auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
 	if resetting {
-		log.Printf("Google reset rejected: reason=%s", reason)
-		http.Redirect(w, r, credentialRedemptionPath+"?google_failed=1", http.StatusSeeOther)
+		rejectProviderCredentialReset(w, r, googleResetProvider, reason)
 		return
 	}
 	if purpose == auth.ChallengePurposeFederatedLink {

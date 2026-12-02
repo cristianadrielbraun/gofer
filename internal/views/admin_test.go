@@ -173,7 +173,7 @@ func TestAdminUsersPageMenusFetchEachDialogWhenPicked(t *testing.T) {
 	html := renderAdminUsersTestPage(t, AdminUsersData{InvitationCSRFToken: strings.Repeat("a", 64), Users: []AdminUserData{pending, active}})
 	requireAdminUsersHTML(t, "users page", html,
 		`id="admin-user-dialog"`, `aria-label="Actions for pending.user"`, `aria-label="Actions for active.user"`,
-		"Revoke invitation", "Rotate invitation", "Generate password-reset token",
+		"Revoke invitation", "Rotate invitation", "Generate reset token",
 		"Require password change at next login", "Require two-factor", "Expires Aug 21, 12:30",
 		`hx-target="#admin-user-dialog"`, `hx-swap="innerHTML"`,
 	)
@@ -344,7 +344,7 @@ func TestAdminUsersPageRendersProtectedCredentialResetActionAndOneTimeResult(t *
 		},
 	})
 	requireAdminUsersHTML(t, "credential-reset result", html,
-		"Generate password-reset token", "Password-reset token created", "Reset token ready for webmail.user",
+		"Generate reset token", "Reset token created", "Reset token ready for webmail.user",
 		"Gofer password reset for webmail.user", "https://gofer.example/account/redeem",
 		"Reset token: private-reset-token", "Gofer stores only a hash of the token",
 		"Successful redemption signs the user out everywhere, keeps their authenticator app (TOTP), and does not enable a disabled account",
@@ -355,8 +355,8 @@ func TestAdminUsersPageRendersProtectedCredentialResetActionAndOneTimeResult(t *
 	}
 	dialog := renderAdminUserTestDialog(t, AdminUserActionCredentialReset, user, csrfToken)
 	requireAdminUsersHTML(t, "credential-reset dialog", dialog,
-		"Generate a password-reset token for webmail.user?", `action="/admin/users/webmail-user/credential-reset"`, csrfToken,
-		"does not change the password or sign the user out yet", "Generate reset token",
+		"Generate a reset token for webmail.user?", `action="/admin/users/webmail-user/credential-reset"`, csrfToken,
+		"does not change how they sign in or sign them out yet", "Generate reset token",
 	)
 }
 
@@ -367,9 +367,9 @@ func TestAdminUsersPageHighlightsRequestedPasswordReset(t *testing.T) {
 		CredentialResetPath: "/admin/users/requested-user/credential-reset", PasswordResetRequestedAt: &requestedAt,
 	}
 	page := renderAdminUsersTestPage(t, AdminUsersData{Users: []AdminUserData{user}})
-	requireAdminUsersHTML(t, "requested password reset", page, "Password reset requested", "Requested Aug 29, 2:15 PM", "Generate password-reset token")
+	requireAdminUsersHTML(t, "requested password reset", page, "Password reset requested", "Requested Aug 29, 2:15 PM", "Generate reset token")
 	dialog := renderAdminUserTestDialog(t, AdminUserActionCredentialReset, user, strings.Repeat("r", 64))
-	requireAdminUsersHTML(t, "requested password reset dialog", dialog, "Issue a password-reset token for requested.user?")
+	requireAdminUsersHTML(t, "requested password reset dialog", dialog, "Issue a reset token for requested.user?")
 }
 
 func TestAdminUsersPageShowsWhoStillHasToSetUpTwoFactor(t *testing.T) {

@@ -75,6 +75,9 @@ type OIDCLoginStart struct {
 type oidcLoginDraft struct {
 	Version      int    `json:"version"`
 	CodeVerifier string `json:"code_verifier"`
+	// EnrollmentTokenID is the reset token a federated_enrollment
+	// challenge carries; other challenges carry none.
+	EnrollmentTokenID string `json:"enrollment_token_id,omitempty"`
 }
 
 type secureOIDCHTTPContextKey struct{}
@@ -447,7 +450,7 @@ type oidcChallengeQueryer interface {
 }
 
 func (m *Manager) currentOIDCAuthorizationChallenge(ctx context.Context, queryer oidcChallengeQueryer, token string, purpose ChallengePurpose) (*PreAuthChallenge, *oidcLoginDraft, string, error) {
-	if strings.TrimSpace(token) == "" || (purpose != ChallengePurposeFederatedLogin && purpose != ChallengePurposeFederatedLink) {
+	if strings.TrimSpace(token) == "" || (purpose != ChallengePurposeFederatedLogin && purpose != ChallengePurposeFederatedLink && purpose != ChallengePurposeFederatedEnrollment) {
 		return nil, nil, "", ErrPreAuthChallengeInvalid
 	}
 	origin, err := canonicalAuthOrigin(m.config.BaseURL)
@@ -467,11 +470,13 @@ func (m *Manager) currentOIDCAuthorizationChallenge(ctx context.Context, queryer
 		return nil, nil, "", fmt.Errorf("load OIDC login challenge: %w", err)
 	}
 	if (purpose == ChallengePurposeFederatedLogin && (challenge.SessionID != "" || challenge.UserID != "")) ||
-		(purpose == ChallengePurposeFederatedLink && (challenge.SessionID == "" || challenge.UserID == "")) {
+		(purpose == ChallengePurposeFederatedLink && (challenge.SessionID == "" || challenge.UserID == "")) ||
+		(purpose == ChallengePurposeFederatedEnrollment && (challenge.SessionID != "" || challenge.UserID == "")) {
 		return nil, nil, "", ErrPreAuthChallengeInvalid
 	}
 	draft, err := m.decryptOIDCLoginDraft(challenge, challenge.PayloadCiphertext)
-	if err != nil || !validOIDCLoginDraft(draft) {
+	if err != nil || !validOIDCLoginDraft(draft) ||
+		(purpose == ChallengePurposeFederatedEnrollment) != (strings.TrimSpace(draft.EnrollmentTokenID) != "") {
 		return nil, nil, "", ErrPreAuthChallengeInvalid
 	}
 	var nonceHash string
@@ -492,8 +497,8 @@ func (m *Manager) GetOIDCCallbackPurpose(ctx context.Context, token string) (Cha
 	var purpose ChallengePurpose
 	err = m.db.Read().QueryRowContext(ctx, `
 		SELECT purpose FROM auth_challenges
-		WHERE challenge_hash = ? AND purpose IN (?, ?) AND origin = ?`,
-		hashToken(token), ChallengePurposeFederatedLogin, ChallengePurposeFederatedLink, origin,
+		WHERE challenge_hash = ? AND purpose IN (?, ?, ?) AND origin = ?`,
+		hashToken(token), ChallengePurposeFederatedLogin, ChallengePurposeFederatedLink, ChallengePurposeFederatedEnrollment, origin,
 	).Scan(&purpose)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrPreAuthChallengeInvalid
@@ -628,5 +633,6 @@ func oidcLoginDraftAAD(challenge *PreAuthChallenge) []byte {
 
 func sameOIDCLoginDraft(left, right *oidcLoginDraft) bool {
 	return validOIDCLoginDraft(left) && validOIDCLoginDraft(right) &&
-		left.Version == right.Version && left.CodeVerifier == right.CodeVerifier
+		left.Version == right.Version && left.CodeVerifier == right.CodeVerifier &&
+		left.EnrollmentTokenID == right.EnrollmentTokenID
 }

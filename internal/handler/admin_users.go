@@ -307,7 +307,13 @@ func (h *Handler) adminResetWays(ctx context.Context, userID string) views.Admin
 		log.Printf("load what a reset can set up for %q: %v", userID, err)
 		return views.AdminResetWays{}
 	}
-	return views.AdminResetWays{PasswordLeftOut: ways.PasswordLeftOut, Google: ways.Google}
+	result := views.AdminResetWays{PasswordLeftOut: ways.PasswordLeftOut}
+	for _, provider := range resetProviders {
+		if ways.Links(provider.method) {
+			result.Accounts = append(result.Accounts, h.resetProviderLabel(ctx, provider))
+		}
+	}
+	return result
 }
 
 // adminUserAt finds the person whose address for action is path.

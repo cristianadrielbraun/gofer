@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -75,7 +77,7 @@ func TestGoogleResetLinksGoogleEndsSessionsAndUsesTheToken(t *testing.T) {
 	if start.Challenge.Purpose != ChallengePurposeFederatedEnrollment || start.Challenge.UserID != "ines" || !strings.Contains(start.AuthorizationURL, "scope=openid+email+profile") {
 		t.Fatalf("challenge = %#v, %s", start.Challenge, start.AuthorizationURL)
 	}
-	if !manager.GoogleChallengeIsReset(t.Context(), start.Challenge.Token) {
+	if !manager.EnrollmentChallengeIsReset(t.Context(), start.Challenge.Token) {
 		t.Fatal("the challenge isn't known to come from a reset")
 	}
 	if before := readGoogleResetState(t, manager, "ines", "reset-id", "google-challenge"); before.tokenUsed || before.challengeConsumed || before.liveSessions != 1 {
@@ -238,7 +240,7 @@ func TestAnAbandonedGoogleResetIsRecordedAsAReset(t *testing.T) {
 		t.Fatalf("abandoned reset recorded as %q, %v", kind, err)
 	}
 	// The callback still knows where to send her back.
-	if !manager.GoogleChallengeIsReset(t.Context(), start.Challenge.Token) {
+	if !manager.EnrollmentChallengeIsReset(t.Context(), start.Challenge.Token) {
 		t.Fatal("an ended challenge isn't known to come from a reset")
 	}
 }
@@ -286,5 +288,169 @@ func TestGoogleResetFinishesOnlyResetsOfMailUsers(t *testing.T) {
 	}
 	if state := readGoogleResetState(t, manager, "quinn", "invite-id", "invite-challenge"); state.tokenUsed || state.identities != 0 {
 		t.Fatalf("after an invitation finished as a reset: %+v", state)
+	}
+}
+
+// identitiesOf are userID's linked accounts from provider, by subject.
+func identitiesOf(t *testing.T, manager *Manager, userID, provider string) []string {
+	t.Helper()
+	rows, err := manager.db.Read().Query(`SELECT subject FROM auth_identities WHERE user_id = ? AND provider = ? ORDER BY subject`, userID, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var subjects []string
+	for rows.Next() {
+		var subject string
+		if err := rows.Scan(&subject); err != nil {
+			t.Fatal(err)
+		}
+		subjects = append(subjects, subject)
+	}
+	return subjects
+}
+
+// A reset is how someone who lost the account they signed in with gets
+// back in, so the account it links replaces their old one from the same
+// provider; their accounts from other providers stay.
+func TestAResetReplacesTheAccountFromTheSameProvider(t *testing.T) {
+	now := time.Date(2026, time.December, 2, 15, 0, 0, 0, time.UTC)
+	manager := newGoogleEnrollmentTestManager(t, now, &deterministicTokenGenerator{
+		ids:    []string{"google-challenge", "google-identity", "reset-event"},
+		tokens: []string{"state-token", "nonce-token"},
+	})
+	insertRedemptionUser(t, manager, "ines", UserStatusActive, now)
+	insertRedemptionToken(t, manager, "reset-id", "ines", "reset-secret", EnrollmentTokenPurposeCredentialReset, now.Add(time.Hour))
+	for _, identity := range []struct{ id, provider, issuer, subject string }{
+		{"lost-google", googleIdentityProvider, googleLoginIssuer, "lost-subject"},
+		{"work-microsoft", microsoftIdentityProvider, "https://login.microsoftonline.com/tenant/v2.0", "work-subject"},
+	} {
+		if _, err := manager.db.Write().Exec(`
+			INSERT INTO auth_identities (id, user_id, provider, issuer, subject, email, email_verified)
+			VALUES (?, 'ines', ?, ?, ?, 'ines@example.com', 1)`, identity.id, identity.provider, identity.issuer, identity.subject); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start, err := manager.BeginGoogleCredentialReset(t.Context(), "reset-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyGoogleEnrollmentClaims(manager, start.Challenge, "new-subject", "ines.new@example.com")
+	if _, err := manager.CompleteGoogleCredentialReset(googleOAuthTestContext(t), start.Challenge.Token, "code", "Reset Browser/1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if google := identitiesOf(t, manager, "ines", googleIdentityProvider); strings.Join(google, ",") != "new-subject" {
+		t.Fatalf("her Google accounts = %v", google)
+	}
+	if microsoft := identitiesOf(t, manager, "ines", microsoftIdentityProvider); strings.Join(microsoft, ",") != "work-subject" {
+		t.Fatalf("her Microsoft accounts = %v", microsoft)
+	}
+	if _, metadata := lastResetEvent(t, manager, "ines"); !strings.Contains(metadata, `"replaced_accounts":1`) {
+		t.Fatalf("event = %s", metadata)
+	}
+}
+
+func TestMicrosoftAndOrganizationResetsLinkTheirAccounts(t *testing.T) {
+	const microsoftIssuer = "https://login.microsoftonline.com/" + microsoftTestTenantID + "/v2.0"
+	for _, provider := range []struct {
+		name, identityProvider, issuer string
+		begin                          func(*Manager, string) (*PreAuthChallenge, string, error)
+		verify                         func(*Manager, *PreAuthChallenge)
+		complete                       func(*Manager, *testing.T, string) (*EnrollmentRedemptionResult, error)
+		method                         string
+	}{
+		{
+			name: "Microsoft", identityProvider: microsoftIdentityProvider, issuer: microsoftIssuer, method: policy.SignInMicrosoft,
+			begin: func(manager *Manager, token string) (*PreAuthChallenge, string, error) {
+				start, err := manager.BeginMicrosoftCredentialReset(context.Background(), token)
+				if err != nil {
+					return nil, "", err
+				}
+				return start.Challenge, start.AuthorizationURL, nil
+			},
+			verify: func(manager *Manager, challenge *PreAuthChallenge) {
+				manager.microsoftIDTokenVerifier = microsoftIDTokenVerifierFunc(func(context.Context, string) (*MicrosoftIDTokenClaims, error) {
+					return &MicrosoftIDTokenClaims{
+						Issuer: microsoftIssuer, Subject: "ines-work", TenantID: microsoftTestTenantID,
+						Nonce: challenge.Nonce, Email: "ines@work.example",
+					}, nil
+				})
+			},
+			complete: func(manager *Manager, t *testing.T, token string) (*EnrollmentRedemptionResult, error) {
+				return manager.CompleteMicrosoftCredentialReset(microsoftOAuthTestContext(t), token, "code", "Reset Browser/1.0")
+			},
+		},
+		{
+			name: "organization", identityProvider: oidcIdentityProvider, issuer: oidcTestIssuer, method: policy.SignInOIDC,
+			begin: func(manager *Manager, token string) (*PreAuthChallenge, string, error) {
+				start, err := manager.BeginOIDCCredentialReset(context.Background(), token)
+				if err != nil {
+					return nil, "", err
+				}
+				return start.Challenge, start.AuthorizationURL, nil
+			},
+			verify: func(manager *Manager, challenge *PreAuthChallenge) {
+				manager.oidcIDTokenVerifier = oidcIDTokenVerifierFunc(func(context.Context, string) (*OIDCIDTokenClaims, error) {
+					return &OIDCIDTokenClaims{
+						Issuer: oidcTestIssuer, Subject: "ines-work", Nonce: challenge.Nonce,
+						Email: "ines@work.example", EmailVerified: true,
+					}, nil
+				})
+			},
+			complete: func(manager *Manager, t *testing.T, token string) (*EnrollmentRedemptionResult, error) {
+				return manager.CompleteOIDCCredentialReset(oidcOAuthTestContext(t), token, "code", "Reset Browser/1.0")
+			},
+		},
+	} {
+		t.Run(provider.name, func(t *testing.T) {
+			now := time.Date(2026, time.December, 2, 16, 0, 0, 0, time.UTC)
+			manager := newDeterministicManager(t, &fixedClock{now: now}, &deterministicTokenGenerator{
+				ids:    []string{"reset-challenge", "reset-identity", "reset-event"},
+				tokens: []string{"reset-state", "reset-nonce"},
+			})
+			configureMicrosoftOAuthTest(manager)
+			configureOIDCTest(manager)
+			insertRedemptionUser(t, manager, "ines", UserStatusActive, now)
+			insertRedemptionSession(t, manager, "ines-laptop", "ines", now)
+			insertRedemptionToken(t, manager, "reset-id", "ines", "reset-secret", EnrollmentTokenPurposeCredentialReset, now.Add(time.Hour))
+
+			limitSignInMethods(t, manager, []string{policy.SignInPassword}, "ines")
+			if challenge, _, err := provider.begin(manager, "reset-secret"); challenge != nil || !errors.Is(err, ErrSignInMethodNotAllowed) {
+				t.Fatalf("a provider her policies leave out = %#v, %v", challenge, err)
+			}
+			limitSignInMethods(t, manager, []string{provider.method})
+			challenge, authorization, err := provider.begin(manager, "reset-secret")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if challenge.Purpose != ChallengePurposeFederatedEnrollment || challenge.UserID != "ines" || !manager.EnrollmentChallengeIsReset(t.Context(), challenge.Token) {
+				t.Fatalf("challenge = %#v", challenge)
+			}
+			if parsed, err := url.Parse(authorization); err != nil || parsed.Query().Get("state") != challenge.Token || parsed.Query().Get("nonce") != challenge.Nonce {
+				t.Fatalf("authorization = %q, %v", authorization, err)
+			}
+
+			provider.verify(manager, challenge)
+			result, err := provider.complete(manager, t, challenge.Token)
+			if err != nil || result.RevokedSessions != 1 {
+				t.Fatalf("finished = %#v, %v", result, err)
+			}
+			state := readGoogleResetState(t, manager, "ines", "reset-id", "reset-challenge")
+			if !state.tokenUsed || !state.challengeConsumed || state.liveSessions != 0 || state.authVersion != 2 {
+				t.Fatalf("after the reset: %+v", state)
+			}
+			if linked := identitiesOf(t, manager, "ines", provider.identityProvider); strings.Join(linked, ",") != "ines-work" {
+				t.Fatalf("her accounts = %v", linked)
+			}
+			var issuer string
+			if err := manager.db.Read().QueryRow(`SELECT issuer FROM auth_identities WHERE id = 'reset-identity'`).Scan(&issuer); err != nil || issuer != provider.issuer {
+				t.Fatalf("issuer = %q, %v", issuer, err)
+			}
+			if success, metadata := lastResetEvent(t, manager, "ines"); !success || !strings.Contains(metadata, `"method":"`+string(map[string]AuthenticationMethod{
+				"Microsoft": AuthenticationMethodFederatedMicrosoft, "organization": AuthenticationMethodFederatedOIDC,
+			}[provider.name])+`"`) {
+				t.Fatalf("event = %v %s", success, metadata)
+			}
+		})
 	}
 }

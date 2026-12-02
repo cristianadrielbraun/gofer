@@ -152,13 +152,20 @@ type AdminUserCredentialResetData struct {
 type AdminResetWays struct {
 	// PasswordLeftOut: their policies leave out passwords.
 	PasswordLeftOut bool
-	// Google: the token can link their Google account instead.
-	Google bool
+	// Accounts are the sign-in providers, such as Google, whose account the
+	// token can link instead.
+	Accounts []string
 }
 
 // None says the token couldn't set up anything their policies allow.
 func (ways AdminResetWays) None() bool {
-	return ways.PasswordLeftOut && !ways.Google
+	return ways.PasswordLeftOut && len(ways.Accounts) == 0
+}
+
+// accounts are the providers in words, for a message counted by how many
+// there are.
+func (ways AdminResetWays) accounts() string {
+	return strings.Join(ways.Accounts, ", ")
 }
 
 // adminResetWaysText says what a mail user's reset token can set up, when
@@ -168,9 +175,9 @@ func adminResetWaysText(ctx context.Context, ways AdminResetWays) string {
 	case ways.None():
 		return i18n.T(ctx, "admin.reset.ways_none")
 	case ways.PasswordLeftOut:
-		return i18n.T(ctx, "admin.reset.ways_google")
-	case ways.Google:
-		return i18n.T(ctx, "admin.reset.ways_both")
+		return i18n.N(ctx, "admin.reset.ways_accounts", len(ways.Accounts), "accounts", ways.accounts())
+	case len(ways.Accounts) > 0:
+		return i18n.N(ctx, "admin.reset.ways_both", len(ways.Accounts), "accounts", ways.accounts())
 	}
 	return ""
 }
@@ -386,15 +393,15 @@ func adminUserCredentialResetCopyText(ctx context.Context, data *AdminUserCreden
 	if data == nil {
 		return ""
 	}
-	key := "copy_text"
-	switch {
-	case data.Administrator || !data.Ways.Google:
-	case data.Ways.PasswordLeftOut:
-		key = "copy_text_google_only"
-	default:
-		key = "copy_text_google"
+	args := []any{"username", data.Username, "url", data.RedemptionURL, "token", data.Token, "expires", adminDateTimeZone(ctx, data.ExpiresAt)}
+	if data.Administrator || len(data.Ways.Accounts) == 0 {
+		return adminResetText(ctx, data.Administrator, "copy_text", args...)
 	}
-	return adminResetText(ctx, data.Administrator, key, "username", data.Username, "url", data.RedemptionURL, "token", data.Token, "expires", adminDateTimeZone(ctx, data.ExpiresAt))
+	key := "admin.reset.copy_text_accounts"
+	if data.Ways.PasswordLeftOut {
+		key = "admin.reset.copy_text_accounts_only"
+	}
+	return i18n.N(ctx, key, len(data.Ways.Accounts), append(args, "accounts", data.Ways.accounts())...)
 }
 
 func adminUserInvitationStateLabel(ctx context.Context, state string) string {

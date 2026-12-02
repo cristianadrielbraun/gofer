@@ -235,7 +235,7 @@ func isPublicPath(path string) bool {
 		"/account/enroll", "/account/enroll/google", "/account/enroll/complete",
 		AdminEnrollmentPath, AdminEnrollmentPath + "/complete",
 		AdminResetPath, AdminResetPath + "/complete",
-		"/account/redeem", "/account/redeem/google", "/account/redeem/complete", "/account/recover",
+		"/account/redeem", "/account/redeem/google", "/account/redeem/microsoft", "/account/redeem/oidc", "/account/redeem/complete", "/account/recover",
 		"/auth/google", "/auth/google/login/callback", "/auth/microsoft", "/auth/microsoft/login/callback", "/auth/oidc", "/auth/oidc/callback", "/sw.js",
 		// Outlook notifications prove themselves with their subscription's secret.
 		httpguard.OutlookWebhookPath,

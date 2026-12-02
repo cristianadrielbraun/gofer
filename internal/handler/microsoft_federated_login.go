@@ -100,6 +100,11 @@ func (h *Handler) handleMicrosoftCallback(w http.ResponseWriter, r *http.Request
 		http.Redirect(w, r, "/settings/security?microsoft_linked=1", http.StatusSeeOther)
 		return
 	}
+	// Only resets go to this provider with an enrollment challenge.
+	if purpose == auth.ChallengePurposeFederatedEnrollment {
+		h.completeProviderCredentialReset(w, r, microsoftResetProvider, preAuthToken, code)
+		return
+	}
 	if purpose != auth.ChallengePurposeFederatedLogin {
 		h.rejectMicrosoftCallback(w, r, purpose, preAuthToken, "challenge_purpose_invalid", true)
 		return
@@ -151,6 +156,10 @@ func (h *Handler) rejectMicrosoftCallback(
 		}
 	}
 	auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
+	if purpose == auth.ChallengePurposeFederatedEnrollment {
+		rejectProviderCredentialReset(w, r, microsoftResetProvider, reason)
+		return
+	}
 	if purpose == auth.ChallengePurposeFederatedLink {
 		log.Printf("Microsoft identity link rejected: reason=%s", reason)
 		http.Redirect(w, r, "/settings/security?microsoft_link_failed=1", http.StatusSeeOther)
