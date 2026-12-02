@@ -86,7 +86,14 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, auth.ErrFederatedIdentityConflict) {
 				reason = auth.FederatedLoginFailureIdentityConflict
 			}
+			if errors.Is(err, auth.ErrSignInMethodNotAllowed) {
+				reason = auth.FederatedLoginFailureMethodNotAllowed
+			}
 			log.Printf("OIDC identity link rejected: reason=%s", reason)
+			if errors.Is(err, auth.ErrSignInMethodNotAllowed) {
+				http.Redirect(w, r, securityMethodNotAllowedPath, http.StatusSeeOther)
+				return
+			}
 			http.Redirect(w, r, "/settings/security?oidc_link_failed=1", http.StatusSeeOther)
 			return
 		}
@@ -102,7 +109,7 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
 	if err != nil {
 		log.Printf("OIDC application login rejected: reason=%s", auth.FederatedLoginReason(err))
-		http.Redirect(w, r, "/login?error=auth_failed", http.StatusSeeOther)
+		http.Redirect(w, r, federatedLoginFailedPath(err), http.StatusSeeOther)
 		return
 	}
 	_ = user

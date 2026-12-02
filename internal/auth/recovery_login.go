@@ -172,7 +172,8 @@ func (m *Manager) StartRecoveryCodeRepair(ctx context.Context, options RecoveryC
 		if err != nil {
 			return ErrRecoveryCodeLoginChallengeInvalid
 		}
-		if userID != preflight.UserID || authVersion != primary.AuthVersion || !policy.RequiresMFA {
+		if userID != preflight.UserID || authVersion != primary.AuthVersion || !policy.RequiresMFA ||
+			!policy.allowsSignInMethod(primary.PrimaryMethod) {
 			return ErrRecoveryCodeLoginChallengeInvalid
 		}
 

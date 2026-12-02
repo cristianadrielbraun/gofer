@@ -108,7 +108,8 @@ func (m *Manager) CompleteTOTPLogin(ctx context.Context, options TOTPLoginOption
 		if err != nil {
 			return ErrTOTPLoginChallengeInvalid
 		}
-		if userID != preflight.UserID || authVersion != primary.AuthVersion || !policy.RequiresMFA {
+		if userID != preflight.UserID || authVersion != primary.AuthVersion || !policy.RequiresMFA ||
+			!policy.allowsSignInMethod(primary.PrimaryMethod) {
 			return ErrTOTPLoginChallengeInvalid
 		}
 		if algorithm != totpAlgorithm || digits != totpDigits || period != totpPeriodSeconds {

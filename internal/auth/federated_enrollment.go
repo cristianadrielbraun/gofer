@@ -35,6 +35,9 @@ func (m *Manager) BeginGoogleEnrollment(ctx context.Context, invitationToken str
 	if err != nil {
 		return nil, err
 	}
+	if !policy.allowsSignInMethod(AuthenticationMethodFederatedGoogle) {
+		return nil, ErrSignInMethodNotAllowed
+	}
 	if err := m.requireUserReadyForAuthenticationPolicy(ctx, m.db.Read(), candidate.userID, policy); err != nil {
 		return nil, err
 	}
@@ -151,6 +154,10 @@ func (m *Manager) CompleteGoogleEnrollment(
 	if err != nil {
 		_ = m.TerminatePreAuthChallenge(ctx, challengeToken, ChallengePurposeFederatedEnrollment, m.config.BaseURL)
 		return nil, federatedLoginError(FederatedLoginFailurePolicyCompletion)
+	}
+	if !policy.allowsSignInMethod(AuthenticationMethodFederatedGoogle) {
+		_ = m.TerminatePreAuthChallenge(ctx, challengeToken, ChallengePurposeFederatedEnrollment, m.config.BaseURL)
+		return nil, federatedLoginError(FederatedLoginFailureMethodNotAllowed)
 	}
 	if err := m.requireUserReadyForAuthenticationPolicy(ctx, m.db.Read(), challenge.UserID, policy); err != nil {
 		_ = m.TerminatePreAuthChallenge(ctx, challengeToken, ChallengePurposeFederatedEnrollment, m.config.BaseURL)
@@ -422,6 +429,10 @@ func (m *Manager) queryPendingEnrollmentAuthenticationPolicy(
 			return authenticationPolicy{}, err
 		}
 		resolved = resolved.withPolicyMFA(required, passkeyCounts)
+		resolved.SignInMethods, err = policySignInMethods(ctx, queryer, userID)
+		if err != nil {
+			return authenticationPolicy{}, err
+		}
 	}
 	return m.withEnrolledMFAPolicy(ctx, queryer, userID, resolved)
 }

@@ -31,6 +31,13 @@ func (m *Manager) completeFederatedPrimaryAuthenticationWithTransition(
 	if err != nil {
 		return nil, err
 	}
+	if !policy.allowsSignInMethod(method) {
+		var use func(*sql.Tx) error
+		if transition != nil {
+			use = func(tx *sql.Tx) error { return transition(tx, m.clock.Now().UTC()) }
+		}
+		return nil, m.refuseSignInMethod(ctx, userID, "", method, use)
+	}
 	now := m.clock.Now().UTC()
 	userAgent = boundedUserAgent(userAgent)
 	var session *Session

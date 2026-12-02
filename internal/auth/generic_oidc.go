@@ -307,6 +307,13 @@ func (m *Manager) beginOIDCAuthorization(ctx context.Context, purpose ChallengeP
 		if err := m.requireWebmailSessionUser(ctx, session); err != nil {
 			return nil, err
 		}
+		// Checked before asking them to verify, which would be for nothing.
+		if err := m.requireSignInMethod(ctx, m.db.Read(), session.UserID, session.AuthVersion, AuthenticationMethodFederatedOIDC); err != nil {
+			if errors.Is(err, ErrUserNotActive) {
+				return nil, ErrSecuritySessionInvalid
+			}
+			return nil, err
+		}
 		if err := m.requireRecentSecurityStepUp(ctx, session, m.clock.Now().UTC()); err != nil {
 			return nil, err
 		}

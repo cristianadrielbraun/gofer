@@ -514,7 +514,7 @@ func (m *Manager) currentMFAEnrollmentDraft(
 		return nil, nil, "", ErrMFAEnrollmentInvalid
 	}
 	policy, err := m.loadAuthenticationPolicy(ctx, tx, challenge.UserID, draft.AuthVersion)
-	if err != nil || !policy.RequiresMFA {
+	if err != nil || !policy.RequiresMFA || !policy.allowsSignInMethod(draft.PrimaryMethod) {
 		return nil, nil, "", ErrMFAEnrollmentInvalid
 	}
 	if err := m.requireMFAContinuationAuthenticatorState(ctx, tx, challenge.UserID, draft); err != nil {

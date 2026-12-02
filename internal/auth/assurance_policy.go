@@ -31,6 +31,88 @@ type authenticationPolicy struct {
 	// PolicyPasskeyCounts: that policy lets a passkey be the second step.
 	PolicyMFARequired   bool
 	PolicyPasskeyCounts bool
+	// SignInMethods are the ways the person's policies let them start
+	// signing in. Administrators have them all.
+	SignInMethods signInMethodSet
+}
+
+// signInMethodSet holds the ways to start signing in as bits, so an
+// authenticationPolicy can still be compared as a whole.
+type signInMethodSet uint8
+
+const (
+	signInWithPassword signInMethodSet = 1 << iota
+	signInWithPasskey
+	signInWithGoogle
+	signInWithMicrosoft
+	signInWithOIDC
+
+	everySignInMethod = signInWithPassword | signInWithPasskey | signInWithGoogle | signInWithMicrosoft | signInWithOIDC
+)
+
+// signInMethodBit is the method's bit, or false for the methods policies
+// don't limit: the authenticator app and recovery codes, which are only
+// ever a second step.
+func signInMethodBit(method AuthenticationMethod) (signInMethodSet, bool) {
+	switch method {
+	case AuthenticationMethodPassword:
+		return signInWithPassword, true
+	case AuthenticationMethodPasskey:
+		return signInWithPasskey, true
+	case AuthenticationMethodFederatedGoogle:
+		return signInWithGoogle, true
+	case AuthenticationMethodFederatedMicrosoft:
+		return signInWithMicrosoft, true
+	case AuthenticationMethodFederatedOIDC:
+		return signInWithOIDC, true
+	}
+	return 0, false
+}
+
+// parseSignInMethodSet reads a stored policy.SignInMethods value.
+func parseSignInMethodSet(raw string) (signInMethodSet, error) {
+	methods, err := policy.ParseSignInMethods(raw)
+	if err != nil {
+		return 0, err
+	}
+	var set signInMethodSet
+	for _, method := range methods {
+		switch method {
+		case policy.SignInPassword:
+			set |= signInWithPassword
+		case policy.SignInPasskey:
+			set |= signInWithPasskey
+		case policy.SignInGoogle:
+			set |= signInWithGoogle
+		case policy.SignInMicrosoft:
+			set |= signInWithMicrosoft
+		case policy.SignInOIDC:
+			set |= signInWithOIDC
+		}
+	}
+	return set, nil
+}
+
+// policySignInMethods reads the ways the person's policies let them start
+// signing in, with queryer, as policyTwoFactor does.
+func policySignInMethods(ctx context.Context, queryer authenticationPolicyQueryer, userID string) (signInMethodSet, error) {
+	var raw string
+	if err := queryer.QueryRowContext(ctx, policy.SignInMethodsForUserSQL(), userID, userID).Scan(&raw); err != nil {
+		return 0, fmt.Errorf("check which sign-in methods the policies allow: %w", err)
+	}
+	set, err := parseSignInMethodSet(raw)
+	if err != nil {
+		return 0, fmt.Errorf("read the sign-in methods the policies allow: %w", err)
+	}
+	return set, nil
+}
+
+// allowsSignInMethod reports whether the person may use method: to start
+// signing in, to verify again, or to set it up. The authenticator app and
+// recovery codes are always allowed.
+func (p authenticationPolicy) allowsSignInMethod(method AuthenticationMethod) bool {
+	bit, limited := signInMethodBit(method)
+	return !limited || p.SignInMethods&bit != 0
 }
 
 type authenticationPolicyQueryer interface {
@@ -46,6 +128,7 @@ func resolveAuthenticationPolicy(authVersion int64, mfaRequired, isAdmin, instan
 		UserMFARequired:          mfaRequired,
 		AdministratorMFARequired: isAdmin,
 		InstanceMFARequired:      instanceMFARequired,
+		SignInMethods:            everySignInMethod,
 	}
 }
 
@@ -109,7 +192,7 @@ func (policy authenticationPolicy) allowsExistingSession(assurance AssuranceLeve
 }
 
 func (policy authenticationPolicy) allowsStepUpMethod(method AuthenticationMethod) bool {
-	if !method.Valid() || method == AuthenticationMethodLegacy {
+	if !method.Valid() || method == AuthenticationMethodLegacy || !policy.allowsSignInMethod(method) {
 		return false
 	}
 	if !policy.RequiresMFA {
@@ -151,12 +234,18 @@ func queryAuthenticationPolicy(ctx context.Context, queryer authenticationPolicy
 			return authenticationPolicy{}, err
 		}
 		resolved = resolved.withPolicyMFA(required, passkeyCounts)
+		resolved.SignInMethods, err = policySignInMethods(ctx, queryer, userID)
+		if err != nil {
+			return authenticationPolicy{}, err
+		}
 	}
 	policy := resolved
 	// An individual requirement and a policy's can each accept a passkey on
 	// a webmail user; when both apply, both must. Administrators and the
-	// requirement for everyone always take the app.
+	// requirement for everyone always take the app, and a passkey the
+	// policies leave out can't be the second step.
 	policy.PasskeyCountsAsSecondFactor = userType == UserTypeWebmail && isAdmin != 1 && !policy.InstanceMFARequired &&
+		policy.allowsSignInMethod(AuthenticationMethodPasskey) &&
 		(policy.UserMFARequired || policy.PolicyMFARequired) &&
 		(!policy.UserMFARequired || mfaPasskeyCounts == 1) &&
 		(!policy.PolicyMFARequired || policy.PolicyPasskeyCounts)

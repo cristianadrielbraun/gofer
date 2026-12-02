@@ -94,6 +94,11 @@ func (m *Manager) AuthenticatePassword(ctx context.Context, options PasswordLogi
 		}
 		return nil, err
 	}
+	// Only after the password matched, so the answer tells nothing to
+	// someone who doesn't know it.
+	if !policy.allowsSignInMethod(AuthenticationMethodPassword) {
+		return nil, m.refuseSignInMethod(ctx, candidate.userID, "", AuthenticationMethodPassword, nil)
+	}
 	result, err := m.completePasswordLogin(
 		ctx, candidate, normalizeLoginIdentifier(options.Identifier), replacementHash,
 		boundedUserAgent(options.UserAgent), policy,

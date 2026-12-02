@@ -114,6 +114,13 @@ func (m *Manager) RedeemEnrollmentToken(ctx context.Context, options RedeemEnrol
 		}
 		// Whoever two-factor sign-in is required of sets up the authenticator
 		// app at their first sign-in, administrators and everyone else alike.
+		methods, err := userSignInMethods(ctx, tx, current.userID)
+		if err != nil {
+			return err
+		}
+		if methods&signInWithPassword == 0 {
+			return ErrSignInMethodNotAllowed
+		}
 
 		resetAt := any(nil)
 		if current.purpose == EnrollmentTokenPurposeCredentialReset {

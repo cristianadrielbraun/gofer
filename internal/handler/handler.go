@@ -4178,6 +4178,9 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		case r.URL.Query().Get("challenge_expired") == "1":
 			data.Message = i18n.T(r.Context(), "server.msg.that_security_change_expired_or_was_replaced")
 			data.MessageIsError = true
+		case r.URL.Query().Get("method_not_allowed") == "1":
+			data.Message = i18n.T(r.Context(), "auth.setup.method_not_allowed")
+			data.MessageIsError = true
 		}
 	}
 
@@ -7829,7 +7832,14 @@ func (h *Handler) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, auth.ErrFederatedIdentityConflict) {
 				reason = auth.FederatedLoginFailureIdentityConflict
 			}
+			if errors.Is(err, auth.ErrSignInMethodNotAllowed) {
+				reason = auth.FederatedLoginFailureMethodNotAllowed
+			}
 			log.Printf("Google identity link rejected: reason=%s", reason)
+			if errors.Is(err, auth.ErrSignInMethodNotAllowed) {
+				http.Redirect(w, r, securityMethodNotAllowedPath, http.StatusSeeOther)
+				return
+			}
 			http.Redirect(w, r, "/settings/security?google_link_failed=1", http.StatusSeeOther)
 			return
 		}
@@ -7847,6 +7857,10 @@ func (h *Handler) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 				reason = auth.FederatedLoginFailureIdentityConflict
 			}
 			log.Printf("Google invitation enrollment rejected: reason=%s", reason)
+			if reason == auth.FederatedLoginFailureMethodNotAllowed {
+				http.Redirect(w, r, invitationEnrollmentPath+"?error="+loginErrorMethodNotAllowed, http.StatusSeeOther)
+				return
+			}
 			http.Redirect(w, r, invitationEnrollmentPath+"?google_failed=1", http.StatusSeeOther)
 			return
 		}
@@ -7880,7 +7894,7 @@ func (h *Handler) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
 	if err != nil {
 		log.Printf("Google application login rejected: reason=%s", auth.FederatedLoginReason(err))
-		http.Redirect(w, r, "/login?error=auth_failed", http.StatusSeeOther)
+		http.Redirect(w, r, federatedLoginFailedPath(err), http.StatusSeeOther)
 		return
 	}
 

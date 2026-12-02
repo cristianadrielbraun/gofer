@@ -78,6 +78,13 @@ func (m *Manager) StartPasskeyRegistration(ctx context.Context, sessionToken, or
 		return nil, ErrSecuritySessionInvalid
 	}
 	now := m.clock.Now().UTC()
+	// Checked before asking them to verify, which would be for nothing.
+	if err := m.requireSignInMethod(ctx, m.db.Read(), session.UserID, session.AuthVersion, AuthenticationMethodPasskey); err != nil {
+		if errors.Is(err, ErrUserNotActive) {
+			return nil, ErrSecuritySessionInvalid
+		}
+		return nil, err
+	}
 	if err := m.requireRecentSecurityStepUp(ctx, session, now); err != nil {
 		return nil, err
 	}
@@ -242,6 +249,12 @@ func (m *Manager) FinishPasskeyRegistration(ctx context.Context, challengeToken,
 		if err != nil || currentChallenge.ID != challenge.ID || current.ID != session.ID ||
 			!samePasskeyRegistrationDraft(currentDraft, draft) {
 			return ErrPasskeyRegistrationInvalid
+		}
+		if err := m.requireSignInMethod(ctx, tx, current.UserID, current.AuthVersion, AuthenticationMethodPasskey); err != nil {
+			if errors.Is(err, ErrUserNotActive) {
+				return ErrPasskeyRegistrationInvalid
+			}
+			return err
 		}
 		var existing string
 		err = tx.QueryRowContext(ctx, `SELECT user_id FROM webauthn_credentials WHERE credential_id = ?`, record.CredentialID).Scan(&existing)
