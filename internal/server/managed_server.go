@@ -161,6 +161,7 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 	if app.httpConfig.OutlookWebhooks {
 		mux.Handle("POST "+httpguard.OutlookWebhookPath, mail.OutlookWebhookHandler(app.imap))
 	}
+	app.mailbox.SetMCPDispatch(mux)
 	if err := app.mailbox.StartUserThreading(ctx); err != nil {
 		return nil, err
 	}

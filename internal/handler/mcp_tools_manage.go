@@ -27,8 +27,8 @@ func mcpPanelError(body []byte, marker string) error {
 	return nil
 }
 
-func (h *Handler) mcpSimple(ctx context.Context, handler http.HandlerFunc, in mcpRequest) (map[string]any, error) {
-	resp, err := h.mcpInvoke(ctx, handler, in)
+func (h *Handler) mcpSimple(ctx context.Context, in mcpRequest) (map[string]any, error) {
+	resp, err := h.mcpInvoke(ctx, in)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +245,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpSimple(ctx, h.handleCreateFolder, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/folders", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"name": {in.Name}, "parent": {in.ParentFolderID}}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/accounts/{id}/folders", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"name": {in.Name}, "parent": {in.ParentFolderID}}})
 			return nil, result(out), err
 		})
 
@@ -259,7 +259,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpSimple(ctx, h.handleRenameFolder, mcpRequest{Path: "/api/folders/" + in.FolderID + "/rename", PathValues: map[string]string{"id": in.FolderID}, Form: url.Values{"name": {in.Name}}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/rename", PathValues: map[string]string{"id": in.FolderID}, Form: url.Values{"name": {in.Name}}})
 			return nil, result(out), err
 		})
 
@@ -273,7 +273,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpSimple(ctx, h.handleMoveFolderTo, mcpRequest{Path: "/api/folders/" + in.FolderID + "/move", PathValues: map[string]string{"id": in.FolderID}, Form: url.Values{"parent": {in.ParentFolderID}}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/move", PathValues: map[string]string{"id": in.FolderID}, Form: url.Values{"parent": {in.ParentFolderID}}})
 			return nil, result(out), err
 		})
 
@@ -294,7 +294,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if in.Permanent {
 				form.Set("permanent", "1")
 			}
-			out, err := h.mcpSimple(ctx, h.handleDeleteFolder, mcpRequest{Path: "/api/folders/" + in.FolderID + "/delete", PathValues: map[string]string{"id": in.FolderID}, Form: form})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/delete", PathValues: map[string]string{"id": in.FolderID}, Form: form})
 			return nil, result(out), err
 		})
 
@@ -314,7 +314,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if !in.Confirm {
 				return nil, mcpChangeOut{}, errors.New("emptying deletes its mail for good: ask the user, then call again with confirm: true")
 			}
-			out, err := h.mcpSimple(ctx, h.handleEmptyFolder, mcpRequest{Path: "/api/folders/" + in.FolderID + "/empty", PathValues: map[string]string{"id": in.FolderID}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/empty", PathValues: map[string]string{"id": in.FolderID}})
 			return nil, result(out), err
 		})
 
@@ -331,7 +331,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err := h.mcpCheckFolder(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpSimple(ctx, h.handleMarkFolderRead, mcpRequest{Path: "/api/folders/" + in.FolderID + "/mark-read", PathValues: map[string]string{"id": in.FolderID}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/mark-read", PathValues: map[string]string{"id": in.FolderID}})
 			return nil, result(out), err
 		})
 
@@ -355,9 +355,9 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
 					return nil, mcpChangeOut{}, err
 				}
-				resp, err = h.mcpInvoke(ctx, h.handleSaveFolderAppearance, mcpRequest{Path: "/api/folders/" + in.FolderID + "/appearance", PathValues: map[string]string{"id": in.FolderID}, Form: form})
+				resp, err = h.mcpInvoke(ctx, mcpRequest{Path: "/api/folders/{id}/appearance", PathValues: map[string]string{"id": in.FolderID}, Form: form})
 			case in.TagID != "":
-				resp, err = h.mcpInvoke(ctx, h.handleSaveTagAppearance, mcpRequest{Path: "/api/tags/" + in.TagID + "/appearance", PathValues: map[string]string{"id": in.TagID}, Form: form})
+				resp, err = h.mcpInvoke(ctx, mcpRequest{Path: "/api/tags/{id}/appearance", PathValues: map[string]string{"id": in.TagID}, Form: form})
 			default:
 				return nil, mcpChangeOut{}, errors.New("give folder_id or tag_id")
 			}
@@ -380,7 +380,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpSimple(ctx, h.handleFolderOrder, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/folders/order", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"folder_id": in.FolderIDs}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/accounts/{id}/folders/order", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"folder_id": in.FolderIDs}})
 			return nil, result(out), err
 		})
 
@@ -398,7 +398,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			for role, folderID := range in.Roles {
 				form.Set("role_"+strings.ToLower(strings.TrimSpace(role)), folderID)
 			}
-			resp, err := h.mcpInvoke(ctx, h.handleSaveFolderRoles, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/folder-roles", PathValues: map[string]string{"id": in.AccountID}, Form: form})
+			resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/{id}/folder-roles", PathValues: map[string]string{"id": in.AccountID}, Form: form})
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
@@ -436,7 +436,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpSimple(ctx, h.handleRenameLabel, mcpRequest{Path: "/api/labels/" + in.TagID + "/rename", PathValues: map[string]string{"id": in.TagID}, Form: url.Values{"name": {in.Name}}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/labels/{id}/rename", PathValues: map[string]string{"id": in.TagID}, Form: url.Values{"name": {in.Name}}})
 			return nil, result(out), err
 		})
 
@@ -450,7 +450,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if !in.Confirm {
 				return nil, mcpChangeOut{}, errors.New("ask the user, then call again with confirm: true")
 			}
-			out, err := h.mcpSimple(ctx, h.handleDeleteLabel, mcpRequest{Path: "/api/labels/" + in.TagID + "/delete", PathValues: map[string]string{"id": in.TagID}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/labels/{id}/delete", PathValues: map[string]string{"id": in.TagID}})
 			return nil, result(out), err
 		})
 
@@ -483,8 +483,8 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	identityPanel := func(ctx context.Context, userID, accountID string, handler http.HandlerFunc, in mcpRequest) (mcpIdentitiesOut, error) {
-		resp, err := h.mcpInvoke(ctx, handler, in)
+	identityPanel := func(ctx context.Context, userID, accountID string, in mcpRequest) (mcpIdentitiesOut, error) {
+		resp, err := h.mcpInvoke(ctx, in)
 		if err != nil {
 			return mcpIdentitiesOut{}, err
 		}
@@ -504,7 +504,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpIdentitiesOut{}, err
 			}
 			form := url.Values{"id": {in.IdentityID}, "name": {in.Name}, "email": {in.Email}, "reply_to": {in.ReplyTo}, "signature_id": {in.SignatureID}}
-			out, err := identityPanel(ctx, userID, in.AccountID, h.handleSaveAccountIdentity, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/identities", PathValues: map[string]string{"id": in.AccountID}, Form: form})
+			out, err := identityPanel(ctx, userID, in.AccountID, mcpRequest{Path: "/api/accounts/{id}/identities", PathValues: map[string]string{"id": in.AccountID}, Form: form})
 			return nil, out, err
 		})
 
@@ -515,7 +515,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpIdentitiesOut{}, err
 			}
-			out, err := identityPanel(ctx, userID, in.AccountID, h.handleDeleteAccountIdentity, mcpRequest{Method: http.MethodDelete, Path: "/api/accounts/" + in.AccountID + "/identities/" + in.IdentityID, PathValues: map[string]string{"id": in.AccountID, "identity": in.IdentityID}})
+			out, err := identityPanel(ctx, userID, in.AccountID, mcpRequest{Method: http.MethodDelete, Path: "/api/accounts/{id}/identities/{identity}", PathValues: map[string]string{"id": in.AccountID, "identity": in.IdentityID}})
 			return nil, out, err
 		})
 
@@ -526,7 +526,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpIdentitiesOut{}, err
 			}
-			out, err := identityPanel(ctx, userID, in.AccountID, h.handleSetAccountDefaultIdentity, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/identities/default", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"identity_id": {in.IdentityID}}})
+			out, err := identityPanel(ctx, userID, in.AccountID, mcpRequest{Path: "/api/accounts/{id}/identities/default", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"identity_id": {in.IdentityID}}})
 			return nil, out, err
 		})
 
@@ -537,7 +537,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpIdentitiesOut{}, err
 			}
-			out, err := identityPanel(ctx, userID, in.AccountID, h.handleSetSharedIdentityActive, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/identities/" + in.IdentityID + "/shared", PathValues: map[string]string{"id": in.AccountID, "identity": in.IdentityID}, Form: url.Values{"active": {strconv.FormatBool(in.Enabled)}}})
+			out, err := identityPanel(ctx, userID, in.AccountID, mcpRequest{Path: "/api/accounts/{id}/identities/{identity}/shared", PathValues: map[string]string{"id": in.AccountID, "identity": in.IdentityID}, Form: url.Values{"active": {strconv.FormatBool(in.Enabled)}}})
 			return nil, out, err
 		})
 
@@ -564,7 +564,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpSimple(ctx, h.handleSaveSignature, mcpRequest{Path: "/api/signatures", Form: url.Values{"id": {in.SignatureID}, "name": {in.Name}, "text_body": {in.TextBody}, "html_body": {in.HTMLBody}}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/signatures", Form: url.Values{"id": {in.SignatureID}, "name": {in.Name}, "text_body": {in.TextBody}, "html_body": {in.HTMLBody}}})
 			return nil, result(out), err
 		})
 
@@ -575,7 +575,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpSimple(ctx, h.handleDeleteSignature, mcpRequest{Method: http.MethodDelete, Path: "/api/signatures/" + in.SignatureID, PathValues: map[string]string{"id": in.SignatureID}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Method: http.MethodDelete, Path: "/api/signatures/{id}", PathValues: map[string]string{"id": in.SignatureID}})
 			return nil, result(out), err
 		})
 
@@ -591,7 +591,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			}
 			form := url.Values{"new_signature_id": {in.NewSignatureID}, "reply_signature_id": {in.ReplySignatureID}, "forward_signature_id": {in.ForwardSignatureID},
 				"reply_placement": {firstNonEmptyString(in.ReplyPlacement, "above")}, "forward_placement": {firstNonEmptyString(in.ForwardPlacement, "above")}}
-			out, err := h.mcpSimple(ctx, h.handleSaveAccountSignatureSettings, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/signature-settings", PathValues: map[string]string{"id": in.AccountID}, Form: form})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/accounts/{id}/signature-settings", PathValues: map[string]string{"id": in.AccountID}, Form: form})
 			return nil, result(out), err
 		})
 
@@ -622,7 +622,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				}
 			}
 			if len(in.Settings) > 0 {
-				resp, err := h.mcpInvoke(ctx, h.handleSaveUISettings, mcpRequest{Method: http.MethodPatch, Path: "/api/settings/ui", JSON: in.Settings})
+				resp, err := h.mcpInvoke(ctx, mcpRequest{Method: http.MethodPatch, Path: "/api/settings/ui", JSON: in.Settings})
 				if err != nil {
 					return nil, mcpSettingsOut{}, err
 				}
@@ -677,7 +677,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if refresh == 0 {
 				refresh = 60
 			}
-			out, err := h.mcpSimple(ctx, h.handleCalendarSubscriptionAdd, mcpRequest{Path: "/api/calendar/subscriptions", JSON: calendarSubscriptionRequest{URL: in.URL, Name: in.Name, Color: in.Color, RefreshMinutes: refresh}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/calendar/subscriptions", JSON: calendarSubscriptionRequest{URL: in.URL, Name: in.Name, Color: in.Color, RefreshMinutes: refresh}})
 			return nil, result(out), err
 		})
 
@@ -694,7 +694,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
 					return nil, mcpChangeOut{}, err
 				}
-				resp, err := h.mcpInvoke(ctx, h.handleSyncAccountContacts, mcpRequest{Path: "/api/settings/contacts/accounts/sync", Form: url.Values{"account_id": {in.AccountID}}})
+				resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/settings/contacts/accounts/sync", Form: url.Values{"account_id": {in.AccountID}}})
 				if err == nil {
 					err = resp.Err()
 				}
@@ -729,7 +729,7 @@ var mcpCalendarSyncStatus = regexp.MustCompile(`(?s)<span data-calendar-sync-sta
 // calendar answers a failed sync with its page as usual, marked failed in
 // a header; that is an error here.
 func (h *Handler) mcpSyncCalendars(ctx context.Context) (string, error) {
-	resp, err := h.mcpInvoke(ctx, h.handleCalendarSync, mcpRequest{Path: "/api/calendar/sync"})
+	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/calendar/sync"})
 	if err != nil {
 		return "", err
 	}

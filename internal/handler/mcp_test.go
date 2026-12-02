@@ -56,6 +56,7 @@ func mcpTestServer(t *testing.T) (*Handler, *storage.DB, *httptest.Server) {
 	// Every route, as Gofer serves them, so a clash shows here.
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
+	h.SetMCPDispatch(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return h, db, srv

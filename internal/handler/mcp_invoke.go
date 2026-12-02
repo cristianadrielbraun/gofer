@@ -17,14 +17,16 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/httpguard"
 )
 
-// mcpRequest is one call an MCP tool makes to one of Gofer's own HTTP
-// handlers, so that a tool does exactly what the same action in the web app
-// does, with the same checks. It runs in the process, as the tool's user
-// (the context mcpBegin returned); nothing goes over the network.
+// mcpRequest is one call an MCP tool makes to one of Gofer's own routes, so
+// that a tool does exactly what the same action in the web app does, with
+// the same checks. It runs in the process, as the tool's user (the context
+// mcpBegin returned); nothing goes over the network.
 type mcpRequest struct {
 	Method string
-	Path   string
-	// PathValues fill the handler's {name} wildcards.
+	// Path is the route's path as registered, such as
+	// /api/accounts/{id}/edit, optionally followed by a query.
+	Path string
+	// PathValues fill Path's {name} wildcards.
 	PathValues map[string]string
 	// One of JSON, Form or Multipart is the body.
 	JSON      any
@@ -84,7 +86,51 @@ func (r mcpResponse) Err() error {
 	return errors.New(text)
 }
 
-func (h *Handler) mcpInvoke(ctx context.Context, handler http.HandlerFunc, in mcpRequest) (mcpResponse, error) {
+// SetMCPDispatch sets the routes MCP tools run through: the mux the
+// server's mode registered its routes on, without the middleware around
+// it. The /mcp request has already passed that middleware, and mcpBegin
+// puts the token's user in the context, so a tool's request reaches the
+// same wrappers and handler a signed-in page's request does.
+func (h *Handler) SetMCPDispatch(mux http.Handler) {
+	h.mcpDispatch = mux
+	// In managed mode the routed handler serves the MCP server.
+	if h.ownedMailbox != nil {
+		h.ownedMailbox.mcpDispatch = mux
+	}
+}
+
+// target is the request's path with its wildcards filled.
+func (in mcpRequest) target() (string, error) {
+	path, query, _ := strings.Cut(in.Path, "?")
+	for name, value := range in.PathValues {
+		wildcard := "{" + name + "}"
+		if !strings.Contains(path, wildcard) {
+			return "", fmt.Errorf("%s has no %s", in.Path, wildcard)
+		}
+		if strings.TrimSpace(value) == "" {
+			return "", fmt.Errorf("%s is required", name)
+		}
+		path = strings.ReplaceAll(path, wildcard, url.PathEscape(value))
+	}
+	if strings.ContainsAny(path, "{}") {
+		return "", fmt.Errorf("%s: a path value is missing", in.Path)
+	}
+	if query != "" {
+		path += "?" + query
+	}
+	return path, nil
+}
+
+// mcpInvoke sends in through the routes SetMCPDispatch set, as the user in
+// ctx.
+func (h *Handler) mcpInvoke(ctx context.Context, in mcpRequest) (mcpResponse, error) {
+	if h.mcpDispatch == nil {
+		return mcpResponse{}, errors.New("the MCP tools have no routes to run through")
+	}
+	target, err := in.target()
+	if err != nil {
+		return mcpResponse{}, err
+	}
 	var body io.Reader = http.NoBody
 	contentType := ""
 	switch {
@@ -120,7 +166,7 @@ func (h *Handler) mcpInvoke(ctx context.Context, handler http.HandlerFunc, in mc
 	if method == "" {
 		method = http.MethodPost
 	}
-	req, err := http.NewRequestWithContext(ctx, method, in.Path, body)
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return mcpResponse{}, fmt.Errorf("build request: %w", err)
 	}
@@ -129,10 +175,7 @@ func (h *Handler) mcpInvoke(ctx context.Context, handler http.HandlerFunc, in mc
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set(httpguard.MCPInvocationHeader, "1")
-	for name, value := range in.PathValues {
-		req.SetPathValue(name, value)
-	}
 	rec := httptest.NewRecorder()
-	handler(rec, req)
+	h.mcpDispatch.ServeHTTP(rec, req)
 	return mcpResponse{Status: rec.Code, Body: rec.Body.Bytes(), Header: rec.Header()}, nil
 }

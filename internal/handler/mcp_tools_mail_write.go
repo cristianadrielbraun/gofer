@@ -164,8 +164,8 @@ func (h *Handler) mcpMessagesInTrash(ctx context.Context, targets []messageBulkT
 }
 
 // mcpChange runs one of the message actions of the web app's selection bar.
-func (h *Handler) mcpChange(ctx context.Context, handler http.HandlerFunc, path string, payload messageBulkRequest) (mcpChangeOut, error) {
-	resp, err := h.mcpInvoke(ctx, handler, mcpRequest{Path: path, JSON: payload})
+func (h *Handler) mcpChange(ctx context.Context, path string, payload messageBulkRequest) (mcpChangeOut, error) {
+	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: path, JSON: payload})
 	if err != nil {
 		return mcpChangeOut{}, err
 	}
@@ -205,7 +205,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				if !*in.Read {
 					state = "unread"
 				}
-				r, err := h.mcpChange(ctx, h.handleMarkMessagesRead, "/api/messages/read", messageBulkRequest{Targets: targets, State: state})
+				r, err := h.mcpChange(ctx, "/api/messages/read", messageBulkRequest{Targets: targets, State: state})
 				if err != nil {
 					return nil, out, err
 				}
@@ -216,7 +216,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				if !*in.Starred {
 					state = "unstarred"
 				}
-				r, err := h.mcpChange(ctx, h.handleMarkMessagesStarred, "/api/messages/star", messageBulkRequest{Targets: targets, State: state})
+				r, err := h.mcpChange(ctx, "/api/messages/star", messageBulkRequest{Targets: targets, State: state})
 				if err != nil {
 					return nil, out, err
 				}
@@ -245,7 +245,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err := h.mcpCheckFolder(ctx, userID, strings.TrimSpace(in.FolderID)); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpChange(ctx, h.handleMoveMessages, "/api/messages/move", messageBulkRequest{Targets: targets, FolderID: strings.TrimSpace(in.FolderID)})
+			out, err := h.mcpChange(ctx, "/api/messages/move", messageBulkRequest{Targets: targets, FolderID: strings.TrimSpace(in.FolderID)})
 			return nil, out, err
 		})
 
@@ -264,10 +264,10 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			if in.Unarchive {
-				out, err := h.mcpChange(ctx, h.handleUnarchiveMessages, "/api/messages/unarchive", messageBulkRequest{Targets: targets})
+				out, err := h.mcpChange(ctx, "/api/messages/unarchive", messageBulkRequest{Targets: targets})
 				return nil, out, err
 			}
-			out, err := h.mcpChange(ctx, h.handleArchiveMessages, "/api/messages/archive", messageBulkRequest{Targets: targets})
+			out, err := h.mcpChange(ctx, "/api/messages/archive", messageBulkRequest{Targets: targets})
 			return nil, out, err
 		})
 
@@ -297,7 +297,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 					return nil, mcpChangeOut{}, fmt.Errorf("messages %s are already in Trash, so deleting them is for good and cannot be undone: ask the user, then call again with confirm: true", strings.Join(inTrash, ", "))
 				}
 			}
-			out, err := h.mcpChange(ctx, h.handleDeleteMessages, "/api/messages/delete", messageBulkRequest{Targets: targets, ForGood: in.Permanent, Permanent: in.Permanent})
+			out, err := h.mcpChange(ctx, "/api/messages/delete", messageBulkRequest{Targets: targets, ForGood: in.Permanent, Permanent: in.Permanent})
 			return nil, out, err
 		})
 
@@ -316,10 +316,10 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			if in.NotSpam {
-				out, err := h.mcpChange(ctx, h.handleMarkMessagesNotSpam, "/api/messages/not-spam", messageBulkRequest{Targets: targets})
+				out, err := h.mcpChange(ctx, "/api/messages/not-spam", messageBulkRequest{Targets: targets})
 				return nil, out, err
 			}
-			out, err := h.mcpChange(ctx, h.handleMarkMessagesSpam, "/api/messages/spam", messageBulkRequest{Targets: targets})
+			out, err := h.mcpChange(ctx, "/api/messages/spam", messageBulkRequest{Targets: targets})
 			return nil, out, err
 		})
 
@@ -341,10 +341,10 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, errors.New("tag is required")
 			}
 			if in.Remove {
-				out, err := h.mcpChange(ctx, h.handleUnlabelMessages, "/api/messages/unlabel", messageBulkRequest{Targets: targets, Label: in.Tag})
+				out, err := h.mcpChange(ctx, "/api/messages/unlabel", messageBulkRequest{Targets: targets, Label: in.Tag})
 				return nil, out, err
 			}
-			out, err := h.mcpChange(ctx, h.handleLabelMessages, "/api/messages/label", messageBulkRequest{Targets: targets, Label: in.Tag})
+			out, err := h.mcpChange(ctx, "/api/messages/label", messageBulkRequest{Targets: targets, Label: in.Tag})
 			return nil, out, err
 		})
 
@@ -380,7 +380,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err := h.mcpCheckDraft(ctx, in.AccountID, in.DraftID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			resp, err := h.mcpInvoke(ctx, h.handleDiscardComposeDraft, mcpRequest{Path: "/compose/draft/discard", Form: url.Values{"account_id": {in.AccountID}, "draft_id": {in.DraftID}}})
+			resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/compose/draft/discard", Form: url.Values{"account_id": {in.AccountID}, "draft_id": {in.DraftID}}})
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
@@ -495,7 +495,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				}
 			}
 			if in.Cancel {
-				resp, err := h.mcpInvoke(ctx, h.handleOutgoingSendCancel, mcpRequest{Path: "/api/outgoing-sends/" + id + "/cancel", PathValues: map[string]string{"id": id}})
+				resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/outgoing-sends/{id}/cancel", PathValues: map[string]string{"id": id}})
 				if err != nil {
 					return nil, mcpChangeOut{}, err
 				}
@@ -503,7 +503,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 					return nil, mcpChangeOut{}, err
 				}
 			}
-			resp, err := h.mcpInvoke(ctx, h.handleOutgoingSendGet, mcpRequest{Method: http.MethodGet, Path: "/api/outgoing-sends/" + id, PathValues: map[string]string{"id": id}})
+			resp, err := h.mcpInvoke(ctx, mcpRequest{Method: http.MethodGet, Path: "/api/outgoing-sends/{id}", PathValues: map[string]string{"id": id}})
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
@@ -735,10 +735,10 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 	if !draft && len(in.To)+len(in.CC)+len(in.BCC) == 0 {
 		return out, errors.New("give at least one recipient")
 	}
-	handler, path := h.handleCompose, "/compose"
+	path := "/compose"
 	switch {
 	case draft:
-		handler, path = h.handleComposeDraft, "/compose/draft"
+		path = "/compose/draft"
 	case strings.TrimSpace(sendAt) != "":
 		at, err := time.Parse(time.RFC3339, strings.TrimSpace(sendAt))
 		if err != nil {
@@ -749,9 +749,9 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 		form.Set("schedule_date", at.Format("2006-01-02"))
 		form.Set("schedule_hour", strconv.Itoa(at.Hour()))
 		form.Set("schedule_minute", strconv.Itoa(at.Minute()))
-		handler, path = h.handleComposeSchedule, "/compose/schedule"
+		path = "/compose/schedule"
 	}
-	resp, err := h.mcpInvoke(ctx, handler, mcpRequest{Path: path, Form: form})
+	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: path, Form: form})
 	if err != nil {
 		return out, err
 	}
@@ -793,7 +793,7 @@ func (h *Handler) mcpUploadAttachment(ctx context.Context, a mcpAttachmentIn) (m
 	if err != nil {
 		return mcpUploaded{}, fmt.Errorf("attachment %s: content_base64 is not base64", name)
 	}
-	resp, err := h.mcpInvoke(ctx, h.handleComposeAttachmentUpload, mcpRequest{Path: "/compose/attachments", Multipart: &mcpMultipart{Field: "attachment", FileName: name, Content: content}})
+	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/compose/attachments", Multipart: &mcpMultipart{Field: "attachment", FileName: name, Content: content}})
 	if err != nil {
 		return mcpUploaded{}, err
 	}
