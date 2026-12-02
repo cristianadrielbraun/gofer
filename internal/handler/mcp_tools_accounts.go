@@ -276,6 +276,26 @@ func mcpHTMLText(fragment string) string {
 	return strings.Join(strings.Fields(signatureHTMLToText(fragment)), " ")
 }
 
+// mcpAccountEditData reads an account's settings as its edit form does: in
+// managed mode from the user's own store, which the routed handler leases;
+// it has no central account store.
+func (h *Handler) mcpAccountEditData(ctx context.Context, accountID string) (*models.EditAccountData, error) {
+	if h.userAccounts != nil {
+		return h.userEditData(ctx, h.userID(ctx), accountID)
+	}
+	return h.accountStore.GetEditData(ctx, accountID)
+}
+
+// mcpRenameDAVAccount gives an account with only contacts and calendars
+// the name Gofer shows for it, in the store its edit form saves to.
+func (h *Handler) mcpRenameDAVAccount(ctx context.Context, accountID, name string) error {
+	req := &models.CreateAccountRequest{Provider: providers.ProviderDAV, DisplayName: name}
+	if h.userAccounts != nil {
+		return h.userAccounts.UpdateAccount(ctx, h.userID(ctx), accountID, req)
+	}
+	return h.accountStore.UpdateAccount(ctx, accountID, req)
+}
+
 // mcpAccountView is one account as list_accounts shows it.
 func (h *Handler) mcpAccountView(ctx context.Context, userID, accountID string) (mcpAccount, error) {
 	account, err := h.mcpOneAccount(ctx, userID, accountID)
@@ -351,7 +371,7 @@ func (h *Handler) mcpConnectCalendars(ctx context.Context, accountID, caldavURL 
 	if err := resp.Err(); err != nil {
 		return fmt.Errorf("finding the calendar server: %w", err)
 	}
-	data, err := h.accountStore.GetEditData(ctx, accountID)
+	data, err := h.mcpAccountEditData(ctx, accountID)
 	if err != nil {
 		return err
 	}
@@ -509,7 +529,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
-			data, err := h.accountStore.GetEditData(ctx, in.AccountID)
+			data, err := h.mcpAccountEditData(ctx, in.AccountID)
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
@@ -523,7 +543,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 				// server and keeps the calendars or address books chosen;
 				// the name is Gofer's own.
 				if in.Name != "" {
-					if err := h.accountStore.UpdateAccount(ctx, in.AccountID, &models.CreateAccountRequest{Provider: providers.ProviderDAV, DisplayName: strings.TrimSpace(in.Name)}); err != nil {
+					if err := h.mcpRenameDAVAccount(ctx, in.AccountID, strings.TrimSpace(in.Name)); err != nil {
 						return nil, mcpAccount{}, err
 					}
 				}
@@ -644,7 +664,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			}
 			if in.Contacts != nil {
 				if *in.Contacts && !account.ContactSyncEnabled && account.Provider == providers.ProviderIMAP {
-					data, err := h.accountStore.GetEditData(ctx, account.ID)
+					data, err := h.mcpAccountEditData(ctx, account.ID)
 					if err != nil {
 						return nil, mcpAccount{}, err
 					}
@@ -660,7 +680,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			}
 			if in.Calendar != nil {
 				if *in.Calendar && !account.CalendarSyncEnabled && (account.Provider == providers.ProviderIMAP || account.Provider == providers.ProviderJMAP) {
-					data, err := h.accountStore.GetEditData(ctx, account.ID)
+					data, err := h.mcpAccountEditData(ctx, account.ID)
 					if err != nil {
 						return nil, mcpAccount{}, err
 					}

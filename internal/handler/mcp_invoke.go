@@ -110,6 +110,10 @@ func (in mcpRequest) target() (string, error) {
 		if strings.TrimSpace(value) == "" {
 			return "", fmt.Errorf("%s is required", name)
 		}
+		// The mux would clean . and .. out of the path and redirect.
+		if value == "." || value == ".." {
+			return "", fmt.Errorf("%s %q is not valid", name, value)
+		}
 		path = strings.ReplaceAll(path, wildcard, url.PathEscape(value))
 	}
 	if strings.ContainsAny(path, "{}") {
