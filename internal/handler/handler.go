@@ -249,6 +249,12 @@ func New(db *storage.DB, accountStore *config.AccountStore, syncer *mail.SyncOrc
 		}
 		h.syncer.Events().Publish(mail.Event{Type: mail.EventContactsChanged, UserID: userID})
 	})
+	db.SetMailOperationsChangeHook(func(userID string) {
+		if h.syncer == nil {
+			return
+		}
+		h.syncer.Events().Publish(mail.Event{Type: mail.EventMailOperationsChanged, UserID: userID})
+	})
 	db.SetContactActivityHook(func(event storage.ContactActivityNotification) {
 		if h.syncer == nil {
 			return
@@ -485,6 +491,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /calendar", h.handleCalendar)
 	mux.HandleFunc("POST /api/calendar/sync", h.handleCalendarSync)
 	mux.HandleFunc("POST /api/calendar/sources/{id}/visibility", h.handleCalendarVisibility)
+	mux.HandleFunc("POST /api/calendar/sources/{id}/color", h.handleCalendarSourceColor)
 	mux.HandleFunc("POST /api/calendar/sources/{id}/sync", h.handleCalendarSourceSync)
 	mux.HandleFunc("DELETE /api/calendar/sources/{id}/sync", h.handleCalendarSourceSync)
 	mux.HandleFunc("PATCH /api/calendar/sources/{id}", h.handleCalendarSourceManage)
@@ -599,9 +606,12 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/tags/{id}/appearance", h.handleSaveTagAppearance)
 	mux.HandleFunc("GET /api/unified-tags/{id}/appearance", h.handleUnifiedTagAppearance)
 	mux.HandleFunc("POST /api/unified-tags/{id}/appearance", h.handleSaveUnifiedTagAppearance)
+	mux.HandleFunc("POST /api/tags/{id}/visibility", h.handleSaveTagVisibility)
+	mux.HandleFunc("POST /api/unified-tags/{id}/visibility", h.handleSaveUnifiedTagVisibility)
 	mux.HandleFunc("POST /api/virtual-folders/{id}/appearance", h.handleSaveVirtualFolderAppearance)
 	mux.HandleFunc("GET /api/folders/{id}/appearance", h.handleFolderAppearance)
 	mux.HandleFunc("POST /api/folders/{id}/appearance", h.handleSaveFolderAppearance)
+	mux.HandleFunc("POST /api/folders/{id}/visibility", h.handleSaveFolderVisibility)
 	mux.HandleFunc("POST /api/folders/{id}/rename", h.handleRenameFolder)
 	mux.HandleFunc("POST /api/folders/{id}/delete", h.handleDeleteFolder)
 	mux.HandleFunc("POST /api/folders/{id}/restore", h.handleRestoreFolder)
@@ -626,6 +636,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 		mux.HandleFunc(pattern, handler)
 	})
 	mux.HandleFunc("GET /settings/operations/content", h.handleSettingsMailOperationsContent)
+	mux.HandleFunc("GET /settings/operations/actions/{id}", h.handleSettingsMailActionChanges)
 	mux.HandleFunc("POST /api/settings/sync", h.handleSaveSyncSettings)
 	mux.HandleFunc("POST /api/settings/accounts/{id}/outlook-push", h.handleOutlookPushSetting)
 	mux.HandleFunc("POST /api/settings/accounts/{id}/outlook-push/check", h.handleOutlookPushCheck)
@@ -677,7 +688,12 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/outgoing-sends/{id}/retry-now", h.handleOutgoingSendRetryNow)
 	mux.HandleFunc("POST /api/outgoing-sends/{id}/cancel", h.handleOutgoingSendCancel)
 	mux.HandleFunc("GET /api/mail-operations", h.handleMailOperations)
+	mux.HandleFunc("GET /api/mail-operations/attention", h.handleMailOperationsAttention)
 	mux.HandleFunc("POST /api/mail-operations/{id}/retry", h.handleRetryMailOperation)
+	mux.HandleFunc("POST /api/mail-operations/{id}/undo", h.handleUndoMailOperation)
+	mux.HandleFunc("POST /api/mail-operations/retry-failed", h.handleRetryFailedMailOperations)
+	mux.HandleFunc("POST /api/mail-operations/actions/{id}/retry", h.handleRetryMailAction)
+	mux.HandleFunc("POST /api/mail-operations/actions/{id}/undo", h.handleUndoMailAction)
 	mux.HandleFunc("GET /api/sidebar/mail", h.handleMailSidebar)
 	mux.HandleFunc("GET /api/sidebar/accounts/{id}", h.handleSidebarAccount)
 	mux.HandleFunc("POST /api/mail/sync", h.handleSyncMail)
@@ -694,6 +710,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /compose/schedule", h.handleComposeSchedule)
 	mux.HandleFunc("POST /compose/draft", h.handleComposeDraft)
 	mux.HandleFunc("POST /compose/draft/discard", h.handleDiscardComposeDraft)
+	mux.HandleFunc("POST /compose/markdown", h.handleComposeMarkdown)
 	mux.HandleFunc("GET /api/drafts/{id}", h.handleGetDraft)
 	mux.HandleFunc("DELETE /api/drafts/{id}", h.handleDeleteDraft)
 	mux.HandleFunc("POST /api/messages/read", h.handleMarkMessagesRead)
@@ -1781,8 +1798,20 @@ func (h *Handler) handleContactSearch(w http.ResponseWriter, r *http.Request) {
 // collapsed thread message opens and its body is laid out for the first time.
 // It sends its width too, so the page knows the width the height is for
 // without measuring the frame, which laid the page out for every report.
+//
+// Some emails size themselves to the frame, with height:100% on a table or
+// min-height:100vh, so a taller frame makes their content taller too, and
+// every report asked for 16px more without end. When the frame grows and the
+// content's end keeps the same distance from the frame's bottom, the content
+// is following the frame: the script goes back to the height before that step
+// and asks for no more while the distance holds. Content that moves on its
+// own, such as an image that loads, changes the distance and is measured as
+// usual again. The hold lasts across width changes, so dragging the reader
+// wider or narrower doesn't add a step for each width, and a reload starts
+// with the frame's last height and settles on it, so switching the message's
+// colors doesn't add one either.
 func emailResizeScript(emailID string) []byte {
-	return []byte(fmt.Sprintf(`<script>(function(){var id=%q,last=-1;function r(){var b=document.body;if(!b)return;var rg=document.createRange();rg.selectNodeContents(b);var cs=getComputedStyle(b);var h=Math.ceil(rg.getBoundingClientRect().bottom+(window.scrollY||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0))+16;var w=window.innerWidth,k=h+'x'+w;if(k===last)return;last=k;parent.postMessage({type:'emailBodyResize',emailId:id,height:h,width:w},'*')}requestAnimationFrame(function(){requestAnimationFrame(r)});window.addEventListener('load',r);document.querySelectorAll('img').forEach(function(i){i.onload=r});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(r);if(typeof MutationObserver!=='undefined'){new MutationObserver(function(){setTimeout(r,0)}).observe(document.body,{childList:true,subtree:true,attributes:true})}if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(){r()});ro.observe(document.documentElement);ro.observe(document.body)}setTimeout(r,300)})();</script>`, emailID))
+	return []byte(fmt.Sprintf(`<script>(function(){var id=%q,last=-1,sent=-1,pf=-1,pg=0,hold=null;function r(){var b=document.body;if(!b)return;var rg=document.createRange();rg.selectNodeContents(b);var cs=getComputedStyle(b);var end=Math.ceil(rg.getBoundingClientRect().bottom+(window.scrollY||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0));var w=window.innerWidth,f=window.innerHeight,g=f-end,h=end+16;if(pf>0&&f-pf>1&&Math.abs(g-pg)<=1){hold=g;h=pf}else if(hold!==null&&Math.abs(g-hold)>1)hold=null;else if(hold!==null&&h>sent)h=sent;pf=f;pg=g;var k=h+'x'+w;if(k===last)return;last=k;sent=h;parent.postMessage({type:'emailBodyResize',emailId:id,height:h,width:w},'*')}requestAnimationFrame(function(){requestAnimationFrame(r)});window.addEventListener('load',r);document.querySelectorAll('img').forEach(function(i){i.onload=r});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(r);if(typeof MutationObserver!=='undefined'){new MutationObserver(function(){setTimeout(r,0)}).observe(document.body,{childList:true,subtree:true,attributes:true})}if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(){r()});ro.observe(document.documentElement);ro.observe(document.body)}setTimeout(r,300)})();</script>`, emailID))
 }
 
 func remoteImagesDetectScript(emailID string) []byte {
@@ -2056,6 +2085,13 @@ func emailBodyTextSize(r *http.Request) int {
 	return 14
 }
 
+// emailBodyAlmostStandardsDoctype puts a full email without a doctype in
+// almost standards mode rather than full standards mode. Both drop the quirks
+// mode percentage heights, but full standards mode also leaves a gap under
+// images in table cells, which splits the image slices of older newsletters,
+// the kind of mail most likely to have no doctype.
+const emailBodyAlmostStandardsDoctype = `<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">`
+
 func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, theme string, bgColor string, fgColor string, linkColor string, original bool, textSize int, nonce string) []byte {
 	nonced := func(script []byte) string { return string(scriptWithNonce(script, nonce)) }
 	s := string(body)
@@ -2064,6 +2100,14 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 		s = strings.Replace(s, ">"+i18n.CalendarOnlyBody+"<", ">"+template.HTMLEscapeString(i18n.T(ctx, "mail.calendar_only_body"))+"<", 1)
 	}
 	lower := strings.ToLower(s)
+	if strings.Contains(lower, "<html") && !hasLeadingHTMLDoctype(s) {
+		// Full email documents often omit a doctype. Without one, browsers use
+		// quirks mode, where percentage heights on nested elements can resolve
+		// against the viewport and make the iframe resize itself repeatedly.
+		// Fragments already receive a standards doctype in the wrapper below.
+		s = emailBodyAlmostStandardsDoctype + s
+		lower = strings.ToLower(s)
+	}
 	isDark := theme == "dark"
 	injection := nonced(emailExternalLinksScript()) + nonced(emailQuoteScript(ctx)) + nonced(resizeScript)
 
@@ -2842,7 +2886,31 @@ func parseEmailFilters(r *http.Request) models.EmailFilters {
 	}
 	filters.SortBy = normalizeEmailSortBy(filters.SortBy)
 	filters.SortOrder = normalizeSortOrder(filters.SortOrder)
+	if filters.Unread {
+		filters.KeepRead = parseKeepRead(q.Get("keep"))
+	}
 	return filters
+}
+
+// maxKeepRead bounds the messages one list keeps once read; the page sends
+// the latest ones.
+const maxKeepRead = 200
+
+// parseKeepRead reads the comma-separated message IDs of keep, leaving out
+// anything that is not one.
+func parseKeepRead(value string) []int64 {
+	var ids []int64
+	for _, part := range strings.Split(value, ",") {
+		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil || id <= 0 {
+			continue
+		}
+		ids = append(ids, id)
+		if len(ids) == maxKeepRead {
+			break
+		}
+	}
+	return ids
 }
 
 func normalizeRecipientType(value string) string {
@@ -3364,6 +3432,7 @@ func (h *Handler) handleAccountSignatures(w http.ResponseWriter, r *http.Request
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_signatures"), http.StatusInternalServerError)
 		return
 	}
+	withSignatureFormats(signatures)
 	mode := r.URL.Query().Get("mode")
 	var defaultSignature *models.Signature
 	if sig, ok, err := h.db.GetComposeSignature(ctx, userID, accountID, mode); err == nil && ok {
@@ -3386,6 +3455,9 @@ func (h *Handler) handleAccountSignatures(w http.ResponseWriter, r *http.Request
 				defaultSignature = &sig
 			}
 		}
+	}
+	if defaultSignature != nil {
+		defaultSignature.Format = signatureFormat(*defaultSignature)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
@@ -3422,14 +3494,16 @@ func (h *Handler) handleManageAccountSignatures(w http.ResponseWriter, r *http.R
 		return
 	}
 	w.Header().Set("Content-Type", "text/html")
-	views.AccountSignaturesDialog(models.AccountSignatureData{Account: *account, Signatures: signatures, Settings: settings}).Render(ctx, w)
+	views.AccountSignaturesDialog(models.AccountSignatureData{Account: *account, Signatures: withSignatureFormats(signatures), Settings: settings}).Render(ctx, w)
 }
 
 func (h *Handler) handleManageSignaturesSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	accounts, _ := h.db.GetAccounts(ctx, h.userID(ctx))
 	w.Header().Set("Content-Type", "text/html")
-	views.ComposeSignaturesManager(h.buildAccountSignatureData(ctx, accounts)).Render(ctx, w)
+	// The dialog refreshes itself after a signature is added or renamed; it
+	// names the account it was showing so the Accounts tab stays on it.
+	views.ComposeSignaturesManager(h.buildAccountSignatureData(ctx, accounts), r.URL.Query().Get("account")).Render(ctx, w)
 }
 
 func (h *Handler) handleSaveSignature(w http.ResponseWriter, r *http.Request) {
@@ -3441,14 +3515,27 @@ func (h *Handler) handleSaveSignature(w http.ResponseWriter, r *http.Request) {
 	}
 	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
 	textBody := strings.TrimSpace(r.FormValue("text_body"))
-	if htmlBody == "" && textBody != "" {
-		htmlBody = plainTextToSignatureHTML(textBody)
-	}
-	if htmlBody != "" {
-		htmlBody = string(message.SanitizeHTML([]byte(htmlBody)))
-	}
-	if textBody == "" {
-		textBody = signatureHTMLToText(htmlBody)
+	if r.FormValue("format") == "markdown" {
+		// Written in Markdown: the text is the Markdown, and the HTML the
+		// one it makes, so the signature works in every format.
+		var err error
+		if htmlBody, err = signatureMarkdownHTML(textBody); err != nil {
+			log.Printf("signature: %v", err)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": i18n.T(r.Context(), "compose.markdown.render_failed")})
+			return
+		}
+	} else {
+		if htmlBody == "" && textBody != "" {
+			htmlBody = plainTextToSignatureHTML(textBody)
+		}
+		if htmlBody != "" {
+			htmlBody = string(message.SanitizeHTML([]byte(htmlBody)))
+		}
+		if textBody == "" {
+			textBody = signatureHTMLToText(htmlBody)
+		}
 	}
 	sig, err := h.db.SaveSignatureGuarded(r.Context(), h.userID(r.Context()), models.Signature{
 		ID:       strings.TrimSpace(r.FormValue("id")),
@@ -3466,8 +3553,41 @@ func (h *Handler) handleSaveSignature(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"error": serverText(r.Context(), err.Error())})
 		return
 	}
+	sig.Format = signatureFormat(sig)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(sig)
+}
+
+// signatureMarkdownHTML is the HTML a signature written in Markdown is
+// saved with: the HTML a message's Markdown makes, cleaned as any
+// signature's HTML is.
+func signatureMarkdownHTML(text string) (string, error) {
+	html, err := composeMarkdownHTML(text)
+	if err != nil || html == "" {
+		return "", err
+	}
+	return string(message.SanitizeHTML([]byte(html))), nil
+}
+
+// signatureFormat is "markdown" for a signature written in Markdown, whose
+// HTML is the one its text makes, and "" for any other.
+func signatureFormat(sig models.Signature) string {
+	if strings.TrimSpace(sig.HTMLBody) == "" || strings.TrimSpace(sig.TextBody) == "" {
+		return ""
+	}
+	if want, err := signatureMarkdownHTML(sig.TextBody); err != nil || strings.TrimSpace(want) != strings.TrimSpace(sig.HTMLBody) {
+		return ""
+	}
+	return "markdown"
+}
+
+// withSignatureFormats says of each signature whether it was written in
+// Markdown, for the signature editor and compose.
+func withSignatureFormats(signatures []models.Signature) []models.Signature {
+	for i := range signatures {
+		signatures[i].Format = signatureFormat(signatures[i])
+	}
+	return signatures
 }
 
 func (h *Handler) handleDeleteSignature(w http.ResponseWriter, r *http.Request) {
@@ -3498,14 +3618,16 @@ func (h *Handler) handleSaveAccountSignatureSettings(w http.ResponseWriter, r *h
 		json.NewEncoder(w).Encode(map[string]string{"error": "invalid form data"})
 		return
 	}
+	// Picking a signature turns it on and "No signature" turns it off, so
+	// whether one is used follows the choice.
 	settings := models.AccountSignatureSettings{
 		AccountID:          r.PathValue("id"),
 		NewSignatureID:     r.FormValue("new_signature_id"),
 		ReplySignatureID:   r.FormValue("reply_signature_id"),
 		ForwardSignatureID: r.FormValue("forward_signature_id"),
-		NewEnabled:         formBool(r, "new_enabled"),
-		ReplyEnabled:       formBool(r, "reply_enabled"),
-		ForwardEnabled:     formBool(r, "forward_enabled"),
+		NewEnabled:         strings.TrimSpace(r.FormValue("new_signature_id")) != "",
+		ReplyEnabled:       strings.TrimSpace(r.FormValue("reply_signature_id")) != "",
+		ForwardEnabled:     strings.TrimSpace(r.FormValue("forward_signature_id")) != "",
 		ReplyPlacement:     r.FormValue("reply_placement"),
 		ForwardPlacement:   r.FormValue("forward_placement"),
 	}
@@ -3521,11 +3643,6 @@ func (h *Handler) handleSaveAccountSignatureSettings(w http.ResponseWriter, r *h
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "saved"})
-}
-
-func formBool(r *http.Request, name string) bool {
-	v := strings.ToLower(strings.TrimSpace(r.FormValue(name)))
-	return v == "1" || v == "true" || v == "on" || v == "yes"
 }
 
 func plainTextToSignatureHTML(text string) string {
@@ -4098,6 +4215,7 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 func (h *Handler) buildAccountSignatureData(ctx context.Context, accounts []models.Account) []models.AccountSignatureData {
 	userID := h.userID(ctx)
 	signatures, _ := h.db.ListSignatures(ctx, userID)
+	withSignatureFormats(signatures)
 	data := make([]models.AccountSignatureData, 0, len(accounts))
 	for _, account := range accounts {
 		if account.Provider == providers.ProviderLocal {
@@ -4146,7 +4264,9 @@ func (h *Handler) buildSyncSettings(ctx context.Context, accounts []models.Accou
 		status.Initials = account.Initials
 
 		var ranks map[string]int
-		if account.Provider == providers.ProviderIMAP {
+		// Outlook's IMAP IDLE folders are watched over IMAP too, with the same
+		// limit on how many the server allows.
+		if account.Provider == providers.ProviderIMAP || account.Provider == providers.ProviderOutlook {
 			ranks, _ = h.db.IdleFolderRanks(ctx, h.userID(ctx), account.ID)
 			limit := &models.IdleLimitStatus{IdleConnectionLimit: models.IdleConnectionLimit{Limit: imap.IdleMailboxStart()}}
 			if learned, found, err := h.db.GetIdleConnectionLimit(ctx, account.ID); err == nil && found {
@@ -4196,6 +4316,11 @@ func (h *Handler) buildSyncSettings(ctx context.Context, accounts []models.Accou
 		status.Folders = folderStatuses
 		if account.Provider == providers.ProviderOutlook {
 			status.OutlookPush = h.outlookPushSettings(ctx, account.ID)
+			for _, runtime := range idleRuntime {
+				if runtime.ReasonCode == "sign_in_required" {
+					status.OutlookPush.SignInRequired = true
+				}
+			}
 		}
 
 		accountStatuses = append(accountStatuses, status)
@@ -4971,11 +5096,16 @@ func (h *Handler) handleAllowRemoteContent(w http.ResponseWriter, r *http.Reques
 			download = newRemoteResourceDownloader(privateTargetAllowed(h.db), h.readerDefaultProxy)
 		}
 		data, err := download(ctx, remoteURL)
-		if err != nil || len(data) == 0 {
+		if err == nil && len(data) == 0 {
+			err = errEmptyRemoteResource
+		}
+		if err != nil {
+			logUnsavedRemoteImage(msgID, remoteURL, err)
 			continue
 		}
 		localPath, err := h.blobStore.StoreRemoteAsset(accountID, msgID, remoteURL, data)
 		if err != nil {
+			logUnsavedRemoteImage(msgID, remoteURL, err)
 			continue
 		}
 		urlToLocal[remoteURL] = "/api/remote-assets/" + emailID + "/" + filepath.Base(localPath)
@@ -5055,6 +5185,7 @@ func newRemoteResourceDownloader(allowPrivate netguard.PrivatePolicy, pick ...fu
 		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 			return nil, fmt.Errorf("remote resource has unsupported scheme %q", req.URL.Scheme)
 		}
+		req.URL.RawQuery = encodeQueryLikeBrowser(req.URL.RawQuery)
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
@@ -5069,6 +5200,49 @@ func newRemoteResourceDownloader(allowPrivate netguard.PrivatePolicy, pick ...fu
 		}
 		return data, err
 	}
+}
+
+// encodeQueryLikeBrowser percent-encodes the characters of a query that a
+// browser encodes before sending it: spaces, quotes, angle brackets and
+// anything outside ASCII. Mail often has image addresses with a space in
+// them, which browsers load fine, but Go sends a query as written and servers
+// refuse the request. What is already percent-encoded, and "+", stay as they
+// are.
+func encodeQueryLikeBrowser(query string) string {
+	const hexDigits = "0123456789ABCDEF"
+	var encoded strings.Builder
+	for i := 0; i < len(query); i++ {
+		c := query[i]
+		switch {
+		case c <= ' ', c >= 0x7f, c == '"', c == '\'', c == '<', c == '>':
+			encoded.WriteByte('%')
+			encoded.WriteByte(hexDigits[c>>4])
+			encoded.WriteByte(hexDigits[c&0x0f])
+		default:
+			encoded.WriteByte(c)
+		}
+	}
+	return encoded.String()
+}
+
+// errEmptyRemoteResource is a remote resource that came back empty.
+var errEmptyRemoteResource = errors.New("remote resource is empty")
+
+// logUnsavedRemoteImage says why a remote image of a message was not saved
+// with its remote content. The image stays marked as remote, and the reader
+// loads it through Gofer instead. Only the image's server is named: the full
+// address often identifies the reader to the sender.
+func logUnsavedRemoteImage(messageID int64, remoteURL string, err error) {
+	server := "an unnamed server"
+	if parsed, parseErr := url.Parse(remoteURL); parseErr == nil && parsed.Host != "" {
+		server = parsed.Host
+	}
+	// A failed request names the whole address, so only its cause is kept.
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		err = requestErr.Err
+	}
+	log.Printf("remote content: message %d: image from %s not saved: %v", messageID, server, err)
 }
 
 // privateTargetAllowed reads the administrator's private-target exceptions.
@@ -5605,12 +5779,10 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		draftID = message.NewMessageID()
 	}
 	body := r.FormValue("body")
-	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
-	if composePlainText(r) {
-		htmlBody = ""
-	}
-	if htmlBody != "" {
-		htmlBody = string(message.SanitizeOutgoingHTML([]byte(htmlBody)))
+	htmlBody, err := composeDraftHTML(r, body)
+	if err != nil {
+		log.Printf("compose: %v", err)
+		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: i18n.T(ctx, "compose.markdown.render_failed")}
 	}
 	subject := r.FormValue("subject")
 	snippet := sentSnippet(body, subject)
@@ -5765,10 +5937,84 @@ func draftRecipients(addrs []*netmail.Address) []storage.Recipient {
 	return recipients
 }
 
-// composePlainText says whether the message was written in plain text mode,
-// which sends and saves the text alone, with no HTML part.
-func composePlainText(r *http.Request) bool {
-	return r.FormValue("compose_format") == "plain"
+// composeMarkdownMaxBytes bounds the text the Markdown preview takes: far
+// more than any message, so it only turns away what isn't one.
+const composeMarkdownMaxBytes = 4 << 20
+
+// handleComposeMarkdown gives the HTML that Markdown in the form's "body"
+// makes when sent, for compose's preview and for switching a message to rich
+// text. It reads and keeps nothing, so it works the same for every account.
+func (h *Handler) handleComposeMarkdown(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, composeMarkdownMaxBytes)
+	if err := r.ParseForm(); err != nil {
+		writeComposeJSONError(w, r, http.StatusBadRequest, "invalid form data")
+		return
+	}
+	rendered, err := message.RenderMarkdown(r.PostFormValue("body"))
+	if err != nil {
+		log.Printf("compose preview: %v", err)
+		writeComposeJSONError(w, r, http.StatusInternalServerError, i18n.T(r.Context(), "compose.markdown.render_failed"))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"html": rendered})
+}
+
+// composeTextOnly says whether the message was written as text, in plain
+// text or Markdown mode. Plain text is sent and saved as the text alone;
+// Markdown together with the HTML it makes (composeMarkdown).
+func composeTextOnly(r *http.Request) bool {
+	format := r.FormValue("compose_format")
+	return format == "plain" || format == "markdown"
+}
+
+// composeMarkdown says whether the message was written in Markdown mode,
+// whose text is sent together with the HTML it makes.
+func composeMarkdown(r *http.Request) bool {
+	return r.FormValue("compose_format") == "markdown"
+}
+
+// composeMarkdownHTML is the HTML Markdown text is sent with, cleaned as
+// the rich editor's is; "" for empty text.
+func composeMarkdownHTML(text string) (string, error) {
+	rendered, err := message.RenderMarkdown(text)
+	if err != nil || rendered == "" {
+		return "", err
+	}
+	return string(message.SanitizeOutgoingHTML([]byte(rendered))), nil
+}
+
+// composeDraftHTML is the HTML part a draft keeps: the editor's in HTML
+// mode, none in plain text, and in Markdown the HTML its text makes. A
+// Markdown draft is so the whole message wherever it is sent or read from:
+// a scheduled send, the check that a sent draft is unchanged, another mail
+// program. composeDraftFormat tells it apart when it is opened again.
+func composeDraftHTML(r *http.Request, body string) (string, error) {
+	if composeMarkdown(r) {
+		return composeMarkdownHTML(body)
+	}
+	html := strings.TrimSpace(r.FormValue("html_body"))
+	if composeTextOnly(r) || html == "" {
+		return "", nil
+	}
+	return string(message.SanitizeOutgoingHTML([]byte(html))), nil
+}
+
+// composeDraftFormat is "markdown" for a draft whose HTML part is the one
+// its text makes as Markdown, which was written in Markdown, and "" for any
+// other, which compose opens in HTML or plain text by whether it has HTML.
+// The <html><body> a message is sent in doesn't count. A draft whose HTML a
+// mail server changed opens in HTML, with nothing lost.
+func composeDraftFormat(text, html string) string {
+	html = strings.TrimSpace(html)
+	html = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(html, "<html><body>"), "</body></html>"))
+	if html == "" || strings.TrimSpace(text) == "" {
+		return ""
+	}
+	if want, err := composeMarkdownHTML(text); err != nil || strings.TrimSpace(want) != html {
+		return ""
+	}
+	return "markdown"
 }
 
 func validateComposeMessageSize(attachments []message.OutgoingAttachment, body, htmlBody string) error {
@@ -6110,10 +6356,12 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 		"subject":       email.Subject,
 		"body":          email.TextBody,
 		"html_body":     email.HTMLBody,
-		"in_reply_to":   email.InReplyTo,
-		"references":    email.References,
-		"attachments":   attachments,
-		"inline_images": inlineImages,
+		// A draft written in Markdown opens in Markdown again.
+		"compose_format": composeDraftFormat(email.TextBody, email.HTMLBody),
+		"in_reply_to":    email.InReplyTo,
+		"references":     email.References,
+		"attachments":    attachments,
+		"inline_images":  inlineImages,
 	})
 }
 
@@ -6207,14 +6455,23 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 		writeComposeJSONError(w, r, http.StatusNotFound, err.Error())
 		return
 	}
-	if err := validateComposeMessageSize(attachments, r.FormValue("body"), r.FormValue("html_body")); err != nil {
+	body := r.FormValue("body")
+	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
+	if composeMarkdown(r) {
+		// Markdown mode sends the text as written, with the HTML it makes.
+		htmlBody, err = message.RenderMarkdown(body)
+		if err != nil {
+			log.Printf("compose: %v", err)
+			writeComposeJSONError(w, r, http.StatusInternalServerError, i18n.T(ctx, "compose.markdown.render_failed"))
+			return
+		}
+	}
+	if err := validateComposeMessageSize(attachments, body, htmlBody); err != nil {
 		writeComposeJSONError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	body := r.FormValue("body")
-	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
-	if composePlainText(r) {
+	if composeTextOnly(r) && !composeMarkdown(r) {
 		// Plain text mode sends the text alone, with no HTML part.
 		htmlBody = ""
 	} else if htmlBody != "" {
@@ -6774,6 +7031,7 @@ func (h *Handler) handleToggleRead(w http.ResponseWriter, r *http.Request) {
 		targetRead = false
 	}
 
+	ctx = storage.WithUserMailAction(ctx, readMailAction(targetRead))
 	if err := h.db.SetMessageReadAndQueueForUser(ctx, msgID, targetRead, h.userID(ctx)); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 		return
@@ -6807,6 +7065,7 @@ func (h *Handler) handleMarkMessagesRead(w http.ResponseWriter, r *http.Request)
 		for _, info := range target.Infos {
 			messageIDs = append(messageIDs, info.MessageID)
 		}
+		ctx = storage.WithUserMailAction(ctx, readMailAction(targetRead))
 		if err := h.db.SetMessagesReadAndQueueForUser(ctx, messageIDs, targetRead, h.userID(ctx)); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -6849,6 +7108,7 @@ func (h *Handler) handleMarkMessagesStarred(w http.ResponseWriter, r *http.Reque
 		for _, info := range target.Infos {
 			messageIDs = append(messageIDs, info.MessageID)
 		}
+		ctx = storage.WithUserMailAction(ctx, starMailAction(targetStarred))
 		if err := h.db.SetMessagesStarredAndQueueForUser(ctx, messageIDs, targetStarred, h.userID(ctx)); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -6900,6 +7160,7 @@ func (h *Handler) handleArchiveMessages(w http.ResponseWriter, r *http.Request) 
 		if err != nil || archiveFolderID == currentInfo.FolderID {
 			continue
 		}
+		ctx = storage.WithUserMailAction(ctx, storage.MailActionArchive)
 		if err := h.queueMessageMoves(ctx, target.Infos, archiveFolderID); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -6945,6 +7206,7 @@ func (h *Handler) handleUnarchiveMessages(w http.ResponseWriter, r *http.Request
 		if err != nil || inboxFolderID == "" {
 			continue
 		}
+		ctx = storage.WithUserMailAction(ctx, storage.MailActionUnarchive)
 		if err := h.queueMessageMoves(ctx, archived, inboxFolderID); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -6981,6 +7243,7 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 	for _, target := range targets {
 		currentInfo := target.Infos[0].MessageMutationInfo
 		if payload.ForGood && currentInfo.FolderRole != "trash" {
+			ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
 			if err := h.queuePermanentDeletes(ctx, target.Infos); err != nil {
 				http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 				return
@@ -6990,6 +7253,7 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 				keptTrash = append(keptTrash, target.Target)
 				continue
 			}
+			ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
 			if err := h.queuePermanentDeletes(ctx, target.Infos); err != nil {
 				http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 				return
@@ -7003,6 +7267,7 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 				noTrash++
 				continue
 			}
+			ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
 			if err := h.queueMessageMoves(ctx, target.Infos, trashFolderID); err != nil {
 				http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 				return
@@ -7100,6 +7365,7 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 		if len(moving) == 0 {
 			continue
 		}
+		ctx = storage.WithUserMailAction(ctx, storage.MailActionMove)
 		if err := h.queueMessageMoves(ctx, moving, destinations[i]); err != nil {
 			moveRefused(w, r, err.Error(), http.StatusInternalServerError)
 			return
@@ -7143,6 +7409,7 @@ func (h *Handler) handleToggleStar(w http.ResponseWriter, r *http.Request) {
 	}
 
 	targetStarred := !info.IsStarred
+	ctx = storage.WithUserMailAction(ctx, starMailAction(targetStarred))
 	if err := h.db.SetMessageStarredAndQueueForUser(ctx, msgID, targetStarred, h.userID(ctx)); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 		return
@@ -7186,6 +7453,7 @@ func (h *Handler) handleToggleThreadRead(w http.ResponseWriter, r *http.Request)
 	for _, info := range infos {
 		messageIDs = append(messageIDs, info.MessageID)
 	}
+	ctx = storage.WithUserMailAction(ctx, readMailAction(targetRead))
 	if err := h.db.SetMessagesReadAndQueueForUser(ctx, messageIDs, targetRead, h.userID(ctx)); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 		return
@@ -7224,6 +7492,7 @@ func (h *Handler) handleToggleThreadStar(w http.ResponseWriter, r *http.Request)
 	for _, info := range infos {
 		messageIDs = append(messageIDs, info.MessageID)
 	}
+	ctx = storage.WithUserMailAction(ctx, starMailAction(targetStarred))
 	if err := h.db.SetMessagesStarredAndQueueForUser(ctx, messageIDs, targetStarred, h.userID(ctx)); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 		return
@@ -7267,6 +7536,7 @@ func (h *Handler) handleArchiveThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx = storage.WithUserMailAction(ctx, storage.MailActionArchive)
 	if err := h.queueMessageMoves(ctx, infos, archiveFolderID); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 		return
@@ -7293,6 +7563,7 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	// permanent=1 deletes for good without a Trash folder, as the page offers
 	// when the account has none.
 	if currentInfo.FolderRole == "trash" || r.URL.Query().Get("permanent") == "1" {
+		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
 		if err := h.queuePermanentDeletes(ctx, infos); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -7306,6 +7577,7 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, i18n.T(r.Context(), "server.error.this_account_has_no_trash_folder"), http.StatusBadRequest)
 			return
 		}
+		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
 		if err := h.queueMessageMoves(ctx, infos, trashFolderID); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -7332,6 +7604,7 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 	// permanent=1 deletes for good without a Trash folder, as the page offers
 	// when the account has none.
 	if info.FolderRole == "trash" || r.URL.Query().Get("permanent") == "1" {
+		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
 		if err := h.db.PermanentlyDeleteMessageAndQueueForUser(ctx, msgID, info.FolderID, h.userID(ctx)); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -7347,6 +7620,7 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
 		if err := h.db.MoveMessageAndQueueForUser(ctx, msgID, info.FolderID, trashFolderID, h.userID(ctx)); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -7395,6 +7669,7 @@ func (h *Handler) handleMoveMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx = storage.WithUserMailAction(ctx, storage.MailActionMove)
 	if err := h.db.MoveMessageAndQueueForUser(ctx, msgID, info.FolderID, destFolderID, h.userID(ctx)); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 		return
@@ -7726,6 +8001,9 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		"flow_action":   accountOAuthFlowAction(r.FormValue("flow_action")),
 		"return_to":     accountOAuthReturnPath(r.FormValue("return_to")),
 	}
+	if formData["flow_action"] == "reconnect" {
+		formData["account_id"] = strings.TrimSpace(r.FormValue("account_id"))
+	}
 	addProxyChoiceToFlow(r, formData)
 
 	user := auth.GetCurrentUser(r.Context())
@@ -7796,11 +8074,13 @@ func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	requestedEmail := strings.TrimSpace(strings.ToLower(formData["email_address"]))
-	googleEmail := strings.TrimSpace(strings.ToLower(info.Email))
-	if requestedEmail != "" && googleEmail != "" && requestedEmail != googleEmail {
-		log.Printf("gmail callback: requested email %q does not match authorized google account %q", formData["email_address"], info.Email)
-		http.Redirect(w, r, "/settings/accounts?error=oauth_email_mismatch", http.StatusSeeOther)
+	if code, err := h.oauthSignInMismatch(r.Context(), flow.UserID, formData, providers.ProviderGmail, info.Sub, info.Email); err != nil {
+		log.Printf("gmail callback: check account sign-in: %v", err)
+		http.Redirect(w, r, "/settings/accounts?error=create_failed", http.StatusSeeOther)
+		return
+	} else if code != "" {
+		log.Printf("gmail callback: %s: requested %q, authorized google account %q", code, formData["email_address"], info.Email)
+		http.Redirect(w, r, "/settings/accounts?error="+code, http.StatusSeeOther)
 		return
 	}
 	displayName := strings.TrimSpace(formData["display_name"])
@@ -7891,11 +8171,12 @@ func (h *Handler) finishMicrosoftAccount(ctx context.Context, flow *mailauth.Acc
 	}
 
 	outlookEmail := info.EmailAddress()
-	requestedEmail := strings.TrimSpace(strings.ToLower(formData["email_address"]))
-	authorizedEmail := strings.TrimSpace(strings.ToLower(outlookEmail))
-	if requestedEmail != "" && authorizedEmail != "" && requestedEmail != authorizedEmail {
-		log.Printf("microsoft callback: requested email %q does not match authorized microsoft account %q", formData["email_address"], outlookEmail)
-		return "/settings/accounts?error=oauth_email_mismatch"
+	if code, err := h.oauthSignInMismatch(ctx, flow.UserID, formData, providers.ProviderOutlook, info.ProviderAccountID(), outlookEmail); err != nil {
+		log.Printf("microsoft callback: check account sign-in: %v", err)
+		return "/settings/accounts?error=create_failed"
+	} else if code != "" {
+		log.Printf("microsoft callback: %s: requested %q, authorized microsoft account %q", code, formData["email_address"], outlookEmail)
+		return "/settings/accounts?error=" + code
 	}
 	displayName := strings.TrimSpace(formData["display_name"])
 	if displayName == "" {
@@ -7951,6 +8232,37 @@ func accountOAuthReturnPath(path string) string {
 		return ""
 	}
 	return path
+}
+
+// oauthSignInMismatch checks a finished Google or Microsoft sign-in against
+// what the flow asked for and returns the error code to show, or "" when it
+// may go on. Signing an account in again is bound to that account: the
+// sign-in must be to its Google or Microsoft account, and then a new address
+// is that account's new address, as after its primary address changed. A
+// flow that adds an account, or one for an account saved before Gofer kept
+// that account ID, must sign in to the address asked for.
+func (h *Handler) oauthSignInMismatch(ctx context.Context, userID string, formData map[string]string, provider, subject, email string) (string, error) {
+	if id := strings.TrimSpace(formData["account_id"]); id != "" && accountOAuthFlowAction(formData["flow_action"]) == "reconnect" {
+		stored, found, err := h.accountStore.OAuthAccountSubject(ctx, userID, id, provider)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "oauth_identity_mismatch", nil
+		}
+		if stored != "" {
+			if stored != strings.TrimSpace(subject) {
+				return "oauth_identity_mismatch", nil
+			}
+			return "", nil
+		}
+	}
+	requested := strings.TrimSpace(strings.ToLower(formData["email_address"]))
+	authorized := strings.TrimSpace(strings.ToLower(email))
+	if requested != "" && authorized != "" && requested != authorized {
+		return "oauth_email_mismatch", nil
+	}
+	return "", nil
 }
 
 func accountOAuthFlowAction(action string) string {

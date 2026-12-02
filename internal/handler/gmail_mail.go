@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 
+	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
@@ -219,13 +220,21 @@ func (h *Handler) saveGmailAPIDraft(ctx context.Context, accountID string, local
 	if err != nil {
 		return err
 	}
-	payload := map[string]any{
-		"message": map[string]string{
-			"raw": base64.RawURLEncoding.EncodeToString(raw),
-		},
-	}
+	threadID := mailpkg.GmailReplyThreadID(ctx, h.db, accountID, raw)
 	var created gmailAPIDraftResponse
-	if err := doGoogleJSON(ctx, http.MethodPost, gmailAPIBaseURL+"/users/me/drafts", token, payload, &created); err != nil {
+	create := func(threadID string) error {
+		draft := map[string]string{"raw": base64.RawURLEncoding.EncodeToString(raw)}
+		if threadID != "" {
+			draft["threadId"] = threadID
+		}
+		return doGoogleJSON(ctx, http.MethodPost, gmailAPIBaseURL+"/users/me/drafts", token, map[string]any{"message": draft}, &created)
+	}
+	err = create(threadID)
+	if apiErr, ok := err.(googleAPIError); ok && threadID != "" && mailpkg.GmailRefusedThread(apiErr.Status) {
+		log.Printf("gmail draft account=%s: Gmail refused the reply's thread (HTTP %d), saving it without one", accountID, apiErr.Status)
+		err = create("")
+	}
+	if err != nil {
 		return err
 	}
 	providerID := strings.TrimSpace(created.Message.ID)
@@ -293,9 +302,21 @@ func (h *Handler) sendGmailAPIRaw(ctx context.Context, cfg *models.AccountConfig
 		}
 		return "", "", markOutgoingSendRetryable(err)
 	}
-	payload := map[string]string{"raw": base64.RawURLEncoding.EncodeToString(raw)}
+	threadID := mailpkg.GmailReplyThreadID(ctx, h.db, cfg.AccountID, raw)
 	var sent gmailAPIMessageResponse
-	if err := doGoogleJSON(ctx, http.MethodPost, gmailAPIBaseURL+"/users/me/messages/send", token, payload, &sent); err != nil {
+	send := func(threadID string) error {
+		payload := map[string]string{"raw": base64.RawURLEncoding.EncodeToString(raw)}
+		if threadID != "" {
+			payload["threadId"] = threadID
+		}
+		return doGoogleJSON(ctx, http.MethodPost, gmailAPIBaseURL+"/users/me/messages/send", token, payload, &sent)
+	}
+	err = send(threadID)
+	if apiErr, ok := err.(googleAPIError); ok && threadID != "" && mailpkg.GmailRefusedThread(apiErr.Status) {
+		log.Printf("gmail send account=%s: Gmail refused the reply's thread (HTTP %d), sending it without one", cfg.AccountID, apiErr.Status)
+		err = send("")
+	}
+	if err != nil {
 		if apiErr, definitive := err.(googleAPIError); definitive && providerSendStatusRetryable(apiErr.Status) {
 			err = markOutgoingSendRetryable(err)
 		} else if !definitive {

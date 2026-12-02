@@ -89,7 +89,9 @@ CREATE TABLE IF NOT EXISTS folders (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- A role the user gave an IMAP folder by hand, which the folder sync puts
     -- before the one the server reports; '' for none.
-    role_choice TEXT NOT NULL DEFAULT ''
+    role_choice TEXT NOT NULL DEFAULT '',
+    mailbox_attributes TEXT,
+    flags_metadata_synced INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS folder_id_aliases (
@@ -184,6 +186,7 @@ CREATE TABLE IF NOT EXISTS message_folder_state (
     message_date DATETIME,
     message_has_attachments INTEGER NOT NULL DEFAULT 0,
     deleted_at DATETIME,
+    remote_keywords TEXT,
     PRIMARY KEY (message_id, folder_id)
 );
 
@@ -195,6 +198,16 @@ CREATE TABLE IF NOT EXISTS message_folder_copies (
     remote_message_id TEXT NOT NULL CHECK (remote_message_id != ''),
     PRIMARY KEY (message_id, folder_id, remote_message_id),
     FOREIGN KEY (message_id, folder_id) REFERENCES message_folder_state(message_id, folder_id) ON DELETE CASCADE
+);
+
+-- JMAP keywords belong to an Email, which may appear in multiple mailboxes.
+-- A legacy row with an empty copy ID has unknown copy provenance.
+CREATE TABLE IF NOT EXISTS message_provider_keywords (
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    remote_message_id TEXT NOT NULL,
+    keywords TEXT NOT NULL,
+    fetched INTEGER NOT NULL,
+    PRIMARY KEY (message_id, remote_message_id)
 );
 
 CREATE TABLE IF NOT EXISTS folder_thread_state (
@@ -297,7 +310,11 @@ CREATE TABLE IF NOT EXISTS label_mutation_queue (
     next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_error TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    action_id TEXT NOT NULL DEFAULT '',
+    action_kind TEXT NOT NULL DEFAULT '',
+    action_source TEXT NOT NULL DEFAULT '',
+    action_rule_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS gmail_message_fetch_queue (
@@ -329,6 +346,10 @@ CREATE TABLE IF NOT EXISTS message_mutations (
     next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    action_id TEXT NOT NULL DEFAULT '',
+    action_kind TEXT NOT NULL DEFAULT '',
+    action_source TEXT NOT NULL DEFAULT '',
+    action_rule_id TEXT NOT NULL DEFAULT '',
     UNIQUE(message_id, kind, folder_id)
 );
 
@@ -342,6 +363,14 @@ CREATE TABLE IF NOT EXISTS label_aliases (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (account_id, provider_type, provider_id)
+);
+
+-- Keep legacy identities so saved rule or filter references can be identified.
+CREATE TABLE IF NOT EXISTS retired_keyword_labels (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    provider_id TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS gmail_poll_state (
@@ -677,6 +706,12 @@ ON message_mutations(status, next_attempt_at, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_message_mutations_account
 ON message_mutations(account_id, status, next_attempt_at);
+
+CREATE INDEX IF NOT EXISTS idx_message_mutations_action
+ON message_mutations(action_id) WHERE action_id != '';
+
+CREATE INDEX IF NOT EXISTS idx_label_mutation_queue_action
+ON label_mutation_queue(action_id) WHERE action_id != '';
 
 CREATE INDEX IF NOT EXISTS idx_label_aliases_display
 ON label_aliases(account_id, provider_type, display_name COLLATE NOCASE);
@@ -1632,6 +1667,9 @@ CREATE TABLE IF NOT EXISTS calendar_sources (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_in_gofer INTEGER NOT NULL DEFAULT 0,
     refresh_minutes INTEGER NOT NULL DEFAULT 0,
+    -- The color picked in Gofer when the provider didn't take it, until
+    -- the provider's color changes.
+    chosen_color TEXT NOT NULL DEFAULT '',
     UNIQUE (account_id, remote_id)
 );
 
@@ -1991,6 +2029,13 @@ CREATE TABLE IF NOT EXISTS mail_rule_accounts (
     PRIMARY KEY (rule_id, account_id)
 );
 CREATE INDEX IF NOT EXISTS idx_mail_rule_accounts_account ON mail_rule_accounts(account_id);
+-- A rule's tags say what it is for, to find and change rules together; they
+-- don't change how it runs. Each of an owner's tags has one spelling.
+CREATE TABLE IF NOT EXISTS mail_rule_tags (
+    rule_id TEXT NOT NULL REFERENCES mail_rules(id) ON DELETE CASCADE,
+    tag TEXT NOT NULL COLLATE NOCASE CHECK (tag != ''),
+    PRIMARY KEY (rule_id, tag)
+);
 CREATE TABLE IF NOT EXISTS mail_rule_transfers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -2075,4 +2120,4 @@ CREATE TABLE IF NOT EXISTS account_idle_limits (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (152);
+INSERT OR REPLACE INTO schema_version (version) VALUES (157);

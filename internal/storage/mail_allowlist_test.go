@@ -121,7 +121,7 @@ func TestTheAllowedMailListsMoveIntoPoliciesOnce(t *testing.T) {
 		`INSERT INTO mail_allowlist_exempt_users (user_id, created_by) VALUES ('ben', 'root')`,
 		`INSERT INTO mail_allowlist_exempt_users (user_id, created_by) VALUES ('cal', 'root')`,
 		`INSERT INTO mail_allowlist_exempt_users (user_id, created_by) VALUES ('root', 'root')`,
-		`DELETE FROM schema_version WHERE version = 152`,
+		`DELETE FROM schema_version WHERE version = 157`,
 	} {
 		if _, err := db.Write().Exec(statement); err != nil {
 			t.Fatal(statement, err)

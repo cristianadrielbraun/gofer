@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestMigrateV150ToV151AddsPolicies(t *testing.T) {
+func TestMigrateV155ToV156AddsPolicies(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "gofer.db")
 	db, err := New(path)
 	if err != nil {
@@ -16,7 +16,7 @@ func TestMigrateV150ToV151AddsPolicies(t *testing.T) {
 		`DROP TABLE policy_assignments`,
 		`DROP TABLE policies`,
 		`DELETE FROM schema_version`,
-		`INSERT INTO schema_version (version) VALUES (150)`,
+		`INSERT INTO schema_version (version) VALUES (155)`,
 	} {
 		if _, err := db.Write().Exec(statement); err != nil {
 			t.Fatal(statement, err)
@@ -75,13 +75,13 @@ func TestMigrateV150ToV151AddsPolicies(t *testing.T) {
 	if _, err := db.Write().Exec(`DELETE FROM schema_version`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Write().Exec(`INSERT INTO schema_version (version) VALUES (150)`); err != nil {
+	if _, err := db.Write().Exec(`INSERT INTO schema_version (version) VALUES (155)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Write().Exec(`UPDATE policies SET description = 'Kept' WHERE id = 'default'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrateV150ToV151(db.Write()); err != nil {
+	if err := migrateV155ToV156(db.Write()); err != nil {
 		t.Fatal(err)
 	}
 	var description string

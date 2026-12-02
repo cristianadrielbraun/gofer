@@ -4,6 +4,15 @@
 
 Everything about configuring, upgrading, and deploying Gofer. For a quick start, see the [README](../README.md).
 
+## guides by topic
+
+- [Raspberry Pi installation](./raspberry-pi.md): install the ARM64 release and choose the next setup steps.
+- [Linux service](./linux-service.md): run Gofer under systemd and start it at boot.
+- [Private network access](./lan-access.md): reach Gofer over plain HTTP on a home or office LAN.
+- [HTTPS with Tailscale](./tailscale.md): provide a private HTTPS address for your devices.
+- [Gmail and Google Workspace](./gmail.md): configure app passwords or Google OAuth.
+- [Linux binary updates](./binary-updates.md): back up, upgrade, and roll back an installation.
+
 ## auth modes and storage
 
 Gofer runs in `personal` mode by default: one protected profile with multiple mailboxes. Choose `GOFER_AUTH_MODE=managed` for multiple users with separate administrator accounts. Both modes guide you through first-run setup using a token printed in the terminal. `GOFER_AUTH_MODE=open` has no login and is intended for local use. See [`.env.example`](../.env.example) for configuration options.
@@ -14,7 +23,7 @@ Upgrading a managed installation from before 0.5.0, or switching an existing ope
 
 ## accounts
 
-Generic IMAP/SMTP accounts need no OAuth application credentials. Gmail and Outlook currently require your own provider client ID and secret.
+Generic IMAP/SMTP accounts need no OAuth application credentials. Gmail and Outlook currently require your own provider client ID and secret. See [Gmail and Google Workspace](./gmail.md) for Google OAuth setup and the IMAP/SMTP app-password option.
 
 iCloud is an IMAP/SMTP account with Apple's servers filled in. Apple doesn't let other mail apps sign in with your Apple Account password, so create an app-specific password at [account.apple.com](https://account.apple.com) under **Sign-In and Security** (this needs two-factor authentication) and enter it when adding the account. Contacts and Calendar use the same login through CardDAV and CalDAV. Changing your Apple Account password revokes app-specific passwords, so you'll need to create a new one and enter it under **Edit account**. iCloud+ custom-domain addresses should work by signing in with your @icloud.com address, but haven't been tested yet. Mailbox authorization and optional Google/Microsoft application sign-in use separate clients and callbacks.
 
@@ -27,7 +36,7 @@ Configure Calendar under **Settings → Accounts**: enable it for an account, di
 
 For server deployments, use personal or managed authentication, serve the application through an HTTPS reverse proxy, and configure `GOFER_ADDR` and `GOFER_BASE_URL` for your deployment. The listener binds to loopback by default. Set `GOFER_TRUSTED_PROXY_CIDRS` only for your actual proxy peers; use `GOFER_ALLOWED_CIDRS` when you need to restrict client networks.
 
-To sign in over plain HTTP on a home or office network, set `GOFER_BASE_URL` to the server's private address and `GOFER_ALLOW_INSECURE_LAN=true`. Sign-in cookies then travel unencrypted on that network, and Gofer logs a warning at startup; public addresses and host names still require HTTPS.
+To sign in over plain HTTP on a home or office network, see [private network access](./lan-access.md). Public addresses and host names still require HTTPS.
 
 Gofer doesn't connect to servers on private network addresses unless they are approved. If your mail, calendar, or contacts server is on your local network, approve it under Mail security: in Settings, Security for personal and open installations, or in the admin panel in managed mode.
 
@@ -41,14 +50,14 @@ Runtime data is stored in `data/` by default. Protect the data directory, config
 
 ## outlook change notifications
 
-Outlook accounts are checked for new mail on a schedule, and more often while Gofer is open. If your installation is reachable from the internet over HTTPS, Microsoft can instead tell Gofer about changes in any folder as they happen. Set `GOFER_OUTLOOK_WEBHOOKS=true` and Gofer subscribes each Outlook account that receives mail, renews the subscriptions in the background, and syncs an account when Microsoft reports a change. This needs:
+Outlook accounts watch the folders you put under **IMAP IDLE** in **Settings → Sync and unified folders & tags** on Microsoft's IMAP server with IDLE, and get their new mail as it arrives. The other folders, calendars and contacts are checked on a schedule, and more often while Gofer is open. Accounts connected before Gofer asked for IMAP access have to be reconnected once, from their ⋮ menu, before their folders can be watched. If your installation is reachable from the internet over HTTPS, Microsoft can instead tell Gofer about changes in any folder as they happen. Set `GOFER_OUTLOOK_WEBHOOKS=true` and Gofer subscribes each Outlook account that receives mail, renews the subscriptions in the background, and syncs an account when Microsoft reports a change. This needs:
 
 - Personal or managed authentication.
-- A `GOFER_BASE_URL` on a public host name or address, served over HTTPS with a certificate Microsoft trusts. Self-signed certificates and private addresses don't work.
+- A `GOFER_BASE_URL` on a public host name or address, served over HTTPS with a certificate Microsoft trusts. Self-signed certificates and private addresses don't work. If Gofer itself should stay on your network, leave `GOFER_BASE_URL` as it is and set `GOFER_OUTLOOK_WEBHOOK_URL` to a public HTTPS address that your proxy or tunnel sends to Gofer's `/webhooks/outlook`, such as `https://hooks.example.com/webhooks/outlook`. Without a path, `/webhooks/outlook` is added. Gofer accepts that host name only for the webhook, so it doesn't open the rest of Gofer to the internet. After you change it, Gofer subscribes at the new address when it restarts, and the old subscriptions run out within a few days.
 - `/webhooks/outlook` reachable from the internet without signing in. If your reverse proxy adds its own login or an IP allowlist, exempt this path. Gofer only accepts notifications signed for one of its own subscriptions.
 - `GOFER_OUTLOOK_WEBHOOKS_SKIP_ALLOWED_CIDRS=true` if you set `GOFER_ALLOWED_CIDRS`, so Microsoft's servers can reach that path. Gofer logs a warning at startup when it's missing.
 
-To check the path from outside your network, run `curl -X POST 'https://your-host/webhooks/outlook?validationToken=hello'`; it should print `hello`. Gofer logs `outlook webhook account=…: subscribed until …` when a subscription is made. If Microsoft can't reach Gofer, subscribing fails, Gofer tries again later, and the scheduled checks keep working meanwhile.
+To check the path from outside your network, run `curl -X POST 'https://your-host/webhooks/outlook?validationToken=hello'`, with your `GOFER_OUTLOOK_WEBHOOK_URL` if you set one; it should print `hello`. Gofer logs `outlook webhook account=…: subscribed until …` when a subscription is made. If Microsoft can't reach Gofer, subscribing fails, Gofer tries again later, and the scheduled checks keep working meanwhile.
 
 ## docker
 
@@ -61,7 +70,7 @@ docker compose logs gofer   # shows the first-run setup token
 
 The image differs from a plain binary in a few defaults: it runs in `personal` mode, listens on all addresses inside the container on port 8090, and keeps its data in the `/data` volume. Every setting from [`.env.example`](../.env.example) can be passed as an environment variable, or from a file with `env_file`.
 
-The example publishes the port on `127.0.0.1` only, for an HTTPS reverse proxy on the same machine. That proxy reaches Gofer through the Docker network gateway, so set `GOFER_TRUSTED_PROXY_CIDRS: 172.16.0.0/12` to pass on the real client address. To reach Gofer from other machines without a proxy, publish `"8090:8090"` instead, and see the plain HTTP note above.
+The example publishes the port on `127.0.0.1` only, for an HTTPS reverse proxy on the same machine. That proxy reaches Gofer through the Docker network gateway, so set `GOFER_TRUSTED_PROXY_CIDRS: 172.16.0.0/12` to pass on the real client address. To reach Gofer from other machines without a proxy, publish `"8090:8090"` instead, and see [private network access](./lan-access.md).
 
 If the setup token is lost or expired, rotate it while Gofer is running:
 

@@ -133,3 +133,112 @@ func TestSkippingTheAllowlistForOutlookIsConfirmedSeparately(t *testing.T) {
 		t.Fatal("warned after skipping the allowlist was confirmed")
 	}
 }
+
+func TestOutlookWebhookURLCanBeSeparateFromTheBaseURL(t *testing.T) {
+	t.Setenv("GOFER_BASE_URL", "https://gofer.internal.example.com")
+	t.Setenv("GOFER_OUTLOOK_WEBHOOKS", "true")
+	for _, tt := range []struct {
+		name, raw, want, wantError string
+	}{
+		{name: "unset", raw: "", want: "https://gofer.internal.example.com/webhooks/outlook"},
+		{name: "host only", raw: "https://Hooks.Example.com", want: "https://hooks.example.com/webhooks/outlook"},
+		{name: "own path and port", raw: " https://hooks.example.com:8443/graph/outlook ", want: "https://hooks.example.com:8443/graph/outlook"},
+		{name: "plain http", raw: "http://hooks.example.com/webhooks/outlook", wantError: "https"},
+		{name: "query string", raw: "https://hooks.example.com/webhooks/outlook?key=1", wantError: "query strings"},
+		{name: "credentials", raw: "https://alex:secret@hooks.example.com", wantError: "without credentials"},
+		{name: "relative", raw: "/webhooks/outlook", wantError: "https"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("GOFER_OUTLOOK_WEBHOOK_URL", tt.raw)
+			cfg, err := LoadConfig()
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+					t.Fatalf("LoadConfig() error = %v, want %q", err, tt.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.OutlookWebhookURL(); got != tt.want {
+				t.Fatalf("OutlookWebhookURL() = %q, want %q", got, tt.want)
+			}
+			if cfg.BaseURL != "https://gofer.internal.example.com" {
+				t.Fatalf("BaseURL = %q, changed by the webhook URL", cfg.BaseURL)
+			}
+		})
+	}
+}
+
+// With its own URL, only the webhook needs to be public: the web UI can stay
+// on a private address.
+func TestOutlookWebhookURLIsCheckedInsteadOfTheBaseURL(t *testing.T) {
+	for _, tt := range []struct {
+		name, baseURL, webhookURL string
+		webhooks                  bool
+		wantError                 string
+	}{
+		{name: "private UI, public webhook", baseURL: "http://192.168.1.20:8090", webhookURL: "https://hooks.example.com", webhooks: true},
+		{name: "public webhook address", baseURL: "https://gofer.internal.example.com", webhookURL: "https://203.0.113.10/in", webhooks: true},
+		{name: "private webhook address", baseURL: "https://mail.example.com", webhookURL: "https://10.0.0.5", webhooks: true, wantError: "GOFER_OUTLOOK_WEBHOOK_URL must be a public https address"},
+		{name: "loopback webhook", baseURL: "https://mail.example.com", webhookURL: "https://localhost:8443", webhooks: true, wantError: "GOFER_OUTLOOK_WEBHOOK_URL must be a public https address"},
+		{name: "webhooks off", baseURL: "https://mail.example.com", webhookURL: "https://hooks.example.com", wantError: "requires GOFER_OUTLOOK_WEBHOOKS=true"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := newConfig("0.0.0.0:8090", tt.baseURL, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.AllowInsecureLAN = true
+			cfg.OutlookWebhooks = tt.webhooks
+			if err := cfg.setOutlookWebhookURL(tt.webhookURL); err != nil {
+				t.Fatal(err)
+			}
+			err = cfg.ValidateExposure(true)
+			if tt.wantError == "" && err != nil {
+				t.Fatalf("ValidateExposure() error = %v", err)
+			}
+			if tt.wantError != "" && (err == nil || !strings.Contains(err.Error(), tt.wantError)) {
+				t.Fatalf("ValidateExposure() error = %v, want %q", err, tt.wantError)
+			}
+		})
+	}
+}
+
+// The webhook's host is accepted for the webhook alone, so exposing it
+// doesn't expose the rest of Gofer.
+func TestOutlookWebhookHostIsTrustedOnlyForTheWebhook(t *testing.T) {
+	cfg, err := newConfig("0.0.0.0:8090", "http://192.168.1.20:8090", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AllowInsecureLAN = true
+	cfg.OutlookWebhooks = true
+	if err := cfg.setOutlookWebhookURL("https://hooks.example.com/graph/outlook"); err != nil {
+		t.Fatal(err)
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusAccepted) })
+	handler := cfg.ClientNetworkMiddleware(true, cfg.Middleware(next))
+	for _, tt := range []struct {
+		method, path, host string
+		want               int
+	}{
+		{http.MethodPost, OutlookWebhookPath, "hooks.example.com", http.StatusAccepted},
+		{http.MethodPost, OutlookWebhookPath, "hooks.example.com:443", http.StatusAccepted},
+		{http.MethodPost, OutlookWebhookPath, "192.168.1.20:8090", http.StatusAccepted},
+		{http.MethodGet, "/", "hooks.example.com", http.StatusMisdirectedRequest},
+		{http.MethodGet, "/login", "hooks.example.com", http.StatusMisdirectedRequest},
+		{http.MethodPost, OutlookWebhookPath, "hooks.example.com:8443", http.StatusMisdirectedRequest},
+		{http.MethodPost, OutlookWebhookPath, "other.example.com", http.StatusMisdirectedRequest},
+		{http.MethodGet, "/login", "192.168.1.20:8090", http.StatusAccepted},
+	} {
+		r := httptest.NewRequest(tt.method, tt.path, strings.NewReader("{}"))
+		r.Host = tt.host
+		r.RemoteAddr = "203.0.113.1:443"
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != tt.want {
+			t.Errorf("%s %s on %s: status %d, want %d", tt.method, tt.path, tt.host, w.Code, tt.want)
+		}
+	}
+}

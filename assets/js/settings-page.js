@@ -103,6 +103,10 @@
     if (subjectThreading && typeof GoferSettings !== 'undefined') {
       GoferSettings.set('subject_threading', subjectThreading.checked ? 'true' : 'false');
     }
+    var subjectThreadingLateReplies = e.target.closest('[data-subject-threading-late-replies-setting]');
+    if (subjectThreadingLateReplies && typeof GoferSettings !== 'undefined') {
+      GoferSettings.set('subject_threading_late_replies', subjectThreadingLateReplies.checked ? 'true' : 'false');
+    }
     var subjectThreadingNumber = e.target.closest('[data-subject-threading-number]');
     if (subjectThreadingNumber && typeof GoferSettings !== 'undefined') {
       // The same bounds as the server keeps: a window of 1 to 365 days, a
@@ -1300,6 +1304,10 @@
     if (dateFormat && dateFormat.value && typeof GoferSettings !== 'undefined') {
       GoferSettings.set('date_format', dateFormat.value);
     }
+    var weekStart = e.target.closest('[data-week-start-input]');
+    if (weekStart && weekStart.value && typeof GoferSettings !== 'undefined') {
+      GoferSettings.set('week_start', weekStart.value);
+    }
     var timeFormat = e.target.closest('[data-time-format-input]');
     if (timeFormat && timeFormat.value && typeof GoferSettings !== 'undefined') {
       GoferSettings.set('time_format', timeFormat.value);
@@ -1309,10 +1317,40 @@
 
 // Advanced tab: switches saved as they change
 (function() {
+  // "Also show on small screens" only means something while the calendar sidebar
+  // is on, so it's dimmed and locked while that's off.
+  function syncMailCalendarPhones(enabled) {
+    var row = document.querySelector('[data-mail-calendar-sidebar-phones-row]');
+    var phones = document.getElementById('mail-calendar-sidebar-phones');
+    if (row) row.toggleAttribute('data-disabled', !enabled);
+    if (phones) phones.disabled = !enabled;
+  }
+
   document.addEventListener('change', function(e) {
     var toggle = e.target.closest('[data-ui-setting-switch]');
     if (!toggle || typeof GoferSettings === 'undefined') return;
-    GoferSettings.set(toggle.getAttribute('data-ui-setting-switch'), toggle.checked ? 'true' : 'false');
+    var key = toggle.getAttribute('data-ui-setting-switch');
+    var checked = toggle.checked;
+    var saved = GoferSettings.set(key, checked ? 'true' : 'false');
+    if (key !== 'mail_calendar_sidebar_enabled') return;
+
+    toggle.disabled = true;
+    saved.then(function(response) {
+      if (response && response.ok) {
+        syncMailCalendarPhones(checked);
+        return;
+      }
+      toggle.checked = !checked;
+      if (typeof showGoferToast === 'function') {
+        showGoferToast({
+          title: goferT('js.common.please_try_again'),
+          variant: 'error',
+          icon: 'error',
+        });
+      }
+    }).finally(function() {
+      toggle.disabled = false;
+    });
   });
 })();
 
@@ -1442,6 +1480,18 @@
     movePill(pill, effectiveIDLE, true);
   }
 
+  // An Outlook account's note asks to sign in again once a watch reports
+  // that it has to, and goes away when one of its folders is watched.
+  function applyOutlookSignInNote(data) {
+    if (!data || !data.account_id) return;
+    var note = Array.prototype.find.call(document.querySelectorAll('[data-outlook-sign-in-note]'), function(candidate) {
+      return candidate.dataset.outlookSignInNote === data.account_id;
+    });
+    if (!note) return;
+    if (data.reason_code === 'sign_in_required') note.hidden = false;
+    else if (data.effective_mode === 'idle') note.hidden = true;
+  }
+
   // An IMAP account's note shows once more of its folders are chosen for
   // real time than its server allows, and names the ones that wait: Inbox
   // and then the folder order come first.
@@ -1532,6 +1582,7 @@
 
   document.addEventListener('gofer:idle-folder-status', function(e) {
     applyIDLEFolderStatus(e.detail || {});
+    applyOutlookSignInNote(e.detail || {});
   });
   if (window.goferIDLEFallbackTimer) window.clearInterval(window.goferIDLEFallbackTimer);
   window.goferIDLEFallbackTimer = window.setInterval(function() {
@@ -1624,7 +1675,7 @@
     document.querySelectorAll('[data-unified-folder-switch]').forEach(function(input) {
       input.disabled = !enabled;
     });
-    document.querySelectorAll('[data-unified-folder-account-switch]').forEach(function(input) {
+    document.querySelectorAll('[data-unified-folder-account-switch], [data-unified-tag-switch]').forEach(function(input) {
       input.disabled = !enabled;
     });
     document.querySelectorAll('[data-unified-folder-account-button]').forEach(function(button) {
@@ -3407,3 +3458,13 @@ function editToggleSmtpAuth(checked) {
     });
   });
 })();
+
+// The account wizards move between steps with a transform; their viewport
+// never scrolls. Focus moving into a hidden step, as Tab from a step's last
+// field does, would scroll it sideways and show the wrong step, or none.
+document.addEventListener('scroll', function(event) {
+  var viewport = event.target;
+  if (viewport && viewport.classList && viewport.classList.contains('account-wizard-viewport') && viewport.scrollLeft !== 0) {
+    viewport.scrollLeft = 0;
+  }
+}, true);

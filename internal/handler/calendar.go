@@ -54,6 +54,8 @@ func (h *Handler) handleCalendar(w http.ResponseWriter, r *http.Request) {
 				return views.CalendarPage(month, uiSettings), nil
 			case "calendar-main":
 				return views.CalendarMainPartial(month), nil
+			case "mail-calendar-sidebar-content":
+				return views.MailCalendarSidebarContent(month), nil
 			case "mail-list":
 				return views.CalendarAppPartial(accounts, month, uiSettings), nil
 			case "app-shell":
@@ -83,7 +85,7 @@ func (h *Handler) handleCalendarSync(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if value := strings.TrimSpace(r.FormValue("view")); value != "" {
-		if value != "month" && value != "week" {
+		if !views.CalendarViewKnown(value) {
 			http.Error(w, i18n.T(r.Context(), "server.error.invalid_calendar_view"), http.StatusBadRequest)
 			return
 		}
@@ -120,7 +122,13 @@ func (h *Handler) handleCalendarSync(w http.ResponseWriter, r *http.Request) {
 	if month.SyncError {
 		w.Header().Set("X-Gofer-Status", "error")
 	}
-	if err := views.CalendarPage(month, uiSettings).Render(ctx, w); err != nil {
+	// The calendar sidebar in Mail syncs the month it shows and takes its own
+	// view of the result.
+	page := views.CalendarPage(month, uiSettings)
+	if r.Header.Get("HX-Target") == "mail-calendar-sidebar-content" {
+		page = views.MailCalendarSidebarContent(month)
+	}
+	if err := page.Render(ctx, w); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_render_calendar_refresh"), http.StatusInternalServerError)
 	}
 }
@@ -296,10 +304,7 @@ func calendarMonthFromRequest(r *http.Request, uiSettings map[string]string) tim
 
 func calendarDataFromRequest(r *http.Request, uiSettings map[string]string) views.CalendarMonthData {
 	at := calendarMonthFromRequest(r, uiSettings)
-	if calendarViewFromRequest(r, uiSettings) == "week" {
-		return views.NewCalendarWeekData(at)
-	}
-	return views.NewCalendarMonthData(at)
+	return views.NewCalendarData(calendarViewFromRequest(r, uiSettings), at, i18n.ParseWeekStart(uiSettings[i18n.WeekStartSettingKey]))
 }
 
 // A link to a month or date names its view. Plain /calendar opens the view

@@ -59,10 +59,7 @@ func calendarLoadingData(view string, uiSettings map[string]string) CalendarMont
 		}
 	}
 	at := time.Now().In(location)
-	data := NewCalendarMonthData(at)
-	if view == "week" {
-		data = NewCalendarWeekData(at)
-	}
+	data := NewCalendarData(view, at, i18n.ParseWeekStart(uiSettings[i18n.WeekStartSettingKey]))
 	data.Loading = true
 	return data
 }
@@ -89,7 +86,10 @@ type CalendarEvent struct {
 	Occurrence bool
 }
 
-func NewCalendarMonthData(at time.Time) CalendarMonthData {
+// NewCalendarMonthData lays out the month holding at as whole weeks that
+// begin on weekStart, with the neighbouring months' days filling the first
+// and last ones. A zero at is now.
+func NewCalendarMonthData(at time.Time, weekStart time.Weekday) CalendarMonthData {
 	if at.IsZero() {
 		at = time.Now()
 	}
@@ -98,7 +98,7 @@ func NewCalendarMonthData(at time.Time) CalendarMonthData {
 	today := time.Now().In(location)
 	monthKey := month.Format("2006-01")
 
-	leadingDays := (int(month.Weekday()) + 6) % 7
+	leadingDays := calendarDaysIntoWeek(month, weekStart)
 	daysInMonth := time.Date(month.Year(), month.Month()+1, 0, 0, 0, 0, 0, location).Day()
 	cellCount := leadingDays + daysInMonth
 	weekCount := (cellCount + 6) / 7
@@ -136,6 +136,12 @@ func NewCalendarMonthData(at time.Time) CalendarMonthData {
 	}
 }
 
+// calendarDaysIntoWeek counts the days from the start of date's week to date,
+// in a week that begins on weekStart.
+func calendarDaysIntoWeek(date time.Time, weekStart time.Weekday) int {
+	return (int(date.Weekday()) - int(weekStart) + 7) % 7
+}
+
 func sameCalendarDate(left, right time.Time) bool {
 	return left.Year() == right.Year() && left.Month() == right.Month() && left.Day() == right.Day()
 }
@@ -151,20 +157,20 @@ func calendarMonthURL(monthKey string) string {
 	return "/calendar"
 }
 
-// calendarPeriodLabel is the calendar's title: the month, or the days of the
-// week on screen.
+// calendarPeriodLabel is the calendar's title: the month, the day shown, or
+// the first and last of the days on screen.
 func calendarPeriodLabel(ctx context.Context, month CalendarMonthData) string {
 	dates := i18n.Dates(ctx)
-	if month.View == "week" && len(month.Weeks) > 0 && len(month.Weeks[0].Days) > 0 {
+	if month.View == "day" {
+		if date, err := time.ParseInLocation("2006-01-02", month.DateKey, month.Month.Location()); err == nil {
+			return dates.LongDate(date)
+		}
+	}
+	if calendarTimelineView(month.View) && len(month.Weeks) > 0 && len(month.Weeks[0].Days) > 0 {
 		days := month.Weeks[0].Days
 		return dates.DateRange(days[0].Date, days[len(days)-1].Date)
 	}
 	return dates.MonthYear(month.Month)
-}
-
-// calendarWeekdayLabel names a column of a week that starts on Monday.
-func calendarWeekdayLabel(ctx context.Context, index int) string {
-	return i18n.Dates(ctx).WeekdayShortName(time.Weekday((index + 1) % 7))
 }
 
 func calendarDayLabel(ctx context.Context, day CalendarDay) string {
@@ -504,6 +510,43 @@ func calendarPersonalItemAttributes(state, action string, account models.Account
 		attributes["data-calendar-source-"+action] = source.ID
 	}
 	return attributes
+}
+
+// calendarColorNote says why only Gofer would show a color picked for a
+// synced calendar: "google_access" for a Google account that hasn't allowed
+// Gofer full calendar access, which changing its calendar list needs,
+// or "reconnect" for a Microsoft account whose sign-in can't change its
+// calendars until it is reconnected. It is empty when the provider takes
+// the color too, as far as Gofer can tell before trying.
+func calendarColorNote(account models.Account, source models.AccountCalendarSource) string {
+	switch source.Provider {
+	case "gmail":
+		if account.CalendarFullAccess {
+			return ""
+		}
+		return "google_access"
+	case "outlook":
+		if account.CalendarCreateNeedsReconnect {
+			return "reconnect"
+		}
+		return ""
+	}
+	return ""
+}
+
+// calendarColorItemAttributes are a synced calendar's Color… item, with
+// what the color picker shows for it.
+func calendarColorItemAttributes(ctx context.Context, account models.Account, source models.AccountCalendarSource) templ.Attributes {
+	return templ.Attributes{
+		"type":                         "button",
+		"data-calendar-source-color":   source.ID,
+		"data-calendar-source-name":    calendarSourceDisplayName(ctx, source),
+		"data-calendar-color":          strings.TrimSpace(source.Color),
+		"data-calendar-color-in-gofer": strconv.FormatBool(source.ColorInGoferOnly),
+		"data-calendar-color-note":     calendarColorNote(account, source),
+		"data-calendar-account-email":  account.Email,
+		"data-calendar-account-name":   account.Name,
+	}
 }
 
 // calendarSourceHome names where a calendar lives, for saying what deleting

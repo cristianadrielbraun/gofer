@@ -63,3 +63,34 @@ func TestRemoteResourceDownloaderRefusesPrivateTargets(t *testing.T) {
 		t.Fatal("downloaded a file URL")
 	}
 }
+
+// Addresses in mail can have spaces and other characters that browsers
+// percent-encode before they ask for the image. Servers refuse a request
+// with them left as they are.
+func TestRemoteResourceDownloaderEncodesAddressesLikeABrowser(t *testing.T) {
+	var requested atomic.Value
+	server, _ := countingServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requested.Store(r.RequestURI)
+		_, _ = w.Write([]byte("image"))
+	})
+	download := newRemoteResourceDownloader(approveOnly(server))
+	for _, tc := range []struct {
+		name, path, want string
+	}{
+		{"space in query", "/main.jpg?version=2026-11-30 02:31:40.474297", "/main.jpg?version=2026-11-30%2002:31:40.474297"},
+		{"already encoded", "/main.jpg?version=2026-11-30%2002:31:40&size=a+b", "/main.jpg?version=2026-11-30%2002:31:40&size=a+b"},
+		{"quotes, brackets and accents in query", `/main.jpg?title="Café"<b>&note='new'`, "/main.jpg?title=%22Caf%C3%A9%22%3Cb%3E&note=%27new%27"},
+		{"space in path", "/new arrivals/main.jpg?v=1", "/new%20arrivals/main.jpg?v=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requested.Store("")
+			data, err := download(t.Context(), server.URL+tc.path)
+			if err != nil || string(data) != "image" {
+				t.Fatalf("download = %q, %v; want the image", data, err)
+			}
+			if got := requested.Load(); got != tc.want {
+				t.Fatalf("server was asked for %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

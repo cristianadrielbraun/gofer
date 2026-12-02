@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 152
+	return version >= 105 && version <= 157
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -461,6 +461,19 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 		missing = []string{"passkey_totp_required", "mfa_passkey_counts"}
 	} else if table.Name == "users" && version < 148 {
 		missing = []string{"mfa_passkey_counts"}
+	} else if (table.Name == "message_mutations" || table.Name == "label_mutation_queue") && version < 151 {
+		missing = mailActionColumns
+	}
+	if version < 154 {
+		switch table.Name {
+		case "folders":
+			missing = append(missing, "mailbox_attributes", "flags_metadata_synced")
+		case "message_folder_state":
+			missing = append(missing, "remote_keywords")
+		}
+	}
+	if version < 155 && table.Name == "calendar_sources" {
+		missing = append(missing, "chosen_color")
 	}
 	for _, name := range missing {
 		if actual[name] {
@@ -546,6 +559,9 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			if (name == "mail_rule_accounts" || name == "mail_rule_transfers") && version < 135 {
 				continue // Added by migrateV134ToV135.
 			}
+			if name == "mail_rule_tags" && version < 153 {
+				continue // Added empty by migrateV152ToV153.
+			}
 			if name == contactRemoteDeletionsTable && version < 139 {
 				continue // Added empty by migrateV138ToV139.
 			}
@@ -561,8 +577,11 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			if (name == "directory_groups" || name == "directory_group_members" || name == "admin_revisions") && version < 150 {
 				continue // Added empty by migrateV149ToV150.
 			}
-			if (name == "policies" || name == "policy_values" || name == "policy_assignments") && version < 151 {
-				continue // Added by migrateV150ToV151.
+			if (name == "message_provider_keywords" || name == "retired_keyword_labels") && version < 154 {
+				continue // Added empty by migrateV153ToV154.
+			}
+			if (name == "policies" || name == "policy_values" || name == "policy_assignments") && version < 156 {
+				continue // Added by migrateV155ToV156.
 			}
 			return migrationSourceError(name, "required shared table is missing")
 		}

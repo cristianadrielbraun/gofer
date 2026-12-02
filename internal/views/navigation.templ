@@ -13,6 +13,7 @@ templ AppNavigationScripts() {
 	@MailCardLayoutScript()
 	<script src={ assetver.URL("/assets/js/passkey-registration.js") }></script>
 	<script src={ assetver.URL("/assets/js/passkey-authentication.js") }></script>
+	<script src={ assetver.URL("/assets/js/mail-calendar-sidebar.js") }></script>
 	<script src={ assetver.URL("/assets/js/navigation.js") }></script>
 }
 
@@ -56,13 +57,14 @@ templ AppNavigationTemplates(uiSettings map[string]string) {
 				<div id="mail-view" class="hidden lg:flex flex-1 flex-col min-w-0 bg-background surface-desk" data-mail-reader>
 					@MailViewEmpty()
 				</div>
+				@mailCalendarSidebarSlot(nil)
 			</div>
 		</template>
 		<template id={ "app-navigation-contacts-" + mode }>
 			@ContactsPage(nil, nil, nil, false, false, models.ContactFilters{View: mode}, -1, uiSettings, nil)
 		</template>
 	}
-	for _, view := range []string{"month", "week"} {
+	for _, view := range CalendarViews() {
 		<template id={ "app-navigation-calendar-" + view }>
 			@CalendarPage(calendarLoadingData(view, uiSettings), uiSettings)
 		</template>

@@ -34,17 +34,42 @@ Gofer 包含邮件、联系人和日历。你的所有账户都汇集到同一�
 
 规则、签名、身份、一次性发件人、定时发送、翻译、标签、会话视图（也可以不分会话）、卡片或表格、多种布局（并排、堆叠，或者完全不要阅读窗格）、单击打开、拖放、右键菜单、选择模式、在单个文件夹或单个账户或全部范围内搜索、搜索命令、本地文件夹、创建和重命名文件夹、文件夹角色、文件夹图标和颜色、mbox 导入和导出、在账户之间移动邮件、配置文件导出、推送通知、标签页标题中的未读数、打印、一键清空回收站、发件人头像、默认屏蔽远程图片、通行密钥、身份验证器应用（TOTP）、三种主题、主题生成器、卡片布局编辑器、账户排序、英语、西班牙语、巴西葡萄牙语和简体中文（更多语言即将推出）、日期和时间格式、可安装的 Android 应用、联系人回收站、创建日历和通讯录、`.ics` 导入和导出、日历订阅、直接在邮件中回复会议邀请、Meet 和 Teams 链接、拖动日程、月视图和周视图、“关于”页面中的更新检查，可能还有一些我忘了的。
 
+### 键盘导航
+
+用于在邮件之间移动的快捷键。
+按 `?` 可切换键盘帮助（美式键盘布局为 `Shift+/`，德式键盘布局为 `Shift+ß`；macOS 同样适用）。
+
+| 操作 | 快捷键 |
+| --- | --- |
+| 切换键盘帮助 | `?` |
+| 下一封邮件 | `j` / `Down` |
+| 上一封邮件 | `k` / `Up` |
+| 打开邮件 | `Enter` / `o` |
+| 搜索 | `/` |
+| 写邮件 | `c` |
+| 回复 | `r` |
+| 全部回复 | `a` |
+| 转发 | `f` |
+| 归档 | `e` |
+| 删除 | `Del` / `#` |
+| 加星标 | `s` |
+| 切换已读状态 | `u` |
+| 全选已加载的邮件 | `Ctrl+A` / `Cmd+A` |
+| 清除选择 | `Esc` |
+
+在文本框中输入内容或有对话框打开时，这些快捷键不会生效。
+
 ### 支持的账户
 
 | | 邮件 | 联系人 | 日历 | 新邮件 | 登录方式 |
 | --- | --- | --- | --- | --- | --- |
-| **Gmail** | Gmail API | Google People API | Google Calendar API | 定时检查整个账户 | 暂时需要你自己的 OAuth 应用 |
-| **Outlook** | Microsoft Graph | Microsoft Graph | Microsoft Graph | Webhook，或定时检查 | 使用 Microsoft 登录，无需任何设置 |
+| **Gmail** | Gmail API | Google People API | Google Calendar API | IDLE，外加定时检查 | 暂时需要你自己的 OAuth 应用 |
+| **Outlook** | Microsoft Graph | Microsoft Graph | Microsoft Graph | Webhook，或 IDLE 外加定时检查 | 使用 Microsoft 登录，无需任何设置 |
 | **iCloud** | IMAP/SMTP | CardDAV | CalDAV | IDLE，外加定时检查 | App 专用密码 |
 | **JMAP**（Fastmail、Stalwart…） | Gofer 的 JMAP 客户端 | Gofer 的 JMAP 客户端 | Gofer 的 JMAP 客户端，或 CalDAV | JMAP 推送（EventSource），外加定时检查 | 密码或 API 令牌 |
 | **IMAP/SMTP** | [go-imap](https://github.com/emersion/go-imap) 和 [go-smtp](https://github.com/emersion/go-smtp) | CardDAV（如果你有服务器） | CalDAV（如果你有服务器） | IDLE，外加定时检查 | 密码 |
 
-Outlook Webhook 默认关闭，需要设置 `GOFER_OUTLOOK_WEBHOOKS=true`，并且需要一个可以通过 HTTPS 访问的部署（[详情](./docs/setup.zh-CN.md#outlook-变更通知)）。如果 IMAP 服务器没有标记“已发送”或“回收站”文件夹，你可以自己选择。
+Outlook Webhook 默认关闭，需要设置 `GOFER_OUTLOOK_WEBHOOKS=true`，并且需要一个可以通过 HTTPS 访问的部署（[详情](./docs/setup.zh-CN.md#outlook-变更通知)）。没有 Webhook 时，Outlook 会像 IMAP 账户一样通过 IDLE 监视你选择的文件夹。如果 IMAP 服务器没有标记“已发送”或“回收站”文件夹，你可以自己选择。
 
 > [!NOTE]
 > 即使没有邮箱，你也可以把 CalDAV 或 CardDAV 服务器单独添加为一个账户，只用于日历或联系人。你还可以通过 `.ics` 链接订阅日历。订阅的日历是只读的，Gofer 会按你选择的频率刷新它，从每 15 分钟一次到每天一次不等。

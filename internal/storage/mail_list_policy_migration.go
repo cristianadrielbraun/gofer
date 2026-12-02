@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// The allowed mail lists moved into policies at schema 152
+// The allowed mail lists moved into policies at schema 157
 // (internal/policy): the servers, the address domains and the providers
 // let in while servers are limited became the Default policy's
 // mail.allowed_servers, mail.allowed_address_domains and
@@ -39,8 +39,8 @@ const (
 	defaultPolicyNameNormalized = "default policy"
 )
 
-// migrateV151ToV152 moves the allowed mail lists into policies.
-func migrateV151ToV152(db *sql.DB) error {
+// migrateV156ToV157 moves the allowed mail lists into policies.
+func migrateV156ToV157(db *sql.DB) error {
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -51,13 +51,13 @@ func migrateV151ToV152(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 152 {
+	if version >= 157 {
 		return nil
 	}
 	if err := moveMailListsOnce(ctx, tx, time.Now().UTC()); err != nil {
 		return err
 	}
-	if err := markSchemaVersion(tx, 152); err != nil {
+	if err := markSchemaVersion(tx, 157); err != nil {
 		return err
 	}
 	return tx.Commit()

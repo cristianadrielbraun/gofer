@@ -46,10 +46,10 @@ CREATE TABLE IF NOT EXISTS policy_assignments (
 CREATE INDEX IF NOT EXISTS policy_assignments_target ON policy_assignments(target_kind, target_id);
 `
 
-// migrateV150ToV151 adds the policies. The Default policy's row is made
+// migrateV155ToV156 adds the policies. The Default policy's row is made
 // the first time something is saved to it (internal/policy); until then it
 // sets nothing, so every setting keeps the value it has today.
-func migrateV150ToV151(db *sql.DB) error {
+func migrateV155ToV156(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -59,13 +59,13 @@ func migrateV150ToV151(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 151 {
+	if version >= 156 {
 		return nil
 	}
 	if _, err := tx.Exec(policyTablesSQL); err != nil {
 		return fmt.Errorf("create policy tables: %w", err)
 	}
-	if err := markSchemaVersion(tx, 151); err != nil {
+	if err := markSchemaVersion(tx, 156); err != nil {
 		return err
 	}
 	return tx.Commit()

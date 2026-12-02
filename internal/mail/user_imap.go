@@ -600,7 +600,7 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 		receiveErr = err
 		if err == nil {
 			s.keepOutlookSubscription(ctx, o, scope, push == 1)
-			err = s.reconcileWatches(ctx, scope)
+			err = s.reconcileWatches(ctx, scope, s.outlookSubs != nil && push == 1)
 		}
 		if (scope.config.Provider == providers.ProviderIMAP || scope.config.Provider == providers.ProviderJMAP) && scope.config.AuthMethod == "plain" {
 			interval = s.pollIntervalFor(owner, id, interval)
