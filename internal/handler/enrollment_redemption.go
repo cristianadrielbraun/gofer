@@ -239,11 +239,13 @@ func (h *Handler) handleInvitationEnrollmentComplete(w http.ResponseWriter, r *h
 }
 
 func (h *Handler) handleCredentialRedemptionComplete(w http.ResponseWriter, r *http.Request) {
-	provider := ""
-	if linked, ok := resetProviderNamed(r.URL.Query().Get("with")); ok {
-		provider = h.resetProviderLabel(r.Context(), linked)
+	var done views.CredentialRedemptionDone
+	if with := r.URL.Query().Get("with"); with == "passkey" {
+		done.Passkey = true
+	} else if linked, ok := resetProviderNamed(with); ok {
+		done.Provider = h.resetProviderLabel(r.Context(), linked)
 	}
-	h.renderPasswordTokenCompletion(w, r, views.CredentialRedemptionCompletePage(provider))
+	h.renderPasswordTokenCompletion(w, r, views.CredentialRedemptionCompletePage(done))
 }
 
 func (h *Handler) renderPasswordTokenCompletion(w http.ResponseWriter, r *http.Request, component templ.Component) {
@@ -273,7 +275,11 @@ func (h *Handler) renderInvitationEnrollmentPage(w http.ResponseWriter, r *http.
 }
 
 func (h *Handler) renderCredentialRedemptionPage(w http.ResponseWriter, r *http.Request, status int, message string) {
-	h.renderCredentialRedemption(w, r, status, views.CredentialRedemptionData{Message: message, Providers: h.resetProviderButtons(r.Context())})
+	h.renderCredentialRedemption(w, r, status, views.CredentialRedemptionData{
+		Message:          message,
+		PasskeyStartPath: credentialRedemptionPasskeyStartPath, PasskeyFinishPath: credentialRedemptionPasskeyFinishPath,
+		Providers: h.resetProviderButtons(r.Context()),
+	})
 }
 
 func (h *Handler) renderCredentialRedemption(w http.ResponseWriter, r *http.Request, status int, data views.CredentialRedemptionData) {

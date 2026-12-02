@@ -614,7 +614,7 @@ func adminUserCantSignIn(user AdminUserData) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if path := user.Path(AdminUserActionCredentialReset); path != "" && !user.Reset.None() {
+		if path := user.Path(AdminUserActionCredentialReset); path != "" && !user.Reset.None {
 			path = adminUserActionFromList(path, user.ListPath)
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "<div class=\"mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between\"><p class=\"text-xs leading-relaxed text-muted-foreground\">")
 			if templ_7745c5c3_Err != nil {

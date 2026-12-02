@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,16 +13,11 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// A reset token an administrator gives a webmail user can link an account
-// from a sign-in provider (Google, Microsoft or the organization's) instead
-// of setting a new password, when this server offers that provider and the
-// person's policies allow it. It goes through the provider's challenge for
-// invitations and resets, which carries the token. Like a password reset,
-// it ends the person's sessions and doesn't sign them in: they sign in with
-// the provider afterwards, which asks for whatever second step they need,
-// and refuses a disabled account. The account it links replaces any other
-// the person has from the same provider, so someone who lost theirs can
-// link a new one.
+// A reset token (credential_reset.go) can link an account from a sign-in
+// provider: Google, Microsoft or the organization's. It goes through the
+// provider's challenge for invitations and resets, which carries the token.
+// The account it links replaces any other the person has from the same
+// provider, so someone who lost theirs can link a new one.
 
 // newEnrollmentChallenge is a provider challenge for userID's invitation or
 // reset, its draft sealed by seal for the challenge it's given.
@@ -107,109 +101,17 @@ func (m *Manager) googleEnrollmentStart(challenge *PreAuthChallenge, draft *goog
 	return &GoogleLoginStart{Challenge: challenge, AuthorizationURL: authorizationURL}
 }
 
-// requireProviderForReset checks that a reset can link method's account for
-// userID: a webmail user who isn't an administrator
-// (ErrEnrollmentTokenInvalid otherwise), whose policies allow method
-// (ErrSignInMethodNotAllowed).
-func requireProviderForReset(ctx context.Context, queryer authenticationPolicyQueryer, userID string, method AuthenticationMethod) error {
-	bit, ok := signInMethodBit(method)
-	if !ok {
-		return fmt.Errorf("a reset can't link %q", method)
-	}
-	var userType UserType
-	var isAdmin int
-	err := queryer.QueryRowContext(ctx, `SELECT user_type, is_admin FROM users WHERE id = ?`, userID).Scan(&userType, &isAdmin)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrEnrollmentTokenInvalid
-	}
-	if err != nil {
-		return fmt.Errorf("load the person a reset is for: %w", err)
-	}
-	if userType != UserTypeWebmail || isAdmin == 1 {
-		return ErrEnrollmentTokenInvalid
-	}
-	methods, err := policySignInMethods(ctx, queryer, userID)
-	if err != nil {
-		return err
-	}
-	if methods&bit == 0 {
-		return ErrSignInMethodNotAllowed
-	}
-	return nil
-}
-
-// ResetWays are what a reset token can set up for someone. The zero value
-// is a password only, as for administrators.
-type ResetWays struct {
-	// PasswordLeftOut: their policies leave out passwords, so the token
-	// can't set one.
-	PasswordLeftOut bool
-	// Google, Microsoft and OIDC: the token can link an account from that
-	// provider instead, as this server offers it and their policies allow
-	// it.
-	Google, Microsoft, OIDC bool
-}
-
-// Links says whether the token can link an account from the provider
-// people sign in with method.
-func (ways ResetWays) Links(method AuthenticationMethod) bool {
-	switch method {
-	case AuthenticationMethodFederatedGoogle:
-		return ways.Google
-	case AuthenticationMethodFederatedMicrosoft:
-		return ways.Microsoft
-	case AuthenticationMethodFederatedOIDC:
-		return ways.OIDC
-	}
-	return false
-}
-
-// CredentialResetWays are what a reset token for userID can set up. An
-// administrator's sets a password; a mail user's sets what their policies
-// allow of a password and the sign-in providers this server offers. An
-// unknown person is sql.ErrNoRows.
-func (m *Manager) CredentialResetWays(ctx context.Context, userID string) (ResetWays, error) {
-	var userType UserType
-	var isAdmin int
-	if err := m.db.Read().QueryRowContext(ctx, `SELECT user_type, is_admin FROM users WHERE id = ?`, userID).Scan(&userType, &isAdmin); err != nil {
-		return ResetWays{}, fmt.Errorf("load the person a reset is for: %w", err)
-	}
-	if userType != UserTypeWebmail || isAdmin == 1 {
-		return ResetWays{}, nil
-	}
-	methods, err := policySignInMethods(ctx, m.db.Read(), userID)
-	if err != nil {
-		return ResetWays{}, err
-	}
-	return ResetWays{
-		PasswordLeftOut: methods&signInWithPassword == 0,
-		Google:          m.HasGoogleLogin() && methods&signInWithGoogle != 0,
-		Microsoft:       m.HasMicrosoftLogin() && methods&signInWithMicrosoft != 0,
-		OIDC:            m.HasOIDCLogin() && methods&signInWithOIDC != 0,
-	}, nil
-}
-
 // beginProviderCredentialReset checks a private, one-time reset token for
 // linking method's account, and stores the challenge newChallenge makes for
-// it. A token that isn't a reset for an active or disabled webmail user is
-// ErrEnrollmentTokenInvalid; one for someone whose policies leave method
-// out is ErrSignInMethodNotAllowed.
+// it. Its errors are findResetFor's.
 func (m *Manager) beginProviderCredentialReset(
 	ctx context.Context, resetToken string, method AuthenticationMethod,
 	newChallenge func(userID, tokenID string, now time.Time) (*PreAuthChallenge, error),
 ) (*PreAuthChallenge, error) {
 	rawToken := strings.TrimSpace(resetToken)
 	now := m.clock.Now().UTC()
-	candidate, err := m.findEnrollmentRedemptionCandidate(ctx, rawToken, now)
+	candidate, err := m.findResetFor(ctx, rawToken, method, now)
 	if err != nil {
-		return nil, err
-	}
-	// The lookup finds resets only for people who are active or disabled,
-	// and requireProviderForReset turns away all but mail users.
-	if candidate == nil || candidate.purpose != EnrollmentTokenPurposeCredentialReset {
-		return nil, ErrEnrollmentTokenInvalid
-	}
-	if err := requireProviderForReset(ctx, m.db.Read(), candidate.userID, method); err != nil {
 		return nil, err
 	}
 	challenge, err := newChallenge(candidate.userID, candidate.tokenID, now)
@@ -217,26 +119,7 @@ func (m *Manager) beginProviderCredentialReset(
 		return nil, err
 	}
 	err = m.runSecurityTransition(ctx, SecurityTransitionEnrollment, func(tx *sql.Tx) error {
-		current, err := scanEnrollmentRedemptionCandidate(tx.QueryRowContext(ctx, `
-			SELECT t.id, t.user_id, t.purpose, u.status,
-			       u.username, u.user_type, COALESCE(t.created_by, '')
-			FROM user_enrollment_tokens t
-			JOIN users u ON u.id = t.user_id
-			WHERE t.id = ? AND t.token_hash = ?
-			  AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > ?
-			  AND u.deletion_pending = 0`,
-			candidate.tokenID, hashToken(rawToken), now,
-		))
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrEnrollmentTokenInvalid
-		}
-		if err != nil {
-			return fmt.Errorf("recheck the reset token: %w", err)
-		}
-		if !sameEnrollmentRedemptionCandidate(current, candidate) {
-			return ErrEnrollmentTokenInvalid
-		}
-		if err := requireProviderForReset(ctx, tx, current.userID, method); err != nil {
+		if err := recheckResetFor(ctx, tx, rawToken, candidate, method, now); err != nil {
 			return err
 		}
 		return insertEnrollmentChallenge(ctx, tx, challenge, now)
@@ -438,23 +321,11 @@ func (m *Manager) completeProviderCredentialReset(
 		_ = m.TerminatePreAuthChallenge(ctx, challengeToken, ChallengePurposeFederatedEnrollment, m.config.BaseURL)
 		return federatedLoginError(failure)
 	}
-	// refuse records that the person came back from the provider to a
-	// policy that now leaves it out, using up the challenge.
 	refuse := func() error {
-		_ = m.runSecurityTransition(ctx, SecurityTransitionEnrollment, func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE auth_challenges
-				SET attempts = CASE WHEN attempts < max_attempts THEN attempts + 1 ELSE attempts END,
-				    consumed_at = COALESCE(consumed_at, ?), payload_ciphertext = NULL
-				WHERE id = ?`, m.clock.Now().UTC(), challenge.ID); err != nil {
-				return err
-			}
-			return m.appendTransitionEvent(ctx, tx, "", challenge.UserID, "", AuthEventCredentialResetCompleted, false,
-				AuthEventReasonMethodNotAllowed, transitionEventMetadata{Method: method})
-		})
+		m.refuseCredentialReset(ctx, challenge.ID, challenge.UserID, method)
 		return federatedLoginError(FederatedLoginFailureMethodNotAllowed)
 	}
-	if err := requireProviderForReset(ctx, m.db.Read(), challenge.UserID, method); err != nil {
+	if err := requireMethodForReset(ctx, m.db.Read(), challenge.UserID, method); err != nil {
 		if errors.Is(err, ErrSignInMethodNotAllowed) {
 			return nil, refuse()
 		}
@@ -476,27 +347,7 @@ func (m *Manager) completeProviderCredentialReset(
 		if err := recheck(tx); err != nil {
 			return err
 		}
-		var tokenUserID string
-		var tokenPurpose EnrollmentTokenPurpose
-		var status UserStatus
-		err := tx.QueryRowContext(ctx, `
-			SELECT t.user_id, t.purpose, u.status
-			FROM user_enrollment_tokens t JOIN users u ON u.id = t.user_id
-			WHERE t.id = ? AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > ?
-			  AND u.deletion_pending = 0`,
-			tokenID, now,
-		).Scan(&tokenUserID, &tokenPurpose, &status)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrEnrollmentTokenInvalid
-		}
-		if err != nil {
-			return fmt.Errorf("recheck the reset token: %w", err)
-		}
-		if tokenUserID != challenge.UserID || tokenPurpose != EnrollmentTokenPurposeCredentialReset ||
-			(status != UserStatusActive && status != UserStatusDisabled) {
-			return ErrEnrollmentTokenInvalid
-		}
-		if err := requireProviderForReset(ctx, tx, challenge.UserID, method); err != nil {
+		if err := recheckResetToken(ctx, tx, tokenID, challenge.UserID, method, now); err != nil {
 			return err
 		}
 
@@ -531,39 +382,8 @@ func (m *Manager) completeProviderCredentialReset(
 				}
 			}
 
-			reset, err := tx.ExecContext(ctx, `
-				UPDATE users
-				SET auth_version = auth_version + 1, password_reset_requested_at = NULL, updated_at = ?
-				WHERE id = ? AND status IN ('active', 'disabled')`, now, challenge.UserID)
-			if err != nil {
-				return fmt.Errorf("invalidate reset user authentication version: %w", err)
-			}
-			if count, err := reset.RowsAffected(); err != nil || count != 1 {
-				return ErrEnrollmentTokenInvalid
-			}
-			revoked, err := tx.ExecContext(ctx, `
-				UPDATE sessions
-				SET revoked_at = ?, revoked_by = ?, revocation_reason = ?
-				WHERE user_id = ? AND revoked_at IS NULL`,
-				now, challenge.UserID, SessionRevocationCredentialReset, challenge.UserID,
-			)
-			if err != nil {
-				return fmt.Errorf("revoke sessions after credential reset: %w", err)
-			}
-			if result.RevokedSessions, err = revoked.RowsAffected(); err != nil {
-				return fmt.Errorf("count sessions revoked after credential reset: %w", err)
-			}
-			consumed, err := tx.ExecContext(ctx, `
-				UPDATE user_enrollment_tokens SET used_at = ?
-				WHERE id = ? AND user_id = ? AND purpose = ?
-				  AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
-				now, tokenID, challenge.UserID, EnrollmentTokenPurposeCredentialReset, now,
-			)
-			if err != nil {
-				return fmt.Errorf("consume the reset token: %w", err)
-			}
-			if count, err := consumed.RowsAffected(); err != nil || count != 1 {
-				return ErrEnrollmentTokenInvalid
+			if result.RevokedSessions, err = useResetToken(ctx, tx, challenge.UserID, tokenID, now); err != nil {
+				return err
 			}
 		}
 
@@ -583,27 +403,17 @@ func (m *Manager) completeProviderCredentialReset(
 			return ErrPreAuthChallengeInvalid
 		}
 
-		outcome, success, reason := "linked", 1, AuthEventReasonChallengeConsumed
+		success, reason := true, AuthEventReasonChallengeConsumed
+		reset := credentialReset{
+			TokenID: tokenID, Method: method, Result: "linked",
+			RevokedSessions: result.RevokedSessions, ReplacedAccounts: replaced,
+		}
 		if conflict {
 			// The account is someone else's: this attempt is used up and
 			// recorded, but the token and the person stay as they were.
-			outcome, success, reason = "identity_conflict", 0, AuthEventReasonInvalidCredentials
+			success, reason, reset.Result = false, AuthEventReasonInvalidCredentials, "identity_conflict"
 		}
-		metadata, err := providerCredentialResetEventJSON(tokenID, method, outcome, result.RevokedSessions, replaced)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO auth_events (
-				id, occurred_at, actor_user_id, subject_user_id, event_type,
-				success, reason, user_agent, metadata_json
-			) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
-			eventID, now, challenge.UserID, AuthEventCredentialResetCompleted,
-			success, reason, userAgent, metadata,
-		); err != nil {
-			return fmt.Errorf("record the reset through a provider: %w", err)
-		}
-		return nil
+		return recordCredentialReset(ctx, tx, eventID, now, challenge.UserID, userAgent, success, reason, reset)
 	})
 	if err != nil {
 		switch {
@@ -619,23 +429,4 @@ func (m *Manager) completeProviderCredentialReset(
 		return nil, ErrFederatedIdentityConflict
 	}
 	return result, nil
-}
-
-func providerCredentialResetEventJSON(tokenID string, method AuthenticationMethod, outcome string, revokedSessions, replacedAccounts int64) (string, error) {
-	metadata := struct {
-		TokenID          string                 `json:"token_id"`
-		Purpose          EnrollmentTokenPurpose `json:"purpose"`
-		Method           AuthenticationMethod   `json:"method"`
-		Result           string                 `json:"result"`
-		RevokedSessions  int64                  `json:"revoked_sessions,omitempty"`
-		ReplacedAccounts int64                  `json:"replaced_accounts,omitempty"`
-	}{
-		TokenID: tokenID, Purpose: EnrollmentTokenPurposeCredentialReset,
-		Method: method, Result: outcome, RevokedSessions: revokedSessions, ReplacedAccounts: replacedAccounts,
-	}
-	encoded, err := json.Marshal(metadata)
-	if err != nil {
-		return "", fmt.Errorf("encode a provider reset's event metadata: %w", err)
-	}
-	return string(encoded), nil
 }

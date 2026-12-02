@@ -307,11 +307,15 @@ func (h *Handler) adminResetWays(ctx context.Context, userID string) views.Admin
 		log.Printf("load what a reset can set up for %q: %v", userID, err)
 		return views.AdminResetWays{}
 	}
-	result := views.AdminResetWays{PasswordLeftOut: ways.PasswordLeftOut}
-	for _, provider := range resetProviders {
-		if ways.Links(provider.method) {
-			result.Accounts = append(result.Accounts, h.resetProviderLabel(ctx, provider))
-		}
+	switch {
+	case len(ways.Methods) == 0:
+		return views.AdminResetWays{None: true}
+	case len(ways.Methods) == 1 && ways.Methods[0] == auth.AuthenticationMethodPassword:
+		return views.AdminResetWays{}
+	}
+	var result views.AdminResetWays
+	for _, method := range ways.Methods {
+		result.Ways = append(result.Ways, securitySessionAuthenticationLabel(ctx, method, h.auth.OIDCLoginName()))
 	}
 	return result
 }

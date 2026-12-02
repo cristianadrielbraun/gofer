@@ -220,20 +220,18 @@ func TestResetTokensSayWhatTheyCanSetUp(t *testing.T) {
 		return strings.Contains(form, `type="submit"`) && strings.Contains(form, "Generate reset token")
 	}
 
-	// A password only, as before.
-	if body := dialog(); strings.Contains(body, "data-admin-reset-ways") || !hasSubmit(body) {
-		t.Fatalf("the dialog without Google = %q", body)
+	// By default a token can set up a password or a passkey.
+	if body := dialog(); !strings.Contains(body, "The token can set up any of these ways for them to sign in: Password, Passkey.") || !hasSubmit(body) {
+		t.Fatalf("the dialog without providers = %q", body)
 	}
 
 	manager.Config().GoogleLoginClient = &oauth2.Config{ClientID: "client-id"}
-	if body := dialog(); !strings.Contains(body, "The token lets them set a new password, or link their Google account instead.") || !hasSubmit(body) {
+	if body := dialog(); !strings.Contains(body, "any of these ways for them to sign in: Password, Passkey, Google.") || !hasSubmit(body) {
 		t.Fatalf("the dialog with Google = %q", body)
 	}
-
-	// With Microsoft offered too, the token can link either.
 	manager.Config().MicrosoftLoginTenant = "common"
 	manager.Config().MicrosoftLoginClient = &oauth2.Config{ClientID: "microsoft-client-id"}
-	if body := dialog(); !strings.Contains(body, "link an account from one of these instead: Google, Microsoft.") {
+	if body := dialog(); !strings.Contains(body, "any of these ways for them to sign in: Password, Passkey, Google, Microsoft.") {
 		t.Fatalf("the dialog with Google and Microsoft = %q", body)
 	}
 
@@ -243,21 +241,37 @@ func TestResetTokensSayWhatTheyCanSetUp(t *testing.T) {
 		t.Fatalf("her page doesn't offer a reset token: %q", body)
 	}
 	body := dialog()
-	if !strings.Contains(body, "Their policies leave out passwords, so the token lets them link their Google account.") || !hasSubmit(body) {
+	if !strings.Contains(body, "The token can set up one way for them to sign in: Google.") || !hasSubmit(body) {
 		t.Fatalf("the dialog with only Google = %q", body)
 	}
 	issued := postSecuritySettings(t, stack, dialogPath, formFields(t, body, `action="`+dialogPath+`"`), sessionCookie)
-	if issued.Code != http.StatusCreated || !strings.Contains(issued.Body.String(), "Use it to link your Google account.") {
+	if issued.Code != http.StatusCreated || !strings.Contains(issued.Body.String(), "Use it to set up this way to sign in: Google.") {
 		t.Fatalf("issued = %d %q", issued.Code, issued.Body.String())
 	}
 
-	// Leaving both out, there's nothing for a token to set up.
+	// A token can add a passkey for someone whose policies allow only that.
 	allow(policy.SignInPasskey)
+	if body := getSecuritySettingsPath(t, stack, personPage, sessionCookie).Body.String(); !strings.Contains(body, "data-admin-user-cant-sign-in-reset") {
+		t.Fatalf("her page doesn't offer a reset token for a passkey: %q", body)
+	}
+	if body := dialog(); !strings.Contains(body, "The token can set up one way for them to sign in: Passkey.") || !hasSubmit(body) {
+		t.Fatalf("the dialog with only passkeys = %q", body)
+	}
+
+	// Allowing only a provider this server doesn't offer, there's nothing
+	// for a token to set up.
+	allow(policy.SignInOIDC)
 	if body := getSecuritySettingsPath(t, stack, personPage, sessionCookie).Body.String(); !strings.Contains(body, "data-admin-user-cant-sign-in-notice") || strings.Contains(body, "data-admin-user-cant-sign-in-reset") {
 		t.Fatalf("her page offers a reset token that can't help: %q", body)
 	}
 	if body := dialog(); !strings.Contains(body, "their policies allow none of these") || hasSubmit(body) {
-		t.Fatalf("the dialog with neither = %q", body)
+		t.Fatalf("the dialog with nothing to set up = %q", body)
+	}
+
+	// Allowing only passwords, the dialog says nothing more than it did.
+	allow(policy.SignInPassword)
+	if body := dialog(); strings.Contains(body, "data-admin-reset-ways") || !hasSubmit(body) {
+		t.Fatalf("the dialog with only passwords = %q", body)
 	}
 }
 

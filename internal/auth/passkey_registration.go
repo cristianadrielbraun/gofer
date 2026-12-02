@@ -70,6 +70,9 @@ type passkeyRegistrationDraft struct {
 	RPID        string          `json:"rp_id"`
 	UserHandle  []byte          `json:"user_handle"`
 	SessionJSON json.RawMessage `json:"session"`
+	// EnrollmentTokenID is the reset token a passkey reset's draft carries
+	// (passkey_credential_reset.go); the security page's drafts carry none.
+	EnrollmentTokenID string `json:"enrollment_token_id,omitempty"`
 }
 
 func (m *Manager) StartPasskeyRegistration(ctx context.Context, sessionToken, origin, name string) (*PasskeyRegistrationOptions, error) {
@@ -484,6 +487,12 @@ func (m *Manager) loadPasskeyUser(ctx context.Context, userID, rpID string) (*lo
 	if user == nil || !user.Status.AllowsAuthentication() {
 		return nil, ErrSecuritySessionInvalid
 	}
+	return m.loadPasskeyCredentials(ctx, user, rpID)
+}
+
+// loadPasskeyCredentials loads user's WebAuthn handle and passkeys for rpID,
+// whatever their status.
+func (m *Manager) loadPasskeyCredentials(ctx context.Context, user *User, rpID string) (*loadedPasskeyUser, error) {
 	var userHandle []byte
 	if err := m.db.Read().QueryRowContext(ctx, `
 		SELECT user_handle FROM webauthn_users WHERE user_id = ? AND rp_id = ?`, user.ID, rpID,
@@ -827,7 +836,8 @@ func samePasskeyRegistrationDraft(left, right *passkeyRegistrationDraft) bool {
 	return left != nil && right != nil && left.Version == right.Version &&
 		left.AuthVersion == right.AuthVersion && left.Name == right.Name && left.RPID == right.RPID &&
 		bytes.Equal(left.UserHandle, right.UserHandle) &&
-		string(left.SessionJSON) == string(right.SessionJSON)
+		string(left.SessionJSON) == string(right.SessionJSON) &&
+		left.EnrollmentTokenID == right.EnrollmentTokenID
 }
 
 func nullableBytes(value []byte) any {
