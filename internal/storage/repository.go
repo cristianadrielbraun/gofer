@@ -5792,7 +5792,8 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		        COALESCE((SELECT f.name FROM message_folder_state mfs JOIN folders f ON mfs.folder_id = f.id WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
 		        COALESCE((SELECT mfs.folder_id FROM message_folder_state mfs WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
 		        COALESCE((SELECT f.role FROM message_folder_state mfs JOIN folders f ON mfs.folder_id = f.id WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
-		        m.internet_message_id, m."references", m.body_text_path
+		        m.internet_message_id, m."references", m.body_text_path,
+		        COALESCE((SELECT ` + flagColorSQL("mfs", "a.provider") + ` FROM message_folder_state mfs WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), 0)
 		 FROM messages m
 		 JOIN accounts a ON m.account_id = a.id
 		 WHERE m.account_id = ? AND m.thread_id = ?
@@ -5828,7 +5829,7 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		)
 		if err := rows.Scan(&item.ID, &item.AccountID, &item.AccountColor, &item.Subject, &fromName, &fromEmail, &item.Preview,
 			&dateReceived, &hasAttach, &isRead, &isStarred, &isDraft, &item.FolderName, &item.FolderID, &item.FolderRole,
-			&internetMsgID, &refs, &bodyTextPath); err != nil {
+			&internetMsgID, &refs, &bodyTextPath, &item.FlagColor); err != nil {
 			return nil, err
 		}
 		item.Preview = mailmessage.PreviewFromText(item.Preview)
@@ -8796,8 +8797,8 @@ func defaultUISettings() map[string]string {
 		"mail_card_date_time":               "false",
 		"mail_card_account_marker":          "true",
 		"mail_card_actions_on_hover":        "true",
-		"mail_table_columns":                "accountMarker,starred,attachment,thread,from,to,subject,date",
-		"mail_table_column_widths":          "0.8,0.8,0.8,1,3,3,5,2",
+		"mail_table_columns":                "accountMarker,starred,flagColor,attachment,thread,from,to,subject,date",
+		"mail_table_column_widths":          "0.8,0.8,0.8,0.8,1,3,3,5,2",
 		"sidebar_account_collapsed":         "{}",
 		"sidebar_folder_collapsed":          "{}",
 		"sidebar_tag_group_collapsed":       "{}",

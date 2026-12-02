@@ -880,7 +880,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 			}
 		</div>
 		<div class="mail-view-meta flex items-center gap-2">
-			@MailFlagColorBadge(email.FlagColor)
+			@MailFlagColorMark(email.FlagColor, true)
 			if len(email.Labels) > 0 {
 				for _, label := range email.Labels {
 					<span class={ "inline-flex items-center gap-1 text-[11px] pl-2 pr-1 py-0.5 rounded font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)]", label.Color }>
@@ -1354,7 +1354,7 @@ templ MailViewMobileMenuItems(email *models.Email) {
 templ MailViewMobileLabels(email *models.Email) {
 	if len(email.Labels) > 0 || email.FlagColor.Valid() {
 		<div class="mail-view-mobile-labels flex flex-wrap gap-1.5">
-			@MailFlagColorBadge(email.FlagColor)
+			@MailFlagColorMark(email.FlagColor, true)
 			for _, label := range email.Labels {
 				<span class={ "text-[11px] px-2 py-0.5 rounded font-medium", label.Color }>{ label.Name }</span>
 			}
@@ -1523,6 +1523,23 @@ templ MailLabelsDialog(options, colors []MailLabelOption, mixedProviders bool) {
 				}
 			}
 		}
+	}
+}
+
+// MailFlagColorMark shows a compact flag with a readable color name.
+templ MailFlagColorMark(color keywords.FlagColor, showName bool) {
+	if color.Valid() {
+		{{ name := i18n.T(ctx, "mail.flag_color." + color.Key()) }}
+		<span class="inline-flex shrink-0 items-center gap-1 text-[11px]" data-mail-flag-color={ color.Key() } title={ i18n.T(ctx, "mail.flag_color.title") + ": " + name }>
+			<span class="mail-flag-mark" aria-hidden="true">
+				@icon.Flag(icon.Props{Class: "size-3.5"})
+			</span>
+			if showName {
+				{ name }
+			} else {
+				<span class="sr-only">{ i18n.T(ctx, "mail.flag_color.title") + ": " + name }</span>
+			}
+		</span>
 	}
 }
 

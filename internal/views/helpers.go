@@ -589,6 +589,9 @@ func folderHasActiveDescendant(folder models.Folder, activeFolder string) bool {
 }
 
 func unifiedHasActiveFolder(activeFolder string, settings map[string]string, filters models.EmailFilters) bool {
+	if sidebarFlagColorMatch(filters, "") {
+		return true
+	}
 	if sidebarUnifiedHasActiveTag(filters) {
 		return true
 	}
@@ -721,6 +724,26 @@ func hasFlagColorAccounts(accounts []models.Account) bool {
 	return false
 }
 
+type sidebarFlagColorsKey struct{}
+
+// WithSidebarFlagColors supplies the colors present in the unified search scope.
+func WithSidebarFlagColors(ctx context.Context, colors []keywords.FlagColor) context.Context {
+	return context.WithValue(ctx, sidebarFlagColorsKey{}, colors)
+}
+
+func sidebarFlagColors(ctx context.Context) []keywords.FlagColor {
+	colors, _ := ctx.Value(sidebarFlagColorsKey{}).([]keywords.FlagColor)
+	return colors
+}
+
+func mailFlagStarLabel(ctx context.Context, color keywords.FlagColor) string {
+	label := i18n.T(ctx, "mail.actions.unstar")
+	if color.Valid() {
+		label += " · " + i18n.T(ctx, "mail.flag_color."+color.Key())
+	}
+	return label
+}
+
 func sidebarFlagColorURL(folderID string, color keywords.FlagColor, accountID string) templ.SafeURL {
 	values := url.Values{"scope": {string(models.MailSearchAll)}, "flag_color": {color.Key()},
 		"exclude_spam_trash": {"1"}, "search_from": {sidebarTagBaseFolder(folderID)}}
@@ -779,13 +802,11 @@ func sidebarTagActive(activeFolder string, filters models.EmailFilters, label mo
 
 // A tag's own list is a search; a folder filtered by a tag is not.
 func sidebarAccountHasActiveTag(accountID string, filters models.EmailFilters) bool {
-	return sidebarFlagColorMatch(filters, accountID) ||
-		filters.SearchScope != nil && strings.TrimSpace(filters.Tag) != "" && strings.TrimSpace(filters.TagAccountID) == strings.TrimSpace(accountID)
+	return filters.SearchScope != nil && strings.TrimSpace(filters.Tag) != "" && strings.TrimSpace(filters.TagAccountID) == strings.TrimSpace(accountID)
 }
 
 func sidebarUnifiedHasActiveTag(filters models.EmailFilters) bool {
-	return sidebarFlagColorMatch(filters, "") ||
-		filters.SearchScope != nil && strings.TrimSpace(filters.Tag) != "" && strings.TrimSpace(filters.TagAccountID) == ""
+	return filters.SearchScope != nil && strings.TrimSpace(filters.Tag) != "" && strings.TrimSpace(filters.TagAccountID) == ""
 }
 
 func sidebarFlagColorMatch(filters models.EmailFilters, accountID string) bool {

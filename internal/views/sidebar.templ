@@ -12,7 +12,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 	"github.com/cristianadrielbraun/gofer/internal/models"
-	"github.com/cristianadrielbraun/gofer/internal/storage"
 
 	"github.com/cristianadrielbraun/gofer/components/collapsible"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
@@ -1006,8 +1005,8 @@ templ SidebarScheduledFolder(activeFolder string, scheduledCount int, uiSettings
 templ SidebarUnifiedSection(accounts []models.Account, activeFolder string, uiSettings map[string]string, filters models.EmailFilters) {
 	{{ folders := unifiedFolders(accounts, uiSettings) }}
 	{{ labels := sidebarLabels(unifiedSidebarLabels(accounts, uiSettings)) }}
-	{{ flagColors := hasFlagColorAccounts(accounts) }}
-	if len(folders) > 0 || len(labels) > 0 || flagColors {
+	{{ flagColors := sidebarFlagColors(ctx) }}
+	if len(folders) > 0 || len(labels) > 0 {
 		{{ active := unifiedHasActiveFolder(activeFolder, uiSettings, filters) }}
 		{{ collapsed := sidebarAccountCollapsed(uiSettings, "__unified__", active) }}
 		<div class="mb-1.5" data-sidebar-account="__unified__" data-sidebar-account-active?={ active } data-sidebar-account-collapsed={ fmt.Sprintf("%t", collapsed) }>
@@ -1026,9 +1025,13 @@ templ SidebarUnifiedSection(accounts []models.Account, activeFolder string, uiSe
 			<div class="sidebar-account-folders" data-sidebar-account-folders="__unified__">
 				<div class="sidebar-account-folders-inner space-y-px mt-0.5">
 					for _, folder := range folders {
-						@SidebarFolderItem(folder, activeFolder, "", uiSettings)
+						if folder.ID == "starred" && len(flagColors) > 0 {
+							@SidebarStarredColors(folder, activeFolder, filters, flagColors)
+						} else {
+							@SidebarFolderItem(folder, activeFolder, "", uiSettings)
+						}
 					}
-					@SidebarTagGroup(labels, activeFolder, filters, "", uiSettings, flagColors)
+					@SidebarTagGroup(labels, activeFolder, filters, "", uiSettings)
 				</div>
 			</div>
 		</div>
@@ -1057,14 +1060,14 @@ templ SidebarAccountSection(account models.Account, activeFolder string, uiSetti
 				for _, folder := range sidebarFoldersForAccount(account) {
 					@SidebarFolderItem(folder, activeFolder, account.ID, uiSettings)
 				}
-				@SidebarTagGroup(sidebarLabels(account.Labels), activeFolder, filters, account.ID, uiSettings, storage.SupportsFlagColors(account.Provider))
+				@SidebarTagGroup(sidebarLabels(account.Labels), activeFolder, filters, account.ID, uiSettings)
 			</div>
 		</div>
 	</div>
 }
 
-templ SidebarTagGroup(labels []models.Label, activeFolder string, filters models.EmailFilters, accountID string, uiSettings map[string]string, flagColors bool) {
-	if len(labels) > 0 || flagColors {
+templ SidebarTagGroup(labels []models.Label, activeFolder string, filters models.EmailFilters, accountID string, uiSettings map[string]string) {
+	if len(labels) > 0 {
 		{{ folderID := sidebarTagBaseFolder(activeFolder) }}
 		{{ active := sidebarTagGroupActive(filters, accountID) }}
 		{{ collapsed := sidebarTagGroupCollapsed(uiSettings, accountID, active) }}
@@ -1091,26 +1094,39 @@ templ SidebarTagGroup(labels []models.Label, activeFolder string, filters models
 					for _, label := range labels {
 						@SidebarTagFilterLink(label, folderID, activeFolder, filters, accountID)
 					}
-					if flagColors {
-						<div role="group" aria-label={ i18n.T(ctx, "mail.flag_color.title") }>
-							<p class="px-2.5 py-1.5 text-xs font-medium text-sidebar-foreground">{ i18n.T(ctx, "mail.flag_color.title") }</p>
-							for _, color := range keywords.FlagColors() {
-								{{ selected := color == filters.FlagColor && sidebarFlagColorMatch(filters, accountID) }}
-								<a href={ sidebarFlagColorURL(folderID, color, accountID) } data-sidebar-tag-filter
-									class={
-										"flex items-center gap-2.5 w-full rounded-md px-2.5 py-1.5 text-[13px] transition-colors",
-										templ.KV("bg-sidebar-accent text-sidebar-primary font-medium", selected),
-										templ.KV("text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground", !selected),
-									}>
-									@MailFlagColorBadge(color)
-								</a>
-							}
-						</div>
-					}
 				</div>
 			</div>
 		</div>
 	}
+}
+
+templ SidebarStarredColors(folder models.Folder, activeFolder string, filters models.EmailFilters, colors []keywords.FlagColor) {
+	<div class="sidebar-starred-colors relative">
+		<div class="pr-8">
+			@SidebarFolderLink(folder, activeFolder, "")
+		</div>
+		<details open>
+			<summary class="absolute right-0 top-0 flex h-8 w-8 cursor-pointer items-center justify-center rounded-md hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-sidebar-primary" aria-label={ i18n.T(ctx, "mail.flag_color.title") }>
+				@icon.ChevronDown(icon.Props{Class: "size-3.5"})
+			</summary>
+			<div class="space-y-px pl-5">
+				for _, color := range colors {
+					{{ selected := activeFolder == "search" && color == filters.FlagColor && sidebarFlagColorMatch(filters, "") }}
+					<a href={ sidebarFlagColorURL("starred", color, "") } data-sidebar-tag-filter
+						if selected {
+							aria-current="page"
+						}
+						class={
+							"flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors",
+							templ.KV("bg-sidebar-accent text-sidebar-primary font-medium", selected),
+							templ.KV("text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground", !selected),
+						}>
+						@MailFlagColorMark(color, true)
+					</a>
+				}
+			</div>
+		</details>
+	</div>
 }
 
 templ SidebarTagFilterLink(label models.Label, folderID string, activeFolder string, filters models.EmailFilters, accountID string) {

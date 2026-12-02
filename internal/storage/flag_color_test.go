@@ -43,6 +43,13 @@ func TestIMAPFlagColorsFollowTheSelectedCopyAndPendingIntent(t *testing.T) {
 		}
 		syncFlags(true, snapshot...)
 		assertCopy("inbox", true, want)
+		colors, err := db.UnifiedFlagColors(ctx, "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want.Valid() && (len(colors) != 1 || colors[0] != want) || !want.Valid() && len(colors) != 0 {
+			t.Fatalf("unified flag colors = %v, want only %v when valid; junk is excluded", colors, want)
+		}
 	}
 	assertCopy("junk", true, keywords.FlagColorOrange)
 	syncFlags(false, "$mailflagbit2", "$vendor")

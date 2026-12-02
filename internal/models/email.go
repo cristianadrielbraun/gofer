@@ -486,6 +486,7 @@ type ThreadItem struct {
 	DateFull          string
 	IsRead            bool
 	IsStarred         bool
+	FlagColor     keywords.FlagColor
 	IsDraft           bool
 	HasAttachment     bool
 	FolderName        string

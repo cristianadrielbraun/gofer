@@ -10934,12 +10934,13 @@ document.addEventListener("DOMContentLoaded", function () {
     return '<div class="mail-list-table-header mail-list-table-grid grid items-center gap-3 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground bg-card/95 border-b border-border/70 sticky top-0 z-20 backdrop-blur-sm">' +
       '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="0" data-mail-table-column-id="accountMarker" data-mail-table-cell="accountMarker" title="' + goferT("js.mail.column.accountMarker") + '"><span class="account-color-marker size-2.5 bg-muted"></span><span class="mail-list-column-separator"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="1" data-mail-table-column-id="starred" data-mail-table-cell="starred" title="' + goferT("js.mail.column.starred") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
-      '<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title="' + goferT("js.mail.column.attachment") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
-      '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="3" data-mail-table-column-id="thread" data-mail-table-cell="thread" title="' + goferT("js.mail.column.thread") + '">' + pendingIcon("size-3") + '<span class="mail-list-column-separator"></span></div>' +
-      '<div class="mail-list-table-heading pl-1" data-mail-table-column="4" data-mail-table-column-id="from" data-mail-table-cell="from">' + goferT("js.mail.column.from") + '<span class="mail-list-column-resize" data-mail-table-resize="4"></span></div>' +
-      '<div class="mail-list-table-heading" data-mail-table-column="5" data-mail-table-column-id="to" data-mail-table-cell="to">' + goferT("js.mail.column.to") + '<span class="mail-list-column-resize" data-mail-table-resize="5"></span></div>' +
-      '<div class="mail-list-table-heading" data-mail-table-column="6" data-mail-table-column-id="subject" data-mail-table-cell="subject">' + goferT("js.mail.column.subject") + '<span class="mail-list-column-resize" data-mail-table-resize="6"></span></div>' +
-      '<div class="mail-list-table-heading min-w-12 text-right" data-mail-table-column="7" data-mail-table-column-id="date" data-mail-table-cell="date">' + goferT("js.mail.column.date") + '</div>' +
+      '<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="flagColor" data-mail-table-cell="flagColor" title="' + goferT("js.mail.flag_color.title") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading text-center" data-mail-table-column="3" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title="' + goferT("js.mail.column.attachment") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="4" data-mail-table-column-id="thread" data-mail-table-cell="thread" title="' + goferT("js.mail.column.thread") + '">' + pendingIcon("size-3") + '<span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading pl-1" data-mail-table-column="5" data-mail-table-column-id="from" data-mail-table-cell="from">' + goferT("js.mail.column.from") + '<span class="mail-list-column-resize" data-mail-table-resize="5"></span></div>' +
+      '<div class="mail-list-table-heading" data-mail-table-column="6" data-mail-table-column-id="to" data-mail-table-cell="to">' + goferT("js.mail.column.to") + '<span class="mail-list-column-resize" data-mail-table-resize="6"></span></div>' +
+      '<div class="mail-list-table-heading" data-mail-table-column="7" data-mail-table-column-id="subject" data-mail-table-cell="subject">' + goferT("js.mail.column.subject") + '<span class="mail-list-column-resize" data-mail-table-resize="7"></span></div>' +
+      '<div class="mail-list-table-heading min-w-12 text-right" data-mail-table-column="8" data-mail-table-column-id="date" data-mail-table-cell="date">' + goferT("js.mail.column.date") + '</div>' +
     '</div>'
   }
 
@@ -24816,6 +24817,8 @@ function setStarButtonIcon(button, starred) {
     svg.setAttribute('class', size + ' text-amber-500 fill-amber-500 drop-shadow-[0_1px_1px_rgba(180,120,0,0.3)]')
   } else {
     svg.setAttribute('class', size + ' text-muted-foreground')
+    var row = button.closest('.mail-list-item, .thread-sub-item')
+    if (row) row.querySelectorAll('[data-mail-flag-color]').forEach(function (mark) { mark.remove() })
     var reader = button.closest("[data-mail-view-email]")
     if (reader && (button.hasAttribute("data-star-thread") || button.getAttribute("data-star-email") === reader.getAttribute("data-mail-view-email"))) {
       reader.querySelectorAll("[data-mail-flag-color]").forEach(function (badge) { badge.remove() })
@@ -24843,6 +24846,7 @@ function toggleStar(emailId, folderID) {
       for (var i = 0; i < starBtns.length; i++) setStarButtonIcon(starBtns[i], data.is_starred)
       syncThreadStarButtons()
       invalidateMailListItem(emailId)
+      if (typeof window.goferRefreshMailSidebarBody === "function") window.goferRefreshMailSidebarBody()
     })
     .catch(function () {})
 }
@@ -25818,6 +25822,7 @@ function removeLabelMessage(emailId, labelName, thread) {
 }
 
 function refreshAfterLabelMutation(emailId) {
+  if (typeof window.goferRefreshMailSidebarBody === "function") window.goferRefreshMailSidebarBody()
   invalidateMailListItem(emailId)
   var container = document.getElementById("mail-list-scroll")
   if (container && container._virtualMailList && typeof container._virtualMailList.refreshCurrentFolder === "function") {

@@ -262,3 +262,36 @@ func (db *DB) SetMessageFlagColorForUser(ctx context.Context, owner string, info
 	}
 	return nil
 }
+
+// UnifiedFlagColors lists the colors present on the same live copies used by
+// the sidebar's unified flag searches.
+func (db *DB) UnifiedFlagColors(ctx context.Context, userID string) ([]keywords.FlagColor, error) {
+	states, args, err := db.mailSearchStatesSQL(ctx, userID, models.MailSearchScope{
+		Kind: models.MailSearchAll, ExcludeSpamTrash: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	query := states + `colors AS (
+		SELECT DISTINCT ` + flagColorSQL("mfs", "a.provider") + ` AS color
+		FROM search_states ss
+		JOIN message_folder_state mfs ON mfs.message_id = ss.message_id AND mfs.folder_id = ss.folder_id
+		JOIN messages m ON m.id = mfs.message_id
+		JOIN accounts a ON a.id = m.account_id
+		WHERE mfs.is_starred = 1 AND a.provider IN ('imap', 'jmap') AND a.email_sync_enabled = 1
+	) SELECT color FROM colors WHERE color BETWEEN 1 AND 6 ORDER BY color`
+	rows, err := db.Read().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list unified flag colors: %w", err)
+	}
+	defer rows.Close()
+	var colors []keywords.FlagColor
+	for rows.Next() {
+		var color keywords.FlagColor
+		if err := rows.Scan(&color); err != nil {
+			return nil, err
+		}
+		colors = append(colors, color)
+	}
+	return colors, rows.Err()
+}

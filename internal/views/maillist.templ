@@ -970,18 +970,22 @@ templ MailListTableHeader(markerStyle string) {
 			@icon.Star(icon.Props{Class: "size-3 mx-auto"})
 			<span class="mail-list-column-separator"></span>
 		</div>
-		<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title={ i18n.T(ctx, "mail.column.attachment") }>
+		<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="flagColor" data-mail-table-cell="flagColor" title={ i18n.T(ctx, "mail.flag_color.title") }>
+			@icon.Flag(icon.Props{Class: "size-3 mx-auto"})
+			<span class="mail-list-column-separator"></span>
+		</div>
+		<div class="mail-list-table-heading text-center" data-mail-table-column="3" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title={ i18n.T(ctx, "mail.column.attachment") }>
 			@icon.Paperclip(icon.Props{Class: "size-3 mx-auto"})
 			<span class="mail-list-column-separator"></span>
 		</div>
-		<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="3" data-mail-table-column-id="thread" data-mail-table-cell="thread" title={ i18n.T(ctx, "mail.column.thread") }>
+		<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="4" data-mail-table-column-id="thread" data-mail-table-cell="thread" title={ i18n.T(ctx, "mail.column.thread") }>
 			@icon.MessagesSquare(icon.Props{Class: "size-3"})
 			<span class="mail-list-column-separator"></span>
 		</div>
-		<div class="mail-list-table-heading pl-1" data-mail-table-column="4" data-mail-table-column-id="from" data-mail-table-cell="from">{ i18n.T(ctx, "mail.column.from") }<span class="mail-list-column-resize" data-mail-table-resize="4"></span></div>
-		<div class="mail-list-table-heading" data-mail-table-column="5" data-mail-table-column-id="to" data-mail-table-cell="to">{ i18n.T(ctx, "mail.column.to") }<span class="mail-list-column-resize" data-mail-table-resize="5"></span></div>
-		<div class="mail-list-table-heading" data-mail-table-column="6" data-mail-table-column-id="subject" data-mail-table-cell="subject">{ i18n.T(ctx, "mail.column.subject") }<span class="mail-list-column-resize" data-mail-table-resize="6"></span></div>
-		<div class="mail-list-table-heading min-w-12 text-right" data-mail-table-column="7" data-mail-table-column-id="date" data-mail-table-cell="date">{ i18n.T(ctx, "mail.column.date") }</div>
+		<div class="mail-list-table-heading pl-1" data-mail-table-column="5" data-mail-table-column-id="from" data-mail-table-cell="from">{ i18n.T(ctx, "mail.column.from") }<span class="mail-list-column-resize" data-mail-table-resize="5"></span></div>
+		<div class="mail-list-table-heading" data-mail-table-column="6" data-mail-table-column-id="to" data-mail-table-cell="to">{ i18n.T(ctx, "mail.column.to") }<span class="mail-list-column-resize" data-mail-table-resize="6"></span></div>
+		<div class="mail-list-table-heading" data-mail-table-column="7" data-mail-table-column-id="subject" data-mail-table-cell="subject">{ i18n.T(ctx, "mail.column.subject") }<span class="mail-list-column-resize" data-mail-table-resize="7"></span></div>
+		<div class="mail-list-table-heading min-w-12 text-right" data-mail-table-column="8" data-mail-table-column-id="date" data-mail-table-cell="date">{ i18n.T(ctx, "mail.column.date") }</div>
 	</div>
 }
 
@@ -989,6 +993,7 @@ templ MailListColumnSelector() {
 	@ListLayoutSelector("data-mail-card-layout-dialog-open", "mail", []ListColumnOption{
 		{ID: "accountMarker", Label: i18n.T(ctx, "mail.column.accountMarker")},
 		{ID: "starred", Label: i18n.T(ctx, "mail.column.starred")},
+		{ID: "flagColor", Label: i18n.T(ctx, "mail.flag_color.title")},
 		{ID: "attachment", Label: i18n.T(ctx, "mail.column.attachment")},
 		{ID: "thread", Label: i18n.T(ctx, "mail.column.thread")},
 		{ID: "from", Label: i18n.T(ctx, "mail.column.from")},
@@ -1388,10 +1393,9 @@ templ MailListCardItem(accounts []models.Account, email models.Email, position i
 				<p class="min-w-0 flex-1 text-[13px] text-black dark:text-foreground truncate leading-normal" data-mail-card-field="preview">
 					{ i18n.Preview(ctx, email.Preview) }
 				</p>
-				if len(email.Labels) > 0 || email.FlagColor.Valid() {
+				if len(email.Labels) > 0 {
 					// One field for all labels, so it moves and sizes as a unit.
 					<span class="mail-list-card-labels" data-mail-card-field="labels">
-						@MailFlagColorBadge(email.FlagColor)
 						for _, label := range email.Labels {
 							<span class={ "text-[11px] px-1.5 py-0.5 rounded font-medium shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.08)]", label.Color }>
 								{ label.Name }
@@ -1405,8 +1409,9 @@ templ MailListCardItem(accounts []models.Account, email models.Email, position i
 			</div>
 			<div class="mail-list-card-zone mail-list-card-zone-corner" data-mail-card-zone="corner">
 				if email.IsStarred {
-					<button class="star-btn shrink-0" data-email-id={ email.ID } data-mail-card-field="starred" aria-label={ i18n.T(ctx, "mail.actions.unstar") }>
+					<button class="star-btn shrink-0 inline-flex items-center gap-0.5" data-email-id={ email.ID } data-mail-card-field="starred" aria-label={ mailFlagStarLabel(ctx, email.FlagColor) }>
 						@icon.Star(icon.Props{Class: "size-3.5 text-amber-500 fill-amber-500 shrink-0 drop-shadow-[0_1px_1px_rgba(180,120,0,0.4)]"})
+						@MailFlagColorMark(email.FlagColor, false)
 					</button>
 				} else {
 					<button class="mail-card-hover-action transition-opacity star-btn shrink-0" data-email-id={ email.ID } data-mail-card-field="starred">
@@ -1497,6 +1502,9 @@ templ MailListTableItem(email models.Email, position int, selectedEmail *models.
 					</button>
 				}
 			</div>
+			<div class="flex items-center justify-center" data-mail-table-cell="flagColor">
+				@MailFlagColorMark(email.FlagColor, false)
+			</div>
 			<div class="flex items-center justify-center text-muted-foreground" data-mail-table-cell="attachment">
 				if email.HasAttachment {
 					@icon.Paperclip(icon.Props{Class: "size-3"})
@@ -1539,7 +1547,6 @@ templ MailListTableItem(email models.Email, position int, selectedEmail *models.
 						}
 					>{ i18n.Subject(ctx, email.Subject) }</span>
 				</div>
-				@MailFlagColorBadge(email.FlagColor)
 				if len(email.Labels) > 0 {
 					for _, label := range email.Labels {
 						<span class={ "hidden xl:inline text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0", label.Color }>
@@ -1638,6 +1645,9 @@ templ MailListThreadSubItems(items []models.ThreadItem, senderDisplayMode string
 										@icon.Star(icon.Props{Class: "size-3 text-muted-foreground opacity-70"})
 									</button>
 								}
+							</div>
+							<div class="flex items-center justify-center shrink-0" data-mail-table-cell="flagColor">
+								@MailFlagColorMark(item.FlagColor, false)
 							</div>
 							<div class="flex items-center gap-1.5 shrink-0" data-mail-table-cell="date">
 								@threadItemFolderBadge(item, "date")

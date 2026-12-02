@@ -818,11 +818,14 @@ func (h *Handler) handleIndex(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
+			ctx = h.withSidebarFlagColors(ctx, userID, settings)
 			return views.MailAppPartial(accounts, folderID, window.emails, window.selectedEmail, window.totalCount, window.scrollCount, settings, nil, emailID, window.windowStart, count, filters), nil
 		}
 		if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Target") == "app-shell" {
+			ctx = h.withSidebarFlagColors(ctx, userID, settings)
 			return views.MailShell(accounts, folderID, nil, nil, -1, -1, settings, nil, emailID, count, filters), nil
 		}
+		ctx = h.withSidebarFlagColors(ctx, userID, settings)
 		return views.Layout(accounts, folderID, nil, nil, -1, -1, 0, settings, nil, emailID, count, filters), nil
 	})
 }
@@ -844,6 +847,7 @@ func (h *Handler) handleFolderWithEmail(w http.ResponseWriter, r *http.Request) 
 		if err := setRetiredFlagLabelWarning(ctx, h.db, userID, "", folderID, &filters); err != nil {
 			return nil, err
 		}
+		ctx = h.withSidebarFlagColors(ctx, userID, settings)
 		return views.Layout(accounts, folderID, nil, nil, -1, -1, 0, settings, nil, r.PathValue("email"), h.scheduledSidebarCount(ctx, userID), filters), nil
 	})
 }
@@ -2581,6 +2585,7 @@ func (h *Handler) handleFolderPartial(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		if r.Header.Get("HX-Request") != "true" {
+			ctx = h.withSidebarFlagColors(ctx, userID, settings)
 			return views.Layout(accounts, folderID, nil, nil, -1, -1, 0, settings, nil, "", h.scheduledSidebarCount(ctx, userID), filters), nil
 		}
 		page, err := h.db.GetEmailsRangeFilteredForUser(ctx, userID, folderID, 0, 50, filters)
@@ -5425,6 +5430,7 @@ func (h *Handler) handleMailSidebar(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		settings := h.db.GetUISettings(ctx, userID)
+		ctx = h.withSidebarFlagColors(ctx, userID, settings)
 		return views.MailSidebarBody(accounts, strings.TrimSpace(r.URL.Query().Get("active_folder")), settings, h.scheduledSidebarCount(ctx, userID), applyEmailListSettings(parseEmailFilters(r), r, settings)), nil
 	})
 }

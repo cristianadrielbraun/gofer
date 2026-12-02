@@ -139,6 +139,7 @@ func (h *Handler) handleMailSearch(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("HX-Request") == "true" {
 			return views.MailContentPartial(accounts, page.Emails, "search", selectedEmail, page.DisplayTotalCount, page.TotalCount, nil, settings, selected, page.WindowStart, filters), nil
 		}
+		ctx = local.withSidebarFlagColors(ctx, userID, settings)
 		return views.Layout(accounts, "search", page.Emails, selectedEmail, page.DisplayTotalCount, page.TotalCount, page.WindowStart, settings, nil, selected, local.scheduledSidebarCount(ctx, userID), filters), nil
 	})
 }
