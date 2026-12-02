@@ -457,19 +457,25 @@ func createCalDAVCalendarEvent(ctx context.Context, source storage.CalendarSourc
 	} else if status != http.StatusCreated && status != http.StatusNoContent {
 		return calendar.RemoteEvent{}, calendarCreateProviderError{status}
 	}
-	if len(draft.Guests) > 0 {
+	// A server may store the event in its own form, as Aruba does when it
+	// rewrites the time zone, and then give PUT no ETag or one that a later GET
+	// does not match (RFC 4791 5.3.4). Keep what it stored and its version, as
+	// an update does, or the next edit or delete reads as a conflict. A retry
+	// that found the event already there has just read it. Aruba also rewrites
+	// the UID; the resource URL, created with If-None-Match, is the identity.
+	if status != http.StatusPreconditionFailed {
 		confirmed, headers, err := calendarUpdateCalDAVGet(ctx, client, endpoint, username, password)
 		if err != nil {
-			return calendar.RemoteEvent{}, fmt.Errorf("could not confirm the CalDAV meeting: %v", err)
+			return calendar.RemoteEvent{}, fmt.Errorf("could not confirm the CalDAV event: %v", err)
 		}
 		body, err = encodeCalendarReply(confirmed)
 		if err != nil {
 			return calendar.RemoteEvent{}, err
 		}
 		etag = headers.Get("ETag")
-		if !calendarUpdateValidETag(etag, false) {
-			return calendar.RemoteEvent{}, fmt.Errorf("CalDAV did not confirm a safe meeting version")
-		}
+	}
+	if !calendarUpdateValidETag(etag, false) {
+		return calendar.RemoteEvent{}, fmt.Errorf("CalDAV did not confirm a safe event version")
 	}
 	location, err := time.LoadLocation(draft.TimeZone)
 	if err != nil {
@@ -499,9 +505,6 @@ func createCalDAVCalendarEvent(ctx context.Context, source storage.CalendarSourc
 	events, err := parseCalDAVEvents(endpoint, etag, body, location)
 	if err != nil || len(events) != 1 {
 		return calendar.RemoteEvent{}, fmt.Errorf("could not normalize created CalDAV event")
-	}
-	if events[0].ICalUID != draft.RequestID+"@gofer" {
-		return calendar.RemoteEvent{}, fmt.Errorf("CalDAV returned a different event identity")
 	}
 	if len(draft.Guests) > 0 {
 		if !strings.EqualFold(events[0].OrganizerEmail, draft.OrganizerEmail) || !calendarMeetingGuestsMatch(events[0].Attendees, draft.Guests, draft.OrganizerEmail) || !calendarUpdateMatchesDraft(events[0], draft) {
