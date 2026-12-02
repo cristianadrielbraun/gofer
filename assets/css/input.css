@@ -9166,8 +9166,9 @@ html.dark:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:no
   color: color-mix(in srgb, var(--mail-flag-color) 85%, var(--foreground));
 }
 
-.mail-flag-mark svg {
+.mail-flag-mark > svg {
   flex: none;
+  fill: currentColor;
 }
 
 .sidebar-starred-colors > details > summary {
