@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -21,10 +22,15 @@ import (
 // at once; a search narrows them. Groups are all offered.
 const adminPolicyCandidatesShown = 30
 
-// adminPolicyChoices are what a named policy can set each setting to, with
-// what each means. Two-factor sign-in's "passkey" sets both it and
+// adminChoice is one value a setting can be set to, as it's stored (or
+// "passkey", adminMFAPasskeyChoice), with its name and what it means as
+// i18n keys. A choice without a detail says all in its name.
+type adminChoice struct{ value, label, detail string }
+
+// adminPolicyChoices are what a policy can set each setting to, with what
+// each means. Two-factor sign-in's "passkey" sets both it and
 // MFAPasskeyCounts.
-var adminPolicyChoices = map[string][]struct{ value, label, detail string }{
+var adminPolicyChoices = map[string][]adminChoice{
 	policy.MFARequired.Key: {
 		{adminMFAPasskeyChoice, "admin.policies.mfa.required_passkey", "admin.policies.mfa.required_passkey_help"},
 		{"true", "admin.policies.mfa.required_app", "admin.mfa.option_totp_help"},
@@ -34,6 +40,35 @@ var adminPolicyChoices = map[string][]struct{ value, label, detail string }{
 		{"true", "admin.policies.own_proxies.on", "admin.proxies.policy_on_detail"},
 		{"false", "admin.policies.own_proxies.off", "admin.proxies.policy_off_detail"},
 	},
+	policy.SessionIdleTimeout.Key: adminLengthChoices(policy.SessionIdleTimeout),
+	policy.SessionLifetime.Key:    adminLengthChoices(policy.SessionLifetime),
+}
+
+// adminLengthChoices are a session length's choices, shortest first, each
+// named by its length.
+func adminLengthChoices(setting *policy.Setting) []adminChoice {
+	choices := make([]adminChoice, 0, len(setting.Options))
+	for _, option := range setting.Options {
+		raw, err := setting.Encode(option)
+		if err != nil {
+			panic(fmt.Sprintf("handler: %s's choice %q doesn't encode: %v", setting.Key, option, err))
+		}
+		choices = append(choices, adminChoice{value: string(raw), label: "admin.policies.length." + option})
+	}
+	return choices
+}
+
+// adminPolicyChoiceViews are setting's choices as a dialog shows them.
+func adminPolicyChoiceViews(ctx context.Context, setting *policy.Setting) []views.AdminPolicyChoice {
+	var choices []views.AdminPolicyChoice
+	for _, choice := range adminPolicyChoices[setting.Key] {
+		shown := views.AdminPolicyChoice{Value: choice.value, Label: i18n.T(ctx, choice.label)}
+		if choice.detail != "" {
+			shown.Detail = i18n.T(ctx, choice.detail)
+		}
+		choices = append(choices, shown)
+	}
+	return choices
 }
 
 func (h *Handler) registerAdminPolicyPageRoutes(adminRoute func(string, http.HandlerFunc)) {
@@ -479,9 +514,7 @@ func adminNamedPolicyDialog(ctx context.Context, found policy.Policy, setting *p
 		Action: action, CSRFToken: auth.CSRFToken(ctx, http.MethodPost, action), Version: found.Version,
 		TwoFactor: setting == policy.MFARequired,
 	}
-	for _, choice := range adminPolicyChoices[setting.Key] {
-		dialog.Choices = append(dialog.Choices, views.AdminPolicyChoice{Value: choice.value, Label: i18n.T(ctx, choice.label), Detail: i18n.T(ctx, choice.detail)})
-	}
+	dialog.Choices = adminPolicyChoiceViews(ctx, setting)
 	if _, ok := values[setting.Key]; ok {
 		dialog.Current = adminStoredChoice(setting, values)
 	}

@@ -147,10 +147,10 @@ func (m *Manager) CompleteGoogleEnrollment(
 			_ = m.TerminatePreAuthChallenge(ctx, challengeToken, ChallengePurposeFederatedEnrollment, m.config.BaseURL)
 			return nil, federatedLoginError(FederatedLoginFailureInternal)
 		}
-		idleExpiresAt := now.Add(sessionIdleLifetime)
-		absoluteExpiresAt := now.Add(sessionAbsoluteLifetime)
-		if idleExpiresAt.After(absoluteExpiresAt) {
-			idleExpiresAt = absoluteExpiresAt
+		idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, m.db.Read(), challenge.UserID, now)
+		if err != nil {
+			_ = m.TerminatePreAuthChallenge(ctx, challengeToken, ChallengePurposeFederatedEnrollment, m.config.BaseURL)
+			return nil, federatedLoginError(FederatedLoginFailureInternal)
 		}
 		stepUpAt := now
 		session = &Session{

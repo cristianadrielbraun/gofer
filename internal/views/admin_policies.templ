@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
@@ -36,6 +37,8 @@ const (
 	AdminPolicyDialogRetention  = "retention"
 	// AdminPolicyDialogSignInMethods chooses the ways people can sign in.
 	AdminPolicyDialogSignInMethods = "sign_in_methods"
+	// AdminPolicyDialogChoice picks one of a setting's choices.
+	AdminPolicyDialogChoice = "choice"
 )
 
 // adminPolicySettingDialogID is the dialog that changes one setting.
@@ -133,6 +136,10 @@ type AdminPolicySettingDialog struct {
 	Methods      []AdminSignInMethod
 	MethodsError string
 	Version      int64
+	// Choices, for a setting with a fixed set of them, are what it can be
+	// set to; Current is the one it's set to.
+	Choices []AdminPolicyChoice
+	Current string
 }
 
 // AdminSignInData is what the two-factor dialog says about requiring it of
@@ -286,6 +293,12 @@ templ adminPolicySettingDialog(d AdminPolicySettingDialog, verifying bool) {
 							<legend class="sr-only">{ d.Title }</legend>
 							@adminSignInMethodChoices(d.Methods, d.MethodsError)
 						</fieldset>
+					case AdminPolicyDialogChoice:
+						<input type="hidden" name="version" value={ strconv.FormatInt(d.Version, 10) }/>
+						<fieldset>
+							<legend class="sr-only">{ d.Title }</legend>
+							@adminPolicyChoiceList(d.Choices, d.Current)
+						</fieldset>
 				}
 				@dialog.Footer() {
 					@dialog.Close(dialog.CloseProps{For: adminPolicySettingDialogID}) {
@@ -364,9 +377,43 @@ templ adminPolicyChoice(id, value, title, detail string, checked bool) {
 		@radio.Radio(radio.Props{ID: id, Name: "value", Value: value, Checked: checked, Class: "mt-0.5 shrink-0"})
 		<span class="min-w-0 text-sm">
 			<span class="block font-semibold text-foreground">{ title }</span>
-			<span class="mt-0.5 block text-xs text-muted-foreground">{ detail }</span>
+			if detail != "" {
+				<span class="mt-0.5 block text-xs text-muted-foreground">{ detail }</span>
+			}
 		</span>
 	</label>
+}
+
+// adminPolicyChoiceList is a setting's choices. Ones that say all in their
+// name, such as lengths of time, sit side by side.
+templ adminPolicyChoiceList(choices []AdminPolicyChoice, current string) {
+	if adminPolicyChoicesNamedOnly(choices) {
+		<div class="grid grid-cols-2 gap-2 sm:grid-cols-3" data-admin-policy-choices>
+			for _, choice := range choices {
+				@adminPolicyChoice(adminPolicyChoiceID(choice.Value), choice.Value, choice.Label, "", current == choice.Value)
+			}
+		</div>
+	} else {
+		for _, choice := range choices {
+			@adminPolicyChoice(adminPolicyChoiceID(choice.Value), choice.Value, choice.Label, choice.Detail, current == choice.Value)
+		}
+	}
+}
+
+// adminPolicyChoicesNamedOnly reports whether no choice has a detail.
+func adminPolicyChoicesNamedOnly(choices []AdminPolicyChoice) bool {
+	for _, choice := range choices {
+		if choice.Detail != "" {
+			return false
+		}
+	}
+	return len(choices) > 0
+}
+
+// adminPolicyChoiceID is a choice's radio, by its value without the quotes
+// a stored string has.
+func adminPolicyChoiceID(value string) string {
+	return "admin-policy-value-" + strings.Trim(value, `"`)
 }
 
 // adminPolicyRetention sets how many days sign-in and security events are

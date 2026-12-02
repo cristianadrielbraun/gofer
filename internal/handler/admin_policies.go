@@ -38,6 +38,8 @@ var adminPolicySettings = map[string]string{
 	policy.SignInMethods.Key:         views.AdminPolicyDialogSignInMethods,
 	policy.OwnProxies.Key:            views.AdminPolicyDialogOwnProxies,
 	policy.SecurityRetentionDays.Key: views.AdminPolicyDialogRetention,
+	policy.SessionIdleTimeout.Key:    views.AdminPolicyDialogChoice,
+	policy.SessionLifetime.Key:       views.AdminPolicyDialogChoice,
 	policy.MailAllowedServers.Key:    views.AdminPolicyDialogList,
 	policy.MailAllowedDomains.Key:    views.AdminPolicyDialogList,
 	policy.MailAllowedProviders.Key:  views.AdminPolicyDialogList,
@@ -202,6 +204,10 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 		row.Value = adminPolicyListText(ctx, setting, resolved.Value)
 		return row, nil
 	}
+	if adminPolicySettings[setting.Key] == views.AdminPolicyDialogChoice {
+		row.Value = adminPolicyValueLabel(ctx, setting, resolved.Value)
+		return row, nil
+	}
 	switch setting {
 	case policy.MFARequired:
 		preview, err := h.auth.PreviewInstanceMFAPolicy(ctx, actor.UserID)
@@ -267,6 +273,26 @@ func (h *Handler) adminPolicyDialog(ctx context.Context, actor admin.Actor, sett
 		Title: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help),
 		CSRFToken: auth.CSRFToken(ctx, http.MethodPost, action),
 	}
+	if dialog.Kind == views.AdminPolicyDialogChoice {
+		detail, err := h.adminService().Policy(ctx, actor, policy.DefaultID)
+		if err != nil {
+			return nil, err
+		}
+		// The Default policy always has a value: the built-in one until
+		// it's changed.
+		raw, err := setting.Encode(setting.Default())
+		if err != nil {
+			return nil, err
+		}
+		dialog.Current, dialog.Version = string(raw), detail.Policy.Version
+		for _, stored := range detail.Values {
+			if _, err := setting.Decode(stored.JSON); stored.Key == setting.Key && err == nil {
+				dialog.Current = strings.TrimSpace(string(stored.JSON))
+			}
+		}
+		dialog.Choices = adminPolicyChoiceViews(ctx, setting)
+		return dialog, nil
+	}
 	switch setting {
 	case policy.MFARequired:
 		preview, err := h.auth.PreviewInstanceMFAPolicy(ctx, actor.UserID)
@@ -321,6 +347,10 @@ func (h *Handler) handleSetDefaultPolicySetting(w http.ResponseWriter, r *http.R
 		h.changeAdminPolicyList(w, r, actor, policy.DefaultID, setting)
 		return
 	}
+	if adminPolicySettings[setting.Key] == views.AdminPolicyDialogChoice {
+		h.setDefaultPolicyChoice(w, r, actor, setting)
+		return
+	}
 	switch setting {
 	case policy.MFARequired:
 		h.setDefaultPolicyTwoFactor(w, r, actor)
@@ -345,6 +375,41 @@ func (h *Handler) refuseDefaultPolicyChange(w http.ResponseWriter, r *http.Reque
 		edit(dialog)
 	}
 	h.renderDefaultPolicy(w, r, adminPolicyTabOf(setting), adminDefaultPolicyExtras{status: status, dialog: dialog, pageError: message, verify: verify})
+}
+
+// setDefaultPolicyChoice sets one of the Default policy's settings that
+// has a fixed set of choices, such as how long sessions last. A choice it
+// doesn't have is refused.
+func (h *Handler) setDefaultPolicyChoice(w http.ResponseWriter, r *http.Request, actor admin.Actor, setting *policy.Setting) {
+	ctx := r.Context()
+	value := strings.TrimSpace(r.PostFormValue("value"))
+	known := false
+	for _, choice := range adminPolicyChoices[setting.Key] {
+		known = known || choice.value == value
+	}
+	if !known {
+		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusBadRequest, i18n.T(ctx, "auth.admin.form_invalid"), false, nil)
+		return
+	}
+	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
+	_, err := h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, adminChoiceChanges(setting, value),
+		adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
+	if err == nil {
+		h.setAdminFlashSuccess(w, i18n.T(ctx, "admin.policies.setting_saved", "setting", i18n.T(ctx, setting.Label)))
+		redirectAdmin(w, r, views.AdminDefaultPolicyTabPath(adminPolicyTabOf(setting)))
+		return
+	}
+	switch admin.CodeOf(err) {
+	case admin.CodeForbidden:
+		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
+	case admin.CodeVerificationRequired:
+		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusForbidden, i18n.T(ctx, "admin.policies.verify"), true, nil)
+	case admin.CodeStale:
+		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusConflict, i18n.T(ctx, "admin.policies.error.stale"), false, nil)
+	default:
+		log.Printf("set the Default policy's %s: %v", setting.Key, err)
+		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusInternalServerError, i18n.T(ctx, "admin.groups.error.failed"), false, nil)
+	}
 }
 
 func (h *Handler) setDefaultPolicyTwoFactor(w http.ResponseWriter, r *http.Request, actor admin.Actor) {

@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/directory"
 )
@@ -82,7 +83,7 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 			keys = append(keys, setting.Key)
 		}
 	}
-	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.sign_in_methods mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.own_proxies" {
+	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.own_proxies" {
 		t.Fatalf("declared settings = %s", got)
 	}
 	empty := resolve(resolveInput{policies: []Policy{unsavedDefault()}, settings: Settings()})
@@ -90,6 +91,12 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 		strings.Join(empty.Strings(SignInMethods), " ") != "google microsoft oidc passkey password" ||
 		len(empty.Strings(MailAllowedServers)) != 0 || len(empty.Strings(MailAllowedDomains)) != 0 || len(empty.Strings(MailAllowedProviders)) != 0 {
 		t.Fatalf("with nothing set:\n%s", empty.describe())
+	}
+	// Sessions last 30 days, idle or not, as they did before policies.
+	for _, setting := range []*Setting{SessionIdleTimeout, SessionLifetime} {
+		if length, ok := SessionLength(empty.Get(setting).Value.(string)); !ok || length != 30*24*time.Hour {
+			t.Fatalf("%s with nothing set = %v", setting.Key, empty.Get(setting).Value)
+		}
 	}
 	if lookedUp, ok := Lookup("mail.own_proxies"); !ok || lookedUp != OwnProxies {
 		t.Fatal("Lookup didn't find a declared setting")

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 	"testing"
+	"time"
 )
 
 // On random policies, assignments and groups, the queries name exactly the
@@ -45,6 +46,11 @@ func TestTheQueriesAgreeWithTheResolver(t *testing.T) {
 			if value, ok := randomSignInMethods(r); ok {
 				exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)`, id, SignInMethods.Key, value)
 			}
+			for _, setting := range []*Setting{SessionIdleTimeout, SessionLifetime} {
+				if value, ok := randomSessionLength(r, setting); ok {
+					exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)`, id, setting.Key, value)
+				}
+			}
 			switch r.Intn(4) {
 			case 1:
 				exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES (?, ?, 'true', CURRENT_TIMESTAMP)`, id, MFARequired.Key)
@@ -66,8 +72,15 @@ func TestTheQueriesAgreeWithTheResolver(t *testing.T) {
 		}
 		// The Default policy's sign-in methods, maybe enforced.
 		if value, ok := randomSignInMethods(r); ok {
-			exec(`INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES (?, 'Default', 'default', 1, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, DefaultID)
+			exec(`INSERT OR IGNORE INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES (?, 'Default', 'default', 1, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, DefaultID)
 			exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, enforced, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`, DefaultID, SignInMethods.Key, value, r.Intn(2))
+		}
+		// The Default policy's session lengths, maybe enforced.
+		for _, setting := range []*Setting{SessionIdleTimeout, SessionLifetime} {
+			if value, ok := randomSessionLength(r, setting); ok {
+				exec(`INSERT OR IGNORE INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES (?, 'Default', 'default', 1, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, DefaultID)
+				exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, enforced, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`, DefaultID, setting.Key, value, r.Intn(2))
+			}
 		}
 		methods, methodsPolicy := map[string]string{}, map[string]string{}
 		rows, err := db.Read().Query(SignInMethodsSQL())
@@ -172,6 +185,15 @@ func TestTheQueriesAgreeWithTheResolver(t *testing.T) {
 					t.Fatalf("round %d, %s: sign-in methods by the queries %s and %s, by the resolver %s (%s)", round, person, oneMethods, methods[person], wantMethods, effective.describe())
 				}
 			}
+			idle, lifetime, err := SessionLengths(t.Context(), db.Read(), person)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantIdle, _ := SessionLength(effective.Get(SessionIdleTimeout).Value.(string))
+			wantLifetime, _ := SessionLength(effective.Get(SessionLifetime).Value.(string))
+			if idle != wantIdle || lifetime != wantLifetime {
+				t.Fatalf("round %d, %s: sessions last %v idle and %v in all by the query, %v and %v by the resolver (%s)", round, person, idle, lifetime, wantIdle, wantLifetime, effective.describe())
+			}
 			wantPolicy := resolvedMethods.Source.PolicyID
 			if resolvedMethods.Source.Kind == SourceDefault {
 				wantPolicy = DefaultID
@@ -194,4 +216,43 @@ func randomSignInMethods(r *rand.Rand) (string, bool) {
 	}
 	subsets := SignInMethods.Subsets()
 	return subsets[r.Intn(len(subsets))], true
+}
+
+// randomSessionLength is a stored session length for setting, or one that
+// doesn't check, or none.
+func randomSessionLength(r *rand.Rand, setting *Setting) (string, bool) {
+	switch r.Intn(4) {
+	case 0:
+		return "", false
+	case 1:
+		return []string{`"2w"`, `30`, `"0d"`}[r.Intn(3)], true
+	}
+	return `"` + setting.Options[r.Intn(len(setting.Options))] + `"`, true
+}
+
+// Someone no policy reaches keeps today's 30 days, and the lengths read
+// as they say.
+func TestSessionLengths(t *testing.T) {
+	db := newStore(t)
+	idle, lifetime, err := SessionLengths(t.Context(), db.Read(), "u-nobody")
+	if err != nil || idle != 30*24*time.Hour || lifetime != 30*24*time.Hour {
+		t.Fatalf("SessionLengths(nobody) = %v, %v, %v", idle, lifetime, err)
+	}
+	for choice, want := range map[string]time.Duration{"15m": 15 * time.Minute, "8h": 8 * time.Hour, "90d": 90 * 24 * time.Hour} {
+		if got, ok := SessionLength(choice); !ok || got != want {
+			t.Errorf("SessionLength(%q) = %v, %v", choice, got, ok)
+		}
+	}
+	for _, choice := range []string{"", "d", "0d", "-1h", "2w", "1.5h", "h1"} {
+		if got, ok := SessionLength(choice); ok {
+			t.Errorf("SessionLength(%q) = %v", choice, got)
+		}
+	}
+	for _, setting := range []*Setting{SessionIdleTimeout, SessionLifetime} {
+		for _, option := range setting.Options {
+			if _, ok := SessionLength(option); !ok {
+				t.Errorf("%s's choice %q isn't a length", setting.Key, option)
+			}
+		}
+	}
 }

@@ -176,6 +176,10 @@ func (m *Manager) completePasswordLogin(ctx context.Context, candidate *password
 		if err != nil {
 			return nil, fmt.Errorf("generate password session token: %w", err)
 		}
+		idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, m.db.Read(), candidate.userID, now)
+		if err != nil {
+			return nil, err
+		}
 		session = &Session{
 			ID:                   id,
 			UserID:               candidate.userID,
@@ -185,14 +189,11 @@ func (m *Manager) completePasswordLogin(ctx context.Context, candidate *password
 			UserAgent:            userAgent,
 			AuthenticatedAt:      now,
 			LastUsedAt:           now,
-			IdleExpiresAt:        now.Add(sessionIdleLifetime),
-			AbsoluteExpiresAt:    now.Add(sessionAbsoluteLifetime),
+			IdleExpiresAt:        idleExpiresAt,
+			AbsoluteExpiresAt:    absoluteExpiresAt,
 			StepUpAt:             &now,
 			StepUpMethod:         AuthenticationMethodPassword,
 			CreatedAt:            now,
-		}
-		if session.IdleExpiresAt.After(session.AbsoluteExpiresAt) {
-			session.IdleExpiresAt = session.AbsoluteExpiresAt
 		}
 	}
 

@@ -519,9 +519,7 @@ templ adminNamedPolicySettingDialog(d AdminNamedPolicySettingDialog, verifying b
 					<fieldset class="space-y-2" data-admin-mfa-choice?={ d.TwoFactor }>
 						<legend class="sr-only">{ d.Title }</legend>
 						@adminPolicyChoice("admin-policy-value-unset", "", i18n.T(ctx, "admin.policies.not_set"), i18n.T(ctx, "admin.policies.not_set_detail"), d.Current == "")
-						for _, choice := range d.Choices {
-							@adminPolicyChoice("admin-policy-value-"+choice.Value, choice.Value, choice.Label, choice.Detail, d.Current == choice.Value)
-						}
+						@adminPolicyChoiceList(d.Choices, d.Current)
 					</fieldset>
 				}
 				if d.TwoFactor {

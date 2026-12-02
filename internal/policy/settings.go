@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -66,6 +67,46 @@ var SignInMethods = Subset(Spec{
 	Key: "auth.sign_in_methods", Category: CategorySignIn, Kind: KindSecurity,
 	Label: "admin.policy.setting.sign_in_methods", Help: "admin.policy.setting.sign_in_methods.help",
 }, SignInPassword, SignInPasskey, SignInGoogle, SignInMicrosoft, SignInOIDC)
+
+// SessionIdleTimeout signs people out after this long without using Gofer.
+// Each use moves the end later, as far as SessionLifetime allows, so a new
+// value applies to a session from its next use. It applies to
+// administrators too.
+var SessionIdleTimeout = Enum(Spec{
+	Key: "auth.session_idle_timeout", Category: CategorySignIn, Kind: KindSecurity,
+	Label: "admin.policy.setting.session_idle_timeout", Help: "admin.policy.setting.session_idle_timeout.help",
+}, "30d", "15m", "30m", "1h", "4h", "8h", "1d", "7d", "30d", "90d")
+
+// SessionLifetime signs people out this long after they sign in, however
+// much they use Gofer. A session keeps the length it started with, so a
+// new value applies from people's next sign-in. It applies to
+// administrators too.
+var SessionLifetime = Enum(Spec{
+	Key: "auth.session_lifetime", Category: CategorySignIn, Kind: KindSecurity,
+	Label: "admin.policy.setting.session_lifetime", Help: "admin.policy.setting.session_lifetime.help",
+}, "30d", "1h", "4h", "8h", "12h", "1d", "7d", "14d", "30d", "90d")
+
+// SessionLength is how long a SessionIdleTimeout or SessionLifetime choice
+// lasts: a number of minutes (m), hours (h) or days (d). ok is false for
+// anything else.
+func SessionLength(choice string) (length time.Duration, ok bool) {
+	if len(choice) < 2 {
+		return 0, false
+	}
+	count, err := strconv.Atoi(choice[:len(choice)-1])
+	if err != nil || count <= 0 {
+		return 0, false
+	}
+	switch choice[len(choice)-1] {
+	case 'm':
+		return time.Duration(count) * time.Minute, true
+	case 'h':
+		return time.Duration(count) * time.Hour, true
+	case 'd':
+		return time.Duration(count) * 24 * time.Hour, true
+	}
+	return 0, false
+}
 
 // SecurityRetentionDays is how long sign-in and security events are kept
 // (auth_system_state.auth_event_retention_days).

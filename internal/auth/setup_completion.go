@@ -175,10 +175,9 @@ func (m *Manager) CompleteSetup(ctx context.Context, options CompleteSetupOption
 		); err != nil {
 			return err
 		}
-		idleExpiresAt := now.Add(sessionIdleLifetime)
-		absoluteExpiresAt := now.Add(sessionAbsoluteLifetime)
-		if idleExpiresAt.After(absoluteExpiresAt) {
-			idleExpiresAt = absoluteExpiresAt
+		idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, tx, ownerID, now)
+		if err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO sessions (

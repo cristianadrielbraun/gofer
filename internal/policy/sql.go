@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Some checks need one on/off setting's value for many people at once, or
@@ -113,32 +114,91 @@ func OwnProxyOwners(ctx context.Context, q Querier) (map[string]bool, error) {
 	return owners, rows.Err()
 }
 
-// Sign-in methods: the value the resolver gives someone, in a query, so a
-// sign-in reads it inside its own transaction and the Users page for
-// everyone at once. As the resolver's rule: the Default policy's value
-// when it's enforced, then the first named policy that reaches them and
-// sets it, then the Default policy's, then every method. Values are
-// matched as they're stored (Setting.Encode).
-func signInMethodsSQL(forUser bool) string {
-	values := SignInMethods.Subsets()
+// resolvedSQL is the value the resolver gives people for setting, in a
+// query, so a sign-in reads it inside its own transaction and the Users
+// page for everyone at once. As the resolver's rule: the Default policy's
+// value when it's enforced, then the first named policy that reaches them
+// and sets it, then the Default policy's, then the built-in default. Only
+// values, which are matched as they're stored (Setting.Encode), count.
+//
+// For everyone, it selects (user_id, value_json, policy_id), where
+// policy_id is DefaultID for the Default policy and empty when no policy
+// sets it. forUser selects one value_json, for the person given twice as
+// the query's arguments.
+func resolvedSQL(setting *Setting, values []string, forUser bool) string {
 	quoted := make([]string, len(values))
 	for i, value := range values {
-		quoted[i] = "'" + value + "'"
+		quoted[i] = "'" + strings.ReplaceAll(value, "'", "''") + "'"
 	}
 	fromDefault := func(column, enforced string) string {
-		return `(SELECT d.` + column + ` FROM policy_values d WHERE d.policy_id = '` + DefaultID + `' AND d.setting_key = '` + SignInMethods.Key + `'` +
+		return `(SELECT d.` + column + ` FROM policy_values d WHERE d.policy_id = '` + DefaultID + `' AND d.setting_key = '` + setting.Key + `'` +
 			enforced + ` AND d.value_json IN (` + strings.Join(quoted, ", ") + `))`
 	}
-	builtin := "'" + values[len(values)-1] + "'"
+	raw, err := setting.Encode(setting.Default())
+	if err != nil {
+		panic(fmt.Sprintf("policy: %s's default doesn't encode: %v", setting.Key, err))
+	}
+	builtin := "'" + strings.ReplaceAll(string(raw), "'", "''") + "'"
 	if forUser {
 		return `SELECT COALESCE(` + fromDefault("value_json", " AND d.enforced = 1") +
-			`, (SELECT named.value_json FROM (` + namedValuesSQL(SignInMethods, values, true) + `) named), ` +
+			`, (SELECT named.value_json FROM (` + namedValuesSQL(setting, values, true) + `) named), ` +
 			fromDefault("value_json", "") + `, ` + builtin + `)`
 	}
 	return `SELECT u.id AS user_id,
 		COALESCE(` + fromDefault("value_json", " AND d.enforced = 1") + `, named.value_json, ` + fromDefault("value_json", "") + `, ` + builtin + `) AS value_json,
 		COALESCE(` + fromDefault("policy_id", " AND d.enforced = 1") + `, named.policy_id, ` + fromDefault("policy_id", "") + `, '') AS policy_id
-		FROM users u LEFT JOIN (` + namedValuesSQL(SignInMethods, values, false) + `) named ON named.user_id = u.id`
+		FROM users u LEFT JOIN (` + namedValuesSQL(setting, values, false) + `) named ON named.user_id = u.id`
+}
+
+// signInMethodsSQL is resolvedSQL for the sign-in methods.
+func signInMethodsSQL(forUser bool) string {
+	return resolvedSQL(SignInMethods, SignInMethods.Subsets(), forUser)
+}
+
+// storedOptions are an enum setting's choices as they're stored.
+func storedOptions(setting *Setting) []string {
+	stored := make([]string, len(setting.Options))
+	for i, option := range setting.Options {
+		raw, err := json.Marshal(option)
+		if err != nil {
+			panic(fmt.Sprintf("policy: %s's choice %q doesn't encode: %v", setting.Key, option, err))
+		}
+		stored[i] = string(raw)
+	}
+	return stored
+}
+
+// sessionLengthsSQL selects the person's idle timeout and session lifetime
+// as stored, for the person given four times as the query's arguments.
+var sessionLengthsSQL = `SELECT (` + resolvedSQL(SessionIdleTimeout, storedOptions(SessionIdleTimeout), true) + `), (` +
+	resolvedSQL(SessionLifetime, storedOptions(SessionLifetime), true) + `)`
+
+// SessionLengths are how long the person's sessions last, as their
+// policies say (SessionIdleTimeout, SessionLifetime): idle without use,
+// and in all since they signed in. They're read with q, inside the
+// caller's transaction when it has one. Someone no policy reaches, or
+// unknown, has the built-in lengths.
+func SessionLengths(ctx context.Context, q Querier, userID string) (idle, lifetime time.Duration, err error) {
+	var idleRaw, lifetimeRaw string
+	if err := q.QueryRowContext(ctx, sessionLengthsSQL, userID, userID, userID, userID).Scan(&idleRaw, &lifetimeRaw); err != nil {
+		return 0, 0, fmt.Errorf("read how long someone's sessions last: %w", err)
+	}
+	for _, read := range []struct {
+		setting *Setting
+		raw     string
+		into    *time.Duration
+	}{{SessionIdleTimeout, idleRaw, &idle}, {SessionLifetime, lifetimeRaw, &lifetime}} {
+		value, err := read.setting.Decode(json.RawMessage(read.raw))
+		if err != nil {
+			return 0, 0, err
+		}
+		length, ok := SessionLength(value.(string))
+		if !ok {
+			return 0, 0, fmt.Errorf("%s: %q isn't a length", read.setting.Key, value)
+		}
+		*read.into = length
+	}
+	return idle, lifetime, nil
 }
 
 // SignInMethodsSQL selects (user_id, value_json, policy_id) for every

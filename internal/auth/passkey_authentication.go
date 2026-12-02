@@ -388,15 +388,16 @@ func (m *Manager) completePasskeyLogin(ctx context.Context, challenge *PreAuthCh
 	if err != nil {
 		return nil, err
 	}
+	idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, m.db.Read(), user.UserID, now)
+	if err != nil {
+		return nil, err
+	}
 	session := &Session{
 		ID: sessionID, UserID: user.UserID, Token: sessionToken, AuthVersion: user.AuthVersion,
 		AuthenticationMethod: AuthenticationMethodPasskey, AssuranceLevel: AssuranceLevelPhishingResistant,
 		UserAgent: userAgent, AuthenticatedAt: now, LastUsedAt: now,
-		IdleExpiresAt: now.Add(sessionIdleLifetime), AbsoluteExpiresAt: now.Add(sessionAbsoluteLifetime),
+		IdleExpiresAt: idleExpiresAt, AbsoluteExpiresAt: absoluteExpiresAt,
 		StepUpAt: &now, StepUpMethod: AuthenticationMethodPasskey, CreatedAt: now,
-	}
-	if session.IdleExpiresAt.After(session.AbsoluteExpiresAt) {
-		session.IdleExpiresAt = session.AbsoluteExpiresAt
 	}
 	policy, err := m.loadAuthenticationPolicy(ctx, m.db.Read(), user.UserID, user.AuthVersion)
 	if err != nil {
