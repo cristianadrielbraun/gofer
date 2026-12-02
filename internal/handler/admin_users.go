@@ -265,6 +265,9 @@ func (h *Handler) handleAdminUserActionDialog(action views.AdminUserAction) http
 			redirectAdmin(w, r, adminUsersPath)
 			return
 		}
+		if action == views.AdminUserActionCredentialReset {
+			user.Reset = h.adminResetWays(r.Context(), user.ID)
+		}
 		dialog := views.AdminUserDialog{
 			Action: action, User: user,
 			CSRFToken:      auth.CSRFToken(r.Context(), http.MethodPost, user.Path(action)),
@@ -293,6 +296,18 @@ func (h *Handler) handleAdminUserActionDialog(action views.AdminUserAction) http
 		state.data.Dialog = &dialog
 		h.writeAdminUsersPage(w, r, http.StatusOK, state, user.Path(action), false, "")
 	}
+}
+
+// adminResetWays is what a reset token can set up for userID, for the
+// pages that offer or show one. When it can't be read, they say nothing
+// more than they would for a password.
+func (h *Handler) adminResetWays(ctx context.Context, userID string) views.AdminResetWays {
+	ways, err := h.auth.CredentialResetWays(ctx, userID)
+	if err != nil {
+		log.Printf("load what a reset can set up for %q: %v", userID, err)
+		return views.AdminResetWays{}
+	}
+	return views.AdminResetWays{PasswordLeftOut: ways.PasswordLeftOut, Google: ways.Google}
 }
 
 // adminUserAt finds the person whose address for action is path.
@@ -565,6 +580,7 @@ func (h *Handler) handleIssueAdminUserCredentialReset(w http.ResponseWriter, r *
 		Administrator: administrator, Username: target.Username,
 		RedemptionURL: strings.TrimRight(h.auth.Config().BaseURL, "/") + path,
 		Token:         token.Token, ExpiresAt: token.ExpiresAt,
+		Ways: h.adminResetWays(r.Context(), target.ID),
 	}
 	// Issued from the person's page, the token shows there.
 	if userID, tab, list, ok := adminUserPageFrom(r.PostFormValue("list")); ok {

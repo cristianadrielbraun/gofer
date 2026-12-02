@@ -20,6 +20,14 @@ type CredentialRedemptionData struct {
 	// Administrator is the administrator reset page: its own address,
 	// words and way back.
 	Administrator bool
+	// GoogleLoginAvailable offers webmail users linking Google instead of
+	// setting a password, when this server offers Google sign-in.
+	GoogleLoginAvailable bool
+}
+
+// credentialRedemptionGoogle says whether the reset page offers Google.
+func credentialRedemptionGoogle(data CredentialRedemptionData) bool {
+	return data.GoogleLoginAvailable && !data.Administrator
 }
 
 templ InvitationEnrollmentPage(data InvitationEnrollmentData) {
@@ -170,6 +178,9 @@ templ CredentialRedemptionPage(data CredentialRedemptionData) {
 						if data.Administrator {
 							<h1 class="mt-6 text-2xl font-semibold">{ i18n.T(ctx, "signin.reset_admin.title") }</h1>
 							<p class="mt-2 text-sm text-muted-foreground">{ i18n.T(ctx, "signin.reset_admin.description") }</p>
+						} else if credentialRedemptionGoogle(data) {
+							<h1 class="mt-6 text-2xl font-semibold">{ i18n.T(ctx, "signin.redeem.title_any") }</h1>
+							<p class="mt-2 text-sm text-muted-foreground">{ i18n.T(ctx, "signin.redeem.description") }</p>
 						} else {
 							<h1 class="mt-6 text-2xl font-semibold">{ i18n.T(ctx, "signin.redeem.title") }</h1>
 							<p class="mt-2 text-sm text-muted-foreground">{ i18n.T(ctx, "signin.redeem.description") }</p>
@@ -230,6 +241,21 @@ templ CredentialRedemptionPage(data CredentialRedemptionData) {
 						@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
 							{ i18n.T(ctx, "signin.redeem.submit") }
 						}
+						if credentialRedemptionGoogle(data) {
+							<div class="relative py-1" aria-hidden="true">
+								<div class="absolute inset-0 flex items-center"><div class="w-full border-t border-border"></div></div>
+								<div class="relative flex justify-center"><span class="bg-background px-3 text-xs uppercase tracking-wide text-muted-foreground">{ i18n.T(ctx, "signin.or") }</span></div>
+							</div>
+							@button.Button(button.Props{
+								Type: button.TypeSubmit, Variant: button.VariantOutline, FullWidth: true,
+								Attributes: templ.Attributes{"formaction": "/account/redeem/google", "formnovalidate": true, "data-redeem-google": true},
+							}) {
+								{ i18n.T(ctx, "signin.redeem.with_google") }
+							}
+							<p class="text-xs leading-relaxed text-muted-foreground">
+								{ i18n.T(ctx, "signin.redeem.google_note") }
+							</p>
+						}
 					</form>
 					<p class="mt-6 text-center text-xs text-muted-foreground">{ i18n.T(ctx, "signin.redeem.note") }</p>
 					<div class="mt-4">
@@ -273,8 +299,14 @@ templ AdministratorResetCompletePage() {
 	@passwordTokenCompletePage(i18n.T(ctx, "signin.redeem.done_title"), i18n.T(ctx, "signin.reset_admin.done"), "/admin/login", i18n.T(ctx, "signin.enroll_admin.sign_in"))
 }
 
-templ CredentialRedemptionCompletePage() {
-	@passwordTokenCompletePage(i18n.T(ctx, "signin.redeem.done_title"), i18n.T(ctx, "signin.redeem.done"), "/login", i18n.T(ctx, "signin.back"))
+// CredentialRedemptionCompletePage is the done page after a reset: one that
+// set a new password, or one that linked Google when google is true.
+templ CredentialRedemptionCompletePage(google bool) {
+	if google {
+		@passwordTokenCompletePage(i18n.T(ctx, "signin.redeem.done_google_title"), i18n.T(ctx, "signin.redeem.done_google"), "/login", i18n.T(ctx, "signin.back"))
+	} else {
+		@passwordTokenCompletePage(i18n.T(ctx, "signin.redeem.done_title"), i18n.T(ctx, "signin.redeem.done"), "/login", i18n.T(ctx, "signin.back"))
+	}
 }
 
 templ passwordTokenCompletePage(title, message, signIn, signInLabel string) {

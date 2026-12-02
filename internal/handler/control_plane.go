@@ -60,6 +60,7 @@ func (h *Handler) RegisterAuthenticationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+auth.AdminResetPath+"/complete", h.handleAdministratorResetComplete)
 	mux.HandleFunc("GET /account/redeem", h.handleCredentialRedemption)
 	mux.HandleFunc("POST /account/redeem", h.handleCredentialRedemptionSubmit)
+	mux.HandleFunc("POST "+credentialRedemptionGooglePath, h.handleCredentialRedemptionGoogle)
 	mux.HandleFunc("GET /account/redeem/complete", h.handleCredentialRedemptionComplete)
 	mux.HandleFunc("GET /account/recover", h.handlePasswordResetRequest)
 	mux.HandleFunc("POST /account/recover", h.handlePasswordResetRequestSubmit)

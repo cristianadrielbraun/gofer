@@ -53,6 +53,9 @@ type AdminUserData struct {
 	CantSignIn       bool
 	SignInPolicyID   string
 	SignInPolicyName string
+	// Reset is what a reset token can set up for them, where a page or
+	// dialog that offers one says so.
+	Reset AdminResetWays
 	DeletionPending          bool
 	PasswordResetRequestedAt *time.Time
 	InvitationState          string
@@ -140,6 +143,36 @@ type AdminUserCredentialResetData struct {
 	RedemptionURL string
 	Token         string
 	ExpiresAt     time.Time
+	// Ways are what a mail user's token can set up.
+	Ways AdminResetWays
+}
+
+// AdminResetWays are what a mail user's reset token can set up. The zero
+// value is a password only.
+type AdminResetWays struct {
+	// PasswordLeftOut: their policies leave out passwords.
+	PasswordLeftOut bool
+	// Google: the token can link their Google account instead.
+	Google bool
+}
+
+// None says the token couldn't set up anything their policies allow.
+func (ways AdminResetWays) None() bool {
+	return ways.PasswordLeftOut && !ways.Google
+}
+
+// adminResetWaysText says what a mail user's reset token can set up, when
+// it isn't just a password.
+func adminResetWaysText(ctx context.Context, ways AdminResetWays) string {
+	switch {
+	case ways.None():
+		return i18n.T(ctx, "admin.reset.ways_none")
+	case ways.PasswordLeftOut:
+		return i18n.T(ctx, "admin.reset.ways_google")
+	case ways.Google:
+		return i18n.T(ctx, "admin.reset.ways_both")
+	}
+	return ""
 }
 
 // AdminUserAction is one thing the Users page can do to a person.
@@ -353,7 +386,15 @@ func adminUserCredentialResetCopyText(ctx context.Context, data *AdminUserCreden
 	if data == nil {
 		return ""
 	}
-	return adminResetText(ctx, data.Administrator, "copy_text", "username", data.Username, "url", data.RedemptionURL, "token", data.Token, "expires", adminDateTimeZone(ctx, data.ExpiresAt))
+	key := "copy_text"
+	switch {
+	case data.Administrator || !data.Ways.Google:
+	case data.Ways.PasswordLeftOut:
+		key = "copy_text_google_only"
+	default:
+		key = "copy_text_google"
+	}
+	return adminResetText(ctx, data.Administrator, key, "username", data.Username, "url", data.RedemptionURL, "token", data.Token, "expires", adminDateTimeZone(ctx, data.ExpiresAt))
 }
 
 func adminUserInvitationStateLabel(ctx context.Context, state string) string {
@@ -1044,6 +1085,9 @@ templ adminUserCredentialResetDialog(user AdminUserData, csrfToken string) {
 					{ adminResetText(ctx, user.administrator(), "detail") }
 				}
 			}
+			if line := adminResetWaysText(ctx, user.Reset); line != "" && !user.administrator() {
+				<p class="text-sm text-muted-foreground" data-admin-reset-ways>{ line }</p>
+			}
 			<form method="post" action={ user.CredentialResetPath } data-step-up>
 				<input type="hidden" name="_csrf" value={ csrfToken }/>
 				if user.ListPath != "" {
@@ -1055,8 +1099,10 @@ templ adminUserCredentialResetDialog(user AdminUserData, csrfToken string) {
 							{ i18n.T(ctx, "common.cancel") }
 						}
 					}
-					@button.Button(button.Props{Type: button.TypeSubmit}) {
-						{ adminResetText(ctx, user.administrator(), "submit") }
+					if user.administrator() || !user.Reset.None() {
+						@button.Button(button.Props{Type: button.TypeSubmit}) {
+							{ adminResetText(ctx, user.administrator(), "submit") }
+						}
 					}
 				}
 			</form>

@@ -149,6 +149,9 @@ func (h *Handler) renderAdminUserPage(w http.ResponseWriter, r *http.Request, us
 	row := adminUsersViewData([]auth.AdministratorUserSummary{detail.AdministratorUserSummary}, user.ID, policy.MFA).Users[0]
 	// A change made from the page comes back to it.
 	row.ListPath = pagePath
+	if row.CantSignIn && row.CredentialResetPath != "" {
+		row.Reset = h.adminResetWays(ctx, row.ID)
+	}
 	data := views.AdminUserPageData{
 		User: row, Tab: tab, ListPath: list,
 		Dialog: extras.dialog, Invitation: extras.invitation, CredentialReset: extras.credentialReset, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn,
