@@ -16,7 +16,7 @@ func (c *Config) Middleware(next http.Handler) http.Handler {
 		setSecurityHeaders(w)
 		r = c.withClientAddress(r)
 
-		if !c.trustsHost(r.Host) {
+		if !c.trustsHost(r.Host) && !(c.isOutlookWebhook(r.URL.Path) && c.trustsOutlookWebhookHost(r.Host)) {
 			requestBlocked(w, r, "httpguard.untrusted_host", http.StatusMisdirectedRequest)
 			return
 		}
