@@ -110,7 +110,7 @@ func TestLabelsDialogMarksLabelsOnAllSomeOrNoneOfTheEmails(t *testing.T) {
 	}
 	flagRequest("/api/messages/unlabel", h.handleUnlabelMessages)
 	info, err = db.GetMessageMutationInfoInFolder(ctx, ids[1], "acc_inbox")
-	if err != nil || info.FlagColor != 0 || info.IsStarred {
+	if err != nil || info.FlagColor != 0 || !info.IsStarred {
 		t.Fatalf("removing Blue = %+v (%v)", info, err)
 	}
 	labels, err := db.GetMessageLabels(ctx, []int64{ids[1]})

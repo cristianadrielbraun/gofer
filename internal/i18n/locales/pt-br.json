@@ -4160,7 +4160,7 @@
   "mail.flag_color.choose": "Escolha uma cor do sinalizador.",
   "mail.flag_color.gray": "Cinza",
   "mail.flag_color.green": "Verde",
-  "mail.flag_color.hint": "Definir uma cor também marca a mensagem com uma estrela. Remover a cor também remove a estrela.",
+  "mail.flag_color.hint": "Definir uma cor também marca a mensagem com uma estrela. Remover a cor mantém a estrela.",
   "mail.flag_color.orange": "Laranja",
   "mail.flag_color.purple": "Roxo",
   "mail.flag_color.remove": "Remover cor do sinalizador",

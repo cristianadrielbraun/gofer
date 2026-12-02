@@ -118,6 +118,10 @@ func TestFlagColorStoreKeepsUnrelatedFlagsAndRejectsAnOldUIDEpoch(t *testing.T) 
 		}
 	}
 	assertFlags(append(keep, goimap.FlagFlagged, "$MailFlagBit2"), []goimap.Flag{"$MailFlagBit0", "$MailFlagBit1"})
+	if err := client.StoreFlagColorBatchIfUIDValidity(ctx, "INBOX", uids, true, 0, validity); err != nil {
+		t.Fatal(err)
+	}
+	assertFlags(append(keep, goimap.FlagFlagged), []goimap.Flag{"$MailFlagBit0", "$MailFlagBit1", "$MailFlagBit2"})
 	if err := client.StoreFlagColorBatchIfUIDValidity(ctx, "INBOX", uids, false, 0, validity); err != nil {
 		t.Fatal(err)
 	}

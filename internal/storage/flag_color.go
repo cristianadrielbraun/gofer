@@ -75,7 +75,8 @@ func (m MessageMutation) FlagBitsTarget() (int, bool) {
 // existing star action, which reaches all copies of a message.
 func (m MessageMutation) IsScopedFlagColor() bool {
 	return m.Kind == MessageMutationStarred &&
-		(m.TargetFlagColor.Valid() || (!m.TargetValue && m.TargetFlagColor == MessageMutationResetFlagColor))
+		(m.TargetFlagColor.Valid() || (m.TargetFlagColor == MessageMutationResetFlagColor &&
+			(!m.TargetValue || m.ProviderType == MessageMutationProviderIMAP || m.TargetFlagCopy != "")))
 }
 
 // flagColorSQL reads the visible color for the folder row used by the caller.
@@ -169,7 +170,7 @@ func (db *DB) RetiredFlagLabelReference(ctx context.Context, owner, account, nam
 }
 
 // SetMessageFlagColorForUser applies or removes one managed color on the
-// selected copies. Removing a color that is no longer active leaves it alone.
+// selected copies. Removing the active color keeps the star.
 func (db *DB) SetMessageFlagColorForUser(ctx context.Context, owner string, infos []ThreadMessageMutationInfo, color keywords.FlagColor, add bool) error {
 	if owner == "" || len(infos) == 0 || !color.Valid() {
 		return fmt.Errorf("invalid flag color action")
@@ -223,14 +224,14 @@ func (db *DB) SetMessageFlagColorForUser(ctx context.Context, owner string, info
 				return err
 			}
 		}
-		if err := queueMessageStateTx(ctx, tx, info.AccountID, info.MessageID, folderID, info.AccountProvider, MessageMutationStarred, add, target, targetCopy, epoch); err != nil {
+		if err := queueMessageStateTx(ctx, tx, info.AccountID, info.MessageID, folderID, info.AccountProvider, MessageMutationStarred, true, target, targetCopy, epoch); err != nil {
 			return err
 		}
-		query := `UPDATE message_folder_state SET is_starred = ? WHERE message_id = ? AND is_deleted = 0 AND `
-		args := []any{add, info.MessageID, info.FolderID}
+		query := `UPDATE message_folder_state SET is_starred = 1 WHERE message_id = ? AND is_deleted = 0 AND `
+		args := []any{info.MessageID, info.FolderID}
 		if info.AccountProvider == MessageMutationProviderJMAP {
 			query += providerCopyIDSQL("message_folder_state") + ` = ?`
-			args[2] = remoteID
+			args[1] = remoteID
 		} else {
 			query += `folder_id = ?`
 		}

@@ -9154,7 +9154,7 @@ html.dark:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:no
   background: var(--mail-flag-color);
 }
 
-[data-mail-flag-color="orange"] { --mail-flag-color: var(--color-orange-500); }
+[data-mail-flag-color="orange"] { --mail-flag-color: #e87900; }
 [data-mail-flag-color="yellow"] { --mail-flag-color: var(--color-yellow-500); }
 [data-mail-flag-color="green"] { --mail-flag-color: var(--color-green-500); }
 [data-mail-flag-color="blue"] { --mail-flag-color: var(--color-blue-500); }
@@ -9163,7 +9163,7 @@ html.dark:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:no
 
 .mail-flag-mark {
   display: inline-flex;
-  color: color-mix(in srgb, var(--mail-flag-color) 85%, var(--foreground));
+  color: var(--mail-flag-color);
 }
 
 .mail-flag-mark > svg {

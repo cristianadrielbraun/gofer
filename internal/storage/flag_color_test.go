@@ -92,26 +92,30 @@ func TestIMAPFlagColorsFollowTheSelectedCopyAndPendingIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	clear := claim()
-	if bits, exact := clear.FlagBitsTarget(); !exact || bits != 0 || clear.TargetValue {
-		t.Fatalf("unflag did not clear every bit: %+v", clear)
-	}
-	assertCopy("inbox", false, 0)
-	assertCopy("junk", true, keywords.FlagColorOrange)
-	if err := db.SetMessageStarredAndQueueForUser(ctx, 1, true, "alice"); err != nil {
-		t.Fatal(err)
+	if bits, exact := clear.FlagBitsTarget(); !exact || bits != 0 || !clear.TargetValue || !clear.IsScopedFlagColor() {
+		t.Fatalf("removing color must clear every bit and keep the star on this copy: %+v", clear)
 	}
 	assertCopy("inbox", true, 0)
 	assertCopy("junk", true, keywords.FlagColorOrange)
-	plain := claim()
-	if plain.ID == clear.ID || plain.TargetFlagColor != MessageMutationResetFlagColor || !plain.TargetValue {
-		t.Fatalf("plain star did not supersede an in-flight clear: %+v", plain)
+	if err := db.SetMessageFlagColorForUser(ctx, "alice", []ThreadMessageMutationInfo{info}, keywords.FlagColorBlue, true); err != nil {
+		t.Fatal(err)
+	}
+	assertCopy("inbox", true, keywords.FlagColorBlue)
+	assertCopy("junk", true, keywords.FlagColorOrange)
+	recolor := claim()
+	if recolor.ID == clear.ID || recolor.TargetFlagColor != keywords.FlagColorBlue || !recolor.TargetValue {
+		t.Fatalf("new color did not supersede an in-flight clear: %+v", recolor)
 	}
 	if err := db.CompleteMessageMutation(ctx, clear.ID); err != nil {
 		t.Fatal(err)
 	}
-	if current, err := db.GetMessageMutationInternal(ctx, plain.ID); err != nil || current.Status != MessageMutationProcessing {
+	if current, err := db.GetMessageMutationInternal(ctx, recolor.ID); err != nil || current.Status != MessageMutationProcessing {
 		t.Fatalf("old completion consumed newer intent: %+v (%v)", current, err)
 	}
+	if err := db.SetMessageStarredAndQueueForUser(ctx, 1, false, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	assertCopy("inbox", false, 0)
 }
 
 func TestJMAPFlagColorUsesExactFetchedEmailIDAndTypedFilters(t *testing.T) {
@@ -206,7 +210,7 @@ func TestFlagColorEditNeverFollowsAnInvalidatedIMAPUID(t *testing.T) {
 	}
 }
 
-func TestFlagColorRuleCanRemoveColorThenSetAnOrdinaryStar(t *testing.T) {
+func TestFlagColorRuleKeepsAnOrdinaryStarWhenRemovingColor(t *testing.T) {
 	db, _ := seedUserLabelTest(t, "imap")
 	ctx := t.Context()
 	if _, err := db.BatchUpdateFlags(ctx, "inbox", []FlagUpdate{{UID: 2, IsStarred: true, KeywordSnapshot: []string{"$MailFlagBit2"}}}); err != nil {
@@ -217,7 +221,6 @@ func TestFlagColorRuleCanRemoveColorThenSetAnOrdinaryStar(t *testing.T) {
 		Conditions: []models.MailRuleCondition{{Field: models.MailRuleFieldFlagColor, Operator: models.MailRuleOpIs, Value: "blue"}},
 		Actions: []models.MailRuleAction{
 			{Kind: models.MailRuleActionRemoveFlagColor, FlagColor: "blue"},
-			{Kind: models.MailRuleActionStar},
 		},
 	}, nil)
 	if err != nil {

@@ -4160,7 +4160,7 @@
   "mail.flag_color.choose": "Choose a flag color.",
   "mail.flag_color.gray": "Gray",
   "mail.flag_color.green": "Green",
-  "mail.flag_color.hint": "Setting a color also stars the message. Removing its color clears the star.",
+  "mail.flag_color.hint": "Setting a color also stars the message. Removing the color keeps the star.",
   "mail.flag_color.orange": "Orange",
   "mail.flag_color.purple": "Purple",
   "mail.flag_color.remove": "Remove flag color",

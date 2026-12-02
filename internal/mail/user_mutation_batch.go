@@ -101,7 +101,7 @@ func (s *UserIMAP) applyMutationBatch(ctx context.Context, scope *userIMAPScope,
 		emails := make([]JMAPBatchEmail, len(groupedInfos))
 		for i, info := range groupedInfos {
 			emails[i] = JMAPBatchEmail{EmailID: info.RemoteMessageID, FolderCopyIDs: info.FolderCopyIDs}
-			if lead.IsScopedFlagColor() {
+			if grouped[i].IsScopedFlagColor() {
 				emails[i].FolderCopyIDs = nil
 			}
 		}
@@ -110,7 +110,7 @@ func (s *UserIMAP) applyMutationBatch(ctx context.Context, scope *userIMAPScope,
 		groupFailures, jmapGone, sendErr = ApplyJMAPBatch(ctx, scope.config, scope.password, lead, emails)
 		if sendErr != nil {
 			groupFailures = sameError(len(grouped), sendErr)
-		} else if deleting || lead.IsScopedFlagColor() {
+		} else {
 			gone = jmapGone
 		}
 	case storage.MessageMutationProviderGmail, storage.MessageMutationProviderOutlook:

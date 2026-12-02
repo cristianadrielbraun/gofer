@@ -4160,7 +4160,7 @@
   "mail.flag_color.choose": "请选择旗标颜色。",
   "mail.flag_color.gray": "灰色",
   "mail.flag_color.green": "绿色",
-  "mail.flag_color.hint": "设置颜色也会为邮件加星标。移除颜色时也会移除星标。",
+  "mail.flag_color.hint": "设置颜色也会为邮件加星标。移除颜色时会保留星标。",
   "mail.flag_color.orange": "橙色",
   "mail.flag_color.purple": "紫色",
   "mail.flag_color.remove": "移除旗标颜色",

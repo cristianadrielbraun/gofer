@@ -4160,7 +4160,7 @@
   "mail.flag_color.choose": "Elige un color de marca.",
   "mail.flag_color.gray": "Gris",
   "mail.flag_color.green": "Verde",
-  "mail.flag_color.hint": "Asignar un color también destaca el mensaje. Quitar su color elimina la estrella.",
+  "mail.flag_color.hint": "Asignar un color también destaca el mensaje. Al quitar el color, se conserva la estrella.",
   "mail.flag_color.orange": "Naranja",
   "mail.flag_color.purple": "Morado",
   "mail.flag_color.remove": "Quitar color de marca",

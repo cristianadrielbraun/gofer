@@ -1679,7 +1679,7 @@ func TestJMAPFlagColorsBatchTargetsExactEmailsAndPreservesOtherKeywords(t *testi
 		t.Fatal(err)
 	}
 	inbox := jmapLocalFolderID(account, "mb-in")
-	f.local(t, "alice", func(db *storage.DB) error {
+	editColors := func(db *storage.DB, add bool) error {
 		page, err := db.GetEmailsRangeFilteredForUser(ctx, "alice", inbox, 0, 10, models.EmailFilters{ByMessage: true})
 		if err != nil || len(page.Emails) != 2 {
 			return fmt.Errorf("inbox before edit: %+v (%v)", page, err)
@@ -1693,11 +1693,14 @@ func TestJMAPFlagColorsBatchTargetsExactEmailsAndPreservesOtherKeywords(t *testi
 			if err != nil || info == nil {
 				return fmt.Errorf("look up %s before edit: %v", email.ID, err)
 			}
-			if err := db.SetMessageFlagColorForUser(ctx, "alice", []storage.ThreadMessageMutationInfo{{MessageID: messageID, MessageMutationInfo: *info}}, keywords.FlagColorBlue, true); err != nil {
+			if err := db.SetMessageFlagColorForUser(ctx, "alice", []storage.ThreadMessageMutationInfo{{MessageID: messageID, MessageMutationInfo: *info}}, keywords.FlagColorBlue, add); err != nil {
 				return err
 			}
 		}
 		return nil
+	}
+	f.local(t, "alice", func(db *storage.DB) error {
+		return editColors(db, true)
 	})
 	if err := f.worker.Sync(ctx, "alice", account); err != nil {
 		t.Fatal(err)
@@ -1718,6 +1721,22 @@ func TestJMAPFlagColorsBatchTargetsExactEmailsAndPreservesOtherKeywords(t *testi
 		}
 		if !maps.Equal(email.Keywords, want) {
 			t.Fatalf("%s keywords = %v, want %v", id, email.Keywords, want)
+		}
+	}
+	f.local(t, "alice", func(db *storage.DB) error {
+		return editColors(db, false)
+	})
+	if err := f.worker.Sync(ctx, "alice", account); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"copy-a", "copy-b", "sent-copy"} {
+		email, _ := server.email(id)
+		want := map[string]bool{"$flagged": true, "$hasmemo": true, "$vendor": true}
+		if id == "sent-copy" {
+			want["$mailflagbit0"] = true
+		}
+		if !maps.Equal(email.Keywords, want) {
+			t.Fatalf("%s keywords after removing Blue = %v, want %v", id, email.Keywords, want)
 		}
 	}
 }

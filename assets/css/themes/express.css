@@ -1152,10 +1152,6 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   background-color: var(--mail-flag-color);
 }
 
-[data-theme="express"] :is(.envelope-active, [data-mail-selected]) .mail-flag-mark > svg[data-lucide="flag"] {
-  background-color: color-mix(in srgb, var(--mail-flag-color) 70%, white);
-}
-
 [data-theme="express"] svg[data-lucide="arrow-left"] {
   --xp-icon: image-set(url("/assets/icons/express/go-previous-16.png") 1x, url("/assets/icons/express/go-previous-32.png") 2x);
   --xp-icon-paths: hidden;

@@ -4159,7 +4159,7 @@
   "mail.flag_color.choose": "Wähle eine Markierungsfarbe.",
   "mail.flag_color.gray": "Grau",
   "mail.flag_color.green": "Grün",
-  "mail.flag_color.hint": "Eine Farbe setzt auch den Stern. Wenn du die Farbe entfernst, verschwindet auch der Stern.",
+  "mail.flag_color.hint": "Eine Farbe setzt auch den Stern. Wenn du die Farbe entfernst, bleibt der Stern.",
   "mail.flag_color.orange": "Orange",
   "mail.flag_color.purple": "Violett",
   "mail.flag_color.remove": "Markierungsfarbe entfernen",
