@@ -34,6 +34,8 @@ const (
 	AdminPolicyDialogTwoFactor  = "two_factor"
 	AdminPolicyDialogOwnProxies = "own_proxies"
 	AdminPolicyDialogRetention  = "retention"
+	// AdminPolicyDialogSignInMethods chooses the ways people can sign in.
+	AdminPolicyDialogSignInMethods = "sign_in_methods"
 )
 
 // adminPolicySettingDialogID is the dialog that changes one setting.
@@ -62,6 +64,11 @@ type AdminDefaultPolicyData struct {
 	Dialog   *AdminPolicySettingDialog
 	// ListDialog is a list setting's dialog, when one is open.
 	ListDialog *AdminPolicyListDialog
+	// TwoFactorConfirm and SignInMethodsConfirm ask before a change that
+	// newly requires two-factor sign-in of people, or takes a way to sign
+	// in from people who use it.
+	TwoFactorConfirm     *AdminTwoFactorConfirm
+	SignInMethodsConfirm *AdminSignInMethodsConfirm
 	// Verifying: the verification dialog is open, so no other one opens.
 	Verifying bool
 }
@@ -120,6 +127,12 @@ type AdminPolicySettingDialog struct {
 	DaysError   string
 	ConfirmDays int
 	Removes     int64
+	// Sign-in methods: each way the server offers and whether the policy
+	// allows it, why the last choice was refused, and the policy's version
+	// as it was loaded.
+	Methods      []AdminSignInMethod
+	MethodsError string
+	Version      int64
 }
 
 // AdminSignInData is what the two-factor dialog says about requiring it of
@@ -178,6 +191,12 @@ templ AdminDefaultPolicyPage(data AdminDefaultPolicyData, verification ...AdminS
 				}
 				if data.ListDialog != nil {
 					@adminPolicyListDialog(*data.ListDialog, data.Verifying)
+				}
+				if data.TwoFactorConfirm != nil {
+					@AdminTwoFactorConfirmDialog(*data.TwoFactorConfirm)
+				}
+				if data.SignInMethodsConfirm != nil {
+					@AdminSignInMethodsConfirmDialog(*data.SignInMethodsConfirm)
 				}
 			</div>
 		</div>
@@ -261,6 +280,12 @@ templ adminPolicySettingDialog(d AdminPolicySettingDialog, verifying bool) {
 						@adminPolicyOwnProxies(d)
 					case AdminPolicyDialogRetention:
 						@adminPolicyRetention(d)
+					case AdminPolicyDialogSignInMethods:
+						<input type="hidden" name="version" value={ strconv.FormatInt(d.Version, 10) }/>
+						<fieldset>
+							<legend class="sr-only">{ d.Title }</legend>
+							@adminSignInMethodChoices(d.Methods, d.MethodsError)
+						</fieldset>
 				}
 				@dialog.Footer() {
 					@dialog.Close(dialog.CloseProps{For: adminPolicySettingDialogID}) {

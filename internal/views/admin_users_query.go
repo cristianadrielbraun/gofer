@@ -109,6 +109,7 @@ func adminUsersAttentionChoices(ctx context.Context) []adminUsersChoiceOption {
 		{"mfa_setup", i18n.T(ctx, "admin.users.filter.mfa_setup")},
 		{"invitation_expired", i18n.T(ctx, "admin.users.filter.invitation_expired")},
 		{"deleting", i18n.T(ctx, "admin.users.filter.deleting")},
+		{"cant_sign_in", i18n.T(ctx, "admin.users.filter.cant_sign_in")},
 	}
 }
 

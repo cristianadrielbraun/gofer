@@ -122,6 +122,9 @@ type AdminGroupPageData struct {
 	// TwoFactorConfirm asks before a change that newly requires two-factor
 	// sign-in of people.
 	TwoFactorConfirm *AdminTwoFactorConfirm
+	// SignInMethodsConfirm asks before a change that takes a way to sign
+	// in from people who use it.
+	SignInMethodsConfirm *AdminSignInMethodsConfirm
 }
 
 // AdminGroupCSRF are the page's forms' tokens.
@@ -346,6 +349,9 @@ templ AdminGroupPage(data AdminGroupPageData, verification ...AdminSecurityVerif
 				}
 				if data.TwoFactorConfirm != nil {
 					@AdminTwoFactorConfirmDialog(*data.TwoFactorConfirm)
+				}
+				if data.SignInMethodsConfirm != nil {
+					@AdminSignInMethodsConfirmDialog(*data.SignInMethodsConfirm)
 				}
 				switch data.Tab {
 					case AdminGroupTabSettings:

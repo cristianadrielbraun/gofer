@@ -296,3 +296,12 @@ document.addEventListener('change', function(event) {
     preview.hidden = preview.getAttribute('data-admin-mfa-for').split(' ').indexOf(choice.value) < 0
   })
 })
+
+// A named policy's sign-in methods: checking or unchecking a way chooses
+// "Only these ways", so the change isn't lost under "Not set".
+document.addEventListener('change', function(event) {
+  var box = event.target
+  if (!box || !box.matches || !box.matches('[data-admin-sign-in-only] [data-admin-sign-in-methods] input[type="checkbox"]')) return
+  var only = box.closest('[data-admin-sign-in-only]').querySelector('input[type="radio"][value="set"]')
+  if (only) only.checked = true
+})

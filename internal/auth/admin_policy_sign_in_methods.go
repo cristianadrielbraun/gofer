@@ -335,3 +335,33 @@ func firstPeopleByUsername(ctx context.Context, tx *sql.Tx, ids []string) ([]Ins
 	}
 	return people, nil
 }
+
+// CantSignInByPolicy counts the people whose policies leave out every way
+// they have to sign in (the Users page's "Can't sign in"), by the policy
+// that decides their ways to sign in: policy.DefaultID for the Default
+// policy. A policy nobody is shut out by isn't in it.
+func (m *Manager) CantSignInByPolicy(ctx context.Context, actorUserID string) (map[string]int, error) {
+	counts := map[string]int{}
+	err := m.readPolicies(ctx, actorUserID, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, administratorPeople+`
+			SELECT people.sign_in_policy_id, COUNT(*) FROM people
+			WHERE `+m.peopleCantSignIn()+` GROUP BY people.sign_in_policy_id`, sql.Named("now", m.clock.Now().UTC()))
+		if err != nil {
+			return fmt.Errorf("count the people who can't sign in, by policy: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var policyID string
+			var count int
+			if err := rows.Scan(&policyID, &count); err != nil {
+				return err
+			}
+			counts[policyID] = count
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return counts, nil
+}

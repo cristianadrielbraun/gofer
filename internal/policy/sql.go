@@ -125,22 +125,26 @@ func signInMethodsSQL(forUser bool) string {
 	for i, value := range values {
 		quoted[i] = "'" + value + "'"
 	}
-	fromDefault := func(enforced string) string {
-		return `(SELECT d.value_json FROM policy_values d WHERE d.policy_id = '` + DefaultID + `' AND d.setting_key = '` + SignInMethods.Key + `'` +
+	fromDefault := func(column, enforced string) string {
+		return `(SELECT d.` + column + ` FROM policy_values d WHERE d.policy_id = '` + DefaultID + `' AND d.setting_key = '` + SignInMethods.Key + `'` +
 			enforced + ` AND d.value_json IN (` + strings.Join(quoted, ", ") + `))`
 	}
 	builtin := "'" + values[len(values)-1] + "'"
 	if forUser {
-		return `SELECT COALESCE(` + fromDefault(" AND d.enforced = 1") +
+		return `SELECT COALESCE(` + fromDefault("value_json", " AND d.enforced = 1") +
 			`, (SELECT named.value_json FROM (` + namedValuesSQL(SignInMethods, values, true) + `) named), ` +
-			fromDefault("") + `, ` + builtin + `)`
+			fromDefault("value_json", "") + `, ` + builtin + `)`
 	}
-	return `SELECT u.id AS user_id, COALESCE(` + fromDefault(" AND d.enforced = 1") + `, named.value_json, ` + fromDefault("") + `, ` + builtin + `) AS value_json
+	return `SELECT u.id AS user_id,
+		COALESCE(` + fromDefault("value_json", " AND d.enforced = 1") + `, named.value_json, ` + fromDefault("value_json", "") + `, ` + builtin + `) AS value_json,
+		COALESCE(` + fromDefault("policy_id", " AND d.enforced = 1") + `, named.policy_id, ` + fromDefault("policy_id", "") + `, '') AS policy_id
 		FROM users u LEFT JOIN (` + namedValuesSQL(SignInMethods, values, false) + `) named ON named.user_id = u.id`
 }
 
-// SignInMethodsSQL selects (user_id, value_json) for every user: the
-// sign-in methods their policies allow, as a stored SignInMethods value.
+// SignInMethodsSQL selects (user_id, value_json, policy_id) for every
+// user: the sign-in methods their policies allow, as a stored
+// SignInMethods value, and the policy that decides it: DefaultID for the
+// Default policy, or empty when no policy sets it.
 func SignInMethodsSQL() string { return signInMethodsSQL(false) }
 
 // SignInMethodsForUserSQL selects one value_json, the sign-in methods the

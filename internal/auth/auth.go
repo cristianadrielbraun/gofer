@@ -62,11 +62,18 @@ type AdministratorUserSummary struct {
 	// PolicyMFARequired: a named policy requires two-factor sign-in of
 	// them (internal/policy), the one with PolicyMFAPolicyID and
 	// PolicyMFAPolicyName, which may let a passkey be the second step.
-	PolicyMFARequired         bool
-	PolicyMFAPolicyID         string
-	PolicyMFAPolicyName       string
-	PolicyMFAPasskeyCounts    bool
-	HasSecondFactor           bool // an authenticator app, or a passkey their requirement accepts
+	PolicyMFARequired      bool
+	PolicyMFAPolicyID      string
+	PolicyMFAPolicyName    string
+	PolicyMFAPasskeyCounts bool
+	HasSecondFactor        bool // an authenticator app, or a passkey their requirement accepts
+	// CantSignIn: their policies leave out every way they have to sign
+	// in. SignInPolicyID and SignInPolicyName are the policy that decides
+	// their ways to sign in (policy.DefaultID for the Default policy), or
+	// empty when none does.
+	CantSignIn                bool
+	SignInPolicyID            string
+	SignInPolicyName          string
 	PasswordResetRequestedAt  *time.Time
 	DeletionPending           bool
 	DeletionProtected         bool

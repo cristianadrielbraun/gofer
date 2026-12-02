@@ -200,6 +200,9 @@ type adminGroupExtras struct {
 	// twoFactor asks before a change that newly requires two-factor
 	// sign-in of people.
 	twoFactor *views.AdminTwoFactorConfirm
+	// signIn asks before a change that takes a way to sign in from people
+	// who use it.
+	signIn *views.AdminSignInMethodsConfirm
 }
 
 func (h *Handler) handleAdminGroupPage(tab string, extras adminGroupExtras) http.HandlerFunc {
@@ -241,7 +244,7 @@ func (h *Handler) renderAdminGroupPage(w http.ResponseWriter, r *http.Request, t
 		ID: group.ID, Name: group.Name, Description: group.Description, Version: group.Version,
 		CreatedAt: group.CreatedAt, UpdatedAt: group.UpdatedAt,
 		CreatedBy: h.adminUsername(ctx, group.CreatedBy), UpdatedBy: h.adminUsername(ctx, group.UpdatedBy),
-		Tab: tab, AddOpen: extras.addOpen, DeleteOpen: extras.deleteOpen, TwoFactorConfirm: extras.twoFactor,
+		Tab: tab, AddOpen: extras.addOpen, DeleteOpen: extras.deleteOpen, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn,
 		Settings: views.AdminGroupForm{Name: group.Name, Description: group.Description},
 		CSRF: views.AdminGroupCSRF{
 			Add:      auth.CSRFToken(ctx, http.MethodPost, views.AdminGroupPath(group.ID, "members")),
@@ -341,6 +344,10 @@ func (h *Handler) handleChangeAdminGroupPolicy(assign bool) http.HandlerFunc {
 		ctx := r.Context()
 		groupID := r.PathValue("groupID")
 		change, err := h.adminChangeTargetPolicy(r, actor, policy.Target{Kind: policy.TargetGroup, ID: groupID}, assign)
+		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
+			h.renderAdminGroupPage(w, r, views.AdminGroupTabPolicies, adminGroupExtras{signIn: confirm})
+			return
+		}
 		if confirm := adminTwoFactorConfirmation(ctx, r, err); confirm != nil {
 			h.renderAdminGroupPage(w, r, views.AdminGroupTabPolicies, adminGroupExtras{twoFactor: confirm})
 			return
@@ -410,6 +417,10 @@ func (h *Handler) handleDeleteAdminGroup(w http.ResponseWriter, r *http.Request)
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	if _, err := service.DeleteGroup(ctx, actor, groupID, version, adminSignInMethodsChoice(r)); err != nil {
+		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
+			h.renderAdminGroupPage(w, r, views.AdminGroupTabSettings, adminGroupExtras{signIn: confirm})
+			return
+		}
 		status, message := adminGroupRefusal(ctx, err, "deleting")
 		h.renderAdminGroupPage(w, r, views.AdminGroupTabSettings, adminGroupExtras{
 			status: status, pageError: message, deleteOpen: admin.CodeOf(err) == admin.CodeVerificationRequired,
@@ -445,6 +456,10 @@ func (h *Handler) handleChangeAdminGroupMembers(add bool) http.HandlerFunc {
 			change, err = service.AddToGroup(ctx, actor, groupID, people, adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
 		} else {
 			change, err = service.RemoveFromGroup(ctx, actor, groupID, people, adminSignInMethodsChoice(r))
+		}
+		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
+			h.renderAdminGroupPage(w, r, views.AdminGroupTabMembers, adminGroupExtras{signIn: confirm})
+			return
 		}
 		if confirm := adminTwoFactorConfirmation(ctx, r, err); confirm != nil {
 			h.renderAdminGroupPage(w, r, views.AdminGroupTabMembers, adminGroupExtras{twoFactor: confirm})

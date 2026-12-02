@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -351,5 +352,86 @@ func TestLeavingPasskeysOutAsksAboutTwoFactorSignIn(t *testing.T) {
 	assign.TwoFactor = TwoFactorChoice{Confirmed: true}
 	if _, err := manager.AssignPolicy(ctx, assign); err != nil {
 		t.Fatalf("both confirmed = %v", err)
+	}
+}
+
+// The Users page finds the people whose policies leave out every way to
+// sign in they have, and the policy pages count them by the policy that
+// decides it.
+func TestPeopleWhoseWaysToSignInAreAllLeftOutAreListedAndCounted(t *testing.T) {
+	manager, session := newGroupsManager(t)
+	ctx := t.Context()
+	now := manager.clock.Now()
+	// Ines has a password only; Pavel a password and a passkey; Noor a
+	// passkey only; Quinn is invited and can only set a password up, as
+	// this server doesn't offer Google. Olga has a password and no policy,
+	// and Wren has no way to sign in at all, which no policy caused.
+	for _, person := range []string{"quinn", "olga", "wren"} {
+		insertActiveUser(t, manager, person, false, now)
+	}
+	if _, err := manager.db.Write().Exec(`UPDATE users SET status = 'pending' WHERE id = 'quinn'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, person := range []string{"ines", "pavel", "olga"} {
+		insertFederatedIdentityTestPassword(t, manager, person, now)
+	}
+	for _, person := range []string{"pavel", "noor"} {
+		insertPolicyTestPasskey(t, manager, person, now)
+	}
+	passkeys := signInMethodsPolicy(t, manager, session.ID, "Passkeys only", policy.SignInPasskey)
+	for _, person := range []string{"ines", "pavel", "noor", "quinn", "wren"} {
+		if _, err := manager.db.Write().Exec(`INSERT INTO policy_assignments (policy_id, target_kind, target_id, created_at) VALUES (?, 'user', ?, ?)`, passkeys, person, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	page, err := manager.ListAdministratorUserPage(ctx, "administrator", session.ID, AdministratorUserQuery{Attention: AdministratorUserAttentionCantSignIn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, person := range page.Users {
+		ids = append(ids, person.ID)
+		if !person.CantSignIn || person.SignInPolicyID != passkeys || person.SignInPolicyName != "Passkeys only" {
+			t.Errorf("%s = can't sign in %v, policy %q %q", person.ID, person.CantSignIn, person.SignInPolicyID, person.SignInPolicyName)
+		}
+	}
+	if strings.Join(ids, ",") != "ines,quinn" || page.Counts.CantSignIn != 2 {
+		t.Fatalf("can't sign in = %v, counted %d", ids, page.Counts.CantSignIn)
+	}
+	everyone, err := manager.ListAdministratorUserPage(ctx, "administrator", session.ID, AdministratorUserQuery{UserIDs: []string{"olga", "pavel"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, person := range everyone.Users {
+		if person.CantSignIn {
+			t.Errorf("%s is listed as unable to sign in", person.ID)
+		}
+		// The Default policy stores no ways to sign in here, so nothing
+		// decides Olga's.
+		if want := map[string]string{"olga": "", "pavel": passkeys}[person.ID]; person.SignInPolicyID != want {
+			t.Errorf("%s's ways to sign in come from %q, want %q", person.ID, person.SignInPolicyID, want)
+		}
+	}
+	counts, err := manager.CantSignInByPolicy(ctx, "administrator")
+	if err != nil || len(counts) != 1 || counts[passkeys] != 2 {
+		t.Fatalf("by policy = %v, %v", counts, err)
+	}
+	if _, err := manager.CantSignInByPolicy(ctx, "ines"); err == nil {
+		t.Fatal("someone who isn't an administrator counted people")
+	}
+
+	// Allowing passwords again lets them in.
+	found, err := manager.GetPolicy(ctx, "administrator", passkeys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := policy.SignInMethods.Encode([]string{policy.SignInPasskey, policy.SignInPassword})
+	if _, err := manager.SetPolicyValues(ctx, SetPolicyValuesOptions{ActorUserID: "administrator", ActorSessionID: session.ID, PolicyID: passkeys, Version: found.Policy.Version,
+		Changes: []policy.ValueChange{{Key: policy.SignInMethods.Key, JSON: raw}}}); err != nil {
+		t.Fatal(err)
+	}
+	if counts, err := manager.CantSignInByPolicy(ctx, "administrator"); err != nil || len(counts) != 0 {
+		t.Fatalf("after allowing passwords = %v, %v", counts, err)
 	}
 }

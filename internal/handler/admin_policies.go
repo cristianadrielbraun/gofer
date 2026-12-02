@@ -35,6 +35,7 @@ var adminPolicyTabs = []struct {
 // shown until it has one.
 var adminPolicySettings = map[string]string{
 	policy.MFARequired.Key:           views.AdminPolicyDialogTwoFactor,
+	policy.SignInMethods.Key:         views.AdminPolicyDialogSignInMethods,
 	policy.OwnProxies.Key:            views.AdminPolicyDialogOwnProxies,
 	policy.SecurityRetentionDays.Key: views.AdminPolicyDialogRetention,
 	policy.MailAllowedServers.Key:    views.AdminPolicyDialogList,
@@ -81,6 +82,10 @@ type adminDefaultPolicyExtras struct {
 	pageError  string
 	// verify opens verification, leading back to the dialog.
 	verify bool
+	// twoFactor and signIn ask before a change that newly requires
+	// two-factor sign-in of people, or takes a way to sign in from them.
+	twoFactor *views.AdminTwoFactorConfirm
+	signIn    *views.AdminSignInMethodsConfirm
 }
 
 func (h *Handler) handleDefaultPolicy(tab string) http.HandlerFunc {
@@ -139,7 +144,10 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 		h.adminPolicyLoadFailed(w, r, err)
 		return
 	}
-	data := views.AdminDefaultPolicyData{Tab: tab, Dialog: extras.dialog, ListDialog: extras.listDialog}
+	data := views.AdminDefaultPolicyData{
+		Tab: tab, Dialog: extras.dialog, ListDialog: extras.listDialog,
+		TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn,
+	}
 	for _, candidate := range adminPolicyTabs {
 		shown := false
 		for _, setting := range policy.Settings() {
@@ -216,6 +224,14 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 		if resolved.Value == true {
 			row.Value = i18n.T(ctx, "admin.policies.own_proxies.on")
 		}
+	case policy.SignInMethods:
+		allowed, _ := resolved.Value.([]string)
+		row.Value = adminSignInMethodsText(ctx, h.adminSignInWays(ctx), allowed)
+		counts, err := h.auth.CantSignInByPolicy(ctx, actor.UserID)
+		if err != nil {
+			return row, err
+		}
+		adminCantSignInNote(ctx, &row, counts[policy.DefaultID])
 	case policy.SecurityRetentionDays:
 		days, _ := resolved.Value.(int)
 		row.Value = i18n.N(ctx, "admin.policies.days", days, "count", i18n.Number(ctx, days))
@@ -278,6 +294,13 @@ func (h *Handler) adminPolicyDialog(ctx context.Context, actor admin.Actor, sett
 			return nil, err
 		}
 		dialog.Days, dialog.MinDays, dialog.MaxDays = current.Days, auth.MinimumAuthenticationEventRetentionDays, auth.MaximumAuthenticationEventRetentionDays
+	case policy.SignInMethods:
+		detail, err := h.adminService().Policy(ctx, actor, policy.DefaultID)
+		if err != nil {
+			return nil, err
+		}
+		allowed, _ := adminStoredSignInMethods(detail.Values)
+		dialog.Methods, dialog.Version = adminSignInMethodChoices(h.adminSignInWays(ctx), allowed), detail.Policy.Version
 	}
 	return dialog, nil
 }
@@ -305,6 +328,8 @@ func (h *Handler) handleSetDefaultPolicySetting(w http.ResponseWriter, r *http.R
 		h.setDefaultPolicyOwnProxies(w, r, actor)
 	case policy.SecurityRetentionDays:
 		h.setDefaultPolicyRetention(w, r, actor)
+	case policy.SignInMethods:
+		h.setDefaultPolicySignInMethods(w, r, actor)
 	}
 }
 

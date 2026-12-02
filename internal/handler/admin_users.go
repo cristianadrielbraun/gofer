@@ -206,6 +206,7 @@ func adminUsersViewData(users []auth.AdministratorUserSummary, currentUserID str
 		}
 		view.MFASetupPending = view.MFALabel == "required" && !user.HasSecondFactor &&
 			user.Status == auth.UserStatusActive && !user.DeletionPending
+		view.CantSignIn, view.SignInPolicyID, view.SignInPolicyName = user.CantSignIn, user.SignInPolicyID, user.SignInPolicyName
 		data.Users = append(data.Users, view)
 	}
 	return data

@@ -59,6 +59,8 @@ type adminPoliciesExtras struct {
 	createOpen bool
 	lookupOpen bool
 	pageError  string
+	// signIn asks before a new order takes a way to sign in from people.
+	signIn *views.AdminSignInMethodsConfirm
 }
 
 func (h *Handler) handleAdminPolicies(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +80,13 @@ func (h *Handler) renderAdminPolicies(w http.ResponseWriter, r *http.Request, ex
 	}
 	data := views.AdminPoliciesData{
 		Form: extras.form, CreateOpen: extras.createOpen, LookupOpen: extras.lookupOpen,
-		CreateCSRF: auth.CSRFToken(ctx, http.MethodPost, views.AdminPoliciesPath),
+		CreateCSRF:           auth.CSRFToken(ctx, http.MethodPost, views.AdminPoliciesPath),
+		SignInMethodsConfirm: extras.signIn,
+	}
+	cantSignIn, err := h.auth.CantSignInByPolicy(ctx, actor.UserID)
+	if err != nil {
+		h.adminPolicyLoadFailed(w, r, err)
+		return
 	}
 	if data.LookupOpen {
 		if err := h.adminPolicyLookupPeople(ctx, actor, r.URL.Query().Get("q"), &data); err != nil {
@@ -96,6 +104,7 @@ func (h *Handler) renderAdminPolicies(w http.ResponseWriter, r *http.Request, ex
 		row := views.AdminPolicyRow{
 			ID: summary.ID, Name: summary.Name, Description: summary.Description, Priority: summary.Priority,
 			Settings: summary.Settings, Groups: summary.Groups, People: summary.People,
+			CantSignIn: cantSignIn[summary.ID],
 		}
 		if summary.Default {
 			row.Name = i18n.T(ctx, "admin.policies.default_name")
@@ -215,6 +224,10 @@ func (h *Handler) handleMoveAdminPolicy(w http.ResponseWriter, r *http.Request) 
 	}
 	order[at], order[to] = order[to], order[at]
 	if err := service.ReorderPolicies(ctx, actor, order, adminSignInMethodsChoice(r)); err != nil {
+		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
+			h.renderAdminPolicies(w, r, adminPoliciesExtras{signIn: confirm})
+			return
+		}
 		status, message := adminPolicyRefusal(ctx, err, "moving")
 		h.renderAdminPolicies(w, r, adminPoliciesExtras{status: status, pageError: message})
 		return
@@ -240,6 +253,13 @@ type adminNamedPolicyExtras struct {
 	// twoFactor asks before a change that newly requires two-factor
 	// sign-in of people.
 	twoFactor *views.AdminTwoFactorConfirm
+	// signIn asks before a change that takes a way to sign in from people
+	// who use it.
+	signIn *views.AdminSignInMethodsConfirm
+	// methods are the ways the sign-in methods dialog sent, shown again
+	// with methodsError, why they were refused.
+	methods      []string
+	methodsError string
 }
 
 // adminNamedPolicyTabs are a named policy's tabs: each category with a
@@ -305,7 +325,7 @@ func adminNamedPolicySettingFor(key string) (*policy.Setting, bool) {
 	}
 	_, choices := adminPolicyChoices[key]
 	_, list := adminPolicyLists[key]
-	if !choices && !list {
+	if !choices && !list && setting != policy.SignInMethods {
 		return nil, false
 	}
 	return setting, true
@@ -344,7 +364,7 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 		Tab: extras.tab, Tabs: adminNamedPolicyTabs(ctx),
 		CreatedAt: found.CreatedAt, CreatedBy: h.adminUsername(ctx, found.CreatedBy),
 		UpdatedAt: found.UpdatedAt, UpdatedBy: h.adminUsername(ctx, found.UpdatedBy),
-		AssignOpen: extras.assignOpen, DeleteOpen: extras.deleteOpen, TwoFactorConfirm: extras.twoFactor,
+		AssignOpen: extras.assignOpen, DeleteOpen: extras.deleteOpen, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn,
 		Details: views.AdminGroupForm{Name: found.Name, Description: found.Description},
 		CSRF: views.AdminNamedPolicyCSRF{
 			Assign:   auth.CSRFToken(ctx, http.MethodPost, views.AdminPolicyPath(found.ID, "assign")),
@@ -371,7 +391,14 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 		if _, ok := adminNamedPolicySettingFor(setting.Key); !ok || adminPolicyTabOf(setting) != data.Tab {
 			continue
 		}
-		data.Settings = append(data.Settings, adminNamedPolicyRow(ctx, found.ID, setting, values))
+		row := adminNamedPolicyRow(ctx, found.ID, setting, values)
+		if setting == policy.SignInMethods {
+			if err := h.adminNamedSignInMethodsRow(ctx, actor, found.ID, detail.Values, &row); err != nil {
+				h.adminPolicyLoadFailed(w, r, err)
+				return
+			}
+		}
+		data.Settings = append(data.Settings, row)
 		if setting.Key != extras.setting {
 			continue
 		}
@@ -380,6 +407,13 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 		} else {
 			data.Dialog = adminNamedPolicyDialog(ctx, found, setting, values)
 			data.Dialog.ProviderSignIn = h.auth.HasGoogleLogin() || h.auth.HasMicrosoftLogin() || h.auth.HasOIDCLogin()
+			if setting == policy.SignInMethods {
+				allowed, _ := adminStoredSignInMethods(detail.Values)
+				if extras.methodsError != "" {
+					allowed, data.Dialog.Current = extras.methods, "set"
+				}
+				data.Dialog.Methods, data.Dialog.MethodsError = adminSignInMethodChoices(h.adminSignInWays(ctx), allowed), extras.methodsError
+			}
 		}
 	}
 	if data.AssignOpen {
@@ -570,10 +604,24 @@ func (h *Handler) handleSetNamedPolicySetting(w http.ResponseWriter, r *http.Req
 		return
 	}
 	ctx := r.Context()
-	changes := adminChoiceChanges(setting, strings.TrimSpace(r.PostFormValue("value")))
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, i18n.T(ctx, "server.error.invalid_form"), http.StatusBadRequest)
+		return
+	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	policyID := r.PathValue("policyID")
+	changes := adminChoiceChanges(setting, strings.TrimSpace(r.PostFormValue("value")))
+	if setting == policy.SignInMethods {
+		var refused bool
+		if changes, refused = h.adminNamedSignInMethodsChanges(w, r, actor, policyID); refused {
+			return
+		}
+	}
 	if _, err := h.adminService().SetPolicyValues(ctx, actor, policyID, version, changes, adminTwoFactorChoice(r), adminSignInMethodsChoice(r)); err != nil {
+		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
+			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: adminPolicyTabOf(setting), signIn: confirm})
+			return
+		}
 		if confirm := adminTwoFactorConfirmation(ctx, r, err); confirm != nil {
 			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: adminPolicyTabOf(setting), twoFactor: confirm})
 			return
@@ -610,6 +658,10 @@ func (h *Handler) handleChangeAdminPolicyAssignments(assign bool) http.HandlerFu
 			change, err = service.AssignPolicy(ctx, actor, policyID, targets, adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
 		} else {
 			change, err = service.UnassignPolicy(ctx, actor, policyID, targets, adminSignInMethodsChoice(r))
+		}
+		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
+			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: views.AdminNamedPolicyTabAssigned, signIn: confirm})
+			return
 		}
 		if confirm := adminTwoFactorConfirmation(ctx, r, err); confirm != nil {
 			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: views.AdminNamedPolicyTabAssigned, twoFactor: confirm})
@@ -686,6 +738,10 @@ func (h *Handler) handleDeleteAdminPolicy(w http.ResponseWriter, r *http.Request
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	if err := service.DeletePolicy(ctx, actor, policyID, version, adminSignInMethodsChoice(r)); err != nil {
+		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
+			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: views.AdminNamedPolicyTabDetails, signIn: confirm})
+			return
+		}
 		status, message := adminPolicyRefusal(ctx, err, "deleting")
 		h.renderNamedPolicy(w, r, adminNamedPolicyExtras{
 			tab: views.AdminNamedPolicyTabDetails, status: status, pageError: message,

@@ -90,6 +90,9 @@ type AdminUserPageData struct {
 	// TwoFactorConfirm asks before a change that newly requires two-factor
 	// sign-in of them.
 	TwoFactorConfirm *AdminTwoFactorConfirm
+	// SignInMethodsConfirm asks before a change that takes a way to sign
+	// in from people who use it.
+	SignInMethodsConfirm *AdminSignInMethodsConfirm
 }
 
 // AdminUserMailboxData is one mail account the person added.
@@ -171,6 +174,9 @@ templ AdminUserPage(data AdminUserPageData, verification ...AdminSecurityVerific
 						}
 					}
 				</div>
+				if data.User.CantSignIn {
+					@adminUserCantSignIn(data.User)
+				}
 				@linkTabs(i18n.T(ctx, "admin.user.tabs")) {
 					@linkTab(templ.SafeURL(AdminUserPagePath(data.User.ID, AdminUserTabOverview, data.ListPath)), i18n.T(ctx, "admin.user.tab.overview"), data.Tab == AdminUserTabOverview, nil)
 					@linkTab(templ.SafeURL(AdminUserPagePath(data.User.ID, AdminUserTabSignIn, data.ListPath)), i18n.T(ctx, "admin.user.tab.sign_in"), data.Tab == AdminUserTabSignIn, nil)
@@ -189,6 +195,9 @@ templ AdminUserPage(data AdminUserPageData, verification ...AdminSecurityVerific
 				}
 				if data.TwoFactorConfirm != nil {
 					@AdminTwoFactorConfirmDialog(*data.TwoFactorConfirm)
+				}
+				if data.SignInMethodsConfirm != nil {
+					@AdminSignInMethodsConfirmDialog(*data.SignInMethodsConfirm)
 				}
 				if data.CredentialReset != nil {
 					@AdminUserCredentialResetResultDialog(data.CredentialReset)
@@ -225,6 +234,23 @@ templ adminUserPageActions(user AdminUserData) {
 	if entries := adminUserMenuEntries(ctx, user); len(entries) > 0 {
 		@adminUserActionsMenu(user, entries)
 	}
+}
+
+// adminUserCantSignIn says the person's policies leave out every way they
+// have to sign in, naming the policy that decides it.
+templ adminUserCantSignIn(user AdminUserData) {
+	<div role="status" class="mt-4 max-w-3xl rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-foreground" data-admin-user-cant-sign-in-notice>
+		<p class="font-semibold">{ i18n.T(ctx, "admin.user.cant_sign_in.title") }</p>
+		<p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+			{ i18n.T(ctx, "admin.user.cant_sign_in.detail") }
+			if user.SignInPolicyID != "" {
+				{ " " }
+				<a href={ templ.SafeURL(adminSignInPolicyPath(user.SignInPolicyID)) } class="font-medium text-primary underline-offset-4 hover:underline" data-admin-user-sign-in-policy>
+					{ i18n.T(ctx, "admin.user.cant_sign_in.policy", "policy", adminSignInPolicyName(ctx, user.SignInPolicyID, user.SignInPolicyName)) }
+				</a>
+			}
+		</p>
+	</div>
 }
 
 templ adminUserStatusBadge(user AdminUserData) {

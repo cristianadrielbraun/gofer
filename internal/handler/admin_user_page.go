@@ -96,6 +96,8 @@ type adminUserPageExtras struct {
 	// twoFactor asks before a change that newly requires two-factor
 	// sign-in of them.
 	twoFactor *views.AdminTwoFactorConfirm
+	// signIn asks before a change that takes a way to sign in from them.
+	signIn *views.AdminSignInMethodsConfirm
 }
 
 // handleAdminUserPage answers tab of a person's page.
@@ -149,7 +151,7 @@ func (h *Handler) renderAdminUserPage(w http.ResponseWriter, r *http.Request, us
 	row.ListPath = pagePath
 	data := views.AdminUserPageData{
 		User: row, Tab: tab, ListPath: list,
-		Dialog: extras.dialog, Invitation: extras.invitation, CredentialReset: extras.credentialReset, TwoFactorConfirm: extras.twoFactor,
+		Dialog: extras.dialog, Invitation: extras.invitation, CredentialReset: extras.credentialReset, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn,
 		CreatedAt: detail.CreatedAt, DisabledAt: detail.DisabledAt, DeletionStartedAt: detail.DeletionStartedAt,
 		PasswordChangedAt: detail.PasswordChangedAt, Passkeys: detail.Passkeys, PasskeyLastUsedAt: detail.PasskeyLastUsedAt,
 		AuthenticatorAppSince: detail.AuthenticatorAppSince, AuthenticatorAppLastUsedAt: detail.AuthenticatorAppLastUsedAt,

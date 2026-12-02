@@ -48,6 +48,11 @@ type AdminUserData struct {
 	// MFASetupPending: two-factor authentication is required, but the
 	// person hasn't set it up yet; they will be asked to.
 	MFASetupPending          bool
+	// CantSignIn: their policies leave out every way they have to sign in;
+	// SignInPolicyID and SignInPolicyName are the policy that decides it.
+	CantSignIn       bool
+	SignInPolicyID   string
+	SignInPolicyName string
 	DeletionPending          bool
 	PasswordResetRequestedAt *time.Time
 	InvitationState          string
@@ -465,6 +470,13 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 													} else {
 														{ adminValueLabel(ctx, user.Status) }
 													}
+												}
+												if user.CantSignIn {
+													<p class="mt-2">
+														@adminBadge(adminToneDanger, templ.Attributes{"data-admin-user-cant-sign-in": ""}) {
+															{ i18n.T(ctx, "admin.users.cant_sign_in") }
+														}
+													</p>
 												}
 												if user.PasswordChangeRequired {
 													<p class="mt-2">

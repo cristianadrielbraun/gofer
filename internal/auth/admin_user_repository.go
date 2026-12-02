@@ -83,13 +83,16 @@ const (
 	AdministratorUserAttentionMFASetup          AdministratorUserAttention = "mfa_setup"
 	AdministratorUserAttentionInvitationExpired AdministratorUserAttention = "invitation_expired"
 	AdministratorUserAttentionDeleting          AdministratorUserAttention = "deleting"
+	// AdministratorUserAttentionCantSignIn: their policies leave out every
+	// way they have to sign in.
+	AdministratorUserAttentionCantSignIn AdministratorUserAttention = "cant_sign_in"
 )
 
 // Valid reports whether attention is one of the reasons, or none.
 func (attention AdministratorUserAttention) Valid() bool {
 	switch attention {
 	case "", AdministratorUserAttentionResetRequested, AdministratorUserAttentionMFASetup,
-		AdministratorUserAttentionInvitationExpired, AdministratorUserAttentionDeleting:
+		AdministratorUserAttentionInvitationExpired, AdministratorUserAttentionDeleting, AdministratorUserAttentionCantSignIn:
 		return true
 	}
 	return false
@@ -135,6 +138,7 @@ type AdministratorUserCounts struct {
 	MFASetup          int
 	InvitationExpired int
 	Deleting          int
+	CantSignIn        int
 }
 
 // administratorPeople is everyone, with what the list shows and filters on,
@@ -155,6 +159,8 @@ var administratorPeople = `
 		       ) AS rank
 		FROM user_enrollment_tokens candidate
 		WHERE candidate.purpose = 'enrollment'
+	), sign_in AS (
+		` + policy.SignInMethodsSQL() + `
 	), people AS (
 		SELECT u.id, u.username, u.username_normalized, u.status, u.user_type, u.is_admin, u.mfa_required, u.mfa_passkey_counts,
 		       u.password_reset_requested_at, u.deletion_pending, u.created_at, u.last_login_at,
@@ -162,6 +168,12 @@ var administratorPeople = `
 		       invitation.id AS invitation_id, invitation.expires_at, invitation.used_at, invitation.revoked_at,
 		       EXISTS(SELECT 1 FROM password_credentials p WHERE p.user_id = u.id) AS has_password,
 		       EXISTS(SELECT 1 FROM password_credentials p WHERE p.user_id = u.id AND p.must_change = 1) AS password_change_required,
+		       EXISTS(SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id AND w.revoked_at IS NULL) AS has_passkey,
+		       EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = 'google') AS has_google,
+		       EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = 'microsoft') AS has_microsoft,
+		       EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = 'oidc') AS has_oidc,
+		       COALESCE(sign_in.value_json, '') AS sign_in_methods, COALESCE(sign_in.policy_id, '') AS sign_in_policy_id,
+		       COALESCE((SELECT p.name FROM policies p WHERE p.id = sign_in.policy_id), '') AS sign_in_policy_name,
 		       (u.user_type = 'webmail' AND u.is_admin = 0 AND u.id IN (SELECT user_id FROM policy_mfa)) AS policy_mfa_required,
 		       COALESCE((SELECT policy_id FROM policy_mfa WHERE policy_mfa.user_id = u.id), '') AS policy_mfa_id,
 		       COALESCE((SELECT policy_name FROM policy_mfa WHERE policy_mfa.user_id = u.id), '') AS policy_mfa_name,
@@ -171,9 +183,11 @@ var administratorPeople = `
 		            AND (u.mfa_required = 1 OR u.id IN (SELECT user_id FROM policy_mfa))
 		            AND (u.mfa_required = 0 OR u.mfa_passkey_counts = 1)
 		            AND u.id NOT IN (SELECT user_id FROM policy_mfa WHERE passkey_counts = 0)
+		            AND instr(COALESCE(sign_in.value_json, '"passkey"'), '"passkey"') > 0
 		            AND EXISTS(SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id AND w.revoked_at IS NULL))) AS has_second_factor
 		FROM users u
 		LEFT JOIN invitations invitation ON invitation.user_id = u.id AND invitation.rank = 1
+		LEFT JOIN sign_in ON sign_in.user_id = u.id
 	)`
 
 // What each reason to need an administrator means, over people. They match
@@ -187,9 +201,38 @@ const (
 		AND people.invitation_id IS NOT NULL AND people.revoked_at IS NULL AND people.used_at IS NULL AND people.expires_at <= :now)`
 )
 
+// peopleCantSignIn is, over people, whether someone's policies leave out
+// every way they have to sign in, among the ways this server offers: a
+// webmail user who can sign in or accept an invitation, has at least one
+// way, and none their policies allow. Someone invited has what the
+// invitation can set up: a password, or Google. It matches the guard
+// before policy changes (usableSignInMethods).
+func (m *Manager) peopleCantSignIn() string {
+	offered := m.offeredSignInMethods()
+	var has, allowed []string
+	for _, way := range []struct {
+		bit       signInMethodSet
+		name, has string
+	}{
+		{signInWithPassword, policy.SignInPassword, "(people.has_password = 1 OR people.status = 'pending')"},
+		{signInWithPasskey, policy.SignInPasskey, "people.has_passkey = 1"},
+		{signInWithGoogle, policy.SignInGoogle, "(people.has_google = 1 OR people.status = 'pending')"},
+		{signInWithMicrosoft, policy.SignInMicrosoft, "people.has_microsoft = 1"},
+		{signInWithOIDC, policy.SignInOIDC, "people.has_oidc = 1"},
+	} {
+		if offered&way.bit == 0 {
+			continue
+		}
+		has = append(has, way.has)
+		allowed = append(allowed, `(instr(people.sign_in_methods, '"`+way.name+`"') > 0 AND `+way.has+`)`)
+	}
+	return `(people.user_type = 'webmail' AND people.is_admin = 0 AND people.deletion_pending = 0 AND people.status IN ('active', 'pending')
+		AND (` + strings.Join(has, " OR ") + `) AND NOT (` + strings.Join(allowed, " OR ") + `))`
+}
+
 // administratorUserFilter is the WHERE clause query asks for, with its
-// arguments.
-func administratorUserFilter(query AdministratorUserQuery) (string, []any) {
+// arguments; cantSignIn is peopleCantSignIn.
+func administratorUserFilter(query AdministratorUserQuery, cantSignIn string) (string, []any) {
 	var conditions []string
 	var args []any
 	if search := strings.ToLower(strings.TrimSpace(query.Search)); search != "" {
@@ -236,6 +279,8 @@ func administratorUserFilter(query AdministratorUserQuery) (string, []any) {
 		conditions = append(conditions, peopleInvitationExpired)
 	case AdministratorUserAttentionDeleting:
 		conditions = append(conditions, `people.deletion_pending = 1`)
+	case AdministratorUserAttentionCantSignIn:
+		conditions = append(conditions, cantSignIn)
 	}
 	if len(conditions) == 0 {
 		return "", args
@@ -284,6 +329,7 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 	now := m.clock.Now().UTC()
 	at := sql.Named("now", now)
 	page := &AdministratorUserPage{Users: make([]AdministratorUserSummary, 0)}
+	cantSignIn := m.peopleCantSignIn()
 
 	if err := tx.QueryRowContext(ctx, administratorPeople+`
 		SELECT COUNT(*),
@@ -291,14 +337,14 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		       COALESCE(SUM(people.status = 'disabled'), 0), COALESCE(SUM(people.is_admin = 1), 0),
 		       COALESCE(SUM(people.password_reset_requested_at IS NOT NULL), 0),
 		       COALESCE(SUM(`+peopleNeedMFASetup+`), 0), COALESCE(SUM(`+peopleInvitationExpired+`), 0),
-		       COALESCE(SUM(people.deletion_pending = 1), 0)
+		       COALESCE(SUM(people.deletion_pending = 1), 0), COALESCE(SUM(`+cantSignIn+`), 0)
 		FROM people`, at).Scan(
 		&page.Counts.Total, &page.Counts.Active, &page.Counts.Pending, &page.Counts.Disabled, &page.Counts.Administrators,
-		&page.Counts.ResetRequested, &page.Counts.MFASetup, &page.Counts.InvitationExpired, &page.Counts.Deleting,
+		&page.Counts.ResetRequested, &page.Counts.MFASetup, &page.Counts.InvitationExpired, &page.Counts.Deleting, &page.Counts.CantSignIn,
 	); err != nil {
 		return nil, fmt.Errorf("count administrator users: %w", err)
 	}
-	where, args := administratorUserFilter(query)
+	where, args := administratorUserFilter(query, cantSignIn)
 	args = append(args, at)
 	if where == "" {
 		page.Matching = page.Counts.Total
@@ -312,7 +358,7 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		       people.invitation_id, people.expires_at, people.used_at, people.revoked_at,
 		       people.has_password, people.password_change_required, people.has_second_factor, people.policy_mfa_required,
 		       people.policy_mfa_id, people.policy_mfa_name, people.policy_mfa_passkey,
-		       people.created_at, people.last_login_at
+		       people.created_at, people.last_login_at, `+cantSignIn+`, people.sign_in_policy_id, people.sign_in_policy_name
 		FROM people`+where+administratorUserOrder(query.Sort)+` LIMIT :limit OFFSET :offset`,
 		append(args, sql.Named("limit", query.Limit), sql.Named("offset", query.Offset))...)
 	if err != nil {
@@ -329,6 +375,7 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 			&passwordResetRequestedAt, &deletionPending, &deletionProtected,
 			&tokenID, &expiresAt, &usedAt, &revokedAt, &user.HasPassword, &user.PasswordChangeRequired,
 			&user.HasSecondFactor, &user.PolicyMFARequired, &user.PolicyMFAPolicyID, &user.PolicyMFAPolicyName, &user.PolicyMFAPasskeyCounts, &user.CreatedAt, &lastLoginAt,
+			&user.CantSignIn, &user.SignInPolicyID, &user.SignInPolicyName,
 		); err != nil {
 			return nil, fmt.Errorf("scan administrator user: %w", err)
 		}

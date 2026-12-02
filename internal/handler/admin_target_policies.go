@@ -179,9 +179,20 @@ func (h *Handler) loadAdminUserPolicy(ctx context.Context, actor admin.Actor, pe
 	}
 	assignPath := views.AdminUserPagePath(person.ID, views.AdminUserPolicyAssign, "")
 	removePath := views.AdminUserPagePath(person.ID, adminUserPolicyRemove, "")
+	settings := adminUserPolicySettings(ctx, row, found)
+	for i := range settings {
+		if settings[i].Key != policy.SignInMethods.Key {
+			continue
+		}
+		allowed, _ := found.Effective.Get(policy.SignInMethods).Value.([]string)
+		settings[i].Value = adminSignInMethodsText(ctx, h.adminSignInWays(ctx), allowed)
+		if person.CantSignIn {
+			settings[i].Note = i18n.T(ctx, "admin.user.cant_sign_in.title")
+		}
+	}
 	data.Policy = views.AdminUserPolicyData{
 		Applies:  true,
-		Settings: adminUserPolicySettings(ctx, row, found),
+		Settings: settings,
 		Policies: views.AdminTargetPolicies{
 			Person: true, Name: person.Username, Policies: adminTargetPolicyViews(ctx, found.Policies),
 			CanAssign: !person.DeletionPending, AssignOpen: assignOpen && !person.DeletionPending, List: list,
@@ -230,6 +241,10 @@ func (h *Handler) handleChangeAdminUserPolicy(assign bool) http.HandlerFunc {
 		userID := r.PathValue("userID")
 		list := adminUserPolicyList(r.PostFormValue("list"))
 		change, err := h.adminChangeTargetPolicy(r, actor, policy.Target{Kind: policy.TargetUser, ID: userID}, assign)
+		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
+			h.renderAdminUserPage(w, r, userID, views.AdminUserTabPolicy, list, adminUserPageExtras{signIn: confirm})
+			return
+		}
 		if confirm := adminTwoFactorConfirmation(ctx, r, err); confirm != nil {
 			h.renderAdminUserPage(w, r, userID, views.AdminUserTabPolicy, list, adminUserPageExtras{twoFactor: confirm})
 			return

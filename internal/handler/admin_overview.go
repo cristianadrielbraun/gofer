@@ -45,6 +45,7 @@ func (h *Handler) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		{Key: "mfa_setup", Count: counts.MFASetup, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionMFASetup)}.Path(1)},
 		{Key: "expired_invitations", Count: counts.InvitationExpired, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionInvitationExpired)}.Path(1)},
 		{Key: "deletions", Count: counts.Deleting, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionDeleting)}.Path(1)},
+		{Key: "cant_sign_in", Count: counts.CantSignIn, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionCantSignIn)}.Path(1)},
 	} {
 		if item.Count > 0 {
 			data.Attention = append(data.Attention, item)

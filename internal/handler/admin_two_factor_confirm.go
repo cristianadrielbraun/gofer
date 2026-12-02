@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"sort"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -34,19 +33,6 @@ func adminTwoFactorConfirmation(ctx context.Context, r *http.Request, err error)
 	for _, person := range preview.WithoutApp {
 		confirm.People.WithoutApp = append(confirm.People.WithoutApp, views.AdminSignInPerson{ID: person.ID, Username: person.Username})
 	}
-	names := make([]string, 0, len(r.PostForm))
-	for name := range r.PostForm {
-		switch name {
-		case auth.CSRFFormFieldName, "confirm_two_factor", "sign_out":
-		default:
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		for _, value := range r.PostForm[name] {
-			confirm.Fields = append(confirm.Fields, views.AdminFormField{Name: name, Value: value})
-		}
-	}
+	confirm.Fields = adminResentFields(r, "confirm_two_factor", "sign_out")
 	return confirm
 }

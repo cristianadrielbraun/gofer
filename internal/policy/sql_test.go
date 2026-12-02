@@ -69,17 +69,17 @@ func TestTheQueriesAgreeWithTheResolver(t *testing.T) {
 			exec(`INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES (?, 'Default', 'default', 1, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, DefaultID)
 			exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, enforced, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`, DefaultID, SignInMethods.Key, value, r.Intn(2))
 		}
-		methods := map[string]string{}
+		methods, methodsPolicy := map[string]string{}, map[string]string{}
 		rows, err := db.Read().Query(SignInMethodsSQL())
 		if err != nil {
 			t.Fatal(err)
 		}
 		for rows.Next() {
-			var id, value string
-			if err := rows.Scan(&id, &value); err != nil {
+			var id, value, policyID string
+			if err := rows.Scan(&id, &value, &policyID); err != nil {
 				t.Fatal(err)
 			}
-			methods[id] = value
+			methods[id], methodsPolicy[id] = value, policyID
 		}
 		rows.Close()
 		// The Default policy's own-proxy switch, either way, and proxies of
@@ -164,12 +164,20 @@ func TestTheQueriesAgreeWithTheResolver(t *testing.T) {
 			if err := db.Read().QueryRow(SignInMethodsForUserSQL(), person, person).Scan(&oneMethods); err != nil {
 				t.Fatal(err)
 			}
-			wantMethods := fmt.Sprint(effective.Get(SignInMethods).Value)
+			resolvedMethods := effective.Get(SignInMethods)
+			wantMethods := fmt.Sprint(resolvedMethods.Value)
 			for _, raw := range []string{oneMethods, methods[person]} {
 				parsed, err := ParseSignInMethods(raw)
 				if err != nil || fmt.Sprint(parsed) != wantMethods {
 					t.Fatalf("round %d, %s: sign-in methods by the queries %s and %s, by the resolver %s (%s)", round, person, oneMethods, methods[person], wantMethods, effective.describe())
 				}
+			}
+			wantPolicy := resolvedMethods.Source.PolicyID
+			if resolvedMethods.Source.Kind == SourceDefault {
+				wantPolicy = DefaultID
+			}
+			if methodsPolicy[person] != wantPolicy {
+				t.Fatalf("round %d, %s: sign-in methods decided by %q by the query, %q by the resolver (%s)", round, person, methodsPolicy[person], wantPolicy, effective.describe())
 			}
 		}
 	}

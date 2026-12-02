@@ -173,11 +173,65 @@ func TestAdminPagesRefuseTakingAWayToSignInUntilConfirmed(t *testing.T) {
 	addDialog := getSecuritySettingsPath(t, stack, views.AdminGroupAddPath("g-field", ""), sessionCookie).Body.String()
 	add := url.Values{"user_id": {"ines-moreau"}, auth.CSRFFormFieldName: {csrfProofFromForm(t, addDialog, addAction)}}
 	asks := postSecuritySettings(t, stack, addAction, add, sessionCookie)
-	if asks.Code != http.StatusConflict || !strings.Contains(asks.Body.String(), html.EscapeString(refusal)) || members() != 0 {
-		t.Fatalf("add from the group's page = %d %q, %d members", asks.Code, asks.Body.String(), members())
+	if body := asks.Body.String(); asks.Code != http.StatusOK || !strings.Contains(body, "data-admin-sign-in-methods-confirm") ||
+		!strings.Contains(body, "Take a way to sign in from 1 person?") || !strings.Contains(body, ">ines-moreau</a>") || members() != 0 {
+		t.Fatalf("add from the group's page = %d %q, %d members", asks.Code, body, members())
 	}
-	add.Set("confirm_sign_in_methods", "1")
-	if added := postSecuritySettings(t, stack, addAction, add, sessionCookie); added.Code != http.StatusSeeOther || members() != 1 {
+	confirmed := formFields(t, asks.Body.String(), "data-admin-sign-in-methods-confirm")
+	if confirmed.Get("user_id") != "ines-moreau" || confirmed.Get("confirm_sign_in_methods") != "1" {
+		t.Fatalf("the confirmation sends %v", confirmed)
+	}
+	if added := postSecuritySettings(t, stack, addAction, confirmed, sessionCookie); added.Code != http.StatusSeeOther || members() != 1 {
 		t.Fatalf("confirmed add = %d %q, %d members", added.Code, added.Body.String(), members())
+	}
+}
+
+// A change that both takes a way to sign in from someone and newly
+// requires two-factor sign-in of them asks both, one after the other, each
+// carrying the earlier answer.
+func TestAdminPagesAskAboutSignInMethodsThenTwoFactor(t *testing.T) {
+	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	addBulkPeople(t, db, "active", "ines-moreau")
+	raw, err := policy.SignInMethods.Encode([]string{policy.SignInPasskey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO password_credentials (user_id, password_hash, created_at, changed_at) VALUES ('ines-moreau', 'password-hash', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, nil},
+		{`INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES ('p-strict', 'Strict', 'strict', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, nil},
+		{`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES ('p-strict', ?, ?, CURRENT_TIMESTAMP)`, []any{policy.SignInMethods.Key, string(raw)}},
+		{`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES ('p-strict', ?, 'true', CURRENT_TIMESTAMP)`, []any{policy.MFARequired.Key}},
+	} {
+		if _, err := db.Write().ExecContext(t.Context(), statement.query, statement.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assigned := func() int {
+		t.Helper()
+		var count int
+		if err := db.Read().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM policy_assignments WHERE policy_id = 'p-strict'`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	assignPath := "/admin/users/ines-moreau/" + views.AdminUserPolicyAssign
+	assignDialog := getSecuritySettingsPath(t, stack, views.AdminUserPagePath("ines-moreau", views.AdminUserPolicyAssign, ""), sessionCookie).Body.String()
+	first := postSecuritySettings(t, stack, assignPath, url.Values{"policy_id": {"p-strict"}, auth.CSRFFormFieldName: {csrfProofFromForm(t, assignDialog, assignPath)}}, sessionCookie)
+	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), "data-admin-sign-in-methods-confirm") || assigned() != 0 {
+		t.Fatalf("assign asks about sign-in methods = %d %q", first.Code, first.Body.String())
+	}
+	second := postSecuritySettings(t, stack, assignPath, formFields(t, first.Body.String(), "data-admin-sign-in-methods-confirm"), sessionCookie)
+	if second.Code != http.StatusOK || !strings.Contains(second.Body.String(), "data-admin-two-factor-confirm") || assigned() != 0 {
+		t.Fatalf("then about two-factor sign-in = %d %q", second.Code, second.Body.String())
+	}
+	answers := formFields(t, second.Body.String(), "data-admin-two-factor-confirm")
+	if answers.Get("confirm_sign_in_methods") != "1" || answers.Get("policy_id") != "p-strict" {
+		t.Fatalf("the second question forgot the first answer: %v", answers)
+	}
+	if done := postSecuritySettings(t, stack, assignPath, answers, sessionCookie); done.Code != http.StatusSeeOther || assigned() != 1 {
+		t.Fatalf("assigned = %d %q", done.Code, done.Body.String())
 	}
 }
