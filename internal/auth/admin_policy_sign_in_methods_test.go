@@ -219,8 +219,10 @@ func TestEveryPolicyAndGroupChangeAsksBeforeTakingAWayToSignIn(t *testing.T) {
 			},
 		},
 		{
-			name:    "add to a group",
-			prepare: func(t *testing.T, s setup) { assign(t, s, s.narrow, policy.Target{Kind: policy.TargetGroup, ID: s.group}) },
+			name: "add to a group",
+			prepare: func(t *testing.T, s setup) {
+				assign(t, s, s.narrow, policy.Target{Kind: policy.TargetGroup, ID: s.group})
+			},
 			change: func(ctx context.Context, s setup, choice SignInMethodsChoice) error {
 				_, err := s.manager.AddGroupMembers(ctx, ChangeGroupMembersOptions{ActorUserID: "administrator", ActorSessionID: s.sessionID, GroupID: s.group,
 					UserIDs: []string{"ines"}, SignInMethods: choice})
@@ -309,5 +311,45 @@ func TestTakingAWayToSignInDoesNotAskAboutAdministrators(t *testing.T) {
 	}()
 	if _, limited := people["administrator"]; err != nil || limited || people["ines"] != everySignInMethod {
 		t.Fatalf("people policies limit = %v, %v", people, err)
+	}
+}
+
+// A policy that leaves passkeys out stops a passkey counting as someone's
+// second step, so it asks about two-factor sign-in too.
+func TestLeavingPasskeysOutAsksAboutTwoFactorSignIn(t *testing.T) {
+	manager, session := newGroupsManager(t)
+	ctx := t.Context()
+	now := manager.clock.Now()
+	insertFederatedIdentityTestPassword(t, manager, "ines", now)
+	insertPolicyTestPasskey(t, manager, "ines", now)
+	phones, err := manager.CreatePolicy(ctx, CreatePolicyOptions{ActorUserID: "administrator", ActorSessionID: session.ID, Name: "Phones"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.SetPolicyValues(ctx, SetPolicyValuesOptions{ActorUserID: "administrator", ActorSessionID: session.ID, PolicyID: phones.ID, Version: phones.Version,
+		Changes: []policy.ValueChange{{Key: policy.MFARequired.Key, JSON: []byte(`true`)}, {Key: policy.MFAPasskeyCounts.Key, JSON: []byte(`true`)}}}); err != nil {
+		t.Fatal(err)
+	}
+	ines := []policy.Target{{Kind: policy.TargetUser, ID: "ines"}}
+	if _, err := manager.AssignPolicy(ctx, ChangePolicyAssignmentsOptions{ActorUserID: "administrator", ActorSessionID: session.ID, PolicyID: phones.ID, Targets: ines,
+		TwoFactor: TwoFactorChoice{Confirmed: true}}); err != nil {
+		t.Fatal(err)
+	}
+
+	passwords := signInMethodsPolicy(t, manager, session.ID, "Passwords only", policy.SignInPassword)
+	assign := ChangePolicyAssignmentsOptions{ActorUserID: "administrator", ActorSessionID: session.ID, PolicyID: passwords, Targets: ines}
+	// Ines uses a passkey, so the sign-in methods are asked about first.
+	var methods *SignInMethodsConfirmationError
+	if _, err := manager.AssignPolicy(ctx, assign); !errors.As(err, &methods) || methods.Preview.People != 1 || methods.Preview.BlockedTotal != 0 {
+		t.Fatalf("unconfirmed = %v", err)
+	}
+	assign.SignInMethods = SignInMethodsChoice{Confirmed: true}
+	var twoFactor *TwoFactorConfirmationError
+	if _, err := manager.AssignPolicy(ctx, assign); !errors.As(err, &twoFactor) || twoFactor.Preview.People != 1 || twoFactor.Preview.WithoutApp[0].Username != "ines" {
+		t.Fatalf("sign-in methods confirmed = %v", err)
+	}
+	assign.TwoFactor = TwoFactorChoice{Confirmed: true}
+	if _, err := manager.AssignPolicy(ctx, assign); err != nil {
+		t.Fatalf("both confirmed = %v", err)
 	}
 }

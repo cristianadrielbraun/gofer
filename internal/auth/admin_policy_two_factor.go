@@ -52,7 +52,7 @@ func (e *TwoFactorConfirmationError) Error() string {
 // sign-in of, and whether a passkey is enough for each: webmail users the
 // requirement for everyone doesn't cover. Someone required it one by one
 // keeps their own choice too, and a passkey is enough only when both say
-// so.
+// so, and their policies allow passkeys at all.
 func policyTwoFactorPeople(ctx context.Context, tx *sql.Tx) (map[string]bool, error) {
 	instance, err := readInstanceSecurityPolicy(ctx, tx)
 	if err != nil {
@@ -63,20 +63,29 @@ func policyTwoFactorPeople(ctx context.Context, tx *sql.Tx) (map[string]bool, er
 		return people, nil
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT u.id, u.mfa_required, u.mfa_passkey_counts, named.passkey_counts
+		SELECT u.id, u.mfa_required, u.mfa_passkey_counts, named.passkey_counts, COALESCE(allowed.value_json, '')
 		FROM users u JOIN (`+policy.TwoFactorPoliciesSQL()+`) named ON named.user_id = u.id
+		LEFT JOIN (`+policy.SignInMethodsSQL()+`) allowed ON allowed.user_id = u.id
 		WHERE u.user_type = 'webmail' AND u.is_admin = 0 AND u.deletion_pending = 0`)
 	if err != nil {
 		return nil, fmt.Errorf("list the people a policy requires two-factor sign-in of: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id string
+		var id, methods string
 		var individual, individualPasskey, policyPasskey bool
-		if err := rows.Scan(&id, &individual, &individualPasskey, &policyPasskey); err != nil {
+		if err := rows.Scan(&id, &individual, &individualPasskey, &policyPasskey, &methods); err != nil {
 			return nil, err
 		}
-		people[id] = policyPasskey && (!individual || individualPasskey)
+		passkeyAllowed := true
+		if methods != "" {
+			allowed, err := parseSignInMethodSet(methods)
+			if err != nil {
+				return nil, fmt.Errorf("read the sign-in methods policies allow: %w", err)
+			}
+			passkeyAllowed = allowed&signInWithPasskey != 0
+		}
+		people[id] = policyPasskey && (!individual || individualPasskey) && passkeyAllowed
 	}
 	return people, rows.Err()
 }
