@@ -85,13 +85,14 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 			keys = append(keys, setting.Key)
 		}
 	}
-	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.password_min_length auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods data.mail_export data.mail_import data.profile_transfer mail.account_types mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.max_accounts mail.own_proxies" {
+	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.password_min_length auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods data.mail_export data.mail_import data.profile_transfer mail.account_types mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.max_accounts mail.own_proxies privacy.translation_providers" {
 		t.Fatalf("declared settings = %s", got)
 	}
 	empty := resolve(resolveInput{policies: []Policy{unsavedDefault()}, settings: Settings()})
 	if empty.Bool(MFARequired) || empty.Int(SecurityRetentionDays) != 180 || empty.Bool(OwnProxies) ||
 		strings.Join(empty.Strings(SignInMethods), " ") != "google microsoft oidc passkey password" ||
-		len(empty.Strings(MailAllowedServers)) != 0 || len(empty.Strings(MailAllowedDomains)) != 0 || len(empty.Strings(MailAllowedProviders)) != 0 {
+		len(empty.Strings(MailAllowedServers)) != 0 || len(empty.Strings(MailAllowedDomains)) != 0 || len(empty.Strings(MailAllowedProviders)) != 0 ||
+		strings.Join(empty.Strings(TranslationProviders), " ") != "google_web_basic" {
 		t.Fatalf("with nothing set:\n%s", empty.describe())
 	}
 	// New passwords need 15 characters, as before policies, and a policy

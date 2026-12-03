@@ -712,26 +712,29 @@ templ translationLanguageItems() {
 // EmailTranslateIconButton is the small-screen version of the translation control: an icon
 // that translates the message or shows the original again, and a menu of languages. It
 // shares the desktop control's behavior and its colors while a translation is shown.
+// It isn't there for people whose policies don't let them translate.
 templ EmailTranslateIconButton(emailID string) {
-	<div data-translate-email-icon-shell={ emailID } data-translated="false" class="inline-flex [&.hidden]:hidden h-7 overflow-hidden rounded-md text-icon transition-colors data-[translated=true]:bg-copper/10 data-[translated=true]:text-copper">
-		<button type="button" data-translate-email-icon={ emailID } data-translated="false" aria-pressed="false" aria-label={ i18n.T(ctx, "mail.translate.button") } class="inline-flex h-full items-center pl-1.5 pr-0.5 transition-colors hover:text-ink">
-			@icon.Languages(icon.Props{Class: "size-3.5"})
-		</button>
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
-				<button type="button" class="email-translation-language-trigger inline-flex h-full w-5 items-center justify-center pr-0.5 transition-colors hover:text-ink" aria-label={ i18n.T(ctx, "mail.translate.choose") }>
-					@icon.ChevronDown(icon.Props{Class: "size-3"})
-				</button>
+	if TranslationAllowed(ctx) {
+		<div data-translate-email-icon-shell={ emailID } data-translated="false" class="inline-flex [&.hidden]:hidden h-7 overflow-hidden rounded-md text-icon transition-colors data-[translated=true]:bg-copper/10 data-[translated=true]:text-copper">
+			<button type="button" data-translate-email-icon={ emailID } data-translated="false" aria-pressed="false" aria-label={ i18n.T(ctx, "mail.translate.button") } class="inline-flex h-full items-center pl-1.5 pr-0.5 transition-colors hover:text-ink">
+				@icon.Languages(icon.Props{Class: "size-3.5"})
+			</button>
+			@dropdown.Dropdown() {
+				@dropdown.Trigger() {
+					<button type="button" class="email-translation-language-trigger inline-flex h-full w-5 items-center justify-center pr-0.5 transition-colors hover:text-ink" aria-label={ i18n.T(ctx, "mail.translate.choose") }>
+						@icon.ChevronDown(icon.Props{Class: "size-3"})
+					</button>
+				}
+				@dropdown.Content(dropdown.ContentProps{
+					Placement: dropdown.PlacementBottomEnd,
+					Class:     "mobile-sheet email-translation-language-menu w-40 normal-case tracking-normal",
+					Attributes: templ.Attributes{"data-translation-language-menu": emailID},
+				}) {
+					@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) { { i18n.T(ctx, "mail.translate.to") } }
+				}
 			}
-			@dropdown.Content(dropdown.ContentProps{
-				Placement: dropdown.PlacementBottomEnd,
-				Class:     "mobile-sheet email-translation-language-menu w-40 normal-case tracking-normal",
-				Attributes: templ.Attributes{"data-translation-language-menu": emailID},
-			}) {
-				@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) { { i18n.T(ctx, "mail.translate.to") } }
-			}
-		}
-	</div>
+		</div>
+	}
 }
 
 templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
@@ -1209,28 +1212,31 @@ templ MailViewBodyByID(emailID string) {
 	<div data-email-translation-shell={ emailID } class="mb-3">
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			@EmailBodyStyleTabs(emailID, false, "h-7", "h-6")
-			<div data-email-translation-control>
-				<div data-email-translation-button={ emailID } data-translated="false" class="inline-flex h-7 overflow-hidden rounded-md border border-ink/10 bg-background text-xs font-medium text-muted-foreground shadow-xs transition-colors hover:border-ink/20 hover:bg-accent hover:text-ink dark:border-input dark:bg-input/30 dark:hover:bg-input/50 data-[translated=true]:border-copper/40 data-[translated=true]:bg-copper/10 data-[translated=true]:text-copper data-[translated=true]:hover:border-copper/50 data-[translated=true]:hover:bg-copper/15">
-						<button type="button" data-translate-email={ emailID } data-translated="false" aria-pressed="false" class="inline-flex h-full items-center gap-1 px-2 text-[11px] transition-colors data-[translated=true]:text-copper">
-							@icon.Languages(icon.Props{Class: "size-3"})
-							<span data-translate-email-label={ emailID }>{ i18n.T(ctx, "mail.translate.button") }</span>
-						</button>
-						@dropdown.Dropdown() {
-							@dropdown.Trigger() {
-								<button type="button" class="email-translation-language-trigger inline-flex h-full w-6 items-center justify-center border-l border-ink/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background" aria-label={ i18n.T(ctx, "mail.translate.choose") }>
-									@icon.ChevronDown(icon.Props{Class: "size-3"})
-								</button>
+			// Only for people whose policies let them translate.
+			if TranslationAllowed(ctx) {
+				<div data-email-translation-control>
+					<div data-email-translation-button={ emailID } data-translated="false" class="inline-flex h-7 overflow-hidden rounded-md border border-ink/10 bg-background text-xs font-medium text-muted-foreground shadow-xs transition-colors hover:border-ink/20 hover:bg-accent hover:text-ink dark:border-input dark:bg-input/30 dark:hover:bg-input/50 data-[translated=true]:border-copper/40 data-[translated=true]:bg-copper/10 data-[translated=true]:text-copper data-[translated=true]:hover:border-copper/50 data-[translated=true]:hover:bg-copper/15">
+							<button type="button" data-translate-email={ emailID } data-translated="false" aria-pressed="false" class="inline-flex h-full items-center gap-1 px-2 text-[11px] transition-colors data-[translated=true]:text-copper">
+								@icon.Languages(icon.Props{Class: "size-3"})
+								<span data-translate-email-label={ emailID }>{ i18n.T(ctx, "mail.translate.button") }</span>
+							</button>
+							@dropdown.Dropdown() {
+								@dropdown.Trigger() {
+									<button type="button" class="email-translation-language-trigger inline-flex h-full w-6 items-center justify-center border-l border-ink/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background" aria-label={ i18n.T(ctx, "mail.translate.choose") }>
+										@icon.ChevronDown(icon.Props{Class: "size-3"})
+									</button>
+								}
+								@dropdown.Content(dropdown.ContentProps{
+									Placement: dropdown.PlacementBottomEnd,
+									Class:     "email-translation-language-menu w-40 normal-case tracking-normal",
+									Attributes: templ.Attributes{"data-translation-language-menu": emailID},
+								}) {
+									@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) { { i18n.T(ctx, "mail.translate.to") } }
+								}
 							}
-							@dropdown.Content(dropdown.ContentProps{
-								Placement: dropdown.PlacementBottomEnd,
-								Class:     "email-translation-language-menu w-40 normal-case tracking-normal",
-								Attributes: templ.Attributes{"data-translation-language-menu": emailID},
-							}) {
-								@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) { { i18n.T(ctx, "mail.translate.to") } }
-							}
-						}
+					</div>
 				</div>
-			</div>
+			}
 		</div>
 	</div>
 	<div data-email-body-loading={ emailID } class="space-y-3 py-2" aria-label={ i18n.T(ctx, "mail.view.loading_body") }>

@@ -41,18 +41,26 @@ type adminSectionProps struct {
 	Title string
 	Aside templ.Component
 	Class string
+	// TitleHidden leaves the bar out when something next to the card
+	// already shows its title, such as the selected area of a sidebar. The
+	// title stays for screen readers, naming the card.
+	TitleHidden bool
 }
 
 // adminSection is a card with a titled bar, holding a table, a list or an
 // empty state.
 templ adminSection(p adminSectionProps) {
 	<section class={ utils.TwMerge("mt-6 overflow-hidden rounded-lg border border-border bg-card", p.Class) } aria-labelledby={ p.ID }>
-		<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-3">
-			<h3 id={ p.ID } class="text-sm font-semibold text-foreground">{ p.Title }</h3>
-			if p.Aside != nil {
-				@p.Aside
-			}
-		</div>
+		if p.TitleHidden {
+			<h3 id={ p.ID } class="sr-only">{ p.Title }</h3>
+		} else {
+			<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-3">
+				<h3 id={ p.ID } class="text-sm font-semibold text-foreground">{ p.Title }</h3>
+				if p.Aside != nil {
+					@p.Aside
+				}
+			</div>
+		}
 		{ children... }
 	</section>
 }

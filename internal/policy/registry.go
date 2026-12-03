@@ -30,9 +30,12 @@ type Category string
 const (
 	CategorySecurity    Category = "security"
 	CategoryAccounts    Category = "accounts"
-	CategoryData        Category = "data"
-	CategoryPreferences Category = "preferences"
-	CategoryActivity    Category = "activity"
+	// CategoryComposeDisplay is for what people see in Settings under
+	// Compose and display, such as translating messages.
+	CategoryComposeDisplay Category = "compose_display"
+	CategoryData           Category = "data"
+	CategoryPreferences    Category = "preferences"
+	CategoryActivity       Category = "activity"
 )
 
 // Spec describes a setting, whatever its type.
@@ -66,6 +69,9 @@ type Setting struct {
 	// enum's choices.
 	Min, Max int
 	Options  []string
+	// NoneAllowed lets a Subset be stored with none of its options chosen,
+	// which turns off what they're the choices for.
+	NoneAllowed bool
 }
 
 // Adapter reads a setting's Default policy value from where it lived
@@ -144,13 +150,20 @@ func StringList(spec Spec, clean func(string) (string, error), max int) *Setting
 // Subset declares a choice of one or more of options, all of them by
 // default. It's stored sorted, without repeats, like a list.
 func Subset(spec Spec, options ...string) *Setting {
-	return register(subsetSetting(spec, options...))
+	return register(subsetSetting(spec, false, options...))
 }
 
-func subsetSetting(spec Spec, options ...string) *Setting {
+// SubsetOrNone declares a choice of any of options, none of them included,
+// all of them by default. Choosing none turns off what they're the choices
+// for, such as translating with no service allowed.
+func SubsetOrNone(spec Spec, options ...string) *Setting {
+	return register(subsetSetting(spec, true, options...))
+}
+
+func subsetSetting(spec Spec, noneAllowed bool, options ...string) *Setting {
 	all := slices.Clone(options)
 	sort.Strings(all)
-	setting := &Setting{Spec: spec, builtin: all, Max: len(options), Options: slices.Clone(options)}
+	setting := &Setting{Spec: spec, builtin: all, Max: len(options), Options: slices.Clone(options), NoneAllowed: noneAllowed}
 	setting.decode = func(raw json.RawMessage) (any, error) {
 		var chosen []string
 		if err := json.Unmarshal(raw, &chosen); err != nil || chosen == nil {
@@ -163,7 +176,7 @@ func subsetSetting(spec Spec, options ...string) *Setting {
 		}
 		sort.Strings(chosen)
 		chosen = slices.Compact(chosen)
-		if len(chosen) == 0 {
+		if len(chosen) == 0 && !noneAllowed {
 			return nil, invalid(spec.Key, "nothing chosen")
 		}
 		return chosen, nil
@@ -172,11 +185,15 @@ func subsetSetting(spec Spec, options ...string) *Setting {
 }
 
 // Subsets are every value a Subset setting can be stored as: each choice
-// of one or more of its options, as Encode writes it.
+// of one or more of its options, and of none when it allows that, as
+// Encode writes it.
 func (setting *Setting) Subsets() []string {
 	options := slices.Clone(setting.Options)
 	sort.Strings(options)
 	var subsets []string
+	if setting.NoneAllowed {
+		subsets = append(subsets, "[]")
+	}
 	for mask := 1; mask < 1<<len(options); mask++ {
 		var chosen []string
 		for i, option := range options {

@@ -1646,7 +1646,7 @@ func AdminNamedPolicyPage(data AdminNamedPolicyData, verification ...AdminSecuri
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = adminSection(adminSectionProps{ID: "admin-named-policy-settings-heading", Title: adminNamedPolicyTabLabel(data), Class: "mt-0"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var72), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = adminSection(adminSectionProps{ID: "admin-named-policy-settings-heading", Title: adminNamedPolicyTabLabel(data), Class: "mt-0", TitleHidden: true}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var72), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

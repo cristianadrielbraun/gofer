@@ -12,6 +12,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/translation"
 )
 
 // The settings policies decide. Each is declared once, here; the console,
@@ -204,6 +205,15 @@ var MailAllowedProviders = StringList(Spec{
 	}
 	return "", errors.New("not Gmail or Outlook")
 }, 2)
+
+// TranslationProviders are the services people may send a message's text
+// to, to translate it. With none, Translate isn't offered and translations
+// are refused. There's one service today: Google Translate's public
+// endpoint.
+var TranslationProviders = SubsetOrNone(Spec{
+	Key: "privacy.translation_providers", Category: CategoryComposeDisplay, Kind: KindPrivacy,
+	Label: "admin.policy.setting.translation_providers", Help: "admin.policy.setting.translation_providers.help",
+}, translation.ProviderGoogleWebBasic)
 
 // MailExport lets people export their mail from Settings. Turned off, it
 // pauses their running exports and keeps the finished ones, which can't be

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 // regionalPrefs are the settings that shape every page's text: its
@@ -30,7 +33,9 @@ var savedRegional sync.Map // user ID -> regionalPrefs
 // LocaleMiddleware puts the request's language and date settings in its
 // context. The language is the user's saved choice, else the language
 // cookie, else the browser's languages. It goes inside the authentication
-// middleware, which supplies the user.
+// middleware, which supplies the user. For a signed-in user it also adds
+// whether their policies let them translate messages, worked out only if
+// the page asks, so pages show Translate only to people who may use it.
 func (h *Handler) LocaleMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/assets/") {
@@ -51,6 +56,17 @@ func (h *Handler) LocaleMiddleware(next http.Handler) http.Handler {
 		}
 		ctx := i18n.WithDatePrefs(i18n.WithLocale(r.Context(), locale), prefs.dateFormat, prefs.timeFormat)
 		ctx = i18n.WithWeekStart(ctx, prefs.weekStart)
+		if user := auth.GetCurrentUser(ctx); user != nil && strings.TrimSpace(user.ID) != "" {
+			userID, request := user.ID, ctx
+			ctx = views.ContextWithTranslationAllowed(ctx, func() bool {
+				allowed, err := policy.TranslationProvidersForUser(request, h.mailAllowlistDB(), userID)
+				if err != nil {
+					log.Printf("work out whether someone may translate: %v", err)
+					return false
+				}
+				return len(allowed) > 0
+			})
+		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

@@ -55,6 +55,21 @@ var adminOptionSettings = map[string]adminOptionSetting{
 		only: "admin.account_types.only", onlyDetail: "admin.account_types.only_detail",
 		chooseOne: "admin.account_types.choose_one",
 	},
+	policy.TranslationProviders.Key: {
+		offered: func(_ *Handler, ctx context.Context) []adminOption { return adminTranslationProviders(ctx) },
+		every:   "admin.translation_providers.every", none: "admin.translation_providers.none",
+		only: "admin.translation_providers.only", onlyDetail: "admin.translation_providers.only_detail",
+	},
+}
+
+// adminTranslationProviders are the translation services a policy can
+// allow, named as people see them in Settings.
+func adminTranslationProviders(ctx context.Context) []adminOption {
+	services := make([]adminOption, 0, len(policy.TranslationProviders.Options))
+	for _, option := range policy.TranslationProviders.Options {
+		services = append(services, adminOption{option, translationProviderLabel(ctx, option)})
+	}
+	return services
 }
 
 // adminAccountTypes are the types of account a policy can allow, all of
@@ -104,7 +119,8 @@ func adminOptionViews(offered []adminOption, allowed []string) []views.AdminPoli
 // adminOptionsChosen reads the options a dialog chose for a policy with
 // values, adding the ones the console doesn't offer as the policy stores
 // them; when it stores none, they're added only if every option offered
-// was chosen. ok is false when it chose none of those offered.
+// was chosen. ok is false when it chose none of those offered, unless the
+// setting allows none.
 func adminOptionsChosen(r *http.Request, setting *policy.Setting, offered []adminOption, values []policy.Value) (chosen []string, ok bool) {
 	shown := map[string]bool{}
 	for _, option := range offered {
@@ -115,12 +131,15 @@ func adminOptionsChosen(r *http.Request, setting *policy.Setting, offered []admi
 			chosen = append(chosen, value)
 		}
 	}
-	if len(chosen) == 0 {
+	if len(chosen) == 0 && !setting.NoneAllowed {
 		return nil, false
 	}
 	kept, set := adminStoredOptions(setting, values)
 	if !set && len(chosen) < len(offered) {
 		kept = nil
+	}
+	if chosen == nil {
+		chosen = []string{}
 	}
 	for _, option := range setting.Options {
 		if !shown[option] && slices.Contains(kept, option) {

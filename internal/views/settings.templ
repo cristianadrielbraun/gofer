@@ -407,10 +407,19 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 				</form>
 			</div>
 		</div>
-		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		// Translation is off, and can't be turned on, while the person's
+		// policies allow no translation service.
+		{{ translationOff := !TranslationAllowed(ctx) }}
+		{{ translationOn := !translationOff && uiSettingGet(uiSettings, "translation_button_enabled", "true") != "false" }}
+		<div class="settings-card bg-card rounded-lg border p-6 space-y-5" data-translation-settings>
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.translation.title") }</h3>
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.translation.description") }</p>
+				if translationOff {
+					@policyNote(policyNoteProps{ID: "translation-not-allowed", Class: "mt-3", Attributes: templ.Attributes{"data-translation-not-allowed": ""}}) {
+						{ i18n.T(ctx, "settings.translation.not_allowed") }
+					}
+				}
 			</div>
 			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 				<div class="min-w-0">
@@ -422,20 +431,21 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 						@switchcomp.Switch(switchcomp.Props{
 							ID:      "translation-button-enabled",
 							Name:    "translation_button_enabled",
-							Checked: uiSettingGet(uiSettings, "translation_button_enabled", "true") != "false",
-							Attributes: templ.Attributes{"aria-labelledby": "translation-button-enabled-label", "data-translation-setting": "enabled"},
+							Checked:  translationOn,
+							Disabled: translationOff,
+							Attributes: translationSwitchAttributes(translationOff),
 						})
 					}
 				</div>
 			</div>
-			<div data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", uiSettingGet(uiSettings, "translation_button_enabled", "true") == "false") }>
+			<div data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !translationOn) }>
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.translation.service_title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.translation.service_description") }</p>
 				</div>
 				<div class="w-full sm:w-64 shrink-0" data-translation-provider-picker>
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "translation_provider", Class: "bg-background", DisableClear: true, Disabled: uiSettingGet(uiSettings, "translation_button_enabled", "true") == "false"}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: "translation_provider", Class: "bg-background", DisableClear: true, Disabled: !translationOn}) {
 							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.translation.google_basic")}) {
 								{ translationProviderLabel(ctx, uiSettingGet(uiSettings, "translation_provider", "google_web_basic")) }
 							}
@@ -451,14 +461,14 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", uiSettingGet(uiSettings, "translation_button_enabled", "true") == "false") }>
+			<div data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !translationOn) }>
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.translation.target_title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.translation.target_description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0" data-translation-language-picker>
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "translation_target_language", Class: "bg-background", DisableClear: true, Disabled: uiSettingGet(uiSettings, "translation_button_enabled", "true") == "false"}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: "translation_target_language", Class: "bg-background", DisableClear: true, Disabled: !translationOn}) {
 							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.LanguageName(ctx, "en")}) {
 								{ translationLanguageSettingLabel(ctx, uiSettingGet(uiSettings, "translation_target_language", "en")) }
 							}

@@ -26,8 +26,9 @@ const (
 // no address of its own.
 const (
 	AdminPolicyTabSecurity     = ""
-	AdminPolicyTabAccounts     = "accounts"
-	AdminPolicyTabExportImport = "export-import"
+	AdminPolicyTabAccounts       = "accounts"
+	AdminPolicyTabComposeDisplay = "compose-display"
+	AdminPolicyTabExportImport   = "export-import"
 )
 
 // The settings' dialogs, by what they change.
@@ -245,7 +246,7 @@ templ AdminDefaultPolicyPage(data AdminDefaultPolicyData, verification ...AdminS
 				</a>
 				@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.policies.default_name"), Description: i18n.T(ctx, "admin.policies.default_description")})
 				@adminPolicySections(i18n.T(ctx, "admin.policies.tabs"), data.Tabs, data.Tab, AdminDefaultPolicyTabPath) {
-					@adminSection(adminSectionProps{ID: "admin-policy-settings-heading", Title: adminPolicyTabLabel(data), Class: "mt-0"}) {
+					@adminSection(adminSectionProps{ID: "admin-policy-settings-heading", Title: adminPolicyTabLabel(data), Class: "mt-0", TitleHidden: true}) {
 						<ul class="divide-y divide-border">
 							for _, setting := range data.Settings {
 								@adminPolicySettingRow(setting)
