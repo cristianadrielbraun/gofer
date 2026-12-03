@@ -177,6 +177,10 @@ type AdminNamedPolicySettingDialog struct {
 	// when the policy doesn't set it.
 	Choices []AdminPolicyChoice
 	Current string
+	// Lockable, for a preference, offers to lock it, which Locked says it
+	// is. Locking applies to the value chosen, not to Not set.
+	Lockable bool
+	Locked   bool
 	// TwoFactor shows what each way of signing in will need under the
 	// chosen requirement; ProviderSignIn says Google, Microsoft or an
 	// organization's sign-in is offered.
@@ -547,6 +551,9 @@ templ adminNamedPolicySettingDialog(d AdminNamedPolicySettingDialog, verifying b
 						@adminPolicyChoice("admin-policy-value-unset", "", i18n.T(ctx, "admin.policies.not_set"), i18n.T(ctx, "admin.policies.not_set_detail"), d.Current == "")
 						@adminPolicyChoiceList(d.Choices, d.Current)
 					</fieldset>
+					if d.Lockable {
+						@adminPolicyLockSwitch(d.Locked)
+					}
 				}
 				if d.TwoFactor {
 					@adminMFAPreview(adminMFAPreviewProps{

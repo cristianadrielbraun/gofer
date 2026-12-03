@@ -8369,11 +8369,33 @@ func normalizeIdleFolderEntriesAll(perAccount map[string][]string) map[string][]
 	return normalized
 }
 
+// GetUISettings is userID's settings, with Gofer's built-in values for the
+// ones they never saved, and, when ctx records it, what their policies set
+// for their preferences.
 func (db *DB) GetUISettings(ctx context.Context, userID string) map[string]string {
 	settings := db.getStoredUISettings(ctx, userID)
+	// The settings as saved are read again only when a default needs them,
+	// to tell the person's own choices from built-in values.
+	if policy, ok := PreferencePolicyFrom(ctx); ok && len(policy.Defaults)+len(policy.Locked) > 0 {
+		stored := map[string]string{}
+		if len(policy.Defaults) > 0 {
+			stored = db.rawUISettings(ctx, userID)
+		}
+		ApplyPreferencePolicy(settings, stored, policy)
+	}
 	db.addVirtualFolderAppearances(ctx, userID, settings)
 	db.addUnifiedTagAppearances(ctx, userID, settings)
 	return settings
+}
+
+// rawUISettings is userID's settings as saved, without built-in values.
+func (db *DB) rawUISettings(ctx context.Context, userID string) map[string]string {
+	val, err := db.GetSetting(ctx, userID, "ui_settings")
+	stored := map[string]string{}
+	if err == nil && val != "" {
+		_ = json.Unmarshal([]byte(val), &stored)
+	}
+	return stored
 }
 
 func (db *DB) getStoredUISettings(ctx context.Context, userID string) map[string]string {
@@ -8447,6 +8469,7 @@ func (db *DB) MergeUISettings(ctx context.Context, userID string, updates map[st
 	for key, value := range updates {
 		current[key] = value
 	}
+	withChosenPreferences(current, updates)
 	payload, err := json.Marshal(current)
 	if err != nil {
 		return err

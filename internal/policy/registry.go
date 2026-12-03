@@ -60,6 +60,10 @@ type Spec struct {
 	// Label and Help are translation keys.
 	Label string
 	Help  string
+	// Preference is, for a preference, the key of the person's own setting
+	// it sets: a policy gives it a default, which people's own choice wins
+	// over, or locks it to its value.
+	Preference string
 }
 
 // Setting is a declared setting: its spec, its built-in default, and how

@@ -56,6 +56,7 @@ var adminPolicySettings = map[string]string{
 	policy.CalendarSubscriptions.Key: views.AdminPolicyDialogChoice,
 	policy.WebPush.Key:               views.AdminPolicyDialogChoice,
 	policy.MinSyncInterval.Key:       views.AdminPolicyDialogChoice,
+	policy.GroupConversations.Key:    views.AdminPolicyDialogChoice,
 	policy.MailImport.Key:            views.AdminPolicyDialogChoice,
 	policy.ProfileTransfer.Key:       views.AdminPolicyDialogChoice,
 	policy.TranslationProviders.Key:  views.AdminPolicyDialogOptions,
@@ -251,9 +252,11 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 	row := views.AdminPolicySetting{
 		Key: setting.Key, Label: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help), Detail: adminPolicyDetail(ctx, setting),
 		Enforced: resolved.Source.Enforced, EditPath: views.AdminPolicySettingPath(setting.Key),
+		Locked: resolved.Locked && setting.Preference != "",
 	}
 	control := views.AdminPolicyControl{
 		Action: row.EditPath, CSRFToken: auth.CSRFToken(ctx, http.MethodPost, row.EditPath), Version: version,
+		Locked: row.Locked,
 	}
 	if _, list := adminPolicyLists[setting.Key]; list {
 		row.Value = adminPolicyListText(ctx, setting, resolved.Value)
@@ -356,7 +359,7 @@ func (h *Handler) resetDefaultPolicySetting(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
-	_, err := h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, adminChoiceChanges(setting, ""),
+	_, err := h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, adminChoiceChanges(setting, "", false),
 		adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
 	h.finishDefaultPolicyChange(w, r, actor, setting, err)
 }
@@ -401,9 +404,11 @@ func (h *Handler) adminPolicyDialog(ctx context.Context, actor admin.Actor, sett
 			return nil, err
 		}
 		dialog.Current, dialog.Version = string(raw), detail.Policy.Version
+		dialog.Lockable = setting.Preference != ""
 		for _, stored := range detail.Values {
 			if _, err := setting.Decode(stored.JSON); stored.Key == setting.Key && err == nil {
 				dialog.Current = strings.TrimSpace(string(stored.JSON))
+				dialog.Locked = stored.Locked && dialog.Lockable
 			}
 		}
 		dialog.Choices = adminPolicyChoiceViews(ctx, setting)
@@ -509,7 +514,7 @@ func (h *Handler) setDefaultPolicyChoice(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
-	_, err := h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, adminChoiceChanges(setting, value),
+	_, err := h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, adminChoiceChanges(setting, value, r.PostFormValue("locked") == "1"),
 		adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
 	if err == nil {
 		h.setAdminFlashSuccess(w, i18n.T(ctx, "admin.policies.setting_saved", "setting", i18n.T(ctx, setting.Label)))

@@ -74,6 +74,17 @@ func (h *Handler) LocaleMiddleware(next http.Handler) http.Handler {
 				}
 				return allowed
 			})
+			// What the policies set for the person's preferences, read once
+			// and only when a page reads their settings.
+			preferences := sync.OnceValue(func() storage.PreferencePolicy {
+				set, err := policy.PreferencesForUser(request, h.mailAllowlistDB(), userID)
+				if err != nil {
+					log.Printf("work out someone's preference defaults: %v", err)
+				}
+				return set
+			})
+			ctx = storage.ContextWithPreferencePolicy(ctx, preferences)
+			ctx = views.ContextWithLockedPreferences(ctx, func() map[string]string { return preferences().Locked })
 			ctx = views.ContextWithWebPushAllowed(ctx, func() bool {
 				allowed, err := policy.WebPushForUser(request, h.mailAllowlistDB(), userID)
 				if err != nil {

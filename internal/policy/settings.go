@@ -203,6 +203,14 @@ var MinSyncInterval = Int(Spec{
 	Label: "admin.policy.setting.min_sync_interval", Help: "admin.policy.setting.min_sync_interval.help",
 }, 0, 0, 1440)
 
+// GroupConversations is the default for showing mail grouped into
+// conversations, or, locked, the only way it's shown.
+var GroupConversations = Bool(Spec{
+	Key: "prefs.group_conversations", Category: CategoryComposeDisplay, Kind: KindPreference,
+	Label: "admin.policy.setting.group_conversations", Help: "admin.policy.setting.group_conversations.help",
+	Preference: "group_conversations",
+}, true)
+
 // WebPush lets people get Web Push notifications, which arrive while Gofer
 // is closed and travel through the push service of each browser's maker.
 // Turned off, new devices can't be set up and nothing is sent to the ones

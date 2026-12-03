@@ -310,14 +310,17 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 				<div class="min-w-0">
 					<span id="group-conversations-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.group.title") }</span>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.group.description") }</p>
+					@preferenceLockedNote("group_conversations", "group-conversations-locked")
 				</div>
 				<div class="w-full sm:w-44 shrink-0">
 					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
 						@switchcomp.Switch(switchcomp.Props{
-							ID:      "group-conversations",
-							Name:    "group_conversations",
-							Checked: GroupConversations(uiSettings),
-							Attributes: templ.Attributes{"aria-labelledby": "group-conversations-label", "data-group-conversations-setting": ""},
+							ID:       "group-conversations",
+							Name:     "group_conversations",
+							Checked:  GroupConversations(uiSettings),
+							Disabled: PreferenceLocked(ctx, "group_conversations"),
+							Attributes: preferenceControlAttributes(ctx, "group_conversations", "group-conversations-locked",
+								templ.Attributes{"aria-labelledby": "group-conversations-label", "data-group-conversations-setting": ""}),
 						})
 					}
 				</div>

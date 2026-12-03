@@ -48,8 +48,12 @@ var adminPolicyChoices = map[string][]adminChoice{
 	policy.CalendarSubscriptions.Key: adminAllowedChoices,
 	policy.WebPush.Key:               adminAllowedChoices,
 	policy.MinSyncInterval.Key:       adminMinSyncIntervalChoices(0, 5, 10, 15, 30),
-	policy.MailImport.Key:            adminAllowedChoices,
-	policy.ProfileTransfer.Key:       adminAllowedChoices,
+	policy.GroupConversations.Key: {
+		{"true", "admin.policies.group_conversations.on", ""},
+		{"false", "admin.policies.group_conversations.off", ""},
+	},
+	policy.MailImport.Key:      adminAllowedChoices,
+	policy.ProfileTransfer.Key: adminAllowedChoices,
 }
 
 // adminAllowedChoices are a setting that allows something or doesn't.
@@ -559,8 +563,9 @@ func adminNamedPolicyRow(ctx context.Context, found policy.Policy, setting *poli
 		if _, ok := values[setting.Key]; ok {
 			current = adminStoredChoice(setting, values)
 		}
+		row.Locked = values[setting.Key].Locked && setting.Preference != ""
 		row.Control = views.AdminPolicyControl{
-			Kind: views.AdminPolicyControlSelect, Action: row.EditPath, Version: found.Version, Current: current,
+			Kind: views.AdminPolicyControlSelect, Action: row.EditPath, Version: found.Version, Current: current, Locked: row.Locked,
 			CSRFToken: auth.CSRFToken(ctx, http.MethodPost, row.EditPath),
 			Choices:   append([]views.AdminPolicyChoice{{Value: "", Label: row.Value}}, adminPolicyChoiceViews(ctx, setting)...),
 		}
@@ -636,8 +641,10 @@ func adminNamedPolicyDialog(ctx context.Context, found policy.Policy, setting *p
 		TwoFactor: setting == policy.MFARequired,
 	}
 	dialog.Choices = adminPolicyChoiceViews(ctx, setting)
-	if _, ok := values[setting.Key]; ok {
+	dialog.Lockable = setting.Preference != ""
+	if stored, ok := values[setting.Key]; ok {
 		dialog.Current = adminStoredChoice(setting, values)
+		dialog.Locked = stored.Locked && dialog.Lockable
 	}
 	return dialog
 }
@@ -658,11 +665,13 @@ func adminStoredChoice(setting *policy.Setting, values map[string]policy.Value) 
 
 // adminChoiceChanges are the values a choice saves: two-factor sign-in
 // saves its passkey companion with it, cleared unless a passkey is enough.
-func adminChoiceChanges(setting *policy.Setting, value string) []policy.ValueChange {
+// A preference is locked with locked; nothing else can be.
+func adminChoiceChanges(setting *policy.Setting, value string, locked bool) []policy.ValueChange {
 	change := policy.ValueChange{Key: setting.Key}
 	if setting != policy.MFARequired {
 		if value != "" {
 			change.JSON = json.RawMessage(value)
+			change.Locked = locked && setting.Preference != ""
 		}
 		return []policy.ValueChange{change}
 	}
@@ -764,7 +773,7 @@ func (h *Handler) handleSetNamedPolicySetting(w http.ResponseWriter, r *http.Req
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	policyID := r.PathValue("policyID")
-	changes := adminChoiceChanges(setting, strings.TrimSpace(r.PostFormValue("value")))
+	changes := adminChoiceChanges(setting, strings.TrimSpace(r.PostFormValue("value")), r.PostFormValue("locked") == "1")
 	if _, options := adminOptionSettings[setting.Key]; options {
 		var refused bool
 		if changes, refused = h.adminNamedOptionsChanges(w, r, actor, policyID, setting); refused {

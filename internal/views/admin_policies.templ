@@ -104,6 +104,8 @@ type AdminPolicySetting struct {
 	Source     string
 	SourceHref string
 	Enforced   bool
+	// Locked: the policy locks a preference, so people can't change it.
+	Locked bool
 	// Changed says when it was last changed, and by whom, when known.
 	Changed string
 	// Note is something to know about the value now, linking to Href when
@@ -158,6 +160,8 @@ type AdminPolicyControl struct {
 	Choices       []AdminPolicyChoice
 	ConfirmValues []string
 	ConfirmPath   string
+	// Locked keeps a preference locked when it's changed in the row.
+	Locked bool
 }
 
 // value is the control's current value as it's sent.
@@ -206,6 +210,10 @@ type AdminPolicySettingDialog struct {
 	// set to; Current is the one it's set to.
 	Choices []AdminPolicyChoice
 	Current string
+	// Lockable, for a preference, offers to lock it, which Locked says it
+	// is.
+	Lockable bool
+	Locked   bool
 }
 
 // AdminSignInData is what the two-factor dialog says about requiring it of
@@ -333,6 +341,11 @@ templ adminPolicySettingRow(setting AdminPolicySetting) {
 				if setting.Enforced {
 					@adminTag(adminToneWarning) {
 						{ i18n.T(ctx, "admin.policies.enforced") }
+					}
+				}
+				if setting.Locked {
+					@adminTag(adminToneWarning) {
+						{ i18n.T(ctx, "admin.policies.locked") }
 					}
 				}
 			</p>
@@ -469,6 +482,9 @@ templ adminPolicyInlineForm(setting AdminPolicySetting) {
 		if setting.Control.Version > 0 {
 			<input type="hidden" name="version" value={ strconv.FormatInt(setting.Control.Version, 10) }/>
 		}
+		if setting.Control.Locked {
+			<input type="hidden" name="locked" value="1"/>
+		}
 		{ children... }
 	</form>
 }
@@ -561,6 +577,9 @@ templ adminPolicySettingDialog(d AdminPolicySettingDialog, verifying bool) {
 							<legend class="sr-only">{ d.Title }</legend>
 							@adminPolicyChoiceList(d.Choices, d.Current)
 						</fieldset>
+						if d.Lockable {
+							@adminPolicyLockSwitch(d.Locked)
+						}
 				}
 				@dialog.Footer() {
 					@dialog.Close(dialog.CloseProps{For: adminPolicySettingDialogID}) {
@@ -692,4 +711,16 @@ templ adminTwoFactorWithoutApp(data AdminSignInData) {
 			}
 		</ul>
 	}
+}
+
+// adminPolicyLockSwitch locks a preference a policy sets, so people can't
+// change it, instead of only setting their default.
+templ adminPolicyLockSwitch(locked bool) {
+	<div class="flex items-start justify-between gap-4 border-t border-border/60 pt-4" data-admin-policy-lock>
+		<div class="min-w-0">
+			<label for="admin-policy-locked" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "admin.policies.lock") }</label>
+			<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.policies.lock_detail") }</p>
+		</div>
+		@switchcomp.Switch(switchcomp.Props{ID: "admin-policy-locked", Name: "locked", Value: "1", Checked: locked})
+	</div>
 }
