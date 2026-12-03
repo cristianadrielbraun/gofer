@@ -193,6 +193,15 @@ var MailMaxAccounts = Int(Spec{
 	Label: "admin.policy.setting.mail_max_accounts", Help: "admin.policy.setting.mail_max_accounts.help",
 }, 0, 0, 1000)
 
+// CalendarSubscriptions lets people subscribe to calendars published at a
+// web address. Turned off, new subscriptions are refused and existing ones
+// stop being refreshed: they keep the events they have, and people can
+// still rename or remove them. Refreshing starts again once it's allowed.
+var CalendarSubscriptions = Bool(Spec{
+	Key: "privacy.calendar_subscriptions", Category: CategoryAccounts, Kind: KindPrivacy,
+	Label: "admin.policy.setting.calendar_subscriptions", Help: "admin.policy.setting.calendar_subscriptions.help",
+}, true)
+
 // MailAllowedProviders are Gmail and Outlook, when they're let in while
 // connections are limited. Either alone limits connections to itself.
 var MailAllowedProviders = StringList(Spec{

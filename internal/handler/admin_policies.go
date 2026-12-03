@@ -51,6 +51,7 @@ var adminPolicySettings = map[string]string{
 	policy.MailAccountTypes.Key:      views.AdminPolicyDialogOptions,
 	policy.MailMaxAccounts.Key:       views.AdminPolicyDialogChoice,
 	policy.MailExport.Key:            views.AdminPolicyDialogChoice,
+	policy.CalendarSubscriptions.Key: views.AdminPolicyDialogChoice,
 	policy.MailImport.Key:            views.AdminPolicyDialogChoice,
 	policy.ProfileTransfer.Key:       views.AdminPolicyDialogChoice,
 	policy.TranslationProviders.Key:  views.AdminPolicyDialogOptions,

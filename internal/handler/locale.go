@@ -66,6 +66,14 @@ func (h *Handler) LocaleMiddleware(next http.Handler) http.Handler {
 				}
 				return len(allowed) > 0
 			})
+			ctx = views.ContextWithCalendarSubscriptionsAllowed(ctx, func() bool {
+				allowed, err := policy.CalendarSubscriptionsForUser(request, h.mailAllowlistDB(), userID)
+				if err != nil {
+					log.Printf("work out whether someone may subscribe to calendars: %v", err)
+					return false
+				}
+				return allowed
+			})
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

@@ -25,6 +25,11 @@ const calendarSyncMaxEvents = 100000
 // while waiting for an account gate owned by an action that needs the source.
 // Every native sync/action acquires the account gate before the source lock.
 func (h *Handler) syncUserCalendarSource(ctx context.Context, source storage.CalendarSource, start, end time.Time, scheduled, forced bool) (int, error) {
+	// A subscription its owner's policies no longer allow keeps its events
+	// and isn't read until it's allowed again.
+	if paused, err := h.calendarSubscriptionPaused(ctx, source); paused || err != nil {
+		return 0, err
+	}
 	key := source.UserID + "\x00" + source.ID
 	for {
 		if err := ctx.Err(); err != nil {
