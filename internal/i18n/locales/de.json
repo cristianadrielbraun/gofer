@@ -890,7 +890,6 @@
   "admin.policies.settings_count.other": "Legt {count} Einstellungen fest",
   "admin.policies.source.builtin": "Integrierter Standard",
   "admin.policies.source.default": "In der Standardrichtlinie festgelegt",
-  "admin.policies.source.policy": "Durch eine Richtlinie festgelegt",
   "admin.policies.tab.assigned": "Zugewiesen an",
   "admin.policies.tab.details": "Details",
   "admin.policies.tabs": "Einstellungen der Standardrichtlinie",

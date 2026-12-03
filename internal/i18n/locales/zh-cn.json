@@ -890,7 +890,6 @@
   "admin.policies.settings_count.other": "设置 {count} 项",
   "admin.policies.source.builtin": "Gofer 默认值",
   "admin.policies.source.default": "在默认策略中设置",
-  "admin.policies.source.policy": "由策略设置",
   "admin.policies.tab.assigned": "分配对象",
   "admin.policies.tab.details": "详情",
   "admin.policies.tabs": "默认策略设置",

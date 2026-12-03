@@ -890,7 +890,6 @@
   "admin.policies.settings_count.other": "Fija {count} ajustes",
   "admin.policies.source.builtin": "Valor predeterminado de Gofer",
   "admin.policies.source.default": "Fijado en la política predeterminada",
-  "admin.policies.source.policy": "Fijado por una política",
   "admin.policies.tab.assigned": "Asignada a",
   "admin.policies.tab.details": "Detalles",
   "admin.policies.tabs": "Ajustes de la política predeterminada",

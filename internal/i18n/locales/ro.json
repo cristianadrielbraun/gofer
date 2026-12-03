@@ -890,7 +890,6 @@
   "admin.policies.settings_count.other": "Setări: {count}",
   "admin.policies.source.builtin": "Valoare implicită integrată",
   "admin.policies.source.default": "Setată în politica implicită",
-  "admin.policies.source.policy": "Setată de o politică",
   "admin.policies.tab.assigned": "Atribuiri",
   "admin.policies.tab.details": "Detalii",
   "admin.policies.tabs": "Setările politicii implicite",

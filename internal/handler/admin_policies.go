@@ -235,16 +235,17 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 	})
 }
 
-// adminPolicyRow is a setting's row: its value in words, where it comes
-// from, and what to know about it now. A setting that allows something or
-// doesn't has a switch, and one with a few choices a dropdown; version is
-// the Default policy's, sent with them. Two-factor sign-in and stopping
-// people's own proxies open their dialog to say what they'll do first.
+// adminPolicyRow is a setting's row: its value in words and what to know
+// about it now. Whether the Default policy sets it shows in its reset
+// button, so the row doesn't say where the value comes from. A setting
+// that allows something or doesn't has a switch, and one with a few
+// choices a dropdown; version is the Default policy's, sent with them.
+// Two-factor sign-in and stopping people's own proxies open their dialog
+// to say what they'll do first.
 func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting *policy.Setting, resolved policy.Resolved, version int64) (views.AdminPolicySetting, error) {
 	row := views.AdminPolicySetting{
 		Key: setting.Key, Label: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help), Detail: adminPolicyDetail(ctx, setting),
 		Enforced: resolved.Source.Enforced, EditPath: views.AdminPolicySettingPath(setting.Key),
-		Source: i18n.T(ctx, "admin.policies.source."+string(resolved.Source.Kind)),
 	}
 	control := views.AdminPolicyControl{
 		Action: row.EditPath, CSRFToken: auth.CSRFToken(ctx, http.MethodPost, row.EditPath), Version: version,

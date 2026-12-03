@@ -890,7 +890,6 @@
   "admin.policies.settings_count.other": "Sets {count} settings",
   "admin.policies.source.builtin": "Built-in default",
   "admin.policies.source.default": "Set on the Default policy",
-  "admin.policies.source.policy": "Set by a policy",
   "admin.policies.tab.assigned": "Assigned to",
   "admin.policies.tab.details": "Details",
   "admin.policies.tabs": "Default policy settings",

@@ -39,7 +39,7 @@ func TestPoliciesPageRequiresTwoFactorOfEveryoneAfterAPreview(t *testing.T) {
 	page := getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyPath, sessionCookie)
 	body := page.Body.String()
 	for _, want := range []string{
-		`data-admin-policy-setting="auth.mfa_required"`, "Two-factor sign-in", ">Administrators<", "Set on the Default policy",
+		`data-admin-policy-setting="auth.mfa_required"`, "Two-factor sign-in", ">Administrators<",
 		`href="/admin/users?attention=mfa_setup"`, "2 people", `data-admin-policy-confirm="true false" data-admin-policy-confirm-path="` + twoFactorSettingPath + `"`,
 		`href="/admin/policies/default"`, ">Security<", `href="/admin/policies/default/accounts"`, ">Accounts<",
 		`href="/admin/policies" data-admin-navigation-link`, `data-admin-policy-back`,
@@ -47,6 +47,9 @@ func TestPoliciesPageRequiresTwoFactorOfEveryoneAfterAPreview(t *testing.T) {
 		if page.Code != http.StatusOK || !strings.Contains(body, want) {
 			t.Fatalf("Default policy = %d, missing %q: %q", page.Code, want, body)
 		}
+	}
+	if strings.Contains(body, "data-admin-policy-source") || strings.Contains(body, "Set on the Default policy") || strings.Contains(body, "Built-in default") {
+		t.Fatalf("Default policy rows say where values come from: %q", body)
 	}
 	if strings.Contains(body, `href="/admin/security/sign-in"`) || strings.Contains(body, "data-admin-two-factor-preview") {
 		t.Fatalf("Default policy still links the Sign-in page, or opened a dialog: %q", body)

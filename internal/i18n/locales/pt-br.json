@@ -890,7 +890,6 @@
   "admin.policies.settings_count.other": "Define {count} configurações",
   "admin.policies.source.builtin": "Padrão do Gofer",
   "admin.policies.source.default": "Definido na política padrão",
-  "admin.policies.source.policy": "Definido por uma política",
   "admin.policies.tab.assigned": "Atribuída a",
   "admin.policies.tab.details": "Detalhes",
   "admin.policies.tabs": "Configurações da política padrão",
