@@ -1050,6 +1050,11 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 					<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.notifications.description") }</p>
 					<p class="text-xs text-muted-foreground mt-2" data-desktop-notifications-status>{ i18n.T(ctx, "settings.notifications.permission_note") }</p>
 					<p class="text-xs font-medium text-muted-foreground mt-1" data-notification-active-method>{ i18n.T(ctx, "settings.notifications.active_method") }</p>
+					if !WebPushAllowed(ctx) {
+						@policyNote(policyNoteProps{ID: "web-push-not-allowed", Class: "mt-3", Attributes: templ.Attributes{"data-web-push-not-allowed": ""}}) {
+							{ i18n.T(ctx, "settings.notifications.web_push_not_allowed") }
+						}
+					}
 				</div>
 				<div class="w-full sm:w-44 shrink-0 space-y-3">
 					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enable")) {
@@ -1069,7 +1074,11 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 							}
 							@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
 								@selectbox.Item(selectbox.ItemProps{Value: "auto", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "auto"}) { { i18n.T(ctx, "settings.notifications.mode.auto") } }
-								@selectbox.Item(selectbox.ItemProps{Value: "web_push", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "web_push"}) { { i18n.T(ctx, "settings.notifications.mode.web_push") } }
+								// Web Push stays listed while it's someone's choice, so the
+								// choice shows, with the note saying why it doesn't work.
+								if WebPushAllowed(ctx) || uiSettingGet(uiSettings, "notification_mode", "auto") == "web_push" {
+									@selectbox.Item(selectbox.ItemProps{Value: "web_push", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "web_push"}) { { i18n.T(ctx, "settings.notifications.mode.web_push") } }
+								}
 								@selectbox.Item(selectbox.ItemProps{Value: "browser_tab", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "browser_tab"}) { { i18n.T(ctx, "settings.notifications.mode.browser_tab") } }
 								@selectbox.Item(selectbox.ItemProps{Value: "off", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "off"}) { { i18n.T(ctx, "settings.notifications.mode.off") } }
 							}

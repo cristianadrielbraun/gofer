@@ -25,6 +25,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providerquota"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -4661,10 +4662,40 @@ type pushSubscriptionDeleteRequest struct {
 
 func (h *Handler) handlePushVAPIDPublicKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	// Someone whose policies don't allow Web Push gets no key, so their
+	// browser doesn't sign up with its push service at all.
+	if allowed, err := policy.WebPushForUser(r.Context(), h.mailAllowlistDB(), h.userID(r.Context())); err != nil || !allowed {
+		if err != nil {
+			log.Printf("check Web Push: %v", err)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"public_key": "", "not_allowed": err == nil})
+		return
+	}
 	json.NewEncoder(w).Encode(map[string]string{"public_key": h.vapidPublicKey})
 }
 
+// webPushRefused answers a request to set up or test Web Push when the
+// person's policies don't allow it, or can't be read, and reports whether
+// it answered.
+func (h *Handler) webPushRefused(w http.ResponseWriter, r *http.Request) bool {
+	ctx := r.Context()
+	allowed, err := policy.WebPushForUser(ctx, h.mailAllowlistDB(), h.userID(ctx))
+	switch {
+	case err != nil:
+		log.Printf("check Web Push: %v", err)
+		http.Error(w, i18n.T(ctx, "server.error.settings_unavailable"), http.StatusServiceUnavailable)
+	case !allowed:
+		http.Error(w, i18n.T(ctx, "server.error.web_push_not_allowed"), http.StatusForbidden)
+	default:
+		return false
+	}
+	return true
+}
+
 func (h *Handler) handleSavePushSubscription(w http.ResponseWriter, r *http.Request) {
+	if h.webPushRefused(w, r) {
+		return
+	}
 	var req pushSubscriptionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_json"), http.StatusBadRequest)
@@ -4720,6 +4751,9 @@ func (h *Handler) handleTestPush(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.testPush == nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.web_push_is_not_set_up_for"), http.StatusConflict)
+		return
+	}
+	if h.webPushRefused(w, r) {
 		return
 	}
 	if err := h.testPush(r.Context(), h.userID(r.Context()), req.Endpoint); err != nil {

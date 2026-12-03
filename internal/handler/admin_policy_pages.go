@@ -46,6 +46,7 @@ var adminPolicyChoices = map[string][]adminChoice{
 	policy.MailMaxAccounts.Key:       adminAccountLimitChoices(0, 1, 2, 3, 5, 10, 20, 50),
 	policy.MailExport.Key:            adminAllowedChoices,
 	policy.CalendarSubscriptions.Key: adminAllowedChoices,
+	policy.WebPush.Key:               adminAllowedChoices,
 	policy.MailImport.Key:            adminAllowedChoices,
 	policy.ProfileTransfer.Key:       adminAllowedChoices,
 }

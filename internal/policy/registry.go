@@ -28,14 +28,17 @@ const (
 type Category string
 
 const (
-	CategorySecurity    Category = "security"
-	CategoryAccounts    Category = "accounts"
+	CategorySecurity Category = "security"
+	CategoryAccounts Category = "accounts"
 	// CategoryComposeDisplay is for what people see in Settings under
 	// Compose and display, such as translating messages.
 	CategoryComposeDisplay Category = "compose_display"
-	CategoryData           Category = "data"
-	CategoryPreferences    Category = "preferences"
-	CategoryActivity       Category = "activity"
+	// CategoryAdvanced is for what people see in Settings under Advanced,
+	// such as notifications.
+	CategoryAdvanced    Category = "advanced"
+	CategoryData        Category = "data"
+	CategoryPreferences Category = "preferences"
+	CategoryActivity    Category = "activity"
 )
 
 // Spec describes a setting, whatever its type.

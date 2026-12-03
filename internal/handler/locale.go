@@ -74,6 +74,14 @@ func (h *Handler) LocaleMiddleware(next http.Handler) http.Handler {
 				}
 				return allowed
 			})
+			ctx = views.ContextWithWebPushAllowed(ctx, func() bool {
+				allowed, err := policy.WebPushForUser(request, h.mailAllowlistDB(), userID)
+				if err != nil {
+					log.Printf("work out whether someone may get Web Push notifications: %v", err)
+					return false
+				}
+				return allowed
+			})
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

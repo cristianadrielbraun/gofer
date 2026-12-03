@@ -193,6 +193,17 @@ var MailMaxAccounts = Int(Spec{
 	Label: "admin.policy.setting.mail_max_accounts", Help: "admin.policy.setting.mail_max_accounts.help",
 }, 0, 0, 1000)
 
+// WebPush lets people get Web Push notifications, which arrive while Gofer
+// is closed and travel through the push service of each browser's maker.
+// Turned off, new devices can't be set up and nothing is sent to the ones
+// already set up, which stay and get notifications again once it's
+// allowed. Notifications Gofer shows while it's open in a tab don't use
+// it.
+var WebPush = Bool(Spec{
+	Key: "privacy.web_push", Category: CategoryAdvanced, Kind: KindPrivacy,
+	Label: "admin.policy.setting.web_push", Help: "admin.policy.setting.web_push.help",
+}, true)
+
 // CalendarSubscriptions lets people subscribe to calendars published at a
 // web address. Turned off, new subscriptions are refused and existing ones
 // stop being refreshed: they keep the events they have, and people can

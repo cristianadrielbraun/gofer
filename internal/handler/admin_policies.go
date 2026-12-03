@@ -32,6 +32,7 @@ var adminPolicyTabs = []struct {
 	{views.AdminPolicyTabSecurity, policy.CategorySecurity, "settings.section.security.title", "security"},
 	{views.AdminPolicyTabAccounts, policy.CategoryAccounts, "settings.section.accounts.title", "accounts"},
 	{views.AdminPolicyTabComposeDisplay, policy.CategoryComposeDisplay, "settings.section.compose-display.title", "compose-display"},
+	{views.AdminPolicyTabAdvanced, policy.CategoryAdvanced, "settings.section.advanced.title", "advanced"},
 	{views.AdminPolicyTabExportImport, policy.CategoryData, "settings.section.export-import.title", "export-import"},
 }
 
@@ -52,6 +53,7 @@ var adminPolicySettings = map[string]string{
 	policy.MailMaxAccounts.Key:       views.AdminPolicyDialogChoice,
 	policy.MailExport.Key:            views.AdminPolicyDialogChoice,
 	policy.CalendarSubscriptions.Key: views.AdminPolicyDialogChoice,
+	policy.WebPush.Key:               views.AdminPolicyDialogChoice,
 	policy.MailImport.Key:            views.AdminPolicyDialogChoice,
 	policy.ProfileTransfer.Key:       views.AdminPolicyDialogChoice,
 	policy.TranslationProviders.Key:  views.AdminPolicyDialogOptions,
