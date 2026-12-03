@@ -5323,7 +5323,6 @@
   "server.error.failed_to_load_groups": "Gruppen konnten nicht geladen werden.",
   "server.error.failed_to_load_policies": "Die Richtlinien konnten nicht geladen werden.",
   "server.error.failed_to_load_sign_in_policy": "Anmelderichtlinie konnte nicht geladen werden",
-  "server.error.preference_locked": "Dein Administrator hat das festgelegt, daher lässt es sich nicht ändern.",
   "server.error.sync_interval_below_minimum": "Dein Administrator erlaubt keine häufigere Prüfung als alle {interval}.",
   "server.error.translation_not_allowed": "Dein Administrator erlaubt nicht, Nachrichten mit diesem Dienst zu übersetzen.",
   "server.error.turn_off_gofer_sync_to_move_contact": "Dieser Kontakt wird mit Gofer Sync synchronisiert und ist daher bereits an allen Speicherorten vorhanden. Deaktiviere Gofer Sync, um ihn zu verschieben.",

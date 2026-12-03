@@ -5324,7 +5324,6 @@
   "server.error.failed_to_load_groups": "无法加载群组。",
   "server.error.failed_to_load_policies": "无法加载策略。",
   "server.error.failed_to_load_sign_in_policy": "加载登录策略失败",
-  "server.error.preference_locked": "管理员已设置此项，因此无法更改。",
   "server.error.sync_interval_below_minimum": "管理员不允许检查得比每 {interval} 更频繁。",
   "server.error.translation_not_allowed": "管理员不允许使用此服务翻译邮件。",
   "server.error.turn_off_gofer_sync_to_move_contact": "此联系人通过 Gofer Sync 同步，因此它已存在于每个位置中。要移动它，请关闭 Gofer Sync。",

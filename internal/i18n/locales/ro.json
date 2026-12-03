@@ -5323,7 +5323,6 @@
   "server.error.failed_to_load_groups": "Grupurile nu au putut fi încărcate.",
   "server.error.failed_to_load_policies": "Politicile nu au putut fi încărcate.",
   "server.error.failed_to_load_sign_in_policy": "politica de autentificare nu a putut fi încărcată",
-  "server.error.preference_locked": "Administratorul tău a setat asta, așa că nu poate fi schimbat.",
   "server.error.sync_interval_below_minimum": "Administratorul tău nu permite verificarea mai des decât o dată la {interval}.",
   "server.error.translation_not_allowed": "Administratorul tău nu permite traducerea mesajelor cu acest serviciu.",
   "server.error.turn_off_gofer_sync_to_move_contact": "Gofer Sync este activ, iar contactul există deja în toate locațiile sale. Dezactivează Gofer Sync pentru a-l muta.",

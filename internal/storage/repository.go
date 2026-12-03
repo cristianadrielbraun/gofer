@@ -8466,6 +8466,7 @@ func (db *DB) MergeUISettings(ctx context.Context, userID string, updates map[st
 			current[key] = value
 		}
 	}
+	keepPreferenceChanges(ctx, updates, current, stored)
 	for key, value := range updates {
 		current[key] = value
 	}

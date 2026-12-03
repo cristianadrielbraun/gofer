@@ -5324,7 +5324,6 @@
   "server.error.failed_to_load_groups": "No se pudieron cargar los grupos.",
   "server.error.failed_to_load_policies": "No se pudieron cargar las políticas.",
   "server.error.failed_to_load_sign_in_policy": "no se pudo cargar la política de inicio de sesión",
-  "server.error.preference_locked": "Tu administrador lo configuró, así que no se puede cambiar.",
   "server.error.sync_interval_below_minimum": "Tu administrador no permite comprobar más a menudo que cada {interval}.",
   "server.error.translation_not_allowed": "Tu administrador no permite traducir mensajes con este servicio.",
   "server.error.turn_off_gofer_sync_to_move_contact": "Este contacto se sincroniza con Gofer Sync, así que ya está en cada uno de sus lugares. Apaga Gofer Sync para moverlo.",

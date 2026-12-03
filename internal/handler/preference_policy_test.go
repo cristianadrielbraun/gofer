@@ -60,9 +60,9 @@ func TestPoliciesSetAndLockPreferences(t *testing.T) {
 	}
 }
 
-// Saving a locked preference is refused unless it keeps the locked value,
-// and other settings saved with it still are.
-func TestSavingALockedPreferenceIsRefused(t *testing.T) {
+// Saving a locked preference keeps its locked value, and the other
+// settings saved with it are saved.
+func TestSavingALockedPreferenceKeepsItLocked(t *testing.T) {
 	f := newOwnedMessageContentFixture(t)
 	for _, statement := range []struct {
 		query string
@@ -76,20 +76,13 @@ func TestSavingALockedPreferenceIsRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	save := func(updates map[string]string) *httptest.ResponseRecorder {
-		t.Helper()
-		body, _ := json.Marshal(updates)
-		r := httptest.NewRequest(http.MethodPost, "/api/settings/ui", strings.NewReader(string(body)))
-		r = r.WithContext(auth.ContextWithUser(r.Context(), &auth.User{ID: "alice"}))
-		rec := httptest.NewRecorder()
-		f.h.LocaleMiddleware(http.HandlerFunc(f.h.handleSaveUISettings)).ServeHTTP(rec, r)
-		return rec
-	}
-	if refused := save(map[string]string{"group_conversations": "true"}); refused.Code != http.StatusForbidden || !strings.Contains(refused.Body.String(), "Your administrator set this") {
-		t.Fatalf("change a locked preference = %d %q", refused.Code, refused.Body.String())
-	}
-	if saved := save(map[string]string{"group_conversations": "false", "compose_format": "plain"}); saved.Code != http.StatusOK {
-		t.Fatalf("the locked value with another setting = %d %q", saved.Code, saved.Body.String())
+	body, _ := json.Marshal(map[string]string{"group_conversations": "true", "compose_format": "plain"})
+	r := httptest.NewRequest(http.MethodPost, "/api/settings/ui", strings.NewReader(string(body)))
+	r = r.WithContext(auth.ContextWithUser(r.Context(), &auth.User{ID: "alice"}))
+	rec := httptest.NewRecorder()
+	f.h.LocaleMiddleware(http.HandlerFunc(f.h.handleSaveUISettings)).ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save = %d %q", rec.Code, rec.Body.String())
 	}
 	var settings map[string]string
 	if err := f.h.withUserDB(t.Context(), "alice", func(db *storage.DB) error {
@@ -98,7 +91,7 @@ func TestSavingALockedPreferenceIsRefused(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if settings["compose_format"] != "plain" || storage.PreferenceChosen(settings, "group_conversations") {
+	if settings["compose_format"] != "plain" || settings["group_conversations"] != "true" || storage.PreferenceChosen(settings, "group_conversations") {
 		t.Fatalf("saved = %v", settings)
 	}
 }

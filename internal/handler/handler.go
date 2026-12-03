@@ -4507,10 +4507,6 @@ func (h *Handler) handleSaveUISettings(w http.ResponseWriter, r *http.Request) {
 	normalizeFontSettings(updates)
 	normalizeTextWeightSettings(updates)
 	normalizeSubjectThreadingSettings(updates)
-	if !lockedPreferencesKept(r.Context(), updates) {
-		http.Error(w, i18n.T(r.Context(), "server.error.preference_locked"), http.StatusForbidden)
-		return
-	}
 
 	userID := h.userID(r.Context())
 	if err := h.withUserDB(r.Context(), userID, func(db *storage.DB) error {

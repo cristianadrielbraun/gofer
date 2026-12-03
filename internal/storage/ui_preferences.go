@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -64,6 +65,27 @@ func ApplyPreferencePolicy(settings, stored map[string]string, policy Preference
 	}
 	for key, value := range policy.Locked {
 		settings[key] = value
+	}
+}
+
+// keepPreferenceChanges takes out of updates the preferences policies can
+// set that it doesn't change: Settings pages send every setting with each
+// save, so a preference sent with the value the person already sees isn't
+// a choice of theirs, and a locked one can't change. current is their
+// settings with built-in values, stored as saved; ctx may record what
+// their policies set.
+func keepPreferenceChanges(ctx context.Context, updates, current, stored map[string]string) {
+	seen := maps.Clone(current)
+	policy, _ := PreferencePolicyFrom(ctx)
+	ApplyPreferencePolicy(seen, stored, policy)
+	for _, key := range PolicyPreferenceKeys {
+		value, sent := updates[key]
+		if !sent {
+			continue
+		}
+		if _, locked := policy.Locked[key]; locked || value == seen[key] {
+			delete(updates, key)
+		}
 	}
 }
 
