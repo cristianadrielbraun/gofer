@@ -589,7 +589,9 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
-			err = h.db.SetSharedMailboxEnabled(ctx, in.AccountID, in.Email, in.Enabled)
+			err = h.withSharedMailboxStore(ctx, in.AccountID, func(db *storage.DB) error {
+				return db.SetSharedMailboxEnabled(ctx, in.AccountID, in.Email, in.Enabled)
+			})
 			if errors.Is(err, storage.ErrSharedMailboxNotFound) {
 				return nil, mcpAccount{}, errors.New("this account has no shared mailbox with that address (see list_accounts)")
 			}
@@ -611,7 +613,9 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
-			err = h.db.SetSharedMailboxName(ctx, in.AccountID, in.Email, in.Name)
+			err = h.withSharedMailboxStore(ctx, in.AccountID, func(db *storage.DB) error {
+				return db.SetSharedMailboxName(ctx, in.AccountID, in.Email, in.Name)
+			})
 			if errors.Is(err, storage.ErrSharedMailboxNotFound) {
 				return nil, mcpAccount{}, errors.New("this account has no shared mailbox with that address (see list_accounts)")
 			}

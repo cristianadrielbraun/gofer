@@ -15,6 +15,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // mcpPanelError finds the error a handler rendered into an HTML panel, the
@@ -215,7 +216,12 @@ type mcpSyncContactsIn struct {
 }
 
 func (h *Handler) mcpFolderAccount(ctx context.Context, userID, folderID string) (string, error) {
-	accountID, err := h.db.GetFolderAccountID(ctx, folderID)
+	var accountID string
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		var err error
+		accountID, err = db.GetFolderAccountID(ctx, folderID)
+		return err
+	})
 	if err != nil {
 		return "", err
 	}
@@ -226,6 +232,35 @@ func (h *Handler) mcpFolderAccount(ctx context.Context, userID, folderID string)
 		return "", errors.New("no folder with that ID (see list_folders)")
 	}
 	return accountID, nil
+}
+
+// mcpSettings are the caller's settings, as get_settings shows them.
+func (h *Handler) mcpSettings(ctx context.Context, userID string) (out mcpSettingsOut, err error) {
+	err = h.withMCPStore(ctx, func(db *storage.DB) error {
+		out.Settings = db.GetUISettings(ctx, userID)
+		out.SharedMailboxes = sharedmailbox.SettingsFrom(out.Settings)
+		out.SyncMinutes = db.GetSyncInterval(ctx, userID)
+		return nil
+	})
+	return out, err
+}
+
+// mcpSetSyncInterval changes how often the caller's mail is checked, and
+// nothing else the sync settings form sets, such as the folders watched.
+// In managed mode that is the user's own setting, saved by its route,
+// which also wakes the user's workers; elsewhere it is the one syncer's.
+func (h *Handler) mcpSetSyncInterval(ctx context.Context, userID string, minutes int) error {
+	if h.userStorage != nil {
+		_, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/settings/sync", Form: url.Values{"sync_interval_minutes": {strconv.Itoa(minutes)}}})
+		return err
+	}
+	if err := h.db.SetSetting(ctx, userID, "sync_interval_minutes", strconv.Itoa(minutes)); err != nil {
+		return err
+	}
+	if h.syncer != nil {
+		h.syncer.UpdateInterval(minutes)
+	}
+	return nil
 }
 
 func (h *Handler) addMCPManageTools(server *mcp.Server) {
@@ -549,7 +584,12 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSignaturesOut{}, err
 			}
-			signatures, err := h.db.ListSignatures(ctx, userID)
+			var signatures []models.Signature
+			err = h.withMCPStore(ctx, func(db *storage.DB) error {
+				var err error
+				signatures, err = db.ListSignatures(ctx, userID)
+				return err
+			})
 			out := mcpSignaturesOut{Signatures: []mcpSignature{}}
 			for _, s := range signatures {
 				out.Signatures = append(out.Signatures, mcpSignature{ID: s.ID, Name: s.Name, TextBody: s.TextBody, HTMLBody: s.HTMLBody})
@@ -603,8 +643,8 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSettingsOut{}, err
 			}
-			settings := h.db.GetUISettings(ctx, userID)
-			return nil, mcpSettingsOut{Settings: settings, SharedMailboxes: sharedmailbox.SettingsFrom(settings), SyncMinutes: h.db.GetSyncInterval(ctx, userID)}, nil
+			out, err := h.mcpSettings(ctx, userID)
+			return nil, out, err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "update_settings", Title: "Change settings", Annotations: changes,
@@ -633,15 +673,12 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if in.SyncIntervalMinutes > 0 {
 				// Only the interval: the sync settings form also sets which
 				// folders are watched, which this leaves as it is.
-				if err := h.db.SetSetting(ctx, userID, "sync_interval_minutes", strconv.Itoa(in.SyncIntervalMinutes)); err != nil {
+				if err := h.mcpSetSyncInterval(ctx, userID, in.SyncIntervalMinutes); err != nil {
 					return nil, mcpSettingsOut{}, fmt.Errorf("sync interval: %w", err)
 				}
-				if h.syncer != nil {
-					h.syncer.UpdateInterval(in.SyncIntervalMinutes)
-				}
 			}
-			settings := h.db.GetUISettings(ctx, userID)
-			return nil, mcpSettingsOut{Settings: settings, SharedMailboxes: sharedmailbox.SettingsFrom(settings), SyncMinutes: h.db.GetSyncInterval(ctx, userID)}, nil
+			out, err := h.mcpSettings(ctx, userID)
+			return nil, out, err
 		})
 
 	// Contacts and calendars.
