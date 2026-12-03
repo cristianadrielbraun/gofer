@@ -66,7 +66,7 @@ func TestAccountsTabOffersOnlyWhatPoliciesAllow(t *testing.T) {
 		"IMAP for mail":  `data-on-click="[&#34;startAddMail&#34;,&#34;&#34;]"`,
 		"JMAP for mail":  `data-on-click="[&#34;startAddMail&#34;,&#34;jmap&#34;]"`,
 		"the type menu":  `data-tui-dialog-target="choose-account-type-dialog"`,
-		"the limit note": `data-account-limit`,
+		"the limit note": `data-policy-note data-account-limit`,
 		"a full button":  `data-account-add-full`,
 	}
 	expect := func(when string, offered ...string) {

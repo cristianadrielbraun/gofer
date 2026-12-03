@@ -1510,7 +1510,9 @@ templ SettingsAccountsTab(accounts []models.Account) {
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.accounts.title") }</h3>
 				<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "settings.accounts.description") }</p>
 				if adding.Full() {
-					<p id="settings-account-limit" class="mt-2 text-xs font-medium text-foreground" data-account-limit>{ i18n.T(ctx, "settings.accounts.limit_reached", "count", i18n.Number(ctx, adding.Limit)) }</p>
+					@policyNote(policyNoteProps{ID: "settings-account-limit", Class: "mt-3", Attributes: templ.Attributes{"data-account-limit": ""}}) {
+						{ i18n.T(ctx, "settings.accounts.limit_reached", "count", i18n.Number(ctx, adding.Limit)) }
+					}
 				}
 			</div>
 			@SettingsAddAccountButton(adding)
