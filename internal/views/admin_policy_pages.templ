@@ -442,10 +442,12 @@ templ AdminNamedPolicyPage(data AdminNamedPolicyData, verification ...AdminSecur
 				</a>
 				@adminPageHeader(adminPageHeaderProps{Title: data.Name, Description: data.Description})
 				<p class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.policies.priority", "priority", i18n.Number(ctx, data.Priority)) }</p>
+				// The tabs are the policy's sides; its settings' areas are a
+				// sidebar inside Settings, like the Default policy's.
 				@linkTabs(i18n.T(ctx, "admin.policies.policy_tabs")) {
-					for _, tab := range data.Tabs {
-						@linkTab(templ.SafeURL(AdminPolicyPath(data.ID, tab.Tab)), tab.Label, data.Tab == tab.Tab, nil)
-					}
+					@linkTab(templ.SafeURL(AdminPolicyPath(data.ID, AdminPolicyTabSecurity)), i18n.T(ctx, "admin.policies.tab.settings"), adminNamedPolicyOnSettings(data), nil)
+					@linkTab(templ.SafeURL(AdminPolicyPath(data.ID, AdminNamedPolicyTabAssigned)), i18n.T(ctx, "admin.policies.tab.assigned"), data.Tab == AdminNamedPolicyTabAssigned, nil)
+					@linkTab(templ.SafeURL(AdminPolicyPath(data.ID, AdminNamedPolicyTabDetails)), i18n.T(ctx, "admin.policies.tab.details"), data.Tab == AdminNamedPolicyTabDetails, nil)
 				}
 				if data.TwoFactorConfirm != nil {
 					@AdminTwoFactorConfirmDialog(*data.TwoFactorConfirm)
@@ -459,12 +461,14 @@ templ AdminNamedPolicyPage(data AdminNamedPolicyData, verification ...AdminSecur
 					case AdminNamedPolicyTabDetails:
 						@adminPolicyDetailsTab(data)
 					default:
-						@adminSection(adminSectionProps{ID: "admin-named-policy-settings-heading", Title: adminNamedPolicyTabLabel(data)}) {
-							<ul class="divide-y divide-border">
-								for _, setting := range data.Settings {
-									@adminPolicySettingRow(setting)
-								}
-							</ul>
+						@adminPolicySections(i18n.T(ctx, "admin.policies.tab.settings"), adminNamedPolicySections(data), data.Tab, func(tab string) string { return AdminPolicyPath(data.ID, tab) }) {
+							@adminSection(adminSectionProps{ID: "admin-named-policy-settings-heading", Title: adminNamedPolicyTabLabel(data), Class: "mt-0"}) {
+								<ul class="divide-y divide-border">
+									for _, setting := range data.Settings {
+										@adminPolicySettingRow(setting)
+									}
+								</ul>
+							}
 						}
 						if data.Dialog != nil {
 							@adminNamedPolicySettingDialog(*data.Dialog, data.Verifying)
@@ -477,6 +481,24 @@ templ AdminNamedPolicyPage(data AdminNamedPolicyData, verification ...AdminSecur
 		</div>
 	</div>
 	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
+}
+
+// adminNamedPolicyOnSettings reports whether the page shows one of the
+// policy's areas of settings, and not who it's assigned to or its details.
+func adminNamedPolicyOnSettings(data AdminNamedPolicyData) bool {
+	return data.Tab != AdminNamedPolicyTabAssigned && data.Tab != AdminNamedPolicyTabDetails
+}
+
+// adminNamedPolicySections are the policy's areas of settings: its tabs
+// but who it's assigned to and its details.
+func adminNamedPolicySections(data AdminNamedPolicyData) []AdminPolicyTab {
+	var sections []AdminPolicyTab
+	for _, tab := range data.Tabs {
+		if tab.Tab != AdminNamedPolicyTabAssigned && tab.Tab != AdminNamedPolicyTabDetails {
+			sections = append(sections, tab)
+		}
+	}
+	return sections
 }
 
 func adminNamedPolicyTabLabel(data AdminNamedPolicyData) string {

@@ -346,7 +346,7 @@ func adminNamedPolicyTabs(ctx context.Context) []views.AdminPolicyTab {
 	for _, candidate := range adminPolicyTabs {
 		for _, setting := range policy.Settings() {
 			if _, shown := adminPolicySettings[setting.Key]; shown && !setting.InstanceOnly && setting.Category == candidate.category {
-				tabs = append(tabs, views.AdminPolicyTab{Tab: candidate.tab, Label: i18n.T(ctx, candidate.label)})
+				tabs = append(tabs, views.AdminPolicyTab{Tab: candidate.tab, Label: i18n.T(ctx, candidate.label), Section: candidate.section})
 				break
 			}
 		}
@@ -377,7 +377,7 @@ func (h *Handler) handleNamedPolicyTab(w http.ResponseWriter, r *http.Request) {
 	for _, tab := range adminNamedPolicyTabs(r.Context()) {
 		known = known || tab.Tab == extras.tab
 	}
-	if !known || extras.tab == views.AdminPolicyTabSignIn {
+	if !known || extras.tab == views.AdminPolicyTabSecurity {
 		http.NotFound(w, r)
 		return
 	}

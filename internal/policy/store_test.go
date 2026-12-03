@@ -22,7 +22,7 @@ var monday = time.Date(2026, time.March, 2, 9, 30, 0, 0, time.UTC)
 var (
 	storeFlag     = Bool(Spec{Key: "test.flag", Category: CategoryData, Kind: KindCapability, Label: "x"}, true)
 	storeLanguage = Enum(Spec{Key: "test.language", Category: CategoryPreferences, Kind: KindPreference, Label: "x"}, "auto", "auto", "en", "pt-br")
-	storeCount    = Int(Spec{Key: "test.count", Category: CategoryMail, Kind: KindLimit, Label: "x"}, 0, 0, 50)
+	storeCount    = Int(Spec{Key: "test.count", Category: CategoryAccounts, Kind: KindLimit, Label: "x"}, 0, 0, 50)
 	storeServer   = Bool(Spec{Key: "test.server_wide", Category: CategoryData, Kind: KindPrivacy, InstanceOnly: true, Label: "x"}, false)
 )
 

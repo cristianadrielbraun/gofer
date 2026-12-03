@@ -117,7 +117,7 @@ func TestOwnedAdminMailAllowlist(t *testing.T) {
 
 	page := f.request("/admin/security")
 	if body := page.Body.String(); page.Code != 200 || !strings.Contains(body, "Allowed mail servers and domains") || !strings.Contains(body, "Nothing is limited.") ||
-		strings.Contains(body, `action="/admin/security/allowlist`) || !strings.Contains(body, `href="/admin/policies/default/mail"`) {
+		strings.Contains(body, `action="/admin/security/allowlist`) || !strings.Contains(body, `href="/admin/policies/default/accounts"`) {
 		t.Fatal("allowed mail page", page.Code, body)
 	}
 	changed(servers, url.Values{"op": {"add"}, "value": {"*.Example.com"}})

@@ -1,7 +1,6 @@
 package views
 
 import (
-	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -9,8 +8,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/label"
 	"github.com/cristianadrielbraun/gofer/components/radio"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
@@ -25,17 +22,15 @@ const (
 // The Default policy's tabs, one per category with settings. The first has
 // no address of its own.
 const (
-	AdminPolicyTabSignIn   = ""
-	AdminPolicyTabMail     = "mail"
-	AdminPolicyTabData     = "data"
-	AdminPolicyTabActivity = "activity"
+	AdminPolicyTabSecurity     = ""
+	AdminPolicyTabAccounts     = "accounts"
+	AdminPolicyTabExportImport = "export-import"
 )
 
 // The settings' dialogs, by what they change.
 const (
 	AdminPolicyDialogTwoFactor  = "two_factor"
 	AdminPolicyDialogOwnProxies = "own_proxies"
-	AdminPolicyDialogRetention  = "retention"
 	// AdminPolicyDialogOptions chooses one or more of a setting's options,
 	// such as the ways people can sign in.
 	AdminPolicyDialogOptions = "options"
@@ -48,7 +43,7 @@ const adminPolicySettingDialogID = "admin-policy-setting"
 
 // AdminDefaultPolicyTabPath is one of the Default policy's tabs.
 func AdminDefaultPolicyTabPath(tab string) string {
-	if tab == AdminPolicyTabSignIn {
+	if tab == AdminPolicyTabSecurity {
 		return AdminDefaultPolicyPath
 	}
 	return AdminDefaultPolicyPath + "/" + tab
@@ -82,6 +77,9 @@ type AdminDefaultPolicyData struct {
 type AdminPolicyTab struct {
 	Tab   string
 	Label string
+	// Section is the Settings section the tab's settings show in, whose
+	// icon it shares, or "activity" for what only administrators see.
+	Section string
 }
 
 // AdminPolicySetting is one setting's row: what it is, its value, and
@@ -124,14 +122,6 @@ type AdminPolicySettingDialog struct {
 	OwnProxiesAllowed bool
 	OwnProxyPeople    int
 	OwnProxies        int
-	// Retention: the days kept, the bounds, and once a shorter value was
-	// sent, what it removes and that it needs confirming.
-	Days        int
-	MinDays     int
-	MaxDays     int
-	DaysError   string
-	ConfirmDays int
-	Removes     int64
 	// Options, for a setting chosen with checkboxes, are each option offered
 	// and whether the policy allows it; OptionsError is why the last choice
 	// was refused, and OptionsNote a note under them. Version is the
@@ -185,17 +175,14 @@ templ AdminDefaultPolicyPage(data AdminDefaultPolicyData, verification ...AdminS
 					{ i18n.T(ctx, "admin.nav.policies") }
 				</a>
 				@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.policies.default_name"), Description: i18n.T(ctx, "admin.policies.default_description")})
-				@linkTabs(i18n.T(ctx, "admin.policies.tabs")) {
-					for _, tab := range data.Tabs {
-						@linkTab(templ.SafeURL(AdminDefaultPolicyTabPath(tab.Tab)), tab.Label, data.Tab == tab.Tab, nil)
+				@adminPolicySections(i18n.T(ctx, "admin.policies.tabs"), data.Tabs, data.Tab, AdminDefaultPolicyTabPath) {
+					@adminSection(adminSectionProps{ID: "admin-policy-settings-heading", Title: adminPolicyTabLabel(data), Class: "mt-0"}) {
+						<ul class="divide-y divide-border">
+							for _, setting := range data.Settings {
+								@adminPolicySettingRow(setting)
+							}
+						</ul>
 					}
-				}
-				@adminSection(adminSectionProps{ID: "admin-policy-settings-heading", Title: adminPolicyTabLabel(data)}) {
-					<ul class="divide-y divide-border">
-						for _, setting := range data.Settings {
-							@adminPolicySettingRow(setting)
-						}
-					</ul>
 				}
 				if data.Dialog != nil {
 					@adminPolicySettingDialog(*data.Dialog, data.Verifying)
@@ -213,6 +200,45 @@ templ AdminDefaultPolicyPage(data AdminDefaultPolicyData, verification ...AdminS
 		</div>
 	</div>
 	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
+}
+
+// adminPolicySections lays out a policy's settings: its areas down the side,
+// named and drawn like the Settings sections people see them in, and the
+// chosen area's settings beside them. On phones the areas run across the
+// top and scroll sideways.
+templ adminPolicySections(label string, sections []AdminPolicyTab, current string, href func(string) string) {
+	<div class="mt-6 flex flex-col gap-4 md:flex-row md:items-start md:gap-6" data-admin-policy-sections>
+		<nav class="-mx-1 flex shrink-0 gap-1 overflow-x-auto px-1 pb-1 md:mx-0 md:w-52 md:flex-col md:overflow-visible md:px-0 md:pb-0" aria-label={ label }>
+			for _, section := range sections {
+				<a
+					href={ templ.SafeURL(href(section.Tab)) }
+					if section.Tab == current {
+						aria-current="page"
+					}
+					class="flex shrink-0 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-muted aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+					data-admin-policy-section={ section.Section }
+				>
+					<span class="flex size-5 shrink-0 items-center justify-center">
+						@adminPolicySectionIcon(section.Section)
+					</span>
+					<span class="truncate">{ section.Label }</span>
+				</a>
+			}
+		</nav>
+		<div class="min-w-0 flex-1">
+			{ children... }
+		</div>
+	</div>
+}
+
+// adminPolicySectionIcon is the icon of the Settings section an area of a
+// policy matches, so the two look alike.
+templ adminPolicySectionIcon(section string) {
+	if section == "activity" {
+		@icon.History(icon.Props{Class: "size-4"})
+	} else {
+		@SettingsSidebarItemIcon(section)
+	}
 }
 
 func adminPolicyTabLabel(data AdminDefaultPolicyData) string {
@@ -289,8 +315,6 @@ templ adminPolicySettingDialog(d AdminPolicySettingDialog, verifying bool) {
 						@adminPolicyTwoFactor(d.TwoFactor)
 					case AdminPolicyDialogOwnProxies:
 						@adminPolicyOwnProxies(d)
-					case AdminPolicyDialogRetention:
-						@adminPolicyRetention(d)
 					case AdminPolicyDialogOptions:
 						<input type="hidden" name="version" value={ strconv.FormatInt(d.Version, 10) }/>
 						<fieldset>
@@ -326,10 +350,6 @@ templ adminPolicySubmit(d AdminPolicySettingDialog) {
 		case d.Kind == AdminPolicyDialogTwoFactor:
 			@button.Button(button.Props{Type: button.TypeSubmit, Attributes: templ.Attributes{"name": "value", "value": "true"}}) {
 				{ i18n.T(ctx, "admin.sign_in.two_factor.require_everyone") }
-			}
-		case d.Kind == AdminPolicyDialogRetention && d.ConfirmDays > 0:
-			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
-				{ i18n.T(ctx, "admin.policies.retention.confirm_submit") }
 			}
 		default:
 			@button.Button(button.Props{Type: button.TypeSubmit}) {
@@ -422,32 +442,6 @@ func adminPolicyChoiceID(value string) string {
 
 // adminPolicyRetention sets how many days sign-in and security events are
 // kept. A shorter value that removes events asks to be confirmed first.
-templ adminPolicyRetention(d AdminPolicySettingDialog) {
-	if d.ConfirmDays > 0 {
-		<input type="hidden" name="days" value={ strconv.Itoa(d.ConfirmDays) }/>
-		<input type="hidden" name="confirm" value="1"/>
-		<div class="rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-foreground" data-admin-policy-retention-confirm>
-			{ i18n.N(ctx, "admin.policies.retention.removes", int(d.Removes), "count", i18n.Number(ctx, int(d.Removes)), "days", i18n.Number(ctx, d.ConfirmDays)) }
-		</div>
-	} else {
-		<div>
-			@label.Label(label.Props{For: "admin-policy-retention-days", Class: "mb-1.5 block"}) {
-				{ i18n.T(ctx, "admin.retention.label") }
-			}
-			{{ attributes := templ.Attributes{"min": fmt.Sprint(d.MinDays), "max": fmt.Sprint(d.MaxDays), "aria-describedby": "admin-policy-retention-days-help"} }}
-			@input.Input(input.Props{
-				ID: "admin-policy-retention-days", Name: "days", Type: input.TypeNumber, Value: strconv.Itoa(d.Days), Required: true,
-				Class: "tabular-nums", HasError: d.DaysError != "", Attributes: attributes,
-			})
-			if d.DaysError != "" {
-				<p class="mt-2 text-xs font-medium text-destructive">{ d.DaysError }</p>
-			}
-			<p id="admin-policy-retention-days-help" class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.retention.help", "min", d.MinDays, "max", d.MaxDays) }</p>
-		</div>
-		<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "admin.retention.note") }</p>
-	}
-}
-
 // adminTwoFactorWithoutApp says who has no authenticator app yet, naming
 // the first few, or that everyone has one.
 templ adminTwoFactorWithoutApp(data AdminSignInData) {

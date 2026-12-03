@@ -27,7 +27,7 @@ func adminSignInPolicyPath(policyID string) string {
 	if policyID == adminSignInPolicyDefaultID {
 		return AdminDefaultPolicyPath
 	}
-	return AdminPolicyPath(policyID, AdminPolicyTabSignIn)
+	return AdminPolicyPath(policyID, AdminPolicyTabSecurity)
 }
 
 // adminSignInPolicyName names a policy, the Default one in the reader's

@@ -28,8 +28,8 @@ const (
 type Category string
 
 const (
-	CategorySignIn      Category = "sign_in"
-	CategoryMail        Category = "mail"
+	CategorySecurity    Category = "security"
+	CategoryAccounts    Category = "accounts"
 	CategoryData        Category = "data"
 	CategoryPreferences Category = "preferences"
 	CategoryActivity    Category = "activity"

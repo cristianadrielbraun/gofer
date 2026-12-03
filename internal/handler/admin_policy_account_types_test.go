@@ -17,7 +17,7 @@ func TestDefaultPolicyChoosesAccountTypesAndTheMostAccounts(t *testing.T) {
 	types, most := policy.MailAccountTypes.Key, policy.MailMaxAccounts.Key
 	page := func() string {
 		t.Helper()
-		return getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabMail), sessionCookie).Body.String()
+		return getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabAccounts), sessionCookie).Body.String()
 	}
 	shown := page()
 	if got := policyRowValue(t, shown, types); got != "Every type" {
@@ -110,7 +110,7 @@ func TestNamedPolicyChoosesAccountTypesAndTheMostAccounts(t *testing.T) {
 	types, most := policy.MailAccountTypes.Key, policy.MailMaxAccounts.Key
 	page := func() string {
 		t.Helper()
-		return getSecuritySettingsPath(t, stack, views.AdminPolicyPath("p-office", views.AdminPolicyTabMail), sessionCookie).Body.String()
+		return getSecuritySettingsPath(t, stack, views.AdminPolicyPath("p-office", views.AdminPolicyTabAccounts), sessionCookie).Body.String()
 	}
 	if shown := page(); policyRowValue(t, shown, types) != "Not set" || policyRowValue(t, shown, most) != "Not set" {
 		t.Fatalf("the policy's Mail tab = %q", shown)

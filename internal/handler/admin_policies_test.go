@@ -14,7 +14,6 @@ import (
 
 const (
 	twoFactorSettingPath  = "/admin/policies/default/settings/auth.mfa_required"
-	retentionSettingPath  = "/admin/policies/default/settings/audit.security_retention_days"
 	ownProxiesSettingPath = "/admin/policies/default/settings/mail.own_proxies"
 )
 
@@ -42,7 +41,7 @@ func TestPoliciesPageRequiresTwoFactorOfEveryoneAfterAPreview(t *testing.T) {
 	for _, want := range []string{
 		`data-admin-policy-setting="auth.mfa_required"`, "Two-factor sign-in", ">Administrators<", "Set on the Default policy",
 		`href="/admin/users?attention=mfa_setup"`, "2 people", `href="` + twoFactorSettingPath + `"`,
-		`href="/admin/policies/default/mail"`, "Mail accounts", `href="/admin/policies/default/activity"`, "Activity",
+		`href="/admin/policies/default"`, ">Security<", `href="/admin/policies/default/accounts"`, ">Accounts<",
 		`href="/admin/policies" data-admin-navigation-link`, `data-admin-policy-back`,
 	} {
 		if page.Code != http.StatusOK || !strings.Contains(body, want) {
@@ -113,59 +112,16 @@ func TestPoliciesPageRequiresTwoFactorOfEveryoneAfterAPreview(t *testing.T) {
 	}
 }
 
-func TestPoliciesPageConfirmsAShorterRetentionWithWhatItRemoves(t *testing.T) {
-	manager, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
-	page := getSecuritySettingsPath(t, stack, "/admin/policies/default/activity", sessionCookie).Body.String()
-	if !strings.Contains(page, `data-admin-policy-setting="audit.security_retention_days"`) || !strings.Contains(page, "180 days") {
-		t.Fatalf("Activity tab = %q", page)
-	}
-	dialog := getSecuritySettingsPath(t, stack, retentionSettingPath, sessionCookie).Body.String()
-	csrf := csrfProofFromForm(t, dialog, retentionSettingPath)
-	post := func(values url.Values) string {
-		t.Helper()
-		values.Set(auth.CSRFFormFieldName, csrf)
-		response := postSecuritySettings(t, stack, retentionSettingPath, values, sessionCookie)
-		return response.Header().Get("Location") + response.Body.String()
-	}
-	if got := post(url.Values{"days": {"366"}}); !strings.Contains(got, "Enter a retention period between 1 and 365 days") {
-		t.Fatalf("too long = %q", got)
-	}
-	if got := post(url.Values{"days": {"365"}}); got != "/admin/policies/default/activity" {
-		t.Fatalf("longer = %q", got)
-	}
-
-	// Two events older than 30 days, one newer.
-	for i, age := range []time.Duration{40 * 24 * time.Hour, 31 * 24 * time.Hour, time.Hour} {
-		if _, err := db.Write().Exec(`INSERT INTO auth_events (id, occurred_at, event_type, success) VALUES (?, ?, 'login', 1)`,
-			"old-event-"+string(rune('a'+i)), time.Now().UTC().Add(-age)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	confirm := post(url.Values{"days": {"30"}})
-	if !strings.Contains(confirm, "removes 2 events") || !strings.Contains(confirm, `name="confirm" value="1"`) {
-		t.Fatalf("shorter, not confirmed = %q", confirm)
-	}
-	if current, err := manager.AuthenticationEventRetention(t.Context()); err != nil || current.Days != 365 {
-		t.Fatalf("retention before confirming = %+v, %v", current, err)
-	}
-	if got := post(url.Values{"days": {"30"}, "confirm": {"1"}}); got != "/admin/policies/default/activity" {
-		t.Fatalf("shorter, confirmed = %q", got)
-	}
-	if current, err := manager.AuthenticationEventRetention(t.Context()); err != nil || current.Days != 30 {
-		t.Fatalf("retention after confirming = %+v, %v", current, err)
-	}
-	// Longer needs no confirmation, even with old events still there:
-	// pruning hasn't run in the test.
-	if got := post(url.Values{"days": {"60"}}); got != "/admin/policies/default/activity" {
-		t.Fatalf("longer again = %q", got)
-	}
-}
-
 func TestPoliciesPageAllowsPeoplesOwnProxies(t *testing.T) {
 	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
-	page := getSecuritySettingsPath(t, stack, "/admin/policies/default/mail", sessionCookie).Body.String()
+	// People find their own proxies on Settings' Security page, so the
+	// setting is on the Security tab, not Accounts.
+	if page := getSecuritySettingsPath(t, stack, "/admin/policies/default/accounts", sessionCookie).Body.String(); strings.Contains(page, `data-admin-policy-setting="mail.own_proxies"`) {
+		t.Fatalf("Accounts tab has own proxies = %q", page)
+	}
+	page := getSecuritySettingsPath(t, stack, "/admin/policies/default", sessionCookie).Body.String()
 	if !strings.Contains(page, `data-admin-policy-setting="mail.own_proxies"`) || !strings.Contains(page, "Not allowed") {
-		t.Fatalf("Mail accounts tab = %q", page)
+		t.Fatalf("Security tab = %q", page)
 	}
 	dialog := getSecuritySettingsPath(t, stack, ownProxiesSettingPath, sessionCookie).Body.String()
 	if !strings.Contains(dialog, "Nobody has saved a proxy of their own.") || !strings.Contains(dialog, `name="value" value="false" checked`) {
@@ -173,7 +129,7 @@ func TestPoliciesPageAllowsPeoplesOwnProxies(t *testing.T) {
 	}
 	csrf := csrfProofFromForm(t, dialog, ownProxiesSettingPath)
 	allowed := postSecuritySettings(t, stack, ownProxiesSettingPath, url.Values{"value": {"true"}, auth.CSRFFormFieldName: {csrf}}, sessionCookie)
-	if allowed.Code != http.StatusSeeOther || allowed.Header().Get("Location") != "/admin/policies/default/mail" {
+	if allowed.Code != http.StatusSeeOther || allowed.Header().Get("Location") != "/admin/policies/default" {
 		t.Fatalf("allow = %d %q %q", allowed.Code, allowed.Header().Get("Location"), allowed.Body.String())
 	}
 	var stored, recorded int
@@ -183,8 +139,8 @@ func TestPoliciesPageAllowsPeoplesOwnProxies(t *testing.T) {
 	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action = 'security.proxy_policy_changed'`).Scan(&recorded); err != nil || recorded != 1 {
 		t.Fatalf("audit records = %d, %v", recorded, err)
 	}
-	if page := getSecuritySettingsPath(t, stack, "/admin/policies/default/mail", sessionCookie).Body.String(); !strings.Contains(page, ">Allowed<") {
-		t.Fatalf("Mail accounts tab after allowing = %q", page)
+	if page := getSecuritySettingsPath(t, stack, "/admin/policies/default", sessionCookie).Body.String(); !strings.Contains(page, ">Allowed<") {
+		t.Fatalf("Security tab after allowing = %q", page)
 	}
 	// The same value again changes nothing and records nothing.
 	postSecuritySettings(t, stack, ownProxiesSettingPath, url.Values{"value": {"true"}, auth.CSRFFormFieldName: {csrf}}, sessionCookie)
@@ -199,7 +155,7 @@ func TestPoliciesPageAllowsPeoplesOwnProxies(t *testing.T) {
 func TestVerificationLeadsBackToPolicyPages(t *testing.T) {
 	for value, want := range map[string]string{
 		"/admin/policies/default":                               "/admin/policies/default",
-		"/admin/policies/default/mail":                          "/admin/policies/default/mail",
+		"/admin/policies/default/accounts":                      "/admin/policies/default/accounts",
 		"/admin/policies/default/settings/auth.mfa_required":    "/admin/policies/default/settings/auth.mfa_required",
 		"/admin/policies/default/settings/auth.nope":            "",
 		"/admin/policies/default/elsewhere":                     "",
@@ -256,10 +212,13 @@ func TestPoliciesAreCreatedOrderedAssignedAndDeleted(t *testing.T) {
 	page := getSecuritySettingsPath(t, stack, views.AdminPolicyPath(finance, ""), sessionCookie).Body.String()
 	if !strings.Contains(page, `data-admin-policy-setting="auth.mfa_required"`) || !strings.Contains(page, "Not set") ||
 		strings.Contains(page, "not applied yet") || strings.Contains(page, "audit.security_retention_days") {
-		t.Fatalf("Finance's Sign-in tab = %q", page)
+		t.Fatalf("Finance's Security tab = %q", page)
 	}
-	if mail := getSecuritySettingsPath(t, stack, views.AdminPolicyPath(finance, views.AdminPolicyTabMail), sessionCookie).Body.String(); !strings.Contains(mail, `data-admin-policy-setting="mail.own_proxies"`) || strings.Contains(mail, "not applied yet") {
-		t.Fatalf("Finance's Mail tab = %q", mail)
+	if !strings.Contains(page, `data-admin-policy-setting="mail.own_proxies"`) {
+		t.Fatalf("Finance's Security tab lacks own proxies = %q", page)
+	}
+	if accounts := getSecuritySettingsPath(t, stack, views.AdminPolicyPath(finance, views.AdminPolicyTabAccounts), sessionCookie).Body.String(); !strings.Contains(accounts, `data-admin-policy-setting="mail.account_types"`) || strings.Contains(accounts, "mail.own_proxies") || strings.Contains(accounts, "not applied yet") {
+		t.Fatalf("Finance's Accounts tab = %q", accounts)
 	}
 	settingPath := views.AdminNamedPolicySettingPath(finance, "auth.mfa_required")
 	dialog := getSecuritySettingsPath(t, stack, settingPath, sessionCookie).Body.String()
@@ -364,7 +323,7 @@ func TestPoliciesEditTheAllowedMailListsOneEntryAtATime(t *testing.T) {
 		}
 	}
 
-	mail := getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabMail), sessionCookie).Body.String()
+	mail := getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabAccounts), sessionCookie).Body.String()
 	for _, want := range []string{`data-admin-policy-setting="mail.allowed_servers"`, `data-admin-policy-setting="mail.allowed_address_domains"`, `data-admin-policy-setting="mail.allowed_providers"`, ">No limit<", ">Neither<"} {
 		if !strings.Contains(mail, want) {
 			t.Fatalf("the Default policy's Mail tab missing %q: %q", want, mail)
@@ -381,7 +340,7 @@ func TestPoliciesEditTheAllowedMailListsOneEntryAtATime(t *testing.T) {
 		t.Fatalf("a server that isn't one = %d %q", refused.Code, refused.Body.String())
 	}
 	saved(providers, url.Values{"op": {"add"}, "value": {"outlook"}})
-	mail = getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabMail), sessionCookie).Body.String()
+	mail = getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabAccounts), sessionCookie).Body.String()
 	if !strings.Contains(mail, "*.corp.test, imap.example.test") || !strings.Contains(mail, ">Outlook<") {
 		t.Fatalf("the Default policy's Mail tab after the changes = %q", mail)
 	}
@@ -395,7 +354,7 @@ func TestPoliciesEditTheAllowedMailListsOneEntryAtATime(t *testing.T) {
 		t.Fatalf("an unset list's dialog = %q", dialog)
 	}
 	saved(domains, url.Values{"op": {"set"}})
-	if tab := getSecuritySettingsPath(t, stack, views.AdminPolicyPath(field, views.AdminPolicyTabMail), sessionCookie).Body.String(); !strings.Contains(tab, ">No limit<") {
+	if tab := getSecuritySettingsPath(t, stack, views.AdminPolicyPath(field, views.AdminPolicyTabAccounts), sessionCookie).Body.String(); !strings.Contains(tab, ">No limit<") {
 		t.Fatalf("a set, empty list on Field = %q", tab)
 	}
 	saved(domains, url.Values{"op": {"add"}, "value": {"field.test"}})
@@ -417,7 +376,7 @@ func TestPoliciesEditTheAllowedMailListsOneEntryAtATime(t *testing.T) {
 	}
 
 	saved(domains, url.Values{"op": {"clear"}})
-	if tab := getSecuritySettingsPath(t, stack, views.AdminPolicyPath(field, views.AdminPolicyTabMail), sessionCookie).Body.String(); strings.Contains(tab, "field.test") {
+	if tab := getSecuritySettingsPath(t, stack, views.AdminPolicyPath(field, views.AdminPolicyTabAccounts), sessionCookie).Body.String(); strings.Contains(tab, "field.test") {
 		t.Fatalf("a cleared list stays on Field = %q", tab)
 	}
 	for value, want := range map[string]string{

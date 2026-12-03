@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestAdministratorSecurityActivityRendersSanitizedPaginatedInstanceEvents(t 
 	for _, want := range []string{
 		`data-admin-security-activity`, "Sign-in and security", `href="/admin/activity/administration"`, fmt.Sprintf("%d events", totalEvents),
 		`href="/admin/activity"`, `aria-current="page"`, "Instance events",
-		`data-admin-security-retention`, "Kept for 180 days", `href="/admin/policies/default/settings/audit.security_retention_days"`,
+		`data-admin-security-retention`, `data-tui-dialog-target="admin-security-retention-dialog"`, "Sign-in and security events are kept for 180 days.",
 		`aria-label="Filter administrator security activity"`,
 		`href="/admin/activity?filter=failures"`, `href="/admin/activity?filter=recovery"`,
 		`href="/admin/activity?filter=policy"`, `href="/admin/activity?filter=identities"`,
@@ -257,5 +258,71 @@ func TestAdministratorSecurityActivityExplainsLocalModeWithoutQueryingAuthentica
 	}
 	if strings.Contains(html, "Instance events") {
 		t.Fatalf("local-mode security activity rendered the managed event table: %q", html)
+	}
+}
+
+// How long sign-in and security events are kept is changed on the Activity
+// page, like the administration log's, and not in Policies: it's about the
+// server, not about people. A shorter period says first what it removes.
+func TestActivityPageConfirmsAShorterRetentionWithWhatItRemoves(t *testing.T) {
+	manager, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	for _, gone := range []string{"/admin/policies/default/activity", "/admin/policies/default/settings/audit.security_retention_days"} {
+		if page := getSecuritySettingsPath(t, stack, gone, sessionCookie); page.Code != http.StatusNotFound {
+			t.Fatalf("%s = %d", gone, page.Code)
+		}
+	}
+	if page := getSecuritySettingsPath(t, stack, "/admin/policies/default", sessionCookie).Body.String(); strings.Contains(page, "audit.security_retention_days") || strings.Contains(page, `data-admin-policy-section="activity"`) {
+		t.Fatalf("Policies still offer the retention: %q", page)
+	}
+	page := getSecuritySettingsPath(t, stack, "/admin/activity?retention=1", sessionCookie).Body.String()
+	if !strings.Contains(page, `id="admin-security-retention-dialog"`) || !strings.Contains(page, `name="days" value="180"`) || !strings.Contains(page, `data-tui-dialog-open="true"`) {
+		t.Fatalf("the Settings dialog = %q", page)
+	}
+	csrf := csrfProofFromForm(t, page, "/admin/activity/retention")
+	post := func(values url.Values) (string, string) {
+		t.Helper()
+		values.Set(auth.CSRFFormFieldName, csrf)
+		response := postSecuritySettings(t, stack, "/admin/activity/retention", values, sessionCookie)
+		return response.Header().Get("Location"), response.Body.String()
+	}
+	if location, _ := post(url.Values{"days": {"366"}}); location != "/admin/activity?retention=1" {
+		t.Fatalf("too long = %q", location)
+	}
+	if location, _ := post(url.Values{"days": {"365"}}); location != "/admin/activity" {
+		t.Fatalf("longer = %q", location)
+	}
+
+	// Two events older than 30 days, one newer.
+	for i, age := range []time.Duration{40 * 24 * time.Hour, 31 * 24 * time.Hour, time.Hour} {
+		if _, err := db.Write().Exec(`INSERT INTO auth_events (id, occurred_at, event_type, success) VALUES (?, ?, 'login', 1)`,
+			"old-event-"+string(rune('a'+i)), time.Now().UTC().Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	location, _ := post(url.Values{"days": {"30"}})
+	if location != "/admin/activity?retention=1&days=30" {
+		t.Fatalf("shorter, not confirmed = %q", location)
+	}
+	confirm := getSecuritySettingsPath(t, stack, location, sessionCookie).Body.String()
+	if !strings.Contains(confirm, "removes 2 events") || !strings.Contains(confirm, `name="confirm" value="1"`) || !strings.Contains(confirm, "Remove them and save") {
+		t.Fatalf("the confirmation = %q", confirm)
+	}
+	if current, err := manager.AuthenticationEventRetention(t.Context()); err != nil || current.Days != 365 {
+		t.Fatalf("retention before confirming = %+v, %v", current, err)
+	}
+	if location, _ := post(url.Values{"days": {"30"}, "confirm": {"1"}}); location != "/admin/activity" {
+		t.Fatalf("shorter, confirmed = %q", location)
+	}
+	if current, err := manager.AuthenticationEventRetention(t.Context()); err != nil || current.Days != 30 {
+		t.Fatalf("retention after confirming = %+v, %v", current, err)
+	}
+	// Longer needs no confirmation, even with old events still there:
+	// pruning hasn't run in the test.
+	if location, _ := post(url.Values{"days": {"60"}}); location != "/admin/activity" {
+		t.Fatalf("longer again = %q", location)
+	}
+	// Asking with a period that's not shorter shows the plain dialog.
+	if page := getSecuritySettingsPath(t, stack, "/admin/activity?retention=1&days=90", sessionCookie).Body.String(); strings.Contains(page, `name="confirm"`) {
+		t.Fatalf("a longer ?days= asks to confirm: %q", page)
 	}
 }

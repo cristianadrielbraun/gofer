@@ -54,10 +54,10 @@ func TestAdminSecurityVerificationReturnToAllowsOnlyKnownAdminPages(t *testing.T
 		{value: "/admin/activity?filter=failures", want: "/admin/activity?filter=failures"},
 		{value: "/admin/activity?page=02&filter=sessions", want: "/admin/activity?filter=sessions&page=2"},
 		// Each tab of a policy's settings, and its settings' dialogs.
-		{value: "/admin/policies/default/mail", want: "/admin/policies/default/mail"},
-		{value: "/admin/policies/default/data", want: "/admin/policies/default/data"},
+		{value: "/admin/policies/default/accounts", want: "/admin/policies/default/accounts"},
+		{value: "/admin/policies/default/export-import", want: "/admin/policies/default/export-import"},
 		{value: "/admin/policies/default/settings/data.mail_export", want: "/admin/policies/default/settings/data.mail_export"},
-		{value: "/admin/policies/p-office/data", want: "/admin/policies/p-office/data"},
+		{value: "/admin/policies/p-office/export-import", want: "/admin/policies/p-office/export-import"},
 		{value: "/admin/policies/p-office/settings/data.profile_transfer", want: "/admin/policies/p-office/settings/data.profile_transfer"},
 		{value: "/admin/policies/default/storage"},
 		{value: "/admin/policies/p-office/storage"},

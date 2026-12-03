@@ -22,7 +22,7 @@ import (
 // "require two-factor sign-in of everyone" (auth_system_state.mfa_policy),
 // which no other policy can turn off for anyone.
 var MFARequired = Bool(Spec{
-	Key: "auth.mfa_required", Category: CategorySignIn, Kind: KindSecurity,
+	Key: "auth.mfa_required", Category: CategorySecurity, Kind: KindSecurity,
 	Label: "admin.policy.setting.mfa_required", Help: "admin.policy.setting.mfa_required.help",
 }, false).adapt(func(ctx context.Context, q Querier) (json.RawMessage, bool, bool, error) {
 	var policy string
@@ -43,7 +43,7 @@ var MFARequired = Bool(Spec{
 // decides MFARequired for someone. The Default policy's requirement for
 // everyone always takes the app code, so its value is fixed.
 var MFAPasskeyCounts = Bool(Spec{
-	Key: "auth.mfa_passkey_counts", Category: CategorySignIn, Kind: KindSecurity, Companion: true,
+	Key: "auth.mfa_passkey_counts", Category: CategorySecurity, Kind: KindSecurity, Companion: true,
 	Label: "admin.policy.setting.mfa_passkey_counts", Help: "admin.policy.setting.mfa_passkey_counts.help",
 }, false).adapt(func(context.Context, Querier) (json.RawMessage, bool, bool, error) {
 	return json.RawMessage(`false`), false, true, nil
@@ -64,7 +64,7 @@ const (
 // sign-in either. What was set up stays, unused. Only the ways the server
 // has set up are offered at all, and administrators aren't limited.
 var SignInMethods = Subset(Spec{
-	Key: "auth.sign_in_methods", Category: CategorySignIn, Kind: KindSecurity,
+	Key: "auth.sign_in_methods", Category: CategorySecurity, Kind: KindSecurity,
 	Label: "admin.policy.setting.sign_in_methods", Help: "admin.policy.setting.sign_in_methods.help",
 }, SignInPassword, SignInPasskey, SignInGoogle, SignInMicrosoft, SignInOIDC)
 
@@ -73,7 +73,7 @@ var SignInMethods = Subset(Spec{
 // value applies to a session from its next use. It applies to
 // administrators too.
 var SessionIdleTimeout = Enum(Spec{
-	Key: "auth.session_idle_timeout", Category: CategorySignIn, Kind: KindSecurity,
+	Key: "auth.session_idle_timeout", Category: CategorySecurity, Kind: KindSecurity,
 	Label: "admin.policy.setting.session_idle_timeout", Help: "admin.policy.setting.session_idle_timeout.help",
 }, "30d", "15m", "30m", "1h", "4h", "8h", "1d", "7d", "30d", "90d")
 
@@ -82,7 +82,7 @@ var SessionIdleTimeout = Enum(Spec{
 // new value applies from people's next sign-in. It applies to
 // administrators too.
 var SessionLifetime = Enum(Spec{
-	Key: "auth.session_lifetime", Category: CategorySignIn, Kind: KindSecurity,
+	Key: "auth.session_lifetime", Category: CategorySecurity, Kind: KindSecurity,
 	Label: "admin.policy.setting.session_lifetime", Help: "admin.policy.setting.session_lifetime.help",
 }, "30d", "1h", "4h", "8h", "12h", "1d", "7d", "14d", "30d", "90d")
 
@@ -91,7 +91,7 @@ var SessionLifetime = Enum(Spec{
 // people already have keep working: a longer minimum applies the next time
 // they set one. Administrators follow the Default policy's.
 var PasswordMinimumLength = Int(Spec{
-	Key: "auth.password_min_length", Category: CategorySignIn, Kind: KindSecurity,
+	Key: "auth.password_min_length", Category: CategorySecurity, Kind: KindSecurity,
 	Label: "admin.policy.setting.password_min_length", Help: "admin.policy.setting.password_min_length.help",
 }, 15, 15, 64)
 
@@ -137,7 +137,7 @@ var SecurityRetentionDays = Int(Spec{
 // OwnProxies lets people add proxies of their own for their mailboxes
 // (outbound_proxy_policy.people_add).
 var OwnProxies = Bool(Spec{
-	Key: "mail.own_proxies", Category: CategoryMail, Kind: KindSecurity,
+	Key: "mail.own_proxies", Category: CategorySecurity, Kind: KindSecurity,
 	Label: "admin.policy.setting.own_proxies", Help: "admin.policy.setting.own_proxies.help",
 }, false).adapt(func(ctx context.Context, q Querier) (json.RawMessage, bool, bool, error) {
 	var allowed bool
@@ -159,7 +159,7 @@ const maxMailListEntries = 5000
 // MailAllowedServers are the servers IMAP, SMTP, JMAP, CalDAV and CardDAV
 // connections may go to, each a host, an IP address or "*." and a domain.
 var MailAllowedServers = StringList(Spec{
-	Key: "mail.allowed_servers", Category: CategoryMail, Kind: KindSecurity,
+	Key: "mail.allowed_servers", Category: CategoryAccounts, Kind: KindSecurity,
 	Label: "admin.policy.setting.mail_allowed_servers", Help: "admin.policy.setting.mail_allowed_servers.help",
 }, func(entry string) (string, error) {
 	return storage.NormalizeMailAllowlistEntry(storage.MailAllowlistServer, entry)
@@ -167,7 +167,7 @@ var MailAllowedServers = StringList(Spec{
 
 // MailAllowedDomains are the domains a mailbox's address may have.
 var MailAllowedDomains = StringList(Spec{
-	Key: "mail.allowed_address_domains", Category: CategoryMail, Kind: KindSecurity,
+	Key: "mail.allowed_address_domains", Category: CategoryAccounts, Kind: KindSecurity,
 	Label: "admin.policy.setting.mail_allowed_address_domains", Help: "admin.policy.setting.mail_allowed_address_domains.help",
 }, func(entry string) (string, error) {
 	return storage.NormalizeMailAllowlistEntry(storage.MailAllowlistDomain, entry)
@@ -180,7 +180,7 @@ var MailAllowedDomains = StringList(Spec{
 // like a mailbox the allowed mail lists refuse. Local folders isn't one of
 // them: it reaches no server.
 var MailAccountTypes = Subset(Spec{
-	Key: "mail.account_types", Category: CategoryMail, Kind: KindSecurity,
+	Key: "mail.account_types", Category: CategoryAccounts, Kind: KindSecurity,
 	Label: "admin.policy.setting.mail_account_types", Help: "admin.policy.setting.mail_account_types.help",
 }, providers.ProviderIMAP, providers.ProviderGmail, providers.ProviderOutlook, providers.ProviderJMAP, providers.ProviderDAV)
 
@@ -188,14 +188,14 @@ var MailAccountTypes = Subset(Spec{
 // limit. Every account counts but Local folders. Lowering it takes no
 // account away: people just can't add another until they have fewer.
 var MailMaxAccounts = Int(Spec{
-	Key: "mail.max_accounts", Category: CategoryMail, Kind: KindLimit,
+	Key: "mail.max_accounts", Category: CategoryAccounts, Kind: KindLimit,
 	Label: "admin.policy.setting.mail_max_accounts", Help: "admin.policy.setting.mail_max_accounts.help",
 }, 0, 0, 1000)
 
 // MailAllowedProviders are Gmail and Outlook, when they're let in while
 // connections are limited. Either alone limits connections to itself.
 var MailAllowedProviders = StringList(Spec{
-	Key: "mail.allowed_providers", Category: CategoryMail, Kind: KindSecurity,
+	Key: "mail.allowed_providers", Category: CategoryAccounts, Kind: KindSecurity,
 	Label: "admin.policy.setting.mail_allowed_providers", Help: "admin.policy.setting.mail_allowed_providers.help",
 }, func(entry string) (string, error) {
 	switch provider := strings.ToLower(strings.TrimSpace(entry)); provider {

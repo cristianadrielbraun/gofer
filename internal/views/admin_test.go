@@ -32,8 +32,8 @@ func TestAdminSecurityActivityPageRendersSanitizedProjectionAndLockState(t *test
 		`aria-label="Instance security activity events"`, "Sign-in attempt failed",
 		"System", "target-user", `&lt;unsafe-client&gt;`, `href="/admin/activity?page=2"`,
 		`data-admin-security-activity-scroll`, `class="min-h-0 flex-1 overflow-y-auto"`,
-		// How long events are kept is changed on the Policies page.
-		`data-admin-security-retention`, "Kept for 180 days", `href="/admin/policies/default/settings/audit.security_retention_days"`,
+		// How long events are kept is changed in the tab's Settings dialog.
+		`data-admin-security-retention`, `id="admin-security-retention-dialog"`, "Sign-in and security events are kept for 180 days.",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("administrator security activity view omitted %q", want)

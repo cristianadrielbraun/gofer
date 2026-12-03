@@ -192,7 +192,7 @@ templ MailAllowlistPanel(data models.MailSecurityAdminData, list models.MailAllo
 				<p class="mt-1 max-w-3xl text-sm text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.description") }</p>
 				<p class="mt-1 max-w-3xl text-sm text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.policies_note") }</p>
 			</div>
-			@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: AdminDefaultPolicyTabPath(AdminPolicyTabMail), Class: "shrink-0", Attributes: templ.Attributes{"data-admin-allowlist-policies": ""}}) {
+			@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: AdminDefaultPolicyTabPath(AdminPolicyTabAccounts), Class: "shrink-0", Attributes: templ.Attributes{"data-admin-allowlist-policies": ""}}) {
 				{ i18n.T(ctx, "admin.policies.change_in_policies") }
 			}
 		</div>

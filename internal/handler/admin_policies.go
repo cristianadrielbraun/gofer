@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -19,16 +18,19 @@ import (
 )
 
 // adminPolicyTabs are the Default policy's tabs, by the category of the
-// settings each holds. A tab with no setting yet isn't shown.
+// settings each holds. A tab with no setting yet isn't shown. A tab for
+// settings people see takes the name and address of the Settings section
+// they see them in, so administrators find a setting where people do.
 var adminPolicyTabs = []struct {
 	tab      string
 	category policy.Category
 	label    string
+	// section is the Settings section the tab matches, for its icon.
+	section string
 }{
-	{views.AdminPolicyTabSignIn, policy.CategorySignIn, "admin.policies.category.sign_in"},
-	{views.AdminPolicyTabMail, policy.CategoryMail, "admin.policies.category.mail"},
-	{views.AdminPolicyTabData, policy.CategoryData, "admin.policies.category.data"},
-	{views.AdminPolicyTabActivity, policy.CategoryActivity, "admin.policies.category.activity"},
+	{views.AdminPolicyTabSecurity, policy.CategorySecurity, "settings.section.security.title", "security"},
+	{views.AdminPolicyTabAccounts, policy.CategoryAccounts, "settings.section.accounts.title", "accounts"},
+	{views.AdminPolicyTabExportImport, policy.CategoryData, "settings.section.export-import.title", "export-import"},
 }
 
 // adminPolicySettings are the settings the Policies page changes, by key,
@@ -38,7 +40,6 @@ var adminPolicySettings = map[string]string{
 	policy.MFARequired.Key:           views.AdminPolicyDialogTwoFactor,
 	policy.SignInMethods.Key:         views.AdminPolicyDialogOptions,
 	policy.OwnProxies.Key:            views.AdminPolicyDialogOwnProxies,
-	policy.SecurityRetentionDays.Key: views.AdminPolicyDialogRetention,
 	policy.PasswordMinimumLength.Key: views.AdminPolicyDialogChoice,
 	policy.SessionIdleTimeout.Key:    views.AdminPolicyDialogChoice,
 	policy.SessionLifetime.Key:       views.AdminPolicyDialogChoice,
@@ -53,9 +54,9 @@ var adminPolicySettings = map[string]string{
 }
 
 func (h *Handler) registerAdminPolicyRoutes(adminRoute func(string, http.HandlerFunc)) {
-	adminRoute("GET "+views.AdminDefaultPolicyPath, h.handleDefaultPolicy(views.AdminPolicyTabSignIn))
+	adminRoute("GET "+views.AdminDefaultPolicyPath, h.handleDefaultPolicy(views.AdminPolicyTabSecurity))
 	for _, tab := range adminPolicyTabs {
-		if tab.tab != views.AdminPolicyTabSignIn {
+		if tab.tab != views.AdminPolicyTabSecurity {
 			adminRoute("GET "+views.AdminDefaultPolicyTabPath(tab.tab), h.handleDefaultPolicy(tab.tab))
 		}
 	}
@@ -71,7 +72,7 @@ func (h *Handler) registerAdminPolicyRoutes(adminRoute func(string, http.Handler
 func adminPolicySettingsTab(tab string) bool {
 	for _, candidate := range adminPolicyTabs {
 		if candidate.tab == tab {
-			return tab != views.AdminPolicyTabSignIn
+			return tab != views.AdminPolicyTabSecurity
 		}
 	}
 	return false
@@ -84,7 +85,7 @@ func adminPolicyTabOf(setting *policy.Setting) string {
 			return tab.tab
 		}
 	}
-	return views.AdminPolicyTabSignIn
+	return views.AdminPolicyTabSecurity
 }
 
 // adminPolicySettingFor is the shown setting with key.
@@ -178,7 +179,7 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 			}
 		}
 		if shown {
-			data.Tabs = append(data.Tabs, views.AdminPolicyTab{Tab: candidate.tab, Label: i18n.T(ctx, candidate.label)})
+			data.Tabs = append(data.Tabs, views.AdminPolicyTab{Tab: candidate.tab, Label: i18n.T(ctx, candidate.label), Section: candidate.section})
 		}
 	}
 	for _, setting := range policy.Settings() {
@@ -260,16 +261,6 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 			return row, err
 		}
 		adminCantSignInNote(ctx, &row, counts[policy.DefaultID])
-	case policy.SecurityRetentionDays:
-		days, _ := resolved.Value.(int)
-		row.Value = i18n.N(ctx, "admin.policies.days", days, "count", i18n.Number(ctx, days))
-		current, err := h.auth.AuthenticationEventRetention(ctx)
-		if err != nil {
-			return row, err
-		}
-		if current.UpdatedAt != nil {
-			row.Changed = adminPolicyChanged(ctx, adminTimeText(ctx, *current.UpdatedAt), h.adminUsername(ctx, current.UpdatedBy))
-		}
 	}
 	return row, nil
 }
@@ -346,12 +337,6 @@ func (h *Handler) adminPolicyDialog(ctx context.Context, actor admin.Actor, sett
 		if dialog.OwnProxyPeople, dialog.OwnProxies, err = h.db.CountOwnOutboundProxies(ctx); err != nil {
 			return nil, err
 		}
-	case policy.SecurityRetentionDays:
-		current, err := h.auth.AuthenticationEventRetention(ctx)
-		if err != nil {
-			return nil, err
-		}
-		dialog.Days, dialog.MinDays, dialog.MaxDays = current.Days, auth.MinimumAuthenticationEventRetentionDays, auth.MaximumAuthenticationEventRetentionDays
 	}
 	return dialog, nil
 }
@@ -385,8 +370,6 @@ func (h *Handler) handleSetDefaultPolicySetting(w http.ResponseWriter, r *http.R
 		h.setDefaultPolicyTwoFactor(w, r, actor)
 	case policy.OwnProxies:
 		h.setDefaultPolicyOwnProxies(w, r, actor)
-	case policy.SecurityRetentionDays:
-		h.setDefaultPolicyRetention(w, r, actor)
 	}
 }
 
@@ -476,67 +459,6 @@ func (h *Handler) setDefaultPolicyTwoFactor(w http.ResponseWriter, r *http.Reque
 		h.setAdminFlashSuccess(w, i18n.T(ctx, "auth.admin.sign_in.required_administrators"))
 	}
 	redirectAdmin(w, r, views.AdminDefaultPolicyTabPath(adminPolicyTabOf(policy.MFARequired)))
-}
-
-func (h *Handler) setDefaultPolicyRetention(w http.ResponseWriter, r *http.Request, actor admin.Actor) {
-	ctx := r.Context()
-	setting := policy.SecurityRetentionDays
-	days, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("days")))
-	invalid := i18n.T(ctx, "auth.admin.retention.invalid", "min", i18n.Number(ctx, auth.MinimumAuthenticationEventRetentionDays), "max", i18n.Number(ctx, auth.MaximumAuthenticationEventRetentionDays))
-	if err != nil || days < auth.MinimumAuthenticationEventRetentionDays || days > auth.MaximumAuthenticationEventRetentionDays {
-		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusBadRequest, "", false, func(dialog *views.AdminPolicySettingDialog) {
-			dialog.DaysError = invalid
-		})
-		return
-	}
-	current, err := h.auth.AuthenticationEventRetention(ctx)
-	if err != nil {
-		h.adminPolicyLoadFailed(w, r, err)
-		return
-	}
-	// Keeping events for less time removes the older ones: say how many
-	// first, and change it once that's confirmed.
-	if days < current.Days && r.PostFormValue("confirm") != "1" {
-		removes, err := h.auth.CountAuthenticationEventsOlderThan(ctx, actor.UserID, days)
-		if err != nil {
-			h.adminPolicyLoadFailed(w, r, err)
-			return
-		}
-		if removes > 0 {
-			h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusOK, "", false, func(dialog *views.AdminPolicySettingDialog) {
-				dialog.ConfirmDays, dialog.Removes = days, removes
-			})
-			return
-		}
-	}
-	result, err := h.auth.SetAuthenticationEventRetention(ctx, auth.SetAuthenticationEventRetentionOptions{
-		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, Days: days,
-	})
-	switch {
-	case err == nil:
-	case errors.Is(err, auth.ErrRecentStepUpRequired):
-		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusForbidden, i18n.T(ctx, "admin.policies.verify"), true, nil)
-		return
-	case errors.Is(err, auth.ErrAdministratorRequired):
-		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
-		return
-	case errors.Is(err, auth.ErrAuthenticationEventRetentionInvalid):
-		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusBadRequest, "", false, func(dialog *views.AdminPolicySettingDialog) {
-			dialog.DaysError = invalid
-		})
-		return
-	default:
-		log.Printf("set authentication event retention: %v", err)
-		http.Error(w, i18n.T(ctx, "server.error.failed_to_update_security_activity_retention"), http.StatusInternalServerError)
-		return
-	}
-	if result.Changed {
-		h.wakeAuthenticationEventRetention()
-		h.setAdminFlashSuccess(w, i18n.N(ctx, "auth.admin.retention.changed", days, "count", i18n.Number(ctx, days)))
-	} else {
-		h.setAdminFlashSuccess(w, i18n.N(ctx, "auth.admin.retention.unchanged", days, "count", i18n.Number(ctx, days)))
-	}
-	redirectAdmin(w, r, views.AdminDefaultPolicyTabPath(adminPolicyTabOf(setting)))
 }
 
 func (h *Handler) setDefaultPolicyOwnProxies(w http.ResponseWriter, r *http.Request, actor admin.Actor) {

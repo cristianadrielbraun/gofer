@@ -1034,7 +1034,7 @@ func MailAllowlistPanel(data models.MailSecurityAdminData, list models.MailAllow
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: AdminDefaultPolicyTabPath(AdminPolicyTabMail), Class: "shrink-0", Attributes: templ.Attributes{"data-admin-allowlist-policies": ""}}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var49), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: AdminDefaultPolicyTabPath(AdminPolicyTabAccounts), Class: "shrink-0", Attributes: templ.Attributes{"data-admin-allowlist-policies": ""}}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var49), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

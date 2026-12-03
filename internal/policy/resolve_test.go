@@ -17,7 +17,7 @@ import (
 // Test settings, declared without joining the registry.
 var (
 	testExport   = boolSetting(Spec{Key: "data.mail_export", Category: CategoryData, Kind: KindCapability, Label: "x"}, true)
-	testAccounts = intSetting(Spec{Key: "mail.max_accounts", Category: CategoryMail, Kind: KindLimit, Label: "x"}, 0, 0, 50)
+	testAccounts = intSetting(Spec{Key: "mail.max_accounts", Category: CategoryAccounts, Kind: KindLimit, Label: "x"}, 0, 0, 50)
 	testLanguage = enumSetting(Spec{Key: "prefs.language", Category: CategoryPreferences, Kind: KindPreference, Label: "x"}, "auto", "auto", "en", "es")
 	testFonts    = boolSetting(Spec{Key: "privacy.google_fonts", Category: CategoryData, Kind: KindPrivacy, InstanceOnly: true, Label: "x"}, false)
 	testSettings = []*Setting{testExport, testAccounts, testLanguage, testFonts}
@@ -59,9 +59,11 @@ func TestSettingsCheckTheirValues(t *testing.T) {
 	}
 	for _, declare := range []func(){
 		func() {
-			Bool(Spec{Key: MFARequired.Key, Category: CategorySignIn, Kind: KindSecurity, Label: "x"}, false)
+			Bool(Spec{Key: MFARequired.Key, Category: CategorySecurity, Kind: KindSecurity, Label: "x"}, false)
 		},
-		func() { Bool(Spec{Key: "Not A Key", Category: CategorySignIn, Kind: KindSecurity, Label: "x"}, false) },
+		func() {
+			Bool(Spec{Key: "Not A Key", Category: CategorySecurity, Kind: KindSecurity, Label: "x"}, false)
+		},
 		func() { intSetting(Spec{Key: "a.b", Label: "x"}, 9, 0, 5) },
 		func() { enumSetting(Spec{Key: "a.b", Label: "x"}, "z", "a", "b") },
 	} {
