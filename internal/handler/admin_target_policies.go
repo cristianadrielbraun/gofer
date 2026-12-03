@@ -181,12 +181,14 @@ func (h *Handler) loadAdminUserPolicy(ctx context.Context, actor admin.Actor, pe
 	removePath := views.AdminUserPagePath(person.ID, adminUserPolicyRemove, "")
 	settings := adminUserPolicySettings(ctx, row, found)
 	for i := range settings {
-		if settings[i].Key != policy.SignInMethods.Key {
+		setting, _ := policy.Lookup(settings[i].Key)
+		options, ok := adminOptionSettings[settings[i].Key]
+		if !ok || setting == nil {
 			continue
 		}
-		allowed, _ := found.Effective.Get(policy.SignInMethods).Value.([]string)
-		settings[i].Value = adminSignInMethodsText(ctx, h.adminSignInWays(ctx), allowed)
-		if person.CantSignIn {
+		allowed, _ := found.Effective.Get(setting).Value.([]string)
+		settings[i].Value = adminOptionsText(ctx, setting, options.offered(h, ctx), allowed)
+		if setting == policy.SignInMethods && person.CantSignIn {
 			settings[i].Note = i18n.T(ctx, "admin.user.cant_sign_in.title")
 		}
 	}

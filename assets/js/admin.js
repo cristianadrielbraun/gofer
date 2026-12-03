@@ -297,11 +297,12 @@ document.addEventListener('change', function(event) {
   })
 })
 
-// A named policy's sign-in methods: checking or unchecking a way chooses
-// "Only these ways", so the change isn't lost under "Not set".
+// A named policy's setting chosen with checkboxes, such as the ways to
+// sign in: checking or unchecking an option chooses "Only these", so the
+// change isn't lost under "Not set".
 document.addEventListener('change', function(event) {
   var box = event.target
-  if (!box || !box.matches || !box.matches('[data-admin-sign-in-only] [data-admin-sign-in-methods] input[type="checkbox"]')) return
-  var only = box.closest('[data-admin-sign-in-only]').querySelector('input[type="radio"][value="set"]')
+  if (!box || !box.matches || !box.matches('[data-admin-policy-only] [data-admin-policy-options] input[type="checkbox"]')) return
+  var only = box.closest('[data-admin-policy-only]').querySelector('input[type="radio"][value="set"]')
   if (only) only.checked = true
 })

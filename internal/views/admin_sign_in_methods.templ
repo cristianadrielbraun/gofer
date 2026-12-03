@@ -9,14 +9,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
-// AdminSignInMethod is one way to sign in a policy can allow, among the
-// ways the server offers, and whether it's allowed.
-type AdminSignInMethod struct {
-	Value   string
-	Label   string
-	Checked bool
-}
-
 // adminSignInPolicyDefaultID is the Default policy's ID, as the policies
 // name it.
 const adminSignInPolicyDefaultID = "default"
@@ -37,23 +29,6 @@ func adminSignInPolicyName(ctx context.Context, policyID, name string) string {
 		return i18n.T(ctx, "admin.policies.default_name")
 	}
 	return name
-}
-
-// adminSignInMethodChoices are a checkbox for each way to sign in the
-// server offers.
-templ adminSignInMethodChoices(methods []AdminSignInMethod, problem string) {
-	<div class="space-y-2" data-admin-sign-in-methods>
-		for _, method := range methods {
-			<label for={ "admin-sign-in-method-" + method.Value } class="flex cursor-pointer items-center gap-3 rounded-md border border-border px-3 py-2.5 hover:bg-accent/35">
-				@checkbox.Checkbox(checkbox.Props{ID: "admin-sign-in-method-" + method.Value, Name: "method", Value: method.Value, Checked: method.Checked, Class: "shrink-0"})
-				<span class="text-sm font-semibold text-foreground">{ method.Label }</span>
-			</label>
-		}
-		if problem != "" {
-			<p class="text-xs font-medium text-destructive" role="alert" data-admin-sign-in-methods-error>{ problem }</p>
-		}
-		<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.sign_in_methods.offered") }</p>
-	</div>
 }
 
 // adminSignInMethodsConfirmDialogID is the dialog that confirms a change

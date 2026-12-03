@@ -3159,6 +3159,15 @@ func (h *Handler) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(proxyCtx)
+	if err := h.checkNewAccount(r.Context(), req.Provider); err != nil {
+		w.Header().Set("Content-Type", "text/html")
+		message := fmt.Sprintf("Failed to create account: %v", err)
+		if storage.IsMailAllowlistError(err) || config.IsAccountLimitError(err) {
+			message = err.Error()
+		}
+		views.AccountFormError(serverText(r.Context(), message)).Render(r.Context(), w)
+		return
+	}
 
 	if req.Provider == providers.ProviderJMAP {
 		if err := h.prepareJMAPAccount(r, &req); err != nil {
@@ -3189,6 +3198,8 @@ func (h *Handler) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		message := fmt.Sprintf("Failed to create account: %v", err)
 		if errors.Is(err, config.ErrMailboxExists) {
 			message = "This mailbox is already connected to Gofer."
+		} else if storage.IsMailAllowlistError(err) || config.IsAccountLimitError(err) {
+			message = err.Error()
 		}
 		views.AccountFormError(serverText(r.Context(), message)).Render(r.Context(), w)
 		return
@@ -3233,7 +3244,12 @@ func (h *Handler) handleGetEditAccount(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/html")
 	if data.Provider == providers.ProviderDAV {
-		_ = views.DAVAccountDialog(davAccountDialogData(*data)).Render(r.Context(), w)
+		// Its "Add email" is there when the person may have IMAP or JMAP.
+		adding := views.AccountAdding{}
+		if list, err := h.mailAllowlist(r.Context()); err == nil {
+			adding.Types = list.Types
+		}
+		_ = views.WithAccountAdding(views.DAVAccountDialog(davAccountDialogData(*data)), adding).Render(r.Context(), w)
 		return
 	}
 	views.EditAccountDialog(*data).Render(r.Context(), w)
@@ -3845,6 +3861,7 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 	syncSettings := h.buildSyncSettings(ctx, accounts)
 	uiSettings := h.db.GetUISettings(ctx, h.userID(ctx))
 	signatureData := h.buildAccountSignatureData(ctx, accounts)
+	ctx = views.ContextWithAccountAdding(ctx, h.accountAdding(ctx, h.userID(ctx), displayAccounts))
 
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("Content-Type", "text/html")
@@ -3888,6 +3905,9 @@ func (h *Handler) handleSettingsTab(w http.ResponseWriter, r *http.Request) {
 	syncSettings := h.buildSyncSettings(ctx, accounts)
 	uiSettings := h.db.GetUISettings(ctx, h.userID(ctx))
 	signatureData := h.buildAccountSignatureData(ctx, accounts)
+	if tab == "accounts" {
+		ctx = views.ContextWithAccountAdding(ctx, h.accountAdding(ctx, h.userID(ctx), displayAccounts))
+	}
 
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("Content-Type", "text/html")

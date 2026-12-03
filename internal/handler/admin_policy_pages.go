@@ -43,6 +43,22 @@ var adminPolicyChoices = map[string][]adminChoice{
 	policy.SessionIdleTimeout.Key:    adminLengthChoices(policy.SessionIdleTimeout),
 	policy.SessionLifetime.Key:       adminLengthChoices(policy.SessionLifetime),
 	policy.PasswordMinimumLength.Key: adminPasswordLengthChoices(15, 16, 20, 24, 32, 64),
+	policy.MailMaxAccounts.Key:       adminAccountLimitChoices(0, 1, 2, 3, 5, 10, 20, 50),
+}
+
+// adminAccountLimitChoices are the most accounts offered, 0 for no limit,
+// each named by its number. The setting takes any number up to 1000;
+// these are the ones people pick.
+func adminAccountLimitChoices(limits ...int) []adminChoice {
+	choices := make([]adminChoice, 0, len(limits))
+	for _, limit := range limits {
+		raw, err := policy.MailMaxAccounts.Encode(limit)
+		if err != nil {
+			panic(fmt.Sprintf("handler: a limit of %d accounts doesn't encode: %v", limit, err))
+		}
+		choices = append(choices, adminChoice{value: string(raw), label: "admin.policies.max_accounts." + strconv.Itoa(limit)})
+	}
+	return choices
 }
 
 // adminPasswordLengthChoices are the password minimums offered, each named
@@ -307,10 +323,10 @@ type adminNamedPolicyExtras struct {
 	// signIn asks before a change that takes a way to sign in from people
 	// who use it.
 	signIn *views.AdminSignInMethodsConfirm
-	// methods are the ways the sign-in methods dialog sent, shown again
-	// with methodsError, why they were refused.
-	methods      []string
-	methodsError string
+	// options are what a dialog of checkboxes sent, shown again with
+	// optionsError, why they were refused.
+	options      []string
+	optionsError string
 }
 
 // adminNamedPolicyTabs are a named policy's tabs: each category with a
@@ -376,7 +392,8 @@ func adminNamedPolicySettingFor(key string) (*policy.Setting, bool) {
 	}
 	_, choices := adminPolicyChoices[key]
 	_, list := adminPolicyLists[key]
-	if !choices && !list && setting != policy.SignInMethods {
+	_, options := adminOptionSettings[key]
+	if !choices && !list && !options {
 		return nil, false
 	}
 	return setting, true
@@ -443,8 +460,13 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 			continue
 		}
 		row := adminNamedPolicyRow(ctx, found.ID, setting, values)
+		if options, ok := adminOptionSettings[setting.Key]; ok {
+			if allowed, set := adminStoredOptions(setting, detail.Values); set {
+				row.Value = adminOptionsText(ctx, setting, options.offered(h, ctx), allowed)
+			}
+		}
 		if setting == policy.SignInMethods {
-			if err := h.adminNamedSignInMethodsRow(ctx, actor, found.ID, detail.Values, &row); err != nil {
+			if err := h.adminNamedSignInMethodsRow(ctx, actor, found.ID, &row); err != nil {
 				h.adminPolicyLoadFailed(w, r, err)
 				return
 			}
@@ -458,12 +480,12 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 		} else {
 			data.Dialog = adminNamedPolicyDialog(ctx, found, setting, values)
 			data.Dialog.ProviderSignIn = h.auth.HasGoogleLogin() || h.auth.HasMicrosoftLogin() || h.auth.HasOIDCLogin()
-			if setting == policy.SignInMethods {
-				allowed, _ := adminStoredSignInMethods(detail.Values)
-				if extras.methodsError != "" {
-					allowed, data.Dialog.Current = extras.methods, "set"
+			if _, options := adminOptionSettings[setting.Key]; options {
+				allowed, _ := adminStoredOptions(setting, detail.Values)
+				if extras.optionsError != "" {
+					allowed, data.Dialog.Current = extras.options, "set"
 				}
-				data.Dialog.Methods, data.Dialog.MethodsError = adminSignInMethodChoices(h.adminSignInWays(ctx), allowed), extras.methodsError
+				h.adminNamedOptionsDialog(ctx, data.Dialog, setting, allowed, extras.optionsError)
 			}
 		}
 	}
@@ -660,9 +682,9 @@ func (h *Handler) handleSetNamedPolicySetting(w http.ResponseWriter, r *http.Req
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	policyID := r.PathValue("policyID")
 	changes := adminChoiceChanges(setting, strings.TrimSpace(r.PostFormValue("value")))
-	if setting == policy.SignInMethods {
+	if _, options := adminOptionSettings[setting.Key]; options {
 		var refused bool
-		if changes, refused = h.adminNamedSignInMethodsChanges(w, r, actor, policyID); refused {
+		if changes, refused = h.adminNamedOptionsChanges(w, r, actor, policyID, setting); refused {
 			return
 		}
 	}

@@ -190,6 +190,12 @@ var serverTextPatterns = []struct {
 	{regexp.MustCompile(`^Your Gofer administrator doesn't allow (.+) mailboxes\.$`), func(ctx context.Context, m []string) string {
 		return i18n.T(ctx, "server.pattern.allowlist_provider", "provider", m[1])
 	}},
+	{regexp.MustCompile(`^Your Gofer administrator doesn't allow (IMAP|Gmail|Outlook|JMAP) accounts\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.account_type", "type", m[1])
+	}},
+	{regexp.MustCompile(`^You already have the most accounts your Gofer administrator allows \((\d+)\)\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.account_limit", "count", i18n.Number(ctx, atoi(m[1])))
+	}},
 	{regexp.MustCompile(`^"(.*)" is not an email address(\.?)$`), func(ctx context.Context, m []string) string {
 		return i18n.T(ctx, "server.pattern.not_an_address"+map[string]string{"": "", ".": "_sentence"}[m[2]], "address", m[1])
 	}},
@@ -311,6 +317,7 @@ var serverTextPrefixes = []struct{ english, key string }{
 
 // serverTextKeys maps each English text serverText knows to its message.
 var serverTextKeys = map[string]string{
+	"Your Gofer administrator doesn't allow accounts with only calendars or contacts.":                        "server.account_type_dav",
 	"The provider requires consent again.":                                                                    "server.text.the_provider_requires_consent_again_2",
 	"The provider authorization is no longer valid.":                                                          "server.text.the_provider_authorization_is_no_longer_valid_2",
 	"The OAuth client configuration was rejected by the provider.":                                            "server.text.the_oauth_client_configuration_was_rejected_by_the_2",

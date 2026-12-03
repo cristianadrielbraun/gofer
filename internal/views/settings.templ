@@ -1503,14 +1503,22 @@ templ SettingsSuppressedContacts(contacts []models.Contact, totalCount int) {
 }
 
 templ SettingsAccountsTab(accounts []models.Account) {
+	{{ adding := accountAddingOf(ctx) }}
 	<div class="settings-card mt-6 bg-card rounded-lg border p-6 space-y-5">
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 			<div class="min-w-0">
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.accounts.title") }</h3>
 				<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "settings.accounts.description") }</p>
+				if adding.Full() {
+					<p id="settings-account-limit" class="mt-2 text-xs font-medium text-foreground" data-account-limit>{ i18n.T(ctx, "settings.accounts.limit_reached", "count", i18n.Number(ctx, adding.Limit)) }</p>
+				}
 			</div>
-			@SettingsAddAccountButton()
+			@SettingsAddAccountButton(adding)
 		</div>
+		// The choices of account to add depend on the person's policies, so
+		// they come with the tab rather than with every page.
+		@ChooseAccountTypeDialog(adding)
+		@ChooseMailTypeDialog(adding)
 		if len(connectedAccounts(accounts)) == 0 {
 			@SettingsNoAccounts()
 		}
@@ -3869,7 +3877,9 @@ templ AccountSignatureAssignmentRow(kind string, label string, description strin
 	</div>
 }
 
-templ ChooseAccountTypeDialog() {
+// ChooseAccountTypeDialog offers the types of mail account the person's
+// policies allow.
+templ ChooseAccountTypeDialog(adding AccountAdding) {
 	@dialog.Dialog(dialog.Props{ID: "choose-account-type-dialog"}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-md"}) {
 			@dialog.Header() {
@@ -3881,56 +3891,66 @@ templ ChooseAccountTypeDialog() {
 				}
 			}
 		<div class="space-y-3 px-1 pt-2 pb-4">
-				<button type="button" data-on-click='["openAddAccountWizard",""]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
-					<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
-						@AccountProviderIcon("imap", "size-5")
-					</div>
-					<div class="flex-1 min-w-0">
-						<div class="text-sm font-medium text-foreground">IMAP / SMTP</div>
-						<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.imap_description") }</div>
-					</div>
-					<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-				</button>
-				<button type="button" data-on-click='["goferSwitchDialog","choose-account-type-dialog","gmail-account-dialog"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
-					<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
-						@AccountProviderIcon("gmail", "size-5")
-					</div>
-					<div class="flex-1 min-w-0">
-						<div class="text-sm font-medium text-foreground">Gmail</div>
-						<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.gmail_description") }</div>
-					</div>
-					<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-				</button>
-				<button type="button" data-on-click='["goferSwitchDialog","choose-account-type-dialog","outlook-account-dialog"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
-					<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
-						@AccountProviderIcon("outlook", "size-5")
-					</div>
-					<div class="flex-1 min-w-0">
-						<div class="text-sm font-medium text-foreground">Outlook</div>
-						<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.outlook_description") }</div>
-					</div>
-					<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-				</button>
-				<button type="button" data-on-click='["openAddAccountWizard","icloud"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
-					<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
-						@AccountProviderIcon(providers.MailServiceICloud, "size-5")
-					</div>
-					<div class="flex-1 min-w-0">
-						<div class="text-sm font-medium text-foreground">iCloud</div>
-						<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.icloud_description") }</div>
-					</div>
-					<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-				</button>
-				<button type="button" data-on-click='["openAddAccountWizard","jmap"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
-					<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
-						@AccountProviderIcon(providers.ProviderJMAP, "size-5")
-					</div>
-					<div class="flex-1 min-w-0">
-						<div class="text-sm font-medium text-foreground">JMAP</div>
-						<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.jmap_description") }</div>
-					</div>
-					<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-				</button>
+				if adding.Allows(providers.ProviderIMAP) {
+					<button type="button" data-on-click='["openAddAccountWizard",""]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
+						<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
+							@AccountProviderIcon("imap", "size-5")
+						</div>
+						<div class="flex-1 min-w-0">
+							<div class="text-sm font-medium text-foreground">IMAP / SMTP</div>
+							<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.imap_description") }</div>
+						</div>
+						<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+					</button>
+				}
+				if adding.Allows(providers.ProviderGmail) {
+					<button type="button" data-on-click='["goferSwitchDialog","choose-account-type-dialog","gmail-account-dialog"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
+						<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
+							@AccountProviderIcon("gmail", "size-5")
+						</div>
+						<div class="flex-1 min-w-0">
+							<div class="text-sm font-medium text-foreground">Gmail</div>
+							<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.gmail_description") }</div>
+						</div>
+						<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+					</button>
+				}
+				if adding.Allows(providers.ProviderOutlook) {
+					<button type="button" data-on-click='["goferSwitchDialog","choose-account-type-dialog","outlook-account-dialog"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
+						<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
+							@AccountProviderIcon("outlook", "size-5")
+						</div>
+						<div class="flex-1 min-w-0">
+							<div class="text-sm font-medium text-foreground">Outlook</div>
+							<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.outlook_description") }</div>
+						</div>
+						<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+					</button>
+				}
+				if adding.Allows(providers.ProviderIMAP) {
+					<button type="button" data-on-click='["openAddAccountWizard","icloud"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
+						<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
+							@AccountProviderIcon(providers.MailServiceICloud, "size-5")
+						</div>
+						<div class="flex-1 min-w-0">
+							<div class="text-sm font-medium text-foreground">iCloud</div>
+							<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.icloud_description") }</div>
+						</div>
+						<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+					</button>
+				}
+				if adding.Allows(providers.ProviderJMAP) {
+					<button type="button" data-on-click='["openAddAccountWizard","jmap"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
+						<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
+							@AccountProviderIcon(providers.ProviderJMAP, "size-5")
+						</div>
+						<div class="flex-1 min-w-0">
+							<div class="text-sm font-medium text-foreground">JMAP</div>
+							<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.jmap_description") }</div>
+						</div>
+						<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+					</button>
+				}
 			</div>
 		}
 	}

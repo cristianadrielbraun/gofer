@@ -35,7 +35,7 @@ var adminPolicyTabs = []struct {
 // shown until it has one.
 var adminPolicySettings = map[string]string{
 	policy.MFARequired.Key:           views.AdminPolicyDialogTwoFactor,
-	policy.SignInMethods.Key:         views.AdminPolicyDialogSignInMethods,
+	policy.SignInMethods.Key:         views.AdminPolicyDialogOptions,
 	policy.OwnProxies.Key:            views.AdminPolicyDialogOwnProxies,
 	policy.SecurityRetentionDays.Key: views.AdminPolicyDialogRetention,
 	policy.PasswordMinimumLength.Key: views.AdminPolicyDialogChoice,
@@ -44,6 +44,8 @@ var adminPolicySettings = map[string]string{
 	policy.MailAllowedServers.Key:    views.AdminPolicyDialogList,
 	policy.MailAllowedDomains.Key:    views.AdminPolicyDialogList,
 	policy.MailAllowedProviders.Key:  views.AdminPolicyDialogList,
+	policy.MailAccountTypes.Key:      views.AdminPolicyDialogOptions,
+	policy.MailMaxAccounts.Key:       views.AdminPolicyDialogChoice,
 }
 
 func (h *Handler) registerAdminPolicyRoutes(adminRoute func(string, http.HandlerFunc)) {
@@ -209,6 +211,10 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 		row.Value = adminPolicyValueLabel(ctx, setting, resolved.Value)
 		return row, nil
 	}
+	if options, ok := adminOptionSettings[setting.Key]; ok {
+		allowed, _ := resolved.Value.([]string)
+		row.Value = adminOptionsText(ctx, setting, options.offered(h, ctx), allowed)
+	}
 	switch setting {
 	case policy.MFARequired:
 		preview, err := h.auth.PreviewInstanceMFAPolicy(ctx, actor.UserID)
@@ -232,8 +238,6 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 			row.Value = i18n.T(ctx, "admin.policies.own_proxies.on")
 		}
 	case policy.SignInMethods:
-		allowed, _ := resolved.Value.([]string)
-		row.Value = adminSignInMethodsText(ctx, h.adminSignInWays(ctx), allowed)
 		counts, err := h.auth.CantSignInByPolicy(ctx, actor.UserID)
 		if err != nil {
 			return row, err
@@ -294,6 +298,16 @@ func (h *Handler) adminPolicyDialog(ctx context.Context, actor admin.Actor, sett
 		dialog.Choices = adminPolicyChoiceViews(ctx, setting)
 		return dialog, nil
 	}
+	if dialog.Kind == views.AdminPolicyDialogOptions {
+		detail, err := h.adminService().Policy(ctx, actor, policy.DefaultID)
+		if err != nil {
+			return nil, err
+		}
+		allowed, _ := adminStoredOptions(setting, detail.Values)
+		h.adminOptionsDialog(ctx, dialog, setting, allowed)
+		dialog.Version = detail.Policy.Version
+		return dialog, nil
+	}
 	switch setting {
 	case policy.MFARequired:
 		preview, err := h.auth.PreviewInstanceMFAPolicy(ctx, actor.UserID)
@@ -321,13 +335,6 @@ func (h *Handler) adminPolicyDialog(ctx context.Context, actor admin.Actor, sett
 			return nil, err
 		}
 		dialog.Days, dialog.MinDays, dialog.MaxDays = current.Days, auth.MinimumAuthenticationEventRetentionDays, auth.MaximumAuthenticationEventRetentionDays
-	case policy.SignInMethods:
-		detail, err := h.adminService().Policy(ctx, actor, policy.DefaultID)
-		if err != nil {
-			return nil, err
-		}
-		allowed, _ := adminStoredSignInMethods(detail.Values)
-		dialog.Methods, dialog.Version = adminSignInMethodChoices(h.adminSignInWays(ctx), allowed), detail.Policy.Version
 	}
 	return dialog, nil
 }
@@ -348,8 +355,12 @@ func (h *Handler) handleSetDefaultPolicySetting(w http.ResponseWriter, r *http.R
 		h.changeAdminPolicyList(w, r, actor, policy.DefaultID, setting)
 		return
 	}
-	if adminPolicySettings[setting.Key] == views.AdminPolicyDialogChoice {
+	switch adminPolicySettings[setting.Key] {
+	case views.AdminPolicyDialogChoice:
 		h.setDefaultPolicyChoice(w, r, actor, setting)
+		return
+	case views.AdminPolicyDialogOptions:
+		h.setDefaultPolicyOptions(w, r, actor, setting)
 		return
 	}
 	switch setting {
@@ -359,8 +370,6 @@ func (h *Handler) handleSetDefaultPolicySetting(w http.ResponseWriter, r *http.R
 		h.setDefaultPolicyOwnProxies(w, r, actor)
 	case policy.SecurityRetentionDays:
 		h.setDefaultPolicyRetention(w, r, actor)
-	case policy.SignInMethods:
-		h.setDefaultPolicySignInMethods(w, r, actor)
 	}
 }
 

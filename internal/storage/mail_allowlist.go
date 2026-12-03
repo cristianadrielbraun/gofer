@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/providers"
@@ -18,6 +19,8 @@ const (
 	MailAllowlistServer   = "server"
 	MailAllowlistDomain   = "domain"
 	MailAllowlistProvider = "provider"
+	// MailAllowlistType is an account type left out of the ones allowed.
+	MailAllowlistType = "type"
 )
 
 // ErrMailAllowlistEntry means an entry is not a host or domain, or a
@@ -32,14 +35,19 @@ type MailAllowlist struct {
 	Domains []string
 	Gmail   bool
 	Outlook bool
+	// Types are the account types allowed, by provider name (imap, gmail,
+	// outlook, jmap, dav), or nil for every one.
+	Types []string
 }
 
 // MailAllowlistError says which rule a mailbox broke. Its text is shown to the
 // person who owns the mailbox.
 type MailAllowlistError struct {
-	// Rule is MailAllowlistServer, MailAllowlistDomain or MailAllowlistProvider.
+	// Rule is MailAllowlistServer, MailAllowlistDomain, MailAllowlistProvider
+	// or MailAllowlistType.
 	Rule string
-	// Value is the server, the address's domain or the provider name.
+	// Value is the server, the address's domain, or the provider name, for
+	// a provider or an account type.
 	Value string
 }
 
@@ -49,6 +57,11 @@ func (e *MailAllowlistError) Error() string {
 		return "Your Gofer administrator doesn't allow mailboxes with @" + e.Value + " addresses."
 	case MailAllowlistProvider:
 		return "Your Gofer administrator doesn't allow " + e.Value + " mailboxes."
+	case MailAllowlistType:
+		if e.Value == providers.ProviderDAV {
+			return "Your Gofer administrator doesn't allow accounts with only calendars or contacts."
+		}
+		return "Your Gofer administrator doesn't allow " + AccountTypeName(e.Value) + " accounts."
 	default:
 		return "Your Gofer administrator doesn't allow connecting to the mail server " + e.Value + "."
 	}
@@ -73,9 +86,55 @@ func (l MailAllowlist) DomainsLimited() bool {
 	return len(l.Domains) > 0
 }
 
-// Limited reports whether either list limits anything.
+// TypesLimited reports whether some account type isn't allowed.
+func (l MailAllowlist) TypesLimited() bool {
+	return l.Types != nil
+}
+
+// Limited reports whether any list limits anything.
 func (l MailAllowlist) Limited() bool {
-	return l.ServersLimited() || l.DomainsLimited()
+	return l.ServersLimited() || l.DomainsLimited() || l.TypesLimited()
+}
+
+// AllowsType reports whether accounts with provider may be added and
+// connect. An account with no provider is an IMAP one; Local folders is
+// always allowed.
+func (l MailAllowlist) AllowsType(provider string) bool {
+	provider = accountType(provider)
+	return !l.TypesLimited() || provider == providers.ProviderLocal || slices.Contains(l.Types, provider)
+}
+
+// CheckType refuses an account of a type that isn't allowed.
+func (l MailAllowlist) CheckType(provider string) error {
+	if l.AllowsType(provider) {
+		return nil
+	}
+	return &MailAllowlistError{Rule: MailAllowlistType, Value: accountType(provider)}
+}
+
+// accountType is provider as the account types name it.
+func accountType(provider string) string {
+	if provider = strings.ToLower(strings.TrimSpace(provider)); provider == "" {
+		return providers.ProviderIMAP
+	}
+	return provider
+}
+
+// AccountTypeName is what people call an account type, in any language:
+// IMAP, Gmail, Outlook or JMAP. Accounts with only calendars or contacts
+// have no such name.
+func AccountTypeName(provider string) string {
+	switch accountType(provider) {
+	case providers.ProviderIMAP:
+		return "IMAP"
+	case providers.ProviderGmail:
+		return "Gmail"
+	case providers.ProviderOutlook:
+		return "Outlook"
+	case providers.ProviderJMAP:
+		return "JMAP"
+	}
+	return provider
 }
 
 // AllowsServer reports whether a connection may go to host.
@@ -180,6 +239,9 @@ func (l MailAllowlist) CheckMailbox(mailbox MailAllowlistMailbox) error {
 	// Local folders reach no server.
 	if strings.EqualFold(strings.TrimSpace(mailbox.Provider), providers.ProviderLocal) {
 		return nil
+	}
+	if err := l.CheckType(mailbox.Provider); err != nil {
+		return err
 	}
 	// An account with no mail has no address, only its DAV servers and the
 	// login it signs in to them with.

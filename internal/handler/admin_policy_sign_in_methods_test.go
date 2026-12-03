@@ -69,7 +69,7 @@ func TestDefaultPolicySignInMethodsAskFirstAndShowWhoCantSignIn(t *testing.T) {
 	}
 
 	// Ines signs in with a password, so leaving it out asks first.
-	form.Set("method", policy.SignInPasskey)
+	form.Set("option", policy.SignInPasskey)
 	asks := postSecuritySettings(t, stack, action, form, sessionCookie)
 	body := asks.Body.String()
 	if asks.Code != http.StatusOK || !strings.Contains(body, "data-admin-sign-in-methods-confirm") ||
@@ -127,7 +127,7 @@ func TestNamedPolicySignInMethodsChooseOnlySomeWaysOrLeaveThemToOthers(t *testin
 		t.Helper()
 		form := formFields(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String(), `data-admin-policy-form="`+key+`"`)
 		form.Set("value", value)
-		form["method"] = methods
+		form["option"] = methods
 		return postSecuritySettings(t, stack, action, form, sessionCookie).Result()
 	}
 	if !strings.Contains(page(), `data-admin-policy-setting="`+key+`"`) {

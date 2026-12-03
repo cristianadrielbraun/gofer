@@ -35,8 +35,9 @@ const (
 	AdminPolicyDialogTwoFactor  = "two_factor"
 	AdminPolicyDialogOwnProxies = "own_proxies"
 	AdminPolicyDialogRetention  = "retention"
-	// AdminPolicyDialogSignInMethods chooses the ways people can sign in.
-	AdminPolicyDialogSignInMethods = "sign_in_methods"
+	// AdminPolicyDialogOptions chooses one or more of a setting's options,
+	// such as the ways people can sign in.
+	AdminPolicyDialogOptions = "options"
 	// AdminPolicyDialogChoice picks one of a setting's choices.
 	AdminPolicyDialogChoice = "choice"
 )
@@ -130,11 +131,13 @@ type AdminPolicySettingDialog struct {
 	DaysError   string
 	ConfirmDays int
 	Removes     int64
-	// Sign-in methods: each way the server offers and whether the policy
-	// allows it, why the last choice was refused, and the policy's version
-	// as it was loaded.
-	Methods      []AdminSignInMethod
-	MethodsError string
+	// Options, for a setting chosen with checkboxes, are each option offered
+	// and whether the policy allows it; OptionsError is why the last choice
+	// was refused, and OptionsNote a note under them. Version is the
+	// policy's version as it was loaded.
+	Options      []AdminPolicyOption
+	OptionsError string
+	OptionsNote  string
 	Version      int64
 	// Choices, for a setting with a fixed set of them, are what it can be
 	// set to; Current is the one it's set to.
@@ -287,11 +290,11 @@ templ adminPolicySettingDialog(d AdminPolicySettingDialog, verifying bool) {
 						@adminPolicyOwnProxies(d)
 					case AdminPolicyDialogRetention:
 						@adminPolicyRetention(d)
-					case AdminPolicyDialogSignInMethods:
+					case AdminPolicyDialogOptions:
 						<input type="hidden" name="version" value={ strconv.FormatInt(d.Version, 10) }/>
 						<fieldset>
 							<legend class="sr-only">{ d.Title }</legend>
-							@adminSignInMethodChoices(d.Methods, d.MethodsError)
+							@adminPolicyOptionList(d.Options, d.OptionsError, d.OptionsNote)
 						</fieldset>
 					case AdminPolicyDialogChoice:
 						<input type="hidden" name="version" value={ strconv.FormatInt(d.Version, 10) }/>

@@ -182,11 +182,15 @@ type AdminNamedPolicySettingDialog struct {
 	// organization's sign-in is offered.
 	TwoFactor      bool
 	ProviderSignIn bool
-	// Methods, for the sign-in methods, are each way the server offers and
-	// whether the policy allows it; MethodsError is why the last choice was
-	// refused.
-	Methods      []AdminSignInMethod
-	MethodsError string
+	// Options, for a setting chosen with checkboxes, are each option offered
+	// and whether the policy allows it; OptionsError is why the last choice
+	// was refused, and OptionsNote a note under them. OnlyLabel and
+	// OnlyDetail name the choice of only the options checked.
+	Options      []AdminPolicyOption
+	OptionsError string
+	OptionsNote  string
+	OnlyLabel    string
+	OnlyDetail   string
 }
 
 // AdminPolicyChoice is one value a setting can be set to.
@@ -503,16 +507,16 @@ templ adminNamedPolicySettingDialog(d AdminNamedPolicySettingDialog, verifying b
 			<form method="post" action={ templ.SafeURL(d.Action) } class="space-y-4" data-step-up data-admin-policy-form={ d.Key }>
 				<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
 				<input type="hidden" name="version" value={ strconv.FormatInt(d.Version, 10) }/>
-				if d.Methods != nil {
-					// The ways stay visible either way, dimmed while the policy
-					// leaves the setting to the ones after it; choosing one
-					// chooses "Only these ways" (admin.js).
-					<fieldset class="group space-y-2" data-admin-sign-in-only>
+				if d.Options != nil {
+					// The options stay visible either way, dimmed while the
+					// policy leaves the setting to the ones after it; checking
+					// one chooses "Only these" (admin.js).
+					<fieldset class="group space-y-2" data-admin-policy-only>
 						<legend class="sr-only">{ d.Title }</legend>
 						@adminPolicyChoice("admin-policy-value-unset", "", i18n.T(ctx, "admin.policies.not_set"), i18n.T(ctx, "admin.policies.not_set_detail"), d.Current == "")
-						@adminPolicyChoice("admin-policy-value-set", "set", i18n.T(ctx, "admin.sign_in_methods.only"), i18n.T(ctx, "admin.sign_in_methods.only_detail"), d.Current != "")
+						@adminPolicyChoice("admin-policy-value-set", "set", d.OnlyLabel, d.OnlyDetail, d.Current != "")
 						<div class="pl-7 transition-opacity group-has-[#admin-policy-value-unset:checked]:opacity-50">
-							@adminSignInMethodChoices(d.Methods, d.MethodsError)
+							@adminPolicyOptionList(d.Options, d.OptionsError, d.OptionsNote)
 						</div>
 					</fieldset>
 				} else {

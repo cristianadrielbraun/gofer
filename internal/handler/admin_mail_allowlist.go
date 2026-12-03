@@ -8,6 +8,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -77,6 +78,11 @@ func mailAllowlistRefusalReason(ctx context.Context, err error) string {
 		return i18n.T(ctx, "auth.allowlist.refused_domain", "domain", refusal.Value)
 	case storage.MailAllowlistProvider:
 		return i18n.T(ctx, "auth.allowlist.refused_provider", "provider", refusal.Value)
+	case storage.MailAllowlistType:
+		if refusal.Value == providers.ProviderDAV {
+			return i18n.T(ctx, "auth.allowlist.refused_type_dav")
+		}
+		return i18n.T(ctx, "auth.allowlist.refused_type", "type", storage.AccountTypeName(refusal.Value))
 	default:
 		return i18n.T(ctx, "auth.allowlist.refused_server", "server", refusal.Value)
 	}

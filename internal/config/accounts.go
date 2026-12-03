@@ -796,6 +796,10 @@ func (s *AccountStore) createAccountWithID(ctx context.Context, userID, id strin
 	if err := s.checkMailAllowlist(ctx, userID, requestMailbox(req)); err != nil {
 		return nil, err
 	}
+	limit, err := s.checkAccountLimit(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	req.ProxyID = strings.TrimSpace(req.ProxyID)
 	if err := s.checkProxyChoice(ctx, userID, req.ProxyID); err != nil {
 		return nil, err
@@ -836,11 +840,21 @@ func (s *AccountStore) createAccountWithID(ctx context.Context, userID, id strin
 		req.Username, encrypted, req.AuthMethod,
 		req.SmtpUsername, encryptedSmtpPw, req.JMAPSessionURL, boolInt(!req.EmailSyncDisabled), req.ProxyID,
 		userID}
+	var conditions []string
 	if purgeDeleting {
 		// An account being deleted with this ID was purged above, so a row with
 		// it is an account created meanwhile.
-		query += ` WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?)`
+		conditions = append(conditions, `NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?)`)
 		args = append(args, id)
+	}
+	if limit > 0 {
+		// Checked again as the row goes in, so two accounts added at once
+		// can't both take the last place.
+		conditions = append(conditions, `(`+countedAccountsSQL+`) < ?`)
+		args = append(args, userID, limit)
+	}
+	if len(conditions) > 0 {
+		query += ` WHERE ` + strings.Join(conditions, ` AND `)
 	}
 	tx, err := s.db.Write().BeginTx(ctx, nil)
 	if err != nil {
@@ -854,6 +868,13 @@ func (s *AccountStore) createAccountWithID(ctx context.Context, userID, id strin
 	if n, err := result.RowsAffected(); err != nil {
 		return nil, err
 	} else if n != 1 {
+		var count int
+		if err := tx.QueryRowContext(ctx, countedAccountsSQL, userID).Scan(&count); err != nil {
+			return nil, err
+		}
+		if limit > 0 && count >= limit {
+			return nil, &AccountLimitError{Max: limit}
+		}
 		return nil, ErrMailboxExists
 	}
 	// The same mailbox may be in different user stores, but only once in each.

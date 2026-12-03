@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -73,6 +74,66 @@ func TestMailAllowlistMatching(t *testing.T) {
 	}
 	if err := domains.CheckMailbox(MailAllowlistMailbox{Provider: "imap", IMAPHost: "dav.example.test"}); !IsMailAllowlistError(err) {
 		t.Error("mailbox with no address let in past the domain list:", err)
+	}
+}
+
+// An account type left out is refused before anything else is checked,
+// whatever its servers; Local folders and the types allowed aren't, and
+// an account with no provider is an IMAP one.
+func TestMailAllowlistAccountTypes(t *testing.T) {
+	var every MailAllowlist
+	if every.TypesLimited() || every.Limited() || every.CheckType("dav") != nil || every.CheckType("") != nil {
+		t.Fatal("no types listed, but a type was limited")
+	}
+	list := MailAllowlist{Types: []string{"gmail", "dav"}}
+	if !list.TypesLimited() || !list.Limited() || list.ServersLimited() {
+		t.Fatal("types listed, but they don't limit accounts, or limit servers")
+	}
+	for provider, allowed := range map[string]bool{
+		"gmail": true, "GMAIL": true, "dav": true, "local": true,
+		"imap": false, "": false, "outlook": false, "jmap": false,
+	} {
+		if got := list.CheckType(provider) == nil; got != allowed {
+			t.Errorf("type %q allowed = %v, want %v", provider, got, allowed)
+		}
+		if got := list.AllowsType(provider); got != allowed {
+			t.Errorf("AllowsType(%q) = %v, want %v", provider, got, allowed)
+		}
+	}
+	for provider, text := range map[string]string{
+		"":        "Your Gofer administrator doesn't allow IMAP accounts.",
+		"outlook": "Your Gofer administrator doesn't allow Outlook accounts.",
+		"jmap":    "Your Gofer administrator doesn't allow JMAP accounts.",
+	} {
+		err := list.CheckType(provider)
+		var refusal *MailAllowlistError
+		if !errors.As(err, &refusal) || refusal.Rule != MailAllowlistType || err.Error() != text {
+			t.Errorf("type %q refused with %#v, %q", provider, refusal, err)
+		}
+	}
+	if err := (MailAllowlist{Types: []string{"imap"}}).CheckType("dav"); err == nil ||
+		err.Error() != "Your Gofer administrator doesn't allow accounts with only calendars or contacts." {
+		t.Error("an account with no mail refused with", err)
+	}
+	// The type is what CheckMailbox refuses first, so the person learns
+	// what they can change; Local folders passes.
+	refused := list.CheckMailbox(MailAllowlistMailbox{Provider: "imap", Email: "ana@example.test", IMAPHost: "imap.example.test"})
+	var refusal *MailAllowlistError
+	if !errors.As(refused, &refusal) || refusal.Rule != MailAllowlistType || refusal.Value != "imap" {
+		t.Errorf("IMAP mailbox refused with %#v", refusal)
+	}
+	both := MailAllowlist{Types: []string{"gmail"}, Servers: []string{"imap.example.test"}}
+	if err := both.CheckMailbox(MailAllowlistMailbox{Provider: "jmap", JMAPSessionURL: "https://other.example.test/"}); !errors.As(err, &refusal) || refusal.Rule != MailAllowlistType {
+		t.Errorf("a JMAP mailbox at a server not allowed refused with %v, not its type", err)
+	}
+	if err := list.CheckMailbox(MailAllowlistMailbox{Provider: "local"}); err != nil {
+		t.Error("Local folders refused:", err)
+	}
+	if err := list.CheckMailbox(MailAllowlistMailbox{Provider: "gmail", Email: "ana@gmail.com"}); err != nil {
+		t.Error("an allowed Gmail mailbox refused:", err)
+	}
+	if err := list.CheckMailboxTransports(DiagnosticTransportAccount{Provider: "outlook", Email: "ana@outlook.com"}); !IsMailAllowlistError(err) {
+		t.Error("diagnostics let in an Outlook mailbox of a type not allowed:", err)
 	}
 }
 

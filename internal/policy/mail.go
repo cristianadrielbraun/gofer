@@ -60,7 +60,29 @@ func mailAllowlistOf(effective *Effective) storage.MailAllowlist {
 		list.Gmail = list.Gmail || provider == providers.ProviderGmail
 		list.Outlook = list.Outlook || provider == providers.ProviderOutlook
 	}
+	// Every type allowed is no limit, as it was before there was a choice.
+	if types := effective.Strings(MailAccountTypes); len(types) < len(MailAccountTypes.Options) {
+		list.Types = append([]string(nil), types...)
+	}
 	return list
+}
+
+// MaxAccountsForUser is how many accounts the person with userID may
+// have (MailMaxAccounts), from the policies in db, the central database;
+// 0 is no limit. With no userID it's the Default policy's.
+func MaxAccountsForUser(ctx context.Context, db *storage.DB, userID string) (int, error) {
+	cache := mailCache(db)
+	var effective *Effective
+	var err error
+	if userID = strings.TrimSpace(userID); userID == "" {
+		effective, err = cache.ForInstance(ctx)
+	} else {
+		effective, err = cache.ForUser(ctx, userID)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("work out how many accounts someone may have: %w", err)
+	}
+	return effective.Int(MailMaxAccounts), nil
 }
 
 func nonEmpty(values []string) []string {
@@ -71,12 +93,18 @@ func nonEmpty(values []string) []string {
 }
 
 // MailListsLimitAnyone reports whether any policy sets a list that isn't
-// empty, so the lists may refuse someone's mailbox.
+// empty, or leaves out an account type, so the lists may refuse someone's
+// mailbox.
 func MailListsLimitAnyone(ctx context.Context, q Querier) (bool, error) {
+	every, err := MailAccountTypes.Encode(MailAccountTypes.Options)
+	if err != nil {
+		return false, err
+	}
 	var limited int
-	err := q.QueryRowContext(ctx, `
-		SELECT EXISTS(SELECT 1 FROM policy_values WHERE setting_key IN (?, ?, ?) AND value_json <> '[]')`,
-		MailAllowedServers.Key, MailAllowedDomains.Key, MailAllowedProviders.Key).Scan(&limited)
+	err = q.QueryRowContext(ctx, `
+		SELECT EXISTS(SELECT 1 FROM policy_values
+			WHERE (setting_key IN (?, ?, ?) AND value_json <> '[]') OR (setting_key = ? AND value_json <> ?))`,
+		MailAllowedServers.Key, MailAllowedDomains.Key, MailAllowedProviders.Key, MailAccountTypes.Key, string(every)).Scan(&limited)
 	if err != nil {
 		return false, fmt.Errorf("check whether the allowed mail lists limit anyone: %w", err)
 	}

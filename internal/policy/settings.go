@@ -173,6 +173,25 @@ var MailAllowedDomains = StringList(Spec{
 	return storage.NormalizeMailAllowlistEntry(storage.MailAllowlistDomain, entry)
 }, maxMailListEntries)
 
+// MailAccountTypes are the kinds of account people may have: IMAP (iCloud
+// too), Gmail, Outlook, JMAP and accounts with only calendars or contacts,
+// by their provider names. An account of a type left out can't be added,
+// and one people already have stops connecting until it's allowed again,
+// like a mailbox the allowed mail lists refuse. Local folders isn't one of
+// them: it reaches no server.
+var MailAccountTypes = Subset(Spec{
+	Key: "mail.account_types", Category: CategoryMail, Kind: KindSecurity,
+	Label: "admin.policy.setting.mail_account_types", Help: "admin.policy.setting.mail_account_types.help",
+}, providers.ProviderIMAP, providers.ProviderGmail, providers.ProviderOutlook, providers.ProviderJMAP, providers.ProviderDAV)
+
+// MailMaxAccounts is how many accounts a person may have, with 0 for no
+// limit. Every account counts but Local folders. Lowering it takes no
+// account away: people just can't add another until they have fewer.
+var MailMaxAccounts = Int(Spec{
+	Key: "mail.max_accounts", Category: CategoryMail, Kind: KindLimit,
+	Label: "admin.policy.setting.mail_max_accounts", Help: "admin.policy.setting.mail_max_accounts.help",
+}, 0, 0, 1000)
+
 // MailAllowedProviders are Gmail and Outlook, when they're let in while
 // connections are limited. Either alone limits connections to itself.
 var MailAllowedProviders = StringList(Spec{

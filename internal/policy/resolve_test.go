@@ -83,7 +83,7 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 			keys = append(keys, setting.Key)
 		}
 	}
-	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.password_min_length auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.own_proxies" {
+	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.password_min_length auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods mail.account_types mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.max_accounts mail.own_proxies" {
 		t.Fatalf("declared settings = %s", got)
 	}
 	empty := resolve(resolveInput{policies: []Policy{unsavedDefault()}, settings: Settings()})
@@ -96,6 +96,13 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 	// can ask for up to 64 but never fewer than 15.
 	if empty.Int(PasswordMinimumLength) != 15 || PasswordMinimumLength.Min != 15 || PasswordMinimumLength.Max != 64 {
 		t.Fatalf("auth.password_min_length with nothing set = %d, from %d to %d", empty.Int(PasswordMinimumLength), PasswordMinimumLength.Min, PasswordMinimumLength.Max)
+	}
+	// People can have every type of account, as many as they like, as
+	// before policies; a policy can allow up to 1000.
+	if strings.Join(empty.Strings(MailAccountTypes), " ") != "dav gmail imap jmap outlook" ||
+		empty.Int(MailMaxAccounts) != 0 || MailMaxAccounts.Min != 0 || MailMaxAccounts.Max != 1000 {
+		t.Fatalf("account types %v and at most %d accounts with nothing set, from %d to %d",
+			empty.Strings(MailAccountTypes), empty.Int(MailMaxAccounts), MailMaxAccounts.Min, MailMaxAccounts.Max)
 	}
 	// Sessions last 30 days, idle or not, as they did before policies.
 	for _, setting := range []*Setting{SessionIdleTimeout, SessionLifetime} {

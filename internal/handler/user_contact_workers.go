@@ -321,6 +321,14 @@ func (w *userContactWorkers) process(parent context.Context, job userContactJob)
 		w.report(ctx, "reserve provider pull", err)
 		return
 	}
+	// An account of a type no longer allowed is left until it is; the
+	// reservation brings it back to check again.
+	if err := w.h.checkAccountType(ctx, job.owner, job.account); err != nil {
+		if !storage.IsMailAllowlistError(err) {
+			w.report(ctx, "check the account's type", err)
+		}
+		return
+	}
 	_, pullErr := w.h.SyncUserContactAccount(ctx, job.owner, job.account)
 	w.report(ctx, "pull provider contacts", pullErr)
 	if ctx.Err() != nil {

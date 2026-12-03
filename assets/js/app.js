@@ -8440,6 +8440,8 @@ document.addEventListener("DOMContentLoaded", function () {
       proxy_unavailable: goferT("js.accounts.connect_error.proxy_unavailable"),
       mail_allowlist_provider: goferT("js.accounts.connect_error.mail_allowlist_provider"),
       mail_allowlist_domain: goferT("js.accounts.connect_error.mail_allowlist_domain"),
+      account_type: goferT("js.accounts.connect_error.account_type"),
+      account_limit: goferT("js.accounts.connect_error.account_limit"),
     }
     var errorCode = params.get("error")
     var errorMessage = Object.prototype.hasOwnProperty.call(errors, errorCode) ? errors[errorCode] : ""

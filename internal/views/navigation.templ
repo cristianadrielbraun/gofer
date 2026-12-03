@@ -95,12 +95,10 @@ templ NavigationLoadingContent() {
 }
 
 templ AccountSetupDialogs() {
-	@ChooseAccountTypeDialog()
 	@GmailAccountDialog()
 	@OutlookAccountDialog()
 	@AddAccountDialog()
 	@DAVAccountDialog(DAVAccountDialogData{Service: "calendar"})
-	@ChooseMailTypeDialog()
 	<div id="edit-account-container"></div>
 	// The Proxy dialog opens over an account's wizard, so it has a place of
 	// its own.

@@ -250,3 +250,63 @@ func TestTheAllowedMailListsFollowEachPersonsPolicies(t *testing.T) {
 		t.Fatalf("limited = %v, %v", limited, err)
 	}
 }
+
+// Account types and the most accounts come from the policies that reach
+// each person. Every type allowed limits nothing; a policy that leaves one
+// out limits the lists, as a list that isn't empty does.
+func TestAccountTypesAndMaximumFollowEachPersonsPolicies(t *testing.T) {
+	db := newStore(t)
+	ctx := t.Context()
+	if _, err := db.Write().Exec(`INSERT INTO directory_group_members (group_id, user_id, added_at) VALUES ('g-field', 'u-ines', CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	if limit, err := MaxAccountsForUser(ctx, db, "u-ines"); err != nil || limit != 0 {
+		t.Fatalf("most accounts with nothing set = %d, %v", limit, err)
+	}
+	// The Default policy can store every type, which is no limit.
+	if _, err := inTx(t, db, func(ctx context.Context, tx *sql.Tx) (Policy, error) {
+		return SetValues(ctx, tx, DefaultID, 0, []ValueChange{
+			{Key: MailAccountTypes.Key, JSON: json.RawMessage(`["dav","gmail","imap","jmap","outlook"]`)},
+			{Key: MailMaxAccounts.Key, JSON: json.RawMessage(`5`)},
+		}, "u-admin", monday)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := MailAllowlistForUser(ctx, db, "u-ines"); err != nil || list.Types != nil || list.Limited() {
+		t.Fatalf("Ines with every type = %#v, %v", list, err)
+	}
+	if limited, err := MailListsLimitAnyone(ctx, db.Read()); err != nil || limited {
+		t.Fatalf("limited with every type = %v, %v", limited, err)
+	}
+	if limit, err := MaxAccountsForUser(ctx, db, "u-ines"); err != nil || limit != 5 {
+		t.Fatalf("Ines's most accounts from the Default policy = %d, %v", limit, err)
+	}
+	field := create(t, db, "p-field", "Field")
+	if _, err := inTx(t, db, func(ctx context.Context, tx *sql.Tx) (Policy, error) {
+		if _, err := SetValues(ctx, tx, field.ID, field.Version, []ValueChange{
+			{Key: MailAccountTypes.Key, JSON: json.RawMessage(`["gmail"]`)},
+			{Key: MailMaxAccounts.Key, JSON: json.RawMessage(`2`)},
+		}, "u-admin", monday); err != nil {
+			return Policy{}, err
+		}
+		_, err := Assign(ctx, tx, field.ID, []Target{{Kind: TargetGroup, ID: "g-field"}}, "u-admin", monday)
+		return Policy{}, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := MailAllowlistForUser(ctx, db, "u-ines"); err != nil || !reflect.DeepEqual(list.Types, []string{"gmail"}) || list.ServersLimited() {
+		t.Fatalf("Ines through the field team = %#v, %v", list, err)
+	}
+	if limit, err := MaxAccountsForUser(ctx, db, "u-ines"); err != nil || limit != 2 {
+		t.Fatalf("Ines's most accounts through the field team = %d, %v", limit, err)
+	}
+	if list, err := MailAllowlistForUser(ctx, db, ""); err != nil || list.Types != nil {
+		t.Fatalf("nobody in particular = %#v, %v", list, err)
+	}
+	if limit, err := MaxAccountsForUser(ctx, db, ""); err != nil || limit != 5 {
+		t.Fatalf("nobody in particular's most accounts = %d, %v", limit, err)
+	}
+	if limited, err := MailListsLimitAnyone(ctx, db.Read()); err != nil || !limited {
+		t.Fatalf("limited with a type left out = %v, %v", limited, err)
+	}
+}
