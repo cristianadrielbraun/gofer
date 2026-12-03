@@ -94,4 +94,20 @@ func TestSavingEverySettingKeepsPreferencesUnchosen(t *testing.T) {
 	if PreferenceChosen(db.rawUISettings(context.Background(), "alex"), "group_conversations") {
 		t.Fatal("saving over a lock recorded a choice")
 	}
+	// Pages learn which preferences are locked, and saving that back
+	// doesn't store it.
+	two := with(PreferencePolicy{Locked: map[string]string{"theme_style": "minimal", "theme": "light"}})
+	shown := db.GetUISettings(two, "alex")
+	if shown[LockedPreferencesKey] != "theme,theme_style" || shown["theme"] != "light" || shown["theme_style"] != "minimal" {
+		t.Fatalf("with two locks = %v", shown)
+	}
+	if err := db.MergeUISettings(two, "alex", shown); err != nil {
+		t.Fatal(err)
+	}
+	if raw := db.rawUISettings(context.Background(), "alex"); raw[LockedPreferencesKey] != "" || raw["theme"] != "dark" || raw["theme_style"] != "classic" {
+		t.Fatalf("saved = %v", raw)
+	}
+	if _, listed := db.GetUISettings(context.Background(), "alex")[LockedPreferencesKey]; listed {
+		t.Fatal("without locks, locked preferences are listed")
+	}
 }

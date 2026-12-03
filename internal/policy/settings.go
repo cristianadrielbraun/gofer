@@ -203,6 +203,22 @@ var MinSyncInterval = Int(Spec{
 	Label: "admin.policy.setting.min_sync_interval", Help: "admin.policy.setting.min_sync_interval.help",
 }, 0, 0, 1440)
 
+// ThemeMode is the default color mode, or, locked, the only one.
+var ThemeMode = Enum(Spec{
+	Key: "prefs.theme", Category: CategoryAppearance, Kind: KindPreference,
+	Label: "admin.policy.setting.theme", Help: "admin.policy.setting.theme.help",
+	Preference: "theme",
+}, "dark", "light", "dark")
+
+// ThemeStyle is the default visual style, or, locked, the only one. People's
+// own Custom themes aren't among the choices, and a locked style keeps them
+// from using one.
+var ThemeStyle = Enum(Spec{
+	Key: "prefs.theme_style", Category: CategoryAppearance, Kind: KindPreference,
+	Label: "admin.policy.setting.theme_style", Help: "admin.policy.setting.theme_style.help",
+	Preference: "theme_style",
+}, "classic", "classic", "minimal", "express")
+
 // GroupConversations is the default for showing mail grouped into
 // conversations, or, locked, the only way it's shown.
 var GroupConversations = Bool(Spec{

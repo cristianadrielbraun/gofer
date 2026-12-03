@@ -36,7 +36,12 @@ func PreferencePolicyFrom(ctx context.Context) (PreferencePolicy, bool) {
 
 // PolicyPreferenceKeys are the preferences policies can set a default for
 // or lock, by their key in people's settings.
-var PolicyPreferenceKeys = []string{"group_conversations"}
+var PolicyPreferenceKeys = []string{"group_conversations", "theme", "theme_style"}
+
+// LockedPreferencesKey lists, in the settings GetUISettings gives, the
+// preferences the person's policies lock, comma separated, so pages leave
+// them alone. It's never saved.
+const LockedPreferencesKey = "locked_preferences"
 
 // chosenPreferencesKey lists, in someone's stored settings, the
 // preferences they chose for themselves, comma separated.
@@ -63,8 +68,12 @@ func ApplyPreferencePolicy(settings, stored map[string]string, policy Preference
 			settings[key] = value
 		}
 	}
-	for key, value := range policy.Locked {
-		settings[key] = value
+	locked := slices.Sorted(maps.Keys(policy.Locked))
+	for _, key := range locked {
+		settings[key] = policy.Locked[key]
+	}
+	if len(locked) > 0 {
+		settings[LockedPreferencesKey] = strings.Join(locked, ",")
 	}
 }
 
@@ -75,6 +84,7 @@ func ApplyPreferencePolicy(settings, stored map[string]string, policy Preference
 // settings with built-in values, stored as saved; ctx may record what
 // their policies set.
 func keepPreferenceChanges(ctx context.Context, updates, current, stored map[string]string) {
+	delete(updates, LockedPreferencesKey)
 	seen := maps.Clone(current)
 	policy, _ := PreferencePolicyFrom(ctx)
 	ApplyPreferencePolicy(seen, stored, policy)

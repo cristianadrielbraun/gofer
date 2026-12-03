@@ -495,14 +495,24 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 					<div>
 						<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.appearance.style_title") }</h3>
 						<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.appearance.style_description") }</p>
+						@preferenceLockedNote("theme_style", "theme-style-locked")
 					</div>
-					<div class="space-y-1 sm:text-right" data-mode-picker>
+					<div
+						class="space-y-1 sm:text-right"
+						data-mode-picker
+						if PreferenceLocked(ctx, "theme") {
+							data-mode-locked
+						}
+					>
 						<h4 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider">{ i18n.T(ctx, "settings.appearance.mode_title") }</h4>
 						<div class="inline-flex rounded-lg border border-border bg-background p-0.5 gap-0.5">
 							<button
 								type="button"
 								data-mode="light"
-								disabled?={ themeStyle(uiSettings) == themebuilder.StyleName }
+								disabled?={ themeStyle(uiSettings) == themebuilder.StyleName || PreferenceLocked(ctx, "theme") }
+								if PreferenceLocked(ctx, "theme") {
+									aria-describedby="theme-mode-locked"
+								}
 								class={
 									"inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all duration-200",
 									templ.KV("bg-background text-foreground shadow-sm", themeClass(uiSettings) != "dark"),
@@ -517,7 +527,10 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 									<button
 										type="button"
 										data-mode="dark"
-										disabled?={ themeStyle(uiSettings) == "express" || themeStyle(uiSettings) == themebuilder.StyleName }
+										disabled?={ themeStyle(uiSettings) == "express" || themeStyle(uiSettings) == themebuilder.StyleName || PreferenceLocked(ctx, "theme") }
+										if PreferenceLocked(ctx, "theme") {
+											aria-describedby="theme-mode-locked"
+										}
 										class={
 											"inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all duration-200",
 											templ.KV("bg-background text-foreground shadow-sm", themeClass(uiSettings) == "dark"),
@@ -534,12 +547,13 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 							}
 						</div>
 						<p class={ "text-xs text-muted-foreground", templ.KV("hidden", themeStyle(uiSettings) != themebuilder.StyleName) } data-mode-custom-note>{ i18n.T(ctx, "settings.appearance.mode_custom") }</p>
+						@preferenceLockedNote("theme", "theme-mode-locked")
 					</div>
 				</div>
 				<div class="grid grid-cols-2 sm:grid-cols-3 gap-4 max-w-2xl" data-theme-picker>
 					<div class="group/theme relative flex" data-theme-card="classic">
-					<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-						@radio.Radio(radio.Props{Name: "theme_style", Value: "classic", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "classic", Class: "absolute right-2.5 bottom-2.5 z-10"})
+					<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
+						@radio.Radio(radio.Props{Name: "theme_style", Value: "classic", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "classic", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
 						<div data-theme="classic" data-theme-preview class={ "overflow-hidden h-36 mb-2 flex", templ.KV("dark", uiSettingGet(uiSettings, "theme", "dark") == "dark") } style="background:var(--background); border-radius:12px">
 							<div class="w-1/4 p-2 flex flex-col gap-1.5" style="background:var(--sidebar)">
 								<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.5; border-radius:10px"></div>
@@ -573,8 +587,8 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 					</div>
 
 					<div class="group/theme relative flex" data-theme-card="minimal">
-					<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-						@radio.Radio(radio.Props{Name: "theme_style", Value: "minimal", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "minimal", Class: "absolute right-2.5 bottom-2.5 z-10"})
+					<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
+						@radio.Radio(radio.Props{Name: "theme_style", Value: "minimal", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "minimal", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
 						<div data-theme="minimal" data-theme-preview class={ "overflow-hidden h-36 mb-2 flex", templ.KV("dark", uiSettingGet(uiSettings, "theme", "dark") == "dark") } style="background:var(--background); border-radius:0">
 							<div class="w-1/4 p-2 flex flex-col gap-1.5" style="background:var(--sidebar); border-right:1px solid var(--sidebar-border)">
 								<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.4; border-radius:0"></div>
@@ -607,8 +621,8 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 					@ThemeColorsCardActions(uiSettings, "minimal")
 					</div>
 
-					<label class="relative flex flex-col rounded-lg border-2 p-3 cursor-pointer transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-						@radio.Radio(radio.Props{Name: "theme_style", Value: "express", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "express", Class: "absolute right-2.5 bottom-2.5 z-10"})
+					<label class="relative flex flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
+						@radio.Radio(radio.Props{Name: "theme_style", Value: "express", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "express", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
 						<div data-theme="express" data-theme-preview class="overflow-hidden h-36 mb-2 flex flex-col" style="background:var(--xp-face); border-radius:0; box-shadow:var(--xp-bevel-out); padding:3px">
 							<div style="height:8px; background:var(--xp-title); margin-bottom:3px"></div>
 							<div class="flex gap-1 px-1 mb-1">
@@ -3014,7 +3028,7 @@ templ customThemesSection(uiSettings map[string]string) {
 					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.theme.own_description") }</p>
 				}
 			</div>
-			@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Class: "shrink-0", Disabled: full, Attributes: templ.Attributes{"data-custom-theme-build": ""}}) {
+			@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Class: "shrink-0", Disabled: full || PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{"data-custom-theme-build": ""})}) {
 				@icon.WandSparkles(icon.Props{Class: "size-4"})
 				{ i18n.T(ctx, "settings.theme.new") }
 			}
@@ -3034,8 +3048,8 @@ templ customThemesSection(uiSettings map[string]string) {
 // drawn with the theme's own palette (customThemeCardsCSS).
 templ CustomThemeCard(theme themebuilder.Saved, selected bool, full bool) {
 	<div id={ customThemeCardID(theme.ID) } class="group/theme relative flex" data-theme-card="custom" data-custom-theme-id={ theme.ID }>
-		<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-			@radio.Radio(radio.Props{Name: "theme_style", Value: "custom", Checked: selected, Class: "absolute right-2.5 bottom-2.5 z-10", Attributes: templ.Attributes{"data-custom-theme-id": theme.ID}})
+		<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
+			@radio.Radio(radio.Props{Name: "theme_style", Value: "custom", Checked: selected, Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{"data-custom-theme-id": theme.ID})})
 			<div data-theme="custom" data-theme-preview class={ "overflow-hidden h-36 mb-2 flex", customThemeModeClass(theme) } style="background:var(--background); border-radius:var(--radius)">
 				<div class="w-1/4 p-2 flex flex-col gap-1.5" style="background:var(--sidebar); border-right:1px solid var(--sidebar-border)">
 					<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.5; border-radius:var(--radius)"></div>

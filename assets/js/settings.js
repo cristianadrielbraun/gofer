@@ -2638,7 +2638,7 @@ function setupModePickers() {
         var isActive = btn === activeButton
         btn.className = modeButtonClasses(isActive)
         btn.setAttribute("aria-pressed", isActive ? "true" : "false")
-        btn.disabled = custom || (btn.dataset.mode === "dark" && express)
+        btn.disabled = picker.hasAttribute("data-mode-locked") || custom || (btn.dataset.mode === "dark" && express)
       })
       var customNote = picker.querySelector("[data-mode-custom-note]")
       if (customNote) customNote.classList.toggle("hidden", !custom)

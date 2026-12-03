@@ -52,6 +52,15 @@ var adminPolicyChoices = map[string][]adminChoice{
 		{"true", "admin.policies.group_conversations.on", ""},
 		{"false", "admin.policies.group_conversations.off", ""},
 	},
+	policy.ThemeMode.Key: {
+		{`"light"`, "settings.appearance.mode.light", ""},
+		{`"dark"`, "settings.appearance.mode.dark", ""},
+	},
+	policy.ThemeStyle.Key: {
+		{`"classic"`, "settings.appearance.classic", "settings.appearance.classic_description"},
+		{`"minimal"`, "settings.appearance.minimal", "settings.appearance.minimal_description"},
+		{`"express"`, "settings.appearance.express", "settings.appearance.express_description"},
+	},
 	policy.MailImport.Key:      adminAllowedChoices,
 	policy.ProfileTransfer.Key: adminAllowedChoices,
 }

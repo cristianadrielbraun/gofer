@@ -36,6 +36,9 @@ const (
 	// CategoryAdvanced is for what people see in Settings under Advanced,
 	// such as notifications.
 	CategoryAdvanced Category = "advanced"
+	// CategoryAppearance is for what people see in Settings under
+	// Appearance, such as the color mode.
+	CategoryAppearance Category = "appearance"
 	// CategorySync is for what people see in Settings under Sync and
 	// unified folders & tags, such as how often accounts are checked.
 	CategorySync        Category = "sync"
