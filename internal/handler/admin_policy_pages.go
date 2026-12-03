@@ -47,6 +47,7 @@ var adminPolicyChoices = map[string][]adminChoice{
 	policy.MailExport.Key:            adminAllowedChoices,
 	policy.CalendarSubscriptions.Key: adminAllowedChoices,
 	policy.WebPush.Key:               adminAllowedChoices,
+	policy.MinSyncInterval.Key:       adminMinSyncIntervalChoices(0, 5, 10, 15, 30),
 	policy.MailImport.Key:            adminAllowedChoices,
 	policy.ProfileTransfer.Key:       adminAllowedChoices,
 }
@@ -55,6 +56,20 @@ var adminPolicyChoices = map[string][]adminChoice{
 var adminAllowedChoices = []adminChoice{
 	{"true", "admin.policies.allowed", ""},
 	{"false", "admin.policies.not_allowed", ""},
+}
+
+// adminMinSyncIntervalChoices are the shortest sync intervals offered, in
+// minutes, 0 for no minimum. They're the intervals Settings offers.
+func adminMinSyncIntervalChoices(minutes ...int) []adminChoice {
+	choices := make([]adminChoice, 0, len(minutes))
+	for _, m := range minutes {
+		raw, err := policy.MinSyncInterval.Encode(m)
+		if err != nil {
+			panic(fmt.Sprintf("handler: a minimum of %d minutes doesn't encode: %v", m, err))
+		}
+		choices = append(choices, adminChoice{value: string(raw), label: "admin.policies.min_sync_interval." + strconv.Itoa(m)})
+	}
+	return choices
 }
 
 // adminAccountLimitChoices are the most accounts offered, 0 for no limit,

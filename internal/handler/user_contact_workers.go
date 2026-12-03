@@ -336,7 +336,7 @@ func (w *userContactWorkers) process(parent context.Context, job userContactJob)
 	}
 	interval := 5 * time.Minute
 	err = w.h.userAccounts.WithUser(ctx, job.owner, func(_ *config.AccountStore, db *storage.DB) error {
-		if minutes := db.GetSyncInterval(ctx, job.owner); minutes > 0 {
+		if minutes := w.h.syncMinutes(ctx, job.owner, db.GetSyncInterval(ctx, job.owner)); minutes > 0 {
 			interval = time.Duration(minutes) * time.Minute
 		}
 		return nil

@@ -148,7 +148,7 @@ func (h *Handler) performUserCalendarSourceSync(parent context.Context, source s
 		interval := 5 * time.Minute
 		var current *storage.CalendarSource
 		if err := h.userAccounts.WithAccountForUser(operation, source.UserID, source.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
-			if minutes := db.GetSyncInterval(operation, source.UserID); minutes > 0 {
+			if minutes := h.syncMinutes(operation, source.UserID, db.GetSyncInterval(operation, source.UserID)); minutes > 0 {
 				interval = time.Duration(minutes) * time.Minute
 			}
 			sources, err := db.ListSelectedCalendarSources(operation, source.UserID)

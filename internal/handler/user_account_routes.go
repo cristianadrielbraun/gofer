@@ -90,6 +90,8 @@ func (h *Handler) handleUserSyncSettingsView(w http.ResponseWriter, r *http.Requ
 		}
 		settings := local.db.GetUISettings(ctx, userID)
 		syncSettings := local.buildSyncSettings(ctx, accounts)
+		// The policies are in the central database, which only h reaches.
+		h.applySyncMinimum(ctx, userID, &syncSettings)
 		signatures := local.buildAccountSignatureData(ctx, accounts)
 		var page templ.Component
 		switch {

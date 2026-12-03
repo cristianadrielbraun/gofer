@@ -52,7 +52,7 @@ func (h *Handler) StartCalendarSync(ctx context.Context) {
 }
 
 func (h *Handler) calendarSyncInterval(ctx context.Context, userID string) time.Duration {
-	minutes := h.db.GetSyncInterval(ctx, userID)
+	minutes := h.syncMinutes(ctx, userID, h.db.GetSyncInterval(ctx, userID))
 	if minutes < 1 {
 		minutes = 5
 	}

@@ -1581,6 +1581,11 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 						<div class="min-w-0">
 							<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.sync.frequency_title") }</h3>
 							<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "settings.sync.frequency_description") }</p>
+							if settings.MinSyncIntervalMinutes > 0 {
+								@policyNote(policyNoteProps{ID: "sync-interval-minimum", Class: "mt-3", Attributes: templ.Attributes{"data-sync-interval-minimum": ""}}) {
+									{ i18n.T(ctx, "settings.sync.minimum_note", "interval", i18n.N(ctx, "settings.sync.minutes", settings.MinSyncIntervalMinutes)) }
+								}
+							}
 						</div>
 						<div class="w-full sm:w-40 shrink-0">
 							@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
@@ -1590,11 +1595,11 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 									}
 								}
 								@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-									@selectbox.Item(selectbox.ItemProps{Value: "1", Selected: settings.SyncIntervalMinutes == 1}) { { i18n.N(ctx, "settings.sync.minutes", 1) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "5", Selected: settings.SyncIntervalMinutes == 5}) { { i18n.N(ctx, "settings.sync.minutes", 5) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "10", Selected: settings.SyncIntervalMinutes == 10}) { { i18n.N(ctx, "settings.sync.minutes", 10) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "15", Selected: settings.SyncIntervalMinutes == 15}) { { i18n.N(ctx, "settings.sync.minutes", 15) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "30", Selected: settings.SyncIntervalMinutes == 30}) { { i18n.N(ctx, "settings.sync.minutes", 30) } }
+									@selectbox.Item(selectbox.ItemProps{Value: "1", Selected: settings.SyncIntervalMinutes == 1, Disabled: 1 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 1) } }
+									@selectbox.Item(selectbox.ItemProps{Value: "5", Selected: settings.SyncIntervalMinutes == 5, Disabled: 5 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 5) } }
+									@selectbox.Item(selectbox.ItemProps{Value: "10", Selected: settings.SyncIntervalMinutes == 10, Disabled: 10 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 10) } }
+									@selectbox.Item(selectbox.ItemProps{Value: "15", Selected: settings.SyncIntervalMinutes == 15, Disabled: 15 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 15) } }
+									@selectbox.Item(selectbox.ItemProps{Value: "30", Selected: settings.SyncIntervalMinutes == 30, Disabled: 30 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 30) } }
 								}
 								}
 								<span id="sync-save-status" class="sr-only" aria-live="polite"></span>

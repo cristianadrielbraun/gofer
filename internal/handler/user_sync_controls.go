@@ -28,6 +28,9 @@ func (h *Handler) handleUserSaveSyncSettings(w http.ResponseWriter, r *http.Requ
 		http.Error(w, i18n.T(r.Context(), "server.error.interval_must_be_between_1_and_1440"), http.StatusBadRequest)
 		return
 	}
+	if h.syncIntervalRefused(w, r, minutes) {
+		return
+	}
 	updates := make(map[string][]string)
 	for _, id := range r.PostForm["account_ids"] {
 		id = strings.TrimSpace(id)

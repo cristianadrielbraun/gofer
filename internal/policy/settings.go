@@ -193,6 +193,16 @@ var MailMaxAccounts = Int(Spec{
 	Label: "admin.policy.setting.mail_max_accounts", Help: "admin.policy.setting.mail_max_accounts.help",
 }, 0, 0, 1000)
 
+// MinSyncInterval is, in minutes, the shortest time people may choose
+// between checks of their accounts for new mail, events and contacts, with
+// 0 for no minimum. A shorter time already chosen is checked at the
+// minimum instead. Mail that arrives at once, such as through IMAP IDLE,
+// still does.
+var MinSyncInterval = Int(Spec{
+	Key: "mail.min_sync_interval", Category: CategorySync, Kind: KindLimit,
+	Label: "admin.policy.setting.min_sync_interval", Help: "admin.policy.setting.min_sync_interval.help",
+}, 0, 0, 1440)
+
 // WebPush lets people get Web Push notifications, which arrive while Gofer
 // is closed and travel through the push service of each browser's maker.
 // Turned off, new devices can't be set up and nothing is sent to the ones

@@ -35,7 +35,10 @@ const (
 	CategoryComposeDisplay Category = "compose_display"
 	// CategoryAdvanced is for what people see in Settings under Advanced,
 	// such as notifications.
-	CategoryAdvanced    Category = "advanced"
+	CategoryAdvanced Category = "advanced"
+	// CategorySync is for what people see in Settings under Sync and
+	// unified folders & tags, such as how often accounts are checked.
+	CategorySync        Category = "sync"
 	CategoryData        Category = "data"
 	CategoryPreferences Category = "preferences"
 	CategoryActivity    Category = "activity"

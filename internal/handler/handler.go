@@ -3860,6 +3860,7 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		displayAccounts = accounts
 	}
 	syncSettings := h.buildSyncSettings(ctx, accounts)
+	h.applySyncMinimum(ctx, h.userID(ctx), &syncSettings)
 	uiSettings := h.db.GetUISettings(ctx, h.userID(ctx))
 	signatureData := h.buildAccountSignatureData(ctx, accounts)
 	ctx = views.ContextWithAccountAdding(ctx, h.accountAdding(ctx, h.userID(ctx), displayAccounts))
@@ -3904,6 +3905,7 @@ func (h *Handler) handleSettingsTab(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	syncSettings := h.buildSyncSettings(ctx, accounts)
+	h.applySyncMinimum(ctx, h.userID(ctx), &syncSettings)
 	uiSettings := h.db.GetUISettings(ctx, h.userID(ctx))
 	signatureData := h.buildAccountSignatureData(ctx, accounts)
 	switch tab {
@@ -4436,6 +4438,9 @@ func (h *Handler) handleSaveSyncSettings(w http.ResponseWriter, r *http.Request)
 	n, err := strconv.Atoi(val)
 	if err != nil || n < 1 {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_interval"), http.StatusBadRequest)
+		return
+	}
+	if h.syncIntervalRefused(w, r, n) {
 		return
 	}
 
