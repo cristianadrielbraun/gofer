@@ -93,6 +93,9 @@ type AdminUserPageData struct {
 	// SignInMethodsConfirm asks before a change that takes a way to sign
 	// in from people who use it.
 	SignInMethodsConfirm *AdminSignInMethodsConfirm
+	// PolicyImpactConfirm asks before a policy change that takes something
+	// else from people who use it now.
+	PolicyImpactConfirm *AdminPolicyImpactConfirm
 }
 
 // AdminUserMailboxData is one mail account the person added.
@@ -198,6 +201,9 @@ templ AdminUserPage(data AdminUserPageData, verification ...AdminSecurityVerific
 				}
 				if data.SignInMethodsConfirm != nil {
 					@AdminSignInMethodsConfirmDialog(*data.SignInMethodsConfirm)
+				}
+				if data.PolicyImpactConfirm != nil {
+					@AdminPolicyImpactConfirmDialog(*data.PolicyImpactConfirm)
 				}
 				if data.CredentialReset != nil {
 					@AdminUserCredentialResetResultDialog(data.CredentialReset)

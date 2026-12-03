@@ -46,12 +46,12 @@ func MailAllowlistForUser(ctx context.Context, db *storage.DB, userID string) (s
 	if err != nil {
 		return storage.MailAllowlist{}, fmt.Errorf("work out the allowed mail lists: %w", err)
 	}
-	return mailAllowlistOf(effective), nil
+	return MailAllowlistOf(effective), nil
 }
 
-// mailAllowlistOf is the lists effective sets. An empty list is nil, as
+// MailAllowlistOf is the lists effective sets. An empty list is nil, as
 // it was when the lists had their own tables.
-func mailAllowlistOf(effective *Effective) storage.MailAllowlist {
+func MailAllowlistOf(effective *Effective) storage.MailAllowlist {
 	list := storage.MailAllowlist{
 		Servers: nonEmpty(effective.Strings(MailAllowedServers)),
 		Domains: nonEmpty(effective.Strings(MailAllowedDomains)),
@@ -117,7 +117,7 @@ func DefaultMailAllowlist(ctx context.Context, q Querier) (storage.MailAllowlist
 	if err != nil {
 		return storage.MailAllowlist{}, err
 	}
-	return mailAllowlistOf(effective), nil
+	return MailAllowlistOf(effective), nil
 }
 
 // MailListSetting is the setting a list of the old kind became:

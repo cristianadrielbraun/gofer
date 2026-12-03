@@ -125,6 +125,9 @@ type AdminGroupPageData struct {
 	// SignInMethodsConfirm asks before a change that takes a way to sign
 	// in from people who use it.
 	SignInMethodsConfirm *AdminSignInMethodsConfirm
+	// PolicyImpactConfirm asks before a policy change that takes something
+	// else from people who use it now.
+	PolicyImpactConfirm *AdminPolicyImpactConfirm
 }
 
 // AdminGroupCSRF are the page's forms' tokens.
@@ -352,6 +355,9 @@ templ AdminGroupPage(data AdminGroupPageData, verification ...AdminSecurityVerif
 				}
 				if data.SignInMethodsConfirm != nil {
 					@AdminSignInMethodsConfirmDialog(*data.SignInMethodsConfirm)
+				}
+				if data.PolicyImpactConfirm != nil {
+					@AdminPolicyImpactConfirmDialog(*data.PolicyImpactConfirm)
 				}
 				switch data.Tab {
 					case AdminGroupTabSettings:

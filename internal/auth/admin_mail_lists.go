@@ -61,6 +61,8 @@ type MailListChange struct {
 	List  string
 	Value string
 	Op    MailListOp
+	// Impact answers for what the change takes from people.
+	Impact PolicyImpactChoice
 }
 
 // MailLists reads the Default policy's lists and who is exempt from them.
@@ -158,8 +160,10 @@ func (m *Manager) ChangeMailList(ctx context.Context, change MailListChange) (st
 				return err
 			}
 		}
-		_, err = m.setPolicyValuesTx(ctx, tx, actorUserID, actorSessionID, now, policyID, current.Version, []policy.ValueChange{next})
-		return err
+		return guardPolicyImpact(ctx, tx, change.Impact, func() error {
+			_, err := m.setPolicyValuesTx(ctx, tx, actorUserID, actorSessionID, now, policyID, current.Version, []policy.ValueChange{next})
+			return err
+		})
 	})
 	return value, err
 }

@@ -183,6 +183,8 @@ func adminGroupRefusal(ctx context.Context, err error, doing string) (int, strin
 		return http.StatusBadRequest, i18n.N(ctx, "admin.groups.error.too_many", admin.MaxBulkPeople, "count", i18n.Number(ctx, admin.MaxBulkPeople))
 	case admin.CodeSignInMethods:
 		return http.StatusConflict, adminSignInMethodsRefusal(ctx, err)
+	case admin.CodePolicyImpact:
+		return http.StatusConflict, adminPolicyImpactRefusal(ctx, err)
 	}
 	log.Printf("%s a group: %v", doing, err)
 	return http.StatusInternalServerError, i18n.T(ctx, "admin.groups.error.failed")
@@ -203,6 +205,9 @@ type adminGroupExtras struct {
 	// signIn asks before a change that takes a way to sign in from people
 	// who use it.
 	signIn *views.AdminSignInMethodsConfirm
+	// impact asks before a policy change that takes something else from
+	// people who use it now.
+	impact *views.AdminPolicyImpactConfirm
 }
 
 func (h *Handler) handleAdminGroupPage(tab string, extras adminGroupExtras) http.HandlerFunc {
@@ -244,7 +249,7 @@ func (h *Handler) renderAdminGroupPage(w http.ResponseWriter, r *http.Request, t
 		ID: group.ID, Name: group.Name, Description: group.Description, Version: group.Version,
 		CreatedAt: group.CreatedAt, UpdatedAt: group.UpdatedAt,
 		CreatedBy: h.adminUsername(ctx, group.CreatedBy), UpdatedBy: h.adminUsername(ctx, group.UpdatedBy),
-		Tab: tab, AddOpen: extras.addOpen, DeleteOpen: extras.deleteOpen, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn,
+		Tab: tab, AddOpen: extras.addOpen, DeleteOpen: extras.deleteOpen, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn, PolicyImpactConfirm: extras.impact,
 		Settings: views.AdminGroupForm{Name: group.Name, Description: group.Description},
 		CSRF: views.AdminGroupCSRF{
 			Add:      auth.CSRFToken(ctx, http.MethodPost, views.AdminGroupPath(group.ID, "members")),
@@ -344,6 +349,10 @@ func (h *Handler) handleChangeAdminGroupPolicy(assign bool) http.HandlerFunc {
 		ctx := r.Context()
 		groupID := r.PathValue("groupID")
 		change, err := h.adminChangeTargetPolicy(r, actor, policy.Target{Kind: policy.TargetGroup, ID: groupID}, assign)
+		if confirm := adminPolicyImpactConfirmation(ctx, r, err); confirm != nil {
+			h.renderAdminGroupPage(w, r, views.AdminGroupTabPolicies, adminGroupExtras{impact: confirm})
+			return
+		}
 		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
 			h.renderAdminGroupPage(w, r, views.AdminGroupTabPolicies, adminGroupExtras{signIn: confirm})
 			return
@@ -416,7 +425,11 @@ func (h *Handler) handleDeleteAdminGroup(w http.ResponseWriter, r *http.Request)
 		name = preview.Group.Name
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
-	if _, err := service.DeleteGroup(ctx, actor, groupID, version, adminSignInMethodsChoice(r)); err != nil {
+	if _, err := service.DeleteGroup(ctx, actor, groupID, version, adminSignInMethodsChoice(r), adminPolicyImpactChoice(r)); err != nil {
+		if confirm := adminPolicyImpactConfirmation(ctx, r, err); confirm != nil {
+			h.renderAdminGroupPage(w, r, views.AdminGroupTabSettings, adminGroupExtras{impact: confirm})
+			return
+		}
 		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
 			h.renderAdminGroupPage(w, r, views.AdminGroupTabSettings, adminGroupExtras{signIn: confirm})
 			return
@@ -453,9 +466,13 @@ func (h *Handler) handleChangeAdminGroupMembers(add bool) http.HandlerFunc {
 		var change *auth.GroupMembershipChange
 		var err error
 		if add {
-			change, err = service.AddToGroup(ctx, actor, groupID, people, adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
+			change, err = service.AddToGroup(ctx, actor, groupID, people, adminTwoFactorChoice(r), adminSignInMethodsChoice(r), adminPolicyImpactChoice(r))
 		} else {
-			change, err = service.RemoveFromGroup(ctx, actor, groupID, people, adminSignInMethodsChoice(r))
+			change, err = service.RemoveFromGroup(ctx, actor, groupID, people, adminSignInMethodsChoice(r), adminPolicyImpactChoice(r))
+		}
+		if confirm := adminPolicyImpactConfirmation(ctx, r, err); confirm != nil {
+			h.renderAdminGroupPage(w, r, views.AdminGroupTabMembers, adminGroupExtras{impact: confirm})
+			return
 		}
 		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
 			h.renderAdminGroupPage(w, r, views.AdminGroupTabMembers, adminGroupExtras{signIn: confirm})

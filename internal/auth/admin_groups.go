@@ -83,6 +83,8 @@ type ChangeGroupMembersOptions struct {
 	// SignInMethods answers for the people the change takes a way to sign
 	// in from, through the group's policies.
 	SignInMethods SignInMethodsChoice
+	// Impact answers for what else the change takes from people.
+	Impact PolicyImpactChoice
 }
 
 // ListGroups returns every group with how many people are in it.
@@ -272,15 +274,15 @@ func (m *Manager) UpdateGroup(ctx context.Context, options UpdateGroupOptions) (
 // DeleteGroup removes a group, from the version the administrator loaded,
 // and everyone's membership in it. It returns how many people were in it.
 // signIn answers for the people it takes a way to sign in from, through
-// the group's policies.
-func (m *Manager) DeleteGroup(ctx context.Context, actorUserID, actorSessionID, groupID string, version int64, signIn SignInMethodsChoice) (int, error) {
+// the group's policies, and impact for what else it takes from them.
+func (m *Manager) DeleteGroup(ctx context.Context, actorUserID, actorSessionID, groupID string, version int64, signIn SignInMethodsChoice, impact PolicyImpactChoice) (int, error) {
 	var members int
 	err := m.changeGroups(ctx, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		group, err := directory.Get(ctx, tx, groupID)
 		if err != nil {
 			return err
 		}
-		return m.guardSignInMethods(ctx, tx, signIn, actorUserID, actorSessionID, now, groupAuditTarget(group), func() error {
+		return m.guardSignInMethods(ctx, tx, signIn, impact, actorUserID, actorSessionID, now, groupAuditTarget(group), func() error {
 			members, err = directory.Delete(ctx, tx, groupID, version)
 			if err != nil {
 				return err
@@ -322,9 +324,9 @@ func (m *Manager) changeGroupMembers(ctx context.Context, options ChangeGroupMem
 			return m.changeGroupMembersTx(ctx, tx, actorUserID, actorSessionID, now, group, options.UserIDs, add, result)
 		}
 		if !add {
-			return m.guardSignInMethods(ctx, tx, options.SignInMethods, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
+			return m.guardSignInMethods(ctx, tx, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
 		}
-		return m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
+		return m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
 	})
 	if err != nil {
 		return nil, err

@@ -126,6 +126,9 @@ type adminDefaultPolicyExtras struct {
 	// two-factor sign-in of people, or takes a way to sign in from them.
 	twoFactor *views.AdminTwoFactorConfirm
 	signIn    *views.AdminSignInMethodsConfirm
+	// impact asks before a policy change that takes something else from
+	// people who use it now.
+	impact *views.AdminPolicyImpactConfirm
 }
 
 func (h *Handler) handleDefaultPolicy(tab string) http.HandlerFunc {
@@ -195,7 +198,7 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 	}
 	data := views.AdminDefaultPolicyData{
 		Tab: tab, Dialog: extras.dialog, ListDialog: extras.listDialog,
-		TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn,
+		TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn, PolicyImpactConfirm: extras.impact,
 	}
 	for _, candidate := range adminPolicyTabs {
 		shown := false
@@ -368,7 +371,7 @@ func (h *Handler) resetDefaultPolicySetting(w http.ResponseWriter, r *http.Reque
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	_, err := h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, adminChoiceChanges(setting, "", false),
-		adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
+		adminTwoFactorChoice(r), adminSignInMethodsChoice(r), adminPolicyImpactChoice(r))
 	h.finishDefaultPolicyChange(w, r, actor, setting, err)
 }
 
@@ -523,23 +526,8 @@ func (h *Handler) setDefaultPolicyChoice(w http.ResponseWriter, r *http.Request,
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	_, err := h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, adminChoiceChanges(setting, value, r.PostFormValue("locked") == "1"),
-		adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
-	if err == nil {
-		h.setAdminFlashSuccess(w, i18n.T(ctx, "admin.policies.setting_saved", "setting", i18n.T(ctx, setting.Label)))
-		redirectAdmin(w, r, views.AdminDefaultPolicyTabPath(adminPolicyTabOf(setting)))
-		return
-	}
-	switch admin.CodeOf(err) {
-	case admin.CodeForbidden:
-		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
-	case admin.CodeVerificationRequired:
-		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusForbidden, i18n.T(ctx, "admin.policies.verify"), true, nil)
-	case admin.CodeStale:
-		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusConflict, i18n.T(ctx, "admin.policies.error.stale"), false, nil)
-	default:
-		log.Printf("set the Default policy's %s: %v", setting.Key, err)
-		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusInternalServerError, i18n.T(ctx, "admin.groups.error.failed"), false, nil)
-	}
+		adminTwoFactorChoice(r), adminSignInMethodsChoice(r), adminPolicyImpactChoice(r))
+	h.finishDefaultPolicyChange(w, r, actor, setting, err)
 }
 
 func (h *Handler) setDefaultPolicyTwoFactor(w http.ResponseWriter, r *http.Request, actor admin.Actor) {

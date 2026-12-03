@@ -198,6 +198,9 @@ type adminPoliciesExtras struct {
 	pageError  string
 	// signIn asks before a new order takes a way to sign in from people.
 	signIn *views.AdminSignInMethodsConfirm
+	// impact asks before a policy change that takes something else from
+	// people who use it now.
+	impact *views.AdminPolicyImpactConfirm
 }
 
 func (h *Handler) handleAdminPolicies(w http.ResponseWriter, r *http.Request) {
@@ -218,7 +221,7 @@ func (h *Handler) renderAdminPolicies(w http.ResponseWriter, r *http.Request, ex
 	data := views.AdminPoliciesData{
 		Form: extras.form, CreateOpen: extras.createOpen, LookupOpen: extras.lookupOpen,
 		CreateCSRF:           auth.CSRFToken(ctx, http.MethodPost, views.AdminPoliciesPath),
-		SignInMethodsConfirm: extras.signIn,
+		SignInMethodsConfirm: extras.signIn, PolicyImpactConfirm: extras.impact,
 	}
 	cantSignIn, err := h.auth.CantSignInByPolicy(ctx, actor.UserID)
 	if err != nil {
@@ -321,6 +324,8 @@ func adminPolicyRefusal(ctx context.Context, err error, doing string) (int, stri
 		return http.StatusBadRequest, i18n.N(ctx, "admin.groups.error.too_many", admin.MaxBulkPeople, "count", i18n.Number(ctx, admin.MaxBulkPeople))
 	case admin.CodeSignInMethods:
 		return http.StatusConflict, adminSignInMethodsRefusal(ctx, err)
+	case admin.CodePolicyImpact:
+		return http.StatusConflict, adminPolicyImpactRefusal(ctx, err)
 	}
 	log.Printf("%s a policy: %v", doing, err)
 	return http.StatusInternalServerError, i18n.T(ctx, "admin.groups.error.failed")
@@ -360,7 +365,11 @@ func (h *Handler) handleMoveAdminPolicy(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	order[at], order[to] = order[to], order[at]
-	if err := service.ReorderPolicies(ctx, actor, order, adminSignInMethodsChoice(r)); err != nil {
+	if err := service.ReorderPolicies(ctx, actor, order, adminSignInMethodsChoice(r), adminPolicyImpactChoice(r)); err != nil {
+		if confirm := adminPolicyImpactConfirmation(ctx, r, err); confirm != nil {
+			h.renderAdminPolicies(w, r, adminPoliciesExtras{impact: confirm})
+			return
+		}
 		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
 			h.renderAdminPolicies(w, r, adminPoliciesExtras{signIn: confirm})
 			return
@@ -393,6 +402,9 @@ type adminNamedPolicyExtras struct {
 	// signIn asks before a change that takes a way to sign in from people
 	// who use it.
 	signIn *views.AdminSignInMethodsConfirm
+	// impact asks before a policy change that takes something else from
+	// people who use it now.
+	impact *views.AdminPolicyImpactConfirm
 	// options are what a dialog of checkboxes sent, shown again with
 	// optionsError, why they were refused.
 	options      []string
@@ -502,7 +514,7 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 		Tab: extras.tab, Tabs: adminNamedPolicyTabs(ctx),
 		CreatedAt: found.CreatedAt, CreatedBy: h.adminUsername(ctx, found.CreatedBy),
 		UpdatedAt: found.UpdatedAt, UpdatedBy: h.adminUsername(ctx, found.UpdatedBy),
-		AssignOpen: extras.assignOpen, DeleteOpen: extras.deleteOpen, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn,
+		AssignOpen: extras.assignOpen, DeleteOpen: extras.deleteOpen, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn, PolicyImpactConfirm: extras.impact,
 		Details: views.AdminGroupForm{Name: found.Name, Description: found.Description},
 		CSRF: views.AdminNamedPolicyCSRF{
 			Assign:   auth.CSRFToken(ctx, http.MethodPost, views.AdminPolicyPath(found.ID, "assign")),
@@ -820,7 +832,11 @@ func (h *Handler) handleSetNamedPolicySetting(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	if _, err := h.adminService().SetPolicyValues(ctx, actor, policyID, version, changes, adminTwoFactorChoice(r), adminSignInMethodsChoice(r)); err != nil {
+	if _, err := h.adminService().SetPolicyValues(ctx, actor, policyID, version, changes, adminTwoFactorChoice(r), adminSignInMethodsChoice(r), adminPolicyImpactChoice(r)); err != nil {
+		if confirm := adminPolicyImpactConfirmation(ctx, r, err); confirm != nil {
+			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: adminPolicyTabOf(setting), impact: confirm})
+			return
+		}
 		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
 			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: adminPolicyTabOf(setting), signIn: confirm})
 			return
@@ -858,9 +874,13 @@ func (h *Handler) handleChangeAdminPolicyAssignments(assign bool) http.HandlerFu
 		var change *auth.PolicyAssignmentChange
 		var err error
 		if assign {
-			change, err = service.AssignPolicy(ctx, actor, policyID, targets, adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
+			change, err = service.AssignPolicy(ctx, actor, policyID, targets, adminTwoFactorChoice(r), adminSignInMethodsChoice(r), adminPolicyImpactChoice(r))
 		} else {
-			change, err = service.UnassignPolicy(ctx, actor, policyID, targets, adminSignInMethodsChoice(r))
+			change, err = service.UnassignPolicy(ctx, actor, policyID, targets, adminSignInMethodsChoice(r), adminPolicyImpactChoice(r))
+		}
+		if confirm := adminPolicyImpactConfirmation(ctx, r, err); confirm != nil {
+			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: views.AdminNamedPolicyTabAssigned, impact: confirm})
+			return
 		}
 		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
 			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: views.AdminNamedPolicyTabAssigned, signIn: confirm})
@@ -940,7 +960,11 @@ func (h *Handler) handleDeleteAdminPolicy(w http.ResponseWriter, r *http.Request
 		name = detail.Policy.Name
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
-	if err := service.DeletePolicy(ctx, actor, policyID, version, adminSignInMethodsChoice(r)); err != nil {
+	if err := service.DeletePolicy(ctx, actor, policyID, version, adminSignInMethodsChoice(r), adminPolicyImpactChoice(r)); err != nil {
+		if confirm := adminPolicyImpactConfirmation(ctx, r, err); confirm != nil {
+			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: views.AdminNamedPolicyTabDetails, impact: confirm})
+			return
+		}
 		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
 			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: views.AdminNamedPolicyTabDetails, signIn: confirm})
 			return

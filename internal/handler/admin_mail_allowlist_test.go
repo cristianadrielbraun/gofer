@@ -120,7 +120,19 @@ func TestOwnedAdminMailAllowlist(t *testing.T) {
 		strings.Contains(body, `action="/admin/security/allowlist`) || !strings.Contains(body, `href="/admin/policies/default/accounts"`) {
 		t.Fatal("allowed mail page", page.Code, body)
 	}
-	changed(servers, url.Values{"op": {"add"}, "value": {"*.Example.com"}})
+	// Limiting the servers stops the mailboxes outside the list, so the page
+	// asks first, saying which, and changes nothing until it's confirmed:
+	// Bob's server isn't in it, nor the server Alice's contacts come from.
+	asked := change(servers, url.Values{"op": {"add"}, "value": {"*.Example.com"}})
+	if body := asked.Body.String(); asked.Code != 200 || !strings.Contains(body, "data-admin-policy-impact-confirm") ||
+		!strings.Contains(body, "2 mailboxes of 2 people stop connecting") || !strings.Contains(body, ">Alice.Current</a>") ||
+		!strings.Contains(body, ">bob</a>") || !strings.Contains(body, `name="confirm_policy_impact" value="1"`) {
+		t.Fatal("limiting the servers didn't ask first", asked.Code, body)
+	}
+	if err := connects("bob"); err != nil {
+		t.Fatal("a change waiting to be confirmed refused a mailbox:", err)
+	}
+	changed(servers, url.Values{"op": {"add"}, "value": {"*.Example.com"}, "confirm_policy_impact": {"1"}})
 	// Alice's contacts come from a CardDAV server on this address.
 	changed(servers, url.Values{"op": {"add"}, "value": {"127.0.0.1"}})
 	body := f.request("/admin/security").Body.String()
@@ -143,7 +155,7 @@ func TestOwnedAdminMailAllowlist(t *testing.T) {
 	for _, setting := range []*policy.Setting{policy.MailAllowedServers, policy.MailAllowedDomains, policy.MailAllowedProviders} {
 		changed(views.AdminNamedPolicySettingPath(exempt.ID, setting.Key), url.Values{"op": {"set"}})
 	}
-	if _, err := f.manager.AssignPolicy(davTestContext(t), auth.ChangePolicyAssignmentsOptions{ActorUserID: "administrator", ActorSessionID: f.session.ID, PolicyID: exempt.ID, Targets: []policy.Target{{Kind: policy.TargetUser, ID: "bob"}}}); err != nil {
+	if _, err := f.manager.AssignPolicy(davTestContext(t), auth.ChangePolicyAssignmentsOptions{ActorUserID: "administrator", ActorSessionID: f.session.ID, PolicyID: exempt.ID, Targets: []policy.Target{{Kind: policy.TargetUser, ID: "bob"}}, Impact: auth.PolicyImpactChoice{Confirmed: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := connects("bob"); err != nil {
@@ -153,7 +165,7 @@ func TestOwnedAdminMailAllowlist(t *testing.T) {
 		t.Fatal("exempt person's mailbox still listed", body)
 	}
 
-	changed(domains, url.Values{"op": {"add"}, "value": {"@example.org"}})
+	changed(domains, url.Values{"op": {"add"}, "value": {"@example.org"}, "confirm_policy_impact": {"1"}})
 	if err := connects("alice"); !storage.IsMailAllowlistError(err) || !strings.Contains(err.Error(), "@example.com") {
 		t.Fatal("address outside the domains connected:", err)
 	}

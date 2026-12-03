@@ -88,6 +88,9 @@ type AdminPoliciesData struct {
 	// SignInMethodsConfirm asks before a change that takes a way to sign
 	// in from people who use it.
 	SignInMethodsConfirm *AdminSignInMethodsConfirm
+	// PolicyImpactConfirm asks before a policy change that takes something
+	// else from people who use it now.
+	PolicyImpactConfirm *AdminPolicyImpactConfirm
 }
 
 // AdminPolicyRow is one policy on the list.
@@ -133,6 +136,9 @@ type AdminNamedPolicyData struct {
 	// SignInMethodsConfirm asks before a change that takes a way to sign
 	// in from people who use it.
 	SignInMethodsConfirm *AdminSignInMethodsConfirm
+	// PolicyImpactConfirm asks before a policy change that takes something
+	// else from people who use it now.
+	PolicyImpactConfirm *AdminPolicyImpactConfirm
 	// Assigned are the groups and people it applies to.
 	Assigned []AdminPolicyTarget
 	// The Assign dialog: open, what was searched, and what can be chosen.
@@ -226,6 +232,9 @@ templ AdminPoliciesPage(data AdminPoliciesData, verification ...AdminSecurityVer
 				@adminPolicyLookupDialog(data)
 				if data.SignInMethodsConfirm != nil {
 					@AdminSignInMethodsConfirmDialog(*data.SignInMethodsConfirm)
+				}
+				if data.PolicyImpactConfirm != nil {
+					@AdminPolicyImpactConfirmDialog(*data.PolicyImpactConfirm)
 				}
 				@adminSection(adminSectionProps{ID: "admin-policies-heading", Title: i18n.T(ctx, "admin.policies.order_heading"), Aside: adminSectionNote(i18n.T(ctx, "admin.policies.order_note"))}) {
 					<ol class="divide-y divide-border">
@@ -458,6 +467,9 @@ templ AdminNamedPolicyPage(data AdminNamedPolicyData, verification ...AdminSecur
 				}
 				if data.SignInMethodsConfirm != nil {
 					@AdminSignInMethodsConfirmDialog(*data.SignInMethodsConfirm)
+				}
+				if data.PolicyImpactConfirm != nil {
+					@AdminPolicyImpactConfirmDialog(*data.PolicyImpactConfirm)
 				}
 				switch data.Tab {
 					case AdminNamedPolicyTabAssigned:

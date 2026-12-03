@@ -31,22 +31,26 @@ func TestPolicyChangesSayWhyTheyWereRefused(t *testing.T) {
 			_, err := service.UpdatePolicy(ctx, actor, policy.DefaultID, 0, "Everyone", "")
 			return err
 		}, CodeInvalid},
-		{"wrong order", func() error { return service.ReorderPolicies(ctx, actor, []string{"p-nope"}, auth.SignInMethodsChoice{}) }, CodeInvalid},
+		{"wrong order", func() error {
+			return service.ReorderPolicies(ctx, actor, []string{"p-nope"}, auth.SignInMethodsChoice{}, auth.PolicyImpactChoice{})
+		}, CodeInvalid},
 		{"value out of bounds", func() error {
-			_, err := service.SetPolicyValues(ctx, actor, contractors.ID, 1, []policy.ValueChange{{Key: policy.OwnProxies.Key, JSON: json.RawMessage(`"yes"`)}}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{})
+			_, err := service.SetPolicyValues(ctx, actor, contractors.ID, 1, []policy.ValueChange{{Key: policy.OwnProxies.Key, JSON: json.RawMessage(`"yes"`)}}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{}, auth.PolicyImpactChoice{})
 			return err
 		}, CodeInvalid},
 		{"a setting that lives elsewhere", func() error {
-			_, err := service.SetPolicyValues(ctx, actor, policy.DefaultID, 0, []policy.ValueChange{{Key: policy.OwnProxies.Key, JSON: json.RawMessage(`true`)}}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{})
+			_, err := service.SetPolicyValues(ctx, actor, policy.DefaultID, 0, []policy.ValueChange{{Key: policy.OwnProxies.Key, JSON: json.RawMessage(`true`)}}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{}, auth.PolicyImpactChoice{})
 			return err
 		}, CodeInvalid},
-		{"missing policy", func() error { return service.DeletePolicy(ctx, actor, "p-gone", 1, auth.SignInMethodsChoice{}) }, CodeUnavailable},
+		{"missing policy", func() error {
+			return service.DeletePolicy(ctx, actor, "p-gone", 1, auth.SignInMethodsChoice{}, auth.PolicyImpactChoice{})
+		}, CodeUnavailable},
 		{"an administrator", func() error {
-			_, err := service.AssignPolicy(ctx, actor, contractors.ID, []policy.Target{{Kind: policy.TargetUser, ID: "head-admin"}}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{})
+			_, err := service.AssignPolicy(ctx, actor, contractors.ID, []policy.Target{{Kind: policy.TargetUser, ID: "head-admin"}}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{}, auth.PolicyImpactChoice{})
 			return err
 		}, CodeUnavailable},
 		{"nobody", func() error {
-			_, err := service.AssignPolicy(ctx, actor, contractors.ID, nil, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{})
+			_, err := service.AssignPolicy(ctx, actor, contractors.ID, nil, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{}, auth.PolicyImpactChoice{})
 			return err
 		}, CodeInvalid},
 		{"webmail user", func() error {
@@ -58,7 +62,7 @@ func TestPolicyChangesSayWhyTheyWereRefused(t *testing.T) {
 			t.Errorf("%s: %v (%s), want %s", test.name, err, CodeOf(err), test.want)
 		}
 	}
-	if change, err := service.AssignPolicy(ctx, actor, contractors.ID, []policy.Target{{Kind: policy.TargetUser, ID: "milo-rivers"}}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{}); err != nil || len(change.Changed) != 1 {
+	if change, err := service.AssignPolicy(ctx, actor, contractors.ID, []policy.Target{{Kind: policy.TargetUser, ID: "milo-rivers"}}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{}, auth.PolicyImpactChoice{}); err != nil || len(change.Changed) != 1 {
 		t.Fatalf("assign Milo = %+v, %v", change, err)
 	}
 }

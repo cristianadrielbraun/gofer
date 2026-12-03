@@ -77,6 +77,9 @@ type AdminDefaultPolicyData struct {
 	// in from people who use it.
 	TwoFactorConfirm     *AdminTwoFactorConfirm
 	SignInMethodsConfirm *AdminSignInMethodsConfirm
+	// PolicyImpactConfirm asks before a policy change that takes something
+	// else from people who use it now.
+	PolicyImpactConfirm *AdminPolicyImpactConfirm
 	// Verifying: the verification dialog is open, so no other one opens.
 	Verifying bool
 }
@@ -277,6 +280,9 @@ templ AdminDefaultPolicyPage(data AdminDefaultPolicyData, verification ...AdminS
 				}
 				if data.SignInMethodsConfirm != nil {
 					@AdminSignInMethodsConfirmDialog(*data.SignInMethodsConfirm)
+				}
+				if data.PolicyImpactConfirm != nil {
+					@AdminPolicyImpactConfirmDialog(*data.PolicyImpactConfirm)
 				}
 			</div>
 		</div>

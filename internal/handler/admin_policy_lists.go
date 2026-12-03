@@ -122,7 +122,7 @@ func (h *Handler) changeAdminPolicyList(w http.ResponseWriter, r *http.Request, 
 	}
 	op := auth.MailListOp(r.PostFormValue("op"))
 	list := adminPolicyLists[setting.Key]
-	value, err := h.adminService().ChangeMailList(ctx, actor, policyID, list, r.PostFormValue("value"), op)
+	value, err := h.adminService().ChangeMailList(ctx, actor, policyID, list, r.PostFormValue("value"), op, adminPolicyImpactChoice(r))
 	if err != nil {
 		h.refuseAdminPolicyListChange(w, r, actor, policyID, setting, err)
 		return
@@ -160,11 +160,20 @@ func adminPolicyListNotice(ctx context.Context, setting *policy.Setting, op auth
 	return i18n.T(ctx, "auth.allowlist.server_added", "server", value)
 }
 
-// refuseAdminPolicyListChange shows the dialog again with why the change
-// didn't go through: on its field for an entry that isn't one, or as a
+// refuseAdminPolicyListChange asks about what the change would take from
+// people, or shows the dialog again with why it didn't go through: on its
+// field for an entry that isn't one, or as a
 // message, with verification when that's why.
 func (h *Handler) refuseAdminPolicyListChange(w http.ResponseWriter, r *http.Request, actor admin.Actor, policyID string, setting *policy.Setting, err error) {
 	ctx := r.Context()
+	if confirm := adminPolicyImpactConfirmation(ctx, r, err); confirm != nil {
+		if policyID == policy.DefaultID {
+			h.renderDefaultPolicy(w, r, adminPolicyTabOf(setting), adminDefaultPolicyExtras{impact: confirm})
+		} else {
+			h.renderNamedPolicy(w, r, adminNamedPolicyExtras{tab: adminPolicyTabOf(setting), impact: confirm})
+		}
+		return
+	}
 	status, message := http.StatusBadRequest, ""
 	typed, refusal := "", ""
 	switch {

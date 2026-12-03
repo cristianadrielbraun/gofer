@@ -50,7 +50,7 @@ func TestMailRefusalsFollowEveryChangeToTheRules(t *testing.T) {
 	// The Default policy limits servers: Bob's mailbox is outside them.
 	// Alice's contacts come from a CardDAV server on 127.0.0.1.
 	for _, server := range []string{"*.example.com", "127.0.0.1"} {
-		if _, err := f.manager.ChangeMailList(ctx, auth.MailListChange{ActorUserID: actor, ActorSessionID: session, List: storage.MailAllowlistServer, Value: server, Op: auth.MailListAdd}); err != nil {
+		if _, err := f.manager.ChangeMailList(ctx, auth.MailListChange{Impact: auth.PolicyImpactChoice{Confirmed: true}, ActorUserID: actor, ActorSessionID: session, List: storage.MailAllowlistServer, Value: server, Op: auth.MailListAdd}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,19 +67,19 @@ func TestMailRefusalsFollowEveryChangeToTheRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.manager.SetPolicyValues(ctx, auth.SetPolicyValuesOptions{ActorUserID: actor, ActorSessionID: session, PolicyID: strict.ID, Version: strict.Version,
+	if _, err := f.manager.SetPolicyValues(ctx, auth.SetPolicyValuesOptions{Impact: auth.PolicyImpactChoice{Confirmed: true}, ActorUserID: actor, ActorSessionID: session, PolicyID: strict.ID, Version: strict.Version,
 		Changes: []policy.ValueChange{{Key: policy.MailAllowedServers.Key, JSON: []byte(`["imap.other.test"]`)}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.manager.AssignPolicy(ctx, auth.ChangePolicyAssignmentsOptions{ActorUserID: actor, ActorSessionID: session, PolicyID: strict.ID, Targets: []policy.Target{{Kind: policy.TargetGroup, ID: field.ID}}}); err != nil {
+	if _, err := f.manager.AssignPolicy(ctx, auth.ChangePolicyAssignmentsOptions{Impact: auth.PolicyImpactChoice{Confirmed: true}, ActorUserID: actor, ActorSessionID: session, PolicyID: strict.ID, Targets: []policy.Target{{Kind: policy.TargetGroup, ID: field.ID}}}); err != nil {
 		t.Fatal(err)
 	}
 	check(nil, nil)
-	if _, err := f.manager.AddGroupMembers(ctx, auth.ChangeGroupMembersOptions{ActorUserID: actor, ActorSessionID: session, GroupID: field.ID, UserIDs: []string{"alice"}}); err != nil {
+	if _, err := f.manager.AddGroupMembers(ctx, auth.ChangeGroupMembersOptions{Impact: auth.PolicyImpactChoice{Confirmed: true}, ActorUserID: actor, ActorSessionID: session, GroupID: field.ID, UserIDs: []string{"alice"}}); err != nil {
 		t.Fatal(err)
 	}
 	check([]string{alice}, nil)
-	if _, err := f.manager.RemoveGroupMembers(ctx, auth.ChangeGroupMembersOptions{ActorUserID: actor, ActorSessionID: session, GroupID: field.ID, UserIDs: []string{"alice"}}); err != nil {
+	if _, err := f.manager.RemoveGroupMembers(ctx, auth.ChangeGroupMembersOptions{Impact: auth.PolicyImpactChoice{Confirmed: true}, ActorUserID: actor, ActorSessionID: session, GroupID: field.ID, UserIDs: []string{"alice"}}); err != nil {
 		t.Fatal(err)
 	}
 	check(nil, []string{alice})
@@ -90,11 +90,11 @@ func TestMailRefusalsFollowEveryChangeToTheRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, list := range []string{storage.MailAllowlistServer, storage.MailAllowlistDomain, storage.MailAllowlistProvider} {
-		if _, err := f.manager.ChangeMailList(ctx, auth.MailListChange{ActorUserID: actor, ActorSessionID: session, PolicyID: exempt.ID, List: list, Op: auth.MailListSet}); err != nil {
+		if _, err := f.manager.ChangeMailList(ctx, auth.MailListChange{Impact: auth.PolicyImpactChoice{Confirmed: true}, ActorUserID: actor, ActorSessionID: session, PolicyID: exempt.ID, List: list, Op: auth.MailListSet}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	bobOnly := auth.ChangePolicyAssignmentsOptions{ActorUserID: actor, ActorSessionID: session, PolicyID: exempt.ID, Targets: []policy.Target{{Kind: policy.TargetUser, ID: "bob"}}}
+	bobOnly := auth.ChangePolicyAssignmentsOptions{Impact: auth.PolicyImpactChoice{Confirmed: true}, ActorUserID: actor, ActorSessionID: session, PolicyID: exempt.ID, Targets: []policy.Target{{Kind: policy.TargetUser, ID: "bob"}}}
 	if _, err := f.manager.AssignPolicy(ctx, bobOnly); err != nil {
 		t.Fatal(err)
 	}
@@ -155,11 +155,11 @@ func TestOwnProxyChangesReconnectTheirOwners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.manager.SetPolicyValues(ctx, auth.SetPolicyValuesOptions{ActorUserID: actor, ActorSessionID: session, PolicyID: noProxies.ID, Version: noProxies.Version,
+	if _, err := f.manager.SetPolicyValues(ctx, auth.SetPolicyValuesOptions{Impact: auth.PolicyImpactChoice{Confirmed: true}, ActorUserID: actor, ActorSessionID: session, PolicyID: noProxies.ID, Version: noProxies.Version,
 		Changes: []policy.ValueChange{{Key: policy.OwnProxies.Key, JSON: []byte(`false`)}}}); err != nil {
 		t.Fatal(err)
 	}
-	aliceOnly := auth.ChangePolicyAssignmentsOptions{ActorUserID: actor, ActorSessionID: session, PolicyID: noProxies.ID, Targets: []policy.Target{{Kind: policy.TargetUser, ID: "alice"}}}
+	aliceOnly := auth.ChangePolicyAssignmentsOptions{ActorUserID: actor, ActorSessionID: session, PolicyID: noProxies.ID, Targets: []policy.Target{{Kind: policy.TargetUser, ID: "alice"}}, Impact: auth.PolicyImpactChoice{Confirmed: true}}
 	if _, err := f.manager.AssignPolicy(ctx, aliceOnly); err != nil {
 		t.Fatal(err)
 	}

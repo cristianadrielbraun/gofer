@@ -60,6 +60,9 @@ const (
 	// use it, and waits to be confirmed (auth.SignInMethodsConfirmationError
 	// says what it does).
 	CodeSignInMethods Code = "sign_in_methods"
+	// CodePolicyImpact: the change takes something else from people who
+	// use it, and waits to be confirmed (PolicyImpactError says what).
+	CodePolicyImpact Code = "policy_impact"
 	// CodeNameTaken: another group or policy already has the name.
 	CodeNameTaken Code = "name_taken"
 	// CodeStale: the change was made from an outdated copy; load it again.
@@ -104,6 +107,8 @@ func CodeOf(err error) Code {
 		return CodeNeedsAuthenticator
 	case errors.As(err, new(*auth.SignInMethodsConfirmationError)):
 		return CodeSignInMethods
+	case errors.As(err, new(*PolicyImpactError)):
+		return CodePolicyImpact
 	case errors.Is(err, auth.ErrAdministratorUserInvitationTargetInvalid),
 		errors.Is(err, auth.ErrAdministratorUserMFATargetInvalid),
 		errors.Is(err, auth.ErrAdministratorUserStatusTargetInvalid),

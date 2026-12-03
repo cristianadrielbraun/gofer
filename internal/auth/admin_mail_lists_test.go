@@ -13,7 +13,7 @@ func TestTheAllowedMailListsChangeOneEntryAtATimeOnAnyPolicy(t *testing.T) {
 	manager, session := newGroupsManager(t)
 	ctx := t.Context()
 	change := func(policyID, list, value string, op MailListOp) (string, error) {
-		return manager.ChangeMailList(ctx, MailListChange{ActorUserID: "administrator", ActorSessionID: session.ID, PolicyID: policyID, List: list, Value: value, Op: op})
+		return manager.ChangeMailList(ctx, MailListChange{ActorUserID: "administrator", ActorSessionID: session.ID, PolicyID: policyID, List: list, Value: value, Op: op, Impact: PolicyImpactChoice{Confirmed: true}})
 	}
 	stored := func(policyID string, setting *policy.Setting) (string, bool) {
 		t.Helper()

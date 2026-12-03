@@ -98,6 +98,9 @@ type adminUserPageExtras struct {
 	twoFactor *views.AdminTwoFactorConfirm
 	// signIn asks before a change that takes a way to sign in from them.
 	signIn *views.AdminSignInMethodsConfirm
+	// impact asks before a policy change that takes something else from
+	// people who use it now.
+	impact *views.AdminPolicyImpactConfirm
 }
 
 // handleAdminUserPage answers tab of a person's page.
@@ -154,7 +157,7 @@ func (h *Handler) renderAdminUserPage(w http.ResponseWriter, r *http.Request, us
 	}
 	data := views.AdminUserPageData{
 		User: row, Tab: tab, ListPath: list,
-		Dialog: extras.dialog, Invitation: extras.invitation, CredentialReset: extras.credentialReset, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn,
+		Dialog: extras.dialog, Invitation: extras.invitation, CredentialReset: extras.credentialReset, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn, PolicyImpactConfirm: extras.impact,
 		CreatedAt: detail.CreatedAt, DisabledAt: detail.DisabledAt, DeletionStartedAt: detail.DeletionStartedAt,
 		PasswordChangedAt: detail.PasswordChangedAt, Passkeys: detail.Passkeys, PasskeyLastUsedAt: detail.PasskeyLastUsedAt,
 		AuthenticatorAppSince: detail.AuthenticatorAppSince, AuthenticatorAppLastUsedAt: detail.AuthenticatorAppLastUsedAt,

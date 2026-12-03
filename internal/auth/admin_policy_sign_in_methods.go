@@ -187,13 +187,15 @@ func inLostMethodBatches(lost map[string]signInMethodSet, do func(methods, peopl
 // takes from whom. Unless the administrator confirmed, a change that takes
 // one from someone who uses it is refused, saying what it does, and its
 // transaction undone; confirmed with SignOut, the working sessions that
-// started with a way their person lost end.
-func (m *Manager) guardSignInMethods(ctx context.Context, tx *sql.Tx, choice SignInMethodsChoice, actorUserID, actorSessionID string, now time.Time, target audit.Target, change func() error) error {
+// started with a way their person lost end. The change is guarded for what
+// else it takes from people too (guardPolicyImpact), which is asked about
+// first.
+func (m *Manager) guardSignInMethods(ctx context.Context, tx *sql.Tx, choice SignInMethodsChoice, impact PolicyImpactChoice, actorUserID, actorSessionID string, now time.Time, target audit.Target, change func() error) error {
 	before, err := signInMethodPeople(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if err := change(); err != nil {
+	if err := guardPolicyImpact(ctx, tx, impact, change); err != nil {
 		return err
 	}
 	after, err := signInMethodPeople(ctx, tx)
@@ -295,9 +297,9 @@ func (m *Manager) guardSignInMethods(ctx context.Context, tx *sql.Tx, choice Sig
 // guardPolicyChange runs change under both guards: for the people it newly
 // requires two-factor sign-in of, and for those it takes a way to sign in
 // from. The second is asked about first.
-func (m *Manager) guardPolicyChange(ctx context.Context, tx *sql.Tx, twoFactor TwoFactorChoice, signIn SignInMethodsChoice, actorUserID, actorSessionID string, now time.Time, target audit.Target, change func() error) error {
+func (m *Manager) guardPolicyChange(ctx context.Context, tx *sql.Tx, twoFactor TwoFactorChoice, signIn SignInMethodsChoice, impact PolicyImpactChoice, actorUserID, actorSessionID string, now time.Time, target audit.Target, change func() error) error {
 	return m.guardTwoFactor(ctx, tx, twoFactor, actorUserID, actorSessionID, now, target, func() error {
-		return m.guardSignInMethods(ctx, tx, signIn, actorUserID, actorSessionID, now, target, change)
+		return m.guardSignInMethods(ctx, tx, signIn, impact, actorUserID, actorSessionID, now, target, change)
 	})
 }
 

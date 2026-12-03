@@ -210,7 +210,7 @@ func (h *Handler) setDefaultPolicyOptions(w http.ResponseWriter, r *http.Request
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	_, err = h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, []policy.ValueChange{{Key: setting.Key, JSON: json.RawMessage(raw)}},
-		adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
+		adminTwoFactorChoice(r), adminSignInMethodsChoice(r), adminPolicyImpactChoice(r))
 	h.finishDefaultPolicyChange(w, r, actor, setting, err)
 }
 
@@ -222,6 +222,10 @@ func (h *Handler) finishDefaultPolicyChange(w http.ResponseWriter, r *http.Reque
 	if err == nil {
 		h.setAdminFlashSuccess(w, i18n.T(ctx, "admin.policies.setting_saved", "setting", i18n.T(ctx, setting.Label)))
 		redirectAdmin(w, r, views.AdminDefaultPolicyTabPath(adminPolicyTabOf(setting)))
+		return
+	}
+	if confirm := adminPolicyImpactConfirmation(ctx, r, err); confirm != nil {
+		h.renderDefaultPolicy(w, r, adminPolicyTabOf(setting), adminDefaultPolicyExtras{impact: confirm})
 		return
 	}
 	if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {

@@ -209,14 +209,14 @@ func TestEveryPolicyAndGroupChangeAsksBeforeTakingAWayToSignIn(t *testing.T) {
 			name:    "delete a policy",
 			prepare: func(t *testing.T, s setup) { assign(t, s, s.wide, ines); assign(t, s, s.narrow, ines) },
 			change: func(ctx context.Context, s setup, choice SignInMethodsChoice) error {
-				return s.manager.DeletePolicy(ctx, "administrator", s.sessionID, s.wide, policyVersion(t, s, s.wide), choice)
+				return s.manager.DeletePolicy(ctx, "administrator", s.sessionID, s.wide, policyVersion(t, s, s.wide), choice, PolicyImpactChoice{Confirmed: true})
 			},
 		},
 		{
 			name:    "reorder policies",
 			prepare: func(t *testing.T, s setup) { assign(t, s, s.wide, ines); assign(t, s, s.narrow, ines) },
 			change: func(ctx context.Context, s setup, choice SignInMethodsChoice) error {
-				return s.manager.ReorderPolicies(ctx, "administrator", s.sessionID, []string{s.narrow, s.wide}, choice)
+				return s.manager.ReorderPolicies(ctx, "administrator", s.sessionID, []string{s.narrow, s.wide}, choice, PolicyImpactChoice{Confirmed: true})
 			},
 		},
 		{
@@ -255,7 +255,7 @@ func TestEveryPolicyAndGroupChangeAsksBeforeTakingAWayToSignIn(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				_, err = s.manager.DeleteGroup(ctx, "administrator", s.sessionID, s.group, preview.Group.Version, choice)
+				_, err = s.manager.DeleteGroup(ctx, "administrator", s.sessionID, s.group, preview.Group.Version, choice, PolicyImpactChoice{Confirmed: true})
 				return err
 			},
 		},

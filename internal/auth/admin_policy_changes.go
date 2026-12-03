@@ -84,6 +84,8 @@ type SetPolicyValuesOptions struct {
 	// SignInMethods answers for the people the change takes a way to sign
 	// in from.
 	SignInMethods SignInMethodsChoice
+	// Impact answers for what else the change takes from people.
+	Impact PolicyImpactChoice
 }
 
 // ChangePolicyAssignmentsOptions assigns a policy to groups and people, or
@@ -99,6 +101,8 @@ type ChangePolicyAssignmentsOptions struct {
 	// SignInMethods answers for the people the change takes a way to sign
 	// in from.
 	SignInMethods SignInMethodsChoice
+	// Impact answers for what else the change takes from people.
+	Impact PolicyImpactChoice
 }
 
 // ListPolicies returns every policy in order, the Default policy last,
@@ -246,14 +250,15 @@ func (m *Manager) UpdatePolicy(ctx context.Context, options UpdatePolicyOptions)
 // DeletePolicy removes a policy, its settings and its assignments, from
 // the version the administrator loaded. Deleting one that sets security
 // settings for someone takes the security permission too. signIn answers
-// for the people it takes a way to sign in from.
-func (m *Manager) DeletePolicy(ctx context.Context, actorUserID, actorSessionID, policyID string, version int64, signIn SignInMethodsChoice) error {
+// for the people it takes a way to sign in from, and impact for what else
+// it takes from people.
+func (m *Manager) DeletePolicy(ctx context.Context, actorUserID, actorSessionID, policyID string, version int64, signIn SignInMethodsChoice, impact PolicyImpactChoice) error {
 	return m.changePolicies(ctx, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		found, err := policy.Get(ctx, tx, policyID)
 		if err != nil {
 			return err
 		}
-		return m.guardSignInMethods(ctx, tx, signIn, actorUserID, actorSessionID, now, policyAuditTarget(found), func() error {
+		return m.guardSignInMethods(ctx, tx, signIn, impact, actorUserID, actorSessionID, now, policyAuditTarget(found), func() error {
 			return m.deletePolicyTx(ctx, tx, actorUserID, actorSessionID, now, found, version)
 		})
 	})
@@ -293,10 +298,11 @@ func (m *Manager) deletePolicyTx(ctx context.Context, tx *sql.Tx, actorUserID, a
 
 // ReorderPolicies puts the policies in the order ids gives: every policy
 // but the Default one, exactly once. An earlier policy's setting wins.
-// signIn answers for the people the new order takes a way to sign in from.
-func (m *Manager) ReorderPolicies(ctx context.Context, actorUserID, actorSessionID string, ids []string, signIn SignInMethodsChoice) error {
+// signIn answers for the people the new order takes a way to sign in from,
+// and impact for what else it takes from people.
+func (m *Manager) ReorderPolicies(ctx context.Context, actorUserID, actorSessionID string, ids []string, signIn SignInMethodsChoice, impact PolicyImpactChoice) error {
 	return m.changePolicies(ctx, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
-		return m.guardSignInMethods(ctx, tx, signIn, actorUserID, actorSessionID, now, audit.Target{Kind: auditTargetPolicy}, func() error {
+		return m.guardSignInMethods(ctx, tx, signIn, impact, actorUserID, actorSessionID, now, audit.Target{Kind: auditTargetPolicy}, func() error {
 			return m.reorderPoliciesTx(ctx, tx, actorUserID, actorSessionID, ids)
 		})
 	})
@@ -334,7 +340,7 @@ func (m *Manager) SetPolicyValues(ctx context.Context, options SetPolicyValuesOp
 		if err != nil {
 			return err
 		}
-		return m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, actorUserID, actorSessionID, now, policyAuditTarget(found), func() (err error) {
+		return m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, policyAuditTarget(found), func() (err error) {
 			saved, err = m.setPolicyValuesTx(ctx, tx, actorUserID, actorSessionID, now, options.PolicyID, options.Version, options.Changes)
 			return err
 		})
@@ -417,9 +423,9 @@ func (m *Manager) changePolicyAssignments(ctx context.Context, options ChangePol
 			return err
 		}
 		if !assign {
-			return m.guardSignInMethods(ctx, tx, options.SignInMethods, actorUserID, actorSessionID, now, policyAuditTarget(found), change)
+			return m.guardSignInMethods(ctx, tx, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, policyAuditTarget(found), change)
 		}
-		return m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, actorUserID, actorSessionID, now, policyAuditTarget(found), change)
+		return m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, policyAuditTarget(found), change)
 	})
 	if err != nil {
 		return nil, err

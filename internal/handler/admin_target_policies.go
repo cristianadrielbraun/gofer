@@ -82,9 +82,9 @@ func (h *Handler) adminChangeTargetPolicy(r *http.Request, actor admin.Actor, ta
 	service := h.adminService()
 	targets := []policy.Target{target}
 	if assign {
-		return service.AssignPolicy(ctx, actor, policyID, targets, adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
+		return service.AssignPolicy(ctx, actor, policyID, targets, adminTwoFactorChoice(r), adminSignInMethodsChoice(r), adminPolicyImpactChoice(r))
 	}
-	return service.UnassignPolicy(ctx, actor, policyID, targets, adminSignInMethodsChoice(r))
+	return service.UnassignPolicy(ctx, actor, policyID, targets, adminSignInMethodsChoice(r), adminPolicyImpactChoice(r))
 }
 
 // errAdminNoPolicyChosen is an Assign or Remove that named no policy.
@@ -243,6 +243,10 @@ func (h *Handler) handleChangeAdminUserPolicy(assign bool) http.HandlerFunc {
 		userID := r.PathValue("userID")
 		list := adminUserPolicyList(r.PostFormValue("list"))
 		change, err := h.adminChangeTargetPolicy(r, actor, policy.Target{Kind: policy.TargetUser, ID: userID}, assign)
+		if confirm := adminPolicyImpactConfirmation(ctx, r, err); confirm != nil {
+			h.renderAdminUserPage(w, r, userID, views.AdminUserTabPolicy, list, adminUserPageExtras{impact: confirm})
+			return
+		}
 		if confirm := adminSignInMethodsConfirmation(ctx, r, err); confirm != nil {
 			h.renderAdminUserPage(w, r, userID, views.AdminUserTabPolicy, list, adminUserPageExtras{signIn: confirm})
 			return
