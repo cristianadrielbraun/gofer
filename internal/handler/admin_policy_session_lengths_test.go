@@ -80,8 +80,10 @@ func TestDefaultPolicySessionLengthsOfferTheirChoices(t *testing.T) {
 	if chosen := chosenPolicyValue(t, dialog); chosen != "admin-policy-value-30d" {
 		t.Fatalf("the dialog has %s chosen, not today's 30 days", chosen)
 	}
-	// The Default policy always sets a length.
-	if strings.Contains(dialog, "Not set") || strings.Contains(dialog, `value="&#34;12h&#34;"`) {
+	// The Default policy always sets a length. The page around the dialog
+	// has the other length's dropdown, with its own choices.
+	choices := dialog[strings.Index(dialog, `data-admin-policy-form="`+key+`"`):]
+	if strings.Contains(choices, "Not set") || strings.Contains(choices, `value="&#34;12h&#34;"`) {
 		t.Fatalf("the dialog offers a choice it doesn't have: %q", dialog)
 	}
 	form := formFields(t, dialog, `data-admin-policy-form="`+key+`"`)

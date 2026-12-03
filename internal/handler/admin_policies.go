@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -141,6 +142,15 @@ func (h *Handler) handleDefaultPolicySettingDialog(w http.ResponseWriter, r *htt
 		h.adminPolicyLoadFailed(w, r, err)
 		return
 	}
+	// The row's switch opens the dialog with the choice it was turned to.
+	if setting == policy.OwnProxies {
+		switch r.URL.Query().Get("value") {
+		case "true":
+			dialog.OwnProxiesAllowed = true
+		case "false":
+			dialog.OwnProxiesAllowed = false
+		}
+	}
 	h.renderDefaultPolicy(w, r, adminPolicyTabOf(setting), adminDefaultPolicyExtras{dialog: dialog})
 }
 
@@ -182,12 +192,22 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 			data.Tabs = append(data.Tabs, views.AdminPolicyTab{Tab: candidate.tab, Label: i18n.T(ctx, candidate.label), Section: candidate.section})
 		}
 	}
+	detail, err := h.adminService().Policy(ctx, actor, policy.DefaultID)
+	if err != nil {
+		h.adminPolicyLoadFailed(w, r, err)
+		return
+	}
 	for _, setting := range policy.Settings() {
 		if _, ok := adminPolicySettings[setting.Key]; !ok || adminPolicyTabOf(setting) != tab {
 			continue
 		}
-		row, err := h.adminPolicyRow(ctx, actor, setting, effective.Get(setting))
+		resolved := effective.Get(setting)
+		row, err := h.adminPolicyRow(ctx, actor, setting, resolved, detail.Policy.Version)
 		if err != nil {
+			h.adminPolicyLoadFailed(w, r, err)
+			return
+		}
+		if row.Reset, err = adminDefaultPolicyReset(ctx, setting, resolved, detail.Policy.Version); err != nil {
 			h.adminPolicyLoadFailed(w, r, err)
 			return
 		}
@@ -214,12 +234,18 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 }
 
 // adminPolicyRow is a setting's row: its value in words, where it comes
-// from, and what to know about it now.
-func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting *policy.Setting, resolved policy.Resolved) (views.AdminPolicySetting, error) {
+// from, and what to know about it now. A setting that allows something or
+// doesn't has a switch, and one with a few choices a dropdown; version is
+// the Default policy's, sent with them. Two-factor sign-in and stopping
+// people's own proxies open their dialog to say what they'll do first.
+func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting *policy.Setting, resolved policy.Resolved, version int64) (views.AdminPolicySetting, error) {
 	row := views.AdminPolicySetting{
-		Key: setting.Key, Label: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help),
+		Key: setting.Key, Label: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help), Detail: adminPolicyDetail(ctx, setting),
 		Enforced: resolved.Source.Enforced, EditPath: views.AdminPolicySettingPath(setting.Key),
 		Source: i18n.T(ctx, "admin.policies.source."+string(resolved.Source.Kind)),
+	}
+	control := views.AdminPolicyControl{
+		Action: row.EditPath, CSRFToken: auth.CSRFToken(ctx, http.MethodPost, row.EditPath), Version: version,
 	}
 	if _, list := adminPolicyLists[setting.Key]; list {
 		row.Value = adminPolicyListText(ctx, setting, resolved.Value)
@@ -227,6 +253,18 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 	}
 	if adminPolicySettings[setting.Key] == views.AdminPolicyDialogChoice {
 		row.Value = adminPolicyValueLabel(ctx, setting, resolved.Value)
+		raw, err := setting.Encode(resolved.Value)
+		if err != nil {
+			return row, err
+		}
+		current := strings.TrimSpace(string(raw))
+		if adminAllowsOrNot(setting) {
+			control.Kind, control.On = views.AdminPolicyControlSwitch, current == "true"
+		} else {
+			control.Kind, control.Current = views.AdminPolicyControlSelect, current
+			control.Choices = adminWithCurrentChoice(adminPolicyChoiceViews(ctx, setting), current, row.Value)
+		}
+		row.Control = control
 		return row, nil
 	}
 	if options, ok := adminOptionSettings[setting.Key]; ok {
@@ -250,11 +288,17 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 		if updated := preview.Policy.UpdatedAt; updated != nil {
 			row.Changed = adminPolicyChanged(ctx, adminTimeText(ctx, *updated), preview.UpdatedByUsername)
 		}
+		control.Kind, control.On = views.AdminPolicyControlSwitch, resolved.Value == true
+		control.ConfirmValues, control.ConfirmPath = []string{"true", "false"}, row.EditPath
+		row.Control = control
 	case policy.OwnProxies:
 		row.Value = i18n.T(ctx, "admin.policies.own_proxies.off")
 		if resolved.Value == true {
 			row.Value = i18n.T(ctx, "admin.policies.own_proxies.on")
 		}
+		control.Kind, control.On = views.AdminPolicyControlSwitch, resolved.Value == true
+		control.ConfirmValues, control.ConfirmPath = []string{"false"}, row.EditPath
+		row.Control = control
 	case policy.SignInMethods:
 		counts, err := h.auth.CantSignInByPolicy(ctx, actor.UserID)
 		if err != nil {
@@ -263,6 +307,58 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 		adminCantSignInNote(ctx, &row, counts[policy.DefaultID])
 	}
 	return row, nil
+}
+
+// adminDefaultPolicyReset takes a Default policy setting that isn't its
+// built-in default back to it, or is nil for one that is. A list is
+// emptied; a setting kept where it lives, such as two-factor sign-in,
+// goes through its dialog, since going back changes who can do what.
+func adminDefaultPolicyReset(ctx context.Context, setting *policy.Setting, resolved policy.Resolved, version int64) (*views.AdminPolicyReset, error) {
+	current, err := setting.Encode(resolved.Value)
+	if err != nil {
+		return nil, err
+	}
+	builtin, err := setting.Encode(setting.Default())
+	if err != nil {
+		return nil, err
+	}
+	if string(current) == string(builtin) {
+		return nil, nil
+	}
+	action := views.AdminPolicySettingPath(setting.Key)
+	reset := &views.AdminPolicyReset{
+		Action: action, CSRFToken: auth.CSRFToken(ctx, http.MethodPost, action), Version: version,
+		Tooltip: i18n.T(ctx, "admin.policies.reset_builtin"),
+	}
+	switch _, list := adminPolicyLists[setting.Key]; {
+	case list:
+		reset.Op = string(auth.MailListClear)
+	case setting.Adapted():
+		reset.Href = action + "?value=" + url.QueryEscape(string(builtin))
+	}
+	return reset, nil
+}
+
+// resetDefaultPolicySetting takes one of the Default policy's settings
+// back to its built-in default by removing the value it stores. A setting
+// kept where it lives has no stored value to remove: its dialog changes it.
+func (h *Handler) resetDefaultPolicySetting(w http.ResponseWriter, r *http.Request, actor admin.Actor, setting *policy.Setting) {
+	ctx := r.Context()
+	if setting.Adapted() {
+		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusBadRequest, i18n.T(ctx, "auth.admin.form_invalid"), false, nil)
+		return
+	}
+	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
+	_, err := h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, adminChoiceChanges(setting, ""),
+		adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
+	h.finishDefaultPolicyChange(w, r, actor, setting, err)
+}
+
+// adminAllowsOrNot reports whether a setting's only choices are allowing
+// something or not, which a switch changes.
+func adminAllowsOrNot(setting *policy.Setting) bool {
+	choices := adminPolicyChoices[setting.Key]
+	return len(choices) == 2 && &choices[0] == &adminAllowedChoices[0]
 }
 
 // adminTimeText is a time as the console writes it, in the reader's
@@ -283,7 +379,7 @@ func (h *Handler) adminPolicyDialog(ctx context.Context, actor admin.Actor, sett
 	action := views.AdminPolicySettingPath(setting.Key)
 	dialog := &views.AdminPolicySettingDialog{
 		Kind: adminPolicySettings[setting.Key], Key: setting.Key, Action: action,
-		Title: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help),
+		Title: i18n.T(ctx, setting.Label), Help: adminPolicyHelpInFull(ctx, setting),
 		CSRFToken: auth.CSRFToken(ctx, http.MethodPost, action),
 	}
 	if dialog.Kind == views.AdminPolicyDialogChoice {
@@ -355,6 +451,10 @@ func (h *Handler) handleSetDefaultPolicySetting(w http.ResponseWriter, r *http.R
 	}
 	if _, list := adminPolicyLists[setting.Key]; list {
 		h.changeAdminPolicyList(w, r, actor, policy.DefaultID, setting)
+		return
+	}
+	if r.PostFormValue("reset") == "1" {
+		h.resetDefaultPolicySetting(w, r, actor, setting)
 		return
 	}
 	switch adminPolicySettings[setting.Key] {

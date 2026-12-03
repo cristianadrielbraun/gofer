@@ -9,6 +9,9 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/radio"
+	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -87,8 +90,11 @@ type AdminPolicyTab struct {
 type AdminPolicySetting struct {
 	Key   string
 	Label string
-	Help  string
-	Value string
+	// Help says in a line what it is; Detail, when there's more to know,
+	// shows in a tooltip after it.
+	Help   string
+	Detail string
+	Value  string
 	// Source says where the value comes from: the built-in default, the
 	// Default policy, or a policy assigned to the person; SourceHref leads
 	// to that policy.
@@ -101,9 +107,72 @@ type AdminPolicySetting struct {
 	// it has one.
 	Note     string
 	NoteHref string
-	// EditPath opens the dialog that changes it; a row without one only
-	// shows the value.
+	// Control changes it in the row. Without one, EditPath opens the
+	// dialog that changes it; a row with neither only shows the value.
+	Control  AdminPolicyControl
 	EditPath string
+	// Reset, when the setting is set, takes it back: to the built-in
+	// default on the Default policy, or to "Not set" on a named one.
+	Reset *AdminPolicyReset
+}
+
+// AdminPolicyReset takes a setting back to what it is when it isn't set.
+// It posts reset (with Value and Op, the way the setting's own form leaves
+// it unset) to Action. A reset with consequences instead opens the
+// setting's dialog at Href, to say what it will do. Tooltip names the
+// action.
+type AdminPolicyReset struct {
+	Action    string
+	CSRFToken string
+	Version   int64
+	Value     string
+	Op        string
+	Href      string
+	Tooltip   string
+}
+
+// The controls a setting can have in its row.
+const (
+	// AdminPolicyControlSwitch turns a setting that allows something on
+	// or off.
+	AdminPolicyControlSwitch = "switch"
+	// AdminPolicyControlSelect picks one of a setting's choices.
+	AdminPolicyControlSelect = "select"
+)
+
+// AdminPolicyControl changes a setting in its row, as soon as it's changed:
+// it posts value (and the policy's Version, when it has one) to Action.
+// A switch is On or off; a select has Current chosen among Choices.
+// Changing it to one of ConfirmValues, a change with consequences, opens
+// the setting's dialog at ConfirmPath instead, to say what it will do.
+type AdminPolicyControl struct {
+	Kind          string
+	Action        string
+	CSRFToken     string
+	Version       int64
+	On            bool
+	Current       string
+	Choices       []AdminPolicyChoice
+	ConfirmValues []string
+	ConfirmPath   string
+}
+
+// value is the control's current value as it's sent.
+func (c AdminPolicyControl) value() string {
+	if c.Kind == AdminPolicyControlSwitch {
+		return strconv.FormatBool(c.On)
+	}
+	return c.Current
+}
+
+// label is the name of the control's current value.
+func (c AdminPolicyControl) label() string {
+	for _, choice := range c.Choices {
+		if choice.Value == c.Current {
+			return choice.Label
+		}
+	}
+	return ""
 }
 
 // AdminPolicySettingDialog changes one setting, saying what the change
@@ -250,28 +319,30 @@ func adminPolicyTabLabel(data AdminDefaultPolicyData) string {
 	return ""
 }
 
+// adminPolicySettingRow is a setting like a row of Settings: what it is on
+// the left, in a line with a tooltip for more, and on the right its value,
+// changed in place when it can be, and where the value comes from.
 templ adminPolicySettingRow(setting AdminPolicySetting) {
-	<li class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:justify-between" data-admin-policy-setting={ setting.Key }>
-		<div class="min-w-0 max-w-2xl">
-			<p class="text-sm font-semibold text-foreground">{ setting.Label }</p>
-			<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{ setting.Help }</p>
-			<div class="mt-2 flex flex-wrap items-center gap-2">
-				@adminBadge(adminToneInfo, templ.Attributes{"data-admin-policy-value": ""}) {
-					{ setting.Value }
-				}
-				if setting.SourceHref != "" {
-					<a href={ templ.SafeURL(setting.SourceHref) } class="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" data-admin-policy-source>{ setting.Source }</a>
-				} else {
-					<span class="text-xs text-muted-foreground" data-admin-policy-source>{ setting.Source }</span>
-				}
+	<li class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6" data-admin-policy-setting={ setting.Key }>
+		<div class="min-w-0">
+			<p class="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+				<span id={ "admin-policy-label-" + adminPolicyFieldID(setting.Key) }>{ setting.Label }</span>
 				if setting.Enforced {
 					@adminTag(adminToneWarning) {
 						{ i18n.T(ctx, "admin.policies.enforced") }
 					}
 				}
+			</p>
+			// A div, not a p: the tooltip's wrapper is a div, which would end
+			// a paragraph early and put the ⓘ on a line of its own.
+			<div class="mt-1 text-xs leading-relaxed text-muted-foreground">
+				{ setting.Help }
+				if setting.Detail != "" {
+					@adminPolicyDetail(setting.Detail)
+				}
 			</div>
 			if setting.Note != "" {
-				<p class="mt-2 text-xs text-muted-foreground">
+				<p class="mt-1.5 text-xs text-muted-foreground">
 					if setting.NoteHref != "" {
 						<a href={ templ.SafeURL(setting.NoteHref) } class="text-primary underline-offset-4 hover:underline">{ setting.Note }</a>
 					} else {
@@ -283,12 +354,172 @@ templ adminPolicySettingRow(setting AdminPolicySetting) {
 				<p class="mt-1 text-xs text-muted-foreground">{ setting.Changed }</p>
 			}
 		</div>
-		if setting.EditPath != "" {
-			@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: setting.EditPath, Attributes: templ.Attributes{"data-admin-policy-edit": setting.Key}}) {
-				{ i18n.T(ctx, "admin.policies.change") }
+		<div class="flex w-full shrink-0 flex-col gap-1.5 sm:w-auto sm:items-end">
+			<div class="flex w-full items-center gap-1.5 sm:w-auto sm:justify-end">
+				switch setting.Control.Kind {
+					case AdminPolicyControlSwitch:
+						@adminPolicySwitch(setting)
+					case AdminPolicyControlSelect:
+						@adminPolicySelect(setting)
+					default:
+						<span class="min-w-0 flex-1 text-sm font-medium text-foreground sm:mr-1.5 sm:flex-none sm:text-right" data-admin-policy-value>{ setting.Value }</span>
+						if setting.EditPath != "" {
+							@adminPolicyIconAction(i18n.T(ctx, "admin.policies.change"), i18n.T(ctx, "admin.policies.change_setting", "setting", setting.Label)) {
+								@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeIcon, Href: setting.EditPath, Class: "size-9 shrink-0", Attributes: templ.Attributes{"data-admin-policy-edit": setting.Key, "aria-label": i18n.T(ctx, "admin.policies.change_setting", "setting", setting.Label)}}) {
+									@icon.Pencil(icon.Props{Class: "size-4"})
+								}
+							}
+						}
+				}
+				if setting.Reset != nil {
+					@adminPolicyReset(setting)
+				}
+			</div>
+			if setting.SourceHref != "" {
+				<a href={ templ.SafeURL(setting.SourceHref) } class="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline sm:text-right" data-admin-policy-source>{ setting.Source }</a>
+			} else if setting.Source != "" {
+				<span class="text-xs text-muted-foreground sm:text-right" data-admin-policy-source>{ setting.Source }</span>
+			}
+		</div>
+	</li>
+}
+
+// adminPolicyDetail is the ⓘ after a setting's description that shows the
+// rest of what to know about it.
+templ adminPolicyDetail(detail string) {
+	@tooltip.Tooltip() {
+		@tooltip.Trigger() {
+			<button type="button" class="ml-0.5 inline-flex size-4 translate-y-0.5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={ detail } data-admin-policy-detail>
+				@icon.Info(icon.Props{Class: "size-3.5"})
+			</button>
+		}
+		@tooltip.Content(tooltip.ContentProps{Class: "max-w-xs text-left leading-relaxed", Position: tooltip.PositionTop, ShowArrow: true}) {
+			{ detail }
+		}
+	}
+}
+
+// adminPolicyIconAction is an icon button in a setting's row, with a
+// tooltip that says what it does.
+templ adminPolicyIconAction(tip, label string) {
+	@tooltip.Tooltip() {
+		@tooltip.Trigger() {
+			{ children... }
+		}
+		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
+			{ tip }
+		}
+	}
+}
+
+// adminPolicyReset takes a set setting back to what it is unset.
+templ adminPolicyReset(setting AdminPolicySetting) {
+	{{ reset := setting.Reset }}
+	{{ label := i18n.T(ctx, "admin.policies.reset_setting", "setting", setting.Label) }}
+	if reset.Href != "" {
+		@adminPolicyIconAction(reset.Tooltip, label) {
+			@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeIcon, Href: reset.Href, Class: "size-8 shrink-0", Attributes: templ.Attributes{"data-admin-policy-reset": setting.Key, "aria-label": label}}) {
+				@icon.Undo2(icon.Props{Class: "size-4"})
 			}
 		}
-	</li>
+	} else {
+		<form method="post" action={ templ.SafeURL(reset.Action) } class="shrink-0" data-step-up data-admin-policy-reset-form={ setting.Key }>
+			<input type="hidden" name="_csrf" value={ reset.CSRFToken }/>
+			<input type="hidden" name="reset" value="1"/>
+			<input type="hidden" name="value" value={ reset.Value }/>
+			if reset.Op != "" {
+				<input type="hidden" name="op" value={ reset.Op }/>
+			}
+			if reset.Version > 0 {
+				<input type="hidden" name="version" value={ strconv.FormatInt(reset.Version, 10) }/>
+			}
+			@adminPolicyIconAction(reset.Tooltip, label) {
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantGhost, Size: button.SizeIcon, Class: "size-8", Attributes: templ.Attributes{"data-admin-policy-reset": setting.Key, "aria-label": label}}) {
+					@icon.Undo2(icon.Props{Class: "size-4"})
+				}
+			}
+		</form>
+	}
+}
+
+// adminPolicyFieldID is a setting's key made safe for an element's id.
+func adminPolicyFieldID(key string) string {
+	return strings.NewReplacer(".", "-", "_", "-").Replace(key)
+}
+
+// adminPolicyInlineForm sends a row's control as soon as it changes
+// (admin.js), verifying first when the session must.
+templ adminPolicyInlineForm(setting AdminPolicySetting) {
+	<form
+		method="post"
+		action={ templ.SafeURL(setting.Control.Action) }
+		class="min-w-0 flex-1 sm:flex-none"
+		data-step-up
+		data-admin-policy-inline={ setting.Key }
+		data-admin-policy-current={ setting.Control.value() }
+		if len(setting.Control.ConfirmValues) > 0 {
+			data-admin-policy-confirm={ strings.Join(setting.Control.ConfirmValues, " ") }
+			data-admin-policy-confirm-path={ setting.Control.ConfirmPath }
+		}
+	>
+		<input type="hidden" name="_csrf" value={ setting.Control.CSRFToken }/>
+		if setting.Control.Version > 0 {
+			<input type="hidden" name="version" value={ strconv.FormatInt(setting.Control.Version, 10) }/>
+		}
+		{ children... }
+	</form>
+}
+
+templ adminPolicySwitch(setting AdminPolicySetting) {
+	@adminPolicyInlineForm(setting) {
+		<input type="hidden" name="value" value={ strconv.FormatBool(setting.Control.On) } data-admin-policy-switch-value/>
+		<div class="flex items-center gap-3 sm:justify-end">
+			<span class="text-sm font-medium text-foreground" data-admin-policy-value>{ setting.Value }</span>
+			@switchcomp.Switch(switchcomp.Props{
+				ID:      "admin-policy-" + adminPolicyFieldID(setting.Key),
+				Checked: setting.Control.On,
+				Attributes: templ.Attributes{
+					"aria-labelledby":         "admin-policy-label-" + adminPolicyFieldID(setting.Key),
+					"data-admin-policy-switch": "",
+				},
+			})
+		</div>
+	}
+}
+
+templ adminPolicySelect(setting AdminPolicySetting) {
+	@adminPolicyInlineForm(setting) {
+		// The dropdown is as wide as its longest choice, in the reader's
+		// language, between a minimum that keeps short ones in line and a
+		// maximum that leaves room for the description. On phones it takes
+		// the row's width.
+		<div class="w-full sm:w-auto sm:min-w-40 sm:max-w-80">
+			@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
+				@selectbox.Trigger(selectbox.TriggerProps{
+					Name: "value", Class: "bg-background", DisableClear: true, Required: true,
+					Attributes: templ.Attributes{"value": setting.Control.Current, "data-admin-policy-select": ""},
+				}) {
+					// Every choice's name sits unseen in the same cell as the
+					// value shown, so the cell takes the longest one's width.
+					<span class="grid min-w-0 flex-1 grid-cols-[minmax(0,max-content)] overflow-hidden text-left">
+						@selectbox.Value(selectbox.ValueProps{Class: "col-start-1 row-start-1", Attributes: templ.Attributes{"data-admin-policy-value": ""}}) {
+							{ setting.Control.label() }
+						}
+						for _, choice := range setting.Control.Choices {
+							<span class="invisible col-start-1 row-start-1 h-0 whitespace-nowrap" aria-hidden="true">{ choice.Label }</span>
+						}
+					</span>
+				}
+				@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+					for _, choice := range setting.Control.Choices {
+						@selectbox.Item(selectbox.ItemProps{Value: choice.Value, Selected: choice.Value == setting.Control.Current}) {
+							{ choice.Label }
+						}
+					}
+				}
+			}
+		</div>
+	}
 }
 
 // adminPolicySettingDialog changes one setting. It opens even when the

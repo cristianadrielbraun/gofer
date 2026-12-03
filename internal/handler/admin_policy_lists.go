@@ -86,7 +86,7 @@ func adminPolicyListDialogFor(ctx context.Context, found policy.Policy, setting 
 	}
 	entries, set := adminPolicyStoredList(setting, values)
 	d := &views.AdminPolicyListDialog{
-		Key: setting.Key, Title: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help),
+		Key: setting.Key, Title: i18n.T(ctx, setting.Label), Help: adminPolicyHelpInFull(ctx, setting),
 		Action: action, CSRFToken: auth.CSRFToken(ctx, http.MethodPost, action),
 		Named: !found.Default, Set: set || found.Default, Entries: entries,
 		Typed: typed, Error: refusal,

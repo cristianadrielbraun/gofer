@@ -468,7 +468,7 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 		if _, ok := adminNamedPolicySettingFor(setting.Key); !ok || adminPolicyTabOf(setting) != data.Tab {
 			continue
 		}
-		row := adminNamedPolicyRow(ctx, found.ID, setting, values)
+		row := adminNamedPolicyRow(ctx, found, setting, values)
 		if options, ok := adminOptionSettings[setting.Key]; ok {
 			if allowed, set := adminStoredOptions(setting, detail.Values); set {
 				row.Value = adminOptionsText(ctx, setting, options.offered(h, ctx), allowed)
@@ -527,22 +527,79 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 }
 
 // adminNamedPolicyRow is a setting's row on a named policy: its value, or
-// that the policy leaves it to the ones after it.
-func adminNamedPolicyRow(ctx context.Context, policyID string, setting *policy.Setting, values map[string]policy.Value) views.AdminPolicySetting {
+// that the policy leaves it to the ones after it. A setting with a fixed
+// set of choices is changed in the row, "Not set" among them.
+func adminNamedPolicyRow(ctx context.Context, found policy.Policy, setting *policy.Setting, values map[string]policy.Value) views.AdminPolicySetting {
 	row := views.AdminPolicySetting{
-		Key: setting.Key, Label: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help),
-		EditPath: views.AdminNamedPolicySettingPath(policyID, setting.Key),
+		Key: setting.Key, Label: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help), Detail: adminPolicyDetail(ctx, setting),
+		EditPath: views.AdminNamedPolicySettingPath(found.ID, setting.Key),
 		Value:    i18n.T(ctx, "admin.policies.not_set"),
-		Source:   i18n.T(ctx, "admin.policies.not_set_detail"),
+	}
+	_, list := adminPolicyLists[setting.Key]
+	_, options := adminOptionSettings[setting.Key]
+	if _, choices := adminPolicyChoices[setting.Key]; choices && !list && !options {
+		current := ""
+		if _, ok := values[setting.Key]; ok {
+			current = adminStoredChoice(setting, values)
+		}
+		row.Control = views.AdminPolicyControl{
+			Kind: views.AdminPolicyControlSelect, Action: row.EditPath, Version: found.Version, Current: current,
+			CSRFToken: auth.CSRFToken(ctx, http.MethodPost, row.EditPath),
+			Choices:   append([]views.AdminPolicyChoice{{Value: "", Label: row.Value}}, adminPolicyChoiceViews(ctx, setting)...),
+		}
+		row.Control.Choices = adminWithCurrentChoice(row.Control.Choices, current, adminPolicyChoiceLabel(ctx, setting.Key, json.RawMessage(current)))
 	}
 	if stored, ok := values[setting.Key]; ok {
-		row.Value, row.Source = adminPolicyChoiceLabel(ctx, setting.Key, json.RawMessage(adminStoredChoice(setting, values))), ""
+		row.Reset = &views.AdminPolicyReset{
+			Action: row.EditPath, CSRFToken: auth.CSRFToken(ctx, http.MethodPost, row.EditPath), Version: found.Version,
+			Tooltip: i18n.T(ctx, "admin.policies.reset_not_set"),
+		}
+		if _, list := adminPolicyLists[setting.Key]; list {
+			row.Reset.Op = string(auth.MailListClear)
+		}
+		row.Value = adminPolicyChoiceLabel(ctx, setting.Key, json.RawMessage(adminStoredChoice(setting, values)))
 		if _, list := adminPolicyLists[setting.Key]; list {
 			decoded, _ := setting.Decode(stored.JSON)
 			row.Value = adminPolicyListText(ctx, setting, decoded)
 		}
 	}
 	return row
+}
+
+// adminPolicyDetail is what else there is to know about a setting, shown
+// in a tooltip after its description, or "" when its description says it
+// all.
+func adminPolicyDetail(ctx context.Context, setting *policy.Setting) string {
+	if key := strings.TrimSuffix(setting.Help, ".help") + ".detail"; i18n.Has(key) {
+		return i18n.T(ctx, key)
+	}
+	return ""
+}
+
+// adminPolicyHelpInFull is a setting's description with what else there
+// is to know, for its dialog, which has room for all of it.
+func adminPolicyHelpInFull(ctx context.Context, setting *policy.Setting) string {
+	help, detail := i18n.T(ctx, setting.Help), adminPolicyDetail(ctx, setting)
+	switch {
+	case detail == "":
+		return help
+	case strings.HasPrefix(i18n.Lang(ctx), "zh"):
+		// Chinese sentences follow each other without a space.
+		return help + detail
+	}
+	return help + " " + detail
+}
+
+// adminWithCurrentChoice adds the value a setting has to its choices when
+// it isn't one of them, such as a length set before the choices changed,
+// so the dropdown shows what it is instead of nothing.
+func adminWithCurrentChoice(choices []views.AdminPolicyChoice, current, label string) []views.AdminPolicyChoice {
+	for _, choice := range choices {
+		if choice.Value == current {
+			return choices
+		}
+	}
+	return append(choices, views.AdminPolicyChoice{Value: current, Label: label})
 }
 
 func adminPolicyChoiceLabel(ctx context.Context, key string, raw json.RawMessage) string {
@@ -557,7 +614,7 @@ func adminPolicyChoiceLabel(ctx context.Context, key string, raw json.RawMessage
 func adminNamedPolicyDialog(ctx context.Context, found policy.Policy, setting *policy.Setting, values map[string]policy.Value) *views.AdminNamedPolicySettingDialog {
 	action := views.AdminNamedPolicySettingPath(found.ID, setting.Key)
 	dialog := &views.AdminNamedPolicySettingDialog{
-		Key: setting.Key, Title: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help),
+		Key: setting.Key, Title: i18n.T(ctx, setting.Label), Help: adminPolicyHelpInFull(ctx, setting),
 		Action: action, CSRFToken: auth.CSRFToken(ctx, http.MethodPost, action), Version: found.Version,
 		TwoFactor: setting == policy.MFARequired,
 	}

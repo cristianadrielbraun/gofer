@@ -23,18 +23,19 @@ const context = {
     getElementById(id) { return elements[id] || null },
     createElement(tag) { return { tag } },
   },
-  window: { tui: { dialog: { open(root) { calls.push(['open', root.id]) }, close(root) { calls.push(['close', root.id]) } } } },
+  window: { location: { reload() { calls.push(['reload']) } }, tui: { dialog: { open(root) { calls.push(['open', root.id]) }, close(root) { calls.push(['close', root.id]) } } } },
 }
 vm.runInNewContext(source.slice(start, end), context)
 const fire = (name, event) => listeners[name][0](event)
 
-function form(id, { stepUp = true, holder = null } = {}) {
+function form(id, { stepUp = true, holder = null, inline = false } = {}) {
   const added = []
   const element = Object.assign(Object.create(HTMLFormElement.prototype), {
     id, added,
     matches(selector) { assert.equal(selector, 'form[data-step-up]'); return stepUp },
     closest(selector) { assert.equal(selector, '[data-tui-dialog]'); return holder },
     appendChild(child) { added.push(child) },
+    hasAttribute(name) { assert.equal(name, 'data-admin-policy-inline'); return inline },
   })
   return element
 }
@@ -89,3 +90,12 @@ assert.equal(verified(), true)
 assert.deepEqual(sent, [statusForm, pageForm])
 
 console.log('Admin verification on submit: waits, sends once verified with the pressed button, reopens on cancel, leaves other forms alone.')
+
+// A setting changed in its row and cancelled at verification shows its
+// value again as it still is.
+calls.length = 0
+const rowForm = form('row', { inline: true })
+submit(rowForm)
+fire('close', { target: verification.panel })
+assert.deepEqual(calls, [['open', 'admin-security-verification-dialog'], ['reload']], 'Cancelling a row change reloads the page')
+assert.equal(verified(), false, 'The row change stays unsent')

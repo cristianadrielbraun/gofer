@@ -40,7 +40,7 @@ func TestPoliciesPageRequiresTwoFactorOfEveryoneAfterAPreview(t *testing.T) {
 	body := page.Body.String()
 	for _, want := range []string{
 		`data-admin-policy-setting="auth.mfa_required"`, "Two-factor sign-in", ">Administrators<", "Set on the Default policy",
-		`href="/admin/users?attention=mfa_setup"`, "2 people", `href="` + twoFactorSettingPath + `"`,
+		`href="/admin/users?attention=mfa_setup"`, "2 people", `data-admin-policy-confirm="true false" data-admin-policy-confirm-path="` + twoFactorSettingPath + `"`,
 		`href="/admin/policies/default"`, ">Security<", `href="/admin/policies/default/accounts"`, ">Accounts<",
 		`href="/admin/policies" data-admin-navigation-link`, `data-admin-policy-back`,
 	} {

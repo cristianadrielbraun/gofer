@@ -116,7 +116,7 @@ func adminUserPolicySettings(ctx context.Context, person views.AdminUserData, fo
 
 func adminUserPolicySetting(ctx context.Context, person views.AdminUserData, setting *policy.Setting, found *auth.PersonPolicies) views.AdminPolicySetting {
 	applied := found.Effective.Get(setting)
-	row := views.AdminPolicySetting{Key: setting.Key, Label: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help)}
+	row := views.AdminPolicySetting{Key: setting.Key, Label: i18n.T(ctx, setting.Label), Help: i18n.T(ctx, setting.Help), Detail: adminPolicyDetail(ctx, setting)}
 	row.Value = adminPolicyValueText(ctx, setting, applied.Value)
 	if setting == policy.MFARequired && applied.Source.Kind == policy.SourcePolicy && applied.Value == true && found.MFAPasskeyCounts {
 		row.Value = i18n.T(ctx, "admin.policies.mfa.required_passkey")

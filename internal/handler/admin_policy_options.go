@@ -192,6 +192,14 @@ func (h *Handler) setDefaultPolicyOptions(w http.ResponseWriter, r *http.Request
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	_, err = h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, []policy.ValueChange{{Key: setting.Key, JSON: json.RawMessage(raw)}},
 		adminTwoFactorChoice(r), adminSignInMethodsChoice(r))
+	h.finishDefaultPolicyChange(w, r, actor, setting, err)
+}
+
+// finishDefaultPolicyChange answers a change to one of the Default
+// policy's settings: back to its tab when it was made, or what to confirm
+// first, or the setting's dialog with why it wasn't.
+func (h *Handler) finishDefaultPolicyChange(w http.ResponseWriter, r *http.Request, actor admin.Actor, setting *policy.Setting, err error) {
+	ctx := r.Context()
 	if err == nil {
 		h.setAdminFlashSuccess(w, i18n.T(ctx, "admin.policies.setting_saved", "setting", i18n.T(ctx, setting.Label)))
 		redirectAdmin(w, r, views.AdminDefaultPolicyTabPath(adminPolicyTabOf(setting)))
