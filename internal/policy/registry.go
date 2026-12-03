@@ -39,6 +39,9 @@ const (
 	// CategoryAppearance is for what people see in Settings under
 	// Appearance, such as the color mode.
 	CategoryAppearance Category = "appearance"
+	// CategoryRegional is for what people see in Settings under Regional,
+	// such as their language.
+	CategoryRegional Category = "regional"
 	// CategorySync is for what people see in Settings under Sync and
 	// unified folders & tags, such as how often accounts are checked.
 	CategorySync        Category = "sync"

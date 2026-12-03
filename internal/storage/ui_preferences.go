@@ -36,27 +36,51 @@ func PreferencePolicyFrom(ctx context.Context) (PreferencePolicy, bool) {
 
 // PolicyPreferenceKeys are the preferences policies can set a default for
 // or lock, by their key in people's settings.
-var PolicyPreferenceKeys = []string{"group_conversations", "theme", "theme_style"}
+var PolicyPreferenceKeys = []string{"group_conversations", "theme", "theme_style", "language", "date_format", "time_format", "week_start"}
+
+// regionalBuiltins are the built-in values of the regional preferences,
+// which people's settings leave out until they choose: Gofer reads a
+// missing one as this.
+var regionalBuiltins = map[string]string{"language": "auto", "date_format": "auto", "time_format": "auto", "week_start": "monday"}
+
+// preferenceBuiltin is Gofer's own value for a preference.
+func preferenceBuiltin(key string) string {
+	if value, ok := regionalBuiltins[key]; ok {
+		return value
+	}
+	return defaultUISettings()[key]
+}
+
+// samePreference reports whether a and b are the same value of the
+// preference key, a missing one being its built-in value.
+func samePreference(key, a, b string) bool {
+	if a == "" {
+		a = preferenceBuiltin(key)
+	}
+	if b == "" {
+		b = preferenceBuiltin(key)
+	}
+	return a == b
+}
 
 // LockedPreferencesKey lists, in the settings GetUISettings gives, the
 // preferences the person's policies lock, comma separated, so pages leave
 // them alone. It's never saved.
 const LockedPreferencesKey = "locked_preferences"
 
-// chosenPreferencesKey lists, in someone's stored settings, the
+// ChosenPreferencesKey lists, in someone's stored settings, the
 // preferences they chose for themselves, comma separated.
-const chosenPreferencesKey = "chosen_preferences"
+const ChosenPreferencesKey = "chosen_preferences"
 
 // PreferenceChosen reports whether stored, someone's settings as saved,
 // holds their own choice for key. Settings saved before choices were
 // listed held Gofer's built-in values for preferences nobody touched, so
 // there a value other than the built-in one counts as chosen.
 func PreferenceChosen(stored map[string]string, key string) bool {
-	if slices.Contains(strings.Split(stored[chosenPreferencesKey], ","), key) {
+	if slices.Contains(strings.Split(stored[ChosenPreferencesKey], ","), key) {
 		return true
 	}
-	value := stored[key]
-	return value != "" && value != defaultUISettings()[key]
+	return !samePreference(key, stored[key], "")
 }
 
 // ApplyPreferencePolicy sets, in settings, the preferences policy sets:
@@ -93,7 +117,7 @@ func keepPreferenceChanges(ctx context.Context, updates, current, stored map[str
 		if !sent {
 			continue
 		}
-		if _, locked := policy.Locked[key]; locked || value == seen[key] {
+		if _, locked := policy.Locked[key]; locked || samePreference(key, value, seen[key]) {
 			delete(updates, key)
 		}
 	}
@@ -102,7 +126,7 @@ func keepPreferenceChanges(ctx context.Context, updates, current, stored map[str
 // withChosenPreferences adds the preferences in updates that policies can
 // set to the ones current lists as chosen.
 func withChosenPreferences(current, updates map[string]string) {
-	chosen := strings.Split(current[chosenPreferencesKey], ",")
+	chosen := strings.Split(current[ChosenPreferencesKey], ",")
 	for key := range updates {
 		if slices.Contains(PolicyPreferenceKeys, key) && !slices.Contains(chosen, key) {
 			chosen = append(chosen, key)
@@ -110,5 +134,5 @@ func withChosenPreferences(current, updates map[string]string) {
 	}
 	chosen = slices.DeleteFunc(chosen, func(key string) bool { return key == "" })
 	slices.Sort(chosen)
-	current[chosenPreferencesKey] = strings.Join(chosen, ",")
+	current[ChosenPreferencesKey] = strings.Join(chosen, ",")
 }

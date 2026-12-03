@@ -3,8 +3,10 @@ package handler
 import (
 	"context"
 	"log"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -25,10 +27,11 @@ func regionalPrefsFrom(settings map[string]string) regionalPrefs {
 	return regionalPrefs{settings[i18n.SettingKey], settings[i18n.DateFormatSettingKey], settings[i18n.TimeFormatSettingKey], settings[i18n.WeekStartSettingKey]}
 }
 
-// savedRegional caches each signed-in user's regional settings, so a
-// request doesn't read the settings to pick its language and date format.
-// Saving the settings replaces the entry.
-var savedRegional sync.Map // user ID -> regionalPrefs
+// savedRegional caches each signed-in user's regional settings as saved,
+// with the list of preferences they chose, so a request doesn't read the
+// settings to pick its language and date format. Saving them drops the
+// entry.
+var savedRegional sync.Map // user ID -> map[string]string
 
 // LocaleMiddleware puts the request's language and date settings in its
 // context. The language is the user's saved choice, else the language
@@ -44,9 +47,15 @@ func (h *Handler) LocaleMiddleware(next http.Handler) http.Handler {
 		}
 		locale := i18n.FromRequest(r)
 		var prefs regionalPrefs
+		var preferences func() storage.PreferencePolicy
 		if user := auth.GetCurrentUser(r.Context()); user != nil && strings.TrimSpace(user.ID) != "" {
-			h.savePickedLanguage(w, r, user.ID)
-			prefs = h.savedRegionalPrefs(r.Context(), user.ID)
+			// What the policies set for the person's preferences, read once:
+			// the page's language and formats follow it, and so do their
+			// settings when the page reads them.
+			userID, request := user.ID, r.Context()
+			preferences = sync.OnceValue(func() storage.PreferencePolicy { return h.preferencePolicy(request, userID) })
+			h.savePickedLanguage(w, r, user.ID, preferences())
+			prefs = h.regionalPrefs(r.Context(), user.ID, preferences())
 			if saved, ok := i18n.FromSetting(prefs.language); ok {
 				locale = saved
 			}
@@ -74,15 +83,6 @@ func (h *Handler) LocaleMiddleware(next http.Handler) http.Handler {
 				}
 				return allowed
 			})
-			// What the policies set for the person's preferences, read once
-			// and only when a page reads their settings.
-			preferences := sync.OnceValue(func() storage.PreferencePolicy {
-				set, err := policy.PreferencesForUser(request, h.mailAllowlistDB(), userID)
-				if err != nil {
-					log.Printf("work out someone's preference defaults: %v", err)
-				}
-				return set
-			})
 			ctx = storage.ContextWithPreferencePolicy(ctx, preferences)
 			ctx = views.ContextWithLockedPreferences(ctx, func() map[string]string { return preferences().Locked })
 			ctx = views.ContextWithWebPushAllowed(ctx, func() bool {
@@ -98,14 +98,29 @@ func (h *Handler) LocaleMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// preferencePolicy is what the policies set for userID's preferences. One
+// that can't be worked out sets nothing, so the person's own settings
+// apply.
+func (h *Handler) preferencePolicy(ctx context.Context, userID string) storage.PreferencePolicy {
+	set, err := policy.PreferencesForUser(ctx, h.mailAllowlistDB(), userID)
+	if err != nil {
+		log.Printf("work out someone's preference defaults: %v", err)
+	}
+	return set
+}
+
 // savePickedLanguage saves the language picked on a page shown before sign-in
 // as the signed-in user's language, replacing any they had saved, since it is
-// their latest choice. The pick is used once: its mark is cleared either way.
-func (h *Handler) savePickedLanguage(w http.ResponseWriter, r *http.Request, userID string) {
+// their latest choice, unless their policies lock the language. The pick is
+// used once: its mark is cleared either way.
+func (h *Handler) savePickedLanguage(w http.ResponseWriter, r *http.Request, userID string, set storage.PreferencePolicy) {
 	if _, err := r.Cookie(i18n.PickCookieName); err != nil {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: i18n.PickCookieName, Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode})
+	if _, locked := set.Locked[i18n.SettingKey]; locked {
+		return
+	}
 	cookie, err := r.Cookie(i18n.CookieName)
 	if err != nil {
 		return
@@ -130,45 +145,52 @@ func (h *Handler) useSavedRegionalForBackground() {
 		if h.db == nil {
 			return "", "", "", false
 		}
-		prefs := h.savedRegionalPrefs(ctx, userID)
+		prefs := h.regionalPrefs(ctx, userID, h.preferencePolicy(ctx, userID))
 		return prefs.language, prefs.dateFormat, prefs.timeFormat, true
 	})
 }
 
-func (h *Handler) savedRegionalPrefs(ctx context.Context, userID string) regionalPrefs {
+// regionalPrefs are userID's regional settings with what set, their
+// policies, sets for them: a default where they haven't chosen, and a
+// locked value always.
+func (h *Handler) regionalPrefs(ctx context.Context, userID string, set storage.PreferencePolicy) regionalPrefs {
+	stored := h.savedRegionalSettings(ctx, userID)
+	settings := maps.Clone(stored)
+	storage.ApplyPreferencePolicy(settings, stored, set)
+	return regionalPrefsFrom(settings)
+}
+
+// savedRegionalSettings are userID's regional settings as saved, with the
+// list of preferences they chose.
+func (h *Handler) savedRegionalSettings(ctx context.Context, userID string) map[string]string {
 	if cached, ok := savedRegional.Load(userID); ok {
-		return cached.(regionalPrefs)
+		return cached.(map[string]string)
 	}
-	var prefs regionalPrefs
+	saved := map[string]string{}
 	if err := h.withSettingsDB(ctx, userID, func(db *storage.DB) error {
 		settings := db.GetUISettings(ctx, userID)
-		prefs = regionalPrefsFrom(settings)
+		for _, key := range slices.Concat(regionalSettingKeys, []string{storage.ChosenPreferencesKey}) {
+			if value := settings[key]; value != "" {
+				saved[key] = value
+			}
+		}
 		return nil
 	}); err != nil {
 		// Try again on the next request rather than caching a guess.
-		return regionalPrefs{}
+		return map[string]string{}
 	}
-	savedRegional.Store(userID, prefs)
-	return prefs
+	savedRegional.Store(userID, saved)
+	return saved
 }
 
-// rememberSavedRegional updates the cache after settings are saved. A save
-// without any regional key leaves the cached choices alone; a partial one
-// starts over from the stored settings.
+// rememberSavedRegional drops the cached settings after a save that
+// changes any regional one, so the next request reads them again.
 func rememberSavedRegional(userID string, updates map[string]string) {
-	present := 0
 	for _, key := range regionalSettingKeys {
 		if _, ok := updates[key]; ok {
-			present++
+			savedRegional.Delete(userID)
+			return
 		}
-	}
-	switch present {
-	case 0:
-		return
-	case len(regionalSettingKeys):
-		savedRegional.Store(userID, regionalPrefsFrom(updates))
-	default:
-		savedRegional.Delete(userID)
 	}
 }
 

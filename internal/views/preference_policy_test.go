@@ -83,3 +83,33 @@ func TestAppearanceShowsLockedModeAndStyle(t *testing.T) {
 		t.Fatalf("style locked, building a theme = %q", build)
 	}
 }
+
+// A locked regional preference's dropdown is turned off, with the note,
+// and the others stay as they are.
+func TestRegionalShowsLockedPreferences(t *testing.T) {
+	ctx := ContextWithLockedPreferences(context.Background(), func() map[string]string { return map[string]string{"language": "es", "week_start": "sunday"} })
+	var out bytes.Buffer
+	if err := SettingsRegionalTab(map[string]string{"language": "es", "week_start": "sunday"}).Render(ctx, &out); err != nil {
+		t.Fatal(err)
+	}
+	html := out.String()
+	// The button whose hidden input carries attribute.
+	trigger := func(attribute string) string {
+		at := strings.Index(html, attribute)
+		if at < 0 {
+			return ""
+		}
+		start := strings.LastIndex(html[:at], "<button")
+		return html[start : start+strings.Index(html[start:], ">")+1]
+	}
+	for attribute, note := range map[string]string{"data-language-input": "language-locked", "data-week-start-input": "week-start-locked"} {
+		if button := trigger(attribute); !disabledAttribute.MatchString(button) || !strings.Contains(button, `aria-describedby="`+note+`"`) || !strings.Contains(html, `id="`+note+`"`) {
+			t.Fatalf("locked, %s = %q", attribute, button)
+		}
+	}
+	for _, attribute := range []string{"data-date-format-input", "data-time-format-input"} {
+		if button := trigger(attribute); button == "" || disabledAttribute.MatchString(button) {
+			t.Fatalf("unlocked, %s = %q", attribute, button)
+		}
+	}
+}

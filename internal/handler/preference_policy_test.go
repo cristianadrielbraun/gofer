@@ -9,6 +9,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/directory"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -93,5 +94,75 @@ func TestSavingALockedPreferenceKeepsItLocked(t *testing.T) {
 	}
 	if settings["compose_format"] != "plain" || settings["group_conversations"] != "true" || storage.PreferenceChosen(settings, "group_conversations") {
 		t.Fatalf("saved = %v", settings)
+	}
+}
+
+// setDefaultPreference sets one of the Default policy's preferences in db,
+// the central database, locked or not.
+func setDefaultPreference(t *testing.T, db *storage.DB, key, value string, locked bool) {
+	t.Helper()
+	for _, statement := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT OR IGNORE INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES (?, 'Default', 'default', 1, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, []any{policy.DefaultID}},
+		{`INSERT INTO policy_values (policy_id, setting_key, value_json, locked, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT DO UPDATE SET value_json = excluded.value_json, locked = excluded.locked`, []any{policy.DefaultID, key, value, locked}},
+		{`INSERT INTO admin_revisions (name, revision) VALUES (?, 1) ON CONFLICT(name) DO UPDATE SET revision = revision + 1`, []any{directory.RevisionPolicy}},
+	} {
+		if _, err := db.Write().Exec(statement.query, statement.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Pages are in the policies' language until people choose their own, and
+// in a locked one whatever they chose; a language picked before signing in
+// isn't saved over a lock.
+func TestPagesFollowThePoliciesLanguage(t *testing.T) {
+	h := localeTestHandler(t)
+	setDefaultPreference(t, h.db, policy.Language.Key, `"es"`, false)
+	if got := requestLocale(h, true, "en-US", ""); got != "es" {
+		t.Fatalf("with a Spanish default = %q", got)
+	}
+	if err := h.db.MergeUISettings(t.Context(), "locale-user", map[string]string{i18n.SettingKey: "en"}); err != nil {
+		t.Fatal(err)
+	}
+	forgetSavedRegional("locale-user")
+	if got := requestLocale(h, true, "es-AR", ""); got != i18n.English {
+		t.Fatalf("having chosen English = %q", got)
+	}
+	setDefaultPreference(t, h.db, policy.Language.Key, `"de"`, true)
+	if got := requestLocale(h, true, "en-US", ""); got != "de" {
+		t.Fatalf("with German locked = %q", got)
+	}
+	picked := httptest.NewRequest(http.MethodGet, "/", nil)
+	picked.AddCookie(&http.Cookie{Name: i18n.PickCookieName, Value: "1"})
+	picked.AddCookie(&http.Cookie{Name: i18n.CookieName, Value: "es"})
+	picked = picked.WithContext(auth.ContextWithUser(picked.Context(), &auth.User{ID: "locale-user"}))
+	h.LocaleMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(httptest.NewRecorder(), picked)
+	if saved := h.db.GetUISettings(t.Context(), "locale-user")[i18n.SettingKey]; saved != "en" {
+		t.Fatalf("picking Spanish over a lock saved %q", saved)
+	}
+	setDefaultPreference(t, h.db, policy.Language.Key, `"de"`, false)
+	if got := requestLocale(h, true, "en-US", ""); got != i18n.English {
+		t.Fatalf("unlocked, having chosen English = %q", got)
+	}
+}
+
+// The console names a regional preference's choices as Settings does.
+func TestRegionalChoicesAreNamedAsInSettings(t *testing.T) {
+	_, _, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	dialog := getSecuritySettingsPath(t, stack, views.AdminPolicySettingPath(policy.Language.Key), sessionCookie).Body.String()
+	for _, want := range []string{"Español", "Deutsch", `value="&#34;auto&#34;"`, "data-admin-policy-lock"} {
+		if !strings.Contains(dialog, want) {
+			t.Fatalf("the language dialog lacks %s: %q", want, dialog)
+		}
+	}
+	area := getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabRegional), sessionCookie).Body.String()
+	for _, key := range []string{policy.Language.Key, policy.DateFormat.Key, policy.TimeFormat.Key, policy.WeekStart.Key} {
+		policyRow(t, area, key)
+	}
+	if !strings.Contains(policyRow(t, area, policy.WeekStart.Key), "Monday") {
+		t.Fatalf("the week start row = %q", policyRow(t, area, policy.WeekStart.Key))
 	}
 }

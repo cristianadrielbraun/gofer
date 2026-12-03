@@ -61,6 +61,10 @@ var adminPolicyChoices = map[string][]adminChoice{
 		{`"minimal"`, "settings.appearance.minimal", "settings.appearance.minimal_description"},
 		{`"express"`, "settings.appearance.express", "settings.appearance.express_description"},
 	},
+	policy.Language.Key:        adminRegionalChoices(policy.Language),
+	policy.DateFormat.Key:      adminRegionalChoices(policy.DateFormat),
+	policy.TimeFormat.Key:      adminRegionalChoices(policy.TimeFormat),
+	policy.WeekStart.Key:       adminRegionalChoices(policy.WeekStart),
 	policy.MailImport.Key:      adminAllowedChoices,
 	policy.ProfileTransfer.Key: adminAllowedChoices,
 }
@@ -129,11 +133,38 @@ func adminLengthChoices(setting *policy.Setting) []adminChoice {
 	return choices
 }
 
+// adminRegionalChoices are a regional preference's choices, which Settings
+// names: their labels are written as people see them there, with
+// adminChoiceText.
+func adminRegionalChoices(setting *policy.Setting) []adminChoice {
+	choices := make([]adminChoice, 0, len(setting.Options))
+	for _, option := range setting.Options {
+		raw, err := setting.Encode(option)
+		if err != nil {
+			panic(fmt.Sprintf("handler: %s's choice %q doesn't encode: %v", setting.Key, option, err))
+		}
+		choices = append(choices, adminChoice{value: string(raw)})
+	}
+	return choices
+}
+
+// adminChoiceText is what a choice of the setting with key is called: a
+// regional preference's as Settings names it, else its label.
+func adminChoiceText(ctx context.Context, key string, choice adminChoice) string {
+	if setting, ok := policy.Lookup(key); ok && setting.Category == policy.CategoryRegional {
+		var value string
+		if err := json.Unmarshal([]byte(choice.value), &value); err == nil {
+			return views.RegionalChoiceLabel(ctx, setting.Preference, value)
+		}
+	}
+	return i18n.T(ctx, choice.label)
+}
+
 // adminPolicyChoiceViews are setting's choices as a dialog shows them.
 func adminPolicyChoiceViews(ctx context.Context, setting *policy.Setting) []views.AdminPolicyChoice {
 	var choices []views.AdminPolicyChoice
 	for _, choice := range adminPolicyChoices[setting.Key] {
-		shown := views.AdminPolicyChoice{Value: choice.value, Label: i18n.T(ctx, choice.label)}
+		shown := views.AdminPolicyChoice{Value: choice.value, Label: adminChoiceText(ctx, setting.Key, choice)}
 		if choice.detail != "" {
 			shown.Detail = i18n.T(ctx, choice.detail)
 		}
@@ -636,7 +667,7 @@ func adminWithCurrentChoice(choices []views.AdminPolicyChoice, current, label st
 func adminPolicyChoiceLabel(ctx context.Context, key string, raw json.RawMessage) string {
 	for _, choice := range adminPolicyChoices[key] {
 		if strings.TrimSpace(string(raw)) == choice.value {
-			return i18n.T(ctx, choice.label)
+			return adminChoiceText(ctx, key, choice)
 		}
 	}
 	return string(raw)

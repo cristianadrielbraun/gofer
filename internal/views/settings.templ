@@ -865,10 +865,11 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.language.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.language.description") }</p>
+					@preferenceLockedNote(i18n.SettingKey, "language-locked")
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-language-picker>
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.SettingKey, Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"data-language-input": ""}}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.SettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.SettingKey), DescribedBy: preferenceNoteID(ctx, i18n.SettingKey, "language-locked"), Attributes: templ.Attributes{"data-language-input": ""}}) {
 							@selectbox.Value() {
 								{ languageSettingLabel(ctx, uiSettingGet(uiSettings, i18n.SettingKey, "auto")) }
 							}
@@ -890,10 +891,11 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.date_format.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.date_format.description") }</p>
+					@preferenceLockedNote(i18n.DateFormatSettingKey, "date-format-locked")
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-date-format-picker>
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.DateFormatSettingKey, Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"data-date-format-input": ""}}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.DateFormatSettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.DateFormatSettingKey), DescribedBy: preferenceNoteID(ctx, i18n.DateFormatSettingKey, "date-format-locked"), Attributes: templ.Attributes{"data-date-format-input": ""}}) {
 							@selectbox.Value() {
 								{ dateFormatLabel(ctx, dateFormatSetting(uiSettings)) }
 							}
@@ -912,10 +914,11 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.time_format.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.time_format.description") }</p>
+					@preferenceLockedNote(i18n.TimeFormatSettingKey, "time-format-locked")
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-time-format-picker>
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.TimeFormatSettingKey, Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"data-time-format-input": ""}}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.TimeFormatSettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.TimeFormatSettingKey), DescribedBy: preferenceNoteID(ctx, i18n.TimeFormatSettingKey, "time-format-locked"), Attributes: templ.Attributes{"data-time-format-input": ""}}) {
 							@selectbox.Value() {
 								{ timeFormatLabel(ctx, timeFormatSetting(uiSettings)) }
 							}
@@ -934,11 +937,12 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.week_start.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.week_start.description") }</p>
+					@preferenceLockedNote(i18n.WeekStartSettingKey, "week-start-locked")
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-week-start-picker>
 					{{ weekStart := i18n.ParseWeekStart(uiSettingGet(uiSettings, i18n.WeekStartSettingKey, "")) }}
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.WeekStartSettingKey, Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"data-week-start-input": ""}}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.WeekStartSettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.WeekStartSettingKey), DescribedBy: preferenceNoteID(ctx, i18n.WeekStartSettingKey, "week-start-locked"), Attributes: templ.Attributes{"data-week-start-input": ""}}) {
 							@selectbox.Value() {
 								{ weekStartLabel(ctx, weekStart) }
 							}

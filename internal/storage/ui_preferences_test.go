@@ -111,3 +111,27 @@ func TestSavingEverySettingKeepsPreferencesUnchosen(t *testing.T) {
 		t.Fatal("without locks, locked preferences are listed")
 	}
 }
+
+// A regional preference left out of people's settings is Gofer's own
+// value, and so is one saved as Automatic or Monday: neither is a choice a
+// policy's default would lose to.
+func TestRegionalBuiltinsAreNotChoices(t *testing.T) {
+	for _, stored := range []map[string]string{
+		{},
+		{"language": "auto", "date_format": "auto", "time_format": "auto", "week_start": "monday"},
+	} {
+		for _, key := range []string{"language", "date_format", "time_format", "week_start"} {
+			if PreferenceChosen(stored, key) {
+				t.Errorf("%s in %v counts as chosen", key, stored)
+			}
+		}
+	}
+	if !PreferenceChosen(map[string]string{"week_start": "sunday"}, "week_start") {
+		t.Error("Sunday doesn't count as chosen")
+	}
+	updates := map[string]string{"language": "auto", "week_start": "monday", "date_format": "dd/mm/yyyy"}
+	keepPreferenceChanges(context.Background(), updates, map[string]string{}, map[string]string{})
+	if len(updates) != 1 || updates["date_format"] != "dd/mm/yyyy" {
+		t.Fatalf("kept = %v", updates)
+	}
+}
