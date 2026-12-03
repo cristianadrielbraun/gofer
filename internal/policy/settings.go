@@ -204,3 +204,26 @@ var MailAllowedProviders = StringList(Spec{
 	}
 	return "", errors.New("not Gmail or Outlook")
 }, 2)
+
+// MailExport lets people export their mail from Settings. Turned off, it
+// pauses their running exports and keeps the finished ones, which can't be
+// downloaded until it's allowed again. Saving one message as a file isn't
+// an export.
+var MailExport = Bool(Spec{
+	Key: "data.mail_export", Category: CategoryData, Kind: KindCapability,
+	Label: "admin.policy.setting.mail_export", Help: "admin.policy.setting.mail_export.help",
+}, true)
+
+// MailImport lets people import mail from files in Settings. Turned off, it
+// pauses their running imports.
+var MailImport = Bool(Spec{
+	Key: "data.mail_import", Category: CategoryData, Kind: KindCapability,
+	Label: "admin.policy.setting.mail_import", Help: "admin.policy.setting.mail_import.help",
+}, true)
+
+// ProfileTransfer lets people export their profile, and import one, in
+// Settings.
+var ProfileTransfer = Bool(Spec{
+	Key: "data.profile_transfer", Category: CategoryData, Kind: KindCapability,
+	Label: "admin.policy.setting.profile_transfer", Help: "admin.policy.setting.profile_transfer.help",
+}, true)

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
@@ -64,12 +65,13 @@ func (h *Handler) mailExportJobViews(ctx context.Context, owner string) ([]views
 		return nil, err
 	}
 	result := make([]views.MailExportJob, 0, len(jobs))
+	notAllowed := len(jobs) > 0 && h.dataTransferNotAllowed(ctx, owner, policy.MailExport)
 	for _, job := range jobs {
 		processed, total := job.totals()
 		view := views.MailExportJob{
 			ID: job.ID, Account: job.AccountEmail, State: job.State, Error: job.Error,
 			Processed: processed, Total: total, Exported: job.written(), Failed: job.Failed, NotSaved: job.NotSaved,
-			SavedOnly: job.LocalOnly, Started: i18n.Dates(ctx).ShortDateTime(job.CreatedAt.Local()),
+			SavedOnly: job.LocalOnly, Started: i18n.Dates(ctx).ShortDateTime(job.CreatedAt.Local()), NotAllowed: notAllowed,
 		}
 		if job.State == mailJobRunning && h.mailExports.isWaiting(job.ID) {
 			view.Waiting = true
@@ -107,7 +109,7 @@ func (h *Handler) renderMailExportJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleMailExports(w http.ResponseWriter, r *http.Request) {
-	if !h.mailExportsAvailable(w, r) {
+	if !h.mailExportsAvailable(w, r) || h.dataTransferRefused(w, r, policy.MailExport, refuseDataTransferDialog(w, r)) {
 		return
 	}
 	h.renderMailExportPanel(w, r, "")
@@ -121,7 +123,7 @@ func (h *Handler) handleMailExportJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleNewMailExport(w http.ResponseWriter, r *http.Request) {
-	if !h.mailExportsAvailable(w, r) {
+	if !h.mailExportsAvailable(w, r) || h.dataTransferRefused(w, r, policy.MailExport, refuseDataTransferDialog(w, r)) {
 		return
 	}
 	ctx, owner := r.Context(), h.userID(r.Context())
@@ -144,7 +146,7 @@ func (h *Handler) handleNewMailExport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleStartMailExport(w http.ResponseWriter, r *http.Request) {
-	if !h.mailExportsAvailable(w, r) {
+	if !h.mailExportsAvailable(w, r) || h.dataTransferRefused(w, r, policy.MailExport, refuseDataTransferDialog(w, r)) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
@@ -176,7 +178,13 @@ func (h *Handler) handleCancelMailExport(w http.ResponseWriter, r *http.Request)
 	h.changeMailExport(w, r, h.mailExports.cancelJob)
 }
 
+// handleResumeMailExport continues a paused export. While exporting isn't
+// allowed, the export stays paused, and the list shows it without a way to
+// continue.
 func (h *Handler) handleResumeMailExport(w http.ResponseWriter, r *http.Request) {
+	if !h.mailExportsAvailable(w, r) || h.dataTransferRefused(w, r, policy.MailExport, func(string) { h.renderMailExportJobs(w, r) }) {
+		return
+	}
 	h.changeMailExport(w, r, h.mailExports.resume)
 }
 
@@ -198,7 +206,7 @@ func (h *Handler) changeMailExport(w http.ResponseWriter, r *http.Request, chang
 }
 
 func (h *Handler) handleDownloadMailExport(w http.ResponseWriter, r *http.Request) {
-	if !h.mailExportsAvailable(w, r) {
+	if !h.mailExportsAvailable(w, r) || h.dataTransferRefused(w, r, policy.MailExport, refuseDataTransferRequest(w)) {
 		return
 	}
 	job, err := h.mailExports.loadOwned(h.userID(r.Context()), r.PathValue("id"))

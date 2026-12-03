@@ -44,6 +44,15 @@ var adminPolicyChoices = map[string][]adminChoice{
 	policy.SessionLifetime.Key:       adminLengthChoices(policy.SessionLifetime),
 	policy.PasswordMinimumLength.Key: adminPasswordLengthChoices(15, 16, 20, 24, 32, 64),
 	policy.MailMaxAccounts.Key:       adminAccountLimitChoices(0, 1, 2, 3, 5, 10, 20, 50),
+	policy.MailExport.Key:            adminAllowedChoices,
+	policy.MailImport.Key:            adminAllowedChoices,
+	policy.ProfileTransfer.Key:       adminAllowedChoices,
+}
+
+// adminAllowedChoices are a setting that allows something or doesn't.
+var adminAllowedChoices = []adminChoice{
+	{"true", "admin.policies.allowed", ""},
+	{"false", "admin.policies.not_allowed", ""},
 }
 
 // adminAccountLimitChoices are the most accounts offered, 0 for no limit,

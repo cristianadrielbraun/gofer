@@ -66,6 +66,9 @@ type MailImportJob struct {
 	Failed     int
 	Started    string
 	Skipped    []string
+	// NotAllowed is set while the person's policies don't allow importing
+	// mail: an upload can't be reviewed, nor a paused import continue.
+	NotAllowed bool
 }
 
 templ MailImportUploadForm(message string) {
@@ -232,14 +235,18 @@ templ mailImportJobRow(job MailImportJob) {
 			<span class="flex shrink-0 flex-wrap gap-2">
 				switch job.State {
 					case "review":
-						@dialog.Trigger(dialog.TriggerProps{For: "mail-import-dialog"}) {
-							<button type="button" class={ profilePrimaryButtonClass } hx-get={ "/api/mail/imports/" + job.ID + "/review" } hx-target="#mail-import-dialog-body" hx-swap="innerHTML">{ i18n.T(ctx, "transfer.review") }</button>
+						if !job.NotAllowed {
+							@dialog.Trigger(dialog.TriggerProps{For: "mail-import-dialog"}) {
+								<button type="button" class={ profilePrimaryButtonClass } hx-get={ "/api/mail/imports/" + job.ID + "/review" } hx-target="#mail-import-dialog-body" hx-swap="innerHTML">{ i18n.T(ctx, "transfer.review") }</button>
+							}
 						}
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/imports/" + job.ID + "/delete" } hx-target="#mail-import-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "transfer.delete") }</button>
 					case "running":
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/imports/" + job.ID + "/cancel" } hx-target="#mail-import-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "common.cancel") }</button>
 					case "paused":
-						<button type="button" class={ profilePrimaryButtonClass } hx-post={ "/api/mail/imports/" + job.ID + "/resume" } hx-target="#mail-import-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "common.continue") }</button>
+						if !job.NotAllowed {
+							<button type="button" class={ profilePrimaryButtonClass } hx-post={ "/api/mail/imports/" + job.ID + "/resume" } hx-target="#mail-import-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "common.continue") }</button>
+						}
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/imports/" + job.ID + "/delete" } hx-target="#mail-import-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "transfer.delete") }</button>
 					default:
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/imports/" + job.ID + "/delete" } hx-target="#mail-import-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "transfer.remove") }</button>

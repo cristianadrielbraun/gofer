@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
@@ -37,12 +38,13 @@ func (h *Handler) mailImportJobViews(ctx context.Context, owner string) ([]views
 		return nil, err
 	}
 	result := make([]views.MailImportJob, 0, len(jobs))
+	notAllowed := len(jobs) > 0 && h.dataTransferNotAllowed(ctx, owner, policy.MailImport)
 	for _, job := range jobs {
 		processed, total, imported, duplicates, failed := job.totals()
 		view := views.MailImportJob{
 			ID: job.ID, Title: mailImportTitle(job), Account: job.AccountEmail, State: job.State, Error: job.Error,
 			Processed: processed, Total: total, Imported: imported, Duplicates: duplicates, Failed: failed,
-			Started: i18n.Dates(ctx).ShortDateTime(job.CreatedAt.Local()),
+			Started: i18n.Dates(ctx).ShortDateTime(job.CreatedAt.Local()), NotAllowed: notAllowed,
 		}
 		if job.State == mailJobRunning && h.mailImports.isWaiting(job.ID) {
 			view.Waiting = true
@@ -86,7 +88,7 @@ func (h *Handler) renderMailImportJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleMailImports(w http.ResponseWriter, r *http.Request) {
-	if !h.mailImportsAvailable(w, r) {
+	if !h.mailImportsAvailable(w, r) || h.dataTransferRefused(w, r, policy.MailImport, refuseDataTransferDialog(w, r)) {
 		return
 	}
 	h.renderMailImportPanel(w, r, "")
@@ -105,7 +107,9 @@ func renderMailImportUploadError(w http.ResponseWriter, r *http.Request, message
 }
 
 func (h *Handler) handleUploadMailImport(w http.ResponseWriter, r *http.Request) {
-	if !h.mailImportsAvailable(w, r) {
+	// Checked before the files are read, so a refused upload doesn't wait
+	// for them.
+	if !h.mailImportsAvailable(w, r) || h.dataTransferRefused(w, r, policy.MailImport, refuseDataTransferDialog(w, r)) {
 		return
 	}
 	reader, err := r.MultipartReader()
@@ -186,7 +190,7 @@ func (h *Handler) renderMailImportReview(w http.ResponseWriter, r *http.Request,
 }
 
 func (h *Handler) handleReviewMailImport(w http.ResponseWriter, r *http.Request) {
-	if !h.mailImportsAvailable(w, r) {
+	if !h.mailImportsAvailable(w, r) || h.dataTransferRefused(w, r, policy.MailImport, refuseDataTransferDialog(w, r)) {
 		return
 	}
 	job, err := h.mailImports.loadOwned(h.userID(r.Context()), r.PathValue("id"))
@@ -198,7 +202,7 @@ func (h *Handler) handleReviewMailImport(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) handleStartMailImport(w http.ResponseWriter, r *http.Request) {
-	if !h.mailImportsAvailable(w, r) {
+	if !h.mailImportsAvailable(w, r) || h.dataTransferRefused(w, r, policy.MailImport, refuseDataTransferDialog(w, r)) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
@@ -244,7 +248,13 @@ func (h *Handler) handleCancelMailImport(w http.ResponseWriter, r *http.Request)
 	h.changeMailImport(w, r, h.mailImports.cancelJob)
 }
 
+// handleResumeMailImport continues a paused import. While importing isn't
+// allowed, the import stays paused, and the list shows it without a way to
+// continue.
 func (h *Handler) handleResumeMailImport(w http.ResponseWriter, r *http.Request) {
+	if !h.mailImportsAvailable(w, r) || h.dataTransferRefused(w, r, policy.MailImport, func(string) { h.renderMailImportJobs(w, r) }) {
+		return
+	}
 	h.changeMailImport(w, r, h.mailImports.resume)
 }
 

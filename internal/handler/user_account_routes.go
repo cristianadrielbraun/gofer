@@ -100,8 +100,11 @@ func (h *Handler) handleUserSyncSettingsView(w http.ResponseWriter, r *http.Requ
 		default:
 			page = views.SettingsLayout(display, syncSettings, tab, settings, signatures)
 		}
-		if tab == "accounts" {
+		switch tab {
+		case "accounts":
 			page = views.WithAccountAdding(page, h.accountAdding(ctx, userID, display))
+		case "export-import":
+			page = views.WithDataTransfersOff(page, h.dataTransfersOff(ctx, userID))
 		}
 		return page, nil
 	})

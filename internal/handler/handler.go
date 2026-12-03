@@ -3905,8 +3905,11 @@ func (h *Handler) handleSettingsTab(w http.ResponseWriter, r *http.Request) {
 	syncSettings := h.buildSyncSettings(ctx, accounts)
 	uiSettings := h.db.GetUISettings(ctx, h.userID(ctx))
 	signatureData := h.buildAccountSignatureData(ctx, accounts)
-	if tab == "accounts" {
+	switch tab {
+	case "accounts":
 		ctx = views.ContextWithAccountAdding(ctx, h.accountAdding(ctx, h.userID(ctx), displayAccounts))
+	case "export-import":
+		ctx = views.ContextWithDataTransfersOff(ctx, h.dataTransfersOff(ctx, h.userID(ctx)))
 	}
 
 	if r.Header.Get("HX-Request") == "true" {

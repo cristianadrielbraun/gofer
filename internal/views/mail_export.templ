@@ -52,6 +52,10 @@ type MailExportJob struct {
 	Waiting bool
 	Started string
 	Skipped []string
+	// NotAllowed is set while the person's policies don't allow exporting
+	// mail: a paused export can't continue, nor a finished one be
+	// downloaded.
+	NotAllowed bool
 }
 
 type MailExportPanelData struct {
@@ -217,13 +221,17 @@ templ mailExportJobRow(job MailExportJob) {
 					case "running":
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/cancel" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "common.cancel") }</button>
 					case "paused":
-						<button type="button" class={ profilePrimaryButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/resume" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "common.continue") }</button>
+						if !job.NotAllowed {
+							<button type="button" class={ profilePrimaryButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/resume" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "common.continue") }</button>
+						}
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/delete" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "transfer.delete") }</button>
 					case "done":
-						<a href={ templ.SafeURL("/api/mail/exports/" + job.ID + "/download") } class={ profilePrimaryButtonClass } download data-mail-export-download>
-							@icon.Download(icon.Props{Class: "size-3.5"})
-							{ i18n.T(ctx, "mail.actions.download") }
-						</a>
+						if !job.NotAllowed {
+							<a href={ templ.SafeURL("/api/mail/exports/" + job.ID + "/download") } class={ profilePrimaryButtonClass } download data-mail-export-download>
+								@icon.Download(icon.Props{Class: "size-3.5"})
+								{ i18n.T(ctx, "mail.actions.download") }
+							</a>
+						}
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/delete" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "transfer.delete") }</button>
 					default:
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/delete" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "transfer.delete") }</button>

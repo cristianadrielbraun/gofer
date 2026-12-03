@@ -27,6 +27,7 @@ var adminPolicyTabs = []struct {
 }{
 	{views.AdminPolicyTabSignIn, policy.CategorySignIn, "admin.policies.category.sign_in"},
 	{views.AdminPolicyTabMail, policy.CategoryMail, "admin.policies.category.mail"},
+	{views.AdminPolicyTabData, policy.CategoryData, "admin.policies.category.data"},
 	{views.AdminPolicyTabActivity, policy.CategoryActivity, "admin.policies.category.activity"},
 }
 
@@ -46,18 +47,34 @@ var adminPolicySettings = map[string]string{
 	policy.MailAllowedProviders.Key:  views.AdminPolicyDialogList,
 	policy.MailAccountTypes.Key:      views.AdminPolicyDialogOptions,
 	policy.MailMaxAccounts.Key:       views.AdminPolicyDialogChoice,
+	policy.MailExport.Key:            views.AdminPolicyDialogChoice,
+	policy.MailImport.Key:            views.AdminPolicyDialogChoice,
+	policy.ProfileTransfer.Key:       views.AdminPolicyDialogChoice,
 }
 
 func (h *Handler) registerAdminPolicyRoutes(adminRoute func(string, http.HandlerFunc)) {
 	adminRoute("GET "+views.AdminDefaultPolicyPath, h.handleDefaultPolicy(views.AdminPolicyTabSignIn))
-	for _, tab := range []string{views.AdminPolicyTabMail, views.AdminPolicyTabActivity} {
-		adminRoute("GET "+views.AdminDefaultPolicyTabPath(tab), h.handleDefaultPolicy(tab))
+	for _, tab := range adminPolicyTabs {
+		if tab.tab != views.AdminPolicyTabSignIn {
+			adminRoute("GET "+views.AdminDefaultPolicyTabPath(tab.tab), h.handleDefaultPolicy(tab.tab))
+		}
 	}
 	adminRoute("GET "+views.AdminDefaultPolicyPath+"/settings/{key}", h.handleDefaultPolicySettingDialog)
 	adminRoute("POST "+views.AdminDefaultPolicyPath+"/settings/{key}", h.handleSetDefaultPolicySetting)
 	// The Sign-in page's control moved here.
 	adminRoute("GET /admin/security/sign-in", redirectAdminPage(views.AdminDefaultPolicyPath))
 	adminRoute("GET /admin/security/sign-in/two-factor", redirectAdminPage(views.AdminPolicySettingPath(policy.MFARequired.Key)))
+}
+
+// adminPolicySettingsTab reports whether tab is one of the tabs of
+// settings that has an address of its own: all but the first.
+func adminPolicySettingsTab(tab string) bool {
+	for _, candidate := range adminPolicyTabs {
+		if candidate.tab == tab {
+			return tab != views.AdminPolicyTabSignIn
+		}
+	}
+	return false
 }
 
 // adminPolicyTabOf is the tab a setting is on.
@@ -599,7 +616,10 @@ func adminPolicyAddress(path string) bool {
 			return false
 		}
 		switch tab {
-		case "", views.AdminPolicyTabMail, views.AdminNamedPolicyTabAssigned, views.AdminNamedPolicyTabDetails, "assign", "delete":
+		case "", views.AdminNamedPolicyTabAssigned, views.AdminNamedPolicyTabDetails, "assign", "delete":
+			return true
+		}
+		if adminPolicySettingsTab(tab) {
 			return true
 		}
 		key, ok := strings.CutPrefix(tab, "settings/")
@@ -613,7 +633,7 @@ func adminPolicyAddress(path string) bool {
 	if !ok {
 		return false
 	}
-	if rest == views.AdminPolicyTabMail || rest == views.AdminPolicyTabActivity {
+	if adminPolicySettingsTab(rest) {
 		return true
 	}
 	key, ok := strings.CutPrefix(rest, "settings/")
