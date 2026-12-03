@@ -1098,8 +1098,6 @@
   "admin.sign_in.two_factor.everyone": "所有人",
   "admin.sign_in.two_factor.off_detail": "在“用户”页面中被单独要求的人仍保留该要求。任何人的身份验证器应用和登录会话都不会改变。",
   "admin.sign_in.two_factor.on_detail": "每次登录都将需要身份验证器应用的验证码。不会有人被锁在外面：没有该应用的人将在下次登录时设置。",
-  "admin.sign_in.two_factor.people.one": "{count} 人",
-  "admin.sign_in.two_factor.people.other": "{count} 人",
   "admin.sign_in.two_factor.preview_all_ready": "所有人都已有身份验证器应用。",
   "admin.sign_in.two_factor.preview_more.one": "另有 {count} 人",
   "admin.sign_in.two_factor.preview_more.other": "另有 {count} 人",

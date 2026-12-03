@@ -1098,8 +1098,6 @@
   "admin.sign_in.two_factor.everyone": "Toată lumea",
   "admin.sign_in.two_factor.off_detail": "Utilizatorii pentru care cerința este impusă în pagina Utilizatori o păstrează. Aplicațiile de autentificare și sesiunile rămân active.",
   "admin.sign_in.two_factor.on_detail": "La fiecare conectare se va cere codul din aplicația de autentificare. Cine nu are aplicația o configurează la următoarea conectare, ca să poată intra în cont.",
-  "admin.sign_in.two_factor.people.one": "{count} persoană",
-  "admin.sign_in.two_factor.people.other": "Persoane: {count}",
   "admin.sign_in.two_factor.preview_all_ready": "Toți utilizatorii au deja o aplicație de autentificare.",
   "admin.sign_in.two_factor.preview_more.one": "și încă {count} persoană",
   "admin.sign_in.two_factor.preview_more.other": "și alte persoane ({count})",

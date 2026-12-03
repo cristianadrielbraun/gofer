@@ -1098,8 +1098,6 @@
   "admin.sign_in.two_factor.everyone": "Everyone",
   "admin.sign_in.two_factor.off_detail": "People it's required of on the Users page keep their requirement. Nobody's authenticator app or sessions change.",
   "admin.sign_in.two_factor.on_detail": "Every sign-in will ask for the authenticator app code. Nobody is locked out: whoever doesn't have the app sets it up the next time they sign in.",
-  "admin.sign_in.two_factor.people.one": "{count} person",
-  "admin.sign_in.two_factor.people.other": "{count} people",
   "admin.sign_in.two_factor.preview_all_ready": "Everyone already has an authenticator app.",
   "admin.sign_in.two_factor.preview_more.one": "and {count} more",
   "admin.sign_in.two_factor.preview_more.other": "and {count} more",

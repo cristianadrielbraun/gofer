@@ -40,13 +40,16 @@ func TestPoliciesPageRequiresTwoFactorOfEveryoneAfterAPreview(t *testing.T) {
 	body := page.Body.String()
 	for _, want := range []string{
 		`data-admin-policy-setting="auth.mfa_required"`, "Two-factor sign-in", ">Administrators<",
-		`href="/admin/users?attention=mfa_setup"`, "2 people", `data-admin-policy-confirm="true false" data-admin-policy-confirm-path="` + twoFactorSettingPath + `"`,
+		`data-admin-policy-confirm="true false" data-admin-policy-confirm-path="` + twoFactorSettingPath + `"`,
 		`href="/admin/policies/default"`, ">Security<", `href="/admin/policies/default/accounts"`, ">Accounts<",
 		`href="/admin/policies" data-admin-navigation-link`, `data-admin-policy-back`,
 	} {
 		if page.Code != http.StatusOK || !strings.Contains(body, want) {
 			t.Fatalf("Default policy = %d, missing %q: %q", page.Code, want, body)
 		}
+	}
+	if strings.Contains(body, `href="/admin/users?attention=mfa_setup"`) || strings.Contains(body, "2 people") {
+		t.Fatalf("the two-factor row counts people without an authenticator app: %q", body)
 	}
 	if strings.Contains(body, "data-admin-policy-source") || strings.Contains(body, "Set on the Default policy") || strings.Contains(body, "Built-in default") {
 		t.Fatalf("Default policy rows say where values come from: %q", body)

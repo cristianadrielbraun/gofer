@@ -1098,8 +1098,6 @@
   "admin.sign_in.two_factor.everyone": "Todos",
   "admin.sign_in.two_factor.off_detail": "A quienes se les exige en la página de Usuarios se les sigue exigiendo. No cambia la app de autenticación ni las sesiones de nadie.",
   "admin.sign_in.two_factor.on_detail": "Cada inicio de sesión pedirá el código de la app de autenticación. Nadie queda bloqueado: quien no tenga la app la configurará la próxima vez que inicie sesión.",
-  "admin.sign_in.two_factor.people.one": "{count} persona",
-  "admin.sign_in.two_factor.people.other": "{count} personas",
   "admin.sign_in.two_factor.preview_all_ready": "Todos tienen ya una app de autenticación.",
   "admin.sign_in.two_factor.preview_more.one": "y {count} más",
   "admin.sign_in.two_factor.preview_more.other": "y {count} más",

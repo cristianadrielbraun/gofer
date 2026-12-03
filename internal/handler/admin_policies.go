@@ -285,10 +285,9 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 		if resolved.Value == true {
 			row.Value = i18n.T(ctx, "admin.sign_in.two_factor.everyone")
 		}
-		if preview.WithoutAppTotal > 0 {
-			row.Note = i18n.N(ctx, "admin.sign_in.two_factor.people", preview.WithoutAppTotal, "count", i18n.Number(ctx, preview.WithoutAppTotal))
-			row.NoteHref = "/admin/users?attention=mfa_setup"
-		}
+		// Who would have to set up an authenticator app shows in the dialog,
+		// before requiring it of everyone; under a row that may not require
+		// it of them, the count would mislead.
 		if updated := preview.Policy.UpdatedAt; updated != nil {
 			row.Changed = adminPolicyChanged(ctx, adminTimeText(ctx, *updated), preview.UpdatedByUsername)
 		}

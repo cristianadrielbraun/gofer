@@ -1098,8 +1098,6 @@
   "admin.sign_in.two_factor.everyone": "Alle",
   "admin.sign_in.two_factor.off_detail": "Für Personen, bei denen die Zwei-Faktor-Anmeldung auf der Benutzerseite vorgeschrieben ist, bleibt die Pflicht bestehen. Authenticator-Apps und Sitzungen werden nicht verändert.",
   "admin.sign_in.two_factor.on_detail": "Bei jeder Anmeldung wird der Code der Authenticator-App abgefragt. Niemand wird ausgesperrt: Wer die App noch nicht hat, richtet sie bei der nächsten Anmeldung ein.",
-  "admin.sign_in.two_factor.people.one": "{count} Person",
-  "admin.sign_in.two_factor.people.other": "{count} Personen",
   "admin.sign_in.two_factor.preview_all_ready": "Alle haben bereits eine Authenticator-App.",
   "admin.sign_in.two_factor.preview_more.one": "und {count} weitere",
   "admin.sign_in.two_factor.preview_more.other": "und {count} weitere",
