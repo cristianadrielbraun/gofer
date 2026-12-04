@@ -24,8 +24,9 @@ func storedPolicyLocked(t *testing.T, db *storage.DB, policyID, key string) bool
 	return locked
 }
 
-// A preference is set and locked from its row; its row says it's locked,
-// and changing it in the row keeps the lock.
+// A preference's row has a padlock that locks it at the value it has, or
+// unlocks it, at once; a locked row says so, and changing it in the row
+// keeps the lock. A named policy offers the padlock once it sets a value.
 func TestPoliciesSetAndLockPreferences(t *testing.T) {
 	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
 	key := policy.GroupConversations.Key
@@ -34,30 +35,63 @@ func TestPoliciesSetAndLockPreferences(t *testing.T) {
 		t.Helper()
 		return getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabComposeDisplay), sessionCookie).Body.String()
 	}
+	press := func(page, path string) {
+		t.Helper()
+		if pressed := postSecuritySettings(t, stack, path, formFields(t, page, `data-admin-policy-lock-form="`+key+`"`), sessionCookie); pressed.Code != http.StatusSeeOther {
+			t.Fatalf("the padlock = %d %q", pressed.Code, pressed.Body.String())
+		}
+	}
+	row := policyRow(t, composeDisplay(), key)
+	if !strings.Contains(row, `data-admin-policy-lock="unlocked"`) || !strings.Contains(row, `aria-label="Lock Group by conversation"`) || strings.Contains(row, ">Locked<") {
+		t.Fatalf("the unlocked row = %q", row)
+	}
 	form := formFields(t, composeDisplay(), `data-admin-policy-inline="`+key+`"`)
 	form.Set("value", "false")
-	form.Set("locked", "1")
-	if saved := postSecuritySettings(t, stack, action, form, sessionCookie); saved.Code != http.StatusSeeOther || storedPolicyValue(t, db, policy.DefaultID, key) != "false" || !storedPolicyLocked(t, db, policy.DefaultID, key) {
-		t.Fatalf("lock not grouped = %d", saved.Code)
+	if saved := postSecuritySettings(t, stack, action, form, sessionCookie); saved.Code != http.StatusSeeOther || storedPolicyLocked(t, db, policy.DefaultID, key) {
+		t.Fatalf("not grouped = %d, locked %v", saved.Code, storedPolicyLocked(t, db, policy.DefaultID, key))
 	}
-	area := getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabComposeDisplay), sessionCookie).Body.String()
-	row := policyRow(t, area, key)
-	if !strings.Contains(row, ">Locked<") || !strings.Contains(row, `name="locked" value="1"`) {
-		t.Fatalf("the row = %q", row)
+	press(composeDisplay(), action)
+	if storedPolicyValue(t, db, policy.DefaultID, key) != "false" || !storedPolicyLocked(t, db, policy.DefaultID, key) {
+		t.Fatalf("locked, stored %s locked %v", storedPolicyValue(t, db, policy.DefaultID, key), storedPolicyLocked(t, db, policy.DefaultID, key))
+	}
+	row = policyRow(t, composeDisplay(), key)
+	if !strings.Contains(row, ">Locked<") || !strings.Contains(row, `data-admin-policy-lock="locked"`) || !strings.Contains(row, `name="locked" value="1"`) {
+		t.Fatalf("the locked row = %q", row)
 	}
 	inline := formFields(t, row, `data-admin-policy-inline="`+key+`"`)
 	inline.Set("value", "true")
 	if saved := postSecuritySettings(t, stack, action, inline, sessionCookie); saved.Code != http.StatusSeeOther || storedPolicyValue(t, db, policy.DefaultID, key) != "true" || !storedPolicyLocked(t, db, policy.DefaultID, key) {
 		t.Fatalf("change in the row = %d, locked %v", saved.Code, storedPolicyLocked(t, db, policy.DefaultID, key))
 	}
-	form = formFields(t, composeDisplay(), `data-admin-policy-inline="`+key+`"`)
-	form.Set("value", "true")
-	form.Del("locked")
-	if saved := postSecuritySettings(t, stack, action, form, sessionCookie); saved.Code != http.StatusSeeOther || storedPolicyLocked(t, db, policy.DefaultID, key) {
-		t.Fatalf("unlock = %d", saved.Code)
+	press(composeDisplay(), action)
+	if storedPolicyValue(t, db, policy.DefaultID, key) != "true" || storedPolicyLocked(t, db, policy.DefaultID, key) {
+		t.Fatalf("unlocked, stored %s locked %v", storedPolicyValue(t, db, policy.DefaultID, key), storedPolicyLocked(t, db, policy.DefaultID, key))
 	}
-	if row := policyRow(t, getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabComposeDisplay), sessionCookie).Body.String(), key); strings.Contains(row, ">Locked<") {
+	if row := policyRow(t, composeDisplay(), key); strings.Contains(row, ">Locked<") || !strings.Contains(row, `data-admin-policy-lock="unlocked"`) {
 		t.Fatalf("unlocked, the row = %q", row)
+	}
+	// Settings that aren't people's preferences have no padlock.
+	if row := policyRow(t, getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyPath, sessionCookie).Body.String(), policy.PasswordMinimumLength.Key); strings.Contains(row, "data-admin-policy-lock") {
+		t.Fatalf("the password row has a padlock: %q", row)
+	}
+
+	if _, err := db.Write().ExecContext(t.Context(), `INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES ('p-office', 'Office', 'office', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	named := func() string {
+		t.Helper()
+		return getSecuritySettingsPath(t, stack, views.AdminPolicyPath("p-office", views.AdminPolicyTabComposeDisplay), sessionCookie).Body.String()
+	}
+	namedAction := views.AdminNamedPolicySettingPath("p-office", key)
+	if row := policyRow(t, named(), key); strings.Contains(row, "data-admin-policy-lock") {
+		t.Fatalf("Not set has a padlock: %q", row)
+	}
+	form = formFields(t, named(), `data-admin-policy-inline="`+key+`"`)
+	form.Set("value", "false")
+	postSecuritySettings(t, stack, namedAction, form, sessionCookie)
+	press(named(), namedAction)
+	if storedPolicyValue(t, db, "p-office", key) != "false" || !storedPolicyLocked(t, db, "p-office", key) {
+		t.Fatalf("Office locked, stored %s locked %v", storedPolicyValue(t, db, "p-office", key), storedPolicyLocked(t, db, "p-office", key))
 	}
 }
 

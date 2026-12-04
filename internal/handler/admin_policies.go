@@ -292,6 +292,7 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 			control.Choices = adminWithCurrentChoice(adminPolicyChoiceViews(ctx, setting), current, row.Value)
 		}
 		row.Control = control
+		row.Lock = adminPolicyLockFor(setting, control, current)
 		return row, nil
 	}
 	if options, ok := adminOptionSettings[setting.Key]; ok {
@@ -660,4 +661,14 @@ func adminPolicyAddress(path string) bool {
 	}
 	_, shown := adminPolicySettingFor(key)
 	return shown
+}
+
+
+// adminPolicyLockFor is the lock button of a preference's row, locking it
+// at current, the value its control has; nil for any other setting.
+func adminPolicyLockFor(setting *policy.Setting, control views.AdminPolicyControl, current string) *views.AdminPolicyLock {
+	if setting.Preference == "" {
+		return nil
+	}
+	return &views.AdminPolicyLock{Action: control.Action, CSRFToken: control.CSRFToken, Version: control.Version, Value: current, Locked: control.Locked}
 }

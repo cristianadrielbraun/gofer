@@ -125,6 +125,19 @@ type AdminPolicySetting struct {
 	// Reset, when the setting is set, takes it back: to the built-in
 	// default on the Default policy, or to "Not set" on a named one.
 	Reset *AdminPolicyReset
+	// Lock, for a preference the policy sets, locks or unlocks it.
+	Lock *AdminPolicyLock
+}
+
+// AdminPolicyLock locks a preference at the value it has, so people can't
+// change it for themselves, or unlocks it when Locked. It posts Value,
+// with locked unless it unlocks, to Action.
+type AdminPolicyLock struct {
+	Action    string
+	CSRFToken string
+	Version   int64
+	Value     string
+	Locked    bool
 }
 
 // AdminPolicyReset takes a setting back to what it is when it isn't set.
@@ -388,6 +401,9 @@ templ adminPolicySettingRow(setting AdminPolicySetting) {
 							}
 						}
 				}
+				if setting.Lock != nil {
+					@adminPolicyLock(setting)
+				}
 				if setting.Reset != nil {
 					@adminPolicyReset(setting)
 				}
@@ -457,6 +473,33 @@ templ adminPolicyReset(setting AdminPolicySetting) {
 			}
 		</form>
 	}
+}
+
+// adminPolicyLock locks a preference at its value, or unlocks it, as soon
+// as it's pressed. A closed padlock is a locked preference.
+templ adminPolicyLock(setting AdminPolicySetting) {
+	{{ lock := setting.Lock }}
+	<form method="post" action={ templ.SafeURL(lock.Action) } class="shrink-0" data-step-up data-admin-policy-lock-form={ setting.Key }>
+		<input type="hidden" name="_csrf" value={ lock.CSRFToken }/>
+		<input type="hidden" name="value" value={ lock.Value }/>
+		if lock.Version > 0 {
+			<input type="hidden" name="version" value={ strconv.FormatInt(lock.Version, 10) }/>
+		}
+		if lock.Locked {
+			@adminPolicyIconAction(i18n.T(ctx, "admin.policies.unlock_tooltip"), i18n.T(ctx, "admin.policies.unlock_setting", "setting", setting.Label)) {
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantGhost, Size: button.SizeIcon, Class: "size-8", Attributes: templ.Attributes{"data-admin-policy-lock": "locked", "aria-label": i18n.T(ctx, "admin.policies.unlock_setting", "setting", setting.Label), "aria-pressed": "true"}}) {
+					@icon.Lock(icon.Props{Class: "size-4"})
+				}
+			}
+		} else {
+			<input type="hidden" name="locked" value="1"/>
+			@adminPolicyIconAction(i18n.T(ctx, "admin.policies.lock_tooltip"), i18n.T(ctx, "admin.policies.lock_setting", "setting", setting.Label)) {
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantGhost, Size: button.SizeIcon, Class: "size-8", Attributes: templ.Attributes{"data-admin-policy-lock": "unlocked", "aria-label": i18n.T(ctx, "admin.policies.lock_setting", "setting", setting.Label), "aria-pressed": "false"}}) {
+					@icon.LockOpen(icon.Props{Class: "size-4"})
+				}
+			}
+		}
+	</form>
 }
 
 // adminPolicyFieldID is a setting's key made safe for an element's id.

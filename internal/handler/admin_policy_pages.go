@@ -627,6 +627,11 @@ func adminNamedPolicyRow(ctx context.Context, found policy.Policy, setting *poli
 			Choices:   append([]views.AdminPolicyChoice{{Value: "", Label: row.Value}}, adminPolicyChoiceViews(ctx, setting)...),
 		}
 		row.Control.Choices = adminWithCurrentChoice(row.Control.Choices, current, adminPolicyChoiceLabel(ctx, setting.Key, json.RawMessage(current)))
+		// Only a value can be locked: "Not set" leaves it to the policies
+		// after this one.
+		if current != "" {
+			row.Lock = adminPolicyLockFor(setting, row.Control, current)
+		}
 	}
 	if stored, ok := values[setting.Key]; ok {
 		row.Reset = &views.AdminPolicyReset{
