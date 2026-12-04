@@ -124,7 +124,8 @@ func (h *Handler) adminUsersBulkPlan(ctx context.Context, action admin.BulkActio
 	}
 	if values.Get("all") == "1" {
 		list := adminUsersQueryFrom(values)
-		query.Search, query.Status, query.Group = list.Search, auth.UserStatus(list.Status), list.Group
+		// "Everyone in the list" is the Users list's people: mail users.
+		query.Search, query.Status, query.Group, query.Webmail = list.Search, auth.UserStatus(list.Status), list.Group, true
 		query.Attention, query.Sort = auth.AdministratorUserAttention(list.Attention), auth.AdministratorUserSort(list.Sort)
 	} else {
 		seen := map[string]bool{}

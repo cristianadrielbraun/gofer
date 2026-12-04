@@ -443,11 +443,10 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 						@AdminUsersBulkDialog(*data.Bulk)
 					}
 				</div>
-				<div class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label={ i18n.T(ctx, "admin.users.summary") }>
+				<div class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label={ i18n.T(ctx, "admin.users.summary") }>
 					@adminStatCard(i18n.T(ctx, "admin.users.stat.active"), data.Active)
 					@adminStatCard(i18n.T(ctx, "admin.users.stat.pending"), data.Pending)
 					@adminStatCard(i18n.T(ctx, "admin.users.stat.disabled"), data.Disabled)
-					@adminStatCard(i18n.T(ctx, "admin.users.stat.admins"), data.Administrators)
 				</div>
 				@adminSection(adminSectionProps{ID: "admin-users-heading", Title: i18n.T(ctx, "admin.users.heading"), Aside: adminSectionNote(i18n.T(ctx, "admin.users.heading_detail"))}) {
 					@adminUsersFilters(data.Query, data.Groups)
@@ -474,7 +473,6 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 										}
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.user") }</th>
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.status") }</th>
-										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.role") }</th>
 										if data.Grouped {
 											<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.groups") }</th>
 										}
@@ -533,11 +531,6 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 														}
 													</p>
 													<p class="mt-1 whitespace-nowrap text-xs text-muted-foreground">{ i18n.T(ctx, "admin.users.requested_at", "date", i18n.Dates(ctx).ShortDateTime(user.PasswordResetRequestedAt.Local())) }</p>
-												}
-											</td>
-											<td class="px-4 py-3">
-												@adminBadge(adminUserRoleTone(user.Role)) {
-													{ adminValueLabel(ctx, user.Role) }
 												}
 											</td>
 											if data.Grouped {
@@ -1203,11 +1196,22 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 	@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-dialog", Open: !data.StepUpRequired && adminUserInvitationFormOpen(data.InvitationForm)}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-xl max-h-[calc(100vh-2rem)]"}) {
 			@dialog.Header() {
-				@dialog.Title() {
-					{ i18n.T(ctx, "admin.invite.title") }
-				}
-				@dialog.Description() {
-					{ i18n.T(ctx, "admin.invite.description") }
+				// Each page invites its own: the Users page mail users, the
+				// Administrators page administrators.
+				if data.InvitationForm.Administrator {
+					@dialog.Title() {
+						{ i18n.T(ctx, "admin.invite.title_administrator") }
+					}
+					@dialog.Description() {
+						{ i18n.T(ctx, "admin.invite.description_administrator") }
+					}
+				} else {
+					@dialog.Title() {
+						{ i18n.T(ctx, "admin.invite.title") }
+					}
+					@dialog.Description() {
+						{ i18n.T(ctx, "admin.invite.description") }
+					}
 				}
 			}
 			<form method="post" action="/admin/users/invitations" class="space-y-4" data-step-up>
@@ -1262,11 +1266,11 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 						}
 					</div>
 				</div>
-				<fieldset class="space-y-2" data-admin-invitation-role>
-					<legend class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.role") }</legend>
-					@adminInvitationRole("user", i18n.T(ctx, "admin.invite.role_user"), i18n.T(ctx, "admin.invite.role_user_detail"), !data.InvitationForm.Administrator)
-					@adminInvitationRole("administrator", i18n.T(ctx, "admin.invite.role_administrator"), i18n.T(ctx, "admin.invite.role_administrator_detail"), data.InvitationForm.Administrator)
-				</fieldset>
+				if data.InvitationForm.Administrator {
+					<input type="hidden" name="role" value="administrator" data-admin-invitation-role/>
+				} else {
+					<input type="hidden" name="role" value="user" data-admin-invitation-role/>
+				}
 				<div class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
 					{ i18n.T(ctx, "admin.invite.note") }
 				</div>
@@ -1284,19 +1288,6 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 			</form>
 		}
 	}
-}
-
-// adminInvitationRole is one of what someone can be invited as.
-templ adminInvitationRole(value, label, detail string, checked bool) {
-	<label class="flex items-start gap-2.5 text-sm text-foreground">
-		<span class="mt-0.5 flex shrink-0">
-			@radio.Radio(radio.Props{Name: "role", Value: value, Checked: checked})
-		</span>
-		<span>
-			<span class="font-medium">{ label }</span>
-			<span class="mt-0.5 block text-xs text-muted-foreground">{ detail }</span>
-		</span>
-	</label>
 }
 
 templ AdminUserInvitationResultDialog(data *AdminUserInvitationData) {

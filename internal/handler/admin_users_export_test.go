@@ -41,15 +41,15 @@ func TestAdminUsersExportDownloadsTheListAsCSV(t *testing.T) {
 	}
 	// Every matching person in the list's order, not only the page asked for.
 	if len(rows) != 3 || rows[0][0] != "username" || rows[0][2] != "status" ||
-		rows[1][0] != "export-amber" || rows[2][0] != "export-cedar" || rows[1][2] != "active" || rows[1][4] != "webmail_user" {
+		rows[1][0] != "export-amber" || rows[2][0] != "export-cedar" || rows[1][2] != "active" {
 		t.Fatalf("export rows = %q", rows)
 	}
 	for _, row := range rows[1:] {
 		if len(row) != len(adminUsersCSVHeader) {
 			t.Fatalf("row %q has %d columns, want %d", row, len(row), len(adminUsersCSVHeader))
 		}
-		if _, err := time.Parse(time.RFC3339, row[13]); err != nil {
-			t.Fatalf("created_at %q: %v", row[13], err)
+		if _, err := time.Parse(time.RFC3339, row[12]); err != nil {
+			t.Fatalf("created_at %q: %v", row[12], err)
 		}
 	}
 	exported, err := audit.List(t.Context(), db.Read(), audit.Filter{Action: "user.list_exported"}, 0, 10)

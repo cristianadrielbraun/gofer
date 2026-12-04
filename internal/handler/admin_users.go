@@ -854,6 +854,8 @@ func (h *Handler) loadAdminUserList(w http.ResponseWriter, r *http.Request, quer
 		return h.auth.ListAdministratorUserPage(ctx, currentUser.ID, currentSession.ID, auth.AdministratorUserQuery{
 			Search: query.Search, Status: auth.UserStatus(query.Status), Attention: auth.AdministratorUserAttention(query.Attention),
 			Sort: auth.AdministratorUserSort(query.Sort), Group: query.Group, Offset: (pageNumber - 1) * size, Limit: size,
+			// Administrators have a page of their own.
+			Webmail: true,
 		})
 	}
 	page, err := list()

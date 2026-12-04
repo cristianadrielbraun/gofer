@@ -11,9 +11,15 @@ import (
 
 func TestAdministratorInvitationLeadsToTheAdministratorSignUp(t *testing.T) {
 	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
-	page := getSecuritySettingsPath(t, stack, "/admin/users", sessionCookie).Body.String()
+	// The Users page invites mail users, and the Administrators page
+	// administrators.
+	users := getSecuritySettingsPath(t, stack, "/admin/users", sessionCookie).Body.String()
+	if !strings.Contains(users, `name="role" value="user"`) || strings.Contains(users, `name="role" value="administrator"`) {
+		t.Fatalf("the Users page's invitation isn't for mail users: %q", users)
+	}
+	page := getSecuritySettingsPath(t, stack, "/admin/administrators", sessionCookie).Body.String()
 	if !strings.Contains(page, `name="role" value="administrator"`) || !strings.Contains(page, "data-admin-invitation-role") {
-		t.Fatalf("the invitation dialog doesn't offer inviting an administrator: %q", page)
+		t.Fatalf("the Administrators page's invitation isn't for administrators: %q", page)
 	}
 	created := postSecuritySettings(t, stack, adminUserInvitationPath, url.Values{
 		"name": {"Ines Varga"}, "username": {"ines.varga"}, "role": {"administrator"},

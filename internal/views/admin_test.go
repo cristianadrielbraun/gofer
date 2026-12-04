@@ -101,7 +101,7 @@ func TestAdminUsersPageRendersStatesRolesAndEscapesProfileMetadata(t *testing.T)
 	for _, want := range []string{
 		`data-admin-users`, "3 users", "Application users", "Sign-in, invitations and mail",
 		"owner", "You", "Active", "Pending", "Disabled",
-		"Administrator", "User", "current-id", "pending-id", "disabled-id",
+		"User", "current-id", "pending-id", "disabled-id",
 		`&lt;script&gt;pending&lt;/script&gt;`,
 		"Mailboxes, messages, contacts, credentials",
 	} {
@@ -109,7 +109,8 @@ func TestAdminUsersPageRendersStatesRolesAndEscapesProfileMetadata(t *testing.T)
 			t.Fatalf("administrator users view missing %q: %s", want, html)
 		}
 	}
-	for _, forbidden := range []string{`<script>pending</script>`, "private-password-hash", "private-provider-subject"} {
+	// The list has no Role column: administrators have a page of their own.
+	for _, forbidden := range []string{`<script>pending</script>`, "private-password-hash", "private-provider-subject", ">Role<"} {
 		if strings.Contains(html, forbidden) {
 			t.Fatalf("administrator users view exposed forbidden value %q", forbidden)
 		}

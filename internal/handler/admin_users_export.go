@@ -19,7 +19,7 @@ import (
 // page shows, in the words the page's own values use, so a spreadsheet can
 // filter on them; times are UTC, in RFC 3339.
 var adminUsersCSVHeader = []string{
-	"username", "user_id", "status", "deleting", "role",
+	"username", "user_id", "status", "deleting",
 	"two_factor", "two_factor_rule", "two_factor_set_up",
 	"has_password", "password_change_required", "password_reset_requested_at",
 	"invitation", "invitation_expires_at", "created_at", "last_sign_in_at",
@@ -46,7 +46,7 @@ func (h *Handler) handleExportAdminUsers(w http.ResponseWriter, r *http.Request)
 	people, err := h.auth.ExportAdministratorUsers(ctx, user.ID, session.ID, auth.AdministratorUserQuery{
 		Search: query.Search, Status: auth.UserStatus(query.Status),
 		Attention: auth.AdministratorUserAttention(query.Attention), Sort: auth.AdministratorUserSort(query.Sort),
-		Group: query.Group,
+		Group: query.Group, Webmail: true,
 	})
 	switch {
 	case err == nil:
@@ -85,7 +85,7 @@ func (h *Handler) handleExportAdminUsers(w http.ResponseWriter, r *http.Request)
 			invitation = ""
 		}
 		if err := out.Write(append([]string{
-			audit.CSVSafe(person.Username), person.ID, string(person.Status), strconv.FormatBool(person.DeletionPending), view.Role,
+			audit.CSVSafe(person.Username), person.ID, string(person.Status), strconv.FormatBool(person.DeletionPending),
 			view.MFALabel, view.MFADetail, strconv.FormatBool(person.HasSecondFactor),
 			strconv.FormatBool(person.HasPassword), strconv.FormatBool(person.PasswordChangeRequired), adminUsersCSVTime(person.PasswordResetRequestedAt),
 			invitation, adminUsersCSVTime(person.InvitationExpiresAt), adminUsersCSVTime(&person.CreatedAt), adminUsersCSVTime(person.LastLoginAt),
