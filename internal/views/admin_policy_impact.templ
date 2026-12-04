@@ -32,15 +32,17 @@ type AdminPolicyImpactLoss struct {
 	More     int
 }
 
-// AdminPolicyImpactExample is one thing lost: whose, and its name.
+// AdminPolicyImpactExample is one thing lost: whose, its name when it has
+// one, and the tab of their page that shows it.
 type AdminPolicyImpactExample struct {
 	UserID   string
 	Username string
 	Name     string
+	Tab      string
 }
 
 func (example AdminPolicyImpactExample) path() string {
-	return AdminUserPagePath(url.PathEscape(example.UserID), AdminUserTabMailboxes, "")
+	return AdminUserPagePath(url.PathEscape(example.UserID), example.Tab, "")
 }
 
 templ AdminPolicyImpactConfirmDialog(d AdminPolicyImpactConfirm) {
@@ -72,7 +74,9 @@ templ AdminPolicyImpactConfirmDialog(d AdminPolicyImpactConfirm) {
 									for _, example := range loss.Examples {
 										<li class="flex min-w-0 items-baseline gap-2">
 											<a href={ templ.URL(example.path()) } class="shrink-0 text-primary underline-offset-4 hover:underline">{ example.Username }</a>
-											<span class="min-w-0 truncate text-muted-foreground">{ example.Name }</span>
+											if example.Name != "" {
+												<span class="min-w-0 truncate text-muted-foreground">{ example.Name }</span>
+											}
 										</li>
 									}
 									if loss.More > 0 {

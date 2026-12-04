@@ -83,6 +83,13 @@ func PreferenceChosen(stored map[string]string, key string) bool {
 	return !samePreference(key, stored[key], "")
 }
 
+// PreferenceOverridden reports whether locking the preference key to value
+// overrides a choice of the person's own in stored, their settings as
+// saved.
+func PreferenceOverridden(stored map[string]string, key, value string) bool {
+	return PreferenceChosen(stored, key) && !samePreference(key, stored[key], value)
+}
+
 // ApplyPreferencePolicy sets, in settings, the preferences policy sets:
 // each default where stored holds no choice of the person's own, and each
 // locked value whatever they chose.

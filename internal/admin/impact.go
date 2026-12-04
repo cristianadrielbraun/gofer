@@ -16,21 +16,25 @@ import (
 
 // PolicyLoss is one thing a policy change takes from people: What names
 // it ("mailboxes_stop", …), for Setting; Count of them, belonging to
-// People people; Examples name the first few, as people see them.
+// People people; Examples name the first few, as people see them: each
+// thing when they're Named, such as mail accounts, otherwise each person.
 type PolicyLoss struct {
 	Setting  string
 	What     string
 	Count    int
 	People   int
+	Named    bool
 	Examples []PolicyLossExample
 }
 
 // PolicyLossExample is one thing lost, named: whose, and what it's called,
-// such as a mail account's name.
+// such as a mail account's name, when it has a name.
 type PolicyLossExample struct {
 	UserID   string
 	Username string
 	Name     string
+	// Tab is the tab of the person's page that shows it.
+	Tab string
 }
 
 // PolicyLossCounter is what Hooks implement to say what a policy change
