@@ -524,14 +524,7 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 														}
 													</p>
 												}
-												if user.PasswordResetRequestedAt != nil {
-													<p class="mt-2">
-														@adminBadge(adminToneWarning) {
-															{ i18n.T(ctx, "admin.users.reset_requested") }
-														}
-													</p>
-													<p class="mt-1 whitespace-nowrap text-xs text-muted-foreground">{ i18n.T(ctx, "admin.users.requested_at", "date", i18n.Dates(ctx).ShortDateTime(user.PasswordResetRequestedAt.Local())) }</p>
-												}
+												@adminUserResetRequested(user)
 											</td>
 											if data.Grouped {
 												<td class="px-4 py-3">
@@ -603,6 +596,19 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 		</div>
 	</div>
 	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
+}
+
+// adminUserResetRequested says, in a person's status, that they asked for
+// a password reset and when, in the Users and Administrators lists alike.
+templ adminUserResetRequested(user AdminUserData) {
+	if user.PasswordResetRequestedAt != nil {
+		<p class="mt-2">
+			@adminBadge(adminToneWarning, templ.Attributes{"data-admin-user-reset-requested": ""}) {
+				{ i18n.T(ctx, "admin.users.reset_requested") }
+			}
+		</p>
+		<p class="mt-1 whitespace-nowrap text-xs text-muted-foreground">{ i18n.T(ctx, "admin.users.requested_at", "date", i18n.Dates(ctx).ShortDateTime(user.PasswordResetRequestedAt.Local())) }</p>
+	}
 }
 
 // adminUserMailCell is someone's mail in the Users list: their mail

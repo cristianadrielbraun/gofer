@@ -110,6 +110,7 @@ templ adminAdministratorRow(administrator AdminAdministratorData) {
 		</td>
 		<td class="px-4 py-3">
 			@adminUserStatusBadge(user)
+			@adminUserResetRequested(user)
 			if user.Status == "pending" && user.InvitationState != "" {
 				<p class="mt-2">
 					@adminBadge(adminUserInvitationTone(user.InvitationState)) {
