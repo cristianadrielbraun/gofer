@@ -11,7 +11,7 @@ import (
 // The Users list is the people who use Gofer for mail: administrators have
 // their own page, so they're left out of the list, its counts and its
 // export. The Overview still counts them, and what an administrator needs
-// leads to the Administrators page.
+// leads to the Administrators page, which marks it.
 func TestAdminUsersListLeavesOutAdministrators(t *testing.T) {
 	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
 	now := time.Now().UTC()
@@ -62,6 +62,13 @@ func TestAdminUsersListLeavesOutAdministrators(t *testing.T) {
 			t.Fatalf("the Overview lacks %q: %s", want, overview)
 		}
 	}
+	// That line leads to the administrator, marked on their page.
+	administrators := get("/admin/administrators")
+	row := administrators[strings.Index(administrators, ">scope-admin<"):]
+	if row = row[:strings.Index(row, "</tr>")]; !strings.Contains(row, "data-admin-user-reset-requested") || !strings.Contains(row, "Password reset requested") {
+		t.Fatalf("the Administrators page doesn't mark the reset request: %s", row)
+	}
+
 	// The Administrators card counts them: the signed-in one and
 	// scope-admin.
 	at := strings.Index(overview, `text-muted-foreground">Administrators</p>`)
