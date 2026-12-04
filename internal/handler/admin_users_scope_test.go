@@ -28,6 +28,7 @@ func TestAdminUsersListLeavesOutAdministrators(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	giveAdministratorsRoles(t, db.Write())
 	get := func(path string) string {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodGet, path, nil)

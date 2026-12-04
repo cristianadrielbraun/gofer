@@ -1257,6 +1257,22 @@ CREATE TABLE IF NOT EXISTS user_health (
     collect_failed_at DATETIME
 );
 
+-- Administrator roles: one role per administrator, for everyone or limited
+-- to some groups. The roles themselves are defined in internal/authz.
+CREATE TABLE IF NOT EXISTS admin_role_assignments (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'everyone' CHECK (scope IN ('everyone', 'groups')),
+    updated_at DATETIME NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS admin_role_scope_groups (
+    user_id TEXT NOT NULL REFERENCES admin_role_assignments(user_id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL REFERENCES directory_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, group_id)
+);
+CREATE INDEX IF NOT EXISTS admin_role_scope_groups_group ON admin_role_scope_groups(group_id);
+
 CREATE TABLE IF NOT EXISTS oauth_account_flows (
     state_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -2140,4 +2156,4 @@ CREATE TABLE IF NOT EXISTS account_idle_limits (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (158);
+INSERT OR REPLACE INTO schema_version (version) VALUES (159);

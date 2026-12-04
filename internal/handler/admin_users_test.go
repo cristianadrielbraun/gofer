@@ -309,6 +309,7 @@ func TestAdminUsersPageListsOnlyAuthenticationProfileMetadata(t *testing.T) {
 		)`, now, now, now, now); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 
 	request := httptest.NewRequest(http.MethodGet, "/admin/users", nil)
 	request.AddCookie(sessionCookie)

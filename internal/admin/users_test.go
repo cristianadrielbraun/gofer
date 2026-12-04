@@ -44,6 +44,7 @@ func newTestService(t *testing.T, hooks Hooks) (*Service, *storage.DB, Actor) {
 	}{
 		{`INSERT INTO users (id, username, username_normalized, name, status, auth_version, user_type, is_admin, created_at, updated_at)
 		  VALUES ('head-admin', 'head-admin', 'head-admin', 'Head Admin', 'active', 1, 'management', 1, ?, ?)`, []any{now, now}},
+		{`INSERT INTO admin_role_assignments (user_id, role, scope, updated_at) VALUES ('head-admin', 'super_admin', 'everyone', ?)`, []any{now}},
 		{`INSERT INTO users (id, username, username_normalized, name, status, auth_version, user_type, is_admin, created_at, updated_at)
 		  VALUES ('milo-rivers', 'milo-rivers', 'milo-rivers', 'Milo Rivers', 'active', 1, 'webmail', 0, ?, ?)`, []any{now, now}},
 		{`INSERT INTO auth_system_state (id, initialized, owner_user_id) VALUES (1, 1, 'head-admin')`, nil},

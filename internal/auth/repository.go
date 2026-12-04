@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 )
 
-var ErrLastActiveAdmin = errors.New("cannot deactivate the last active administrator")
+var ErrLastActiveAdmin = errors.New("cannot deactivate the last active super administrator")
 var ErrUserNotActive = errors.New("user is not active")
 
 const userSelect = `SELECT id, username, username_normalized, name, avatar_url,
@@ -116,6 +118,9 @@ func (m *Manager) CreateOrUpdateUser(ctx context.Context, username, name, avatar
 		); err != nil {
 			return fmt.Errorf("insert user: %w", err)
 		}
+		if userType == UserTypeManagement {
+			return assignAdministratorRole(ctx, tx, id, authz.RoleSuperAdmin, "", now)
+		}
 		return nil
 	})
 	if err != nil {
@@ -187,19 +192,8 @@ func (m *Manager) setUserStatusTx(
 		return result, nil
 	}
 	if result.From == UserStatusActive && status != UserStatusActive && isAdmin == 1 {
-		// Only an administrator who can sign in counts: one who hasn't set
-		// up two-factor authentication yet can't.
-		var otherActiveAdmins int
-		if err := tx.QueryRowContext(ctx, `
-			SELECT COUNT(*) FROM users
-			WHERE id != ? AND user_type = 'management' AND is_admin = 1 AND status = 'active'
-			  AND EXISTS (SELECT 1 FROM totp_credentials t WHERE t.user_id = users.id AND t.enabled = 1 AND t.revoked_at IS NULL)`,
-			userID,
-		).Scan(&otherActiveAdmins); err != nil {
-			return result, fmt.Errorf("count other active administrators: %w", err)
-		}
-		if otherActiveAdmins == 0 {
-			return result, ErrLastActiveAdmin
+		if err := requireAnotherSuperAdministrator(ctx, tx, userID); err != nil {
+			return result, err
 		}
 	}
 	if status == UserStatusActive {

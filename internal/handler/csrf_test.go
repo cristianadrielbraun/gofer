@@ -57,6 +57,7 @@ func TestAdminSecurityFormsRequireRenderedSessionCSRFProof(t *testing.T) {
 			'Management Admin', 'active', 1, 'management', 1, ?, ?)`, now, now); err != nil {
 		t.Fatalf("insert management administrator: %v", err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	manager := auth.NewManager(&auth.Config{Enabled: true, BaseURL: "https://gofer.example"}, db)
 	handler.auth = manager
 	session, err := manager.CreateAuthenticatedSession(
@@ -153,6 +154,7 @@ func TestAdminMailSecurityMutationsRequireRecentStrongStepUp(t *testing.T) {
 			'Management Admin', 'active', 1, 'management', 1, ?, ?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	manager := auth.NewManager(&auth.Config{Enabled: true, BaseURL: "https://gofer.example"}, db)
 	handler.auth = manager
 	session, err := manager.CreateAuthenticatedSession(

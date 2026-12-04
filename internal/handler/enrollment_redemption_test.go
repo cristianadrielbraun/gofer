@@ -52,6 +52,7 @@ func enrollmentRedemptionStack(t *testing.T, status auth.UserStatus, purpose aut
 	); err != nil {
 		t.Fatalf("insert redemption users: %v", err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	adminSession, err := manager.CreateAuthenticatedSession(t.Context(), "admin", "admin browser", auth.AuthenticationMethodPassword, auth.AssuranceLevelMultiFactor)
 	if err != nil {
 		t.Fatalf("CreateAuthenticatedSession(admin) error = %v", err)
@@ -211,6 +212,7 @@ func TestGoogleInvitationEnrollmentCompletesThroughPublicHandlerWithoutCreatingM
 	); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	adminSession, err := manager.CreateAuthenticatedSession(t.Context(), "admin", "admin browser", auth.AuthenticationMethodPassword, auth.AssuranceLevelMultiFactor)
 	if err != nil {
 		t.Fatal(err)

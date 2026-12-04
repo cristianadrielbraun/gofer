@@ -68,6 +68,7 @@ func TestAdministratorSignInResetFromTheAdministratorsPage(t *testing.T) {
 		VALUES ('keeper-admin', 'keeper.admin', 'keeper.admin', '', 'active', 1, 'management', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	if _, err := db.Write().Exec(`INSERT INTO totp_credentials (id, user_id, encrypted_seed, key_version, enabled, created_at)
 		VALUES ('keeper-totp', 'keeper-admin', x'01', 1, 1, CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatal(err)

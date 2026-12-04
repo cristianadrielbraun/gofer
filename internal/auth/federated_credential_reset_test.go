@@ -122,6 +122,7 @@ func TestGoogleResetRefusesWhatItCantReset(t *testing.T) {
 	if _, err := manager.db.Write().Exec(`UPDATE users SET user_type = 'management', is_admin = 1 WHERE id = 'head-admin'`); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, manager)
 	insertRedemptionToken(t, manager, "admin-reset", "head-admin", "admin-secret", EnrollmentTokenPurposeCredentialReset, now.Add(time.Hour))
 
 	for _, test := range []struct {
@@ -263,6 +264,7 @@ func TestGoogleResetFinishesOnlyResetsOfMailUsers(t *testing.T) {
 	if _, err := manager.db.Write().Exec(`UPDATE users SET user_type = 'management', is_admin = 1 WHERE id = 'ines'`); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, manager)
 	verifyGoogleEnrollmentClaims(manager, start.Challenge, "ines-subject", "ines@example.com")
 	if _, err := manager.CompleteGoogleCredentialReset(googleOAuthTestContext(t), start.Challenge.Token, "code", "Reset Browser/1.0"); FederatedLoginReason(err) != FederatedLoginFailureChallengeInvalid {
 		t.Fatalf("an administrator's reset with Google = %v", err)

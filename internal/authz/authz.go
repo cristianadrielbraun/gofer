@@ -1,7 +1,6 @@
 // Package authz decides what an administrator may do. Every check that an
-// administrative change makes goes through here, so delegated
-// administration only has to change this package: today each permission
-// belongs to the active management administrators, as it always has.
+// administrative change makes goes through here. Each administrator has one
+// role, and the role decides which permissions they have.
 //
 // It reads the central tables with plain SQL and imports nothing of Gofer's,
 // so auth can call it inside its own transactions.
@@ -40,6 +39,8 @@ const (
 	// GroupsManage creates, renames and deletes groups, and changes who is
 	// in them.
 	GroupsManage Permission = "groups.manage"
+	// GroupsMembers adds people to groups and takes them out.
+	GroupsMembers Permission = "groups.members"
 	// PoliciesRead shows the policies and the settings they decide.
 	PoliciesRead Permission = "policies.read"
 	// PoliciesManage creates, renames, orders and deletes policies, assigns
@@ -62,11 +63,18 @@ const (
 	ActivityRetention Permission = "activity.retention"
 	// ActivityExport downloads the administration audit log.
 	ActivityExport Permission = "activity.export"
-	// AdminsManage invites administrators, and later assigns their roles
-	// and disables them.
+	// AdminsRead shows the administrators and their roles.
+	AdminsRead Permission = "admins.read"
+	// AdminsManage invites administrators, changes their roles and
+	// disables them.
 	AdminsManage Permission = "admins.manage"
 	// DiagnosticsRead shows the system diagnostics pages.
 	DiagnosticsRead Permission = "diagnostics.read"
+	// DiagnosticsOperate runs the diagnostics pages' rechecks and
+	// backfills.
+	DiagnosticsOperate Permission = "diagnostics.operate"
+	// OverviewRead shows the console's Overview.
+	OverviewRead Permission = "overview.read"
 )
 
 // Spec describes a permission.
@@ -86,6 +94,7 @@ var catalog = map[Permission]Spec{
 	UsersExport:            {StepUp: true},
 	GroupsRead:             {},
 	GroupsManage:           {StepUp: true},
+	GroupsMembers:          {StepUp: true},
 	PoliciesRead:           {},
 	PoliciesManage:         {StepUp: true},
 	PoliciesManageSecurity: {StepUp: true},
@@ -96,7 +105,112 @@ var catalog = map[Permission]Spec{
 	ActivityRetention:      {StepUp: true},
 	ActivityExport:         {StepUp: true},
 	DiagnosticsRead:        {},
+	DiagnosticsOperate:     {},
+	OverviewRead:           {},
+	AdminsRead:             {},
 	AdminsManage:           {StepUp: true},
+}
+
+// Role is what an administrator is allowed to do, as a whole. Each
+// administrator has exactly one.
+type Role string
+
+const (
+	// RoleSuperAdmin may do everything, and is the only role that manages
+	// administrators.
+	RoleSuperAdmin Role = "super_admin"
+	// RoleSecurityAdmin looks after sign-in and mail security, policies and
+	// activity, and people's credentials and two-factor requirements.
+	RoleSecurityAdmin Role = "security_admin"
+	// RoleUserAdmin looks after people and groups.
+	RoleUserAdmin Role = "user_admin"
+	// RoleHelpDesk helps people get back in: resets passwords, signs out
+	// sessions, disables and enables.
+	RoleHelpDesk Role = "help_desk"
+	// RoleAuditor sees everything and changes nothing, and may export the
+	// activity.
+	RoleAuditor Role = "auditor"
+	// RoleOperator looks after the diagnostics pages.
+	RoleOperator Role = "operator"
+)
+
+// roles lists every role in the order people see them, with what each may
+// do. RoleSuperAdmin has every permission and isn't listed here.
+var roles = []struct {
+	role        Role
+	permissions []Permission
+}{
+	{RoleSuperAdmin, nil},
+	{RoleSecurityAdmin, append(readPermissions(),
+		PoliciesManage, PoliciesManageSecurity, SecurityChange, InstancePolicy,
+		ActivityRetention, ActivityExport, UsersMFAPolicy, UsersCredentials, UsersAccess,
+	)},
+	{RoleUserAdmin, []Permission{
+		UsersRead, UsersInvite, UsersAccess, UsersCredentials, UsersMFAPolicy, UsersDelete, UsersExport,
+		GroupsRead, GroupsManage, GroupsMembers, PoliciesRead, ActivityRead, OverviewRead,
+	}},
+	{RoleHelpDesk, []Permission{UsersRead, UsersCredentials, UsersAccess, GroupsRead, ActivityRead, OverviewRead}},
+	{RoleAuditor, append(readPermissions(), ActivityExport)},
+	{RoleOperator, []Permission{DiagnosticsRead, DiagnosticsOperate, ActivityRead, OverviewRead}},
+}
+
+// readPermissions is every permission that only shows something.
+func readPermissions() []Permission {
+	return []Permission{
+		UsersRead, GroupsRead, PoliciesRead, SecurityRead, ActivityRead, AdminsRead, DiagnosticsRead, OverviewRead,
+	}
+}
+
+// Roles lists every role, in the order people see them.
+func Roles() []Role {
+	list := make([]Role, 0, len(roles))
+	for _, entry := range roles {
+		list = append(list, entry.role)
+	}
+	return list
+}
+
+// ValidRole reports whether role is one of the built-in roles.
+func ValidRole(role Role) bool {
+	for _, entry := range roles {
+		if entry.role == role {
+			return true
+		}
+	}
+	return false
+}
+
+// RoleAllows reports whether role includes permission. An unknown role or
+// permission allows nothing.
+func RoleAllows(role Role, permission Permission) bool {
+	if _, ok := catalog[permission]; !ok {
+		return false
+	}
+	if role == RoleSuperAdmin {
+		return true
+	}
+	for _, entry := range roles {
+		if entry.role != role {
+			continue
+		}
+		for _, allowed := range entry.permissions {
+			if allowed == permission {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// RolePermissions lists what role may do, sorted.
+func RolePermissions(role Role) []Permission {
+	var list []Permission
+	for _, permission := range All() {
+		if RoleAllows(role, permission) {
+			list = append(list, permission)
+		}
+	}
+	return list
 }
 
 // ErrForbidden means the person may not use the permission.
@@ -130,28 +244,44 @@ type Querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// Require checks that the person with userID may use permission. Inside a
+// Require checks that the person with userID may use permission: they must
+// be an active management administrator whose role includes it. Inside a
 // transaction, pass the transaction, so the answer holds for the change it
-// guards. Until delegated administration, every permission belongs to the
-// active management administrators.
+// guards. An administrator without a role may do nothing, so a mistake fails
+// closed.
 func Require(ctx context.Context, q Querier, userID string, permission Permission) error {
 	if _, ok := catalog[permission]; !ok {
 		return fmt.Errorf("authz: unknown permission %q", permission)
 	}
-	userID = strings.TrimSpace(userID)
-	if userID == "" {
-		return ErrForbidden
-	}
-	var allowed int
-	if err := q.QueryRowContext(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM users
-			WHERE id = ? AND status = 'active' AND user_type = 'management' AND is_admin = 1
-		)`, userID).Scan(&allowed); err != nil {
+	role, err := ActiveRole(ctx, q, userID)
+	if err != nil {
 		return fmt.Errorf("authz: check %s for administrator: %w", permission, err)
 	}
-	if allowed != 1 {
+	if !RoleAllows(role, permission) {
 		return ErrForbidden
 	}
 	return nil
+}
+
+// ActiveRole returns the role of the active management administrator with
+// userID, or "" when they aren't one or have no role.
+func ActiveRole(ctx context.Context, q Querier, userID string) (Role, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return "", nil
+	}
+	var role string
+	err := q.QueryRowContext(ctx, `
+		SELECT assignment.role
+		FROM users
+		JOIN admin_role_assignments assignment ON assignment.user_id = users.id
+		WHERE users.id = ? AND users.status = 'active' AND users.user_type = 'management' AND users.is_admin = 1`,
+		userID).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return Role(role), nil
 }

@@ -63,6 +63,11 @@ func TestCompleteSetupFreshOwnerCommitsCredentialsStateEventAndSession(t *testin
 		t.Fatalf("fresh owner = username:%q usernameNormalized:%q name:%q status:%q authVersion:%d mfa:%d admin:%d",
 			username, usernameNormalized, name, status, authVersion, mfaRequired, isAdmin)
 	}
+	// The one who sets Gofer up may do everything.
+	var role string
+	if err := manager.db.Read().QueryRow(`SELECT role FROM admin_role_assignments WHERE user_id = ?`, result.OwnerUserID).Scan(&role); err != nil || role != "super_admin" {
+		t.Fatalf("setup owner's role = %q, %v", role, err)
+	}
 	if err := manager.db.Read().QueryRow(`SELECT password_hash FROM password_credentials WHERE user_id = ?`, result.OwnerUserID).Scan(&passwordHash); err != nil {
 		t.Fatal(err)
 	}

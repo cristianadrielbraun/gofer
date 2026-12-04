@@ -290,6 +290,13 @@ func insertUserInvitation(ctx context.Context, tx *sql.Tx, invitation *preparedU
 	); err != nil {
 		return fmt.Errorf("create pending invited user: %w", err)
 	}
+	if invitation.administrator {
+		// Every administrator is a super administrator until the
+		// invitation lets you choose.
+		if err := assignAdministratorRole(ctx, tx, result.User.ID, authz.RoleSuperAdmin, result.Token.CreatedBy, result.Token.CreatedAt); err != nil {
+			return err
+		}
+	}
 	var createdBy any
 	if result.Token.CreatedBy != "" {
 		createdBy = result.Token.CreatedBy

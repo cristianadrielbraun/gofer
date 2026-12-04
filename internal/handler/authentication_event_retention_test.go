@@ -26,6 +26,7 @@ func TestAuthenticationEventRetentionWorkerPrunesExpiredAuditRows(t *testing.T) 
 	); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	if _, err := db.Write().ExecContext(t.Context(), `
 		INSERT INTO auth_system_state (
 			id, initialized, owner_user_id, auth_event_retention_days

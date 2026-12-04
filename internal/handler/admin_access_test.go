@@ -226,6 +226,7 @@ func TestAdminContactAndLabelStatusAggregateWebmailUsers(t *testing.T) {
 		VALUES ('mail-account', 'mail-user', 'gmail', 'mail@example.com', 'Mail Account')`); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 
 	h := &Handler{db: db}
 	adminCtx := auth.ContextWithUser(ctx, &auth.User{
