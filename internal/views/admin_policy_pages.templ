@@ -11,6 +11,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -249,10 +250,12 @@ templ adminPoliciesHeaderActions() {
 			@icon.UserSearch(icon.Props{Class: "size-4"})
 			{ i18n.T(ctx, "admin.policies.lookup") }
 		}
-		@dialog.Trigger(dialog.TriggerProps{For: adminPolicyCreateDialogID}) {
-			@button.Button(button.Props{Attributes: templ.Attributes{"data-admin-policy-create": ""}}) {
-				@icon.Plus(icon.Props{Class: "size-4"})
-				{ i18n.T(ctx, "admin.policies.create") }
+		if AdminCan(ctx, authz.PoliciesManage) {
+			@dialog.Trigger(dialog.TriggerProps{For: adminPolicyCreateDialogID}) {
+				@button.Button(button.Props{Attributes: templ.Attributes{"data-admin-policy-create": ""}}) {
+					@icon.Plus(icon.Props{Class: "size-4"})
+					{ i18n.T(ctx, "admin.policies.create") }
+				}
 			}
 		}
 	</div>
@@ -366,16 +369,18 @@ templ adminPolicyListRow(row AdminPolicyRow, isDefault bool) {
 				}
 			</div>
 		</div>
-		if !isDefault {
-			<form method="post" action={ templ.SafeURL(row.MoveAction) } class="flex shrink-0 items-center gap-1" data-step-up data-admin-policy-move={ row.ID }>
-				<input type="hidden" name="_csrf" value={ row.MoveCSRF }/>
-				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Disabled: row.First, Attributes: templ.Attributes{"name": "move", "value": "up", "aria-label": i18n.T(ctx, "admin.policies.move_up", "policy", row.Name)}}) {
-					@icon.ArrowUp(icon.Props{Class: "size-4"})
-				}
-				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Disabled: row.Last, Attributes: templ.Attributes{"name": "move", "value": "down", "aria-label": i18n.T(ctx, "admin.policies.move_down", "policy", row.Name)}}) {
-					@icon.ArrowDown(icon.Props{Class: "size-4"})
-				}
-			</form>
+		if AdminCan(ctx, authz.PoliciesManage) {
+			if !isDefault {
+				<form method="post" action={ templ.SafeURL(row.MoveAction) } class="flex shrink-0 items-center gap-1" data-step-up data-admin-policy-move={ row.ID }>
+					<input type="hidden" name="_csrf" value={ row.MoveCSRF }/>
+					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Disabled: row.First, Attributes: templ.Attributes{"name": "move", "value": "up", "aria-label": i18n.T(ctx, "admin.policies.move_up", "policy", row.Name)}}) {
+						@icon.ArrowUp(icon.Props{Class: "size-4"})
+					}
+					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Disabled: row.Last, Attributes: templ.Attributes{"name": "move", "value": "down", "aria-label": i18n.T(ctx, "admin.policies.move_down", "policy", row.Name)}}) {
+						@icon.ArrowDown(icon.Props{Class: "size-4"})
+					}
+				</form>
+			}
 		}
 	</li>
 }
@@ -573,9 +578,11 @@ templ adminPolicyAssignedTab(data AdminNamedPolicyData) {
 					<table class="w-full min-w-[36rem] text-left text-sm">
 						<thead class="bg-muted/45 text-xs font-semibold text-muted-foreground">
 							<tr>
-								<th scope="col" class="w-10 px-4 py-3">
-									@checkbox.Checkbox(checkbox.Props{ID: "admin-policy-assigned-all", Group: "admin-policy-assigned", GroupParent: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.group.select_all")}})
-								</th>
+								if AdminCan(ctx, authz.PoliciesManage) {
+									<th scope="col" class="w-10 px-4 py-3">
+										@checkbox.Checkbox(checkbox.Props{ID: "admin-policy-assigned-all", Group: "admin-policy-assigned", GroupParent: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.group.select_all")}})
+									</th>
+								}
 								<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.policies.col.target") }</th>
 								<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.policies.col.assigned") }</th>
 							</tr>
@@ -583,12 +590,14 @@ templ adminPolicyAssignedTab(data AdminNamedPolicyData) {
 						<tbody class="divide-y divide-border">
 							for _, target := range data.Assigned {
 								<tr class="bg-background/35 align-top hover:bg-accent/35" data-admin-policy-target={ target.Value }>
-									<td class="px-4 py-3">
-										@checkbox.Checkbox(checkbox.Props{
-											ID: "admin-policy-target-" + target.Value, Name: "target", Value: target.Value, Group: "admin-policy-assigned",
-											Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.group.select_person", "user", target.Name)},
-										})
-									</td>
+									if AdminCan(ctx, authz.PoliciesManage) {
+										<td class="px-4 py-3">
+											@checkbox.Checkbox(checkbox.Props{
+												ID: "admin-policy-target-" + target.Value, Name: "target", Value: target.Value, Group: "admin-policy-assigned",
+												Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.group.select_person", "user", target.Name)},
+											})
+										</td>
+									}
 									<td class="px-4 py-3">
 										@adminPolicyTargetName(target)
 									</td>
@@ -630,18 +639,20 @@ templ adminPolicyTargetName(target AdminPolicyTarget) {
 }
 
 templ adminPolicyAssignedActions(data AdminNamedPolicyData) {
-	<div class="flex flex-wrap items-center gap-2">
-		if len(data.Assigned) > 0 {
-			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Form: "admin-policy-unassign", Attributes: templ.Attributes{"data-admin-policy-unassign": ""}}) {
-				@icon.X(icon.Props{Class: "size-4"})
-				{ i18n.T(ctx, "admin.policies.unassign") }
+	if AdminCan(ctx, authz.PoliciesManage) {
+		<div class="flex flex-wrap items-center gap-2">
+			if len(data.Assigned) > 0 {
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Form: "admin-policy-unassign", Attributes: templ.Attributes{"data-admin-policy-unassign": ""}}) {
+					@icon.X(icon.Props{Class: "size-4"})
+					{ i18n.T(ctx, "admin.policies.unassign") }
+				}
 			}
-		}
-		@button.Button(button.Props{Size: button.SizeSm, Href: AdminPolicyAssignPath(data.ID, ""), Attributes: templ.Attributes{"data-admin-policy-assign": ""}}) {
-			@icon.Plus(icon.Props{Class: "size-4"})
-			{ i18n.T(ctx, "admin.policies.assign") }
-		}
-	</div>
+			@button.Button(button.Props{Size: button.SizeSm, Href: AdminPolicyAssignPath(data.ID, ""), Attributes: templ.Attributes{"data-admin-policy-assign": ""}}) {
+				@icon.Plus(icon.Props{Class: "size-4"})
+				{ i18n.T(ctx, "admin.policies.assign") }
+			}
+		</div>
+	}
 }
 
 // adminPolicyAssignDialog finds groups by name and people by username, and
@@ -732,19 +743,22 @@ templ adminPolicyAssignDialog(data AdminNamedPolicyData) {
 }
 
 templ adminPolicyDetailsTab(data AdminNamedPolicyData) {
-	@adminSection(adminSectionProps{ID: "admin-policy-details-heading", Title: i18n.T(ctx, "admin.group.settings")}) {
-		<form method="post" action={ templ.SafeURL(AdminPolicyPath(data.ID, AdminNamedPolicyTabDetails)) } class="space-y-4 px-4 py-4" data-step-up data-admin-policy-details>
-			<input type="hidden" name="_csrf" value={ data.CSRF.Details }/>
-			<input type="hidden" name="version" value={ strconv.FormatInt(data.Version, 10) }/>
-			<div class="max-w-xl space-y-4">
-				@adminNameFields("admin-policy-details", data.Details, i18n.T(ctx, "admin.policies.description_help"))
-			</div>
-			<div class="flex justify-end">
-				@button.Button(button.Props{Type: button.TypeSubmit}) {
-					{ i18n.T(ctx, "common.save") }
-				}
-			</div>
-		</form>
+	// Only those who may manage policies rename them or delete them.
+	if AdminCan(ctx, authz.PoliciesManage) {
+		@adminSection(adminSectionProps{ID: "admin-policy-details-heading", Title: i18n.T(ctx, "admin.group.settings")}) {
+			<form method="post" action={ templ.SafeURL(AdminPolicyPath(data.ID, AdminNamedPolicyTabDetails)) } class="space-y-4 px-4 py-4" data-step-up data-admin-policy-details>
+				<input type="hidden" name="_csrf" value={ data.CSRF.Details }/>
+				<input type="hidden" name="version" value={ strconv.FormatInt(data.Version, 10) }/>
+				<div class="max-w-xl space-y-4">
+					@adminNameFields("admin-policy-details", data.Details, i18n.T(ctx, "admin.policies.description_help"))
+				</div>
+				<div class="flex justify-end">
+					@button.Button(button.Props{Type: button.TypeSubmit}) {
+						{ i18n.T(ctx, "common.save") }
+					}
+				</div>
+			</form>
+		}
 	}
 	@adminSection(adminSectionProps{ID: "admin-policy-changes-heading", Title: i18n.T(ctx, "admin.group.details")}) {
 		@adminFacts() {
@@ -756,46 +770,48 @@ templ adminPolicyDetailsTab(data AdminNamedPolicyData) {
 			}
 		}
 	}
-	@adminSection(adminSectionProps{ID: "admin-policy-delete-heading", Title: i18n.T(ctx, "admin.policies.delete"), Class: "border-destructive/30"}) {
-		<div class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-			<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "admin.policies.delete_detail") }</p>
-			@button.Button(button.Props{Variant: button.VariantDestructive, Href: AdminPolicyPath(data.ID, "delete"), Attributes: templ.Attributes{"data-admin-policy-delete": ""}}) {
-				@icon.Trash2(icon.Props{Class: "size-4"})
-				{ i18n.T(ctx, "admin.policies.delete") }
-			}
-		</div>
-	}
-	@dialog.Dialog(dialog.Props{ID: adminPolicyDeleteDialogID, Open: data.DeleteOpen && !data.Verifying}) {
-		@dialog.Content() {
-			@dialog.Header() {
-				@dialog.Title() {
-					{ i18n.T(ctx, "admin.policies.delete_title", "policy", data.Name) }
-				}
-				@dialog.Description() {
-					{ i18n.T(ctx, "admin.group.delete_description") }
-				}
-			}
-			<div class="rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-foreground" data-admin-policy-delete-preview>
-				if len(data.Assigned) == 0 {
-					{ i18n.T(ctx, "admin.policies.delete_unassigned") }
-				} else {
-					{ i18n.T(ctx, "admin.policies.delete_assigned", "who", adminPolicyWho(ctx, adminPolicyGroupCount(data.Assigned), len(data.Assigned)-adminPolicyGroupCount(data.Assigned))) }
+	if AdminCan(ctx, authz.PoliciesManage) {
+		@adminSection(adminSectionProps{ID: "admin-policy-delete-heading", Title: i18n.T(ctx, "admin.policies.delete"), Class: "border-destructive/30"}) {
+			<div class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+				<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "admin.policies.delete_detail") }</p>
+				@button.Button(button.Props{Variant: button.VariantDestructive, Href: AdminPolicyPath(data.ID, "delete"), Attributes: templ.Attributes{"data-admin-policy-delete": ""}}) {
+					@icon.Trash2(icon.Props{Class: "size-4"})
+					{ i18n.T(ctx, "admin.policies.delete") }
 				}
 			</div>
-			<form method="post" action={ templ.SafeURL(AdminPolicyPath(data.ID, "delete")) } data-step-up class="mt-5">
-				<input type="hidden" name="_csrf" value={ data.CSRF.Delete }/>
-				<input type="hidden" name="version" value={ strconv.FormatInt(data.Version, 10) }/>
-				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: adminPolicyDeleteDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+		}
+		@dialog.Dialog(dialog.Props{ID: adminPolicyDeleteDialogID, Open: data.DeleteOpen && !data.Verifying}) {
+			@dialog.Content() {
+				@dialog.Header() {
+					@dialog.Title() {
+						{ i18n.T(ctx, "admin.policies.delete_title", "policy", data.Name) }
 					}
-					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
-						{ i18n.T(ctx, "admin.policies.delete") }
+					@dialog.Description() {
+						{ i18n.T(ctx, "admin.group.delete_description") }
 					}
 				}
-			</form>
+				<div class="rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-foreground" data-admin-policy-delete-preview>
+					if len(data.Assigned) == 0 {
+						{ i18n.T(ctx, "admin.policies.delete_unassigned") }
+					} else {
+						{ i18n.T(ctx, "admin.policies.delete_assigned", "who", adminPolicyWho(ctx, adminPolicyGroupCount(data.Assigned), len(data.Assigned)-adminPolicyGroupCount(data.Assigned))) }
+					}
+				</div>
+				<form method="post" action={ templ.SafeURL(AdminPolicyPath(data.ID, "delete")) } data-step-up class="mt-5">
+					<input type="hidden" name="_csrf" value={ data.CSRF.Delete }/>
+					<input type="hidden" name="version" value={ strconv.FormatInt(data.Version, 10) }/>
+					@dialog.Footer() {
+						@dialog.Close(dialog.CloseProps{For: adminPolicyDeleteDialogID}) {
+							@button.Button(button.Props{Variant: button.VariantOutline}) {
+								{ i18n.T(ctx, "common.cancel") }
+							}
+						}
+						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
+							{ i18n.T(ctx, "admin.policies.delete") }
+						}
+					}
+				</form>
+			}
 		}
 	}
 }

@@ -323,8 +323,9 @@ func (h *Handler) loadAdminGroupPolicies(ctx context.Context, actor admin.Actor,
 	}
 	assignPath := views.AdminGroupPath(groupID, views.AdminGroupPolicyAssign)
 	removePath := views.AdminGroupPath(groupID, adminGroupPolicyRemove)
+	canAssign := views.AdminCan(ctx, authz.PoliciesManage)
 	data.Policies = views.AdminTargetPolicies{
-		Name: name, Policies: adminTargetPolicyViews(ctx, policies), CanAssign: true, AssignOpen: assignOpen,
+		Name: name, Policies: adminTargetPolicyViews(ctx, policies), CanAssign: canAssign, AssignOpen: assignOpen && canAssign,
 		AssignPath: assignPath, AssignCSRF: auth.CSRFToken(ctx, http.MethodPost, assignPath),
 		RemovePath: removePath, RemoveCSRF: auth.CSRFToken(ctx, http.MethodPost, removePath),
 	}

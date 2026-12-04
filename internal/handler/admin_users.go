@@ -12,6 +12,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/admin"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -903,9 +904,9 @@ func (h *Handler) loadAdminUserList(w http.ResponseWriter, r *http.Request, quer
 		}
 	}
 	if h.auth.IsEnabled() {
-		state.data.BulkActions = adminUsersBulkActionNames()
+		state.data.BulkActions = adminUsersBulkActionNames(ctx)
 		state.data.BulkLimit = admin.MaxBulkPeople
-		state.data.Exportable = true
+		state.data.Exportable = views.AdminCan(ctx, authz.UsersExport)
 	}
 	offset := (pageNumber - 1) * size
 	if len(page.Users) > 0 {

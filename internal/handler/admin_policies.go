@@ -227,6 +227,7 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 		}
 		resolved := effective.Get(setting)
 		row, err := h.adminPolicyRow(ctx, actor, setting, resolved, detail.Policy.Version)
+		row = adminPolicyRowForRole(ctx, setting, row)
 		if err != nil {
 			h.adminPolicyLoadFailed(w, r, err)
 			return
@@ -255,6 +256,26 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 		Content: views.AdminDefaultPolicyPage(data, verification),
 		Toasts:  adminErrorToasts(extras.pageError),
 	})
+}
+
+// adminPolicyCanChange reports whether the administrator's role may change
+// setting on a policy: security settings take policies.manage_security
+// too, since they change how people sign in and what their mail reaches.
+func adminPolicyCanChange(ctx context.Context, setting *policy.Setting) bool {
+	if !views.AdminCan(ctx, authz.PoliciesManage) {
+		return false
+	}
+	return setting.Category != policy.CategorySecurity || views.AdminCan(ctx, authz.PoliciesManageSecurity)
+}
+
+// adminPolicyRowForRole leaves only the value in row when the
+// administrator's role may not change setting.
+func adminPolicyRowForRole(ctx context.Context, setting *policy.Setting, row views.AdminPolicySetting) views.AdminPolicySetting {
+	if adminPolicyCanChange(ctx, setting) {
+		return row
+	}
+	row.Control, row.EditPath, row.Reset, row.Lock = views.AdminPolicyControl{}, "", nil, nil
+	return row
 }
 
 // adminPolicyRow is a setting's row: its value in words and what to know

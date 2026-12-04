@@ -4,6 +4,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -87,10 +88,12 @@ templ AdminAdministratorsPage(data AdminAdministratorsData, verification ...Admi
 }
 
 templ adminAdministratorsHeaderActions() {
-	@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
-		@button.Button() {
-			@icon.UserPlus(icon.Props{Class: "size-4"})
-			{ i18n.T(ctx, "admin.administrators.invite") }
+	if AdminCan(ctx, authz.AdminsManage) {
+		@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
+			@button.Button() {
+				@icon.UserPlus(icon.Props{Class: "size-4"})
+				{ i18n.T(ctx, "admin.administrators.invite") }
+			}
 		}
 	}
 }

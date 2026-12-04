@@ -141,6 +141,7 @@ func (h *Handler) handleAdminSecurity(w http.ResponseWriter, r *http.Request) {
 		StepUpRequired:   stepUpRequired,
 		VerifiesOnSubmit: true,
 		CSRFTokens:       map[string]string{},
+		ReadOnly:         !views.AdminCan(ctx, authz.SecurityChange),
 	}
 	for _, action := range []string{
 		"/admin/security/http-discovery",

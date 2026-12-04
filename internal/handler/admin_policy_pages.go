@@ -552,7 +552,7 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 		if _, ok := adminNamedPolicySettingFor(setting.Key); !ok || adminPolicyTabOf(setting) != data.Tab {
 			continue
 		}
-		row := adminNamedPolicyRow(ctx, found, setting, values)
+		row := adminPolicyRowForRole(ctx, setting, adminNamedPolicyRow(ctx, found, setting, values))
 		if options, ok := adminOptionSettings[setting.Key]; ok {
 			if allowed, set := adminStoredOptions(setting, detail.Values); set {
 				row.Value = adminOptionsText(ctx, setting, options.offered(h, ctx), allowed)

@@ -193,12 +193,15 @@ func (h *Handler) loadAdminUserPolicy(ctx context.Context, actor admin.Actor, pe
 			settings[i].Note = i18n.T(ctx, "admin.user.cant_sign_in.title")
 		}
 	}
+	// Only roles that may manage policies assign them, and not to someone
+	// who is being deleted.
+	canAssign := !person.DeletionPending && views.AdminCan(ctx, authz.PoliciesManage)
 	data.Policy = views.AdminUserPolicyData{
 		Applies:  true,
 		Settings: settings,
 		Policies: views.AdminTargetPolicies{
 			Person: true, Name: person.Username, Policies: adminTargetPolicyViews(ctx, found.Policies),
-			CanAssign: !person.DeletionPending, AssignOpen: assignOpen && !person.DeletionPending, List: list,
+			CanAssign: canAssign, AssignOpen: assignOpen && canAssign, List: list,
 			AssignPath: views.AdminUserPagePath(person.ID, views.AdminUserPolicyAssign, list),
 			AssignCSRF: auth.CSRFToken(ctx, http.MethodPost, assignPath),
 			RemovePath: removePath, RemoveCSRF: auth.CSRFToken(ctx, http.MethodPost, removePath),

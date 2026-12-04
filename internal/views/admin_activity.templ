@@ -10,6 +10,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/label"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -114,13 +115,15 @@ templ AdminSecurityActivityPage(data AdminSecurityActivityData, verification ...
 						</div>
 					</div>
 				} else {
-					@adminRetentionDialog(adminRetentionSetting{
-						ID: "admin-security-retention-dialog", InputID: "admin-security-retention-days", FormAttribute: "data-admin-security-retention-form",
-						Action: AdminSecurityRetentionPath, CSRFToken: data.RetentionCSRFToken,
-						Days: data.RetentionDays, Minimum: data.RetentionMinimum, Maximum: data.RetentionMaximum, Open: data.RetentionOpen,
-						Title: i18n.T(ctx, "admin.activity.retention.title"), Current: i18n.N(ctx, "admin.activity.retention.current", data.RetentionDays, "count", i18n.Number(ctx, data.RetentionDays)), Note: i18n.T(ctx, "admin.retention.note"),
-						ConfirmDays: data.RetentionConfirmDays, Removes: data.RetentionRemoves,
-					})
+					if AdminCan(ctx, authz.ActivityRetention) {
+						@adminRetentionDialog(adminRetentionSetting{
+							ID: "admin-security-retention-dialog", InputID: "admin-security-retention-days", FormAttribute: "data-admin-security-retention-form",
+							Action: AdminSecurityRetentionPath, CSRFToken: data.RetentionCSRFToken,
+							Days: data.RetentionDays, Minimum: data.RetentionMinimum, Maximum: data.RetentionMaximum, Open: data.RetentionOpen,
+							Title: i18n.T(ctx, "admin.activity.retention.title"), Current: i18n.N(ctx, "admin.activity.retention.current", data.RetentionDays, "count", i18n.Number(ctx, data.RetentionDays)), Note: i18n.T(ctx, "admin.retention.note"),
+							ConfirmDays: data.RetentionConfirmDays, Removes: data.RetentionRemoves,
+						})
+					}
 					<nav class="mt-6 flex flex-wrap gap-2" aria-label={ i18n.T(ctx, "admin.activity.filter_label") }>
 						@adminSecurityActivityFilterLink(data, "", i18n.T(ctx, "admin.activity.filter.all"))
 						@adminSecurityActivityFilterLink(data, "failures", i18n.T(ctx, "admin.activity.filter.failures"))
@@ -300,7 +303,7 @@ templ adminSecurityActivityHeaderActions(data AdminSecurityActivityData) {
 			{ i18n.N(ctx, "admin.activity.matching", int(data.TotalEvents), "count", i18n.Number(ctx, int(data.TotalEvents))) }
 		}
 	}
-	if data.ManagedMode && !data.StepUpRequired {
+	if data.ManagedMode && !data.StepUpRequired && AdminCan(ctx, authz.ActivityRetention) {
 		@dialog.Trigger(dialog.TriggerProps{For: "admin-security-retention-dialog"}) {
 			@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{"aria-haspopup": "dialog", "data-admin-security-retention": ""}}) {
 				@icon.Settings(icon.Props{Class: "size-4"})

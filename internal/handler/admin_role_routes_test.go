@@ -14,6 +14,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 // consoleRoute is a console route and the permission it was registered
@@ -178,5 +179,61 @@ func TestConsoleOffersWhatTheRoleAllows(t *testing.T) {
 	if response.Code != missing.Code || response.Header().Get("Location") != missing.Header().Get("Location") || response.Code == http.StatusOK {
 		t.Errorf("help desk opening an administrator's page = %d %q, someone missing = %d %q",
 			response.Code, response.Header().Get("Location"), missing.Code, missing.Header().Get("Location"))
+	}
+}
+
+// Each page shows its changes only to roles that may make them: a role that
+// may only look sees what's there without the buttons that would be
+// refused, and a Super administrator still sees them all.
+func TestConsolePagesHideChangesTheRoleCantMake(t *testing.T) {
+	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	addBulkPeople(t, db, "active", "role-mail-user")
+	for _, statement := range []string{
+		`INSERT INTO directory_groups (id, name, name_normalized, created_at, updated_at) VALUES ('g-crew', 'Crew', 'crew', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO directory_group_members (group_id, user_id, added_at) VALUES ('g-crew', 'role-mail-user', CURRENT_TIMESTAMP)`,
+		`INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES ('p-office', 'Office', 'office', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO policy_assignments (policy_id, target_kind, target_id, created_at) VALUES ('p-office', 'group', 'g-crew', CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := db.Write().ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pages := []struct {
+		path     string
+		role     authz.Role
+		controls []string
+	}{
+		{"/admin/users", authz.RoleHelpDesk, []string{`data-tui-dialog-target="admin-user-invitation-dialog"`, `data-admin-users-export`, `data-admin-users-bulk-action="require-mfa"`, `data-admin-users-bulk-action="add-to-group"`}},
+		{views.AdminAdministratorsPath, authz.RoleSecurityAdmin, []string{`data-tui-dialog-target="admin-user-invitation-dialog"`}},
+		{views.AdminGroupsPath, authz.RoleHelpDesk, []string{`data-admin-group-create`}},
+		{views.AdminGroupPath("g-crew", views.AdminGroupTabMembers), authz.RoleHelpDesk, []string{`data-admin-group-add`, `data-admin-group-remove`, `admin-group-member-role-mail-user`}},
+		{views.AdminGroupPath("g-crew", views.AdminGroupTabSettings), authz.RoleHelpDesk, []string{`data-admin-group-settings`, `data-admin-group-delete`}},
+		{views.AdminGroupPath("g-crew", views.AdminGroupTabPolicies), authz.RoleAuditor, []string{`data-admin-target-policy-assign`, `data-admin-target-policy-remove`}},
+		{views.AdminPoliciesPath, authz.RoleAuditor, []string{`data-admin-policy-create`, `data-admin-policy-move`}},
+		{views.AdminDefaultPolicyPath, authz.RoleAuditor, []string{`data-admin-policy-inline`, `data-admin-policy-edit`}},
+		{views.AdminPolicyPath("p-office", views.AdminNamedPolicyTabAssigned), authz.RoleAuditor, []string{`data-admin-policy-assign`, `data-admin-policy-unassign`, `admin-policy-target-`}},
+		{views.AdminPolicyPath("p-office", views.AdminNamedPolicyTabDetails), authz.RoleAuditor, []string{`data-admin-policy-details`, `data-admin-policy-delete`}},
+		{"/admin/security", authz.RoleAuditor, []string{`action="/admin/security/http-discovery"`, `action="/admin/security/proxies"`}},
+		{views.AdminAuditActivityPath, authz.RoleHelpDesk, []string{`/export?`, `data-admin-audit-retention`}},
+		{views.AdminAuditActivityPath, authz.RoleAuditor, []string{`data-admin-audit-retention`}},
+		{"/admin/activity", authz.RoleAuditor, []string{`data-admin-security-retention`}},
+		{views.AdminAvatarsPath, authz.RoleAuditor, []string{`data-avatar-recheck-form`, `data-avatar-cancel-form`}},
+		{views.AdminContactsPath, authz.RoleAuditor, []string{`data-contact-backfill-form`}},
+	}
+	for _, page := range pages {
+		for _, role := range []authz.Role{authz.RoleSuperAdmin, page.role} {
+			setAdministratorRole(t, db, role)
+			response := getSecuritySettingsPath(t, stack, page.path, sessionCookie)
+			if response.Code != http.StatusOK {
+				t.Errorf("GET %s as %s = %d", page.path, role, response.Code)
+				continue
+			}
+			body := response.Body.String()
+			for _, control := range page.controls {
+				if offered := strings.Contains(body, control); offered != (role == authz.RoleSuperAdmin) {
+					t.Errorf("%s as %s offers %s = %v", page.path, role, control, offered)
+				}
+			}
+		}
 	}
 }

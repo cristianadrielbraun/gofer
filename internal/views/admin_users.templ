@@ -16,6 +16,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/pagination"
 	"github.com/cristianadrielbraun/gofer/components/radio"
 	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -1198,100 +1199,113 @@ templ adminUserRequiredChangeDialog(user AdminUserData, csrfToken string) {
 	}
 }
 
+// adminCanInvite reports whether the administrator's role may invite an
+// administrator, or a mail user.
+func adminCanInvite(ctx context.Context, administrator bool) bool {
+	if administrator {
+		return AdminCan(ctx, authz.AdminsManage)
+	}
+	return AdminCan(ctx, authz.UsersInvite)
+}
+
 templ AdminUserInvitationDialog(data AdminUsersData) {
-	@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-dialog", Open: !data.StepUpRequired && adminUserInvitationFormOpen(data.InvitationForm)}) {
-		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-xl max-h-[calc(100vh-2rem)]"}) {
-			@dialog.Header() {
-				// Each page invites its own: the Users page mail users, the
-				// Administrators page administrators.
-				if data.InvitationForm.Administrator {
-					@dialog.Title() {
-						{ i18n.T(ctx, "admin.invite.title_administrator") }
-					}
-					@dialog.Description() {
-						{ i18n.T(ctx, "admin.invite.description_administrator") }
-					}
-				} else {
-					@dialog.Title() {
-						{ i18n.T(ctx, "admin.invite.title") }
-					}
-					@dialog.Description() {
-						{ i18n.T(ctx, "admin.invite.description") }
-					}
-				}
-			}
-			<form method="post" action="/admin/users/invitations" class="space-y-4" data-step-up>
-				if data.InvitationCSRFToken != "" {
-					<input type="hidden" name="_csrf" value={ data.InvitationCSRFToken }/>
-				}
-				<div class="space-y-1.5">
-					<label for="admin-invitation-name" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "compose.from.display_name") }</label>
-					<input
-						id="admin-invitation-name"
-						name="name"
-						type="text"
-						value={ data.InvitationForm.Name }
-						maxlength="100"
-						required
-						autocomplete="off"
-						if adminUserInvitationFieldError(data.InvitationForm, "name") != "" {
-							aria-invalid="true"
-							aria-describedby="admin-invitation-name-error"
+	// Only roles that may invite get the dialog: administrators are invited
+	// with admins.manage, mail users with users.invite.
+	if adminCanInvite(ctx, data.InvitationForm.Administrator) {
+		@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-dialog", Open: !data.StepUpRequired && adminUserInvitationFormOpen(data.InvitationForm)}) {
+			@dialog.Content(dialog.ContentProps{Class: "sm:max-w-xl max-h-[calc(100vh-2rem)]"}) {
+				@dialog.Header() {
+					// Each page invites its own: the Users page mail users, the
+					// Administrators page administrators.
+					if data.InvitationForm.Administrator {
+						@dialog.Title() {
+							{ i18n.T(ctx, "admin.invite.title_administrator") }
 						}
-						class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-[invalid=true]:border-destructive"
-					/>
-					if fieldError := adminUserInvitationFieldError(data.InvitationForm, "name"); fieldError != "" {
-						<p id="admin-invitation-name-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
+						@dialog.Description() {
+							{ i18n.T(ctx, "admin.invite.description_administrator") }
+						}
+					} else {
+						@dialog.Title() {
+							{ i18n.T(ctx, "admin.invite.title") }
+						}
+						@dialog.Description() {
+							{ i18n.T(ctx, "admin.invite.description") }
+						}
 					}
-				</div>
-				<div class="space-y-1.5">
+				}
+				<form method="post" action="/admin/users/invitations" class="space-y-4" data-step-up>
+					if data.InvitationCSRFToken != "" {
+						<input type="hidden" name="_csrf" value={ data.InvitationCSRFToken }/>
+					}
 					<div class="space-y-1.5">
-						<label for="admin-invitation-username" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.username") }</label>
+						<label for="admin-invitation-name" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "compose.from.display_name") }</label>
 						<input
-							id="admin-invitation-username"
-							name="username"
+							id="admin-invitation-name"
+							name="name"
 							type="text"
-							value={ data.InvitationForm.Username }
-							minlength="3"
-							maxlength="32"
+							value={ data.InvitationForm.Name }
+							maxlength="100"
 							required
 							autocomplete="off"
-							autocapitalize="none"
-							spellcheck="false"
-							if adminUserInvitationFieldError(data.InvitationForm, "username") != "" {
+							if adminUserInvitationFieldError(data.InvitationForm, "name") != "" {
 								aria-invalid="true"
-								aria-describedby="admin-invitation-username-help admin-invitation-username-error"
-							} else {
-								aria-describedby="admin-invitation-username-help"
+								aria-describedby="admin-invitation-name-error"
 							}
 							class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-[invalid=true]:border-destructive"
 						/>
-						<p id="admin-invitation-username-help" class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.invite.username_help") }</p>
-						if fieldError := adminUserInvitationFieldError(data.InvitationForm, "username"); fieldError != "" {
-							<p id="admin-invitation-username-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
+						if fieldError := adminUserInvitationFieldError(data.InvitationForm, "name"); fieldError != "" {
+							<p id="admin-invitation-name-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
 						}
 					</div>
-				</div>
-				if data.InvitationForm.Administrator {
-					<input type="hidden" name="role" value="administrator" data-admin-invitation-role/>
-				} else {
-					<input type="hidden" name="role" value="user" data-admin-invitation-role/>
-				}
-				<div class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-					{ i18n.T(ctx, "admin.invite.note") }
-				</div>
-				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: "admin-user-invitation-dialog"}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
+					<div class="space-y-1.5">
+						<div class="space-y-1.5">
+							<label for="admin-invitation-username" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.username") }</label>
+							<input
+								id="admin-invitation-username"
+								name="username"
+								type="text"
+								value={ data.InvitationForm.Username }
+								minlength="3"
+								maxlength="32"
+								required
+								autocomplete="off"
+								autocapitalize="none"
+								spellcheck="false"
+								if adminUserInvitationFieldError(data.InvitationForm, "username") != "" {
+									aria-invalid="true"
+									aria-describedby="admin-invitation-username-help admin-invitation-username-error"
+								} else {
+									aria-describedby="admin-invitation-username-help"
+								}
+								class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-[invalid=true]:border-destructive"
+							/>
+							<p id="admin-invitation-username-help" class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.invite.username_help") }</p>
+							if fieldError := adminUserInvitationFieldError(data.InvitationForm, "username"); fieldError != "" {
+								<p id="admin-invitation-username-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
+							}
+						</div>
+					</div>
+					if data.InvitationForm.Administrator {
+						<input type="hidden" name="role" value="administrator" data-admin-invitation-role/>
+					} else {
+						<input type="hidden" name="role" value="user" data-admin-invitation-role/>
+					}
+					<div class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+						{ i18n.T(ctx, "admin.invite.note") }
+					</div>
+					@dialog.Footer() {
+						@dialog.Close(dialog.CloseProps{For: "admin-user-invitation-dialog"}) {
+							@button.Button(button.Props{Variant: button.VariantOutline}) {
+								{ i18n.T(ctx, "common.cancel") }
+							}
+						}
+						@button.Button(button.Props{Type: button.TypeSubmit, Disabled: data.InvitationCSRFToken == ""}) {
+							@icon.UserPlus(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "admin.invite.create") }
 						}
 					}
-					@button.Button(button.Props{Type: button.TypeSubmit, Disabled: data.InvitationCSRFToken == ""}) {
-						@icon.UserPlus(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "admin.invite.create") }
-					}
-				}
-			</form>
+				</form>
+			}
 		}
 	}
 }
@@ -1397,10 +1411,12 @@ templ AdminUserCredentialResetResultDialog(data *AdminUserCredentialResetData) {
 
 // adminUsersHeaderActions invites someone, beside how many people there are.
 templ adminUsersHeaderActions(data AdminUsersData) {
-	@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
-		@button.Button() {
-			@icon.UserPlus(icon.Props{Class: "size-4"})
-			{ i18n.T(ctx, "admin.users.invite") }
+	if AdminCan(ctx, authz.UsersInvite) {
+		@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
+			@button.Button() {
+				@icon.UserPlus(icon.Props{Class: "size-4"})
+				{ i18n.T(ctx, "admin.users.invite") }
+			}
 		}
 	}
 	@adminBadge(adminToneNeutral) {
