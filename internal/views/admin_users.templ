@@ -484,7 +484,6 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.invitation") }</th>
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.last_sign_in") }</th>
 										<th scope="col" class="px-4 py-3 text-right">{ i18n.T(ctx, "admin.col.actions") }</th>
-										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.user_id") }</th>
 									</tr>
 								</thead>
 								<tbody class="divide-y divide-border">
@@ -597,7 +596,6 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 													@adminUserActionsMenu(user, entries)
 												}
 											</td>
-											<td class="px-4 py-3"><code class="break-all font-mono text-xs text-muted-foreground">{ user.ID }</code></td>
 										</tr>
 									}
 								</tbody>
