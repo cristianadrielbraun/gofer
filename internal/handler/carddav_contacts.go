@@ -796,11 +796,13 @@ func (h *Handler) pushContactToCardDAVBook(ctx context.Context, userID string, c
 	if err != nil {
 		return err
 	}
+	created := etag == ""
 	newEtag, err := cardDAVPut(ctx, bookCfg, password, remoteID, etag, body)
 	if err != nil {
 		if isCardDAVStatus(err, http.StatusNotFound, http.StatusGone) {
 			remoteID = newCardDAVContactHref(bookCfg.AddressBookURL)
 			newEtag, err = cardDAVPut(ctx, bookCfg, password, remoteID, "", body)
+			created = true
 		}
 		if isCardDAVStatus(err, http.StatusPreconditionFailed) {
 			latest, fetchErr := cardDAVFetchContact(ctx, bookCfg, password, remoteID)
@@ -812,6 +814,9 @@ func (h *Handler) pushContactToCardDAVBook(ctx context.Context, userID string, c
 	}
 	if err != nil {
 		return err
+	}
+	if created {
+		remoteID, newEtag = cardDAVCreatedCard(ctx, bookCfg, password, remoteID, newEtag, "urn:uuid:"+contact.ID)
 	}
 	return h.upsertContactSourceAndSnapshot(ctx, userID, contact, storage.ContactSource{ContactID: contact.ID, UserID: userID, Provider: providers.ProviderCardDAV, AccountID: cfg.AccountID, AddressBookID: book.ID, RemoteID: remoteID, Etag: newEtag})
 }
@@ -1083,6 +1088,63 @@ func cardDAVAddressBookEmailQuery(ctx context.Context, cfg models.ContactSyncCon
 		return nil, err
 	}
 	return multi.Responses, nil
+}
+
+// cardDAVAddressBookUIDQuery finds the cards in the address book whose UID is uid.
+func cardDAVAddressBookUIDQuery(ctx context.Context, cfg models.ContactSyncConfig, password, uid string) ([]davResponse, error) {
+	body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
+<card:addressbook-query xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">
+  <d:prop><d:getetag/></d:prop>
+  <card:filter>
+    <card:prop-filter name="UID">
+      <card:text-match collation="i;octet" match-type="equals">%s</card:text-match>
+    </card:prop-filter>
+  </card:filter>
+</card:addressbook-query>`, xmlEscapeText(uid))
+	req, err := newCardDAVRequest(ctx, "REPORT", cfg.AddressBookURL, cfg.Username, password, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Depth", "1")
+	req.Header.Set("Content-Type", `application/xml; charset="utf-8"`)
+	resp, err := (&http.Client{Transport: cardDAVHTTPTransport, Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, cardDAVHTTPError{Status: resp.StatusCode, Body: string(body)}
+	}
+	multi, err := decodeDAVMultiStatus(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	return multi.Responses, nil
+}
+
+// cardDAVCreatedCard is where a card just created at remoteID lives, with its
+// version. Some servers keep a new card under a name of their own: Aruba files
+// it by its UID, so remoteID no longer exists and the next change or delete
+// would miss it. Then the card is found again by its UID.
+func cardDAVCreatedCard(ctx context.Context, cfg models.ContactSyncConfig, password, remoteID, etag, uid string) (string, string) {
+	if _, err := cardDAVFetchContact(ctx, cfg, password, remoteID); !isCardDAVStatus(err, http.StatusNotFound, http.StatusGone) {
+		return remoteID, etag
+	}
+	found, err := cardDAVAddressBookUIDQuery(ctx, cfg, password, uid)
+	if err != nil {
+		return remoteID, etag
+	}
+	var live []davResponse
+	for _, response := range found {
+		if !response.deleted() && strings.TrimSpace(response.Href) != "" {
+			live = append(live, response)
+		}
+	}
+	if len(live) != 1 {
+		return remoteID, etag
+	}
+	return absoluteDAVHref(cfg.AddressBookURL, live[0].Href), live[0].etag()
 }
 
 func cardDAVSyncCollection(ctx context.Context, cfg models.ContactSyncConfig, password string) (cardDAVSyncResult, error) {
