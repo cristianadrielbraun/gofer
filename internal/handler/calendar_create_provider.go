@@ -404,12 +404,13 @@ func calendarCreateICS(draft calendar.EventDraft) (string, error) {
 
 func createCalDAVCalendarEvent(ctx context.Context, source storage.CalendarSource, username, password string, draft calendar.EventDraft) (calendar.RemoteEvent, error) {
 	base, err := url.Parse(source.RemoteID)
-	if err != nil || !calDAVURLScheme(base.Scheme) || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+	if err != nil || !calDAVURLScheme(base.Scheme) || base.Host == "" || base.User != nil || base.RawQuery != "" || base.ForceQuery || strings.Contains(source.RemoteID, "#") {
 		return calendar.RemoteEvent{}, calendarCreateProviderError{http.StatusBadRequest}
 	}
-	base.Path = strings.TrimRight(base.Path, "/") + "/" + draft.RequestID + ".ics"
-	base.RawPath = ""
-	endpoint := base.String()
+	// Append to the collection URL as the server gave it. Rebuilding it from
+	// the decoded path would turn an escape such as %40 into @, and the new
+	// event would then fall outside its own calendar.
+	endpoint := strings.TrimRight(source.RemoteID, "/") + "/" + draft.RequestID + ".ics"
 	body, err := calendarCreateICS(draft)
 	if err != nil {
 		return calendar.RemoteEvent{}, err
