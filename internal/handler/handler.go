@@ -164,6 +164,11 @@ type Handler struct {
 	smtpProfileMu      sync.RWMutex
 	smtpProfile        smtpDeliveryProfileState
 
+	// health is the health collector's state, and healthWorkers the
+	// collector.
+	health        healthState
+	healthWorkers sync.WaitGroup
+
 	// calendarListRead is when each account's calendar list was last read
 	// in the background.
 	calendarListRead sync.Map
