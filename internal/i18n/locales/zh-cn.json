@@ -437,6 +437,8 @@
   "admin.delete.retry_button": "重试永久删除",
   "admin.delete.submit": "删除用户和本地数据",
   "admin.delete.title": "要永久删除 {user} 吗？",
+  "admin.error.permission_check_failed": "无法检查你的管理员角色允许的操作。请重试。",
+  "admin.error.permission_required": "你的管理员角色不允许此操作。",
   "admin.errors": "错误",
   "admin.failed": "失败",
   "admin.finished": "已完成",

@@ -8,6 +8,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/audit"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -29,24 +30,33 @@ func (h *Handler) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, views.AdminAvatarsPath, http.StatusFound)
 		return
 	}
-	// The counts are everyone's; a page of one is all the list it takes.
-	state, ok := h.loadAdminUserList(w, r, views.AdminUsersQuery{}, 1)
-	if !ok {
-		return
+	// Each part is for those whose role may see what it counts.
+	var counts auth.AdministratorUserCounts
+	stepUpRequired := false
+	if views.AdminCan(ctx, authz.UsersRead) {
+		// The counts are everyone's; a page of one is all the list it takes.
+		state, ok := h.loadAdminUserList(w, r, views.AdminUsersQuery{}, 1)
+		if !ok {
+			return
+		}
+		counts, stepUpRequired = state.counts, state.data.StepUpRequired
 	}
-	counts := state.counts
 	// The Users list holds mail users; administrators, counted apart, lead
 	// to their own page.
 	user, session := auth.GetCurrentUser(ctx), auth.GetCurrentSession(ctx)
-	administrators, err := h.auth.ListAdministratorUserPage(ctx, user.ID, session.ID, auth.AdministratorUserQuery{Administrators: true, Limit: 1})
-	if err != nil {
-		log.Printf("admin overview: count administrators: %v", err)
-		http.Error(w, i18n.T(ctx, "server.error.failed_to_load_administrator_users"), http.StatusInternalServerError)
-		return
+	var administratorCounts auth.AdministratorUserCounts
+	if views.AdminCan(ctx, authz.AdminsRead) {
+		administrators, err := h.auth.ListAdministratorUserPage(ctx, user.ID, session.ID, auth.AdministratorUserQuery{Administrators: true, Limit: 1})
+		if err != nil {
+			log.Printf("admin overview: count administrators: %v", err)
+			http.Error(w, i18n.T(ctx, "server.error.failed_to_load_administrator_users"), http.StatusInternalServerError)
+			return
+		}
+		administratorCounts = administrators.Counts
 	}
 	data := views.AdminOverviewData{
 		Total: counts.Total, Active: counts.Active, Pending: counts.Pending,
-		Disabled: counts.Disabled, Administrators: administrators.Counts.Administrators,
+		Disabled: counts.Disabled, Administrators: administratorCounts.Administrators,
 	}
 	// Each item leads to the people it counts.
 	for _, item := range []views.AdminOverviewItem{
@@ -58,16 +68,18 @@ func (h *Handler) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		{Key: "sync_failing", Count: counts.SyncFailing, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionSyncFailing)}.Path(1)},
 		{Key: "mail_refused", Count: counts.MailRefused, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionMailRefused)}.Path(1)},
 		{Key: "mail_not_sent", Count: counts.MailNotSent, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionMailNotSent)}.Path(1)},
-		{Key: "administrator_reset_requests", Count: administrators.Counts.ResetRequested, Href: views.AdminAdministratorsPath},
-		{Key: "administrator_mfa_setup", Count: administrators.Counts.MFASetup, Href: views.AdminAdministratorsPath},
+		{Key: "administrator_reset_requests", Count: administratorCounts.ResetRequested, Href: views.AdminAdministratorsPath},
+		{Key: "administrator_mfa_setup", Count: administratorCounts.MFASetup, Href: views.AdminAdministratorsPath},
 	} {
 		if item.Count > 0 {
 			data.Attention = append(data.Attention, item)
 		}
 	}
-	if state.data.StepUpRequired {
+	switch {
+	case !views.AdminCan(ctx, authz.ActivityRead):
+	case stepUpRequired:
 		data.RecentLocked = true
-	} else {
+	default:
 		page, err := h.auth.ListAdministrationEvents(ctx, user.ID, session.ID, audit.Filter{}, 0, adminOverviewRecent)
 		switch {
 		case err == nil:

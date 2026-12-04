@@ -285,43 +285,43 @@ func adminUserActionFromList(path, list string) string {
 
 func adminUserActionEntries(ctx context.Context, user AdminUserData) []adminUserMenuEntry {
 	var entries []adminUserMenuEntry
-	if path := user.Path(AdminUserActionInvitationRevoke); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionInvitationRevoke); path != "" {
 		entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.revoke_button"), Icon: icon.MailX})
 	}
-	if path := user.Path(AdminUserActionInvitationRotate); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionInvitationRotate); path != "" {
 		if user.InvitationState == "active" {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.rotate_menu"), Icon: icon.RefreshCw})
 		} else {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.issue"), Icon: icon.MailPlus})
 		}
 	}
-	if path := user.Path(AdminUserActionCredentialReset); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionCredentialReset); path != "" {
 		entries = append(entries, adminUserMenuEntry{Path: path, Label: adminResetText(ctx, user.administrator(), "generate"), Icon: icon.KeyRound})
 	}
-	if path := user.Path(AdminUserActionRequiredChange); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionRequiredChange); path != "" {
 		entries = append(entries, adminUserMenuEntry{
 			Path: path, Label: i18n.T(ctx, "admin.required_change.button"), Icon: icon.RectangleEllipsis,
 			Disabled: user.PasswordChangeRequired,
 		})
 	}
-	if path := user.Path(AdminUserActionMFAPolicy); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionMFAPolicy); path != "" {
 		if user.MFARequired {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.mfa.change_menu"), Icon: icon.ShieldEllipsis})
 		} else {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.mfa.require"), Icon: icon.ShieldCheck})
 		}
 	}
-	if path := user.Path(AdminUserActionSignOut); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionSignOut); path != "" {
 		entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.users.sign_out"), Icon: icon.LogOut})
 	}
-	if path := user.Path(AdminUserActionStatus); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionStatus); path != "" {
 		if user.Status == "disabled" {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.users.enable"), Icon: icon.UserCheck})
 		} else {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.users.disable"), Icon: icon.UserX})
 		}
 	}
-	if path := user.Path(AdminUserActionDeletion); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionDeletion); path != "" {
 		label := i18n.T(ctx, "admin.delete.button")
 		if user.DeletionPending {
 			label = i18n.T(ctx, "admin.delete.retry")

@@ -209,7 +209,7 @@ func (m *Manager) readGroups(ctx context.Context, actorUserID string, read func(
 // CreateGroup adds a group.
 func (m *Manager) CreateGroup(ctx context.Context, options CreateGroupOptions) (*directory.Group, error) {
 	var created directory.Group
-	err := m.changeGroups(ctx, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
+	err := m.changeGroups(ctx, authz.GroupsManage, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		id, err := m.tokens.ID()
 		if err != nil {
 			return fmt.Errorf("generate group ID: %w", err)
@@ -240,7 +240,7 @@ func (m *Manager) CreateGroup(ctx context.Context, options CreateGroupOptions) (
 // a change that changes nothing isn't recorded.
 func (m *Manager) UpdateGroup(ctx context.Context, options UpdateGroupOptions) (*directory.Group, error) {
 	var updated directory.Group
-	err := m.changeGroups(ctx, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
+	err := m.changeGroups(ctx, authz.GroupsManage, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		before, err := directory.Get(ctx, tx, options.GroupID)
 		if err != nil {
 			return err
@@ -277,7 +277,7 @@ func (m *Manager) UpdateGroup(ctx context.Context, options UpdateGroupOptions) (
 // the group's policies, and impact for what else it takes from them.
 func (m *Manager) DeleteGroup(ctx context.Context, actorUserID, actorSessionID, groupID string, version int64, signIn SignInMethodsChoice, impact PolicyImpactChoice) (int, error) {
 	var members int
-	err := m.changeGroups(ctx, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
+	err := m.changeGroups(ctx, authz.GroupsManage, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		group, err := directory.Get(ctx, tx, groupID)
 		if err != nil {
 			return err
@@ -315,7 +315,7 @@ func (m *Manager) RemoveGroupMembers(ctx context.Context, options ChangeGroupMem
 
 func (m *Manager) changeGroupMembers(ctx context.Context, options ChangeGroupMembersOptions, add bool) (*GroupMembershipChange, error) {
 	result := &GroupMembershipChange{}
-	err := m.changeGroups(ctx, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
+	err := m.changeGroups(ctx, authz.GroupsMembers, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		group, err := directory.Get(ctx, tx, options.GroupID)
 		if err != nil {
 			return err
@@ -382,10 +382,11 @@ func (m *Manager) changeGroupMembersTx(ctx context.Context, tx *sql.Tx, actorUse
 	})
 }
 
-// changeGroups runs change in a transaction once the actor may manage
-// groups from a recently verified session.
+// changeGroups runs change in a transaction once the actor has permission
+// from a recently verified session: groups.manage to create, rename and
+// delete groups, groups.members to change who is in them.
 func (m *Manager) changeGroups(
-	ctx context.Context, actorUserID, actorSessionID string,
+	ctx context.Context, permission authz.Permission, actorUserID, actorSessionID string,
 	change func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error,
 ) error {
 	actorUserID = strings.TrimSpace(actorUserID)
@@ -398,7 +399,7 @@ func (m *Manager) changeGroups(
 	}
 	now := m.clock.Now().UTC()
 	return m.runSecurityTransition(ctx, SecurityTransitionPolicyChange, func(tx *sql.Tx) error {
-		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.GroupsManage, now); err != nil {
+		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, permission, now); err != nil {
 			return err
 		}
 		return change(tx, actorUserID, actorSessionID, now)

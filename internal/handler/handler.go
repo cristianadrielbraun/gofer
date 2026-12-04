@@ -12,6 +12,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	avatarresolver "github.com/cristianadrielbraun/gofer/internal/avatar"
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
@@ -8526,4 +8527,38 @@ func (h *Handler) cleanupDeletingUser(ctx context.Context, userID, actorSessionI
 		return fmt.Errorf("complete user deletion: %w", err)
 	}
 	return nil
+}
+
+// requireAdminPermission lets a console request through when the
+// administrator's role includes permission, with the role in its context
+// for the pages to offer only what it allows. Anyone else gets a refusal,
+// noted for the audit log. Without accounts there are no roles to check.
+func (h *Handler) requireAdminPermission(permission authz.Permission, next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		if h.auth == nil || !h.auth.IsEnabled() {
+			next(w, r)
+			return
+		}
+		user, session := auth.GetCurrentUser(ctx), auth.GetCurrentSession(ctx)
+		if user == nil {
+			http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
+			return
+		}
+		sessionID := ""
+		if session != nil {
+			sessionID = session.ID
+		}
+		role, err := h.auth.CheckAdministratorPermission(ctx, user.ID, sessionID, permission)
+		switch {
+		case errors.Is(err, authz.ErrForbidden):
+			http.Error(w, i18n.T(ctx, "admin.error.permission_required"), http.StatusForbidden)
+			return
+		case err != nil:
+			log.Printf("admin permission %s: %v", permission, err)
+			http.Error(w, i18n.T(ctx, "admin.error.permission_check_failed"), http.StatusInternalServerError)
+			return
+		}
+		next(w, r.WithContext(views.WithAdminRole(ctx, role)))
+	})
 }

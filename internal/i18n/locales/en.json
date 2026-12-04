@@ -437,6 +437,8 @@
   "admin.delete.retry_button": "Retry permanent deletion",
   "admin.delete.submit": "Delete user and local data",
   "admin.delete.title": "Permanently delete {user}?",
+  "admin.error.permission_check_failed": "Couldn't check what your administrator role allows. Try again.",
+  "admin.error.permission_required": "Your administrator role doesn't allow this.",
   "admin.errors": "Errors",
   "admin.failed": "Failed",
   "admin.finished": "Finished",

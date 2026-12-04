@@ -437,6 +437,8 @@
   "admin.delete.retry_button": "Reintentar la eliminación definitiva",
   "admin.delete.submit": "Eliminar el usuario y sus datos locales",
   "admin.delete.title": "¿Eliminar a {user} para siempre?",
+  "admin.error.permission_check_failed": "No se pudo comprobar lo que permite tu rol de administrador. Inténtalo de nuevo.",
+  "admin.error.permission_required": "Tu rol de administrador no permite esto.",
   "admin.errors": "Errores",
   "admin.failed": "Fallidos",
   "admin.finished": "Fin",

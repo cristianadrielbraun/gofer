@@ -437,6 +437,8 @@
   "admin.delete.retry_button": "Endgültige Löschung erneut versuchen",
   "admin.delete.submit": "Nutzer und lokale Daten löschen",
   "admin.delete.title": "{user} endgültig löschen?",
+  "admin.error.permission_check_failed": "Es konnte nicht geprüft werden, was deine Administratorrolle erlaubt. Versuche es erneut.",
+  "admin.error.permission_required": "Deine Administratorrolle erlaubt das nicht.",
   "admin.errors": "Fehler",
   "admin.failed": "Fehlgeschlagen",
   "admin.finished": "Abgeschlossen",

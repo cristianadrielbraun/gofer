@@ -70,18 +70,18 @@ var adminPolicySettings = map[string]string{
 	policy.TranslationProviders.Key:  views.AdminPolicyDialogOptions,
 }
 
-func (h *Handler) registerAdminPolicyRoutes(adminRoute func(string, http.HandlerFunc)) {
-	adminRoute("GET "+views.AdminDefaultPolicyPath, h.handleDefaultPolicy(views.AdminPolicyTabSecurity))
+func (h *Handler) registerAdminPolicyRoutes(adminRoute adminRouteFunc) {
+	adminRoute("GET "+views.AdminDefaultPolicyPath, authz.PoliciesRead, h.handleDefaultPolicy(views.AdminPolicyTabSecurity))
 	for _, tab := range adminPolicyTabs {
 		if tab.tab != views.AdminPolicyTabSecurity {
-			adminRoute("GET "+views.AdminDefaultPolicyTabPath(tab.tab), h.handleDefaultPolicy(tab.tab))
+			adminRoute("GET "+views.AdminDefaultPolicyTabPath(tab.tab), authz.PoliciesRead, h.handleDefaultPolicy(tab.tab))
 		}
 	}
-	adminRoute("GET "+views.AdminDefaultPolicyPath+"/settings/{key}", h.handleDefaultPolicySettingDialog)
-	adminRoute("POST "+views.AdminDefaultPolicyPath+"/settings/{key}", h.handleSetDefaultPolicySetting)
+	adminRoute("GET "+views.AdminDefaultPolicyPath+"/settings/{key}", authz.PoliciesManage, h.handleDefaultPolicySettingDialog)
+	adminRoute("POST "+views.AdminDefaultPolicyPath+"/settings/{key}", authz.PoliciesManage, h.handleSetDefaultPolicySetting)
 	// The Sign-in page's control moved here.
-	adminRoute("GET /admin/security/sign-in", redirectAdminPage(views.AdminDefaultPolicyPath))
-	adminRoute("GET /admin/security/sign-in/two-factor", redirectAdminPage(views.AdminPolicySettingPath(policy.MFARequired.Key)))
+	adminRoute("GET /admin/security/sign-in", authz.PoliciesRead, redirectAdminPage(views.AdminDefaultPolicyPath))
+	adminRoute("GET /admin/security/sign-in/two-factor", authz.PoliciesRead, redirectAdminPage(views.AdminPolicySettingPath(policy.MFARequired.Key)))
 }
 
 // adminPolicySettingsTab reports whether tab is one of the tabs of
@@ -662,7 +662,6 @@ func adminPolicyAddress(path string) bool {
 	_, shown := adminPolicySettingFor(key)
 	return shown
 }
-
 
 // adminPolicyLockFor is the lock button of a preference's row, locking it
 // at current, the value its control has; nil for any other setting.

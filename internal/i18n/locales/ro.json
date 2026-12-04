@@ -437,6 +437,8 @@
   "admin.delete.retry_button": "Reîncearcă ștergerea definitivă",
   "admin.delete.submit": "Șterge utilizatorul și datele locale",
   "admin.delete.title": "Ștergi definitiv contul {user}?",
+  "admin.error.permission_check_failed": "Nu s-a putut verifica ce permite rolul tău de administrator. Încearcă din nou.",
+  "admin.error.permission_required": "Rolul tău de administrator nu permite acest lucru.",
   "admin.errors": "Erori",
   "admin.failed": "Eșuat",
   "admin.finished": "Finalizat",

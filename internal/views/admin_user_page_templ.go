@@ -623,7 +623,7 @@ func adminUserCantSignIn(user AdminUserData) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if path := user.Path(AdminUserActionCredentialReset); path != "" && !user.Reset.None {
+		if path := user.PathFor(ctx, AdminUserActionCredentialReset); path != "" && !user.Reset.None {
 			path = adminUserActionFromList(path, user.ListPath)
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "<div class=\"mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between\"><p class=\"text-xs leading-relaxed text-muted-foreground\">")
 			if templ_7745c5c3_Err != nil {
@@ -2322,7 +2322,7 @@ func adminUserSignOutEverywhere(data AdminUserPageData) templ.Component {
 			templ_7745c5c3_Var114 = templ.NopComponent
 		}
 		ctx = templ.ClearChildren(ctx)
-		if path := data.User.Path(AdminUserActionSignOut); path != "" && len(data.Sessions) > 1 {
+		if path := data.User.PathFor(ctx, AdminUserActionSignOut); path != "" && len(data.Sessions) > 1 {
 			path = adminUserActionFromList(path, data.User.ListPath)
 			templ_7745c5c3_Var115 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 				templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context

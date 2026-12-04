@@ -370,7 +370,11 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		return nil, fmt.Errorf("begin administrator user list: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := authz.Require(ctx, tx, actorUserID, authz.UsersRead); err != nil {
+	permission := authz.UsersRead
+	if query.Administrators {
+		permission = authz.AdminsRead
+	}
+	if err := authz.Require(ctx, tx, actorUserID, permission); err != nil {
 		return nil, err
 	}
 	now := m.clock.Now().UTC()

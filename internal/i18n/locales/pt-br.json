@@ -437,6 +437,8 @@
   "admin.delete.retry_button": "Tentar a exclusão permanente de novo",
   "admin.delete.submit": "Excluir usuário e dados locais",
   "admin.delete.title": "Excluir {user} permanentemente?",
+  "admin.error.permission_check_failed": "Não foi possível verificar o que sua função de administrador permite. Tente novamente.",
+  "admin.error.permission_required": "Sua função de administrador não permite isso.",
   "admin.errors": "Erros",
   "admin.failed": "Com falha",
   "admin.finished": "Concluído",
