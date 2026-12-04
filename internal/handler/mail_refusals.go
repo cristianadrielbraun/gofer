@@ -150,6 +150,7 @@ func (h *Handler) checkMailRefusals(ctx context.Context) ([]mailAllowlistRefusal
 	state.at, state.refused, state.ownProxies = at, refused, ownProxies
 	state.mu.Unlock()
 	h.applyMailAllowlistChange(ctx, before, refused)
+	h.markRefusalChanges(before, refused)
 	// The first check since Gofer started has nothing to compare: mailboxes
 	// connect with the rules as they are.
 	if checkedBefore {
@@ -195,6 +196,25 @@ func (h *Handler) mailRefusalsNow(ctx context.Context) ([]mailAllowlistRefusal, 
 		return strings.ToLower(refused[i].Email) < strings.ToLower(refused[j].Email)
 	})
 	return refused, ctx.Err()
+}
+
+// markRefusalChanges marks to refresh the people with a mailbox refused in
+// after and not before, or the other way round.
+func (h *Handler) markRefusalChanges(before, after []mailAllowlistRefusal) {
+	owners := map[string]string{}
+	for _, account := range before {
+		owners[account.ID] = account.owner
+	}
+	for _, account := range after {
+		if _, ok := owners[account.ID]; ok {
+			delete(owners, account.ID)
+			continue
+		}
+		h.healthChanged(account.owner)
+	}
+	for _, owner := range owners {
+		h.healthChanged(owner)
+	}
 }
 
 // applyMailAllowlistChange stops the mailboxes after refuses that before

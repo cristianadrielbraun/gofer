@@ -374,7 +374,9 @@ func (h *Handler) handleUserDeleteAccount(w http.ResponseWriter, r *http.Request
 		defer cancel()
 		if err := h.userAccounts.DeleteAccount(ctx, owner, id, h.userAccountHooks.Cleanup); err != nil {
 			log.Printf("routed account %s deletion remains pending: %v", id, err)
+			return
 		}
+		h.healthChanged(owner)
 	}
 	if h.userIMAP != nil {
 		if err := h.userIMAP.StartBackgroundService(h.userStorageContext, cleanup); err != nil {

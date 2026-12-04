@@ -164,6 +164,14 @@ type Handler struct {
 	smtpProfileMu      sync.RWMutex
 	smtpProfile        smtpDeliveryProfileState
 
+	// health is the health collector's state, and healthWorkers the
+	// collector.
+	health        healthState
+	healthWorkers sync.WaitGroup
+	// healthMark, on the handler of people's own stores, marks a person to
+	// refresh on the handler whose collector keeps the rows.
+	healthMark func(owner string)
+
 	// calendarListRead is when each account's calendar list was last read
 	// in the background.
 	calendarListRead sync.Map

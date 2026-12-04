@@ -99,7 +99,7 @@ func TestAdminUsersPageRendersStatesRolesAndEscapesProfileMetadata(t *testing.T)
 	}
 	html := out.String()
 	for _, want := range []string{
-		`data-admin-users`, "3 users", "Application users", "Application identity and invitation state",
+		`data-admin-users`, "3 users", "Application users", "Sign-in, invitations and mail",
 		"owner", "You", "Active", "Pending", "Disabled",
 		"Administrator", "User", "current-id", "pending-id", "disabled-id",
 		`&lt;script&gt;pending&lt;/script&gt;`,

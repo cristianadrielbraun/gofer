@@ -207,9 +207,25 @@ func adminUsersViewData(users []auth.AdministratorUserSummary, currentUserID str
 		view.MFASetupPending = view.MFALabel == "required" && !user.HasSecondFactor &&
 			user.Status == auth.UserStatusActive && !user.DeletionPending
 		view.CantSignIn, view.SignInPolicyID, view.SignInPolicyName = user.CantSignIn, user.SignInPolicyID, user.SignInPolicyName
+		if user.UserType == auth.UserTypeWebmail && !user.IsAdmin {
+			view.Mail = adminUserMail(user.Health)
+		}
 		data.Users = append(data.Users, view)
 	}
 	return data
+}
+
+// adminUserMail is what health says about someone's mail for the Users
+// list: nothing checked yet when there's no snapshot.
+func adminUserMail(health *auth.AdministratorUserHealth) *views.AdminUserMail {
+	if health == nil {
+		return &views.AdminUserMail{}
+	}
+	return &views.AdminUserMail{
+		Accounts: health.Accounts, Failing: health.Failing, Refused: health.Refused, NotSent: health.NotSent,
+		StorageBytes: health.StorageBytes, StorageAt: health.StorageAt, CheckedAt: health.CheckedAt,
+		CheckFailed: health.CheckFailedAt != nil && (health.CheckedAt == nil || health.CheckFailedAt.After(*health.CheckedAt)),
+	}
 }
 
 func (h *Handler) handleAdminUsers(w http.ResponseWriter, r *http.Request) {

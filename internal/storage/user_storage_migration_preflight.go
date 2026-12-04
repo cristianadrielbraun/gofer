@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 157
+	return version >= 105 && version <= 158
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -582,6 +582,9 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			}
 			if (name == "policies" || name == "policy_values" || name == "policy_assignments") && version < 156 {
 				continue // Added by migrateV155ToV156.
+			}
+			if name == "user_health" && version < 158 {
+				continue // Added empty by migrateV157ToV158.
 			}
 			return migrationSourceError(name, "required shared table is missing")
 		}

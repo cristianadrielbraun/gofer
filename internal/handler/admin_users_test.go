@@ -320,7 +320,7 @@ func TestAdminUsersPageListsOnlyAuthenticationProfileMetadata(t *testing.T) {
 	html := recorder.Body.String()
 	for _, want := range []string{
 		`data-admin-users`, `href="/admin/users"`, `data-admin-navigation-link`, `data-admin-navigation-loading`,
-		`data-admin-navigation-label="Users"`, `aria-current`, "Loading section", "Application users", "Application identity and invitation state",
+		`data-admin-navigation-label="Users"`, `aria-current`, "Loading section", "Application users", "Sign-in, invitations and mail",
 		currentUser.Username, "You", "pending-user", "disabled-admin",
 		"pending-user-id", "disabled-admin-id",
 		"Active", "Pending", "Disabled", "Management administrator", "Webmail user",

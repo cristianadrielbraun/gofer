@@ -1237,6 +1237,26 @@ CREATE TABLE IF NOT EXISTS policy_assignments (
 );
 CREATE INDEX IF NOT EXISTS policy_assignments_target ON policy_assignments(target_kind, target_id);
 
+-- Health snapshots: one row per person, written by the health collector.
+CREATE TABLE IF NOT EXISTS user_health (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    accounts INTEGER NOT NULL DEFAULT 0,
+    accounts_failing INTEGER NOT NULL DEFAULT 0,
+    last_sync_at DATETIME,
+    refused_mailboxes INTEGER NOT NULL DEFAULT 0,
+    outgoing_pending INTEGER NOT NULL DEFAULT 0,
+    outgoing_failed INTEGER NOT NULL DEFAULT 0,
+    mail_ops_pending INTEGER NOT NULL DEFAULT 0,
+    mail_ops_failed INTEGER NOT NULL DEFAULT 0,
+    contact_sync_errors INTEGER NOT NULL DEFAULT 0,
+    calendar_sync_errors INTEGER NOT NULL DEFAULT 0,
+    db_bytes INTEGER NOT NULL DEFAULT 0,
+    file_bytes INTEGER NOT NULL DEFAULT 0,
+    storage_at DATETIME,
+    collected_at DATETIME,
+    collect_failed_at DATETIME
+);
+
 CREATE TABLE IF NOT EXISTS oauth_account_flows (
     state_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -2120,4 +2140,4 @@ CREATE TABLE IF NOT EXISTS account_idle_limits (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (157);
+INSERT OR REPLACE INTO schema_version (version) VALUES (158);

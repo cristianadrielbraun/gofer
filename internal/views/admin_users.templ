@@ -70,6 +70,9 @@ type AdminUserData struct {
 	SignOutPath              string
 	// Groups are the groups they're in.
 	Groups []AdminGroupRef
+	// Mail is what their health snapshot says about their mail, nil for
+	// people with no mail in Gofer.
+	Mail *AdminUserMail
 }
 
 // AdminGroupRef names a group.
@@ -461,7 +464,7 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 							@adminUsersBulkBar(data)
 						}
 						<div class="overflow-x-auto">
-							<table class="w-full min-w-[70rem] text-left text-sm">
+							<table class="w-full min-w-[80rem] text-left text-sm">
 								<thead class="bg-muted/45 text-xs font-semibold text-muted-foreground">
 									<tr>
 										if len(data.BulkActions) > 0 {
@@ -475,11 +478,12 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 										if data.Grouped {
 											<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.groups") }</th>
 										}
+										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.mail") }</th>
+										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.storage") }</th>
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.mfa") }</th>
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.invitation") }</th>
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.last_sign_in") }</th>
 										<th scope="col" class="px-4 py-3 text-right">{ i18n.T(ctx, "admin.col.actions") }</th>
-										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.user_id") }</th>
 									</tr>
 								</thead>
 								<tbody class="divide-y divide-border">
@@ -541,6 +545,12 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 													@adminUserGroupTags(user.Groups, 3)
 												</td>
 											}
+											<td class="px-4 py-3" data-admin-user-mail>
+												@adminUserMailCell(user.Mail)
+											</td>
+											<td class="whitespace-nowrap px-4 py-3" data-admin-user-storage>
+												@adminUserStorageCell(user.Mail)
+											</td>
 											<td class="px-4 py-3">
 												@adminBadge(adminUserMFATone(user.MFALabel)) {
 													{ adminValueLabel(ctx, user.MFALabel) }
@@ -586,7 +596,6 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 													@adminUserActionsMenu(user, entries)
 												}
 											</td>
-											<td class="px-4 py-3"><code class="break-all font-mono text-xs text-muted-foreground">{ user.ID }</code></td>
 										</tr>
 									}
 								</tbody>
@@ -601,6 +610,59 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 		</div>
 	</div>
 	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
+}
+
+// adminUserMailCell is someone's mail in the Users list: their mail
+// accounts, with a tag for those failing to sync or refused and for mail
+// that couldn't be sent, and when it was checked on hover.
+templ adminUserMailCell(mail *AdminUserMail) {
+	if mail == nil {
+		<span class="text-xs text-muted-foreground">—</span>
+	} else {
+		if mail.CheckedAt == nil {
+			<span class="whitespace-nowrap text-xs text-muted-foreground">{ i18n.T(ctx, "admin.users.health.not_checked") }</span>
+		} else {
+			@adminPolicyIconAction(adminUserMailChecked(ctx, mail), "") {
+				<span class="whitespace-nowrap text-sm text-foreground tabular-nums">{ i18n.N(ctx, "admin.accounts_count", mail.Accounts, "count", i18n.Number(ctx, mail.Accounts)) }</span>
+			}
+		}
+		if mail.Failing > 0 || mail.Refused > 0 || mail.NotSent > 0 || mail.CheckFailed {
+			<div class="mt-2 flex flex-wrap gap-1.5">
+				if mail.Failing > 0 {
+					@adminBadge(adminToneDanger, templ.Attributes{"data-admin-user-mail-failing": ""}) {
+						{ i18n.N(ctx, "admin.users.health.failing", mail.Failing, "count", i18n.Number(ctx, mail.Failing)) }
+					}
+				}
+				if mail.Refused > 0 {
+					@adminBadge(adminToneDanger, templ.Attributes{"data-admin-user-mail-refused": ""}) {
+						{ i18n.N(ctx, "admin.users.health.refused", mail.Refused, "count", i18n.Number(ctx, mail.Refused)) }
+					}
+				}
+				if mail.NotSent > 0 {
+					@adminBadge(adminToneWarning, templ.Attributes{"data-admin-user-mail-not-sent": ""}) {
+						{ i18n.N(ctx, "admin.users.health.not_sent", mail.NotSent, "count", i18n.Number(ctx, mail.NotSent)) }
+					}
+				}
+				if mail.CheckFailed {
+					@adminBadge(adminToneWarning, templ.Attributes{"data-admin-user-mail-check-failed": ""}) {
+						{ i18n.T(ctx, "admin.users.health.check_failed") }
+					}
+				}
+			</div>
+		}
+	}
+}
+
+// adminUserStorageCell is what someone's mail takes on disk, and when it
+// was measured on hover.
+templ adminUserStorageCell(mail *AdminUserMail) {
+	if mail == nil || mail.StorageAt == nil {
+		<span class="text-xs text-muted-foreground">—</span>
+	} else {
+		@adminPolicyIconAction(adminUserStorageMeasured(ctx, mail), "") {
+			<span class="text-sm text-foreground tabular-nums">{ formatMailboxBytes(ctx, mail.StorageBytes) }</span>
+		}
+	}
 }
 
 // adminUserGroupTags are the groups someone is in, each linking to its

@@ -82,6 +82,25 @@ type AdministratorUserSummary struct {
 	InvitationActionReference string
 	CreatedAt                 time.Time
 	LastLoginAt               *time.Time
+	// Health is their latest health snapshot, nil before the first try.
+	Health *AdministratorUserHealth
+}
+
+// AdministratorUserHealth is what someone's health snapshot says about
+// their mail: their mail accounts, how many fail to sync, how many the
+// allowed mail lists refuse, how much mail couldn't be sent, and what their
+// mail takes on disk, measured at StorageAt. CheckedAt is when it was last
+// read, nil when it never could be, and CheckFailedAt when reading it last
+// failed.
+type AdministratorUserHealth struct {
+	Accounts      int
+	Failing       int
+	Refused       int
+	NotSent       int
+	StorageBytes  int64
+	StorageAt     *time.Time
+	CheckedAt     *time.Time
+	CheckFailedAt *time.Time
 }
 
 type UserStatus string
