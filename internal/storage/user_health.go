@@ -191,6 +191,17 @@ func (r *AccountRouting) ReadUserHealth(ctx context.Context, owner string) (User
 	return reading, nil
 }
 
+// AccountOwner is the person the account with id belongs to, whatever
+// state it's in, or "" for an account Gofer has no record of.
+func (r *AccountRouting) AccountOwner(ctx context.Context, id string) (string, error) {
+	var owner string
+	err := r.System().Read().QueryRowContext(ctx, `SELECT user_id FROM gofer_account_directory WHERE account_id = ?`, id).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return owner, err
+}
+
 // ListUserHealth reads every health snapshot, by person.
 func (db *DB) ListUserHealth(ctx context.Context) (map[string]UserHealth, error) {
 	rows, err := db.Read().QueryContext(ctx, `SELECT user_id, accounts, accounts_failing, last_sync_at, refused_mailboxes,

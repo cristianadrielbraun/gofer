@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -111,4 +114,94 @@ func TestHealthCollectorKeepsARowPerPerson(t *testing.T) {
 	if failed.CollectFailedAt == nil || !failed.CollectFailedAt.Equal(now) || failed.Accounts != before.Accounts || failed.FileBytes != before.FileBytes {
 		t.Fatalf("a failed read = %+v, want %+v marked", failed, before)
 	}
+}
+
+// People are marked to refresh when something changes what their row
+// shows: an account's sync starts or stops failing, mail couldn't be sent,
+// the allowed mail lists refuse or let in one of their mailboxes, or an
+// account is added or removed. Syncs that go on as before, and mail that
+// was sent, mark no one.
+func TestHealthEventsMarkWhoseMailChanged(t *testing.T) {
+	f := newOwnedAdminDiagnosticFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer f.admin.WaitHealthCollector()
+	defer cancel()
+	marked := func() []string {
+		t.Helper()
+		state := &f.admin.health
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		var owners []string
+		for owner := range state.stale {
+			owners = append(owners, owner)
+		}
+		sort.Strings(owners)
+		state.stale = nil
+		return owners
+	}
+	expect := func(step string, want ...string) {
+		t.Helper()
+		if got := marked(); strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("%s marked %v, want %v", step, got, want)
+		}
+	}
+	alice, bob := f.accounts["alice"].ID, f.accounts["bob"].ID
+	status := func(owner, account, value string) mail.Event {
+		return mail.Event{Type: mail.EventAccountSyncStatus, UserID: owner, AccountID: account, Payload: map[string]any{"status": value}}
+	}
+
+	// Through the events the sync and the senders publish.
+	f.admin.watchHealthEvents(ctx)
+	f.admin.syncer.Events().Publish(status("alice", alice, "error"))
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		state := &f.admin.health
+		state.mu.Lock()
+		done := state.stale["alice"]
+		state.mu.Unlock()
+		if done || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	expect("a published sync failure", "alice")
+
+	for _, step := range []struct {
+		name  string
+		event mail.Event
+		want  []string
+	}{
+		{"the same failure again", status("alice", alice, "error"), nil},
+		{"the sync working again", status("alice", alice, "ok"), []string{"alice"}},
+		{"a sync that goes on working", status("alice", alice, "ok"), nil},
+		{"a first sync that works", status("bob", bob, "ok"), nil},
+		{"a sync progress report", mail.Event{Type: mail.EventAccountSyncStatus, UserID: "bob", AccountID: bob, Payload: map[string]any{"current": 3}}, nil},
+		{"a failure naming only the account", status("", bob, "error"), []string{"bob"}},
+		{"mail sent", mail.Event{Type: mail.EventSendResult, AccountID: bob, Status: storage.OutgoingSendSent}, nil},
+		{"a send to try again", mail.Event{Type: mail.EventSendResult, UserID: "bob", AccountID: bob, Status: "retrying"}, nil},
+		{"mail that couldn't be sent", mail.Event{Type: mail.EventSendResult, AccountID: alice, Status: storage.OutgoingSendFailed}, []string{"alice"}},
+		{"mail that may not have been sent", mail.Event{Type: mail.EventSendResult, UserID: "bob", AccountID: bob, Status: storage.OutgoingSendAmbiguous}, []string{"bob"}},
+		{"an account Gofer has no record of", status("", "unknown-account", "error"), nil},
+	} {
+		f.admin.healthEvent(ctx, step.event)
+		expect(step.name, step.want...)
+	}
+
+	// Refused mailboxes: only the people whose refusals changed.
+	refusal := func(owner, account string) mailAllowlistRefusal {
+		r := mailAllowlistRefusal{owner: owner}
+		r.ID = account
+		return r
+	}
+	f.admin.markRefusalChanges([]mailAllowlistRefusal{refusal("alice", alice)}, []mailAllowlistRefusal{refusal("alice", alice), refusal("bob", bob)})
+	expect("bob's mailbox refused", "bob")
+	f.admin.markRefusalChanges([]mailAllowlistRefusal{refusal("alice", alice), refusal("bob", bob)}, []mailAllowlistRefusal{refusal("bob", bob)})
+	expect("alice's mailbox let in again", "alice")
+
+	// An account added or removed, from the handler of people's own stores.
+	f.h.healthMark = f.admin.markHealthStale
+	f.h.healthAccountChanged(ctx, bob)
+	expect("bob's account added", "bob")
+	f.h.healthChanged("alice")
+	expect("alice's account removed", "alice")
 }

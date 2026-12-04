@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -34,12 +35,12 @@ const (
 	healthBatch = 50
 )
 
-// healthState is the collector's: the people marked to refresh, and a
-// way to wake it.
+// healthState is the collector's: the people marked to refresh, and
+// whether each account's sync failed when it last said.
 type healthState struct {
-	mu    sync.Mutex
-	stale map[string]bool
-	wake  chan struct{}
+	mu          sync.Mutex
+	stale       map[string]bool
+	syncFailing map[string]bool
 	// now replaces time.Now, for tests.
 	now func() time.Time
 }
@@ -57,12 +58,7 @@ func (h *Handler) StartHealthCollector(ctx context.Context) {
 	if h.db == nil {
 		return
 	}
-	state := &h.health
-	state.mu.Lock()
-	if state.wake == nil {
-		state.wake = make(chan struct{}, 1)
-	}
-	state.mu.Unlock()
+	h.watchHealthEvents(ctx)
 	h.healthWorkers.Add(1)
 	go func() {
 		defer h.healthWorkers.Done()
@@ -79,10 +75,34 @@ func (h *Handler) StartHealthCollector(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-			case <-state.wake:
 			}
 			if _, err := h.collectDueHealth(ctx, false); err != nil && ctx.Err() == nil {
 				log.Printf("health: %v", err)
+			}
+		}
+	}()
+}
+
+// watchHealthEvents marks people to refresh from the sync and send events
+// until ctx ends.
+func (h *Handler) watchHealthEvents(ctx context.Context) {
+	if h.syncer == nil {
+		return
+	}
+	subscription := h.syncer.Events().SubscribeFor(mail.SubscribeOptions{All: true,
+		Types: []mail.EventType{mail.EventAccountSyncStatus, mail.EventSendResult}})
+	h.healthWorkers.Add(1)
+	go func() {
+		defer h.healthWorkers.Done()
+		defer subscription.Close()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-subscription.Ready():
+				for _, event := range subscription.Take() {
+					h.healthEvent(ctx, event)
+				}
 			}
 		}
 	}()
@@ -92,7 +112,7 @@ func (h *Handler) StartHealthCollector(ctx context.Context) {
 func (h *Handler) WaitHealthCollector() { h.healthWorkers.Wait() }
 
 // markHealthStale has owner's health row refreshed at the collector's next
-// look, within a minute.
+// look, within a minute. Use healthChanged, which finds the collector.
 func (h *Handler) markHealthStale(owner string) {
 	if owner == "" {
 		return
@@ -104,6 +124,82 @@ func (h *Handler) markHealthStale(owner string) {
 	}
 	state.stale[owner] = true
 	state.mu.Unlock()
+}
+
+// healthChanged marks owner to refresh on the handler that keeps the
+// rows: this one, or the one people's own stores were set up from.
+func (h *Handler) healthChanged(owner string) {
+	if h.healthMark != nil {
+		h.healthMark(owner)
+		return
+	}
+	h.markHealthStale(owner)
+}
+
+// healthAccountChanged marks the owner of the account with id to refresh.
+func (h *Handler) healthAccountChanged(ctx context.Context, id string) {
+	owner, err := h.healthAccountOwner(ctx, id)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("health: find the owner of account %s: %v", id, err)
+		}
+		return
+	}
+	h.healthChanged(owner)
+}
+
+// healthAccountOwner is the person the account with id belongs to, or ""
+// when Gofer has no record of it.
+func (h *Handler) healthAccountOwner(ctx context.Context, id string) (string, error) {
+	if id == "" {
+		return "", nil
+	}
+	if routing := h.healthRouting(); routing != nil {
+		return routing.AccountOwner(ctx, id)
+	}
+	return h.db.GetAccountUserID(ctx, id)
+}
+
+// healthEvent marks the person an event is about when it changes what
+// their row shows: an account's sync starts or stops failing, or mail
+// couldn't be sent. A sync that goes on working or failing as before
+// marks no one, so ordinary syncs cost nothing here.
+func (h *Handler) healthEvent(ctx context.Context, event mail.Event) {
+	switch event.Type {
+	case mail.EventAccountSyncStatus:
+		if event.AccountID == "" {
+			return
+		}
+		status, _ := event.Payload["status"].(string)
+		if status != "ok" && status != "error" {
+			return
+		}
+		failing := status == "error"
+		state := &h.health
+		state.mu.Lock()
+		if state.syncFailing == nil {
+			state.syncFailing = map[string]bool{}
+		}
+		before, known := state.syncFailing[event.AccountID]
+		state.syncFailing[event.AccountID] = failing
+		state.mu.Unlock()
+		// Since Gofer started, a sync that fails for the first time is
+		// news; one that works is what the row most likely says already.
+		if known && before == failing || !known && !failing {
+			return
+		}
+	case mail.EventSendResult:
+		if event.Status != storage.OutgoingSendFailed && event.Status != storage.OutgoingSendAmbiguous {
+			return
+		}
+	default:
+		return
+	}
+	if event.UserID != "" {
+		h.healthChanged(event.UserID)
+		return
+	}
+	h.healthAccountChanged(ctx, event.AccountID)
 }
 
 // collectDueHealth refreshes the rows that are missing, older than
