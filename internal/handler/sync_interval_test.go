@@ -68,7 +68,7 @@ func TestSyncSettingsFollowTheMinimum(t *testing.T) {
 		t.Fatalf("the Sync area = %q", area)
 	}
 	action := views.AdminPolicySettingPath(key)
-	form := formFields(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String(), `data-admin-policy-form="`+key+`"`)
+	form := formFields(t, area, `data-admin-policy-inline="`+key+`"`)
 	form.Set("value", "15")
 	if saved := postSecuritySettings(t, stack, action, form, sessionCookie); saved.Code != http.StatusSeeOther || storedPolicyValue(t, db, policy.DefaultID, key) != "15" {
 		t.Fatalf("set 15 minutes = %d, stored %s", saved.Code, storedPolicyValue(t, db, policy.DefaultID, key))

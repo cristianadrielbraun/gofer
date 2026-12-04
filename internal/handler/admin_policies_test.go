@@ -227,11 +227,11 @@ func TestPoliciesAreCreatedOrderedAssignedAndDeleted(t *testing.T) {
 		t.Fatalf("Finance's Accounts tab = %q", accounts)
 	}
 	settingPath := views.AdminNamedPolicySettingPath(finance, "auth.mfa_required")
-	dialog := getSecuritySettingsPath(t, stack, settingPath, sessionCookie).Body.String()
-	if strings.Contains(dialog, `data-admin-policy-not-applied`) || !strings.Contains(dialog, `name="version" value="1"`) {
-		t.Fatalf("setting dialog = %q", dialog)
+	security := getSecuritySettingsPath(t, stack, views.AdminPolicyPath(finance, ""), sessionCookie).Body.String()
+	if row := policyRow(t, security, "auth.mfa_required"); !strings.Contains(row, `name="version" value="1"`) {
+		t.Fatalf("the two-factor row = %q", row)
 	}
-	settingCSRF := csrfProofFromForm(t, dialog, settingPath)
+	settingCSRF := csrfProofFromForm(t, security, settingPath)
 	if saved := postSecuritySettings(t, stack, settingPath, url.Values{"value": {"true"}, "version": {"1"}, auth.CSRFFormFieldName: {settingCSRF}}, sessionCookie); saved.Code != http.StatusSeeOther {
 		t.Fatalf("set = %d %q", saved.Code, saved.Body.String())
 	}
@@ -410,7 +410,7 @@ func TestPolicyAndGroupDialogsOpenWhenTheSessionMustVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, dialog := range map[string]string{
-		views.AdminNamedPolicySettingPath(id, "auth.mfa_required"):    "admin-policy-setting",
+		views.AdminNamedPolicySettingPath(id, "auth.sign_in_methods"): "admin-policy-setting",
 		views.AdminNamedPolicySettingPath(id, "mail.allowed_servers"): "admin-policy-setting",
 		views.AdminPolicySettingPath("auth.mfa_required"):             "admin-policy-setting",
 		views.AdminPolicySettingPath("mail.allowed_servers"):          "admin-policy-setting",

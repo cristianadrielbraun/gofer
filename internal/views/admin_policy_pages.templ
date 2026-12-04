@@ -170,8 +170,9 @@ type AdminPolicyTarget struct {
 	AddedBy string
 }
 
-// AdminNamedPolicySettingDialog sets, changes or clears one setting on a
-// named policy.
+// AdminNamedPolicySettingDialog chooses, on a named policy, the options it
+// allows for a setting chosen with checkboxes, or leaves the setting to the
+// policies after it.
 type AdminNamedPolicySettingDialog struct {
 	Key       string
 	Title     string
@@ -179,20 +180,9 @@ type AdminNamedPolicySettingDialog struct {
 	Action    string
 	CSRFToken string
 	Version   int64
-	// Choices are what it can be set to; Current is the chosen one, or ""
-	// when the policy doesn't set it.
-	Choices []AdminPolicyChoice
+	// Current is "" when the policy leaves the setting to the ones after it.
 	Current string
-	// Lockable, for a preference, offers to lock it, which Locked says it
-	// is. Locking applies to the value chosen, not to Not set.
-	Lockable bool
-	Locked   bool
-	// TwoFactor shows what each way of signing in will need under the
-	// chosen requirement; ProviderSignIn says Google, Microsoft or an
-	// organization's sign-in is offered.
-	TwoFactor      bool
-	ProviderSignIn bool
-	// Options, for a setting chosen with checkboxes, are each option offered
+	// Options are each option offered
 	// and whether the policy allows it; OptionsError is why the last choice
 	// was refused, and OptionsNote a note under them. OnlyLabel and
 	// OnlyDetail name the choice of only the options checked.
@@ -545,35 +535,17 @@ templ adminNamedPolicySettingDialog(d AdminNamedPolicySettingDialog, verifying b
 			<form method="post" action={ templ.SafeURL(d.Action) } class="space-y-4" data-step-up data-admin-policy-form={ d.Key }>
 				<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
 				<input type="hidden" name="version" value={ strconv.FormatInt(d.Version, 10) }/>
-				if d.Options != nil {
-					// The options stay visible either way, dimmed while the
-					// policy leaves the setting to the ones after it; checking
-					// one chooses "Only these" (admin.js).
-					<fieldset class="group space-y-2" data-admin-policy-only>
-						<legend class="sr-only">{ d.Title }</legend>
-						@adminPolicyChoice("admin-policy-value-unset", "", i18n.T(ctx, "admin.policies.not_set"), i18n.T(ctx, "admin.policies.not_set_detail"), d.Current == "")
-						@adminPolicyChoice("admin-policy-value-set", "set", d.OnlyLabel, d.OnlyDetail, d.Current != "")
-						<div class="pl-7 transition-opacity group-has-[#admin-policy-value-unset:checked]:opacity-50">
-							@adminPolicyOptionList(d.Options, d.OptionsError, d.OptionsNote)
-						</div>
-					</fieldset>
-				} else {
-					<fieldset class="space-y-2" data-admin-mfa-choice?={ d.TwoFactor }>
-						<legend class="sr-only">{ d.Title }</legend>
-						@adminPolicyChoice("admin-policy-value-unset", "", i18n.T(ctx, "admin.policies.not_set"), i18n.T(ctx, "admin.policies.not_set_detail"), d.Current == "")
-						@adminPolicyChoiceList(d.Choices, d.Current)
-					</fieldset>
-					if d.Lockable {
-						@adminPolicyLockSwitch(d.Locked)
-					}
-				}
-				if d.TwoFactor {
-					@adminMFAPreview(adminMFAPreviewProps{
-						Title: i18n.T(ctx, "admin.policies.mfa.preview_title"), AloneWhen: "passkey", CodeWhen: "true",
-						PasskeyCounts: d.Current != "true", ProviderSignIn: d.ProviderSignIn,
-						ShownFor: "passkey true", Hidden: d.Current != "passkey" && d.Current != "true",
-					})
-				}
+				// The options stay visible either way, dimmed while the policy
+				// leaves the setting to the ones after it; checking one
+				// chooses "Only these" (admin.js).
+				<fieldset class="group space-y-2" data-admin-policy-only>
+					<legend class="sr-only">{ d.Title }</legend>
+					@adminPolicyChoice("admin-policy-value-unset", "", i18n.T(ctx, "admin.policies.not_set"), i18n.T(ctx, "admin.policies.not_set_detail"), d.Current == "")
+					@adminPolicyChoice("admin-policy-value-set", "set", d.OnlyLabel, d.OnlyDetail, d.Current != "")
+					<div class="pl-7 transition-opacity group-has-[#admin-policy-value-unset:checked]:opacity-50">
+						@adminPolicyOptionList(d.Options, d.OptionsError, d.OptionsNote)
+					</div>
+				</fieldset>
 				@dialog.Footer() {
 					@dialog.Close(dialog.CloseProps{For: adminPolicySettingDialogID}) {
 						@button.Button(button.Props{Variant: button.VariantOutline}) {

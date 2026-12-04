@@ -40,33 +40,33 @@ var adminPolicyTabs = []struct {
 }
 
 // adminPolicySettings are the settings the Policies page changes, by key,
-// and the dialog each has. A declared setting without a dialog isn't
-// shown until it has one.
+// and how: in the row, or in a dialog of its own. A declared setting
+// without either isn't shown until it has one.
 var adminPolicySettings = map[string]string{
 	policy.MFARequired.Key:           views.AdminPolicyDialogTwoFactor,
 	policy.SignInMethods.Key:         views.AdminPolicyDialogOptions,
 	policy.OwnProxies.Key:            views.AdminPolicyDialogOwnProxies,
-	policy.PasswordMinimumLength.Key: views.AdminPolicyDialogChoice,
-	policy.SessionIdleTimeout.Key:    views.AdminPolicyDialogChoice,
-	policy.SessionLifetime.Key:       views.AdminPolicyDialogChoice,
+	policy.PasswordMinimumLength.Key: views.AdminPolicyRowChoice,
+	policy.SessionIdleTimeout.Key:    views.AdminPolicyRowChoice,
+	policy.SessionLifetime.Key:       views.AdminPolicyRowChoice,
 	policy.MailAllowedServers.Key:    views.AdminPolicyDialogList,
 	policy.MailAllowedDomains.Key:    views.AdminPolicyDialogList,
 	policy.MailAllowedProviders.Key:  views.AdminPolicyDialogList,
 	policy.MailAccountTypes.Key:      views.AdminPolicyDialogOptions,
-	policy.MailMaxAccounts.Key:       views.AdminPolicyDialogChoice,
-	policy.MailExport.Key:            views.AdminPolicyDialogChoice,
-	policy.CalendarSubscriptions.Key: views.AdminPolicyDialogChoice,
-	policy.WebPush.Key:               views.AdminPolicyDialogChoice,
-	policy.MinSyncInterval.Key:       views.AdminPolicyDialogChoice,
-	policy.GroupConversations.Key:    views.AdminPolicyDialogChoice,
-	policy.ThemeMode.Key:             views.AdminPolicyDialogChoice,
-	policy.ThemeStyle.Key:            views.AdminPolicyDialogChoice,
-	policy.Language.Key:              views.AdminPolicyDialogChoice,
-	policy.DateFormat.Key:            views.AdminPolicyDialogChoice,
-	policy.TimeFormat.Key:            views.AdminPolicyDialogChoice,
-	policy.WeekStart.Key:             views.AdminPolicyDialogChoice,
-	policy.MailImport.Key:            views.AdminPolicyDialogChoice,
-	policy.ProfileTransfer.Key:       views.AdminPolicyDialogChoice,
+	policy.MailMaxAccounts.Key:       views.AdminPolicyRowChoice,
+	policy.MailExport.Key:            views.AdminPolicyRowChoice,
+	policy.CalendarSubscriptions.Key: views.AdminPolicyRowChoice,
+	policy.WebPush.Key:               views.AdminPolicyRowChoice,
+	policy.MinSyncInterval.Key:       views.AdminPolicyRowChoice,
+	policy.GroupConversations.Key:    views.AdminPolicyRowChoice,
+	policy.ThemeMode.Key:             views.AdminPolicyRowChoice,
+	policy.ThemeStyle.Key:            views.AdminPolicyRowChoice,
+	policy.Language.Key:              views.AdminPolicyRowChoice,
+	policy.DateFormat.Key:            views.AdminPolicyRowChoice,
+	policy.TimeFormat.Key:            views.AdminPolicyRowChoice,
+	policy.WeekStart.Key:             views.AdminPolicyRowChoice,
+	policy.MailImport.Key:            views.AdminPolicyRowChoice,
+	policy.ProfileTransfer.Key:       views.AdminPolicyRowChoice,
 	policy.TranslationProviders.Key:  views.AdminPolicyDialogOptions,
 }
 
@@ -145,6 +145,11 @@ func (h *Handler) handleDefaultPolicySettingDialog(w http.ResponseWriter, r *htt
 	}
 	actor, ok := h.adminActor(w, r)
 	if !ok {
+		return
+	}
+	// A setting changed in its row has no dialog.
+	if adminPolicySettings[setting.Key] == views.AdminPolicyRowChoice {
+		http.NotFound(w, r)
 		return
 	}
 	if _, list := adminPolicyLists[setting.Key]; list {
@@ -273,7 +278,7 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 		row.Value = adminPolicyListText(ctx, setting, resolved.Value)
 		return row, nil
 	}
-	if adminPolicySettings[setting.Key] == views.AdminPolicyDialogChoice {
+	if adminPolicySettings[setting.Key] == views.AdminPolicyRowChoice {
 		row.Value = adminPolicyValueLabel(ctx, setting, resolved.Value)
 		raw, err := setting.Encode(resolved.Value)
 		if err != nil {
@@ -403,28 +408,6 @@ func (h *Handler) adminPolicyDialog(ctx context.Context, actor admin.Actor, sett
 		Title: i18n.T(ctx, setting.Label), Help: adminPolicyHelpInFull(ctx, setting),
 		CSRFToken: auth.CSRFToken(ctx, http.MethodPost, action),
 	}
-	if dialog.Kind == views.AdminPolicyDialogChoice {
-		detail, err := h.adminService().Policy(ctx, actor, policy.DefaultID)
-		if err != nil {
-			return nil, err
-		}
-		// The Default policy always has a value: the built-in one until
-		// it's changed.
-		raw, err := setting.Encode(setting.Default())
-		if err != nil {
-			return nil, err
-		}
-		dialog.Current, dialog.Version = string(raw), detail.Policy.Version
-		dialog.Lockable = setting.Preference != ""
-		for _, stored := range detail.Values {
-			if _, err := setting.Decode(stored.JSON); stored.Key == setting.Key && err == nil {
-				dialog.Current = strings.TrimSpace(string(stored.JSON))
-				dialog.Locked = stored.Locked && dialog.Lockable
-			}
-		}
-		dialog.Choices = adminPolicyChoiceViews(ctx, setting)
-		return dialog, nil
-	}
 	if dialog.Kind == views.AdminPolicyDialogOptions {
 		detail, err := h.adminService().Policy(ctx, actor, policy.DefaultID)
 		if err != nil {
@@ -481,7 +464,7 @@ func (h *Handler) handleSetDefaultPolicySetting(w http.ResponseWriter, r *http.R
 		return
 	}
 	switch adminPolicySettings[setting.Key] {
-	case views.AdminPolicyDialogChoice:
+	case views.AdminPolicyRowChoice:
 		h.setDefaultPolicyChoice(w, r, actor, setting)
 		return
 	case views.AdminPolicyDialogOptions:
@@ -497,8 +480,13 @@ func (h *Handler) handleSetDefaultPolicySetting(w http.ResponseWriter, r *http.R
 }
 
 // refuseDefaultPolicyChange shows the setting's dialog again with why the
-// change didn't go through, or verification when that's why.
+// change didn't go through, or verification when that's why. A setting
+// changed in its row shows its tab with why.
 func (h *Handler) refuseDefaultPolicyChange(w http.ResponseWriter, r *http.Request, actor admin.Actor, setting *policy.Setting, status int, message string, verify bool, edit func(*views.AdminPolicySettingDialog)) {
+	if adminPolicySettings[setting.Key] == views.AdminPolicyRowChoice {
+		h.renderDefaultPolicy(w, r, adminPolicyTabOf(setting), adminDefaultPolicyExtras{status: status, pageError: message, verify: verify})
+		return
+	}
 	dialog, err := h.adminPolicyDialog(r.Context(), actor, setting)
 	if err != nil {
 		h.adminPolicyLoadFailed(w, r, err)

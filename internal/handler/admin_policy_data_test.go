@@ -31,16 +31,12 @@ func TestDefaultPolicyAllowsExportAndImport(t *testing.T) {
 	}
 	key := policy.MailExport.Key
 	action := views.AdminPolicySettingPath(key)
-	dialog := getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String()
-	if !strings.Contains(dialog, ">Allowed<") || !strings.Contains(dialog, ">Not allowed<") || strings.Contains(dialog, "Not set") {
-		t.Fatalf("the dialog = %q", dialog)
-	}
-	if chosen := chosenPolicyValue(t, dialog); chosen != "admin-policy-value-true" {
-		t.Fatalf("the dialog has %s chosen, not Allowed", chosen)
+	if row := policyRow(t, shown, key); !strings.Contains(row, `data-admin-policy-switch`) || !strings.Contains(row, `data-admin-policy-current="true"`) {
+		t.Fatalf("the row = %q", row)
 	}
 	choose := func(value string) *http.Response {
 		t.Helper()
-		form := formFields(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String(), `data-admin-policy-form="`+key+`"`)
+		form := formFields(t, page(), `data-admin-policy-inline="`+key+`"`)
 		form.Set("value", value)
 		return postSecuritySettings(t, stack, action, form, sessionCookie).Result()
 	}
@@ -83,7 +79,7 @@ func TestNamedPolicyAllowsExportAndImport(t *testing.T) {
 		{"", "", "Not set"},
 		{"true", "true", "Allowed"},
 	} {
-		form := formFields(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String(), `data-admin-policy-form="`+key+`"`)
+		form := formFields(t, page(), `data-admin-policy-inline="`+key+`"`)
 		form.Set("value", step.value)
 		if saved := postSecuritySettings(t, stack, action, form, sessionCookie); saved.Code != http.StatusSeeOther {
 			t.Fatalf("%q = %d %q", step.value, saved.Code, saved.Body.String())

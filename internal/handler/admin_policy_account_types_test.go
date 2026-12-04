@@ -72,18 +72,15 @@ func TestDefaultPolicyChoosesAccountTypesAndTheMostAccounts(t *testing.T) {
 	}
 
 	action = views.AdminPolicySettingPath(most)
-	dialog = getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String()
-	for _, want := range []string{">No limit<", ">1 account<", ">50 accounts<", `id="admin-policy-value-10"`} {
-		if !strings.Contains(dialog, want) {
-			t.Fatalf("the dialog lacks %s: %q", want, dialog)
+	row := policyRow(t, page(), most)
+	for _, want := range []string{">No limit<", ">1 account<", ">50 accounts<", `data-admin-policy-current="0"`} {
+		if !strings.Contains(row, want) {
+			t.Fatalf("the row lacks %s: %q", want, row)
 		}
-	}
-	if chosen := chosenPolicyValue(t, dialog); chosen != "admin-policy-value-0" {
-		t.Fatalf("the dialog has %s chosen, not no limit", chosen)
 	}
 	set := func(value string) *http.Response {
 		t.Helper()
-		form := formFields(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String(), `data-admin-policy-form="`+most+`"`)
+		form := formFields(t, page(), `data-admin-policy-inline="`+most+`"`)
 		form.Set("value", value)
 		return postSecuritySettings(t, stack, action, form, sessionCookie).Result()
 	}
@@ -160,7 +157,7 @@ func TestNamedPolicyChoosesAccountTypesAndTheMostAccounts(t *testing.T) {
 	}
 
 	action = views.AdminNamedPolicySettingPath("p-office", most)
-	form := formFields(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String(), `data-admin-policy-form="`+most+`"`)
+	form := formFields(t, page(), `data-admin-policy-inline="`+most+`"`)
 	form.Set("value", "3")
 	if saved := postSecuritySettings(t, stack, action, form, sessionCookie); saved.Code != http.StatusSeeOther || storedPolicyValue(t, db, "p-office", most) != "3" {
 		t.Fatalf("3 = %d %q", saved.Code, saved.Body.String())

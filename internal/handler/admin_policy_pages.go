@@ -459,7 +459,8 @@ func (h *Handler) handleNamedPolicyTab(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleNamedPolicySettingDialog(w http.ResponseWriter, r *http.Request) {
 	setting, ok := adminNamedPolicySettingFor(r.PathValue("key"))
-	if !ok {
+	// A setting changed in its row has no dialog.
+	if !ok || adminNamedRowChoice(setting) {
 		http.NotFound(w, r)
 		return
 	}
@@ -479,6 +480,15 @@ func adminNamedPolicySettingFor(key string) (*policy.Setting, bool) {
 		return nil, false
 	}
 	return setting, true
+}
+
+// adminNamedRowChoice reports whether a named policy changes setting in
+// its row, with a dropdown of its choices.
+func adminNamedRowChoice(setting *policy.Setting) bool {
+	_, choices := adminPolicyChoices[setting.Key]
+	_, list := adminPolicyLists[setting.Key]
+	_, options := adminOptionSettings[setting.Key]
+	return choices && !list && !options
 }
 
 // renderNamedPolicy draws a named policy's page.
@@ -559,16 +569,13 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 		}
 		if _, list := adminPolicyLists[setting.Key]; list {
 			data.ListDialog = adminPolicyListDialogFor(ctx, found, setting, detail.Values, extras.listTyped, extras.listError)
-		} else {
+		} else if _, options := adminOptionSettings[setting.Key]; options {
 			data.Dialog = adminNamedPolicyDialog(ctx, found, setting, values)
-			data.Dialog.ProviderSignIn = h.auth.HasGoogleLogin() || h.auth.HasMicrosoftLogin() || h.auth.HasOIDCLogin()
-			if _, options := adminOptionSettings[setting.Key]; options {
-				allowed, _ := adminStoredOptions(setting, detail.Values)
-				if extras.optionsError != "" {
-					allowed, data.Dialog.Current = extras.options, "set"
-				}
-				h.adminNamedOptionsDialog(ctx, data.Dialog, setting, allowed, extras.optionsError)
+			allowed, _ := adminStoredOptions(setting, detail.Values)
+			if extras.optionsError != "" {
+				allowed, data.Dialog.Current = extras.options, "set"
 			}
+			h.adminNamedOptionsDialog(ctx, data.Dialog, setting, allowed, extras.optionsError)
 		}
 	}
 	if data.AssignOpen {
@@ -608,9 +615,7 @@ func adminNamedPolicyRow(ctx context.Context, found policy.Policy, setting *poli
 		EditPath: views.AdminNamedPolicySettingPath(found.ID, setting.Key),
 		Value:    i18n.T(ctx, "admin.policies.not_set"),
 	}
-	_, list := adminPolicyLists[setting.Key]
-	_, options := adminOptionSettings[setting.Key]
-	if _, choices := adminPolicyChoices[setting.Key]; choices && !list && !options {
+	if adminNamedRowChoice(setting) {
 		current := ""
 		if _, ok := values[setting.Key]; ok {
 			current = adminStoredChoice(setting, values)
@@ -685,18 +690,17 @@ func adminPolicyChoiceLabel(ctx context.Context, key string, raw json.RawMessage
 	return string(raw)
 }
 
+// adminNamedPolicyDialog is the dialog of a setting a named policy
+// chooses with checkboxes; Current is "" while it leaves the setting to
+// the policies after it.
 func adminNamedPolicyDialog(ctx context.Context, found policy.Policy, setting *policy.Setting, values map[string]policy.Value) *views.AdminNamedPolicySettingDialog {
 	action := views.AdminNamedPolicySettingPath(found.ID, setting.Key)
 	dialog := &views.AdminNamedPolicySettingDialog{
 		Key: setting.Key, Title: i18n.T(ctx, setting.Label), Help: adminPolicyHelpInFull(ctx, setting),
 		Action: action, CSRFToken: auth.CSRFToken(ctx, http.MethodPost, action), Version: found.Version,
-		TwoFactor: setting == policy.MFARequired,
 	}
-	dialog.Choices = adminPolicyChoiceViews(ctx, setting)
-	dialog.Lockable = setting.Preference != ""
-	if stored, ok := values[setting.Key]; ok {
+	if _, ok := values[setting.Key]; ok {
 		dialog.Current = adminStoredChoice(setting, values)
-		dialog.Locked = stored.Locked && dialog.Lockable
 	}
 	return dialog
 }
@@ -847,7 +851,8 @@ func (h *Handler) handleSetNamedPolicySetting(w http.ResponseWriter, r *http.Req
 		}
 		status, message := adminPolicyRefusal(ctx, err, "changing a setting of")
 		extras := adminNamedPolicyExtras{tab: adminPolicyTabOf(setting), status: status, pageError: message}
-		if admin.CodeOf(err) == admin.CodeVerificationRequired || admin.CodeOf(err) == admin.CodeInvalid {
+		// A setting changed in its row has no dialog to show again.
+		if !adminNamedRowChoice(setting) && (admin.CodeOf(err) == admin.CodeVerificationRequired || admin.CodeOf(err) == admin.CodeInvalid) {
 			extras.setting = setting.Key
 		}
 		h.renderNamedPolicy(w, r, extras)

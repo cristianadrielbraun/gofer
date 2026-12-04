@@ -42,8 +42,9 @@ const (
 	// AdminPolicyDialogOptions chooses one or more of a setting's options,
 	// such as the ways people can sign in.
 	AdminPolicyDialogOptions = "options"
-	// AdminPolicyDialogChoice picks one of a setting's choices.
-	AdminPolicyDialogChoice = "choice"
+	// AdminPolicyRowChoice picks one of a setting's choices in its row, with
+	// a switch or a dropdown. It has no dialog.
+	AdminPolicyRowChoice = "choice"
 )
 
 // adminPolicySettingDialogID is the dialog that changes one setting.
@@ -211,14 +212,6 @@ type AdminPolicySettingDialog struct {
 	OptionsError string
 	OptionsNote  string
 	Version      int64
-	// Choices, for a setting with a fixed set of them, are what it can be
-	// set to; Current is the one it's set to.
-	Choices []AdminPolicyChoice
-	Current string
-	// Lockable, for a preference, offers to lock it, which Locked says it
-	// is.
-	Lockable bool
-	Locked   bool
 }
 
 // AdminSignInData is what the two-factor dialog says about requiring it of
@@ -579,15 +572,6 @@ templ adminPolicySettingDialog(d AdminPolicySettingDialog, verifying bool) {
 							<legend class="sr-only">{ d.Title }</legend>
 							@adminPolicyOptionList(d.Options, d.OptionsError, d.OptionsNote)
 						</fieldset>
-					case AdminPolicyDialogChoice:
-						<input type="hidden" name="version" value={ strconv.FormatInt(d.Version, 10) }/>
-						<fieldset>
-							<legend class="sr-only">{ d.Title }</legend>
-							@adminPolicyChoiceList(d.Choices, d.Current)
-						</fieldset>
-						if d.Lockable {
-							@adminPolicyLockSwitch(d.Locked)
-						}
 				}
 				@dialog.Footer() {
 					@dialog.Close(dialog.CloseProps{For: adminPolicySettingDialogID}) {
@@ -669,40 +653,6 @@ templ adminPolicyChoice(id, value, title, detail string, checked bool) {
 	</label>
 }
 
-// adminPolicyChoiceList is a setting's choices. Ones that say all in their
-// name, such as lengths of time, sit side by side.
-templ adminPolicyChoiceList(choices []AdminPolicyChoice, current string) {
-	if adminPolicyChoicesNamedOnly(choices) {
-		<div class="grid grid-cols-2 gap-2 sm:grid-cols-3" data-admin-policy-choices>
-			for _, choice := range choices {
-				@adminPolicyChoice(adminPolicyChoiceID(choice.Value), choice.Value, choice.Label, "", current == choice.Value)
-			}
-		</div>
-	} else {
-		for _, choice := range choices {
-			@adminPolicyChoice(adminPolicyChoiceID(choice.Value), choice.Value, choice.Label, choice.Detail, current == choice.Value)
-		}
-	}
-}
-
-// adminPolicyChoicesNamedOnly reports whether no choice has a detail.
-func adminPolicyChoicesNamedOnly(choices []AdminPolicyChoice) bool {
-	for _, choice := range choices {
-		if choice.Detail != "" {
-			return false
-		}
-	}
-	return len(choices) > 0
-}
-
-// adminPolicyChoiceID is a choice's radio, by its value without the quotes
-// a stored string has.
-func adminPolicyChoiceID(value string) string {
-	return "admin-policy-value-" + strings.Trim(value, `"`)
-}
-
-// adminPolicyRetention sets how many days sign-in and security events are
-// kept. A shorter value that removes events asks to be confirmed first.
 // adminTwoFactorWithoutApp says who has no authenticator app yet, naming
 // the first few, or that everyone has one.
 templ adminTwoFactorWithoutApp(data AdminSignInData) {
@@ -719,16 +669,4 @@ templ adminTwoFactorWithoutApp(data AdminSignInData) {
 			}
 		</ul>
 	}
-}
-
-// adminPolicyLockSwitch locks a preference a policy sets, so people can't
-// change it, instead of only setting their default.
-templ adminPolicyLockSwitch(locked bool) {
-	<div class="flex items-start justify-between gap-4 border-t border-border/60 pt-4" data-admin-policy-lock>
-		<div class="min-w-0">
-			<label for="admin-policy-locked" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "admin.policies.lock") }</label>
-			<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.policies.lock_detail") }</p>
-		</div>
-		@switchcomp.Switch(switchcomp.Props{ID: "admin-policy-locked", Name: "locked", Value: "1", Checked: locked})
-	</div>
 }

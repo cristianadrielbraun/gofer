@@ -36,8 +36,8 @@ func TestGroupAndPersonPagesShowAndChangePolicies(t *testing.T) {
 	finance := create("Finance")
 	contractors := create("Contractors")
 	settingPath := views.AdminNamedPolicySettingPath(finance, "auth.mfa_required")
-	dialog := getSecuritySettingsPath(t, stack, settingPath, sessionCookie).Body.String()
-	if saved := postSecuritySettings(t, stack, settingPath, url.Values{"value": {"true"}, "version": {"1"}, auth.CSRFFormFieldName: {csrfProofFromForm(t, dialog, settingPath)}}, sessionCookie); saved.Code != http.StatusSeeOther {
+	security := getSecuritySettingsPath(t, stack, views.AdminPolicyPath(finance, ""), sessionCookie).Body.String()
+	if saved := postSecuritySettings(t, stack, settingPath, url.Values{"value": {"true"}, "version": {"1"}, auth.CSRFFormFieldName: {csrfProofFromForm(t, security, settingPath)}}, sessionCookie); saved.Code != http.StatusSeeOther {
 		t.Fatalf("set two-factor on Finance = %d %q", saved.Code, saved.Body.String())
 	}
 
@@ -127,7 +127,7 @@ func TestGroupAndPersonPagesShowAndChangePolicies(t *testing.T) {
 	// Contractors assigned to her directly, from her page, then removed.
 	list = "/admin/users?q=ines"
 	personAssign := views.AdminUserPagePath("ines-moreau", views.AdminUserPolicyAssign, list)
-	dialog = getSecuritySettingsPath(t, stack, personAssign, sessionCookie).Body.String()
+	dialog := getSecuritySettingsPath(t, stack, personAssign, sessionCookie).Body.String()
 	if !strings.Contains(dialog, `data-admin-target-policy-choice="`+finance+`"`) || !strings.Contains(dialog, `data-admin-target-policy-choice="`+contractors+`"`) {
 		t.Fatalf("Ines's Assign dialog = %q", dialog)
 	}
@@ -223,26 +223,22 @@ func TestAPolicysTwoFactorChoiceMatchesThePersonsOwn(t *testing.T) {
 	created := postSecuritySettings(t, stack, views.AdminPoliciesPath, url.Values{"name": {"Phones"}, auth.CSRFFormFieldName: {csrfProofFromForm(t, list, views.AdminPoliciesPath)}}, sessionCookie)
 	phones := strings.TrimPrefix(created.Header().Get("Location"), views.AdminPoliciesPath+"/")
 	settingPath := views.AdminNamedPolicySettingPath(phones, "auth.mfa_required")
+	page := func() string {
+		t.Helper()
+		return getSecuritySettingsPath(t, stack, views.AdminPolicyPath(phones, ""), sessionCookie).Body.String()
+	}
 	save := func(value string, version int, extra url.Values) *httptest.ResponseRecorder {
 		t.Helper()
-		dialog := getSecuritySettingsPath(t, stack, settingPath, sessionCookie).Body.String()
-		form := url.Values{"value": {value}, "version": {strconv.Itoa(version)}, auth.CSRFFormFieldName: {csrfProofFromForm(t, dialog, settingPath)}}
+		form := url.Values{"value": {value}, "version": {strconv.Itoa(version)}, auth.CSRFFormFieldName: {csrfProofFromForm(t, page(), settingPath)}}
 		for name, values := range extra {
 			form[name] = values
 		}
 		return postSecuritySettings(t, stack, settingPath, form, sessionCookie)
 	}
-	dialog := getSecuritySettingsPath(t, stack, settingPath, sessionCookie).Body.String()
-	for _, want := range []string{
-		`value="passkey"`, "Required, a passkey is enough", "Required, always ask for the app code", "Not required",
-		// Each choice says what it means, and the preview follows the
-		// choice, as on a person's own requirement.
-		"Signing in with a password still asks for the authenticator app code", "After every sign-in, passkeys included.",
-		"data-admin-mfa-choice", `data-admin-mfa-for="passkey true"`, "For the people it&#39;s assigned to, signing in will need:",
-		`data-admin-mfa-when="passkey"`, `data-admin-mfa-when="true"`, "Password + app code",
-	} {
-		if !strings.Contains(dialog, want) {
-			t.Fatalf("two-factor dialog missing %q: %q", want, dialog)
+	row := policyRow(t, page(), "auth.mfa_required")
+	for _, want := range []string{`data-admin-policy-select`, `value="passkey"`, "Required, a passkey is enough", "Required, always ask for the app code", "Not required"} {
+		if !strings.Contains(row, want) {
+			t.Fatalf("the two-factor row lacks %q: %q", want, row)
 		}
 	}
 	if saved := save("passkey", 1, nil); saved.Code != http.StatusSeeOther {

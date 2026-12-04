@@ -115,24 +115,21 @@ func TestTheDefaultPolicySetsTheAdministratorsPasswordMinimum(t *testing.T) {
 	requireMinimumShown(t, getSecuritySettings(t, stack, sessionCookie).Body.String(), "15", "Use at least 15 characters.")
 
 	action := views.AdminPolicySettingPath(key)
-	dialog := getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String()
+	row := policyRow(t, page(), key)
 	for _, want := range []string{
-		`data-admin-policy-choices`, `id="admin-policy-value-16"`, `value="24"`, ">64 characters<",
+		`data-admin-policy-select`, `data-admin-policy-current="15"`, `value="24"`, ">64 characters<",
 		"Administrators follow the Default policy&#39;s minimum.",
 	} {
-		if !strings.Contains(dialog, want) {
-			t.Fatalf("the dialog lacks %s: %q", want, dialog)
+		if !strings.Contains(row, want) {
+			t.Fatalf("the row lacks %s: %q", want, row)
 		}
 	}
-	if chosen := chosenPolicyValue(t, dialog); chosen != "admin-policy-value-15" {
-		t.Fatalf("the dialog has %s chosen, not today's 15", chosen)
-	}
-	if strings.Contains(dialog, "Not set") {
-		t.Fatalf("the Default policy's dialog offers to leave it unset: %q", dialog)
+	if strings.Contains(row, "Not set") {
+		t.Fatalf("the Default policy's row offers to leave it unset: %q", row)
 	}
 	choose := func(value string) *http.Response {
 		t.Helper()
-		form := formFields(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String(), `data-admin-policy-form="`+key+`"`)
+		form := formFields(t, page(), `data-admin-policy-inline="`+key+`"`)
 		form.Set("value", value)
 		return postSecuritySettings(t, stack, action, form, sessionCookie).Result()
 	}
@@ -153,8 +150,8 @@ func TestTheDefaultPolicySetsTheAdministratorsPasswordMinimum(t *testing.T) {
 	if shown := policyRowValue(t, page(), key); shown != "24 characters" {
 		t.Fatalf("the row shows %q", shown)
 	}
-	if chosen := chosenPolicyValue(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String()); chosen != "admin-policy-value-24" {
-		t.Fatalf("the dialog has %s chosen, not 24", chosen)
+	if row := policyRow(t, page(), key); !strings.Contains(row, `data-admin-policy-current="24"`) {
+		t.Fatalf("the row doesn't have 24 chosen: %q", row)
 	}
 	// The administrator's own password now needs 24 characters.
 	requireMinimumShown(t, getSecuritySettings(t, stack, sessionCookie).Body.String(), "24", "Use at least 24 characters.")

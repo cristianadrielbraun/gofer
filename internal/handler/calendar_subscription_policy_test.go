@@ -156,7 +156,7 @@ func TestDefaultPolicyTurnsCalendarSubscriptionsOff(t *testing.T) {
 		t.Fatalf("the Accounts area = %q", area)
 	}
 	action := views.AdminPolicySettingPath(key)
-	form := formFields(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String(), `data-admin-policy-form="`+key+`"`)
+	form := formFields(t, area, `data-admin-policy-inline="`+key+`"`)
 	form.Set("value", "false")
 	if saved := postSecuritySettings(t, stack, action, form, sessionCookie); saved.Code != http.StatusSeeOther || storedPolicyValue(t, db, policy.DefaultID, key) != "false" {
 		t.Fatalf("turn off = %d, stored %s", saved.Code, storedPolicyValue(t, db, policy.DefaultID, key))

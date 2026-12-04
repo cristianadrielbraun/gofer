@@ -64,10 +64,9 @@ func TestDefaultPolicyRowsChangeSettingsInPlace(t *testing.T) {
 	if saved := postSecuritySettings(t, stack, views.AdminPolicySettingPath(key), form, sessionCookie); saved.Code != http.StatusSeeOther || storedPolicyValue(t, db, policy.DefaultID, key) != "20" {
 		t.Fatalf("20 characters = %d, stored %s", saved.Code, storedPolicyValue(t, db, policy.DefaultID, key))
 	}
-	// The dialog has room for all there is to know.
-	dialog := getSecuritySettingsPath(t, stack, views.AdminPolicySettingPath(key), sessionCookie).Body.String()
-	if !strings.Contains(dialog, "How many characters a new password needs. Gofer never takes fewer than 15.") {
-		t.Fatalf("the dialog = %q", dialog)
+	// A setting changed in its row has no dialog.
+	if dialog := getSecuritySettingsPath(t, stack, views.AdminPolicySettingPath(key), sessionCookie); dialog.Code != http.StatusNotFound {
+		t.Fatalf("the password dialog = %d, want none", dialog.Code)
 	}
 
 	shown := security()
@@ -130,6 +129,10 @@ func TestNamedPolicyRowsChangeSettingsInPlace(t *testing.T) {
 	postSecuritySettings(t, stack, action, form, sessionCookie)
 	if row := policyRow(t, page(), key); strings.Contains(row, "The policies after this one") || strings.Contains(row, `data-admin-policy-source`) || !strings.Contains(row, `data-admin-policy-current="false"`) {
 		t.Fatalf("after Not allowed the row = %q", row)
+	}
+	// A setting changed in its row has no dialog.
+	if dialog := getSecuritySettingsPath(t, stack, action, sessionCookie); dialog.Code != http.StatusNotFound {
+		t.Fatalf("the dialog = %d, want none", dialog.Code)
 	}
 }
 

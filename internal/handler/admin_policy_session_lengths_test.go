@@ -23,24 +23,6 @@ func policyRowValue(t *testing.T, body, key string) string {
 	return html.UnescapeString(found[1])
 }
 
-// chosenPolicyValue is the choice a policy dialog has chosen, by its
-// radio's id.
-func chosenPolicyValue(t *testing.T, dialog string) string {
-	t.Helper()
-	var chosen []string
-	for _, input := range regexp.MustCompile(`<input[^>]*>`).FindAllString(dialog, -1) {
-		if regexp.MustCompile(`\schecked(\s|>|/)`).MatchString(input) {
-			if id := regexp.MustCompile(`id="(admin-policy-value-[^"]*)"`).FindStringSubmatch(input); id != nil {
-				chosen = append(chosen, id[1])
-			}
-		}
-	}
-	if len(chosen) != 1 {
-		t.Fatalf("the dialog has %v chosen: %q", chosen, dialog)
-	}
-	return chosen[0]
-}
-
 // storedPolicyValue is what a policy stores for key, or "" when it stores
 // nothing.
 func storedPolicyValue(t *testing.T, db *storage.DB, policyID, key string) string {
@@ -68,25 +50,22 @@ func TestDefaultPolicySessionLengthsOfferTheirChoices(t *testing.T) {
 
 	key := policy.SessionIdleTimeout.Key
 	action := views.AdminPolicySettingPath(key)
-	dialog := getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String()
+	shown := page()
+	row := policyRow(t, shown, key)
 	for _, want := range []string{
-		`data-admin-policy-choices`, `id="admin-policy-value-15m"`, `value="&#34;15m&#34;"`, ">15 minutes<", ">90 days<",
+		`data-admin-policy-select`, `data-admin-policy-current="&#34;30d&#34;"`, `value="&#34;15m&#34;"`, ">15 minutes<", ">90 days<",
 		"Administrators follow the Default policy&#39;s time.",
 	} {
-		if !strings.Contains(dialog, want) {
-			t.Fatalf("the dialog lacks %s: %q", want, dialog)
+		if !strings.Contains(row, want) {
+			t.Fatalf("the row lacks %s: %q", want, row)
 		}
 	}
-	if chosen := chosenPolicyValue(t, dialog); chosen != "admin-policy-value-30d" {
-		t.Fatalf("the dialog has %s chosen, not today's 30 days", chosen)
+	// The Default policy always sets a length, and the idle time has no
+	// 12 hours.
+	if strings.Contains(row, "Not set") || strings.Contains(row, `value="&#34;12h&#34;"`) {
+		t.Fatalf("the row offers a choice it doesn't have: %q", row)
 	}
-	// The Default policy always sets a length. The page around the dialog
-	// has the other length's dropdown, with its own choices.
-	choices := dialog[strings.Index(dialog, `data-admin-policy-form="`+key+`"`):]
-	if strings.Contains(choices, "Not set") || strings.Contains(choices, `value="&#34;12h&#34;"`) {
-		t.Fatalf("the dialog offers a choice it doesn't have: %q", dialog)
-	}
-	form := formFields(t, dialog, `data-admin-policy-form="`+key+`"`)
+	form := formFields(t, shown, `data-admin-policy-inline="`+key+`"`)
 	choose := func(form url.Values, value string) *http.Response {
 		t.Helper()
 		sent := url.Values{}
@@ -114,9 +93,9 @@ func TestDefaultPolicySessionLengthsOfferTheirChoices(t *testing.T) {
 	if shown := policyRowValue(t, page(), key); shown != "15 minutes" {
 		t.Fatalf("the row shows %q", shown)
 	}
-	again := getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String()
-	if chosen := chosenPolicyValue(t, again); chosen != "admin-policy-value-15m" {
-		t.Fatalf("the dialog has %s chosen, not 15 minutes", chosen)
+	again := page()
+	if row := policyRow(t, again, key); !strings.Contains(row, `data-admin-policy-current="&#34;15m&#34;"`) {
+		t.Fatalf("the row doesn't have 15 minutes chosen: %q", row)
 	}
 	// A form from before that change is out of date; one from after it
 	// isn't.
@@ -126,7 +105,7 @@ func TestDefaultPolicySessionLengthsOfferTheirChoices(t *testing.T) {
 	if stored := storedPolicyValue(t, db, policy.DefaultID, key); stored != `"15m"` {
 		t.Fatalf("a stale form stored %s", stored)
 	}
-	if saved := choose(formFields(t, again, `data-admin-policy-form="`+key+`"`), `"1h"`); saved.StatusCode != http.StatusSeeOther {
+	if saved := choose(formFields(t, again, `data-admin-policy-inline="`+key+`"`), `"1h"`); saved.StatusCode != http.StatusSeeOther {
 		t.Fatalf("1 hour from a fresh form = %d", saved.StatusCode)
 	}
 	if stored := storedPolicyValue(t, db, policy.DefaultID, key); stored != `"1h"` {
@@ -147,20 +126,21 @@ func TestNamedPolicySessionLengthsCanBeLeftToOthers(t *testing.T) {
 	}
 	key := policy.SessionLifetime.Key
 	action := views.AdminNamedPolicySettingPath("p-office", key)
+	policyPage := func() string {
+		t.Helper()
+		return getSecuritySettingsPath(t, stack, views.AdminPolicyPath("p-office", ""), sessionCookie).Body.String()
+	}
 	choose := func(value string) *http.Response {
 		t.Helper()
-		form := formFields(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String(), `data-admin-policy-form="`+key+`"`)
+		form := formFields(t, policyPage(), `data-admin-policy-inline="`+key+`"`)
 		form.Set("value", value)
 		return postSecuritySettings(t, stack, action, form, sessionCookie).Result()
 	}
-	dialog := getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String()
-	for _, want := range []string{"Not set", `data-admin-policy-choices`, `value="&#34;12h&#34;"`, ">12 hours<"} {
-		if !strings.Contains(dialog, want) {
-			t.Fatalf("the dialog lacks %s: %q", want, dialog)
+	row := policyRow(t, policyPage(), key)
+	for _, want := range []string{"Not set", `data-admin-policy-current=""`, `value="&#34;12h&#34;"`, ">12 hours<"} {
+		if !strings.Contains(row, want) {
+			t.Fatalf("the row lacks %s: %q", want, row)
 		}
-	}
-	if chosen := chosenPolicyValue(t, dialog); chosen != "admin-policy-value-unset" {
-		t.Fatalf("a policy that doesn't set it has %s chosen", chosen)
 	}
 
 	if saved := choose(`"12h"`); saved.StatusCode != http.StatusSeeOther {
@@ -169,11 +149,7 @@ func TestNamedPolicySessionLengthsCanBeLeftToOthers(t *testing.T) {
 	if stored := storedPolicyValue(t, db, "p-office", key); stored != `"12h"` {
 		t.Fatalf("stored %s", stored)
 	}
-	if chosen := chosenPolicyValue(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String()); chosen != "admin-policy-value-12h" {
-		t.Fatalf("the dialog has %s chosen, not 12 hours", chosen)
-	}
-	policyPage := getSecuritySettingsPath(t, stack, views.AdminPolicyPath("p-office", ""), sessionCookie).Body.String()
-	if shown := policyRowValue(t, policyPage, key); shown != "12 hours" {
+	if shown := policyRowValue(t, policyPage(), key); shown != "12 hours" {
 		t.Fatalf("the policy's row shows %q", shown)
 	}
 	// Her Policy tab says how long her sessions last, and which policy says.

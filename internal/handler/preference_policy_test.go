@@ -24,17 +24,17 @@ func storedPolicyLocked(t *testing.T, db *storage.DB, policyID, key string) bool
 	return locked
 }
 
-// A preference's dialog sets its value and whether it's locked; its row
-// says it's locked, and changing it in the row keeps the lock.
+// A preference is set and locked from its row; its row says it's locked,
+// and changing it in the row keeps the lock.
 func TestPoliciesSetAndLockPreferences(t *testing.T) {
 	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
 	key := policy.GroupConversations.Key
 	action := views.AdminPolicySettingPath(key)
-	dialog := getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String()
-	if !strings.Contains(dialog, "data-admin-policy-lock") {
-		t.Fatalf("the dialog doesn't offer a lock: %q", dialog)
+	composeDisplay := func() string {
+		t.Helper()
+		return getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabComposeDisplay), sessionCookie).Body.String()
 	}
-	form := formFields(t, dialog, `data-admin-policy-form="`+key+`"`)
+	form := formFields(t, composeDisplay(), `data-admin-policy-inline="`+key+`"`)
 	form.Set("value", "false")
 	form.Set("locked", "1")
 	if saved := postSecuritySettings(t, stack, action, form, sessionCookie); saved.Code != http.StatusSeeOther || storedPolicyValue(t, db, policy.DefaultID, key) != "false" || !storedPolicyLocked(t, db, policy.DefaultID, key) {
@@ -50,7 +50,7 @@ func TestPoliciesSetAndLockPreferences(t *testing.T) {
 	if saved := postSecuritySettings(t, stack, action, inline, sessionCookie); saved.Code != http.StatusSeeOther || storedPolicyValue(t, db, policy.DefaultID, key) != "true" || !storedPolicyLocked(t, db, policy.DefaultID, key) {
 		t.Fatalf("change in the row = %d, locked %v", saved.Code, storedPolicyLocked(t, db, policy.DefaultID, key))
 	}
-	form = formFields(t, getSecuritySettingsPath(t, stack, action, sessionCookie).Body.String(), `data-admin-policy-form="`+key+`"`)
+	form = formFields(t, composeDisplay(), `data-admin-policy-inline="`+key+`"`)
 	form.Set("value", "true")
 	form.Del("locked")
 	if saved := postSecuritySettings(t, stack, action, form, sessionCookie); saved.Code != http.StatusSeeOther || storedPolicyLocked(t, db, policy.DefaultID, key) {
@@ -152,13 +152,13 @@ func TestPagesFollowThePoliciesLanguage(t *testing.T) {
 // The console names a regional preference's choices as Settings does.
 func TestRegionalChoicesAreNamedAsInSettings(t *testing.T) {
 	_, _, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
-	dialog := getSecuritySettingsPath(t, stack, views.AdminPolicySettingPath(policy.Language.Key), sessionCookie).Body.String()
-	for _, want := range []string{"Español", "Deutsch", `value="&#34;auto&#34;"`, "data-admin-policy-lock"} {
-		if !strings.Contains(dialog, want) {
-			t.Fatalf("the language dialog lacks %s: %q", want, dialog)
+	area := getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabRegional), sessionCookie).Body.String()
+	language := policyRow(t, area, policy.Language.Key)
+	for _, want := range []string{"Español", "Deutsch", `value="&#34;auto&#34;"`} {
+		if !strings.Contains(language, want) {
+			t.Fatalf("the language row lacks %s: %q", want, language)
 		}
 	}
-	area := getSecuritySettingsPath(t, stack, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabRegional), sessionCookie).Body.String()
 	for _, key := range []string{policy.Language.Key, policy.DateFormat.Key, policy.TimeFormat.Key, policy.WeekStart.Key} {
 		policyRow(t, area, key)
 	}
