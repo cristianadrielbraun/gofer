@@ -35,9 +35,18 @@ func (h *Handler) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	counts := state.counts
+	// The Users list holds mail users; administrators, counted apart, lead
+	// to their own page.
+	user, session := auth.GetCurrentUser(ctx), auth.GetCurrentSession(ctx)
+	administrators, err := h.auth.ListAdministratorUserPage(ctx, user.ID, session.ID, auth.AdministratorUserQuery{Administrators: true, Limit: 1})
+	if err != nil {
+		log.Printf("admin overview: count administrators: %v", err)
+		http.Error(w, i18n.T(ctx, "server.error.failed_to_load_administrator_users"), http.StatusInternalServerError)
+		return
+	}
 	data := views.AdminOverviewData{
 		Total: counts.Total, Active: counts.Active, Pending: counts.Pending,
-		Disabled: counts.Disabled, Administrators: counts.Administrators,
+		Disabled: counts.Disabled, Administrators: administrators.Counts.Administrators,
 	}
 	// Each item leads to the people it counts.
 	for _, item := range []views.AdminOverviewItem{
@@ -49,6 +58,8 @@ func (h *Handler) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		{Key: "sync_failing", Count: counts.SyncFailing, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionSyncFailing)}.Path(1)},
 		{Key: "mail_refused", Count: counts.MailRefused, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionMailRefused)}.Path(1)},
 		{Key: "mail_not_sent", Count: counts.MailNotSent, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionMailNotSent)}.Path(1)},
+		{Key: "administrator_reset_requests", Count: administrators.Counts.ResetRequested, Href: views.AdminAdministratorsPath},
+		{Key: "administrator_mfa_setup", Count: administrators.Counts.MFASetup, Href: views.AdminAdministratorsPath},
 	} {
 		if item.Count > 0 {
 			data.Attention = append(data.Attention, item)
@@ -57,7 +68,6 @@ func (h *Handler) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	if state.data.StepUpRequired {
 		data.RecentLocked = true
 	} else {
-		user, session := auth.GetCurrentUser(ctx), auth.GetCurrentSession(ctx)
 		page, err := h.auth.ListAdministrationEvents(ctx, user.ID, session.ID, audit.Filter{}, 0, adminOverviewRecent)
 		switch {
 		case err == nil:

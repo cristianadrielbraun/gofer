@@ -18,7 +18,8 @@ func TestAdministratorsPageListsAndInvitesAdministrators(t *testing.T) {
 	page := getSecuritySettingsPath(t, stack, views.AdminAdministratorsPath, sessionCookie)
 	body := page.Body.String()
 	if page.Code != http.StatusOK || strings.Count(body, "data-admin-administrator>") != 1 || strings.Contains(body, "mail-only-person") ||
-		!strings.Contains(body, `href="/admin/administrators"`) || !strings.Contains(body, `name="role" value="administrator" checked`) {
+		!strings.Contains(body, `href="/admin/administrators"`) || !strings.Contains(body, `name="role" value="administrator"`) ||
+		strings.Contains(body, `name="role" value="user"`) || !strings.Contains(body, "Invite an administrator") {
 		t.Fatalf("administrators page = %d %q", page.Code, body)
 	}
 

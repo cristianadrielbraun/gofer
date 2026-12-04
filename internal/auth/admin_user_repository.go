@@ -60,8 +60,11 @@ type AdministratorUserQuery struct {
 	Sort AdministratorUserSort
 	// UserIDs keeps only these people, for a page about one of them.
 	UserIDs []string
-	// Administrators keeps only administrators.
+	// Administrators keeps only administrators, and Webmail only the
+	// people who use Gofer for mail. Either also narrows the counts, which
+	// the other filters don't.
 	Administrators bool
+	Webmail        bool
 	// Groupable keeps only the people who can be put in a group: webmail
 	// users who aren't being deleted.
 	Groupable bool
@@ -262,9 +265,7 @@ func administratorUserFilter(query AdministratorUserQuery, cantSignIn string) (s
 		conditions = append(conditions, `people.username_normalized LIKE :search ESCAPE '\'`)
 		args = append(args, sql.Named("search", "%"+likeEscaper.Replace(search)+"%"))
 	}
-	if query.Administrators {
-		conditions = append(conditions, `people.user_type = 'management'`)
-	}
+	conditions = append(conditions, administratorUserScope(query)...)
 	if query.Groupable {
 		conditions = append(conditions, `people.user_type = 'webmail' AND people.deletion_pending = 0`)
 	}
@@ -317,6 +318,19 @@ func administratorUserFilter(query AdministratorUserQuery, cantSignIn string) (s
 	return " WHERE " + strings.Join(conditions, " AND "), args
 }
 
+// administratorUserScope is who query's list and counts are about: the
+// administrators, the mail users, or everyone.
+func administratorUserScope(query AdministratorUserQuery) []string {
+	var conditions []string
+	if query.Administrators {
+		conditions = append(conditions, `people.user_type = 'management'`)
+	}
+	if query.Webmail {
+		conditions = append(conditions, `people.user_type = 'webmail'`)
+	}
+	return conditions
+}
+
 // likeEscaper keeps a search's own %, _ and \ from meaning anything.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
@@ -363,6 +377,10 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 	at := sql.Named("now", now)
 	page := &AdministratorUserPage{Users: make([]AdministratorUserSummary, 0)}
 	cantSignIn := m.peopleCantSignIn()
+	scope := ""
+	if conditions := administratorUserScope(query); len(conditions) > 0 {
+		scope = " WHERE " + strings.Join(conditions, " AND ")
+	}
 
 	if err := tx.QueryRowContext(ctx, administratorPeople+`
 		SELECT COUNT(*),
@@ -372,7 +390,7 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		       COALESCE(SUM(`+peopleNeedMFASetup+`), 0), COALESCE(SUM(`+peopleInvitationExpired+`), 0),
 		       COALESCE(SUM(people.deletion_pending = 1), 0), COALESCE(SUM(`+cantSignIn+`), 0),
 		       COALESCE(SUM(people.mail_failing > 0), 0), COALESCE(SUM(people.mail_refused > 0), 0), COALESCE(SUM(people.mail_not_sent > 0), 0)
-		FROM people`, at).Scan(
+		FROM people`+scope, at).Scan(
 		&page.Counts.Total, &page.Counts.Active, &page.Counts.Pending, &page.Counts.Disabled, &page.Counts.Administrators,
 		&page.Counts.ResetRequested, &page.Counts.MFASetup, &page.Counts.InvitationExpired, &page.Counts.Deleting, &page.Counts.CantSignIn,
 		&page.Counts.SyncFailing, &page.Counts.MailRefused, &page.Counts.MailNotSent,
