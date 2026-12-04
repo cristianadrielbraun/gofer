@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
@@ -86,13 +87,19 @@ const (
 	// AdministratorUserAttentionCantSignIn: their policies leave out every
 	// way they have to sign in.
 	AdministratorUserAttentionCantSignIn AdministratorUserAttention = "cant_sign_in"
+	// The last three are from their health snapshot: a mail account fails
+	// to sync, the allowed mail lists refuse one, or mail couldn't be sent.
+	AdministratorUserAttentionSyncFailing AdministratorUserAttention = "sync_failing"
+	AdministratorUserAttentionMailRefused AdministratorUserAttention = "mail_refused"
+	AdministratorUserAttentionMailNotSent AdministratorUserAttention = "mail_not_sent"
 )
 
 // Valid reports whether attention is one of the reasons, or none.
 func (attention AdministratorUserAttention) Valid() bool {
 	switch attention {
 	case "", AdministratorUserAttentionResetRequested, AdministratorUserAttentionMFASetup,
-		AdministratorUserAttentionInvitationExpired, AdministratorUserAttentionDeleting, AdministratorUserAttentionCantSignIn:
+		AdministratorUserAttentionInvitationExpired, AdministratorUserAttentionDeleting, AdministratorUserAttentionCantSignIn,
+		AdministratorUserAttentionSyncFailing, AdministratorUserAttentionMailRefused, AdministratorUserAttentionMailNotSent:
 		return true
 	}
 	return false
@@ -106,12 +113,18 @@ const (
 	AdministratorUserSortNewest     AdministratorUserSort = "newest"
 	AdministratorUserSortLastSignIn AdministratorUserSort = "last_sign_in"
 	AdministratorUserSortStatus     AdministratorUserSort = "status"
+	// AdministratorUserSortMail puts first the people with the most mail
+	// accounts failing, refused or with mail not sent, then the most
+	// accounts; AdministratorUserSortStorage the most storage.
+	AdministratorUserSortMail    AdministratorUserSort = "mail"
+	AdministratorUserSortStorage AdministratorUserSort = "storage"
 )
 
 // Valid reports whether sort is one of the orders, or the default.
 func (sort AdministratorUserSort) Valid() bool {
 	switch sort {
-	case "", AdministratorUserSortUsername, AdministratorUserSortNewest, AdministratorUserSortLastSignIn, AdministratorUserSortStatus:
+	case "", AdministratorUserSortUsername, AdministratorUserSortNewest, AdministratorUserSortLastSignIn, AdministratorUserSortStatus,
+		AdministratorUserSortMail, AdministratorUserSortStorage:
 		return true
 	}
 	return false
@@ -184,10 +197,15 @@ var administratorPeople = `
 		            AND (u.mfa_required = 0 OR u.mfa_passkey_counts = 1)
 		            AND u.id NOT IN (SELECT user_id FROM policy_mfa WHERE passkey_counts = 0)
 		            AND instr(COALESCE(sign_in.value_json, '"passkey"'), '"passkey"') > 0
-		            AND EXISTS(SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id AND w.revoked_at IS NULL))) AS has_second_factor
+		            AND EXISTS(SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id AND w.revoked_at IS NULL))) AS has_second_factor,
+		       health.user_id IS NOT NULL AS has_health, health.collected_at AS health_at, health.collect_failed_at AS health_failed_at,
+		       COALESCE(health.accounts, 0) AS mail_accounts, COALESCE(health.accounts_failing, 0) AS mail_failing,
+		       COALESCE(health.refused_mailboxes, 0) AS mail_refused, COALESCE(health.outgoing_failed, 0) AS mail_not_sent,
+		       COALESCE(health.db_bytes, 0) + COALESCE(health.file_bytes, 0) AS storage_bytes, health.storage_at
 		FROM users u
 		LEFT JOIN invitations invitation ON invitation.user_id = u.id AND invitation.rank = 1
 		LEFT JOIN sign_in ON sign_in.user_id = u.id
+		LEFT JOIN user_health health ON health.user_id = u.id
 	)`
 
 // What each reason to need an administrator means, over people. They match
@@ -281,6 +299,12 @@ func administratorUserFilter(query AdministratorUserQuery, cantSignIn string) (s
 		conditions = append(conditions, `people.deletion_pending = 1`)
 	case AdministratorUserAttentionCantSignIn:
 		conditions = append(conditions, cantSignIn)
+	case AdministratorUserAttentionSyncFailing:
+		conditions = append(conditions, `people.mail_failing > 0`)
+	case AdministratorUserAttentionMailRefused:
+		conditions = append(conditions, `people.mail_refused > 0`)
+	case AdministratorUserAttentionMailNotSent:
+		conditions = append(conditions, `people.mail_not_sent > 0`)
 	}
 	if len(conditions) == 0 {
 		return "", args
@@ -300,6 +324,10 @@ func administratorUserOrder(sort AdministratorUserSort) string {
 		return ` ORDER BY people.last_login_at IS NULL, people.last_login_at DESC, people.username_normalized, people.id`
 	case AdministratorUserSortStatus:
 		return ` ORDER BY CASE people.status WHEN 'active' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, people.username_normalized, people.id`
+	case AdministratorUserSortMail:
+		return ` ORDER BY people.mail_failing + people.mail_refused + people.mail_not_sent DESC, people.mail_accounts DESC, people.username_normalized, people.id`
+	case AdministratorUserSortStorage:
+		return ` ORDER BY people.storage_bytes DESC, people.username_normalized, people.id`
 	}
 	return ` ORDER BY people.username_normalized, people.id`
 }
@@ -358,7 +386,9 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		       people.invitation_id, people.expires_at, people.used_at, people.revoked_at,
 		       people.has_password, people.password_change_required, people.has_second_factor, people.policy_mfa_required,
 		       people.policy_mfa_id, people.policy_mfa_name, people.policy_mfa_passkey,
-		       people.created_at, people.last_login_at, `+cantSignIn+`, people.sign_in_policy_id, people.sign_in_policy_name
+		       people.created_at, people.last_login_at, `+cantSignIn+`, people.sign_in_policy_id, people.sign_in_policy_name,
+		       people.has_health, people.health_at, people.health_failed_at, people.mail_accounts, people.mail_failing,
+		       people.mail_refused, people.mail_not_sent, people.storage_bytes, people.storage_at
 		FROM people`+where+administratorUserOrder(query.Sort)+` LIMIT :limit OFFSET :offset`,
 		append(args, sql.Named("limit", query.Limit), sql.Named("offset", query.Offset))...)
 	if err != nil {
@@ -370,12 +400,17 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		var isAdmin, mfaRequired, mfaPasskeyCounts, deletionPending, deletionProtected int
 		var tokenID sql.NullString
 		var passwordResetRequestedAt, expiresAt, usedAt, revokedAt, lastLoginAt sql.NullTime
+		var hasHealth bool
+		var health AdministratorUserHealth
+		var healthAt, healthFailedAt, storageAt sql.NullTime
 		if err := rows.Scan(
 			&user.ID, &user.Username, &user.Status, &user.UserType, &isAdmin, &mfaRequired, &mfaPasskeyCounts,
 			&passwordResetRequestedAt, &deletionPending, &deletionProtected,
 			&tokenID, &expiresAt, &usedAt, &revokedAt, &user.HasPassword, &user.PasswordChangeRequired,
 			&user.HasSecondFactor, &user.PolicyMFARequired, &user.PolicyMFAPolicyID, &user.PolicyMFAPolicyName, &user.PolicyMFAPasskeyCounts, &user.CreatedAt, &lastLoginAt,
 			&user.CantSignIn, &user.SignInPolicyID, &user.SignInPolicyName,
+			&hasHealth, &healthAt, &healthFailedAt, &health.Accounts, &health.Failing,
+			&health.Refused, &health.NotSent, &health.StorageBytes, &storageAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan administrator user: %w", err)
 		}
@@ -409,6 +444,10 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		if lastLoginAt.Valid {
 			signedIn := lastLoginAt.Time
 			user.LastLoginAt = &signedIn
+		}
+		if hasHealth {
+			health.CheckedAt, health.CheckFailedAt, health.StorageAt = nullTimeRef(healthAt), nullTimeRef(healthFailedAt), nullTimeRef(storageAt)
+			user.Health = &health
 		}
 		// Pending people, mail users and administrators alike, are waiting on
 		// an invitation.
@@ -445,4 +484,13 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		return nil, fmt.Errorf("commit administrator user list: %w", err)
 	}
 	return page, nil
+}
+
+// nullTimeRef is value's time, or nil when it has none.
+func nullTimeRef(value sql.NullTime) *time.Time {
+	if !value.Valid {
+		return nil
+	}
+	at := value.Time
+	return &at
 }
