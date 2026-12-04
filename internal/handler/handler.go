@@ -8549,7 +8549,7 @@ func (h *Handler) requireAdminPermission(permission authz.Permission, next http.
 		if session != nil {
 			sessionID = session.ID
 		}
-		role, err := h.auth.CheckAdministratorPermission(ctx, user.ID, sessionID, permission)
+		grant, err := h.auth.CheckAdministratorPermission(ctx, user.ID, sessionID, permission)
 		switch {
 		case errors.Is(err, authz.ErrForbidden):
 			http.Error(w, i18n.T(ctx, "admin.error.permission_required"), http.StatusForbidden)
@@ -8559,6 +8559,6 @@ func (h *Handler) requireAdminPermission(permission authz.Permission, next http.
 			http.Error(w, i18n.T(ctx, "admin.error.permission_check_failed"), http.StatusInternalServerError)
 			return
 		}
-		next(w, r.WithContext(views.WithAdminRole(ctx, role)))
+		next(w, r.WithContext(views.WithAdminGrant(ctx, grant)))
 	})
 }

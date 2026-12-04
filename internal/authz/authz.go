@@ -245,7 +245,8 @@ type Querier interface {
 }
 
 // Require checks that the person with userID may use permission: they must
-// be an active management administrator whose role includes it. Inside a
+// be an active management administrator whose role includes it, and whose
+// scope is everyone when the permission acts on the whole instance. Inside a
 // transaction, pass the transaction, so the answer holds for the change it
 // guards. An administrator without a role may do nothing, so a mistake fails
 // closed.
@@ -260,7 +261,125 @@ func Require(ctx context.Context, q Querier, userID string, permission Permissio
 	if !RoleAllows(role, permission) {
 		return ErrForbidden
 	}
+	if everyoneOnly[permission] {
+		scope, err := ActiveScope(ctx, q, userID)
+		if err != nil {
+			return fmt.Errorf("authz: check %s for administrator: %w", permission, err)
+		}
+		if scope != ScopeEveryone {
+			return ErrForbidden
+		}
+	}
 	return nil
+}
+
+// everyoneOnly are the permissions that act on the whole instance rather
+// than on people, so an administrator limited to some groups can't use
+// them, whatever their role.
+var everyoneOnly = map[Permission]bool{
+	SecurityRead: true, SecurityChange: true, InstancePolicy: true,
+	PoliciesManage: true, PoliciesManageSecurity: true,
+	AdminsRead: true, AdminsManage: true, ActivityRetention: true,
+	DiagnosticsRead: true, DiagnosticsOperate: true, GroupsManage: true,
+}
+
+// EveryoneOnly reports whether permission acts on the whole instance, so
+// only administrators whose scope is everyone may use it.
+func EveryoneOnly(permission Permission) bool {
+	return everyoneOnly[permission]
+}
+
+// Scope is whose people an administrator's role applies to: everyone, or
+// the people in the groups chosen for them.
+type Scope string
+
+const (
+	ScopeEveryone Scope = "everyone"
+	ScopeGroups   Scope = "groups"
+)
+
+// ActiveScope returns the scope of the active management administrator
+// with userID, or "" when they aren't one or have no role.
+func ActiveScope(ctx context.Context, q Querier, userID string) (Scope, error) {
+	var scope string
+	err := q.QueryRowContext(ctx, `
+		SELECT assignment.scope
+		FROM users
+		JOIN admin_role_assignments assignment ON assignment.user_id = users.id
+		WHERE users.id = ? AND users.status = 'active' AND users.user_type = 'management' AND users.is_admin = 1`,
+		strings.TrimSpace(userID)).Scan(&scope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return Scope(scope), nil
+}
+
+// PeopleInScope is an SQL condition that holds when the person whose ID is
+// in column is someone the administrator bound to :scope_actor may act on:
+// anyone, when their scope is everyone, or else someone in one of their
+// groups. Administrators are in no group, so a group scope never reaches
+// them. Pass ScopeActor(userID) with the query's arguments.
+func PeopleInScope(column string) string {
+	return `(EXISTS(SELECT 1 FROM admin_role_assignments scope_assignment
+			WHERE scope_assignment.user_id = :scope_actor AND scope_assignment.scope = 'everyone')
+		OR ` + column + ` IN (SELECT scope_member.user_id FROM directory_group_members scope_member
+			JOIN admin_role_scope_groups scope_group ON scope_group.group_id = scope_member.group_id
+			WHERE scope_group.user_id = :scope_actor))`
+}
+
+// GroupsInScope is, like PeopleInScope, an SQL condition that holds when
+// the group whose ID is in column is one the administrator bound to
+// :scope_actor may see: any group, when their scope is everyone, or else
+// one chosen for them.
+func GroupsInScope(column string) string {
+	return `(EXISTS(SELECT 1 FROM admin_role_assignments scope_assignment
+			WHERE scope_assignment.user_id = :scope_actor AND scope_assignment.scope = 'everyone')
+		OR ` + column + ` IN (SELECT scope_group.group_id FROM admin_role_scope_groups scope_group
+			WHERE scope_group.user_id = :scope_actor))`
+}
+
+// ScopeActor is the argument PeopleInScope and GroupsInScope read.
+func ScopeActor(userID string) sql.NamedArg {
+	return sql.Named("scope_actor", strings.TrimSpace(userID))
+}
+
+// InScope reports whether the administrator with actorUserID may act on
+// the person with targetUserID under their scope. Someone who doesn't
+// exist is out of scope.
+func InScope(ctx context.Context, q Querier, actorUserID, targetUserID string) (bool, error) {
+	var in bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = :target AND `+PeopleInScope("users.id")+`)`,
+		sql.Named("target", strings.TrimSpace(targetUserID)), ScopeActor(actorUserID)).Scan(&in)
+	if err != nil {
+		return false, fmt.Errorf("authz: check whether a person is in scope: %w", err)
+	}
+	return in, nil
+}
+
+// GroupInScope reports, like InScope, whether the administrator may see
+// the group with groupID.
+func GroupInScope(ctx context.Context, q Querier, actorUserID, groupID string) (bool, error) {
+	var in bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM directory_groups WHERE id = :group AND `+GroupsInScope("directory_groups.id")+`)`,
+		sql.Named("group", strings.TrimSpace(groupID)), ScopeActor(actorUserID)).Scan(&in)
+	if err != nil {
+		return false, fmt.Errorf("authz: check whether a group is in scope: %w", err)
+	}
+	return in, nil
+}
+
+// Grant is what an administrator may do: their role, over their scope.
+type Grant struct {
+	Role  Role
+	Scope Scope
+}
+
+// Allows reports whether grant includes permission, as Require decides.
+func (grant Grant) Allows(permission Permission) bool {
+	return RoleAllows(grant.Role, permission) && (!everyoneOnly[permission] || grant.Scope == ScopeEveryone)
 }
 
 // ActiveRole returns the role of the active management administrator with

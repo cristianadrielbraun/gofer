@@ -151,7 +151,31 @@ func (m *Manager) ListAdministrationEvents(ctx context.Context, actorUserID, act
 	if err := requireAdministratorPermission(ctx, tx, strings.TrimSpace(actorUserID), strings.TrimSpace(actorSessionID), authz.ActivityRead, m.clock.Now().UTC()); err != nil {
 		return audit.Page{}, err
 	}
+	if filter, err = auditWithinScope(ctx, tx, actorUserID, filter); err != nil {
+		return audit.Page{}, err
+	}
 	return audit.List(ctx, tx, filter, cursor, limit)
+}
+
+// auditWithinScope limits filter, for an administrator limited to some
+// groups, to the changes made to their people and their groups: the rest
+// is about people and groups they can't see.
+func auditWithinScope(ctx context.Context, q authz.Querier, actorUserID string, filter audit.Filter) (audit.Filter, error) {
+	scope, err := authz.ActiveScope(ctx, q, actorUserID)
+	if err != nil {
+		return filter, err
+	}
+	if scope == authz.ScopeEveryone {
+		return filter, nil
+	}
+	filter.Within = `(target_kind = '` + auditTargetUser + `' AND target_id IN (
+			SELECT member.user_id FROM directory_group_members member
+			JOIN admin_role_scope_groups chosen ON chosen.group_id = member.group_id
+			WHERE chosen.user_id = ?))
+		OR (target_kind = '` + auditTargetGroup + `' AND target_id IN (
+			SELECT chosen.group_id FROM admin_role_scope_groups chosen WHERE chosen.user_id = ?))`
+	filter.WithinArgs = []any{strings.TrimSpace(actorUserID), strings.TrimSpace(actorUserID)}
+	return filter, nil
 }
 
 // AuditKey is the key that chains the administration audit log, for

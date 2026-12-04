@@ -161,6 +161,9 @@ func (m *Manager) issueEnrollmentToken(ctx context.Context, options IssueEnrollm
 		if err := requireAdministratorPermission(ctx, tx, createdBy, actorSessionID, permission, now); err != nil {
 			return err
 		}
+		if err := requirePersonInScope(ctx, tx, createdBy, userID, ErrEnrollmentTokenTargetInvalid); err != nil {
+			return err
+		}
 		if administrator {
 			if err := requireAdministratorResetTarget(ctx, tx, userID, createdBy); err != nil {
 				return err
@@ -241,6 +244,11 @@ func (m *Manager) ListEnrollmentTokens(ctx context.Context, actorID, userID stri
 	if err := authz.Require(ctx, m.db.Read(), actorID, authz.UsersRead); err != nil {
 		return nil, err
 	}
+	if in, err := authz.InScope(ctx, m.db.Read(), actorID, userID); err != nil {
+		return nil, err
+	} else if !in {
+		return nil, ErrAdministratorUserNotFound
+	}
 	rows, err := m.db.Read().QueryContext(ctx, enrollmentTokenSelect+`
 		WHERE user_id = ? ORDER BY created_at DESC, id DESC`, userID)
 	if err != nil {
@@ -285,6 +293,9 @@ func (m *Manager) RevokeEnrollmentToken(ctx context.Context, actorID, actorSessi
 	revoked := false
 	err = m.runSecurityTransition(ctx, SecurityTransitionEnrollment, func(tx *sql.Tx) error {
 		if err := requireAdministratorPermission(ctx, tx, actorID, actorSessionID, authz.UsersCredentials, now); err != nil {
+			return err
+		}
+		if err := requirePersonInScope(ctx, tx, actorID, userID, ErrEnrollmentTokenTargetInvalid); err != nil {
 			return err
 		}
 		if err := requireAdministratorTargetPermission(ctx, tx, actorID, actorSessionID, userID, now); err != nil {

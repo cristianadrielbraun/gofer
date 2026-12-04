@@ -8,22 +8,29 @@ import (
 
 type adminRoleKey struct{}
 
-// WithAdminRole carries the signed-in administrator's role to the pages,
-// so they offer only what the role allows.
-func WithAdminRole(ctx context.Context, role authz.Role) context.Context {
-	return context.WithValue(ctx, adminRoleKey{}, role)
+// WithAdminGrant carries the signed-in administrator's role and scope to
+// the pages, so they offer only what those allow.
+func WithAdminGrant(ctx context.Context, grant authz.Grant) context.Context {
+	return context.WithValue(ctx, adminRoleKey{}, grant)
 }
 
-// AdminCan reports whether the signed-in administrator's role includes
-// permission. Without a role in ctx, as when the console isn't using roles,
+// AdminCan reports whether the signed-in administrator's role and scope
+// allow permission. Without a role in ctx, as when the console isn't using roles,
 // every page offers everything: the server checks each change regardless,
 // so this only decides what to show.
 func AdminCan(ctx context.Context, permission authz.Permission) bool {
-	role, ok := ctx.Value(adminRoleKey{}).(authz.Role)
+	grant, ok := ctx.Value(adminRoleKey{}).(authz.Grant)
 	if !ok {
 		return true
 	}
-	return authz.RoleAllows(role, permission)
+	return grant.Allows(permission)
+}
+
+// AdminScopedToGroups reports whether the signed-in administrator is
+// limited to the people in some groups.
+func AdminScopedToGroups(ctx context.Context) bool {
+	grant, ok := ctx.Value(adminRoleKey{}).(authz.Grant)
+	return ok && grant.Scope != authz.ScopeEveryone
 }
 
 // AdminUserActionPermission is what an administrator needs to start action

@@ -13,6 +13,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/admin"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
+	"github.com/cristianadrielbraun/gofer/internal/directory"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -372,13 +373,13 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 		return
 	}
 	form := views.AdminUserInvitationFormData{
-		Name: r.PostFormValue("name"), Username: r.PostFormValue("username"),
+		Name: r.PostFormValue("name"), Username: r.PostFormValue("username"), Group: r.PostFormValue("group"),
 	}
 	var invitation *auth.AdministratorUserInvitation
 	var err error
 	switch r.PostFormValue("role") {
 	case "", "user":
-		invitation, err = h.adminService().InviteUser(r.Context(), actor, form.Name, form.Username)
+		invitation, err = h.adminService().InviteUser(r.Context(), actor, form.Name, form.Username, form.Group)
 	case "administrator":
 		form.Administrator = true
 		invitation, err = h.adminService().InviteAdministrator(r.Context(), actor, form.Name, form.Username)
@@ -387,6 +388,13 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 		return
 	}
 	if err != nil {
+		// A group outside the administrator's reach is one they can't
+		// choose, the same as none.
+		if errors.Is(err, auth.ErrInvitationGroupRequired) || errors.Is(err, directory.ErrNotFound) {
+			form.FieldErrors = map[string]string{"group": i18n.T(r.Context(), "admin.invite.group_required")}
+			h.renderAdminUsers(w, r, http.StatusBadRequest, form, nil, i18n.T(r.Context(), "auth.admin.users.invitation_fix"))
+			return
+		}
 		var validationErr *auth.AdministratorUserInvitationValidationError
 		if errors.As(err, &validationErr) {
 			form.FieldErrors = authFields(r.Context(), validationErr.Fields)
@@ -741,6 +749,11 @@ func (h *Handler) renderAdminUsersPage(w http.ResponseWriter, r *http.Request, s
 	// without the choices left at their defaults.
 	if r.Method == http.MethodGet && r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("HX-Push-Url", state.data.Query.Path(max(state.data.Query.Page, 1)))
+	}
+	// An administrator limited to some groups invites people into one of
+	// them.
+	if views.AdminScopedToGroups(r.Context()) {
+		form.Groups = state.data.Groups
 	}
 	state.data.InvitationForm = form
 	state.data.Invitation = invitation

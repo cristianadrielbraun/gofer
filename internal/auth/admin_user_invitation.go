@@ -14,6 +14,8 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/audit"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
+	"github.com/cristianadrielbraun/gofer/internal/directory"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 )
 
 const administratorUserInvitationActionReferenceContext = "gofer/auth/administrator-user-invitation-action-reference/v1"
@@ -42,12 +44,20 @@ func (err *AdministratorUserInvitationValidationError) Error() string {
 	return "invalid user invitation details"
 }
 
+// ErrInvitationGroupRequired: an administrator limited to some groups
+// invites people only into one of them, or the person would be out of
+// their reach the moment they're invited.
+var ErrInvitationGroupRequired = errors.New("the invitation needs one of the administrator's groups")
+
 type CreateAdministratorUserInvitationOptions struct {
 	ActorUserID    string
 	ActorSessionID string
 	Name           string
 	Username       string
-	Lifetime       time.Duration
+	// GroupID, for a mail user, is a group to put them in. An
+	// administrator limited to some groups must name one of them.
+	GroupID  string
+	Lifetime time.Duration
 }
 
 type AdministratorUserInvitation struct {
@@ -99,8 +109,23 @@ func (m *Manager) CreateAdministratorUserInvitation(ctx context.Context, options
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersInvite, now); err != nil {
 			return err
 		}
+		group, err := m.invitationGroup(ctx, tx, actorUserID, actorSessionID, options.GroupID, now)
+		if err != nil {
+			return err
+		}
 		if err := insertUserInvitation(ctx, tx, invitation); err != nil {
 			return err
+		}
+		changes := map[string]audit.Change{
+			"name":     {To: invitation.result.Name},
+			"username": {To: invitation.result.User.Username},
+			"status":   {To: UserStatusPending},
+		}
+		if group != nil {
+			if _, err := directory.AddMembers(ctx, tx, group.ID, []string{invitation.result.User.ID}, actorUserID, now); err != nil {
+				return err
+			}
+			changes["groups"] = audit.Change{To: []string{group.Name}}
 		}
 
 		metadata, err := enrollmentTokenEventJSON(invitation.result.Token.ID, invitation.result.Token.Purpose, 0)
@@ -118,13 +143,9 @@ func (m *Manager) CreateAdministratorUserInvitation(ctx context.Context, options
 			return fmt.Errorf("record invited user enrollment issuance: %w", err)
 		}
 		if err := m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
-			Action: "user.invited",
-			Target: audit.Target{Kind: auditTargetUser, ID: invitation.result.User.ID, Label: invitation.result.User.Username},
-			Changes: map[string]audit.Change{
-				"name":     {To: invitation.result.Name},
-				"username": {To: invitation.result.User.Username},
-				"status":   {To: UserStatusPending},
-			},
+			Action:        "user.invited",
+			Target:        audit.Target{Kind: auditTargetUser, ID: invitation.result.User.ID, Label: invitation.result.User.Username},
+			Changes:       changes,
 			Metadata:      map[string]any{"invitation_expires_at": invitation.result.Token.ExpiresAt.UTC()},
 			CorrelationID: eventID,
 		}); err != nil {
@@ -136,6 +157,42 @@ func (m *Manager) CreateAdministratorUserInvitation(ctx context.Context, options
 		return nil, err
 	}
 	return invitation.result, nil
+}
+
+// invitationGroup is the group an invitation puts the new person in, or
+// nil for none. An administrator limited to some groups must name one of
+// theirs; a group they can't reach is refused as one that doesn't exist.
+// Putting someone in a group a policy gives security settings takes
+// managing security policies too, as it does for anyone already there.
+func (m *Manager) invitationGroup(ctx context.Context, tx *sql.Tx, actorUserID, actorSessionID, groupID string, now time.Time) (*directory.Group, error) {
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		scope, err := authz.ActiveScope(ctx, tx, actorUserID)
+		if err != nil {
+			return nil, err
+		}
+		if scope != authz.ScopeEveryone {
+			return nil, ErrInvitationGroupRequired
+		}
+		return nil, nil
+	}
+	if err := requireGroupInScope(ctx, tx, actorUserID, groupID); err != nil {
+		return nil, err
+	}
+	group, err := directory.Get(ctx, tx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	protected, err := policy.ProtectedGroups(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if protected[group.ID] {
+		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.PoliciesManageSecurity, now); err != nil {
+			return nil, err
+		}
+	}
+	return &group, nil
 }
 
 // CreateAdministratorInvitation invites someone to be an administrator: a
@@ -370,15 +427,18 @@ func (m *Manager) AdministratorInvitationUserID(ctx context.Context, actorUserID
 	if err := authz.Require(ctx, tx, strings.TrimSpace(actorUserID), authz.UsersRead); err != nil {
 		return "", err
 	}
-	target, err := m.administratorUserInvitationTarget(ctx, tx, strings.TrimSpace(actorSessionID), actionReference)
+	target, err := m.administratorUserInvitationTarget(ctx, tx, strings.TrimSpace(actorUserID), strings.TrimSpace(actorSessionID), actionReference)
 	if err != nil {
 		return "", err
 	}
 	return target.ID, nil
 }
 
+// administratorUserInvitationTarget is the person actionReference names,
+// among those invited and not yet signed up whom the administrator's scope
+// reaches.
 func (m *Manager) administratorUserInvitationTarget(
-	ctx context.Context, tx *sql.Tx, actorSessionID, actionReference string,
+	ctx context.Context, tx *sql.Tx, actorUserID, actorSessionID, actionReference string,
 ) (*administratorUserInvitationTarget, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, name, username, user_type = 'management'
@@ -410,6 +470,9 @@ func (m *Manager) administratorUserInvitationTarget(
 	if target == nil {
 		return nil, ErrAdministratorUserInvitationTargetInvalid
 	}
+	if err := requirePersonInScope(ctx, tx, actorUserID, target.ID, ErrAdministratorUserInvitationTargetInvalid); err != nil {
+		return nil, err
+	}
 	return target, nil
 }
 
@@ -440,7 +503,7 @@ func (m *Manager) RevokeAdministratorUserInvitation(
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersInvite, now); err != nil {
 			return err
 		}
-		target, err := m.administratorUserInvitationTarget(ctx, tx, actorSessionID, actionReference)
+		target, err := m.administratorUserInvitationTarget(ctx, tx, actorUserID, actorSessionID, actionReference)
 		if err != nil {
 			return err
 		}
@@ -546,7 +609,7 @@ func (m *Manager) RotateAdministratorUserInvitation(
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersInvite, now); err != nil {
 			return err
 		}
-		target, err := m.administratorUserInvitationTarget(ctx, tx, actorSessionID, actionReference)
+		target, err := m.administratorUserInvitationTarget(ctx, tx, actorUserID, actorSessionID, actionReference)
 		if err != nil {
 			return err
 		}

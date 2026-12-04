@@ -30,9 +30,9 @@ func NewService(manager *auth.Manager, hooks Hooks) *Service {
 var errCredentialResetTarget = errors.New("only an active or disabled webmail user, or another administrator, can get a reset token")
 
 // InviteUser creates a pending person and the invitation they join with.
-func (s *Service) InviteUser(ctx context.Context, actor Actor, name, username string) (*auth.AdministratorUserInvitation, error) {
+func (s *Service) InviteUser(ctx context.Context, actor Actor, name, username, groupID string) (*auth.AdministratorUserInvitation, error) {
 	return s.auth.CreateAdministratorUserInvitation(ctx, auth.CreateAdministratorUserInvitationOptions{
-		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, Name: name, Username: username,
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, Name: name, Username: username, GroupID: groupID,
 	})
 }
 

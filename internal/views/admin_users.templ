@@ -126,6 +126,10 @@ type AdminUserInvitationFormData struct {
 	// Administrator invites them as an administrator.
 	Administrator bool
 	FieldErrors   map[string]string
+	// Groups, for an administrator limited to some groups, are theirs: a
+	// mail user they invite joins Group, one of them.
+	Groups []AdminGroupRef
+	Group  string
 }
 
 type AdminUserInvitationData struct {
@@ -1199,19 +1203,45 @@ templ adminUserRequiredChangeDialog(user AdminUserData, csrfToken string) {
 	}
 }
 
+// adminUserInvitationGroupField picks which of the administrator's groups
+// the person joins; with one group, it's already picked.
+templ adminUserInvitationGroupField(form AdminUserInvitationFormData) {
+	{{ fieldError := adminUserInvitationFieldError(form, "group") }}
+	<div class="space-y-1.5" data-admin-invitation-group>
+		<label for="admin-invitation-group" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.group") }</label>
+		@selectbox.SelectBox() {
+			@selectbox.Trigger(selectbox.TriggerProps{ID: "admin-invitation-group", Name: "group", Class: "h-10 bg-background", DisableClear: true, Required: true, HasError: fieldError != "", DescribedBy: "admin-invitation-group-help"}) {
+				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.invite.group_choose")})
+			}
+			@selectbox.Content(selectbox.ContentProps{Class: "mobile-sheet"}) {
+				for _, group := range form.Groups {
+					@selectbox.Item(selectbox.ItemProps{Value: group.ID, Selected: group.ID == form.Group || len(form.Groups) == 1}) {
+						{ group.Name }
+					}
+				}
+			}
+		}
+		<p id="admin-invitation-group-help" class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.invite.group_help") }</p>
+		if fieldError != "" {
+			<p id="admin-invitation-group-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
+		}
+	</div>
+}
+
 // adminCanInvite reports whether the administrator's role may invite an
-// administrator, or a mail user.
-func adminCanInvite(ctx context.Context, administrator bool) bool {
-	if administrator {
+// administrator, or a mail user: one limited to some groups needs a group
+// to invite them into.
+func adminCanInvite(ctx context.Context, form AdminUserInvitationFormData) bool {
+	if form.Administrator {
 		return AdminCan(ctx, authz.AdminsManage)
 	}
-	return AdminCan(ctx, authz.UsersInvite)
+	return AdminCan(ctx, authz.UsersInvite) && (!AdminScopedToGroups(ctx) || len(form.Groups) > 0)
 }
 
 templ AdminUserInvitationDialog(data AdminUsersData) {
 	// Only roles that may invite get the dialog: administrators are invited
 	// with admins.manage, mail users with users.invite.
-	if adminCanInvite(ctx, data.InvitationForm.Administrator) {
+	if adminCanInvite(ctx, data.InvitationForm) {
 		@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-dialog", Open: !data.StepUpRequired && adminUserInvitationFormOpen(data.InvitationForm)}) {
 			@dialog.Content(dialog.ContentProps{Class: "sm:max-w-xl max-h-[calc(100vh-2rem)]"}) {
 				@dialog.Header() {
@@ -1285,6 +1315,9 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 							}
 						</div>
 					</div>
+					if !data.InvitationForm.Administrator && len(data.InvitationForm.Groups) > 0 {
+						@adminUserInvitationGroupField(data.InvitationForm)
+					}
 					if data.InvitationForm.Administrator {
 						<input type="hidden" name="role" value="administrator" data-admin-invitation-role/>
 					} else {
@@ -1411,7 +1444,7 @@ templ AdminUserCredentialResetResultDialog(data *AdminUserCredentialResetData) {
 
 // adminUsersHeaderActions invites someone, beside how many people there are.
 templ adminUsersHeaderActions(data AdminUsersData) {
-	if AdminCan(ctx, authz.UsersInvite) {
+	if adminCanInvite(ctx, data.InvitationForm) {
 		@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
 			@button.Button() {
 				@icon.UserPlus(icon.Props{Class: "size-4"})

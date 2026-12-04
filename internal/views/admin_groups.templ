@@ -1,6 +1,7 @@
 package views
 
 import (
+	"context"
 	"net/url"
 	"strconv"
 	"strings"
@@ -377,6 +378,13 @@ templ AdminGroupPage(data AdminGroupPageData, verification ...AdminSecurityVerif
 	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
 }
 
+// adminGroupMembersEditable reports whether the administrator may change
+// who is in the group: a group a policy gives security settings also takes
+// managing security policies, since who is in it decides how they sign in.
+func adminGroupMembersEditable(ctx context.Context, data AdminGroupPageData) bool {
+	return AdminCan(ctx, authz.GroupsMembers) && (!data.Protected || AdminCan(ctx, authz.PoliciesManageSecurity))
+}
+
 templ adminGroupMembersTab(data AdminGroupPageData) {
 	@adminGroupAddDialog(data)
 	@adminSection(adminSectionProps{ID: "admin-group-members-heading", Title: i18n.T(ctx, "admin.group.members"), Aside: adminGroupMembersActions(data)}) {
@@ -389,7 +397,7 @@ templ adminGroupMembersTab(data AdminGroupPageData) {
 					<table class="w-full min-w-[40rem] text-left text-sm">
 						<thead class="bg-muted/45 text-xs font-semibold text-muted-foreground">
 							<tr>
-								if AdminCan(ctx, authz.GroupsMembers) {
+								if adminGroupMembersEditable(ctx, data) {
 									<th scope="col" class="w-10 px-4 py-3">
 										@checkbox.Checkbox(checkbox.Props{ID: "admin-group-members-all", Group: "admin-group-members", GroupParent: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.group.select_all")}})
 									</th>
@@ -402,7 +410,7 @@ templ adminGroupMembersTab(data AdminGroupPageData) {
 						<tbody class="divide-y divide-border">
 							for _, member := range data.Members {
 								<tr class="bg-background/35 align-top hover:bg-accent/35" data-admin-group-member>
-									if AdminCan(ctx, authz.GroupsMembers) {
+									if adminGroupMembersEditable(ctx, data) {
 										<td class="px-4 py-3">
 											@checkbox.Checkbox(checkbox.Props{
 												ID: "admin-group-member-" + member.UserID, Name: "user_id", Value: member.UserID, Group: "admin-group-members",
@@ -438,7 +446,7 @@ templ adminGroupMembersTab(data AdminGroupPageData) {
 templ adminGroupMembersActions(data AdminGroupPageData) {
 	<div class="flex flex-wrap items-center gap-2">
 		<span class="text-xs text-muted-foreground">{ i18n.N(ctx, "admin.groups.member_count", len(data.Members), "count", i18n.Number(ctx, len(data.Members))) }</span>
-		if AdminCan(ctx, authz.GroupsMembers) {
+		if adminGroupMembersEditable(ctx, data) {
 			if len(data.Members) > 0 {
 				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Form: "admin-group-remove", Attributes: templ.Attributes{"data-admin-group-remove": ""}}) {
 					@icon.UserMinus(icon.Props{Class: "size-4"})

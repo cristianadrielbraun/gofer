@@ -237,3 +237,69 @@ func TestConsolePagesHideChangesTheRoleCantMake(t *testing.T) {
 		}
 	}
 }
+
+// An administrator limited to some groups sees the people and groups in
+// them only, none of the whole-instance pages, and invites people into
+// one of their groups.
+func TestConsoleForAnAdministratorLimitedToSomeGroups(t *testing.T) {
+	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	addBulkPeople(t, db, "active", "field-person", "office-person")
+	for _, statement := range []string{
+		`INSERT INTO directory_groups (id, name, name_normalized, created_at, updated_at) VALUES ('g-field', 'Field team', 'field team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO directory_groups (id, name, name_normalized, created_at, updated_at) VALUES ('g-office', 'Office', 'office', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO directory_group_members (group_id, user_id, added_at) VALUES ('g-field', 'field-person', CURRENT_TIMESTAMP)`,
+		`INSERT INTO directory_group_members (group_id, user_id, added_at) VALUES ('g-office', 'office-person', CURRENT_TIMESTAMP)`,
+		`UPDATE admin_role_assignments SET role = 'user_admin', scope = 'groups'`,
+		`INSERT INTO admin_role_scope_groups (user_id, group_id) SELECT user_id, 'g-field' FROM admin_role_assignments`,
+	} {
+		if _, err := db.Write().ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(path string) string {
+		t.Helper()
+		response := getSecuritySettingsPath(t, stack, path, sessionCookie)
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %q", path, response.Code, response.Body.String())
+		}
+		return response.Body.String()
+	}
+	users := get("/admin/users")
+	if !strings.Contains(users, "/admin/users/field-person") || strings.Contains(users, "office-person") {
+		t.Errorf("the Users list shows people outside the scope, or misses theirs: %s", users)
+	}
+	if strings.Contains(users, `data-admin-navigation-label="Mail security"`) || !strings.Contains(users, `data-admin-navigation-label="Groups"`) {
+		t.Errorf("navigation for a scoped user administrator: %s", users)
+	}
+	if !strings.Contains(users, `data-admin-invitation-group`) || !strings.Contains(users, `value="g-field"`) || strings.Contains(users, `value="g-office"`) {
+		t.Errorf("the invite dialog doesn't offer just their group: %s", users)
+	}
+	if groups := get(views.AdminGroupsPath); !strings.Contains(groups, "Field team") || strings.Contains(groups, "Office") {
+		t.Errorf("the Groups list shows groups outside the scope: %s", groups)
+	}
+	if response := getSecuritySettingsPath(t, stack, "/admin/security", sessionCookie); response.Code != http.StatusForbidden {
+		t.Errorf("a scoped administrator opening Mail security = %d", response.Code)
+	}
+	missing := getSecuritySettingsPath(t, stack, "/admin/users/no-such-person", sessionCookie)
+	outside := getSecuritySettingsPath(t, stack, "/admin/users/office-person", sessionCookie)
+	if outside.Code != missing.Code || outside.Header().Get("Location") != missing.Header().Get("Location") {
+		t.Errorf("someone outside the scope = %d %q, someone missing = %d %q",
+			outside.Code, outside.Header().Get("Location"), missing.Code, missing.Header().Get("Location"))
+	}
+
+	// Inviting without a group says to choose one.
+	form := url.Values{"name": {"Sam Lee"}, "username": {"sam.lee"}, "role": {"user"},
+		auth.CSRFFormFieldName: {sessionCSRFProof(sessionCookie.Value, "/admin/users/invitations")}}
+	refused := postSecuritySettings(t, stack, "/admin/users/invitations", form, sessionCookie)
+	if refused.Code != http.StatusBadRequest || !strings.Contains(refused.Body.String(), "Choose one of the groups you manage.") {
+		t.Fatalf("inviting without a group = %d %q", refused.Code, refused.Body.String())
+	}
+	form.Set("group", "g-field")
+	if invited := postSecuritySettings(t, stack, "/admin/users/invitations", form, sessionCookie); invited.Code != http.StatusCreated {
+		t.Fatalf("inviting into their group = %d %q", invited.Code, invited.Body.String())
+	}
+	var group string
+	if err := db.Read().QueryRow(`SELECT m.group_id FROM directory_group_members m JOIN users u ON u.id = m.user_id WHERE u.username = 'sam.lee'`).Scan(&group); err != nil || group != "g-field" {
+		t.Fatalf("the invited person's group = %q, %v", group, err)
+	}
+}
