@@ -152,6 +152,11 @@ type AdministratorUserCounts struct {
 	InvitationExpired int
 	Deleting          int
 	CantSignIn        int
+	// From health snapshots: people with a mail account failing to sync,
+	// one the allowed mail lists refuse, or mail that couldn't be sent.
+	SyncFailing int
+	MailRefused int
+	MailNotSent int
 }
 
 // administratorPeople is everyone, with what the list shows and filters on,
@@ -365,10 +370,12 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		       COALESCE(SUM(people.status = 'disabled'), 0), COALESCE(SUM(people.is_admin = 1), 0),
 		       COALESCE(SUM(people.password_reset_requested_at IS NOT NULL), 0),
 		       COALESCE(SUM(`+peopleNeedMFASetup+`), 0), COALESCE(SUM(`+peopleInvitationExpired+`), 0),
-		       COALESCE(SUM(people.deletion_pending = 1), 0), COALESCE(SUM(`+cantSignIn+`), 0)
+		       COALESCE(SUM(people.deletion_pending = 1), 0), COALESCE(SUM(`+cantSignIn+`), 0),
+		       COALESCE(SUM(people.mail_failing > 0), 0), COALESCE(SUM(people.mail_refused > 0), 0), COALESCE(SUM(people.mail_not_sent > 0), 0)
 		FROM people`, at).Scan(
 		&page.Counts.Total, &page.Counts.Active, &page.Counts.Pending, &page.Counts.Disabled, &page.Counts.Administrators,
 		&page.Counts.ResetRequested, &page.Counts.MFASetup, &page.Counts.InvitationExpired, &page.Counts.Deleting, &page.Counts.CantSignIn,
+		&page.Counts.SyncFailing, &page.Counts.MailRefused, &page.Counts.MailNotSent,
 	); err != nil {
 		return nil, fmt.Errorf("count administrator users: %w", err)
 	}

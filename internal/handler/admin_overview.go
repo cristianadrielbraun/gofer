@@ -22,7 +22,7 @@ const adminOverviewRefusedSince = 7 * 24 * time.Hour
 // handleAdminOverview shows the console's front page: the people, what
 // needs an administrator, and the latest administrative changes. It reads
 // only the central database, so it stays quick however many people there
-// are; what needs each person's own database waits for health snapshots.
+// are; what's wrong with people's mail comes from their health snapshots.
 func (h *Handler) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if h.auth == nil || !h.auth.IsEnabled() {
@@ -46,6 +46,9 @@ func (h *Handler) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		{Key: "expired_invitations", Count: counts.InvitationExpired, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionInvitationExpired)}.Path(1)},
 		{Key: "deletions", Count: counts.Deleting, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionDeleting)}.Path(1)},
 		{Key: "cant_sign_in", Count: counts.CantSignIn, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionCantSignIn)}.Path(1)},
+		{Key: "sync_failing", Count: counts.SyncFailing, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionSyncFailing)}.Path(1)},
+		{Key: "mail_refused", Count: counts.MailRefused, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionMailRefused)}.Path(1)},
+		{Key: "mail_not_sent", Count: counts.MailNotSent, Href: views.AdminUsersQuery{Attention: string(auth.AdministratorUserAttentionMailNotSent)}.Path(1)},
 	} {
 		if item.Count > 0 {
 			data.Attention = append(data.Attention, item)

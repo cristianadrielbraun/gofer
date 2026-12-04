@@ -14,7 +14,7 @@ import (
 // The Users list shows each person's mail from their health snapshot: their
 // accounts, those failing to sync or refused, mail that couldn't be sent,
 // and their storage. It filters and orders by them, and the export has them
-// too. Someone not checked yet says so.
+// too, and the Overview counts them. Someone not checked yet says so.
 func TestAdminUsersListShowsMailHealth(t *testing.T) {
 	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
 	addBulkPeople(t, db, "active", "health-amber", "health-birch", "health-cedar", "health-dune")
@@ -102,6 +102,18 @@ func TestAdminUsersListShowsMailHealth(t *testing.T) {
 		t.Error("mail problems first isn't in order")
 	}
 
+	// The Overview counts the people with each problem and leads to them.
+	overview := page("/admin/overview")
+	for _, want := range []string{
+		`data-admin-overview-item="sync_failing"`, "1 person has a mail account that isn&#39;t syncing", `href="/admin/users?attention=sync_failing"`,
+		`data-admin-overview-item="mail_refused"`, "1 person has a mailbox outside the allowed mail servers", `href="/admin/users?attention=mail_refused"`,
+		`data-admin-overview-item="mail_not_sent"`, "1 person has mail that couldn&#39;t be sent", `href="/admin/users?attention=mail_not_sent"`,
+	} {
+		if !strings.Contains(overview, want) {
+			t.Fatalf("the Overview lacks %q: %s", want, overview)
+		}
+	}
+
 	rows, err := csv.NewReader(strings.NewReader(get("/admin/users/export?q=health").Body.String())).ReadAll()
 	if err != nil {
 		t.Fatal(err)
@@ -116,5 +128,16 @@ func TestAdminUsersListShowsMailHealth(t *testing.T) {
 	}
 	if mail["health-birch"] != "1,0,1,3,20480,2026-03-02T09:00:00Z" || mail["health-cedar"] != "3,0,0,0,,2026-03-02T09:00:00Z" || mail["health-dune"] != ",,,,," {
 		t.Fatalf("export mail columns = %v", mail)
+	}
+
+	// With no problems, the Overview doesn't mention mail.
+	if err := db.SaveUserHealth(t.Context(), []storage.UserHealth{
+		{UserID: "health-amber", Accounts: 2, CollectedAt: &later}, {UserID: "health-birch", Accounts: 1, CollectedAt: &later},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if overview := page("/admin/overview"); strings.Contains(overview, `data-admin-overview-item="sync_failing"`) ||
+		strings.Contains(overview, `data-admin-overview-item="mail_refused"`) || strings.Contains(overview, `data-admin-overview-item="mail_not_sent"`) {
+		t.Fatalf("the Overview lists mail problems no one has: %s", overview)
 	}
 }
