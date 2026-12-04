@@ -15,6 +15,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mailrules"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -27,6 +28,9 @@ func (h *Handler) registerProfileTransferRoutes(register func(string, http.Handl
 }
 
 func (h *Handler) handleExportProfile(w http.ResponseWriter, r *http.Request) {
+	if h.dataTransferRefused(w, r, policy.ProfileTransfer, refuseDataTransferRequest(w)) {
+		return
+	}
 	ctx, owner := r.Context(), h.userID(r.Context())
 	now := time.Now()
 	var file *profileFile
@@ -52,6 +56,9 @@ func (h *Handler) handleExportProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleProfileImportUpload(w http.ResponseWriter, r *http.Request) {
+	if h.dataTransferRefused(w, r, policy.ProfileTransfer, refuseDataTransferDialog(w, r)) {
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = views.ProfileImportUploadForm("").Render(r.Context(), w)
 }
@@ -62,6 +69,9 @@ func renderProfileImportError(w http.ResponseWriter, r *http.Request, message st
 }
 
 func (h *Handler) handlePreviewProfileImport(w http.ResponseWriter, r *http.Request) {
+	if h.dataTransferRefused(w, r, policy.ProfileTransfer, refuseDataTransferDialog(w, r)) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, profileImportMaxBytes+(128<<10))
 	if err := r.ParseMultipartForm(profileImportMaxBytes); err != nil {
 		renderProfileImportError(w, r, "Choose a profile file of up to 16 MB.")
@@ -157,6 +167,9 @@ func (h *Handler) handlePreviewProfileImport(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *Handler) handleImportProfile(w http.ResponseWriter, r *http.Request) {
+	if h.dataTransferRefused(w, r, policy.ProfileTransfer, refuseDataTransferDialog(w, r)) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, profileImportMaxBytes+(128<<10))
 	if err := r.ParseForm(); err != nil {
 		renderProfileImportError(w, r, "Choose a profile file of up to 16 MB.")

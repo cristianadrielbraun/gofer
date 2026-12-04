@@ -113,6 +113,10 @@ func (h *Handler) adminUserChangeFailed(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
 	case admin.CodeVerificationRequired:
 		h.renderAdminUsers(w, r, http.StatusForbidden, form, nil, i18n.T(ctx, change.verify))
+	case admin.CodeSignInMethods:
+		h.renderAdminUsers(w, r, http.StatusConflict, form, nil, adminSignInMethodsRefusal(ctx, err))
+	case admin.CodePolicyImpact:
+		h.renderAdminUsers(w, r, http.StatusConflict, form, nil, adminPolicyImpactRefusal(ctx, err))
 	default:
 		if key, ok := change.refused[code]; ok {
 			h.renderAdminUsers(w, r, http.StatusBadRequest, form, nil, i18n.T(ctx, key))

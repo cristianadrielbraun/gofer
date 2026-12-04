@@ -23,7 +23,6 @@ func TestAdminSecurityActivityPageRendersSanitizedProjectionAndLockState(t *test
 		}},
 		TotalEvents: 51, Page: 1, TotalPages: 2, FirstEvent: 1, LastEvent: 50,
 		NextPage: 2, HasNext: true, RetentionDays: 180,
-		RetentionMinimumDays: 1, RetentionMaximumDays: 365, RetentionCSRFToken: "csrf-proof",
 	}
 	if err := AdminSecurityActivityPage(data).Render(context.Background(), &out); err != nil {
 		t.Fatal(err)
@@ -33,9 +32,8 @@ func TestAdminSecurityActivityPageRendersSanitizedProjectionAndLockState(t *test
 		`aria-label="Instance security activity events"`, "Sign-in attempt failed",
 		"System", "target-user", `&lt;unsafe-client&gt;`, `href="/admin/activity?page=2"`,
 		`data-admin-security-activity-scroll`, `class="min-h-0 flex-1 overflow-y-auto"`,
-		`data-admin-security-retention`, "Security activity settings", "180 days",
-		`action="/admin/activity/retention"`, `name="_csrf" value="csrf-proof"`,
-		`min="1"`, `max="365"`, `value="180"`, "Reducing this period permanently removes audit history",
+		// How long events are kept is changed in the tab's Settings dialog.
+		`data-admin-security-retention`, `id="admin-security-retention-dialog"`, "Sign-in and security events are kept for 180 days.",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("administrator security activity view omitted %q", want)
@@ -175,7 +173,7 @@ func TestAdminUsersPageMenusFetchEachDialogWhenPicked(t *testing.T) {
 	html := renderAdminUsersTestPage(t, AdminUsersData{InvitationCSRFToken: strings.Repeat("a", 64), Users: []AdminUserData{pending, active}})
 	requireAdminUsersHTML(t, "users page", html,
 		`id="admin-user-dialog"`, `aria-label="Actions for pending.user"`, `aria-label="Actions for active.user"`,
-		"Revoke invitation", "Rotate invitation", "Generate password-reset token",
+		"Revoke invitation", "Rotate invitation", "Generate reset token",
 		"Require password change at next login", "Require two-factor", "Expires Aug 21, 12:30",
 		`hx-target="#admin-user-dialog"`, `hx-swap="innerHTML"`,
 	)
@@ -346,7 +344,7 @@ func TestAdminUsersPageRendersProtectedCredentialResetActionAndOneTimeResult(t *
 		},
 	})
 	requireAdminUsersHTML(t, "credential-reset result", html,
-		"Generate password-reset token", "Password-reset token created", "Reset token ready for webmail.user",
+		"Generate reset token", "Reset token created", "Reset token ready for webmail.user",
 		"Gofer password reset for webmail.user", "https://gofer.example/account/redeem",
 		"Reset token: private-reset-token", "Gofer stores only a hash of the token",
 		"Successful redemption signs the user out everywhere, keeps their authenticator app (TOTP), and does not enable a disabled account",
@@ -357,8 +355,8 @@ func TestAdminUsersPageRendersProtectedCredentialResetActionAndOneTimeResult(t *
 	}
 	dialog := renderAdminUserTestDialog(t, AdminUserActionCredentialReset, user, csrfToken)
 	requireAdminUsersHTML(t, "credential-reset dialog", dialog,
-		"Generate a password-reset token for webmail.user?", `action="/admin/users/webmail-user/credential-reset"`, csrfToken,
-		"does not change the password or sign the user out yet", "Generate reset token",
+		"Generate a reset token for webmail.user?", `action="/admin/users/webmail-user/credential-reset"`, csrfToken,
+		"does not change how they sign in or sign them out yet", "Generate reset token",
 	)
 }
 
@@ -369,9 +367,9 @@ func TestAdminUsersPageHighlightsRequestedPasswordReset(t *testing.T) {
 		CredentialResetPath: "/admin/users/requested-user/credential-reset", PasswordResetRequestedAt: &requestedAt,
 	}
 	page := renderAdminUsersTestPage(t, AdminUsersData{Users: []AdminUserData{user}})
-	requireAdminUsersHTML(t, "requested password reset", page, "Password reset requested", "Requested Aug 29, 2:15 PM", "Generate password-reset token")
+	requireAdminUsersHTML(t, "requested password reset", page, "Password reset requested", "Requested Aug 29, 2:15 PM", "Generate reset token")
 	dialog := renderAdminUserTestDialog(t, AdminUserActionCredentialReset, user, strings.Repeat("r", 64))
-	requireAdminUsersHTML(t, "requested password reset dialog", dialog, "Issue a password-reset token for requested.user?")
+	requireAdminUsersHTML(t, "requested password reset dialog", dialog, "Issue a reset token for requested.user?")
 }
 
 func TestAdminUsersPageShowsWhoStillHasToSetUpTwoFactor(t *testing.T) {
@@ -752,47 +750,6 @@ func TestAdminOperationalPagesRenderSelectedWebmailScope(t *testing.T) {
 	}
 	if strings.Contains(operations.String(), "Retention cleanup") || strings.Contains(operations.String(), "SMTP baseline") {
 		t.Fatalf("selected-user operations page rendered process-wide metrics: %s", operations.String())
-	}
-}
-
-func TestAdminSecurityRetentionDialogVisibility(t *testing.T) {
-	// Results show as toasts; the dialog reopens only to correct a refused value.
-	for _, test := range []struct {
-		name string
-		open bool
-	}{
-		{name: "closed by default"},
-		{name: "reopened after a refused value", open: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var out strings.Builder
-			data := AdminSecurityActivityData{ManagedMode: true, RetentionDays: 180, RetentionMinimumDays: 1, RetentionMaximumDays: 365, RetentionOpen: test.open}
-			if err := AdminSecurityActivityPage(data).Render(context.Background(), &out); err != nil {
-				t.Fatal(err)
-			}
-			html := out.String()
-			if !strings.Contains(html, `data-tui-dialog-target="admin-security-retention-dialog"`) {
-				t.Fatal("settings trigger is missing")
-			}
-			wantOpen := `data-tui-dialog-initial-open="false"`
-			if test.open {
-				wantOpen = `data-tui-dialog-initial-open="true"`
-			}
-			if !strings.Contains(html, wantOpen) {
-				t.Fatalf("missing dialog state %s", wantOpen)
-			}
-			start := strings.Index(html, "<dialog")
-			end := strings.Index(html, "</dialog>")
-			if start < 0 || end < start {
-				t.Fatal("retention dialog is missing")
-			}
-			if !strings.Contains(html[start:end], `action="/admin/activity/retention"`) {
-				t.Fatal("dialog omitted the retention form")
-			}
-			if strings.Contains(html[:start]+html[end:], `action="/admin/activity/retention"`) || strings.Contains(html, `onsubmit="return confirm`) {
-				t.Fatal("retention form is not confined to the dialog")
-			}
-		})
 	}
 }
 

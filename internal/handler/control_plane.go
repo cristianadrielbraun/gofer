@@ -60,6 +60,11 @@ func (h *Handler) RegisterAuthenticationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+auth.AdminResetPath+"/complete", h.handleAdministratorResetComplete)
 	mux.HandleFunc("GET /account/redeem", h.handleCredentialRedemption)
 	mux.HandleFunc("POST /account/redeem", h.handleCredentialRedemptionSubmit)
+	mux.HandleFunc("POST "+credentialRedemptionPasskeyStartPath, h.handleCredentialRedemptionPasskeyStart)
+	mux.HandleFunc("POST "+credentialRedemptionPasskeyFinishPath, h.handleCredentialRedemptionPasskeyFinish)
+	for _, provider := range resetProviders {
+		mux.HandleFunc("POST "+provider.path(), h.handleCredentialRedemptionProvider(provider))
+	}
 	mux.HandleFunc("GET /account/redeem/complete", h.handleCredentialRedemptionComplete)
 	mux.HandleFunc("GET /account/recover", h.handlePasswordResetRequest)
 	mux.HandleFunc("POST /account/recover", h.handlePasswordResetRequestSubmit)
@@ -110,11 +115,12 @@ func (h *Handler) registerAdministrationRoutes(mux *http.ServeMux) {
 	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabMailboxes, h.handleAdminUserPage(views.AdminUserTabMailboxes))
 	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabActivity, h.handleAdminUserPage(views.AdminUserTabActivity))
 	adminRoute("POST /admin/users/{userID}/sessions/{reference}/sign-out", h.handleSignOutAdminUserSession)
+	h.registerAdminUserPolicyRoutes(adminRoute)
 	adminRoute("GET /admin/activity", h.handleAdminSecurityActivity)
 	adminRoute("GET "+views.AdminAuditActivityPath, h.handleAdminAuditActivity)
 	adminRoute("GET "+views.AdminAuditActivityPath+"/export", h.handleExportAdminAudit)
 	adminRoute("POST "+views.AdminAuditActivityPath+"/retention", h.handleSetAdminAuditRetention)
-	adminRoute("POST /admin/activity/retention", h.handleSetAuthenticationEventRetention)
+	adminRoute("POST "+views.AdminSecurityRetentionPath, h.handleSetSecurityRetention)
 	for _, route := range adminUserActionDialogRoutes {
 		adminRoute("GET "+route.pattern, h.handleAdminUserActionDialog(route.action))
 	}
@@ -133,9 +139,6 @@ func (h *Handler) registerAdministrationRoutes(mux *http.ServeMux) {
 		adminRoute("GET "+adminUsersBulkPath(action), h.handleAdminUsersBulkDialog(action))
 		adminRoute("POST "+adminUsersBulkPath(action), h.handleAdminUsersBulk(action))
 	}
-	adminRoute("GET "+views.AdminSignInPath, h.handleAdminSignIn)
-	adminRoute("GET "+views.AdminSignInTwoFactorPath, h.handleAdminSignInTwoFactorDialog)
-	adminRoute("POST "+views.AdminSignInTwoFactorPath, h.handleSetAdminSignInTwoFactor)
 	adminRoute("GET /admin/security", h.handleAdminSecurity)
 	adminRoute("POST /admin/security/http-discovery", h.handleAddHTTPDiscoveryException)
 	adminRoute("POST /admin/security/plaintext", h.handleAddPlaintextTransportException)
@@ -145,9 +148,9 @@ func (h *Handler) registerAdministrationRoutes(mux *http.ServeMux) {
 	adminRoute("POST /admin/security/proxies/{id}/delete", h.handleDeleteOutboundProxy)
 	adminRoute("POST /admin/security/proxies/{id}/everyone", h.handleSetOutboundProxyEveryone)
 	adminRoute("POST /admin/security/proxies/{id}/people", h.handleSetOutboundProxyPerson)
-	adminRoute("POST /admin/security/proxies/policy", h.handleSetOwnOutboundProxiesPolicy)
-	h.registerAdminMailAllowlistRoutes(adminRoute)
 	h.registerAdminGroupRoutes(adminRoute)
+	h.registerAdminPolicyRoutes(adminRoute)
+	h.registerAdminPolicyPageRoutes(adminRoute)
 	adminRoute("GET /api/admin/events", h.handleSSE)
 	adminRoute("GET /api/admin/mail-operations/status", h.handleAdminMailOperationsStatus)
 	adminRoute("GET /api/system/processing", h.handleProcessingStatus)

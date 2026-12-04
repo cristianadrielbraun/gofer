@@ -11,6 +11,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/audit"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/directory"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 )
 
 // auditTargetGroup is what the administration audit log calls a group.
@@ -76,6 +77,14 @@ type ChangeGroupMembersOptions struct {
 	ActorSessionID string
 	GroupID        string
 	UserIDs        []string
+	// TwoFactor answers for the people adding them to the group newly
+	// requires two-factor sign-in of, through its policies.
+	TwoFactor TwoFactorChoice
+	// SignInMethods answers for the people the change takes a way to sign
+	// in from, through the group's policies.
+	SignInMethods SignInMethodsChoice
+	// Impact answers for what else the change takes from people.
+	Impact PolicyImpactChoice
 }
 
 // ListGroups returns every group with how many people are in it.
@@ -264,21 +273,29 @@ func (m *Manager) UpdateGroup(ctx context.Context, options UpdateGroupOptions) (
 
 // DeleteGroup removes a group, from the version the administrator loaded,
 // and everyone's membership in it. It returns how many people were in it.
-func (m *Manager) DeleteGroup(ctx context.Context, actorUserID, actorSessionID, groupID string, version int64) (int, error) {
+// signIn answers for the people it takes a way to sign in from, through
+// the group's policies, and impact for what else it takes from them.
+func (m *Manager) DeleteGroup(ctx context.Context, actorUserID, actorSessionID, groupID string, version int64, signIn SignInMethodsChoice, impact PolicyImpactChoice) (int, error) {
 	var members int
-	err := m.changeGroups(ctx, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, _ time.Time) error {
+	err := m.changeGroups(ctx, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		group, err := directory.Get(ctx, tx, groupID)
 		if err != nil {
 			return err
 		}
-		members, err = directory.Delete(ctx, tx, groupID, version)
-		if err != nil {
-			return err
-		}
-		return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
-			Action:   "group.deleted",
-			Target:   groupAuditTarget(group),
-			Metadata: map[string]any{"members": members},
+		return m.guardSignInMethods(ctx, tx, signIn, impact, actorUserID, actorSessionID, now, groupAuditTarget(group), func() error {
+			members, err = directory.Delete(ctx, tx, groupID, version)
+			if err != nil {
+				return err
+			}
+			// The policies it had stop applying through it, and nothing else.
+			if _, err := policy.RemoveTarget(ctx, tx, policy.Target{Kind: policy.TargetGroup, ID: groupID}); err != nil {
+				return err
+			}
+			return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
+				Action:   "group.deleted",
+				Target:   groupAuditTarget(group),
+				Metadata: map[string]any{"members": members},
+			})
 		})
 	})
 	return members, err
@@ -303,53 +320,66 @@ func (m *Manager) changeGroupMembers(ctx context.Context, options ChangeGroupMem
 		if err != nil {
 			return err
 		}
-		var changed []string
-		if add {
-			for _, userID := range options.UserIDs {
-				if userID == "" {
-					continue
-				}
-				if err := requireGroupMemberEligible(ctx, tx, userID); err != nil {
-					return err
-				}
-			}
-			changed, err = directory.AddMembers(ctx, tx, group.ID, options.UserIDs, actorUserID, now)
-		} else {
-			changed, err = directory.RemoveMembers(ctx, tx, group.ID, options.UserIDs)
+		change := func() error {
+			return m.changeGroupMembersTx(ctx, tx, actorUserID, actorSessionID, now, group, options.UserIDs, add, result)
 		}
-		if err != nil {
-			return err
+		if !add {
+			return m.guardSignInMethods(ctx, tx, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
 		}
-		if result.Group, err = directory.Get(ctx, tx, group.ID); err != nil {
-			return err
-		}
-		if len(changed) == 0 {
-			return nil
-		}
-		people := make([]map[string]string, 0, len(changed))
-		for _, userID := range changed {
-			username, err := usernameForAudit(ctx, tx, userID)
-			if err != nil {
-				return err
-			}
-			people = append(people, map[string]string{"id": userID, "username": username})
-			result.Changed = append(result.Changed, username)
-			result.ChangedIDs = append(result.ChangedIDs, userID)
-		}
-		action := "group.members_removed"
-		if add {
-			action = "group.members_added"
-		}
-		return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
-			Action:   action,
-			Target:   groupAuditTarget(group),
-			Metadata: map[string]any{"count": len(changed), "people": people},
-		})
+		return m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+// changeGroupMembersTx adds people to group, or takes them out, inside a
+// change's transaction, filling in result.
+func (m *Manager) changeGroupMembersTx(ctx context.Context, tx *sql.Tx, actorUserID, actorSessionID string, now time.Time, group directory.Group, userIDs []string, add bool, result *GroupMembershipChange) error {
+	var changed []string
+	var err error
+	if add {
+		for _, userID := range userIDs {
+			if userID == "" {
+				continue
+			}
+			if err := requireGroupMemberEligible(ctx, tx, userID); err != nil {
+				return err
+			}
+		}
+		changed, err = directory.AddMembers(ctx, tx, group.ID, userIDs, actorUserID, now)
+	} else {
+		changed, err = directory.RemoveMembers(ctx, tx, group.ID, userIDs)
+	}
+	if err != nil {
+		return err
+	}
+	if result.Group, err = directory.Get(ctx, tx, group.ID); err != nil {
+		return err
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	people := make([]map[string]string, 0, len(changed))
+	for _, userID := range changed {
+		username, err := usernameForAudit(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		people = append(people, map[string]string{"id": userID, "username": username})
+		result.Changed = append(result.Changed, username)
+		result.ChangedIDs = append(result.ChangedIDs, userID)
+	}
+	action := "group.members_removed"
+	if add {
+		action = "group.members_added"
+	}
+	return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
+		Action:   action,
+		Target:   groupAuditTarget(group),
+		Metadata: map[string]any{"count": len(changed), "people": people},
+	})
 }
 
 // changeGroups runs change in a transaction once the actor may manage

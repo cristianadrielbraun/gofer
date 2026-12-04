@@ -114,6 +114,8 @@
     var change = waiting
     waiting = null
     if (change.holder && window.tui && window.tui.dialog) window.tui.dialog.open(change.holder)
+    // A setting changed in its row shows its value again as it still is.
+    if (change.form.hasAttribute("data-admin-policy-inline")) window.location.reload()
   }, true)
 
   // A person's row actions fetch their dialog with htmx. It arrives rendered
@@ -280,14 +282,57 @@
   }
 })();
 
-// The two-factor requirement dialog's preview follows the chosen second
-// step, so the administrator sees what each sign-in needs.
+// The two-factor requirement dialogs' preview follows the chosen second
+// step, so the administrator sees what each sign-in needs: each line shows
+// for the choice it names, and a preview that names its choices
+// (data-admin-mfa-for) shows only for those.
 document.addEventListener('change', function(event) {
   var choice = event.target
-  if (!choice || !choice.matches || !choice.matches('[data-admin-mfa-choice] input[name="passkey"]')) return
+  if (!choice || !choice.matches || !choice.matches('[data-admin-mfa-choice] input[type="radio"]')) return
   var form = choice.closest('form')
   if (!form) return
   form.querySelectorAll('[data-admin-mfa-when]').forEach(function(line) {
     line.hidden = line.getAttribute('data-admin-mfa-when') !== choice.value
   })
+  form.querySelectorAll('[data-admin-mfa-for]').forEach(function(preview) {
+    preview.hidden = preview.getAttribute('data-admin-mfa-for').split(' ').indexOf(choice.value) < 0
+  })
+})
+
+// A named policy's setting chosen with checkboxes, such as the ways to
+// sign in: checking or unchecking an option chooses "Only these", so the
+// change isn't lost under "Not set".
+document.addEventListener('change', function(event) {
+  var box = event.target
+  if (!box || !box.matches || !box.matches('[data-admin-policy-only] [data-admin-policy-options] input[type="checkbox"]')) return
+  var only = box.closest('[data-admin-policy-only]').querySelector('input[type="radio"][value="set"]')
+  if (only) only.checked = true
+})
+
+// A policy setting changed in its row, with a switch or a dropdown, is sent
+// as soon as it changes. A change with consequences opens the setting's
+// dialog instead, to say what it will do before it's made.
+document.addEventListener('change', function(event) {
+  var control = event.target
+  if (!control || !control.closest) return
+  var form = control.closest('form[data-admin-policy-inline]')
+  if (!form) return
+  var value
+  if (control.matches('[data-admin-policy-switch]')) {
+    value = control.checked ? 'true' : 'false'
+    var hidden = form.querySelector('[data-admin-policy-switch-value]')
+    if (hidden) hidden.value = value
+  } else if (control.matches('[data-admin-policy-select]')) {
+    value = control.value
+  } else {
+    return
+  }
+  // Picking the choice it already has changes nothing.
+  if (value === form.getAttribute('data-admin-policy-current')) return
+  var confirm = (form.getAttribute('data-admin-policy-confirm') || '').split(' ')
+  if (confirm.indexOf(value) >= 0) {
+    window.location.assign(form.getAttribute('data-admin-policy-confirm-path') + '?value=' + encodeURIComponent(value))
+    return
+  }
+  form.requestSubmit()
 })

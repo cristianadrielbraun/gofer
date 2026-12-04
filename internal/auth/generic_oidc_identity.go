@@ -67,6 +67,9 @@ func (m *Manager) authenticateOIDCIdentity(ctx context.Context, claims *OIDCIDTo
 	if errors.Is(err, ErrFederatedIdentityUnknown) || errors.Is(err, ErrUserNotActive) {
 		return nil, nil, federatedLoginError(FederatedLoginFailureIdentityUnknown)
 	}
+	if errors.Is(err, ErrSignInMethodNotAllowed) {
+		return nil, nil, federatedLoginError(FederatedLoginFailureMethodNotAllowed)
+	}
 	if err != nil {
 		return nil, nil, federatedLoginError(FederatedLoginFailurePolicyCompletion)
 	}
@@ -113,6 +116,12 @@ func (m *Manager) CompleteOIDCIdentityLink(
 			return ErrSecuritySessionInvalid
 		}
 		if err := requireWebmailUser(ctx, tx, currentSession.UserID); err != nil {
+			return err
+		}
+		if err := m.requireSignInMethod(ctx, tx, currentSession.UserID, currentSession.AuthVersion, AuthenticationMethodFederatedOIDC); err != nil {
+			if errors.Is(err, ErrUserNotActive) {
+				return ErrSecuritySessionInvalid
+			}
 			return err
 		}
 

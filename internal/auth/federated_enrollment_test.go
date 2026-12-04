@@ -47,6 +47,9 @@ func TestGoogleInvitationEnrollmentActivatesOnlyGoferIdentityAndSession(t *testi
 	if start.Challenge.Purpose != ChallengePurposeFederatedEnrollment || start.Challenge.UserID != "invitee" || start.Challenge.SessionID != "" {
 		t.Fatalf("Google enrollment challenge = %#v", start.Challenge)
 	}
+	if manager.EnrollmentChallengeIsReset(t.Context(), start.Challenge.Token) {
+		t.Fatal("an invitation's challenge is taken for a reset")
+	}
 	authorizationURL, err := url.Parse(start.AuthorizationURL)
 	if err != nil {
 		t.Fatal(err)

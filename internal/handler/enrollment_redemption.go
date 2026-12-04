@@ -27,8 +27,11 @@ func (h *Handler) handleInvitationEnrollment(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	message := ""
-	if r.URL.Query().Get("google_failed") == "1" {
+	switch {
+	case r.URL.Query().Get("google_failed") == "1":
 		message = i18n.T(r.Context(), "auth.invitation.google_failed")
+	case r.URL.Query().Get("error") == loginErrorMethodNotAllowed:
+		message = i18n.T(r.Context(), "auth.setup.method_not_allowed")
 	}
 	h.renderInvitationEnrollmentPage(w, r, http.StatusOK, message)
 }
@@ -61,6 +64,8 @@ func (h *Handler) handleInvitationGoogleEnrollment(w http.ResponseWriter, r *htt
 			h.renderInvitationEnrollmentPage(w, r, http.StatusBadRequest, i18n.T(r.Context(), "auth.invitation.invalid"))
 		case errors.Is(err, auth.ErrInstanceMFAEnrollmentNeeded):
 			h.renderInvitationEnrollmentPage(w, r, http.StatusConflict, i18n.T(r.Context(), "auth.enrollment.mfa_required"))
+		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
+			h.renderInvitationEnrollmentPage(w, r, http.StatusForbidden, i18n.T(r.Context(), "auth.setup.method_not_allowed"))
 		default:
 			log.Printf("start Google invitation enrollment: %v", err)
 			h.renderInvitationEnrollmentPage(w, r, http.StatusInternalServerError, i18n.T(r.Context(), "auth.enrollment.unavailable"))
@@ -156,7 +161,7 @@ func (h *Handler) handleCredentialRedemption(w http.ResponseWriter, r *http.Requ
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	h.renderCredentialRedemptionPage(w, r, http.StatusOK, "")
+	h.renderCredentialRedemptionPage(w, r, http.StatusOK, h.resetProviderMessage(r))
 }
 
 func (h *Handler) handleCredentialRedemptionSubmit(w http.ResponseWriter, r *http.Request) {
@@ -213,6 +218,8 @@ func (h *Handler) handlePasswordTokenSubmit(
 			render(w, r, http.StatusBadRequest, authText(r.Context(), err.Error()))
 		case errors.Is(err, auth.ErrInstanceMFAEnrollmentNeeded):
 			render(w, r, http.StatusConflict, i18n.T(r.Context(), "auth.enrollment.mfa_required"))
+		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
+			render(w, r, http.StatusForbidden, i18n.T(r.Context(), "auth.setup.method_not_allowed"))
 		default:
 			log.Printf("redeem %s token: %v", purpose, err)
 			render(w, r, http.StatusInternalServerError, i18n.T(r.Context(), "auth.enrollment.unavailable"))
@@ -232,7 +239,13 @@ func (h *Handler) handleInvitationEnrollmentComplete(w http.ResponseWriter, r *h
 }
 
 func (h *Handler) handleCredentialRedemptionComplete(w http.ResponseWriter, r *http.Request) {
-	h.renderPasswordTokenCompletion(w, r, views.CredentialRedemptionCompletePage())
+	var done views.CredentialRedemptionDone
+	if with := r.URL.Query().Get("with"); with == "passkey" {
+		done.Passkey = true
+	} else if linked, ok := resetProviderNamed(with); ok {
+		done.Provider = h.resetProviderLabel(r.Context(), linked)
+	}
+	h.renderPasswordTokenCompletion(w, r, views.CredentialRedemptionCompletePage(done))
 }
 
 func (h *Handler) renderPasswordTokenCompletion(w http.ResponseWriter, r *http.Request, component templ.Component) {
@@ -262,7 +275,11 @@ func (h *Handler) renderInvitationEnrollmentPage(w http.ResponseWriter, r *http.
 }
 
 func (h *Handler) renderCredentialRedemptionPage(w http.ResponseWriter, r *http.Request, status int, message string) {
-	h.renderCredentialRedemption(w, r, status, views.CredentialRedemptionData{Message: message})
+	h.renderCredentialRedemption(w, r, status, views.CredentialRedemptionData{
+		Message:          message,
+		PasskeyStartPath: credentialRedemptionPasskeyStartPath, PasskeyFinishPath: credentialRedemptionPasskeyFinishPath,
+		Providers: h.resetProviderButtons(r.Context()),
+	})
 }
 
 func (h *Handler) renderCredentialRedemption(w http.ResponseWriter, r *http.Request, status int, data views.CredentialRedemptionData) {

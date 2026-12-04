@@ -7,7 +7,12 @@ import (
 	"log"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 // mailAllowlistDB is the central database holding the allowed mail lists:
@@ -22,7 +27,7 @@ func (h *Handler) mailAllowlistDB() *storage.DB {
 // mailAllowlist returns the allowed mail lists as they apply to the person
 // making the request, or in full when nobody is signed in.
 func (h *Handler) mailAllowlist(ctx context.Context) (storage.MailAllowlist, error) {
-	list, err := h.mailAllowlistDB().MailAllowlistForUser(ctx, mailAllowlistOwner(ctx))
+	list, err := policy.MailAllowlistForUser(ctx, h.mailAllowlistDB(), mailAllowlistOwner(ctx))
 	if err != nil {
 		return storage.MailAllowlist{}, fmt.Errorf("check allowed mail lists: %w", err)
 	}
@@ -37,6 +42,81 @@ func (h *Handler) checkMailServer(ctx context.Context, host string) error {
 		return err
 	}
 	return list.CheckServer(host)
+}
+
+// checkAccountLimit refuses another account for owner, with a
+// config.AccountLimitError, when they have as many as their policies allow.
+func (h *Handler) checkAccountLimit(ctx context.Context, owner string) error {
+	if h.userAccounts != nil {
+		return h.userAccounts.CheckAccountLimit(ctx, owner)
+	}
+	return h.accountStore.CheckAccountLimit(ctx, owner)
+}
+
+// checkTypeAllowed refuses, with a storage.MailAllowlistError, a type of
+// account the person making the request may not have, by its provider
+// name; an empty one is IMAP.
+func (h *Handler) checkTypeAllowed(ctx context.Context, provider string) error {
+	list, err := h.mailAllowlist(ctx)
+	if err != nil {
+		return err
+	}
+	return list.CheckType(provider)
+}
+
+// checkNewAccount refuses an account the person making the request
+// couldn't add: of a type they may not have, or past the most accounts
+// they may have. It's checked before anything is looked up for the
+// account, as a JMAP server is.
+func (h *Handler) checkNewAccount(ctx context.Context, provider string) error {
+	if err := h.checkTypeAllowed(ctx, provider); err != nil {
+		return err
+	}
+	return h.checkAccountLimit(ctx, h.userID(ctx))
+}
+
+// checkAccountType refuses, with a storage.MailAllowlistError, an account
+// of owner's whose type their policies no longer allow, so its calendars
+// and contacts stop with its mail. Nothing is read while every type is
+// allowed.
+func (h *Handler) checkAccountType(ctx context.Context, owner, accountID string) error {
+	list, err := policy.MailAllowlistForUser(ctx, h.mailAllowlistDB(), owner)
+	if err != nil || !list.TypesLimited() {
+		return err
+	}
+	var provider string
+	err = h.userAccounts.WithAccountForUser(ctx, owner, accountID, func(_ *config.AccountStore, db *storage.DB) error {
+		return db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&provider)
+	})
+	if err != nil {
+		return fmt.Errorf("read the account's type: %w", err)
+	}
+	return list.CheckType(provider)
+}
+
+// accountAdding is what owner's policies let them add on the Accounts tab,
+// given their accounts: the types allowed, the most accounts they may
+// have, and how many of theirs count toward it. When that can't be worked
+// out, every type is offered with no limit, and the server refuses what
+// isn't allowed when it's added.
+func (h *Handler) accountAdding(ctx context.Context, owner string, accounts []models.Account) views.AccountAdding {
+	list, err := policy.MailAllowlistForUser(ctx, h.mailAllowlistDB(), owner)
+	if err != nil {
+		log.Printf("work out the accounts someone may add: %v", err)
+		return views.AccountAdding{}
+	}
+	limit, err := policy.MaxAccountsForUser(ctx, h.mailAllowlistDB(), owner)
+	if err != nil {
+		log.Printf("work out the accounts someone may add: %v", err)
+		return views.AccountAdding{}
+	}
+	adding := views.AccountAdding{Types: list.Types, Limit: limit}
+	for _, account := range accounts {
+		if account.Provider != providers.ProviderLocal && !account.IsDeleting {
+			adding.Count++
+		}
+	}
+	return adding
 }
 
 type mailAllowlistOwnerKey struct{}
@@ -63,12 +143,8 @@ func mailAllowlistOwner(ctx context.Context) string {
 // CardDAV request go to host. A connection made for nobody in particular is
 // held to the lists in full.
 func davServerAllowed(db *storage.DB) func(context.Context, string) error {
-	// Read the lists now, so connections find them kept in memory.
-	if _, err := db.GetMailAllowlist(context.Background()); err != nil {
-		log.Printf("read allowed mail lists: %v", err)
-	}
 	return func(ctx context.Context, host string) error {
-		list, err := db.MailAllowlistForUser(ctx, mailAllowlistOwner(ctx))
+		list, err := policy.MailAllowlistForUser(ctx, db, mailAllowlistOwner(ctx))
 		if err != nil {
 			log.Printf("check allowed mail lists for DAV server %s: %v", host, err)
 			return errors.New("Gofer could not check the allowed mail servers")

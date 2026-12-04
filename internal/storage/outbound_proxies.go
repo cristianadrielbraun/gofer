@@ -255,13 +255,14 @@ func (db *DB) ListOwnOutboundProxies(ctx context.Context, userID string) ([]Outb
 	return db.queryOutboundProxies(ctx, `owner_user_id = ?`, userID)
 }
 
-// OutboundProxiesForUser returns the proxies a person's accounts may use: the
-// administrator's that are for everyone or for them, and, while the
-// administrator lets people add their own, their own.
+// OutboundProxiesForUser returns the proxies offered to a person's accounts:
+// the administrator's that are for everyone or for them, and their own.
+// Whether they may use their own is their policies' to say
+// (internal/config).
 func (db *DB) OutboundProxiesForUser(ctx context.Context, userID string) ([]OutboundProxy, error) {
 	return db.queryOutboundProxies(ctx, `(owner_user_id IS NULL AND (everyone = 1
 		OR EXISTS (SELECT 1 FROM outbound_proxy_users u WHERE u.proxy_id = outbound_proxies.id AND u.user_id = ?)))
-		OR (owner_user_id = ? AND EXISTS (SELECT 1 FROM outbound_proxy_policy WHERE singleton = 1 AND people_add = 1))`, userID, userID)
+		OR owner_user_id = ?`, userID, userID)
 }
 
 // GetOutboundProxy returns the saved proxy with id, or
@@ -274,15 +275,14 @@ func (db *DB) GetOutboundProxy(ctx context.Context, id string) (OutboundProxy, e
 	return p, err
 }
 
-// OutboundProxyAvailableTo reports whether the person's accounts may use p.
-// An empty userID is work for nobody in particular, which may use any of the
-// administrator's proxies.
+// OutboundProxyAvailableTo reports whether p is offered to the person's
+// accounts: one of the administrator's for them, or their own, which their
+// policies must also let them use (internal/config). An empty userID is
+// work for nobody in particular, which may use any of the administrator's
+// proxies.
 func (db *DB) OutboundProxyAvailableTo(ctx context.Context, p OutboundProxy, userID string) (bool, error) {
 	if p.OwnerUserID != "" {
-		if p.OwnerUserID != userID {
-			return false, nil
-		}
-		return db.PeopleMayAddOutboundProxies(ctx)
+		return p.OwnerUserID == userID, nil
 	}
 	if p.Everyone || userID == "" {
 		return true, nil
@@ -390,7 +390,18 @@ func (db *DB) SetPeopleMayAddOutboundProxies(ctx context.Context, allowed bool) 
 		if err != nil {
 			return false, err
 		}
-		return rowsChanged(result)
+		changed, err := rowsChanged(result)
+		if err != nil || !changed {
+			return changed, err
+		}
+		// The Default policy reads this switch (internal/policy): what was
+		// worked out from it is out of date. Storage can't import
+		// internal/directory, whose tests import storage.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO admin_revisions (name, revision) VALUES ('policy', 1)
+			ON CONFLICT (name) DO UPDATE SET revision = revision + 1`); err != nil {
+			return false, fmt.Errorf("bump the policy revision: %w", err)
+		}
+		return true, nil
 	})
 }
 
@@ -497,4 +508,14 @@ func (db *DB) SetAccountProxyChoice(ctx context.Context, userID, accountID, choi
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+// CountOwnOutboundProxies counts the proxies people saved for their own
+// accounts, and how many people saved them.
+func (db *DB) CountOwnOutboundProxies(ctx context.Context) (people, proxies int, err error) {
+	err = db.read.QueryRowContext(ctx, `SELECT COUNT(DISTINCT owner_user_id), COUNT(*) FROM outbound_proxies WHERE owner_user_id IS NOT NULL AND owner_user_id <> ''`).Scan(&people, &proxies)
+	if err != nil {
+		return 0, 0, fmt.Errorf("count people's own proxies: %w", err)
+	}
+	return people, proxies, nil
 }

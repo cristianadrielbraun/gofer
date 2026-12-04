@@ -27,6 +27,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	goimap "github.com/emersion/go-imap/v2"
@@ -486,7 +487,10 @@ func (h *Handler) runMailImport(ctx context.Context, job *mailImportJob) {
 }
 
 func mailImportErrorText(err error) string {
+	var off *dataTransferOffError
 	switch {
+	case errors.As(err, &off):
+		return i18n.Translate(i18n.English, "jobs.import.not_allowed")
 	case errors.Is(err, storage.ErrAccountRoute), errors.Is(err, os.ErrNotExist):
 		return i18n.Translate(i18n.English, "jobs.account_gone")
 	case errors.Is(err, errMailImportAccount):
@@ -519,6 +523,9 @@ func (h *Handler) syncMailAccount(ctx context.Context, owner, accountID string) 
 }
 
 func (h *Handler) importMail(ctx context.Context, job *mailImportJob) error {
+	if err := h.checkDataTransfer(ctx, job.Owner, policy.MailImport); err != nil {
+		return err
+	}
 	writer, err := h.mailAccountWriter(ctx, job.Owner, job.AccountID)
 	if err != nil {
 		log.Printf("mail import %s: connect: %v", job.ID, err)
@@ -605,7 +612,12 @@ func (h *Handler) importMailSource(ctx context.Context, job *mailImportJob, sour
 		if source.Done%mailImportSaveEvery == 0 || time.Since(lastSave) > 2*time.Second {
 			lastSave = time.Now()
 			job.UpdatedAt = lastSave.UTC()
-			return m.save(job)
+			if err := m.save(job); err != nil {
+				return err
+			}
+			// Where it's saved, the import can pause and later continue,
+			// so that's where it stops once a policy no longer allows it.
+			return h.checkDataTransfer(ctx, job.Owner, policy.MailImport)
 		}
 		return nil
 	}

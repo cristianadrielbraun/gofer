@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -26,6 +28,57 @@ const calendarSubscriptionDefaultColor = "#0ea5e9"
 const calendarSubscriptionTestTimeout = 45 * time.Second
 
 var errCalendarSubscriptionRefresh = errors.New("Choose how often the calendar is refreshed.")
+
+// errCalendarSubscriptionsOff refuses to read a feed for someone whose
+// policies don't allow calendar subscriptions.
+var errCalendarSubscriptionsOff = errors.New("calendar subscriptions aren't allowed")
+
+// checkCalendarSubscriptions refuses, with errCalendarSubscriptionsOff,
+// reading a feed for owner when their policies don't allow subscriptions.
+// An error reading the policies is returned as it is, so no feed is read
+// unchecked.
+func (h *Handler) checkCalendarSubscriptions(ctx context.Context, owner string) error {
+	allowed, err := policy.CalendarSubscriptionsForUser(ctx, h.mailAllowlistDB(), owner)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return errCalendarSubscriptionsOff
+	}
+	return nil
+}
+
+// calendarSubscriptionsRefused answers a request that would read a feed
+// when owner's policies don't allow it, or can't be read, and reports
+// whether it answered.
+func (h *Handler) calendarSubscriptionsRefused(w http.ResponseWriter, r *http.Request, owner string) bool {
+	ctx := r.Context()
+	err := h.checkCalendarSubscriptions(ctx, owner)
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, errCalendarSubscriptionsOff):
+		http.Error(w, i18n.T(ctx, "server.error.calendar_subscriptions_not_allowed"), http.StatusForbidden)
+	default:
+		log.Printf("check calendar subscriptions: %v", err)
+		http.Error(w, i18n.T(ctx, "server.error.settings_unavailable"), http.StatusServiceUnavailable)
+	}
+	return true
+}
+
+// calendarSubscriptionPaused reports whether source is a subscription its
+// owner's policies no longer let Gofer refresh. Its events stay as they
+// are. An error reading the policies is returned, and nothing is read.
+func (h *Handler) calendarSubscriptionPaused(ctx context.Context, source storage.CalendarSource) (bool, error) {
+	if source.Provider != storage.CalendarSourceProviderICS {
+		return false, nil
+	}
+	err := h.checkCalendarSubscriptions(ctx, source.UserID)
+	if errors.Is(err, errCalendarSubscriptionsOff) {
+		return true, nil
+	}
+	return false, err
+}
 
 type calendarSubscriptionRequest struct {
 	URL            string `json:"url"`
@@ -174,6 +227,9 @@ func (h *Handler) refreshCalendarSubscription(ctx context.Context, owner, source
 // handleCalendarSubscriptionAdd subscribes to a calendar feed.
 func (h *Handler) handleCalendarSubscriptionAdd(w http.ResponseWriter, r *http.Request) {
 	ctx, owner := r.Context(), h.userID(r.Context())
+	if h.calendarSubscriptionsRefused(w, r, owner) {
+		return
+	}
 	subscription, err := readCalendarSubscription(w, r)
 	if err != nil {
 		http.Error(w, serverText(ctx, err.Error()), http.StatusBadRequest)
@@ -231,6 +287,11 @@ func (h *Handler) handleCalendarSubscriptionChange(w http.ResponseWriter, r *htt
 		return
 	}
 	if subscription.URL != current.RemoteID {
+		// A new address is read at once, which the policies may not allow.
+		// The name, color and how often it's refreshed can still change.
+		if h.calendarSubscriptionsRefused(w, r, owner) {
+			return
+		}
 		if err := h.testCalendarSubscription(ctx, owner, &subscription); err != nil {
 			http.Error(w, serverText(ctx, err.Error()), http.StatusBadGateway)
 			return

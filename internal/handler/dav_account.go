@@ -208,6 +208,13 @@ func (h *Handler) handleFindDAVItems(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, serverText(r.Context(), problem), http.StatusBadRequest)
 		return
 	}
+	// Nothing is looked up for an account that couldn't be added.
+	if saved == nil {
+		if err := h.checkAccountLimit(r.Context(), owner); err != nil {
+			userAccountError(w, r, err)
+			return
+		}
+	}
 	if saved != nil && strings.TrimSpace(form.password) == "" {
 		var err error
 		if form.password, err = h.davAccountPassword(r.Context(), owner, id); err != nil {
@@ -398,9 +405,13 @@ func (h *Handler) handleUpdateDAVAccount(w http.ResponseWriter, r *http.Request)
 }
 
 // checkDAVLogin refuses, before signing in, a login the allowed mail lists
-// don't let the person use, and reports whether it may go on.
+// don't let the person use, or any when accounts with only calendars or
+// contacts aren't allowed, and reports whether it may go on.
 func (h *Handler) checkDAVLogin(w http.ResponseWriter, r *http.Request, username string) bool {
 	list, err := h.mailAllowlist(r.Context())
+	if err == nil {
+		err = list.CheckType(providers.ProviderDAV)
+	}
 	if err == nil {
 		err = list.CheckLogin(username)
 	}
@@ -623,6 +634,11 @@ func (h *Handler) handleAddAccountMail(w http.ResponseWriter, r *http.Request) {
 	// The account exists already, with its proxy.
 	r, ok := h.withAccountProxyFor(w, r, id)
 	if !ok {
+		return
+	}
+	// It counts toward the limit already; its new type must be allowed.
+	if err := h.checkTypeAllowed(r.Context(), req.Provider); err != nil {
+		userAccountError(w, r, err)
 		return
 	}
 	if req.Provider == providers.ProviderJMAP {

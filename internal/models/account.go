@@ -118,6 +118,9 @@ type CreateAccountRequest struct {
 
 type SyncSettings struct {
 	SyncIntervalMinutes int
+	// MinSyncIntervalMinutes is the shortest interval the person's policies
+	// let them choose, 0 for no minimum.
+	MinSyncIntervalMinutes int
 	Accounts            []AccountSyncStatus
 	// UnifiedAccounts are the accounts whose folders the unified folders can
 	// gather: those with mail, Local folders included unless disabled.

@@ -36,7 +36,7 @@ func (h *Handler) contactSyncInterval(ctx context.Context) time.Duration {
 		for _, accountID := range accounts {
 			userID, err := h.db.GetAccountUserID(ctx, accountID)
 			if err == nil && userID != "" {
-				if interval := h.db.GetSyncInterval(ctx, userID); interval > 0 {
+				if interval := h.syncMinutes(ctx, userID, h.db.GetSyncInterval(ctx, userID)); interval > 0 {
 					return time.Duration(interval) * time.Minute
 				}
 			}

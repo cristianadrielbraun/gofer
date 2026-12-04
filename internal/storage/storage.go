@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	mailmessage "github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/store"
@@ -37,9 +36,9 @@ type DB struct {
 	// contactHookSource is the system database on owned stores: its hook
 	// sends their contact activity to the owner's pages.
 	contactHookSource *DB
-	// mailAllowlist holds the allowed mail lists once read, until this
-	// database changes them.
-	mailAllowlist atomic.Pointer[MailAllowlist]
+	// attached keeps what packages above storage hold with the database,
+	// such as the policies' cache (Attached).
+	attached sync.Map
 	// contactChangeHook and contactWatch tell open pages whose contacts
 	// changed (contact_changes.go).
 	contactChangeHook func(userID string)
@@ -67,7 +66,7 @@ type ThreadingState struct {
 	Total      int  `json:"total"`
 }
 
-const CurrentSchemaVersion = 155
+const CurrentSchemaVersion = 157
 
 func New(dbPath string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
@@ -112,6 +111,10 @@ func New(dbPath string) (*DB, error) {
 	if err := forgetStatusKeywordLabels(db.write); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("forget status keyword labels: %w", err)
+	}
+	if err := moveCopiedMailLists(db.write); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("move copied allowed mail lists: %w", err)
 	}
 	db.watchContactTables()
 	log.Printf("storage: schema migration check complete")
@@ -1269,6 +1272,18 @@ func (db *DB) migrate() error {
 	if currentVersion <= 154 {
 		if err := migrateV154ToV155(db.write); err != nil {
 			return fmt.Errorf("migrate v154 to v155: %w", err)
+		}
+	}
+
+	if currentVersion <= 155 {
+		if err := migrateV155ToV156(db.write); err != nil {
+			return fmt.Errorf("migrate v155 to v156: %w", err)
+		}
+	}
+
+	if currentVersion <= 156 {
+		if err := migrateV156ToV157(db.write); err != nil {
+			return fmt.Errorf("migrate v156 to v157: %w", err)
 		}
 	}
 
@@ -4821,4 +4836,14 @@ func (db *DB) Close() error {
 
 func (db *DB) Path() string {
 	return db.path
+}
+
+// Attached returns what a package above storage keeps with this database
+// under key, such as a cache, making it with create the first time.
+func (db *DB) Attached(key any, create func() any) any {
+	if value, ok := db.attached.Load(key); ok {
+		return value
+	}
+	value, _ := db.attached.LoadOrStore(key, create())
+	return value
 }

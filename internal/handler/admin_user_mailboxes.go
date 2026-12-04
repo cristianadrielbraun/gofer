@@ -8,6 +8,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	mailtransport "github.com/cristianadrielbraun/gofer/internal/mail/transport"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -20,21 +21,11 @@ func (h *Handler) adminUserMailboxes(ctx context.Context, actor *auth.User, pers
 	if person.UserType != auth.UserTypeWebmail || person.IsAdmin || person.DeletionPending {
 		return nil, false, nil
 	}
-	var stored []storage.AdminMailbox
-	if h.ownedMailbox == nil {
-		if stored, err = h.db.ListAdminMailboxes(ctx, person.ID); err != nil {
-			return nil, false, err
-		}
-	} else {
-		readCtx, cancel := h.ownedAdminDiagnosticContext(ctx)
-		defer cancel()
-		data, err := h.ownedMailbox.userStorage.ReadUserDiagnostics(readCtx, storage.DiagnosticsActor{ID: actor.ID, AuthVersion: actor.AuthVersion}, person.ID, storage.UserDiagnosticsMailboxes)
-		if err != nil {
-			return nil, false, err
-		}
-		stored = data.Mailboxes
+	stored, err := h.adminPersonMailboxes(ctx, actor, person.ID)
+	if err != nil {
+		return nil, false, err
 	}
-	allowlist, err := h.db.MailAllowlistForUser(ctx, person.ID)
+	allowlist, err := policy.MailAllowlistForUser(ctx, h.db, person.ID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -61,6 +52,21 @@ func (h *Handler) adminUserMailboxes(ctx context.Context, actor *auth.User, pers
 		mailboxes = append(mailboxes, view)
 	}
 	return mailboxes, true, nil
+}
+
+// adminPersonMailboxes reads the mail accounts the person with userID
+// added, from their own store, read-only, as actor.
+func (h *Handler) adminPersonMailboxes(ctx context.Context, actor *auth.User, userID string) ([]storage.AdminMailbox, error) {
+	if h.ownedMailbox == nil {
+		return h.db.ListAdminMailboxes(ctx, userID)
+	}
+	readCtx, cancel := h.ownedAdminDiagnosticContext(ctx)
+	defer cancel()
+	data, err := h.ownedMailbox.userStorage.ReadUserDiagnostics(readCtx, storage.DiagnosticsActor{ID: actor.ID, AuthVersion: actor.AuthVersion}, userID, storage.UserDiagnosticsMailboxes)
+	if err != nil {
+		return nil, err
+	}
+	return data.Mailboxes, nil
 }
 
 // adminUserMailboxServers says where a mailbox connects, one line a

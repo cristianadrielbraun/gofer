@@ -16,6 +16,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail/imap"
 	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providerquota"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -1070,7 +1071,11 @@ func (o *SyncOrchestrator) Start(ctx context.Context) {
 	if len(accounts) > 0 {
 		userID, _ := o.db.GetAccountUserID(ctx, accounts[0])
 		if userID != "" {
-			if interval := o.db.GetSyncInterval(ctx, userID); interval > 0 {
+			interval, err := policy.SyncIntervalForUser(ctx, o.db, userID, o.db.GetSyncInterval(ctx, userID))
+			if err != nil {
+				log.Printf("sync start: %v", err)
+			}
+			if interval > 0 {
 				o.interval = interval
 			}
 		}

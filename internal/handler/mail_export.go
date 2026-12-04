@@ -19,6 +19,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -260,7 +261,10 @@ func (h *Handler) runMailExport(ctx context.Context, job *mailExportJob) {
 }
 
 func mailExportErrorText(err error) string {
+	var off *dataTransferOffError
 	switch {
+	case errors.As(err, &off):
+		return i18n.Translate(i18n.English, "jobs.export.not_allowed")
 	case errors.Is(err, storage.ErrAccountRoute), errors.Is(err, os.ErrNotExist):
 		return i18n.Translate(i18n.English, "jobs.account_gone")
 	default:
@@ -298,6 +302,11 @@ func (h *Handler) exportMailFolder(ctx context.Context, job *mailExportJob, fold
 	out := bufio.NewWriterSize(file, 256<<10)
 	streak := 0
 	for {
+		// Each batch starts only while the owner may export mail, so an
+		// export pauses soon after a policy stops allowing it.
+		if err := h.checkDataTransfer(ctx, job.Owner, policy.MailExport); err != nil {
+			return err
+		}
 		var batch []storage.MailExportMessage
 		err := h.withMailExportAccount(ctx, job.Owner, job.AccountID, func(db *storage.DB) error {
 			var err error

@@ -1,11 +1,14 @@
 package auth
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
@@ -54,8 +57,39 @@ func PrepareDisplayName(value string) (string, error) {
 	return display, nil
 }
 
+// PasswordPolicyContext is what a new password is checked against: the
+// account's username, and the fewest characters the person's policies
+// allow (policy.PasswordMinimumLength). A minimum under 15, or none, is
+// Gofer's own 15.
 type PasswordPolicyContext struct {
-	Username string
+	Username      string
+	MinimumLength int
+}
+
+// PasswordMinimumLength is how many characters a new password of userID's
+// needs: what their policies ask for (policy.PasswordMinimumLength), and
+// never fewer than 15.
+func (m *Manager) PasswordMinimumLength(ctx context.Context, userID string) (int, error) {
+	minimum, err := policy.PasswordMinimum(ctx, m.db.Read(), userID)
+	if err != nil {
+		return 0, err
+	}
+	return max(minimum, passwordMinimumLength), nil
+}
+
+// PasswordTooShortError is a new password with fewer characters than
+// Minimum. It is ErrPasswordTooShort to errors.Is.
+type PasswordTooShortError struct {
+	Minimum int
+}
+
+func (e PasswordTooShortError) Error() string {
+	return fmt.Sprintf("password must contain at least %d characters", e.Minimum)
+}
+
+// Is makes every too-short password ErrPasswordTooShort.
+func (e PasswordTooShortError) Is(target error) bool {
+	return target == ErrPasswordTooShort
 }
 
 // PrepareUsername preserves the user's trimmed display spelling while
@@ -93,8 +127,8 @@ func PrepareNewPassword(value string, context PasswordPolicyContext) (string, er
 	if err != nil {
 		return "", err
 	}
-	if utf8.RuneCountInString(prepared) < passwordMinimumLength {
-		return "", ErrPasswordTooShort
+	if minimum := max(context.MinimumLength, passwordMinimumLength); utf8.RuneCountInString(prepared) < minimum {
+		return "", PasswordTooShortError{Minimum: minimum}
 	}
 	if commonPasswordBlocklistContains(prepared) || isContextSpecificPassword(prepared, context) {
 		return "", ErrPasswordCommon

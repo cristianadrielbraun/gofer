@@ -17,6 +17,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/store"
@@ -370,6 +371,15 @@ func (s *UserIMAP) snapshotAccount(ctx context.Context, owner, id string, allowJ
 		}
 		if n, err := strconv.ParseInt(interval, 10, 64); err == nil && n > 0 && n <= int64((1<<63-1)/time.Minute) {
 			r.pollInterval = time.Duration(n) * time.Minute
+		}
+		// Checked no more often than the person's policies allow.
+		if routing := s.accounts.Routing(); routing != nil {
+			minimum, err := policy.MinSyncIntervalForUser(ctx, routing.System(), owner)
+			if err != nil {
+				log.Printf("user imap: %v", err)
+			} else if floor := time.Duration(minimum) * time.Minute; r.pollInterval < floor {
+				r.pollInterval = floor
+			}
 		}
 		r.config, err = local.GetConfig(ctx, id)
 		if err != nil {

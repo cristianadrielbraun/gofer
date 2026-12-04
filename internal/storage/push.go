@@ -151,3 +151,14 @@ func (db *DB) SetWebPushSubscriptionError(ctx context.Context, endpoint, errText
 		WHERE endpoint = ?`, errText, endpoint)
 	return err
 }
+
+// CountWebPushSubscriptions counts the devices that get userID's
+// notifications.
+func (db *DB) CountWebPushSubscriptions(ctx context.Context, userID string) (int, error) {
+	var count int
+	err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM web_push_subscriptions WHERE user_id = ?`, userID).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count someone's notification devices: %w", err)
+	}
+	return count, nil
+}

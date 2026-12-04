@@ -39,13 +39,23 @@ type AdminSecurityActivityData struct {
 	HasNext              bool
 	StepUpRequired       bool
 	ManagedMode          bool
-	RetentionDays        int
-	RetentionMinimumDays int
-	RetentionMaximumDays int
-	RetentionCSRFToken   string
-	// RetentionOpen reopens the settings after a refused value, to correct it.
+	// RetentionDays is how long events are kept, changed in the tab's
+	// Settings dialog between RetentionMinimum and RetentionMaximum days.
+	RetentionDays      int
+	RetentionMinimum   int
+	RetentionMaximum   int
+	RetentionCSRFToken string
+	// RetentionOpen opens the dialog, as ?retention=1 asks. With
+	// RetentionConfirmDays set it asks first to remove RetentionRemoves
+	// events older than that.
 	RetentionOpen        bool
+	RetentionConfirmDays int
+	RetentionRemoves     int64
 }
+
+// AdminSecurityRetentionPath changes how long sign-in and security events
+// are kept.
+const AdminSecurityRetentionPath = "/admin/activity/retention"
 
 func adminSecurityActivityPagePath(filter string, page int64) templ.SafeURL {
 	values := url.Values{}
@@ -104,7 +114,13 @@ templ AdminSecurityActivityPage(data AdminSecurityActivityData, verification ...
 						</div>
 					</div>
 				} else {
-					@AdminSecurityRetentionDialog(data)
+					@adminRetentionDialog(adminRetentionSetting{
+						ID: "admin-security-retention-dialog", InputID: "admin-security-retention-days", FormAttribute: "data-admin-security-retention-form",
+						Action: AdminSecurityRetentionPath, CSRFToken: data.RetentionCSRFToken,
+						Days: data.RetentionDays, Minimum: data.RetentionMinimum, Maximum: data.RetentionMaximum, Open: data.RetentionOpen,
+						Title: i18n.T(ctx, "admin.activity.retention.title"), Current: i18n.N(ctx, "admin.activity.retention.current", data.RetentionDays, "count", i18n.Number(ctx, data.RetentionDays)), Note: i18n.T(ctx, "admin.retention.note"),
+						ConfirmDays: data.RetentionConfirmDays, Removes: data.RetentionRemoves,
+					})
 					<nav class="mt-6 flex flex-wrap gap-2" aria-label={ i18n.T(ctx, "admin.activity.filter_label") }>
 						@adminSecurityActivityFilterLink(data, "", i18n.T(ctx, "admin.activity.filter.all"))
 						@adminSecurityActivityFilterLink(data, "failures", i18n.T(ctx, "admin.activity.filter.failures"))
@@ -194,17 +210,8 @@ templ adminSecurityEventsTable(events []AdminSecurityActivityEventData) {
 	</div>
 }
 
-templ AdminSecurityRetentionDialog(data AdminSecurityActivityData) {
-	@adminRetentionDialog(adminRetentionSetting{
-		ID: "admin-security-retention-dialog", InputID: "admin-security-retention-days", FormAttribute: "data-admin-security-retention",
-		Action: "/admin/activity/retention", CSRFToken: data.RetentionCSRFToken,
-		Days: data.RetentionDays, Minimum: data.RetentionMinimumDays, Maximum: data.RetentionMaximumDays, Open: data.RetentionOpen,
-		Title: i18n.T(ctx, "admin.retention.title"), Current: i18n.N(ctx, "admin.retention.current", data.RetentionDays), Note: i18n.T(ctx, "admin.retention.note"),
-	})
-}
-
-// adminRetentionSetting is one of the Activity page's retention dialogs:
-// how long sign-in and security events, or administrative changes, are kept.
+// adminRetentionSetting is the Activity page's retention dialog: how long
+// administrative changes are kept.
 type adminRetentionSetting struct {
 	ID            string
 	InputID       string
@@ -218,6 +225,10 @@ type adminRetentionSetting struct {
 	Title         string
 	Current       string
 	Note          string
+	// ConfirmDays, when set, asks to confirm keeping events for that many
+	// days, which removes Removes events older than that now.
+	ConfirmDays int
+	Removes     int64
 }
 
 templ adminRetentionDialog(setting adminRetentionSetting) {
@@ -235,6 +246,13 @@ templ adminRetentionDialog(setting adminRetentionSetting) {
 				if setting.CSRFToken != "" {
 					<input type="hidden" name="_csrf" value={ setting.CSRFToken }/>
 				}
+				if setting.ConfirmDays > 0 {
+					<input type="hidden" name="days" value={ fmt.Sprintf("%d", setting.ConfirmDays) }/>
+					<input type="hidden" name="confirm" value="1"/>
+					<div class="rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-foreground" data-admin-retention-confirm>
+						{ i18n.N(ctx, "admin.retention.removes", int(setting.Removes), "count", i18n.Number(ctx, int(setting.Removes)), "days", i18n.Number(ctx, setting.ConfirmDays)) }
+					</div>
+				} else {
 				<div>
 					@label.Label(label.Props{For: setting.InputID, Class: "mb-1.5 block"}) {
 						{ i18n.T(ctx, "admin.retention.label") }
@@ -250,14 +268,21 @@ templ adminRetentionDialog(setting adminRetentionSetting) {
 					<p id={ setting.InputID + "-help" } class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.retention.help", "min", setting.Minimum, "max", setting.Maximum) }</p>
 				</div>
 				<p class="text-sm text-muted-foreground">{ setting.Note }</p>
+				}
 				@dialog.Footer() {
 					@dialog.Close() {
 						@button.Button(button.Props{Variant: button.VariantOutline}) {
 							{ i18n.T(ctx, "common.cancel") }
 						}
 					}
-					@button.Button(button.Props{Type: button.TypeSubmit}) {
-						{ i18n.T(ctx, "admin.retention.save") }
+					if setting.ConfirmDays > 0 {
+						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
+							{ i18n.T(ctx, "admin.retention.confirm_submit") }
+						}
+					} else {
+						@button.Button(button.Props{Type: button.TypeSubmit}) {
+							{ i18n.T(ctx, "admin.retention.save") }
+						}
 					}
 				}
 			</form>
@@ -265,8 +290,8 @@ templ adminRetentionDialog(setting adminRetentionSetting) {
 	}
 }
 
-// adminSecurityActivityHeaderActions counts the events and opens the
-// retention setting.
+// adminSecurityActivityHeaderActions counts the events and opens the tab's
+// settings: how long they're kept, like the administration tab's.
 templ adminSecurityActivityHeaderActions(data AdminSecurityActivityData) {
 	@adminBadge(adminToneNeutral) {
 		if data.Filter == "" {
@@ -277,7 +302,7 @@ templ adminSecurityActivityHeaderActions(data AdminSecurityActivityData) {
 	}
 	if data.ManagedMode && !data.StepUpRequired {
 		@dialog.Trigger(dialog.TriggerProps{For: "admin-security-retention-dialog"}) {
-			@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{"aria-haspopup": "dialog"}}) {
+			@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{"aria-haspopup": "dialog", "data-admin-security-retention": ""}}) {
 				@icon.Settings(icon.Props{Class: "size-4"})
 				{ i18n.T(ctx, "admin.activity.settings") }
 			}

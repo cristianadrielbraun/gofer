@@ -60,6 +60,7 @@ templ CalendarLayout(accounts []models.Account, month CalendarMonthData, uiSetti
 			@AppNavigationTemplates(uiSettings)
 			@AppNavigationDialogs()
 			<script src={ assetver.URL("/assets/js/htmx.min.js") }></script>
+			<script src={ assetver.URL("/assets/js/activity.js") }></script>
 			<script src={ assetver.URL("/assets/js/folder-picker.js") }></script>
 			<script src={ assetver.URL("/assets/js/mail-search.js") }></script>
 			<script src={ assetver.URL("/assets/js/virtual-scroll.js") }></script>
@@ -123,12 +124,14 @@ templ CalendarSidebarContent(accounts []models.Account, loading bool) {
 							</span>
 							{ i18n.T(ctx, "calendar.export.menu") }
 						}
-						@dropdown.Separator()
-						@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-subscription-add": ""}}) {
-							<span class="inline-flex text-muted-foreground">
-								@icon.Rss(icon.Props{Class: "size-4"})
-							</span>
-							{ i18n.T(ctx, "calendar.subscription.menu") }
+						if CalendarSubscriptionsAllowed(ctx) {
+							@dropdown.Separator()
+							@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-subscription-add": ""}}) {
+								<span class="inline-flex text-muted-foreground">
+									@icon.Rss(icon.Props{Class: "size-4"})
+								</span>
+								{ i18n.T(ctx, "calendar.subscription.menu") }
+							}
 						}
 					}
 				}
@@ -175,25 +178,31 @@ templ CalendarSidebarContent(accounts []models.Account, loading bool) {
 					</span>
 					<div class="min-w-0 flex-1">
 						<div class="truncate font-medium">{ i18n.T(ctx, "calendar.subscription.title") }</div>
-						<div class="truncate text-[11px] text-sidebar-foreground">{ i18n.T(ctx, "calendar.subscription.kind") }</div>
-					</div>
-					@tooltip.Tooltip() {
-						@tooltip.Trigger() {
-							@button.Button(button.Props{
-								Variant:  button.VariantGhost,
-								Size:     button.SizeIcon,
-								Class:    "size-6 shrink-0 rounded text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-								Disabled: loading,
-								Attributes: templ.Attributes{
-									"data-calendar-subscription-add": "",
-									"aria-label":                     i18n.T(ctx, "calendar.subscription.add"),
-								},
-							}) {
-								@icon.Plus(icon.Props{Class: "size-3.5"})
-							}
+						if CalendarSubscriptionsAllowed(ctx) {
+							<div class="truncate text-[11px] text-sidebar-foreground">{ i18n.T(ctx, "calendar.subscription.kind") }</div>
+						} else {
+							<div class="truncate text-[11px] text-sidebar-foreground" data-calendar-subscriptions-paused>{ i18n.T(ctx, "calendar.subscription.paused") }</div>
 						}
-						@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionRight, ShowArrow: true}) {
-							{ i18n.T(ctx, "calendar.subscription.add") }
+					</div>
+					if CalendarSubscriptionsAllowed(ctx) {
+						@tooltip.Tooltip() {
+							@tooltip.Trigger() {
+								@button.Button(button.Props{
+									Variant:  button.VariantGhost,
+									Size:     button.SizeIcon,
+									Class:    "size-6 shrink-0 rounded text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+									Disabled: loading,
+									Attributes: templ.Attributes{
+										"data-calendar-subscription-add": "",
+										"aria-label":                     i18n.T(ctx, "calendar.subscription.add"),
+									},
+								}) {
+									@icon.Plus(icon.Props{Class: "size-3.5"})
+								}
+							}
+							@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionRight, ShowArrow: true}) {
+								{ i18n.T(ctx, "calendar.subscription.add") }
+							}
 						}
 					}
 				</div>

@@ -61,7 +61,7 @@ func (m *Manager) rejectFederatedAuthorization(ctx context.Context, token string
 				kind = AuthEventIdentityLinked
 				sessionID = session.String
 			} else if purpose == ChallengePurposeFederatedEnrollment {
-				kind = AuthEventEnrollmentCompleted
+				kind = federatedEnrollmentEventKind(ctx, tx, subject)
 			}
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE auth_challenges
@@ -108,8 +108,19 @@ func (m *Manager) endFederatedAuthorization(ctx context.Context, token string, p
 			kind = AuthEventIdentityLinked
 		}
 		if purpose == ChallengePurposeFederatedEnrollment {
-			kind = AuthEventEnrollmentCompleted
+			kind = federatedEnrollmentEventKind(ctx, tx, user.String)
 		}
 		return m.appendTransitionEvent(ctx, tx, "", user.String, session.String, kind, false, AuthEventReasonUserAction, transitionEventMetadata{Method: method, Stage: "authorization_ended"})
 	})
+}
+
+// federatedEnrollmentEventKind is what an unfinished provider challenge
+// from an invitation or a reset records when it fails: only people still
+// invited have invitations, so anyone else's is a reset.
+func federatedEnrollmentEventKind(ctx context.Context, tx *sql.Tx, userID string) AuthEventType {
+	var status UserStatus
+	if err := tx.QueryRowContext(ctx, `SELECT status FROM users WHERE id = ?`, userID).Scan(&status); err == nil && status != UserStatusPending {
+		return AuthEventCredentialResetCompleted
+	}
+	return AuthEventEnrollmentCompleted
 }

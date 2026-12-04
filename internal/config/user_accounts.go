@@ -89,7 +89,11 @@ func (s *UserAccountStore) CreateAccount(ctx context.Context, userID string, req
 		if err := local.prepareAccountCreation(ctx, &copy); err != nil {
 			return err
 		}
-		return local.checkMailAllowlist(ctx, userID, requestMailbox(&copy))
+		if err := local.checkMailAllowlist(ctx, userID, requestMailbox(&copy)); err != nil {
+			return err
+		}
+		_, err := local.checkAccountLimit(ctx, userID)
+		return err
 	}); err != nil {
 		return nil, err
 	}
@@ -122,6 +126,16 @@ func (s *UserAccountStore) CreateAccount(ctx context.Context, userID string, req
 		}
 	}
 	return account, nil
+}
+
+// CheckAccountLimit refuses another account for userID, with an
+// AccountLimitError, when they already have as many as their policies
+// allow.
+func (s *UserAccountStore) CheckAccountLimit(ctx context.Context, userID string) error {
+	return s.WithUser(ctx, userID, func(local *AccountStore, _ *storage.DB) error {
+		_, err := local.checkAccountLimit(ctx, userID)
+		return err
+	})
 }
 
 // DeleteAccount drains routed callbacks and leaves durable retry state on any

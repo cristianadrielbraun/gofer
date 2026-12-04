@@ -621,9 +621,9 @@ func TestAdministratorCanIssueAndRedeemWebmailUserCredentialReset(t *testing.T) 
 		t.Fatalf("administrator users page = %d %q", page.Code, page.Body.String())
 	}
 	for _, want := range []string{
-		"Password reset requested", "Generate password-reset token", "Issue a password-reset token for reset-target?",
+		"Password reset requested", "Generate reset token", "Issue a reset token for reset-target?",
 		`action="` + path + `"`, "Generate reset token",
-		"does not change the password or sign the user out yet",
+		"does not change how they sign in or sign them out yet",
 	} {
 		if !strings.Contains(page.Body.String(), want) {
 			t.Fatalf("administrator credential-reset control missing %q: %q", want, page.Body.String())
@@ -651,7 +651,7 @@ func TestAdministratorCanIssueAndRedeemWebmailUserCredentialReset(t *testing.T) 
 	}
 	rawToken := match[1]
 	for _, want := range []string{
-		"Password-reset token created", "Reset token ready for reset-target",
+		"Reset token created", "Reset token ready for reset-target",
 		"Gofer stores only a hash of the token", "https://gofer.example/account/redeem",
 		"Successful redemption signs the user out everywhere, keeps their authenticator app (TOTP)",
 	} {

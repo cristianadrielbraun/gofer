@@ -20,6 +20,8 @@ templ Radio(props ...Props) {
 	if len(props) > 0 {
 		{{ p = props[0] }}
 	}
+	// The value is written even when it's empty, such as a policy's "Not
+	// set": a radio without one is sent as "on".
 	<input
 		type="radio"
 		if p.ID != "" {
@@ -28,9 +30,7 @@ templ Radio(props ...Props) {
 		if p.Name != "" {
 			name={ p.Name }
 		}
-		if p.Value != "" {
-			value={ p.Value }
-		}
+		value={ p.Value }
 		if p.Form != "" {
 			form={ p.Form }
 		}

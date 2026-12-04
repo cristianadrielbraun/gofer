@@ -15,8 +15,13 @@ import (
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
+
+// ErrWebPushNotAllowed is a test notification for someone whose policies
+// don't allow Web Push.
+var ErrWebPushNotAllowed = errors.New("web push isn't allowed")
 
 type Service struct {
 	workers          sync.WaitGroup
@@ -247,6 +252,14 @@ func (s *Service) sendWebPush(ctx context.Context, userID, accountID string, pay
 	if s.vapidPublicKey == "" || s.vapidPrivateKey == "" {
 		return
 	}
+	// Devices stay set up while the policies don't allow Web Push, and get
+	// notifications again once they do.
+	if allowed, err := policy.WebPushForUser(ctx, s.db, userID); err != nil || !allowed {
+		if err != nil {
+			log.Printf("notifications: %v", err)
+		}
+		return
+	}
 	subs, err := s.db.ListWebPushSubscriptions(ctx, userID)
 	if err != nil {
 		log.Printf("notifications: list web push subscriptions failed: %v", err)
@@ -410,6 +423,11 @@ func (s *Service) Wait() { s.workers.Wait() }
 func (s *Service) SendTestPush(ctx context.Context, userID, endpoint string) error {
 	if s == nil || s.db == nil || s.vapidPublicKey == "" || s.vapidPrivateKey == "" {
 		return storage.ErrNoWebPushSubscription
+	}
+	if allowed, err := policy.WebPushForUser(ctx, s.db, userID); err != nil {
+		return err
+	} else if !allowed {
+		return ErrWebPushNotAllowed
 	}
 	endpoint = strings.TrimSpace(endpoint)
 	subs, err := s.db.ListWebPushSubscriptions(ctx, userID)

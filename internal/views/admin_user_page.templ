@@ -19,9 +19,14 @@ const (
 	AdminUserTabOverview = ""
 	AdminUserTabSignIn   = "sign-in"
 	AdminUserTabSessions  = "sessions"
+	AdminUserTabPolicy    = "policy"
 	AdminUserTabMailboxes = "mailboxes"
 	AdminUserTabActivity  = "activity"
 )
+
+// AdminUserPolicyAssign is the address below a person's page that opens
+// the dialog assigning them a policy, and where it's sent.
+const AdminUserPolicyAssign = AdminUserTabPolicy + "/assign"
 
 // AdminUserPagePath is tab of the person with userID's page. list is the
 // Users list it was opened from, which its way back returns to.
@@ -80,6 +85,17 @@ type AdminUserPageData struct {
 	StepUpRequired bool
 	// Groups are the groups they're in; administrators can't be in one.
 	Groups []AdminGroupRef
+	// Policy is the Policy tab.
+	Policy AdminUserPolicyData
+	// TwoFactorConfirm asks before a change that newly requires two-factor
+	// sign-in of them.
+	TwoFactorConfirm *AdminTwoFactorConfirm
+	// SignInMethodsConfirm asks before a change that takes a way to sign
+	// in from people who use it.
+	SignInMethodsConfirm *AdminSignInMethodsConfirm
+	// PolicyImpactConfirm asks before a policy change that takes something
+	// else from people who use it now.
+	PolicyImpactConfirm *AdminPolicyImpactConfirm
 }
 
 // AdminUserMailboxData is one mail account the person added.
@@ -161,10 +177,14 @@ templ AdminUserPage(data AdminUserPageData, verification ...AdminSecurityVerific
 						}
 					}
 				</div>
+				if data.User.CantSignIn {
+					@adminUserCantSignIn(data.User)
+				}
 				@linkTabs(i18n.T(ctx, "admin.user.tabs")) {
 					@linkTab(templ.SafeURL(AdminUserPagePath(data.User.ID, AdminUserTabOverview, data.ListPath)), i18n.T(ctx, "admin.user.tab.overview"), data.Tab == AdminUserTabOverview, nil)
 					@linkTab(templ.SafeURL(AdminUserPagePath(data.User.ID, AdminUserTabSignIn, data.ListPath)), i18n.T(ctx, "admin.user.tab.sign_in"), data.Tab == AdminUserTabSignIn, nil)
 					@linkTab(templ.SafeURL(AdminUserPagePath(data.User.ID, AdminUserTabSessions, data.ListPath)), i18n.T(ctx, "admin.user.tab.sessions"), data.Tab == AdminUserTabSessions, nil)
+					@linkTab(templ.SafeURL(AdminUserPagePath(data.User.ID, AdminUserTabPolicy, data.ListPath)), i18n.T(ctx, "admin.user.tab.policy"), data.Tab == AdminUserTabPolicy, nil)
 					@linkTab(templ.SafeURL(AdminUserPagePath(data.User.ID, AdminUserTabMailboxes, data.ListPath)), i18n.T(ctx, "admin.user.tab.mailboxes"), data.Tab == AdminUserTabMailboxes, nil)
 					@linkTab(templ.SafeURL(AdminUserPagePath(data.User.ID, AdminUserTabActivity, data.ListPath)), i18n.T(ctx, "admin.user.tab.activity"), data.Tab == AdminUserTabActivity, nil)
 				}
@@ -176,6 +196,15 @@ templ AdminUserPage(data AdminUserPageData, verification ...AdminSecurityVerific
 				if data.Invitation != nil {
 					@AdminUserInvitationResultDialog(data.Invitation)
 				}
+				if data.TwoFactorConfirm != nil {
+					@AdminTwoFactorConfirmDialog(*data.TwoFactorConfirm)
+				}
+				if data.SignInMethodsConfirm != nil {
+					@AdminSignInMethodsConfirmDialog(*data.SignInMethodsConfirm)
+				}
+				if data.PolicyImpactConfirm != nil {
+					@AdminPolicyImpactConfirmDialog(*data.PolicyImpactConfirm)
+				}
 				if data.CredentialReset != nil {
 					@AdminUserCredentialResetResultDialog(data.CredentialReset)
 				}
@@ -184,6 +213,8 @@ templ AdminUserPage(data AdminUserPageData, verification ...AdminSecurityVerific
 						@adminUserSignInTab(data)
 					case AdminUserTabSessions:
 						@adminUserSessionsTab(data)
+					case AdminUserTabPolicy:
+						@adminUserPolicyTab(data, adminSecurityVerificationValue(verification).Open)
 					case AdminUserTabMailboxes:
 						@adminUserMailboxesTab(data)
 					case AdminUserTabActivity:
@@ -209,6 +240,32 @@ templ adminUserPageActions(user AdminUserData) {
 	if entries := adminUserMenuEntries(ctx, user); len(entries) > 0 {
 		@adminUserActionsMenu(user, entries)
 	}
+}
+
+// adminUserCantSignIn says the person's policies leave out every way they
+// have to sign in, naming the policy that decides it.
+templ adminUserCantSignIn(user AdminUserData) {
+	<div role="status" class="mt-4 max-w-3xl rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-foreground" data-admin-user-cant-sign-in-notice>
+		<p class="font-semibold">{ i18n.T(ctx, "admin.user.cant_sign_in.title") }</p>
+		<p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+			{ i18n.T(ctx, "admin.user.cant_sign_in.detail") }
+			if user.SignInPolicyID != "" {
+				{ " " }
+				<a href={ templ.SafeURL(adminSignInPolicyPath(user.SignInPolicyID)) } class="font-medium text-primary underline-offset-4 hover:underline" data-admin-user-sign-in-policy>
+					{ i18n.T(ctx, "admin.user.cant_sign_in.policy", "policy", adminSignInPolicyName(ctx, user.SignInPolicyID, user.SignInPolicyName)) }
+				</a>
+			}
+		</p>
+		if path := user.Path(AdminUserActionCredentialReset); path != "" && !user.Reset.None {
+			{{ path = adminUserActionFromList(path, user.ListPath) }}
+			<div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+				<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.user.cant_sign_in.reset_detail") }</p>
+				@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: path, Class: "shrink-0", Attributes: templ.Attributes{"hx-get": path, "hx-target": "#" + adminUserDialogSlotID, "hx-swap": "innerHTML", "data-admin-user-cant-sign-in-reset": true}}) {
+					{ i18n.T(ctx, "admin.user.cant_sign_in.reset") }
+				}
+			</div>
+		}
+	</div>
 }
 
 templ adminUserStatusBadge(user AdminUserData) {
@@ -350,7 +407,9 @@ templ adminUserSignInTab(data AdminUserPageData) {
 				@adminBadge(adminUserMFATone(data.User.MFALabel)) {
 					{ adminValueLabel(ctx, data.User.MFALabel) }
 				}
-				<p class="mt-1 text-xs text-muted-foreground">{ adminValueLabel(ctx, data.User.MFADetail) }</p>
+				<p class="mt-1 text-xs text-muted-foreground" data-admin-user-mfa-detail>
+					@adminUserMFADetailLinked(data.User)
+				</p>
 				if data.User.MFASetupPending {
 					<p class="mt-2">
 						@adminBadge(adminToneWarning) {

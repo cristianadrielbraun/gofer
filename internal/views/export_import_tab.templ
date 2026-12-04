@@ -11,27 +11,33 @@ import (
 // takes choices opens a dialog for them. Mail jobs are listed under the
 // action that started them, and refresh when one starts.
 templ SettingsExportImportTab() {
+	{{ off := dataTransfersOffOf(ctx) }}
 	<div class="mt-6 space-y-6">
 		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "transfer.profile.heading") }</h3>
 				<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "transfer.profile.intro") }</p>
+				if off.Profile {
+					@policyNote(policyNoteProps{ID: profileTransferOffID, Class: "mt-3", Attributes: templ.Attributes{"data-data-transfer-off-note": "profile"}}) {
+						{ i18n.T(ctx, "server.data.profile_transfer_off") }
+					}
+				}
 			</div>
-			@dataActionRow(i18n.T(ctx, "transfer.profile.export"), i18n.T(ctx, "transfer.profile.export_detail"), "profile-export-dialog", "", "", i18n.T(ctx, "transfer.export_button"), icon.Download(icon.Props{Class: "size-3.5"}))
-			@dataActionRow(i18n.T(ctx, "transfer.profile.import"), i18n.T(ctx, "transfer.profile.import_detail"), "profile-import-dialog", "profile-import-panel", "/api/profile/import/upload", i18n.T(ctx, "transfer.import_button"), icon.Upload(icon.Props{Class: "size-3.5"}))
+			@dataActionRow(i18n.T(ctx, "transfer.profile.export"), i18n.T(ctx, "transfer.profile.export_detail"), "profile-export-dialog", "", "", i18n.T(ctx, "transfer.export_button"), icon.Download(icon.Props{Class: "size-3.5"}), dataActionOffWhen(off.Profile, profileTransferOffID, ""))
+			@dataActionRow(i18n.T(ctx, "transfer.profile.import"), i18n.T(ctx, "transfer.profile.import_detail"), "profile-import-dialog", "profile-import-panel", "/api/profile/import/upload", i18n.T(ctx, "transfer.import_button"), icon.Upload(icon.Props{Class: "size-3.5"}), dataActionOffWhen(off.Profile, profileTransferOffID, ""))
 		</div>
 		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "transfer.mail.heading") }</h3>
 				<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "transfer.mail.intro") }</p>
 			</div>
-			@dataActionRow(i18n.T(ctx, "transfer.mail.export"), i18n.T(ctx, "transfer.mail.export_detail"), "mail-export-dialog", "", "/api/mail/exports", i18n.T(ctx, "transfer.export_button"), icon.Download(icon.Props{Class: "size-3.5"})) {
+			@dataActionRow(i18n.T(ctx, "transfer.mail.export"), i18n.T(ctx, "transfer.mail.export_detail"), "mail-export-dialog", "", "/api/mail/exports", i18n.T(ctx, "transfer.export_button"), icon.Download(icon.Props{Class: "size-3.5"}), dataActionOffWhen(off.MailExport, "mail-export-off", i18n.T(ctx, "transfer.mail.export_not_allowed"))) {
 				@dataJobList("/api/mail/exports/jobs")
 			}
-			@dataActionRow(i18n.T(ctx, "transfer.mail.import"), i18n.T(ctx, "transfer.mail.import_detail"), "mail-import-dialog", "", "/api/mail/imports", i18n.T(ctx, "transfer.import_button"), icon.Upload(icon.Props{Class: "size-3.5"})) {
+			@dataActionRow(i18n.T(ctx, "transfer.mail.import"), i18n.T(ctx, "transfer.mail.import_detail"), "mail-import-dialog", "", "/api/mail/imports", i18n.T(ctx, "transfer.import_button"), icon.Upload(icon.Props{Class: "size-3.5"}), dataActionOffWhen(off.MailImport, "mail-import-off", i18n.T(ctx, "server.data.mail_import_off"))) {
 				@dataJobList("/api/mail/imports/jobs")
 			}
-			@dataActionRow(i18n.T(ctx, "transfer.mail.transfer"), i18n.T(ctx, "transfer.mail.transfer_detail"), "mail-transfer-dialog", "", "/api/mail/transfers", i18n.T(ctx, "transfer.mail.transfer_button"), icon.ArrowRightLeft(icon.Props{Class: "size-3.5"})) {
+			@dataActionRow(i18n.T(ctx, "transfer.mail.transfer"), i18n.T(ctx, "transfer.mail.transfer_detail"), "mail-transfer-dialog", "", "/api/mail/transfers", i18n.T(ctx, "transfer.mail.transfer_button"), icon.ArrowRightLeft(icon.Props{Class: "size-3.5"}), dataActionOff{}) {
 				@dataJobList("/api/mail/transfers/jobs")
 			}
 		</div>
@@ -53,6 +59,22 @@ templ SettingsExportImportTab() {
 	</div>
 }
 
+// profileTransferOffID is the note that says why profiles can't be
+// exported or imported, which both of their buttons point to.
+const profileTransferOffID = "profile-transfer-off"
+
+// dataActionOff is why an action is turned off: the ID of the note that
+// says so, and the note itself when the row shows it. An action with no ID
+// is on.
+type dataActionOff struct{ ID, Note string }
+
+func dataActionOffWhen(off bool, id, note string) dataActionOff {
+	if !off {
+		return dataActionOff{}
+	}
+	return dataActionOff{ID: id, Note: note}
+}
+
 func dataDialogBodyID(dialogID, bodyID string) string {
 	if bodyID != "" {
 		return bodyID
@@ -62,27 +84,39 @@ func dataDialogBodyID(dialogID, bodyID string) string {
 
 // dataActionRow is one action: its name, what it does, and the button that
 // opens its dialog, loading the dialog's content from load when set.
-templ dataActionRow(title, description, dialogID, bodyID, load, label string, buttonIcon templ.Component) {
+templ dataActionRow(title, description, dialogID, bodyID, load, label string, buttonIcon templ.Component, off dataActionOff) {
 	<div class="settings-row border-t border-border/60 pt-5 space-y-3" data-data-action={ dialogID }>
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
 			<div class="min-w-0">
 				<h4 class="text-sm font-medium text-foreground">{ title }</h4>
 				<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ description }</p>
-			</div>
-			@dialog.Trigger(dialog.TriggerProps{For: dialogID}) {
-				<button
-					type="button"
-					class={ profileButtonClass }
-					if load != "" {
-						hx-get={ load }
-						hx-target={ "#" + dataDialogBodyID(dialogID, bodyID) }
-						hx-swap="innerHTML"
+				if off.Note != "" {
+					@policyNote(policyNoteProps{ID: off.ID, Class: "mt-2", Attributes: templ.Attributes{"data-data-transfer-off-note": dialogID}}) {
+						{ off.Note }
 					}
-					data-open-data-dialog={ dialogID }
-				>
+				}
+			</div>
+			if off.ID != "" {
+				<button type="button" class={ profileButtonClass } disabled aria-describedby={ off.ID } data-data-action-off={ dialogID }>
 					@buttonIcon
 					{ label }
 				</button>
+			} else {
+				@dialog.Trigger(dialog.TriggerProps{For: dialogID}) {
+					<button
+						type="button"
+						class={ profileButtonClass }
+						if load != "" {
+							hx-get={ load }
+							hx-target={ "#" + dataDialogBodyID(dialogID, bodyID) }
+							hx-swap="innerHTML"
+						}
+						data-open-data-dialog={ dialogID }
+					>
+						@buttonIcon
+						{ label }
+					</button>
+				}
 			}
 		</div>
 		{ children... }
@@ -154,6 +188,16 @@ templ ProfileExportForm() {
 			</button>
 		}
 	</form>
+}
+
+// DataTransferOff fills an export or import dialog, in place of its form,
+// when the person's policies don't allow it.
+templ DataTransferOff(message string) {
+	@dataDialogScroll("pb-6") {
+		@policyNote(policyNoteProps{Attributes: templ.Attributes{"role": "alert", "data-data-transfer-off": ""}}) {
+			{ message }
+		}
+	}
 }
 
 templ dataDialogLoading() {

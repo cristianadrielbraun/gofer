@@ -14,6 +14,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"golang.org/x/oauth2"
@@ -37,6 +38,17 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 	if code := h.oauthMailAllowlistFailure(r.Context(), owner, provider, form["email_address"]); code != "" {
 		http.Redirect(w, r, "/settings/accounts?error="+code, http.StatusSeeOther)
 		return
+	}
+	// Nor is anyone sent to sign in for an account they can't add.
+	if form["flow_action"] != "reconnect" {
+		if err := h.userAccounts.CheckAccountLimit(r.Context(), owner); config.IsAccountLimitError(err) {
+			http.Redirect(w, r, "/settings/accounts?error=account_limit", http.StatusSeeOther)
+			return
+		} else if err != nil {
+			log.Printf("routed mailbox OAuth: %v", err)
+			http.Redirect(w, r, "/settings/accounts?error=create_failed", http.StatusSeeOther)
+			return
+		}
 	}
 	if form["flow_action"] == "reconnect" {
 		// Reconnect forms name their account. Pages from before they did name
@@ -186,6 +198,9 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 					if errors.As(err, &pending) {
 						w.Header().Set("X-Gofer-Account-ID", pending.AccountID)
 					}
+					if config.IsAccountLimitError(err) {
+						failure = "account_limit"
+					}
 					return err
 				}
 				id = account.ID
@@ -239,13 +254,16 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 }
 
 // oauthMailAllowlistFailure is the error code for a Gmail or Outlook mailbox
-// the allowed mail lists refuse, or "" when they let it in. An address not
-// known yet is checked once the provider names it.
+// the account types or the allowed mail lists refuse, or "" when they let
+// it in. An address not known yet is checked once the provider names it.
 func (h *Handler) oauthMailAllowlistFailure(ctx context.Context, owner, provider, email string) string {
-	list, err := h.mailAllowlistDB().MailAllowlistForUser(ctx, owner)
+	list, err := policy.MailAllowlistForUser(ctx, h.mailAllowlistDB(), owner)
 	if err != nil {
 		log.Printf("routed mailbox OAuth: %v", err)
 		return "create_failed"
+	}
+	if list.CheckType(provider) != nil {
+		return "account_type"
 	}
 	if list.CheckProvider(provider) != nil {
 		return "mail_allowlist_provider"

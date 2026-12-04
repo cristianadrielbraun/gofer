@@ -60,7 +60,11 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		session, err := m.GetSessionByToken(r.Context(), token)
+		lookup := m.GetSessionByToken
+		if backgroundRequest(r) {
+			lookup = m.PeekSessionByToken
+		}
+		session, err := lookup(r.Context(), token)
 		if err != nil {
 			log.Printf("session lookup error: %v", err)
 			m.rejectUnauthenticated(w, r)
@@ -235,7 +239,7 @@ func isPublicPath(path string) bool {
 		"/account/enroll", "/account/enroll/google", "/account/enroll/complete",
 		AdminEnrollmentPath, AdminEnrollmentPath + "/complete",
 		AdminResetPath, AdminResetPath + "/complete",
-		"/account/redeem", "/account/redeem/complete", "/account/recover",
+		"/account/redeem", "/account/redeem/google", "/account/redeem/microsoft", "/account/redeem/oidc", "/account/redeem/passkey/start", "/account/redeem/passkey/finish", "/account/redeem/complete", "/account/recover",
 		"/auth/google", "/auth/google/login/callback", "/auth/microsoft", "/auth/microsoft/login/callback", "/auth/oidc", "/auth/oidc/callback", "/sw.js",
 		// Outlook notifications prove themselves with their subscription's secret.
 		httpguard.OutlookWebhookPath,
@@ -256,4 +260,16 @@ func GetCurrentUser(ctx context.Context) *User {
 
 func GetCurrentSession(ctx context.Context) *Session {
 	return SessionFromContext(ctx)
+}
+
+// backgroundRequestHeader marks a request an open page makes on its own,
+// while the person isn't using it (assets/js/activity.js).
+const backgroundRequestHeader = "X-Gofer-Background"
+
+// backgroundRequest reports whether r is one the person didn't make
+// themselves, which doesn't count as using Gofer: one the page marks with
+// backgroundRequestHeader, or a stream of live updates, which a browser
+// opens and reopens on its own.
+func backgroundRequest(r *http.Request) bool {
+	return r.Header.Get(backgroundRequestHeader) == "1" || strings.Contains(r.Header.Get("Accept"), "text/event-stream")
 }

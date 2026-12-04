@@ -73,7 +73,9 @@ func TestPasswordTokenCompletionPagesArePurposeSpecificAndLocal(t *testing.T) {
 		want      string
 	}{
 		{name: "invitation", component: InvitationEnrollmentCompletePage(), want: "Invitation accepted"},
-		{name: "reset", component: CredentialRedemptionCompletePage(), want: "Password reset"},
+		{name: "reset", component: CredentialRedemptionCompletePage(CredentialRedemptionDone{}), want: "Password reset"},
+		{name: "reset with a provider", component: CredentialRedemptionCompletePage(CredentialRedemptionDone{Provider: "Company SSO"}), want: "Company SSO linked"},
+		{name: "reset with a passkey", component: CredentialRedemptionCompletePage(CredentialRedemptionDone{Passkey: true}), want: "Passkey added"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

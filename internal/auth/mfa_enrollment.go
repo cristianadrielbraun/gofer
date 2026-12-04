@@ -429,10 +429,9 @@ func (m *Manager) CompleteMFAEnrollment(ctx context.Context, options CompleteMFA
 		if err := revokeSecuritySessions(ctx, tx, currentChallenge.UserID, now); err != nil {
 			return err
 		}
-		idleExpiresAt := now.Add(sessionIdleLifetime)
-		absoluteExpiresAt := now.Add(sessionAbsoluteLifetime)
-		if idleExpiresAt.After(absoluteExpiresAt) {
-			idleExpiresAt = absoluteExpiresAt
+		idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, tx, currentChallenge.UserID, now)
+		if err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO sessions (
@@ -514,7 +513,7 @@ func (m *Manager) currentMFAEnrollmentDraft(
 		return nil, nil, "", ErrMFAEnrollmentInvalid
 	}
 	policy, err := m.loadAuthenticationPolicy(ctx, tx, challenge.UserID, draft.AuthVersion)
-	if err != nil || !policy.RequiresMFA {
+	if err != nil || !policy.RequiresMFA || !policy.allowsSignInMethod(draft.PrimaryMethod) {
 		return nil, nil, "", ErrMFAEnrollmentInvalid
 	}
 	if err := m.requireMFAContinuationAuthenticatorState(ctx, tx, challenge.UserID, draft); err != nil {

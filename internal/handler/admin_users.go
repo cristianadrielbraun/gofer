@@ -178,11 +178,17 @@ func adminUsersViewData(users []auth.AdministratorUserSummary, currentUserID str
 		if user.UserType == auth.UserTypeWebmail && user.IsAdmin {
 			view.Role = "legacy"
 		}
+		// A policy that always takes the app code is stricter than a person's
+		// own requirement that accepts a passkey, and is the one named.
+		policyStricter := user.PolicyMFARequired && !user.PolicyMFAPasskeyCounts && user.MFAPasskeyCounts
+		if user.PolicyMFARequired {
+			view.MFAPolicyID, view.MFAPolicyName, view.MFAPolicyPasskey = user.PolicyMFAPolicyID, user.PolicyMFAPolicyName, user.PolicyMFAPasskeyCounts
+		}
 		switch {
 		case user.UserType == auth.UserTypeManagement:
 			view.MFALabel = "required"
 			view.MFADetail = "management_policy"
-		case user.MFARequired:
+		case user.MFARequired && !policyStricter:
 			view.MFALabel = "required"
 			view.MFADetail = "individual_policy"
 			if user.MFAPasskeyCounts {
@@ -191,9 +197,16 @@ func adminUsersViewData(users []auth.AdministratorUserSummary, currentUserID str
 		case instancePolicy.RequiresAllUsers():
 			view.MFALabel = "required"
 			view.MFADetail = "instance_policy"
+		case user.PolicyMFARequired:
+			view.MFALabel = "required"
+			view.MFADetail = "assigned_policy"
+			if user.PolicyMFAPasskeyCounts {
+				view.MFADetail = "assigned_policy_passkey"
+			}
 		}
 		view.MFASetupPending = view.MFALabel == "required" && !user.HasSecondFactor &&
 			user.Status == auth.UserStatusActive && !user.DeletionPending
+		view.CantSignIn, view.SignInPolicyID, view.SignInPolicyName = user.CantSignIn, user.SignInPolicyID, user.SignInPolicyName
 		data.Users = append(data.Users, view)
 	}
 	return data
@@ -252,6 +265,9 @@ func (h *Handler) handleAdminUserActionDialog(action views.AdminUserAction) http
 			redirectAdmin(w, r, adminUsersPath)
 			return
 		}
+		if action == views.AdminUserActionCredentialReset {
+			user.Reset = h.adminResetWays(r.Context(), user.ID)
+		}
 		dialog := views.AdminUserDialog{
 			Action: action, User: user,
 			CSRFToken:      auth.CSRFToken(r.Context(), http.MethodPost, user.Path(action)),
@@ -280,6 +296,28 @@ func (h *Handler) handleAdminUserActionDialog(action views.AdminUserAction) http
 		state.data.Dialog = &dialog
 		h.writeAdminUsersPage(w, r, http.StatusOK, state, user.Path(action), false, "")
 	}
+}
+
+// adminResetWays is what a reset token can set up for userID, for the
+// pages that offer or show one. When it can't be read, they say nothing
+// more than they would for a password.
+func (h *Handler) adminResetWays(ctx context.Context, userID string) views.AdminResetWays {
+	ways, err := h.auth.CredentialResetWays(ctx, userID)
+	if err != nil {
+		log.Printf("load what a reset can set up for %q: %v", userID, err)
+		return views.AdminResetWays{}
+	}
+	switch {
+	case len(ways.Methods) == 0:
+		return views.AdminResetWays{None: true}
+	case len(ways.Methods) == 1 && ways.Methods[0] == auth.AuthenticationMethodPassword:
+		return views.AdminResetWays{}
+	}
+	var result views.AdminResetWays
+	for _, method := range ways.Methods {
+		result.Ways = append(result.Ways, securitySessionAuthenticationLabel(ctx, method, h.auth.OIDCLoginName()))
+	}
+	return result
 }
 
 // adminUserAt finds the person whose address for action is path.
@@ -552,6 +590,7 @@ func (h *Handler) handleIssueAdminUserCredentialReset(w http.ResponseWriter, r *
 		Administrator: administrator, Username: target.Username,
 		RedemptionURL: strings.TrimRight(h.auth.Config().BaseURL, "/") + path,
 		Token:         token.Token, ExpiresAt: token.ExpiresAt,
+		Ways: h.adminResetWays(r.Context(), target.ID),
 	}
 	// Issued from the person's page, the token shows there.
 	if userID, tab, list, ok := adminUserPageFrom(r.PostFormValue("list")); ok {

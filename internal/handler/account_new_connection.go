@@ -142,6 +142,11 @@ func (h *Handler) savedAccountPasswords(r *http.Request, id string) (password, s
 func (h *Handler) writeTypedAccountTest(w http.ResponseWriter, r *http.Request, req models.CreateAccountRequest) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
+	// A type of account the person may not have isn't tested at all.
+	if err := h.checkTypeAllowed(ctx, req.Provider); err != nil {
+		userAccountError(w, r, err)
+		return
+	}
 	if req.Provider == providers.ProviderJMAP {
 		h.writeJMAPAccountTest(ctx, w, r, req)
 		return

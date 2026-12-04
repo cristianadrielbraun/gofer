@@ -8440,6 +8440,8 @@ document.addEventListener("DOMContentLoaded", function () {
       proxy_unavailable: goferT("js.accounts.connect_error.proxy_unavailable"),
       mail_allowlist_provider: goferT("js.accounts.connect_error.mail_allowlist_provider"),
       mail_allowlist_domain: goferT("js.accounts.connect_error.mail_allowlist_domain"),
+      account_type: goferT("js.accounts.connect_error.account_type"),
+      account_limit: goferT("js.accounts.connect_error.account_limit"),
     }
     var errorCode = params.get("error")
     var errorMessage = Object.prototype.hasOwnProperty.call(errors, errorCode) ? errors[errorCode] : ""
@@ -9234,8 +9236,10 @@ document.addEventListener("DOMContentLoaded", function () {
     if (mode === "web_push") return activateWebPushNotifications(opts.prompt)
     if (mode === "browser_tab") return activateBrowserTabNotifications(opts.prompt)
 
-    return activateWebPushNotifications(opts.prompt).catch(function () {
-      return activateBrowserTabNotifications(opts.prompt)
+    // When the policies don't allow Web Push, this device stays set up for
+    // it on the server, to get it back once they do.
+    return activateWebPushNotifications(opts.prompt).catch(function (err) {
+      return activateBrowserTabNotifications(opts.prompt, err && err.webPushNotAllowed)
     })
   }
 
@@ -9245,9 +9249,10 @@ document.addEventListener("DOMContentLoaded", function () {
     })
   }
 
-  function activateBrowserTabNotifications(prompt) {
+  function activateBrowserTabNotifications(prompt, keepWebPush) {
     return requestNotificationPermission(prompt).then(function (permission) {
       if (permission !== "granted") throw new Error(goferT("js.notify.permission_denied"))
+      if (keepWebPush) return
       return deleteWebPushSubscription().catch(function () {})
     }).then(function () {
       setNotificationActiveMethod("browser_tab")
@@ -9303,6 +9308,11 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!res.ok) throw new Error(goferT("js.notify.config_failed"))
       return res.json()
     }).then(function (data) {
+      if (data.not_allowed) {
+        var refused = new Error(goferT("js.notify.not_allowed"))
+        refused.webPushNotAllowed = true
+        throw refused
+      }
       if (!data.public_key) throw new Error(goferT("js.notify.not_configured"))
       return navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then(waitForNotificationWorker).then(function (registration) {
         return registration.pushManager.getSubscription().then(function (existing) {

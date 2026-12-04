@@ -178,6 +178,12 @@ func (m *Manager) StartPasskeyStepUp(ctx context.Context, sessionToken, origin, 
 	if user.AuthVersion != session.AuthVersion {
 		return nil, ErrSecuritySessionInvalid
 	}
+	if err := m.requireSignInMethod(ctx, m.db.Read(), session.UserID, session.AuthVersion, AuthenticationMethodPasskey); err != nil {
+		if errors.Is(err, ErrUserNotActive) {
+			return nil, ErrSecuritySessionInvalid
+		}
+		return nil, err
+	}
 	assertion, err := m.passkeyAssertionFactory(canonicalOrigin)
 	if err != nil {
 		return nil, err
@@ -382,19 +388,29 @@ func (m *Manager) completePasskeyLogin(ctx context.Context, challenge *PreAuthCh
 	if err != nil {
 		return nil, err
 	}
+	idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, m.db.Read(), user.UserID, now)
+	if err != nil {
+		return nil, err
+	}
 	session := &Session{
 		ID: sessionID, UserID: user.UserID, Token: sessionToken, AuthVersion: user.AuthVersion,
 		AuthenticationMethod: AuthenticationMethodPasskey, AssuranceLevel: AssuranceLevelPhishingResistant,
 		UserAgent: userAgent, AuthenticatedAt: now, LastUsedAt: now,
-		IdleExpiresAt: now.Add(sessionIdleLifetime), AbsoluteExpiresAt: now.Add(sessionAbsoluteLifetime),
+		IdleExpiresAt: idleExpiresAt, AbsoluteExpiresAt: absoluteExpiresAt,
 		StepUpAt: &now, StepUpMethod: AuthenticationMethodPasskey, CreatedAt: now,
-	}
-	if session.IdleExpiresAt.After(session.AbsoluteExpiresAt) {
-		session.IdleExpiresAt = session.AbsoluteExpiresAt
 	}
 	policy, err := m.loadAuthenticationPolicy(ctx, m.db.Read(), user.UserID, user.AuthVersion)
 	if err != nil {
 		return nil, ErrPasskeyAuthenticationInvalid
+	}
+	if !policy.allowsSignInMethod(AuthenticationMethodPasskey) {
+		return nil, m.refuseSignInMethod(ctx, user.UserID, "", AuthenticationMethodPasskey, func(tx *sql.Tx) error {
+			currentChallenge, currentDraft, err := m.currentPasskeyAssertionDraft(ctx, tx, challengeToken, "", origin, ChallengePurposeLogin, now)
+			if err != nil || currentChallenge.ID != challenge.ID || !samePasskeyAssertionDraft(currentDraft, draft) {
+				return ErrPasskeyAuthenticationInvalid
+			}
+			return consumePasskeyAssertionChallenge(ctx, tx, currentChallenge, challengeToken, now)
+		})
 	}
 	var mfaChallenge *PreAuthChallenge
 	var continuation *mfaContinuationDraft
@@ -547,6 +563,21 @@ func (m *Manager) completePasskeyStepUp(ctx context.Context, challenge *PreAuthC
 	sourceHash, err := m.authenticationThrottleBucketHash(passkeyStepUpThrottleAction, loginThrottleBucketSource, strings.TrimSpace(source))
 	if err != nil {
 		return err
+	}
+	if err := m.requireSignInMethod(ctx, m.db.Read(), user.UserID, user.AuthVersion, AuthenticationMethodPasskey); err != nil {
+		if errors.Is(err, ErrUserNotActive) {
+			return ErrSecuritySessionInvalid
+		}
+		if !errors.Is(err, ErrSignInMethodNotAllowed) {
+			return err
+		}
+		return m.refuseSignInMethod(ctx, user.UserID, draft.SessionID, AuthenticationMethodPasskey, func(tx *sql.Tx) error {
+			currentChallenge, currentDraft, err := m.currentPasskeyAssertionDraft(ctx, tx, challengeToken, sessionToken, origin, ChallengePurposeStepUp, now)
+			if err != nil || currentChallenge.ID != challenge.ID || !samePasskeyAssertionDraft(currentDraft, draft) {
+				return ErrPasskeyAuthenticationInvalid
+			}
+			return consumePasskeyAssertionChallenge(ctx, tx, currentChallenge, challengeToken, now)
+		})
 	}
 	cloneWarning := false
 	retryAt := time.Time{}

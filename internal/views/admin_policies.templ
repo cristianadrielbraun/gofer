@@ -1,0 +1,715 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/radio"
+	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+)
+
+// The Policies section: the named policies in order, and the Default
+// policy, which applies to everyone after them.
+const (
+	AdminPoliciesPath      = "/admin/policies"
+	AdminDefaultPolicyPath = AdminPoliciesPath + "/default"
+)
+
+// The Default policy's tabs, one per category with settings. The first has
+// no address of its own.
+const (
+	AdminPolicyTabSecurity     = ""
+	AdminPolicyTabAccounts       = "accounts"
+	AdminPolicyTabSync           = "sync"
+	AdminPolicyTabComposeDisplay = "compose-display"
+	AdminPolicyTabAdvanced       = "advanced"
+	AdminPolicyTabAppearance     = "appearance"
+	AdminPolicyTabRegional       = "regional"
+	AdminPolicyTabExportImport   = "export-import"
+)
+
+// The settings' dialogs, by what they change.
+const (
+	AdminPolicyDialogTwoFactor  = "two_factor"
+	AdminPolicyDialogOwnProxies = "own_proxies"
+	// AdminPolicyDialogOptions chooses one or more of a setting's options,
+	// such as the ways people can sign in.
+	AdminPolicyDialogOptions = "options"
+	// AdminPolicyRowChoice picks one of a setting's choices in its row, with
+	// a switch or a dropdown. It has no dialog.
+	AdminPolicyRowChoice = "choice"
+)
+
+// adminPolicySettingDialogID is the dialog that changes one setting.
+const adminPolicySettingDialogID = "admin-policy-setting"
+
+// AdminDefaultPolicyTabPath is one of the Default policy's tabs.
+func AdminDefaultPolicyTabPath(tab string) string {
+	if tab == AdminPolicyTabSecurity {
+		return AdminDefaultPolicyPath
+	}
+	return AdminDefaultPolicyPath + "/" + tab
+}
+
+// AdminPolicySettingPath opens the dialog that changes the setting with
+// key, and is where the change is sent.
+func AdminPolicySettingPath(key string) string {
+	return AdminDefaultPolicyPath + "/settings/" + url.PathEscape(key)
+}
+
+// AdminDefaultPolicyData is the Default policy's page: one tab of its
+// settings, and a setting's dialog when one is open.
+type AdminDefaultPolicyData struct {
+	Tab      string
+	Tabs     []AdminPolicyTab
+	Settings []AdminPolicySetting
+	Dialog   *AdminPolicySettingDialog
+	// ListDialog is a list setting's dialog, when one is open.
+	ListDialog *AdminPolicyListDialog
+	// TwoFactorConfirm and SignInMethodsConfirm ask before a change that
+	// newly requires two-factor sign-in of people, or takes a way to sign
+	// in from people who use it.
+	TwoFactorConfirm     *AdminTwoFactorConfirm
+	SignInMethodsConfirm *AdminSignInMethodsConfirm
+	// PolicyImpactConfirm asks before a policy change that takes something
+	// else from people who use it now.
+	PolicyImpactConfirm *AdminPolicyImpactConfirm
+	// Verifying: the verification dialog is open, so no other one opens.
+	Verifying bool
+}
+
+// AdminPolicyTab is one of the page's tabs.
+type AdminPolicyTab struct {
+	Tab   string
+	Label string
+	// Section is the Settings section the tab's settings show in, whose
+	// icon it shares, or "activity" for what only administrators see.
+	Section string
+}
+
+// AdminPolicySetting is one setting's row: what it is, its value, and
+// where the value comes from.
+type AdminPolicySetting struct {
+	Key   string
+	Label string
+	// Help says in a line what it is; Detail, when there's more to know,
+	// shows in a tooltip after it.
+	Help   string
+	Detail string
+	Value  string
+	// Source says where the value comes from: the built-in default, the
+	// Default policy, or a policy assigned to the person; SourceHref leads
+	// to that policy.
+	Source     string
+	SourceHref string
+	Enforced   bool
+	// Locked: the policy locks a preference, so people can't change it.
+	Locked bool
+	// Changed says when it was last changed, and by whom, when known.
+	Changed string
+	// Note is something to know about the value now, linking to Href when
+	// it has one.
+	Note     string
+	NoteHref string
+	// Control changes it in the row. Without one, EditPath opens the
+	// dialog that changes it; a row with neither only shows the value.
+	Control  AdminPolicyControl
+	EditPath string
+	// Reset, when the setting is set, takes it back: to the built-in
+	// default on the Default policy, or to "Not set" on a named one.
+	Reset *AdminPolicyReset
+	// Lock, for a preference the policy sets, locks or unlocks it.
+	Lock *AdminPolicyLock
+}
+
+// AdminPolicyLock locks a preference at the value it has, so people can't
+// change it for themselves, or unlocks it when Locked. It posts Value,
+// with locked unless it unlocks, to Action.
+type AdminPolicyLock struct {
+	Action    string
+	CSRFToken string
+	Version   int64
+	Value     string
+	Locked    bool
+}
+
+// AdminPolicyReset takes a setting back to what it is when it isn't set.
+// It posts reset (with Value and Op, the way the setting's own form leaves
+// it unset) to Action. A reset with consequences instead opens the
+// setting's dialog at Href, to say what it will do. Tooltip names the
+// action.
+type AdminPolicyReset struct {
+	Action    string
+	CSRFToken string
+	Version   int64
+	Value     string
+	Op        string
+	Href      string
+	Tooltip   string
+}
+
+// The controls a setting can have in its row.
+const (
+	// AdminPolicyControlSwitch turns a setting that allows something on
+	// or off.
+	AdminPolicyControlSwitch = "switch"
+	// AdminPolicyControlSelect picks one of a setting's choices.
+	AdminPolicyControlSelect = "select"
+)
+
+// AdminPolicyControl changes a setting in its row, as soon as it's changed:
+// it posts value (and the policy's Version, when it has one) to Action.
+// A switch is On or off; a select has Current chosen among Choices.
+// Changing it to one of ConfirmValues, a change with consequences, opens
+// the setting's dialog at ConfirmPath instead, to say what it will do.
+type AdminPolicyControl struct {
+	Kind          string
+	Action        string
+	CSRFToken     string
+	Version       int64
+	On            bool
+	Current       string
+	Choices       []AdminPolicyChoice
+	ConfirmValues []string
+	ConfirmPath   string
+	// Locked keeps a preference locked when it's changed in the row.
+	Locked bool
+}
+
+// value is the control's current value as it's sent.
+func (c AdminPolicyControl) value() string {
+	if c.Kind == AdminPolicyControlSwitch {
+		return strconv.FormatBool(c.On)
+	}
+	return c.Current
+}
+
+// label is the name of the control's current value.
+func (c AdminPolicyControl) label() string {
+	for _, choice := range c.Choices {
+		if choice.Value == c.Current {
+			return choice.Label
+		}
+	}
+	return ""
+}
+
+// AdminPolicySettingDialog changes one setting, saying what the change
+// will do first.
+type AdminPolicySettingDialog struct {
+	Kind      string
+	Key       string
+	Title     string
+	Help      string
+	Action    string
+	CSRFToken string
+	// Two-factor sign-in: who it's required of now, and what requiring it
+	// of everyone does (the people without an app, the sessions it ends).
+	TwoFactor AdminSignInData
+	// People's own proxies: allowed now, and how many there are.
+	OwnProxiesAllowed bool
+	OwnProxyPeople    int
+	OwnProxies        int
+	// Options, for a setting chosen with checkboxes, are each option offered
+	// and whether the policy allows it; OptionsError is why the last choice
+	// was refused, and OptionsNote a note under them. Version is the
+	// policy's version as it was loaded.
+	Options      []AdminPolicyOption
+	OptionsError string
+	OptionsNote  string
+	Version      int64
+}
+
+// AdminSignInData is what the two-factor dialog says about requiring it of
+// everyone.
+type AdminSignInData struct {
+	// Everyone: two-factor sign-in is required of everyone now.
+	Everyone bool
+	// WithoutApp names the first people without an authenticator app;
+	// WithoutAppTotal counts them all.
+	WithoutApp      []AdminSignInPerson
+	WithoutAppTotal int
+	// SessionsToEnd counts the working sessions that didn't use the app,
+	// which requiring it of everyone ends.
+	SessionsToEnd int
+}
+
+// AdminSignInPerson is someone the preview names.
+type AdminSignInPerson struct {
+	ID       string
+	Username string
+}
+
+func (person AdminSignInPerson) path() string {
+	return AdminUserPagePath(url.PathEscape(person.ID), AdminUserTabSignIn, "")
+}
+
+templ AdminDefaultPolicyPage(data AdminDefaultPolicyData, verification ...AdminSecurityVerificationData) {
+	<div
+		class="flex-1 flex flex-col min-w-0 overflow-hidden"
+		data-admin-default-policy
+		if adminSecurityVerificationValue(verification).Required {
+			hx-headers={ adminVerificationOnPageHeaders }
+		}
+	>
+		<div class="flex-1 overflow-y-auto">
+			<div class="max-w-5xl px-6 py-8 lg:px-8 lg:py-10">
+				<a href={ templ.SafeURL(AdminPoliciesPath) } class="mb-4 inline-flex items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground" data-admin-policy-back>
+					@icon.ArrowLeft(icon.Props{Class: "size-4"})
+					{ i18n.T(ctx, "admin.nav.policies") }
+				</a>
+				@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.policies.default_name"), Description: i18n.T(ctx, "admin.policies.default_description")})
+				@adminPolicySections(i18n.T(ctx, "admin.policies.tabs"), data.Tabs, data.Tab, AdminDefaultPolicyTabPath) {
+					@adminSection(adminSectionProps{ID: "admin-policy-settings-heading", Title: adminPolicyTabLabel(data), Class: "mt-0", TitleHidden: true}) {
+						<ul class="divide-y divide-border">
+							for _, setting := range data.Settings {
+								@adminPolicySettingRow(setting)
+							}
+						</ul>
+					}
+				}
+				if data.Dialog != nil {
+					@adminPolicySettingDialog(*data.Dialog, data.Verifying)
+				}
+				if data.ListDialog != nil {
+					@adminPolicyListDialog(*data.ListDialog, data.Verifying)
+				}
+				if data.TwoFactorConfirm != nil {
+					@AdminTwoFactorConfirmDialog(*data.TwoFactorConfirm)
+				}
+				if data.SignInMethodsConfirm != nil {
+					@AdminSignInMethodsConfirmDialog(*data.SignInMethodsConfirm)
+				}
+				if data.PolicyImpactConfirm != nil {
+					@AdminPolicyImpactConfirmDialog(*data.PolicyImpactConfirm)
+				}
+			</div>
+		</div>
+	</div>
+	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
+}
+
+// adminPolicySections lays out a policy's settings: its areas down the side,
+// named and drawn like the Settings sections people see them in, and the
+// chosen area's settings beside them. On phones the areas run across the
+// top and scroll sideways.
+templ adminPolicySections(label string, sections []AdminPolicyTab, current string, href func(string) string) {
+	<div class="mt-6 flex flex-col gap-4 md:flex-row md:items-start md:gap-6" data-admin-policy-sections>
+		<nav class="-mx-1 flex shrink-0 gap-1 overflow-x-auto px-1 pb-1 md:mx-0 md:w-52 md:flex-col md:overflow-visible md:px-0 md:pb-0" aria-label={ label }>
+			for _, section := range sections {
+				<a
+					href={ templ.SafeURL(href(section.Tab)) }
+					if section.Tab == current {
+						aria-current="page"
+					}
+					class="flex shrink-0 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-muted aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+					data-admin-policy-section={ section.Section }
+				>
+					<span class="flex size-5 shrink-0 items-center justify-center">
+						@adminPolicySectionIcon(section.Section)
+					</span>
+					<span class="truncate">{ section.Label }</span>
+				</a>
+			}
+		</nav>
+		<div class="min-w-0 flex-1">
+			{ children... }
+		</div>
+	</div>
+}
+
+// adminPolicySectionIcon is the icon of the Settings section an area of a
+// policy matches, so the two look alike.
+templ adminPolicySectionIcon(section string) {
+	if section == "activity" {
+		@icon.History(icon.Props{Class: "size-4"})
+	} else {
+		@SettingsSidebarItemIcon(section)
+	}
+}
+
+func adminPolicyTabLabel(data AdminDefaultPolicyData) string {
+	for _, tab := range data.Tabs {
+		if tab.Tab == data.Tab {
+			return tab.Label
+		}
+	}
+	return ""
+}
+
+// adminPolicySettingRow is a setting like a row of Settings: what it is on
+// the left, in a line with a tooltip for more, and on the right its value,
+// changed in place when it can be, and where the value comes from.
+templ adminPolicySettingRow(setting AdminPolicySetting) {
+	<li class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6" data-admin-policy-setting={ setting.Key }>
+		<div class="min-w-0">
+			<p class="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+				<span id={ "admin-policy-label-" + adminPolicyFieldID(setting.Key) }>{ setting.Label }</span>
+				if setting.Enforced {
+					@adminTag(adminToneWarning) {
+						{ i18n.T(ctx, "admin.policies.enforced") }
+					}
+				}
+				if setting.Locked {
+					@adminTag(adminToneWarning) {
+						{ i18n.T(ctx, "admin.policies.locked") }
+					}
+				}
+			</p>
+			// A div, not a p: the tooltip's wrapper is a div, which would end
+			// a paragraph early and put the ⓘ on a line of its own.
+			<div class="mt-1 text-xs leading-relaxed text-muted-foreground">
+				{ setting.Help }
+				if setting.Detail != "" {
+					@adminPolicyDetail(setting.Detail)
+				}
+			</div>
+			if setting.Note != "" {
+				<p class="mt-1.5 text-xs text-muted-foreground">
+					if setting.NoteHref != "" {
+						<a href={ templ.SafeURL(setting.NoteHref) } class="text-primary underline-offset-4 hover:underline">{ setting.Note }</a>
+					} else {
+						{ setting.Note }
+					}
+				</p>
+			}
+			if setting.Changed != "" {
+				<p class="mt-1 text-xs text-muted-foreground">{ setting.Changed }</p>
+			}
+		</div>
+		<div class="flex w-full shrink-0 flex-col gap-1.5 sm:w-auto sm:items-end">
+			<div class="flex w-full items-center gap-1.5 sm:w-auto sm:justify-end">
+				switch setting.Control.Kind {
+					case AdminPolicyControlSwitch:
+						@adminPolicySwitch(setting)
+					case AdminPolicyControlSelect:
+						@adminPolicySelect(setting)
+					default:
+						<span class="min-w-0 flex-1 text-sm font-medium text-foreground sm:mr-1.5 sm:flex-none sm:text-right" data-admin-policy-value>{ setting.Value }</span>
+						if setting.EditPath != "" {
+							@adminPolicyIconAction(i18n.T(ctx, "admin.policies.change"), i18n.T(ctx, "admin.policies.change_setting", "setting", setting.Label)) {
+								@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeIcon, Href: setting.EditPath, Class: "size-9 shrink-0", Attributes: templ.Attributes{"data-admin-policy-edit": setting.Key, "aria-label": i18n.T(ctx, "admin.policies.change_setting", "setting", setting.Label)}}) {
+									@icon.Pencil(icon.Props{Class: "size-4"})
+								}
+							}
+						}
+				}
+				if setting.Lock != nil {
+					@adminPolicyLock(setting)
+				}
+				if setting.Reset != nil {
+					@adminPolicyReset(setting)
+				}
+			</div>
+			if setting.SourceHref != "" {
+				<a href={ templ.SafeURL(setting.SourceHref) } class="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline sm:text-right" data-admin-policy-source>{ setting.Source }</a>
+			} else if setting.Source != "" {
+				<span class="text-xs text-muted-foreground sm:text-right" data-admin-policy-source>{ setting.Source }</span>
+			}
+		</div>
+	</li>
+}
+
+// adminPolicyDetail is the ⓘ after a setting's description that shows the
+// rest of what to know about it.
+templ adminPolicyDetail(detail string) {
+	@tooltip.Tooltip() {
+		@tooltip.Trigger() {
+			<button type="button" class="ml-0.5 inline-flex size-4 translate-y-0.5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={ detail } data-admin-policy-detail>
+				@icon.Info(icon.Props{Class: "size-3.5"})
+			</button>
+		}
+		@tooltip.Content(tooltip.ContentProps{Class: "max-w-xs text-left leading-relaxed", Position: tooltip.PositionTop, ShowArrow: true}) {
+			{ detail }
+		}
+	}
+}
+
+// adminPolicyIconAction is an icon button in a setting's row, with a
+// tooltip that says what it does.
+templ adminPolicyIconAction(tip, label string) {
+	@tooltip.Tooltip() {
+		@tooltip.Trigger() {
+			{ children... }
+		}
+		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
+			{ tip }
+		}
+	}
+}
+
+// adminPolicyReset takes a set setting back to what it is unset.
+templ adminPolicyReset(setting AdminPolicySetting) {
+	{{ reset := setting.Reset }}
+	{{ label := i18n.T(ctx, "admin.policies.reset_setting", "setting", setting.Label) }}
+	if reset.Href != "" {
+		@adminPolicyIconAction(reset.Tooltip, label) {
+			@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeIcon, Href: reset.Href, Class: "size-8 shrink-0", Attributes: templ.Attributes{"data-admin-policy-reset": setting.Key, "aria-label": label}}) {
+				@icon.Undo2(icon.Props{Class: "size-4"})
+			}
+		}
+	} else {
+		<form method="post" action={ templ.SafeURL(reset.Action) } class="shrink-0" data-step-up data-admin-policy-reset-form={ setting.Key }>
+			<input type="hidden" name="_csrf" value={ reset.CSRFToken }/>
+			<input type="hidden" name="reset" value="1"/>
+			<input type="hidden" name="value" value={ reset.Value }/>
+			if reset.Op != "" {
+				<input type="hidden" name="op" value={ reset.Op }/>
+			}
+			if reset.Version > 0 {
+				<input type="hidden" name="version" value={ strconv.FormatInt(reset.Version, 10) }/>
+			}
+			@adminPolicyIconAction(reset.Tooltip, label) {
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantGhost, Size: button.SizeIcon, Class: "size-8", Attributes: templ.Attributes{"data-admin-policy-reset": setting.Key, "aria-label": label}}) {
+					@icon.Undo2(icon.Props{Class: "size-4"})
+				}
+			}
+		</form>
+	}
+}
+
+// adminPolicyLock locks a preference at its value, or unlocks it, as soon
+// as it's pressed. A closed padlock is a locked preference.
+templ adminPolicyLock(setting AdminPolicySetting) {
+	{{ lock := setting.Lock }}
+	<form method="post" action={ templ.SafeURL(lock.Action) } class="shrink-0" data-step-up data-admin-policy-lock-form={ setting.Key }>
+		<input type="hidden" name="_csrf" value={ lock.CSRFToken }/>
+		<input type="hidden" name="value" value={ lock.Value }/>
+		if lock.Version > 0 {
+			<input type="hidden" name="version" value={ strconv.FormatInt(lock.Version, 10) }/>
+		}
+		if lock.Locked {
+			@adminPolicyIconAction(i18n.T(ctx, "admin.policies.unlock_tooltip"), i18n.T(ctx, "admin.policies.unlock_setting", "setting", setting.Label)) {
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantGhost, Size: button.SizeIcon, Class: "size-8", Attributes: templ.Attributes{"data-admin-policy-lock": "locked", "aria-label": i18n.T(ctx, "admin.policies.unlock_setting", "setting", setting.Label), "aria-pressed": "true"}}) {
+					@icon.Lock(icon.Props{Class: "size-4"})
+				}
+			}
+		} else {
+			<input type="hidden" name="locked" value="1"/>
+			@adminPolicyIconAction(i18n.T(ctx, "admin.policies.lock_tooltip"), i18n.T(ctx, "admin.policies.lock_setting", "setting", setting.Label)) {
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantGhost, Size: button.SizeIcon, Class: "size-8", Attributes: templ.Attributes{"data-admin-policy-lock": "unlocked", "aria-label": i18n.T(ctx, "admin.policies.lock_setting", "setting", setting.Label), "aria-pressed": "false"}}) {
+					@icon.LockOpen(icon.Props{Class: "size-4"})
+				}
+			}
+		}
+	</form>
+}
+
+// adminPolicyFieldID is a setting's key made safe for an element's id.
+func adminPolicyFieldID(key string) string {
+	return strings.NewReplacer(".", "-", "_", "-").Replace(key)
+}
+
+// adminPolicyInlineForm sends a row's control as soon as it changes
+// (admin.js), verifying first when the session must.
+templ adminPolicyInlineForm(setting AdminPolicySetting) {
+	<form
+		method="post"
+		action={ templ.SafeURL(setting.Control.Action) }
+		class="min-w-0 flex-1 sm:flex-none"
+		data-step-up
+		data-admin-policy-inline={ setting.Key }
+		data-admin-policy-current={ setting.Control.value() }
+		if len(setting.Control.ConfirmValues) > 0 {
+			data-admin-policy-confirm={ strings.Join(setting.Control.ConfirmValues, " ") }
+			data-admin-policy-confirm-path={ setting.Control.ConfirmPath }
+		}
+	>
+		<input type="hidden" name="_csrf" value={ setting.Control.CSRFToken }/>
+		if setting.Control.Version > 0 {
+			<input type="hidden" name="version" value={ strconv.FormatInt(setting.Control.Version, 10) }/>
+		}
+		if setting.Control.Locked {
+			<input type="hidden" name="locked" value="1"/>
+		}
+		{ children... }
+	</form>
+}
+
+templ adminPolicySwitch(setting AdminPolicySetting) {
+	@adminPolicyInlineForm(setting) {
+		<input type="hidden" name="value" value={ strconv.FormatBool(setting.Control.On) } data-admin-policy-switch-value/>
+		<div class="flex items-center gap-3 sm:justify-end">
+			<span class="text-sm font-medium text-foreground" data-admin-policy-value>{ setting.Value }</span>
+			@switchcomp.Switch(switchcomp.Props{
+				ID:      "admin-policy-" + adminPolicyFieldID(setting.Key),
+				Checked: setting.Control.On,
+				Attributes: templ.Attributes{
+					"aria-labelledby":         "admin-policy-label-" + adminPolicyFieldID(setting.Key),
+					"data-admin-policy-switch": "",
+				},
+			})
+		</div>
+	}
+}
+
+templ adminPolicySelect(setting AdminPolicySetting) {
+	@adminPolicyInlineForm(setting) {
+		// The dropdown is as wide as its longest choice, in the reader's
+		// language, between a minimum that keeps short ones in line and a
+		// maximum that leaves room for the description. On phones it takes
+		// the row's width.
+		<div class="w-full sm:w-auto sm:min-w-40 sm:max-w-80">
+			@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
+				@selectbox.Trigger(selectbox.TriggerProps{
+					Name: "value", Class: "bg-background", DisableClear: true, Required: true,
+					Attributes: templ.Attributes{"value": setting.Control.Current, "data-admin-policy-select": ""},
+				}) {
+					// Every choice's name sits unseen in the same cell as the
+					// value shown, so the cell takes the longest one's width.
+					<span class="grid min-w-0 flex-1 grid-cols-[minmax(0,max-content)] overflow-hidden text-left">
+						@selectbox.Value(selectbox.ValueProps{Class: "col-start-1 row-start-1", Attributes: templ.Attributes{"data-admin-policy-value": ""}}) {
+							{ setting.Control.label() }
+						}
+						for _, choice := range setting.Control.Choices {
+							<span class="invisible col-start-1 row-start-1 h-0 whitespace-nowrap" aria-hidden="true">{ choice.Label }</span>
+						}
+					</span>
+				}
+				@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+					for _, choice := range setting.Control.Choices {
+						@selectbox.Item(selectbox.ItemProps{Value: choice.Value, Selected: choice.Value == setting.Control.Current}) {
+							{ choice.Label }
+						}
+					}
+				}
+			}
+		</div>
+	}
+}
+
+// adminPolicySettingDialog changes one setting. It opens even when the
+// session must verify again: sending the change asks for that first. Only
+// while verification is open does it wait.
+templ adminPolicySettingDialog(d AdminPolicySettingDialog, verifying bool) {
+	@dialog.Dialog(dialog.Props{ID: adminPolicySettingDialogID, Open: !verifying}) {
+		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto"}) {
+			// The header takes focus when the dialog opens, so no choice shows
+			// a focus ring before anyone has used the keyboard; Tab moves on
+			// to the choices.
+			@dialog.Header(dialog.HeaderProps{Class: "outline-none", Attributes: templ.Attributes{"tabindex": "-1", "autofocus": true}}) {
+				@dialog.Title() {
+					{ d.Title }
+				}
+				@dialog.Description() {
+					{ d.Help }
+				}
+			}
+			<form method="post" action={ templ.SafeURL(d.Action) } class="space-y-4" data-step-up data-admin-policy-form={ d.Key }>
+				<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
+				switch d.Kind {
+					case AdminPolicyDialogTwoFactor:
+						@adminPolicyTwoFactor(d.TwoFactor)
+					case AdminPolicyDialogOwnProxies:
+						@adminPolicyOwnProxies(d)
+					case AdminPolicyDialogOptions:
+						<input type="hidden" name="version" value={ strconv.FormatInt(d.Version, 10) }/>
+						<fieldset>
+							<legend class="sr-only">{ d.Title }</legend>
+							@adminPolicyOptionList(d.Options, d.OptionsError, d.OptionsNote)
+						</fieldset>
+				}
+				@dialog.Footer() {
+					@dialog.Close(dialog.CloseProps{For: adminPolicySettingDialogID}) {
+						@button.Button(button.Props{Variant: button.VariantOutline}) {
+							{ i18n.T(ctx, "common.cancel") }
+						}
+					}
+					@adminPolicySubmit(d)
+				}
+			</form>
+		}
+	}
+}
+
+templ adminPolicySubmit(d AdminPolicySettingDialog) {
+	switch {
+		case d.Kind == AdminPolicyDialogTwoFactor && d.TwoFactor.Everyone:
+			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive, Attributes: templ.Attributes{"name": "value", "value": "false"}}) {
+				{ i18n.T(ctx, "admin.sign_in.two_factor.administrators_only") }
+			}
+		case d.Kind == AdminPolicyDialogTwoFactor:
+			@button.Button(button.Props{Type: button.TypeSubmit, Attributes: templ.Attributes{"name": "value", "value": "true"}}) {
+				{ i18n.T(ctx, "admin.sign_in.two_factor.require_everyone") }
+			}
+		default:
+			@button.Button(button.Props{Type: button.TypeSubmit}) {
+				{ i18n.T(ctx, "common.save") }
+			}
+	}
+}
+
+// adminPolicyTwoFactor says what changing who needs two-factor sign-in
+// does: who still has to set up the app, and the sessions it ends.
+templ adminPolicyTwoFactor(data AdminSignInData) {
+	<div class="space-y-3 text-sm" data-admin-two-factor-preview>
+		if data.Everyone {
+			<p class="text-foreground">{ i18n.T(ctx, "admin.sign_in.two_factor.off_detail") }</p>
+		} else {
+			<p class="text-foreground">{ i18n.T(ctx, "admin.sign_in.two_factor.on_detail") }</p>
+			@adminTwoFactorWithoutApp(data)
+			<p class="text-foreground" data-admin-two-factor-sessions={ i18n.Number(ctx, data.SessionsToEnd) }>
+				if data.SessionsToEnd == 0 {
+					{ i18n.T(ctx, "admin.sign_in.two_factor.preview_no_sessions") }
+				} else {
+					{ i18n.N(ctx, "admin.sign_in.two_factor.preview_sessions", data.SessionsToEnd, "count", i18n.Number(ctx, data.SessionsToEnd)) }
+				}
+			</p>
+			<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.sign_in.two_factor.preview_passkey_note") }</p>
+		}
+	</div>
+}
+
+// adminPolicyOwnProxies allows people's own proxies or stops them, saying
+// how many there are.
+templ adminPolicyOwnProxies(d AdminPolicySettingDialog) {
+	<fieldset class="space-y-2" data-admin-policy-own-proxies>
+		<legend class="sr-only">{ d.Title }</legend>
+		@adminPolicyChoice("admin-policy-own-proxies-on", "true", i18n.T(ctx, "admin.policies.own_proxies.on"), i18n.T(ctx, "admin.proxies.policy_on_detail"), d.OwnProxiesAllowed)
+		@adminPolicyChoice("admin-policy-own-proxies-off", "false", i18n.T(ctx, "admin.policies.own_proxies.off"), i18n.T(ctx, "admin.proxies.policy_off_detail"), !d.OwnProxiesAllowed)
+	</fieldset>
+	<p class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground" data-admin-policy-own-proxies-count>
+		if d.OwnProxies == 0 {
+			{ i18n.T(ctx, "admin.policies.own_proxies.none") }
+		} else {
+			{ i18n.N(ctx, "admin.policies.own_proxies.count", d.OwnProxies, "count", i18n.Number(ctx, d.OwnProxies)) }
+		}
+	</p>
+}
+
+templ adminPolicyChoice(id, value, title, detail string, checked bool) {
+	<label for={ id } class="flex cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2.5 hover:bg-accent/35">
+		@radio.Radio(radio.Props{ID: id, Name: "value", Value: value, Checked: checked, Class: "mt-0.5 shrink-0"})
+		<span class="min-w-0 text-sm">
+			<span class="block font-semibold text-foreground">{ title }</span>
+			if detail != "" {
+				<span class="mt-0.5 block text-xs text-muted-foreground">{ detail }</span>
+			}
+		</span>
+	</label>
+}
+
+// adminTwoFactorWithoutApp says who has no authenticator app yet, naming
+// the first few, or that everyone has one.
+templ adminTwoFactorWithoutApp(data AdminSignInData) {
+	if data.WithoutAppTotal == 0 {
+		<p class="text-foreground">{ i18n.T(ctx, "admin.sign_in.two_factor.preview_all_ready") }</p>
+	} else {
+		<p class="text-foreground">{ i18n.N(ctx, "admin.sign_in.two_factor.preview_without_app", data.WithoutAppTotal, "count", i18n.Number(ctx, data.WithoutAppTotal)) }</p>
+		<ul class="flex flex-wrap gap-x-3 gap-y-1">
+			for _, person := range data.WithoutApp {
+				<li><a href={ templ.URL(person.path()) } class="text-primary underline-offset-4 hover:underline">{ person.Username }</a></li>
+			}
+			if data.WithoutAppTotal > len(data.WithoutApp) {
+				<li class="text-muted-foreground">{ i18n.N(ctx, "admin.sign_in.two_factor.preview_more", data.WithoutAppTotal-len(data.WithoutApp), "count", i18n.Number(ctx, data.WithoutAppTotal-len(data.WithoutApp))) }</li>
+			}
+		</ul>
+	}
+}

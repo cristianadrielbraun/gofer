@@ -1097,6 +1097,8 @@ var GoferSettings;
           serverSettings = JSON.parse(bodySettings);
         } catch (_) {}
         readCache();
+        // Which preferences are locked is only ever the server's word.
+        delete _cache.locked_preferences;
         _cache = Object.assign({}, _cache, serverSettings);
         if (!_cache.timezone || _cache.timezone === "local") {
           _cache.timezone = browserTimezone();
@@ -1179,6 +1181,9 @@ var GoferSettings;
     },
 
     set: function (key, value) {
+      // A preference the person's policies lock stays as it is, whatever
+      // part of the page tries to change it.
+      if ((_cache.locked_preferences || "").split(",").indexOf(key) >= 0) return;
       if (key === "mail_calendar_sidebar_enabled") {
         var updates = {};
         updates[key] = value;
