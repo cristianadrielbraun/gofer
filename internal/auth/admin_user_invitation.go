@@ -58,6 +58,11 @@ type CreateAdministratorUserInvitationOptions struct {
 	// administrator limited to some groups must name one of them.
 	GroupID  string
 	Lifetime time.Duration
+	// Role, for an administrator, is their role, Super administrator when
+	// empty, over the people in RoleGroupIDs, or everyone when there are
+	// none.
+	Role         authz.Role
+	RoleGroupIDs []string
 }
 
 type AdministratorUserInvitation struct {
@@ -228,6 +233,17 @@ func (m *Manager) CreateAdministratorInvitation(ctx context.Context, options Cre
 		if err := insertUserInvitation(ctx, tx, invitation); err != nil {
 			return err
 		}
+		role := options.Role
+		if role == "" {
+			role = authz.RoleSuperAdmin
+		}
+		if err := setAdministratorRoleTx(ctx, tx, invitation.result.User.ID, role, options.RoleGroupIDs, actorUserID, now); err != nil {
+			return err
+		}
+		assigned, err := readAdministratorRole(ctx, tx, invitation.result.User.ID)
+		if err != nil {
+			return err
+		}
 		metadata, err := enrollmentTokenEventJSON(invitation.result.Token.ID, invitation.result.Token.Purpose, 0)
 		if err != nil {
 			return err
@@ -249,7 +265,8 @@ func (m *Manager) CreateAdministratorInvitation(ctx context.Context, options Cre
 				"name":     {To: invitation.result.Name},
 				"username": {To: invitation.result.User.Username},
 				"status":   {To: UserStatusPending},
-				"role":     {To: "administrator"},
+				"role":     {To: string(assigned.Role)},
+				"groups":   {To: groupNames(assigned.Groups)},
 			},
 			Metadata:      map[string]any{"invitation_expires_at": invitation.result.Token.ExpiresAt.UTC()},
 			CorrelationID: eventID,

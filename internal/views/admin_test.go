@@ -290,7 +290,7 @@ func TestAdminUsersPageAsksForVerificationWhenAChangeIsSent(t *testing.T) {
 		`data-tui-dialog-open="false"`, `action="/settings/security/step-up"`,
 		// Fetched dialogs don't bring a second verification to this page.
 		`hx-headers="{&#34;Gofer-Verification-On-Page&#34;:&#34;true&#34;}"`,
-		`action="/admin/users/invitations" class="space-y-4" data-step-up`,
+		`action="/admin/users/invitations" class="flex min-h-0 flex-1 flex-col" data-step-up`,
 	)
 	for _, unwanted := range []string{"Recent administrator verification required", "Verify now"} {
 		if strings.Contains(html, unwanted) {

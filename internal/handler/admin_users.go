@@ -55,6 +55,10 @@ func adminUserSignOutPath(userID string) string {
 	return "/admin/users/" + url.PathEscape(userID) + "/sign-out"
 }
 
+func adminUserRolePath(userID string) string {
+	return "/admin/users/" + url.PathEscape(userID) + "/role"
+}
+
 // adminUserActionDialogRoutes are the addresses of the Users page's actions.
 // Each shows its action's dialog (GET) and is where that dialog's form posts.
 var adminUserActionDialogRoutes = []struct {
@@ -69,6 +73,7 @@ var adminUserActionDialogRoutes = []struct {
 	{"/admin/users/{userID}/require-password-change", views.AdminUserActionRequiredChange},
 	{"/admin/users/{userID}/delete", views.AdminUserActionDeletion},
 	{"/admin/users/{userID}/sign-out", views.AdminUserActionSignOut},
+	{"/admin/users/{userID}/role", views.AdminUserActionRole},
 }
 
 // adminUserActionAddress reports whether path is one of those addresses, with
@@ -170,6 +175,9 @@ func adminUsersViewData(users []auth.AdministratorUserSummary, currentUserID str
 		}
 		if actions.SignOut {
 			view.SignOutPath = adminUserSignOutPath(user.ID)
+		}
+		if actions.ChangeRole {
+			view.RolePath = adminUserRolePath(user.ID)
 		}
 		if user.IsAdmin {
 			view.Role = "management_admin"
@@ -291,6 +299,15 @@ func (h *Handler) handleAdminUserActionDialog(action views.AdminUserAction) http
 			CSRFToken:      auth.CSRFToken(r.Context(), http.MethodPost, user.Path(action)),
 			ProviderSignIn: h.auth.HasGoogleLogin() || h.auth.HasMicrosoftLogin() || h.auth.HasOIDCLogin(),
 		}
+		if action == views.AdminUserActionRole {
+			roles, groups, err := h.adminRolesAndGroups(r.Context())
+			if err != nil {
+				log.Printf("load administrator roles: %v", err)
+				http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_administrator_users"), http.StatusInternalServerError)
+				return
+			}
+			dialog.Role, dialog.Groups = roles[user.ID], groups
+		}
 		// A session that must verify again is asked when the change is sent
 		// (admin.js). A page drawn while the session was fresh has nothing to
 		// ask with, so the dialog brings the verification along.
@@ -382,7 +399,12 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 		invitation, err = h.adminService().InviteUser(r.Context(), actor, form.Name, form.Username, form.Group)
 	case "administrator":
 		form.Administrator = true
-		invitation, err = h.adminService().InviteAdministrator(r.Context(), actor, form.Name, form.Username)
+		role, groupIDs := adminRoleFromForm(r)
+		form.AdminRole = views.AdminRoleData{Role: string(role)}
+		for _, id := range groupIDs {
+			form.AdminRole.Groups = append(form.AdminRole.Groups, views.AdminGroupRef{ID: id})
+		}
+		invitation, err = h.adminService().InviteAdministrator(r.Context(), actor, form.Name, form.Username, role, groupIDs)
 	default:
 		h.renderAdminUsers(w, r, http.StatusBadRequest, form, nil, i18n.T(r.Context(), "auth.admin.users.invitation_form_invalid"))
 		return
@@ -390,7 +412,7 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 	if err != nil {
 		// A group outside the administrator's reach is one they can't
 		// choose, the same as none.
-		if errors.Is(err, auth.ErrInvitationGroupRequired) || errors.Is(err, directory.ErrNotFound) {
+		if !form.Administrator && (errors.Is(err, auth.ErrInvitationGroupRequired) || errors.Is(err, directory.ErrNotFound)) {
 			form.FieldErrors = map[string]string{"group": i18n.T(r.Context(), "admin.invite.group_required")}
 			h.renderAdminUsers(w, r, http.StatusBadRequest, form, nil, i18n.T(r.Context(), "auth.admin.users.invitation_fix"))
 			return
@@ -403,6 +425,10 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 				return
 			}
 			h.renderAdminUsers(w, r, http.StatusBadRequest, form, nil, i18n.T(r.Context(), "auth.admin.users.invitation_fix"))
+			return
+		}
+		if form.Administrator && (admin.CodeOf(err) == admin.CodeInvalid || errors.Is(err, directory.ErrNotFound)) {
+			h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusBadRequest, form: form, pageError: i18n.T(r.Context(), "auth.admin.administrators.role_invalid")})
 			return
 		}
 		if form.Administrator && errors.Is(err, auth.ErrRecentStepUpRequired) {

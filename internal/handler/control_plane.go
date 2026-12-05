@@ -143,6 +143,7 @@ func (h *Handler) registerConsoleRoutes(adminRoute adminRouteFunc) {
 	adminRoute("POST /admin/users/{userID}/require-password-change", authz.UsersCredentials, h.handleRequireUserPasswordChange)
 	adminRoute("POST /admin/users/{userID}/delete", authz.UsersDelete, h.handleDeleteAdminUser)
 	adminRoute("POST /admin/users/{userID}/sign-out", authz.UsersAccess, h.handleSignOutAdminUser)
+	adminRoute("POST /admin/users/{userID}/role", authz.AdminsManage, h.handleSetAdministratorRole)
 	// Each change to many people has an address of its own: a pattern with
 	// the change as a wildcard would overlap /admin/users/{userID}/….
 	for _, action := range admin.BulkActions {

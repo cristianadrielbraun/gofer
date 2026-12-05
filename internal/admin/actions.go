@@ -22,6 +22,9 @@ type UserActions struct {
 	ManageInvitation bool
 	// SignOut ends every session they have.
 	SignOut bool
+	// ChangeRole changes another administrator's role, pending ones
+	// included.
+	ChangeRole bool
 }
 
 // ActionsFor says which changes the administrator actorUserID may start on
@@ -37,6 +40,7 @@ func ActionsFor(actorUserID string, user auth.AdministratorUserSummary, policy a
 		Delete:               webmail && !self && !user.DeletionProtected && user.Status == auth.UserStatusDisabled,
 		ManageInvitation:     user.InvitationActionReference != "",
 		SignOut:              user.Status == auth.UserStatusActive && !self && !user.DeletionPending,
+		ChangeRole:           administrator && !self && !user.DeletionPending,
 	}
 	actions.RequirePasswordChange = webmail && actions.IssueCredentialReset && user.HasPassword
 	switch {

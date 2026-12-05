@@ -2,8 +2,10 @@ package views
 
 import (
 	"context"
+	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/authz"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
 type adminRoleKey struct{}
@@ -46,6 +48,8 @@ func AdminUserActionPermission(action AdminUserAction) authz.Permission {
 		return authz.UsersDelete
 	case AdminUserActionInvitationRevoke, AdminUserActionInvitationRotate:
 		return authz.UsersInvite
+	case AdminUserActionRole:
+		return authz.AdminsManage
 	default:
 		return authz.UsersAccess
 	}
@@ -58,4 +62,48 @@ func (user AdminUserData) PathFor(ctx context.Context, action AdminUserAction) s
 		return ""
 	}
 	return user.Path(action)
+}
+
+// AdminRoleData is an administrator's role, by its key, and the groups it's
+// limited to; none means everyone.
+type AdminRoleData struct {
+	Role   string
+	Groups []AdminGroupRef
+}
+
+// adminRoleName is a role's name as people see it.
+func adminRoleName(ctx context.Context, role string) string {
+	return i18n.T(ctx, "admin.role."+role)
+}
+
+// adminRoleScopable reports whether role can be limited to some groups.
+func adminRoleScopable(role string) bool {
+	return authz.RoleScopable(authz.Role(role))
+}
+
+// adminRoleGroupIDs are the IDs of role's groups.
+func adminRoleGroupIDs(role AdminRoleData) []string {
+	ids := make([]string, len(role.Groups))
+	for i, group := range role.Groups {
+		ids[i] = group.ID
+	}
+	return ids
+}
+
+// adminRoleGroupNames are role's groups by name, separated for reading.
+func adminRoleGroupNames(role AdminRoleData) string {
+	names := make([]string, len(role.Groups))
+	for i, group := range role.Groups {
+		names[i] = group.Name
+	}
+	return strings.Join(names, ", ")
+}
+
+// adminRoleWhose says whose people role covers: everyone, or the people in
+// its groups.
+func adminRoleWhose(ctx context.Context, role AdminRoleData) string {
+	if len(role.Groups) == 0 {
+		return i18n.T(ctx, "admin.role.everyone")
+	}
+	return i18n.T(ctx, "admin.role.in_groups", "groups", adminRoleGroupNames(role))
 }

@@ -371,6 +371,17 @@ func GroupInScope(ctx context.Context, q Querier, actorUserID, groupID string) (
 	return in, nil
 }
 
+// RoleScopable reports whether role can be limited to the people in some
+// groups. The roles that look after the whole instance are for everyone
+// only: Super administrator, Security administrator and Operator.
+func RoleScopable(role Role) bool {
+	switch role {
+	case RoleUserAdmin, RoleHelpDesk, RoleAuditor:
+		return true
+	}
+	return false
+}
+
 // Grant is what an administrator may do: their role, over their scope.
 type Grant struct {
 	Role  Role

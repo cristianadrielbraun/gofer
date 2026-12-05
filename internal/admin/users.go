@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 )
 
 // Hooks are what the rest of Gofer does once a change has committed.
@@ -36,11 +37,21 @@ func (s *Service) InviteUser(ctx context.Context, actor Actor, name, username, g
 	})
 }
 
-// InviteAdministrator creates a pending administrator and the invitation
+// InviteAdministrator creates a pending administrator, with role over the
+// people in groupIDs or everyone when there are none, and the invitation
 // they join with on the administrator sign-up.
-func (s *Service) InviteAdministrator(ctx context.Context, actor Actor, name, username string) (*auth.AdministratorUserInvitation, error) {
+func (s *Service) InviteAdministrator(ctx context.Context, actor Actor, name, username string, role authz.Role, groupIDs []string) (*auth.AdministratorUserInvitation, error) {
 	return s.auth.CreateAdministratorInvitation(ctx, auth.CreateAdministratorUserInvitationOptions{
 		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, Name: name, Username: username,
+		Role: role, RoleGroupIDs: groupIDs,
+	})
+}
+
+// SetAdministratorRole changes another administrator's role, over the
+// people in groupIDs or everyone when there are none.
+func (s *Service) SetAdministratorRole(ctx context.Context, actor Actor, userID string, role authz.Role, groupIDs []string) error {
+	return s.auth.SetAdministratorRole(ctx, auth.SetAdministratorRoleOptions{
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, TargetUserID: userID, Role: role, GroupIDs: groupIDs,
 	})
 }
 
