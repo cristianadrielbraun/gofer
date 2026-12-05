@@ -57,6 +57,9 @@ func (m *Manager) SignOutAdministratorUser(ctx context.Context, options SignOutA
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersAccess, now); err != nil {
 			return err
 		}
+		if err := requirePersonInScope(ctx, tx, actorUserID, targetUserID, ErrAdministratorUserSignOutTargetInvalid); err != nil {
+			return err
+		}
 		if targetUserID == actorUserID {
 			return ErrAdministratorUserSignOutTargetInvalid
 		}
@@ -167,6 +170,9 @@ func (m *Manager) ListAdministratorUserSessions(ctx context.Context, actorUserID
 	if err := authz.Require(ctx, tx, actorUserID, authz.UsersRead); err != nil {
 		return nil, err
 	}
+	if err := requirePersonInScope(ctx, tx, actorUserID, userID, ErrAdministratorUserNotFound); err != nil {
+		return nil, err
+	}
 	now := m.clock.Now().UTC()
 	rows, err := tx.QueryContext(ctx, `
 		SELECT s.id, s.user_agent, s.authentication_method, s.assurance_level, s.authenticated_at,
@@ -243,6 +249,9 @@ func (m *Manager) SignOutAdministratorUserSession(ctx context.Context, options S
 	result := &SignOutAdministratorUserSessionResult{}
 	err = m.runSecurityTransition(ctx, SecurityTransitionSessionRevocation, func(tx *sql.Tx) error {
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersAccess, now); err != nil {
+			return err
+		}
+		if err := requirePersonInScope(ctx, tx, actorUserID, targetUserID, ErrAdministratorUserSignOutTargetInvalid); err != nil {
 			return err
 		}
 		if targetUserID == actorUserID {

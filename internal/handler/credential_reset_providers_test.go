@@ -91,6 +91,7 @@ func TestAResetTokenCanLinkGoogleFromTheResetPage(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	adminSession, err := manager.CreateAuthenticatedSession(t.Context(), "admin", "admin browser", auth.AuthenticationMethodPassword, auth.AssuranceLevelMultiFactor)
 	if err != nil {
 		t.Fatal(err)
@@ -288,6 +289,7 @@ func issueResetToken(t *testing.T, manager *auth.Manager, db *storage.DB, userID
 	); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	session, err := manager.CreateAuthenticatedSession(t.Context(), "admin", "admin browser", auth.AuthenticationMethodPassword, auth.AssuranceLevelMultiFactor)
 	if err != nil {
 		t.Fatal(err)

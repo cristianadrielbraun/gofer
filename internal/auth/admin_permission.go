@@ -52,6 +52,20 @@ func enrollmentTokenPermission(purpose EnrollmentTokenPurpose) authz.Permission 
 	return authz.UsersCredentials
 }
 
+// requirePersonInScope returns notFound unless the person with
+// targetUserID is someone the administrator's scope reaches, so someone
+// outside it looks the same as someone who doesn't exist.
+func requirePersonInScope(ctx context.Context, tx *sql.Tx, actorUserID, targetUserID string, notFound error) error {
+	in, err := authz.InScope(ctx, tx, actorUserID, targetUserID)
+	if err != nil {
+		return err
+	}
+	if !in {
+		return notFound
+	}
+	return nil
+}
+
 // requireAdministratorTargetPermission adds admins.manage to a change's own
 // permission when the person it changes is an administrator.
 func requireAdministratorTargetPermission(ctx context.Context, tx *sql.Tx, actorUserID, actorSessionID, targetUserID string, now time.Time) error {

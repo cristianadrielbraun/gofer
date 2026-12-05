@@ -16,6 +16,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/pagination"
 	"github.com/cristianadrielbraun/gofer/components/radio"
 	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -68,6 +69,8 @@ type AdminUserData struct {
 	InvitationRevokePath     string
 	InvitationRotatePath     string
 	SignOutPath              string
+	// RolePath changes another administrator's role.
+	RolePath string
 	// Groups are the groups they're in.
 	Groups []AdminGroupRef
 	// Mail is what their health snapshot says about their mail, nil for
@@ -125,6 +128,14 @@ type AdminUserInvitationFormData struct {
 	// Administrator invites them as an administrator.
 	Administrator bool
 	FieldErrors   map[string]string
+	// Groups, for an administrator limited to some groups, are theirs: a
+	// mail user they invite joins Group, one of them.
+	Groups []AdminGroupRef
+	Group  string
+	// AdminRole is an administrator's role, and AllGroups every group it
+	// could be limited to.
+	AdminRole AdminRoleData
+	AllGroups []AdminGroupRef
 }
 
 type AdminUserInvitationData struct {
@@ -190,6 +201,7 @@ const (
 	AdminUserActionInvitationRevoke AdminUserAction = "invitation-revoke"
 	AdminUserActionInvitationRotate AdminUserAction = "invitation-rotate"
 	AdminUserActionSignOut          AdminUserAction = "sign-out"
+	AdminUserActionRole             AdminUserAction = "role"
 )
 
 // Path is the address of action for this person, or "" when it doesn't
@@ -214,6 +226,8 @@ func (user AdminUserData) Path(action AdminUserAction) string {
 		return user.InvitationRotatePath
 	case AdminUserActionSignOut:
 		return user.SignOutPath
+	case AdminUserActionRole:
+		return user.RolePath
 	}
 	return ""
 }
@@ -228,6 +242,10 @@ type AdminUserDialog struct {
 	// ProviderSignIn: Google, Microsoft or an organization's provider can be
 	// used to sign in, so the two-factor preview lists it.
 	ProviderSignIn bool
+	// Role is an administrator's role now, and Groups every group their
+	// role could be limited to, for the Change role dialog.
+	Role   AdminRoleData
+	Groups []AdminGroupRef
 }
 
 // adminUserDialogSlotID is where the Users page puts the dialog of the
@@ -277,43 +295,46 @@ func adminUserActionFromList(path, list string) string {
 
 func adminUserActionEntries(ctx context.Context, user AdminUserData) []adminUserMenuEntry {
 	var entries []adminUserMenuEntry
-	if path := user.Path(AdminUserActionInvitationRevoke); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionRole); path != "" {
+		entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.role.change"), Icon: icon.ShieldUser})
+	}
+	if path := user.PathFor(ctx, AdminUserActionInvitationRevoke); path != "" {
 		entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.revoke_button"), Icon: icon.MailX})
 	}
-	if path := user.Path(AdminUserActionInvitationRotate); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionInvitationRotate); path != "" {
 		if user.InvitationState == "active" {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.rotate_menu"), Icon: icon.RefreshCw})
 		} else {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.issue"), Icon: icon.MailPlus})
 		}
 	}
-	if path := user.Path(AdminUserActionCredentialReset); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionCredentialReset); path != "" {
 		entries = append(entries, adminUserMenuEntry{Path: path, Label: adminResetText(ctx, user.administrator(), "generate"), Icon: icon.KeyRound})
 	}
-	if path := user.Path(AdminUserActionRequiredChange); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionRequiredChange); path != "" {
 		entries = append(entries, adminUserMenuEntry{
 			Path: path, Label: i18n.T(ctx, "admin.required_change.button"), Icon: icon.RectangleEllipsis,
 			Disabled: user.PasswordChangeRequired,
 		})
 	}
-	if path := user.Path(AdminUserActionMFAPolicy); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionMFAPolicy); path != "" {
 		if user.MFARequired {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.mfa.change_menu"), Icon: icon.ShieldEllipsis})
 		} else {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.mfa.require"), Icon: icon.ShieldCheck})
 		}
 	}
-	if path := user.Path(AdminUserActionSignOut); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionSignOut); path != "" {
 		entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.users.sign_out"), Icon: icon.LogOut})
 	}
-	if path := user.Path(AdminUserActionStatus); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionStatus); path != "" {
 		if user.Status == "disabled" {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.users.enable"), Icon: icon.UserCheck})
 		} else {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.users.disable"), Icon: icon.UserX})
 		}
 	}
-	if path := user.Path(AdminUserActionDeletion); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionDeletion); path != "" {
 		label := i18n.T(ctx, "admin.delete.button")
 		if user.DeletionPending {
 			label = i18n.T(ctx, "admin.delete.retry")
@@ -756,6 +777,8 @@ templ AdminUserActionDialog(d AdminUserDialog, verification ...AdminSecurityVeri
 			@adminUserInvitationRotateDialog(d.User, d.CSRFToken)
 		case AdminUserActionSignOut:
 			@adminUserSignOutDialog(d.User, d.CSRFToken)
+		case AdminUserActionRole:
+			@adminAdministratorRoleDialog(d)
 	}
 	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
 }
@@ -1198,100 +1221,147 @@ templ adminUserRequiredChangeDialog(user AdminUserData, csrfToken string) {
 	}
 }
 
-templ AdminUserInvitationDialog(data AdminUsersData) {
-	@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-dialog", Open: !data.StepUpRequired && adminUserInvitationFormOpen(data.InvitationForm)}) {
-		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-xl max-h-[calc(100vh-2rem)]"}) {
-			@dialog.Header() {
-				// Each page invites its own: the Users page mail users, the
-				// Administrators page administrators.
-				if data.InvitationForm.Administrator {
-					@dialog.Title() {
-						{ i18n.T(ctx, "admin.invite.title_administrator") }
-					}
-					@dialog.Description() {
-						{ i18n.T(ctx, "admin.invite.description_administrator") }
-					}
-				} else {
-					@dialog.Title() {
-						{ i18n.T(ctx, "admin.invite.title") }
-					}
-					@dialog.Description() {
-						{ i18n.T(ctx, "admin.invite.description") }
+// adminUserInvitationGroupField picks which of the administrator's groups
+// the person joins; with one group, it's already picked.
+templ adminUserInvitationGroupField(form AdminUserInvitationFormData) {
+	{{ fieldError := adminUserInvitationFieldError(form, "group") }}
+	<div class="space-y-1.5" data-admin-invitation-group>
+		<label for="admin-invitation-group" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.group") }</label>
+		@selectbox.SelectBox() {
+			@selectbox.Trigger(selectbox.TriggerProps{ID: "admin-invitation-group", Name: "group", Class: "h-10 bg-background", DisableClear: true, Required: true, HasError: fieldError != "", DescribedBy: "admin-invitation-group-help"}) {
+				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.invite.group_choose")})
+			}
+			@selectbox.Content(selectbox.ContentProps{Class: "mobile-sheet"}) {
+				for _, group := range form.Groups {
+					@selectbox.Item(selectbox.ItemProps{Value: group.ID, Selected: group.ID == form.Group || len(form.Groups) == 1}) {
+						{ group.Name }
 					}
 				}
 			}
-			<form method="post" action="/admin/users/invitations" class="space-y-4" data-step-up>
-				if data.InvitationCSRFToken != "" {
-					<input type="hidden" name="_csrf" value={ data.InvitationCSRFToken }/>
-				}
-				<div class="space-y-1.5">
-					<label for="admin-invitation-name" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "compose.from.display_name") }</label>
-					<input
-						id="admin-invitation-name"
-						name="name"
-						type="text"
-						value={ data.InvitationForm.Name }
-						maxlength="100"
-						required
-						autocomplete="off"
-						if adminUserInvitationFieldError(data.InvitationForm, "name") != "" {
-							aria-invalid="true"
-							aria-describedby="admin-invitation-name-error"
+		}
+		<p id="admin-invitation-group-help" class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.invite.group_help") }</p>
+		if fieldError != "" {
+			<p id="admin-invitation-group-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
+		}
+	</div>
+}
+
+// adminCanInvite reports whether the administrator's role may invite an
+// administrator, or a mail user: one limited to some groups needs a group
+// to invite them into.
+func adminCanInvite(ctx context.Context, form AdminUserInvitationFormData) bool {
+	if form.Administrator {
+		return AdminCan(ctx, authz.AdminsManage)
+	}
+	return AdminCan(ctx, authz.UsersInvite) && (!AdminScopedToGroups(ctx) || len(form.Groups) > 0)
+}
+
+templ AdminUserInvitationDialog(data AdminUsersData) {
+	// Only roles that may invite get the dialog: administrators are invited
+	// with admins.manage, mail users with users.invite.
+	if adminCanInvite(ctx, data.InvitationForm) {
+		@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-dialog", Open: !data.StepUpRequired && adminUserInvitationFormOpen(data.InvitationForm)}) {
+			@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-xl"}) {
+				@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
+					// Each page invites its own: the Users page mail users, the
+					// Administrators page administrators.
+					if data.InvitationForm.Administrator {
+						@dialog.Title() {
+							{ i18n.T(ctx, "admin.invite.title_administrator") }
 						}
-						class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-[invalid=true]:border-destructive"
-					/>
-					if fieldError := adminUserInvitationFieldError(data.InvitationForm, "name"); fieldError != "" {
-						<p id="admin-invitation-name-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
+						@dialog.Description() {
+							{ i18n.T(ctx, "admin.invite.description_administrator") }
+						}
+					} else {
+						@dialog.Title() {
+							{ i18n.T(ctx, "admin.invite.title") }
+						}
+						@dialog.Description() {
+							{ i18n.T(ctx, "admin.invite.description") }
+						}
 					}
-				</div>
-				<div class="space-y-1.5">
-					<div class="space-y-1.5">
-						<label for="admin-invitation-username" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.username") }</label>
-						<input
-							id="admin-invitation-username"
-							name="username"
-							type="text"
-							value={ data.InvitationForm.Username }
-							minlength="3"
-							maxlength="32"
-							required
-							autocomplete="off"
-							autocapitalize="none"
-							spellcheck="false"
-							if adminUserInvitationFieldError(data.InvitationForm, "username") != "" {
-								aria-invalid="true"
-								aria-describedby="admin-invitation-username-help admin-invitation-username-error"
-							} else {
-								aria-describedby="admin-invitation-username-help"
+				}
+				<form method="post" action="/admin/users/invitations" class={ dataDialogFormClass } data-step-up>
+					if data.InvitationCSRFToken != "" {
+						<input type="hidden" name="_csrf" value={ data.InvitationCSRFToken }/>
+					}
+					@dataDialogScroll("space-y-4 pb-4") {
+						<div class="space-y-1.5">
+							<label for="admin-invitation-name" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "compose.from.display_name") }</label>
+							<input
+								id="admin-invitation-name"
+								name="name"
+								type="text"
+								value={ data.InvitationForm.Name }
+								maxlength="100"
+								required
+								autocomplete="off"
+								if adminUserInvitationFieldError(data.InvitationForm, "name") != "" {
+									aria-invalid="true"
+									aria-describedby="admin-invitation-name-error"
+								}
+								class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-[invalid=true]:border-destructive"
+							/>
+							if fieldError := adminUserInvitationFieldError(data.InvitationForm, "name"); fieldError != "" {
+								<p id="admin-invitation-name-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
 							}
-							class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-[invalid=true]:border-destructive"
-						/>
-						<p id="admin-invitation-username-help" class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.invite.username_help") }</p>
-						if fieldError := adminUserInvitationFieldError(data.InvitationForm, "username"); fieldError != "" {
-							<p id="admin-invitation-username-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
+						</div>
+						<div class="space-y-1.5">
+							<div class="space-y-1.5">
+								<label for="admin-invitation-username" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.username") }</label>
+								<input
+									id="admin-invitation-username"
+									name="username"
+									type="text"
+									value={ data.InvitationForm.Username }
+									minlength="3"
+									maxlength="32"
+									required
+									autocomplete="off"
+									autocapitalize="none"
+									spellcheck="false"
+									if adminUserInvitationFieldError(data.InvitationForm, "username") != "" {
+										aria-invalid="true"
+										aria-describedby="admin-invitation-username-help admin-invitation-username-error"
+									} else {
+										aria-describedby="admin-invitation-username-help"
+									}
+									class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-[invalid=true]:border-destructive"
+								/>
+								<p id="admin-invitation-username-help" class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.invite.username_help") }</p>
+								if fieldError := adminUserInvitationFieldError(data.InvitationForm, "username"); fieldError != "" {
+									<p id="admin-invitation-username-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
+								}
+							</div>
+						</div>
+						if !data.InvitationForm.Administrator && len(data.InvitationForm.Groups) > 0 {
+							@adminUserInvitationGroupField(data.InvitationForm)
 						}
-					</div>
-				</div>
-				if data.InvitationForm.Administrator {
-					<input type="hidden" name="role" value="administrator" data-admin-invitation-role/>
-				} else {
-					<input type="hidden" name="role" value="user" data-admin-invitation-role/>
-				}
-				<div class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-					{ i18n.T(ctx, "admin.invite.note") }
-				</div>
-				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: "admin-user-invitation-dialog"}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
+						if data.InvitationForm.Administrator {
+							<input type="hidden" name="role" value="administrator" data-admin-invitation-role/>
+						} else {
+							<input type="hidden" name="role" value="user" data-admin-invitation-role/>
+						}
+						if data.InvitationForm.Administrator {
+							@adminRoleFields(adminRoleFieldsProps{ID: "admin-invitation-role", Chosen: data.InvitationForm.AdminRole, Groups: data.InvitationForm.AllGroups})
+						}
+						<div class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+							{ i18n.T(ctx, "admin.invite.note") }
+						</div>
+					}
+					@dataDialogFooter() {
+						@dialog.Close(dialog.CloseProps{For: "admin-user-invitation-dialog"}) {
+							@button.Button(button.Props{Variant: button.VariantOutline}) {
+								{ i18n.T(ctx, "common.cancel") }
+							}
+						}
+						@button.Button(button.Props{Type: button.TypeSubmit, Disabled: data.InvitationCSRFToken == ""}) {
+							@icon.UserPlus(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "admin.invite.create") }
 						}
 					}
-					@button.Button(button.Props{Type: button.TypeSubmit, Disabled: data.InvitationCSRFToken == ""}) {
-						@icon.UserPlus(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "admin.invite.create") }
-					}
-				}
-			</form>
+				</form>
+			}
 		}
 	}
 }
@@ -1397,10 +1467,12 @@ templ AdminUserCredentialResetResultDialog(data *AdminUserCredentialResetData) {
 
 // adminUsersHeaderActions invites someone, beside how many people there are.
 templ adminUsersHeaderActions(data AdminUsersData) {
-	@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
-		@button.Button() {
-			@icon.UserPlus(icon.Props{Class: "size-4"})
-			{ i18n.T(ctx, "admin.users.invite") }
+	if adminCanInvite(ctx, data.InvitationForm) {
+		@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
+			@button.Button() {
+				@icon.UserPlus(icon.Props{Class: "size-4"})
+				{ i18n.T(ctx, "admin.users.invite") }
+			}
 		}
 	}
 	@adminBadge(adminToneNeutral) {

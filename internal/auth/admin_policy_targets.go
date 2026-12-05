@@ -38,10 +38,14 @@ type PersonPolicies struct {
 	MFAPasskeyCounts bool
 }
 
-// PoliciesOfGroup returns the policies assigned to a group, in order.
+// PoliciesOfGroup returns the policies assigned to a group, in order. A
+// group the administrator's scope doesn't reach is directory.ErrNotFound.
 func (m *Manager) PoliciesOfGroup(ctx context.Context, actorUserID, groupID string) ([]TargetPolicy, error) {
 	var found []TargetPolicy
 	err := m.readPolicies(ctx, actorUserID, func(tx *sql.Tx) error {
+		if err := requireGroupInScope(ctx, tx, actorUserID, groupID); err != nil {
+			return err
+		}
 		routes, err := policyRoutes(ctx, tx, `a.target_kind = 'group' AND a.target_id = ?`, groupID)
 		if err != nil {
 			return err
@@ -54,9 +58,14 @@ func (m *Manager) PoliciesOfGroup(ctx context.Context, actorUserID, groupID stri
 
 // PoliciesOfPerson works out every setting's value for someone, and the
 // policies that apply to them, directly and through each of their groups.
+// Someone the administrator's scope doesn't reach is
+// ErrAdministratorUserNotFound.
 func (m *Manager) PoliciesOfPerson(ctx context.Context, actorUserID, userID string) (*PersonPolicies, error) {
 	result := &PersonPolicies{}
 	err := m.readPolicies(ctx, actorUserID, func(tx *sql.Tx) error {
+		if err := requirePersonInScope(ctx, tx, actorUserID, userID, ErrAdministratorUserNotFound); err != nil {
+			return err
+		}
 		var err error
 		if result.Effective, err = policy.ForUser(ctx, tx, userID); err != nil {
 			return err

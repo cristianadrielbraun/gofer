@@ -1,9 +1,15 @@
 package views
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/radio"
+	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -33,6 +39,8 @@ type AdminAdministratorData struct {
 	Passkeys          int
 	RecoveryCodesLeft int
 	WorkingSessions   int
+	// Role is their role and the groups it's limited to.
+	Role AdminRoleData
 }
 
 templ AdminAdministratorsPage(data AdminAdministratorsData, verification ...AdminSecurityVerificationData) {
@@ -60,10 +68,11 @@ templ AdminAdministratorsPage(data AdminAdministratorsData, verification ...Admi
 				</div>
 				@adminSection(adminSectionProps{ID: "admin-administrators-heading", Title: i18n.T(ctx, "admin.administrators.heading"), Aside: adminSectionNote(i18n.N(ctx, "admin.administrators.count", len(data.Administrators), "count", i18n.Number(ctx, len(data.Administrators))))}) {
 					<div class="overflow-x-auto">
-						<table class="w-full min-w-[56rem] text-left text-sm">
+						<table class="w-full min-w-[64rem] text-left text-sm">
 							<thead class="bg-muted/45 text-xs font-semibold text-muted-foreground">
 								<tr>
 									<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.administrators.col.administrator") }</th>
+									<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.role.column") }</th>
 									<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.status") }</th>
 									<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.user.methods") }</th>
 									<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.last_sign_in") }</th>
@@ -87,10 +96,12 @@ templ AdminAdministratorsPage(data AdminAdministratorsData, verification ...Admi
 }
 
 templ adminAdministratorsHeaderActions() {
-	@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
-		@button.Button() {
-			@icon.UserPlus(icon.Props{Class: "size-4"})
-			{ i18n.T(ctx, "admin.administrators.invite") }
+	if AdminCan(ctx, authz.AdminsManage) {
+		@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
+			@button.Button() {
+				@icon.UserPlus(icon.Props{Class: "size-4"})
+				{ i18n.T(ctx, "admin.administrators.invite") }
+			}
 		}
 	}
 }
@@ -107,6 +118,9 @@ templ adminAdministratorRow(administrator AdminAdministratorData) {
 					}
 				}
 			</div>
+		</td>
+		<td class="px-4 py-3">
+			@adminAdministratorRoleCell(administrator.Role)
 		</td>
 		<td class="px-4 py-3">
 			@adminUserStatusBadge(user)
@@ -173,4 +187,122 @@ templ adminAdministratorRow(administrator AdminAdministratorData) {
 			}
 		</td>
 	</tr>
+}
+
+// adminRoleFieldsProps are the role and groups fields of the invitation
+// and Change role dialogs. Groups are every group the role could be
+// limited to; Chosen is the role and groups picked now.
+type adminRoleFieldsProps struct {
+	ID     string
+	Chosen AdminRoleData
+	Groups []AdminGroupRef
+}
+
+// adminRoleFields chooses an administrator's role and, for a role that can
+// be limited, the groups whose people it covers. The groups show only for
+// those roles (admin.js); the server ignores them for the others.
+templ adminRoleFields(p adminRoleFieldsProps) {
+	<fieldset class="space-y-3" data-admin-role-choice>
+		<legend class="mb-2 block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.role.label") }</legend>
+		for _, role := range authz.Roles() {
+			<label class="flex items-start gap-3 text-sm">
+				@radio.Radio(radio.Props{
+					ID: p.ID + "-" + string(role), Name: "admin_role", Value: string(role), Checked: string(role) == p.Chosen.Role, Class: "mt-0.5 shrink-0",
+					Attributes: templ.Attributes{"data-admin-role-scopable": adminBoolText(adminRoleScopable(string(role)))},
+				})
+				<span>
+					<span class="font-medium text-foreground">{ adminRoleName(ctx, string(role)) }</span>
+					<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.role."+string(role)+"_help") }</span>
+				</span>
+			</label>
+		}
+	</fieldset>
+	if len(p.Groups) > 0 {
+		<div class="space-y-1.5" data-admin-role-groups hidden?={ !adminRoleScopable(p.Chosen.Role) }>
+			<label for={ p.ID + "-groups" } class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.role.groups") }</label>
+			@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
+				@selectbox.Trigger(selectbox.TriggerProps{
+					ID: p.ID + "-groups", Name: "role_groups", Class: "h-auto min-h-10 bg-background", DisableClear: true, Multiple: true, ShowPills: true,
+					SelectedCountText: i18n.T(ctx, "admin.role.groups_selected"), DescribedBy: p.ID + "-groups-help",
+					Attributes: templ.Attributes{"value": strings.Join(adminRoleGroupIDs(p.Chosen), ",")},
+				}) {
+					@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.role.everyone"), Multiple: true, Class: "text-left"})
+				}
+				@selectbox.Content(selectbox.ContentProps{Class: "mobile-sheet", NoSearch: len(p.Groups) < 8}) {
+					for _, group := range p.Groups {
+						@selectbox.Item(selectbox.ItemProps{Value: group.ID, Selected: slices.Contains(adminRoleGroupIDs(p.Chosen), group.ID)}) {
+							{ group.Name }
+						}
+					}
+				}
+			}
+			<p id={ p.ID + "-groups-help" } class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.role.groups_help") }</p>
+		</div>
+	}
+}
+
+func adminBoolText(value bool) string {
+	if value {
+		return "true"
+	}
+	return "false"
+}
+
+func adminAdministratorRoleDialogID(user AdminUserData) string {
+	return "admin-administrator-role-" + strings.NewReplacer("/", "-", " ", "-").Replace(user.ID)
+}
+
+// adminAdministratorRoleDialog changes another administrator's role: what
+// they have now, the role and groups to give them, and Confirm change.
+templ adminAdministratorRoleDialog(d AdminUserDialog) {
+	{{ user := d.User }}
+	@dialog.Dialog(dialog.Props{ID: adminAdministratorRoleDialogID(user), Open: true}) {
+		@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-lg"}) {
+			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
+				@dialog.Title() {
+					{ i18n.T(ctx, "admin.role.change_title", "user", adminUserUsername(ctx, user.Username)) }
+				}
+				@dialog.Description() {
+					{ i18n.T(ctx, "admin.role.change_detail") }
+				}
+			}
+			<form method="post" action={ user.RolePath } class={ dataDialogFormClass } data-step-up data-admin-role-form>
+				<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
+				if user.ListPath != "" {
+					<input type="hidden" name="list" value={ user.ListPath }/>
+				}
+				@dataDialogScroll("space-y-5 pb-4") {
+					if d.Role.Role != "" {
+						<p class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground" data-admin-role-now>
+							{ i18n.T(ctx, "admin.role.now", "role", adminRoleName(ctx, d.Role.Role), "whose", adminRoleWhose(ctx, d.Role)) }
+						</p>
+					}
+					@adminRoleFields(adminRoleFieldsProps{ID: adminAdministratorRoleDialogID(user), Chosen: d.Role, Groups: d.Groups})
+				}
+				@dataDialogFooter() {
+					@dialog.Close() {
+						@button.Button(button.Props{Variant: button.VariantOutline}) {
+							{ i18n.T(ctx, "common.cancel") }
+						}
+					}
+					@button.Button(button.Props{Type: button.TypeSubmit}) {
+						{ i18n.T(ctx, "admin.role.confirm") }
+					}
+				}
+			</form>
+		}
+	}
+}
+
+// adminAdministratorRoleCell is an administrator's role in their row, and
+// whose people it covers.
+templ adminAdministratorRoleCell(role AdminRoleData) {
+	if role.Role == "" {
+		<span class="text-xs text-muted-foreground">—</span>
+	} else {
+		<div class="flex flex-col items-start gap-1" data-admin-administrator-role={ role.Role }>
+			<span class="whitespace-nowrap font-medium text-foreground">{ adminRoleName(ctx, role.Role) }</span>
+			<span class="text-xs text-muted-foreground">{ adminRoleWhose(ctx, role) }</span>
+		</div>
+	}
 }

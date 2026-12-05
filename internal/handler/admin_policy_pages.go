@@ -13,6 +13,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/admin"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -173,19 +174,19 @@ func adminPolicyChoiceViews(ctx context.Context, setting *policy.Setting) []view
 	return choices
 }
 
-func (h *Handler) registerAdminPolicyPageRoutes(adminRoute func(string, http.HandlerFunc)) {
-	adminRoute("GET "+views.AdminPoliciesPath, h.handleAdminPolicies)
-	adminRoute("GET "+views.AdminPoliciesPath+"/{$}", h.handleAdminPolicies)
-	adminRoute("POST "+views.AdminPoliciesPath, h.handleCreateAdminPolicy)
-	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/move", h.handleMoveAdminPolicy)
-	adminRoute("GET "+views.AdminPoliciesPath+"/{policyID}", h.handleNamedPolicy(adminNamedPolicyExtras{}))
-	adminRoute("GET "+views.AdminPoliciesPath+"/{policyID}/{tab}", h.handleNamedPolicyTab)
-	adminRoute("GET "+views.AdminPoliciesPath+"/{policyID}/settings/{key}", h.handleNamedPolicySettingDialog)
-	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/settings/{key}", h.handleSetNamedPolicySetting)
-	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/assign", h.handleChangeAdminPolicyAssignments(true))
-	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/unassign", h.handleChangeAdminPolicyAssignments(false))
-	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/"+views.AdminNamedPolicyTabDetails, h.handleUpdateAdminPolicy)
-	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/delete", h.handleDeleteAdminPolicy)
+func (h *Handler) registerAdminPolicyPageRoutes(adminRoute adminRouteFunc) {
+	adminRoute("GET "+views.AdminPoliciesPath, authz.PoliciesRead, h.handleAdminPolicies)
+	adminRoute("GET "+views.AdminPoliciesPath+"/{$}", authz.PoliciesRead, h.handleAdminPolicies)
+	adminRoute("POST "+views.AdminPoliciesPath, authz.PoliciesManage, h.handleCreateAdminPolicy)
+	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/move", authz.PoliciesManage, h.handleMoveAdminPolicy)
+	adminRoute("GET "+views.AdminPoliciesPath+"/{policyID}", authz.PoliciesRead, h.handleNamedPolicy(adminNamedPolicyExtras{}))
+	adminRoute("GET "+views.AdminPoliciesPath+"/{policyID}/{tab}", authz.PoliciesRead, h.handleNamedPolicyTab)
+	adminRoute("GET "+views.AdminPoliciesPath+"/{policyID}/settings/{key}", authz.PoliciesManage, h.handleNamedPolicySettingDialog)
+	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/settings/{key}", authz.PoliciesManage, h.handleSetNamedPolicySetting)
+	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/assign", authz.PoliciesManage, h.handleChangeAdminPolicyAssignments(true))
+	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/unassign", authz.PoliciesManage, h.handleChangeAdminPolicyAssignments(false))
+	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/"+views.AdminNamedPolicyTabDetails, authz.PoliciesManage, h.handleUpdateAdminPolicy)
+	adminRoute("POST "+views.AdminPoliciesPath+"/{policyID}/delete", authz.PoliciesManage, h.handleDeleteAdminPolicy)
 }
 
 // adminPoliciesExtras are what the Policies list shows over itself: the
@@ -551,7 +552,7 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 		if _, ok := adminNamedPolicySettingFor(setting.Key); !ok || adminPolicyTabOf(setting) != data.Tab {
 			continue
 		}
-		row := adminNamedPolicyRow(ctx, found, setting, values)
+		row := adminPolicyRowForRole(ctx, setting, adminNamedPolicyRow(ctx, found, setting, values))
 		if options, ok := adminOptionSettings[setting.Key]; ok {
 			if allowed, set := adminStoredOptions(setting, detail.Values); set {
 				row.Value = adminOptionsText(ctx, setting, options.offered(h, ctx), allowed)

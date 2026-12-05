@@ -9,6 +9,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/admin"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -159,12 +160,12 @@ func adminPolicyValueLabel(ctx context.Context, setting *policy.Setting, value a
 // adminUserPolicyRemove is where a person's page takes a policy away.
 const adminUserPolicyRemove = views.AdminUserTabPolicy + "/remove"
 
-func (h *Handler) registerAdminUserPolicyRoutes(adminRoute func(string, http.HandlerFunc)) {
-	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabPolicy, h.handleAdminUserPage(views.AdminUserTabPolicy))
-	adminRoute("GET /admin/users/{userID}/"+views.AdminUserPolicyAssign, h.handleAdminUserPolicyAssignDialog)
-	adminRoute("POST /admin/users/{userID}/"+views.AdminUserPolicyAssign, h.handleChangeAdminUserPolicy(true))
-	adminRoute("POST /admin/users/{userID}/"+adminUserPolicyRemove, h.handleChangeAdminUserPolicy(false))
-	adminRoute("GET "+views.AdminPolicyLookupPath, h.handleAdminPolicyLookup)
+func (h *Handler) registerAdminUserPolicyRoutes(adminRoute adminRouteFunc) {
+	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabPolicy, authz.PoliciesRead, h.handleAdminUserPage(views.AdminUserTabPolicy))
+	adminRoute("GET /admin/users/{userID}/"+views.AdminUserPolicyAssign, authz.PoliciesManage, h.handleAdminUserPolicyAssignDialog)
+	adminRoute("POST /admin/users/{userID}/"+views.AdminUserPolicyAssign, authz.PoliciesManage, h.handleChangeAdminUserPolicy(true))
+	adminRoute("POST /admin/users/{userID}/"+adminUserPolicyRemove, authz.PoliciesManage, h.handleChangeAdminUserPolicy(false))
+	adminRoute("GET "+views.AdminPolicyLookupPath, authz.PoliciesRead, h.handleAdminPolicyLookup)
 }
 
 // loadAdminUserPolicy reads a person's Policy tab into data: each setting
@@ -192,12 +193,15 @@ func (h *Handler) loadAdminUserPolicy(ctx context.Context, actor admin.Actor, pe
 			settings[i].Note = i18n.T(ctx, "admin.user.cant_sign_in.title")
 		}
 	}
+	// Only roles that may manage policies assign them, and not to someone
+	// who is being deleted.
+	canAssign := !person.DeletionPending && views.AdminCan(ctx, authz.PoliciesManage)
 	data.Policy = views.AdminUserPolicyData{
 		Applies:  true,
 		Settings: settings,
 		Policies: views.AdminTargetPolicies{
 			Person: true, Name: person.Username, Policies: adminTargetPolicyViews(ctx, found.Policies),
-			CanAssign: !person.DeletionPending, AssignOpen: assignOpen && !person.DeletionPending, List: list,
+			CanAssign: canAssign, AssignOpen: assignOpen && canAssign, List: list,
 			AssignPath: views.AdminUserPagePath(person.ID, views.AdminUserPolicyAssign, list),
 			AssignCSRF: auth.CSRFToken(ctx, http.MethodPost, assignPath),
 			RemovePath: removePath, RemoveCSRF: auth.CSRFToken(ctx, http.MethodPost, removePath),

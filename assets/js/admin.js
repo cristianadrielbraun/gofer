@@ -299,6 +299,16 @@ document.addEventListener('change', function(event) {
   })
 })
 
+// An administrator's role fields offer groups only for a role that can be
+// limited to some: the others always cover everyone.
+document.addEventListener('change', function(event) {
+  var choice = event.target
+  if (!choice || !choice.matches || !choice.matches('[data-admin-role-choice] input[type="radio"]')) return
+  var form = choice.closest('form')
+  var groups = form && form.querySelector('[data-admin-role-groups]')
+  if (groups) groups.hidden = choice.getAttribute('data-admin-role-scopable') !== 'true'
+})
+
 // A named policy's setting chosen with checkboxes, such as the ways to
 // sign in: checking or unchecking an option chooses "Only these", so the
 // change isn't lost under "Not set".

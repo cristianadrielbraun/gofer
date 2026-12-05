@@ -66,7 +66,7 @@ type ThreadingState struct {
 	Total      int  `json:"total"`
 }
 
-const CurrentSchemaVersion = 158
+const CurrentSchemaVersion = 159
 
 func New(dbPath string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
@@ -1290,6 +1290,12 @@ func (db *DB) migrate() error {
 	if currentVersion <= 157 {
 		if err := migrateV157ToV158(db.write); err != nil {
 			return fmt.Errorf("migrate v157 to v158: %w", err)
+		}
+	}
+
+	if currentVersion <= 158 {
+		if err := migrateV158ToV159(db.write); err != nil {
+			return fmt.Errorf("migrate v158 to v159: %w", err)
 		}
 	}
 

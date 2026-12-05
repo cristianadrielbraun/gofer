@@ -67,6 +67,14 @@ func copyUserStorageMigrationRows(ctx context.Context, sourcePath string, destin
 				return fmt.Errorf("copy migration table %s: %w", table.Name, err)
 			}
 		}
+		// A source from before administrator roles has none to copy: its
+		// administrators become super administrators, as the upgrade makes
+		// them.
+		if owner == "" && !migrationReportHasTable(report, "admin_role_assignments") {
+			if _, err := tx.ExecContext(ctx, backfillSuperAdministratorsSQL); err != nil {
+				return fmt.Errorf("give the administrators their role: %w", err)
+			}
+		}
 		if err := migrationSequences(ctx, tx, report, owner, true); err != nil {
 			return err
 		}
@@ -361,6 +369,16 @@ func migrationRowSelection(table UserStorageMigrationTable, owner string) (strin
  AND NOT EXISTS(SELECT 1 FROM migration_source.accounts other WHERE other.user_id IS NOT a.user_id AND coalesce(other.is_deleting,0)=0))`, true
 	}
 	return "", false
+}
+
+// migrationReportHasTable reports whether the source has table to copy.
+func migrationReportHasTable(report UserStorageMigrationPreflight, table string) bool {
+	for _, candidate := range report.Tables {
+		if candidate.Name == table {
+			return true
+		}
+	}
+	return false
 }
 
 func migrationSelectionArguments(owner string) []any {

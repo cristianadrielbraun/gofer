@@ -58,6 +58,9 @@ type MailSecurityAdminData struct {
 	StepUpRequired   bool
 	VerifiesOnSubmit bool
 	CSRFTokens       map[string]string
+	// ReadOnly shows what's set without the controls that change it, for
+	// an administrator whose role may look but not change.
+	ReadOnly bool
 }
 
 // ChangesDisabled reports whether the page's changes are disabled until the

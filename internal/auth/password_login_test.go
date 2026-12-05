@@ -38,6 +38,7 @@ func insertPasswordLoginUser(t *testing.T, manager *Manager, id, username string
 	); err != nil {
 		t.Fatalf("insert password login user %q: %v", id, err)
 	}
+	giveAdministratorsRoles(t, manager)
 	if _, err := manager.db.Write().ExecContext(t.Context(), `
 		INSERT INTO password_credentials (
 			user_id, password_hash, must_change, created_at, changed_at

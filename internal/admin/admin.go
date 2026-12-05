@@ -89,7 +89,8 @@ func CodeOf(err error) Code {
 		errors.Is(err, policy.ErrNameInvalid), errors.Is(err, policy.ErrDescriptionLong), errors.Is(err, policy.ErrValueInvalid),
 		errors.Is(err, policy.ErrKeyInvalid), errors.Is(err, policy.ErrUnknownSetting), errors.Is(err, policy.ErrInstanceOnly),
 		errors.Is(err, policy.ErrAdapted), errors.Is(err, policy.ErrEnforcedOutsideDefault), errors.Is(err, policy.ErrOrderInvalid),
-		errors.Is(err, policy.ErrDefaultPolicy):
+		errors.Is(err, policy.ErrDefaultPolicy),
+		errors.Is(err, auth.ErrAdministratorRoleInvalid), errors.Is(err, auth.ErrAdministratorRoleNotScopable):
 		return CodeInvalid
 	case errors.Is(err, directory.ErrNameTaken), errors.Is(err, policy.ErrNameTaken):
 		return CodeNameTaken
@@ -115,6 +116,7 @@ func CodeOf(err error) Code {
 		errors.Is(err, auth.ErrEnrollmentTokenTargetInvalid),
 		errors.Is(err, auth.ErrAdministratorUserDeletionTargetInvalid),
 		errors.Is(err, auth.ErrAdministratorUserSignOutTargetInvalid),
+		errors.Is(err, auth.ErrAdministratorRoleTargetInvalid),
 		errors.Is(err, auth.ErrAdministratorUserSessionGone),
 		errors.Is(err, errCredentialResetTarget),
 		errors.Is(err, directory.ErrNotFound), errors.Is(err, directory.ErrPersonNotFound),

@@ -23,6 +23,59 @@ func TestLastAdministratorCountsOnlyThoseWhoCanSignIn(t *testing.T) {
 	}
 }
 
+// Only super administrators manage administrators, so the last one who can
+// sign in can't be disabled, whatever other administrators there are.
+func TestLastSuperAdministratorCannotBeDisabled(t *testing.T) {
+	now := time.Date(2026, time.December, 4, 16, 0, 0, 0, time.UTC)
+	manager := newDeterministicManager(t, &fixedClock{now: now}, secureTokenGenerator{})
+	insertActiveUser(t, manager, "head-admin", true, now)
+	insertActiveUser(t, manager, "dev-audit", true, now)
+	insertPolicyTestTOTP(t, manager, "head-admin", now)
+	insertPolicyTestTOTP(t, manager, "dev-audit", now)
+	if _, err := manager.db.Write().Exec(`UPDATE admin_role_assignments SET role = 'auditor' WHERE user_id = 'dev-audit'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetUserStatus(t.Context(), "head-admin", UserStatusDisabled, "dev-audit"); !errors.Is(err, ErrLastActiveAdmin) {
+		t.Fatalf("disabling the only super administrator = %v", err)
+	}
+	// Any other administrator may go, while a super administrator remains.
+	if err := manager.SetUserStatus(t.Context(), "dev-audit", UserStatusDisabled, "head-admin"); err != nil {
+		t.Fatalf("disabling the auditor = %v", err)
+	}
+}
+
+// Every administrator gets a role when they're created: the one who sets
+// Gofer up, and those invited, until the invitation lets you choose one.
+func TestNewAdministratorsAreSuperAdministrators(t *testing.T) {
+	now := time.Date(2026, time.December, 4, 16, 30, 0, 0, time.UTC)
+	manager := newDeterministicManager(t, &fixedClock{now: now}, secureTokenGenerator{})
+	insertActiveUser(t, manager, "administrator", true, now)
+	insertPolicyTestTOTP(t, manager, "administrator", now)
+	adminSession := createPolicyAdministratorSession(t, manager)
+	invited, err := manager.CreateAdministratorInvitation(t.Context(), CreateAdministratorUserInvitationOptions{
+		ActorUserID: "administrator", ActorSessionID: adminSession.ID, Name: "Rafe Ollin", Username: "rafe.ollin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var role, by string
+	if err := manager.db.Read().QueryRow(`SELECT role, updated_by FROM admin_role_assignments WHERE user_id = ?`, invited.User.ID).Scan(&role, &by); err != nil ||
+		role != "super_admin" || by != "administrator" {
+		t.Fatalf("invited administrator's role = %q by %q, %v", role, by, err)
+	}
+	// A webmail user invited the same way has no role.
+	person, err := manager.CreateAdministratorUserInvitation(t.Context(), CreateAdministratorUserInvitationOptions{
+		ActorUserID: "administrator", ActorSessionID: adminSession.ID, Name: "Lena Ortiz", Username: "lena.ortiz",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roles int
+	if err := manager.db.Read().QueryRow(`SELECT COUNT(*) FROM admin_role_assignments WHERE user_id = ?`, person.User.ID).Scan(&roles); err != nil || roles != 0 {
+		t.Fatalf("webmail user's roles = %d, %v", roles, err)
+	}
+}
+
 func TestPendingAdministratorsInvitationCanBeReplacedAndRevoked(t *testing.T) {
 	now := time.Date(2026, time.November, 12, 16, 30, 0, 0, time.UTC)
 	manager := newDeterministicManager(t, &fixedClock{now: now}, secureTokenGenerator{})

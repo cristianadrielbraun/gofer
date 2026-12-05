@@ -319,9 +319,10 @@ func administratorUserFilter(query AdministratorUserQuery, cantSignIn string) (s
 }
 
 // administratorUserScope is who query's list and counts are about: the
-// administrators, the mail users, or everyone.
+// administrators, the mail users, or everyone, among the people the
+// administrator bound to :scope_actor may act on.
 func administratorUserScope(query AdministratorUserQuery) []string {
-	var conditions []string
+	conditions := []string{authz.PeopleInScope("people.id")}
 	if query.Administrators {
 		conditions = append(conditions, `people.user_type = 'management'`)
 	}
@@ -370,17 +371,19 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		return nil, fmt.Errorf("begin administrator user list: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := authz.Require(ctx, tx, actorUserID, authz.UsersRead); err != nil {
+	permission := authz.UsersRead
+	if query.Administrators {
+		permission = authz.AdminsRead
+	}
+	if err := authz.Require(ctx, tx, actorUserID, permission); err != nil {
 		return nil, err
 	}
 	now := m.clock.Now().UTC()
 	at := sql.Named("now", now)
 	page := &AdministratorUserPage{Users: make([]AdministratorUserSummary, 0)}
 	cantSignIn := m.peopleCantSignIn()
-	scope := ""
-	if conditions := administratorUserScope(query); len(conditions) > 0 {
-		scope = " WHERE " + strings.Join(conditions, " AND ")
-	}
+	scope := " WHERE " + strings.Join(administratorUserScope(query), " AND ")
+	actor := authz.ScopeActor(actorUserID)
 
 	if err := tx.QueryRowContext(ctx, administratorPeople+`
 		SELECT COUNT(*),
@@ -390,7 +393,7 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		       COALESCE(SUM(`+peopleNeedMFASetup+`), 0), COALESCE(SUM(`+peopleInvitationExpired+`), 0),
 		       COALESCE(SUM(people.deletion_pending = 1), 0), COALESCE(SUM(`+cantSignIn+`), 0),
 		       COALESCE(SUM(people.mail_failing > 0), 0), COALESCE(SUM(people.mail_refused > 0), 0), COALESCE(SUM(people.mail_not_sent > 0), 0)
-		FROM people`+scope, at).Scan(
+		FROM people`+scope, at, actor).Scan(
 		&page.Counts.Total, &page.Counts.Active, &page.Counts.Pending, &page.Counts.Disabled, &page.Counts.Administrators,
 		&page.Counts.ResetRequested, &page.Counts.MFASetup, &page.Counts.InvitationExpired, &page.Counts.Deleting, &page.Counts.CantSignIn,
 		&page.Counts.SyncFailing, &page.Counts.MailRefused, &page.Counts.MailNotSent,
@@ -398,8 +401,8 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		return nil, fmt.Errorf("count administrator users: %w", err)
 	}
 	where, args := administratorUserFilter(query, cantSignIn)
-	args = append(args, at)
-	if where == "" {
+	args = append(args, at, actor)
+	if where == scope {
 		page.Matching = page.Counts.Total
 	} else if err := tx.QueryRowContext(ctx, administratorPeople+` SELECT COUNT(*) FROM people`+where, args...).Scan(&page.Matching); err != nil {
 		return nil, fmt.Errorf("count matching administrator users: %w", err)

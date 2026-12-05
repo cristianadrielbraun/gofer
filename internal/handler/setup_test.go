@@ -1221,6 +1221,7 @@ func TestExistingSetupUsersRemainSeparateFromNewManagementOwner(t *testing.T) {
 			('person-b', 'person-b', 'person-b', 'Person B', 'active', 'management', 1)`); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	entry := postSetup(stack, setupToken)
 	setupCookie := responseCookie(entry, "gofer_pre_auth", true)
 	request := httptest.NewRequest(http.MethodGet, setupOwnerPath, nil)

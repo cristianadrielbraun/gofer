@@ -1,6 +1,7 @@
 package views
 
 import (
+	"context"
 	"net/url"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/textarea"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -249,10 +251,12 @@ templ AdminGroupsPage(data AdminGroupsData, verification ...AdminSecurityVerific
 }
 
 templ adminGroupsHeaderActions() {
-	@dialog.Trigger(dialog.TriggerProps{For: adminGroupCreateDialogID}) {
-		@button.Button(button.Props{Attributes: templ.Attributes{"data-admin-group-create": ""}}) {
-			@icon.Plus(icon.Props{Class: "size-4"})
-			{ i18n.T(ctx, "admin.groups.create") }
+	if AdminCan(ctx, authz.GroupsManage) {
+		@dialog.Trigger(dialog.TriggerProps{For: adminGroupCreateDialogID}) {
+			@button.Button(button.Props{Attributes: templ.Attributes{"data-admin-group-create": ""}}) {
+				@icon.Plus(icon.Props{Class: "size-4"})
+				{ i18n.T(ctx, "admin.groups.create") }
+			}
 		}
 	}
 }
@@ -374,6 +378,13 @@ templ AdminGroupPage(data AdminGroupPageData, verification ...AdminSecurityVerif
 	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
 }
 
+// adminGroupMembersEditable reports whether the administrator may change
+// who is in the group: a group a policy gives security settings also takes
+// managing security policies, since who is in it decides how they sign in.
+func adminGroupMembersEditable(ctx context.Context, data AdminGroupPageData) bool {
+	return AdminCan(ctx, authz.GroupsMembers) && (!data.Protected || AdminCan(ctx, authz.PoliciesManageSecurity))
+}
+
 templ adminGroupMembersTab(data AdminGroupPageData) {
 	@adminGroupAddDialog(data)
 	@adminSection(adminSectionProps{ID: "admin-group-members-heading", Title: i18n.T(ctx, "admin.group.members"), Aside: adminGroupMembersActions(data)}) {
@@ -386,9 +397,11 @@ templ adminGroupMembersTab(data AdminGroupPageData) {
 					<table class="w-full min-w-[40rem] text-left text-sm">
 						<thead class="bg-muted/45 text-xs font-semibold text-muted-foreground">
 							<tr>
-								<th scope="col" class="w-10 px-4 py-3">
-									@checkbox.Checkbox(checkbox.Props{ID: "admin-group-members-all", Group: "admin-group-members", GroupParent: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.group.select_all")}})
-								</th>
+								if adminGroupMembersEditable(ctx, data) {
+									<th scope="col" class="w-10 px-4 py-3">
+										@checkbox.Checkbox(checkbox.Props{ID: "admin-group-members-all", Group: "admin-group-members", GroupParent: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.group.select_all")}})
+									</th>
+								}
 								<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.groups.col.person") }</th>
 								<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.status") }</th>
 								<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.group.added") }</th>
@@ -397,12 +410,14 @@ templ adminGroupMembersTab(data AdminGroupPageData) {
 						<tbody class="divide-y divide-border">
 							for _, member := range data.Members {
 								<tr class="bg-background/35 align-top hover:bg-accent/35" data-admin-group-member>
-									<td class="px-4 py-3">
-										@checkbox.Checkbox(checkbox.Props{
-											ID: "admin-group-member-" + member.UserID, Name: "user_id", Value: member.UserID, Group: "admin-group-members",
-											Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.group.select_person", "user", member.Username)},
-										})
-									</td>
+									if adminGroupMembersEditable(ctx, data) {
+										<td class="px-4 py-3">
+											@checkbox.Checkbox(checkbox.Props{
+												ID: "admin-group-member-" + member.UserID, Name: "user_id", Value: member.UserID, Group: "admin-group-members",
+												Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.group.select_person", "user", member.Username)},
+											})
+										</td>
+									}
 									<td class="px-4 py-3">
 										<a href={ templ.SafeURL(AdminUserPagePath(url.PathEscape(member.UserID), AdminUserTabOverview, "")) } class="font-semibold text-foreground hover:underline">{ member.Username }</a>
 									</td>
@@ -431,15 +446,17 @@ templ adminGroupMembersTab(data AdminGroupPageData) {
 templ adminGroupMembersActions(data AdminGroupPageData) {
 	<div class="flex flex-wrap items-center gap-2">
 		<span class="text-xs text-muted-foreground">{ i18n.N(ctx, "admin.groups.member_count", len(data.Members), "count", i18n.Number(ctx, len(data.Members))) }</span>
-		if len(data.Members) > 0 {
-			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Form: "admin-group-remove", Attributes: templ.Attributes{"data-admin-group-remove": ""}}) {
-				@icon.UserMinus(icon.Props{Class: "size-4"})
-				{ i18n.T(ctx, "admin.group.remove_selected") }
+		if adminGroupMembersEditable(ctx, data) {
+			if len(data.Members) > 0 {
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Form: "admin-group-remove", Attributes: templ.Attributes{"data-admin-group-remove": ""}}) {
+					@icon.UserMinus(icon.Props{Class: "size-4"})
+					{ i18n.T(ctx, "admin.group.remove_selected") }
+				}
 			}
-		}
-		@button.Button(button.Props{Size: button.SizeSm, Href: AdminGroupAddPath(data.ID, ""), Attributes: templ.Attributes{"data-admin-group-add": ""}}) {
-			@icon.UserPlus(icon.Props{Class: "size-4"})
-			{ i18n.T(ctx, "admin.group.add") }
+			@button.Button(button.Props{Size: button.SizeSm, Href: AdminGroupAddPath(data.ID, ""), Attributes: templ.Attributes{"data-admin-group-add": ""}}) {
+				@icon.UserPlus(icon.Props{Class: "size-4"})
+				{ i18n.T(ctx, "admin.group.add") }
+			}
 		}
 	</div>
 }
@@ -523,19 +540,22 @@ templ adminGroupAddDialog(data AdminGroupPageData) {
 }
 
 templ adminGroupSettingsTab(data AdminGroupPageData) {
-	@adminSection(adminSectionProps{ID: "admin-group-settings-heading", Title: i18n.T(ctx, "admin.group.settings")}) {
-		<form method="post" action={ templ.SafeURL(AdminGroupPath(data.ID, AdminGroupTabSettings)) } class="space-y-4 px-4 py-4" data-step-up data-admin-group-settings>
-			<input type="hidden" name="_csrf" value={ data.CSRF.Settings }/>
-			<input type="hidden" name="version" value={ strconv.FormatInt(data.Version, 10) }/>
-			<div class="max-w-xl space-y-4">
-				@adminGroupFields("admin-group-settings", data.Settings)
-			</div>
-			<div class="flex justify-end">
-				@button.Button(button.Props{Type: button.TypeSubmit}) {
-					{ i18n.T(ctx, "common.save") }
-				}
-			</div>
-		</form>
+	// Only those who may manage groups rename them or delete them.
+	if AdminCan(ctx, authz.GroupsManage) {
+		@adminSection(adminSectionProps{ID: "admin-group-settings-heading", Title: i18n.T(ctx, "admin.group.settings")}) {
+			<form method="post" action={ templ.SafeURL(AdminGroupPath(data.ID, AdminGroupTabSettings)) } class="space-y-4 px-4 py-4" data-step-up data-admin-group-settings>
+				<input type="hidden" name="_csrf" value={ data.CSRF.Settings }/>
+				<input type="hidden" name="version" value={ strconv.FormatInt(data.Version, 10) }/>
+				<div class="max-w-xl space-y-4">
+					@adminGroupFields("admin-group-settings", data.Settings)
+				</div>
+				<div class="flex justify-end">
+					@button.Button(button.Props{Type: button.TypeSubmit}) {
+						{ i18n.T(ctx, "common.save") }
+					}
+				</div>
+			</form>
+		}
 	}
 	@adminSection(adminSectionProps{ID: "admin-group-details-heading", Title: i18n.T(ctx, "admin.group.details")}) {
 		@adminFacts() {
@@ -547,16 +567,18 @@ templ adminGroupSettingsTab(data AdminGroupPageData) {
 			}
 		}
 	}
-	@adminSection(adminSectionProps{ID: "admin-group-delete-heading", Title: i18n.T(ctx, "admin.group.delete_heading"), Class: "border-destructive/30"}) {
-		<div class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-			<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "admin.group.delete_detail") }</p>
-			@button.Button(button.Props{Variant: button.VariantDestructive, Href: adminGroupDeletePath(data.ID), Attributes: templ.Attributes{"data-admin-group-delete": ""}}) {
-				@icon.Trash2(icon.Props{Class: "size-4"})
-				{ i18n.T(ctx, "admin.group.delete") }
-			}
-		</div>
+	if AdminCan(ctx, authz.GroupsManage) {
+		@adminSection(adminSectionProps{ID: "admin-group-delete-heading", Title: i18n.T(ctx, "admin.group.delete_heading"), Class: "border-destructive/30"}) {
+			<div class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+				<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "admin.group.delete_detail") }</p>
+				@button.Button(button.Props{Variant: button.VariantDestructive, Href: adminGroupDeletePath(data.ID), Attributes: templ.Attributes{"data-admin-group-delete": ""}}) {
+					@icon.Trash2(icon.Props{Class: "size-4"})
+					{ i18n.T(ctx, "admin.group.delete") }
+				}
+			</div>
+		}
+		@adminGroupDeleteDialog(data)
 	}
-	@adminGroupDeleteDialog(data)
 }
 
 // adminTargetPolicyNames lists policies by name.

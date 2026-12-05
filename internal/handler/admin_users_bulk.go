@@ -13,11 +13,14 @@ import (
 )
 
 // adminUsersBulkActionNames are the changes the Users page makes to many
-// people at once, by the names their addresses use.
-func adminUsersBulkActionNames() []string {
-	names := make([]string, len(admin.BulkActions))
-	for i, action := range admin.BulkActions {
-		names[i] = string(action)
+// people at once, by the names their addresses use: those the
+// administrator's role allows.
+func adminUsersBulkActionNames(ctx context.Context) []string {
+	names := make([]string, 0, len(admin.BulkActions))
+	for _, action := range admin.BulkActions {
+		if views.AdminCan(ctx, action.Permission()) {
+			names = append(names, string(action))
+		}
 	}
 	return names
 }

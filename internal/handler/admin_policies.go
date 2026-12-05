@@ -70,18 +70,18 @@ var adminPolicySettings = map[string]string{
 	policy.TranslationProviders.Key:  views.AdminPolicyDialogOptions,
 }
 
-func (h *Handler) registerAdminPolicyRoutes(adminRoute func(string, http.HandlerFunc)) {
-	adminRoute("GET "+views.AdminDefaultPolicyPath, h.handleDefaultPolicy(views.AdminPolicyTabSecurity))
+func (h *Handler) registerAdminPolicyRoutes(adminRoute adminRouteFunc) {
+	adminRoute("GET "+views.AdminDefaultPolicyPath, authz.PoliciesRead, h.handleDefaultPolicy(views.AdminPolicyTabSecurity))
 	for _, tab := range adminPolicyTabs {
 		if tab.tab != views.AdminPolicyTabSecurity {
-			adminRoute("GET "+views.AdminDefaultPolicyTabPath(tab.tab), h.handleDefaultPolicy(tab.tab))
+			adminRoute("GET "+views.AdminDefaultPolicyTabPath(tab.tab), authz.PoliciesRead, h.handleDefaultPolicy(tab.tab))
 		}
 	}
-	adminRoute("GET "+views.AdminDefaultPolicyPath+"/settings/{key}", h.handleDefaultPolicySettingDialog)
-	adminRoute("POST "+views.AdminDefaultPolicyPath+"/settings/{key}", h.handleSetDefaultPolicySetting)
+	adminRoute("GET "+views.AdminDefaultPolicyPath+"/settings/{key}", authz.PoliciesManage, h.handleDefaultPolicySettingDialog)
+	adminRoute("POST "+views.AdminDefaultPolicyPath+"/settings/{key}", authz.PoliciesManage, h.handleSetDefaultPolicySetting)
 	// The Sign-in page's control moved here.
-	adminRoute("GET /admin/security/sign-in", redirectAdminPage(views.AdminDefaultPolicyPath))
-	adminRoute("GET /admin/security/sign-in/two-factor", redirectAdminPage(views.AdminPolicySettingPath(policy.MFARequired.Key)))
+	adminRoute("GET /admin/security/sign-in", authz.PoliciesRead, redirectAdminPage(views.AdminDefaultPolicyPath))
+	adminRoute("GET /admin/security/sign-in/two-factor", authz.PoliciesRead, redirectAdminPage(views.AdminPolicySettingPath(policy.MFARequired.Key)))
 }
 
 // adminPolicySettingsTab reports whether tab is one of the tabs of
@@ -227,6 +227,7 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 		}
 		resolved := effective.Get(setting)
 		row, err := h.adminPolicyRow(ctx, actor, setting, resolved, detail.Policy.Version)
+		row = adminPolicyRowForRole(ctx, setting, row)
 		if err != nil {
 			h.adminPolicyLoadFailed(w, r, err)
 			return
@@ -255,6 +256,26 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 		Content: views.AdminDefaultPolicyPage(data, verification),
 		Toasts:  adminErrorToasts(extras.pageError),
 	})
+}
+
+// adminPolicyCanChange reports whether the administrator's role may change
+// setting on a policy: security settings take policies.manage_security
+// too, since they change how people sign in and what their mail reaches.
+func adminPolicyCanChange(ctx context.Context, setting *policy.Setting) bool {
+	if !views.AdminCan(ctx, authz.PoliciesManage) {
+		return false
+	}
+	return setting.Category != policy.CategorySecurity || views.AdminCan(ctx, authz.PoliciesManageSecurity)
+}
+
+// adminPolicyRowForRole leaves only the value in row when the
+// administrator's role may not change setting.
+func adminPolicyRowForRole(ctx context.Context, setting *policy.Setting, row views.AdminPolicySetting) views.AdminPolicySetting {
+	if adminPolicyCanChange(ctx, setting) {
+		return row
+	}
+	row.Control, row.EditPath, row.Reset, row.Lock = views.AdminPolicyControl{}, "", nil, nil
+	return row
 }
 
 // adminPolicyRow is a setting's row: its value in words and what to know
@@ -662,7 +683,6 @@ func adminPolicyAddress(path string) bool {
 	_, shown := adminPolicySettingFor(key)
 	return shown
 }
-
 
 // adminPolicyLockFor is the lock button of a preference's row, locking it
 // at current, the value its control has; nil for any other setting.

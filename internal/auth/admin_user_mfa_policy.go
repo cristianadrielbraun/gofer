@@ -60,6 +60,9 @@ func (m *Manager) SetAdministratorUserMFAPolicy(
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersMFAPolicy, now); err != nil {
 			return err
 		}
+		if err := requirePersonInScope(ctx, tx, actorUserID, targetUserID, ErrAdministratorUserMFATargetInvalid); err != nil {
+			return err
+		}
 
 		var currentRequired, currentPasskeyCounts, isAdmin, deletionPending int
 		var status UserStatus

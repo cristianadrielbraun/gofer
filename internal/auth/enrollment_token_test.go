@@ -30,6 +30,7 @@ func insertEnrollmentTokenUser(t *testing.T, manager *Manager, id string, status
 	); err != nil {
 		t.Fatalf("insert enrollment token user %q: %v", id, err)
 	}
+	giveAdministratorsRoles(t, manager)
 }
 
 func insertEnrollmentStepUpSession(t testing.TB, manager *Manager, userID string, stepUpAt, now time.Time) string {

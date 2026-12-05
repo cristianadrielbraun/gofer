@@ -50,15 +50,15 @@ func (action BulkAction) Valid() bool {
 	return false
 }
 
-// permission is what the administrator needs to make action.
-func (action BulkAction) permission() authz.Permission {
+// Permission is what the administrator needs to make action.
+func (action BulkAction) Permission() authz.Permission {
 	switch action {
 	case BulkRequireMFA, BulkClearMFA:
 		return authz.UsersMFAPolicy
 	case BulkRequirePasswordChange:
 		return authz.UsersCredentials
 	case BulkAddToGroup, BulkRemoveFromGroup:
-		return authz.GroupsManage
+		return authz.GroupsMembers
 	default:
 		return authz.UsersAccess
 	}
@@ -220,7 +220,7 @@ func (s *Service) Bulk(ctx context.Context, actor Actor, action BulkAction, user
 	if err != nil {
 		return nil, err
 	}
-	if err := s.auth.RequireAdministratorPermission(ctx, actor.UserID, actor.SessionID, action.permission()); err != nil {
+	if err := s.auth.RequireAdministratorPermission(ctx, actor.UserID, actor.SessionID, action.Permission()); err != nil {
 		return nil, err
 	}
 	people, policy, err := s.bulkPeople(ctx, actor, ids)
@@ -274,7 +274,7 @@ func (s *Service) BulkGroup(ctx context.Context, actor Actor, action BulkAction,
 	if err != nil {
 		return nil, err
 	}
-	if err := s.auth.RequireAdministratorPermission(ctx, actor.UserID, actor.SessionID, action.permission()); err != nil {
+	if err := s.auth.RequireAdministratorPermission(ctx, actor.UserID, actor.SessionID, action.Permission()); err != nil {
 		return nil, err
 	}
 	people, policy, err := s.bulkPeople(ctx, actor, ids)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/admin"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/directory"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
@@ -23,22 +24,22 @@ const adminGroupCandidatesShown = 30
 // adminGroupPolicyRemove is where a group's page takes a policy away.
 const adminGroupPolicyRemove = views.AdminGroupTabPolicies + "/remove"
 
-func (h *Handler) registerAdminGroupRoutes(adminRoute func(string, http.HandlerFunc)) {
-	adminRoute("GET "+views.AdminGroupsPath, h.handleAdminGroups)
-	adminRoute("GET "+views.AdminGroupsPath+"/{$}", h.handleAdminGroups)
-	adminRoute("POST "+views.AdminGroupsPath, h.handleCreateAdminGroup)
-	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}", h.handleAdminGroupPage(views.AdminGroupTabMembers, adminGroupExtras{}))
-	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}/"+views.AdminGroupTabSettings, h.handleAdminGroupPage(views.AdminGroupTabSettings, adminGroupExtras{}))
-	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}/"+views.AdminGroupTabPolicies, h.handleAdminGroupPage(views.AdminGroupTabPolicies, adminGroupExtras{}))
-	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}/"+views.AdminGroupPolicyAssign, h.handleAdminGroupPage(views.AdminGroupTabPolicies, adminGroupExtras{policyAssignOpen: true}))
-	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/"+views.AdminGroupPolicyAssign, h.handleChangeAdminGroupPolicy(true))
-	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/"+adminGroupPolicyRemove, h.handleChangeAdminGroupPolicy(false))
-	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}/add", h.handleAdminGroupPage(views.AdminGroupTabMembers, adminGroupExtras{addOpen: true}))
-	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}/delete", h.handleAdminGroupPage(views.AdminGroupTabSettings, adminGroupExtras{deleteOpen: true}))
-	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/"+views.AdminGroupTabSettings, h.handleUpdateAdminGroup)
-	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/members", h.handleChangeAdminGroupMembers(true))
-	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/members/remove", h.handleChangeAdminGroupMembers(false))
-	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/delete", h.handleDeleteAdminGroup)
+func (h *Handler) registerAdminGroupRoutes(adminRoute adminRouteFunc) {
+	adminRoute("GET "+views.AdminGroupsPath, authz.GroupsRead, h.handleAdminGroups)
+	adminRoute("GET "+views.AdminGroupsPath+"/{$}", authz.GroupsRead, h.handleAdminGroups)
+	adminRoute("POST "+views.AdminGroupsPath, authz.GroupsManage, h.handleCreateAdminGroup)
+	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}", authz.GroupsRead, h.handleAdminGroupPage(views.AdminGroupTabMembers, adminGroupExtras{}))
+	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}/"+views.AdminGroupTabSettings, authz.GroupsRead, h.handleAdminGroupPage(views.AdminGroupTabSettings, adminGroupExtras{}))
+	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}/"+views.AdminGroupTabPolicies, authz.GroupsRead, h.handleAdminGroupPage(views.AdminGroupTabPolicies, adminGroupExtras{}))
+	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}/"+views.AdminGroupPolicyAssign, authz.PoliciesManage, h.handleAdminGroupPage(views.AdminGroupTabPolicies, adminGroupExtras{policyAssignOpen: true}))
+	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/"+views.AdminGroupPolicyAssign, authz.PoliciesManage, h.handleChangeAdminGroupPolicy(true))
+	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/"+adminGroupPolicyRemove, authz.PoliciesManage, h.handleChangeAdminGroupPolicy(false))
+	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}/add", authz.GroupsMembers, h.handleAdminGroupPage(views.AdminGroupTabMembers, adminGroupExtras{addOpen: true}))
+	adminRoute("GET "+views.AdminGroupsPath+"/{groupID}/delete", authz.GroupsManage, h.handleAdminGroupPage(views.AdminGroupTabSettings, adminGroupExtras{deleteOpen: true}))
+	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/"+views.AdminGroupTabSettings, authz.GroupsManage, h.handleUpdateAdminGroup)
+	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/members", authz.GroupsMembers, h.handleChangeAdminGroupMembers(true))
+	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/members/remove", authz.GroupsMembers, h.handleChangeAdminGroupMembers(false))
+	adminRoute("POST "+views.AdminGroupsPath+"/{groupID}/delete", authz.GroupsManage, h.handleDeleteAdminGroup)
 }
 
 // adminStepUpVerification says whether the session must verify again before
@@ -322,8 +323,9 @@ func (h *Handler) loadAdminGroupPolicies(ctx context.Context, actor admin.Actor,
 	}
 	assignPath := views.AdminGroupPath(groupID, views.AdminGroupPolicyAssign)
 	removePath := views.AdminGroupPath(groupID, adminGroupPolicyRemove)
+	canAssign := views.AdminCan(ctx, authz.PoliciesManage)
 	data.Policies = views.AdminTargetPolicies{
-		Name: name, Policies: adminTargetPolicyViews(ctx, policies), CanAssign: true, AssignOpen: assignOpen,
+		Name: name, Policies: adminTargetPolicyViews(ctx, policies), CanAssign: canAssign, AssignOpen: assignOpen && canAssign,
 		AssignPath: assignPath, AssignCSRF: auth.CSRFToken(ctx, http.MethodPost, assignPath),
 		RemovePath: removePath, RemoveCSRF: auth.CSRFToken(ctx, http.MethodPost, removePath),
 	}

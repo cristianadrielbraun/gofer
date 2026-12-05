@@ -68,6 +68,9 @@ func (m *Manager) PrepareAdministratorUserDeletion(
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersDelete, now); err != nil {
 			return err
 		}
+		if err := requirePersonInScope(ctx, tx, actorUserID, targetUserID, ErrAdministratorUserDeletionTargetInvalid); err != nil {
+			return err
+		}
 
 		var status UserStatus
 		var userType UserType

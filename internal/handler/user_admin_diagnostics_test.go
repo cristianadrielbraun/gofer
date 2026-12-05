@@ -43,6 +43,7 @@ func newOwnedAdminDiagnosticFixture(t *testing.T) *ownedAdminDiagnosticFixture {
 	if _, err := f.system.Write().Exec(`INSERT INTO users(id,username,username_normalized,user_type,is_admin) VALUES('administrator','administrator','administrator','management',1),('unused','unused','unused','webmail',0)`); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, f.system.Write())
 	for _, owner := range []string{"alice", "bob"} {
 		if err := f.h.withUserDB(t.Context(), owner, func(db *storage.DB) error {
 			if _, err := db.SaveContact(t.Context(), owner, models.Contact{ID: "same-contact", Name: owner, Email: owner + "@test.invalid"}); err != nil {

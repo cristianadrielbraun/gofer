@@ -58,6 +58,9 @@ func (m *Manager) SetAdministratorUserStatus(
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersAccess, now); err != nil {
 			return err
 		}
+		if err := requirePersonInScope(ctx, tx, actorUserID, targetUserID, ErrAdministratorUserStatusTargetInvalid); err != nil {
+			return err
+		}
 		if targetUserID == actorUserID {
 			return ErrAdministratorUserStatusTargetInvalid
 		}

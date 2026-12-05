@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/components/tabs"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
@@ -295,13 +296,15 @@ templ AdminContactEventRow(event models.ContactActivityEvent) {
 
 // adminContactDiagnosticsActions starts reading contacts from mail again.
 templ adminContactDiagnosticsActions(status models.ContactAdminStatus) {
-	<form method="post" action={ adminDiagnosticsURL(status.Scope, "/admin/contacts/backfill") } data-contact-backfill-form>
-		<button type="submit" class="rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-200" disabled?={ status.Backfill.InProgress }>
-			if status.Scope.SelectedUserID == "" {
-				{ i18n.T(ctx, "admin.contacts.force") }
-			} else {
-				{ i18n.T(ctx, "admin.contacts.backfill_selected") }
-			}
-		</button>
-	</form>
+	if AdminCan(ctx, authz.DiagnosticsOperate) {
+		<form method="post" action={ adminDiagnosticsURL(status.Scope, "/admin/contacts/backfill") } data-contact-backfill-form>
+			<button type="submit" class="rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-200" disabled?={ status.Backfill.InProgress }>
+				if status.Scope.SelectedUserID == "" {
+					{ i18n.T(ctx, "admin.contacts.force") }
+				} else {
+					{ i18n.T(ctx, "admin.contacts.backfill_selected") }
+				}
+			</button>
+		</form>
+	}
 }

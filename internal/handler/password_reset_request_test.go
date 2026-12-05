@@ -39,6 +39,7 @@ func passwordResetRequestStack(t *testing.T) (*storage.DB, http.Handler) {
 	); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	handler := &Handler{db: db, auth: manager}
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
