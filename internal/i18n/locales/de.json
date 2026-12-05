@@ -1730,7 +1730,7 @@
   "auth.admin.users.invitation_revoke_failed": "Die Einladung konnte nicht widerrufen werden.",
   "auth.admin.users.invitation_revoked": "Einladung widerrufen.",
   "auth.admin.users.invitation_target_gone": "Der eingeladene Benutzer ist nicht mehr verfügbar.",
-  "auth.admin.users.last_admin": "Der letzte Administrator kann nicht entfernt werden.",
+  "auth.admin.users.last_admin": "Mindestens ein aktiver Super-Administrator muss bleiben, daher kann dieser Administrator nicht deaktiviert werden. Mache zuerst eine andere Person zum Super-Administrator.",
   "auth.admin.users.mfa_change_failed": "Die Zwei-Faktor-Einstellung des Benutzers konnte nicht geändert werden.",
   "auth.admin.users.mfa_cleared": "Zwei-Faktor-Authentifizierung zurückgesetzt.",
   "auth.admin.users.mfa_request_invalid": "Ungültige Anfrage zur Zwei-Faktor-Einstellung.",

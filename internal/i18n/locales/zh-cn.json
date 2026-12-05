@@ -1730,7 +1730,7 @@
   "auth.admin.users.invitation_revoke_failed": "暂时无法撤销邀请。",
   "auth.admin.users.invitation_revoked": "邀请已撤销。",
   "auth.admin.users.invitation_target_gone": "此邀请对象已不存在。请刷新页面后重试。",
-  "auth.admin.users.last_admin": "无法停用最后一位活跃的管理员。",
+  "auth.admin.users.last_admin": "必须至少保留一位活跃的超级管理员，因此无法停用此管理员。请先让其他人成为超级管理员。",
   "auth.admin.users.mfa_change_failed": "暂时无法更改该用户的双因素要求。",
   "auth.admin.users.mfa_cleared": "已移除个人双因素要求。现有登录会话和验证因素保持不变。",
   "auth.admin.users.mfa_request_invalid": "双因素请求无效。",

@@ -1730,7 +1730,7 @@
   "auth.admin.users.invitation_revoke_failed": "Não foi possível revogar o convite agora.",
   "auth.admin.users.invitation_revoked": "Convite revogado.",
   "auth.admin.users.invitation_target_gone": "O destinatário deste convite não está mais disponível. Atualize a página e tente de novo.",
-  "auth.admin.users.last_admin": "Não é possível desativar o último administrador de gerenciamento ativo.",
+  "auth.admin.users.last_admin": "Pelo menos um superadministrador ativo precisa ficar, então não é possível desativar este administrador. Torne outra pessoa superadministrador primeiro.",
   "auth.admin.users.mfa_change_failed": "Não foi possível mudar a exigência de dois fatores do usuário agora.",
   "auth.admin.users.mfa_cleared": "A exigência individual de dois fatores foi removida. As sessões e os fatores atuais não mudaram.",
   "auth.admin.users.mfa_request_invalid": "Solicitação de dois fatores inválida.",

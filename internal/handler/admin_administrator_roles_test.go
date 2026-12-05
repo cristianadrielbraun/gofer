@@ -146,3 +146,29 @@ func TestRolesPageShowsWhatEachRoleCanDoAndWhoHasIt(t *testing.T) {
 		t.Errorf("Roles page for an Operator = %d", refused.Code)
 	}
 }
+
+// Disabling the last Super administrator who could still sign in is refused
+// with words that name the Super administrator role.
+func TestDisablingTheLastSuperAdministratorSaysWhy(t *testing.T) {
+	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	for _, statement := range []string{
+		`INSERT INTO users (id, username, username_normalized, name, status, auth_version, user_type, is_admin, created_at, updated_at)
+			VALUES ('casey-admin', 'casey-admin', 'casey-admin', 'Casey', 'active', 1, 'management', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO admin_role_assignments (user_id, role, scope, updated_at) VALUES ('casey-admin', 'super_admin', 'everyone', CURRENT_TIMESTAMP)`,
+		// The signed-in administrator's authenticator app is gone, so they
+		// couldn't sign in again: Casey is the last who could.
+		`UPDATE totp_credentials SET enabled = 0, revoked_at = CURRENT_TIMESTAMP`,
+		`INSERT INTO totp_credentials (id, user_id, encrypted_seed, key_version, algorithm, digits, period, issuer, enabled, created_at)
+			VALUES ('totp-casey', 'casey-admin', x'01', 1, 'SHA1', 6, 30, 'Gofer', 1, CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := db.Write().ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	form := url.Values{"status": {"disabled"}, "list": {views.AdminAdministratorsPath},
+		auth.CSRFFormFieldName: {sessionCSRFProof(sessionCookie.Value, "/admin/users/casey-admin/status")}}
+	response := postSecuritySettings(t, stack, "/admin/users/casey-admin/status", form, sessionCookie)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "At least one active Super administrator has to stay") {
+		t.Fatalf("disabling the last Super administrator = %d %q", response.Code, response.Body.String())
+	}
+}

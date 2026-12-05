@@ -1730,7 +1730,7 @@
   "auth.admin.users.invitation_revoke_failed": "Unable to revoke the invitation right now.",
   "auth.admin.users.invitation_revoked": "Invitation revoked.",
   "auth.admin.users.invitation_target_gone": "This invitation target is no longer available. Refresh the page and try again.",
-  "auth.admin.users.last_admin": "The last active management administrator cannot be disabled.",
+  "auth.admin.users.last_admin": "At least one active Super administrator has to stay, so this administrator can't be disabled. Make someone else a Super administrator first.",
   "auth.admin.users.mfa_change_failed": "Unable to change the user's two-factor requirement right now.",
   "auth.admin.users.mfa_cleared": "The individual two-factor requirement was removed. Existing sessions and factors were left unchanged.",
   "auth.admin.users.mfa_request_invalid": "Invalid two-factor request.",

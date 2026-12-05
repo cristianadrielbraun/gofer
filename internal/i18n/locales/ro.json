@@ -1730,7 +1730,7 @@
   "auth.admin.users.invitation_revoke_failed": "Invitația nu poate fi revocată momentan.",
   "auth.admin.users.invitation_revoked": "Invitație revocată.",
   "auth.admin.users.invitation_target_gone": "Destinatarul acestei invitații nu mai este disponibil. Reîncarcă pagina și încearcă din nou.",
-  "auth.admin.users.last_admin": "Ultimul administrator activ al instanței nu poate fi dezactivat.",
+  "auth.admin.users.last_admin": "Trebuie să rămână cel puțin un super-administrator activ, așa că acest administrator nu poate fi dezactivat. Fă mai întâi pe altcineva super-administrator.",
   "auth.admin.users.mfa_change_failed": "Cerința de autentificare cu doi factori pentru utilizator nu poate fi modificată momentan.",
   "auth.admin.users.mfa_cleared": "Cerința individuală de autentificare cu doi factori a fost eliminată. Sesiunile și factorii de autentificare existenți au fost păstrați.",
   "auth.admin.users.mfa_request_invalid": "Cerere de autentificare cu doi factori nevalidă.",
