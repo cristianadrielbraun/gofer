@@ -95,3 +95,54 @@ func TestAdministratorsPageChangesRoles(t *testing.T) {
 		t.Fatalf("invited auditor = %s %s %s", role, scope, groups)
 	}
 }
+
+// The Roles page lists every role with what it can do and who has it, for
+// roles that may see administrators.
+func TestRolesPageShowsWhatEachRoleCanDoAndWhoHasIt(t *testing.T) {
+	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	for _, statement := range []string{
+		`INSERT INTO users (id, username, username_normalized, name, status, auth_version, user_type, is_admin, created_at, updated_at)
+			VALUES ('casey-admin', 'casey-admin', 'casey-admin', 'Casey', 'disabled', 1, 'management', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO directory_groups (id, name, name_normalized, created_at, updated_at) VALUES ('g-crew', 'Crew', 'crew', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO admin_role_assignments (user_id, role, scope, updated_at) VALUES ('casey-admin', 'help_desk', 'groups', CURRENT_TIMESTAMP)`,
+		`INSERT INTO admin_role_scope_groups (user_id, group_id) VALUES ('casey-admin', 'g-crew')`,
+	} {
+		if _, err := db.Write().ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	response := getSecuritySettingsPath(t, stack, views.AdminRolesPath, sessionCookie)
+	body := response.Body.String()
+	if response.Code != http.StatusOK {
+		t.Fatalf("Roles page = %d", response.Code)
+	}
+	cards := strings.Split(body, `data-admin-role="`)
+	if len(cards) != 7 {
+		t.Fatalf("Roles page has %d role cards, want 6", len(cards)-1)
+	}
+	card := func(role string) string {
+		for _, part := range cards[1:] {
+			if strings.HasPrefix(part, role+`"`) {
+				return part
+			}
+		}
+		t.Fatalf("no card for %s", role)
+		return ""
+	}
+	helpDesk := card("help_desk")
+	if !strings.Contains(helpDesk, `data-admin-role-holder="casey-admin"`) || !strings.Contains(helpDesk, "People in Crew") ||
+		!strings.Contains(helpDesk, `data-admin-role-permission="users.credentials"`) || strings.Contains(helpDesk, `data-admin-role-permission="users.delete"`) {
+		t.Errorf("Help desk card doesn't show what it can do or who has it")
+	}
+	if super := card("super_admin"); strings.Contains(super, "casey-admin") || strings.Count(super, "data-admin-role-holder=") != 1 {
+		t.Errorf("Super administrator card should list only the signed-in administrator")
+	}
+	if !strings.Contains(card("operator"), "Nobody has this role.") {
+		t.Errorf("an empty role doesn't say so")
+	}
+
+	setAdministratorRole(t, db, "operator")
+	if refused := getSecuritySettingsPath(t, stack, views.AdminRolesPath, sessionCookie); refused.Code != http.StatusForbidden {
+		t.Errorf("Roles page for an Operator = %d", refused.Code)
+	}
+}
