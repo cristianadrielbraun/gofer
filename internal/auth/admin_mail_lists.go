@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -24,14 +22,6 @@ import (
 
 // MailLists are the allowed mail lists as Mail security shows them: the
 // Default policy's, and the people the exemption policy is assigned to.
-type MailLists struct {
-	storage.MailAllowlist
-	// Exemption is the exemption policy, nil when there's none, and Exempt
-	// the IDs of the people it's assigned to directly, sorted.
-	Exemption *policy.Policy
-	Exempt    []string
-}
-
 // ErrMailListProvider is a provider other than Gmail or Outlook.
 var ErrMailListProvider = errors.New("only Gmail and Outlook are let in by name")
 
@@ -65,38 +55,6 @@ type MailListChange struct {
 	Op    MailListOp
 	// Impact answers for what the change takes from people.
 	Impact PolicyImpactChoice
-}
-
-// MailLists reads the Default policy's lists and who is exempt from them.
-func (m *Manager) MailLists(ctx context.Context, actorUserID string) (*MailLists, error) {
-	tx, err := m.db.Read().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, fmt.Errorf("begin allowed mail lists read: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := authz.Require(ctx, tx, strings.TrimSpace(actorUserID), authz.SecurityRead); err != nil {
-		return nil, err
-	}
-	lists := &MailLists{}
-	if lists.MailAllowlist, err = policy.DefaultMailAllowlist(ctx, tx); err != nil {
-		return nil, err
-	}
-	if exemption, err := policy.Get(ctx, tx, policy.MailExemptionID); err == nil {
-		lists.Exemption = &exemption
-	} else if !errors.Is(err, policy.ErrNotFound) {
-		return nil, err
-	}
-	assignments, err := policy.Assignments(ctx, tx, policy.MailExemptionID)
-	if err != nil {
-		return nil, err
-	}
-	for _, assignment := range assignments {
-		if assignment.Kind == policy.TargetUser {
-			lists.Exempt = append(lists.Exempt, assignment.ID)
-		}
-	}
-	sort.Strings(lists.Exempt)
-	return lists, nil
 }
 
 // ChangeMailList changes one of a policy's lists and returns the entry it

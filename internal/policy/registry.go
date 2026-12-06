@@ -163,6 +163,25 @@ func StringList(spec Spec, clean func(string) (string, error), max int) *Setting
 	return register(listSetting(spec, clean, max))
 }
 
+// Text declares a value cleaned by clean, which refuses one it doesn't
+// take, "" by default. It's for a choice of something that's saved
+// elsewhere, such as one of the administrator's proxies.
+func Text(spec Spec, clean func(string) (string, error)) *Setting {
+	setting := &Setting{Spec: spec, builtin: ""}
+	setting.decode = func(raw json.RawMessage) (any, error) {
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, invalid(spec.Key, "not text")
+		}
+		cleaned, err := clean(value)
+		if err != nil {
+			return nil, invalid(spec.Key, "%q: %v", value, err)
+		}
+		return cleaned, nil
+	}
+	return register(setting)
+}
+
 // Subset declares a choice of one or more of options, all of them by
 // default. It's stored sorted, without repeats, like a list.
 func Subset(spec Spec, options ...string) *Setting {

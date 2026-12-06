@@ -113,11 +113,6 @@ func TestTheAllowedMailListsChangeOneEntryAtATimeOnAnyPolicy(t *testing.T) {
 		t.Fatalf("a policy that doesn't exist = %v", err)
 	}
 
-	lists, err := manager.MailLists(ctx, "administrator")
-	want := &MailLists{MailAllowlist: storage.MailAllowlist{Domains: []string{"example.test"}, Gmail: true}}
-	if err != nil || !reflect.DeepEqual(lists, want) {
-		t.Fatalf("lists = %#v, %v; want %#v", lists, err, want)
-	}
 	// Each change recorded once, as a policy change.
 	counts := map[string]int{}
 	for _, record := range policyAuditRecords(t, manager) {

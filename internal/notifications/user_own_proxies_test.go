@@ -41,7 +41,7 @@ func TestUserOwnProxiesInSecuritySettings(t *testing.T) {
 		t.Fatalf("public own proxy = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	own, err := f.system.ListOwnOutboundProxies(t.Context(), "alice")
-	if err != nil || len(own) != 1 || own[0].Name != "Home" || own[0].IsDefault {
+	if err != nil || len(own) != 1 || own[0].Name != "Home" || own[0].OwnerUserID != "alice" {
 		t.Fatalf("alice's proxies = %+v, %v", own, err)
 	}
 	if theirs, _ := f.system.ListOwnOutboundProxies(t.Context(), "bob"); len(theirs) != 0 {

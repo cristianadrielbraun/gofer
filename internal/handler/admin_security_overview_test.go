@@ -86,6 +86,6 @@ func TestOldServerExceptionsTabLeadsToTheDefaultPolicy(t *testing.T) {
 	}
 	page := getSecuritySettingsPath(t, stack, "/admin/security", sessionCookie)
 	if body := page.Body.String(); page.Code != http.StatusOK || !strings.Contains(body, `action="/admin/security/proxies"`) || strings.Contains(body, `action="/admin/security/plaintext"`) {
-		t.Fatalf("Mail security page = %d", page.Code)
+		t.Fatalf("Proxies page = %d", page.Code)
 	}
 }

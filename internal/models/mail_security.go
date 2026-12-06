@@ -1,7 +1,5 @@
 package models
 
-import "time"
-
 const (
 	MailSecurityExceptionHTTPDiscovery      = "http_discovery"
 	MailSecurityExceptionPlaintextTransport = "plaintext_transport"
@@ -30,25 +28,19 @@ type MailSecurityAdminData struct {
 	// and open mode, the owner's security settings in personal mode.
 	ActionBase string
 	Exceptions []MailSecurityException
-	// Allowlist is the allowed mail servers and domains, which only an
-	// administrator of a managed installation sets; nil elsewhere.
-	Allowlist *MailAllowlistAdminData
 	// Proxies are the saved outbound proxies accounts can connect through.
 	Proxies []OutboundProxyView
-	// ProxyPeople is set on the administrator's page of a managed
-	// installation, where a proxy can be for chosen people and people can be
-	// let to add their own.
-	ProxyPeople bool
+	// ProxyPolicies is set on the administrator's page of a managed
+	// installation, where policies say who may use each proxy, which is the
+	// default and whether people may add their own.
+	ProxyPolicies bool
 	// PeopleMayAddProxies is whether people may add proxies of their own.
 	PeopleMayAddProxies bool
 	// OwnProxies is set when the panel lists the proxies a person saved for
 	// their own accounts, rather than an administrator's.
 	OwnProxies bool
-	// Tab is the administrator page's open tab: "allowlist", "exceptions"
-	// or "proxies".
-	Tab    string
-	Notice string
-	Error  string
+	Notice     string
+	Error      string
 	// StepUpRequired is set when the session must verify again before a
 	// change. VerifiesOnSubmit says the page asks for that verification when
 	// a change is sent, as the admin console does, instead of disabling the
@@ -67,27 +59,8 @@ func (data MailSecurityAdminData) ChangesDisabled() bool {
 	return data.StepUpRequired && !data.VerifiesOnSubmit
 }
 
-// MailAllowlistAdminData is the allowed mail lists on the administrator's
-// Mail security page: the Default policy's.
-type MailAllowlistAdminData struct {
-	Servers []string
-	Domains []string
-	Gmail   bool
-	Outlook bool
-	// Exempt are the people the exemption policy is assigned to; the
-	// policy exists when ExemptionPolicy is set.
-	Exempt              []AdminWebmailUserOption
-	ExemptionPolicy     bool
-	ExemptionPolicyID   string
-	ExemptionPolicyName string
-	// Limited says some policy's list limits someone. Refused are the
-	// mailboxes the lists stop from connecting, as worked out at
-	// RefusalsCheckedAt.
-	Limited           bool
-	Refused           []MailAllowlistRefusedAccount
-	RefusalsCheckedAt time.Time
-}
-
+// MailAllowlistRefusedAccount is a mailbox the allowed mail lists stop
+// from connecting, and why.
 type MailAllowlistRefusedAccount struct {
 	ID       string
 	Email    string
@@ -105,12 +78,19 @@ type OutboundProxyView struct {
 	Port        int
 	Username    string
 	HasPassword bool
-	IsDefault   bool
-	// Everyone is whether an administrator's proxy is for everyone; People
-	// are those chosen for it when it isn't, and Candidates the others.
-	Everyone   bool
-	People     []AdminWebmailUserOption
-	Candidates []AdminWebmailUserOption
+	// IsDefault is set on the Default policy's default proxy.
+	IsDefault bool
+	// OfferedBy are the policies that offer an administrator's proxy, the
+	// Default policy first, on a managed installation's page.
+	OfferedBy []OutboundProxyOffer
+}
+
+// OutboundProxyOffer is a policy that offers a proxy: its name, where it's
+// changed, and whether the proxy is its default.
+type OutboundProxyOffer struct {
+	Name    string
+	Href    string
+	Default bool
 }
 
 // AccountProxyData is the dialog where a person picks the proxy one of their

@@ -4,7 +4,6 @@ import (
 	"context"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
@@ -100,20 +99,10 @@ func TestMailRefusalsFollowEveryChangeToTheRules(t *testing.T) {
 	}
 	check(nil, []string{bob})
 
-	// Mail security lists the last check, and when it was made.
 	if _, err := f.manager.UnassignPolicy(ctx, bobOnly); err != nil {
 		t.Fatal(err)
 	}
 	check([]string{bob}, nil)
-	stopped, restarted = nil, nil
-	page := f.request("/admin/security")
-	if body := page.Body.String(); page.Code != 200 || !strings.Contains(body, "imap.elsewhere.test isn&#39;t an allowed server") || !strings.Contains(body, "data-admin-allowlist-checked") {
-		i := strings.LastIndex(body, "Mailboxes outside the lists")
-		t.Fatalf("Mail security = %d %q", page.Code, body[max(i, 0):min(max(i, 0)+1500, len(body))])
-	}
-	if len(stopped) != 0 || len(restarted) != 0 {
-		t.Fatalf("the page checked again: stopped %v, reconnected %v", stopped, restarted)
-	}
 }
 
 // When someone's policies stop letting them use the proxies they saved, or

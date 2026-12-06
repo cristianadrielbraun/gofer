@@ -87,7 +87,7 @@ func (h *Handler) accountProxyData(ctx context.Context, accountID string) (*mode
 	}
 	data := &models.AccountProxyData{AccountID: account.ID, Name: account.Name, Email: account.Email, Color: account.Color, Choice: choice}
 	for _, p := range saved {
-		data.Proxies = append(data.Proxies, models.OutboundProxyView{ID: p.ID, Name: p.Name, Type: p.Type, Host: p.Host, Port: p.Port, IsDefault: p.IsDefault})
+		data.Proxies = append(data.Proxies, models.OutboundProxyView{ID: p.ID, Name: p.Name, Type: p.Type, Host: p.Host, Port: p.Port})
 	}
 	if data.Default, err = h.accountStore.DefaultOutboundProxyName(ctx, owner); err != nil {
 		return nil, err
@@ -364,7 +364,7 @@ func (h *Handler) newAccountProxyData(w http.ResponseWriter, r *http.Request) (*
 		return nil, false
 	}
 	for _, p := range saved {
-		data.Proxies = append(data.Proxies, models.OutboundProxyView{ID: p.ID, Name: p.Name, Type: p.Type, Host: p.Host, Port: p.Port, IsDefault: p.IsDefault})
+		data.Proxies = append(data.Proxies, models.OutboundProxyView{ID: p.ID, Name: p.Name, Type: p.Type, Host: p.Host, Port: p.Port})
 	}
 	if data.Default, err = store.DefaultOutboundProxyName(ctx, owner); err != nil {
 		log.Printf("account proxy choice: %v", err)

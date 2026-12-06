@@ -74,8 +74,8 @@ func inTestPolicyTx(t *testing.T, db *storage.DB, change func(context.Context, *
 }
 
 // The administrator limits the servers and domains mailboxes use from the
-// Policies pages: Mail security lists the mailboxes outside the lists,
-// those stop connecting, and a person a policy exempts connects anywhere.
+// Policies pages: the mailboxes outside the lists stop connecting, and a
+// person a policy exempts connects anywhere.
 func TestOwnedAdminMailAllowlist(t *testing.T) {
 	f := newOwnedAdminDiagnosticFixture(t)
 	if _, err := f.system.Write().Exec(`UPDATE users SET status='active' WHERE id='bob'; UPDATE sessions SET step_up_at=CURRENT_TIMESTAMP,step_up_method='totp' WHERE user_id='administrator'`); err != nil {
@@ -115,11 +115,6 @@ func TestOwnedAdminMailAllowlist(t *testing.T) {
 	servers := views.AdminPolicySettingPath(policy.MailAllowedServers.Key)
 	domains := views.AdminPolicySettingPath(policy.MailAllowedDomains.Key)
 
-	page := f.request("/admin/security")
-	if body := page.Body.String(); page.Code != 200 || !strings.Contains(body, "Allowed mail servers and domains") || !strings.Contains(body, "Nothing is limited.") ||
-		strings.Contains(body, `action="/admin/security/allowlist`) || !strings.Contains(body, `href="/admin/policies/default/accounts"`) {
-		t.Fatal("allowed mail page", page.Code, body)
-	}
 	// Limiting the servers stops the mailboxes outside the list, so the page
 	// asks first, saying which, and changes nothing until it's confirmed:
 	// Bob's server isn't in it, nor the server Alice's contacts come from.
@@ -135,11 +130,6 @@ func TestOwnedAdminMailAllowlist(t *testing.T) {
 	changed(servers, url.Values{"op": {"add"}, "value": {"*.Example.com"}, "confirm_policy_impact": {"1"}})
 	// Alice's contacts come from a CardDAV server on this address.
 	changed(servers, url.Values{"op": {"add"}, "value": {"127.0.0.1"}})
-	body := f.request("/admin/security").Body.String()
-	if !strings.Contains(body, "*.example.com") || !strings.Contains(body, "imap.elsewhere.test isn&#39;t an allowed server") || strings.Contains(body, "alice@example.com") {
-		i := strings.LastIndex(body, "Mailboxes outside the lists")
-		t.Fatal("refused mailboxes", body[i:i+1500])
-	}
 	if err := connects("alice"); err != nil {
 		t.Fatal("allowed mailbox refused:", err)
 	}
@@ -160,9 +150,6 @@ func TestOwnedAdminMailAllowlist(t *testing.T) {
 	}
 	if err := connects("bob"); err != nil {
 		t.Fatal("exempt person refused:", err)
-	}
-	if body := f.request("/admin/security").Body.String(); !strings.Contains(body, "Every mailbox is within the lists.") {
-		t.Fatal("exempt person's mailbox still listed", body)
 	}
 
 	changed(domains, url.Values{"op": {"add"}, "value": {"@example.org"}, "confirm_policy_impact": {"1"}})

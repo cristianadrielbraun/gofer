@@ -56,9 +56,8 @@ func TestAdministrativeWritesRunTheirRecorderOnlyForChanges(t *testing.T) {
 
 	proxy := OutboundProxy{ID: NewOutboundProxyID(), Name: "Office", Type: "http", Host: "proxy.sample.test", Port: 3128}
 	expect("save a proxy", 1, func(ctx context.Context) error { return db.SaveOutboundProxy(ctx, proxy, "admin") })
-	expect("offer it to everyone", 1, func(ctx context.Context) error { return db.SetOutboundProxyEveryone(ctx, proxy.ID, true) })
-	expect("choose a person", 1, func(ctx context.Context) error { return db.SetOutboundProxyUser(ctx, proxy.ID, "pia-lund", true) })
-	expect("choose them again", 0, func(ctx context.Context) error { return db.SetOutboundProxyUser(ctx, proxy.ID, "pia-lund", true) })
+	expect("make it the default", 1, func(ctx context.Context) error { return db.SetDefaultOutboundProxy(ctx, proxy.ID, "admin") })
+	expect("make it the default again", 0, func(ctx context.Context) error { return db.SetDefaultOutboundProxy(ctx, proxy.ID, "admin") })
 	expect("let people add proxies", 1, func(ctx context.Context) error { return db.SetPeopleMayAddOutboundProxies(ctx, true) })
 	expect("let them again", 0, func(ctx context.Context) error { return db.SetPeopleMayAddOutboundProxies(ctx, true) })
 	expect("delete the proxy", 1, func(ctx context.Context) error { return db.DeleteOutboundProxy(ctx, "", proxy.ID) })

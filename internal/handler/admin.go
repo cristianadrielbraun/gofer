@@ -148,18 +148,6 @@ func (h *Handler) handleAdminSecurity(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_mail_security_exceptions"), http.StatusInternalServerError)
 		return
 	}
-	var err error
-	if data.Allowlist, err = h.mailAllowlistAdminData(ctx); err != nil {
-		log.Printf("admin mail security: load allowed mail lists: %v", err)
-		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_the_allowed_mail_lists"), http.StatusInternalServerError)
-		return
-	}
-	if data.Allowlist != nil {
-		data.Tab = "allowlist"
-		if r.URL.Query().Get("tab") == "proxies" {
-			data.Tab = "proxies"
-		}
-	}
 	h.renderAdminPage(w, r, http.StatusOK, views.AdminShellPage{
 		Section: views.AdminSectionMailSecurity,
 		Content: views.AdminSecurityPage(data, verification),
@@ -331,12 +319,8 @@ func (h *Handler) redirectAdminSecurityToVerify(w http.ResponseWriter, r *http.R
 	http.Redirect(w, r, h.adminSecurityTarget(r, url.Values{"verification_required": {"1"}}), http.StatusSeeOther)
 }
 
-// adminSecurityTarget is the admin Mail security page on the tab a change
-// was made on, when the page has tabs.
+// adminSecurityTarget is the admin Proxies page with values in its query.
 func (h *Handler) adminSecurityTarget(r *http.Request, values url.Values) string {
-	if h.ownedMailbox != nil {
-		values.Set("tab", "proxies")
-	}
 	target := "/admin/security"
 	if query := values.Encode(); query != "" {
 		target += "?" + query

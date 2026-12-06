@@ -55,6 +55,7 @@ var adminPolicySettings = map[string]string{
 	policy.MailDiscoveryOverHTTP.Key:  views.AdminPolicyDialogList,
 	policy.MailUnencryptedServers.Key: views.AdminPolicyDialogList,
 	policy.MailPrivateServers.Key:     views.AdminPolicyDialogList,
+	policy.MailProxies.Key:            views.AdminPolicyDialogList,
 	policy.MailAccountTypes.Key:       views.AdminPolicyDialogOptions,
 	policy.MailMaxAccounts.Key:        views.AdminPolicyRowChoice,
 	policy.MailExport.Key:             views.AdminPolicyRowChoice,

@@ -70,7 +70,7 @@ func (h *Handler) ownProxiesData(r *http.Request) (data *models.MailSecurityAdmi
 	for _, p := range own {
 		data.Proxies = append(data.Proxies, outboundProxyView(p))
 	}
-	for _, action := range outboundProxyActions(ownProxiesBase, data.Proxies, false) {
+	for _, action := range outboundProxyActions(ownProxiesBase, data.Proxies) {
 		data.CSRFTokens[action] = auth.CSRFToken(ctx, http.MethodPost, action)
 	}
 	return data, 0, nil
@@ -88,7 +88,7 @@ func (h *Handler) handleSaveOwnProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, owner := r.Context(), h.userID(r.Context())
 	input := outboundProxyInputFromForm(r)
-	input.OwnerUserID, input.IsDefault = owner, false
+	input.OwnerUserID = owner
 	if _, err := store.SaveOutboundProxy(ctx, input, owner); err != nil {
 		switch {
 		case errors.Is(err, config.ErrOwnOutboundProxiesOff):

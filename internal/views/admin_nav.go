@@ -115,7 +115,7 @@ var adminNavigation = []adminNavGroup{
 	}},
 	{label: "admin.nav.group.security", items: []adminNavItem{
 		{section: AdminSectionSecurityOverview, path: AdminSecurityOverviewPath, permission: authz.SecurityRead, label: "admin.nav.security_overview", icon: icon.ShieldCheck},
-		{section: AdminSectionMailSecurity, path: "/admin/security", permission: authz.SecurityRead, label: "admin.nav.security", icon: icon.ShieldAlert},
+		{section: AdminSectionMailSecurity, path: "/admin/security", permission: authz.SecurityRead, label: "admin.nav.proxies", icon: icon.Network},
 		{section: AdminSectionActivity, path: "/admin/activity", permission: authz.ActivityRead, label: "admin.nav.activity_short", icon: icon.History},
 	}},
 	{label: "admin.nav.group.system", items: []adminNavItem{

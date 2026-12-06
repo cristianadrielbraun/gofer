@@ -6,11 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/selectbox"
-	"github.com/cristianadrielbraun/gofer/components/tabs"
-	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
@@ -40,53 +37,20 @@ func adminMailSecurityAccounts(item models.MailSecurityException) string {
 	return strings.Join(accounts, ", ")
 }
 
+// AdminSecurityPage is the console's Proxies page: the administrator's
+// proxies, which accounts can connect through.
 templ AdminSecurityPage(data models.MailSecurityAdminData, verification ...AdminSecurityVerificationData) {
 	<div class="flex-1 flex flex-col min-w-0 overflow-hidden">
 		<div class="flex-1 overflow-y-auto">
 			<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
 				<div class="mb-7">
-					@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.nav.security"), Description: adminSecurityDescription(ctx, data)})
+					@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.nav.proxies"), Description: i18n.T(ctx, "admin.proxies.page_description")})
 				</div>
-				if data.Allowlist != nil {
-					@tabs.Tabs(tabs.Props{ID: "mail-security-tabs"}) {
-						@tabs.List(tabs.ListProps{Class: adminTabsListClass}) {
-							@tabs.Trigger(tabs.TriggerProps{Value: "allowlist", IsActive: data.Tab != "proxies", Class: adminTabsTriggerClass}) {
-								{ i18n.T(ctx, "admin.allowlist.tab") }
-								if len(data.Allowlist.Refused) > 0 {
-									<span class="rounded-full bg-red-500/12 px-1.5 text-[11px] font-semibold tabular-nums text-red-700 dark:text-red-300">{ i18n.T(ctx, "admin.allowlist.refused_count", "count", i18n.Number(ctx, len(data.Allowlist.Refused))) }</span>
-								}
-							}
-							@tabs.Trigger(tabs.TriggerProps{Value: "proxies", IsActive: data.Tab == "proxies", Class: adminTabsTriggerClass}) {
-								{ i18n.T(ctx, "admin.proxies.tab") }
-								if len(data.Proxies) > 0 {
-									<span class="rounded-full bg-muted px-1.5 text-[11px] font-semibold tabular-nums text-muted-foreground">{ i18n.Number(ctx, len(data.Proxies)) }</span>
-								}
-							}
-						}
-						@tabs.Content(tabs.ContentProps{Value: "allowlist", IsActive: data.Tab != "proxies", Class: "mt-6"}) {
-							@MailAllowlistPanel(data, *data.Allowlist)
-						}
-						@tabs.Content(tabs.ContentProps{Value: "proxies", IsActive: data.Tab == "proxies", Class: "mt-6"}) {
-							@OutboundProxiesPanel(data)
-						}
-					}
-				} else {
-					@OutboundProxiesPanel(data)
-				}
+				@OutboundProxiesPanel(data)
 			</div>
 		</div>
 	</div>
 	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
-}
-
-func mailAllowlistServersLimited(list models.MailAllowlistAdminData) bool {
-	return len(list.Servers) > 0 || list.Gmail || list.Outlook
-}
-
-// mailListServersLimited is whether a list's servers limit connections:
-// any server listed, or Gmail or Outlook let in alone.
-func mailListServersLimited(servers []string, gmail, outlook bool) bool {
-	return len(servers) > 0 || gmail || outlook
 }
 
 // adminPeoplePickerProps describes a list of chosen people, each with a
@@ -166,108 +130,6 @@ templ adminPeoplePicker(props adminPeoplePickerProps) {
 			<button type="submit" class={ mailAllowlistAddButtonClass() } disabled?={ props.Disabled }>{ props.AddLabel }</button>
 		</form>
 	}
-}
-
-// MailAllowlistPanel shows the Default policy's allowed mail lists, who
-// they don't apply to and which mailboxes they refuse. The lists are
-// changed on the Policies pages.
-templ MailAllowlistPanel(data models.MailSecurityAdminData, list models.MailAllowlistAdminData) {
-	<section class="rounded-lg border border-border bg-card p-5" id="allowed-mail" data-admin-allowlist>
-		<div class="flex flex-wrap items-start justify-between gap-3">
-			<div class="min-w-0">
-				<div class={ adminPanelTitleClass() }>{ i18n.T(ctx, "admin.allowlist.title") }</div>
-				<p class="mt-1 max-w-3xl text-sm text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.description") }</p>
-				<p class="mt-1 max-w-3xl text-sm text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.policies_note") }</p>
-			</div>
-			if AdminCan(ctx, authz.PoliciesRead) {
-				@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: AdminDefaultPolicyTabPath(AdminPolicyTabAccounts), Class: "shrink-0", Attributes: templ.Attributes{"data-admin-allowlist-policies": ""}}) {
-					{ i18n.T(ctx, "admin.policies.change_in_policies") }
-				}
-			}
-		</div>
-		<div class="mt-5 grid gap-5 lg:grid-cols-2">
-			<div class="min-w-0 rounded-lg border border-border bg-background/45 p-4">
-				<div class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.allowlist.servers") }</div>
-				<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.servers_detail") }</p>
-				@mailListEntries(mailListPlainEntries(list.Servers), i18n.T(ctx, "admin.allowlist.servers_empty"), "", "")
-				<div class="mt-4 border-t border-border pt-4">
-					<div class="text-xs font-semibold text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.providers") }</div>
-					<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.providers_detail") }</p>
-					<div class="mt-2 space-y-2">
-						@mailListProvider("gmail", "Gmail", list.Gmail, mailAllowlistServersLimited(list), "", "")
-						@mailListProvider("outlook", "Outlook", list.Outlook, mailAllowlistServersLimited(list), "", "")
-					</div>
-				</div>
-			</div>
-			<div class="min-w-0 rounded-lg border border-border bg-background/45 p-4">
-				<div class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.allowlist.domains") }</div>
-				<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.domains_detail") }</p>
-				@mailListEntries(mailListPlainEntries(list.Domains), i18n.T(ctx, "admin.allowlist.domains_empty"), "", "")
-			</div>
-		</div>
-		<div class="mt-5 grid gap-5 lg:grid-cols-2">
-			<div class="min-w-0 rounded-lg border border-border bg-background/45 p-4" data-admin-allowlist-exempt>
-				<div class="flex flex-wrap items-start justify-between gap-3">
-					<div class="min-w-0">
-						<div class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.allowlist.exempt") }</div>
-						<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.exempt_detail") }</p>
-					</div>
-					if list.ExemptionPolicy {
-						if AdminCan(ctx, authz.PoliciesRead) {
-							@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: AdminPolicyPath(list.ExemptionPolicyID, AdminNamedPolicyTabAssigned), Class: "shrink-0", Attributes: templ.Attributes{"data-admin-allowlist-exemption-policy": ""}}) {
-								{ i18n.T(ctx, "admin.policies.change_in_policies") }
-							}
-						}
-					}
-				</div>
-				if len(list.Exempt) == 0 {
-					<div class="mt-3 rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.exempt_empty") }</div>
-				} else {
-					<div class="mt-3 flex flex-wrap gap-2">
-						for _, user := range list.Exempt {
-							<a href={ templ.SafeURL(AdminUserPolicyPath(user.ID, "")) } class="rounded-md border border-border bg-card px-2.5 py-1 text-sm font-semibold text-foreground hover:bg-accent" data-admin-allowlist-exempt-person={ user.ID }>{ user.Username }</a>
-						}
-					</div>
-				}
-				<p class="mt-3 text-xs leading-relaxed text-muted-foreground">
-					if list.ExemptionPolicy {
-						{ i18n.T(ctx, "admin.allowlist.exempt_how", "policy", list.ExemptionPolicyName) }
-					} else {
-						{ i18n.T(ctx, "admin.allowlist.exempt_how_none") }
-					}
-				</p>
-			</div>
-			<div class="min-w-0 rounded-lg border border-border bg-background/45 p-4">
-				<div class="flex items-center justify-between gap-3">
-					<div class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.allowlist.refused") }</div>
-					if list.Limited {
-						<span class="text-xs font-semibold tabular-nums text-muted-foreground">{ i18n.Number(ctx, len(list.Refused)) }</span>
-					}
-				</div>
-				<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.refused_detail") }</p>
-				if list.Limited && !list.RefusalsCheckedAt.IsZero() {
-					<p class="mt-1 text-xs text-muted-foreground" data-admin-allowlist-checked>{ i18n.T(ctx, "admin.allowlist.checked", "when", adminTime(ctx, list.RefusalsCheckedAt)) }</p>
-				}
-				if !list.Limited {
-					<div class="mt-3 rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.unlimited") }</div>
-				} else if len(list.Refused) == 0 {
-					<div class="mt-3 rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.all_within") }</div>
-				} else {
-					<div class="mt-3 space-y-2">
-						for _, account := range list.Refused {
-							<div class="rounded-md border border-red-500/20 bg-red-500/5 px-3 py-2">
-								<div class="flex flex-wrap items-baseline justify-between gap-x-3">
-									<span class="min-w-0 truncate text-sm font-semibold text-foreground">{ account.Email }</span>
-									<span class="text-xs text-muted-foreground">{ account.Username }</span>
-								</div>
-								<div class="mt-0.5 text-xs font-medium text-red-700 dark:text-red-300">{ account.Reason }</div>
-							</div>
-						}
-					</div>
-				}
-			</div>
-		</div>
-	</section>
 }
 
 func mailAllowlistRemoveButtonClass() string {
@@ -560,12 +422,4 @@ templ adminSecurityProtocolSelectChosen(protocols []string, chosen string) {
 			}
 		}
 	}
-}
-
-// adminSecurityDescription says what the mail security page covers.
-func adminSecurityDescription(ctx context.Context, data models.MailSecurityAdminData) string {
-	if data.Allowlist != nil {
-		return i18n.T(ctx, "admin.security.description_allowlist")
-	}
-	return i18n.T(ctx, "admin.security.description")
 }

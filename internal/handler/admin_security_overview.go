@@ -135,7 +135,7 @@ func (h *Handler) handleAdminSecurityOverview(w http.ResponseWriter, r *http.Req
 			administratorProxies++
 		}
 	}
-	connections.Lines = append(connections.Lines, views.AdminSecurityOverviewLine{Key: "proxies", Count: administratorProxies, Href: "/admin/security?tab=proxies"})
+	connections.Lines = append(connections.Lines, views.AdminSecurityOverviewLine{Key: "proxies", Count: administratorProxies, Href: "/admin/security"})
 	if views.AdminCan(ctx, authz.UsersRead) {
 		connections.Lines = append(connections.Lines, views.AdminSecurityOverviewLine{
 			Key: "mail_refused", Count: counts.MailRefused, Warn: true,

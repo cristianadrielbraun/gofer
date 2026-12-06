@@ -569,7 +569,10 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 			continue
 		}
 		if _, list := adminPolicyLists[setting.Key]; list {
-			data.ListDialog = adminPolicyListDialogFor(ctx, found, setting, detail.Values, extras.listTyped, extras.listError)
+			if data.ListDialog, err = h.adminPolicyListDialog(ctx, found, setting, detail.Values, extras.listTyped, extras.listError); err != nil {
+				h.adminPolicyLoadFailed(w, r, err)
+				return
+			}
 		} else if _, options := adminOptionSettings[setting.Key]; options {
 			data.Dialog = adminNamedPolicyDialog(ctx, found, setting, values)
 			allowed, _ := adminStoredOptions(setting, detail.Values)
