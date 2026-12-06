@@ -118,22 +118,18 @@ func TestUserAccountStoreReadsLiveCentralTransportPolicy(t *testing.T) {
 		if !cfg.IMAPAllowPlaintext {
 			t.Error("central policy not consulted")
 		}
-		localExceptions, err := db.ListMailSecurityExceptions(t.Context())
-		if err != nil {
+		var copied int
+		if err := db.Read().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM policy_values`).Scan(&copied); err != nil {
 			return err
 		}
-		if len(localExceptions) != 0 {
+		if copied != 0 {
 			t.Error("central policy copied into user database")
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	exceptions, err := system.ListMailSecurityExceptions(t.Context())
-	if err != nil || len(exceptions) != 1 {
-		t.Fatalf("exceptions=%d err=%v", len(exceptions), err)
-	}
-	if err := system.DeleteMailSecurityException(t.Context(), exceptions[0].ID); err != nil {
+	if err := system.RemoveServerException(t.Context(), models.MailSecurityExceptionPlaintextTransport, "imap://mail.test:1143", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if err := accounts.WithAccount(t.Context(), account.ID, func(local *AccountStore, _ *storage.DB, _ string) error {

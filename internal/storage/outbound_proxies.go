@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -25,9 +26,9 @@ var ErrOutboundProxyNotFound = errors.New("proxy not found")
 var ErrOutboundProxyNameTaken = errors.New("another proxy already has this name")
 
 // OutboundProxy is a proxy accounts can connect through: one an
-// administrator saved, for everyone or for chosen people, or one a person
-// saved for their own accounts. Its password stays encrypted here; only the
-// config package can read it.
+// administrator saved, which policies offer to people (mail.proxies), or
+// one a person saved for their own accounts. Its password stays encrypted
+// here; only the config package can read it.
 type OutboundProxy struct {
 	ID                string
 	Name              string
@@ -36,14 +37,9 @@ type OutboundProxy struct {
 	Port              int
 	Username          string
 	EncryptedPassword []byte
-	// IsDefault is set on the administrator's default proxy only.
-	IsDefault bool
 	// OwnerUserID is the person who saved the proxy for their own accounts,
 	// or "" for a proxy the administrator saved.
 	OwnerUserID string
-	// Everyone is set when an administrator's proxy is for everyone rather
-	// than only for the people chosen for it.
-	Everyone bool
 }
 
 // outboundProxiesTableSQLv141 is the table as schema 141 made it, before
@@ -216,14 +212,14 @@ func migrateV141ToV142(db *sql.DB) (returnErr error) {
 	return tx.Commit()
 }
 
-const outboundProxyColumns = `id, name, type, host, port, username, encrypted_password, is_default, COALESCE(owner_user_id, ''), everyone`
+// The columns is_default and everyone, and the table outbound_proxy_users,
+// said who a proxy was for and which was the default until schema 161,
+// which moved that into policies (proxy_policy.go). Nothing reads them.
+const outboundProxyColumns = `id, name, type, host, port, username, encrypted_password, COALESCE(owner_user_id, '')`
 
 func scanOutboundProxy(row interface{ Scan(...any) error }) (OutboundProxy, error) {
 	var p OutboundProxy
-	var isDefault, everyone int
-	err := row.Scan(&p.ID, &p.Name, &p.Type, &p.Host, &p.Port, &p.Username, &p.EncryptedPassword, &isDefault, &p.OwnerUserID, &everyone)
-	p.IsDefault = isDefault == 1
-	p.Everyone = everyone == 1
+	err := row.Scan(&p.ID, &p.Name, &p.Type, &p.Host, &p.Port, &p.Username, &p.EncryptedPassword, &p.OwnerUserID)
 	return p, err
 }
 
@@ -255,16 +251,6 @@ func (db *DB) ListOwnOutboundProxies(ctx context.Context, userID string) ([]Outb
 	return db.queryOutboundProxies(ctx, `owner_user_id = ?`, userID)
 }
 
-// OutboundProxiesForUser returns the proxies offered to a person's accounts:
-// the administrator's that are for everyone or for them, and their own.
-// Whether they may use their own is their policies' to say
-// (internal/config).
-func (db *DB) OutboundProxiesForUser(ctx context.Context, userID string) ([]OutboundProxy, error) {
-	return db.queryOutboundProxies(ctx, `(owner_user_id IS NULL AND (everyone = 1
-		OR EXISTS (SELECT 1 FROM outbound_proxy_users u WHERE u.proxy_id = outbound_proxies.id AND u.user_id = ?)))
-		OR owner_user_id = ?`, userID, userID)
-}
-
 // GetOutboundProxy returns the saved proxy with id, or
 // ErrOutboundProxyNotFound.
 func (db *DB) GetOutboundProxy(ctx context.Context, id string) (OutboundProxy, error) {
@@ -273,98 +259,6 @@ func (db *DB) GetOutboundProxy(ctx context.Context, id string) (OutboundProxy, e
 		return OutboundProxy{}, ErrOutboundProxyNotFound
 	}
 	return p, err
-}
-
-// OutboundProxyAvailableTo reports whether p is offered to the person's
-// accounts: one of the administrator's for them, or their own, which their
-// policies must also let them use (internal/config). An empty userID is
-// work for nobody in particular, which may use any of the administrator's
-// proxies.
-func (db *DB) OutboundProxyAvailableTo(ctx context.Context, p OutboundProxy, userID string) (bool, error) {
-	if p.OwnerUserID != "" {
-		return p.OwnerUserID == userID, nil
-	}
-	if p.Everyone || userID == "" {
-		return true, nil
-	}
-	var chosen bool
-	err := db.read.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM outbound_proxy_users WHERE proxy_id = ? AND user_id = ?)`, p.ID, userID).Scan(&chosen)
-	return chosen, err
-}
-
-// DefaultOutboundProxy returns the administrator's default proxy, and false
-// when there is none.
-func (db *DB) DefaultOutboundProxy(ctx context.Context) (OutboundProxy, bool, error) {
-	p, err := scanOutboundProxy(db.read.QueryRowContext(ctx, `SELECT `+outboundProxyColumns+` FROM outbound_proxies WHERE is_default = 1`))
-	if errors.Is(err, sql.ErrNoRows) {
-		return OutboundProxy{}, false, nil
-	}
-	if err != nil {
-		return OutboundProxy{}, false, err
-	}
-	return p, true, nil
-}
-
-// OutboundProxyUsers returns the people an administrator's proxy is for, when
-// it isn't for everyone.
-func (db *DB) OutboundProxyUsers(ctx context.Context, proxyID string) ([]string, error) {
-	rows, err := db.read.QueryContext(ctx, `SELECT user_id FROM outbound_proxy_users WHERE proxy_id = ? ORDER BY user_id`, proxyID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var users []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		users = append(users, id)
-	}
-	return users, rows.Err()
-}
-
-// SetOutboundProxyEveryone makes an administrator's proxy for everyone, or
-// only for the people chosen for it.
-func (db *DB) SetOutboundProxyEveryone(ctx context.Context, proxyID string, everyone bool) error {
-	value := 0
-	if everyone {
-		value = 1
-	}
-	return db.inChangeTx(ctx, func(tx *sql.Tx) (bool, error) {
-		result, err := tx.ExecContext(ctx, `UPDATE outbound_proxies SET everyone = ?, updated_at = CURRENT_TIMESTAMP
-			WHERE id = ? AND owner_user_id IS NULL`, value, proxyID)
-		if err != nil {
-			return false, err
-		}
-		if n, _ := result.RowsAffected(); n == 0 {
-			return false, ErrOutboundProxyNotFound
-		}
-		return true, nil
-	})
-}
-
-// SetOutboundProxyUser chooses a person for an administrator's proxy, or
-// takes them off it.
-func (db *DB) SetOutboundProxyUser(ctx context.Context, proxyID, userID string, chosen bool) error {
-	if _, err := db.GetOutboundProxy(ctx, proxyID); err != nil {
-		return err
-	}
-	return db.inChangeTx(ctx, func(tx *sql.Tx) (bool, error) {
-		var result sql.Result
-		var err error
-		if chosen {
-			result, err = tx.ExecContext(ctx, `INSERT INTO outbound_proxy_users (proxy_id, user_id)
-				SELECT id, ? FROM outbound_proxies WHERE id = ? AND owner_user_id IS NULL
-				ON CONFLICT(proxy_id, user_id) DO NOTHING`, userID, proxyID)
-		} else {
-			result, err = tx.ExecContext(ctx, `DELETE FROM outbound_proxy_users WHERE proxy_id = ? AND user_id = ?`, proxyID, userID)
-		}
-		if err != nil {
-			return false, err
-		}
-		return rowsChanged(result)
-	})
 }
 
 // PeopleMayAddOutboundProxies reports whether the administrator lets people
@@ -411,24 +305,24 @@ func NewOutboundProxyID() string { return uuid.NewString() }
 
 // SaveOutboundProxy creates the proxy, or replaces the one with its id, which
 // must have the same owner. The caller has validated it and encrypted its
-// password for p.ID. Saving one as the default takes the default from any
-// other; a person's own proxy can't be the default.
+// password for p.ID. A new proxy of the administrator's is offered to
+// everyone: it joins the Default policy's proxies.
 func (db *DB) SaveOutboundProxy(ctx context.Context, p OutboundProxy, createdBy string) error {
 	p.ID = strings.TrimSpace(p.ID)
 	if p.ID == "" || p.ID == AccountProxyDirect {
 		return fmt.Errorf("proxy id %q is not valid", p.ID)
 	}
-	if p.OwnerUserID != "" {
-		p.IsDefault, p.Everyone = false, false
-	}
+	createdBy = strings.TrimSpace(createdBy)
 	tx, err := db.write.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var owner sql.NullString
+	created := false
 	switch err := tx.QueryRowContext(ctx, `SELECT owner_user_id FROM outbound_proxies WHERE id = ?`, p.ID).Scan(&owner); {
 	case errors.Is(err, sql.ErrNoRows):
+		created = true
 	case err != nil:
 		return err
 	case owner.String != p.OwnerUserID:
@@ -442,28 +336,21 @@ func (db *DB) SaveOutboundProxy(ctx context.Context, p OutboundProxy, createdBy 
 	if taken > 0 {
 		return ErrOutboundProxyNameTaken
 	}
-	if p.IsDefault {
-		if _, err := tx.ExecContext(ctx, `UPDATE outbound_proxies SET is_default = 0, updated_at = CURRENT_TIMESTAMP WHERE is_default = 1 AND id != ?`, p.ID); err != nil {
-			return err
-		}
-	}
-	isDefault, everyone := 0, 0
-	if p.IsDefault {
-		isDefault = 1
-	}
-	if p.Everyone {
-		everyone = 1
-	}
 	ownerValue := sql.NullString{String: p.OwnerUserID, Valid: p.OwnerUserID != ""}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO outbound_proxies (id, name, type, host, port, username, encrypted_password, is_default, owner_user_id, everyone, created_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO outbound_proxies (id, name, type, host, port, username, encrypted_password, owner_user_id, created_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name, type = excluded.type, host = excluded.host, port = excluded.port,
 			username = excluded.username, encrypted_password = excluded.encrypted_password,
-			is_default = excluded.is_default, updated_at = CURRENT_TIMESTAMP`,
-		p.ID, p.Name, p.Type, p.Host, p.Port, p.Username, p.EncryptedPassword, isDefault, ownerValue, everyone, strings.TrimSpace(createdBy)); err != nil {
+			updated_at = CURRENT_TIMESTAMP`,
+		p.ID, p.Name, p.Type, p.Host, p.Port, p.Username, p.EncryptedPassword, ownerValue, createdBy); err != nil {
 		return err
+	}
+	if created && p.OwnerUserID == "" {
+		if err := offerProxyToEveryoneTx(ctx, tx, p.ID, createdBy, time.Now().UTC()); err != nil {
+			return err
+		}
 	}
 	if err := recordChangeTx(ctx, tx); err != nil {
 		return err
@@ -472,7 +359,8 @@ func (db *DB) SaveOutboundProxy(ctx context.Context, p OutboundProxy, createdBy 
 }
 
 // DeleteOutboundProxy removes a proxy of ownerUserID's, or of the
-// administrator's when ownerUserID is "". Accounts that chose it are in other
+// administrator's when ownerUserID is "", which every policy stops offering
+// and stops using as its default. Accounts that chose it are in other
 // databases and keep its id; they connect as on the default until someone
 // picks another.
 func (db *DB) DeleteOutboundProxy(ctx context.Context, ownerUserID, id string) error {
@@ -483,6 +371,11 @@ func (db *DB) DeleteOutboundProxy(ctx context.Context, ownerUserID, id string) e
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
 			return false, ErrOutboundProxyNotFound
+		}
+		if ownerUserID == "" {
+			if err := withdrawProxyTx(ctx, tx, id, time.Now().UTC()); err != nil {
+				return false, err
+			}
 		}
 		return true, nil
 	})

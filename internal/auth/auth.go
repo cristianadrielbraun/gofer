@@ -259,6 +259,9 @@ type Config struct {
 	OIDCLoginName        string
 	BaseURL              string
 	SecureCookies        bool
+	// SignInProviders is how Google, Microsoft and OpenID Connect sign-in
+	// are set up, for the console's Sign-in page.
+	SignInProviders []SignInProviderSetup
 }
 
 func LoadConfig(baseURL string) *Config {
@@ -336,6 +339,7 @@ func LoadConfig(baseURL string) *Config {
 			},
 		}
 	}
+	cfg.SignInProviders = loadSignInProviders(baseURL)
 
 	return cfg
 }

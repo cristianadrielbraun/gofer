@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
@@ -30,8 +31,11 @@ type OutboundProxyInput struct {
 	Username string
 	// Password nil keeps the saved password of an existing proxy; any other
 	// value replaces it, and "" removes it.
-	Password  *string
-	IsDefault bool
+	Password *string
+	// MakeDefault, when set, makes an administrator's proxy the Default
+	// policy's default proxy, or stops it being that. It's how personal
+	// mode, which has no Policies page, chooses the default; nil leaves it.
+	MakeDefault *bool
 	// OwnerUserID is the person saving a proxy for their own accounts, or ""
 	// for an administrator's proxy. A person's proxy can't be the default
 	// and must have a public address.
@@ -40,7 +44,7 @@ type OutboundProxyInput struct {
 
 // SaveOutboundProxy validates and saves a proxy, and returns its id. Only
 // "http" and "socks5" proxies are accepted. A new administrator's proxy is
-// for everyone.
+// offered to everyone: it joins the Default policy's proxies.
 func (s *AccountStore) SaveOutboundProxy(ctx context.Context, input OutboundProxyInput, createdBy string) (string, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
@@ -60,7 +64,7 @@ func (s *AccountStore) SaveOutboundProxy(ctx context.Context, input OutboundProx
 		}
 	}
 	id := strings.TrimSpace(input.ID)
-	existing := storage.OutboundProxy{Everyone: true}
+	existing := storage.OutboundProxy{}
 	if id != "" {
 		var err error
 		if existing, err = s.policyDB.GetOutboundProxy(ctx, id); err != nil {
@@ -95,7 +99,7 @@ func (s *AccountStore) SaveOutboundProxy(ctx context.Context, input OutboundProx
 	}
 	if owner != "" {
 		// Checked again on every connection; this tells the person now.
-		approved, err := s.policyDB.IsPrivateTargetAllowed(ctx, "proxy", proxy.Host, proxy.Port)
+		approved, err := policy.PrivateTargetAllowed(ctx, s.policyDB, owner, "proxy", proxy.Host, proxy.Port)
 		if err != nil {
 			return "", fmt.Errorf("check proxy private target exception: %w", err)
 		}
@@ -111,7 +115,7 @@ func (s *AccountStore) SaveOutboundProxy(ctx context.Context, input OutboundProx
 	}
 
 	row := storage.OutboundProxy{ID: id, Name: name, Type: proxy.Type, Host: proxy.Host, Port: proxy.Port,
-		Username: proxy.Username, IsDefault: input.IsDefault && owner == "", OwnerUserID: owner, Everyone: existing.Everyone}
+		Username: proxy.Username, OwnerUserID: owner}
 	if password != "" {
 		encrypted, err := s.encryptPassword("", id, passwordKindProxy, password)
 		if err != nil {
@@ -121,6 +125,21 @@ func (s *AccountStore) SaveOutboundProxy(ctx context.Context, input OutboundProx
 	}
 	if err := s.policyDB.SaveOutboundProxy(ctx, row, createdBy); err != nil {
 		return "", err
+	}
+	if input.MakeDefault != nil && owner == "" {
+		current, err := s.DefaultOutboundProxyID(ctx, "")
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case *input.MakeDefault && current != id:
+			err = s.policyDB.SetDefaultOutboundProxy(ctx, id, createdBy)
+		case !*input.MakeDefault && current == id:
+			err = s.policyDB.SetDefaultOutboundProxy(ctx, "", createdBy)
+		}
+		if err != nil {
+			return "", fmt.Errorf("choose the default proxy: %w", err)
+		}
 	}
 	return id, nil
 }
@@ -138,22 +157,38 @@ func (s *AccountStore) ListOwnOutboundProxies(ctx context.Context, userID string
 }
 
 // OutboundProxiesForUser returns the proxies a person's accounts may use:
-// their own only while their policies let them.
+// the administrator's their policies offer them, and their own only while
+// their policies let them.
 func (s *AccountStore) OutboundProxiesForUser(ctx context.Context, userID string) ([]storage.OutboundProxy, error) {
-	offered, err := s.policyDB.OutboundProxiesForUser(ctx, userID)
+	offered, err := policy.ProxiesForUser(ctx, s.policyDB, userID)
 	if err != nil {
 		return nil, err
 	}
-	own, err := s.PeopleMayAddOutboundProxiesFor(ctx, userID)
-	if err != nil || own {
-		return offered, err
+	admins, err := s.policyDB.ListOutboundProxies(ctx)
+	if err != nil {
+		return nil, err
 	}
-	proxies := offered[:0:0]
-	for _, p := range offered {
-		if p.OwnerUserID == "" {
+	var proxies []storage.OutboundProxy
+	for _, p := range admins {
+		if offered.Offers(p.ID) {
 			proxies = append(proxies, p)
 		}
 	}
+	if strings.TrimSpace(userID) == "" {
+		return proxies, nil
+	}
+	own, err := s.PeopleMayAddOutboundProxiesFor(ctx, userID)
+	if err != nil || !own {
+		return proxies, err
+	}
+	theirs, err := s.policyDB.ListOwnOutboundProxies(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	proxies = append(proxies, theirs...)
+	slices.SortStableFunc(proxies, func(a, b storage.OutboundProxy) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
 	return proxies, nil
 }
 
@@ -175,13 +210,50 @@ func (s *AccountStore) PeopleMayAddOutboundProxiesFor(ctx context.Context, userI
 }
 
 // outboundProxyAvailable reports whether the person's accounts may use p:
-// it's offered to them, and when it's their own, their policies let them.
+// one of the administrator's that their policies offer them, or their own
+// while their policies let them. An empty owner is work for nobody in
+// particular, which may use any of the administrator's proxies.
 func (s *AccountStore) outboundProxyAvailable(ctx context.Context, p storage.OutboundProxy, owner string) (bool, error) {
-	available, err := s.policyDB.OutboundProxyAvailableTo(ctx, p, owner)
-	if err != nil || !available || p.OwnerUserID == "" {
-		return available, err
+	if p.OwnerUserID != "" {
+		if p.OwnerUserID != owner {
+			return false, nil
+		}
+		return s.PeopleMayAddOutboundProxiesFor(ctx, owner)
 	}
-	return s.PeopleMayAddOutboundProxiesFor(ctx, owner)
+	if strings.TrimSpace(owner) == "" {
+		return true, nil
+	}
+	offered, err := policy.ProxiesForUser(ctx, s.policyDB, owner)
+	return err == nil && offered.Offers(p.ID), err
+}
+
+// DefaultOutboundProxyID is the id of the proxy owner's accounts on Default
+// connect through, from their policies, or "" when they connect directly.
+// An empty owner is work for nobody in particular: the Default policy's.
+func (s *AccountStore) DefaultOutboundProxyID(ctx context.Context, owner string) (string, error) {
+	offered, err := policy.ProxiesForUser(ctx, s.policyDB, owner)
+	if err != nil {
+		return "", err
+	}
+	return offered.Default, nil
+}
+
+// defaultOutboundProxy is the saved proxy owner's accounts on Default
+// connect through, and false when they connect directly. A default proxy
+// that was deleted is none.
+func (s *AccountStore) defaultOutboundProxy(ctx context.Context, owner string) (storage.OutboundProxy, bool, error) {
+	id, err := s.DefaultOutboundProxyID(ctx, owner)
+	if err != nil || id == "" {
+		return storage.OutboundProxy{}, false, err
+	}
+	saved, err := s.policyDB.GetOutboundProxy(ctx, id)
+	if errors.Is(err, storage.ErrOutboundProxyNotFound) {
+		return storage.OutboundProxy{}, false, nil
+	}
+	if err != nil {
+		return storage.OutboundProxy{}, false, err
+	}
+	return saved, true, nil
 }
 
 // DeleteOutboundProxy removes a proxy of ownerUserID's, or of the
@@ -206,11 +278,11 @@ func (s *AccountStore) AccountProxy(ctx context.Context, accountID string) (*net
 }
 
 // ResolveProxyChoice returns the proxy a choice of owner's means: none for
-// storage.AccountProxyDirect, the saved proxy for its id, and otherwise the
-// default proxy, or none when there is no default. A proxy that was deleted,
-// or that owner may no longer use, falls back to the default, and a default
-// owner may not use means none. An empty owner is work for nobody in
-// particular, which may use any of the administrator's proxies.
+// storage.AccountProxyDirect, the saved proxy for its id, and otherwise
+// their policies' default proxy, or none when there is no default. A proxy
+// that was deleted, or that owner may no longer use, falls back to the
+// default. An empty owner is work for nobody in particular, which may use
+// any of the administrator's proxies and has the Default policy's default.
 //
 // A proxy that can't be read is an error, never a direct connection: an
 // account set to use a proxy must not quietly connect without it.
@@ -234,18 +306,11 @@ func (s *AccountStore) ResolveProxyChoice(ctx context.Context, owner, choice str
 			}
 		}
 	}
-	saved, ok, err := s.policyDB.DefaultOutboundProxy(ctx)
+	saved, ok, err := s.defaultOutboundProxy(ctx, owner)
 	if err != nil {
 		return nil, fmt.Errorf("read default proxy: %w", err)
 	}
 	if !ok {
-		return nil, nil
-	}
-	available, err := s.outboundProxyAvailable(ctx, saved, owner)
-	if err != nil {
-		return nil, fmt.Errorf("check default proxy: %w", err)
-	}
-	if !available {
 		return nil, nil
 	}
 	return s.openOutboundProxy(ctx, saved)
@@ -257,7 +322,7 @@ func (s *AccountStore) ResolveProxyChoice(ctx context.Context, owner, choice str
 func (s *AccountStore) openOutboundProxy(ctx context.Context, saved storage.OutboundProxy) (*netguard.Proxy, error) {
 	proxy := &netguard.Proxy{Type: saved.Type, Host: saved.Host, Port: saved.Port, Username: saved.Username}
 	if saved.OwnerUserID != "" {
-		approved, err := s.policyDB.IsPrivateTargetAllowed(ctx, "proxy", saved.Host, saved.Port)
+		approved, err := policy.PrivateTargetAllowed(ctx, s.policyDB, saved.OwnerUserID, "proxy", saved.Host, saved.Port)
 		if err != nil {
 			return nil, fmt.Errorf("proxy %q: check private target exception: %w", saved.Name, err)
 		}
@@ -338,12 +403,8 @@ func (s *UserAccountStore) ResolveProxyChoice(ctx context.Context, owner, choice
 // DefaultOutboundProxyName is the name of the default proxy as it applies to
 // owner, or "" when their accounts on the default connect directly.
 func (s *AccountStore) DefaultOutboundProxyName(ctx context.Context, owner string) (string, error) {
-	saved, ok, err := s.policyDB.DefaultOutboundProxy(ctx)
+	saved, ok, err := s.defaultOutboundProxy(ctx, owner)
 	if err != nil || !ok {
-		return "", err
-	}
-	available, err := s.outboundProxyAvailable(ctx, saved, owner)
-	if err != nil || !available {
 		return "", err
 	}
 	return saved.Name, nil

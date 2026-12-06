@@ -34,6 +34,17 @@ func (h *Handler) mailAllowlist(ctx context.Context) (storage.MailAllowlist, err
 	return list, nil
 }
 
+// serverExceptions returns the server exceptions as they apply to the
+// person making the request, or the Default policy's when nobody is signed
+// in.
+func (h *Handler) serverExceptions(ctx context.Context) (policy.ServerExceptions, error) {
+	exceptions, err := policy.ServerExceptionsForUser(ctx, h.mailAllowlistDB(), mailAllowlistOwner(ctx))
+	if err != nil {
+		return policy.ServerExceptions{}, fmt.Errorf("check server exceptions: %w", err)
+	}
+	return exceptions, nil
+}
+
 // checkMailServer refuses a server the person making the request may not
 // connect to.
 func (h *Handler) checkMailServer(ctx context.Context, host string) error {

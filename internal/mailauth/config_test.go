@@ -51,3 +51,24 @@ func TestLoadConfigDoesNotReuseApplicationLoginCredentialsForMailboxAccess(t *te
 		t.Fatalf("mailbox OAuth reused application-login credentials: %#v", cfg)
 	}
 }
+
+// The Sign-in page learns what's missing from Gmail's settings, and whether
+// Outlook was turned off on purpose, and its tenant.
+func TestLoadConfigReportsMailboxSetupForTheSignInPage(t *testing.T) {
+	t.Setenv("GOOGLE_OAUTH_CLIENT_ID", "google-mailbox-client")
+	t.Setenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
+	t.Setenv("MICROSOFT_OAUTH_CLIENT_ID", "")
+	t.Setenv("MICROSOFT_OAUTH_CLIENT_SECRET", "")
+	t.Setenv("MICROSOFT_OAUTH_TENANT", "")
+	cfg := LoadConfig("https://gofer.example", true)
+	if cfg.GoogleClient != nil || !slices.Equal(cfg.GoogleMissing, []string{"GOOGLE_OAUTH_CLIENT_SECRET"}) {
+		t.Fatalf("Gmail without a secret = %#v, missing %v", cfg.GoogleClient, cfg.GoogleMissing)
+	}
+	if cfg.MicrosoftOff || cfg.MicrosoftClient == nil || cfg.MicrosoftClient.ClientID != BuiltInMicrosoftClientID || cfg.MicrosoftTenant != "common" {
+		t.Fatalf("Outlook left to Gofer's registration = off %v, tenant %q", cfg.MicrosoftOff, cfg.MicrosoftTenant)
+	}
+	t.Setenv("MICROSOFT_OAUTH_CLIENT_ID", "OFF")
+	if cfg := LoadConfig("https://gofer.example", true); !cfg.MicrosoftOff || cfg.MicrosoftClient != nil {
+		t.Fatal("Outlook turned off isn't reported as off")
+	}
+}

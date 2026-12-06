@@ -1,13 +1,12 @@
 package handler
 
 import (
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/cristianadrielbraun/gofer/internal/auth"
 )
 
 func TestAdminOverviewIsTheConsolesFrontPage(t *testing.T) {
@@ -23,10 +22,7 @@ func TestAdminOverviewIsTheConsolesFrontPage(t *testing.T) {
 			'active', 1, 1, NULL, 'webmail', 0, ?, ?)`, now, now, now, now, now); err != nil {
 		t.Fatal(err)
 	}
-	page := getSecuritySettingsPath(t, stack, "/admin/security", cookie)
-	form := url.Values{"domain": {"mail.sample.test"}, "acknowledge": {"yes"}}
-	form.Set(auth.CSRFFormFieldName, csrfProofFromForm(t, page.Body.String(), "/admin/security/http-discovery"))
-	if response := postSecuritySettings(t, stack, "/admin/security/http-discovery", form, cookie); response.Code != http.StatusSeeOther {
+	if response := changeServerExceptions(t, stack, cookie, policy.MailDiscoveryOverHTTP, url.Values{"op": {"add"}, "value": {"mail.sample.test"}}); response.Code != http.StatusSeeOther {
 		t.Fatalf("add exception = %d", response.Code)
 	}
 
@@ -39,7 +35,7 @@ func TestAdminOverviewIsTheConsolesFrontPage(t *testing.T) {
 	for _, want := range []string{
 		"data-admin-overview", "1 person asked for a password reset", `data-admin-overview-item="reset_requests"`,
 		"1 person still has to set up two-factor authentication",
-		"Allowed HTTP discovery for mail.sample.test", `href="/admin/activity/administration"`,
+		"Changed Account settings found over plain HTTP on the policy Default policy", `href="/admin/activity/administration"`,
 		`data-admin-navigation-label="Overview"`,
 	} {
 		if overview.Code != http.StatusOK || !strings.Contains(html, want) {

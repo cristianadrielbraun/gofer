@@ -35,8 +35,9 @@ func TestOutboundProxiesMigration(t *testing.T) {
 	if err != nil || choice != AccountProxyDefault {
 		t.Fatalf("account proxy after migration = %q, %v; want the default", choice, err)
 	}
-	if _, ok, err := db.DefaultOutboundProxy(ctx); err != nil || ok {
-		t.Fatalf("default proxy after migration: ok = %v, err = %v; want none", ok, err)
+	var defaults int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM policy_values WHERE setting_key = ?`, DefaultProxyKey).Scan(&defaults); err != nil || defaults != 0 {
+		t.Fatalf("default proxies after migration: %d, %v; want none", defaults, err)
 	}
 	if err := db.SaveOutboundProxy(ctx, OutboundProxy{ID: NewOutboundProxyID(), Name: "Office", Type: "http", Host: "proxy.example.test", Port: 3128}, "admin"); err != nil {
 		t.Fatal(err)
@@ -76,13 +77,12 @@ func TestOutboundProxiesMigrationKeepsSavedProxies(t *testing.T) {
 	}
 	ctx := t.Context()
 	office, err := db.GetOutboundProxy(ctx, "office")
-	if err != nil || office.OwnerUserID != "" || !office.Everyone || !office.IsDefault {
+	if err != nil || office.OwnerUserID != "" {
 		t.Fatalf("proxy after migration = %+v, %v", office, err)
 	}
-	for _, user := range []string{"ana", "ben"} {
-		if ok, err := db.OutboundProxyAvailableTo(ctx, office, user); err != nil || !ok {
-			t.Fatalf("office for %s = %v, %v", user, ok, err)
-		}
+	var everyone, isDefault bool
+	if err := db.Read().QueryRow(`SELECT everyone, is_default FROM outbound_proxies WHERE id = 'office'`).Scan(&everyone, &isDefault); err != nil || !everyone || !isDefault {
+		t.Fatalf("office after migration: for everyone %v, default %v, %v", everyone, isDefault, err)
 	}
 	// Two people may each name a proxy Office; one person may not twice.
 	if err := db.SetPeopleMayAddOutboundProxies(ctx, true); err != nil {
@@ -94,47 +94,8 @@ func TestOutboundProxiesMigrationKeepsSavedProxies(t *testing.T) {
 	if err := db.SaveOutboundProxy(ctx, OutboundProxy{ID: "ana-again", Name: "Office", Type: "http", Host: "b.example.test", Port: 1, OwnerUserID: "ana"}, "ana"); !errors.Is(err, ErrOutboundProxyNameTaken) {
 		t.Fatalf("second proxy of ana's named Office: %v", err)
 	}
-	// A person's own proxy is never the default, and only theirs.
-	if err := db.SaveOutboundProxy(ctx, OutboundProxy{ID: "ben-own", Name: "Mine", Type: "http", Host: "c.example.test", Port: 1, OwnerUserID: "ben", IsDefault: true}, "ben"); err != nil {
-		t.Fatal(err)
-	}
-	if def, ok, err := db.DefaultOutboundProxy(ctx); err != nil || !ok || def.ID != "office" {
-		t.Fatalf("default = %+v %v %v, want the administrator's", def, ok, err)
-	}
-	own, _ := db.GetOutboundProxy(ctx, "ben-own")
-	if ok, _ := db.OutboundProxyAvailableTo(ctx, own, "ana"); ok {
-		t.Fatal("ben's own proxy is available to ana")
-	}
-	if ok, _ := db.OutboundProxyAvailableTo(ctx, own, "ben"); !ok {
-		t.Fatal("ben's own proxy isn't available to ben")
-	}
-	// Whether ben may use it is his policies' to say (internal/config):
-	// it stays offered to him here.
-	if err := db.SetPeopleMayAddOutboundProxies(ctx, false); err != nil {
-		t.Fatal(err)
-	}
-	if ok, _ := db.OutboundProxyAvailableTo(ctx, own, "ben"); !ok {
-		t.Fatal("ben's own proxy isn't offered to ben")
-	}
-	// An administrator's proxy for chosen people.
-	if err := db.SetOutboundProxyEveryone(ctx, "office", false); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetOutboundProxyUser(ctx, "office", "ana", true); err != nil {
-		t.Fatal(err)
-	}
-	office, _ = db.GetOutboundProxy(ctx, "office")
-	if ok, _ := db.OutboundProxyAvailableTo(ctx, office, "ana"); !ok {
-		t.Fatal("office isn't available to ana, who was chosen")
-	}
-	if ok, _ := db.OutboundProxyAvailableTo(ctx, office, "ben"); ok {
-		t.Fatal("office is available to ben, who wasn't chosen")
-	}
-	if ok, _ := db.OutboundProxyAvailableTo(ctx, office, ""); !ok {
-		t.Fatal("office isn't available to work for nobody in particular")
-	}
-	if listed, _ := db.OutboundProxiesForUser(ctx, "ben"); len(listed) != 1 || listed[0].ID != "ben-own" {
-		t.Fatalf("ben is offered %+v, want his own proxy alone", listed)
+	if err := db.SaveOutboundProxy(ctx, OutboundProxy{ID: "ben-office", Name: "Office", Type: "http", Host: "c.example.test", Port: 1, OwnerUserID: "ben"}, "ben"); err != nil {
+		t.Fatalf("ben's proxy named Office: %v", err)
 	}
 }
 
@@ -155,7 +116,8 @@ func TestMailSecurityExceptionsMigrationAllowsProxies(t *testing.T) {
 		}
 	}
 	ctx := t.Context()
-	if err := db.AddPrivateTargetException(ctx, "proxy", "192.168.1.5", 3128, "admin"); err == nil {
+	insertProxy := `INSERT INTO mail_security_exceptions (id, kind, protocol, host, port) VALUES ('proxy', 'private_target', 'proxy', '192.168.1.5', 3128)`
+	if _, err := db.Write().ExecContext(ctx, insertProxy); err == nil {
 		t.Fatal("the old table accepted a proxy exception")
 	}
 	for range 2 {
@@ -163,13 +125,11 @@ func TestMailSecurityExceptionsMigrationAllowsProxies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if ok, err := db.IsPrivateTargetAllowed(ctx, "imap", "192.168.1.10", 993); err != nil || !ok {
-		t.Fatalf("kept exception = %v, %v", ok, err)
+	var kept int
+	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM mail_security_exceptions WHERE id = 'kept'`).Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("kept exception = %d, %v", kept, err)
 	}
-	if err := db.AddPrivateTargetException(ctx, "proxy", "192.168.1.5", 3128, "admin"); err != nil {
+	if _, err := db.Write().ExecContext(ctx, insertProxy); err != nil {
 		t.Fatal(err)
-	}
-	if ok, err := db.IsPrivateTargetAllowed(ctx, "proxy", "192.168.1.5", 3128); err != nil || !ok {
-		t.Fatalf("proxy exception = %v, %v", ok, err)
 	}
 }

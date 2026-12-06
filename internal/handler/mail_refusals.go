@@ -99,25 +99,6 @@ func (h *Handler) checkMailRefusalsIfChanged(ctx context.Context) {
 	}
 }
 
-// currentMailRefusals is what Mail security lists: the last check, or a
-// new one when the rules changed since or it's old.
-func (h *Handler) currentMailRefusals(ctx context.Context) ([]mailAllowlistRefusal, time.Time, error) {
-	policyRevision, membershipRevision, err := policy.CurrentRevisions(ctx, h.db.Read())
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	state := &h.mailRefusals
-	state.mu.Lock()
-	current := state.checked && state.policyRevision == policyRevision && state.membershipRevision == membershipRevision &&
-		time.Since(state.at) < mailRefusalStale
-	refused, at := state.refused, state.at
-	state.mu.Unlock()
-	if current {
-		return refused, at, nil
-	}
-	return h.checkMailRefusals(ctx)
-}
-
 // checkMailRefusals works out which mailboxes the rules refuse, stops the
 // ones newly refused and reconnects the ones let in again, and reconnects
 // the mailboxes of people whose own proxies it changed. When it can't tell,

@@ -53,7 +53,7 @@ func (s *AccountStore) AddMail(ctx context.Context, owner, id string, req *model
 }
 
 func (s *AccountStore) prepareAddMail(ctx context.Context, owner string, req *models.CreateAccountRequest) error {
-	if err := s.prepareAccountCreation(ctx, req); err != nil {
+	if err := s.prepareAccountCreation(ctx, owner, req); err != nil {
 		return err
 	}
 	if err := s.checkMailAllowlist(ctx, owner, requestMailbox(req)); err != nil {

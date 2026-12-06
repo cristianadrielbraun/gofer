@@ -1,9 +1,16 @@
 package views
 
 import (
+	"context"
+	"strconv"
+	"strings"
+
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
+	"github.com/cristianadrielbraun/gofer/components/input"
+	"github.com/cristianadrielbraun/gofer/components/selectbox"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // AdminPolicyDialogList is the dialog of a list setting, such as the
@@ -33,9 +40,29 @@ type AdminPolicyListDialog struct {
 	Empty          string
 	Placeholder    string
 	AddLabel       string
+	// Protocols, for a list of servers, are the protocols an entry may
+	// name: the add form then asks for a protocol, a host and a port, and
+	// each entry shows as its protocol and address.
+	Protocols []string
+	// Confirm and ConfirmAction, when set, ask before an entry is added.
+	Confirm       string
+	ConfirmAction string
 	// Typed and Error are an entry that was refused, and why.
 	Typed string
 	Error string
+	// ProxyList: the administrator's proxies by name instead of entries,
+	// Proxies those the policy offers and ProxyChoices those it could add.
+	ProxyList    bool
+	Proxies      []AdminPolicyProxy
+	ProxyChoices []AdminPolicyProxy
+}
+
+// AdminPolicyProxy is one of the administrator's proxies in the proxies
+// list's dialog, and whether it's the policy's default.
+type AdminPolicyProxy struct {
+	ID      string
+	Name    string
+	Default bool
 }
 
 // adminPolicyListDialog adds an entry to a list, or takes one off, and on
@@ -44,7 +71,7 @@ type AdminPolicyListDialog struct {
 // asks for that first. Only while verification is open does it wait.
 templ adminPolicyListDialog(d AdminPolicyListDialog, verifying bool) {
 	@dialog.Dialog(dialog.Props{ID: adminPolicySettingDialogID, Open: !verifying}) {
-		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto"}) {
+		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-2xl max-h-[calc(100vh-2rem)] overflow-y-auto"}) {
 			@dialog.Header() {
 				@dialog.Title() {
 					{ d.Title }
@@ -79,14 +106,21 @@ templ adminPolicyListDialog(d AdminPolicyListDialog, verifying bool) {
 							</form>
 						</div>
 					}
-					if d.Providers {
+					if d.ProxyList {
+						@adminPolicyProxyList(d)
+					} else if d.Providers {
 						<div class="space-y-2">
 							@mailListProvider("gmail", "Gmail", d.Gmail, d.ServersLimited, d.Action, d.CSRFToken)
 							@mailListProvider("outlook", "Outlook", d.Outlook, d.ServersLimited, d.Action, d.CSRFToken)
 						</div>
 					} else {
-						@mailListEntries(d.Entries, d.Empty, d.Action, d.CSRFToken)
-						@mailListAddForm(d.Action, d.CSRFToken, d.Placeholder, d.AddLabel, d.Typed, d.Error)
+						@mailListEntries(adminPolicyListEntries(ctx, d), d.Empty, d.Action, d.CSRFToken)
+						if len(d.Protocols) > 0 {
+							@serverExceptionAddForm(d)
+						} else {
+							@mailListAddForm(mailListAddFormProps{Action: d.Action, CSRFToken: d.CSRFToken, Placeholder: d.Placeholder, Label: d.AddLabel,
+								Typed: d.Typed, Error: d.Error, Confirm: d.Confirm, ConfirmAction: d.ConfirmAction})
+						}
 					}
 				}
 			</div>
@@ -98,5 +132,148 @@ templ adminPolicyListDialog(d AdminPolicyListDialog, verifying bool) {
 				}
 			}
 		}
+	}
+}
+
+// adminPolicyListEntries are a list dialog's entries as they show: a
+// server as its protocol and address, anything else as it's stored.
+func adminPolicyListEntries(ctx context.Context, d AdminPolicyListDialog) []mailListEntry {
+	entries := make([]mailListEntry, 0, len(d.Entries))
+	for _, entry := range d.Entries {
+		label := entry
+		if len(d.Protocols) > 0 {
+			label = ServerExceptionLabel(ctx, entry)
+		}
+		entries = append(entries, mailListEntry{Value: entry, Label: label})
+	}
+	return entries
+}
+
+// ServerExceptionLabel is a server exception's entry as people read it:
+// its protocol and address, "IMAP mail.example.org:143".
+func ServerExceptionLabel(ctx context.Context, entry string) string {
+	protocol, host, port, err := storage.ParseServerException(entry)
+	if err != nil {
+		return entry
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return adminSecurityProtocolLabel(ctx, protocol) + " " + host + ":" + strconv.Itoa(port)
+}
+
+// serverExceptionTyped is a refused server entry's protocol, host and port
+// as they were typed, to fill the form in again.
+func serverExceptionTyped(typed string) (protocol, host, port string) {
+	protocol, rest, found := strings.Cut(typed, "://")
+	if !found {
+		return "", "", ""
+	}
+	at := strings.LastIndex(rest, ":")
+	if at < 0 {
+		return protocol, rest, ""
+	}
+	return protocol, strings.Trim(rest[:at], "[]"), rest[at+1:]
+}
+
+// serverExceptionAddForm adds a server to a list of servers: a protocol, a
+// host and a port, after a confirm that says what it allows.
+templ serverExceptionAddForm(d AdminPolicyListDialog) {
+	{{ protocol, host, port := serverExceptionTyped(d.Typed) }}
+	<form
+		method="post"
+		data-step-up
+		action={ templ.URL(d.Action) }
+		class="mt-3 space-y-2"
+		data-admin-list-add
+		data-confirm-action?={ d.ConfirmAction != "" }
+		data-confirm-action={ d.ConfirmAction }
+		data-confirm?={ d.Confirm != "" }
+		data-confirm={ d.Confirm }
+	>
+		<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
+		<input type="hidden" name="op" value="add"/>
+		<div class="grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)_6rem]">
+			@adminSecurityProtocolSelectChosen(d.Protocols, protocol)
+			@input.Input(input.Props{Name: "host", Value: host, Placeholder: i18n.T(ctx, "admin.security.host"), Required: true, HasError: d.Error != "",
+				Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.security.host"), "autocomplete": "off"}})
+			@input.Input(input.Props{Name: "port", Type: input.TypeNumber, Value: port, Placeholder: i18n.T(ctx, "admin.security.port"), Required: true, HasError: d.Error != "",
+				Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.security.port"), "min": "1", "max": "65535"}})
+		</div>
+		<div class="flex justify-end">
+			<button type="submit" class={ mailAllowlistAddButtonClass() }>{ d.AddLabel }</button>
+		</div>
+	</form>
+	if d.Error != "" {
+		<p class="mt-2 text-xs font-medium text-destructive" data-admin-list-error>{ d.Error }</p>
+	}
+}
+
+// adminPolicyProxyList is the proxies a policy offers, each with its
+// default mark or the button that makes it the default, and a dropdown of
+// the administrator's other proxies to add one.
+templ adminPolicyProxyList(d AdminPolicyListDialog) {
+	if len(d.Proxies) == 0 {
+		<div class="mt-3 rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground" data-admin-list-empty>{ d.Empty }</div>
+	} else {
+		<div class="mt-3 space-y-2">
+			for _, proxy := range d.Proxies {
+				<div class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-3 py-2" data-admin-list-entry={ proxy.ID }>
+					<div class="flex min-w-0 items-center gap-2">
+						<span class="min-w-0 truncate text-sm font-bold text-foreground">{ proxy.Name }</span>
+						if proxy.Default {
+							<span class="rounded-md bg-primary/12 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary" data-admin-proxy-default>{ i18n.T(ctx, "admin.proxies.default_badge") }</span>
+						}
+					</div>
+					<div class="flex shrink-0 items-center gap-2">
+						if proxy.Default {
+							<form method="post" data-step-up action={ templ.URL(d.Action) }>
+								<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
+								<input type="hidden" name="op" value="default"/>
+								<input type="hidden" name="value" value=""/>
+								<button type="submit" class={ mailAllowlistRemoveButtonClass() } data-admin-proxy-no-default>{ i18n.T(ctx, "admin.policies.proxies.no_default") }</button>
+							</form>
+						} else {
+							<form method="post" data-step-up action={ templ.URL(d.Action) }>
+								<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
+								<input type="hidden" name="op" value="default"/>
+								<input type="hidden" name="value" value={ proxy.ID }/>
+								<button type="submit" class={ mailAllowlistRemoveButtonClass() } data-admin-proxy-make-default>{ i18n.T(ctx, "admin.policies.proxies.make_default") }</button>
+							</form>
+						}
+						<form method="post" data-step-up action={ templ.URL(d.Action) } data-confirm-action={ i18n.T(ctx, "admin.allowlist.remove") } data-confirm-destructive data-confirm={ i18n.T(ctx, "admin.policies.proxies.remove_confirm", "name", proxy.Name) }>
+							<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
+							<input type="hidden" name="op" value="remove"/>
+							<input type="hidden" name="value" value={ proxy.ID }/>
+							<button type="submit" class={ mailAllowlistRemoveButtonClass() }>{ i18n.T(ctx, "admin.allowlist.remove") }</button>
+						</form>
+					</div>
+				</div>
+			}
+		</div>
+		<p class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.policies.proxies.default_detail") }</p>
+	}
+	if len(d.ProxyChoices) > 0 {
+		<form method="post" data-step-up action={ templ.URL(d.Action) } class="mt-3 flex flex-col gap-2 sm:flex-row" data-admin-list-add>
+			<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
+			<input type="hidden" name="op" value="add"/>
+			<div class="min-w-0 sm:flex-1">
+				@selectbox.SelectBox() {
+					@selectbox.Trigger(selectbox.TriggerProps{Name: "value", Class: "w-full", Required: true, DisableClear: true, Attributes: templ.Attributes{"aria-label": d.AddLabel}}) {
+						@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.policies.proxies.choose")})
+					}
+					@selectbox.Content(selectbox.ContentProps{Class: "mobile-sheet"}) {
+						for _, proxy := range d.ProxyChoices {
+							@selectbox.Item(selectbox.ItemProps{Value: proxy.ID}) {
+								{ proxy.Name }
+							}
+						}
+					}
+				}
+			</div>
+			<button type="submit" class={ mailAllowlistAddButtonClass() }>{ d.AddLabel }</button>
+		</form>
+	} else if len(d.Proxies) == 0 {
+		<p class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.policies.proxies.none_saved") }</p>
 	}
 }

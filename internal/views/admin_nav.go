@@ -16,19 +16,22 @@ import (
 // The admin console's sections. A handler names the one its page belongs
 // to, and the navigation marks it.
 const (
-	AdminSectionOverview        = "overview"
-	AdminSectionUsers           = "users"
-	AdminSectionGroups          = "groups"
-	AdminSectionAdministrators  = "administrators"
-	AdminSectionRoles           = "roles"
-	AdminSectionMailSecurity    = "security"
-	AdminSectionActivity        = "activity"
-	AdminSectionAvatars         = "avatars"
-	AdminSectionContacts        = "contacts"
-	AdminSectionLabels          = "labels"
-	AdminSectionOperations      = "operations"
-	AdminSectionAccountSecurity = "account-security"
-	AdminSectionPolicies        = "policies"
+	AdminSectionOverview         = "overview"
+	AdminSectionUsers            = "users"
+	AdminSectionGroups           = "groups"
+	AdminSectionAdministrators   = "administrators"
+	AdminSectionRoles            = "roles"
+	AdminSectionMailSecurity     = "security"
+	AdminSectionSecurityOverview = "security-overview"
+	AdminSectionSignIn           = "sign-in"
+	AdminSectionNetwork          = "network"
+	AdminSectionActivity         = "activity"
+	AdminSectionAvatars          = "avatars"
+	AdminSectionContacts         = "contacts"
+	AdminSectionLabels           = "labels"
+	AdminSectionOperations       = "operations"
+	AdminSectionAccountSecurity  = "account-security"
+	AdminSectionPolicies         = "policies"
 )
 
 // Where the System section's diagnostics live. AdminAvatarsPath ends in a
@@ -113,7 +116,10 @@ var adminNavigation = []adminNavGroup{
 		{section: AdminSectionPolicies, path: AdminPoliciesPath, permission: authz.PoliciesRead, label: "admin.nav.policies", icon: icon.SlidersHorizontal},
 	}},
 	{label: "admin.nav.group.security", items: []adminNavItem{
-		{section: AdminSectionMailSecurity, path: "/admin/security", permission: authz.SecurityRead, label: "admin.nav.security", icon: icon.ShieldAlert},
+		{section: AdminSectionSecurityOverview, path: AdminSecurityOverviewPath, permission: authz.SecurityRead, label: "admin.nav.security_overview", icon: icon.ShieldCheck},
+		{section: AdminSectionMailSecurity, path: "/admin/security", permission: authz.SecurityRead, label: "admin.nav.proxies", icon: icon.Network},
+		{section: AdminSectionSignIn, path: AdminSignInPath, permission: authz.SecurityRead, label: "admin.nav.sign_in", icon: icon.LogIn},
+		{section: AdminSectionNetwork, path: AdminNetworkPath, permission: authz.SecurityRead, label: "admin.nav.network", icon: icon.Globe},
 		{section: AdminSectionActivity, path: "/admin/activity", permission: authz.ActivityRead, label: "admin.nav.activity_short", icon: icon.History},
 	}},
 	{label: "admin.nav.group.system", items: []adminNavItem{

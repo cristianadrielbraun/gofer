@@ -3,108 +3,193 @@ package storage
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
-func TestMailSecurityExceptionsAreExactAndTrackAffectedAccounts(t *testing.T) {
-	ctx := context.Background()
-	db, err := New(filepath.Join(t.TempDir(), "gofer.db"))
+// defaultPolicyList is the Default policy's list for key, nil when it sets
+// none.
+func defaultPolicyList(t *testing.T, db *DB, key string) []string {
+	t.Helper()
+	tx, err := db.Read().BeginTx(context.Background(), nil)
 	if err != nil {
-		t.Fatalf("New() error = %v", err)
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
-
-	if err := db.AddHTTPDiscoveryException(ctx, "LAB.EXAMPLE.TEST.", "admin"); err != nil {
-		t.Fatalf("AddHTTPDiscoveryException() error = %v", err)
-	}
-	allowed, err := db.IsHTTPDiscoveryAllowed(ctx, "lab.example.test")
-	if err != nil || !allowed {
-		t.Fatalf("IsHTTPDiscoveryAllowed() = %v, %v; want true", allowed, err)
-	}
-	allowed, err = db.IsHTTPDiscoveryAllowed(ctx, "other.example.test")
-	if err != nil || allowed {
-		t.Fatalf("other IsHTTPDiscoveryAllowed() = %v, %v; want false", allowed, err)
-	}
-
-	if err := db.AddPlaintextTransportException(ctx, "imap", "MAIL.TEST.", 1143, "admin"); err != nil {
-		t.Fatalf("AddPlaintextTransportException() error = %v", err)
-	}
-	allowed, err = db.IsPlaintextTransportAllowed(ctx, "IMAP", "mail.test", 1143)
-	if err != nil || !allowed {
-		t.Fatalf("IsPlaintextTransportAllowed() = %v, %v; want true", allowed, err)
-	}
-	allowed, err = db.IsPlaintextTransportAllowed(ctx, "imap", "mail.test", 143)
-	if err != nil || allowed {
-		t.Fatalf("other port IsPlaintextTransportAllowed() = %v, %v; want false", allowed, err)
-	}
-
-	if _, err := db.Write().ExecContext(ctx, `
-		INSERT INTO users (id, username, username_normalized, name, is_admin) VALUES ('owner', 'owner', 'owner', 'Owner', 0);
-		INSERT INTO accounts (
-			id, user_id, provider, email_address, imap_host, imap_port, imap_tls_mode,
-			smtp_host, smtp_port, smtp_tls_mode, username, auth_method
-		) VALUES (
-			'account', 'owner', 'imap', 'owner@example.com', 'mail.test', 1143, 'plaintext',
-			'mail.test', 2465, 'tls', 'owner@example.com', 'plain'
-		)`); err != nil {
-		t.Fatalf("insert account: %v", err)
-	}
-
-	items, err := db.ListMailSecurityExceptions(ctx)
+	defer tx.Rollback()
+	entries, err := defaultPolicyListTx(context.Background(), tx, key)
 	if err != nil {
-		t.Fatalf("ListMailSecurityExceptions() error = %v", err)
+		t.Fatal(err)
 	}
-	var plaintextID string
-	for _, item := range items {
-		if item.Kind != "plaintext_transport" {
-			continue
-		}
-		plaintextID = item.ID
-		if len(item.Accounts) != 1 || item.Accounts[0].ID != "account" {
-			t.Fatalf("plaintext exception accounts = %#v", item.Accounts)
+	return entries
+}
+
+// Server exception entries are checked and written one way, so the same
+// server always matches.
+func TestNormalizeServerException(t *testing.T) {
+	for _, test := range []struct{ kind, in, want string }{
+		{models.MailSecurityExceptionHTTPDiscovery, " LAB.Example.Test. ", "lab.example.test"},
+		{models.MailSecurityExceptionPlaintextTransport, "IMAP://Mail.Lab.Test.:143", "imap://mail.lab.test:143"},
+		{models.MailSecurityExceptionPlaintextTransport, "http://jmap.lab.test:8080", "http://jmap.lab.test:8080"},
+		{models.MailSecurityExceptionPrivateTarget, "https://127.0.0.1:8443", "https://127.0.0.1:8443"},
+		{models.MailSecurityExceptionPrivateTarget, "imap://[FD00::1]:993", "imap://[fd00::1]:993"},
+		{models.MailSecurityExceptionPrivateTarget, "proxy://proxy.lab.test:3128", "proxy://proxy.lab.test:3128"},
+	} {
+		if got, err := NormalizeServerException(test.kind, test.in); err != nil || got != test.want {
+			t.Errorf("%s %q = %q, %v; want %q", test.kind, test.in, got, err, test.want)
 		}
 	}
-	if plaintextID == "" {
-		t.Fatal("plaintext exception not listed")
+	for _, bad := range []struct{ kind, in string }{
+		{models.MailSecurityExceptionHTTPDiscovery, "lab"},
+		{models.MailSecurityExceptionHTTPDiscovery, "https://lab.example.test"},
+		{models.MailSecurityExceptionPlaintextTransport, "https://jmap.lab.test:8443"},
+		{models.MailSecurityExceptionPlaintextTransport, "imap://mail.lab.test:0"},
+		{models.MailSecurityExceptionPlaintextTransport, "imap://mail.lab.test"},
+		{models.MailSecurityExceptionPlaintextTransport, "mail.lab.test:143"},
+		{models.MailSecurityExceptionPrivateTarget, "imap://mail lab.test:143"},
+		{models.MailSecurityExceptionPrivateTarget, "imap://[fe80::1%eth0]:143"},
+		{models.MailSecurityExceptionPrivateTarget, "ftp://files.lab.test:21"},
+	} {
+		if got, err := NormalizeServerException(bad.kind, bad.in); err == nil {
+			t.Errorf("%s %q accepted as %q", bad.kind, bad.in, got)
+		}
 	}
-	if err := db.DeleteMailSecurityException(ctx, plaintextID); err != nil {
-		t.Fatalf("DeleteMailSecurityException() error = %v", err)
+	if got := ServerExceptionEntry("IMAP", "[2001:DB8::1]", 993); got != "imap://[2001:db8::1]:993" {
+		t.Errorf("ServerExceptionEntry with an IPv6 address = %q", got)
 	}
-	allowed, err = db.IsPlaintextTransportAllowed(ctx, "imap", "mail.test", 1143)
-	if err != nil || allowed {
-		t.Fatalf("revoked IsPlaintextTransportAllowed() = %v, %v; want false", allowed, err)
+	if protocol, host, port, err := ParseServerException("imap://[2001:db8::1]:993"); err != nil || protocol != "imap" || host != "2001:db8::1" || port != 993 {
+		t.Errorf("ParseServerException = %q %q %d %v", protocol, host, port, err)
 	}
 }
 
-func TestPrivateTargetExceptionsAreExact(t *testing.T) {
+// Personal mode's exceptions are the Default policy's: adding one saves the
+// list sorted and moves the policy on, so caches see it, and taking the
+// last one off clears the setting.
+func TestDefaultServerExceptionsAddAndRemove(t *testing.T) {
 	ctx := context.Background()
 	db := newContactsTestDB(t)
+	revision := func() int {
+		var revision int
+		_ = db.Read().QueryRow(`SELECT COALESCE((SELECT revision FROM admin_revisions WHERE name = 'policy'), 0)`).Scan(&revision)
+		return revision
+	}
+	before := revision()
+	if err := db.AddPlaintextTransportException(ctx, "smtp", "Mail.Lab.Test", 25, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddPlaintextTransportException(ctx, "imap", "mail.lab.test", 143, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddPlaintextTransportException(ctx, "imap", "mail.lab.test", 143, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultPolicyList(t, db, ServerExceptionsUnencryptedKey); strings.Join(got, " ") != "imap://mail.lab.test:143 smtp://mail.lab.test:25" {
+		t.Fatalf("Default policy's unencrypted servers = %v", got)
+	}
+	if after := revision(); after != before+2 {
+		t.Errorf("policy revision moved %d times for two changes", after-before)
+	}
+	var version int
+	if err := db.Read().QueryRow(`SELECT version FROM policies WHERE id = 'default'`).Scan(&version); err != nil || version != 2 {
+		t.Errorf("Default policy version = %d, %v; want 2", version, err)
+	}
+	if err := db.AddPlaintextTransportException(ctx, "https", "mail.lab.test", 443, "owner"); err == nil {
+		t.Error("an HTTPS server was allowed without encryption")
+	}
 
-	if err := db.AddPrivateTargetException(ctx, "HTTPS", "127.0.0.1", 8443, "admin"); err != nil {
-		t.Fatalf("AddPrivateTargetException() error = %v", err)
+	for _, entry := range []string{"imap://mail.lab.test:143", "smtp://mail.lab.test:25"} {
+		if err := db.RemoveServerException(ctx, models.MailSecurityExceptionPlaintextTransport, entry, "owner"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	allowed, err := db.IsPrivateTargetAllowed(ctx, "https", "127.0.0.1", 8443)
-	if err != nil || !allowed {
-		t.Fatalf("IsPrivateTargetAllowed() = %v, %v; want true", allowed, err)
+	var stored int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM policy_values WHERE setting_key = ?`, ServerExceptionsUnencryptedKey).Scan(&stored); err != nil || stored != 0 {
+		t.Errorf("an empty list is still stored: %d, %v", stored, err)
 	}
-	allowed, err = db.IsPrivateTargetAllowed(ctx, "https", "127.0.0.1", 443)
-	if err != nil || allowed {
-		t.Fatalf("other private target = %v, %v; want false", allowed, err)
-	}
-	allowed, err = db.IsPrivateTargetAllowed(ctx, "http", "127.0.0.1", 8443)
-	if err != nil || allowed {
-		t.Fatalf("other protocol private target = %v, %v; want false", allowed, err)
-	}
+}
 
-	items, err := db.ListMailSecurityExceptions(ctx)
+// The exceptions move into the Default policy once, keeping the table's
+// rows; one the setting can't hold stays behind.
+func TestMigrateV159MovesServerExceptionsIntoTheDefaultPolicy(t *testing.T) {
+	db := newContactsTestDB(t)
+	for _, statement := range []string{
+		`DELETE FROM schema_version`,
+		`INSERT INTO schema_version (version) VALUES (159)`,
+		`INSERT INTO mail_security_exceptions (id, kind, protocol, host, port) VALUES ('a', 'http_discovery', '', 'lab.example.test', 0)`,
+		`INSERT INTO mail_security_exceptions (id, kind, protocol, host, port) VALUES ('b', 'plaintext_transport', 'imap', 'mail.lab.test', 143)`,
+		`INSERT INTO mail_security_exceptions (id, kind, protocol, host, port) VALUES ('c', 'private_target', 'https', '127.0.0.1', 8443)`,
+		`INSERT INTO mail_security_exceptions (id, kind, protocol, host, port) VALUES ('d', 'private_target', 'imap', 'fd00::1', 993)`,
+		`INSERT INTO mail_security_exceptions (id, kind, protocol, host, port) VALUES ('e', 'plaintext_transport', 'smtp', 'bad host', 25)`,
+	} {
+		if _, err := db.Write().Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A private server the Default policy already allows stays once.
+	if _, err := db.Write().Exec(`INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, created_by, updated_at, updated_by, version)
+		VALUES ('default', 'Default policy', 'default policy', 1, NULL, CURRENT_TIMESTAMP, '', CURRENT_TIMESTAMP, '', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, locked, enforced, updated_at, updated_by)
+		VALUES ('default', ?, '["https://127.0.0.1:8443"]', 0, 0, CURRENT_TIMESTAMP, '')`, ServerExceptionsPrivateKey); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := migrateV159ToV160(db.Write()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Write().Exec(`DELETE FROM schema_version WHERE version = 160`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for key, want := range map[string]string{
+		ServerExceptionsDiscoveryKey:   "lab.example.test",
+		ServerExceptionsUnencryptedKey: "imap://mail.lab.test:143",
+		ServerExceptionsPrivateKey:     "https://127.0.0.1:8443 imap://[fd00::1]:993",
+	} {
+		if got := strings.Join(defaultPolicyList(t, db, key), " "); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	var rows int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM mail_security_exceptions`).Scan(&rows); err != nil || rows != 5 {
+		t.Errorf("old table rows = %d, %v; want them kept", rows, err)
+	}
+	if err := migrateV159ToV160(db.Write()); err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	if err := db.Read().QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 160 {
+		t.Errorf("schema version = %d, %v", version, err)
+	}
+}
+
+// A copy made from an older database, with its own exceptions, moves them
+// when it's opened; nothing is recorded while there's nothing to move.
+func TestCopiedServerExceptionsMoveWhenOpened(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gofer.db")
+	db, err := New(path)
 	if err != nil {
-		t.Fatalf("ListMailSecurityExceptions() error = %v", err)
+		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0].Kind != "private_target" || items[0].Protocol != "https" || items[0].Host != "127.0.0.1" || items[0].Port != 8443 {
-		t.Fatalf("private target exceptions = %#v", items)
+	var moved int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM admin_revisions WHERE name = ?`, serverExceptionsMoved).Scan(&moved); err != nil || moved != 0 {
+		t.Fatalf("a move was recorded with nothing to move: %d, %v", moved, err)
+	}
+	if _, err := db.Write().Exec(`INSERT INTO mail_security_exceptions (id, kind, protocol, host, port) VALUES ('copied', 'plaintext_transport', 'smtp', 'mail.lab.test', 25)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = New(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if got := defaultPolicyList(t, db, ServerExceptionsUnencryptedKey); strings.Join(got, " ") != "smtp://mail.lab.test:25" {
+		t.Errorf("copied exception after opening = %v", got)
 	}
 }
 
@@ -145,33 +230,8 @@ func TestMigrateV67ExpandsPrivateTargetExceptions(t *testing.T) {
 	if err := db.Read().QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != CurrentSchemaVersion {
 		t.Fatalf("migrated schema version = %d, %v; want %d", version, err, CurrentSchemaVersion)
 	}
-	if err := db.AddPrivateTargetException(context.Background(), "http", "127.0.0.1", 8080, "admin"); err != nil {
-		t.Fatalf("AddPrivateTargetException() after migration error = %v", err)
-	}
-	allowed, err := db.IsPrivateTargetAllowed(context.Background(), "http", "127.0.0.1", 8080)
-	if err != nil || !allowed {
-		t.Fatalf("private target after migration = %v, %v; want true", allowed, err)
-	}
-}
-
-func TestPlaintextTransportExceptionAcceptsHTTP(t *testing.T) {
-	ctx := context.Background()
-	db, err := New(filepath.Join(t.TempDir(), "gofer.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.AddPlaintextTransportException(ctx, "HTTP", "JMAP.Lab.Test.", 8080, "admin"); err != nil {
-		t.Fatalf("AddPlaintextTransportException(http) error = %v", err)
-	}
-	if allowed, err := db.IsPlaintextTransportAllowed(ctx, "http", "jmap.lab.test", 8080); err != nil || !allowed {
-		t.Fatalf("IsPlaintextTransportAllowed(http) = %v, %v; want true", allowed, err)
-	}
-	if allowed, err := db.IsPlaintextTransportAllowed(ctx, "imap", "jmap.lab.test", 8080); err != nil || allowed {
-		t.Fatalf("HTTP exception allowed IMAP = %v, %v", allowed, err)
-	}
-	if err := db.AddPlaintextTransportException(ctx, "https", "jmap.lab.test", 8443, "admin"); err == nil {
-		t.Fatal("plaintext exception accepted https")
+	if got := defaultPolicyList(t, db, ServerExceptionsDiscoveryKey); strings.Join(got, " ") != "lab.example.test" {
+		t.Fatalf("legacy exception after migrating = %v, want it in the Default policy", got)
 	}
 }
 
@@ -206,16 +266,18 @@ INSERT INTO mail_security_exceptions (id, kind, protocol, host, port, created_by
 DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(114);`); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AddPlaintextTransportException(ctx, "http", "jmap.lab.test", 8080, "admin"); err == nil {
+	insertHTTP := `INSERT INTO mail_security_exceptions (id, kind, protocol, host, port) VALUES ('http', 'plaintext_transport', 'http', 'jmap.lab.test', 8080)`
+	if _, err := db.Write().ExecContext(ctx, insertHTTP); err == nil {
 		t.Fatal("old table accepted an HTTP plaintext exception")
 	}
 	if err := migrateV114ToV115(db.Write()); err != nil {
 		t.Fatal(err)
 	}
-	if allowed, err := db.IsPlaintextTransportAllowed(ctx, "imap", "mail.lab.test", 143); err != nil || !allowed {
-		t.Fatalf("old exception after migration = %v, %v", allowed, err)
+	var kept int
+	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM mail_security_exceptions WHERE id = 'old-imap'`).Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("old exception after migration = %d, %v", kept, err)
 	}
-	if err := db.AddPlaintextTransportException(ctx, "http", "jmap.lab.test", 8080, "admin"); err != nil {
+	if _, err := db.Write().ExecContext(ctx, insertHTTP); err != nil {
 		t.Fatalf("HTTP plaintext exception after migration: %v", err)
 	}
 }
@@ -276,21 +338,21 @@ INSERT INTO accounts(id,user_id,provider,email_address,imap_host,imap_port,jmap_
 INSERT INTO account_contact_sync_configs(account_id,user_id,provider,enabled,base_url) VALUES('dav','owner','carddav',1,'http://jmap.lab.test:8080/dav/');`); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AddPlaintextTransportException(ctx, "http", "jmap.lab.test", 8080, "admin"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AddPrivateTargetException(ctx, "https", "jmap.lab.test", 8080, "admin"); err != nil {
-		t.Fatal(err)
-	}
-	items, err := db.ListMailSecurityExceptions(ctx)
+	accounts, err := db.TransportAccounts(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range items {
+	for _, item := range []models.MailSecurityException{
+		{Kind: models.MailSecurityExceptionPlaintextTransport, Protocol: "http", Host: "jmap.lab.test", Port: 8080},
+		{Kind: models.MailSecurityExceptionPrivateTarget, Protocol: "https", Host: "jmap.lab.test", Port: 8080},
+	} {
 		var ids []string
-		for _, account := range item.Accounts {
-			ids = append(ids, account.ID)
+		for _, account := range accounts {
+			if MailSecurityExceptionUsedBy(item, account) {
+				ids = append(ids, account.ID)
+			}
 		}
+		slices.Sort(ids)
 		switch item.Protocol {
 		case "http":
 			if strings.Join(ids, ",") != "dav,jmap" {

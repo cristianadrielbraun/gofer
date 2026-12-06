@@ -555,21 +555,24 @@ func TestAdminContactsPageExplainsInstanceScopeAndOwners(t *testing.T) {
 	}
 }
 
-func TestAdminSecurityPageShowsExceptionsAndWarnings(t *testing.T) {
+// Personal mode's Settings card lists the exceptions, with the accounts
+// using each, and the warnings; the console has them on policy pages.
+func TestMailSecuritySettingsCardShowsExceptionsAndWarnings(t *testing.T) {
 	data := models.MailSecurityAdminData{Exceptions: []models.MailSecurityException{
-		{ID: "http", Kind: models.MailSecurityExceptionHTTPDiscovery, Host: "lab.example.test", CreatedBy: "admin"},
-		{ID: "imap", Kind: models.MailSecurityExceptionPlaintextTransport, Protocol: "imap", Host: "mail.test", Port: 1143, CreatedBy: "admin", Accounts: []models.MailSecurityExceptionAccount{{ID: "account", Email: "user@example.com"}}},
-		{ID: "private", Kind: models.MailSecurityExceptionPrivateTarget, Protocol: "http", Host: "127.0.0.1", Port: 8080, CreatedBy: "admin"},
+		{ID: "lab.example.test", Kind: models.MailSecurityExceptionHTTPDiscovery, Host: "lab.example.test"},
+		{ID: "imap://mail.test:1143", Kind: models.MailSecurityExceptionPlaintextTransport, Protocol: "imap", Host: "mail.test", Port: 1143, Accounts: []models.MailSecurityExceptionAccount{{ID: "account", Email: "user@example.com"}}},
+		{ID: "http://127.0.0.1:8080", Kind: models.MailSecurityExceptionPrivateTarget, Protocol: "http", Host: "127.0.0.1", Port: 8080},
 	}}
 
 	var out bytes.Buffer
-	if err := AdminSecurityPage(data).Render(context.Background(), &out); err != nil {
-		t.Fatalf("AdminSecurityPage.Render() error = %v", err)
+	if err := MailSecuritySettingsCard(data).Render(context.Background(), &out); err != nil {
+		t.Fatalf("MailSecuritySettingsCard.Render() error = %v", err)
 	}
 	html := out.String()
-	for _, want := range []string{"Mail security", "lab.example.test", "IMAP mail.test:1143", "HTTP 127.0.0.1:8080", "user@example.com", "OAuth tokens are never allowed", "Only approve endpoints you control"} {
+	for _, want := range []string{"lab.example.test", "IMAP mail.test:1143", "HTTP 127.0.0.1:8080", "user@example.com", "OAuth tokens are never allowed", "Only approve endpoints you control",
+		`name="entry" value="imap://mail.test:1143"`} {
 		if !strings.Contains(html, want) {
-			t.Fatalf("rendered admin security page missing %q: %s", want, html)
+			t.Fatalf("rendered mail security card missing %q: %s", want, html)
 		}
 	}
 }
@@ -613,8 +616,8 @@ func TestAdminSecurityPageAsksForVerificationWhenAChangeIsSent(t *testing.T) {
 	if got := strings.Count(html, ` disabled>`); got != 0 {
 		t.Fatalf("admin security page disabled %d changes; it asks when one is sent", got)
 	}
-	// The exception forms and the proxy form each ask for verification.
-	if got := strings.Count(html, `method="post" data-step-up`); got < 4 {
+	// The proxy form asks for verification.
+	if got := strings.Count(html, `method="post" data-step-up`); got < 1 {
 		t.Fatalf("admin security page marked %d changes as needing verification", got)
 	}
 	if strings.Contains(html, `href="/settings/security"`) {

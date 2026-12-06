@@ -135,7 +135,7 @@ func TestConsoleOffersWhatTheRoleAllows(t *testing.T) {
 	nav := sections(overview)
 	for section, want := range map[string]bool{
 		"Overview": true, "Users": true, "Groups": true, "Activity": true,
-		"Administrators": false, "Policies": false, "Mail security": false, "Avatars": false,
+		"Administrators": false, "Policies": false, "Proxies": false, "Avatars": false,
 	} {
 		if nav[section] != want {
 			t.Errorf("help desk sees %s = %v, want %v (%v)", section, nav[section], want, nav)
@@ -213,7 +213,7 @@ func TestConsolePagesHideChangesTheRoleCantMake(t *testing.T) {
 		{views.AdminDefaultPolicyPath, authz.RoleAuditor, []string{`data-admin-policy-inline`, `data-admin-policy-edit`}},
 		{views.AdminPolicyPath("p-office", views.AdminNamedPolicyTabAssigned), authz.RoleAuditor, []string{`data-admin-policy-assign`, `data-admin-policy-unassign`, `admin-policy-target-`}},
 		{views.AdminPolicyPath("p-office", views.AdminNamedPolicyTabDetails), authz.RoleAuditor, []string{`data-admin-policy-details`, `data-admin-policy-delete`}},
-		{"/admin/security", authz.RoleAuditor, []string{`action="/admin/security/http-discovery"`, `action="/admin/security/proxies"`}},
+		{"/admin/security", authz.RoleAuditor, []string{`action="/admin/security/proxies"`}},
 		{views.AdminAuditActivityPath, authz.RoleHelpDesk, []string{`/export?`, `data-admin-audit-retention`}},
 		{views.AdminAuditActivityPath, authz.RoleAuditor, []string{`data-admin-audit-retention`}},
 		{"/admin/activity", authz.RoleAuditor, []string{`data-admin-security-retention`}},
@@ -268,7 +268,7 @@ func TestConsoleForAnAdministratorLimitedToSomeGroups(t *testing.T) {
 	if !strings.Contains(users, "/admin/users/field-person") || strings.Contains(users, "office-person") {
 		t.Errorf("the Users list shows people outside the scope, or misses theirs: %s", users)
 	}
-	if strings.Contains(users, `data-admin-navigation-label="Mail security"`) || !strings.Contains(users, `data-admin-navigation-label="Groups"`) {
+	if strings.Contains(users, `data-admin-navigation-label="Proxies"`) || !strings.Contains(users, `data-admin-navigation-label="Groups"`) {
 		t.Errorf("navigation for a scoped user administrator: %s", users)
 	}
 	if !strings.Contains(users, `data-admin-invitation-group`) || !strings.Contains(users, `value="g-field"`) || strings.Contains(users, `value="g-office"`) {
@@ -278,7 +278,7 @@ func TestConsoleForAnAdministratorLimitedToSomeGroups(t *testing.T) {
 		t.Errorf("the Groups list shows groups outside the scope: %s", groups)
 	}
 	if response := getSecuritySettingsPath(t, stack, "/admin/security", sessionCookie); response.Code != http.StatusForbidden {
-		t.Errorf("a scoped administrator opening Mail security = %d", response.Code)
+		t.Errorf("a scoped administrator opening Proxies = %d", response.Code)
 	}
 	missing := getSecuritySettingsPath(t, stack, "/admin/users/no-such-person", sessionCookie)
 	outside := getSecuritySettingsPath(t, stack, "/admin/users/office-person", sessionCookie)

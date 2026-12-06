@@ -137,6 +137,17 @@ func (s *Service) ProtectedGroups(ctx context.Context, actor Actor) (map[string]
 	return s.auth.ProtectedGroups(ctx, actor.UserID)
 }
 
+// ChangeProxyList changes the proxies a policy offers and its default
+// proxy (auth.ChangeProxyList). impact answers for what the change takes
+// from people.
+func (s *Service) ChangeProxyList(ctx context.Context, actor Actor, policyID, value string, op auth.MailListOp, impact auth.PolicyImpactChoice) error {
+	return s.withPolicyImpact(ctx, impact, func(impact auth.PolicyImpactChoice) error {
+		return s.auth.ChangeProxyList(ctx, auth.ProxyListChange{
+			ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, PolicyID: policyID, Value: value, Op: op, Impact: impact,
+		})
+	})
+}
+
 // ChangeMailList changes one of a policy's allowed mail lists: op adds or
 // removes value, or sets a named policy's list or leaves it to the policies
 // after it. impact answers for what the change takes from people.

@@ -152,14 +152,18 @@ func (p *adminUserProxyNames) read(choice string) (string, error) {
 	case "direct":
 		return i18n.T(ctx, "admin.user.proxy_none"), nil
 	case "":
-		proxy, ok, err := p.h.db.DefaultOutboundProxy(ctx)
-		if err != nil {
-			return "", err
+		// The default their policies give them.
+		name := ""
+		if p.h.accountStore != nil {
+			var err error
+			if name, err = p.h.accountStore.DefaultOutboundProxyName(ctx, p.owner); err != nil {
+				return "", err
+			}
 		}
-		if !ok {
+		if name == "" {
 			return i18n.T(ctx, "admin.user.proxy_none"), nil
 		}
-		return i18n.T(ctx, "admin.user.proxy_default", "name", proxy.Name), nil
+		return i18n.T(ctx, "admin.user.proxy_default", "name", name), nil
 	}
 	proxy, err := p.h.db.GetOutboundProxy(ctx, choice)
 	if err != nil {

@@ -1929,6 +1929,10 @@ WHERE status IN ('pending', 'failed');
 CREATE INDEX IF NOT EXISTS idx_imap_draft_operations_due
 ON imap_draft_operations(status, next_attempt_at, created_at);
 
+-- Server exceptions from before schema 160, when they moved into the
+-- policies (mail.discovery_over_http, mail.unencrypted_servers,
+-- mail.private_servers). Nothing reads it; a database split from an older
+-- one copies it, and opening that database moves its rows.
 CREATE TABLE IF NOT EXISTS mail_security_exceptions (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('http_discovery', 'plaintext_transport', 'private_target')),
@@ -2109,8 +2113,11 @@ CREATE TABLE IF NOT EXISTS mail_rule_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_mail_rule_runs_user ON mail_rule_runs(user_id, id);
 
--- Outbound proxies accounts connect through: an administrator's, for
--- everyone or for chosen people, or a person's own (owner_user_id).
+-- Outbound proxies accounts connect through: an administrator's, which
+-- policies offer to people (mail.proxies, mail.default_proxy), or a
+-- person's own (owner_user_id). Since schema 161 nothing reads is_default,
+-- everyone or outbound_proxy_users, which said that before; they keep
+-- their rows for one release.
 CREATE TABLE IF NOT EXISTS outbound_proxies (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL CHECK (name <> ''),
@@ -2156,4 +2163,4 @@ CREATE TABLE IF NOT EXISTS account_idle_limits (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (159);
+INSERT OR REPLACE INTO schema_version (version) VALUES (161);

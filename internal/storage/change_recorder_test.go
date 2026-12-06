@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
 // Every administrative write that the admin console records runs its
@@ -45,18 +48,16 @@ func TestAdministrativeWritesRunTheirRecorderOnlyForChanges(t *testing.T) {
 	expect("add private target", 1, func(ctx context.Context) error {
 		return db.AddPrivateTargetException(ctx, "http", "127.0.0.1", 8080, "admin")
 	})
-	exceptions, err := db.ListMailSecurityExceptions(context.Background())
-	if err != nil || len(exceptions) != 3 {
-		t.Fatalf("exceptions = %+v, %v", exceptions, err)
+	remove := func(ctx context.Context) error {
+		return db.RemoveServerException(ctx, models.MailSecurityExceptionPlaintextTransport, "imap://mail.sample.test:143", "admin")
 	}
-	expect("delete exception", 1, func(ctx context.Context) error { return db.DeleteMailSecurityException(ctx, exceptions[0].ID) })
-	expect("delete it again", 0, func(ctx context.Context) error { return db.DeleteMailSecurityException(ctx, exceptions[0].ID) })
+	expect("delete exception", 1, remove)
+	expect("delete it again", 0, remove)
 
 	proxy := OutboundProxy{ID: NewOutboundProxyID(), Name: "Office", Type: "http", Host: "proxy.sample.test", Port: 3128}
 	expect("save a proxy", 1, func(ctx context.Context) error { return db.SaveOutboundProxy(ctx, proxy, "admin") })
-	expect("offer it to everyone", 1, func(ctx context.Context) error { return db.SetOutboundProxyEveryone(ctx, proxy.ID, true) })
-	expect("choose a person", 1, func(ctx context.Context) error { return db.SetOutboundProxyUser(ctx, proxy.ID, "pia-lund", true) })
-	expect("choose them again", 0, func(ctx context.Context) error { return db.SetOutboundProxyUser(ctx, proxy.ID, "pia-lund", true) })
+	expect("make it the default", 1, func(ctx context.Context) error { return db.SetDefaultOutboundProxy(ctx, proxy.ID, "admin") })
+	expect("make it the default again", 0, func(ctx context.Context) error { return db.SetDefaultOutboundProxy(ctx, proxy.ID, "admin") })
 	expect("let people add proxies", 1, func(ctx context.Context) error { return db.SetPeopleMayAddOutboundProxies(ctx, true) })
 	expect("let them again", 0, func(ctx context.Context) error { return db.SetPeopleMayAddOutboundProxies(ctx, true) })
 	expect("delete the proxy", 1, func(ctx context.Context) error { return db.DeleteOutboundProxy(ctx, "", proxy.ID) })
@@ -71,8 +72,8 @@ func TestAdministrativeWritesRunTheirRecorderOnlyForChanges(t *testing.T) {
 	if err := db.AddHTTPDiscoveryException(failing, "refused.sample.test", "admin"); !errors.Is(err, refused) {
 		t.Fatalf("change with a failing record = %v", err)
 	}
-	if allowed, err := db.IsHTTPDiscoveryAllowed(context.Background(), "refused.sample.test"); err != nil || allowed {
-		t.Fatalf("a change whose record failed stayed: %v, %v", allowed, err)
+	if got := defaultPolicyList(t, db, ServerExceptionsDiscoveryKey); slices.Contains(got, "refused.sample.test") {
+		t.Fatalf("a change whose record failed stayed: %v", got)
 	}
 	if err := db.SaveOutboundProxy(failing, OutboundProxy{ID: NewOutboundProxyID(), Name: "Refused", Type: "http", Host: "refused.sample.test", Port: 8080}, "admin"); !errors.Is(err, refused) {
 		t.Fatalf("proxy saved with a failing record: %v", err)
