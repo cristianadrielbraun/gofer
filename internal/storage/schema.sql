@@ -1929,6 +1929,10 @@ WHERE status IN ('pending', 'failed');
 CREATE INDEX IF NOT EXISTS idx_imap_draft_operations_due
 ON imap_draft_operations(status, next_attempt_at, created_at);
 
+-- Server exceptions from before schema 160, when they moved into the
+-- policies (mail.discovery_over_http, mail.unencrypted_servers,
+-- mail.private_servers). Nothing reads it; a database split from an older
+-- one copies it, and opening that database moves its rows.
 CREATE TABLE IF NOT EXISTS mail_security_exceptions (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('http_discovery', 'plaintext_transport', 'private_target')),
@@ -2156,4 +2160,4 @@ CREATE TABLE IF NOT EXISTS account_idle_limits (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (159);
+INSERT OR REPLACE INTO schema_version (version) VALUES (160);

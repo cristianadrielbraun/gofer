@@ -213,7 +213,7 @@ func TestConsolePagesHideChangesTheRoleCantMake(t *testing.T) {
 		{views.AdminDefaultPolicyPath, authz.RoleAuditor, []string{`data-admin-policy-inline`, `data-admin-policy-edit`}},
 		{views.AdminPolicyPath("p-office", views.AdminNamedPolicyTabAssigned), authz.RoleAuditor, []string{`data-admin-policy-assign`, `data-admin-policy-unassign`, `admin-policy-target-`}},
 		{views.AdminPolicyPath("p-office", views.AdminNamedPolicyTabDetails), authz.RoleAuditor, []string{`data-admin-policy-details`, `data-admin-policy-delete`}},
-		{"/admin/security", authz.RoleAuditor, []string{`action="/admin/security/http-discovery"`, `action="/admin/security/proxies"`}},
+		{"/admin/security", authz.RoleAuditor, []string{`action="/admin/security/proxies"`}},
 		{views.AdminAuditActivityPath, authz.RoleHelpDesk, []string{`/export?`, `data-admin-audit-retention`}},
 		{views.AdminAuditActivityPath, authz.RoleAuditor, []string{`data-admin-audit-retention`}},
 		{"/admin/activity", authz.RoleAuditor, []string{`data-admin-security-retention`}},

@@ -283,15 +283,12 @@ func (h *Handler) jmapEndpointPolicy(ctx context.Context, endpoint jmap.Endpoint
 	if err := h.checkMailServer(ctx, endpoint.Host); err != nil {
 		return false, false, err
 	}
-	if endpoint.Scheme == "http" {
-		if allowPlaintext, err = h.db.IsPlaintextTransportAllowed(ctx, "http", endpoint.Host, endpoint.Port); err != nil {
-			return false, false, fmt.Errorf("check HTTP security exception: %w", err)
-		}
+	exceptions, err := h.serverExceptions(ctx)
+	if err != nil {
+		return false, false, err
 	}
-	if allowPrivate, err = h.db.IsPrivateTargetAllowed(ctx, endpoint.Scheme, endpoint.Host, endpoint.Port); err != nil {
-		return false, false, fmt.Errorf("check %s private target exception: %w", strings.ToUpper(endpoint.Scheme), err)
-	}
-	return allowPlaintext, allowPrivate, nil
+	allowPlaintext = endpoint.Scheme == "http" && exceptions.PlaintextTransport("http", endpoint.Host, endpoint.Port)
+	return allowPlaintext, exceptions.PrivateTarget(endpoint.Scheme, endpoint.Host, endpoint.Port), nil
 }
 
 // writeAccountTestResults renders connection test results for the account
@@ -343,18 +340,16 @@ func (h *Handler) prepareNewAccountTransport(ctx context.Context, protocol strin
 	if err := h.checkMailServer(ctx, host); err != nil {
 		return err
 	}
-	allowPlaintext, err := h.db.IsPlaintextTransportAllowed(ctx, protocol, host, port)
+	exceptions, err := h.serverExceptions(ctx)
 	if err != nil {
-		return fmt.Errorf("check %s security exception: %w", strings.ToUpper(protocol), err)
+		return err
 	}
+	allowPlaintext := exceptions.PlaintextTransport(protocol, host, port)
 	mode, err := mailtransport.RequireTLSModeWithPlaintext(protocol, tlsMode, allowPlaintext)
 	if err != nil {
 		return err
 	}
-	allowPrivate, err := h.db.IsPrivateTargetAllowed(ctx, protocol, host, port)
-	if err != nil {
-		return fmt.Errorf("check %s private target exception: %w", strings.ToUpper(protocol), err)
-	}
+	allowPrivate := exceptions.PrivateTarget(protocol, host, port)
 	if protocol == "smtp" {
 		cfg.SMTPTLSMode, cfg.SMTPAllowPlaintext, cfg.SMTPAllowPrivate = mode, allowPlaintext, allowPrivate
 	} else {

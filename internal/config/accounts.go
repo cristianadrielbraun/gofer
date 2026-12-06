@@ -14,6 +14,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	mailtransport "github.com/cristianadrielbraun/gofer/internal/mail/transport"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/google/uuid"
@@ -122,7 +123,7 @@ func (s *AccountStore) getConfig(ctx context.Context, accountID string, checkAll
 		}
 	}
 	if accountProviderKeepsMailTransports(cfg.Provider) {
-		cfg.IMAPAllowPlaintext, err = s.policyDB.IsPlaintextTransportAllowed(ctx, "imap", cfg.IMAPHost, cfg.IMAPPort)
+		cfg.IMAPAllowPlaintext, err = policy.PlaintextTransportAllowed(ctx, s.policyDB, owner.String, "imap", cfg.IMAPHost, cfg.IMAPPort)
 		if err != nil {
 			return nil, fmt.Errorf("account %s: check IMAP security exception: %w", accountID, err)
 		}
@@ -130,7 +131,7 @@ func (s *AccountStore) getConfig(ctx context.Context, accountID string, checkAll
 		if err != nil {
 			return nil, fmt.Errorf("account %s: %w", accountID, err)
 		}
-		cfg.SMTPAllowPlaintext, err = s.policyDB.IsPlaintextTransportAllowed(ctx, "smtp", cfg.SMTPHost, cfg.SMTPPort)
+		cfg.SMTPAllowPlaintext, err = policy.PlaintextTransportAllowed(ctx, s.policyDB, owner.String, "smtp", cfg.SMTPHost, cfg.SMTPPort)
 		if err != nil {
 			return nil, fmt.Errorf("account %s: check SMTP security exception: %w", accountID, err)
 		}
@@ -141,37 +142,37 @@ func (s *AccountStore) getConfig(ctx context.Context, accountID string, checkAll
 		if (cfg.IMAPTLSMode == mailtransport.TLSModePlaintext || cfg.SMTPTLSMode == mailtransport.TLSModePlaintext) && !strings.EqualFold(strings.TrimSpace(cfg.AuthMethod), "plain") {
 			return nil, fmt.Errorf("account %s: OAuth authentication is not allowed over a plaintext connection", accountID)
 		}
-		cfg.IMAPAllowPrivate, err = s.policyDB.IsPrivateTargetAllowed(ctx, "imap", cfg.IMAPHost, cfg.IMAPPort)
+		cfg.IMAPAllowPrivate, err = policy.PrivateTargetAllowed(ctx, s.policyDB, owner.String, "imap", cfg.IMAPHost, cfg.IMAPPort)
 		if err != nil {
 			return nil, fmt.Errorf("account %s: check IMAP private target exception: %w", accountID, err)
 		}
-		cfg.SMTPAllowPrivate, err = s.policyDB.IsPrivateTargetAllowed(ctx, "smtp", cfg.SMTPHost, cfg.SMTPPort)
+		cfg.SMTPAllowPrivate, err = policy.PrivateTargetAllowed(ctx, s.policyDB, owner.String, "smtp", cfg.SMTPHost, cfg.SMTPPort)
 		if err != nil {
 			return nil, fmt.Errorf("account %s: check SMTP private target exception: %w", accountID, err)
 		}
 	}
 	if accountProviderUsesJMAP(cfg.Provider) {
-		if err := s.applyJMAPTransportPolicy(ctx, &cfg); err != nil {
+		if err := s.applyJMAPTransportPolicy(ctx, &cfg, owner.String); err != nil {
 			return nil, fmt.Errorf("account %s: %w", accountID, err)
 		}
 	}
 	return &cfg, nil
 }
 
-// applyJMAPTransportPolicy reads the exceptions for the session URL's server.
-// They approve only that exact scheme, host and port.
-func (s *AccountStore) applyJMAPTransportPolicy(ctx context.Context, cfg *models.AccountConfig) error {
+// applyJMAPTransportPolicy reads owner's exceptions for the session URL's
+// server. They approve only that exact scheme, host and port.
+func (s *AccountStore) applyJMAPTransportPolicy(ctx context.Context, cfg *models.AccountConfig, owner string) error {
 	endpoint, err := jmap.ParseEndpoint(cfg.JMAPSessionURL)
 	if err != nil {
 		return fmt.Errorf("JMAP session URL: %w", err)
 	}
 	if endpoint.Scheme == "http" {
-		cfg.JMAPAllowPlaintext, err = s.policyDB.IsPlaintextTransportAllowed(ctx, "http", endpoint.Host, endpoint.Port)
+		cfg.JMAPAllowPlaintext, err = policy.PlaintextTransportAllowed(ctx, s.policyDB, owner, "http", endpoint.Host, endpoint.Port)
 		if err != nil {
 			return fmt.Errorf("check JMAP plaintext exception: %w", err)
 		}
 	}
-	cfg.JMAPAllowPrivate, err = s.policyDB.IsPrivateTargetAllowed(ctx, endpoint.Scheme, endpoint.Host, endpoint.Port)
+	cfg.JMAPAllowPrivate, err = policy.PrivateTargetAllowed(ctx, s.policyDB, owner, endpoint.Scheme, endpoint.Host, endpoint.Port)
 	if err != nil {
 		return fmt.Errorf("check JMAP private target exception: %w", err)
 	}
@@ -664,7 +665,9 @@ func normalizeJMAPSessionURL(raw string) (string, error) {
 	return parsed.String(), nil
 }
 
-func (s *AccountStore) normalizeAccountMailTLSModes(ctx context.Context, req *models.CreateAccountRequest, fillDefaults bool) error {
+// normalizeAccountMailTLSModes checks an account's connection security
+// against owner's server exceptions.
+func (s *AccountStore) normalizeAccountMailTLSModes(ctx context.Context, owner string, req *models.CreateAccountRequest, fillDefaults bool) error {
 	if !accountProviderKeepsMailTransports(req.Provider) {
 		return nil
 	}
@@ -675,7 +678,7 @@ func (s *AccountStore) normalizeAccountMailTLSModes(ctx context.Context, req *mo
 		req.SMTPTLSMode = mailtransport.TLSModeImplicit
 	}
 	if strings.TrimSpace(req.IMAPTLSMode) != "" {
-		allowPlaintext, err := s.policyDB.IsPlaintextTransportAllowed(ctx, "imap", req.IMAPHost, req.IMAPPort)
+		allowPlaintext, err := policy.PlaintextTransportAllowed(ctx, s.policyDB, owner, "imap", req.IMAPHost, req.IMAPPort)
 		if err != nil {
 			return fmt.Errorf("check IMAP security exception: %w", err)
 		}
@@ -686,7 +689,7 @@ func (s *AccountStore) normalizeAccountMailTLSModes(ctx context.Context, req *mo
 		req.IMAPTLSMode = mode
 	}
 	if strings.TrimSpace(req.SMTPTLSMode) != "" {
-		allowPlaintext, err := s.policyDB.IsPlaintextTransportAllowed(ctx, "smtp", req.SMTPHost, req.SMTPPort)
+		allowPlaintext, err := policy.PlaintextTransportAllowed(ctx, s.policyDB, owner, "smtp", req.SMTPHost, req.SMTPPort)
 		if err != nil {
 			return fmt.Errorf("check SMTP security exception: %w", err)
 		}
@@ -725,7 +728,9 @@ func (s *AccountStore) CreateAccount(ctx context.Context, userID string, req *mo
 	return s.createAccountWithID(ctx, userID, id, req, true)
 }
 
-func (s *AccountStore) prepareAccountCreation(ctx context.Context, req *models.CreateAccountRequest) error {
+// prepareAccountCreation fills in an account's defaults and checks its
+// connection security against owner's server exceptions.
+func (s *AccountStore) prepareAccountCreation(ctx context.Context, owner string, req *models.CreateAccountRequest) error {
 	if req.Provider == "" {
 		req.Provider = "imap"
 	}
@@ -783,14 +788,14 @@ func (s *AccountStore) prepareAccountCreation(ctx context.Context, req *models.C
 	if !accountProviderUsesJMAP(req.Provider) {
 		req.JMAPSessionURL = ""
 	}
-	if err := s.normalizeAccountMailTLSModes(ctx, req, true); err != nil {
+	if err := s.normalizeAccountMailTLSModes(ctx, owner, req, true); err != nil {
 		return err
 	}
 	return nil
 }
 
 func (s *AccountStore) createAccountWithID(ctx context.Context, userID, id string, req *models.CreateAccountRequest, purgeDeleting bool) (*models.Account, error) {
-	if err := s.prepareAccountCreation(ctx, req); err != nil {
+	if err := s.prepareAccountCreation(ctx, userID, req); err != nil {
 		return nil, err
 	}
 	if err := s.checkMailAllowlist(ctx, userID, requestMailbox(req)); err != nil {
@@ -901,7 +906,13 @@ func (s *AccountStore) UpdateAccount(ctx context.Context, accountID string, req 
 }
 
 func (s *AccountStore) updateAccount(ctx context.Context, accountID, userID string, req *models.CreateAccountRequest) error {
-	if err := s.normalizeAccountMailTLSModes(ctx, req, false); err != nil {
+	// The account's owner's exceptions apply; an account that isn't there
+	// is refused below.
+	owner, err := s.accountOwner(ctx, accountID, userID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("find the account's owner: %w", err)
+	}
+	if err := s.normalizeAccountMailTLSModes(ctx, owner, req, false); err != nil {
 		return err
 	}
 	if err := s.checkUpdatedMailbox(ctx, accountID, userID, req); err != nil {

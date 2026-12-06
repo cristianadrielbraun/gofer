@@ -8,18 +8,16 @@ const (
 	MailSecurityExceptionPrivateTarget      = "private_target"
 )
 
+// MailSecurityException is a server exception as the exception lists show
+// it: its ID is the policy entry, with the entry's protocol, host and port
+// read out of it, and the accounts that connect through its server.
 type MailSecurityException struct {
-	ID        string
-	Kind      string
-	Protocol  string
-	Host      string
-	Port      int
-	CreatedBy string
-	CreatedAt time.Time
-	Accounts  []MailSecurityExceptionAccount
-	// OutsideAllowlist marks an exception for a server the allowed mail
-	// servers leave out, so it lets nothing connect.
-	OutsideAllowlist bool
+	ID       string
+	Kind     string
+	Protocol string
+	Host     string
+	Port     int
+	Accounts []MailSecurityExceptionAccount
 }
 
 type MailSecurityExceptionAccount struct {

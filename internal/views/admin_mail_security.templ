@@ -3,6 +3,7 @@ package views
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
@@ -49,16 +50,10 @@ templ AdminSecurityPage(data models.MailSecurityAdminData, verification ...Admin
 				if data.Allowlist != nil {
 					@tabs.Tabs(tabs.Props{ID: "mail-security-tabs"}) {
 						@tabs.List(tabs.ListProps{Class: adminTabsListClass}) {
-							@tabs.Trigger(tabs.TriggerProps{Value: "allowlist", IsActive: data.Tab != "exceptions" && data.Tab != "proxies", Class: adminTabsTriggerClass}) {
+							@tabs.Trigger(tabs.TriggerProps{Value: "allowlist", IsActive: data.Tab != "proxies", Class: adminTabsTriggerClass}) {
 								{ i18n.T(ctx, "admin.allowlist.tab") }
 								if len(data.Allowlist.Refused) > 0 {
 									<span class="rounded-full bg-red-500/12 px-1.5 text-[11px] font-semibold tabular-nums text-red-700 dark:text-red-300">{ i18n.T(ctx, "admin.allowlist.refused_count", "count", i18n.Number(ctx, len(data.Allowlist.Refused))) }</span>
-								}
-							}
-							@tabs.Trigger(tabs.TriggerProps{Value: "exceptions", IsActive: data.Tab == "exceptions", Class: adminTabsTriggerClass}) {
-								{ i18n.T(ctx, "admin.security.exceptions_tab") }
-								if len(data.Exceptions) > 0 {
-									<span class="rounded-full bg-muted px-1.5 text-[11px] font-semibold tabular-nums text-muted-foreground">{ i18n.Number(ctx, len(data.Exceptions)) }</span>
 								}
 							}
 							@tabs.Trigger(tabs.TriggerProps{Value: "proxies", IsActive: data.Tab == "proxies", Class: adminTabsTriggerClass}) {
@@ -68,28 +63,15 @@ templ AdminSecurityPage(data models.MailSecurityAdminData, verification ...Admin
 								}
 							}
 						}
-						@tabs.Content(tabs.ContentProps{Value: "allowlist", IsActive: data.Tab != "exceptions" && data.Tab != "proxies", Class: "mt-6"}) {
+						@tabs.Content(tabs.ContentProps{Value: "allowlist", IsActive: data.Tab != "proxies", Class: "mt-6"}) {
 							@MailAllowlistPanel(data, *data.Allowlist)
-						}
-						@tabs.Content(tabs.ContentProps{Value: "exceptions", IsActive: data.Tab == "exceptions", Class: "mt-6"}) {
-							<p class="mb-4 max-w-3xl text-sm text-muted-foreground">{ i18n.T(ctx, "admin.security.exceptions_intro") }</p>
-							if mailAllowlistServersLimited(*data.Allowlist) {
-								<div class="mb-5 flex items-start gap-3 rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
-									@icon.Info(icon.Props{Class: "mt-0.5 size-4 shrink-0"})
-									<p>{ i18n.T(ctx, "admin.security.exceptions_limited") }</p>
-								</div>
-							}
-							@MailSecurityExceptionsPanel(data)
 						}
 						@tabs.Content(tabs.ContentProps{Value: "proxies", IsActive: data.Tab == "proxies", Class: "mt-6"}) {
 							@OutboundProxiesPanel(data)
 						}
 					}
 				} else {
-					@MailSecurityExceptionsPanel(data)
-					<div class="mt-6">
-						@OutboundProxiesPanel(data)
-					</div>
+					@OutboundProxiesPanel(data)
 				}
 			</div>
 		</div>
@@ -207,7 +189,7 @@ templ MailAllowlistPanel(data models.MailSecurityAdminData, list models.MailAllo
 			<div class="min-w-0 rounded-lg border border-border bg-background/45 p-4">
 				<div class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.allowlist.servers") }</div>
 				<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.servers_detail") }</p>
-				@mailListEntries(list.Servers, i18n.T(ctx, "admin.allowlist.servers_empty"), "", "")
+				@mailListEntries(mailListPlainEntries(list.Servers), i18n.T(ctx, "admin.allowlist.servers_empty"), "", "")
 				<div class="mt-4 border-t border-border pt-4">
 					<div class="text-xs font-semibold text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.providers") }</div>
 					<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.providers_detail") }</p>
@@ -220,7 +202,7 @@ templ MailAllowlistPanel(data models.MailSecurityAdminData, list models.MailAllo
 			<div class="min-w-0 rounded-lg border border-border bg-background/45 p-4">
 				<div class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.allowlist.domains") }</div>
 				<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.allowlist.domains_detail") }</p>
-				@mailListEntries(list.Domains, i18n.T(ctx, "admin.allowlist.domains_empty"), "", "")
+				@mailListEntries(mailListPlainEntries(list.Domains), i18n.T(ctx, "admin.allowlist.domains_empty"), "", "")
 			</div>
 		</div>
 		<div class="mt-5 grid gap-5 lg:grid-cols-2">
@@ -296,21 +278,36 @@ func mailAllowlistAddButtonClass() string {
 	return "h-9 shrink-0 rounded-md border border-border bg-card px-3 text-xs font-semibold text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
 }
 
+// mailListEntry is one entry of a list: what's stored, and how it shows.
+type mailListEntry struct {
+	Value string
+	Label string
+}
+
+// mailListPlainEntries are entries that show as they're stored.
+func mailListPlainEntries(values []string) []mailListEntry {
+	entries := make([]mailListEntry, 0, len(values))
+	for _, value := range values {
+		entries = append(entries, mailListEntry{Value: value, Label: value})
+	}
+	return entries
+}
+
 // mailListEntries is a list's entries, each with a Remove that posts to
 // action, or only listed when action is empty.
-templ mailListEntries(entries []string, empty, action, csrfToken string) {
+templ mailListEntries(entries []mailListEntry, empty, action, csrfToken string) {
 	if len(entries) == 0 {
 		<div class="mt-3 rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground" data-admin-list-empty>{ empty }</div>
 	} else {
 		<div class="mt-3 space-y-2">
 			for _, entry := range entries {
-				<div class="flex items-center justify-between gap-3 rounded-md border border-border bg-card px-3 py-2" data-admin-list-entry={ entry }>
-					<span class="min-w-0 truncate font-mono text-sm font-bold text-foreground">{ entry }</span>
+				<div class="flex items-center justify-between gap-3 rounded-md border border-border bg-card px-3 py-2" data-admin-list-entry={ entry.Value }>
+					<span class="min-w-0 truncate font-mono text-sm font-bold text-foreground">{ entry.Label }</span>
 					if action != "" {
-						<form method="post" data-step-up action={ templ.URL(action) } data-confirm-action={ i18n.T(ctx, "admin.allowlist.remove") } data-confirm-destructive data-confirm={ i18n.T(ctx, "admin.allowlist.remove_confirm", "entry", entry) }>
+						<form method="post" data-step-up action={ templ.URL(action) } data-confirm-action={ i18n.T(ctx, "admin.allowlist.remove") } data-confirm-destructive data-confirm={ i18n.T(ctx, "admin.allowlist.remove_confirm", "entry", entry.Label) }>
 							<input type="hidden" name="_csrf" value={ csrfToken }/>
 							<input type="hidden" name="op" value="remove"/>
-							<input type="hidden" name="value" value={ entry }/>
+							<input type="hidden" name="value" value={ entry.Value }/>
 							<button type="submit" class={ mailAllowlistRemoveButtonClass() }>{ i18n.T(ctx, "admin.allowlist.remove") }</button>
 						</form>
 					}
@@ -320,17 +317,36 @@ templ mailListEntries(entries []string, empty, action, csrfToken string) {
 	}
 }
 
+// mailListAddFormProps describe the form that adds an entry: what was
+// typed and why it was refused, and, when Confirm is set, what to ask
+// before it's added.
+type mailListAddFormProps struct {
+	Action, CSRFToken, Placeholder, Label string
+	Typed, Error                          string
+	Confirm, ConfirmAction                string
+}
+
 // mailListAddForm adds an entry, showing what was typed and why it was
 // refused.
-templ mailListAddForm(action, csrfToken, placeholder, label, typed, refusal string) {
-	<form method="post" data-step-up action={ templ.URL(action) } class="mt-3 flex flex-col gap-2 sm:flex-row" data-admin-list-add>
-		<input type="hidden" name="_csrf" value={ csrfToken }/>
+templ mailListAddForm(p mailListAddFormProps) {
+	<form
+		method="post"
+		data-step-up
+		action={ templ.URL(p.Action) }
+		class="mt-3 flex flex-col gap-2 sm:flex-row"
+		data-admin-list-add
+		data-confirm-action?={ p.ConfirmAction != "" }
+		data-confirm-action={ p.ConfirmAction }
+		data-confirm?={ p.Confirm != "" }
+		data-confirm={ p.Confirm }
+	>
+		<input type="hidden" name="_csrf" value={ p.CSRFToken }/>
 		<input type="hidden" name="op" value="add"/>
-		<input name="value" type="text" required value={ typed } placeholder={ placeholder } aria-label={ label } aria-invalid?={ refusal != "" } autofocus class="h-9 min-w-0 sm:flex-1 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-invalid:border-destructive"/>
-		<button type="submit" class={ mailAllowlistAddButtonClass() }>{ label }</button>
+		<input name="value" type="text" required value={ p.Typed } placeholder={ p.Placeholder } aria-label={ p.Label } aria-invalid?={ p.Error != "" } autofocus class="h-9 min-w-0 sm:flex-1 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-invalid:border-destructive"/>
+		<button type="submit" class={ mailAllowlistAddButtonClass() }>{ p.Label }</button>
 	</form>
-	if refusal != "" {
-		<p class="mt-2 text-xs font-medium text-destructive" data-admin-list-error>{ refusal }</p>
+	if p.Error != "" {
+		<p class="mt-2 text-xs font-medium text-destructive" data-admin-list-error>{ p.Error }</p>
 	}
 }
 
@@ -485,11 +501,7 @@ templ MailSecurityExceptionsPanel(data models.MailSecurityAdminData) {
 								>
 									{ adminMailSecurityKindLabel(ctx, item) }
 								</span>
-								if item.OutsideAllowlist {
-									<span class="rounded-md bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "admin.security.outside_allowlist") }</span>
-								}
 							</div>
-							<div class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.security.added_by", "user", item.CreatedBy, "date", i18n.Dates(ctx).DateTime(item.CreatedAt.Local())) }</div>
 							if len(item.Accounts) > 0 {
 								<div class="mt-2 text-xs font-medium text-red-700 dark:text-red-300">
 									{ i18n.T(ctx, "admin.security.used_by", "accounts", adminMailSecurityAccounts(item)) }
@@ -497,10 +509,12 @@ templ MailSecurityExceptionsPanel(data models.MailSecurityAdminData) {
 							}
 						</div>
 						if !data.ReadOnly {
-							<form method="post" data-step-up action={ templ.URL(data.ActionBase + "/exceptions/" + item.ID + "/delete") } data-confirm-action={ i18n.T(ctx, "admin.security.revoke_action") } data-confirm-destructive data-confirm={ i18n.T(ctx, "admin.security.revoke_confirm") }>
-								if action := data.ActionBase + "/exceptions/" + item.ID + "/delete"; data.CSRFTokens[action] != "" {
+							<form method="post" data-step-up action={ templ.URL(data.ActionBase + "/exceptions/remove") } data-confirm-action={ i18n.T(ctx, "admin.security.revoke_action") } data-confirm-destructive data-confirm={ i18n.T(ctx, "admin.security.revoke_confirm") }>
+								if action := data.ActionBase + "/exceptions/remove"; data.CSRFTokens[action] != "" {
 									<input type="hidden" name="_csrf" value={ data.CSRFTokens[action] }/>
 								}
+								<input type="hidden" name="kind" value={ item.Kind }/>
+								<input type="hidden" name="entry" value={ item.ID }/>
 								<button type="submit" class="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-red-300" disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.invite.revoke") }</button>
 							</form>
 						}
@@ -523,13 +537,24 @@ func adminSecurityProtocolLabel(ctx context.Context, protocol string) string {
 }
 
 templ adminSecurityProtocolSelect(protocols []string) {
+	@adminSecurityProtocolSelectChosen(protocols, "")
+}
+
+// adminSecurityProtocolSelectChosen picks a protocol with chosen selected,
+// or the first one when chosen isn't one of them.
+templ adminSecurityProtocolSelectChosen(protocols []string, chosen string) {
+	{{
+	if !slices.Contains(protocols, chosen) {
+		chosen = protocols[0]
+	}
+	}}
 	@selectbox.SelectBox() {
-		@selectbox.Trigger(selectbox.TriggerProps{Name: "protocol", Class: "h-9 bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"value": protocols[0], "aria-label": i18n.T(ctx, "admin.security.protocol")}}) {
+		@selectbox.Trigger(selectbox.TriggerProps{Name: "protocol", Class: "h-9 bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"value": chosen, "aria-label": i18n.T(ctx, "admin.security.protocol")}}) {
 			@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.security.protocol")})
 		}
-		@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
-			for i, protocol := range protocols {
-				@selectbox.Item(selectbox.ItemProps{Value: protocol, Selected: i == 0}) {
+		@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+			for _, protocol := range protocols {
+				@selectbox.Item(selectbox.ItemProps{Value: protocol, Selected: protocol == chosen}) {
 					{ adminSecurityProtocolLabel(ctx, protocol) }
 				}
 			}

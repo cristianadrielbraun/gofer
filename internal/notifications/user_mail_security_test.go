@@ -1,6 +1,7 @@
 package notifications
 
 import (
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"testing"
 	"time"
 
@@ -23,15 +24,13 @@ func TestUserMailSecurityStopClosesNativeIDLEAndPreservesStores(t *testing.T) {
 	// Both accounts use the same endpoint exception. Check selective current-
 	// session cancellation while that policy remains valid; a queued startup
 	// receive must not independently fail Bob's snapshot during this assertion.
-	policies, err := f.system.ListMailSecurityPolicies(t.Context())
+	effective, err := policy.ForInstance(t.Context(), f.system.Read())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, policy := range policies {
-		if policy.Kind == models.MailSecurityExceptionPlaintextTransport {
-			if err := f.system.DeleteMailSecurityException(t.Context(), policy.ID); err != nil {
-				t.Fatal(err)
-			}
+	for _, entry := range effective.Strings(policy.MailUnencryptedServers) {
+		if err := f.system.RemoveServerException(t.Context(), models.MailSecurityExceptionPlaintextTransport, entry, "administrator"); err != nil {
+			t.Fatal(err)
 		}
 	}
 	f.imap.StopMailSecuritySessions()

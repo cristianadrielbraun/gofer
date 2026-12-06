@@ -244,7 +244,7 @@ func New(db *storage.DB, accountStore *config.AccountStore, syncer *mail.SyncOrc
 	setDAVPrivateTargetPolicy(privateTargetAllowed(db))
 	setDAVServerPolicy(davServerAllowed(db))
 	setDAVPlaintextPolicy(func(ctx context.Context, host string, port int) bool {
-		allowed, err := db.IsPlaintextTransportAllowed(ctx, "http", host, port)
+		allowed, err := policy.PlaintextTransportAllowed(ctx, db, mailAllowlistOwner(ctx), "http", host, port)
 		if err != nil {
 			log.Printf("check HTTP plaintext exception for %s:%d: %v", host, port, err)
 		}
@@ -3104,37 +3104,22 @@ func (h *Handler) handleDiscoverAccount(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, r, http.StatusForbidden, err.Error())
 		return
 	}
+	exceptions, err := h.serverExceptions(ctx)
+	if err != nil {
+		log.Printf("mail autodiscovery: %v", err)
+		writeJSONError(w, r, http.StatusServiceUnavailable, "Gofer could not check the allowed mail servers.")
+		return
+	}
 	var allowServer func(string) bool
 	if allowlist.ServersLimited() {
 		allowServer = allowlist.AllowsServer
 	}
 	candidates, err := mailautodiscover.Discover(ctx, email, mailautodiscover.Options{
-		ProbeHeuristics: true,
-		AllowServer:     allowServer,
-		AllowHTTPDiscovery: func(domain string) bool {
-			allowed, err := h.db.IsHTTPDiscoveryAllowed(ctx, domain)
-			if err != nil {
-				log.Printf("mail autodiscovery: check HTTP exception for %s: %v", domain, err)
-				return false
-			}
-			return allowed
-		},
-		AllowPlaintextTransport: func(protocol, host string, port int) bool {
-			allowed, err := h.db.IsPlaintextTransportAllowed(ctx, protocol, host, port)
-			if err != nil {
-				log.Printf("mail autodiscovery: check plaintext exception for %s %s:%d: %v", protocol, host, port, err)
-				return false
-			}
-			return allowed
-		},
-		AllowPrivateTarget: func(protocol, host string, port int) bool {
-			allowed, err := h.db.IsPrivateTargetAllowed(ctx, protocol, host, port)
-			if err != nil {
-				log.Printf("mail autodiscovery: check private target exception for %s %s:%d: %v", protocol, host, port, err)
-				return false
-			}
-			return allowed
-		},
+		ProbeHeuristics:         true,
+		AllowServer:             allowServer,
+		AllowHTTPDiscovery:      exceptions.HTTPDiscovery,
+		AllowPlaintextTransport: exceptions.PlaintextTransport,
+		AllowPrivateTarget:      exceptions.PrivateTarget,
 	})
 	if err != nil {
 		writeJSONError(w, r, http.StatusBadRequest, err.Error())
@@ -5324,10 +5309,12 @@ func logUnsavedRemoteImage(messageID int64, remoteURL string, err error) {
 	log.Printf("remote content: message %d: image from %s not saved: %v", messageID, server, err)
 }
 
-// privateTargetAllowed reads the administrator's private-target exceptions.
+// privateTargetAllowed reads the private-server exceptions of the person a
+// connection is for (mailAllowlistOwner), or the Default policy's for work
+// that belongs to nobody.
 func privateTargetAllowed(db *storage.DB) netguard.PrivatePolicy {
 	return func(ctx context.Context, protocol, host string, port int) bool {
-		allowed, err := db.IsPrivateTargetAllowed(ctx, protocol, host, port)
+		allowed, err := policy.PrivateTargetAllowed(ctx, db, mailAllowlistOwner(ctx), protocol, host, port)
 		if err != nil {
 			log.Printf("check private target exception for %s %s:%d: %v", protocol, host, port, err)
 			return false

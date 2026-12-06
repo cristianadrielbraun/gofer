@@ -121,8 +121,12 @@ func DefaultMailAllowlist(ctx context.Context, q Querier) (storage.MailAllowlist
 }
 
 // MailListSetting is the setting a list of the old kind became:
-// storage.MailAllowlistServer, MailAllowlistDomain or MailAllowlistProvider.
+// storage.MailAllowlistServer, MailAllowlistDomain or MailAllowlistProvider,
+// or a kind of server exception (ServerExceptionSetting).
 func MailListSetting(kind string) (*Setting, bool) {
+	if setting, ok := ServerExceptionSetting(kind); ok {
+		return setting, true
+	}
 	switch kind {
 	case storage.MailAllowlistServer:
 		return MailAllowedServers, true

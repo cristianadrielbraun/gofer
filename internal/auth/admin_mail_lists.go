@@ -16,7 +16,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
-// The allowed mail lists are policy settings (internal/policy), changed one
+// The allowed mail lists, and the server exceptions, are policy settings
+// (internal/policy), changed one
 // entry at a time on any policy: the Default policy's apply to everyone, and
 // a named policy's to the people it's assigned to, an empty one meaning no
 // limit for them. Each change is a policy change, recorded as one.
@@ -57,7 +58,8 @@ type MailListChange struct {
 	// PolicyID is the policy; the Default one when empty.
 	PolicyID string
 	// List is storage.MailAllowlistServer, MailAllowlistDomain or
-	// MailAllowlistProvider.
+	// MailAllowlistProvider, or a kind of server exception
+	// (models.MailSecurityException kinds).
 	List  string
 	Value string
 	Op    MailListOp
@@ -169,6 +171,9 @@ func (m *Manager) ChangeMailList(ctx context.Context, change MailListChange) (st
 }
 
 func cleanMailListEntry(list, value string) (string, error) {
+	if _, exception := storage.ServerExceptionKey(list); exception {
+		return storage.NormalizeServerException(list, value)
+	}
 	if list != storage.MailAllowlistProvider {
 		return storage.NormalizeMailAllowlistEntry(list, value)
 	}

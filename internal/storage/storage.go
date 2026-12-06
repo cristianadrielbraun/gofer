@@ -66,7 +66,7 @@ type ThreadingState struct {
 	Total      int  `json:"total"`
 }
 
-const CurrentSchemaVersion = 159
+const CurrentSchemaVersion = 160
 
 func New(dbPath string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
@@ -115,6 +115,10 @@ func New(dbPath string) (*DB, error) {
 	if err := moveCopiedMailLists(db.write); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("move copied allowed mail lists: %w", err)
+	}
+	if err := moveCopiedServerExceptions(db.write); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("move copied server exceptions: %w", err)
 	}
 	db.watchContactTables()
 	log.Printf("storage: schema migration check complete")
@@ -1296,6 +1300,12 @@ func (db *DB) migrate() error {
 	if currentVersion <= 158 {
 		if err := migrateV158ToV159(db.write); err != nil {
 			return fmt.Errorf("migrate v158 to v159: %w", err)
+		}
+	}
+
+	if currentVersion <= 159 {
+		if err := migrateV159ToV160(db.write); err != nil {
+			return fmt.Errorf("migrate v159 to v160: %w", err)
 		}
 	}
 

@@ -24,7 +24,7 @@ func TestSecurityOverviewPage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.Write().ExecContext(t.Context(), `INSERT INTO mail_security_exceptions (id, kind, protocol, host, port) VALUES ('exception-plain', 'plaintext_transport', 'imap', 'mail.example.org', 143)`); err != nil {
+	if err := db.AddPlaintextTransportException(t.Context(), "imap", "mail.example.org", 143, "admin"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -40,7 +40,7 @@ func TestSecurityOverviewPage(t *testing.T) {
 		`data-admin-security-overview-line="failed_day"`,
 		`href="/admin/activity?filter=failures"`,
 		`data-admin-security-overview-line="unencrypted_servers"`,
-		`href="/admin/security?tab=exceptions"`,
+		`href="` + views.AdminDefaultPolicyPath + `"`,
 		`href="/admin/activity/administration?kind=security"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -70,5 +70,22 @@ func TestSecurityOverviewPage(t *testing.T) {
 		if refused := getSecuritySettingsPath(t, stack, views.AdminSecurityOverviewPath, sessionCookie); refused.Code != http.StatusForbidden {
 			t.Errorf("Security overview for %s = %d", role, refused.Code)
 		}
+	}
+}
+
+// Links to the old Exceptions tab lead to the Default policy, where the
+// server exceptions are now; the page itself shows the proxies.
+func TestOldServerExceptionsTabLeadsToTheDefaultPolicy(t *testing.T) {
+	_, _, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	old := getSecuritySettingsPath(t, stack, "/admin/security?tab=exceptions", sessionCookie)
+	if old.Code != http.StatusSeeOther && old.Code != http.StatusFound {
+		t.Fatalf("old Exceptions tab = %d, want a redirect", old.Code)
+	}
+	if location := old.Header().Get("Location"); location != views.AdminDefaultPolicyPath {
+		t.Fatalf("old Exceptions tab leads to %q, want %q", location, views.AdminDefaultPolicyPath)
+	}
+	page := getSecuritySettingsPath(t, stack, "/admin/security", sessionCookie)
+	if body := page.Body.String(); page.Code != http.StatusOK || !strings.Contains(body, `action="/admin/security/proxies"`) || strings.Contains(body, `action="/admin/security/plaintext"`) {
+		t.Fatalf("Mail security page = %d", page.Code)
 	}
 }

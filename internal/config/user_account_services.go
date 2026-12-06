@@ -11,6 +11,7 @@ import (
 	mailtransport "github.com/cristianadrielbraun/gofer/internal/mail/transport"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -101,7 +102,7 @@ func (s *AccountServiceSnapshot) JMAPConfig(ctx context.Context) (*models.Accoun
 	}
 	cfg := &models.AccountConfig{AccountID: s.id, Provider: d.Provider, ProviderAccountID: d.ProviderAccountID,
 		Username: d.Username, AuthMethod: d.AuthMethod, JMAPSessionURL: d.JMAPSessionURL}
-	if err := s.repository.base.applyJMAPTransportPolicy(ctx, cfg); err != nil {
+	if err := s.repository.base.applyJMAPTransportPolicy(ctx, cfg, s.owner); err != nil {
 		return nil, err
 	}
 	var err error
@@ -128,7 +129,7 @@ func (s *AccountServiceSnapshot) SMTPConfig(ctx context.Context) (*models.Accoun
 	if cfg.Proxy, err = s.Proxy(ctx); err != nil {
 		return nil, err
 	}
-	cfg.SMTPAllowPlaintext, err = s.repository.routing.System().IsPlaintextTransportAllowed(ctx, "smtp", cfg.SMTPHost, cfg.SMTPPort)
+	cfg.SMTPAllowPlaintext, err = policy.PlaintextTransportAllowed(ctx, s.repository.routing.System(), s.owner, "smtp", cfg.SMTPHost, cfg.SMTPPort)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +140,7 @@ func (s *AccountServiceSnapshot) SMTPConfig(ctx context.Context) (*models.Accoun
 	if cfg.SMTPTLSMode == mailtransport.TLSModePlaintext && !strings.EqualFold(strings.TrimSpace(cfg.AuthMethod), "plain") {
 		return nil, errors.New("SMTP OAuth authentication is not allowed over a plaintext connection")
 	}
-	cfg.SMTPAllowPrivate, err = s.repository.routing.System().IsPrivateTargetAllowed(ctx, "smtp", cfg.SMTPHost, cfg.SMTPPort)
+	cfg.SMTPAllowPrivate, err = policy.PrivateTargetAllowed(ctx, s.repository.routing.System(), s.owner, "smtp", cfg.SMTPHost, cfg.SMTPPort)
 	if err != nil {
 		return nil, err
 	}

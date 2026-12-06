@@ -474,11 +474,7 @@ func TestOwnOutboundProxiesOnTheLocalNetwork(t *testing.T) {
 	if proxy, err := store.ResolveProxyChoice(ctx, "ana", id); err != nil || proxy == nil || proxy.PublicOnly {
 		t.Fatalf("approved LAN proxy = %+v, %v; want it reachable", proxy, err)
 	}
-	exceptions, err := db.ListMailSecurityExceptions(ctx)
-	if err != nil || len(exceptions) != 1 {
-		t.Fatalf("exceptions = %+v, %v", exceptions, err)
-	}
-	if err := db.DeleteMailSecurityException(ctx, exceptions[0].ID); err != nil {
+	if err := db.RemoveServerException(ctx, models.MailSecurityExceptionPrivateTarget, "proxy://192.168.1.5:3128", "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if proxy, err := store.ResolveProxyChoice(ctx, "ana", id); err != nil || proxy == nil || !proxy.PublicOnly {

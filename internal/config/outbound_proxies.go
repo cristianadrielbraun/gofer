@@ -95,7 +95,7 @@ func (s *AccountStore) SaveOutboundProxy(ctx context.Context, input OutboundProx
 	}
 	if owner != "" {
 		// Checked again on every connection; this tells the person now.
-		approved, err := s.policyDB.IsPrivateTargetAllowed(ctx, "proxy", proxy.Host, proxy.Port)
+		approved, err := policy.PrivateTargetAllowed(ctx, s.policyDB, owner, "proxy", proxy.Host, proxy.Port)
 		if err != nil {
 			return "", fmt.Errorf("check proxy private target exception: %w", err)
 		}
@@ -257,7 +257,7 @@ func (s *AccountStore) ResolveProxyChoice(ctx context.Context, owner, choice str
 func (s *AccountStore) openOutboundProxy(ctx context.Context, saved storage.OutboundProxy) (*netguard.Proxy, error) {
 	proxy := &netguard.Proxy{Type: saved.Type, Host: saved.Host, Port: saved.Port, Username: saved.Username}
 	if saved.OwnerUserID != "" {
-		approved, err := s.policyDB.IsPrivateTargetAllowed(ctx, "proxy", saved.Host, saved.Port)
+		approved, err := policy.PrivateTargetAllowed(ctx, s.policyDB, saved.OwnerUserID, "proxy", saved.Host, saved.Port)
 		if err != nil {
 			return nil, fmt.Errorf("proxy %q: check private target exception: %w", saved.Name, err)
 		}

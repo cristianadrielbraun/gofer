@@ -126,7 +126,7 @@ func (h *Handler) handleAdminSecurityOverview(w http.ResponseWriter, r *http.Req
 	}
 	for _, kind := range []string{"plaintext_transport", "private_target", "http_discovery"} {
 		line := *kinds[kind]
-		line.Href = "/admin/security?tab=exceptions"
+		line.Href = views.AdminDefaultPolicyPath
 		connections.Lines = append(connections.Lines, line)
 	}
 	administratorProxies := 0

@@ -87,22 +87,3 @@ func mailAllowlistRefusalReason(ctx context.Context, err error) string {
 		return i18n.T(ctx, "auth.allowlist.refused_server", "server", refusal.Value)
 	}
 }
-
-// markExceptionsOutsideAllowlist flags the exceptions for servers the allowed
-// mail servers leave out. HTTP discovery reaches the domain itself or its
-// autoconfig host.
-func (h *Handler) markExceptionsOutsideAllowlist(ctx context.Context, exceptions []models.MailSecurityException) error {
-	list, err := policy.DefaultMailAllowlist(ctx, h.db.Read())
-	if err != nil || !list.ServersLimited() {
-		return err
-	}
-	for i := range exceptions {
-		item := &exceptions[i]
-		if item.Kind == models.MailSecurityExceptionHTTPDiscovery {
-			item.OutsideAllowlist = !list.AllowsServer(item.Host) && !list.AllowsServer("autoconfig."+item.Host)
-		} else {
-			item.OutsideAllowlist = !list.AllowsServer(item.Host)
-		}
-	}
-	return nil
-}

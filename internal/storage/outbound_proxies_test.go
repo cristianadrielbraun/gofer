@@ -155,7 +155,8 @@ func TestMailSecurityExceptionsMigrationAllowsProxies(t *testing.T) {
 		}
 	}
 	ctx := t.Context()
-	if err := db.AddPrivateTargetException(ctx, "proxy", "192.168.1.5", 3128, "admin"); err == nil {
+	insertProxy := `INSERT INTO mail_security_exceptions (id, kind, protocol, host, port) VALUES ('proxy', 'private_target', 'proxy', '192.168.1.5', 3128)`
+	if _, err := db.Write().ExecContext(ctx, insertProxy); err == nil {
 		t.Fatal("the old table accepted a proxy exception")
 	}
 	for range 2 {
@@ -163,13 +164,11 @@ func TestMailSecurityExceptionsMigrationAllowsProxies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if ok, err := db.IsPrivateTargetAllowed(ctx, "imap", "192.168.1.10", 993); err != nil || !ok {
-		t.Fatalf("kept exception = %v, %v", ok, err)
+	var kept int
+	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM mail_security_exceptions WHERE id = 'kept'`).Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("kept exception = %d, %v", kept, err)
 	}
-	if err := db.AddPrivateTargetException(ctx, "proxy", "192.168.1.5", 3128, "admin"); err != nil {
+	if _, err := db.Write().ExecContext(ctx, insertProxy); err != nil {
 		t.Fatal(err)
-	}
-	if ok, err := db.IsPrivateTargetAllowed(ctx, "proxy", "192.168.1.5", 3128); err != nil || !ok {
-		t.Fatalf("proxy exception = %v, %v", ok, err)
 	}
 }

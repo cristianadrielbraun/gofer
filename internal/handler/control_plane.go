@@ -154,10 +154,6 @@ func (h *Handler) registerConsoleRoutes(adminRoute adminRouteFunc) {
 	}
 	adminRoute("GET /admin/security", authz.SecurityRead, h.handleAdminSecurity)
 	adminRoute("GET "+views.AdminSecurityOverviewPath, authz.SecurityRead, h.handleAdminSecurityOverview)
-	adminRoute("POST /admin/security/http-discovery", authz.SecurityChange, h.handleAddHTTPDiscoveryException)
-	adminRoute("POST /admin/security/plaintext", authz.SecurityChange, h.handleAddPlaintextTransportException)
-	adminRoute("POST /admin/security/private-target", authz.SecurityChange, h.handleAddPrivateTargetException)
-	adminRoute("POST /admin/security/exceptions/{id}/delete", authz.SecurityChange, h.handleDeleteMailSecurityException)
 	adminRoute("POST /admin/security/proxies", authz.SecurityChange, h.handleSaveOutboundProxy)
 	adminRoute("POST /admin/security/proxies/{id}/delete", authz.SecurityChange, h.handleDeleteOutboundProxy)
 	adminRoute("POST /admin/security/proxies/{id}/everyone", authz.SecurityChange, h.handleSetOutboundProxyEveryone)
