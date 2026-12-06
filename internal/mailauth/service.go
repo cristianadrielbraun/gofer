@@ -28,12 +28,23 @@ type Config struct {
 	// redirect. It is used when no client secret is configured, because a
 	// secret-free registration is a public client.
 	MicrosoftDeviceCode bool
+	// GoogleMissing are the Gmail settings still missing when only some
+	// are set. MicrosoftOff is set when Outlook was turned off on purpose,
+	// and MicrosoftTenant is its tenant. They're for the console's Sign-in
+	// page.
+	GoogleMissing   []string
+	MicrosoftOff    bool
+	MicrosoftTenant string
 }
 
 // BuiltInMicrosoftClientID is Gofer's verified, multi-tenant public client for
 // connecting Outlook mailboxes. It has no secret and signs in with a device
 // code, so any install can use it without its own app registration.
 const BuiltInMicrosoftClientID = "96916deb-19ec-4f42-b428-445e04b4334c"
+
+// GoogleMailboxCallbackPath is where Google sends people back after they
+// let Gofer reach their Gmail mailbox.
+const GoogleMailboxCallbackPath = "/auth/google/mailbox/callback"
 
 func LoadConfig(baseURL string, authenticationEnabled bool) *Config {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
@@ -44,11 +55,17 @@ func LoadConfig(baseURL string, authenticationEnabled bool) *Config {
 
 	googleClientID := strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID"))
 	googleClientSecret := strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET"))
+	switch {
+	case googleClientID != "" && googleClientSecret == "":
+		cfg.GoogleMissing = []string{"GOOGLE_OAUTH_CLIENT_SECRET"}
+	case googleClientID == "" && googleClientSecret != "":
+		cfg.GoogleMissing = []string{"GOOGLE_OAUTH_CLIENT_ID"}
+	}
 	if googleClientID != "" && googleClientSecret != "" {
 		cfg.GoogleClient = &oauth2.Config{
 			ClientID:     googleClientID,
 			ClientSecret: googleClientSecret,
-			RedirectURL:  baseURL + "/auth/google/mailbox/callback",
+			RedirectURL:  baseURL + GoogleMailboxCallbackPath,
 			Scopes:       googleAccountScopes(),
 			Endpoint:     google.Endpoint,
 		}
@@ -58,7 +75,7 @@ func LoadConfig(baseURL string, authenticationEnabled bool) *Config {
 	microsoftClientSecret := strings.TrimSpace(os.Getenv("MICROSOFT_OAUTH_CLIENT_SECRET"))
 	switch {
 	case strings.EqualFold(microsoftClientID, "off"):
-		microsoftClientID = ""
+		microsoftClientID, cfg.MicrosoftOff = "", true
 	case microsoftClientID == "":
 		// A secret belongs to the operator's own registration, never Gofer's.
 		microsoftClientID, microsoftClientSecret = BuiltInMicrosoftClientID, ""
@@ -72,16 +89,24 @@ func LoadConfig(baseURL string, authenticationEnabled bool) *Config {
 			Scopes:       microsoftAccountTokenScopes(),
 			Endpoint:     microsoftEndpoint(os.Getenv("MICROSOFT_OAUTH_TENANT")),
 		}
+		cfg.MicrosoftTenant = microsoftTenant(os.Getenv("MICROSOFT_OAUTH_TENANT"))
 	}
 
 	return cfg
 }
 
-func microsoftEndpoint(tenant string) oauth2.Endpoint {
+// microsoftTenant is the tenant Outlook mailboxes connect through,
+// "common" when none is set.
+func microsoftTenant(tenant string) string {
 	tenant = strings.Trim(strings.TrimSpace(tenant), "/")
 	if tenant == "" {
-		tenant = "common"
+		return "common"
 	}
+	return tenant
+}
+
+func microsoftEndpoint(tenant string) oauth2.Endpoint {
+	tenant = microsoftTenant(tenant)
 	base := "https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0"
 	return oauth2.Endpoint{AuthURL: base + "/authorize", TokenURL: base + "/token", DeviceAuthURL: base + "/devicecode"}
 }
@@ -127,6 +152,14 @@ func (m *Service) StartCleanup(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// Config is how mailbox connections are set up; nil without a service.
+func (m *Service) Config() *Config {
+	if m == nil {
+		return nil
+	}
+	return m.config
 }
 
 func (m *Service) HasGoogleOAuth() bool { return m != nil && m.config.GoogleClient != nil }
