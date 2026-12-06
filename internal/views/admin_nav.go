@@ -24,6 +24,7 @@ const (
 	AdminSectionMailSecurity     = "security"
 	AdminSectionSecurityOverview = "security-overview"
 	AdminSectionSignIn           = "sign-in"
+	AdminSectionNetwork          = "network"
 	AdminSectionActivity         = "activity"
 	AdminSectionAvatars          = "avatars"
 	AdminSectionContacts         = "contacts"
@@ -118,6 +119,7 @@ var adminNavigation = []adminNavGroup{
 		{section: AdminSectionSecurityOverview, path: AdminSecurityOverviewPath, permission: authz.SecurityRead, label: "admin.nav.security_overview", icon: icon.ShieldCheck},
 		{section: AdminSectionMailSecurity, path: "/admin/security", permission: authz.SecurityRead, label: "admin.nav.proxies", icon: icon.Network},
 		{section: AdminSectionSignIn, path: AdminSignInPath, permission: authz.SecurityRead, label: "admin.nav.sign_in", icon: icon.LogIn},
+		{section: AdminSectionNetwork, path: AdminNetworkPath, permission: authz.SecurityRead, label: "admin.nav.network", icon: icon.Globe},
 		{section: AdminSectionActivity, path: "/admin/activity", permission: authz.ActivityRead, label: "admin.nav.activity_short", icon: icon.History},
 	}},
 	{label: "admin.nav.group.system", items: []adminNavItem{

@@ -155,6 +155,7 @@ func (h *Handler) registerConsoleRoutes(adminRoute adminRouteFunc) {
 	adminRoute("GET /admin/security", authz.SecurityRead, h.handleAdminSecurity)
 	adminRoute("GET "+views.AdminSecurityOverviewPath, authz.SecurityRead, h.handleAdminSecurityOverview)
 	adminRoute("GET "+views.AdminSignInPath, authz.SecurityRead, h.handleAdminSignIn)
+	adminRoute("GET "+views.AdminNetworkPath, authz.SecurityRead, h.handleAdminNetwork)
 	adminRoute("POST /admin/security/proxies", authz.SecurityChange, h.handleSaveOutboundProxy)
 	adminRoute("POST /admin/security/proxies/{id}/delete", authz.SecurityChange, h.handleDeleteOutboundProxy)
 	h.registerAdminGroupRoutes(adminRoute)

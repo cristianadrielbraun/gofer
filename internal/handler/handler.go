@@ -17,6 +17,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/googlefonts"
+	"github.com/cristianadrielbraun/gofer/internal/httpguard"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	mail "github.com/cristianadrielbraun/gofer/internal/mail"
 	mailautodiscover "github.com/cristianadrielbraun/gofer/internal/mail/autodiscover"
@@ -57,33 +58,35 @@ import (
 )
 
 type Handler struct {
-	db                         *storage.DB
-	userStorage                *storage.AccountRouting
-	settingsRouting            *storage.AccountRouting // users' own settings stores, for the base handler (see withSettingsDB)
-	ownedMailbox               *Handler
-	userIMAP                   *mail.UserIMAP
-	userCredentials            *mailauth.UserCredentials
-	userMutationState          *userMessageMutationState
-	userIdleStatuses           map[string]map[string]mail.IDLEFolderRuntimeStatus
-	userAccounts               *config.UserAccountStore
-	signatureGuard             func(*sql.Tx) error
-	userAccountHooks           UserAccountHooks
-	userStorageContext         context.Context
-	userDeletions              map[string]*userAccountDeletionJob
-	userBackfillQueue          chan userContactBackfillJob
-	userBackfills              map[string]struct{}
-	userBackfillDone           chan struct{}
-	userBackfillContext        context.Context
-	userBackfillCancel         context.CancelFunc
-	userThreadingMu            sync.Mutex
-	regroupMu                  sync.Mutex
-	regroups                   map[string]regroupProgress
-	userThreadingWorker        *userThreadingWorker
-	accountStore               *config.AccountStore
-	syncer                     *mail.SyncOrchestrator
-	blobStore                  *store.BlobStore
-	auth                       *auth.Manager
-	mailboxAuth                *mailauth.Service
+	db                  *storage.DB
+	userStorage         *storage.AccountRouting
+	settingsRouting     *storage.AccountRouting // users' own settings stores, for the base handler (see withSettingsDB)
+	ownedMailbox        *Handler
+	userIMAP            *mail.UserIMAP
+	userCredentials     *mailauth.UserCredentials
+	userMutationState   *userMessageMutationState
+	userIdleStatuses    map[string]map[string]mail.IDLEFolderRuntimeStatus
+	userAccounts        *config.UserAccountStore
+	signatureGuard      func(*sql.Tx) error
+	userAccountHooks    UserAccountHooks
+	userStorageContext  context.Context
+	userDeletions       map[string]*userAccountDeletionJob
+	userBackfillQueue   chan userContactBackfillJob
+	userBackfills       map[string]struct{}
+	userBackfillDone    chan struct{}
+	userBackfillContext context.Context
+	userBackfillCancel  context.CancelFunc
+	userThreadingMu     sync.Mutex
+	regroupMu           sync.Mutex
+	regroups            map[string]regroupProgress
+	userThreadingWorker *userThreadingWorker
+	accountStore        *config.AccountStore
+	syncer              *mail.SyncOrchestrator
+	blobStore           *store.BlobStore
+	auth                *auth.Manager
+	mailboxAuth         *mailauth.Service
+	// network is how Gofer is reached, for the console's Network page.
+	network                    *httpguard.Config
 	avatar                     *avatarresolver.Resolver
 	avatarProviders            map[string]bool
 	bodyClientMu               sync.Mutex
@@ -305,6 +308,12 @@ func (h *Handler) mailCredentials() *mailauth.Service {
 // it before registering routes.
 func (h *Handler) SetTestPushSender(send func(ctx context.Context, userID, endpoint string) error) {
 	h.testPush = send
+}
+
+// SetNetworkConfig gives the console the address and network settings
+// Gofer started with, for its Network page.
+func (h *Handler) SetNetworkConfig(config *httpguard.Config) {
+	h.network = config
 }
 
 func (h *Handler) StartAccountDeletionCleanup(ctx context.Context) {

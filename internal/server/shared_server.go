@@ -169,6 +169,7 @@ func RunShared(rootCtx context.Context) error {
 	syncer.OnOutlookServiceChange(h.OutlookServiceChanged)
 	syncer.OnJMAPContactsChange(h.JMAPContactsChanged)
 	h.SetTestPushSender(notificationService.SendTestPush)
+	h.SetNetworkConfig(httpConfig)
 
 	go func() {
 		log.Printf("boot: background threading worker started")
