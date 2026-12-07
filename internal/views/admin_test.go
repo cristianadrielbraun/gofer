@@ -542,7 +542,7 @@ func TestAdminContactsPageExplainsInstanceScopeAndOwners(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := AdminContactsPage(status).Render(context.Background(), &out); err != nil {
+	if err := AdminContactsPage(AdminContactsData{Status: status}).Render(context.Background(), &out); err != nil {
 		t.Fatalf("AdminContactsPage.Render() error = %v", err)
 	}
 	html := out.String()
@@ -724,7 +724,7 @@ func TestAdminOperationalPagesRenderSelectedWebmailScope(t *testing.T) {
 			return AdminPage(models.AvatarStatus{Scope: scope}, "senders").Render(context.Background(), out)
 		}},
 		{name: "contacts", render: func(out *bytes.Buffer) error {
-			return AdminContactsPage(models.ContactAdminStatus{Scope: scope}).Render(context.Background(), out)
+			return AdminContactsPage(AdminContactsData{Status: models.ContactAdminStatus{Scope: scope}}).Render(context.Background(), out)
 		}},
 		{name: "labels", render: func(out *bytes.Buffer) error {
 			return AdminLabelsPage(models.LabelAdminStatus{Scope: scope}).Render(context.Background(), out)

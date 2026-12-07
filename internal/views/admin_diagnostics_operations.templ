@@ -90,32 +90,8 @@ func adminMailOriginSource(ctx context.Context, source string) string {
 // detail, of one person or of the one shared store.
 type AdminOperationsData struct {
 	Status   models.MailOperationsAdminStatus
-	Everyone *AdminOperationsEveryone
+	Everyone *AdminDiagnosticsEveryone
 }
-
-// AdminOperationsEveryone is everyone's mail operations from the health
-// snapshots: the totals, the people who need a look most, and how many
-// more there are.
-type AdminOperationsEveryone struct {
-	Summary storage.UserHealthSummary
-	People  []storage.UserHealthPerson
-	More    int
-}
-
-// adminOperationsNote says what the figures cover: the snapshots and how
-// fresh they are for everyone, or the scope's own description.
-func adminOperationsNote(ctx context.Context, data AdminOperationsData) string {
-	if data.Everyone == nil {
-		return ""
-	}
-	if at := data.Everyone.Summary.OldestCollectedAt; at != nil {
-		return i18n.T(ctx, "admin.ops.snapshots", "time", adminTime(ctx, *at))
-	}
-	return i18n.T(ctx, "admin.ops.snapshots_none")
-}
-
-// AdminOperationsPeopleLimit is how many people the everyone view lists.
-const AdminOperationsPeopleLimit = 20
 
 templ AdminMailOperationsPage(data AdminOperationsData) {
 	{{ status := data.Status }}
@@ -123,7 +99,7 @@ templ AdminMailOperationsPage(data AdminOperationsData) {
 		<div class="flex-1 overflow-y-auto">
 			<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
 				@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.nav.operations"), Description: i18n.T(ctx, "admin.ops.description")})
-				@adminDiagnosticsBar(status.Scope, AdminOperationsPath, adminOperationsNote(ctx, data))
+				@adminDiagnosticsBar(status.Scope, AdminOperationsPath, adminSnapshotsNote(ctx, data.Everyone))
 				if data.Everyone != nil {
 					@adminOperationsEveryone(*data.Everyone)
 				} else {
@@ -138,39 +114,27 @@ templ AdminMailOperationsPage(data AdminOperationsData) {
 	</div>
 }
 
-templ adminOperationsEveryone(everyone AdminOperationsEveryone) {
+templ adminOperationsEveryone(everyone AdminDiagnosticsEveryone) {
 	{{ summary := everyone.Summary }}
 	<div class="mt-4 grid gap-3 sm:grid-cols-3">
 		@adminStatCard(i18n.T(ctx, "admin.ops.retained"), summary.MailOpsPending+summary.MailOpsFailed)
 		@adminStatCard(i18n.T(ctx, "admin.ops.attention"), summary.MailOpsFailed, adminToneWhen(summary.MailOpsFailed, false))
 		@adminStatCard(i18n.T(ctx, "admin.ops.card.out_failed"), summary.OutgoingFailed, adminToneWhen(summary.OutgoingFailed, false))
 	</div>
-	@adminSection(adminSectionProps{ID: "admin-ops-people", Title: i18n.T(ctx, "admin.ops.people"), Aside: adminSectionNote(i18n.T(ctx, "admin.ops.people_detail"))}) {
-		if len(everyone.People) == 0 {
-			@adminEmptyState(i18n.T(ctx, "admin.ops.people_empty"))
-		} else {
-			<ul class="divide-y divide-border" data-admin-ops-people>
-				for _, person := range everyone.People {
-					<li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3" data-admin-ops-person={ person.UserID }>
-						<a href={ templ.SafeURL(adminScopeURL(AdminOperationsPath, models.AdminWebmailScope{SelectedUserID: person.UserID})) } class="min-w-0 truncate text-sm font-medium text-foreground hover:text-primary hover:underline">{ person.Username }</a>
-						<div class="flex flex-wrap gap-2">
-							if person.MailOpsFailed > 0 {
-								@adminBadge(adminToneWarning) {
-									{ i18n.N(ctx, "admin.ops.need_attention", person.MailOpsFailed, "count", i18n.Number(ctx, person.MailOpsFailed)) }
-								}
-							}
-							if person.OutgoingFailed > 0 {
-								@adminBadge(adminToneWarning) {
-									{ i18n.N(ctx, "admin.ops.not_sent", person.OutgoingFailed, "count", i18n.Number(ctx, person.OutgoingFailed)) }
-								}
-							}
-						</div>
-					</li>
-				}
-			</ul>
-			if everyone.More > 0 {
-				<p class="border-t border-border px-4 py-3 text-xs text-muted-foreground" data-admin-ops-people-more>{ i18n.N(ctx, "admin.ops.people_more", everyone.More, "count", i18n.Number(ctx, everyone.More)) }</p>
-			}
+	@adminDiagnosticsPeople(everyone, AdminOperationsPath, i18n.T(ctx, "admin.ops.people_empty"), adminOperationsPersonBadges)
+}
+
+// adminOperationsPersonBadges says why a person's mail operations need a
+// look.
+templ adminOperationsPersonBadges(person storage.UserHealthPerson) {
+	if person.MailOpsFailed > 0 {
+		@adminBadge(adminToneWarning) {
+			{ i18n.N(ctx, "admin.ops.need_attention", person.MailOpsFailed, "count", i18n.Number(ctx, person.MailOpsFailed)) }
+		}
+	}
+	if person.OutgoingFailed > 0 {
+		@adminBadge(adminToneWarning) {
+			{ i18n.N(ctx, "admin.ops.not_sent", person.OutgoingFailed, "count", i18n.Number(ctx, person.OutgoingFailed)) }
 		}
 	}
 }

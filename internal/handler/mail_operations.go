@@ -483,11 +483,11 @@ func (h *Handler) adminOperationsEveryone(ctx context.Context, scope models.Admi
 	if err != nil {
 		return views.AdminOperationsData{}, err
 	}
-	people, total, err := h.db.ListUserHealthPeople(ctx, storage.UserHealthNeedMailOps, views.AdminOperationsPeopleLimit)
+	people, total, err := h.db.ListUserHealthPeople(ctx, storage.UserHealthNeedMailOps, views.AdminDiagnosticsPeopleLimit)
 	if err != nil {
 		return views.AdminOperationsData{}, err
 	}
-	data := views.AdminOperationsData{Everyone: &views.AdminOperationsEveryone{Summary: summary, People: people, More: total - len(people)}}
+	data := views.AdminOperationsData{Everyone: &views.AdminDiagnosticsEveryone{Summary: summary, People: people, More: total - len(people)}}
 	data.Status.Scope = scope
 	data.Status.Health.SMTPProfile = h.ownedMailbox.smtpDeliveryProfile()
 	data.Status.Retention = h.ownedMailbox.mailRetentionDiagnostics()

@@ -35,7 +35,7 @@ func TestAdminOperationsEveryoneReadsSnapshots(t *testing.T) {
 		t.Fatalf("Operations for everyone = %d", response.Code)
 	}
 	for _, want := range []string{
-		"data-admin-diagnostics-bar", "Choose a person to read theirs now.", `data-admin-ops-person="alice"`, `href="` + views.AdminOperationsPath + `?user_id=alice"`, "Alice.Current",
+		"data-admin-diagnostics-bar", "Choose a person to read theirs now.", `data-admin-diagnostics-person="alice"`, `href="` + views.AdminOperationsPath + `?user_id=alice"`, "Alice.Current",
 		"2 need attention", "1 not sent", `id="admin-ops-retention"`,
 	} {
 		if !strings.Contains(body, want) {

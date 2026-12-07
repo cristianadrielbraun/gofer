@@ -18,19 +18,19 @@ func TestAdminMailOperationsPage(t *testing.T) {
 		html := renderForTest(t, func(out *bytes.Buffer) error { return AdminMailOperationsPage(data).Render(context.Background(), out) })
 		return strings.Join(strings.Fields(html), " ")
 	}
-	everyone := render(AdminOperationsData{Everyone: &AdminOperationsEveryone{
+	everyone := render(AdminOperationsData{Everyone: &AdminDiagnosticsEveryone{
 		Summary: storage.UserHealthSummary{MailOpsPending: 4, MailOpsFailed: 3, OutgoingFailed: 1},
 		People:  []storage.UserHealthPerson{{UserID: "ana", Username: "Ana", MailOpsFailed: 3}},
 		More:    21,
 	}})
-	for _, want := range []string{"Nobody has been checked yet", `data-admin-ops-person="ana"`, "3 need attention", "And 21 more people.",
+	for _, want := range []string{"Nobody has been checked yet", `data-admin-diagnostics-person="ana"`, "3 need attention", "And 21 more people.",
 		`data-admin-stat-tone="warning"><p class="text-xs font-medium text-muted-foreground">Need attention</p><p class="mt-1 text-xl font-bold tabular-nums text-amber-700 dark:text-amber-300">3</p>`,
 		`id="admin-ops-retention"`, `id="admin-ops-smtp"`} {
 		if !strings.Contains(everyone, want) {
 			t.Errorf("Operations for everyone is missing %s", want)
 		}
 	}
-	if nobody := render(AdminOperationsData{Everyone: &AdminOperationsEveryone{}}); !strings.Contains(nobody, "Nobody&#39;s mail operations need a look.") || strings.Contains(nobody, "data-admin-ops-people-more") {
+	if nobody := render(AdminOperationsData{Everyone: &AdminDiagnosticsEveryone{}}); !strings.Contains(nobody, "Nobody&#39;s mail operations need a look.") || strings.Contains(nobody, "data-admin-diagnostics-people-more") {
 		t.Error("Operations with nobody to look at doesn't say so")
 	}
 
@@ -43,7 +43,7 @@ func TestAdminMailOperationsPage(t *testing.T) {
 			t.Errorf("one person's Operations is missing %s", want)
 		}
 	}
-	if strings.Contains(person, `id="admin-ops-retention"`) || strings.Contains(person, "data-admin-ops-people") {
+	if strings.Contains(person, `id="admin-ops-retention"`) || strings.Contains(person, "data-admin-diagnostics-people") {
 		t.Error("one person's Operations shows the server's counters or the people list")
 	}
 }

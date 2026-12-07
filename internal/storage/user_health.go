@@ -307,8 +307,12 @@ type UserHealthSummary struct {
 	MailOpsPending       int
 	MailOpsFailed        int
 	PeopleMailOpsFailing int
-	DBBytes              int64
-	FileBytes            int64
+	// ContactSyncErrors is accounts whose contacts don't sync, and
+	// PeopleContactsFailing the people with any.
+	ContactSyncErrors     int
+	PeopleContactsFailing int
+	DBBytes               int64
+	FileBytes             int64
 	// OldestCollectedAt is the oldest snapshot, and OldestStorageAt the
 	// oldest measurement of files on disk; nil when there's none.
 	OldestCollectedAt *time.Time
@@ -333,6 +337,8 @@ func (db *DB) SummarizeUserHealth(ctx context.Context) (UserHealthSummary, error
 		COALESCE(SUM(h.mail_ops_pending), 0),
 		COALESCE(SUM(h.mail_ops_failed), 0),
 		COALESCE(SUM(h.mail_ops_failed > 0), 0),
+		COALESCE(SUM(h.contact_sync_errors), 0),
+		COALESCE(SUM(h.contact_sync_errors > 0), 0),
 		COALESCE(SUM(h.db_bytes), 0),
 		COALESCE(SUM(h.file_bytes), 0),
 		MIN(h.collected_at),
@@ -341,7 +347,8 @@ func (db *DB) SummarizeUserHealth(ctx context.Context) (UserHealthSummary, error
 		WHERE u.user_type = 'webmail' AND u.is_admin = 0 AND u.deletion_pending = 0`).Scan(
 		&summary.People, &summary.NotChecked, &summary.CollectFailing, &summary.Accounts, &summary.AccountsFailing,
 		&summary.PeopleFailing, &summary.RefusedMailboxes, &summary.OutgoingPending, &summary.OutgoingFailed,
-		&summary.PeopleOutgoingFailing, &summary.MailOpsPending, &summary.MailOpsFailed, &summary.PeopleMailOpsFailing, &summary.DBBytes, &summary.FileBytes, &collected, &storage)
+		&summary.PeopleOutgoingFailing, &summary.MailOpsPending, &summary.MailOpsFailed, &summary.PeopleMailOpsFailing,
+		&summary.ContactSyncErrors, &summary.PeopleContactsFailing, &summary.DBBytes, &summary.FileBytes, &collected, &storage)
 	if err != nil {
 		return summary, fmt.Errorf("add up the health snapshots: %w", err)
 	}
@@ -369,17 +376,21 @@ func parseSummaryTime(value sql.NullString) (*time.Time, error) {
 // diagnostics page.
 type UserHealthNeed string
 
-// UserHealthNeedMailOps is failed mail operations or mail that couldn't be
-// sent.
-const UserHealthNeedMailOps UserHealthNeed = "mail_ops"
+// The needs a diagnostics page lists people by: failed mail operations
+// or mail that couldn't be sent, and accounts whose contacts don't sync.
+const (
+	UserHealthNeedMailOps  UserHealthNeed = "mail_ops"
+	UserHealthNeedContacts UserHealthNeed = "contacts"
+)
 
 // UserHealthPerson is one person whose snapshot needs a look, with the
 // counts that say why.
 type UserHealthPerson struct {
-	UserID         string
-	Username       string
-	MailOpsFailed  int
-	OutgoingFailed int
+	UserID            string
+	Username          string
+	MailOpsFailed     int
+	OutgoingFailed    int
+	ContactSyncErrors int
 }
 
 // ListUserHealthPeople returns up to limit people whose snapshot shows
@@ -390,6 +401,8 @@ func (db *DB) ListUserHealthPeople(ctx context.Context, need UserHealthNeed, lim
 	switch need {
 	case UserHealthNeedMailOps:
 		weight = "h.mail_ops_failed + h.outgoing_failed"
+	case UserHealthNeedContacts:
+		weight = "h.contact_sync_errors"
 	default:
 		return nil, 0, fmt.Errorf("list people by health: unknown need %q", need)
 	}
@@ -399,7 +412,7 @@ func (db *DB) ListUserHealthPeople(ctx context.Context, need UserHealthNeed, lim
 	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) `+from).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count people by health: %w", err)
 	}
-	rows, err := db.Read().QueryContext(ctx, `SELECT u.id, u.username, h.mail_ops_failed, h.outgoing_failed `+from+`
+	rows, err := db.Read().QueryContext(ctx, `SELECT u.id, u.username, h.mail_ops_failed, h.outgoing_failed, h.contact_sync_errors `+from+`
 		ORDER BY `+weight+` DESC, u.username_normalized LIMIT ?`, limit)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list people by health: %w", err)
@@ -408,7 +421,7 @@ func (db *DB) ListUserHealthPeople(ctx context.Context, need UserHealthNeed, lim
 	var people []UserHealthPerson
 	for rows.Next() {
 		var person UserHealthPerson
-		if err := rows.Scan(&person.UserID, &person.Username, &person.MailOpsFailed, &person.OutgoingFailed); err != nil {
+		if err := rows.Scan(&person.UserID, &person.Username, &person.MailOpsFailed, &person.OutgoingFailed, &person.ContactSyncErrors); err != nil {
 			return nil, 0, fmt.Errorf("read people by health: %w", err)
 		}
 		people = append(people, person)

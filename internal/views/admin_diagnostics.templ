@@ -9,6 +9,7 @@ import (
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 func adminScopeURL(path string, scope models.AdminWebmailScope) string {
@@ -64,6 +65,56 @@ templ adminDiagnosticsBar(scope models.AdminWebmailScope, path, note string) {
 		}
 		<p class="min-w-0 text-xs leading-relaxed text-muted-foreground" data-admin-diagnostics-note>{ note }</p>
 	</div>
+}
+
+// AdminDiagnosticsEveryone is a diagnostics page's view of everyone from
+// the health snapshots, on an install where each person has their own
+// store: the totals, the people who need a look most, and how many more
+// there are.
+type AdminDiagnosticsEveryone struct {
+	Summary storage.UserHealthSummary
+	People  []storage.UserHealthPerson
+	More    int
+}
+
+// AdminDiagnosticsPeopleLimit is how many people a view of everyone lists.
+const AdminDiagnosticsPeopleLimit = 20
+
+// adminSnapshotsNote says how fresh a view of everyone is, or "" for a
+// page showing data read now, whose bar describes its scope instead.
+func adminSnapshotsNote(ctx context.Context, everyone *AdminDiagnosticsEveryone) string {
+	if everyone == nil {
+		return ""
+	}
+	if at := everyone.Summary.OldestCollectedAt; at != nil {
+		return i18n.T(ctx, "admin.diagnostics.snapshots", "time", adminTime(ctx, *at))
+	}
+	return i18n.T(ctx, "admin.diagnostics.snapshots_none")
+}
+
+// adminDiagnosticsPeople lists the people who need a look, each leading to
+// their own view of the page at path, with badges saying why; empty says
+// there's nobody.
+templ adminDiagnosticsPeople(everyone AdminDiagnosticsEveryone, path, empty string, badges func(storage.UserHealthPerson) templ.Component) {
+	@adminSection(adminSectionProps{ID: "admin-diagnostics-people", Title: i18n.T(ctx, "admin.diagnostics.people"), Aside: adminSectionNote(i18n.T(ctx, "admin.diagnostics.people_detail"))}) {
+		if len(everyone.People) == 0 {
+			@adminEmptyState(empty)
+		} else {
+			<ul class="divide-y divide-border" data-admin-diagnostics-people>
+				for _, person := range everyone.People {
+					<li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3" data-admin-diagnostics-person={ person.UserID }>
+						<a href={ templ.SafeURL(adminScopeURL(path, models.AdminWebmailScope{SelectedUserID: person.UserID})) } class="min-w-0 truncate text-sm font-medium text-foreground hover:text-primary hover:underline">{ person.Username }</a>
+						<div class="flex flex-wrap gap-2">
+							@badges(person)
+						</div>
+					</li>
+				}
+			</ul>
+			if everyone.More > 0 {
+				<p class="border-t border-border px-4 py-3 text-xs text-muted-foreground" data-admin-diagnostics-people-more>{ i18n.N(ctx, "admin.diagnostics.people_more", everyone.More, "count", i18n.Number(ctx, everyone.More)) }</p>
+			}
+		}
+	}
 }
 
 templ AdminTableUpdateControls() {
@@ -127,6 +178,9 @@ type adminDiagnosticsPageProps struct {
 	Scope       models.AdminWebmailScope
 	ScopePath   string
 	Actions     templ.Component
+	// Note says what the figures cover, in the bar; the scope's own
+	// description when empty.
+	Note string
 }
 
 // adminDiagnosticsPage frames a diagnostics page. In the console it has a
@@ -146,7 +200,7 @@ templ adminDiagnosticsPage(p adminDiagnosticsPageProps) {
 			<div class="flex-1 overflow-y-auto">
 				<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
 					@adminPageHeader(adminPageHeaderProps{Title: p.Title, Description: p.Description, Actions: p.Actions})
-					@adminDiagnosticsBar(p.Scope, p.ScopePath, "")
+					@adminDiagnosticsBar(p.Scope, p.ScopePath, p.Note)
 					<div class="mt-6">
 						{ children... }
 					</div>

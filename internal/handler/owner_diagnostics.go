@@ -108,7 +108,7 @@ func (h *Handler) handleOwnerContactDiagnostics(w http.ResponseWriter, r *http.R
 		return
 	}
 	status.Scope = ownerDiagnosticsScope()
-	h.renderOwnerDiagnostics(w, r, "contacts", views.AdminContactsPage(status))
+	h.renderOwnerDiagnostics(w, r, "contacts", views.AdminContactsPage(views.AdminContactsData{Status: status}))
 }
 
 func (h *Handler) handleOwnerLabelDiagnostics(w http.ResponseWriter, r *http.Request) {
