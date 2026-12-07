@@ -315,3 +315,36 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 		return nil
 	}
 }
+
+// GmailPause is how many Gmail mailboxes are waiting because Google
+// refused a request for going over quota, and when the last of them may go
+// on. It counts mailboxes only, never names them.
+type GmailPause struct {
+	Mailboxes int
+	Until     time.Time
+}
+
+// GmailPaused reads the Gmail mailboxes waiting on Google's quota now, for
+// the console's System health page.
+func GmailPaused() GmailPause {
+	return gmail.paused()
+}
+
+func (b *budget) paused() GmailPause {
+	now := b.now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var pause GmailPause
+	for _, m := range b.mailboxes {
+		m.mu.Lock()
+		until := m.pausedUntil
+		m.mu.Unlock()
+		if now.Before(until) {
+			pause.Mailboxes++
+			if until.After(pause.Until) {
+				pause.Until = until
+			}
+		}
+	}
+	return pause
+}

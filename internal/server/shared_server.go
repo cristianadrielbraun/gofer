@@ -170,6 +170,7 @@ func RunShared(rootCtx context.Context) error {
 	syncer.OnJMAPContactsChange(h.JMAPContactsChanged)
 	h.SetTestPushSender(notificationService.SendTestPush)
 	h.SetNetworkConfig(httpConfig)
+	h.SetStorageLocation(handler.StorageLocation{SystemDatabase: db.Path(), MessageFiles: filepath.Join(dataDir, "accounts")})
 
 	go func() {
 		log.Printf("boot: background threading worker started")

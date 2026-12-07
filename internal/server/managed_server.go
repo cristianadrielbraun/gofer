@@ -143,6 +143,7 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 	}
 	app.mailbox = handler.New(s.central, centralAccounts, syncer, blobs, app.auth, publicKey, app.flows)
 	app.mailbox.SetNetworkConfig(app.httpConfig)
+	app.mailbox.SetStorageLocation(handler.StorageLocation{SystemDatabase: s.layout.CentralPath, PeopleDatabases: s.layout.UserDirectory, MessageFiles: s.layout.BlobDirectory})
 	app.mailbox.SetTestPushSender(app.notifications.SendTestPush)
 	mux := http.NewServeMux()
 	if err := app.mailbox.RegisterUserStorageRoutes(ctx, mux, s.routing, handler.UserStorageOptions{
