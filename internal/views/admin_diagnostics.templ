@@ -25,35 +25,45 @@ func adminScopeDescription(ctx context.Context, scope models.AdminWebmailScope) 
 	return i18n.T(ctx, "admin.scope.user", "username", scope.SelectedUsername)
 }
 
-templ AdminWebmailScopeFilter(scope models.AdminWebmailScope, path string) {
-	if !scope.Owner {
-		@adminWebmailScopeFilter(scope, path)
-	}
-}
-
-templ adminWebmailScopeFilter(scope models.AdminWebmailScope, path string) {
-	<form method="get" action={ path } class="w-full sm:w-72" data-admin-webmail-scope-form>
-		<label class="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "admin.scope.label") }</label>
-		@selectbox.SelectBox() {
-			@selectbox.Trigger(selectbox.TriggerProps{Name: "user_id", Class: "bg-background", DisableClear: true, Attributes: templ.Attributes{"data-admin-webmail-scope": ""}}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.scope.all_accounts")})
+// adminWebmailScopePicker chooses everyone or one webmail user. Its form
+// shows the page for the choice as soon as it changes (admin.js).
+templ adminWebmailScopePicker(scope models.AdminWebmailScope) {
+	@selectbox.SelectBox() {
+		@selectbox.Trigger(selectbox.TriggerProps{Name: "user_id", Class: "bg-background", DisableClear: true, Attributes: templ.Attributes{"data-admin-webmail-scope": "", "aria-label": i18n.T(ctx, "admin.scope.label")}}) {
+			@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.scope.all_accounts")})
+		}
+		@selectbox.Content(selectbox.ContentProps{SearchPlaceholder: i18n.T(ctx, "admin.scope.search")}) {
+			@selectbox.Item(selectbox.ItemProps{Value: "", Selected: scope.SelectedUserID == ""}) {
+				{ i18n.T(ctx, "admin.scope.all_accounts") }
 			}
-			@selectbox.Content(selectbox.ContentProps{SearchPlaceholder: i18n.T(ctx, "admin.scope.search")}) {
-				@selectbox.Item(selectbox.ItemProps{Value: "", Selected: scope.SelectedUserID == ""}) {
-					{ i18n.T(ctx, "admin.scope.all_accounts") }
-				}
-				for _, user := range scope.Users {
-					@selectbox.Item(selectbox.ItemProps{Value: user.ID, Selected: user.ID == scope.SelectedUserID}) {
-						{ user.Username }
-						if user.Status != "active" {
-							<span class="ml-1 text-xs text-muted-foreground">({ adminValueLabel(ctx, user.Status) })</span>
-						}
+			for _, user := range scope.Users {
+				@selectbox.Item(selectbox.ItemProps{Value: user.ID, Selected: user.ID == scope.SelectedUserID}) {
+					{ user.Username }
+					if user.Status != "active" {
+						<span class="ml-1 text-xs text-muted-foreground">({ adminValueLabel(ctx, user.Status) })</span>
 					}
 				}
 			}
 		}
-		<p class="mt-1.5 text-xs leading-relaxed text-muted-foreground">{ adminScopeDescription(ctx, scope) }</p>
-	</form>
+	}
+}
+
+// adminDiagnosticsBar opens a diagnostics page's content: the person the
+// page is about, and what its figures cover. note is that line, the
+// scope's own description when empty. An owner seeing their own data gets
+// the line alone.
+templ adminDiagnosticsBar(scope models.AdminWebmailScope, path, note string) {
+	if note == "" {
+		{{ note = adminScopeDescription(ctx, scope) }}
+	}
+	<div class="mt-6 flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:gap-4" data-admin-diagnostics-bar>
+		if !scope.Owner {
+			<form method="get" action={ path } class="w-full shrink-0 sm:w-72" role="search" data-admin-webmail-scope-form>
+				@adminWebmailScopePicker(scope)
+			</form>
+		}
+		<p class="min-w-0 text-xs leading-relaxed text-muted-foreground" data-admin-diagnostics-note>{ note }</p>
+	</div>
 }
 
 templ AdminTableUpdateControls() {
@@ -120,7 +130,8 @@ type adminDiagnosticsPageProps struct {
 }
 
 // adminDiagnosticsPage frames a diagnostics page. In the console it has a
-// header with the choice of whose data to show beside its buttons; in an
+// header with its buttons, then a bar with the choice of whose data to
+// show; in an
 // owner's Settings, Settings draws the title and the buttons open the page.
 templ adminDiagnosticsPage(p adminDiagnosticsPageProps) {
 	if p.Scope.Owner {
@@ -134,19 +145,11 @@ templ adminDiagnosticsPage(p adminDiagnosticsPageProps) {
 		<div class="flex-1 flex flex-col min-w-0 overflow-hidden">
 			<div class="flex-1 overflow-y-auto">
 				<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
-					<div class="mb-7 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-						<div>
-							<h2 class="text-2xl font-bold text-foreground" style="font-family: var(--font-serif)">{ p.Title }</h2>
-							<p class="mt-1 max-w-2xl text-sm text-muted-foreground">{ p.Description }</p>
-						</div>
-						<div class="flex w-full shrink-0 flex-col items-end gap-3 lg:w-auto">
-							@AdminWebmailScopeFilter(p.Scope, p.ScopePath)
-							if p.Actions != nil {
-								@p.Actions
-							}
-						</div>
+					@adminPageHeader(adminPageHeaderProps{Title: p.Title, Description: p.Description, Actions: p.Actions})
+					@adminDiagnosticsBar(p.Scope, p.ScopePath, "")
+					<div class="mt-6">
+						{ children... }
 					</div>
-					{ children... }
 				</div>
 			</div>
 		</div>

@@ -644,7 +644,7 @@ func TestAdminMailOperationsPageRendersSMTPBaseline(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := AdminMailOperationsPage(status).Render(context.Background(), &out); err != nil {
+	if err := AdminMailOperationsPage(AdminOperationsData{Status: status}).Render(context.Background(), &out); err != nil {
 		t.Fatalf("AdminMailOperationsPage.Render() error = %v", err)
 	}
 	html := out.String()
@@ -663,7 +663,7 @@ func TestAdminMailOperationsPageCountsOriginsAndWorkThatCantBeCompleted(t *testi
 	}
 	status.Health.MessageMutations = []models.MailOperationAdminKindStateCount{{Kind: "move", State: "parked", Count: 2}}
 	var out bytes.Buffer
-	if err := AdminMailOperationsPage(status).Render(context.Background(), &out); err != nil {
+	if err := AdminMailOperationsPage(AdminOperationsData{Status: status}).Render(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
 	html := out.String()
@@ -683,7 +683,7 @@ func TestAdminMailOperationsPageCountsOriginsAndWorkThatCantBeCompleted(t *testi
 	}
 
 	out.Reset()
-	if err := AdminMailOperationsPage(models.MailOperationsAdminStatus{}).Render(context.Background(), &out); err != nil {
+	if err := AdminMailOperationsPage(AdminOperationsData{Status: models.MailOperationsAdminStatus{}}).Render(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "No work with a recorded origin.") {
@@ -730,7 +730,7 @@ func TestAdminOperationalPagesRenderSelectedWebmailScope(t *testing.T) {
 			return AdminLabelsPage(models.LabelAdminStatus{Scope: scope}).Render(context.Background(), out)
 		}},
 		{name: "operations", render: func(out *bytes.Buffer) error {
-			return AdminMailOperationsPage(models.MailOperationsAdminStatus{Scope: scope}).Render(context.Background(), out)
+			return AdminMailOperationsPage(AdminOperationsData{Status: models.MailOperationsAdminStatus{Scope: scope}}).Render(context.Background(), out)
 		}},
 	}
 	for _, page := range pages {
@@ -740,7 +740,7 @@ func TestAdminOperationalPagesRenderSelectedWebmailScope(t *testing.T) {
 				t.Fatalf("render error = %v", err)
 			}
 			html := out.String()
-			for _, want := range []string{`name="user_id"`, `data-admin-webmail-scope`, "mail.user", "disabled.user", "Metrics include every mailbox account owned by mail.user."} {
+			for _, want := range []string{"data-admin-diagnostics-bar", `name="user_id"`, `data-admin-webmail-scope`, "mail.user", "disabled.user", "Metrics include every mailbox account owned by mail.user."} {
 				if !strings.Contains(html, want) {
 					t.Fatalf("rendered page missing %q: %s", want, html)
 				}
@@ -749,7 +749,7 @@ func TestAdminOperationalPagesRenderSelectedWebmailScope(t *testing.T) {
 	}
 
 	var operations bytes.Buffer
-	if err := AdminMailOperationsPage(models.MailOperationsAdminStatus{Scope: scope}).Render(context.Background(), &operations); err != nil {
+	if err := AdminMailOperationsPage(AdminOperationsData{Status: models.MailOperationsAdminStatus{Scope: scope}}).Render(context.Background(), &operations); err != nil {
 		t.Fatalf("render selected operations: %v", err)
 	}
 	if strings.Contains(operations.String(), "Retention cleanup") || strings.Contains(operations.String(), "SMTP baseline") {

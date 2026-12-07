@@ -131,12 +131,49 @@ templ adminTag(tone adminTone) {
 }
 
 // adminStatCard is a count with its label, as the Users page and the
-// Overview show them.
-templ adminStatCard(label string, value int) {
-	<div class="rounded-lg border border-border bg-card px-4 py-3">
+// Overview show them. A warning or danger tone colors a count that needs a
+// look; any other tone, or none, leaves it plain.
+templ adminStatCard(label string, value int, tone ...adminTone) {
+	{{ t := adminTonePlain }}
+	if len(tone) > 0 {
+		{{ t = tone[0] }}
+	}
+	<div class={ "rounded-lg border bg-card px-4 py-3", adminStatCardBorder(t) } data-admin-stat-tone={ string(t) }>
 		<p class="text-xs font-medium text-muted-foreground">{ label }</p>
-		<p class="mt-1 text-xl font-bold tabular-nums text-foreground">{ i18n.Number(ctx, value) }</p>
+		<p class={ "mt-1 text-xl font-bold tabular-nums", adminStatCardValue(t) }>{ i18n.Number(ctx, value) }</p>
 	</div>
+}
+
+func adminStatCardBorder(tone adminTone) string {
+	switch tone {
+	case adminToneWarning:
+		return "border-amber-500/30"
+	case adminToneDanger:
+		return "border-destructive/35"
+	}
+	return "border-border"
+}
+
+func adminStatCardValue(tone adminTone) string {
+	switch tone {
+	case adminToneWarning:
+		return "text-amber-700 dark:text-amber-300"
+	case adminToneDanger:
+		return "text-destructive"
+	}
+	return "text-foreground"
+}
+
+// adminToneWhen is warning, or danger when danger is set, for a count above
+// zero, and plain otherwise.
+func adminToneWhen(count int, danger bool) adminTone {
+	switch {
+	case count <= 0:
+		return adminTonePlain
+	case danger:
+		return adminToneDanger
+	}
+	return adminToneWarning
 }
 
 // adminFacts lists what the console knows about one thing, as labelled

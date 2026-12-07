@@ -302,8 +302,13 @@ type UserHealthSummary struct {
 	OutgoingPending       int
 	OutgoingFailed        int
 	PeopleOutgoingFailing int
-	DBBytes               int64
-	FileBytes             int64
+	// MailOpsPending and MailOpsFailed are mail operations waiting and
+	// needing attention; PeopleMailOpsFailing the people with any failed.
+	MailOpsPending       int
+	MailOpsFailed        int
+	PeopleMailOpsFailing int
+	DBBytes              int64
+	FileBytes            int64
 	// OldestCollectedAt is the oldest snapshot, and OldestStorageAt the
 	// oldest measurement of files on disk; nil when there's none.
 	OldestCollectedAt *time.Time
@@ -325,6 +330,9 @@ func (db *DB) SummarizeUserHealth(ctx context.Context) (UserHealthSummary, error
 		COALESCE(SUM(h.outgoing_pending), 0),
 		COALESCE(SUM(h.outgoing_failed), 0),
 		COALESCE(SUM(h.outgoing_failed > 0), 0),
+		COALESCE(SUM(h.mail_ops_pending), 0),
+		COALESCE(SUM(h.mail_ops_failed), 0),
+		COALESCE(SUM(h.mail_ops_failed > 0), 0),
 		COALESCE(SUM(h.db_bytes), 0),
 		COALESCE(SUM(h.file_bytes), 0),
 		MIN(h.collected_at),
@@ -333,7 +341,7 @@ func (db *DB) SummarizeUserHealth(ctx context.Context) (UserHealthSummary, error
 		WHERE u.user_type = 'webmail' AND u.is_admin = 0 AND u.deletion_pending = 0`).Scan(
 		&summary.People, &summary.NotChecked, &summary.CollectFailing, &summary.Accounts, &summary.AccountsFailing,
 		&summary.PeopleFailing, &summary.RefusedMailboxes, &summary.OutgoingPending, &summary.OutgoingFailed,
-		&summary.PeopleOutgoingFailing, &summary.DBBytes, &summary.FileBytes, &collected, &storage)
+		&summary.PeopleOutgoingFailing, &summary.MailOpsPending, &summary.MailOpsFailed, &summary.PeopleMailOpsFailing, &summary.DBBytes, &summary.FileBytes, &collected, &storage)
 	if err != nil {
 		return summary, fmt.Errorf("add up the health snapshots: %w", err)
 	}
@@ -355,4 +363,58 @@ func parseSummaryTime(value sql.NullString) (*time.Time, error) {
 		return nil, fmt.Errorf("read a health snapshot time %q", value.String)
 	}
 	return &at, nil
+}
+
+// UserHealthNeed is what makes a person's snapshot worth a look on a
+// diagnostics page.
+type UserHealthNeed string
+
+// UserHealthNeedMailOps is failed mail operations or mail that couldn't be
+// sent.
+const UserHealthNeedMailOps UserHealthNeed = "mail_ops"
+
+// UserHealthPerson is one person whose snapshot needs a look, with the
+// counts that say why.
+type UserHealthPerson struct {
+	UserID         string
+	Username       string
+	MailOpsFailed  int
+	OutgoingFailed int
+}
+
+// ListUserHealthPeople returns up to limit people whose snapshot shows
+// need, most affected first, and how many there are in all. It reads the
+// people the collector reads; an unknown need is an error.
+func (db *DB) ListUserHealthPeople(ctx context.Context, need UserHealthNeed, limit int) ([]UserHealthPerson, int, error) {
+	var weight string
+	switch need {
+	case UserHealthNeedMailOps:
+		weight = "h.mail_ops_failed + h.outgoing_failed"
+	default:
+		return nil, 0, fmt.Errorf("list people by health: unknown need %q", need)
+	}
+	from := `FROM users u JOIN user_health h ON h.user_id = u.id
+		WHERE u.user_type = 'webmail' AND u.is_admin = 0 AND u.deletion_pending = 0 AND ` + weight + ` > 0`
+	var total int
+	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) `+from).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count people by health: %w", err)
+	}
+	rows, err := db.Read().QueryContext(ctx, `SELECT u.id, u.username, h.mail_ops_failed, h.outgoing_failed `+from+`
+		ORDER BY `+weight+` DESC, u.username_normalized LIMIT ?`, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list people by health: %w", err)
+	}
+	defer rows.Close()
+	var people []UserHealthPerson
+	for rows.Next() {
+		var person UserHealthPerson
+		if err := rows.Scan(&person.UserID, &person.Username, &person.MailOpsFailed, &person.OutgoingFailed); err != nil {
+			return nil, 0, fmt.Errorf("read people by health: %w", err)
+		}
+		people = append(people, person)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("read people by health: %w", err)
+	}
+	return people, total, nil
 }

@@ -40,9 +40,9 @@ func TestSummarizeUserHealth(t *testing.T) {
 	late := early.Add(30 * time.Minute)
 	measured := early.Add(-24 * time.Hour)
 	if err := db.SaveUserHealth(ctx, []UserHealth{
-		{UserID: "nora", Accounts: 3, AccountsFailing: 2, OutgoingPending: 1, OutgoingFailed: 2, DBBytes: 1000, FileBytes: 5000, StorageAt: &measured, CollectedAt: &late, CollectFailedAt: &early},
-		{UserID: "omar", Accounts: 1, RefusedMailboxes: 1, DBBytes: 200, CollectedAt: &early, CollectFailedAt: &late},
-		{UserID: "quinn", Accounts: 9, AccountsFailing: 9, DBBytes: 9000},
+		{UserID: "nora", Accounts: 3, AccountsFailing: 2, OutgoingPending: 1, OutgoingFailed: 2, MailOpsPending: 4, MailOpsFailed: 3, DBBytes: 1000, FileBytes: 5000, StorageAt: &measured, CollectedAt: &late, CollectFailedAt: &early},
+		{UserID: "omar", Accounts: 1, RefusedMailboxes: 1, MailOpsPending: 1, DBBytes: 200, CollectedAt: &early, CollectFailedAt: &late},
+		{UserID: "quinn", Accounts: 9, AccountsFailing: 9, MailOpsFailed: 9, DBBytes: 9000},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,8 @@ func TestSummarizeUserHealth(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := UserHealthSummary{People: 3, NotChecked: 1, CollectFailing: 1, Accounts: 4, AccountsFailing: 2, PeopleFailing: 1,
-		RefusedMailboxes: 1, OutgoingPending: 1, OutgoingFailed: 2, PeopleOutgoingFailing: 1, DBBytes: 1200, FileBytes: 5000}
+		RefusedMailboxes: 1, OutgoingPending: 1, OutgoingFailed: 2, PeopleOutgoingFailing: 1,
+		MailOpsPending: 5, MailOpsFailed: 3, PeopleMailOpsFailing: 1, DBBytes: 1200, FileBytes: 5000}
 	got := summary
 	got.OldestCollectedAt, got.OldestStorageAt = nil, nil
 	if got != want {
@@ -76,5 +77,48 @@ func TestDatabaseFileBytes(t *testing.T) {
 	}
 	if got := DatabaseFileBytes(path); got != 4608 {
 		t.Fatalf("database with its log = %d bytes, want 4608", got)
+	}
+}
+
+// The people whose mail operations need a look come most affected first,
+// failed operations and unsent mail together, up to the limit, with how
+// many there are in all; people the collector doesn't read are left out.
+func TestListUserHealthPeople(t *testing.T) {
+	db, err := New(filepath.Join(t.TempDir(), "gofer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := t.Context()
+	for _, statement := range []string{
+		`INSERT INTO users (id, username, username_normalized, user_type) VALUES ('ana', 'Ana', 'ana', 'webmail')`,
+		`INSERT INTO users (id, username, username_normalized, user_type) VALUES ('ben', 'Ben', 'ben', 'webmail')`,
+		`INSERT INTO users (id, username, username_normalized, user_type) VALUES ('cleo', 'Cleo', 'cleo', 'webmail')`,
+		`INSERT INTO users (id, username, username_normalized, user_type) VALUES ('dev', 'Dev', 'dev', 'webmail')`,
+		`INSERT INTO users (id, username, username_normalized, user_type, deletion_pending) VALUES ('eli', 'Eli', 'eli', 'webmail', 1)`,
+	} {
+		if _, err := db.Write().Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.SaveUserHealth(ctx, []UserHealth{
+		{UserID: "ana", MailOpsFailed: 1, MailOpsPending: 7},
+		{UserID: "ben", MailOpsFailed: 2, OutgoingFailed: 3},
+		{UserID: "cleo", OutgoingFailed: 1},
+		{UserID: "dev", MailOpsPending: 4},
+		{UserID: "eli", MailOpsFailed: 50},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	people, total, err := db.ListUserHealthPeople(ctx, UserHealthNeedMailOps, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []UserHealthPerson{{UserID: "ben", Username: "Ben", MailOpsFailed: 2, OutgoingFailed: 3}, {UserID: "ana", Username: "Ana", MailOpsFailed: 1}}
+	if total != 3 || len(people) != 2 || people[0] != want[0] || people[1] != want[1] {
+		t.Fatalf("people = %+v of %d, want %+v of 3", people, total, want)
+	}
+	if _, _, err := db.ListUserHealthPeople(ctx, "anything", 2); err == nil {
+		t.Fatal("an unknown need lists people")
 	}
 }
