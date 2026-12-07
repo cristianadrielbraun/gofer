@@ -119,7 +119,12 @@ func (h *Handler) handleAdminLabels(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_webmail_accounts"), http.StatusInternalServerError)
 		return
 	}
-	labelStatus, err := h.labelAdminStatus(ctx, scope)
+	// Labels are read from one person's data at a time; until someone is
+	// chosen the page only asks for a person.
+	labelStatus := models.LabelAdminStatus{Scope: scope}
+	if !views.AdminLabelsNeedPerson(scope) {
+		labelStatus, err = h.labelAdminStatus(ctx, scope)
+	}
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_get_label_admin_status"), http.StatusInternalServerError)
 		return

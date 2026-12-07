@@ -495,6 +495,7 @@ func TestAdminUsersPageKeepsTheInvitationOpenToAStaleSession(t *testing.T) {
 
 func TestAdminLabelsPageRendersOutlookGraphDiagnostics(t *testing.T) {
 	status := models.LabelAdminStatus{
+		Scope: models.AdminWebmailScope{SelectedUserID: "mail-user", SelectedUsername: "mail-user"},
 		Accounts: []models.LabelAccountSyncStatus{{
 			AccountID:       "acc_outlook",
 			OwnerUsername:   "mail-user",
@@ -527,6 +528,31 @@ func TestAdminLabelsPageRendersOutlookGraphDiagnostics(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Fatalf("rendered admin labels page missing %q: %s", want, html)
 		}
+	}
+}
+
+// In the console, Labels asks for a person before it shows anything, and
+// offers no data to download until then; an owner's Settings shows theirs.
+func TestAdminLabelsPageAsksForAPerson(t *testing.T) {
+	var out bytes.Buffer
+	if err := AdminLabelsPage(models.LabelAdminStatus{Totals: models.LabelAdminTotals{TotalMessages: 7}}).Render(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	html := out.String()
+	if !strings.Contains(html, "data-admin-labels-choose") || !strings.Contains(html, "Choose a person to see their labels.") {
+		t.Error("Labels for everyone doesn't ask for a person")
+	}
+	for _, unwanted := range []string{"/api/admin/labels/status", `id="admin-labels-accounts"`} {
+		if strings.Contains(html, unwanted) {
+			t.Errorf("Labels for everyone shows %s", unwanted)
+		}
+	}
+	out.Reset()
+	if err := AdminLabelsPage(models.LabelAdminStatus{Scope: models.AdminWebmailScope{Owner: true}}).Render(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "data-admin-labels-choose") || !strings.Contains(out.String(), `id="admin-labels-accounts"`) {
+		t.Error("an owner's Labels asks for a person")
 	}
 }
 
