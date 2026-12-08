@@ -8,6 +8,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 func adminMailPendingAge(ctx context.Context, t time.Time) string {
@@ -82,245 +83,224 @@ func adminMailOriginSource(ctx context.Context, source string) string {
 	return i18n.T(ctx, "admin.ops.origin.you")
 }
 
-templ AdminMailHealthCard(label string, value int, warning bool, danger bool) {
-	<div
-		class={
-			"rounded-lg border bg-card p-4",
-			templ.KV("border-amber-500/30", warning && !danger),
-			templ.KV("border-red-500/35", danger),
-			templ.KV("border-border", !warning && !danger),
-		}
-	>
-		<div class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ label }</div>
-		<div
-			class={
-				"mt-2 text-2xl font-bold tabular-nums",
-				templ.KV("text-amber-700 dark:text-amber-300", warning && !danger),
-				templ.KV("text-red-700 dark:text-red-300", danger),
-				templ.KV("text-foreground", !warning && !danger),
-			}
-		>{ i18n.Number(ctx, value) }</div>
-	</div>
+// AdminOperationsData is the Operations page. Everyone, when set, is the
+// view of everyone on an install where each person has their own store: it
+// comes from the health snapshots and opens no store, and Status then holds
+// only the scope and the server's own counters. Otherwise Status is the
+// detail, of one person or of the one shared store.
+type AdminOperationsData struct {
+	Status   models.MailOperationsAdminStatus
+	Everyone *AdminDiagnosticsEveryone
 }
 
-templ AdminMailOperationsPage(status models.MailOperationsAdminStatus) {
-	<div class="flex-1 flex flex-col min-w-0 overflow-hidden">
+templ AdminMailOperationsPage(data AdminOperationsData) {
+	{{ status := data.Status }}
+	<div class="flex-1 flex flex-col min-w-0 overflow-hidden" data-admin-operations>
 		<div class="flex-1 overflow-y-auto">
 			<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
-				<div class="mb-7 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-					<div>
-						<h2 class="text-2xl font-bold text-foreground" style="font-family: var(--font-serif)">{ i18n.T(ctx, "admin.nav.operations") }</h2>
-						<p class="mt-1 max-w-3xl text-sm text-muted-foreground">{ i18n.T(ctx, "admin.ops.description") }</p>
-					</div>
-					@AdminWebmailScopeFilter(status.Scope, AdminOperationsPath)
-				</div>
-				<div class="grid gap-3 sm:grid-cols-3">
-					<div class="rounded-lg border border-border bg-card p-4">
-						<div class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "admin.ops.retained") }</div>
-						<div class="mt-2 text-2xl font-bold tabular-nums text-foreground">{ i18n.Number(ctx, status.Total) }</div>
-					</div>
-					<div
-						class={
-							"rounded-lg border bg-card p-4",
-							templ.KV("border-amber-500/30", status.ActionRequired > 0),
-							templ.KV("border-border", status.ActionRequired == 0),
-						}
-					>
-						<div class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "admin.ops.attention") }</div>
-						<div
-							class={
-								"mt-2 text-2xl font-bold tabular-nums",
-								templ.KV("text-amber-700 dark:text-amber-300", status.ActionRequired > 0),
-								templ.KV("text-foreground", status.ActionRequired == 0),
-							}
-						>{ i18n.Number(ctx, status.ActionRequired) }</div>
-					</div>
-					<div data-admin-ops-parked>
-						@AdminMailHealthCard(i18n.T(ctx, "admin.ops.parked"), status.Parked, status.Parked > 0, false)
-					</div>
-				</div>
-				if status.Scope.SelectedUserID == "" {
-					<section class="mt-5 rounded-lg border border-border bg-card p-5">
-						<div class="flex flex-wrap items-start justify-between gap-3">
-							<div>
-								<div class={ adminPanelTitleClass() }>{ i18n.T(ctx, "admin.ops.retention") }</div>
-								<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.retention_detail") }</p>
-							</div>
-							<div class="text-right text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.last_run", "date", adminTime(ctx, status.Retention.LastRunAt)) }</div>
-						</div>
-						<div class="mt-4 grid gap-2 sm:grid-cols-4">
-							@AdminCompactMetric("retention_outgoing_sends", i18n.T(ctx, "admin.ops.pruned.sends"), status.Retention.LastPruned.OutgoingSends)
-							@AdminCompactMetric("retention_message_mutations", i18n.T(ctx, "admin.ops.pruned.mutations"), status.Retention.LastPruned.MessageMutations)
-							@AdminCompactMetric("retention_imap_drafts", i18n.T(ctx, "admin.ops.pruned.drafts"), status.Retention.LastPruned.IMAPDraftOperations)
-							@AdminCompactMetric("retention_label_mutations", i18n.T(ctx, "admin.ops.pruned.labels"), status.Retention.LastPruned.LabelMutations)
-							@AdminCompactMetric("retention_folder_states", i18n.T(ctx, "admin.ops.pruned.folders"), status.Retention.LastPruned.FolderStates)
-							@AdminCompactMetric("retention_messages", i18n.T(ctx, "admin.ops.pruned.orphans"), status.Retention.LastPruned.Messages)
-							@AdminCompactMetric("retention_threads", i18n.T(ctx, "admin.ops.pruned.threads"), status.Retention.LastPruned.Threads)
-						</div>
-						if status.Retention.LastError != "" {
-							<div class="mt-3 rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">{ status.Retention.LastError }</div>
-						}
-					</section>
+				@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.nav.operations"), Description: i18n.T(ctx, "admin.ops.description")})
+				@adminDiagnosticsBar(status.Scope, AdminOperationsPath, adminSnapshotsNote(ctx, data.Everyone))
+				if data.Everyone != nil {
+					@adminOperationsEveryone(*data.Everyone)
+				} else {
+					@adminOperationsDetail(status)
 				}
-				<section class="mt-5 rounded-lg border border-border bg-card p-5">
-					<div>
-						<div class={ adminPanelTitleClass() }>{ i18n.T(ctx, "admin.ops.queue") }</div>
-						<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.queue_detail") }</p>
-					</div>
-					<div class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-						@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.out_active"), status.Health.Outgoing.Pending+status.Health.Outgoing.Sending, false, false)
-						@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.out_failed"), status.Health.Outgoing.Failed, status.Health.Outgoing.Failed > 0, false)
-						@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.out_ambiguous"), status.Health.Outgoing.Ambiguous, false, status.Health.Outgoing.Ambiguous > 0)
-						@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.copy_active"), status.Health.SentCopy.Pending+status.Health.SentCopy.Copying, false, false)
-						@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.copy_failed"), status.Health.SentCopy.Failed, status.Health.SentCopy.Failed > 0, false)
-						@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.copy_ambiguous"), status.Health.SentCopy.Ambiguous, false, status.Health.SentCopy.Ambiguous > 0)
-					</div>
-					<div class="mt-5 grid gap-5 lg:grid-cols-3">
-						<section class="rounded-lg border border-border/70 bg-background/35 p-4">
-							<div class="text-xs font-semibold text-foreground">{ i18n.T(ctx, "admin.ops.mutations") }</div>
-							if len(status.Health.MessageMutations) == 0 {
-								<div class="mt-3 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.mutations_empty") }</div>
-							} else {
-								<div class="mt-3 space-y-1.5">
-									for _, item := range status.Health.MessageMutations {
-										<div class="flex items-center justify-between gap-3 text-xs">
-											<span class="text-muted-foreground">{ adminMailHealthKindLabel(ctx, item.Kind) } · { adminMailHealthStateLabel(ctx, item.State) }</span>
-											<span class="font-semibold tabular-nums text-foreground">{ i18n.Number(ctx, item.Count) }</span>
-										</div>
-									}
-								</div>
-							}
-						</section>
-						<section class="rounded-lg border border-border/70 bg-background/35 p-4">
-							<div class="text-xs font-semibold text-foreground">{ i18n.T(ctx, "admin.ops.labels_drafts") }</div>
-							<div class="mt-3 space-y-1.5">
-								for _, item := range status.Health.LabelMutations {
-									<div class="flex items-center justify-between gap-3 text-xs">
-										<span class="text-muted-foreground">{ i18n.T(ctx, "admin.ops.labels_state", "state", adminMailHealthStateLabel(ctx, item.State)) }</span>
-										<span class="font-semibold tabular-nums text-foreground">{ i18n.Number(ctx, item.Count) }</span>
-									</div>
-								}
-								for _, item := range status.Health.IMAPDraftOperations {
-									<div class="flex items-center justify-between gap-3 text-xs">
-										<span class="text-muted-foreground">{ i18n.T(ctx, "admin.ops.drafts_state", "state", adminMailHealthStateLabel(ctx, item.State)) }</span>
-										<span class="font-semibold tabular-nums text-foreground">{ i18n.Number(ctx, item.Count) }</span>
-									</div>
-								}
-								if len(status.Health.LabelMutations) == 0 && len(status.Health.IMAPDraftOperations) == 0 {
-									<div class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.labels_drafts_empty") }</div>
-								}
-							</div>
-						</section>
-						<section class="rounded-lg border border-border/70 bg-background/35 p-4">
-							<div class="text-xs font-semibold text-foreground">{ i18n.T(ctx, "admin.ops.mailbox_health") }</div>
-							<div class="mt-3 space-y-1.5 text-xs">
-								<div class="flex items-center justify-between gap-3"><span class="text-muted-foreground">IDLE</span><span class="font-semibold tabular-nums text-foreground">{ i18n.T(ctx, "admin.ops.idle_counts", "configured", i18n.Number(ctx, status.Health.IDLE.Configured), "healthy", i18n.Number(ctx, status.Health.IDLE.Healthy), "fallback", i18n.Number(ctx, status.Health.IDLE.Fallback)) }</span></div>
-								<div class="flex items-center justify-between gap-3"><span class="text-muted-foreground">{ i18n.T(ctx, "admin.ops.folder_sync") }</span><span class="font-semibold tabular-nums text-foreground">{ i18n.T(ctx, "admin.ops.folder_counts", "complete", i18n.Number(ctx, status.Health.FolderSync.Complete), "partial", i18n.Number(ctx, status.Health.FolderSync.Partial), "failed", i18n.Number(ctx, status.Health.FolderSync.Failed)) }</span></div>
-								<div class="flex items-center justify-between gap-3"><span class="text-muted-foreground">{ i18n.T(ctx, "admin.ops.oldest") }</span><span class="font-semibold text-foreground">{ adminMailPendingAge(ctx, status.Health.OldestPendingAt) }</span></div>
-								<div class="flex items-center justify-between gap-3"><span class="text-muted-foreground">{ i18n.T(ctx, "admin.ops.next_retry") }</span><span class="font-semibold text-foreground">{ adminTime(ctx, status.Health.NextRetryAt) }</span></div>
-							</div>
-						</section>
-					</div>
-					if status.Scope.SelectedUserID == "" {
-						<section class="mt-5 rounded-lg border border-border/70 bg-background/35 p-4">
-							<div class="flex items-baseline justify-between gap-3">
-								<div class="text-xs font-semibold text-foreground">{ i18n.T(ctx, "admin.ops.smtp") }</div>
-								<div class="text-[11px] text-muted-foreground">{ i18n.T(ctx, "admin.ops.smtp_lifetime") }</div>
-							</div>
-							<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.smtp_detail") }</p>
-							<div class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-								@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.smtp_attempts"), status.Health.SMTPProfile.Samples, false, false)
-								@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.smtp_successes"), status.Health.SMTPProfile.Successes, false, false)
-								@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.smtp_failed"), status.Health.SMTPProfile.Failures, status.Health.SMTPProfile.Failures > 0, false)
-								@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.smtp_ambiguous"), status.Health.SMTPProfile.Ambiguous, false, status.Health.SMTPProfile.Ambiguous > 0)
-								@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.connections"), status.Health.SMTPProfile.Connections, false, false)
-								@AdminMailHealthCard(i18n.T(ctx, "admin.ops.card.messages"), status.Health.SMTPProfile.Messages, false, false)
-							</div>
-							<div class="mt-4 grid gap-2 text-xs sm:grid-cols-2 xl:grid-cols-4">
-								<div class="flex items-center justify-between gap-3"><span class="text-muted-foreground">{ i18n.T(ctx, "admin.ops.avg_connect") }</span><span class="font-semibold tabular-nums text-foreground">{ adminSMTPProfileDuration(ctx, status.Health.SMTPProfile.AvgConnectAuthMs) }</span></div>
-								<div class="flex items-center justify-between gap-3"><span class="text-muted-foreground">{ i18n.T(ctx, "admin.ops.avg_transaction") }</span><span class="font-semibold tabular-nums text-foreground">{ adminSMTPProfileDuration(ctx, status.Health.SMTPProfile.AvgDataMs) }</span></div>
-								<div class="flex items-center justify-between gap-3"><span class="text-muted-foreground">{ i18n.T(ctx, "admin.ops.avg_total") }</span><span class="font-semibold tabular-nums text-foreground">{ adminSMTPProfileDuration(ctx, status.Health.SMTPProfile.AvgTotalMs) }</span></div>
-								<div class="flex items-center justify-between gap-3"><span class="text-muted-foreground">{ i18n.T(ctx, "admin.ops.avg_queue") }</span><span class="font-semibold tabular-nums text-foreground">{ adminSMTPProfileDuration(ctx, status.Health.SMTPProfile.AvgQueueWaitMs) }</span></div>
-							</div>
-						</section>
-					}
-				</section>
-				<section class="mt-5 rounded-lg border border-border bg-card p-5" data-admin-ops-origins>
-					<div class={ adminPanelTitleClass() }>{ i18n.T(ctx, "admin.ops.by_origin") }</div>
-					<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.by_origin_detail") }</p>
-					if len(status.ByOrigin) == 0 {
-						<div class="mt-4 rounded-md border border-dashed border-border px-3 py-5 text-center text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.by_origin_empty") }</div>
-					} else {
-						<div class="mt-4 grid gap-2 sm:grid-cols-2">
-							for _, item := range status.ByOrigin {
-								<div class="flex items-center justify-between gap-3 rounded-md border border-border/70 bg-background/40 px-3 py-2.5" data-admin-ops-origin={ item.Source + ":" + item.Kind }>
-									<div class="min-w-0">
-										<div class="text-xs font-semibold text-foreground">{ i18n.T(ctx, "settings.operations.action."+item.Kind) }</div>
-										<div class="mt-0.5 text-[11px] text-muted-foreground">{ adminMailOriginSource(ctx, item.Source) }</div>
-									</div>
-									<div class="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-										<div>{ i18n.T(ctx, "admin.security.total", "count", i18n.Number(ctx, item.Total)) }</div>
-										if item.ActionRequired > 0 {
-											<div class="mt-0.5 font-semibold text-amber-700 dark:text-amber-300">{ i18n.N(ctx, "admin.ops.need_attention", item.ActionRequired, "count", i18n.Number(ctx, item.ActionRequired)) }</div>
-										}
-										if item.Parked > 0 {
-											<div class="mt-0.5 text-amber-700 dark:text-amber-300">{ i18n.N(ctx, "admin.ops.parked_count", item.Parked, "count", i18n.Number(ctx, item.Parked)) }</div>
-										}
-									</div>
-								</div>
-							}
-						</div>
-					}
-				</section>
-				<div class="mt-5 grid gap-5 lg:grid-cols-2">
-					<section class="rounded-lg border border-border bg-card p-5">
-						<div class={ adminPanelTitleClass() }>{ i18n.T(ctx, "admin.ops.by_type") }</div>
-						if len(status.ByType) == 0 {
-							<div class="mt-4 rounded-md border border-dashed border-border px-3 py-5 text-center text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.none") }</div>
-						} else {
-							<div class="mt-4 space-y-2">
-								for _, item := range status.ByType {
-									<div class="flex items-center justify-between gap-3 rounded-md border border-border/70 bg-background/40 px-3 py-2.5">
-										<div class="min-w-0">
-											<div class="text-xs font-semibold text-foreground">{ mailOperationKindLabel(ctx, item.Type) }</div>
-											<div class="mt-0.5 text-[11px] text-muted-foreground">{ item.Provider }</div>
-										</div>
-										<div class="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-											<div>{ i18n.T(ctx, "admin.security.total", "count", i18n.Number(ctx, item.Total)) }</div>
-											if item.ActionRequired > 0 {
-												<div class="mt-0.5 font-semibold text-amber-700 dark:text-amber-300">{ i18n.N(ctx, "admin.ops.need_attention", item.ActionRequired, "count", i18n.Number(ctx, item.ActionRequired)) }</div>
-											}
-										</div>
-									</div>
-								}
-							</div>
-						}
-					</section>
-					<section class="rounded-lg border border-border bg-card p-5">
-						<div class={ adminPanelTitleClass() }>{ i18n.T(ctx, "admin.ops.by_account") }</div>
-						if len(status.ByAccount) == 0 {
-							<div class="mt-4 rounded-md border border-dashed border-border px-3 py-5 text-center text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.none") }</div>
-						} else {
-							<div class="mt-4 space-y-2">
-								for _, item := range status.ByAccount {
-									<div class="flex items-center justify-between gap-3 rounded-md border border-border/70 bg-background/40 px-3 py-2.5">
-										<div class="min-w-0">
-											<div class="truncate text-xs font-semibold text-foreground">{ item.AccountLabel }</div>
-											<div class="mt-0.5 text-[11px] text-muted-foreground">{ item.Provider }</div>
-										</div>
-										<div class="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-											<div>{ i18n.T(ctx, "admin.security.total", "count", i18n.Number(ctx, item.Total)) }</div>
-											if item.ActionRequired > 0 {
-												<div class="mt-0.5 font-semibold text-amber-700 dark:text-amber-300">{ i18n.N(ctx, "admin.ops.need_attention", item.ActionRequired, "count", i18n.Number(ctx, item.ActionRequired)) }</div>
-											}
-										</div>
-									</div>
-								}
-							</div>
-						}
-					</section>
-				</div>
+				if status.Scope.SelectedUserID == "" {
+					@adminOperationsRetention(status.Retention)
+					@adminOperationsSMTP(status.Health.SMTPProfile)
+				}
 			</div>
 		</div>
 	</div>
+}
+
+templ adminOperationsEveryone(everyone AdminDiagnosticsEveryone) {
+	{{ summary := everyone.Summary }}
+	<div class="mt-4 grid gap-3 sm:grid-cols-3">
+		@adminStatCard(i18n.T(ctx, "admin.ops.retained"), summary.MailOpsPending+summary.MailOpsFailed)
+		@adminStatCard(i18n.T(ctx, "admin.ops.attention"), summary.MailOpsFailed, adminToneWhen(summary.MailOpsFailed, false))
+		@adminStatCard(i18n.T(ctx, "admin.ops.card.out_failed"), summary.OutgoingFailed, adminToneWhen(summary.OutgoingFailed, false))
+	</div>
+	@adminDiagnosticsPeople(everyone, AdminOperationsPath, i18n.T(ctx, "admin.ops.people_empty"), adminOperationsPersonBadges)
+}
+
+// adminOperationsPersonBadges says why a person's mail operations need a
+// look.
+templ adminOperationsPersonBadges(person storage.UserHealthPerson) {
+	if person.MailOpsFailed > 0 {
+		@adminBadge(adminToneWarning) {
+			{ i18n.N(ctx, "admin.ops.need_attention", person.MailOpsFailed, "count", i18n.Number(ctx, person.MailOpsFailed)) }
+		}
+	}
+	if person.OutgoingFailed > 0 {
+		@adminBadge(adminToneWarning) {
+			{ i18n.N(ctx, "admin.ops.not_sent", person.OutgoingFailed, "count", i18n.Number(ctx, person.OutgoingFailed)) }
+		}
+	}
+}
+
+templ adminOperationsDetail(status models.MailOperationsAdminStatus) {
+	{{ health := status.Health }}
+	<div class="mt-4 grid gap-3 sm:grid-cols-3">
+		@adminStatCard(i18n.T(ctx, "admin.ops.retained"), status.Total)
+		@adminStatCard(i18n.T(ctx, "admin.ops.attention"), status.ActionRequired, adminToneWhen(status.ActionRequired, false))
+		<div data-admin-ops-parked>
+			@adminStatCard(i18n.T(ctx, "admin.ops.parked"), status.Parked, adminToneWhen(status.Parked, false))
+		</div>
+	</div>
+	@adminSection(adminSectionProps{ID: "admin-ops-queue", Title: i18n.T(ctx, "admin.ops.queue")}) {
+		<p class="px-4 pt-4 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.queue_detail") }</p>
+		<div class="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.out_active"), health.Outgoing.Pending+health.Outgoing.Sending)
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.out_failed"), health.Outgoing.Failed, adminToneWhen(health.Outgoing.Failed, false))
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.out_ambiguous"), health.Outgoing.Ambiguous, adminToneWhen(health.Outgoing.Ambiguous, true))
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.copy_active"), health.SentCopy.Pending+health.SentCopy.Copying)
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.copy_failed"), health.SentCopy.Failed, adminToneWhen(health.SentCopy.Failed, false))
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.copy_ambiguous"), health.SentCopy.Ambiguous, adminToneWhen(health.SentCopy.Ambiguous, true))
+		</div>
+		<div class="grid border-t border-border lg:grid-cols-3 lg:divide-x divide-border">
+			<div class="p-4">
+				<h4 class="text-xs font-semibold text-foreground">{ i18n.T(ctx, "admin.ops.mutations") }</h4>
+				if len(health.MessageMutations) == 0 {
+					<p class="mt-3 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.mutations_empty") }</p>
+				} else {
+					<dl class="mt-3 space-y-1.5">
+						for _, item := range health.MessageMutations {
+							@adminOperationsCount(adminMailHealthKindLabel(ctx, item.Kind)+" · "+adminMailHealthStateLabel(ctx, item.State), i18n.Number(ctx, item.Count))
+						}
+					</dl>
+				}
+			</div>
+			<div class="border-t border-border p-4 lg:border-t-0">
+				<h4 class="text-xs font-semibold text-foreground">{ i18n.T(ctx, "admin.ops.labels_drafts") }</h4>
+				if len(health.LabelMutations) == 0 && len(health.IMAPDraftOperations) == 0 {
+					<p class="mt-3 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.labels_drafts_empty") }</p>
+				} else {
+					<dl class="mt-3 space-y-1.5">
+						for _, item := range health.LabelMutations {
+							@adminOperationsCount(i18n.T(ctx, "admin.ops.labels_state", "state", adminMailHealthStateLabel(ctx, item.State)), i18n.Number(ctx, item.Count))
+						}
+						for _, item := range health.IMAPDraftOperations {
+							@adminOperationsCount(i18n.T(ctx, "admin.ops.drafts_state", "state", adminMailHealthStateLabel(ctx, item.State)), i18n.Number(ctx, item.Count))
+						}
+					</dl>
+				}
+			</div>
+			<div class="border-t border-border p-4 lg:border-t-0">
+				<h4 class="text-xs font-semibold text-foreground">{ i18n.T(ctx, "admin.ops.mailbox_health") }</h4>
+				<dl class="mt-3 space-y-1.5">
+					@adminOperationsCount("IDLE", i18n.T(ctx, "admin.ops.idle_counts", "configured", i18n.Number(ctx, health.IDLE.Configured), "healthy", i18n.Number(ctx, health.IDLE.Healthy), "fallback", i18n.Number(ctx, health.IDLE.Fallback)))
+					@adminOperationsCount(i18n.T(ctx, "admin.ops.folder_sync"), i18n.T(ctx, "admin.ops.folder_counts", "complete", i18n.Number(ctx, health.FolderSync.Complete), "partial", i18n.Number(ctx, health.FolderSync.Partial), "failed", i18n.Number(ctx, health.FolderSync.Failed)))
+					@adminOperationsCount(i18n.T(ctx, "admin.ops.oldest"), adminMailPendingAge(ctx, health.OldestPendingAt))
+					@adminOperationsCount(i18n.T(ctx, "admin.ops.next_retry"), adminTime(ctx, health.NextRetryAt))
+				</dl>
+			</div>
+		</div>
+	}
+	@adminSection(adminSectionProps{ID: "admin-ops-origins", Title: i18n.T(ctx, "admin.ops.by_origin"), Aside: adminSectionNote(i18n.T(ctx, "admin.ops.by_origin_detail"))}) {
+		<div data-admin-ops-origins>
+			if len(status.ByOrigin) == 0 {
+				@adminEmptyState(i18n.T(ctx, "admin.ops.by_origin_empty"))
+			} else {
+				<ul class="divide-y divide-border">
+					for _, item := range status.ByOrigin {
+						@adminOperationsRow(i18n.T(ctx, "settings.operations.action."+item.Kind), adminMailOriginSource(ctx, item.Source), item.Total, item.ActionRequired, item.Parked, templ.Attributes{"data-admin-ops-origin": item.Source + ":" + item.Kind})
+					}
+				</ul>
+			}
+		</div>
+	}
+	<div class="grid gap-x-6 lg:grid-cols-2">
+		@adminSection(adminSectionProps{ID: "admin-ops-types", Title: i18n.T(ctx, "admin.ops.by_type")}) {
+			if len(status.ByType) == 0 {
+				@adminEmptyState(i18n.T(ctx, "admin.ops.none"))
+			} else {
+				<ul class="divide-y divide-border">
+					for _, item := range status.ByType {
+						@adminOperationsRow(mailOperationKindLabel(ctx, item.Type), item.Provider, item.Total, item.ActionRequired, 0, nil)
+					}
+				</ul>
+			}
+		}
+		@adminSection(adminSectionProps{ID: "admin-ops-accounts", Title: i18n.T(ctx, "admin.ops.by_account")}) {
+			if len(status.ByAccount) == 0 {
+				@adminEmptyState(i18n.T(ctx, "admin.ops.none"))
+			} else {
+				<ul class="divide-y divide-border">
+					for _, item := range status.ByAccount {
+						@adminOperationsRow(item.AccountLabel, item.Provider, item.Total, item.ActionRequired, 0, nil)
+					}
+				</ul>
+			}
+		}
+	</div>
+}
+
+// adminOperationsCount is one labelled count in the queue's lists.
+templ adminOperationsCount(label, value string) {
+	<div class="flex items-center justify-between gap-3 text-xs">
+		<dt class="text-muted-foreground">{ label }</dt>
+		<dd class="font-semibold tabular-nums text-foreground">{ value }</dd>
+	</div>
+}
+
+// adminOperationsRow is one kind of work, or one account, with how many
+// operations it has kept, how many need attention and how many can't be
+// completed.
+templ adminOperationsRow(title, detail string, total, attention, parked int, attributes templ.Attributes) {
+	<li class="flex items-center justify-between gap-3 px-4 py-3" { attributes... }>
+		<div class="min-w-0">
+			<p class="truncate text-sm font-medium text-foreground">{ title }</p>
+			if detail != "" {
+				<p class="mt-0.5 text-xs text-muted-foreground">{ detail }</p>
+			}
+		</div>
+		<div class="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+			<p>{ i18n.T(ctx, "admin.security.total", "count", i18n.Number(ctx, total)) }</p>
+			if attention > 0 {
+				<p class="mt-0.5 font-semibold text-amber-700 dark:text-amber-300">{ i18n.N(ctx, "admin.ops.need_attention", attention, "count", i18n.Number(ctx, attention)) }</p>
+			}
+			if parked > 0 {
+				<p class="mt-0.5 text-amber-700 dark:text-amber-300">{ i18n.N(ctx, "admin.ops.parked_count", parked, "count", i18n.Number(ctx, parked)) }</p>
+			}
+		</div>
+	</li>
+}
+
+templ adminOperationsRetention(retention models.MailRetentionDiagnostics) {
+	@adminSection(adminSectionProps{ID: "admin-ops-retention", Title: i18n.T(ctx, "admin.ops.retention"), Aside: adminSectionNote(i18n.T(ctx, "admin.ops.last_run", "date", adminTime(ctx, retention.LastRunAt)))}) {
+		<p class="px-4 pt-4 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.retention_detail") }</p>
+		<div class="grid gap-1 p-4 sm:grid-cols-2 lg:grid-cols-4">
+			@AdminCompactMetric("retention_outgoing_sends", i18n.T(ctx, "admin.ops.pruned.sends"), retention.LastPruned.OutgoingSends)
+			@AdminCompactMetric("retention_message_mutations", i18n.T(ctx, "admin.ops.pruned.mutations"), retention.LastPruned.MessageMutations)
+			@AdminCompactMetric("retention_imap_drafts", i18n.T(ctx, "admin.ops.pruned.drafts"), retention.LastPruned.IMAPDraftOperations)
+			@AdminCompactMetric("retention_label_mutations", i18n.T(ctx, "admin.ops.pruned.labels"), retention.LastPruned.LabelMutations)
+			@AdminCompactMetric("retention_folder_states", i18n.T(ctx, "admin.ops.pruned.folders"), retention.LastPruned.FolderStates)
+			@AdminCompactMetric("retention_messages", i18n.T(ctx, "admin.ops.pruned.orphans"), retention.LastPruned.Messages)
+			@AdminCompactMetric("retention_threads", i18n.T(ctx, "admin.ops.pruned.threads"), retention.LastPruned.Threads)
+		</div>
+		if retention.LastError != "" {
+			<div class="mx-4 mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">{ retention.LastError }</div>
+		}
+	}
+}
+
+templ adminOperationsSMTP(profile models.MailSMTPAdminProfile) {
+	@adminSection(adminSectionProps{ID: "admin-ops-smtp", Title: i18n.T(ctx, "admin.ops.smtp"), Aside: adminSectionNote(i18n.T(ctx, "admin.ops.smtp_lifetime"))}) {
+		<p class="px-4 pt-4 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.ops.smtp_detail") }</p>
+		<div class="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.smtp_attempts"), profile.Samples)
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.smtp_successes"), profile.Successes)
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.smtp_failed"), profile.Failures, adminToneWhen(profile.Failures, false))
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.smtp_ambiguous"), profile.Ambiguous, adminToneWhen(profile.Ambiguous, true))
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.connections"), profile.Connections)
+			@adminStatCard(i18n.T(ctx, "admin.ops.card.messages"), profile.Messages)
+		</div>
+		<dl class="grid gap-x-6 gap-y-1.5 border-t border-border p-4 sm:grid-cols-2 xl:grid-cols-4">
+			@adminOperationsCount(i18n.T(ctx, "admin.ops.avg_connect"), adminSMTPProfileDuration(ctx, profile.AvgConnectAuthMs))
+			@adminOperationsCount(i18n.T(ctx, "admin.ops.avg_transaction"), adminSMTPProfileDuration(ctx, profile.AvgDataMs))
+			@adminOperationsCount(i18n.T(ctx, "admin.ops.avg_total"), adminSMTPProfileDuration(ctx, profile.AvgTotalMs))
+			@adminOperationsCount(i18n.T(ctx, "admin.ops.avg_queue"), adminSMTPProfileDuration(ctx, profile.AvgQueueWaitMs))
+		</dl>
+	}
 }

@@ -457,15 +457,41 @@ func (h *Handler) handleAdminOperations(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_webmail_accounts"), http.StatusInternalServerError)
 		return
 	}
-	status, err := h.mailOperationsAdminStatus(r.Context(), scope)
+	var data views.AdminOperationsData
+	if h.ownedMailbox != nil && scope.SelectedUserID == "" {
+		data, err = h.adminOperationsEveryone(r.Context(), scope)
+	} else {
+		data.Status, err = h.mailOperationsAdminStatus(r.Context(), scope)
+	}
 	if err != nil {
+		log.Printf("admin operations: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_get_mail_operation_status"), http.StatusInternalServerError)
 		return
 	}
 	h.renderAdminPage(w, r, http.StatusOK, views.AdminShellPage{
-		Section: views.AdminSectionOperations, Scope: status.Scope,
-		Content: views.AdminMailOperationsPage(status),
+		Section: views.AdminSectionOperations, Scope: data.Status.Scope,
+		Content: views.AdminMailOperationsPage(data),
 	})
+}
+
+// adminOperationsEveryone is the Operations page for everyone when each
+// person has their own store: totals and the people who need a look come
+// from the health snapshots, and the server's own counters from memory, so
+// no person's store is opened. Choosing a person reads theirs.
+func (h *Handler) adminOperationsEveryone(ctx context.Context, scope models.AdminWebmailScope) (views.AdminOperationsData, error) {
+	summary, err := h.db.SummarizeUserHealth(ctx)
+	if err != nil {
+		return views.AdminOperationsData{}, err
+	}
+	people, total, err := h.db.ListUserHealthPeople(ctx, storage.UserHealthNeedMailOps, views.AdminDiagnosticsPeopleLimit)
+	if err != nil {
+		return views.AdminOperationsData{}, err
+	}
+	data := views.AdminOperationsData{Everyone: &views.AdminDiagnosticsEveryone{Summary: summary, People: people, More: total - len(people)}}
+	data.Status.Scope = scope
+	data.Status.Health.SMTPProfile = h.ownedMailbox.smtpDeliveryProfile()
+	data.Status.Retention = h.ownedMailbox.mailRetentionDiagnostics()
+	return data, nil
 }
 
 func (h *Handler) mailOperationsAdminStatus(ctx context.Context, scope models.AdminWebmailScope) (models.MailOperationsAdminStatus, error) {

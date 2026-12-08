@@ -86,7 +86,10 @@ type Handler struct {
 	auth                *auth.Manager
 	mailboxAuth         *mailauth.Service
 	// network is how Gofer is reached, for the console's Network page.
-	network                    *httpguard.Config
+	network *httpguard.Config
+	// storageLocation is where Gofer keeps its data, for the System health
+	// page.
+	storageLocation            StorageLocation
 	avatar                     *avatarresolver.Resolver
 	avatarProviders            map[string]bool
 	bodyClientMu               sync.Mutex
@@ -314,6 +317,21 @@ func (h *Handler) SetTestPushSender(send func(ctx context.Context, userID, endpo
 // Gofer started with, for its Network page.
 func (h *Handler) SetNetworkConfig(config *httpguard.Config) {
 	h.network = config
+}
+
+// StorageLocation is where Gofer keeps its data: the system database,
+// the folder of people's own databases ("" when everyone shares the system
+// database), and the folder of message files.
+type StorageLocation struct {
+	SystemDatabase  string
+	PeopleDatabases string
+	MessageFiles    string
+}
+
+// SetStorageLocation tells the console where Gofer keeps its data, for its
+// System health page.
+func (h *Handler) SetStorageLocation(location StorageLocation) {
+	h.storageLocation = location
 }
 
 func (h *Handler) StartAccountDeletionCleanup(ctx context.Context) {

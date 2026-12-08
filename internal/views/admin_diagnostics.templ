@@ -9,6 +9,7 @@ import (
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 func adminScopeURL(path string, scope models.AdminWebmailScope) string {
@@ -25,35 +26,95 @@ func adminScopeDescription(ctx context.Context, scope models.AdminWebmailScope) 
 	return i18n.T(ctx, "admin.scope.user", "username", scope.SelectedUsername)
 }
 
-templ AdminWebmailScopeFilter(scope models.AdminWebmailScope, path string) {
-	if !scope.Owner {
-		@adminWebmailScopeFilter(scope, path)
-	}
-}
-
-templ adminWebmailScopeFilter(scope models.AdminWebmailScope, path string) {
-	<form method="get" action={ path } class="w-full sm:w-72" data-admin-webmail-scope-form>
-		<label class="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "admin.scope.label") }</label>
-		@selectbox.SelectBox() {
-			@selectbox.Trigger(selectbox.TriggerProps{Name: "user_id", Class: "bg-background", DisableClear: true, Attributes: templ.Attributes{"data-admin-webmail-scope": ""}}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.scope.all_accounts")})
+// adminWebmailScopePicker chooses everyone or one webmail user. Its form
+// shows the page for the choice as soon as it changes (admin.js).
+templ adminWebmailScopePicker(scope models.AdminWebmailScope) {
+	@selectbox.SelectBox() {
+		@selectbox.Trigger(selectbox.TriggerProps{Name: "user_id", Class: "bg-background", DisableClear: true, Attributes: templ.Attributes{"data-admin-webmail-scope": "", "aria-label": i18n.T(ctx, "admin.scope.label")}}) {
+			@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.scope.all_accounts")})
+		}
+		@selectbox.Content(selectbox.ContentProps{SearchPlaceholder: i18n.T(ctx, "admin.scope.search")}) {
+			@selectbox.Item(selectbox.ItemProps{Value: "", Selected: scope.SelectedUserID == ""}) {
+				{ i18n.T(ctx, "admin.scope.all_accounts") }
 			}
-			@selectbox.Content(selectbox.ContentProps{SearchPlaceholder: i18n.T(ctx, "admin.scope.search")}) {
-				@selectbox.Item(selectbox.ItemProps{Value: "", Selected: scope.SelectedUserID == ""}) {
-					{ i18n.T(ctx, "admin.scope.all_accounts") }
-				}
-				for _, user := range scope.Users {
-					@selectbox.Item(selectbox.ItemProps{Value: user.ID, Selected: user.ID == scope.SelectedUserID}) {
-						{ user.Username }
-						if user.Status != "active" {
-							<span class="ml-1 text-xs text-muted-foreground">({ adminValueLabel(ctx, user.Status) })</span>
-						}
+			for _, user := range scope.Users {
+				@selectbox.Item(selectbox.ItemProps{Value: user.ID, Selected: user.ID == scope.SelectedUserID}) {
+					{ user.Username }
+					if user.Status != "active" {
+						<span class="ml-1 text-xs text-muted-foreground">({ adminValueLabel(ctx, user.Status) })</span>
 					}
 				}
 			}
 		}
-		<p class="mt-1.5 text-xs leading-relaxed text-muted-foreground">{ adminScopeDescription(ctx, scope) }</p>
-	</form>
+	}
+}
+
+// adminDiagnosticsBar opens a diagnostics page's content: the person the
+// page is about, and what its figures cover. note is that line, the
+// scope's own description when empty. An owner seeing their own data gets
+// the line alone.
+templ adminDiagnosticsBar(scope models.AdminWebmailScope, path, note string) {
+	if note == "" {
+		{{ note = adminScopeDescription(ctx, scope) }}
+	}
+	<div class="mt-6 flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:gap-4" data-admin-diagnostics-bar>
+		if !scope.Owner {
+			<form method="get" action={ path } class="w-full shrink-0 sm:w-72" role="search" data-admin-webmail-scope-form>
+				@adminWebmailScopePicker(scope)
+			</form>
+		}
+		<p class="min-w-0 text-xs leading-relaxed text-muted-foreground" data-admin-diagnostics-note>{ note }</p>
+	</div>
+}
+
+// AdminDiagnosticsEveryone is a diagnostics page's view of everyone from
+// the health snapshots, on an install where each person has their own
+// store: the totals, the people who need a look most, and how many more
+// there are.
+type AdminDiagnosticsEveryone struct {
+	Summary storage.UserHealthSummary
+	People  []storage.UserHealthPerson
+	More    int
+}
+
+// AdminDiagnosticsPeopleLimit is how many people a view of everyone lists.
+const AdminDiagnosticsPeopleLimit = 20
+
+// adminSnapshotsNote says how fresh a view of everyone is, or "" for a
+// page showing data read now, whose bar describes its scope instead.
+func adminSnapshotsNote(ctx context.Context, everyone *AdminDiagnosticsEveryone) string {
+	if everyone == nil {
+		return ""
+	}
+	if at := everyone.Summary.OldestCollectedAt; at != nil {
+		return i18n.T(ctx, "admin.diagnostics.snapshots", "time", adminTime(ctx, *at))
+	}
+	return i18n.T(ctx, "admin.diagnostics.snapshots_none")
+}
+
+// adminDiagnosticsPeople lists the people who need a look, each leading to
+// their own view of the page at path, with badges saying why; empty says
+// there's nobody.
+templ adminDiagnosticsPeople(everyone AdminDiagnosticsEveryone, path, empty string, badges func(storage.UserHealthPerson) templ.Component) {
+	@adminSection(adminSectionProps{ID: "admin-diagnostics-people", Title: i18n.T(ctx, "admin.diagnostics.people"), Aside: adminSectionNote(i18n.T(ctx, "admin.diagnostics.people_detail"))}) {
+		if len(everyone.People) == 0 {
+			@adminEmptyState(empty)
+		} else {
+			<ul class="divide-y divide-border" data-admin-diagnostics-people>
+				for _, person := range everyone.People {
+					<li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3" data-admin-diagnostics-person={ person.UserID }>
+						<a href={ templ.SafeURL(adminScopeURL(path, models.AdminWebmailScope{SelectedUserID: person.UserID})) } class="min-w-0 truncate text-sm font-medium text-foreground hover:text-primary hover:underline">{ person.Username }</a>
+						<div class="flex flex-wrap gap-2">
+							@badges(person)
+						</div>
+					</li>
+				}
+			</ul>
+			if everyone.More > 0 {
+				<p class="border-t border-border px-4 py-3 text-xs text-muted-foreground" data-admin-diagnostics-people-more>{ i18n.N(ctx, "admin.diagnostics.people_more", everyone.More, "count", i18n.Number(ctx, everyone.More)) }</p>
+			}
+		}
+	}
 }
 
 templ AdminTableUpdateControls() {
@@ -117,10 +178,14 @@ type adminDiagnosticsPageProps struct {
 	Scope       models.AdminWebmailScope
 	ScopePath   string
 	Actions     templ.Component
+	// Note says what the figures cover, in the bar; the scope's own
+	// description when empty.
+	Note string
 }
 
 // adminDiagnosticsPage frames a diagnostics page. In the console it has a
-// header with the choice of whose data to show beside its buttons; in an
+// header with its buttons, then a bar with the choice of whose data to
+// show; in an
 // owner's Settings, Settings draws the title and the buttons open the page.
 templ adminDiagnosticsPage(p adminDiagnosticsPageProps) {
 	if p.Scope.Owner {
@@ -134,19 +199,11 @@ templ adminDiagnosticsPage(p adminDiagnosticsPageProps) {
 		<div class="flex-1 flex flex-col min-w-0 overflow-hidden">
 			<div class="flex-1 overflow-y-auto">
 				<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
-					<div class="mb-7 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-						<div>
-							<h2 class="text-2xl font-bold text-foreground" style="font-family: var(--font-serif)">{ p.Title }</h2>
-							<p class="mt-1 max-w-2xl text-sm text-muted-foreground">{ p.Description }</p>
-						</div>
-						<div class="flex w-full shrink-0 flex-col items-end gap-3 lg:w-auto">
-							@AdminWebmailScopeFilter(p.Scope, p.ScopePath)
-							if p.Actions != nil {
-								@p.Actions
-							}
-						</div>
+					@adminPageHeader(adminPageHeaderProps{Title: p.Title, Description: p.Description, Actions: p.Actions})
+					@adminDiagnosticsBar(p.Scope, p.ScopePath, p.Note)
+					<div class="mt-6">
+						{ children... }
 					</div>
-					{ children... }
 				</div>
 			</div>
 		</div>

@@ -72,15 +72,40 @@ func (h *Handler) handleAdminContacts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_webmail_accounts"), http.StatusInternalServerError)
 		return
 	}
-	contactStatus, err := h.contactAdminStatus(ctx, scope)
+	var data views.AdminContactsData
+	if h.ownedMailbox != nil && scope.SelectedUserID == "" {
+		data, err = h.adminContactsEveryone(ctx, scope)
+	} else {
+		data.Status, err = h.contactAdminStatus(ctx, scope)
+	}
 	if err != nil {
+		log.Printf("admin contacts: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_get_contact_admin_status"), http.StatusInternalServerError)
 		return
 	}
 	h.renderAdminPage(w, r, http.StatusOK, views.AdminShellPage{
-		Section: views.AdminSectionContacts, Scope: contactStatus.Scope,
-		Content: views.AdminContactsPage(contactStatus),
+		Section: views.AdminSectionContacts, Scope: data.Status.Scope,
+		Content: views.AdminContactsPage(data),
 	})
+}
+
+// adminContactsEveryone is the Contacts page for everyone when each person
+// has their own store: whose contacts don't sync comes from the health
+// snapshots and the backfill's state from memory, so no person's store is
+// opened. Choosing a person reads theirs.
+func (h *Handler) adminContactsEveryone(ctx context.Context, scope models.AdminWebmailScope) (views.AdminContactsData, error) {
+	summary, err := h.db.SummarizeUserHealth(ctx)
+	if err != nil {
+		return views.AdminContactsData{}, err
+	}
+	people, total, err := h.db.ListUserHealthPeople(ctx, storage.UserHealthNeedContacts, views.AdminDiagnosticsPeopleLimit)
+	if err != nil {
+		return views.AdminContactsData{}, err
+	}
+	data := views.AdminContactsData{Everyone: &views.AdminDiagnosticsEveryone{Summary: summary, People: people, More: total - len(people)}}
+	data.Status.Scope = scope
+	data.Status.Backfill = h.ownedMailbox.getContactBackfillState()
+	return data, nil
 }
 
 func (h *Handler) handleAdminLabels(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +119,12 @@ func (h *Handler) handleAdminLabels(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_webmail_accounts"), http.StatusInternalServerError)
 		return
 	}
-	labelStatus, err := h.labelAdminStatus(ctx, scope)
+	// Labels are read from one person's data at a time; until someone is
+	// chosen the page only asks for a person.
+	labelStatus := models.LabelAdminStatus{Scope: scope}
+	if !views.AdminLabelsNeedPerson(scope) {
+		labelStatus, err = h.labelAdminStatus(ctx, scope)
+	}
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_get_label_admin_status"), http.StatusInternalServerError)
 		return

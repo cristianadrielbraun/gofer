@@ -1,8 +1,10 @@
 package imap
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -98,4 +100,49 @@ func isLoginLimit(err error) bool {
 		return false
 	}
 	return statusErr.Code == imap.ResponseCodeLimit || statusErr.Code == imap.ResponseCodeUnavailable
+}
+
+// LoginCooldownServer is a mail server holding off logins: how many
+// mailboxes wait, and when the last of them may try again. It names the
+// server only, never a mailbox.
+type LoginCooldownServer struct {
+	Host      string
+	Mailboxes int
+	Until     time.Time
+}
+
+// LoginCooldowns lists the servers holding off logins now, the most
+// mailboxes first, for the console's System health page.
+func LoginCooldowns() []LoginCooldownServer {
+	return defaultLoginCooldowns.servers()
+}
+
+func (l *loginCooldowns) servers() []LoginCooldownServer {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	byHost := map[string]*LoginCooldownServer{}
+	for key, entry := range l.entries {
+		if !now.Before(entry.until) {
+			continue
+		}
+		host, _, _ := strings.Cut(key, "\x00")
+		server := byHost[host]
+		if server == nil {
+			server = &LoginCooldownServer{Host: host}
+			byHost[host] = server
+		}
+		server.Mailboxes++
+		if entry.until.After(server.Until) {
+			server.Until = entry.until
+		}
+	}
+	servers := make([]LoginCooldownServer, 0, len(byHost))
+	for _, server := range byHost {
+		servers = append(servers, *server)
+	}
+	slices.SortFunc(servers, func(a, b LoginCooldownServer) int {
+		return cmp.Or(cmp.Compare(b.Mailboxes, a.Mailboxes), cmp.Compare(a.Host, b.Host))
+	})
+	return servers
 }

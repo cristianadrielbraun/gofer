@@ -1,0 +1,391 @@
+package views
+
+import (
+	"context"
+	"strconv"
+	"time"
+
+	"github.com/cristianadrielbraun/gofer/components/progress"
+	"github.com/cristianadrielbraun/gofer/internal/buildinfo"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
+)
+
+// AdminSystemHealthPath is the console's System health page, and
+// AdminSystemHealthUpdateCheckPath where its button checks for updates.
+const (
+	AdminSystemHealthPath            = AdminSystemPath + "/health"
+	AdminSystemHealthUpdateCheckPath = AdminSystemHealthPath + "/update-check"
+)
+
+// AdminSystemHealthData is the System health page: totals from the health
+// snapshots, background mail work against its limits, mail servers holding
+// Gofer back, storage and version. ReadAt is when it was read; nothing on
+// it refreshes by itself.
+type AdminSystemHealthData struct {
+	ReadAt time.Time
+	Health storage.UserHealthSummary
+	// UsersFailingHref, UsersRefusedHref and UsersNotSentHref lead to the
+	// Users list filtered to those people, when the reader may see it.
+	UsersFailingHref string
+	UsersRefusedHref string
+	UsersNotSentHref string
+	// Capacity is background mail work, in managed mode only.
+	Capacity       *AdminSystemCapacity
+	LoginCooldowns []AdminSystemCooldown
+	// GmailPaused is how many Gmail mailboxes wait on Google's quota, until
+	// GmailPausedUntil.
+	GmailPaused      int
+	GmailPausedUntil time.Time
+	OperationsHref   string
+	Storage          AdminSystemStorage
+	Build            buildinfo.Info
+}
+
+// AdminSystemCapacity is background mail work against its limits.
+type AdminSystemCapacity struct {
+	Started            bool
+	Workers            int
+	WorkersBusy        int
+	Waiting            int
+	PerServerLimit     int
+	SyncServers        []AdminSystemServer
+	IdleHeld           int
+	IdleLimit          int
+	IdlePerServerLimit int
+	IdleServers        []AdminSystemServer
+}
+
+// AdminSystemServer is one mail server's share of background work.
+type AdminSystemServer struct {
+	Host    string
+	Busy    int
+	Waiting int
+}
+
+// AdminSystemCooldown is a mail server holding off logins.
+type AdminSystemCooldown struct {
+	Host      string
+	Mailboxes int
+	Until     time.Time
+}
+
+// AdminSystemStorage is what Gofer's data takes and where it is. People's
+// databases and message files come from the health snapshots.
+type AdminSystemStorage struct {
+	SystemDatabaseBytes int64
+	SystemDatabase      string
+	// PeopleDatabases is the folder of people's own databases, "" when
+	// everyone shares the system database.
+	PeopleDatabases string
+	MessageFiles    string
+	SchemaVersion   int
+}
+
+// The levels a value reaches against its limit.
+const (
+	adminSystemLevelOK      = ""
+	adminSystemLevelWarning = "warning"
+	adminSystemLevelDanger  = "danger"
+)
+
+// adminSystemLevel is how close value is to limit: amber from 80 %, red
+// from 95 %. A limit of 0 or less has no level.
+func adminSystemLevel(value, limit int) string {
+	if limit <= 0 {
+		return adminSystemLevelOK
+	}
+	switch percent := value * 100 / limit; {
+	case percent >= 95:
+		return adminSystemLevelDanger
+	case percent >= 80:
+		return adminSystemLevelWarning
+	}
+	return adminSystemLevelOK
+}
+
+func adminSystemProgressVariant(level string) progress.Variant {
+	switch level {
+	case adminSystemLevelDanger:
+		return progress.VariantDanger
+	case adminSystemLevelWarning:
+		return progress.VariantWarning
+	}
+	return progress.VariantDefault
+}
+
+func adminSystemLevelText(level string) string {
+	switch level {
+	case adminSystemLevelDanger:
+		return "text-destructive"
+	case adminSystemLevelWarning:
+		return "text-amber-700 dark:text-amber-300"
+	}
+	return "text-foreground"
+}
+
+templ AdminSystemHealthPage(data AdminSystemHealthData) {
+	@progress.Script()
+	<div class="flex-1 flex flex-col min-w-0 overflow-hidden" data-admin-system-health>
+		<div class="flex-1 overflow-y-auto">
+			<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
+				@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.nav.system_health"), Description: i18n.T(ctx, "admin.system_health.description")})
+				<p class="mt-4 text-xs text-muted-foreground" data-admin-system-health-read-at>{ i18n.T(ctx, "admin.system_health.read_at", "time", adminTime(ctx, data.ReadAt)) }</p>
+				<div class="grid gap-x-6 lg:grid-cols-2">
+					@adminSystemPeopleCard(data)
+					if data.Capacity != nil {
+						@adminSystemSyncCard(*data.Capacity)
+						@adminSystemIdleCard(*data.Capacity)
+					}
+					@adminSystemHoldingBackCard(data)
+					@adminSystemOutgoingCard(data)
+					@adminSystemStorageCard(data)
+					@adminSystemVersionCard(data.Build)
+				</div>
+			</div>
+		</div>
+	</div>
+}
+
+templ adminSystemPeopleCard(data AdminSystemHealthData) {
+	@adminSection(adminSectionProps{ID: "admin-system-health-people", Title: i18n.T(ctx, "admin.system_health.people")}) {
+		@adminFacts() {
+			@adminFact(i18n.T(ctx, "admin.system_health.people_count")) {
+				{ i18n.Number(ctx, data.Health.People) }
+				if data.Health.NotChecked > 0 {
+					<p class="mt-1 text-xs text-muted-foreground">{ i18n.N(ctx, "admin.system_health.not_checked", data.Health.NotChecked) }</p>
+				}
+				if data.Health.CollectFailing > 0 {
+					<p class="mt-1 text-xs text-amber-700 dark:text-amber-300" data-admin-system-health-collect-failing>{ i18n.N(ctx, "admin.system_health.collect_failing", data.Health.CollectFailing) }</p>
+				}
+			}
+			@adminFact(i18n.T(ctx, "admin.system_health.accounts")) {
+				{ i18n.Number(ctx, data.Health.Accounts) }
+			}
+			@adminFact(i18n.T(ctx, "admin.system_health.accounts_failing")) {
+				@adminSystemCountLink(data.Health.AccountsFailing, data.UsersFailingHref) {
+					{ i18n.N(ctx, "admin.system_health.accounts_failing_value", data.Health.AccountsFailing, "people", i18n.N(ctx, "admin.system_health.people_value", data.Health.PeopleFailing)) }
+				}
+			}
+			@adminFact(i18n.T(ctx, "admin.system_health.refused")) {
+				@adminSystemCountLink(data.Health.RefusedMailboxes, data.UsersRefusedHref) {
+					{ i18n.Number(ctx, data.Health.RefusedMailboxes) }
+				}
+			}
+			@adminFact(i18n.T(ctx, "admin.system_health.checked")) {
+				if data.Health.OldestCollectedAt == nil {
+					{ i18n.T(ctx, "admin.system_health.checked_never") }
+				} else {
+					{ i18n.T(ctx, "admin.system_health.checked_oldest", "time", adminTime(ctx, *data.Health.OldestCollectedAt)) }
+				}
+			}
+		}
+	}
+}
+
+// adminSystemCountLink is a count leading to the list it counts, amber when
+// there's any, plain when it's 0 or there's nowhere to go.
+templ adminSystemCountLink(count int, href string) {
+	if count > 0 && href != "" {
+		<a href={ templ.SafeURL(href) } class="font-medium text-amber-700 hover:underline dark:text-amber-300">{ children... }</a>
+	} else if count > 0 {
+		<span class="font-medium text-amber-700 dark:text-amber-300">{ children... }</span>
+	} else {
+		{ children... }
+	}
+}
+
+templ adminSystemSyncCard(capacity AdminSystemCapacity) {
+	@adminSection(adminSectionProps{ID: "admin-system-health-sync", Title: i18n.T(ctx, "admin.system_health.sync")}) {
+		if !capacity.Started {
+			@adminEmptyState(i18n.T(ctx, "admin.system_health.not_started"))
+		} else {
+			@adminFacts() {
+				@adminFact(i18n.T(ctx, "admin.system_health.workers")) {
+					@adminSystemMeter(capacity.WorkersBusy, capacity.Workers, "admin.system_health.workers_value", "GOFER_SYNC_MAX_CONCURRENT", "sync")
+				}
+				@adminFact(i18n.T(ctx, "admin.system_health.waiting")) {
+					{ i18n.Number(ctx, capacity.Waiting) }
+				}
+				@adminFact(i18n.T(ctx, "admin.system_health.busiest")) {
+					@adminSystemServers(capacity.SyncServers, capacity.PerServerLimit, "admin.system_health.server_sync", "GOFER_SYNC_MAX_PER_SERVER", "sync_server")
+				}
+			}
+		}
+	}
+}
+
+templ adminSystemIdleCard(capacity AdminSystemCapacity) {
+	@adminSection(adminSectionProps{ID: "admin-system-health-idle", Title: i18n.T(ctx, "admin.system_health.idle")}) {
+		if !capacity.Started {
+			@adminEmptyState(i18n.T(ctx, "admin.system_health.not_started"))
+		} else {
+			@adminFacts() {
+				@adminFact(i18n.T(ctx, "admin.system_health.idle_held")) {
+					@adminSystemMeter(capacity.IdleHeld, capacity.IdleLimit, "admin.system_health.idle_value", "GOFER_IDLE_MAX", "idle")
+				}
+				@adminFact(i18n.T(ctx, "admin.system_health.busiest")) {
+					@adminSystemServers(capacity.IdleServers, capacity.IdlePerServerLimit, "admin.system_health.server_idle", "GOFER_IDLE_MAX_PER_SERVER", "idle_server")
+				}
+			}
+		}
+	}
+}
+
+// adminSystemMeter is value of limit as words and a bar, colored by how
+// close it is, with what to change when it's close. setting is the limit's
+// environment setting, and key names the meter for tests.
+templ adminSystemMeter(value, limit int, words, setting, key string) {
+	{{ level := adminSystemLevel(value, limit) }}
+	<div data-admin-system-health-meter={ key } data-admin-system-health-level={ level }>
+		<p class={ "font-medium " + adminSystemLevelText(level) }>{ i18n.T(ctx, words, "value", i18n.Number(ctx, value), "limit", i18n.Number(ctx, limit)) }</p>
+		@progress.Progress(progress.Props{Max: max(limit, 1), Value: min(value, max(limit, 1)), Size: progress.SizeSm, Variant: adminSystemProgressVariant(level), Class: "mt-2", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, words, "value", i18n.Number(ctx, value), "limit", i18n.Number(ctx, limit))}})
+		if level != adminSystemLevelOK {
+			<p class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.system_health.raise", "setting", setting) }</p>
+		}
+	</div>
+}
+
+// adminSystemServers lists the busiest mail servers against the limit for
+// one server, each colored by how close it is.
+templ adminSystemServers(servers []AdminSystemServer, limit int, words, setting, key string) {
+	if len(servers) == 0 {
+		<span class="text-muted-foreground">{ i18n.T(ctx, "admin.system_health.no_servers") }</span>
+	} else {
+		{{ close := false }}
+		<ul class="space-y-1.5" data-admin-system-health-servers={ key }>
+			for _, server := range servers {
+				{{ level := adminSystemLevel(server.Busy, limit) }}
+				{{ close = close || level != adminSystemLevelOK }}
+				<li class="flex flex-wrap items-baseline justify-between gap-x-3" data-admin-system-health-level={ level }>
+					<code class="break-all text-xs">{ server.Host }</code>
+					<span class={ "text-xs " + adminSystemLevelText(level) }>{ adminSystemServerLoad(ctx, server, limit, words) }</span>
+				</li>
+			}
+		</ul>
+		if close {
+			<p class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.system_health.raise_server", "setting", setting) }</p>
+		}
+	}
+}
+
+// adminSystemServerLoad is one server's work against the limit, and how
+// much waits for it, if any.
+func adminSystemServerLoad(ctx context.Context, server AdminSystemServer, limit int, words string) string {
+	load := i18n.T(ctx, words, "value", i18n.Number(ctx, server.Busy), "limit", i18n.Number(ctx, limit))
+	if server.Waiting > 0 {
+		load += ", " + i18n.N(ctx, "admin.system_health.server_waiting", server.Waiting)
+	}
+	return load
+}
+
+templ adminSystemHoldingBackCard(data AdminSystemHealthData) {
+	@adminSection(adminSectionProps{ID: "admin-system-health-holding", Title: i18n.T(ctx, "admin.system_health.holding")}) {
+		if len(data.LoginCooldowns) == 0 && data.GmailPaused == 0 {
+			@adminEmptyState(i18n.T(ctx, "admin.system_health.holding_none"))
+		} else {
+			@adminFacts() {
+				for _, server := range data.LoginCooldowns {
+					@adminFact(server.Host) {
+						<span class="text-amber-700 dark:text-amber-300" data-admin-system-health-cooldown={ server.Host }>{ i18n.N(ctx, "admin.system_health.cooldown", server.Mailboxes, "time", adminTime(ctx, server.Until)) }</span>
+					}
+				}
+				if data.GmailPaused > 0 {
+					@adminFact("Gmail") {
+						<span class="text-amber-700 dark:text-amber-300" data-admin-system-health-gmail>{ i18n.N(ctx, "admin.system_health.gmail_paused", data.GmailPaused, "time", adminTime(ctx, data.GmailPausedUntil)) }</span>
+					}
+				}
+			}
+			<p class="border-t border-border px-4 py-3 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.system_health.holding_note") }</p>
+		}
+	}
+}
+
+templ adminSystemOutgoingCard(data AdminSystemHealthData) {
+	@adminSection(adminSectionProps{ID: "admin-system-health-outgoing", Title: i18n.T(ctx, "admin.system_health.outgoing"), Aside: adminSystemOperationsLink(data.OperationsHref)}) {
+		@adminFacts() {
+			@adminFact(i18n.T(ctx, "admin.system_health.outgoing_pending")) {
+				{ i18n.Number(ctx, data.Health.OutgoingPending) }
+			}
+			@adminFact(i18n.T(ctx, "admin.system_health.outgoing_failed")) {
+				@adminSystemCountLink(data.Health.OutgoingFailed, data.UsersNotSentHref) {
+					{ i18n.N(ctx, "admin.system_health.outgoing_failed_value", data.Health.OutgoingFailed, "people", i18n.N(ctx, "admin.system_health.people_value", data.Health.PeopleOutgoingFailing)) }
+				}
+			}
+		}
+	}
+}
+
+templ adminSystemOperationsLink(href string) {
+	if href != "" {
+		<a href={ templ.SafeURL(href) } class="text-xs font-medium text-primary hover:underline">{ i18n.T(ctx, "admin.system_health.operations") }</a>
+	}
+}
+
+templ adminSystemStorageCard(data AdminSystemHealthData) {
+	{{ total := data.Storage.SystemDatabaseBytes + data.Health.DBBytes + data.Health.FileBytes }}
+	@adminSection(adminSectionProps{ID: "admin-system-health-storage", Title: i18n.T(ctx, "admin.system_health.storage")}) {
+		@adminFacts() {
+			@adminFact(i18n.T(ctx, "admin.system_health.storage_total")) {
+				<span class="font-medium" data-admin-system-health-total>{ formatMailboxBytes(ctx, total) }</span>
+				if data.Health.OldestStorageAt != nil {
+					<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.system_health.storage_measured", "time", adminTime(ctx, *data.Health.OldestStorageAt)) }</p>
+				}
+			}
+			@adminFact(i18n.T(ctx, "admin.system_health.storage_system")) {
+				{ formatMailboxBytes(ctx, data.Storage.SystemDatabaseBytes) }
+				<code class="mt-1 block break-all text-[11px] text-muted-foreground">{ data.Storage.SystemDatabase }</code>
+			}
+			if data.Storage.PeopleDatabases != "" {
+				@adminFact(i18n.T(ctx, "admin.system_health.storage_people")) {
+					{ formatMailboxBytes(ctx, data.Health.DBBytes) }
+					<code class="mt-1 block break-all text-[11px] text-muted-foreground">{ data.Storage.PeopleDatabases }</code>
+				}
+			}
+			@adminFact(i18n.T(ctx, "admin.system_health.storage_files")) {
+				{ formatMailboxBytes(ctx, data.Health.FileBytes) }
+				<code class="mt-1 block break-all text-[11px] text-muted-foreground">{ data.Storage.MessageFiles }</code>
+			}
+			@adminFact(i18n.T(ctx, "admin.system_health.layout")) {
+				if data.Storage.PeopleDatabases != "" {
+					{ i18n.T(ctx, "admin.system_health.layout_per_person") }
+				} else {
+					{ i18n.T(ctx, "admin.system_health.layout_one") }
+				}
+				<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.system_health.schema", "version", strconv.Itoa(data.Storage.SchemaVersion)) }</p>
+			}
+		}
+	}
+}
+
+templ adminSystemVersionCard(info buildinfo.Info) {
+	@adminSection(adminSectionProps{ID: "admin-system-health-version", Title: i18n.T(ctx, "about.version.title")}) {
+		@adminFacts() {
+			if info.Release() {
+				@adminFact(i18n.T(ctx, "about.field.release")) {
+					<a href={ templ.SafeURL(goferRepositoryURL + "/releases/tag/" + info.Version) } target="_blank" rel="noopener noreferrer" class="font-medium text-foreground hover:text-primary" data-admin-system-health-version>{ info.Version }</a>
+				}
+			} else {
+				@adminFact(i18n.T(ctx, "about.version.title")) {
+					<span class="font-medium" data-admin-system-health-version>{ i18n.T(ctx, "about.version.development") }</span>
+				}
+			}
+			if info.Commit != "" {
+				@adminFact(i18n.T(ctx, "about.field.commit")) {
+					<a href={ templ.SafeURL(goferRepositoryURL + "/commit/" + info.Commit) } target="_blank" rel="noopener noreferrer" class="font-mono text-foreground hover:text-primary">{ info.ShortCommit() }</a>
+					if info.Modified {
+						<span class="ml-2 text-xs text-muted-foreground">{ i18n.T(ctx, "about.field.modified") }</span>
+					}
+				}
+			}
+			if info.GoVersion != "" {
+				@adminFact(i18n.T(ctx, "about.field.built_with")) {
+					<span class="font-mono">{ info.GoVersion }</span>
+				}
+			}
+		}
+		<div class="px-4 pb-4">
+			@AboutUpdateCheck(nil, "", AdminSystemHealthUpdateCheckPath)
+		</div>
+	}
+}

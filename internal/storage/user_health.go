@@ -183,12 +183,20 @@ func (r *AccountRouting) ReadUserHealth(ctx context.Context, owner string) (User
 	if err != nil {
 		return reading, err
 	}
+	reading.DBBytes = DatabaseFileBytes(path)
+	return reading, nil
+}
+
+// DatabaseFileBytes is what the database at path takes on disk, with its
+// write-ahead log; a file that isn't there counts as nothing.
+func DatabaseFileBytes(path string) int64 {
+	var total int64
 	for _, file := range []string{path, path + "-wal"} {
 		if info, err := os.Stat(file); err == nil {
-			reading.DBBytes += info.Size()
+			total += info.Size()
 		}
 	}
-	return reading, nil
+	return total
 }
 
 // AccountOwner is the person the account with id belongs to, whatever
@@ -274,4 +282,152 @@ func timeArg(at *time.Time) any {
 		return nil
 	}
 	return at.UTC()
+}
+
+// UserHealthSummary adds up the health snapshots of the people the collector
+// reads (webmail users who aren't administrators or being deleted), for the
+// console's System health page.
+type UserHealthSummary struct {
+	People int
+	// NotChecked is the people without a snapshot yet; CollectFailing those
+	// whose store couldn't be read the last time.
+	NotChecked     int
+	CollectFailing int
+	Accounts       int
+	// AccountsFailing, RefusedMailboxes, OutgoingPending and OutgoingFailed
+	// are totals; the People* counts are the people with any.
+	AccountsFailing       int
+	PeopleFailing         int
+	RefusedMailboxes      int
+	OutgoingPending       int
+	OutgoingFailed        int
+	PeopleOutgoingFailing int
+	// MailOpsPending and MailOpsFailed are mail operations waiting and
+	// needing attention; PeopleMailOpsFailing the people with any failed.
+	MailOpsPending       int
+	MailOpsFailed        int
+	PeopleMailOpsFailing int
+	// ContactSyncErrors is accounts whose contacts don't sync, and
+	// PeopleContactsFailing the people with any.
+	ContactSyncErrors     int
+	PeopleContactsFailing int
+	DBBytes               int64
+	FileBytes             int64
+	// OldestCollectedAt is the oldest snapshot, and OldestStorageAt the
+	// oldest measurement of files on disk; nil when there's none.
+	OldestCollectedAt *time.Time
+	OldestStorageAt   *time.Time
+}
+
+// SummarizeUserHealth adds up every snapshot in one query.
+func (db *DB) SummarizeUserHealth(ctx context.Context) (UserHealthSummary, error) {
+	var summary UserHealthSummary
+	var collected, storage sql.NullString
+	err := db.Read().QueryRowContext(ctx, `SELECT
+		COUNT(*),
+		COALESCE(SUM(h.user_id IS NULL), 0),
+		COALESCE(SUM(h.collect_failed_at IS NOT NULL AND (h.collected_at IS NULL OR h.collect_failed_at > h.collected_at)), 0),
+		COALESCE(SUM(h.accounts), 0),
+		COALESCE(SUM(h.accounts_failing), 0),
+		COALESCE(SUM(h.accounts_failing > 0), 0),
+		COALESCE(SUM(h.refused_mailboxes), 0),
+		COALESCE(SUM(h.outgoing_pending), 0),
+		COALESCE(SUM(h.outgoing_failed), 0),
+		COALESCE(SUM(h.outgoing_failed > 0), 0),
+		COALESCE(SUM(h.mail_ops_pending), 0),
+		COALESCE(SUM(h.mail_ops_failed), 0),
+		COALESCE(SUM(h.mail_ops_failed > 0), 0),
+		COALESCE(SUM(h.contact_sync_errors), 0),
+		COALESCE(SUM(h.contact_sync_errors > 0), 0),
+		COALESCE(SUM(h.db_bytes), 0),
+		COALESCE(SUM(h.file_bytes), 0),
+		MIN(h.collected_at),
+		MIN(h.storage_at)
+		FROM users u LEFT JOIN user_health h ON h.user_id = u.id
+		WHERE u.user_type = 'webmail' AND u.is_admin = 0 AND u.deletion_pending = 0`).Scan(
+		&summary.People, &summary.NotChecked, &summary.CollectFailing, &summary.Accounts, &summary.AccountsFailing,
+		&summary.PeopleFailing, &summary.RefusedMailboxes, &summary.OutgoingPending, &summary.OutgoingFailed,
+		&summary.PeopleOutgoingFailing, &summary.MailOpsPending, &summary.MailOpsFailed, &summary.PeopleMailOpsFailing,
+		&summary.ContactSyncErrors, &summary.PeopleContactsFailing, &summary.DBBytes, &summary.FileBytes, &collected, &storage)
+	if err != nil {
+		return summary, fmt.Errorf("add up the health snapshots: %w", err)
+	}
+	if summary.OldestCollectedAt, err = parseSummaryTime(collected); err != nil {
+		return summary, err
+	}
+	summary.OldestStorageAt, err = parseSummaryTime(storage)
+	return summary, err
+}
+
+// parseSummaryTime reads a time MIN() returned, which SQLite hands back as
+// the stored text rather than a time.
+func parseSummaryTime(value sql.NullString) (*time.Time, error) {
+	if !value.Valid || value.String == "" {
+		return nil, nil
+	}
+	at, ok := parseSQLiteDateTime(value.String)
+	if !ok {
+		return nil, fmt.Errorf("read a health snapshot time %q", value.String)
+	}
+	return &at, nil
+}
+
+// UserHealthNeed is what makes a person's snapshot worth a look on a
+// diagnostics page.
+type UserHealthNeed string
+
+// The needs a diagnostics page lists people by: failed mail operations
+// or mail that couldn't be sent, and accounts whose contacts don't sync.
+const (
+	UserHealthNeedMailOps  UserHealthNeed = "mail_ops"
+	UserHealthNeedContacts UserHealthNeed = "contacts"
+)
+
+// UserHealthPerson is one person whose snapshot needs a look, with the
+// counts that say why.
+type UserHealthPerson struct {
+	UserID            string
+	Username          string
+	MailOpsFailed     int
+	OutgoingFailed    int
+	ContactSyncErrors int
+}
+
+// ListUserHealthPeople returns up to limit people whose snapshot shows
+// need, most affected first, and how many there are in all. It reads the
+// people the collector reads; an unknown need is an error.
+func (db *DB) ListUserHealthPeople(ctx context.Context, need UserHealthNeed, limit int) ([]UserHealthPerson, int, error) {
+	var weight string
+	switch need {
+	case UserHealthNeedMailOps:
+		weight = "h.mail_ops_failed + h.outgoing_failed"
+	case UserHealthNeedContacts:
+		weight = "h.contact_sync_errors"
+	default:
+		return nil, 0, fmt.Errorf("list people by health: unknown need %q", need)
+	}
+	from := `FROM users u JOIN user_health h ON h.user_id = u.id
+		WHERE u.user_type = 'webmail' AND u.is_admin = 0 AND u.deletion_pending = 0 AND ` + weight + ` > 0`
+	var total int
+	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) `+from).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count people by health: %w", err)
+	}
+	rows, err := db.Read().QueryContext(ctx, `SELECT u.id, u.username, h.mail_ops_failed, h.outgoing_failed, h.contact_sync_errors `+from+`
+		ORDER BY `+weight+` DESC, u.username_normalized LIMIT ?`, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list people by health: %w", err)
+	}
+	defer rows.Close()
+	var people []UserHealthPerson
+	for rows.Next() {
+		var person UserHealthPerson
+		if err := rows.Scan(&person.UserID, &person.Username, &person.MailOpsFailed, &person.OutgoingFailed, &person.ContactSyncErrors); err != nil {
+			return nil, 0, fmt.Errorf("read people by health: %w", err)
+		}
+		people = append(people, person)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("read people by health: %w", err)
+	}
+	return people, total, nil
 }
