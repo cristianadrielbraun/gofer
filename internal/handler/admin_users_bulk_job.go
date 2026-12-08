@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 
 	"github.com/cristianadrielbraun/gofer/internal/admin"
@@ -65,7 +66,7 @@ func (h *Handler) startAdminUsersBulkJob(w http.ResponseWriter, r *http.Request,
 		h.adminUserChangeFailed(w, r, err, adminUsersBulkChange(action), views.AdminUserInvitationFormData{})
 		return
 	}
-	query := adminUsersBulkAllQuery(adminUsersQueryFrom(r.PostForm))
+	query := adminUsersBulkAllQuery(adminUsersQueryFrom(adminUsersBulkListFilters(r.PostForm)))
 	query.Limit = -1
 	page, err := h.auth.ListAdministratorUserPage(ctx, actor.UserID, actor.SessionID, query)
 	if err != nil {
@@ -81,6 +82,15 @@ func (h *Handler) startAdminUsersBulkJob(w http.ResponseWriter, r *http.Request,
 	for i, user := range page.Users {
 		ids[i] = user.ID
 	}
+	groupID := r.PostFormValue("group")
+	if action.ForGroup() {
+		// A change to a group's members that would be refused is refused
+		// now, before anyone is changed.
+		if _, err := h.adminService().TryBulkGroup(longCtx, actor, action, groupID, ids); err != nil {
+			h.adminUserChangeFailed(w, r, err, adminUsersBulkChange(action), views.AdminUserInvitationFormData{})
+			return
+		}
+	}
 	// The job outlives the request, keeping its values: who asked, their
 	// language, and the verification it started with.
 	jobCtx, cancel := context.WithCancel(context.WithoutCancel(longCtx))
@@ -91,7 +101,7 @@ func (h *Handler) startAdminUsersBulkJob(w http.ResponseWriter, r *http.Request,
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
-	go h.runAdminUsersBulkJob(jobCtx, cancel, id, actor, action, ids, list)
+	go h.runAdminUsersBulkJob(jobCtx, cancel, id, actor, action, groupID, ids, list)
 	h.setAdminFlashSuccess(w, i18n.T(ctx, "admin.users.bulk.job.started"))
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
@@ -99,7 +109,7 @@ func (h *Handler) startAdminUsersBulkJob(w http.ResponseWriter, r *http.Request,
 // runAdminUsersBulkJob makes the background change with id and keeps what
 // it did for whoever started it. Stopping it leaves the people not reached
 // yet as they are.
-func (h *Handler) runAdminUsersBulkJob(ctx context.Context, cancel context.CancelFunc, id string, actor admin.Actor, action admin.BulkAction, ids []string, list string) {
+func (h *Handler) runAdminUsersBulkJob(ctx context.Context, cancel context.CancelFunc, id string, actor admin.Actor, action admin.BulkAction, groupID string, ids []string, list string) {
 	defer cancel()
 	run := admin.LongBulk{Progress: func(done, total int) {
 		if done == total || done%adminUsersBulkProgressStep == 0 {
@@ -111,19 +121,62 @@ func (h *Handler) runAdminUsersBulkJob(ctx context.Context, cancel context.Cance
 		// with the time limit a single change has.
 		run.PersonContext = h.ownedAdminDiagnosticContext
 	}
-	result, err := h.adminService().BulkLong(ctx, actor, action, ids, run)
+	var result *admin.BulkResult
+	var err error
+	if action.ForGroup() {
+		result, err = h.adminService().BulkGroupLong(ctx, actor, action, groupID, ids, run)
+	} else {
+		result, err = h.adminService().BulkLong(ctx, actor, action, ids, run)
+	}
 	if err != nil {
 		log.Printf("change many people (%s) in the background: %v", action, err)
-		h.jobs.finishBulk(id, models.AdminJobFailed, i18n.T(ctx, "admin.users.bulk.job.failed"), nil)
+		h.jobs.finishBulk(id, models.AdminJobFailed, adminUsersBulkJobRefusal(ctx, err), nil)
 		return
 	}
 	done := adminUsersBulkDone(action, list, result)
-	h.jobs.finishBulk(id, adminUsersBulkJobState(result), "", &done)
+	errText := ""
+	if result.Stopped != nil {
+		log.Printf("change many people (%s, %s) in the background stopped partway: %v", action, result.Correlation, result.Stopped)
+		errText = adminUsersBulkJobRefusal(ctx, result.Stopped)
+	}
+	h.jobs.finishBulk(id, adminUsersBulkJobState(result), errText, &done)
+}
+
+// adminUsersBulkJobRefusal says why a background change couldn't go on:
+// what a group's policies would have taken from the next people, or that
+// Gofer couldn't read them.
+func adminUsersBulkJobRefusal(ctx context.Context, err error) string {
+	switch admin.CodeOf(err) {
+	case admin.CodeSignInMethods:
+		return adminSignInMethodsRefusal(ctx, err)
+	case admin.CodePolicyImpact:
+		return adminPolicyImpactRefusal(ctx, err)
+	}
+	return i18n.T(ctx, "admin.users.bulk.job.failed")
+}
+
+// adminUsersBulkListFilters are the list's search and filters a background
+// change's form sends. The list's group filter comes as list_group, since
+// a change to a group's members names its group as group.
+func adminUsersBulkListFilters(form url.Values) url.Values {
+	filters := url.Values{}
+	for _, key := range []string{"q", "status", "attention", "sort"} {
+		if value := form.Get(key); value != "" {
+			filters.Set(key, value)
+		}
+	}
+	if group := form.Get("list_group"); group != "" {
+		filters.Set("group", group)
+	}
+	return filters
 }
 
 // adminUsersBulkJobState is how a background change ended: stopped when
-// it was stopped before reaching everyone, done otherwise.
+// it was stopped, or refused, before reaching everyone, done otherwise.
 func adminUsersBulkJobState(result *admin.BulkResult) string {
+	if result.Stopped != nil {
+		return models.AdminJobStopped
+	}
 	for _, outcome := range result.Outcomes {
 		if outcome.Reason == admin.ReasonStopped {
 			return models.AdminJobStopped

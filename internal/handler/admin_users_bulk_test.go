@@ -157,27 +157,13 @@ func TestAdminUsersBulkRunsPastOneStepInTheBackground(t *testing.T) {
 	if strings.Contains(dialog, `name="user"`) || strings.Contains(dialog, "crowd-007") {
 		t.Error("the background change's dialog names people one by one")
 	}
-	// Changes to a group's members still take one step's worth.
-	if group := bulkDialog(t, stack, sessionCookie, "/admin/users/bulk/add-to-group?all=1&q=crowd"); !strings.Contains(group, "Too many people") {
-		t.Error("a group change past one step was offered")
-	}
 
 	form := url.Values{"all": {"1"}, "q": {"crowd"}, "list": {"/admin/users?q=crowd"}, auth.CSRFFormFieldName: {csrfProofFromForm(t, dialog, path)}}
 	response := postSecuritySettings(t, stack, path, form, sessionCookie)
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/admin/users?q=crowd" {
 		t.Fatalf("start the background change = %d %q", response.Code, response.Header().Get("Location"))
 	}
-	strip := ""
-	for deadline := time.Now().Add(20 * time.Second); ; {
-		strip = getSecuritySettingsPath(t, stack, "/admin/users/bulk/jobs?list=%2Fadmin%2Fusers%3Fq%3Dcrowd", sessionCookie).Body.String()
-		if !strings.Contains(strip, "hx-trigger") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the background change didn't finish: %q", strip)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	strip := waitForBulkJobs(t, stack, sessionCookie)
 	var disabled int
 	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM users WHERE id LIKE 'crowd-%' AND status = 'disabled'`).Scan(&disabled); err != nil || disabled != 203 {
 		t.Fatalf("disabled = %d, %v; strip %q", disabled, err, strip)
@@ -377,5 +363,73 @@ func TestAdminUsersBulkChangesHaveTheirWords(t *testing.T) {
 		if !i18n.Has(key) {
 			t.Errorf("%s is not in en.json", key)
 		}
+	}
+}
+
+// waitForBulkJobs waits for the administrator's background changes to
+// finish and returns the strip above the Users list.
+func waitForBulkJobs(t *testing.T, stack http.Handler, cookie *http.Cookie) string {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		strip := getSecuritySettingsPath(t, stack, "/admin/users/bulk/jobs?list=%2Fadmin%2Fusers%3Fq%3Dcrowd", cookie).Body.String()
+		if !strings.Contains(strip, "hx-trigger") {
+			return strip
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the background change didn't finish: %q", strip)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Adding everyone a long list matches to a group runs in the background
+// too, once the group is chosen in the dialog; without one, nothing starts.
+func TestAdminUsersBulkGroupChangeRunsPastOneStep(t *testing.T) {
+	manager, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	session, err := manager.GetSessionByToken(t.Context(), sessionCookie.Value)
+	if err != nil || session == nil {
+		t.Fatalf("administrator session = %#v, %v", session, err)
+	}
+	ids := make([]string, 203)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("crowd-%03d", i)
+	}
+	addBulkPeople(t, db, "active", ids...)
+	group, err := manager.CreateGroup(t.Context(), auth.CreateGroupOptions{ActorUserID: session.UserID, ActorSessionID: session.ID, Name: "Night shift"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The list is everyone in Day shift.
+	day, err := manager.CreateGroup(t.Context(), auth.CreateGroupOptions{ActorUserID: session.UserID, ActorSessionID: session.ID, Name: "Day shift"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.AddGroupMembers(t.Context(), auth.ChangeGroupMembersOptions{ActorUserID: session.UserID, ActorSessionID: session.ID, GroupID: day.ID, UserIDs: ids}); err != nil {
+		t.Fatal(err)
+	}
+	addBulkPeople(t, db, "active", "crowd-not-on-days")
+	path := "/admin/users/bulk/add-to-group"
+	dialog := bulkDialog(t, stack, sessionCookie, path+"?all=1&q=crowd&group="+day.ID+"&list=%2Fadmin%2Fusers%3Fq%3Dcrowd")
+	for _, want := range []string{"data-admin-users-bulk-background", "data-admin-users-bulk-group", "Night shift", `name="list_group" value="` + day.ID + `"`} {
+		if !strings.Contains(dialog, want) {
+			t.Errorf("the background group change's dialog is missing %s", want)
+		}
+	}
+	form := func(chosen string) url.Values {
+		return url.Values{"all": {"1"}, "q": {"crowd"}, "list_group": {day.ID}, "list": {"/admin/users?q=crowd"}, "group": {chosen}, auth.CSRFFormFieldName: {csrfProofFromForm(t, dialog, path)}}
+	}
+	if refused := postSecuritySettings(t, stack, path, form(""), sessionCookie); refused.Code == http.StatusSeeOther || !strings.Contains(refused.Body.String(), "Choose a group") {
+		t.Fatalf("a group change without its group = %d", refused.Code)
+	}
+	if started := postSecuritySettings(t, stack, path, form(group.ID), sessionCookie); started.Code != http.StatusSeeOther {
+		t.Fatalf("start the background group change = %d %q", started.Code, started.Body.String())
+	}
+	strip := waitForBulkJobs(t, stack, sessionCookie)
+	var members int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM directory_group_members WHERE group_id = ?`, group.ID).Scan(&members); err != nil || members != len(ids) {
+		t.Fatalf("members = %d, %v; strip %q", members, err, strip)
+	}
+	if !strings.Contains(strip, "Add to group: 203 people") || !strings.Contains(strip, "Changed: 203 · Left out: 0") {
+		t.Fatalf("finished strip = %q", strip)
 	}
 }

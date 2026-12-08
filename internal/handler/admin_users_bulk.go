@@ -151,7 +151,7 @@ func (h *Handler) adminUsersBulkPlan(ctx context.Context, action admin.BulkActio
 	if err != nil {
 		return plan, err
 	}
-	if page.Matching > admin.MaxBulkPeople && all && !action.ForGroup() {
+	if page.Matching > admin.MaxBulkPeople && all {
 		return h.adminUsersBulkBackgroundPlan(ctx, actor, action, query, policy, plan)
 	}
 	if page.Matching > admin.MaxBulkPeople {
@@ -208,7 +208,7 @@ func (h *Handler) handleAdminUsersBulk(action admin.BulkAction) http.HandlerFunc
 			h.renderAdminUsers(w, r, http.StatusBadRequest, views.AdminUserInvitationFormData{}, nil, i18n.T(ctx, "auth.admin.users.bulk_invalid"))
 			return
 		}
-		if r.PostFormValue("all") == "1" && !action.ForGroup() {
+		if r.PostFormValue("all") == "1" {
 			h.startAdminUsersBulkJob(w, r, actor, action)
 			return
 		}

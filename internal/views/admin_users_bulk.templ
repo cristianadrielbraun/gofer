@@ -316,7 +316,7 @@ templ AdminUsersBulkDialog(data AdminUsersBulkData, verification ...AdminSecurit
 					}
 				}
 			}
-			if !data.Done && !data.TooMany && len(data.Change) > 0 && data.forGroup() && len(data.Groups) == 0 {
+			if !data.Done && !data.TooMany && data.willChange() > 0 && data.forGroup() && len(data.Groups) == 0 {
 				<div class={ dataDialogFormClass }>
 					@dataDialogScroll("space-y-5 pb-4") {
 						<p class="text-sm text-muted-foreground" data-admin-users-bulk-no-groups>
@@ -352,9 +352,14 @@ templ AdminUsersBulkDialog(data AdminUsersBulkData, verification ...AdminSecurit
 						<input type="hidden" name="sort" value={ data.All.Sort }/>
 					}
 					if data.All.Group != "" {
-						<input type="hidden" name="group" value={ data.All.Group }/>
+						// The list's group filter; group names the group a
+						// change to a group's members is for.
+						<input type="hidden" name="list_group" value={ data.All.Group }/>
 					}
 					@dataDialogScroll("space-y-5 pb-4") {
+						if data.forGroup() {
+							@adminUsersBulkGroupChoice(data.Groups)
+						}
 						@adminUsersBulkPeople(data)
 					}
 					@dataDialogFooter() {

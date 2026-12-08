@@ -398,7 +398,14 @@ func TestAdminJobsKeepBulkChangesForWhoStartedThem(t *testing.T) {
 func TestAdminUsersBulkJobState(t *testing.T) {
 	stopped := &admin.BulkResult{Outcomes: []admin.BulkOutcome{{Changed: true}, {Reason: admin.ReasonStopped}}}
 	finished := &admin.BulkResult{Outcomes: []admin.BulkOutcome{{Changed: true}, {Reason: admin.ReasonUnchanged}}}
-	if adminUsersBulkJobState(stopped) != models.AdminJobStopped || adminUsersBulkJobState(finished) != models.AdminJobDone {
+	refused := &admin.BulkResult{Outcomes: []admin.BulkOutcome{{Changed: true}, {Reason: "policy_impact"}}, Stopped: &admin.PolicyImpactError{Losses: []admin.PolicyLoss{{People: 3}}}}
+	if adminUsersBulkJobState(stopped) != models.AdminJobStopped || adminUsersBulkJobState(finished) != models.AdminJobDone || adminUsersBulkJobState(refused) != models.AdminJobStopped {
 		t.Error("a background change's end is named wrong")
+	}
+	if got := adminUsersBulkJobRefusal(context.Background(), refused.Stopped); !strings.Contains(got, "3") {
+		t.Errorf("a refused batch says %q", got)
+	}
+	if got := adminUsersBulkJobRefusal(context.Background(), errors.New("database is locked")); strings.Contains(got, "locked") || got == "" {
+		t.Errorf("a failure says %q", got)
 	}
 }
