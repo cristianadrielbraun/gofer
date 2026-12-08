@@ -125,11 +125,11 @@ func (h *Handler) adminUsersBulkPlan(ctx context.Context, action admin.BulkActio
 			plan.Groups = append(plan.Groups, views.AdminGroupRef{ID: group.ID, Name: group.Name})
 		}
 	}
-	if values.Get("all") == "1" {
-		list := adminUsersQueryFrom(values)
-		// "Everyone in the list" is the Users list's people: mail users.
-		query.Search, query.Status, query.Group, query.Webmail = list.Search, auth.UserStatus(list.Status), list.Group, true
-		query.Attention, query.Sort = auth.AdministratorUserAttention(list.Attention), auth.AdministratorUserSort(list.Sort)
+	all := values.Get("all") == "1"
+	if all {
+		plan.All = adminUsersQueryFrom(values)
+		query = adminUsersBulkAllQuery(plan.All)
+		query.Limit = admin.MaxBulkPeople
 	} else {
 		seen := map[string]bool{}
 		for _, id := range values["user"] {
@@ -150,6 +150,9 @@ func (h *Handler) adminUsersBulkPlan(ctx context.Context, action admin.BulkActio
 	page, err := h.auth.ListAdministratorUserPage(ctx, actor.UserID, actor.SessionID, query)
 	if err != nil {
 		return plan, err
+	}
+	if page.Matching > admin.MaxBulkPeople && all {
+		return h.adminUsersBulkBackgroundPlan(ctx, actor, action, query, policy, plan)
 	}
 	if page.Matching > admin.MaxBulkPeople {
 		plan.TooMany = true
@@ -205,6 +208,10 @@ func (h *Handler) handleAdminUsersBulk(action admin.BulkAction) http.HandlerFunc
 			h.renderAdminUsers(w, r, http.StatusBadRequest, views.AdminUserInvitationFormData{}, nil, i18n.T(ctx, "auth.admin.users.bulk_invalid"))
 			return
 		}
+		if r.PostFormValue("all") == "1" {
+			h.startAdminUsersBulkJob(w, r, actor, action)
+			return
+		}
 		var result *admin.BulkResult
 		var err error
 		if action.ForGroup() {
@@ -217,23 +224,39 @@ func (h *Handler) handleAdminUsersBulk(action admin.BulkAction) http.HandlerFunc
 			return
 		}
 		list := adminUsersListFrom(r.PostFormValue("list"))
-		done := views.AdminUsersBulkData{Action: string(action), Limit: admin.MaxBulkPeople, ListPath: list, Done: true, Group: result.Group}
-		for _, outcome := range result.Outcomes {
-			if outcome.Err != nil {
-				log.Printf("change many people (%s, %s): %s: %v", action, result.Correlation, outcome.UserID, outcome.Err)
-			}
-			person := views.AdminUsersBulkPerson{ID: outcome.UserID, Username: outcome.Username, Reason: string(outcome.Reason), Sessions: outcome.Sessions}
-			if outcome.Changed {
-				done.Change = append(done.Change, person)
-			} else {
-				done.LeftOut = append(done.LeftOut, person)
-			}
-		}
+		done := adminUsersBulkDone(action, list, result)
 		state, ok := h.loadAdminUsers(w, r, adminUsersListQuery(list))
 		if !ok {
 			return
 		}
 		state.data.Bulk = &done
 		h.writeAdminUsersPage(w, r, http.StatusOK, state, adminUsersPath, false, "")
+	}
+}
+
+// adminUsersBulkDone is the dialog of what a change to many people did,
+// made from the list at list. Failures go to the log.
+func adminUsersBulkDone(action admin.BulkAction, list string, result *admin.BulkResult) views.AdminUsersBulkData {
+	done := views.AdminUsersBulkData{Action: string(action), Limit: admin.MaxBulkPeople, ListPath: list, Done: true, Group: result.Group}
+	for _, outcome := range result.Outcomes {
+		if outcome.Err != nil {
+			log.Printf("change many people (%s, %s): %s: %v", action, result.Correlation, outcome.UserID, outcome.Err)
+		}
+		person := views.AdminUsersBulkPerson{ID: outcome.UserID, Username: outcome.Username, Reason: string(outcome.Reason), Sessions: outcome.Sessions}
+		if outcome.Changed {
+			done.Change = append(done.Change, person)
+		} else {
+			done.LeftOut = append(done.LeftOut, person)
+		}
+	}
+	return done
+}
+
+// adminUsersBulkAllQuery asks for everyone the Users list matches: its
+// search and filters, among mail users, in its order.
+func adminUsersBulkAllQuery(list views.AdminUsersQuery) auth.AdministratorUserQuery {
+	return auth.AdministratorUserQuery{
+		Search: list.Search, Status: auth.UserStatus(list.Status), Group: list.Group, Webmail: true,
+		Attention: auth.AdministratorUserAttention(list.Attention), Sort: auth.AdministratorUserSort(list.Sort),
 	}
 }

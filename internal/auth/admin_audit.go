@@ -183,3 +183,26 @@ func auditWithinScope(ctx context.Context, q authz.Querier, actorUserID string, 
 func (m *Manager) AuditKey() []byte {
 	return m.audit.Key()
 }
+
+// RecordJobStopped notes in the log that the administrator stopped a job
+// on the console's Jobs page: kind names the work, and forUserID and
+// forUsername the person it was for, both "" when it was for everyone. It
+// refuses an administrator who may no longer operate diagnostics, so the
+// job is only stopped once this succeeds.
+func (m *Manager) RecordJobStopped(ctx context.Context, actorUserID, actorSessionID, kind, forUserID, forUsername string) error {
+	now := m.clock.Now().UTC()
+	target := audit.Target{Kind: auditTargetInstance}
+	if forUserID != "" {
+		target = audit.Target{Kind: auditTargetUser, ID: forUserID, Label: forUsername}
+	}
+	return m.runSecurityTransition(ctx, SecurityTransitionPolicyChange, func(tx *sql.Tx) error {
+		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.DiagnosticsOperate, now); err != nil {
+			return err
+		}
+		return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
+			Action:   "job.stopped",
+			Target:   target,
+			Metadata: map[string]any{"job": kind},
+		})
+	})
+}

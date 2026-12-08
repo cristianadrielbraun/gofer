@@ -69,6 +69,9 @@ type MailImportJob struct {
 	// NotAllowed is set while the person's policies don't allow importing
 	// mail: an upload can't be reviewed, nor a paused import continue.
 	NotAllowed bool
+
+	// StoppedByAdmin is set on a canceled import an administrator stopped.
+	StoppedByAdmin bool
 }
 
 templ MailImportUploadForm(message string) {
@@ -299,7 +302,7 @@ func mailImportJobStatus(ctx context.Context, job MailImportJob) string {
 	case "paused":
 		parts = append(parts, mailTransferPausedStatus(ctx, job.Processed, job.Total))
 	case "canceled":
-		parts = append(parts, i18n.T(ctx, "transfer.status.canceled_after", "total", mailExportCount(ctx, job.Imported)))
+		parts = append(parts, mailTransferCanceledStatus(ctx, job.StoppedByAdmin, job.Imported))
 	default:
 		parts = append(parts, mailExportCountOf(ctx, "transfer.import.status.imported", job.Imported))
 		if job.Duplicates > 0 {

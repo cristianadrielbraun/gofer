@@ -74,6 +74,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		messageFileKey:           h.messageFileKey,
 		providerAvatarHTTPClient: h.providerAvatarHTTPClient,
 		avatarWarmupOwner:        h,
+		jobs:                     h.jobs,
 		userBackfills:            make(map[string]struct{}), contactSyncRunning: make(map[string]struct{}),
 		mailRuleRuns: newMailRuleRuns()}
 	if option.IMAP != nil {
@@ -530,6 +531,8 @@ type userContactBackfillJob struct {
 	userID, sourceKey string
 	owners            []string
 	actor             *storage.DiagnosticsActor
+	// stop ends an administrator's check early, from the Jobs page.
+	stop context.Context
 }
 
 func (h *Handler) ensureUserContactsBackfilled(ctx context.Context) {
@@ -624,7 +627,12 @@ func (h *Handler) runUserContactBackfills(ctx context.Context) {
 			}
 			workCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			if job.actor != nil {
+				stopAfter := func() bool { return false }
+				if job.stop != nil {
+					stopAfter = context.AfterFunc(job.stop, cancel)
+				}
 				h.runAdminContactBackfill(workCtx, job)
+				stopAfter()
 				cancel()
 				continue
 			}

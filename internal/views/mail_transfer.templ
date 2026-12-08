@@ -61,6 +61,10 @@ type MailTransferJob struct {
 	Deleted    int
 	Started    string
 	Skipped    []string
+
+	// StoppedByAdmin is set on a canceled transfer an administrator
+	// stopped.
+	StoppedByAdmin bool
 }
 
 type MailTransferPanelData struct {
@@ -335,7 +339,7 @@ func mailTransferJobStatus(ctx context.Context, job MailTransferJob) string {
 	case "paused":
 		parts = append(parts, mailTransferPausedStatus(ctx, job.Processed, job.Total))
 	case "canceled":
-		parts = append(parts, i18n.T(ctx, "transfer.status.canceled_after", "total", mailExportCount(ctx, job.Copied)))
+		parts = append(parts, mailTransferCanceledStatus(ctx, job.StoppedByAdmin, job.Copied))
 	default:
 		parts = append(parts, mailExportCountOf(ctx, "transfer.move.status.copied", job.Copied))
 		if job.Duplicates > 0 {
@@ -354,4 +358,13 @@ func mailTransferJobStatus(ctx context.Context, job MailTransferJob) string {
 	}
 	parts = append(parts, i18n.T(ctx, "transfer.status.started", "date", job.Started))
 	return strings.Join(parts, " · ")
+}
+
+// mailTransferCanceledStatus says a transfer or import ended early after
+// done messages, and that an administrator stopped it when one did.
+func mailTransferCanceledStatus(ctx context.Context, byAdmin bool, done int) string {
+	if byAdmin {
+		return i18n.T(ctx, "transfer.status.stopped_by_admin_after", "total", mailExportCount(ctx, done))
+	}
+	return i18n.T(ctx, "transfer.status.canceled_after", "total", mailExportCount(ctx, done))
 }

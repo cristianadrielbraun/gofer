@@ -116,8 +116,11 @@ type Handler struct {
 	avatarBackfillState        models.AvatarBackfillState
 	avatarBackfillCancel       context.CancelFunc
 	avatarBackfillRunID        int64
+	avatarBackfillJobID        string
 	contactBackfillMu          sync.RWMutex
 	contactBackfillState       models.ContactBackfillState
+	contactBackfillJobID       string
+	jobs                       *adminJobs // the Jobs page's list, shared with the handlers for people's own data
 	contactSyncMu              sync.Mutex
 	contactSyncRunning         map[string]struct{}
 	contactPushSyncs           map[string]bool // accounts pulling after a push; true: pull again (contact_push.go)
@@ -230,6 +233,7 @@ func New(db *storage.DB, accountStore *config.AccountStore, syncer *mail.SyncOrc
 		outgoingRandom:         rand.Float64,
 		messageMutationWake:    make(chan struct{}, 1),
 		mailRuleRuns:           newMailRuleRuns(),
+		jobs:                   newAdminJobs(adminJobsPublisher(syncer)),
 		authEventRetentionWake: make(chan struct{}, 1),
 		sentCopyIMAPFactory: func(ctx context.Context, cfg *models.AccountConfig, password string) (sentCopyIMAPClient, error) {
 			return imap.DefaultPool.Get(ctx, cfg, password)

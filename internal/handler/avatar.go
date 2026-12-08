@@ -105,7 +105,7 @@ func (h *Handler) StartAvatarBackfill(ctx context.Context) {
 		go func() {
 			defer h.avatarWorkers.Done()
 			h.pruneAvatarAttemptLogs(ctx)
-			h.startAvatarBackfill(ctx, false)
+			h.startAvatarBackfill(ctx, false, "")
 
 			ticker := time.NewTicker(15 * time.Minute)
 			defer ticker.Stop()
@@ -116,7 +116,7 @@ func (h *Handler) StartAvatarBackfill(ctx context.Context) {
 					return
 				case <-ticker.C:
 					h.pruneAvatarAttemptLogs(ctx)
-					h.startAvatarBackfill(ctx, false)
+					h.startAvatarBackfill(ctx, false, "")
 				}
 			}
 		}()
@@ -217,7 +217,11 @@ func (h *Handler) clearAvatarWarmupQueued(hash string) {
 	h.avatarWarmupMu.Unlock()
 }
 
-func (h *Handler) startAvatarBackfill(ctx context.Context, force bool) bool {
+// startAvatarBackfill starts an avatar check unless one is running: a full
+// one when force is set, otherwise of the senders due. startedBy names the
+// administrator who asked, "" when Gofer started it on its schedule; those
+// runs leave the Jobs page when they finish without a problem.
+func (h *Handler) startAvatarBackfill(ctx context.Context, force bool, startedBy string) bool {
 	h.startAvatarWarmupWorkers(ctx)
 	h.avatarWarmupMu.Lock()
 	defer h.avatarWarmupMu.Unlock()
@@ -242,6 +246,7 @@ func (h *Handler) startAvatarBackfill(ctx context.Context, force bool) bool {
 	runID := h.avatarBackfillRunID
 	h.avatarBackfillState = models.AvatarBackfillState{InProgress: true, Mode: mode, StartedAt: startedAt, ProviderStats: emptyAvatarProviderStats()}
 	h.avatarBackfillCancel = cancel
+	h.avatarBackfillJobID = h.jobs.start(models.AdminJobAvatarCheck, "", "", startedBy, func() { h.cancelAvatarBackfill() }, !force)
 	h.avatarBackfillMu.Unlock()
 
 	h.avatarWorkers.Add(1)
@@ -358,6 +363,7 @@ func finishAvatarBackfillCanceled(state models.AvatarBackfillState, err error) m
 		state.LastError = ""
 		return state
 	}
+	state.Failed = true
 	state.LastError = err.Error()
 	return state
 }
@@ -1751,7 +1757,7 @@ func (h *Handler) handleRecheckAvatarSender(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *Handler) handleForceAvatarBackfill(w http.ResponseWriter, r *http.Request) {
-	started := h.startAvatarBackfill(context.WithoutCancel(r.Context()), true)
+	started := h.startAvatarBackfill(context.WithoutCancel(r.Context()), true, currentUsername(r.Context()))
 	if r.Header.Get("Accept") == "application/json" {
 		w.Header().Set("Content-Type", "application/json")
 		if !started {
@@ -1963,8 +1969,19 @@ func orderedAvatarProviderNames(extra []string) []string {
 func (h *Handler) setAvatarBackfillState(state models.AvatarBackfillState) {
 	h.avatarBackfillMu.Lock()
 	h.avatarBackfillState = state
+	jobID := h.avatarBackfillJobID
 	h.avatarBackfillMu.Unlock()
 	h.publishAvatarBackfillState(state)
+	switch {
+	case state.InProgress:
+		h.jobs.progress(jobID, state.Processed, state.Total)
+	case state.Canceled:
+		h.jobs.finish(jobID, models.AdminJobStopped, "")
+	case state.Failed:
+		h.jobs.finish(jobID, models.AdminJobFailed, state.LastError)
+	default:
+		h.jobs.finish(jobID, models.AdminJobDone, "")
+	}
 }
 
 func (h *Handler) publishAvatarBackfillState(state models.AvatarBackfillState) {
@@ -1997,8 +2014,10 @@ func (h *Handler) cancelAvatarBackfill() bool {
 	h.avatarBackfillState.CancelRequested = true
 	h.avatarBackfillCancel()
 	state := h.avatarBackfillState
+	jobID := h.avatarBackfillJobID
 	h.avatarBackfillMu.Unlock()
 	h.publishAvatarBackfillState(state)
+	h.jobs.stopping(jobID)
 	return true
 }
 

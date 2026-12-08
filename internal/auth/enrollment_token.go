@@ -403,10 +403,19 @@ func requireRecentAdministratorStepUp(ctx context.Context, tx *sql.Tx, userID, s
 	if err != nil {
 		return fmt.Errorf("load administrator verification policy: %w", err)
 	}
-	if isAdmin != 1 || !hasRecentSecurityStepUp(session, policy, now) {
+	if isAdmin != 1 {
 		return ErrRecentStepUpRequired
 	}
-	return nil
+	if hasRecentSecurityStepUp(session, policy, now) {
+		return nil
+	}
+	// A long change verified when it started keeps that verification for
+	// as long as it runs, on the same session (VerifyLongChange).
+	if mark, ok := ctx.Value(longChangeKey{}).(longChange); ok && mark.userID == userID && mark.sessionID == sessionID &&
+		hasSecurityStepUpSince(session, policy, mark.verifiedAt.Add(-securityStepUpMaximumAge)) {
+		return nil
+	}
+	return ErrRecentStepUpRequired
 }
 
 func requireEnrollmentTokenTarget(ctx context.Context, tx *sql.Tx, userID string, purpose EnrollmentTokenPurpose) error {

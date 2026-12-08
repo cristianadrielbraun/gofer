@@ -234,7 +234,6 @@
     if (count) count.textContent = goferTn("js.admin.users.selected", all ? parseInt(bar.getAttribute("data-matching"), 10) || checked : checked)
     show(bar.querySelector("[data-admin-users-bulk-select-matching]"), whole && !all)
     show(bar.querySelector("[data-admin-users-bulk-all-note]"), all)
-    show(bar.querySelector("[data-admin-users-bulk-limit-note]"), whole)
     bar.querySelectorAll("[data-admin-users-bulk-all] input").forEach(function (input) { input.disabled = !all })
   }
 
@@ -346,3 +345,30 @@ document.addEventListener('change', function(event) {
   }
   form.requestSubmit()
 })
+
+// The Jobs page follows its jobs: a change to any of them fetches the lists
+// again, at most once a second, and not while a Stop dialog is open, which
+// would close it; that waits until the dialog has closed.
+function followAdminJobs() {
+  var root = document.querySelector('[data-admin-jobs]')
+  if (!root || !window.EventSource || !window.htmx) return
+  var timer = null
+  function refresh() {
+    timer = null
+    if (root.querySelector('[data-tui-dialog-open="true"]')) {
+      timer = setTimeout(refresh, 1000)
+      return
+    }
+    window.htmx.ajax('GET', root.getAttribute('data-admin-jobs-list-path'), { target: root.querySelector('[data-admin-jobs-list]'), swap: 'outerHTML' })
+  }
+  var source = new EventSource('/api/admin/events')
+  source.addEventListener('admin-job', function () {
+    if (!timer) timer = setTimeout(refresh, 1000)
+  })
+  window.addEventListener('pagehide', function () { source.close() })
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', followAdminJobs)
+} else {
+  followAdminJobs()
+}

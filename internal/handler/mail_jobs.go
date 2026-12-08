@@ -34,7 +34,12 @@ const (
 	mailJobWorkers = 2
 )
 
-var errMailJobCanceled = errors.New("job canceled")
+var (
+	errMailJobCanceled = errors.New("job canceled")
+	// errMailJobStoppedByAdmin cancels a job an administrator stopped on
+	// the console's Jobs page; the person sees who stopped it.
+	errMailJobStoppedByAdmin = errors.New("job stopped by an administrator")
+)
 
 // mailJobInfo is what every job records about itself.
 type mailJobInfo struct {
@@ -45,6 +50,8 @@ type mailJobInfo struct {
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 	FinishedAt time.Time `json:"finished_at,omitzero"`
+	// StoppedByAdmin is set on a job an administrator canceled.
+	StoppedByAdmin bool `json:"stopped_by_admin,omitempty"`
 }
 
 func (i *mailJobInfo) info() *mailJobInfo { return i }
@@ -60,9 +67,12 @@ type mailJobManager[J mailJob] struct {
 	slots chan struct{}
 	fresh func() J
 	run   func(context.Context, J)
+	// changed, when set, hears of every job saved, for the console's Jobs
+	// page.
+	changed func(J)
 
 	mu      sync.Mutex
-	running map[string]context.CancelFunc
+	running map[string]context.CancelCauseFunc
 	// active holds the running jobs that are working, not waiting for a
 	// free slot.
 	active map[string]bool
@@ -76,9 +86,10 @@ func mailJobDirectory(db *storage.DB, name string) string {
 }
 
 // newMailJobManager starts the jobs that were running when Gofer stopped.
-func newMailJobManager[J mailJob](ctx context.Context, name, dir string, fresh func() J, run func(context.Context, J)) *mailJobManager[J] {
-	m := &mailJobManager[J]{name: name, dir: dir, ctx: ctx, slots: make(chan struct{}, mailJobWorkers), fresh: fresh, run: run,
-		running: map[string]context.CancelFunc{}, active: map[string]bool{}}
+// changed, when not nil, hears of every job saved.
+func newMailJobManager[J mailJob](ctx context.Context, name, dir string, fresh func() J, run func(context.Context, J), changed func(J)) *mailJobManager[J] {
+	m := &mailJobManager[J]{name: name, dir: dir, ctx: ctx, slots: make(chan struct{}, mailJobWorkers), fresh: fresh, run: run, changed: changed,
+		running: map[string]context.CancelCauseFunc{}, active: map[string]bool{}}
 	jobs, err := m.jobs("")
 	if err != nil {
 		log.Printf("%s: list jobs: %v", name, err)
@@ -146,6 +157,16 @@ func (m *mailJobManager[J]) loadOwned(owner, id string) (J, error) {
 }
 
 func (m *mailJobManager[J]) save(job J) error {
+	if err := m.write(job); err != nil {
+		return err
+	}
+	if m.changed != nil {
+		m.changed(job)
+	}
+	return nil
+}
+
+func (m *mailJobManager[J]) write(job J) error {
 	m.files.Lock()
 	defer m.files.Unlock()
 	data, err := json.MarshalIndent(job, "", "  ")
@@ -222,7 +243,7 @@ func (m *mailJobManager[J]) start(job J) {
 		return
 	}
 	ctx, cancel := context.WithCancelCause(m.ctx)
-	m.running[id] = func() { cancel(errMailJobCanceled) }
+	m.running[id] = cancel
 	m.wg.Add(1)
 	m.mu.Unlock()
 	go func() {
@@ -248,15 +269,21 @@ func (m *mailJobManager[J]) start(job J) {
 	}()
 }
 
-// cancel stops a running job and waits until it has stopped.
+// cancel stops a running job, as its owner, and waits until it has
+// stopped.
 func (m *mailJobManager[J]) cancel(id string) {
+	m.cancelWith(id, errMailJobCanceled)
+}
+
+// cancelWith stops a running job for cause and waits until it has stopped.
+func (m *mailJobManager[J]) cancelWith(id string, cause error) {
 	m.mu.Lock()
 	stop := m.running[id]
 	m.mu.Unlock()
 	if stop == nil {
 		return
 	}
-	stop()
+	stop(cause)
 	for m.isRunning(id) {
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -267,8 +294,13 @@ func (m *mailJobManager[J]) cancel(id string) {
 // continues on the next start.
 func (m *mailJobManager[J]) stopped(ctx context.Context, job J) {
 	info := job.info()
-	if errors.Is(context.Cause(ctx), errMailJobCanceled) {
+	switch cause := context.Cause(ctx); {
+	case errors.Is(cause, errMailJobCanceled):
 		info.State = mailJobCanceled
+		info.FinishedAt = time.Now().UTC()
+	case errors.Is(cause, errMailJobStoppedByAdmin):
+		info.State = mailJobCanceled
+		info.StoppedByAdmin = true
 		info.FinishedAt = time.Now().UTC()
 	}
 	info.UpdatedAt = time.Now().UTC()
@@ -310,6 +342,26 @@ func (m *mailJobManager[J]) cancelJob(job J) {
 	}
 	if info.State == mailJobRunning {
 		info.State = mailJobCanceled
+		info.FinishedAt = time.Now().UTC()
+		info.UpdatedAt = info.FinishedAt
+		if err := m.save(job); err != nil {
+			log.Printf("%s %s: save: %v", m.name, info.ID, err)
+		}
+	}
+}
+
+// stopByAdmin cancels a job for an administrator, from the console's Jobs
+// page: a running one stops, and one that was waiting to continue after a
+// restart is marked canceled. Either way it records who stopped it.
+func (m *mailJobManager[J]) stopByAdmin(job J) {
+	info := job.info()
+	if m.isRunning(info.ID) {
+		m.cancelWith(info.ID, errMailJobStoppedByAdmin)
+		return
+	}
+	if info.State == mailJobRunning {
+		info.State = mailJobCanceled
+		info.StoppedByAdmin = true
 		info.FinishedAt = time.Now().UTC()
 		info.UpdatedAt = info.FinishedAt
 		if err := m.save(job); err != nil {

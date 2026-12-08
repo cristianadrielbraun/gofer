@@ -1,0 +1,267 @@
+package views
+
+import (
+	"context"
+	"net/url"
+
+	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
+	"github.com/cristianadrielbraun/gofer/components/progress"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/models"
+)
+
+// AdminJobsPath is the console's Jobs page. AdminJobsListPath is its list
+// alone, which the page fetches again as jobs change.
+const (
+	AdminJobsPath     = AdminSystemPath + "/jobs"
+	AdminJobsListPath = AdminJobsPath + "?list=1"
+)
+
+// AdminJobStopPath is where a job's Stop button posts.
+func AdminJobStopPath(id string) string {
+	return AdminJobsPath + "/" + url.PathEscape(id) + "/stop"
+}
+
+// AdminJobsData is the Jobs page: the jobs running and those finished in
+// the last day, newest first, and the form tokens for stopping each
+// running one.
+type AdminJobsData struct {
+	Jobs       []models.AdminJob
+	StopTokens map[string]string
+}
+
+func (d AdminJobsData) running() []models.AdminJob {
+	var jobs []models.AdminJob
+	for _, job := range d.Jobs {
+		if job.Running() {
+			jobs = append(jobs, job)
+		}
+	}
+	return jobs
+}
+
+func (d AdminJobsData) finished() []models.AdminJob {
+	var jobs []models.AdminJob
+	for _, job := range d.Jobs {
+		if !job.Running() {
+			jobs = append(jobs, job)
+		}
+	}
+	return jobs
+}
+
+templ AdminJobsPage(data AdminJobsData) {
+	@progress.Script()
+	<div class="flex-1 flex flex-col min-w-0 overflow-hidden">
+		<div class="flex-1 overflow-y-auto">
+			<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
+				@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.nav.jobs"), Description: i18n.T(ctx, "admin.jobs.description")})
+				<div data-admin-jobs data-admin-jobs-list-path={ AdminJobsListPath }>
+					@AdminJobsList(data)
+				</div>
+			</div>
+		</div>
+	</div>
+}
+
+// AdminJobsList is the page's two lists. admin.js fetches it again when a
+// job changes, so it carries its own Stop dialogs.
+templ AdminJobsList(data AdminJobsData) {
+	<div data-admin-jobs-list>
+		{{ running := data.running() }}
+		@adminSection(adminSectionProps{ID: "admin-jobs-running", Title: i18n.T(ctx, "admin.jobs.running"), Aside: adminSectionNote(i18n.Number(ctx, len(running)))}) {
+			if len(running) == 0 {
+				@adminEmptyState(i18n.T(ctx, "admin.jobs.none_running"))
+			} else {
+				<ul class="divide-y divide-border">
+					for _, job := range running {
+						@adminJobRow(job, data.StopTokens[job.ID])
+					}
+				</ul>
+			}
+		}
+		{{ finished := data.finished() }}
+		@adminSection(adminSectionProps{ID: "admin-jobs-finished", Title: i18n.T(ctx, "admin.jobs.finished"), Aside: adminSectionNote(i18n.Number(ctx, len(finished)))}) {
+			<p class="px-4 pt-4 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.jobs.finished_detail") }</p>
+			if len(finished) == 0 {
+				@adminEmptyState(i18n.T(ctx, "admin.jobs.none_finished"))
+			} else {
+				<ul class="divide-y divide-border">
+					for _, job := range finished {
+						@adminJobRow(job, "")
+					}
+				</ul>
+			}
+		}
+	</div>
+}
+
+templ adminJobRow(job models.AdminJob, stopToken string) {
+	<li class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between" data-admin-job={ job.ID } data-admin-job-state={ job.State }>
+		<div class="min-w-0 flex-1">
+			<div class="flex flex-wrap items-center gap-2">
+				<span class="text-sm font-medium text-foreground">{ adminJobTitle(ctx, job) }</span>
+				@adminBadge(adminJobTone(job.State)) {
+					{ adminJobStateName(ctx, job.State) }
+				}
+			</div>
+			<p class="mt-1 text-xs text-muted-foreground">{ adminJobWho(ctx, job) }</p>
+			if job.Running() {
+				if job.Total > 0 && job.State != models.AdminJobPaused {
+					@progress.Progress(progress.Props{Max: job.Total, Value: min(job.Done, job.Total), Size: progress.SizeSm, Class: "mt-2 max-w-md", Attributes: templ.Attributes{"aria-label": AdminJobKindName(ctx, job.Kind)}})
+					<p class="mt-1 text-xs tabular-nums text-muted-foreground">{ i18n.T(ctx, "admin.progress", "done", i18n.Number(ctx, job.Done), "total", i18n.Number(ctx, job.Total)) }</p>
+				}
+				if job.State == models.AdminJobPaused {
+					<p class="mt-1 text-xs tabular-nums text-muted-foreground">{ i18n.T(ctx, "admin.jobs.paused_at", "done", i18n.Number(ctx, job.Done), "total", i18n.Number(ctx, job.Total)) }</p>
+				}
+			} else {
+				<p class="mt-1 text-xs tabular-nums text-muted-foreground">{ i18n.T(ctx, "admin.jobs.finished_at", "time", adminTime(ctx, job.FinishedAt), "done", i18n.Number(ctx, job.Done)) }</p>
+			}
+			if job.Error != "" {
+				<p class="mt-1 break-words text-xs text-destructive">{ job.Error }</p>
+			}
+		</div>
+		if job.CanStop && stopToken != "" && AdminCan(ctx, authz.DiagnosticsOperate) {
+			<div class="shrink-0">
+				@adminJobStop(job, stopToken)
+			</div>
+		}
+	</li>
+}
+
+// adminJobStop is a running job's Stop button and the dialog that asks
+// first, saying what stopping leaves.
+templ adminJobStop(job models.AdminJob, token string) {
+	{{ dialogID := "admin-job-stop-" + job.ID }}
+	@dialog.Trigger(dialog.TriggerProps{For: dialogID}) {
+		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{"data-admin-job-stop": job.ID}}) {
+			{ i18n.T(ctx, "admin.jobs.stop") }
+		}
+	}
+	@dialog.Dialog(dialog.Props{ID: dialogID}) {
+		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-md"}) {
+			@dialog.Header() {
+				@dialog.Title() {
+					{ i18n.T(ctx, "admin.jobs.stop_title") }
+				}
+				@dialog.Description() {
+					{ AdminJobKindName(ctx, job.Kind) } · { adminJobWho(ctx, job) }
+				}
+			}
+			<p class="text-sm text-foreground">{ adminJobStopDetail(ctx, job.Kind) }</p>
+			<form method="post" action={ templ.SafeURL(AdminJobStopPath(job.ID)) }>
+				<input type="hidden" name="_csrf" value={ token }/>
+				@dialog.Footer() {
+					@dialog.Close(dialog.CloseProps{For: dialogID}) {
+						@button.Button(button.Props{Variant: button.VariantOutline}) {
+							{ i18n.T(ctx, "common.cancel") }
+						}
+					}
+					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
+						{ i18n.T(ctx, "admin.jobs.stop") }
+					}
+				}
+			</form>
+		}
+	}
+}
+
+// AdminJobKindName names a kind of job for people; an unknown kind is
+// shown as it is.
+func AdminJobKindName(ctx context.Context, kind string) string {
+	switch kind {
+	case models.AdminJobAvatarCheck:
+		return i18n.T(ctx, "admin.jobs.kind.avatar_check")
+	case models.AdminJobContactCheck:
+		return i18n.T(ctx, "admin.jobs.kind.contact_check")
+	case models.AdminJobMailExport:
+		return i18n.T(ctx, "admin.jobs.kind.mail_export")
+	case models.AdminJobMailImport:
+		return i18n.T(ctx, "admin.jobs.kind.mail_import")
+	case models.AdminJobMailTransfer:
+		return i18n.T(ctx, "admin.jobs.kind.mail_transfer")
+	case models.AdminJobBulkChange:
+		return i18n.T(ctx, "admin.jobs.kind.bulk_change")
+	case models.AdminJobHealthCheck:
+		return i18n.T(ctx, "admin.jobs.kind.health_check")
+	case models.AdminJobRefusalCheck:
+		return i18n.T(ctx, "admin.jobs.kind.refusal_check")
+	}
+	return kind
+}
+
+// adminJobTitle names a job on its row: its kind, and for a change to many
+// people, the change and how many.
+func adminJobTitle(ctx context.Context, job models.AdminJob) string {
+	if job.Kind == models.AdminJobBulkChange {
+		return AdminJobKindName(ctx, job.Kind) + ": " + adminUsersBulkJobTitle(ctx, job)
+	}
+	return AdminJobKindName(ctx, job.Kind)
+}
+
+// adminJobStopDetail says what stopping a kind of job leaves behind.
+func adminJobStopDetail(ctx context.Context, kind string) string {
+	switch kind {
+	case models.AdminJobAvatarCheck:
+		return i18n.T(ctx, "admin.jobs.stop_detail.avatar_check")
+	case models.AdminJobContactCheck:
+		return i18n.T(ctx, "admin.jobs.stop_detail.contact_check")
+	case models.AdminJobMailExport:
+		return i18n.T(ctx, "admin.jobs.stop_detail.mail_export")
+	case models.AdminJobMailImport:
+		return i18n.T(ctx, "admin.jobs.stop_detail.mail_import")
+	case models.AdminJobMailTransfer:
+		return i18n.T(ctx, "admin.jobs.stop_detail.mail_transfer")
+	case models.AdminJobBulkChange:
+		return i18n.T(ctx, "admin.jobs.stop_detail.bulk_change")
+	}
+	return i18n.T(ctx, "admin.jobs.stop_detail.other")
+}
+
+func adminJobStateName(ctx context.Context, state string) string {
+	switch state {
+	case models.AdminJobRunning:
+		return i18n.T(ctx, "admin.jobs.state.running")
+	case models.AdminJobStopping:
+		return i18n.T(ctx, "admin.jobs.state.stopping")
+	case models.AdminJobPaused:
+		return i18n.T(ctx, "admin.jobs.state.paused")
+	case models.AdminJobDone:
+		return i18n.T(ctx, "admin.jobs.state.done")
+	case models.AdminJobStopped:
+		return i18n.T(ctx, "admin.jobs.state.stopped")
+	}
+	return i18n.T(ctx, "admin.jobs.state.failed")
+}
+
+func adminJobTone(state string) adminTone {
+	switch state {
+	case models.AdminJobRunning:
+		return adminToneInfo
+	case models.AdminJobStopping, models.AdminJobStopped, models.AdminJobPaused:
+		return adminToneWarning
+	case models.AdminJobDone:
+		return adminToneSuccess
+	}
+	return adminToneDanger
+}
+
+// adminJobWho says whom a job is for, who started it and when. A job
+// someone started for themselves, such as their mail export, names them
+// once.
+func adminJobWho(ctx context.Context, job models.AdminJob) string {
+	if job.ForUsername != "" && job.StartedBy == job.ForUsername {
+		return i18n.T(ctx, "admin.jobs.started_by", "person", job.StartedBy, "time", adminTime(ctx, job.StartedAt))
+	}
+	forWhom := i18n.T(ctx, "admin.jobs.for_everyone")
+	if job.ForUsername != "" {
+		forWhom = i18n.T(ctx, "admin.jobs.for_person", "person", job.ForUsername)
+	}
+	by := i18n.T(ctx, "admin.jobs.started_by_gofer", "time", adminTime(ctx, job.StartedAt))
+	if job.StartedBy != "" {
+		by = i18n.T(ctx, "admin.jobs.started_by", "person", job.StartedBy, "time", adminTime(ctx, job.StartedAt))
+	}
+	return forWhom + " · " + by
+}

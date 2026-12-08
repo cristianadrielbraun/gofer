@@ -42,7 +42,7 @@ func (h *Handler) mailImportJobViews(ctx context.Context, owner string) ([]views
 	for _, job := range jobs {
 		processed, total, imported, duplicates, failed := job.totals()
 		view := views.MailImportJob{
-			ID: job.ID, Title: mailImportTitle(job), Account: job.AccountEmail, State: job.State, Error: job.Error,
+			ID: job.ID, Title: mailImportTitle(job), Account: job.AccountEmail, State: job.State, Error: job.Error, StoppedByAdmin: job.StoppedByAdmin,
 			Processed: processed, Total: total, Imported: imported, Duplicates: duplicates, Failed: failed,
 			Started: i18n.Dates(ctx).ShortDateTime(job.CreatedAt.Local()), NotAllowed: notAllowed,
 		}
