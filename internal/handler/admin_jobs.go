@@ -2,11 +2,13 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -225,14 +227,15 @@ func currentUsername(ctx context.Context) string {
 }
 
 // handleAdminJobs shows the Jobs page, or with ?list=1 only its lists, which
-// the page fetches again as jobs change. It reads memory only.
+// the page fetches again as jobs change. It reads memory and the mail jobs'
+// own records; it opens no one's data.
 func (h *Handler) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if h.auth == nil || !h.auth.IsEnabled() {
 		http.NotFound(w, r)
 		return
 	}
-	data := views.AdminJobsData{Jobs: h.jobs.list(), StopTokens: map[string]string{}}
+	data := views.AdminJobsData{Jobs: h.adminJobsAll(ctx), StopTokens: map[string]string{}}
 	for _, job := range data.Jobs {
 		if job.CanStop {
 			data.StopTokens[job.ID] = auth.CSRFToken(ctx, http.MethodPost, views.AdminJobStopPath(job.ID))
@@ -263,27 +266,181 @@ func (h *Handler) handleStopAdminJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
 		return
 	}
-	job, ok := h.jobs.get(r.PathValue("id"))
-	if !ok || job.State != models.AdminJobRunning || !job.CanStop {
-		h.setAdminFlashError(w, i18n.T(ctx, "admin.jobs.not_running"))
-		http.Redirect(w, r, views.AdminJobsPath, http.StatusSeeOther)
-		return
+	record := func(job models.AdminJob) error {
+		return h.auth.RecordJobStopped(ctx, user.ID, session.ID, job.Kind, job.ForUserID, job.ForUsername)
 	}
-	switch err := h.auth.RecordJobStopped(ctx, user.ID, session.ID, job.Kind, job.ForUserID, job.ForUsername); {
-	case err == nil:
+	id := r.PathValue("id")
+	var job models.AdminJob
+	stopped := false
+	var err error
+	if listed, ok := h.jobs.get(id); ok {
+		job = listed
+		if listed.State == models.AdminJobRunning && listed.CanStop {
+			if err = record(listed); err == nil {
+				_, stopped = h.jobs.requestStop(id)
+			}
+		}
+	} else {
+		job, stopped, err = h.stopAdminMailJob(id, record)
+	}
+	switch {
 	case errors.Is(err, auth.ErrAdministratorRequired):
 		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
 		return
-	default:
-		log.Printf("jobs: record stopping job %s: %v", job.ID, err)
+	case err != nil:
+		log.Printf("jobs: record stopping job %s: %v", id, err)
 		h.setAdminFlashError(w, i18n.T(ctx, "admin.jobs.stop_failed"))
-		http.Redirect(w, r, views.AdminJobsPath, http.StatusSeeOther)
-		return
-	}
-	if _, stopped := h.jobs.requestStop(job.ID); stopped {
+	case stopped:
 		h.setAdminFlashSuccess(w, i18n.T(ctx, "admin.jobs.stopping", "job", views.AdminJobKindName(ctx, job.Kind)))
-	} else {
+	default:
 		h.setAdminFlashError(w, i18n.T(ctx, "admin.jobs.not_running"))
 	}
 	http.Redirect(w, r, views.AdminJobsPath, http.StatusSeeOther)
+}
+
+// adminMailJobSeparator joins a mail job's kind and id into its id on the
+// Jobs page, which the Stop route splits again.
+const adminMailJobSeparator = "~"
+
+// mailJobChanged tells the Jobs page a person's mail job was saved, so an
+// open page fetches its lists again. The event carries the kind and state
+// only; the page reads the rest.
+func (j *adminJobs) mailJobChanged(kind string, info mailJobInfo) {
+	if j == nil {
+		return
+	}
+	j.send(models.AdminJob{ID: kind + adminMailJobSeparator + info.ID, Kind: kind, State: adminMailJobState(info.State)})
+}
+
+// adminMailJobState is a mail job's state as the Jobs page names it, or ""
+// for an upload waiting for its owner to choose what to import.
+func adminMailJobState(state string) string {
+	switch state {
+	case mailJobRunning:
+		return models.AdminJobRunning
+	case mailJobPaused:
+		return models.AdminJobPaused
+	case mailJobDone:
+		return models.AdminJobDone
+	case mailJobCanceled:
+		return models.AdminJobStopped
+	}
+	return ""
+}
+
+// adminMailJobs lists everyone's mail exports, imports and transfers for
+// the Jobs page: those not finished, and those finished in the last day.
+// It reads the jobs' own records and names their owners from the system
+// database; it opens no one's data.
+func (h *Handler) adminMailJobs(ctx context.Context, now time.Time) []models.AdminJob {
+	owner := h.mailJobsHandler()
+	var jobs []models.AdminJob
+	add := func(kind string, info *mailJobInfo, done, total int) {
+		job := models.AdminJob{
+			ID: kind + adminMailJobSeparator + info.ID, Kind: kind, ForUserID: info.Owner,
+			State: adminMailJobState(info.State), Done: done, Total: total, Error: info.Error,
+			StartedAt: info.CreatedAt, FinishedAt: info.FinishedAt, CanStop: info.State == mailJobRunning,
+		}
+		if job.State == "" || (!job.Running() && now.Sub(info.FinishedAt) > adminJobsKeepFinished) {
+			return
+		}
+		jobs = append(jobs, job)
+	}
+	if m := owner.mailExports; m != nil {
+		list, err := m.jobs("")
+		if err != nil {
+			log.Printf("jobs: list mail exports: %v", err)
+		}
+		for _, job := range list {
+			done, total := job.totals()
+			add(models.AdminJobMailExport, &job.mailJobInfo, done, total)
+		}
+	}
+	if m := owner.mailImports; m != nil {
+		list, err := m.jobs("")
+		if err != nil {
+			log.Printf("jobs: list mail imports: %v", err)
+		}
+		for _, job := range list {
+			done, total, _, _, _ := job.totals()
+			add(models.AdminJobMailImport, &job.mailJobInfo, done, total)
+		}
+	}
+	if m := owner.mailTransfers; m != nil {
+		list, err := m.jobs("")
+		if err != nil {
+			log.Printf("jobs: list mail transfers: %v", err)
+		}
+		for _, job := range list {
+			done, total, _, _, _, _ := job.totals()
+			add(models.AdminJobMailTransfer, &job.mailJobInfo, done, total)
+		}
+	}
+	names := map[string]string{}
+	for i := range jobs {
+		id := jobs[i].ForUserID
+		if _, known := names[id]; !known {
+			names[id] = h.adminJobUsername(ctx, id)
+		}
+		// People start their own mail jobs.
+		jobs[i].ForUsername, jobs[i].StartedBy = names[id], names[id]
+	}
+	return jobs
+}
+
+// adminJobUsername names a person by their id, or gives the id itself when
+// they can't be found, such as after they were deleted.
+func (h *Handler) adminJobUsername(ctx context.Context, userID string) string {
+	var username string
+	if err := h.db.Read().QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, userID).Scan(&username); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("jobs: name person %s: %v", userID, err)
+		}
+		return userID
+	}
+	return username
+}
+
+// adminJobsAll is the Jobs page's list: the console's own jobs and
+// people's mail jobs, newest first.
+func (h *Handler) adminJobsAll(ctx context.Context) []models.AdminJob {
+	jobs := append(h.jobs.list(), h.adminMailJobs(ctx, time.Now())...)
+	slices.SortStableFunc(jobs, func(a, b models.AdminJob) int { return b.StartedAt.Compare(a.StartedAt) })
+	return jobs
+}
+
+// stopAdminMailJob stops a person's mail job by its id on the Jobs page,
+// once stopping it has been recorded. It reports false for a job that
+// isn't running, or no longer exists.
+func (h *Handler) stopAdminMailJob(id string, record func(models.AdminJob) error) (models.AdminJob, bool, error) {
+	kind, jobID, ok := strings.Cut(id, adminMailJobSeparator)
+	if !ok {
+		return models.AdminJob{}, false, nil
+	}
+	owner := h.mailJobsHandler()
+	var info *mailJobInfo
+	var stop func()
+	switch {
+	case kind == models.AdminJobMailExport && owner.mailExports != nil:
+		if job, err := owner.mailExports.load(jobID); err == nil {
+			info, stop = &job.mailJobInfo, func() { owner.mailExports.stopByAdmin(job) }
+		}
+	case kind == models.AdminJobMailImport && owner.mailImports != nil:
+		if job, err := owner.mailImports.load(jobID); err == nil {
+			info, stop = &job.mailJobInfo, func() { owner.mailImports.stopByAdmin(job) }
+		}
+	case kind == models.AdminJobMailTransfer && owner.mailTransfers != nil:
+		if job, err := owner.mailTransfers.load(jobID); err == nil {
+			info, stop = &job.mailJobInfo, func() { owner.mailTransfers.stopByAdmin(job) }
+		}
+	}
+	if info == nil || info.State != mailJobRunning {
+		return models.AdminJob{}, false, nil
+	}
+	job := models.AdminJob{ID: id, Kind: kind, ForUserID: info.Owner, ForUsername: h.adminJobUsername(context.Background(), info.Owner), State: models.AdminJobRunning}
+	if err := record(job); err != nil {
+		return job, false, err
+	}
+	stop()
+	return job, true, nil
 }

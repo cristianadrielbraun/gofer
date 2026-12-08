@@ -6,13 +6,19 @@ import "time"
 const (
 	AdminJobAvatarCheck  = "avatar-check"
 	AdminJobContactCheck = "contact-check"
+	// A person's mail export, import or transfer, from Settings.
+	AdminJobMailExport   = "mail-export"
+	AdminJobMailImport   = "mail-import"
+	AdminJobMailTransfer = "mail-transfer"
 )
 
-// States of a job on the Jobs page. Running and stopping jobs are still
-// going; the rest are finished.
+// States of a job on the Jobs page. Running, stopping and paused jobs are
+// not finished; the rest are. Only a person's mail jobs pause, on an error
+// they can continue after.
 const (
 	AdminJobRunning  = "running"
 	AdminJobStopping = "stopping"
+	AdminJobPaused   = "paused"
 	AdminJobDone     = "done"
 	AdminJobStopped  = "stopped"
 	AdminJobFailed   = "failed"
@@ -36,7 +42,8 @@ type AdminJob struct {
 	CanStop     bool      `json:"can_stop"`
 }
 
-// Running reports whether the job is still going, stopping included.
+// Running reports whether the job is not finished yet: running, stopping
+// or paused.
 func (j AdminJob) Running() bool {
-	return j.State == AdminJobRunning || j.State == AdminJobStopping
+	return j.State == AdminJobRunning || j.State == AdminJobStopping || j.State == AdminJobPaused
 }

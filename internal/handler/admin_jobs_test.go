@@ -169,8 +169,7 @@ func TestAdminJobsPageStopsJobs(t *testing.T) {
 		t.Errorf("the list alone = %d", list.Code)
 	}
 
-	path := views.AdminJobStopPath(id)
-	post := func() *httptest.ResponseRecorder {
+	stopJob := func(body, path string) *httptest.ResponseRecorder {
 		form := url.Values{auth.CSRFFormFieldName: {csrfProofFromForm(t, body, path)}}
 		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -179,6 +178,8 @@ func TestAdminJobsPageStopsJobs(t *testing.T) {
 		f.http.ServeHTTP(w, r)
 		return w
 	}
+	path := views.AdminJobStopPath(id)
+	post := func() *httptest.ResponseRecorder { return stopJob(body, path) }
 
 	setAdministratorRole(t, f.system, authz.RoleAuditor)
 	if strings.Contains(f.request(views.AdminJobsPath).Body.String(), "data-admin-job-stop") {
@@ -206,6 +207,30 @@ func TestAdminJobsPageStopsJobs(t *testing.T) {
 	if response := post(); response.Code != http.StatusSeeOther || stops != 1 {
 		t.Errorf("stopping again = %d, stops %d", response.Code, stops)
 	}
+
+	// A person's export that was running when Gofer stopped, and waits to
+	// continue, is listed and stopped the same way.
+	f.h.StartMailExports(t.Context())
+	now := time.Now().UTC()
+	export := &mailExportJob{mailJobInfo: mailJobInfo{ID: newMailJobID(), Owner: "alice", State: mailJobRunning, CreatedAt: now, UpdatedAt: now}}
+	if err := f.h.mailExports.save(export); err != nil {
+		t.Fatal(err)
+	}
+	mailID := models.AdminJobMailExport + adminMailJobSeparator + export.ID
+	body = f.request(views.AdminJobsPath).Body.String()
+	if !strings.Contains(body, "Mail export") || !strings.Contains(body, "Started by Alice.Current") {
+		t.Error("Jobs doesn't list the person's export")
+	}
+	if response := stopJob(body, views.AdminJobStopPath(mailID)); response.Code != http.StatusSeeOther {
+		t.Fatalf("stopping the export = %d", response.Code)
+	}
+	if saved, err := f.h.mailExports.load(export.ID); err != nil || saved.State != mailJobCanceled || !saved.StoppedByAdmin {
+		t.Errorf("stopped export = %+v, %v", saved, err)
+	}
+	var stoppedCount int
+	if err := f.system.Read().QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action = 'job.stopped' AND target_id = 'alice'`).Scan(&stoppedCount); err != nil || stoppedCount != 2 {
+		t.Errorf("job.stopped records = %d, %v", stoppedCount, err)
+	}
 }
 
 // In personal mode the contact backfill runs on its own; stopped from the
@@ -228,5 +253,76 @@ func TestAdminJobsStopSharedContactBackfill(t *testing.T) {
 	}
 	if jobs := h.jobs.list(); len(jobs) != 1 || jobs[0].State != models.AdminJobStopped {
 		t.Errorf("stopped backfill on Jobs = %+v", jobs)
+	}
+}
+
+// People's mail exports show on the Jobs page, named by their owner, and
+// each save tells an open page. An administrator can stop a running one,
+// but only once stopping it was recorded; the export then says in
+// Settings that an administrator stopped it.
+func TestAdminJobsListAndStopPeoplesMailJobs(t *testing.T) {
+	f := newMailExportFixture(t)
+	var published []models.AdminJob
+	f.h.jobs = newAdminJobs(func(job models.AdminJob) { published = append(published, job) })
+	// Both download slots are busy, so the export stays running, waiting.
+	for range mailJobWorkers {
+		f.h.mailExports.slots <- struct{}{}
+	}
+	defer func() {
+		for range mailJobWorkers {
+			<-f.h.mailExports.slots
+		}
+	}()
+	export, err := f.h.createMailExport(t.Context(), "owner", f.account, []string{f.folders["inbox"]}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := models.AdminJobMailExport + adminMailJobSeparator + export.ID
+	if _, err := f.db.Write().Exec(`UPDATE users SET username = 'robin.example', username_normalized = 'robin.example' WHERE id = 'owner'`); err != nil {
+		t.Fatal(err)
+	}
+	if len(published) == 0 || published[len(published)-1].ID != id {
+		t.Errorf("saving the export published %+v", published)
+	}
+
+	jobs := f.h.adminJobsAll(t.Context())
+	if len(jobs) != 1 || jobs[0].ID != id || jobs[0].ForUsername != "robin.example" || jobs[0].State != models.AdminJobRunning || !jobs[0].CanStop {
+		t.Fatalf("Jobs = %+v", jobs)
+	}
+
+	refused := errors.New("verify first")
+	if _, stopped, err := f.h.stopAdminMailJob(id, func(models.AdminJob) error { return refused }); stopped || !errors.Is(err, refused) {
+		t.Fatalf("stopping without a record = %v, %v", stopped, err)
+	}
+	if job, _ := f.h.mailExports.load(export.ID); job.State != mailJobRunning {
+		t.Fatalf("an unrecorded stop stopped the export: %s", job.State)
+	}
+	var recorded models.AdminJob
+	job, stopped, err := f.h.stopAdminMailJob(id, func(job models.AdminJob) error { recorded = job; return nil })
+	if !stopped || err != nil || recorded.ForUserID != "owner" || recorded.ForUsername != "robin.example" || recorded.Kind != models.AdminJobMailExport || job.ID != id {
+		t.Fatalf("stop = %+v %v %v, recorded %+v", job, stopped, err, recorded)
+	}
+	saved, err := f.h.mailExports.load(export.ID)
+	if err != nil || saved.State != mailJobCanceled || !saved.StoppedByAdmin {
+		t.Fatalf("stopped export = %+v, %v", saved, err)
+	}
+	views, err := f.h.mailExportJobViews(context.Background(), "owner")
+	if err != nil || len(views) != 1 || !views[0].StoppedByAdmin {
+		t.Errorf("Settings' export = %+v, %v", views, err)
+	}
+	if _, stopped, _ := f.h.stopAdminMailJob(id, func(models.AdminJob) error { return nil }); stopped {
+		t.Error("a stopped export was stopped again")
+	}
+
+	if listed := f.h.adminJobsAll(t.Context()); len(listed) != 1 || listed[0].State != models.AdminJobStopped {
+		t.Errorf("Jobs after stopping = %+v", listed)
+	}
+	if later := f.h.adminMailJobs(t.Context(), time.Now().Add(adminJobsKeepFinished+time.Hour)); len(later) != 0 {
+		t.Errorf("a day later = %+v", later)
+	}
+	for _, unknown := range []string{"nothing", models.AdminJobMailImport + adminMailJobSeparator + export.ID, models.AdminJobMailExport + adminMailJobSeparator + "../job"} {
+		if _, stopped, _ := f.h.stopAdminMailJob(unknown, func(models.AdminJob) error { return nil }); stopped {
+			t.Errorf("stopped %q", unknown)
+		}
 	}
 }

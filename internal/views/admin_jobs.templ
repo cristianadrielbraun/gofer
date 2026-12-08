@@ -109,15 +109,18 @@ templ adminJobRow(job models.AdminJob, stopToken string) {
 			</div>
 			<p class="mt-1 text-xs text-muted-foreground">{ adminJobWho(ctx, job) }</p>
 			if job.Running() {
-				if job.Total > 0 {
+				if job.Total > 0 && job.State != models.AdminJobPaused {
 					@progress.Progress(progress.Props{Max: job.Total, Value: min(job.Done, job.Total), Size: progress.SizeSm, Class: "mt-2 max-w-md", Attributes: templ.Attributes{"aria-label": AdminJobKindName(ctx, job.Kind)}})
 					<p class="mt-1 text-xs tabular-nums text-muted-foreground">{ i18n.T(ctx, "admin.progress", "done", i18n.Number(ctx, job.Done), "total", i18n.Number(ctx, job.Total)) }</p>
 				}
+				if job.State == models.AdminJobPaused {
+					<p class="mt-1 text-xs tabular-nums text-muted-foreground">{ i18n.T(ctx, "admin.jobs.paused_at", "done", i18n.Number(ctx, job.Done), "total", i18n.Number(ctx, job.Total)) }</p>
+				}
 			} else {
 				<p class="mt-1 text-xs tabular-nums text-muted-foreground">{ i18n.T(ctx, "admin.jobs.finished_at", "time", adminTime(ctx, job.FinishedAt), "done", i18n.Number(ctx, job.Done)) }</p>
-				if job.Error != "" {
-					<p class="mt-1 break-words text-xs text-destructive">{ job.Error }</p>
-				}
+			}
+			if job.Error != "" {
+				<p class="mt-1 break-words text-xs text-destructive">{ job.Error }</p>
 			}
 		</div>
 		if job.CanStop && stopToken != "" && AdminCan(ctx, authz.DiagnosticsOperate) {
@@ -173,6 +176,12 @@ func AdminJobKindName(ctx context.Context, kind string) string {
 		return i18n.T(ctx, "admin.jobs.kind.avatar_check")
 	case models.AdminJobContactCheck:
 		return i18n.T(ctx, "admin.jobs.kind.contact_check")
+	case models.AdminJobMailExport:
+		return i18n.T(ctx, "admin.jobs.kind.mail_export")
+	case models.AdminJobMailImport:
+		return i18n.T(ctx, "admin.jobs.kind.mail_import")
+	case models.AdminJobMailTransfer:
+		return i18n.T(ctx, "admin.jobs.kind.mail_transfer")
 	}
 	return kind
 }
@@ -184,6 +193,12 @@ func adminJobStopDetail(ctx context.Context, kind string) string {
 		return i18n.T(ctx, "admin.jobs.stop_detail.avatar_check")
 	case models.AdminJobContactCheck:
 		return i18n.T(ctx, "admin.jobs.stop_detail.contact_check")
+	case models.AdminJobMailExport:
+		return i18n.T(ctx, "admin.jobs.stop_detail.mail_export")
+	case models.AdminJobMailImport:
+		return i18n.T(ctx, "admin.jobs.stop_detail.mail_import")
+	case models.AdminJobMailTransfer:
+		return i18n.T(ctx, "admin.jobs.stop_detail.mail_transfer")
 	}
 	return i18n.T(ctx, "admin.jobs.stop_detail.other")
 }
@@ -194,6 +209,8 @@ func adminJobStateName(ctx context.Context, state string) string {
 		return i18n.T(ctx, "admin.jobs.state.running")
 	case models.AdminJobStopping:
 		return i18n.T(ctx, "admin.jobs.state.stopping")
+	case models.AdminJobPaused:
+		return i18n.T(ctx, "admin.jobs.state.paused")
 	case models.AdminJobDone:
 		return i18n.T(ctx, "admin.jobs.state.done")
 	case models.AdminJobStopped:
@@ -206,7 +223,7 @@ func adminJobTone(state string) adminTone {
 	switch state {
 	case models.AdminJobRunning:
 		return adminToneInfo
-	case models.AdminJobStopping, models.AdminJobStopped:
+	case models.AdminJobStopping, models.AdminJobStopped, models.AdminJobPaused:
 		return adminToneWarning
 	case models.AdminJobDone:
 		return adminToneSuccess
@@ -214,8 +231,13 @@ func adminJobTone(state string) adminTone {
 	return adminToneDanger
 }
 
-// adminJobWho says whom a job is for, who started it and when.
+// adminJobWho says whom a job is for, who started it and when. A job
+// someone started for themselves, such as their mail export, names them
+// once.
 func adminJobWho(ctx context.Context, job models.AdminJob) string {
+	if job.ForUsername != "" && job.StartedBy == job.ForUsername {
+		return i18n.T(ctx, "admin.jobs.started_by", "person", job.StartedBy, "time", adminTime(ctx, job.StartedAt))
+	}
 	forWhom := i18n.T(ctx, "admin.jobs.for_everyone")
 	if job.ForUsername != "" {
 		forWhom = i18n.T(ctx, "admin.jobs.for_person", "person", job.ForUsername)

@@ -67,3 +67,46 @@ func TestAdminAuditSentenceJobStopped(t *testing.T) {
 		t.Errorf("everyone's job = %q", everyone)
 	}
 }
+
+// A paused mail job sits with the running ones, says where it stopped and
+// why, and has no Stop: it isn't doing anything.
+func TestAdminJobsListRendersPausedMailJob(t *testing.T) {
+	started := time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC)
+	data := AdminJobsData{Jobs: []models.AdminJob{{
+		ID: "mail-import~1", Kind: models.AdminJobMailImport, ForUserID: "u-1", ForUsername: "alex", StartedBy: "alex",
+		State: models.AdminJobPaused, Done: 40, Total: 90, Error: "The mail server refused the message.", StartedAt: started,
+	}}}
+	html := renderForTest(t, func(out *bytes.Buffer) error { return AdminJobsList(data).Render(context.Background(), out) })
+	for _, want := range []string{"Mail import", "Paused at 40 of 90", "The mail server refused the message.", "Started by alex,"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("the paused import is missing %s", want)
+		}
+	}
+	if strings.Contains(html, "40 of 90 processed") {
+		t.Error("the paused import shows a moving progress bar")
+	}
+	if strings.Contains(html, "For alex") || strings.Contains(html, "data-admin-job-stop") || strings.Index(html, "Mail import") > strings.Index(html, `id="admin-jobs-finished"`) {
+		t.Error("the paused import names alex twice, offers Stop, or sits under Finished")
+	}
+}
+
+// A person's export, import or transfer an administrator stopped says so
+// in Settings, instead of looking canceled by them.
+func TestMailJobsStoppedByAdministrator(t *testing.T) {
+	ctx := context.Background()
+	if got := mailExportJobStatus(ctx, MailExportJob{State: "canceled", StoppedByAdmin: true}); !strings.HasPrefix(got, "Stopped by an administrator") {
+		t.Errorf("export = %q", got)
+	}
+	if got := mailExportJobStatus(ctx, MailExportJob{State: "canceled"}); !strings.HasPrefix(got, "Canceled") {
+		t.Errorf("export canceled by its owner = %q", got)
+	}
+	if got := mailImportJobStatus(ctx, MailImportJob{State: "canceled", StoppedByAdmin: true, Imported: 3}); !strings.HasPrefix(got, "Stopped by an administrator after") {
+		t.Errorf("import = %q", got)
+	}
+	if got := mailTransferJobStatus(ctx, MailTransferJob{State: "canceled", StoppedByAdmin: true, Copied: 3}); !strings.HasPrefix(got, "Stopped by an administrator after") {
+		t.Errorf("transfer = %q", got)
+	}
+	if got := mailTransferJobStatus(ctx, MailTransferJob{State: "canceled", Copied: 3}); !strings.HasPrefix(got, "Canceled after") {
+		t.Errorf("transfer canceled by its owner = %q", got)
+	}
+}

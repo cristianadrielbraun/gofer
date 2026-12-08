@@ -143,7 +143,8 @@ func (h *Handler) StartMailImports(ctx context.Context) {
 		return
 	}
 	h.mailImports = newMailJobManager(ctx, "mail import", mailJobDirectory(h.db, "mail-imports"),
-		func() *mailImportJob { return &mailImportJob{} }, h.runMailImport)
+		func() *mailImportJob { return &mailImportJob{} }, h.runMailImport,
+		func(job *mailImportJob) { h.jobs.mailJobChanged(models.AdminJobMailImport, job.mailJobInfo) })
 }
 
 // saveMailImportUpload stores the uploaded files of a new import and finds
