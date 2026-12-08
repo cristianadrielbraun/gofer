@@ -499,7 +499,7 @@ func (h *Handler) handleForceContactBackfill(w http.ResponseWriter, r *http.Requ
 	if h.ownedMailbox != nil {
 		started = h.startOwnedContactBackfill(r.Context(), scope)
 	} else {
-		started = h.startContactBackfill(context.WithoutCancel(r.Context()), scope.SelectedUserID)
+		started = h.startContactBackfill(context.WithoutCancel(r.Context()), scope.SelectedUserID, scope.SelectedUsername, currentUsername(r.Context()))
 	}
 	if r.Header.Get("Accept") == "application/json" {
 		w.Header().Set("Content-Type", "application/json")
@@ -519,10 +519,14 @@ func (h *Handler) handleForceContactBackfill(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *Handler) startInstanceContactBackfill(ctx context.Context) bool {
-	return h.startContactBackfill(ctx, "")
+	return h.startContactBackfill(ctx, "", "", "")
 }
 
-func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID string) bool {
+// startContactBackfill adds the people a person has written to as
+// contacts, for selectedUserID or everyone when it's "". It runs for up to
+// ten minutes, and the Jobs page can stop it; forUsername and startedBy
+// name the person and the administrator there.
+func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID, forUsername, startedBy string) bool {
 	h.contactBackfillMu.Lock()
 	if h.contactBackfillState.InProgress {
 		h.contactBackfillMu.Unlock()
@@ -550,8 +554,11 @@ func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID strin
 	}
 	state := models.ContactBackfillState{InProgress: true, Total: total, StartedAt: time.Now().UTC()}
 	h.contactBackfillState = state
+	backfillCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	h.contactBackfillJobID = h.jobs.start(models.AdminJobContactCheck, selectedUserID, forUsername, startedBy, cancel, false)
 	h.contactBackfillMu.Unlock()
 	h.publishInstanceContactBackfill(state)
+	h.jobs.progress(h.contactJobID(), 0, total)
 
 	for _, userID := range userIDs {
 		message := "Instance contact backfill requested"
@@ -561,7 +568,6 @@ func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID strin
 		_ = h.db.LogContactActivity(ctx, userID, "backfill_forced", "", message, 0)
 	}
 	go func() {
-		backfillCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		processedBeforeUser := 0
 		backfillErr := listErr
@@ -572,8 +578,10 @@ func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID strin
 				h.contactBackfillMu.Lock()
 				h.contactBackfillState.Processed = processedBeforeUser + processed
 				state := h.contactBackfillState
+				jobID := h.contactBackfillJobID
 				h.contactBackfillMu.Unlock()
 				h.publishInstanceContactBackfill(state)
+				h.jobs.progress(jobID, state.Processed, state.Total)
 			})
 			processedBeforeUser += processedForUser
 			if backfillErr != nil {
@@ -584,18 +592,46 @@ func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID strin
 		h.contactBackfillMu.Lock()
 		h.contactBackfillState.InProgress = false
 		h.contactBackfillState.FinishedAt = time.Now().UTC()
-		if backfillErr != nil {
+		switch {
+		case errors.Is(backfillErr, context.Canceled):
+			h.contactBackfillState.LastError = ""
+		case backfillErr != nil:
 			h.contactBackfillState.LastError = backfillErr.Error()
 			log.Printf("contacts: manual backfill failed: %v", backfillErr)
-		} else {
+		default:
 			h.contactBackfillState.LastError = ""
 			h.contactBackfillState.Processed = h.contactBackfillState.Total
 		}
 		state := h.contactBackfillState
 		h.contactBackfillMu.Unlock()
 		h.publishInstanceContactBackfill(state)
+		h.finishContactJob(backfillErr)
 	}()
 	return true
+}
+
+// contactJobID is the running contact check's id on the Jobs page.
+func (h *Handler) contactJobID() string {
+	h.contactBackfillMu.RLock()
+	defer h.contactBackfillMu.RUnlock()
+	return h.contactBackfillJobID
+}
+
+// finishContactJob ends the contact check's row on the Jobs page: stopped
+// when it was canceled, failed with err, or done.
+func (h *Handler) finishContactJob(err error) {
+	h.contactBackfillMu.Lock()
+	jobID := h.contactBackfillJobID
+	h.contactBackfillJobID = ""
+	h.contactBackfillMu.Unlock()
+	switch {
+	case err == nil:
+		h.jobs.finish(jobID, models.AdminJobDone, "")
+	case errors.Is(err, context.Canceled):
+		h.jobs.finish(jobID, models.AdminJobStopped, "")
+	default:
+		h.jobs.finish(jobID, models.AdminJobFailed, err.Error())
+	}
 }
 
 func (h *Handler) getContactBackfillState() models.ContactBackfillState {

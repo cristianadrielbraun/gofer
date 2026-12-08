@@ -31,6 +31,7 @@ const (
 	AdminSectionLabels           = "labels"
 	AdminSectionOperations       = "operations"
 	AdminSectionSystemHealth     = "system-health"
+	AdminSectionJobs             = "jobs"
 	AdminSectionAccountSecurity  = "account-security"
 	AdminSectionPolicies         = "policies"
 )
@@ -125,6 +126,7 @@ var adminNavigation = []adminNavGroup{
 	}},
 	{label: "admin.nav.group.system", items: []adminNavItem{
 		{section: AdminSectionSystemHealth, path: AdminSystemHealthPath, permission: authz.DiagnosticsRead, label: "admin.nav.system_health", icon: icon.HeartPulse},
+		{section: AdminSectionJobs, path: AdminJobsPath, permission: authz.DiagnosticsRead, label: "admin.nav.jobs", icon: icon.ListChecks},
 		{section: AdminSectionAvatars, path: AdminAvatarsPath, permission: authz.DiagnosticsRead, label: "admin.nav.avatars", short: "admin.nav.avatars_short", icon: icon.CircleUserRound, scoped: true},
 		{section: AdminSectionContacts, path: AdminContactsPath, permission: authz.DiagnosticsRead, label: "admin.nav.contacts", icon: icon.BookUser, scoped: true},
 		{section: AdminSectionLabels, path: AdminLabelsPath, permission: authz.DiagnosticsRead, label: "admin.nav.labels", icon: icon.Tags, scoped: true},

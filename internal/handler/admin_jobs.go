@@ -1,0 +1,289 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/views"
+)
+
+// adminJobsKeepFinished is how long a finished job stays on the Jobs page.
+const adminJobsKeepFinished = 24 * time.Hour
+
+// adminJobs lists the long-running work the console's Jobs page shows. It
+// lives in memory only: the work it lists does not survive a restart
+// either. Each change is published to administrators as an admin-job
+// event. A nil list ignores every call, so handlers built without one
+// (tests, mostly) need no checks.
+type adminJobs struct {
+	mu      sync.Mutex
+	next    int64
+	jobs    []*adminJobEntry
+	now     func() time.Time
+	publish func(models.AdminJob)
+}
+
+type adminJobEntry struct {
+	job  models.AdminJob
+	stop func()
+	// quiet jobs leave the list when they finish without a problem, so
+	// work Gofer repeats on a schedule doesn't fill it.
+	quiet bool
+}
+
+func newAdminJobs(publish func(models.AdminJob)) *adminJobs {
+	return &adminJobs{now: time.Now, publish: publish}
+}
+
+// adminJobsPublisher sends each change to the administrators' event stream.
+func adminJobsPublisher(syncer *mail.SyncOrchestrator) func(models.AdminJob) {
+	return func(job models.AdminJob) {
+		if syncer == nil {
+			return
+		}
+		syncer.Events().Publish(mail.Event{Type: mail.EventAdminJob, AdminOnly: true, Payload: map[string]any{"job": job}})
+	}
+}
+
+// start lists a new running job and returns its id. stop, when not nil,
+// is what the Stop button calls; quiet jobs are dropped when they finish
+// cleanly.
+func (j *adminJobs) start(kind, forUserID, forUsername, startedBy string, stop func(), quiet bool) string {
+	if j == nil {
+		return ""
+	}
+	j.mu.Lock()
+	j.next++
+	entry := &adminJobEntry{
+		job: models.AdminJob{
+			ID: strconv.FormatInt(j.next, 10), Kind: kind, ForUserID: forUserID, ForUsername: forUsername, StartedBy: startedBy,
+			State: models.AdminJobRunning, StartedAt: j.now().UTC(), CanStop: stop != nil,
+		},
+		stop: stop, quiet: quiet,
+	}
+	j.jobs = append(j.jobs, entry)
+	j.prune()
+	job := entry.job
+	j.mu.Unlock()
+	j.send(job)
+	return job.ID
+}
+
+// progress records how far a running job has got.
+func (j *adminJobs) progress(id string, done, total int) {
+	j.change(id, func(entry *adminJobEntry) bool {
+		if !entry.job.Running() || (entry.job.Done == done && entry.job.Total == total) {
+			return false
+		}
+		entry.job.Done, entry.job.Total = done, total
+		return true
+	})
+}
+
+// finish ends a job: state is done, stopped or failed, and errText says
+// why it failed.
+func (j *adminJobs) finish(id, state, errText string) {
+	if j == nil || id == "" {
+		return
+	}
+	j.mu.Lock()
+	index := j.index(id)
+	if index < 0 || !j.jobs[index].job.Running() {
+		j.mu.Unlock()
+		return
+	}
+	entry := j.jobs[index]
+	entry.job.State, entry.job.Error, entry.job.FinishedAt, entry.job.CanStop = state, errText, j.now().UTC(), false
+	entry.stop = nil
+	job := entry.job
+	if entry.quiet && state == models.AdminJobDone {
+		j.jobs = slices.Delete(j.jobs, index, index+1)
+	}
+	j.mu.Unlock()
+	j.send(job)
+}
+
+// stopping marks a running job as stopping when it was stopped from its
+// own page rather than from the Jobs page.
+func (j *adminJobs) stopping(id string) {
+	j.change(id, func(entry *adminJobEntry) bool {
+		if entry.job.State != models.AdminJobRunning {
+			return false
+		}
+		entry.job.State, entry.job.CanStop = models.AdminJobStopping, false
+		return true
+	})
+}
+
+// requestStop asks a running job to stop. It reports the job and whether
+// it was asked; a finished job, or one that can't stop, is not.
+func (j *adminJobs) requestStop(id string) (models.AdminJob, bool) {
+	if j == nil {
+		return models.AdminJob{}, false
+	}
+	j.mu.Lock()
+	index := j.index(id)
+	if index < 0 {
+		j.mu.Unlock()
+		return models.AdminJob{}, false
+	}
+	entry := j.jobs[index]
+	if entry.job.State != models.AdminJobRunning || entry.stop == nil {
+		job := entry.job
+		j.mu.Unlock()
+		return job, false
+	}
+	entry.job.State, entry.job.CanStop = models.AdminJobStopping, false
+	stop := entry.stop
+	job := entry.job
+	j.mu.Unlock()
+	j.send(job)
+	// The work's own stop may take its own locks and report back here.
+	stop()
+	return job, true
+}
+
+// get returns one job, while it is listed.
+func (j *adminJobs) get(id string) (models.AdminJob, bool) {
+	if j == nil {
+		return models.AdminJob{}, false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if index := j.index(id); index >= 0 {
+		return j.jobs[index].job, true
+	}
+	return models.AdminJob{}, false
+}
+
+// list returns the running jobs and those finished in the last day, newest
+// first.
+func (j *adminJobs) list() []models.AdminJob {
+	if j == nil {
+		return nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.prune()
+	jobs := make([]models.AdminJob, 0, len(j.jobs))
+	for index := len(j.jobs) - 1; index >= 0; index-- {
+		jobs = append(jobs, j.jobs[index].job)
+	}
+	return jobs
+}
+
+func (j *adminJobs) change(id string, update func(*adminJobEntry) bool) {
+	if j == nil || id == "" {
+		return
+	}
+	j.mu.Lock()
+	index := j.index(id)
+	if index < 0 || !update(j.jobs[index]) {
+		j.mu.Unlock()
+		return
+	}
+	job := j.jobs[index].job
+	j.mu.Unlock()
+	j.send(job)
+}
+
+func (j *adminJobs) index(id string) int {
+	return slices.IndexFunc(j.jobs, func(entry *adminJobEntry) bool { return entry.job.ID == id })
+}
+
+// prune drops jobs that finished more than a day ago. The caller holds mu.
+func (j *adminJobs) prune() {
+	cutoff := j.now().UTC().Add(-adminJobsKeepFinished)
+	j.jobs = slices.DeleteFunc(j.jobs, func(entry *adminJobEntry) bool {
+		return !entry.job.Running() && entry.job.FinishedAt.Before(cutoff)
+	})
+}
+
+func (j *adminJobs) send(job models.AdminJob) {
+	if j.publish != nil {
+		j.publish(job)
+	}
+}
+
+// currentUsername names the signed-in person for the Jobs page, or "" when
+// there is none.
+func currentUsername(ctx context.Context) string {
+	if user := auth.GetCurrentUser(ctx); user != nil {
+		return user.Username
+	}
+	return ""
+}
+
+// handleAdminJobs shows the Jobs page, or with ?list=1 only its lists, which
+// the page fetches again as jobs change. It reads memory only.
+func (h *Handler) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if h.auth == nil || !h.auth.IsEnabled() {
+		http.NotFound(w, r)
+		return
+	}
+	data := views.AdminJobsData{Jobs: h.jobs.list(), StopTokens: map[string]string{}}
+	for _, job := range data.Jobs {
+		if job.CanStop {
+			data.StopTokens[job.ID] = auth.CSRFToken(ctx, http.MethodPost, views.AdminJobStopPath(job.ID))
+		}
+	}
+	if r.URL.Query().Get("list") == "1" {
+		setAdminPageHeaders(w)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := views.AdminJobsList(data).Render(ctx, w); err != nil {
+			log.Printf("jobs: render list: %v", err)
+		}
+		return
+	}
+	h.renderAdminPage(w, r, http.StatusOK, views.AdminShellPage{Section: views.AdminSectionJobs, Content: views.AdminJobsPage(data)})
+}
+
+// handleStopAdminJob stops a running job after noting in the log who
+// stopped it. A job that has finished, or can't be stopped, is left alone
+// and the page says so.
+func (h *Handler) handleStopAdminJob(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if h.auth == nil || !h.auth.IsEnabled() {
+		http.NotFound(w, r)
+		return
+	}
+	user, session := auth.GetCurrentUser(ctx), auth.GetCurrentSession(ctx)
+	if user == nil || session == nil {
+		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
+		return
+	}
+	job, ok := h.jobs.get(r.PathValue("id"))
+	if !ok || job.State != models.AdminJobRunning || !job.CanStop {
+		h.setAdminFlashError(w, i18n.T(ctx, "admin.jobs.not_running"))
+		http.Redirect(w, r, views.AdminJobsPath, http.StatusSeeOther)
+		return
+	}
+	switch err := h.auth.RecordJobStopped(ctx, user.ID, session.ID, job.Kind, job.ForUserID, job.ForUsername); {
+	case err == nil:
+	case errors.Is(err, auth.ErrAdministratorRequired):
+		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
+		return
+	default:
+		log.Printf("jobs: record stopping job %s: %v", job.ID, err)
+		h.setAdminFlashError(w, i18n.T(ctx, "admin.jobs.stop_failed"))
+		http.Redirect(w, r, views.AdminJobsPath, http.StatusSeeOther)
+		return
+	}
+	if _, stopped := h.jobs.requestStop(job.ID); stopped {
+		h.setAdminFlashSuccess(w, i18n.T(ctx, "admin.jobs.stopping", "job", views.AdminJobKindName(ctx, job.Kind)))
+	} else {
+		h.setAdminFlashError(w, i18n.T(ctx, "admin.jobs.not_running"))
+	}
+	http.Redirect(w, r, views.AdminJobsPath, http.StatusSeeOther)
+}

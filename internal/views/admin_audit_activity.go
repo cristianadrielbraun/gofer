@@ -83,6 +83,13 @@ func adminAuditSentence(ctx context.Context, record audit.Record) string {
 	case "user.session_signed_out":
 		agent, _ := record.Metadata["user_agent"].(string)
 		args = append(args, "client", ClientLabel(ctx, agent))
+	case "job.stopped":
+		// A job for one person names them; one for everyone doesn't.
+		job, _ := record.Metadata["job"].(string)
+		if record.Target.ID != "" {
+			return i18n.T(ctx, key+"_person", "target", target, "job", AdminJobKindName(ctx, job))
+		}
+		return i18n.T(ctx, key, "job", AdminJobKindName(ctx, job))
 	case "user.list_exported":
 		count, _ := adminAuditCount(record.Metadata["count"])
 		return i18n.N(ctx, key, count, "count", i18n.Number(ctx, count))
