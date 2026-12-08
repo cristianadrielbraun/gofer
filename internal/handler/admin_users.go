@@ -784,6 +784,16 @@ func (h *Handler) renderAdminUsersPage(w http.ResponseWriter, r *http.Request, s
 	state.data.InvitationForm = form
 	state.data.Invitation = invitation
 	state.data.CredentialReset = reset
+	// A finished background change's result, for whoever started it,
+	// opens with the page; the strip above the list stops offering it.
+	if id := r.URL.Query().Get("bulk-job"); r.Method == http.MethodGet && id != "" {
+		if user := auth.GetCurrentUser(r.Context()); user != nil {
+			if result, found := h.jobs.bulkResult(id, user.ID); found {
+				state.data.Bulk = &result
+				state.data.BulkJobs = h.adminUsersBulkJobsData(r.Context(), user.ID, state.data.BulkJobs.ListPath)
+			}
+		}
+	}
 	// A refused change comes back to its own dialog once the session verifies.
 	returnTo := adminUsersPath
 	if r.Method == http.MethodGet && r.URL.Query().Get("verification_required") == "1" {
@@ -945,6 +955,7 @@ func (h *Handler) loadAdminUserList(w http.ResponseWriter, r *http.Request, quer
 	if h.auth.IsEnabled() {
 		state.data.BulkActions = adminUsersBulkActionNames(ctx)
 		state.data.BulkLimit = admin.MaxBulkPeople
+		state.data.BulkJobs = h.adminUsersBulkJobsData(ctx, currentUser.ID, query.Path(max(query.Page, 1)))
 		state.data.Exportable = views.AdminCan(ctx, authz.UsersExport)
 	}
 	offset := (pageNumber - 1) * size

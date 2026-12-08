@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/admin"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -324,5 +325,80 @@ func TestAdminJobsListAndStopPeoplesMailJobs(t *testing.T) {
 		if _, stopped, _ := f.h.stopAdminMailJob(unknown, func(models.AdminJob) error { return nil }); stopped {
 			t.Errorf("stopped %q", unknown)
 		}
+	}
+}
+
+// A change to many people in the background is one at a time for each
+// administrator; only whoever started it sees what it did, or stops it
+// from the Users page, and once they've seen the result it leaves their
+// strip.
+func TestAdminJobsKeepBulkChangesForWhoStartedThem(t *testing.T) {
+	jobs := newAdminJobs(nil)
+	stops := 0
+	id, started := jobs.startBulk("disable", "ada", "ada.example", 300, func() { stops++ })
+	if !started {
+		t.Fatal("the first change didn't start")
+	}
+	if _, again := jobs.startBulk("enable", "ada", "ada.example", 300, func() {}); again {
+		t.Error("a second change started while the first runs")
+	}
+	if other, ok := jobs.startBulk("enable", "bo", "bo.example", 300, nil); !ok {
+		t.Error("another administrator's change was refused")
+	} else {
+		jobs.finish(other, models.AdminJobDone, "")
+	}
+	if strip := jobs.bulkJobsBy("ada"); len(strip) != 1 || strip[0].Job.ID != id || strip[0].Job.Action != "disable" || strip[0].Job.Total != 300 {
+		t.Fatalf("ada's strip = %+v", strip)
+	}
+
+	db, err := storage.New(t.TempDir() + "/gofer.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	h := &Handler{db: db, auth: auth.NewManager(&auth.Config{Enabled: true}, db, auth.Dependencies{}), jobs: jobs}
+	stop := func(user string) int {
+		r := httptest.NewRequest(http.MethodPost, views.AdminUsersBulkJobStopPath(id), strings.NewReader("list=%2Fadmin%2Fusers%3Fq%3Dcrowd"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.SetPathValue("id", id)
+		r = r.WithContext(auth.ContextWithUser(r.Context(), &auth.User{ID: user}))
+		w := httptest.NewRecorder()
+		h.handleStopAdminUsersBulkJob(w, r)
+		if w.Code == http.StatusSeeOther && w.Header().Get("Location") != "/admin/users?q=crowd" {
+			t.Errorf("stopping went to %q", w.Header().Get("Location"))
+		}
+		return w.Code
+	}
+	if code := stop("bo"); code != http.StatusNotFound || stops != 0 {
+		t.Fatalf("someone else stopped ada's change: %d, %d stops", code, stops)
+	}
+	if code := stop("ada"); code != http.StatusSeeOther || stops != 1 {
+		t.Fatalf("ada stopping her change = %d, %d stops", code, stops)
+	}
+
+	result := views.AdminUsersBulkData{Action: "disable", Done: true, Change: []views.AdminUsersBulkPerson{{ID: "crowd-1"}}, LeftOut: []views.AdminUsersBulkPerson{{ID: "crowd-2", Reason: "stopped"}}}
+	jobs.finishBulk(id, models.AdminJobStopped, "", &result)
+	if strip := jobs.bulkJobsBy("ada"); len(strip) != 1 || strip[0].Changed != 1 || strip[0].LeftOut != 1 || strip[0].Job.State != models.AdminJobStopped {
+		t.Fatalf("ada's finished strip = %+v", strip)
+	}
+	if _, ok := jobs.bulkResult(id, "bo"); ok {
+		t.Error("someone else saw what ada's change did")
+	}
+	if got, ok := jobs.bulkResult(id, "ada"); !ok || len(got.Change) != 1 {
+		t.Fatalf("ada's result = %+v, %t", got, ok)
+	}
+	if strip := jobs.bulkJobsBy("ada"); len(strip) != 0 {
+		t.Errorf("the strip kept a result ada saw: %+v", strip)
+	}
+	if _, again := jobs.startBulk("enable", "ada", "ada.example", 300, nil); !again {
+		t.Error("ada can't start another change after hers finished")
+	}
+}
+
+func TestAdminUsersBulkJobState(t *testing.T) {
+	stopped := &admin.BulkResult{Outcomes: []admin.BulkOutcome{{Changed: true}, {Reason: admin.ReasonStopped}}}
+	finished := &admin.BulkResult{Outcomes: []admin.BulkOutcome{{Changed: true}, {Reason: admin.ReasonUnchanged}}}
+	if adminUsersBulkJobState(stopped) != models.AdminJobStopped || adminUsersBulkJobState(finished) != models.AdminJobDone {
+		t.Error("a background change's end is named wrong")
 	}
 }

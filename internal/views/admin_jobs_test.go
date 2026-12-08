@@ -110,3 +110,33 @@ func TestMailJobsStoppedByAdministrator(t *testing.T) {
 		t.Errorf("transfer canceled by its owner = %q", got)
 	}
 }
+
+// The strip above the Users list asks for itself again only while a
+// change runs, and offers Stop on a running change and the result on a
+// finished one. The Jobs page names a change by what it does.
+func TestAdminUsersBulkJobsStrip(t *testing.T) {
+	running := models.AdminJob{ID: "7", Kind: models.AdminJobBulkChange, Action: "disable", State: models.AdminJobRunning, Done: 40, Total: 300, CanStop: true}
+	finished := models.AdminJob{ID: "6", Kind: models.AdminJobBulkChange, Action: "sign-out", State: models.AdminJobDone, Total: 250}
+	render := func(data AdminUsersBulkJobsData) string {
+		return renderForTest(t, func(out *bytes.Buffer) error { return AdminUsersBulkJobs(data).Render(context.Background(), out) })
+	}
+	html := render(AdminUsersBulkJobsData{
+		Jobs:     []AdminUsersBulkJob{{Job: running}, {Job: finished, Changed: 240, LeftOut: 10}},
+		ListPath: "/admin/users?q=crowd", StopTokens: map[string]string{"7": "token-7"},
+	})
+	for _, want := range []string{`hx-get="/admin/users/bulk/jobs?list=%2Fadmin%2Fusers%3Fq%3Dcrowd"`, `hx-trigger="every 2s"`, "Disable: 300 people", "40 of 300 processed",
+		`data-admin-users-bulk-job-stop="7"`, "Sign out everywhere: 250 people", "Changed: 240 · Left out: 10", `href="/admin/users?bulk-job=6"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("the strip is missing %s", want)
+		}
+	}
+	if done := render(AdminUsersBulkJobsData{Jobs: []AdminUsersBulkJob{{Job: finished}}}); strings.Contains(done, "hx-trigger") {
+		t.Error("the strip keeps asking for itself with nothing running")
+	}
+	jobs := renderForTest(t, func(out *bytes.Buffer) error {
+		return AdminJobsList(AdminJobsData{Jobs: []models.AdminJob{running}}).Render(context.Background(), out)
+	})
+	if !strings.Contains(jobs, "Change to many people: Disable: 300 people") {
+		t.Error("the Jobs page doesn't say what the change does")
+	}
+}

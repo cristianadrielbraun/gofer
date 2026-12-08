@@ -234,7 +234,6 @@
     if (count) count.textContent = goferTn("js.admin.users.selected", all ? parseInt(bar.getAttribute("data-matching"), 10) || checked : checked)
     show(bar.querySelector("[data-admin-users-bulk-select-matching]"), whole && !all)
     show(bar.querySelector("[data-admin-users-bulk-all-note]"), all)
-    show(bar.querySelector("[data-admin-users-bulk-limit-note]"), whole)
     bar.querySelectorAll("[data-admin-users-bulk-all] input").forEach(function (input) { input.disabled = !all })
   }
 

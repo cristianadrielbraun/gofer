@@ -10,6 +10,8 @@ const (
 	AdminJobMailExport   = "mail-export"
 	AdminJobMailImport   = "mail-import"
 	AdminJobMailTransfer = "mail-transfer"
+	// A change to many people from the Users page, too many for one step.
+	AdminJobBulkChange = "bulk-change"
 )
 
 // States of a job on the Jobs page. Running, stopping and paused jobs are
@@ -40,6 +42,11 @@ type AdminJob struct {
 	StartedAt   time.Time `json:"started_at"`
 	FinishedAt  time.Time `json:"finished_at,omitzero"`
 	CanStop     bool      `json:"can_stop"`
+	// Action is the change a bulk change makes, such as "disable".
+	Action string `json:"action,omitempty"`
+	// StartedByID is the administrator who started a bulk change, who
+	// alone sees its result.
+	StartedByID string `json:"-"`
 }
 
 // Running reports whether the job is not finished yet: running, stopping

@@ -102,7 +102,7 @@ templ adminJobRow(job models.AdminJob, stopToken string) {
 	<li class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between" data-admin-job={ job.ID } data-admin-job-state={ job.State }>
 		<div class="min-w-0 flex-1">
 			<div class="flex flex-wrap items-center gap-2">
-				<span class="text-sm font-medium text-foreground">{ AdminJobKindName(ctx, job.Kind) }</span>
+				<span class="text-sm font-medium text-foreground">{ adminJobTitle(ctx, job) }</span>
 				@adminBadge(adminJobTone(job.State)) {
 					{ adminJobStateName(ctx, job.State) }
 				}
@@ -182,8 +182,19 @@ func AdminJobKindName(ctx context.Context, kind string) string {
 		return i18n.T(ctx, "admin.jobs.kind.mail_import")
 	case models.AdminJobMailTransfer:
 		return i18n.T(ctx, "admin.jobs.kind.mail_transfer")
+	case models.AdminJobBulkChange:
+		return i18n.T(ctx, "admin.jobs.kind.bulk_change")
 	}
 	return kind
+}
+
+// adminJobTitle names a job on its row: its kind, and for a change to many
+// people, the change and how many.
+func adminJobTitle(ctx context.Context, job models.AdminJob) string {
+	if job.Kind == models.AdminJobBulkChange {
+		return AdminJobKindName(ctx, job.Kind) + ": " + adminUsersBulkJobTitle(ctx, job)
+	}
+	return AdminJobKindName(ctx, job.Kind)
 }
 
 // adminJobStopDetail says what stopping a kind of job leaves behind.
@@ -199,6 +210,8 @@ func adminJobStopDetail(ctx context.Context, kind string) string {
 		return i18n.T(ctx, "admin.jobs.stop_detail.mail_import")
 	case models.AdminJobMailTransfer:
 		return i18n.T(ctx, "admin.jobs.stop_detail.mail_transfer")
+	case models.AdminJobBulkChange:
+		return i18n.T(ctx, "admin.jobs.stop_detail.bulk_change")
 	}
 	return i18n.T(ctx, "admin.jobs.stop_detail.other")
 }

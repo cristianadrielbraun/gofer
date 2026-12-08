@@ -114,6 +114,9 @@ type AdminUsersData struct {
 	BulkActions []string
 	BulkLimit   int
 	Bulk        *AdminUsersBulkData
+	// BulkJobs are the administrator's changes to many people that run in
+	// the background, shown above the list.
+	BulkJobs AdminUsersBulkJobsData
 	// Exportable shows the button that downloads the list as CSV.
 	Exportable bool
 	// Groups are every group, for the group filter; Grouped shows the
@@ -469,6 +472,7 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 					@adminStatCard(i18n.T(ctx, "admin.users.stat.pending"), data.Pending)
 					@adminStatCard(i18n.T(ctx, "admin.users.stat.disabled"), data.Disabled)
 				</div>
+				@AdminUsersBulkJobs(data.BulkJobs)
 				@adminSection(adminSectionProps{ID: "admin-users-heading", Title: i18n.T(ctx, "admin.users.heading"), Aside: adminSectionNote(i18n.T(ctx, "admin.users.heading_detail"))}) {
 					@adminUsersFilters(data.Query, data.Groups)
 					<div id="admin-users-results" data-admin-users-results>

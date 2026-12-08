@@ -152,6 +152,10 @@ func (h *Handler) registerConsoleRoutes(adminRoute adminRouteFunc) {
 		adminRoute("GET "+adminUsersBulkPath(action), action.Permission(), h.handleAdminUsersBulkDialog(action))
 		adminRoute("POST "+adminUsersBulkPath(action), action.Permission(), h.handleAdminUsersBulk(action))
 	}
+	// An administrator's own changes to many people that run in the
+	// background; only they see and stop them here.
+	adminRoute("GET "+views.AdminUsersBulkJobsPath, authz.UsersRead, h.handleAdminUsersBulkJobs)
+	adminRoute("POST "+views.AdminUsersBulkJobsPath+"/{id}/stop", authz.UsersRead, h.handleStopAdminUsersBulkJob)
 	adminRoute("GET /admin/security", authz.SecurityRead, h.handleAdminSecurity)
 	adminRoute("GET "+views.AdminSecurityOverviewPath, authz.SecurityRead, h.handleAdminSecurityOverview)
 	adminRoute("GET "+views.AdminSignInPath, authz.SecurityRead, h.handleAdminSignIn)

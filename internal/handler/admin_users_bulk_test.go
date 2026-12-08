@@ -17,6 +17,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 // addBulkPeople adds webmail users by ID, each with status.
@@ -128,25 +129,77 @@ func TestAdminUsersBulkDialogSaysWhomTheChangeLeavesOut(t *testing.T) {
 	}
 }
 
-func TestAdminUsersBulkDialogRefusesMoreThanOneChangeTakes(t *testing.T) {
+// A change to everyone a list matches, more people than one step takes,
+// runs in the background: the dialog counts whom it would change, the
+// change goes on after the request, and its result waits on the Users
+// page for whoever started it.
+func TestAdminUsersBulkRunsPastOneStepInTheBackground(t *testing.T) {
 	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
 	ids := make([]string, 201)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("crowd-%03d", i)
 	}
 	addBulkPeople(t, db, "active", ids...)
-	if tooMany := bulkDialog(t, stack, sessionCookie, "/admin/users/bulk/disable?all=1&q=crowd"); !strings.Contains(tooMany, "Too many people") ||
-		!strings.Contains(tooMany, "up to 200 people") || strings.Contains(tooMany, "<form") {
-		t.Fatalf("too many matching = %q", tooMany)
-	}
-	// The list knows: selecting everyone isn't offered past the limit.
+	addBulkPeople(t, db, "disabled", "crowd-off-1", "crowd-off-2")
+
+	// The list offers everyone matching, however many.
 	page := getSecuritySettingsPath(t, stack, "/admin/users?q=crowd", sessionCookie).Body.String()
-	if strings.Contains(page, "data-admin-users-bulk-select-matching") || !strings.Contains(page, "data-admin-users-bulk-limit-note") {
-		t.Fatal("the list offered to select more people than a change takes")
-	}
-	narrowed := getSecuritySettingsPath(t, stack, "/admin/users?q=crowd-1", sessionCookie).Body.String()
-	if !strings.Contains(narrowed, "Select all 100 matching") {
+	if !strings.Contains(page, "Select all 203 matching") {
 		t.Fatal("the list didn't offer everyone matching")
+	}
+	path := "/admin/users/bulk/disable"
+	dialog := bulkDialog(t, stack, sessionCookie, path+"?all=1&q=crowd&list=%2Fadmin%2Fusers%3Fq%3Dcrowd")
+	for _, want := range []string{"data-admin-users-bulk-background", "Disable 201 people?", "Already disabled", `name="all" value="1"`, `name="q" value="crowd"`} {
+		if !strings.Contains(dialog, want) {
+			t.Errorf("the background change's dialog is missing %s", want)
+		}
+	}
+	if strings.Contains(dialog, `name="user"`) || strings.Contains(dialog, "crowd-007") {
+		t.Error("the background change's dialog names people one by one")
+	}
+	// Changes to a group's members still take one step's worth.
+	if group := bulkDialog(t, stack, sessionCookie, "/admin/users/bulk/add-to-group?all=1&q=crowd"); !strings.Contains(group, "Too many people") {
+		t.Error("a group change past one step was offered")
+	}
+
+	form := url.Values{"all": {"1"}, "q": {"crowd"}, "list": {"/admin/users?q=crowd"}, auth.CSRFFormFieldName: {csrfProofFromForm(t, dialog, path)}}
+	response := postSecuritySettings(t, stack, path, form, sessionCookie)
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/admin/users?q=crowd" {
+		t.Fatalf("start the background change = %d %q", response.Code, response.Header().Get("Location"))
+	}
+	strip := ""
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		strip = getSecuritySettingsPath(t, stack, "/admin/users/bulk/jobs?list=%2Fadmin%2Fusers%3Fq%3Dcrowd", sessionCookie).Body.String()
+		if !strings.Contains(strip, "hx-trigger") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the background change didn't finish: %q", strip)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var disabled int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM users WHERE id LIKE 'crowd-%' AND status = 'disabled'`).Scan(&disabled); err != nil || disabled != 203 {
+		t.Fatalf("disabled = %d, %v; strip %q", disabled, err, strip)
+	}
+	if !strings.Contains(strip, "Changed: 201 · Left out: 2") || !strings.Contains(strip, "data-admin-users-bulk-job-result") {
+		t.Fatalf("finished strip = %q", strip)
+	}
+	if listed := getSecuritySettingsPath(t, stack, "/admin/users?q=crowd", sessionCookie).Body.String(); !strings.Contains(listed, "data-admin-users-bulk-job-result") {
+		t.Error("the Users page doesn't show the finished change above the list")
+	}
+	jobID := strip[strings.Index(strip, `data-admin-users-bulk-job="`)+len(`data-admin-users-bulk-job="`):]
+	jobID = jobID[:strings.Index(jobID, `"`)]
+	result := getSecuritySettingsPath(t, stack, views.AdminUsersBulkJobResultPath(jobID), sessionCookie).Body.String()
+	if !strings.Contains(result, "Disabled 201 people") || !strings.Contains(result, "crowd-200") {
+		t.Fatal("the Users page didn't open what the change did")
+	}
+	// Once seen, the strip lets it go.
+	if after := getSecuritySettingsPath(t, stack, "/admin/users?q=crowd", sessionCookie).Body.String(); strings.Contains(after, "data-admin-users-bulk-job=") {
+		t.Error("the strip still offers a result that was opened")
+	}
+	if stop := postSecuritySettings(t, stack, views.AdminUsersBulkJobStopPath("999"), url.Values{}, sessionCookie); stop.Code == http.StatusSeeOther {
+		t.Error("an unknown background change was stopped")
 	}
 }
 

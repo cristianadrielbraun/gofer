@@ -306,9 +306,9 @@ func adminJobRow(job models.AdminJob, stopToken string) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var10 string
-		templ_7745c5c3_Var10, templ_7745c5c3_Err = templ.JoinStringErrs(AdminJobKindName(ctx, job.Kind))
+		templ_7745c5c3_Var10, templ_7745c5c3_Err = templ.JoinStringErrs(adminJobTitle(ctx, job))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/admin_jobs.templ`, Line: 105, Col: 87}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/admin_jobs.templ`, Line: 105, Col: 79}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var10))
 		if templ_7745c5c3_Err != nil {
@@ -826,8 +826,19 @@ func AdminJobKindName(ctx context.Context, kind string) string {
 		return i18n.T(ctx, "admin.jobs.kind.mail_import")
 	case models.AdminJobMailTransfer:
 		return i18n.T(ctx, "admin.jobs.kind.mail_transfer")
+	case models.AdminJobBulkChange:
+		return i18n.T(ctx, "admin.jobs.kind.bulk_change")
 	}
 	return kind
+}
+
+// adminJobTitle names a job on its row: its kind, and for a change to many
+// people, the change and how many.
+func adminJobTitle(ctx context.Context, job models.AdminJob) string {
+	if job.Kind == models.AdminJobBulkChange {
+		return AdminJobKindName(ctx, job.Kind) + ": " + adminUsersBulkJobTitle(ctx, job)
+	}
+	return AdminJobKindName(ctx, job.Kind)
 }
 
 // adminJobStopDetail says what stopping a kind of job leaves behind.
@@ -843,6 +854,8 @@ func adminJobStopDetail(ctx context.Context, kind string) string {
 		return i18n.T(ctx, "admin.jobs.stop_detail.mail_import")
 	case models.AdminJobMailTransfer:
 		return i18n.T(ctx, "admin.jobs.stop_detail.mail_transfer")
+	case models.AdminJobBulkChange:
+		return i18n.T(ctx, "admin.jobs.stop_detail.bulk_change")
 	}
 	return i18n.T(ctx, "admin.jobs.stop_detail.other")
 }

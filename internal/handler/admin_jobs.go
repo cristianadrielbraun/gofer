@@ -41,6 +41,10 @@ type adminJobEntry struct {
 	// quiet jobs leave the list when they finish without a problem, so
 	// work Gofer repeats on a schedule doesn't fill it.
 	quiet bool
+	// bulk is what a finished bulk change did, for whoever started it;
+	// seen says they opened it, so the Users page stops offering it.
+	bulk *views.AdminUsersBulkData
+	seen bool
 }
 
 func newAdminJobs(publish func(models.AdminJob)) *adminJobs {
@@ -64,18 +68,36 @@ func (j *adminJobs) start(kind, forUserID, forUsername, startedBy string, stop f
 	if j == nil {
 		return ""
 	}
+	return j.add(models.AdminJob{Kind: kind, ForUserID: forUserID, ForUsername: forUsername, StartedBy: startedBy}, stop, quiet)
+}
+
+// startBulk lists a new bulk change to total people that the administrator
+// with startedByID started, unless one of theirs is still running: then
+// it reports false. stop ends the change.
+func (j *adminJobs) startBulk(action, startedByID, startedBy string, total int, stop func()) (string, bool) {
+	if j == nil {
+		return "", false
+	}
+	j.mu.Lock()
+	for _, entry := range j.jobs {
+		if entry.job.Kind == models.AdminJobBulkChange && entry.job.StartedByID == startedByID && entry.job.Running() {
+			j.mu.Unlock()
+			return "", false
+		}
+	}
+	j.mu.Unlock()
+	job := models.AdminJob{Kind: models.AdminJobBulkChange, StartedBy: startedBy, StartedByID: startedByID, Action: action, Total: total}
+	return j.add(job, stop, false), true
+}
+
+// add lists job as running, under a new id.
+func (j *adminJobs) add(job models.AdminJob, stop func(), quiet bool) string {
 	j.mu.Lock()
 	j.next++
-	entry := &adminJobEntry{
-		job: models.AdminJob{
-			ID: strconv.FormatInt(j.next, 10), Kind: kind, ForUserID: forUserID, ForUsername: forUsername, StartedBy: startedBy,
-			State: models.AdminJobRunning, StartedAt: j.now().UTC(), CanStop: stop != nil,
-		},
-		stop: stop, quiet: quiet,
-	}
+	job.ID, job.State, job.StartedAt, job.CanStop = strconv.FormatInt(j.next, 10), models.AdminJobRunning, j.now().UTC(), stop != nil
+	entry := &adminJobEntry{job: job, stop: stop, quiet: quiet}
 	j.jobs = append(j.jobs, entry)
 	j.prune()
-	job := entry.job
 	j.mu.Unlock()
 	j.send(job)
 	return job.ID
@@ -95,6 +117,12 @@ func (j *adminJobs) progress(id string, done, total int) {
 // finish ends a job: state is done, stopped or failed, and errText says
 // why it failed.
 func (j *adminJobs) finish(id, state, errText string) {
+	j.finishBulk(id, state, errText, nil)
+}
+
+// finishBulk ends a bulk change as finish does, keeping what it did for
+// whoever started it.
+func (j *adminJobs) finishBulk(id, state, errText string, result *views.AdminUsersBulkData) {
 	if j == nil || id == "" {
 		return
 	}
@@ -105,6 +133,7 @@ func (j *adminJobs) finish(id, state, errText string) {
 		return
 	}
 	entry := j.jobs[index]
+	entry.bulk = result
 	entry.job.State, entry.job.Error, entry.job.FinishedAt, entry.job.CanStop = state, errText, j.now().UTC(), false
 	entry.stop = nil
 	job := entry.job
@@ -166,6 +195,52 @@ func (j *adminJobs) get(id string) (models.AdminJob, bool) {
 		return j.jobs[index].job, true
 	}
 	return models.AdminJob{}, false
+}
+
+// bulkJobsBy returns the bulk changes the administrator with userID
+// started that the Users page still shows them: those running, and those
+// finished whose result they haven't opened, with what those did. Newest
+// first.
+func (j *adminJobs) bulkJobsBy(userID string) []views.AdminUsersBulkJob {
+	if j == nil {
+		return nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.prune()
+	var jobs []views.AdminUsersBulkJob
+	for index := len(j.jobs) - 1; index >= 0; index-- {
+		entry := j.jobs[index]
+		if entry.job.Kind != models.AdminJobBulkChange || entry.job.StartedByID != userID || (!entry.job.Running() && entry.seen) {
+			continue
+		}
+		item := views.AdminUsersBulkJob{Job: entry.job}
+		if entry.bulk != nil {
+			item.Changed, item.LeftOut = len(entry.bulk.Change), len(entry.bulk.LeftOut)
+		}
+		jobs = append(jobs, item)
+	}
+	return jobs
+}
+
+// bulkResult returns what the finished bulk change with id did, when the
+// administrator with userID started it, and notes that they've seen it.
+func (j *adminJobs) bulkResult(id, userID string) (views.AdminUsersBulkData, bool) {
+	if j == nil {
+		return views.AdminUsersBulkData{}, false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	index := j.index(id)
+	if index < 0 {
+		return views.AdminUsersBulkData{}, false
+	}
+	entry := j.jobs[index]
+	if entry.job.Kind != models.AdminJobBulkChange || entry.job.StartedByID != userID || entry.bulk == nil {
+		return views.AdminUsersBulkData{}, false
+	}
+	entry.seen = true
+	return *entry.bulk, true
 }
 
 // list returns the running jobs and those finished in the last day, newest
