@@ -12,6 +12,10 @@ const (
 	AdminJobMailTransfer = "mail-transfer"
 	// A change to many people from the Users page, too many for one step.
 	AdminJobBulkChange = "bulk-change"
+	// Checks Gofer runs on its own: everyone's mail and storage for the
+	// Users list, and which mailboxes the allowed mail lists refuse.
+	AdminJobHealthCheck  = "health-check"
+	AdminJobRefusalCheck = "refusal-check"
 )
 
 // States of a job on the Jobs page. Running, stopping and paused jobs are

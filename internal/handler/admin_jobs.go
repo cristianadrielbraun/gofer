@@ -144,6 +144,19 @@ func (j *adminJobs) finishBulk(id, state, errText string, result *views.AdminUse
 	j.send(job)
 }
 
+// finishBackground ends a check Gofer runs on its own: done, or failed
+// with err, or stopped when Gofer is shutting down (ctx ended).
+func (j *adminJobs) finishBackground(ctx context.Context, id string, err error) {
+	switch {
+	case err == nil:
+		j.finish(id, models.AdminJobDone, "")
+	case ctx.Err() != nil:
+		j.finish(id, models.AdminJobStopped, "")
+	default:
+		j.finish(id, models.AdminJobFailed, err.Error())
+	}
+}
+
 // stopping marks a running job as stopping when it was stopped from its
 // own page rather than from the Jobs page.
 func (j *adminJobs) stopping(id string) {

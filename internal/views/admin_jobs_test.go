@@ -140,3 +140,13 @@ func TestAdminUsersBulkJobsStrip(t *testing.T) {
 		t.Error("the Jobs page doesn't say what the change does")
 	}
 }
+
+func TestAdminJobKindNamesGofersOwnChecks(t *testing.T) {
+	ctx := context.Background()
+	if got := AdminJobKindName(ctx, models.AdminJobHealthCheck); got != "Mail and storage check" {
+		t.Errorf("health check = %q", got)
+	}
+	if got := AdminJobKindName(ctx, models.AdminJobRefusalCheck); got != "Allowed mail servers check" {
+		t.Errorf("refusal check = %q", got)
+	}
+}

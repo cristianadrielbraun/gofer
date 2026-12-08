@@ -184,6 +184,10 @@ func AdminJobKindName(ctx context.Context, kind string) string {
 		return i18n.T(ctx, "admin.jobs.kind.mail_transfer")
 	case models.AdminJobBulkChange:
 		return i18n.T(ctx, "admin.jobs.kind.bulk_change")
+	case models.AdminJobHealthCheck:
+		return i18n.T(ctx, "admin.jobs.kind.health_check")
+	case models.AdminJobRefusalCheck:
+		return i18n.T(ctx, "admin.jobs.kind.refusal_check")
 	}
 	return kind
 }

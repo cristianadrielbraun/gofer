@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -44,8 +45,15 @@ func TestMailRefusalsFollowEveryChangeToTheRules(t *testing.T) {
 	alice, bob := f.accounts["alice"].ID, f.accounts["bob"].ID
 	ctx := davTestContext(t)
 	actor, session := "administrator", f.session.ID
+	// The check shows on the Jobs page while it reads everyone's
+	// mailboxes, and leaves it when it finishes cleanly.
+	var published []models.AdminJob
+	f.admin.jobs = newAdminJobs(func(job models.AdminJob) { published = append(published, job) })
 
 	check(nil, nil)
+	if len(published) != 0 {
+		t.Fatalf("a check that read nobody's mailboxes was listed: %+v", published)
+	}
 	// The Default policy limits servers: Bob's mailbox is outside them.
 	// Alice's contacts come from a CardDAV server on 127.0.0.1.
 	for _, server := range []string{"*.example.com", "127.0.0.1"} {
@@ -54,6 +62,17 @@ func TestMailRefusalsFollowEveryChangeToTheRules(t *testing.T) {
 		}
 	}
 	check([]string{bob}, nil)
+	people, err := f.system.ListAdminWebmailUsers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(published) < 2 || published[0].Kind != models.AdminJobRefusalCheck || published[0].State != models.AdminJobRunning ||
+		published[len(published)-1].State != models.AdminJobDone || published[len(published)-1].Done != len(people) || published[len(published)-1].Total != len(people) {
+		t.Fatalf("the check's job = %+v", published)
+	}
+	if listed := f.admin.jobs.list(); len(listed) != 0 {
+		t.Fatalf("a clean check stayed listed: %+v", listed)
+	}
 	check(nil, nil)
 
 	// A policy for a group of Alice's limits her to another server; leaving
