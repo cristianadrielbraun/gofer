@@ -469,8 +469,9 @@ func (m *Manager) changeGroupMembersTx(ctx context.Context, tx *sql.Tx, actorUse
 }
 
 // changeGroups runs change in a transaction once the actor has permission
-// from a recently verified session: groups.manage to create, rename and
-// delete groups, groups.members to change who is in them.
+// from a recently verified session, or an API token: groups.manage to
+// create, rename and delete groups, groups.members to change who is in
+// them.
 func (m *Manager) changeGroups(
 	ctx context.Context, permission authz.Permission, actorUserID, actorSessionID string,
 	change func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error,
@@ -480,7 +481,7 @@ func (m *Manager) changeGroups(
 	if actorUserID == "" {
 		return ErrAdministratorRequired
 	}
-	if actorSessionID == "" {
+	if !hasSessionOrToken(ctx, actorSessionID) {
 		return ErrRecentStepUpRequired
 	}
 	now := m.clock.Now().UTC()

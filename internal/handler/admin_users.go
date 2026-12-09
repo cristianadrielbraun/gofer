@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -247,7 +248,8 @@ func (h *Handler) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, destination, http.StatusFound)
 		return
 	}
-	h.renderAdminUsersPage(w, r, http.StatusOK, adminUsersQueryFrom(r.URL.Query()), views.AdminUserInvitationFormData{}, nil, nil, "")
+	result, _ := h.takeAdminResult(w, r)
+	h.renderAdminUsersPage(w, r, http.StatusOK, adminUsersQueryFrom(r.URL.Query()), views.AdminUserInvitationFormData{}, result.invitation, result.reset, "")
 }
 
 // adminUsersOldDialogAddress is the new address for /admin/users?reset_user=
@@ -439,12 +441,23 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 		return
 	}
 	// An administrator joins the Administrators page, where the invitation
-	// shows.
+	// shows; anyone else, the list it was made from.
+	target := adminUsersPath
 	if form.Administrator {
-		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, result: h.adminInvitationResult(invitation, false)})
-		return
+		target = views.AdminAdministratorsPath
+	} else if list := adminUsersListFrom(r.PostFormValue("list")); strings.HasPrefix(list, adminUsersPath+"?") {
+		target = list
 	}
-	h.renderAdminUsers(w, r, http.StatusCreated, views.AdminUserInvitationFormData{}, h.adminInvitationResult(invitation, false), "")
+	h.revealAdminResult(w, r, actor.SessionID, target, h.adminInvitationResult(invitation, false), nil)
+}
+
+// adminResultTarget is where a change made from list shows its result: the
+// list or person's page it came from, or the Users list.
+func adminResultTarget(list string) string {
+	if target := adminUsersListFrom(list); target != "" {
+		return target
+	}
+	return adminUsersPath
 }
 
 func (h *Handler) handleRevokeAdminUserInvitation(w http.ResponseWriter, r *http.Request) {
@@ -469,17 +482,9 @@ func (h *Handler) handleRotateAdminUserInvitation(w http.ResponseWriter, r *http
 		h.adminUserChangeFailed(w, r, err, adminUserRotateChange, views.AdminUserInvitationFormData{})
 		return
 	}
-	result := h.adminInvitationResult(invitation, true)
-	if adminUsersListFrom(r.PostFormValue("list")) == views.AdminAdministratorsPath {
-		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, result: result})
-		return
-	}
-	// Made from the person's page, the new invitation shows there.
-	if userID, tab, list, ok := adminUserPageFrom(r.PostFormValue("list")); ok {
-		h.renderAdminUserPage(w, r, userID, tab, list, adminUserPageExtras{status: http.StatusCreated, invitation: result})
-		return
-	}
-	h.renderAdminUsers(w, r, http.StatusCreated, views.AdminUserInvitationFormData{}, result, "")
+	// The new invitation shows where it was asked for: the Administrators
+	// page, the person's page, or the list.
+	h.revealAdminResult(w, r, actor.SessionID, adminResultTarget(r.PostFormValue("list")), h.adminInvitationResult(invitation, true), nil)
 }
 
 // adminInvitationResult shows a new invitation once, with where to use it.
@@ -643,16 +648,9 @@ func (h *Handler) handleIssueAdminUserCredentialReset(w http.ResponseWriter, r *
 		Token:         token.Token, ExpiresAt: token.ExpiresAt,
 		Ways: h.adminResetWays(r.Context(), target.ID),
 	}
-	// Issued from the person's page, the token shows there.
-	if userID, tab, list, ok := adminUserPageFrom(r.PostFormValue("list")); ok {
-		h.renderAdminUserPage(w, r, userID, tab, list, adminUserPageExtras{status: http.StatusCreated, credentialReset: result})
-		return
-	}
-	if adminUsersListFrom(r.PostFormValue("list")) == views.AdminAdministratorsPath {
-		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, credentialReset: result})
-		return
-	}
-	h.renderAdminUsersWithCredentialReset(w, r, http.StatusCreated, result, "")
+	// The token shows where it was asked for: the person's page, the
+	// Administrators page, or the list.
+	h.revealAdminResult(w, r, actor.SessionID, adminResultTarget(r.PostFormValue("list")), nil, result)
 }
 
 func (h *Handler) handleDeleteAdminUser(w http.ResponseWriter, r *http.Request) {
@@ -665,32 +663,69 @@ func (h *Handler) handleDeleteAdminUser(w http.ResponseWriter, r *http.Request) 
 		h.renderAdminUsers(w, r, http.StatusBadRequest, views.AdminUserInvitationFormData{}, nil, i18n.T(r.Context(), "auth.admin.users.delete_request_invalid"))
 		return
 	}
+	started, err := h.startUserDeletion(ctx, actor, r.PathValue("userID"), r.PostFormValue("confirmation"))
+	switch {
+	case errors.Is(err, errUserDeletionUnavailable):
+		http.Error(w, i18n.T(r.Context(), "server.error.user_deletion_runtime_unavailable_retry_later"), http.StatusServiceUnavailable)
+	case errors.Is(err, errUserDeletionStopped):
+		http.Error(w, i18n.T(r.Context(), "auth.admin.users.delete_stopped"), http.StatusServiceUnavailable)
+	case err != nil:
+		h.adminUserChangeFailed(w, r, err, adminUserDeleteChange, views.AdminUserInvitationFormData{})
+	case started == userDeletionQueued:
+		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_pending"))
+	case started == userDeletionResumed:
+		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_resumed"))
+	default:
+		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_started"))
+	}
+}
+
+// userDeletionStart is how a deletion got under way.
+type userDeletionStart int
+
+const (
+	userDeletionStarted userDeletionStart = iota
+	// userDeletionResumed: the person was already being deleted, and it
+	// starts again where it stopped.
+	userDeletionResumed
+	// userDeletionQueued: another deletion is running; this one waits.
+	userDeletionQueued
+)
+
+var (
+	// errUserDeletionUnavailable: Gofer can't remove anyone's data right
+	// now, so nothing was changed.
+	errUserDeletionUnavailable = errors.New("user deletion runtime unavailable")
+	// errUserDeletionStopped: the person is marked for deletion, but
+	// removing their data couldn't be started.
+	errUserDeletionStopped = errors.New("user deletion could not start")
+)
+
+// startUserDeletion marks a disabled person for deletion, confirmed by
+// typing their username, and starts removing their mail and data beside
+// the running mail. The console and the admin API both delete this way.
+func (h *Handler) startUserDeletion(ctx context.Context, actor admin.Actor, userID, confirmation string) (userDeletionStart, error) {
 	var owned *userRemovalWorker
 	if h.ownedMailbox != nil {
 		owned = h.removalWorker()
 		if owned == nil || owned.ctx.Err() != nil {
-			http.Error(w, i18n.T(r.Context(), "server.error.user_deletion_runtime_unavailable_retry_later"), http.StatusServiceUnavailable)
-			return
+			return 0, errUserDeletionUnavailable
 		}
 	}
-	result, err := h.adminService().PrepareDeletion(ctx, actor, r.PathValue("userID"), r.PostFormValue("confirmation"))
+	result, err := h.adminService().PrepareDeletion(ctx, actor, userID, confirmation)
 	if err != nil {
-		h.adminUserChangeFailed(w, r, err, adminUserDeleteChange, views.AdminUserInvitationFormData{})
-		return
+		return 0, err
 	}
 	if owned != nil {
 		owned.h.userIMAP.StopUser(result.TargetUserID)
 		err := owned.enqueue(userRemovalJob{owner: result.TargetUserID, actorSession: actor.SessionID})
 		if errors.Is(err, errUserRemovalBusy) {
-			h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_pending"))
-			return
+			return userDeletionQueued, nil
 		}
 		if err != nil {
-			http.Error(w, i18n.T(r.Context(), "auth.admin.users.delete_stopped"), http.StatusServiceUnavailable)
-			return
+			return 0, fmt.Errorf("%w: %v", errUserDeletionStopped, err)
 		}
-		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_started"))
-		return
+		return userDeletionStarted, nil
 	}
 	for _, accountID := range result.AccountIDs {
 		h.closeBodyClient(accountID)
@@ -708,10 +743,9 @@ func (h *Handler) handleDeleteAdminUser(w http.ResponseWriter, r *http.Request) 
 	}(result.TargetUserID, actor.SessionID)
 
 	if result.Resumed {
-		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_resumed"))
-		return
+		return userDeletionResumed, nil
 	}
-	h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_started"))
+	return userDeletionStarted, nil
 }
 
 // redirectAdminUsers returns to the Users page, which shows notice as a
@@ -760,10 +794,6 @@ func redirectAdmin(w http.ResponseWriter, r *http.Request, location string) {
 
 func (h *Handler) renderAdminUsers(w http.ResponseWriter, r *http.Request, status int, form views.AdminUserInvitationFormData, invitation *views.AdminUserInvitationData, pageError string) {
 	h.renderAdminUsersPage(w, r, status, views.AdminUsersQuery{}, form, invitation, nil, pageError)
-}
-
-func (h *Handler) renderAdminUsersWithCredentialReset(w http.ResponseWriter, r *http.Request, status int, reset *views.AdminUserCredentialResetData, pageError string) {
-	h.renderAdminUsersPage(w, r, status, views.AdminUsersQuery{}, views.AdminUserInvitationFormData{}, nil, reset, pageError)
 }
 
 func (h *Handler) renderAdminUsersPage(w http.ResponseWriter, r *http.Request, status int, query views.AdminUsersQuery, form views.AdminUserInvitationFormData, invitation *views.AdminUserInvitationData, reset *views.AdminUserCredentialResetData, pageError string) {
@@ -1027,8 +1057,9 @@ func (h *Handler) writeAdminUsersPage(w http.ResponseWriter, r *http.Request, st
 	}
 	state.data.InvitationCSRFToken = auth.CSRFToken(ctx, http.MethodPost, adminUserInvitationPath)
 	h.renderAdminPage(w, r, status, views.AdminShellPage{
-		Section: views.AdminSectionUsers,
-		Content: views.AdminUsersPage(state.data, verification),
-		Toasts:  adminErrorToasts(pageError),
+		Section:      views.AdminSectionUsers,
+		Content:      views.AdminUsersPage(state.data, verification),
+		Toasts:       adminErrorToasts(pageError),
+		DialogReturn: state.data.Query.Path(max(state.data.Query.Page, 1)),
 	})
 }

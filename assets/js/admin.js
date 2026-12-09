@@ -128,6 +128,21 @@
       if (content && content.getAttribute("data-tui-dialog-initial-open") === "true") window.tui.dialog.open(root)
     })
   })
+
+  // A dialog opened at an address of its own leaves that address in the
+  // bar, so a reload would open it again. Once it closes, the page behind
+  // it gets its own address back, without loading it again. "close" doesn't
+  // bubble, so it's caught on its way down.
+  document.addEventListener("close", function (event) {
+    if (!event.target || event.target.tagName !== "DIALOG") return
+    var main = document.querySelector("[data-admin-dialog-return]")
+    if (!main) return
+    var address = main.getAttribute("data-admin-dialog-return")
+    main.removeAttribute("data-admin-dialog-return")
+    if (!address || address.charAt(0) !== "/" || address.charAt(1) === "/") return
+    if (window.location.pathname + window.location.search === address) return
+    window.history.replaceState(window.history.state, "", address)
+  }, true)
 })();
 
 (function () {

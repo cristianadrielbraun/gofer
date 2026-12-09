@@ -37,6 +37,17 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// The admin API signs requests in with a service account's token,
+		// never a session, so a browser's cookie can't act through it. Without
+		// sign-in there are no administrators, and no API.
+		if path == AdminAPIPath || strings.HasPrefix(path, AdminAPIPath+"/") {
+			if !m.config.Enabled {
+				http.NotFound(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		if !m.config.Enabled {
 			defaultUser := m.GetDefaultUser()
 			ctx := ContextWithUser(r.Context(), defaultUser)
@@ -226,6 +237,9 @@ func isHTMXRequest(r *http.Request) bool {
 // AdminEnrollmentPath is where an invited administrator accepts their
 // invitation, and AdminResetPath where an administrator uses the reset
 // another administrator gave them.
+// AdminAPIPath is where the admin API's version 1 lives.
+const AdminAPIPath = "/api/admin/v1"
+
 const (
 	AdminEnrollmentPath = "/admin/enroll"
 	AdminResetPath      = "/admin/reset"

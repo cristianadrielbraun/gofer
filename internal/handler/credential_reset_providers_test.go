@@ -245,8 +245,8 @@ func TestResetTokensSayWhatTheyCanSetUp(t *testing.T) {
 	if !strings.Contains(body, "The token can set up one way for them to sign in: Google.") || !hasSubmit(body) {
 		t.Fatalf("the dialog with only Google = %q", body)
 	}
-	issued := postSecuritySettings(t, stack, dialogPath, formFields(t, body, `action="`+dialogPath+`"`), sessionCookie)
-	if issued.Code != http.StatusCreated || !strings.Contains(issued.Body.String(), "Use it to set up this way to sign in: Google.") {
+	issued := postAdminResult(t, stack, dialogPath, formFields(t, body, `action="`+dialogPath+`"`), sessionCookie)
+	if issued.Code != http.StatusOK || !strings.Contains(issued.Body.String(), "Use it to set up this way to sign in: Google.") {
 		t.Fatalf("issued = %d %q", issued.Code, issued.Body.String())
 	}
 

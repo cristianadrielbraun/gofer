@@ -170,11 +170,11 @@ func TestAdminUserPageShowsWhatItsChangesIssue(t *testing.T) {
 		!strings.Contains(behind, `name="list" value="`+pagePath+`"`) {
 		t.Fatalf("dialog at its address from the page = %q", behind)
 	}
-	issued := postSecuritySettings(t, stack, resetPath, url.Values{
+	issued := postAdminResult(t, stack, resetPath, url.Values{
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, behind, resetPath)}, "list": {pagePath},
 	}, sessionCookie)
 	body := issued.Body.String()
-	if issued.Code != http.StatusCreated || !strings.Contains(body, "data-admin-user-page") || !strings.Contains(body, "How they sign in") ||
+	if issued.Code != http.StatusOK || !strings.Contains(body, "data-admin-user-page") || !strings.Contains(body, "How they sign in") ||
 		!strings.Contains(body, "/account/redeem") {
 		t.Fatalf("reset token from the page = %d %q", issued.Code, body)
 	}

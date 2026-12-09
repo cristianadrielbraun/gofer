@@ -30,6 +30,17 @@ func (c *Config) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if isAdminAPI(r.URL.Path) {
+			// A browser marks what another site makes it send; scripts send
+			// no such mark. Refused here, those requests can't use up the
+			// API's allowance for wrong tokens from someone's address.
+			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+				requestBlocked(w, r, "httpguard.cross_origin", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		if requiresSameOrigin(r) && !c.isSameOriginRequest(r) {
 			requestBlocked(w, r, "httpguard.cross_origin", http.StatusForbidden)
 			return
@@ -52,6 +63,17 @@ func requestBlocked(w http.ResponseWriter, r *http.Request, key string, status i
 		w.Header().Set("HX-Trigger", asciiJSON(trigger))
 	}
 	http.Error(w, message, status)
+}
+
+// AdminAPIPrefix is where the admin API answers (auth.AdminAPIPath). Its
+// requests sign in with a bearer token and never with the browser's
+// cookies, so another site can't make someone's browser act through it,
+// and scripts send no Origin: the same-origin check would only get in the
+// way. Requests a browser marks as another site's are still refused.
+const AdminAPIPrefix = "/api/admin/v1/"
+
+func isAdminAPI(path string) bool {
+	return strings.HasPrefix(path, AdminAPIPrefix)
 }
 
 func requiresSameOrigin(r *http.Request) bool {

@@ -24,12 +24,12 @@ func TestAdministratorsPageListsAndInvitesAdministrators(t *testing.T) {
 	}
 
 	// Inviting from here comes back here, with the invitation.
-	created := postSecuritySettings(t, stack, adminUserInvitationPath, url.Values{
+	created := postAdminResult(t, stack, adminUserInvitationPath, url.Values{
 		"name": {"Tamsin Brook"}, "username": {"tamsin.brook"}, "role": {"administrator"},
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, body, adminUserInvitationPath)},
 	}, sessionCookie)
 	body = created.Body.String()
-	if created.Code != http.StatusCreated || !strings.Contains(body, "data-admin-administrators") || !strings.Contains(body, "/admin/enroll") ||
+	if created.Code != http.StatusOK || !strings.Contains(body, "data-admin-administrators") || !strings.Contains(body, "/admin/enroll") ||
 		strings.Count(body, "data-admin-administrator>") != 2 {
 		t.Fatalf("invitation from the page = %d %q", created.Code, body)
 	}
@@ -40,13 +40,14 @@ func TestAdministratorsPageListsAndInvitesAdministrators(t *testing.T) {
 		t.Fatalf("no way to replace the pending administrator's invitation: %q", body)
 	}
 	dialog := getSecuritySettingsPath(t, stack, rotate[1]+"?list="+url.QueryEscape(views.AdminAdministratorsPath), sessionCookie).Body.String()
-	if !strings.Contains(dialog, "data-admin-administrators") || !strings.Contains(dialog, `name="list" value="/admin/administrators"`) {
+	if !strings.Contains(dialog, "data-admin-administrators") || !strings.Contains(dialog, `name="list" value="/admin/administrators"`) ||
+		!strings.Contains(dialog, `data-admin-dialog-return="/admin/administrators"`) {
 		t.Fatalf("replace dialog at its address from the page = %q", dialog)
 	}
-	replaced := postSecuritySettings(t, stack, rotate[1], url.Values{
+	replaced := postAdminResult(t, stack, rotate[1], url.Values{
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, dialog, rotate[1])}, "list": {views.AdminAdministratorsPath},
 	}, sessionCookie)
-	if replaced.Code != http.StatusCreated || !strings.Contains(replaced.Body.String(), "data-admin-administrators") ||
+	if replaced.Code != http.StatusOK || !strings.Contains(replaced.Body.String(), "data-admin-administrators") ||
 		!strings.Contains(replaced.Body.String(), "Gofer administrator invitation for tamsin.brook") {
 		t.Fatalf("replaced invitation = %d %q", replaced.Code, replaced.Body.String())
 	}
@@ -88,12 +89,12 @@ func TestAdministratorSignInResetFromTheAdministratorsPage(t *testing.T) {
 	if !strings.Contains(dialog, "data-admin-administrators") || !strings.Contains(dialog, "authenticator app, recovery codes and passkeys stop working") {
 		t.Fatalf("reset dialog = %q", dialog)
 	}
-	issued := postSecuritySettings(t, stack, resetPath, url.Values{
+	issued := postAdminResult(t, stack, resetPath, url.Values{
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, dialog, resetPath)}, "list": {views.AdminAdministratorsPath},
 	}, sessionCookie)
 	body = issued.Body.String()
 	token := regexp.MustCompile(`Reset token: ([A-Za-z0-9_-]{20,})`).FindStringSubmatch(body)
-	if issued.Code != http.StatusCreated || token == nil || !strings.Contains(body, "data-admin-administrators") ||
+	if issued.Code != http.StatusOK || token == nil || !strings.Contains(body, "data-admin-administrators") ||
 		!strings.Contains(body, "Gofer administrator sign-in reset for keeper.admin") || !strings.Contains(body, auth.AdminResetPath) {
 		t.Fatalf("issued reset = %d %q", issued.Code, body)
 	}

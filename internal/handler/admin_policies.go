@@ -268,9 +268,10 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 	}
 	data.Verifying = stepUp && verification.Open
 	h.renderAdminPage(w, r, adminStatus(extras.status), views.AdminShellPage{
-		Section: views.AdminSectionPolicies,
-		Content: views.AdminDefaultPolicyPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionPolicies,
+		Content:      views.AdminDefaultPolicyPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminDefaultPolicyTabPath(tab),
 	})
 }
 

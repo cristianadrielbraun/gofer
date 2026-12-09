@@ -21,6 +21,7 @@ const (
 	AdminSectionGroups           = "groups"
 	AdminSectionAdministrators   = "administrators"
 	AdminSectionRoles            = "roles"
+	AdminSectionServiceAccounts  = "service-accounts"
 	AdminSectionMailSecurity     = "security"
 	AdminSectionSecurityOverview = "security-overview"
 	AdminSectionSignIn           = "sign-in"
@@ -57,6 +58,10 @@ type AdminShellPage struct {
 	Scope      models.AdminWebmailScope
 	Content    templ.Component
 	Toasts     []AdminToast
+	// DialogReturn is the address of the page behind a dialog opened at
+	// an address of its own; closing the dialog puts it back in the
+	// browser's address bar, so a reload doesn't open the dialog again.
+	DialogReturn string
 }
 
 // AdminToast is the result of a change, shown as a toast: a success that
@@ -114,6 +119,7 @@ var adminNavigation = []adminNavGroup{
 		{section: AdminSectionGroups, path: AdminGroupsPath, permission: authz.GroupsRead, label: "admin.nav.groups", icon: icon.UsersRound},
 		{section: AdminSectionAdministrators, path: AdminAdministratorsPath, permission: authz.AdminsRead, label: "admin.nav.administrators", icon: icon.ShieldUser},
 		{section: AdminSectionRoles, path: AdminRolesPath, permission: authz.AdminsRead, label: "admin.nav.roles", icon: icon.IdCard},
+		{section: AdminSectionServiceAccounts, path: AdminServiceAccountsPath, permission: authz.AdminsRead, label: "admin.nav.service_accounts", icon: icon.Bot},
 	}},
 	{items: []adminNavItem{
 		{section: AdminSectionPolicies, path: AdminPoliciesPath, permission: authz.PoliciesRead, label: "admin.nav.policies", icon: icon.SlidersHorizontal},

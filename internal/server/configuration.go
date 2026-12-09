@@ -40,9 +40,11 @@ type configurationInputs struct {
 
 // configurationNotShown are variables Gofer's code reads that the page
 // leaves out on purpose. GO_ENV is set by the release image and only
-// decides how Gofer caches its own scripts and styles. Variables read only
-// by tests never need listing.
-var configurationNotShown = []string{"GO_ENV"}
+// decides how Gofer caches its own scripts and styles. The GOFER_ADMIN_
+// ones are read by "gofer admin users" and "gofer admin groups", on
+// whatever computer they run, never by the server. Variables read only by
+// tests never need listing.
+var configurationNotShown = []string{"GO_ENV", "GOFER_ADMIN_URL", "GOFER_ADMIN_TOKEN", "GOFER_ADMIN_TOKEN_FILE"}
 
 // configurationSettings lists every environment variable an administrator
 // can set, in the order System → Configuration shows them, with the value
