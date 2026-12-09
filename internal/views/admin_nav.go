@@ -21,6 +21,7 @@ const (
 	AdminSectionGroups           = "groups"
 	AdminSectionAdministrators   = "administrators"
 	AdminSectionRoles            = "roles"
+	AdminSectionServiceAccounts  = "service-accounts"
 	AdminSectionMailSecurity     = "security"
 	AdminSectionSecurityOverview = "security-overview"
 	AdminSectionSignIn           = "sign-in"
@@ -114,6 +115,7 @@ var adminNavigation = []adminNavGroup{
 		{section: AdminSectionGroups, path: AdminGroupsPath, permission: authz.GroupsRead, label: "admin.nav.groups", icon: icon.UsersRound},
 		{section: AdminSectionAdministrators, path: AdminAdministratorsPath, permission: authz.AdminsRead, label: "admin.nav.administrators", icon: icon.ShieldUser},
 		{section: AdminSectionRoles, path: AdminRolesPath, permission: authz.AdminsRead, label: "admin.nav.roles", icon: icon.IdCard},
+		{section: AdminSectionServiceAccounts, path: AdminServiceAccountsPath, permission: authz.AdminsRead, label: "admin.nav.service_accounts", icon: icon.Bot},
 	}},
 	{items: []adminNavItem{
 		{section: AdminSectionPolicies, path: AdminPoliciesPath, permission: authz.PoliciesRead, label: "admin.nav.policies", icon: icon.SlidersHorizontal},

@@ -67,8 +67,23 @@ var (
 	ErrAPITokenLifetimeInvalid = errors.New("API token lifetime is not one of the choices")
 )
 
+// What's wrong with a field of a service account or token, as
+// ServiceAccountValidationError says it.
+const (
+	// FieldInvalid: the name doesn't follow the username rules, or the
+	// text has control characters.
+	FieldInvalid = "invalid"
+	// FieldTaken: someone or something already has the name.
+	FieldTaken = "taken"
+	// FieldTooLong: the text is longer than its limit.
+	FieldTooLong = "too_long"
+	// FieldRequired: the field is empty.
+	FieldRequired = "required"
+)
+
 // ServiceAccountValidationError lists the fields of a service account or
-// token that aren't right, by field name.
+// token that aren't right, by field name, each with one of the Field
+// codes.
 type ServiceAccountValidationError struct {
 	Fields map[string]string
 }
@@ -141,11 +156,11 @@ func (m *Manager) CreateServiceAccount(ctx context.Context, options CreateServic
 	fields := map[string]string{}
 	name, normalized, err := PrepareUsername(options.Name)
 	if err != nil {
-		fields["name"] = err.Error()
+		fields["name"] = FieldInvalid
 	}
-	description, err := cleanServiceAccountText(options.Description, MaxServiceAccountDescription)
-	if err != nil {
-		fields["description"] = err.Error()
+	description, problem := cleanServiceAccountText(options.Description, MaxServiceAccountDescription)
+	if problem != "" {
+		fields["description"] = problem
 	}
 	if len(fields) > 0 {
 		return ServiceAccount{}, &ServiceAccountValidationError{Fields: fields}
@@ -168,7 +183,7 @@ func (m *Manager) CreateServiceAccount(ctx context.Context, options CreateServic
 			return err
 		}
 		if len(collisions) > 0 {
-			return &ServiceAccountValidationError{Fields: map[string]string{"name": collisions["username"]}}
+			return &ServiceAccountValidationError{Fields: map[string]string{"name": FieldTaken}}
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO users (id, username, username_normalized, name, status, auth_version, mfa_required, user_type, is_admin, created_at, updated_at)
@@ -318,12 +333,12 @@ type CreateAPITokenOptions struct {
 func (m *Manager) CreateAPIToken(ctx context.Context, options CreateAPITokenOptions) (CreatedAPIToken, error) {
 	actorUserID, actorSessionID := strings.TrimSpace(options.ActorUserID), strings.TrimSpace(options.ActorSessionID)
 	serviceAccountID := strings.TrimSpace(options.ServiceAccountID)
-	name, err := cleanServiceAccountText(options.Name, MaxAPITokenName)
-	if err == nil && name == "" {
-		err = errors.New("Give the token a name.")
+	name, problem := cleanServiceAccountText(options.Name, MaxAPITokenName)
+	if problem == "" && name == "" {
+		problem = FieldRequired
 	}
-	if err != nil {
-		return CreatedAPIToken{}, &ServiceAccountValidationError{Fields: map[string]string{"name": err.Error()}}
+	if problem != "" {
+		return CreatedAPIToken{}, &ServiceAccountValidationError{Fields: map[string]string{"name": problem}}
 	}
 	if options.Lifetime != 0 && !validAPITokenLifetime(options.Lifetime) {
 		return CreatedAPIToken{}, ErrAPITokenLifetimeInvalid
@@ -373,7 +388,7 @@ func (m *Manager) CreateAPIToken(ctx context.Context, options CreateAPITokenOpti
 			metadata["expires_at"] = created.ExpiresAt.Format(time.RFC3339)
 		}
 		return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
-			Action:   "api_token.created",
+			Action:   "service_account.token_created",
 			Target:   audit.Target{Kind: auditTargetUser, ID: serviceAccountID, Label: account.Name},
 			Metadata: metadata,
 		})
@@ -411,7 +426,7 @@ func (m *Manager) RevokeAPIToken(ctx context.Context, actorUserID, actorSessionI
 			return fmt.Errorf("revoke the API token: %w", err)
 		}
 		return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
-			Action:   "api_token.revoked",
+			Action:   "service_account.token_revoked",
 			Target:   audit.Target{Kind: auditTargetUser, ID: serviceAccountID, Label: account.Name},
 			Metadata: map[string]any{"token_id": tokenID, "token": name, "hint": hint},
 		})
@@ -482,17 +497,18 @@ func validAPITokenLifetime(lifetime time.Duration) bool {
 	return false
 }
 
-// cleanServiceAccountText trims text and refuses it when it's longer than
-// limit characters or has control characters.
-func cleanServiceAccountText(text string, limit int) (string, error) {
+// cleanServiceAccountText trims text, or says with a Field code why it
+// can't be used: it's longer than limit characters or has control
+// characters.
+func cleanServiceAccountText(text string, limit int) (string, string) {
 	text = strings.TrimSpace(text)
 	if utf8.RuneCountInString(text) > limit {
-		return "", fmt.Errorf("Use %d characters or fewer.", limit)
+		return "", FieldTooLong
 	}
 	if strings.IndexFunc(text, unicode.IsControl) >= 0 || !utf8.ValidString(text) {
-		return "", errors.New("Use plain text on one line.")
+		return "", FieldInvalid
 	}
-	return text, nil
+	return text, ""
 }
 
 // cleanAPITokenClient keeps a printable, bounded client description.

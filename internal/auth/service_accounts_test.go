@@ -88,10 +88,10 @@ func TestCreateServiceAccount(t *testing.T) {
 		return err
 	}
 	var validation *ServiceAccountValidationError
-	if err := create("alex.rowe", authz.RoleAuditor); !errors.As(err, &validation) || validation.Fields["name"] == "" {
+	if err := create("alex.rowe", authz.RoleAuditor); !errors.As(err, &validation) || validation.Fields["name"] != FieldTaken {
 		t.Errorf("a name someone has = %v", err)
 	}
-	if err := create("no spaces allowed", authz.RoleAuditor); !errors.As(err, &validation) {
+	if err := create("no spaces allowed", authz.RoleAuditor); !errors.As(err, &validation) || validation.Fields["name"] != FieldInvalid {
 		t.Errorf("a name that isn't a username = %v", err)
 	}
 	if err := create("root-bot", authz.RoleSuperAdmin); !errors.Is(err, ErrServiceAccountRoleInvalid) {
@@ -103,7 +103,7 @@ func TestCreateServiceAccount(t *testing.T) {
 	if _, err := manager.CreateServiceAccount(ctx, CreateServiceAccountOptions{
 		ActorUserID: "administrator", ActorSessionID: session.ID, Name: "long-bot", Role: authz.RoleAuditor,
 		Description: strings.Repeat("x", MaxServiceAccountDescription+1),
-	}); !errors.As(err, &validation) || validation.Fields["description"] == "" {
+	}); !errors.As(err, &validation) || validation.Fields["description"] != FieldTooLong {
 		t.Errorf("a long description = %v", err)
 	}
 	limitAdministrator(t, manager, authz.RoleSecurityAdmin)
@@ -233,7 +233,7 @@ func TestAPITokenLifecycle(t *testing.T) {
 	var validation *ServiceAccountValidationError
 	if _, err := manager.CreateAPIToken(ctx, CreateAPITokenOptions{
 		ActorUserID: "administrator", ActorSessionID: session.ID, ServiceAccountID: account.ID, Name: "  ",
-	}); !errors.As(err, &validation) {
+	}); !errors.As(err, &validation) || validation.Fields["name"] != FieldRequired {
 		t.Errorf("a token without a name = %v", err)
 	}
 
@@ -254,7 +254,7 @@ func TestAPITokenLifecycle(t *testing.T) {
 			actions = append(actions, record.Action)
 		}
 	}
-	want := "service_account.created api_token.created api_token.created service_account.disabled service_account.enabled api_token.revoked api_token.created service_account.deleted"
+	want := "service_account.created service_account.token_created service_account.token_created service_account.disabled service_account.enabled service_account.token_revoked service_account.token_created service_account.deleted"
 	if got := strings.Join(actions, " "); got != want {
 		t.Fatalf("recorded:\n%s\nwant:\n%s", got, want)
 	}

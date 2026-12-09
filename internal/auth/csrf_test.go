@@ -22,6 +22,8 @@ func TestSessionCSRFIncludesAdministratorUserMutations(t *testing.T) {
 		"/admin/groups",
 		"/admin/groups/g-1/members",
 		"/admin/groups/g-1/delete",
+		"/admin/service-accounts",
+		"/admin/service-accounts/sa-1/tokens/new",
 		"/settings/security/password",
 		"/auth/logout",
 	} {
@@ -35,6 +37,7 @@ func TestSessionCSRFIncludesAdministratorUserMutations(t *testing.T) {
 		httptest.NewRequest(http.MethodGet, "/admin/users", nil),
 		httptest.NewRequest(http.MethodGet, "/admin/groups/g-1/add", nil),
 		httptest.NewRequest(http.MethodPost, "/admin/groupsx", nil),
+		httptest.NewRequest(http.MethodGet, "/admin/service-accounts/sa-1/delete", nil),
 	} {
 		if requiresSessionCSRF(request) {
 			t.Fatalf("%s %s unexpectedly requires session CSRF", request.Method, request.URL.Path)

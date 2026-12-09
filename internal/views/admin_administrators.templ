@@ -196,6 +196,16 @@ type adminRoleFieldsProps struct {
 	ID     string
 	Chosen AdminRoleData
 	Groups []AdminGroupRef
+	// Roles are the roles offered; every role when there are none.
+	Roles []authz.Role
+}
+
+// offered is the roles the fields offer.
+func (p adminRoleFieldsProps) offered() []authz.Role {
+	if len(p.Roles) > 0 {
+		return p.Roles
+	}
+	return authz.Roles()
 }
 
 // adminRoleFields chooses an administrator's role and, for a role that can
@@ -204,7 +214,7 @@ type adminRoleFieldsProps struct {
 templ adminRoleFields(p adminRoleFieldsProps) {
 	<fieldset class="space-y-3" data-admin-role-choice>
 		<legend class="mb-2 block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.role.label") }</legend>
-		for _, role := range authz.Roles() {
+		for _, role := range p.offered() {
 			<label class="flex items-start gap-3 text-sm">
 				@radio.Radio(radio.Props{
 					ID: p.ID + "-" + string(role), Name: "admin_role", Value: string(role), Checked: string(role) == p.Chosen.Role, Class: "mt-0.5 shrink-0",
