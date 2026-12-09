@@ -318,8 +318,8 @@ document.addEventListener('change', function(event) {
   if (only) only.checked = true
 })
 
-// A policy setting changed in its row, with a switch or a dropdown, is sent
-// as soon as it changes. A change with consequences opens the setting's
+// A policy setting changed in its row, with a switch, a dropdown or text,
+// is sent as soon as it changes, text when its field is left. A change with consequences opens the setting's
 // dialog instead, to say what it will do before it's made.
 document.addEventListener('change', function(event) {
   var control = event.target
@@ -333,12 +333,16 @@ document.addEventListener('change', function(event) {
     if (hidden) hidden.value = value
   } else if (control.matches('[data-admin-policy-select]')) {
     value = control.value
+  } else if (control.matches('[data-admin-policy-text]')) {
+    // Text is sent when the field is left, with what it says then.
+    value = control.value.trim()
   } else {
     return
   }
   // Picking the choice it already has changes nothing.
   if (value === form.getAttribute('data-admin-policy-current')) return
-  var confirm = (form.getAttribute('data-admin-policy-confirm') || '').split(' ')
+  // Splitting no list gives one empty value, which emptied text would match.
+  var confirm = (form.getAttribute('data-admin-policy-confirm') || '').split(' ').filter(Boolean)
   if (confirm.indexOf(value) >= 0) {
     window.location.assign(form.getAttribute('data-admin-policy-confirm-path') + '?value=' + encodeURIComponent(value))
     return

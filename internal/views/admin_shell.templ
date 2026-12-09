@@ -71,7 +71,11 @@ templ adminSidebar(section string, scope models.AdminWebmailScope) {
 				@GoferLogo("h-8 w-8 shrink-0", "Gofer")
 				<span class="text-lg font-bold tracking-tight" style="font-family:var(--font-serif)">Gofer Admin</span>
 			</a>
-			<p class="mt-2 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.workspace.managed") }</p>
+			if name := BrandingFrom(ctx).ServerName; name != "" {
+				<p class="mt-2 truncate text-xs font-semibold leading-relaxed text-foreground" data-branding-server-name>{ name }</p>
+			} else {
+				<p class="mt-2 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.workspace.managed") }</p>
+			}
 		</div>
 		<nav class="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label={ i18n.T(ctx, "admin.sections") }>
 			for _, group := range adminNavigationGroups(ctx, section, scope) {
