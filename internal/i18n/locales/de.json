@@ -8648,5 +8648,14 @@
   "server.text.shared_mailbox_off_cannot_send": "Dieses freigegebene Postfach ist ausgeschaltet, daher kann nicht daraus gesendet werden. Schalte es ein oder wähle eine andere Adresse.",
   "settings.account.shared_mailboxes": "Freigegebene Postfächer",
   "settings.shared_mailboxes.use_label": "{mailbox} verwenden",
-  "identities.shared.sender_deferred": "Der Server hat zu dieser Adresse als Absender keine endgültige Antwort gegeben: {message}"
+  "identities.shared.sender_deferred": "Der Server hat zu dieser Adresse als Absender keine endgültige Antwort gegeben: {message}",
+  "js.folders.delete_in_trash_shared": "Der Ordner befindet sich bereits im Papierkorb und wird daher samt {inside} vom Mailserver gelöscht, für alle, die dieses freigegebene Postfach verwenden. Dies kann nicht rückgängig gemacht werden.",
+  "js.folders.delete_no_trash_shared": "Dieses freigegebene Postfach hat keinen Papierkorb. Der Ordner wird daher samt {inside} vom Mailserver gelöscht, für alle, die das Postfach verwenden. Dies kann nicht rückgängig gemacht werden.",
+  "server.pattern.shared_no_trash_for": "Dieses freigegebene Postfach hat keinen Papierkorb, in den „{name}“ verschoben werden kann.",
+  "server.pattern.shared_own_child_deleted": "„{name}“ in diesem Ordner ist einer der eigenen Ordner des freigegebenen Postfachs, daher kann dieser Ordner nicht gelöscht werden.",
+  "server.pattern.shared_own_child_moved": "„{name}“ in diesem Ordner ist einer der eigenen Ordner des freigegebenen Postfachs, daher kann dieser Ordner nicht verschoben werden.",
+  "server.pattern.shared_own_folder_deleted": "„{name}“ ist einer der eigenen Ordner des freigegebenen Postfachs und kann daher nicht gelöscht werden.",
+  "server.pattern.shared_own_folder_moved": "„{name}“ ist einer der eigenen Ordner des freigegebenen Postfachs und kann daher nicht verschoben werden.",
+  "server.pattern.shared_own_folder_renamed": "„{name}“ ist einer der eigenen Ordner des freigegebenen Postfachs und kann daher nicht umbenannt werden.",
+  "server.pattern.shared_folder_no_way_back": "Gofer kann nicht erkennen, wohin „{name}“ in seinem freigegebenen Postfach zurückgehört."
 }

@@ -152,13 +152,14 @@ func (a folderRowActions) any() bool {
 
 // folderRowActionsFor is what a folder's menu offers, as the sidebar's
 // menu does for it (fillSidebarContextMenu, app.js). Starred is a view, not
-// a folder. Only folders without a role can be renamed, deleted or hidden
-// from the sidebar; one inside Trash can be moved back out, and Local
+// a folder. Only folders without a role, in their account or in their
+// shared mailbox, can be renamed, deleted or hidden from the sidebar; one
+// inside Trash can be moved back out, and Local
 // folders' own can move. The sidebar has no Show, as a hidden folder isn't
 // there; one inside a hidden folder has no Hide either, as it's hidden with
 // it.
 func folderRowActionsFor(account models.Account, folder models.Folder, inTrash, inHidden bool) folderRowActions {
-	custom := folder.Role == "custom"
+	custom := !folder.HasRole()
 	view := folder.Role == "starred"
 	return folderRowActions{
 		Appearance:   !view,
@@ -223,7 +224,7 @@ templ foldersOrderList(account models.Account, folders []models.Folder, depth in
 			<div class="transition-transform duration-200 ease-out" data-folder-order-item data-folder-id={ folder.ID }>
 				@foldersPanelRow(account, folder, depth, inTrash, inHidden)
 				if len(folder.Children) > 0 {
-					@foldersOrderList(account, folder.Children, depth+1, inTrash || folder.Role == "trash", inHidden || folderHiddenInSidebar(folder))
+					@foldersOrderList(account, folder.Children, depth+1, inTrash || folder.Role == "trash" || folder.SharedRole == "trash", inHidden || folderHiddenInSidebar(folder))
 				}
 			</div>
 		}

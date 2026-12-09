@@ -8649,5 +8649,14 @@
   "settings.shared_mailboxes.use_label": "Usar {mailbox}",
   "identities.shared.sender_deferred": "O servidor não deu uma resposta definitiva sobre este endereço como remetente: {message}",
   "transfer.status.stopped_by_admin": "Parada por um administrador",
-  "transfer.status.stopped_by_admin_after": "Parada por um administrador após {total}"
+  "transfer.status.stopped_by_admin_after": "Parada por um administrador após {total}",
+  "js.folders.delete_in_trash_shared": "Ela já está na Lixeira, então será excluída do servidor de e-mail com todo o conteúdo ({inside}), para todos que usam esta caixa compartilhada. Não é possível desfazer.",
+  "js.folders.delete_no_trash_shared": "Esta caixa compartilhada não tem pasta Lixeira, então a pasta será excluída do servidor de e-mail com todo o conteúdo ({inside}), para todos que usam a caixa. Não é possível desfazer.",
+  "server.pattern.shared_no_trash_for": "Esta caixa compartilhada não tem uma pasta Lixeira para colocar \"{name}\".",
+  "server.pattern.shared_own_child_deleted": "\"{name}\", dentro desta pasta, é uma das pastas próprias da caixa compartilhada, então esta pasta não pode ser excluída.",
+  "server.pattern.shared_own_child_moved": "\"{name}\", dentro desta pasta, é uma das pastas próprias da caixa compartilhada, então esta pasta não pode ser movida.",
+  "server.pattern.shared_own_folder_deleted": "\"{name}\" é uma das pastas próprias da caixa compartilhada, então não pode ser excluída.",
+  "server.pattern.shared_own_folder_moved": "\"{name}\" é uma das pastas próprias da caixa compartilhada, então não pode ser movida.",
+  "server.pattern.shared_own_folder_renamed": "\"{name}\" é uma das pastas próprias da caixa compartilhada, então não pode ser renomeada.",
+  "server.pattern.shared_folder_no_way_back": "O Gofer não sabe para onde \"{name}\" volta na caixa compartilhada."
 }

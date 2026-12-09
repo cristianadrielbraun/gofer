@@ -8649,5 +8649,14 @@
   "settings.shared_mailboxes.use_label": "Use {mailbox}",
   "identities.shared.sender_deferred": "The server gave no final answer on this address as a sender: {message}",
   "transfer.status.stopped_by_admin": "Stopped by an administrator",
-  "transfer.status.stopped_by_admin_after": "Stopped by an administrator after {total}"
+  "transfer.status.stopped_by_admin_after": "Stopped by an administrator after {total}",
+  "js.folders.delete_in_trash_shared": "It's in Trash already, so it is deleted from the mail server with its {inside}, for everyone who uses this shared mailbox. This can't be undone.",
+  "js.folders.delete_no_trash_shared": "This shared mailbox has no Trash folder, so it is deleted from the mail server with its {inside}, for everyone who uses the mailbox. This can't be undone.",
+  "server.pattern.shared_no_trash_for": "This shared mailbox has no Trash folder to put “{name}” in.",
+  "server.pattern.shared_own_child_deleted": "“{name}”, inside this folder, is one of the shared mailbox's own folders, so this folder can't be deleted.",
+  "server.pattern.shared_own_child_moved": "“{name}”, inside this folder, is one of the shared mailbox's own folders, so this folder can't be moved.",
+  "server.pattern.shared_own_folder_deleted": "“{name}” is one of the shared mailbox's own folders, so it can't be deleted.",
+  "server.pattern.shared_own_folder_moved": "“{name}” is one of the shared mailbox's own folders, so it can't be moved.",
+  "server.pattern.shared_own_folder_renamed": "“{name}” is one of the shared mailbox's own folders, so it can't be renamed.",
+  "server.pattern.shared_folder_no_way_back": "Gofer can't tell where “{name}” goes back to in its shared mailbox."
 }

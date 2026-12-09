@@ -8648,5 +8648,14 @@
   "server.text.shared_mailbox_off_cannot_send": "Această căsuță poștală partajată este dezactivată, așa că nu se poate trimite din ea. Activeaz-o sau alege altă adresă.",
   "settings.account.shared_mailboxes": "Căsuțe poștale partajate",
   "settings.shared_mailboxes.use_label": "Folosește {mailbox}",
-  "identities.shared.sender_deferred": "Serverul nu a dat un răspuns definitiv despre această adresă ca expeditor: {message}"
+  "identities.shared.sender_deferred": "Serverul nu a dat un răspuns definitiv despre această adresă ca expeditor: {message}",
+  "js.folders.delete_in_trash_shared": "Dosarul este deja în coșul de gunoi și va fi șters de pe server împreună cu conținutul său ({inside}), pentru toți cei care folosesc această căsuță poștală partajată. Acțiunea este ireversibilă.",
+  "js.folders.delete_no_trash_shared": "Această căsuță poștală partajată nu are coș de gunoi. Dosarul va fi șters de pe server împreună cu conținutul său ({inside}), pentru toți cei care folosesc căsuța. Acțiunea este ireversibilă.",
+  "server.pattern.shared_no_trash_for": "Această căsuță poștală partajată nu are un coș de gunoi în care să fie mutat „{name}”.",
+  "server.pattern.shared_own_child_deleted": "Dosarul conține „{name}”, care este un dosar special al căsuței poștale partajate. Ștergerea este blocată.",
+  "server.pattern.shared_own_child_moved": "Dosarul conține „{name}”, care este un dosar special al căsuței poștale partajate. Mutarea este blocată.",
+  "server.pattern.shared_own_folder_deleted": "„{name}” este un dosar special al căsuței poștale partajate. Ștergerea este blocată.",
+  "server.pattern.shared_own_folder_moved": "„{name}” este un dosar special al căsuței poștale partajate. Mutarea este blocată.",
+  "server.pattern.shared_own_folder_renamed": "„{name}” este un dosar special al căsuței poștale partajate. Redenumirea este blocată.",
+  "server.pattern.shared_folder_no_way_back": "Gofer nu poate stabili unde revine „{name}” în căsuța poștală partajată."
 }

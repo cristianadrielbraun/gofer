@@ -163,6 +163,18 @@ var serverTextPatterns = []struct {
 	{regexp.MustCompile(`^“(.+)”, inside this folder, is one of the account's own folders, so this folder can't be (deleted|moved)\.$`), func(ctx context.Context, m []string) string {
 		return i18n.T(ctx, "server.pattern.own_child_"+m[2], "name", m[1])
 	}},
+	{regexp.MustCompile(`^“(.+)” is one of the shared mailbox's own folders, so it can't be (renamed|deleted|moved)\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_own_folder_"+m[2], "name", m[1])
+	}},
+	{regexp.MustCompile(`^“(.+)”, inside this folder, is one of the shared mailbox's own folders, so this folder can't be (deleted|moved)\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_own_child_"+m[2], "name", m[1])
+	}},
+	{regexp.MustCompile(`^This shared mailbox has no Trash folder to put “(.+)” in\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_no_trash_for", "name", m[1])
+	}},
+	{regexp.MustCompile(`^Gofer can't tell where “(.+)” goes back to in its shared mailbox\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_folder_no_way_back", "name", m[1])
+	}},
 	{regexp.MustCompile(`^“(.+)” is already in Trash\.$`), func(ctx context.Context, m []string) string {
 		return i18n.T(ctx, "server.pattern.folder_in_trash", "name", m[1])
 	}},

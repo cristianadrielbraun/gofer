@@ -4414,11 +4414,12 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       if (link && body.contains(link)) {
         var role = String(link.dataset.folderRole || "").toLowerCase()
+        var sharedRole = String(link.dataset.folderSharedRole || "").toLowerCase()
         var path = (link.getAttribute("hx-get") || "").split("?")[0].replace(/^\/folder\//, "")
         var name = link.querySelector(".flex-1")
         var folderAccount = link.dataset.mailDropAccount || ""
         // Unified folders belong to no single account.
-        return { kind: "folder", folderID: decodeURIComponent(path), accountID: folderAccount, provider: sidebarAccountProvider(folderAccount), role: role, virtual: link.hasAttribute("data-folder-appearance-virtual"), inTrash: sidebarFolderInTrash(link), name: name ? name.textContent.trim() : goferT("js.mail.this_folder") }
+        return { kind: "folder", folderID: decodeURIComponent(path), accountID: folderAccount, provider: sidebarAccountProvider(folderAccount), role: role, sharedRole: sharedRole, virtual: link.hasAttribute("data-folder-appearance-virtual"), inTrash: sidebarFolderInTrash(link), name: name ? name.textContent.trim() : goferT("js.mail.this_folder") }
       }
       var toggle = el.closest("[data-sidebar-account-toggle]")
       var accountID = toggle && toggle.getAttribute("data-sidebar-account-toggle")
@@ -4429,13 +4430,14 @@ document.addEventListener("DOMContentLoaded", function () {
       return null
     }
 
-    // Whether a folder's link is inside the Trash folder's subfolders.
+    // Whether a folder's link is inside the subfolders of a Trash folder,
+    // the account's or a shared mailbox's.
     function sidebarFolderInTrash(link) {
       var children = link.closest("[data-sidebar-folder-children]")
       while (children) {
         var group = children.parentElement
         var row = group && group.querySelector(":scope > a[data-sidebar-folder-row]")
-        if (row && String(row.dataset.folderRole || "").toLowerCase() === "trash") return true
+        if (row && (String(row.dataset.folderRole || "").toLowerCase() === "trash" || String(row.dataset.folderSharedRole || "").toLowerCase() === "trash")) return true
         children = group && group.parentElement ? group.parentElement.closest("[data-sidebar-folder-children]") : null
       }
       return false
@@ -4449,6 +4451,9 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Shows the items for the target; false when none apply.
     function fillSidebarContextMenu(root, target) {
+      // A folder without a role, in its account and, in a shared mailbox,
+      // in that mailbox: only those can be renamed, deleted or hidden.
+      var plain = target.role === "custom" && (!target.sharedRole || target.sharedRole === "custom")
       var shown = {
         // Starred is a view across folders, not a folder the server can mark.
         "mark-read": target.kind === "folder" && target.role !== "starred" && target.role !== "scheduled" && !/^starred(-|$)/.test(target.folderID),
@@ -4468,16 +4473,16 @@ document.addEventListener("DOMContentLoaded", function () {
         // Only folders without a role can be hidden, so Inbox and the other
         // special folders always show. Hidden ones aren't in the sidebar to
         // show again: the Folders dialog does that.
-        "hide-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom",
+        "hide-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
         // Any tag can be hidden, of an account or of all accounts, as any
         // can be given a color. The account's Folders dialog shows an
         // account's again, and Settings → Sync the unified ones.
         "hide-tag": target.kind === "tag" && !!target.labelID,
-        "rename-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom",
-        "delete-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom",
-        "restore-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom" && target.inTrash,
+        "rename-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
+        "delete-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
+        "restore-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain && target.inTrash,
         // Only Local folders move for now: they change nothing on a server.
-        "move-folder": target.kind === "folder" && !!target.accountID && target.provider === "local" && target.role === "custom",
+        "move-folder": target.kind === "folder" && !!target.accountID && target.provider === "local" && plain,
         "rename-label": target.kind === "tag" && target.provider === "gmail",
         "delete-label": target.kind === "tag" && target.provider === "gmail",
       }
@@ -4684,7 +4689,7 @@ document.addEventListener("DOMContentLoaded", function () {
             return sendFolderDelete(target, info, gone >= 0, false)
           })
         }
-        var why = info.in_trash ? "js.folders.delete_in_trash" : "js.folders.delete_no_trash"
+        var why = (info.in_trash ? "js.folders.delete_in_trash" : "js.folders.delete_no_trash") + (info.shared ? "_shared" : "")
         return confirmPermanentFolderDelete(target, info, goferT(why, { inside: inside }), gone >= 0)
       }).catch(function (err) {
         console.warn(err)

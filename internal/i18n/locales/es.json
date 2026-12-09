@@ -8649,5 +8649,14 @@
   "settings.shared_mailboxes.use_label": "Usar {mailbox}",
   "identities.shared.sender_deferred": "El servidor no dio una respuesta definitiva sobre esta dirección como remitente: {message}",
   "transfer.status.stopped_by_admin": "Detenida por un administrador",
-  "transfer.status.stopped_by_admin_after": "Detenida por un administrador después de {total}"
+  "transfer.status.stopped_by_admin_after": "Detenida por un administrador después de {total}",
+  "js.folders.delete_in_trash_shared": "Ya está en la papelera, así que se elimina del servidor de correo con sus {inside}, para todos los que usan este buzón compartido. No se puede deshacer.",
+  "js.folders.delete_no_trash_shared": "Este buzón compartido no tiene papelera, así que se elimina del servidor de correo con sus {inside}, para todos los que usan el buzón. No se puede deshacer.",
+  "server.pattern.shared_no_trash_for": "Este buzón compartido no tiene una carpeta Papelera donde poner «{name}».",
+  "server.pattern.shared_own_child_deleted": "«{name}», dentro de esta carpeta, es una de las carpetas propias del buzón compartido, así que esta carpeta no se puede eliminar.",
+  "server.pattern.shared_own_child_moved": "«{name}», dentro de esta carpeta, es una de las carpetas propias del buzón compartido, así que esta carpeta no se puede mover.",
+  "server.pattern.shared_own_folder_deleted": "«{name}» es una de las carpetas propias del buzón compartido, así que no se puede eliminar.",
+  "server.pattern.shared_own_folder_moved": "«{name}» es una de las carpetas propias del buzón compartido, así que no se puede mover.",
+  "server.pattern.shared_own_folder_renamed": "«{name}» es una de las carpetas propias del buzón compartido, así que no se puede cambiar su nombre.",
+  "server.pattern.shared_folder_no_way_back": "Gofer no sabe a dónde vuelve «{name}» dentro de su buzón compartido."
 }

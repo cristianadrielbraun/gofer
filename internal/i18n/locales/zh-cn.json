@@ -8649,5 +8649,14 @@
   "settings.shared_mailboxes.use_label": "使用 {mailbox}",
   "identities.shared.sender_deferred": "服务器尚未明确答复是否允许以此地址发信：{message}",
   "transfer.status.stopped_by_admin": "已被管理员停止",
-  "transfer.status.stopped_by_admin_after": "已被管理员停止（已处理 {total}）"
+  "transfer.status.stopped_by_admin_after": "已被管理员停止（已处理 {total}）",
+  "js.folders.delete_in_trash_shared": "它已在回收站中，因此会连同其中的 {inside} 一起从邮件服务器上删除，所有使用此共享邮箱的人都会受影响。此操作无法撤销。",
+  "js.folders.delete_no_trash_shared": "此共享邮箱没有回收站文件夹，因此它会连同其中的 {inside} 一起从邮件服务器上删除，所有使用该邮箱的人都会受影响。此操作无法撤销。",
+  "server.pattern.shared_no_trash_for": "此共享邮箱没有可放入“{name}”的回收站文件夹。",
+  "server.pattern.shared_own_child_deleted": "此文件夹中的“{name}”是该共享邮箱自带的文件夹，因此无法删除此文件夹。",
+  "server.pattern.shared_own_child_moved": "此文件夹中的“{name}”是该共享邮箱自带的文件夹，因此无法移动此文件夹。",
+  "server.pattern.shared_own_folder_deleted": "“{name}”是该共享邮箱自带的文件夹，因此无法删除。",
+  "server.pattern.shared_own_folder_moved": "“{name}”是该共享邮箱自带的文件夹，因此无法移动。",
+  "server.pattern.shared_own_folder_renamed": "“{name}”是该共享邮箱自带的文件夹，因此无法重命名。",
+  "server.pattern.shared_folder_no_way_back": "Gofer 无法确定“{name}”应放回共享邮箱中的哪个位置。"
 }

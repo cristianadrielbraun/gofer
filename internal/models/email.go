@@ -153,6 +153,21 @@ type Folder struct {
 	SharedMailboxName string
 }
 
+// SharedRoleIsSpecial says whether a folder's role in its shared mailbox
+// makes it one of that mailbox's own folders, such as its Inbox or Trash,
+// or a folder that holds shared mailboxes. "" and "custom" are ordinary
+// folders.
+func SharedRoleIsSpecial(role string) bool {
+	return role != "" && role != "custom"
+}
+
+// HasRole says whether the folder is one of its mailbox's own folders: one
+// with a role in its account or, in a shared mailbox, in that mailbox.
+// Those can't be renamed, deleted or hidden from the sidebar.
+func (f Folder) HasRole() bool {
+	return f.Role != "custom" || SharedRoleIsSpecial(f.SharedRole)
+}
+
 type Email struct {
 	ID           string
 	AccountID    string
