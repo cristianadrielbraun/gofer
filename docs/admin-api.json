@@ -3,7 +3,7 @@
   "info": {
     "title": "Gofer admin API",
     "version": "1",
-    "description": "Manage a Gofer server from scripts. Every request signs in with a service account's token, made on the admin console's Service accounts page, and acts with that service account's role: it sees and changes only what the role and its groups allow, and Activity records each change under the service account's name.\n\nChanges take a JSON body when they take anything. Each token may make 600 requests a minute; past that, the answer is 429 with Retry-After. Every answer carries an X-Request-ID header, the one the request sent when it sent one; refusals repeat it in their body, and Gofer's log uses it."
+    "description": "Manage a Gofer server from scripts. Every request signs in with a service account's token, made on the admin console's Service accounts page, and acts with that service account's role: it sees and changes only what the role and its groups allow, and Activity records each change under the service account's name.\n\nChanges take a JSON body when they take anything. Each token may make 600 requests a minute; past that, the answer is 429 with Retry-After. Every answer carries an X-Request-ID header, the one the request sent when it sent one; refusals repeat it in their body, and Gofer's log uses it.\n\nSome changes to groups carry their policies to people, and can take things from them: a way to sign in, other settings, or sign-in without two-step. Such a change answers 409 with what it would do in details, and goes through when it's sent again with its code in accept, as the console asks before making it."
   },
   "servers": [
     {
@@ -730,6 +730,629 @@
           }
         }
       }
+    },
+    "/groups": {
+      "get": {
+        "operationId": "listGroups",
+        "summary": "List groups",
+        "description": "The groups the service account's role reaches, by name, a page at a time.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of groups.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "matching"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Group"
+                      }
+                    },
+                    "matching": {
+                      "type": "integer"
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createGroup",
+        "summary": "Create a group",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "name": "Field team",
+                "description": "Everyone who works on site"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The group.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Group"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/groups/{id}": {
+      "get": {
+        "operationId": "getGroup",
+        "summary": "One group, with who is in it",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/groupId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GroupDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateGroup",
+        "summary": "Rename a group or change its description",
+        "description": "What the body leaves out stays as it is.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/groupId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The group now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Group"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "409": {
+            "description": "The group changed since it was read (stale).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteGroup",
+        "summary": "Delete a group",
+        "description": "Its people stay; they leave the group, and its policies stop applying to them.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/groupId"
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "accept",
+            "in": "query",
+            "description": "Comma-separated: what the change may do to people (sign_in_methods, policy_impact).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sign_out",
+            "in": "query",
+            "description": "With accept, end the sessions that started with a way to sign in the change takes.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deleted"
+                  ],
+                  "properties": {
+                    "deleted": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "name",
+                        "members"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "members": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "409": {
+            "$ref": "#/components/responses/Confirm"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/groups/{id}/members": {
+      "post": {
+        "operationId": "addGroupMembers",
+        "summary": "Put people in a group",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/groupId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_ids"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "user_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1
+                  },
+                  "accept": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "two_step",
+                        "sign_in_methods",
+                        "policy_impact"
+                      ]
+                    },
+                    "description": "What the change may do to people, from a refusal's code."
+                  },
+                  "sign_out": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "With accept, end the sessions that no longer meet what's required of their people."
+                  }
+                }
+              },
+              "example": {
+                "user_ids": [
+                  "u-7f3a",
+                  "u-91c2"
+                ],
+                "accept": [
+                  "two_step"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done, for up to 200 people. changed lists who was added; people already in aren't.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "changed"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Group"
+                    },
+                    "changed": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PersonRef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "For more than 200 people: a background job, on the Jobs page. It can't accept sign_in_methods or policy_impact for them all (two-step sign-in is accepted); a change that needs them answers 409 before it starts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "job"
+                  ],
+                  "properties": {
+                    "job": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "people"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "people": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "409": {
+            "description": "Someone named can't be in a group (unavailable), the change would take something from people and needs accept (two_step, sign_in_methods, policy_impact; details says what), or a background change is already running (job_running).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/groups/{id}/members/remove": {
+      "post": {
+        "operationId": "removeGroupMembers",
+        "summary": "Take people out of a group",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/groupId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_ids"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "user_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1
+                  },
+                  "accept": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "two_step",
+                        "sign_in_methods",
+                        "policy_impact"
+                      ]
+                    },
+                    "description": "What the change may do to people, from a refusal's code."
+                  },
+                  "sign_out": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "With accept, end the sessions that no longer meet what's required of their people."
+                  }
+                }
+              },
+              "example": {
+                "user_ids": [
+                  "u-7f3a",
+                  "u-91c2"
+                ],
+                "accept": [
+                  "two_step"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done, for up to 200 people. changed lists who was removed; people already out aren't.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "changed"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Group"
+                    },
+                    "changed": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PersonRef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "For more than 200 people: a background job, on the Jobs page. It can't accept sign_in_methods or policy_impact for them all (two-step sign-in is accepted); a change that needs them answers 409 before it starts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "job"
+                  ],
+                  "properties": {
+                    "job": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "people"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "people": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "409": {
+            "description": "Someone named can't be in a group (unavailable), the change would take something from people and needs accept (two_step, sign_in_methods, policy_impact; details says what), or a background change is already running (job_running).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -761,6 +1384,14 @@
         }
       },
       "id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "groupId": {
         "name": "id",
         "in": "path",
         "required": true,
@@ -837,6 +1468,16 @@
             }
           }
         }
+      },
+      "Confirm": {
+        "description": "The change would take something from people (two_step, sign_in_methods or policy_impact); details says what. Send it again accepting it to go ahead. Also stale: the group changed since it was read.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -871,6 +1512,9 @@
                   "policy_impact",
                   "follow_up_failed",
                   "try_later",
+                  "stale",
+                  "job_running",
+                  "two_step",
                   "internal"
                 ]
               },
@@ -887,6 +1531,14 @@
               },
               "request_id": {
                 "type": "string"
+              },
+              "details": {
+                "description": "More about some refusals: for two_step, sign_in_methods and policy_impact, what the change would do (ConfirmationDetails).",
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ConfirmationDetails"
+                  }
+                ]
               }
             }
           }
@@ -1277,6 +1929,227 @@
           "sessions_ended": {
             "type": "integer",
             "description": "How many of their sessions the change ended."
+          }
+        }
+      },
+      "Group": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "members",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "members": {
+            "type": "integer",
+            "description": "How many people are in it."
+          },
+          "version": {
+            "type": "integer",
+            "description": "Goes up with each rename or new description. Changes send the version they were made from."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GroupMember": {
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "name",
+          "status",
+          "added_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "disabled"
+            ]
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GroupDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "members",
+          "version",
+          "created_at",
+          "updated_at",
+          "people"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "members": {
+            "type": "integer",
+            "description": "How many people are in it."
+          },
+          "version": {
+            "type": "integer",
+            "description": "Goes up with each rename or new description. Changes send the version they were made from."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupMember"
+            }
+          }
+        }
+      },
+      "PersonRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "username"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "ConfirmationDetails": {
+        "description": "What a change waiting to be accepted would do. Which fields come depends on the error's code.",
+        "type": "object",
+        "properties": {
+          "people": {
+            "type": "integer",
+            "description": "two_step: how many people it newly requires two-step sign-in of. sign_in_methods: how many lose a way to sign in they use."
+          },
+          "without_app": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonRef"
+            },
+            "description": "two_step: the first few of them without an authenticator app."
+          },
+          "without_app_total": {
+            "type": "integer"
+          },
+          "left_without_sign_in": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonRef"
+            },
+            "description": "sign_in_methods: the first few left with no way to sign in."
+          },
+          "left_without_sign_in_total": {
+            "type": "integer"
+          },
+          "sessions_to_end": {
+            "type": "integer",
+            "description": "How many sessions sign_out would end."
+          },
+          "losses": {
+            "type": "array",
+            "description": "policy_impact: what it takes, by setting.",
+            "items": {
+              "type": "object",
+              "required": [
+                "setting",
+                "what",
+                "count",
+                "people",
+                "examples"
+              ],
+              "properties": {
+                "setting": {
+                  "type": "string"
+                },
+                "what": {
+                  "type": "string",
+                  "description": "What is lost, such as mailboxes_stop."
+                },
+                "count": {
+                  "type": "integer"
+                },
+                "people": {
+                  "type": "integer"
+                },
+                "examples": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "user_id",
+                      "username"
+                    ],
+                    "properties": {
+                      "user_id": {
+                        "type": "string"
+                      },
+                      "username": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

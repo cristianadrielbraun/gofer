@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"math"
@@ -64,6 +65,13 @@ func (h *Handler) adminAPIRoutes() []adminAPIRoute {
 		{http.MethodPost, "/users/{id}/reset-token", authz.UsersCredentials, h.handleAPIResetToken},
 		{http.MethodPost, "/users/{id}/require-password-change", authz.UsersCredentials, h.handleAPIRequirePasswordChange},
 		{http.MethodPut, "/users/{id}/two-step", authz.UsersMFAPolicy, h.handleAPISetTwoStep},
+		{http.MethodGet, "/groups", authz.GroupsRead, h.handleAPIGroups},
+		{http.MethodPost, "/groups", authz.GroupsManage, h.handleAPICreateGroup},
+		{http.MethodGet, "/groups/{id}", authz.GroupsRead, h.handleAPIGroup},
+		{http.MethodPatch, "/groups/{id}", authz.GroupsManage, h.handleAPIUpdateGroup},
+		{http.MethodDelete, "/groups/{id}", authz.GroupsManage, h.handleAPIDeleteGroup},
+		{http.MethodPost, "/groups/{id}/members", authz.GroupsMembers, h.handleAPIChangeGroupMembers(true)},
+		{http.MethodPost, "/groups/{id}/members/remove", authz.GroupsMembers, h.handleAPIChangeGroupMembers(false)},
 	}
 }
 
@@ -135,7 +143,16 @@ func (h *Handler) adminAPISignedIn(permission authz.Permission, next func(http.R
 			writeAdminAPIRateLimited(w, r, wait)
 			return
 		}
-		ctx := auth.WithAPIToken(r.Context(), token.TokenID)
+		// The service account is the request's user, as an administrator is
+		// a console request's: what reads people's own data on its behalf,
+		// such as counting what a policy change takes, checks it. There's
+		// no session, so nothing that needs one lets it through.
+		account, err := h.auth.GetUserByID(r.Context(), token.ServiceAccountID)
+		if err != nil || account == nil {
+			adminAPIInternal(w, r, "load the token's service account", fmt.Errorf("%v (found %v)", err, account != nil))
+			return
+		}
+		ctx := auth.ContextWithUser(auth.WithAPIToken(r.Context(), token.TokenID), account)
 		ctx = audit.WithClient(ctx, audit.Client{UserAgent: r.UserAgent()})
 		ctx = i18n.WithLocale(ctx, i18n.FromRequest(r))
 		ctx, record := h.auth.WithDeniedAttempts(ctx)
@@ -199,10 +216,13 @@ type adminAPIError struct {
 }
 
 type adminAPIErrorBody struct {
-	Code      string            `json:"code"`
-	Message   string            `json:"message"`
-	Fields    map[string]string `json:"fields,omitempty"`
-	RequestID string            `json:"request_id"`
+	Code    string            `json:"code"`
+	Message string            `json:"message"`
+	Fields  map[string]string `json:"fields,omitempty"`
+	// Details says more about some refusals, such as what a change
+	// waiting to be accepted would do.
+	Details   any    `json:"details,omitempty"`
+	RequestID string `json:"request_id"`
 }
 
 // writeAdminAPIError refuses a request with code, said in the language the
@@ -214,11 +234,12 @@ func writeAdminAPIError(w http.ResponseWriter, r *http.Request, status int, code
 // writeAdminAPIErrorSaying is writeAdminAPIError with the message under
 // key instead of the code's own.
 func writeAdminAPIErrorSaying(w http.ResponseWriter, r *http.Request, status int, code, key string, fields map[string]string) {
-	body := adminAPIError{Error: adminAPIErrorBody{
-		Code: code, Message: i18n.Translate(i18n.FromRequest(r), key),
-		Fields: fields, RequestID: w.Header().Get(adminAPIRequestIDHeader),
-	}}
-	writeAdminAPIJSON(w, status, body)
+	writeAdminAPIErrorBody(w, r, status, adminAPIErrorBody{Code: code, Message: i18n.Translate(i18n.FromRequest(r), key), Fields: fields})
+}
+
+func writeAdminAPIErrorBody(w http.ResponseWriter, r *http.Request, status int, body adminAPIErrorBody) {
+	body.RequestID = w.Header().Get(adminAPIRequestIDHeader)
+	writeAdminAPIJSON(w, status, adminAPIError{Error: body})
 }
 
 func writeAdminAPIRateLimited(w http.ResponseWriter, r *http.Request, wait time.Duration) {
@@ -244,6 +265,7 @@ var adminAPIRefusals = map[admin.Code]int{
 	admin.CodeNeedsAuthenticator: http.StatusConflict,
 	admin.CodeSignInMethods:      http.StatusConflict,
 	admin.CodePolicyImpact:       http.StatusConflict,
+	admin.CodeStale:              http.StatusConflict,
 }
 
 // adminAPIChange is one kind of request, for its refusals: what it was
@@ -270,8 +292,9 @@ func writeAdminAPIRefusal(w http.ResponseWriter, r *http.Request, change adminAP
 	writeAdminAPIErrorSaying(w, r, status, string(code), key, nil)
 }
 
-// adminAPIMaxBody is the most a request body may hold.
-const adminAPIMaxBody = 64 << 10
+// adminAPIMaxBody is the most a request body may hold: room for the IDs
+// of tens of thousands of people.
+const adminAPIMaxBody = 1 << 20
 
 // readAdminAPIBody reads a JSON request body into into, refusing anything
 // else: another content type, fields it doesn't know, or more than one
