@@ -84,6 +84,7 @@ func (h *Handler) RegisterAuthenticationRoutes(mux *http.ServeMux) {
 func (h *Handler) registerAdministrationRoutes(mux *http.ServeMux) {
 	mux.Handle("GET "+auth.ManagementAccountPath, h.managementAccountOnly(http.HandlerFunc(h.handleManagementAccountSecurity)))
 	mux.Handle("GET /admin/account/security", h.managementAccountOnly(redirectAdminPage(auth.ManagementAccountPath)))
+	h.registerAdminAPIRoutes(mux)
 	h.registerConsoleRoutes(func(pattern string, permission authz.Permission, handler http.HandlerFunc) {
 		mux.Handle(pattern, h.consoleMovedToSettings(h.adminOnly(withAuditClient(h.recordDeniedAttempts(h.requireAdminPermission(permission, handler))))))
 	})

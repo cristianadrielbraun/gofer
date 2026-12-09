@@ -1,0 +1,692 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gofer admin API",
+    "version": "1",
+    "description": "Manage a Gofer server from scripts. Every request signs in with a service account's token, made on the admin console's Service accounts page, and acts with that service account's role: it sees and changes only what the role and its groups allow, and Activity records each change under the service account's name.\n\nEach token may make 600 requests a minute; past that, the answer is 429 with Retry-After. Every answer carries an X-Request-ID header, the one the request sent when it sent one; refusals repeat it in their body, and Gofer's log uses it."
+  },
+  "servers": [
+    {
+      "url": "/api/admin/v1"
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/users": {
+      "get": {
+        "operationId": "listUsers",
+        "summary": "List the people who use Gofer for mail",
+        "description": "People the service account's role lets it see, by username, a page at a time. Administrators aren't on this list.",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Keep the people whose username holds this.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "active",
+                "disabled"
+              ]
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "description": "Keep the people in the group with this ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of people.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "matching"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/User"
+                      }
+                    },
+                    "matching": {
+                      "type": "integer",
+                      "description": "How many people match, over every page."
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "Where the next page starts; missing on the last page."
+                    }
+                  }
+                },
+                "example": {
+                  "data": [
+                    {
+                      "id": "u-7f3a",
+                      "username": "alex.rowe",
+                      "status": "active",
+                      "kind": "user",
+                      "created_at": "2026-11-02T09:15:00Z",
+                      "last_sign_in_at": "2026-12-08T17:42:10Z",
+                      "cant_sign_in": false,
+                      "deleting": false,
+                      "password": {
+                        "set": true,
+                        "change_required": false,
+                        "reset_requested_at": null
+                      },
+                      "two_step": {
+                        "required": true,
+                        "passkey_counts": false,
+                        "set_up": true
+                      },
+                      "invitation": null
+                    }
+                  ],
+                  "matching": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter isn't right; fields says which.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/users/{id}": {
+      "get": {
+        "operationId": "getUser",
+        "summary": "One person, with how they sign in",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/UserDetail"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "id": "u-7f3a",
+                    "username": "alex.rowe",
+                    "status": "active",
+                    "kind": "user",
+                    "created_at": "2026-11-02T09:15:00Z",
+                    "last_sign_in_at": "2026-12-08T17:42:10Z",
+                    "cant_sign_in": false,
+                    "deleting": false,
+                    "password": {
+                      "set": true,
+                      "change_required": false,
+                      "reset_requested_at": null
+                    },
+                    "two_step": {
+                      "required": true,
+                      "passkey_counts": false,
+                      "set_up": true
+                    },
+                    "invitation": null,
+                    "disabled_at": null,
+                    "passkeys": 1,
+                    "authenticator_app": true,
+                    "recovery_codes_left": 8,
+                    "linked_accounts": [
+                      {
+                        "provider": "google",
+                        "email": "alex@example.com",
+                        "linked_at": "2026-11-02T09:20:00Z",
+                        "last_used_at": "2026-12-01T08:00:00Z"
+                      }
+                    ],
+                    "sessions": 2
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Nobody with this ID, or nobody the service account can see.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A service account's token: gofer_at_ followed by 64 hexadecimal characters."
+      }
+    },
+    "parameters": {
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "description": "How many to return, from 1 to 200.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        }
+      },
+      "cursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "next_cursor from the previous page.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "No token, or one that's wrong, expired, revoked, or belongs to a disabled service account.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The service account's role doesn't allow this.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Too many requests; wait as long as Retry-After says.",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Seconds to wait."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "unauthorized",
+                  "forbidden",
+                  "not_found",
+                  "method_not_allowed",
+                  "rate_limited",
+                  "invalid",
+                  "internal"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "What went wrong, in the language of Accept-Language."
+              },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "What's wrong with each parameter or field."
+              },
+              "request_id": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "example": {
+          "error": {
+            "code": "invalid",
+            "message": "Some of what was sent isn't right. The fields say what.",
+            "fields": {
+              "limit": "Use a whole number from 1 to 200."
+            },
+            "request_id": "6f1c2a9e0b7d4e3f8a5b1c2d"
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "status",
+          "kind",
+          "created_at",
+          "last_sign_in_at",
+          "cant_sign_in",
+          "deleting",
+          "password",
+          "two_step",
+          "invitation"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "disabled"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "user",
+              "administrator"
+            ],
+            "description": "\"user\" for someone who uses Gofer for mail."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_sign_in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "cant_sign_in": {
+            "type": "boolean",
+            "description": "Their policies leave out every way they have to sign in."
+          },
+          "deleting": {
+            "type": "boolean",
+            "description": "Their account is being deleted."
+          },
+          "password": {
+            "type": "object",
+            "required": [
+              "set",
+              "change_required",
+              "reset_requested_at"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "set": {
+                "type": "boolean"
+              },
+              "change_required": {
+                "type": "boolean"
+              },
+              "reset_requested_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          },
+          "two_step": {
+            "type": "object",
+            "required": [
+              "required",
+              "passkey_counts",
+              "set_up"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "required": {
+                "type": "boolean"
+              },
+              "passkey_counts": {
+                "type": "boolean",
+                "description": "A passkey on its own meets the requirement."
+              },
+              "set_up": {
+                "type": "boolean"
+              }
+            }
+          },
+          "invitation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "state",
+                  "expires_at"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "expired",
+                      "revoked"
+                    ]
+                  },
+                  "expires_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "UserDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "status",
+          "kind",
+          "created_at",
+          "last_sign_in_at",
+          "cant_sign_in",
+          "deleting",
+          "password",
+          "two_step",
+          "invitation",
+          "disabled_at",
+          "passkeys",
+          "authenticator_app",
+          "recovery_codes_left",
+          "linked_accounts",
+          "sessions"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "disabled"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "user",
+              "administrator"
+            ],
+            "description": "\"user\" for someone who uses Gofer for mail."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_sign_in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "cant_sign_in": {
+            "type": "boolean",
+            "description": "Their policies leave out every way they have to sign in."
+          },
+          "deleting": {
+            "type": "boolean",
+            "description": "Their account is being deleted."
+          },
+          "password": {
+            "type": "object",
+            "required": [
+              "set",
+              "change_required",
+              "reset_requested_at"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "set": {
+                "type": "boolean"
+              },
+              "change_required": {
+                "type": "boolean"
+              },
+              "reset_requested_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          },
+          "two_step": {
+            "type": "object",
+            "required": [
+              "required",
+              "passkey_counts",
+              "set_up"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "required": {
+                "type": "boolean"
+              },
+              "passkey_counts": {
+                "type": "boolean",
+                "description": "A passkey on its own meets the requirement."
+              },
+              "set_up": {
+                "type": "boolean"
+              }
+            }
+          },
+          "invitation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "state",
+                  "expires_at"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "expired",
+                      "revoked"
+                    ]
+                  },
+                  "expires_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                }
+              }
+            ]
+          },
+          "disabled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "passkeys": {
+            "type": "integer"
+          },
+          "authenticator_app": {
+            "type": "boolean"
+          },
+          "recovery_codes_left": {
+            "type": "integer"
+          },
+          "linked_accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkedAccount"
+            }
+          },
+          "sessions": {
+            "type": "integer",
+            "description": "Sessions that still sign them in."
+          }
+        }
+      },
+      "LinkedAccount": {
+        "type": "object",
+        "required": [
+          "provider",
+          "email",
+          "linked_at",
+          "last_used_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "linked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

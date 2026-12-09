@@ -69,6 +69,9 @@ const (
 	CodeStale Code = "stale"
 	// CodeTooMany: a bulk change names more people than it takes at once.
 	CodeTooMany Code = "too_many"
+	// CodeNotFound: the person, or the thing asked for, doesn't exist or
+	// isn't one the actor can see.
+	CodeNotFound Code = "not_found"
 	// CodeInternal: something broke; the error says what.
 	CodeInternal Code = "internal"
 )
@@ -81,6 +84,8 @@ func CodeOf(err error) Code {
 		return ""
 	case errors.Is(err, authz.ErrForbidden), errors.Is(err, auth.ErrAPITokenInvalid):
 		return CodeForbidden
+	case errors.Is(err, auth.ErrAdministratorUserNotFound):
+		return CodeNotFound
 	case errors.Is(err, auth.ErrRecentStepUpRequired):
 		return CodeVerificationRequired
 	case errors.As(err, &validation), errors.Is(err, auth.ErrAdministratorUserStatusInvalid),
