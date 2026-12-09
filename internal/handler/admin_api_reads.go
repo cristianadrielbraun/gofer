@@ -423,11 +423,24 @@ func adminAPIJobFrom(job models.AdminJob) adminAPIJob {
 	return out
 }
 
+// handleAPIJobs lists the Jobs page, newest first, a page at a time. The
+// list lives in memory and new jobs come in on top, so a job that starts
+// between two pages pushes one down into the next: a script may see a
+// job twice, never miss one.
 func (h *Handler) handleAPIJobs(w http.ResponseWriter, r *http.Request, actor admin.Actor) {
+	fields := map[string]string{}
+	page := adminAPIPageFrom(r, fields)
+	if len(fields) > 0 {
+		writeAdminAPIError(w, r, http.StatusBadRequest, string(admin.CodeInvalid), fields)
+		return
+	}
 	jobs := h.adminJobsAll(r.Context())
-	list := adminAPIList[adminAPIJob]{Data: make([]adminAPIJob, 0, len(jobs)), Matching: len(jobs)}
-	for _, job := range jobs {
+	list := adminAPIList[adminAPIJob]{Data: []adminAPIJob{}, Matching: len(jobs)}
+	for _, job := range jobs[min(page.Offset, len(jobs)):min(page.Offset+page.Limit, len(jobs))] {
 		list.Data = append(list.Data, adminAPIJobFrom(job))
+	}
+	if next := page.Offset + page.Limit; next < len(jobs) {
+		list.NextCursor = adminAPICursor(next)
 	}
 	writeAdminAPIJSON(w, http.StatusOK, list)
 }

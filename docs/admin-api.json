@@ -1628,10 +1628,10 @@
       "get": {
         "operationId": "listJobs",
         "summary": "List jobs",
-        "description": "What the Jobs page shows, newest first. Finished jobs stay for a day.",
+        "description": "What the Jobs page shows, newest first, a page at a time. Finished jobs stay for a day. A job that starts between two pages pushes one into the next, so a job can come back twice, but none is missed.",
         "responses": {
           "200": {
-            "description": "Every job.",
+            "description": "A page of jobs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1658,6 +1658,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -1667,7 +1670,15 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/cursor"
+          }
+        ]
       }
     },
     "/jobs/{id}": {
