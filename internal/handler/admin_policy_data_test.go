@@ -128,12 +128,13 @@ func TestPolicyPagesShowSettingsAreasInASidebar(t *testing.T) {
 		`data-admin-policy-section="compose-display"`, ">Compose and display<",
 		`data-admin-policy-section="advanced"`, ">Advanced<",
 		`data-admin-policy-section="export-import"`, ">Export and import<",
+		`data-admin-policy-section="branding"`, ">Sign-in page and help<",
 	} {
 		if !strings.Contains(nav, want) {
 			t.Fatalf("the Default policy's sidebar lacks %s: %q", want, nav)
 		}
 	}
-	if strings.Count(nav, `aria-current="page"`) != 1 || strings.Count(nav, "<a ") != 8 || !strings.Contains(page, `data-admin-policy-setting="mail.account_types"`) {
+	if strings.Count(nav, `aria-current="page"`) != 1 || strings.Count(nav, "<a ") != 9 || !strings.Contains(page, `data-admin-policy-setting="mail.account_types"`) {
 		t.Fatalf("the Default policy's Accounts area = %q", page)
 	}
 
