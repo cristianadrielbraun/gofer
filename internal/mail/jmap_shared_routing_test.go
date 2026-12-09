@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
+	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // accountsJMAPServer keeps each account's emails apart, as a real server
@@ -166,6 +168,32 @@ func TestMoveJMAPEmailAcrossChecksTheOriginalWentAndCopiesOnce(t *testing.T) {
 	}
 	if ref != "a2:copy1" {
 		t.Fatalf("moved email = %q, want the first copy", ref)
+	}
+}
+
+// A move into another account whose source mailbox isn't known, or isn't in
+// the email's own account, is refused before anything is copied, so the
+// original never stays beside a copy.
+func TestMoveJMAPEmailAcrossRefusesAnUnknownSourceMailbox(t *testing.T) {
+	server := newAccountsJMAPServer(t)
+	server.emails["a1"]["e1"] = accountsJMAPEmail{mailboxes: map[string]bool{"own-inbox": true}, messageID: "ticket@example.com"}
+	cfg := &models.AccountConfig{Provider: "jmap", JMAPSessionURL: server.URL + "/.well-known/jmap", Username: "ana@example.com", JMAPAllowPlaintext: true, JMAPAllowPrivate: true}
+	for name, from := range map[string]string{
+		"no source mailbox":            "",
+		"an account no longer offered": "a3:own-inbox",
+		"another account's mailbox":    "a2:support-inbox",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := ApplyJMAPMutationMoving(t.Context(), cfg, "secret", JMAPMutation{
+				Kind: storage.MessageMutationMove, EmailID: "e1", FromMailboxID: from, ToMailboxID: "a2:support-inbox",
+			})
+			if err == nil {
+				t.Fatal("the move was reported done")
+			}
+			if _, ok := server.emails["a1"]["e1"]; !ok || server.copies != 0 {
+				t.Fatalf("original kept %v, copies %d; want the original alone and no copy", ok, server.copies)
+			}
+		})
 	}
 }
 
