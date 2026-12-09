@@ -38,8 +38,8 @@ const usage = `Usage:
   gofer admin users enable <ID or username> [--json]
   gofer admin users invite --username <username> --name <name> [--group <group ID>] [--json]
   gofer admin groups list [--json]
-  gofer admin groups members add <group ID> [<user ID>...] [--file <path>] [--accept <codes>] [--sign-out] [--json]
-  gofer admin groups members remove <group ID> [<user ID>...] [--file <path>] [--accept <codes>] [--sign-out] [--json]
+  gofer admin groups members add <group ID> [<ID or username>...] [--file <path>] [--accept <codes>] [--sign-out] [--json]
+  gofer admin groups members remove <group ID> [<ID or username>...] [--file <path>] [--accept <codes>] [--sign-out] [--json]
 
 These commands manage a Gofer server through its admin API, with a token
 from a service account on the console's Service accounts page:
@@ -51,7 +51,8 @@ from a service account on the console's Service accounts page:
 The token is never taken on the command line, where other people on the
 computer and the shell's history could see it.
 
---file reads user IDs one per line, - for standard input. More than 200
+--file reads people one per line, - for standard input. People are
+named by ID or by username. More than 200
 people change in a background job on the server, which the command
 follows until it's done.
 
@@ -247,7 +248,7 @@ func (a *api) all(ctx context.Context, path string, query url.Values) ([]json.Ra
 	}
 }
 
-// readIDs reads user IDs one per line from path, or stdin for "-",
+// readIDs reads people's IDs or usernames one per line from path, or stdin for "-",
 // leaving out blank lines.
 func readIDs(path string, stdin io.Reader) ([]string, error) {
 	var raw []byte
@@ -258,7 +259,7 @@ func readIDs(path string, stdin io.Reader) ([]string, error) {
 		raw, err = os.ReadFile(path)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read user IDs: %w", err)
+		return nil, fmt.Errorf("read the people: %w", err)
 	}
 	var ids []string
 	for line := range strings.SplitSeq(string(raw), "\n") {

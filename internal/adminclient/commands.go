@@ -18,7 +18,7 @@ import (
 type command struct {
 	words   []string // such as "users list" or "groups members add"
 	target  string   // the person or group it's about
-	ids     []string // user IDs, for members
+	ids     []string // people by ID or username, for members
 	options map[string]string
 	file    string
 	accept  []string
@@ -117,7 +117,7 @@ func parse(args []string) (command, error) {
 			return c, errors.New("users invite needs --username and --name")
 		}
 		if known.ids && len(c.ids) == 0 && c.file == "" {
-			return c, fmt.Errorf("%s needs user IDs, or --file", strings.Join(known.words, " "))
+			return c, fmt.Errorf("%s needs people, or --file", strings.Join(known.words, " "))
 		}
 		return c, nil
 	}
@@ -274,6 +274,46 @@ func (a *api) resolve(ctx context.Context, target string) (string, error) {
 	return "", err
 }
 
+// resolveAll returns the IDs of the people names names, each an ID or
+// a username, reading the people list once instead of asking about each
+// person. A name that matches nobody the token can see stops it, naming
+// them, before anything changes.
+func (a *api) resolveAll(ctx context.Context, names []string) ([]string, error) {
+	items, err := a.all(ctx, "/users", url.Values{})
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]bool{}
+	byUsername := map[string]string{}
+	for _, raw := range items {
+		var found person
+		if json.Unmarshal(raw, &found) == nil {
+			ids[found.ID] = true
+			byUsername[strings.ToLower(found.Username)] = found.ID
+		}
+	}
+	resolved := make([]string, 0, len(names))
+	var unknown []string
+	for _, name := range names {
+		switch id, isUsername := byUsername[strings.ToLower(name)]; {
+		case ids[name]:
+			resolved = append(resolved, name)
+		case isUsername:
+			resolved = append(resolved, id)
+		default:
+			unknown = append(unknown, printable(name))
+		}
+	}
+	if len(unknown) > 0 {
+		text := strings.Join(unknown[:min(len(unknown), 10)], ", ")
+		if len(unknown) > 10 {
+			text += fmt.Sprintf(" and %d more", len(unknown)-10)
+		}
+		return nil, fmt.Errorf("nobody has the ID or username %s; nothing changed", text)
+	}
+	return resolved, nil
+}
+
 func (c command) changeStatus(ctx context.Context, a *api, o output) int {
 	id, err := a.resolve(ctx, c.target)
 	if err != nil {
@@ -345,7 +385,11 @@ func (c command) changeMembers(ctx context.Context, a *api, o output) int {
 		path += "/remove"
 		done = "Removed"
 	}
-	body := map[string]any{"user_ids": c.ids}
+	ids, err := a.resolveAll(ctx, c.ids)
+	if err != nil {
+		return o.fail(err, c)
+	}
+	body := map[string]any{"user_ids": ids}
 	if len(c.accept) > 0 {
 		body["accept"] = c.accept
 	}
