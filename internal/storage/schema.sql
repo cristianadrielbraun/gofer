@@ -1273,6 +1273,29 @@ CREATE TABLE IF NOT EXISTS admin_role_scope_groups (
 );
 CREATE INDEX IF NOT EXISTS admin_role_scope_groups_group ON admin_role_scope_groups(group_id);
 
+-- Service accounts: administrators nobody signs in as, holding API tokens.
+CREATE TABLE IF NOT EXISTS service_accounts (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    description TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL,
+    created_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id TEXT PRIMARY KEY,
+    service_account_id TEXT NOT NULL REFERENCES service_accounts(user_id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    hint TEXT NOT NULL,
+    created_at DATETIME NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    expires_at DATETIME,
+    last_used_at DATETIME,
+    last_used_client TEXT NOT NULL DEFAULT '',
+    revoked_at DATETIME,
+    revoked_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS api_tokens_service_account ON api_tokens(service_account_id);
+
 CREATE TABLE IF NOT EXISTS oauth_account_flows (
     state_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -2163,4 +2186,4 @@ CREATE TABLE IF NOT EXISTS account_idle_limits (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (161);
+INSERT OR REPLACE INTO schema_version (version) VALUES (162);

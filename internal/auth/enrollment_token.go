@@ -441,7 +441,8 @@ func requireEnrollmentTokenTarget(ctx context.Context, tx *sql.Tx, userID string
 }
 
 // requireAdministratorResetTarget accepts another administrator who has
-// signed up, enabled or disabled, whose sign-in can be reset.
+// signed up, enabled or disabled, whose sign-in can be reset. A service
+// account has no sign-in to reset.
 func requireAdministratorResetTarget(ctx context.Context, tx *sql.Tx, userID, actorUserID string) error {
 	if userID == actorUserID {
 		return ErrEnrollmentTokenTargetInvalid
@@ -450,7 +451,8 @@ func requireAdministratorResetTarget(ctx context.Context, tx *sql.Tx, userID, ac
 	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS(SELECT 1 FROM users
 		WHERE id = ? AND user_type = 'management' AND is_admin = 1
-		  AND status IN ('active', 'disabled') AND deletion_pending = 0)`, userID,
+		  AND status IN ('active', 'disabled') AND deletion_pending = 0
+		  AND `+notServiceAccountSQL("users.id")+`)`, userID,
 	).Scan(&eligible); err != nil {
 		return fmt.Errorf("read administrator reset target: %w", err)
 	}

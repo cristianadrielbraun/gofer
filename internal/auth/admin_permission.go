@@ -12,15 +12,31 @@ import (
 
 // requireAdministratorPermission checks, inside the change's transaction,
 // that the actor may use permission (internal/authz decides), and that
-// their session verified recently when the permission needs it.
+// their session verified recently when the permission needs it. A request
+// made with an API token needs the token to still be good instead of a
+// verification, and is never allowed admins.manage.
 //
 // A refusal is noted for the audit log (see WithDeniedAttempts).
 func requireAdministratorPermission(
 	ctx context.Context, tx *sql.Tx, actorUserID, actorSessionID string, permission authz.Permission, now time.Time,
 ) error {
-	err := authz.Require(ctx, tx, actorUserID, permission)
-	if err == nil && authz.NeedsStepUp(permission) {
-		err = requireRecentAdministratorStepUp(ctx, tx, actorUserID, actorSessionID, now)
+	var err error
+	if tokenID := apiTokenFrom(ctx); tokenID != "" {
+		// A token is checked again here, so a change can't outlive the
+		// token being revoked, and it never manages administrators,
+		// whatever its service account's role says.
+		err = requireAPIToken(ctx, tx, actorUserID, tokenID, now)
+		if err == nil && permission == authz.AdminsManage {
+			err = authz.ErrForbidden
+		}
+		if err == nil {
+			err = authz.Require(ctx, tx, actorUserID, permission)
+		}
+	} else {
+		err = authz.Require(ctx, tx, actorUserID, permission)
+		if err == nil && authz.NeedsStepUp(permission) {
+			err = requireRecentAdministratorStepUp(ctx, tx, actorUserID, actorSessionID, now)
+		}
 	}
 	if err != nil {
 		noteDeniedAttempt(ctx, actorUserID, actorSessionID, permission, err)

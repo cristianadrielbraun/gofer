@@ -27,15 +27,19 @@ const (
 )
 
 // auditAdministratorChange records, inside the change's transaction, a
-// change the administrator actorUserID made from actorSessionID. If the
-// record can't be written, the change fails with it. People are named as
-// they are now, so the record still reads after renames and deletions.
+// change the administrator actorUserID made from actorSessionID, or with
+// the API token on ctx (WithAPIToken). If the record can't be written, the
+// change fails with it. People are named as they are now, so the record
+// still reads after renames and deletions.
 func (m *Manager) auditAdministratorChange(ctx context.Context, tx *sql.Tx, actorUserID, actorSessionID string, event audit.Event) error {
 	label, err := usernameForAudit(ctx, tx, actorUserID)
 	if err != nil {
 		return err
 	}
 	event.Actor = audit.Actor{Kind: audit.ActorAdmin, ID: actorUserID, Label: label, SessionID: actorSessionID}
+	if tokenID := apiTokenFrom(ctx); tokenID != "" {
+		event.Actor = audit.Actor{Kind: audit.ActorToken, ID: actorUserID, Label: label, TokenID: tokenID}
+	}
 	return m.auditChange(ctx, tx, event)
 }
 
