@@ -2168,6 +2168,7 @@
   "auth.setup.totp_form": "The submitted authenticator form is too large or invalid.",
   "auth.setup.unassigned_mailboxes.one": "Gofer found 1 mail account without a valid user owner. Repair its ownership record locally before completing setup.",
   "auth.setup.unassigned_mailboxes.other": "Gofer found {count} mail accounts without a valid user owner. Repair those ownership records locally before completing setup.",
+  "branding.get_help": "Get help",
   "calendar.account_kind": "{provider} account",
   "calendar.actions": "Calendar actions",
   "calendar.agenda.all_events": "All events",

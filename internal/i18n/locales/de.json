@@ -2168,6 +2168,7 @@
   "auth.setup.totp_form": "Das übermittelte Authenticator-Formular ist zu groß oder ungültig.",
   "auth.setup.unassigned_mailboxes.one": "Gofer hat 1 Mailkonto ohne gültigen Benutzer gefunden. Repariere die lokale Zuordnung, bevor du die Einrichtung abschließt.",
   "auth.setup.unassigned_mailboxes.other": "Gofer hat {count} Mailkonten ohne gültigen Benutzer gefunden. Repariere die lokalen Zuordnungen, bevor du die Einrichtung abschließt.",
+  "branding.get_help": "Hilfe erhalten",
   "calendar.account_kind": "{provider}-Konto",
   "calendar.actions": "Kalenderaktionen",
   "calendar.agenda.all_events": "Alle Termine",

@@ -2168,6 +2168,7 @@
   "auth.setup.totp_form": "El formulario de la aplicación de autenticación enviado es demasiado grande o no es válido.",
   "auth.setup.unassigned_mailboxes.one": "Gofer encontró 1 cuenta de correo sin un propietario válido. Repara su registro de propiedad localmente antes de terminar la configuración.",
   "auth.setup.unassigned_mailboxes.other": "Gofer encontró {count} cuentas de correo sin un propietario válido. Repara esos registros de propiedad localmente antes de terminar la configuración.",
+  "branding.get_help": "Obtener ayuda",
   "calendar.account_kind": "Cuenta {provider}",
   "calendar.actions": "Acciones del calendario",
   "calendar.agenda.all_events": "Todos los eventos",

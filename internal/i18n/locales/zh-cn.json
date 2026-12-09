@@ -2168,6 +2168,7 @@
   "auth.setup.totp_form": "提交的身份验证器表单过大或无效。",
   "auth.setup.unassigned_mailboxes.one": "Gofer 发现 1 个邮件账户没有有效的所属用户。完成设置前，请先在本地修复其归属记录。",
   "auth.setup.unassigned_mailboxes.other": "Gofer 发现 {count} 个邮件账户没有有效的所属用户。完成设置前，请先在本地修复这些归属记录。",
+  "branding.get_help": "获取帮助",
   "calendar.account_kind": "{provider} 账户",
   "calendar.actions": "日历操作",
   "calendar.agenda.all_events": "所有日程",

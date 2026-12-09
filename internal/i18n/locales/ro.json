@@ -2168,6 +2168,7 @@
   "auth.setup.totp_form": "Formularul trimis pentru aplicația de autentificare este prea mare sau nevalid.",
   "auth.setup.unassigned_mailboxes.one": "Gofer a găsit un cont de e-mail fără un utilizator proprietar valid. Repară asocierea local înainte de a finaliza configurarea.",
   "auth.setup.unassigned_mailboxes.other": "Gofer a găsit conturi de e-mail fără utilizator proprietar valid ({count}). Repară asocierile local înainte de a finaliza configurarea.",
+  "branding.get_help": "Obține ajutor",
   "calendar.account_kind": "Cont {provider}",
   "calendar.actions": "Acțiuni pentru calendar",
   "calendar.agenda.all_events": "Toate evenimentele",

@@ -1,12 +1,16 @@
 package policy
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/mail"
 	"net/url"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // The longest server name and sign-in message, in characters.
@@ -97,4 +101,27 @@ func SupportHref(link string) string {
 		return link
 	}
 	return "mailto:" + link
+}
+
+// Branding is what the Default policy says about the server for people to
+// see: its name, the sign-in message and the support link, each "" when
+// unset.
+type Branding struct {
+	ServerName    string
+	SignInMessage string
+	SupportLink   string
+}
+
+// BrandingForInstance reads the server's name, sign-in message and support
+// link from the policies in db, the central database, through its cache.
+func BrandingForInstance(ctx context.Context, db *storage.DB) (Branding, error) {
+	effective, err := mailCache(db).ForInstance(ctx)
+	if err != nil {
+		return Branding{}, fmt.Errorf("read the sign-in page settings: %w", err)
+	}
+	text := func(setting *Setting) string {
+		value, _ := effective.Get(setting).Value.(string)
+		return value
+	}
+	return Branding{ServerName: text(ServerName), SignInMessage: text(SignInMessage), SupportLink: text(SupportLink)}, nil
 }

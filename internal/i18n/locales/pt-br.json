@@ -2168,6 +2168,7 @@
   "auth.setup.totp_form": "O formulário do autenticador enviado é grande demais ou inválido.",
   "auth.setup.unassigned_mailboxes.one": "O Gofer encontrou 1 conta de e-mail sem um usuário proprietário válido. Repare o registro de propriedade dela localmente antes de concluir a configuração.",
   "auth.setup.unassigned_mailboxes.other": "O Gofer encontrou {count} contas de e-mail sem um usuário proprietário válido. Repare esses registros de propriedade localmente antes de concluir a configuração.",
+  "branding.get_help": "Obter ajuda",
   "calendar.account_kind": "Conta {provider}",
   "calendar.actions": "Ações da agenda",
   "calendar.agenda.all_events": "Todos os eventos",
