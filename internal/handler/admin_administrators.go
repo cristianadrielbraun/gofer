@@ -135,9 +135,10 @@ func (h *Handler) renderAdminAdministrators(w http.ResponseWriter, r *http.Reque
 		status = http.StatusOK
 	}
 	h.renderAdminPage(w, r, status, views.AdminShellPage{
-		Section: views.AdminSectionAdministrators,
-		Content: views.AdminAdministratorsPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionAdministrators,
+		Content:      views.AdminAdministratorsPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminAdministratorsPath,
 	})
 }
 

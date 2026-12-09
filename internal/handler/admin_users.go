@@ -1020,8 +1020,9 @@ func (h *Handler) writeAdminUsersPage(w http.ResponseWriter, r *http.Request, st
 	}
 	state.data.InvitationCSRFToken = auth.CSRFToken(ctx, http.MethodPost, adminUserInvitationPath)
 	h.renderAdminPage(w, r, status, views.AdminShellPage{
-		Section: views.AdminSectionUsers,
-		Content: views.AdminUsersPage(state.data, verification),
-		Toasts:  adminErrorToasts(pageError),
+		Section:      views.AdminSectionUsers,
+		Content:      views.AdminUsersPage(state.data, verification),
+		Toasts:       adminErrorToasts(pageError),
+		DialogReturn: state.data.Query.Path(max(state.data.Query.Page, 1)),
 	})
 }

@@ -123,9 +123,10 @@ func (h *Handler) renderAdminServiceAccounts(w http.ResponseWriter, r *http.Requ
 	}
 	data.Verifying = stepUp && verification.Open
 	h.renderAdminPage(w, r, adminStatus(extras.status), views.AdminShellPage{
-		Section: views.AdminSectionServiceAccounts,
-		Content: views.AdminServiceAccountsPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionServiceAccounts,
+		Content:      views.AdminServiceAccountsPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminServiceAccountsPath,
 	})
 }
 
@@ -338,9 +339,10 @@ func (h *Handler) renderAdminServiceAccountPage(w http.ResponseWriter, r *http.R
 	}
 	data.Verifying = stepUp && verification.Open
 	h.renderAdminPage(w, r, adminStatus(extras.status), views.AdminShellPage{
-		Section: views.AdminSectionServiceAccounts,
-		Content: views.AdminServiceAccountPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionServiceAccounts,
+		Content:      views.AdminServiceAccountPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminServiceAccountPath(account.ID),
 	})
 }
 

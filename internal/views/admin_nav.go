@@ -58,6 +58,10 @@ type AdminShellPage struct {
 	Scope      models.AdminWebmailScope
 	Content    templ.Component
 	Toasts     []AdminToast
+	// DialogReturn is the address of the page behind a dialog opened at
+	// an address of its own; closing the dialog puts it back in the
+	// browser's address bar, so a reload doesn't open the dialog again.
+	DialogReturn string
 }
 
 // AdminToast is the result of a change, shown as a toast: a success that

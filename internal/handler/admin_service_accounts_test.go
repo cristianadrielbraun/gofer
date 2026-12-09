@@ -56,7 +56,8 @@ func TestServiceAccountPagesManageAnAccountAndItsTokens(t *testing.T) {
 
 	page := getSecuritySettingsPath(t, stack, views.AdminServiceAccountPath(accountID), sessionCookie)
 	body = page.Body.String()
-	if page.Code != http.StatusOK || !strings.Contains(body, "hr-sync") || !strings.Contains(body, "No tokens yet.") || strings.Contains(body, `data-tui-dialog-open="true"`) {
+	if page.Code != http.StatusOK || !strings.Contains(body, "hr-sync") || !strings.Contains(body, "No tokens yet.") || strings.Contains(body, `data-tui-dialog-open="true"`) ||
+		strings.Contains(body, "data-admin-dialog-return") {
 		t.Fatalf("account page = %d %q", page.Code, body)
 	}
 
@@ -64,7 +65,8 @@ func TestServiceAccountPagesManageAnAccountAndItsTokens(t *testing.T) {
 	tokenAction := views.AdminServiceAccountPath(accountID, views.AdminServiceAccountDialogToken)
 	dialog := getSecuritySettingsPath(t, stack, tokenAction, sessionCookie)
 	body = dialog.Body.String()
-	if dialog.Code != http.StatusOK || !strings.Contains(body, "New token for hr-sync") || !strings.Contains(body, `value="90" checked`) {
+	if dialog.Code != http.StatusOK || !strings.Contains(body, "New token for hr-sync") || !strings.Contains(body, `value="90" checked`) ||
+		!strings.Contains(body, `data-admin-dialog-return="`+views.AdminServiceAccountPath(accountID)+`"`) {
 		t.Fatalf("New token dialog = %d %q", dialog.Code, body)
 	}
 	tokenCSRF := csrfProofFromForm(t, body, tokenAction)

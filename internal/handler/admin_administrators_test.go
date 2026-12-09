@@ -40,7 +40,8 @@ func TestAdministratorsPageListsAndInvitesAdministrators(t *testing.T) {
 		t.Fatalf("no way to replace the pending administrator's invitation: %q", body)
 	}
 	dialog := getSecuritySettingsPath(t, stack, rotate[1]+"?list="+url.QueryEscape(views.AdminAdministratorsPath), sessionCookie).Body.String()
-	if !strings.Contains(dialog, "data-admin-administrators") || !strings.Contains(dialog, `name="list" value="/admin/administrators"`) {
+	if !strings.Contains(dialog, "data-admin-administrators") || !strings.Contains(dialog, `name="list" value="/admin/administrators"`) ||
+		!strings.Contains(dialog, `data-admin-dialog-return="/admin/administrators"`) {
 		t.Fatalf("replace dialog at its address from the page = %q", dialog)
 	}
 	replaced := postAdminResult(t, stack, rotate[1], url.Values{
