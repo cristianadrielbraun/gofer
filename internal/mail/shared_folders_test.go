@@ -73,3 +73,40 @@ func TestIMAPFolderInputsKeepSharedMailboxFoldersApart(t *testing.T) {
 		t.Errorf("shared Drafts with a chosen role = %+v", got)
 	}
 }
+
+// A role chosen by hand for a shared mailbox's folder is its role inside that
+// mailbox: the folder the server's names pointed to gives it up, and the
+// account's own folders and other mailboxes keep theirs. A choice can't move
+// a mailbox's inbox.
+func TestIMAPFolderInputsApplyRolesChosenInASharedMailbox(t *testing.T) {
+	folders := imapFoldersWithParents([]imap.FolderInfo{
+		{Name: "INBOX", Delimiter: '/', Role: "inbox", Selectable: true},
+		{Name: "Sent Items", Delimiter: '/', Role: "sent", Selectable: true},
+		{Name: "Shared Folders/support@example.com/Inbox", Delimiter: '/', Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "inbox"},
+		{Name: "Shared Folders/support@example.com/Sent Items", Delimiter: '/', Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "sent"},
+		{Name: "Shared Folders/support@example.com/Gesendet", Delimiter: '/', Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "custom"},
+		{Name: "Shared Folders/sales@example.com/Sent Items", Delimiter: '/', Role: "custom", Selectable: true, SharedMailbox: "sales@example.com", SharedRole: "sent"},
+	})
+	inputs, err := imapFolderInputs("acc", folders, map[string]string{
+		"Shared Folders/support@example.com/Gesendet": "sent",
+		"Shared Folders/support@example.com/Inbox":    "trash",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, in := range inputs {
+		got[in.RemoteID] = in.Role + "/" + in.SharedRole
+	}
+	for name, want := range map[string]string{
+		"Sent Items": "sent/",
+		"Shared Folders/support@example.com/Gesendet":   "custom/sent",
+		"Shared Folders/support@example.com/Sent Items": "custom/custom",
+		"Shared Folders/support@example.com/Inbox":      "custom/inbox",
+		"Shared Folders/sales@example.com/Sent Items":   "custom/sent",
+	} {
+		if got[name] != want {
+			t.Errorf("%s = %q, want %q", name, got[name], want)
+		}
+	}
+}

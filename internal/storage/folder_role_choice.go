@@ -77,11 +77,22 @@ func (db *DB) FolderRoleChoices(ctx context.Context, accountID string) (map[stri
 }
 
 // SetFolderRoleChoices replaces the roles chosen by hand for one of the
-// owner's IMAP accounts. choices maps a role from ChoosableFolderRoles to
-// the ID of the folder given it; a role left out goes back to the folder the
-// server reports. A chosen role moves to its folder at once; the next folder
-// sync renames the folders and gives a role left out back to the server's.
+// owner's IMAP accounts' own folders. choices maps a role from
+// ChoosableFolderRoles to the ID of the folder given it; a role left out goes
+// back to the folder the server reports. A chosen role moves to its folder at
+// once; the next folder sync renames the folders and gives a role left out
+// back to the server's. A shared mailbox's folder can't be chosen: it never
+// stands for the account's own Sent or Trash.
 func (db *DB) SetFolderRoleChoices(ctx context.Context, userID, accountID string, choices map[string]string) error {
+	return db.SetFolderRoleChoicesIn(ctx, userID, accountID, map[string]map[string]string{"": choices})
+}
+
+// SetFolderRoleChoicesIn is SetFolderRoleChoices for several sets of folders
+// at once, saved together: the account's own, under "", and each shared
+// mailbox's, under its address, whose roles are the ones its folders have
+// inside that mailbox and whose choices name only its folders. Sets left out,
+// such as a shared mailbox the user turned off, keep their choices.
+func (db *DB) SetFolderRoleChoicesIn(ctx context.Context, userID, accountID string, choices map[string]map[string]string) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -95,7 +106,24 @@ func (db *DB) SetFolderRoleChoices(ctx context.Context, userID, accountID string
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE folders SET role_choice = '', updated_at = CURRENT_TIMESTAMP WHERE account_id = ? AND role_choice != ''`, accountID); err != nil {
+	for mailbox, set := range choices {
+		if err := setFolderRoleChoicesTx(ctx, tx, accountID, mailbox, set); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// setFolderRoleChoicesTx saves the choices of one set of an account's
+// folders: its own when mailbox is "", else that shared mailbox's.
+func setFolderRoleChoicesTx(ctx context.Context, tx *sql.Tx, accountID, mailbox string, choices map[string]string) error {
+	// Within a shared mailbox the role is the folder's role there
+	// (shared_role); the account's own folders keep theirs in role.
+	column, inbox := "role", "role != 'inbox'"
+	if mailbox != "" {
+		column, inbox = "shared_role", "shared_role NOT IN ('inbox', 'root', 'namespace')"
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE folders SET role_choice = '', updated_at = CURRENT_TIMESTAMP WHERE account_id = ? AND shared_mailbox = ? AND role_choice != ''`, accountID, mailbox); err != nil {
 		return err
 	}
 	chosen := map[string]bool{}
@@ -106,8 +134,8 @@ func (db *DB) SetFolderRoleChoices(ctx context.Context, userID, accountID string
 		chosen[folderID] = true
 		result, err := tx.ExecContext(ctx, `
 			UPDATE folders SET role_choice = ?, updated_at = CURRENT_TIMESTAMP
-			WHERE id = ? AND account_id = ? AND selectable = 1 AND role != 'inbox' AND COALESCE(remote_id, '') != ''
-			  AND COALESCE(discovery_state, 'active') = 'active'`, role, folderID, accountID)
+			WHERE id = ? AND account_id = ? AND shared_mailbox = ? AND selectable = 1 AND `+inbox+` AND COALESCE(remote_id, '') != ''
+			  AND COALESCE(discovery_state, 'active') = 'active'`, role, folderID, accountID, mailbox)
 		if err != nil {
 			return err
 		}
@@ -116,31 +144,34 @@ func (db *DB) SetFolderRoleChoices(ctx context.Context, userID, accountID string
 		} else if n != 1 {
 			return ErrFolderRoleChoice
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE folders SET role = 'custom', updated_at = CURRENT_TIMESTAMP WHERE account_id = ? AND role = ? AND id != ?`, accountID, role, folderID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE folders SET `+column+` = 'custom', updated_at = CURRENT_TIMESTAMP WHERE account_id = ? AND shared_mailbox = ? AND `+column+` = ? AND id != ?`, accountID, mailbox, role, folderID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE folders SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, role, folderID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE folders SET `+column+` = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, role, folderID); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // FolderRoleFolder is a folder of an account as the folder roles dialog
 // needs it: its role now, the role chosen for it by hand, and whether it can
-// hold mail.
+// hold mail. A shared mailbox's folder names the mailbox, and its role there
+// is SharedRole; Role is then "custom".
 type FolderRoleFolder struct {
-	ID         string
-	RemoteID   string
-	Role       string
-	RoleChoice string
-	Selectable bool
+	ID            string
+	RemoteID      string
+	Role          string
+	RoleChoice    string
+	Selectable    bool
+	SharedMailbox string
+	SharedRole    string
 }
 
 // ListFolderRoleFolders returns an account's listed folders by remote name.
 func (db *DB) ListFolderRoleFolders(ctx context.Context, accountID string) ([]FolderRoleFolder, error) {
 	rows, err := db.Read().QueryContext(ctx, `
-		SELECT f.id, f.remote_id, f.role, f.role_choice, f.selectable FROM folders f
+		SELECT f.id, f.remote_id, f.role, f.role_choice, f.selectable, f.shared_mailbox, f.shared_role FROM folders f
 		WHERE f.account_id = ? AND COALESCE(f.remote_id, '') != '' AND COALESCE(f.discovery_state, 'active') = 'active'
 		  AND `+sharedMailboxOnSQL("f")+`
 		ORDER BY f.remote_id COLLATE NOCASE, f.remote_id`, accountID)
@@ -151,7 +182,7 @@ func (db *DB) ListFolderRoleFolders(ctx context.Context, accountID string) ([]Fo
 	var folders []FolderRoleFolder
 	for rows.Next() {
 		var f FolderRoleFolder
-		if err := rows.Scan(&f.ID, &f.RemoteID, &f.Role, &f.RoleChoice, &f.Selectable); err != nil {
+		if err := rows.Scan(&f.ID, &f.RemoteID, &f.Role, &f.RoleChoice, &f.Selectable, &f.SharedMailbox, &f.SharedRole); err != nil {
 			return nil, err
 		}
 		folders = append(folders, f)
