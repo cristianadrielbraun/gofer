@@ -247,7 +247,7 @@ func TestPushJMAPContactLiveServer(t *testing.T) {
 	}
 	ctx := context.Background()
 	cfg := &models.AccountConfig{Provider: "jmap", JMAPSessionURL: sessionURL, Username: user, JMAPAllowPlaintext: true, JMAPAllowPrivate: true}
-	books, err := JMAPAddressBooks(ctx, cfg, password)
+	books, _, err := JMAPAddressBooks(ctx, cfg, password)
 	if err != nil || len(books) == 0 {
 		t.Fatalf("books = %+v, %v", books, err)
 	}

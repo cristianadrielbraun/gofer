@@ -83,8 +83,15 @@ func (h *Handler) refreshCalendarList(ctx context.Context, source storage.Calend
 		sources = calendarDiscoveredSources(calendars)
 	case storage.CalendarSourceProviderJMAP:
 		var calendars []jmap.Calendar
-		calendars, err = mail.JMAPCalendars(ctx, credential.jmap, credential.password)
+		var unread []string
+		calendars, unread, err = mail.JMAPCalendars(ctx, credential.jmap, credential.password)
 		sources = jmapCalendarSources(source.UserID, source.AccountID, calendars)
+		if err == nil && len(unread) > 0 {
+			var stored []storage.CalendarSource
+			if stored, err = h.db.ListCalendarSourcesForAccount(ctx, source.UserID, source.AccountID); err == nil {
+				sources = keepUnreadJMAPCalendars(sources, stored, unread)
+			}
+		}
 	case storage.CalendarSourceProviderCalDAV:
 		sources, err = discoverCalDAVCalendars(ctx, credential.baseURL, credential.username, credential.password, source.UserID, source.AccountID, nil)
 	default:

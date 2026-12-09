@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"reflect"
 	"time"
 
@@ -22,22 +23,26 @@ var (
 )
 
 // JMAPCalendars lists the calendars of a JMAP account: the login's own, then
-// those of the mailboxes shared with it, whose ids carry their account.
-func JMAPCalendars(ctx context.Context, cfg *models.AccountConfig, password string) ([]jmap.Calendar, error) {
+// those of the mailboxes shared with it, whose ids carry their account. A
+// shared account whose calendars can't be read is logged and left out of the
+// list, and unread gives the id prefix of each such account: the caller must
+// keep the calendars it has stored under those prefixes rather than take them
+// as gone.
+func JMAPCalendars(ctx context.Context, cfg *models.AccountConfig, password string) (list []jmap.Calendar, unread []string, err error) {
 	client, session, account, err := jmapCalendarsSession(ctx, cfg, password)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	calendars, err := client.GetCalendars(ctx, session, account)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	list := calendars.List
+	list = calendars.List
 	for _, shared := range jmapSharedAccountsWith(session, jmap.CapabilityCalendars) {
 		theirs, err := client.GetCalendars(ctx, session, shared)
 		if err != nil {
-			// A shared account whose calendars can't be read leaves the
-			// rest listed.
+			log.Printf("jmap calendars %s: list the shared account %s: %v", cfg.AccountID, shared, err)
+			unread = append(unread, shared+jmapSharedSeparator)
 			continue
 		}
 		for _, calendar := range theirs.List {
@@ -45,7 +50,7 @@ func JMAPCalendars(ctx context.Context, cfg *models.AccountConfig, password stri
 			list = append(list, calendar)
 		}
 	}
-	return list, nil
+	return list, unread, nil
 }
 
 // jmapCalendarRefs gives an event read from account the ids Gofer stores:

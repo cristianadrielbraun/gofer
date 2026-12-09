@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
+	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -365,7 +366,7 @@ func TestJMAPCalendarLiveExpansion(t *testing.T) {
 	}
 	ctx := context.Background()
 	cfg := &models.AccountConfig{Provider: "jmap", JMAPSessionURL: sessionURL, Username: user, JMAPAllowPlaintext: true, JMAPAllowPrivate: true}
-	calendars, err := mail.JMAPCalendars(ctx, cfg, password)
+	calendars, _, err := mail.JMAPCalendars(ctx, cfg, password)
 	if err != nil || len(calendars) == 0 {
 		t.Fatalf("calendars = %+v, %v", calendars, err)
 	}
@@ -468,6 +469,100 @@ func TestJMAPCalendarCreateForTheSharedStore(t *testing.T) {
 		if source.IsSelected != want {
 			t.Fatalf("source %s selected = %v", source.Name, source.IsSelected)
 		}
+	}
+}
+
+// A shared account whose calendars can't be listed keeps its stored
+// calendars, ticked as they were, through discovery and the background list
+// refresh, instead of losing them as if they were removed on the server.
+func TestJMAPCalendarListKeepsAFailingSharedAccount(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	fake := &jmapCalendarsTestServer{password: "saved-secret", failingShared: true}
+	fake.set("s1", map[string]string{})
+	server := httptest.NewServer(fake.handler())
+	t.Cleanup(server.Close)
+	address, _ := url.Parse(server.URL)
+	port, _ := strconv.Atoi(address.Port())
+	if err := db.AddPlaintextTransportException(t.Context(), "http", address.Hostname(), port, "administrator"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddPrivateTargetException(t.Context(), "http", address.Hostname(), port, "administrator"); err != nil {
+		t.Fatal(err)
+	}
+	account, err := h.accountStore.CreateAccount(t.Context(), "owner", &models.CreateAccountRequest{
+		Provider: "jmap", EmailAddress: "lena@example.test", DisplayName: "Lena",
+		JMAPSessionURL: server.URL + "/.well-known/jmap", Username: "lena@example.test", Password: "saved-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	team := jmapCalendarDAVCollection("a2:rota")
+	if err := db.ReplaceCalendarSources(t.Context(), "owner", account.ID, storage.CalendarSourceProviderJMAP, []storage.CalendarSource{
+		{RemoteID: jmapCalendarDAVCollection("c1"), Name: "Lena", IsPrimary: true, IsSelected: true},
+		{RemoteID: team, Name: "Team rota", IsSelected: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	teamKept := func(step string) {
+		t.Helper()
+		sources, err := db.ListCalendarSourcesForAccount(t.Context(), "owner", account.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, source := range sources {
+			if source.RemoteID == team {
+				if !source.IsSelected {
+					t.Fatalf("after %s the shared calendar is no longer ticked", step)
+				}
+				return
+			}
+		}
+		t.Fatalf("after %s the shared calendar is gone: %+v", step, sources)
+	}
+
+	if _, err := h.discoverJMAPCalendarSources(t.Context(), "owner", account.ID, nil); err != nil {
+		t.Fatalf("discovery: %v", err)
+	}
+	teamKept("discovery")
+	if err := h.refreshCalendarList(t.Context(), storage.CalendarSource{UserID: "owner", AccountID: account.ID, Provider: storage.CalendarSourceProviderJMAP}, map[string]calendarCredentials{}); err != nil {
+		t.Fatalf("list refresh: %v", err)
+	}
+	teamKept("the list refresh")
+}
+
+// The same for a per-user account, whose list is read again in the
+// background through calendar discovery.
+func TestUserJMAPCalendarListKeepsAFailingSharedAccount(t *testing.T) {
+	fake := &jmapCalendarsTestServer{password: "synthetic", failingShared: true}
+	fake.set("s1", map[string]string{})
+	f := newUserContactPushFixture(t, "jmap", fake.handler())
+	account := f.accounts["alice"]
+	team := jmapCalendarDAVCollection("a2:rota")
+	sources := func() map[string]calendarChoice {
+		var out map[string]calendarChoice
+		if err := f.h.userAccounts.WithAccountForUser(t.Context(), "alice", account.ID, func(_ *config.AccountStore, db *storage.DB) error {
+			list, err := db.ListCalendarSourcesForAccount(t.Context(), "alice", account.ID)
+			out = calendarChoices(list)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if err := f.h.userAccounts.WithAccountForUser(t.Context(), "alice", account.ID, func(_ *config.AccountStore, db *storage.DB) error {
+		return db.ReplaceCalendarSources(t.Context(), "alice", account.ID, storage.CalendarSourceProviderJMAP, []storage.CalendarSource{
+			{RemoteID: jmapCalendarDAVCollection("c1"), Name: "Lena", IsPrimary: true, IsSelected: true},
+			{RemoteID: team, Name: "Team rota", IsSelected: true},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.h.runUserCalendarDiscovery(t.Context(), "alice", account.ID, nil, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if choice, ok := sources()[team]; !ok || !choice.selected {
+		t.Fatalf("after the background read the shared calendar is %+v (kept %v), want kept and ticked: %+v", choice, ok, sources())
 	}
 }
 

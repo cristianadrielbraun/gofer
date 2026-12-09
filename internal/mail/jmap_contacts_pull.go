@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"slices"
 	"strings"
 
@@ -65,20 +66,25 @@ func (p *JMAPContactsPage) Keeps(remoteID string) bool {
 
 // JMAPAddressBooks lists the address books of a JMAP account: the login's
 // own, then those of the mailboxes shared with it, whose ids carry their
-// account.
-func JMAPAddressBooks(ctx context.Context, cfg *models.AccountConfig, password string) ([]jmap.AddressBook, error) {
+// account. A shared account whose address books can't be read is logged and
+// left out of the list, and unread gives the id prefix of each such account:
+// the caller must keep the books it has chosen under those prefixes rather
+// than take them as gone.
+func JMAPAddressBooks(ctx context.Context, cfg *models.AccountConfig, password string) (list []jmap.AddressBook, unread []string, err error) {
 	client, session, account, err := jmapContactsSession(ctx, cfg, password)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	books, err := client.GetAddressBooks(ctx, session, account)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	list := books.List
+	list = books.List
 	for _, shared := range jmapSharedAccountsWith(session, jmap.CapabilityContacts) {
 		theirs, err := client.GetAddressBooks(ctx, session, shared)
 		if err != nil {
+			log.Printf("jmap contacts %s: list the shared account %s: %v", cfg.AccountID, shared, err)
+			unread = append(unread, shared+jmapSharedSeparator)
 			continue
 		}
 		for _, book := range theirs.List {
@@ -86,7 +92,7 @@ func JMAPAddressBooks(ctx context.Context, cfg *models.AccountConfig, password s
 			list = append(list, book)
 		}
 	}
-	return list, nil
+	return list, unread, nil
 }
 
 // CreateJMAPAddressBook makes an address book named name on the account's

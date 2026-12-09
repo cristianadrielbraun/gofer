@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -271,6 +272,33 @@ func jmapCalendarSources(userID, accountID string, calendars []jmap.Calendar) []
 	return sources
 }
 
+// keepUnreadJMAPCalendars adds to sources the stored JMAP calendars of the
+// shared accounts whose calendars couldn't be read, by the id prefixes
+// mail.JMAPCalendars gave, so a shared account that fails for a while keeps
+// its calendars, and which of them are ticked, instead of losing them as if
+// they were removed on the server.
+func keepUnreadJMAPCalendars(sources, stored []storage.CalendarSource, unread []string) []storage.CalendarSource {
+	if len(unread) == 0 {
+		return sources
+	}
+	listed := make(map[string]bool, len(sources))
+	for _, source := range sources {
+		listed[source.RemoteID] = true
+	}
+	for _, source := range stored {
+		if source.Provider != storage.CalendarSourceProviderJMAP || listed[source.RemoteID] {
+			continue
+		}
+		for _, prefix := range unread {
+			if strings.HasPrefix(source.RemoteID, jmapCalendarDAVOrigin+url.PathEscape(prefix)) {
+				sources = append(sources, source)
+				break
+			}
+		}
+	}
+	return sources
+}
+
 // jmapCalendarZone keeps a calendar's zone only when Gofer can load it.
 func jmapCalendarZone(zone string) string {
 	if zone == "" {
@@ -340,7 +368,7 @@ func (p *userCalendarRequest) discoverJMAP(ctx context.Context, create *davCreat
 	if err := p.ready(ctx); err != nil {
 		return nil, err
 	}
-	calendars, err := mail.JMAPCalendars(ctx, cfg, password)
+	calendars, unread, err := mail.JMAPCalendars(ctx, cfg, password)
 	if err != nil {
 		return nil, p.recordRetry(ctx, err)
 	}
@@ -348,7 +376,7 @@ func (p *userCalendarRequest) discoverJMAP(ctx context.Context, create *davCreat
 		return nil, errors.New("JMAP discovery exceeded its source limit")
 	}
 	service := p.service()
-	sources := jmapCalendarSources(service.OwnerID(), service.AccountID(), calendars)
+	sources := keepUnreadJMAPCalendars(jmapCalendarSources(service.OwnerID(), service.AccountID(), calendars), p.snapshot.Sources(), unread)
 	selectCreatedCalendar(sources, create)
 	return sources, nil
 }
@@ -367,11 +395,18 @@ func (h *Handler) discoverJMAPCalendarSources(ctx context.Context, userID, accou
 		}
 		create.Created = jmapCalendarDAVCollection(id)
 	}
-	calendars, err := mail.JMAPCalendars(ctx, cfg, password)
+	calendars, unread, err := mail.JMAPCalendars(ctx, cfg, password)
 	if err != nil {
 		return 0, err
 	}
 	sources := jmapCalendarSources(userID, accountID, calendars)
+	if len(unread) > 0 {
+		stored, err := h.db.ListCalendarSourcesForAccount(ctx, userID, accountID)
+		if err != nil {
+			return 0, fmt.Errorf("load stored JMAP calendars: %w", err)
+		}
+		sources = keepUnreadJMAPCalendars(sources, stored, unread)
+	}
 	selectCreatedCalendar(sources, create)
 	if err := h.db.ReplaceCalendarSources(ctx, userID, accountID, storage.CalendarSourceProviderJMAP, sources); err != nil {
 		return 0, fmt.Errorf("store discovered JMAP calendars: %w", err)

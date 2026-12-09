@@ -210,7 +210,7 @@ func TestPullJMAPContactsNeedsTheContactsCapability(t *testing.T) {
 	if _, err := PullJMAPContacts(context.Background(), cfg, "secret", "", []string{"book-home"}); !errors.Is(err, ErrJMAPNoContacts) {
 		t.Errorf("err = %v, want ErrJMAPNoContacts", err)
 	}
-	if _, err := JMAPAddressBooks(context.Background(), cfg, "secret"); !errors.Is(err, ErrJMAPNoContacts) {
+	if _, _, err := JMAPAddressBooks(context.Background(), cfg, "secret"); !errors.Is(err, ErrJMAPNoContacts) {
 		t.Errorf("address books err = %v, want ErrJMAPNoContacts", err)
 	}
 }
@@ -218,9 +218,20 @@ func TestPullJMAPContactsNeedsTheContactsCapability(t *testing.T) {
 func TestJMAPAddressBooksListsBooks(t *testing.T) {
 	server := &fakeContactsServer{contacts: true}
 	cfg := server.start(t)
-	books, err := JMAPAddressBooks(context.Background(), cfg, "secret")
+	books, _, err := JMAPAddressBooks(context.Background(), cfg, "secret")
 	if err != nil || len(books) != 2 || !books[0].IsDefault || books[1].Name != "Shared" {
 		t.Errorf("books = %+v, %v", books, err)
+	}
+}
+
+// A shared account whose address books can't be read is left out of the list
+// and named by its id prefix, so the caller keeps the books chosen there.
+func TestJMAPAddressBooksNamesAFailingSharedAccount(t *testing.T) {
+	server := &fakeContactsServer{contacts: true, failingShared: true}
+	cfg := server.start(t)
+	books, unread, err := JMAPAddressBooks(context.Background(), cfg, "secret")
+	if err != nil || len(books) != 2 || !slices.Equal(unread, []string{"a2:"}) {
+		t.Fatalf("books = %+v, unread = %v, %v", books, unread, err)
 	}
 }
 
@@ -233,7 +244,7 @@ func TestPullJMAPContactsLiveServer(t *testing.T) {
 	}
 	ctx := context.Background()
 	cfg := &models.AccountConfig{Provider: "jmap", JMAPSessionURL: sessionURL, Username: user, JMAPAllowPlaintext: true, JMAPAllowPrivate: true}
-	books, err := JMAPAddressBooks(ctx, cfg, password)
+	books, _, err := JMAPAddressBooks(ctx, cfg, password)
 	if err != nil || len(books) == 0 {
 		t.Fatalf("books = %+v, %v", books, err)
 	}
