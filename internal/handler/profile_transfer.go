@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/mailrules"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -47,6 +48,10 @@ type profileFile struct {
 	Accounts    []profileAccount   `json:"accounts,omitempty"`
 	// Contacts are the contacts kept only in Gofer, as vCard 4.0.
 	Contacts string `json:"contacts,omitempty"`
+	// MailRules are the user's mail rules, as a rules file has them. They
+	// name accounts by address, as the file's accounts are found again, so
+	// a Gofer older than them imports the rest of the profile without them.
+	MailRules *mailrules.File `json:"mail_rules,omitempty"`
 }
 
 // profilePreferences keep settings as stored, with account IDs replaced by
@@ -169,6 +174,8 @@ type profileCalendar struct {
 	Primary     bool   `json:"primary,omitempty"`
 	Selected    bool   `json:"selected,omitempty"`
 	Hidden      bool   `json:"hidden,omitempty"`
+	// ChosenColor is a color picked in Gofer that the provider didn't take.
+	ChosenColor string `json:"chosen_color,omitempty"`
 }
 
 type profileAccountSignatures struct {
@@ -267,6 +274,14 @@ func exportProfile(ctx context.Context, store *config.AccountStore, db *storage.
 	}
 	sort.Strings(file.Preferences.AllowedSenders)
 
+	rules, err := mailRulesData(ctx, db, owner)
+	if err != nil {
+		return nil, err
+	}
+	if len(rules.Rules) > 0 {
+		file.MailRules = mailrules.Export(rules.Rules, rules.Accounts, now)
+	}
+
 	if includeContacts {
 		contacts, err := profileLocalContacts(ctx, db, owner)
 		if err != nil {
@@ -356,6 +371,7 @@ func exportProfileAccount(ctx context.Context, store *config.AccountStore, db *s
 			exported.Calendar.Calendars = append(exported.Calendar.Calendars, profileCalendar{
 				RemoteID: source.RemoteID, Name: source.Name, Description: source.Description, TimeZone: source.TimeZone,
 				Color: source.Color, AccessRole: source.AccessRole, Primary: source.IsPrimary, Selected: source.IsSelected, Hidden: source.IsHidden,
+				ChosenColor: source.ChosenColor,
 			})
 		}
 	}
@@ -449,6 +465,13 @@ func parseProfile(data []byte) (*profileFile, error) {
 		}
 	}
 	file.Accounts = kept
+	if file.MailRules != nil {
+		if err := mailrules.CheckFile(file.MailRules); errors.Is(err, mailrules.ErrNewerFile) {
+			return nil, errors.New("This profile was exported by a newer version of Gofer. Update Gofer to import it.")
+		} else if err != nil {
+			return nil, errors.New("This profile file is damaged.")
+		}
+	}
 	refs := make(map[string]bool, len(file.Accounts))
 	for _, account := range file.Accounts {
 		if !profileAccountRefPattern.MatchString(account.Ref) || profileAccountRefPattern.FindString(account.Ref) != account.Ref || refs[account.Ref] {
@@ -495,28 +518,76 @@ type profileExistingAccount struct {
 	Provider string
 }
 
-// profileExistingAccounts maps the email addresses of the user's accounts,
-// in lower case, to the accounts; an account with no mail goes by its login
-// on its server.
-func (h *Handler) profileExistingAccounts(ctx context.Context, owner string) (map[string]profileExistingAccount, error) {
-	existing := map[string]profileExistingAccount{}
-	err := h.withProfileStore(ctx, owner, func(_ *config.AccountStore, db *storage.DB) error {
+// profileAccountPlans says what importing each account of a profile can do.
+// An account of the profile is already connected when one of the user's
+// accounts connects to its mailbox the same way (config's
+// AccountStore.ConnectedMailbox). Otherwise the one account of its provider
+// with its address is taken as it, with other settings, such as a server that
+// changed, that replacing would bring over; with several, none is guessed. An
+// account of another provider with the address never counts: separate
+// mailboxes can share an address. An account with no mail is matched by its
+// login on its server.
+func (h *Handler) profileAccountPlans(ctx context.Context, owner string, file *profileFile) (map[string]profileAccountPlan, error) {
+	plans := make(map[string]profileAccountPlan, len(file.Accounts))
+	err := h.withProfileStore(ctx, owner, func(store *config.AccountStore, db *storage.DB) error {
 		accounts, err := db.GetAccountsIncludingDeleting(ctx, owner)
 		if err != nil {
 			return err
 		}
+		dav := map[string]profileExistingAccount{}
+		byAddress := map[string][]profileExistingAccount{}
 		for _, account := range accounts {
-			key := strings.ToLower(strings.TrimSpace(account.Email))
+			if account.IsDeleting {
+				continue
+			}
+			existing := profileExistingAccount{ID: account.ID, Provider: account.Provider}
 			if account.Provider == providers.ProviderDAV {
-				key = profileDAVKey(account.DAVLogin, account.DAVServer)
+				if key := profileDAVKey(account.DAVLogin, account.DAVServer); key != "" {
+					dav[key] = existing
+				}
+				continue
 			}
-			if !account.IsDeleting && key != "" {
-				existing[key] = profileExistingAccount{ID: account.ID, Provider: account.Provider}
+			key := profileAddressKey(account.Provider, account.Email)
+			byAddress[key] = append(byAddress[key], existing)
+		}
+		for _, account := range file.Accounts {
+			var current profileExistingAccount
+			connected := false
+			if account.Provider == providers.ProviderDAV {
+				current, connected = dav[profileAccountKey(account)]
+			} else {
+				id, provider, err := store.ConnectedMailbox(ctx, owner, profileMailboxRequest(account))
+				if err != nil {
+					return err
+				}
+				current, connected = profileExistingAccount{ID: id, Provider: provider}, id != ""
+				if same := byAddress[profileAddressKey(account.Provider, account.EmailAddress)]; !connected && len(same) == 1 {
+					current, connected = same[0], true
+				}
 			}
+			plans[account.Ref] = h.profileAccountPlan(account, current, connected)
 		}
 		return nil
 	})
-	return existing, err
+	return plans, err
+}
+
+// profileAddressKey is an account's provider and address, in lower case.
+func profileAddressKey(provider, address string) string {
+	return provider + ":" + strings.ToLower(strings.TrimSpace(address))
+}
+
+// profileMailboxRequest describes how an account of a profile connects to
+// its mailbox, signing in the way importProfileAccount connects it.
+func profileMailboxRequest(account profileAccount) *models.CreateAccountRequest {
+	req := &models.CreateAccountRequest{
+		Provider: account.Provider, ProviderAccountID: account.ProviderAccountID, EmailAddress: account.EmailAddress,
+		Username: account.Username, IMAPHost: account.IMAPHost, JMAPSessionURL: account.JMAPSessionURL, AuthMethod: "oauth2",
+	}
+	if account.Provider == providers.ProviderIMAP || account.Provider == providers.ProviderJMAP {
+		req.AuthMethod = "plain"
+	}
+	return req
 }
 
 // profileAccountKey is what an account of a profile is matched by: its email
@@ -562,23 +633,20 @@ type profileAccountPlan struct {
 	CanReplace bool
 }
 
-func (h *Handler) profileAccountPlans(file *profileFile, existing map[string]profileExistingAccount) map[string]profileAccountPlan {
-	plans := make(map[string]profileAccountPlan, len(file.Accounts))
-	for _, account := range file.Accounts {
-		current, connected := existing[profileAccountKey(account)]
-		switch {
-		case connected:
-			canReplace := current.Provider == account.Provider && !(account.Provider == providers.ProviderJMAP && strings.TrimSpace(account.JMAPSessionURL) == "")
-			plans[account.Ref] = profileAccountPlan{Status: profileImportExists, ExistingID: current.ID, CanReplace: canReplace}
-		case !h.profileProviderAvailable(account.Provider),
-			// Profiles exported before JMAP support left out the server.
-			account.Provider == providers.ProviderJMAP && strings.TrimSpace(account.JMAPSessionURL) == "":
-			plans[account.Ref] = profileAccountPlan{Status: profileImportUnsupported}
-		default:
-			plans[account.Ref] = profileAccountPlan{Status: profileImportNew}
-		}
+// profileAccountPlan is what importing account can do, given the account
+// already connected to its mailbox, if connected.
+func (h *Handler) profileAccountPlan(account profileAccount, current profileExistingAccount, connected bool) profileAccountPlan {
+	switch {
+	case connected:
+		canReplace := current.Provider == account.Provider && !(account.Provider == providers.ProviderJMAP && strings.TrimSpace(account.JMAPSessionURL) == "")
+		return profileAccountPlan{Status: profileImportExists, ExistingID: current.ID, CanReplace: canReplace}
+	case !h.profileProviderAvailable(account.Provider),
+		// Profiles exported before JMAP support left out the server.
+		account.Provider == providers.ProviderJMAP && strings.TrimSpace(account.JMAPSessionURL) == "":
+		return profileAccountPlan{Status: profileImportUnsupported}
+	default:
+		return profileAccountPlan{Status: profileImportNew}
 	}
-	return plans
 }
 
 // What to do with something in the profile that is already in Gofer.
@@ -678,6 +746,10 @@ type profileImportOptions struct {
 	// ContactActions say what to do with contacts that look like existing
 	// ones, by their position in the profile.
 	ContactActions map[int]string
+	// Rules adds the profile's mail rules, and RuleActions say what to do
+	// with those whose name is taken, by their position among them.
+	Rules       bool
+	RuleActions map[int]string
 }
 
 type profileImportResult struct {
@@ -689,18 +761,21 @@ type profileImportResult struct {
 	ContactsReplaced int
 	ContactsSkipped  int
 	Preferences      bool
+	Rules            mailRulesImported
+	// RulesTooMany is set when the rules would have taken the user past the
+	// most rules one may have, so none were added.
+	RulesTooMany bool
 }
 
 func (h *Handler) importProfile(ctx context.Context, owner string, file *profileFile, options profileImportOptions) (profileImportResult, error) {
 	var result profileImportResult
-	existing, err := h.profileExistingAccounts(ctx, owner)
+	plans, err := h.profileAccountPlans(ctx, owner, file)
 	if err != nil {
 		return result, err
 	}
-	plans := h.profileAccountPlans(file, existing)
 
 	// Settings that name an account apply to the new account, or to the one
-	// already connected with the same address.
+	// already connected to the same mailbox.
 	accountIDs := map[string]string{}
 	for _, account := range file.Accounts {
 		if plan := plans[account.Ref]; plan.ExistingID != "" {
@@ -741,6 +816,16 @@ func (h *Handler) importProfile(ctx context.Context, owner string, file *profile
 		}
 	}
 
+	// Rules come after the accounts, to find them; an account just added
+	// has no folders yet, so its rules wait for them.
+	if options.Rules && file.MailRules != nil {
+		if err := h.withProfileStore(ctx, owner, func(_ *config.AccountStore, db *storage.DB) error {
+			return importProfileMailRules(ctx, db, owner, file.MailRules, options.RuleActions, &result)
+		}); err != nil {
+			return result, fmt.Errorf("import mail rules: %w", err)
+		}
+	}
+
 	if options.Preferences {
 		if err := h.withProfileStore(ctx, owner, func(_ *config.AccountStore, db *storage.DB) error {
 			return importProfilePreferences(ctx, db, owner, file.Preferences, accountIDs)
@@ -760,6 +845,49 @@ func (h *Handler) importProfile(ctx context.Context, owner string, file *profile
 		}
 	}
 	return result, nil
+}
+
+// importProfileMailRules adds a profile's mail rules after the user's own, as
+// importing a rules file from Rules does, with actions saying what to do
+// with each rule whose name is taken. A rule for an account the import just
+// added is turned off until that account syncs its folders, and turned on
+// again then if it was on. Rules that would take the user past the most one
+// may have are not added, and result says so.
+func importProfileMailRules(ctx context.Context, db *storage.DB, owner string, file *mailrules.File, actions map[int]string, result *profileImportResult) error {
+	data, err := mailRulesData(ctx, db, owner)
+	if err != nil {
+		return err
+	}
+	rules, counts := chooseMailRulesImport(mailRulesImportView(ctx, file, "", data, actions), data.Rules)
+	if len(rules) > 0 {
+		if _, err := db.ImportMailRulesGuarded(ctx, owner, rules, nil); errors.Is(err, storage.ErrTooManyMailRules) {
+			result.RulesTooMany = true
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
+	result.Rules = counts
+	return nil
+}
+
+// profileMailRulesData is what the profile's rules would be imported among:
+// the user's rules and accounts, and the accounts the profile adds, which
+// have no folders yet.
+func profileMailRulesData(ctx context.Context, db *storage.DB, owner string, file *profileFile, plans map[string]profileAccountPlan) (models.MailRulesData, error) {
+	data, err := mailRulesData(ctx, db, owner)
+	if err != nil {
+		return data, err
+	}
+	for _, account := range file.Accounts {
+		if plans[account.Ref].Status == profileImportNew && account.Provider != providers.ProviderDAV {
+			color, _ := normalizeAccountColor(account.Color)
+			data.Accounts = append(data.Accounts, models.MailRuleAccount{
+				ID: "profile" + account.Ref, Name: account.DisplayName, Email: account.EmailAddress, Color: color, Provider: account.Provider,
+			})
+		}
+	}
+	return data, nil
 }
 
 // importProfileSignatures adds the profile's signatures. A signature that
@@ -1003,6 +1131,7 @@ func importProfileAccountServices(ctx context.Context, store *config.AccountStor
 		sources = append(sources, storage.CalendarSource{
 			RemoteID: source.RemoteID, Name: source.Name, Description: source.Description, TimeZone: source.TimeZone,
 			Color: source.Color, AccessRole: source.AccessRole, IsPrimary: source.Primary, IsHidden: source.Hidden,
+			ChosenColor: source.ChosenColor,
 		})
 	}
 	return db.AddImportedCalendarSources(ctx, owner, id, profileCalendarProvider(account), sources)
@@ -1604,7 +1733,7 @@ func (h *Handler) replaceProfileAccountServices(ctx context.Context, owner, id s
 		}
 		for _, source := range calendar.Calendars {
 			if !known[source.RemoteID] {
-				missing = append(missing, storage.CalendarSource{RemoteID: source.RemoteID, Name: source.Name, Description: source.Description, TimeZone: source.TimeZone, Color: source.Color, AccessRole: source.AccessRole, IsPrimary: source.Primary, IsHidden: source.Hidden})
+				missing = append(missing, storage.CalendarSource{RemoteID: source.RemoteID, Name: source.Name, Description: source.Description, TimeZone: source.TimeZone, Color: source.Color, AccessRole: source.AccessRole, IsPrimary: source.Primary, IsHidden: source.Hidden, ChosenColor: source.ChosenColor})
 			}
 		}
 		if err := db.AddImportedCalendarSources(ctx, owner, id, profileCalendarProvider(account), missing); err != nil {

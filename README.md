@@ -34,17 +34,42 @@ Gofer does mail, contacts and calendar. All your accounts land in one inbox. Con
 
 Rules, signatures, identities, a one-time From, scheduled send, translation, labels, threads (or no threads), cards or a table, multiple layouts (side by side, stacked, no reading pane at all), single-click open, drag and drop, right-click menus, a selection mode, search in one folder or one account or everywhere, search commands, Local folders, creating and renaming folders, folder roles, folder icons and colors, mbox import and export, moving mail between accounts, profile export, push notifications, the unread count in the tab title, printing, empty Trash in one click, sender pictures, blocked remote images, passkeys, authenticator apps (TOTP), three themes, a theme builder, a card layout editor, account ordering, English, Spanish, Brazilian Portuguese and Simplified Chinese (简体中文, with more languages to come), date and time formats, an installable Android app, a contacts Trash, creating calendars and address books, `.ics` import and export, calendar subscriptions, RSVP from the email, Meet and Teams links, dragging events around, month and week views, an update check on the About page, and probably a few more I'm forgetting.
 
+### Keyboard navigation
+
+Shortcuts for moving through mail.
+Press `?` to toggle keyboard help (`Shift+/` on US keyboards or `Shift+ß` on German keyboards, including macOS).
+
+| Action | Shortcut |
+| --- | --- |
+| Toggle keyboard help | `?` |
+| Next email | `j` / `Down` |
+| Previous email | `k` / `Up` |
+| Open email | `Enter` / `o` |
+| Search | `/` |
+| Compose | `c` |
+| Reply | `r` |
+| Reply all | `a` |
+| Forward | `f` |
+| Archive | `e` |
+| Delete | `Del` / `#` |
+| Star | `s` |
+| Toggle read | `u` |
+| Select all loaded | `Ctrl+A` / `Cmd+A` |
+| Clear selection | `Esc` |
+
+Shortcuts are inactive while typing in a text field or while a dialog is open.
+
 ### supported accounts
 
 | | Mail | Contacts | Calendar | New mail | Signing in |
 | --- | --- | --- | --- | --- | --- |
-| **Gmail** | Gmail API | Google People API | Google Calendar API | scheduled checks for the whole account | your own OAuth app, for now |
-| **Outlook** | Microsoft Graph | Microsoft Graph | Microsoft Graph | webhooks, or scheduled checks | sign in with Microsoft, nothing to set up |
+| **Gmail** | Gmail API | Google People API | Google Calendar API | IDLE, plus scheduled checks | your own OAuth app, for now |
+| **Outlook** | Microsoft Graph | Microsoft Graph | Microsoft Graph | webhooks, or IDLE plus scheduled checks | sign in with Microsoft, nothing to set up |
 | **iCloud** | IMAP/SMTP | CardDAV | CalDAV | IDLE, plus scheduled checks | app-specific password |
 | **JMAP** (Fastmail, Stalwart…) | Gofer's JMAP client | Gofer's JMAP client | Gofer's JMAP client, or CalDAV | JMAP push (EventSource), plus scheduled checks | password or API token |
 | **IMAP/SMTP** | [go-imap](https://github.com/emersion/go-imap) and [go-smtp](https://github.com/emersion/go-smtp) | CardDAV, if you have a server | CalDAV, if you have a server | IDLE, plus scheduled checks | password |
 
-Outlook webhooks are off until you set `GOFER_OUTLOOK_WEBHOOKS=true`, and they need an install reachable over HTTPS ([details](./docs/setup.md#outlook-change-notifications)). IMAP servers that don't mark their Sent or Trash folders let you pick them yourself.
+Outlook webhooks are off until you set `GOFER_OUTLOOK_WEBHOOKS=true`, and they need an install reachable over HTTPS ([details](./docs/setup.md#outlook-change-notifications)). Without them, Outlook watches the folders you choose with IDLE, the way IMAP accounts do. IMAP servers that don't mark their Sent or Trash folders let you pick them yourself.
 
 > [!NOTE]
 > Without a mailbox, you can still add a CalDAV or CardDAV server as an account of its own, for calendars or contacts only. You can also subscribe to a calendar by its `.ics` link. It's read-only, and Gofer refreshes it as often as you choose, from every 15 minutes to once a day.

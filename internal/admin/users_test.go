@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,6 +45,7 @@ func newTestService(t *testing.T, hooks Hooks) (*Service, *storage.DB, Actor) {
 	}{
 		{`INSERT INTO users (id, username, username_normalized, name, status, auth_version, user_type, is_admin, created_at, updated_at)
 		  VALUES ('head-admin', 'head-admin', 'head-admin', 'Head Admin', 'active', 1, 'management', 1, ?, ?)`, []any{now, now}},
+		{`INSERT INTO admin_role_assignments (user_id, role, scope, updated_at) VALUES ('head-admin', 'super_admin', 'everyone', ?)`, []any{now}},
 		{`INSERT INTO users (id, username, username_normalized, name, status, auth_version, user_type, is_admin, created_at, updated_at)
 		  VALUES ('milo-rivers', 'milo-rivers', 'milo-rivers', 'Milo Rivers', 'active', 1, 'webmail', 0, ?, ?)`, []any{now, now}},
 		{`INSERT INTO auth_system_state (id, initialized, owner_user_id) VALUES (1, 1, 'head-admin')`, nil},
@@ -119,5 +121,23 @@ func TestIssueCredentialResetOnlyForWebmailUsers(t *testing.T) {
 func TestCodeOfUnknownErrorsIsInternal(t *testing.T) {
 	if CodeOf(nil) != "" || CodeOf(errors.New("sample")) != CodeInternal || CodeOf(&HookError{Err: errors.New("sample")}) != CodeInternal {
 		t.Fatal("unexpected codes")
+	}
+}
+
+// Service accounts' and tokens' errors say why in codes every caller
+// knows, like the others.
+func TestCodeOfServiceAccountErrors(t *testing.T) {
+	for err, want := range map[error]Code{
+		&auth.ServiceAccountValidationError{Fields: map[string]string{"name": "taken"}}: CodeInvalid,
+		auth.ErrServiceAccountRoleInvalid:                                               CodeInvalid,
+		auth.ErrAPITokenLifetimeInvalid:                                                 CodeInvalid,
+		auth.ErrServiceAccountNotFound:                                                  CodeUnavailable,
+		auth.ErrAPITokenNotFound:                                                        CodeUnavailable,
+		auth.ErrServiceAccountSignIn:                                                    CodeUnavailable,
+		auth.ErrAPITokenInvalid:                                                         CodeForbidden,
+	} {
+		if got := CodeOf(fmt.Errorf("wrapped: %w", err)); got != want {
+			t.Errorf("CodeOf(%v) = %q, want %q", err, got, want)
+		}
 	}
 }

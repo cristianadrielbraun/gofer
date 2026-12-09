@@ -1391,10 +1391,10 @@ func insertRotatedSecuritySession(ctx context.Context, tx *sql.Tx, current *Sess
 		current = &copy
 	}
 
-	idleExpiresAt := now.Add(sessionIdleLifetime)
 	absoluteExpiresAt := current.AbsoluteExpiresAt
-	if idleExpiresAt.After(absoluteExpiresAt) {
-		idleExpiresAt = absoluteExpiresAt
+	idleExpiresAt, err := sessionIdleExpiry(ctx, tx, current.UserID, now, absoluteExpiresAt)
+	if err != nil {
+		return nil, err
 	}
 	if !idleExpiresAt.After(now) {
 		return nil, ErrSecuritySessionInvalid

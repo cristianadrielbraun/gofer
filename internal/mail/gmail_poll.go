@@ -30,6 +30,18 @@ type gmailPollRuntimeState struct {
 	failures int
 }
 
+// GmailAPIPollEnabled reports whether Gmail mailboxes are checked for
+// changes through the Gmail API, which GOFER_GMAIL_API_POLL can turn off.
+func GmailAPIPollEnabled() bool {
+	return gmailAPIPollEnabled()
+}
+
+// GmailAPIActivePollInterval is how often the Gmail mailboxes of people
+// using Gofer are checked, from GOFER_GMAIL_ACTIVE_POLL_INTERVAL_SECONDS.
+func GmailAPIActivePollInterval() time.Duration {
+	return gmailAPIActivePollInterval()
+}
+
 func gmailAPIPollEnabled() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("GOFER_GMAIL_API_POLL"))) {
 	case "0", "false", "off", "no":

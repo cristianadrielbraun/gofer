@@ -156,12 +156,33 @@ var GoferSettings;
     }
   }
 
-  function persistSettingsNow() {
-    return fetch("/api/settings/ui", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(_cache),
+  var _settingsSaveQueue = Promise.resolve();
+  var _mailCalendarSidebarSave = null;
+
+  function persistSettingsNow(updates, onSaved) {
+    // Read the cache when this write starts, after earlier writes finish.
+    _settingsSaveQueue = _settingsSaveQueue.then(function () {
+      return fetch("/api/settings/ui", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updates || _cache),
+      });
+    }).then(function (response) {
+      if (response.ok && onSaved) onSaved();
+      return response;
     }).catch(function () {});
+    return _settingsSaveQueue;
+  }
+
+  function updateCachedSetting(key, value) {
+    var oldValue = _cache[key] || null;
+    _cache[key] = value;
+    writeCache();
+    applySetting(key, value);
+    document.body.dispatchEvent(new CustomEvent("gofer:settings-changed", {
+      detail: { key: key, value: value, oldValue: oldValue },
+    }));
+    return oldValue;
   }
 
   // Card layouts and table columns of the mail and contacts lists. Each list
@@ -1053,6 +1074,11 @@ var GoferSettings;
     if (key === "timezone") {
       document.documentElement.setAttribute("data-timezone", value || browserTimezone());
     }
+    // Phones only show the calendar sidebar in Mail when this is on, as a drawer
+    // from the top bar (mail-calendar-sidebar.js).
+    if (key === "mail_calendar_sidebar_phones") {
+      document.documentElement.toggleAttribute("data-mail-calendar-phones", value === "true");
+    }
     if (key === "language") {
       // Pages shown before sign-in read the cookie, so they keep the chosen
       // language after signing out. Automatic leaves them to the browser.
@@ -1071,6 +1097,8 @@ var GoferSettings;
           serverSettings = JSON.parse(bodySettings);
         } catch (_) {}
         readCache();
+        // Which preferences are locked is only ever the server's word.
+        delete _cache.locked_preferences;
         _cache = Object.assign({}, _cache, serverSettings);
         if (!_cache.timezone || _cache.timezone === "local") {
           _cache.timezone = browserTimezone();
@@ -1142,19 +1170,34 @@ var GoferSettings;
       return persistSettingsNow();
     },
 
+    // Mail and Appearance render the sidebar preference from the saved value.
+    pendingMailCalendarSidebarSave: function () {
+      return _mailCalendarSidebarSave;
+    },
+
     // The light or dark mode actually shown, which Express forces to light.
     effectiveTheme: function () {
       return effectiveTheme(_cache.theme || "dark", _cache.theme_style || "classic");
     },
 
     set: function (key, value) {
-      var oldValue = _cache[key] || null;
-      _cache[key] = value;
-      writeCache();
-      applySetting(key, value);
-      document.body.dispatchEvent(new CustomEvent("gofer:settings-changed", {
-        detail: { key: key, value: value, oldValue: oldValue },
-      }));
+      // A preference the person's policies lock stays as it is, whatever
+      // part of the page tries to change it.
+      if ((_cache.locked_preferences || "").split(",").indexOf(key) >= 0) return;
+      if (key === "mail_calendar_sidebar_enabled") {
+        var updates = {};
+        updates[key] = value;
+        var save = persistSettingsNow(updates, function () {
+          updateCachedSetting(key, value);
+        });
+        _mailCalendarSidebarSave = save;
+        save.then(function () {
+          if (_mailCalendarSidebarSave === save) _mailCalendarSidebarSave = null;
+        });
+        return save;
+      }
+
+      var oldValue = updateCachedSetting(key, value);
 
       // The page is drawn in the time zone, language, date formats and week
       // start, so reload it.
@@ -1170,12 +1213,8 @@ var GoferSettings;
 
       if (_saveTimer) clearTimeout(_saveTimer);
       _saveTimer = setTimeout(function () {
-        fetch("/api/settings/ui", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(_cache),
-        }).catch(function () {});
         _saveTimer = null;
+        persistSettingsNow();
       }, 300);
     },
   };

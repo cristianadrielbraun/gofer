@@ -28,6 +28,11 @@ type Filter struct {
 	Outcome    Outcome
 	Since      time.Time
 	Until      time.Time
+	// Within, when set, is one more condition on the events, with
+	// WithinArgs for its placeholders: whatever the reader is limited to,
+	// such as an administrator's groups.
+	Within     string
+	WithinArgs []any
 }
 
 // Page is one page of a listing, newest first. Next is the cursor for the
@@ -119,6 +124,10 @@ func (filter Filter) where() ([]string, []any) {
 	if !filter.Until.IsZero() {
 		where = append(where, "occurred_at < ?")
 		args = append(args, filter.Until.UTC())
+	}
+	if filter.Within != "" {
+		where = append(where, "("+filter.Within+")")
+		args = append(args, filter.WithinArgs...)
 	}
 	return where, args
 }

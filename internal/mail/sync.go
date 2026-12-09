@@ -14,7 +14,9 @@ import (
 	avatarresolver "github.com/cristianadrielbraun/gofer/internal/avatar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mail/imap"
+	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providerquota"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -711,20 +713,33 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 		o.markAccountSyncError(ctx, accountID, err)
 		return
 	}
-	if o.shouldUseOutlookGraphMail(cfg) {
-		log.Printf("idle %s: skipping IMAP IDLE for Graph-first Outlook sync", accountID)
+	// Gmail API and Outlook accounts watch their selected folders the same
+	// way an IMAP account does. A watch only says that mail changed; the
+	// provider's API sync still fetches it.
+	outlook := o.shouldUseOutlookGraphMail(cfg)
+	if outlook && !o.outlookUsesIDLE(ctx, accountID) {
+		log.Printf("idle %s: skipping IMAP IDLE while Outlook webhooks are on", accountID)
 		return
 	}
-	if o.shouldUseGmailAPIMail(cfg) {
-		log.Printf("idle %s: skipping IMAP IDLE for Gmail API-first sync", accountID)
-		return
-	}
+	providerAPI := outlook || o.shouldUseGmailAPIMail(cfg)
 
-	password, err := o.resolvePassword(ctx, cfg, accountID)
-	if err != nil {
-		log.Printf("idle %s: password: %v", accountID, err)
-		o.markAccountSyncError(ctx, accountID, err)
-		return
+	var password string
+	if outlook {
+		// Microsoft's IMAP server needs a token of its own, which each
+		// connection asks for.
+		email, err := o.db.GetAccountEmail(ctx, accountID)
+		if err != nil {
+			log.Printf("idle %s: address: %v", accountID, err)
+			return
+		}
+		cfg = outlookIMAPConfig(cfg, email)
+	} else {
+		password, err = o.resolvePassword(ctx, cfg, accountID)
+		if err != nil {
+			log.Printf("idle %s: password: %v", accountID, err)
+			o.markAccountSyncError(ctx, accountID, err)
+			return
+		}
 	}
 
 	idleFolderIDs := o.getIdleFolderIDsForAccount(ctx, accountID)
@@ -778,15 +793,32 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 
 		folderID := folder.ID
 		remoteName := folder.RemoteID
+		onNotify := func() { o.markIMAPFolderDirty(watcherCtx, accountID, folderID, remoteName) }
+		if providerAPI {
+			// API mail is synced through the account, not an IMAP folder, so a
+			// change on a watched folder starts the account's sync.
+			onNotify = func() { o.requestPushSync(watcherCtx, accountID) }
+		}
 		watcher := factory(
 			cfg,
 			password,
 			remoteName,
-			func() { o.markIMAPFolderDirty(watcherCtx, accountID, folderID, remoteName) },
+			onNotify,
 			func(status imap.IdleWatcherStatus) { o.updateIDLEFolderStatus(accountID, folderID, remoteName, status) },
 		)
 		if limited, ok := watcher.(*imap.IdleWatcher); ok {
 			limited.WithMailboxLimit(idleFolderRank(ranks, folderID), limitStore)
+			if outlook {
+				// Outlook's folder names come from Graph, which names some
+				// special folders differently than IMAP does on Outlook.com.
+				limited.WithRole(folder.Role)
+				limited.WithPasswordSource(outlookIMAPPassword(o.tokenProvider, accountID))
+			} else if providerAPI {
+				// The OAuth token expires; each connection asks for a fresh one.
+				limited.WithPasswordSource(func(ctx context.Context) (string, error) {
+					return o.resolvePassword(ctx, cfg, accountID)
+				})
+			}
 		}
 		watchers = append(watchers, watcher)
 		folderIDs[folderID] = true
@@ -1039,7 +1071,11 @@ func (o *SyncOrchestrator) Start(ctx context.Context) {
 	if len(accounts) > 0 {
 		userID, _ := o.db.GetAccountUserID(ctx, accounts[0])
 		if userID != "" {
-			if interval := o.db.GetSyncInterval(ctx, userID); interval > 0 {
+			interval, err := policy.SyncIntervalForUser(ctx, o.db, userID, o.db.GetSyncInterval(ctx, userID))
+			if err != nil {
+				log.Printf("sync start: %v", err)
+			}
+			if interval > 0 {
 				o.interval = interval
 			}
 		}
@@ -2311,12 +2347,13 @@ func convertFlagUpdates(imapUpdates []imap.FlagUpdate) []storage.FlagUpdate {
 	updates := make([]storage.FlagUpdate, len(imapUpdates))
 	for i, u := range imapUpdates {
 		updates[i] = storage.FlagUpdate{
-			UID:           u.UID,
-			IsRead:        u.IsRead,
-			IsStarred:     u.IsStarred,
-			Labels:        u.Labels,
-			LabelsKnown:   true,
-			LabelProvider: storage.LabelProviderKeyword,
+			UID:             u.UID,
+			IsRead:          u.IsRead,
+			IsStarred:       u.IsStarred,
+			Labels:          u.Labels,
+			LabelsKnown:     true,
+			LabelProvider:   storage.LabelProviderKeyword,
+			KeywordSnapshot: u.KeywordSnapshot,
 		}
 	}
 	return updates
@@ -2882,19 +2919,25 @@ func imapFolderInputs(accountID string, folders []imap.FolderInfo, choices, exis
 			}
 		}
 
+		attributes := make([]keywords.MailboxAttribute, 0, len(f.Attributes))
+		for _, value := range f.Attributes {
+			if attr := keywords.RFC9979MailboxAttribute(string(value)); attr != "" {
+				attributes = append(attributes, attr)
+			}
+		}
 		folderInputs = append(folderInputs, storage.UpsertFolderInput{
-			ID:         folderID,
-			AccountID:  accountID,
-			ParentID:   parentID,
-			RemoteID:   f.Name,
-			Name:       name,
-			Icon:       imap.RoleIcon(iconRole),
-			Role:       role,
-			Selectable: f.Selectable,
-			SortOrder:  order,
-
-			SharedMailbox: f.SharedMailbox,
-			SharedRole:    f.SharedRole,
+			ID:                folderID,
+			AccountID:         accountID,
+			ParentID:          parentID,
+			RemoteID:          f.Name,
+			Name:              name,
+			Icon:              imap.RoleIcon(iconRole),
+			Role:              role,
+			Selectable:        f.Selectable,
+			SortOrder:         order,
+			MailboxAttributes: attributes,
+			SharedMailbox:     f.SharedMailbox,
+			SharedRole:        f.SharedRole,
 		})
 	}
 	return folderInputs, nil

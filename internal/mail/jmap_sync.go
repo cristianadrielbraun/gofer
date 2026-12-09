@@ -339,10 +339,11 @@ func jmapNewMail(email jmap.Email) storage.SyncMessage {
 }
 
 const (
-	jmapEmailScope   = "email"
-	jmapMailboxScope = "mailbox"
+	// The earlier cursors skipped a metadata baseline that this version needs.
+	jmapEmailScope   = "email-keywords"
+	jmapMailboxScope = "mailbox-attributes"
 	// jmapImportScope holds the progress of an import that hasn't finished.
-	jmapImportScope = "email-import"
+	jmapImportScope = "email-keywords-import"
 	// jmapImportPage is how many emails one import request fetches, within the
 	// server's own limit.
 	jmapImportPage = 100
@@ -404,6 +405,11 @@ func (o *SyncOrchestrator) importJMAPEmails(ctx context.Context, accountID strin
 			return err
 		}
 		progress.State = before.State
+	} else if progress.ReceivedAt.IsZero() {
+		// Rebuild the seen list by replaying from the start when the
+		// checkpoint has no date for the query filter.
+		log.Printf("jmap sync %s: restarting import from checkpoint with no received date", accountID)
+		progress.jmapPagePoint = jmapPagePoint{}
 	} else {
 		// The cleanup below needs every email this import has seen, and the
 		// earlier attempts' list is gone. Those emails were all received at
@@ -580,8 +586,9 @@ func jmapEmailToProviderSyncs(accountID string, target jmapTarget, email jmap.Em
 		CCRecipients:      jmapRecipients(email.CC),
 		BCCRecipients:     jmapRecipients(email.BCC),
 		Labels:            jmapKeywordLabels(email.Keywords),
-		LabelsKnown:       true,
+		LabelsKnown:       email.Keywords != nil,
 		LabelProvider:     storage.LabelProviderKeyword,
+		KeywordSnapshot:   jmapKeywordSnapshot(email.Keywords),
 	}
 	var rows []storage.ProviderSyncMessage
 	for mailboxID, in := range email.MailboxIDs {
@@ -595,6 +602,19 @@ func jmapEmailToProviderSyncs(accountID string, target jmapTarget, email jmap.Em
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].FolderID < rows[j].FolderID })
 	return rows
+}
+
+func jmapKeywordSnapshot(set map[string]bool) []string {
+	if set == nil {
+		return nil
+	}
+	names := make([]string, 0, len(set))
+	for name, on := range set {
+		if on {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // jmapKeywordLabels gives the email's keywords that are labels rather than
@@ -819,20 +839,25 @@ func (o *SyncOrchestrator) syncJMAPFolders(ctx context.Context, accountID string
 			parentID = jmapLocalFolderID(accountID, target.ref(mailbox.ParentID))
 		}
 		path := jmapMailboxPath(mailbox, byID)
+		attributes := []keywords.MailboxAttribute{}
+		if attr := keywords.RFC9979MailboxAttribute(mailbox.Role); attr != "" {
+			attributes = append(attributes, attr)
+		}
 		input := storage.UpsertFolderInput{
-			ID:               jmapLocalFolderID(accountID, target.ref(mailbox.ID)),
-			AccountID:        accountID,
-			ParentID:         parentID,
-			RemoteID:         path,
-			ProviderRemoteID: target.ref(mailbox.ID),
-			Name:             jmapFolderName(mailbox, role),
-			Icon:             imap.RoleIcon(role),
-			Role:             role,
-			Selectable:       mailbox.MyRights.MayReadItems,
-			SortOrder:        jmapFolderSortOrder(role, i),
-			CountsKnown:      true,
-			TotalCount:       mailbox.TotalEmails,
-			UnreadCount:      mailbox.UnreadEmails,
+			ID:                jmapLocalFolderID(accountID, target.ref(mailbox.ID)),
+			AccountID:         accountID,
+			ParentID:          parentID,
+			RemoteID:          path,
+			ProviderRemoteID:  target.ref(mailbox.ID),
+			Name:              jmapFolderName(mailbox, role),
+			Icon:              imap.RoleIcon(role),
+			Role:              role,
+			Selectable:        mailbox.MyRights.MayReadItems,
+			SortOrder:         jmapFolderSortOrder(role, i),
+			CountsKnown:       true,
+			TotalCount:        mailbox.TotalEmails,
+			UnreadCount:       mailbox.UnreadEmails,
+			MailboxAttributes: attributes,
 		}
 		if target.shared() {
 			// A shared mailbox's folders are custom folders of the account,

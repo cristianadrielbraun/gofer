@@ -47,6 +47,9 @@ const (
 	FederatedLoginFailureIdentityUnknown  FederatedLoginFailureReason = "identity_unknown"
 	FederatedLoginFailureIdentityConflict FederatedLoginFailureReason = "identity_conflict"
 	FederatedLoginFailurePolicyCompletion FederatedLoginFailureReason = "policy_completion_failed"
+	// FederatedLoginFailureMethodNotAllowed: the person's policies leave this
+	// way to sign in out (ErrSignInMethodNotAllowed).
+	FederatedLoginFailureMethodNotAllowed FederatedLoginFailureReason = "method_not_allowed"
 	FederatedLoginFailureInternal         FederatedLoginFailureReason = "internal_failure"
 )
 
@@ -188,6 +191,13 @@ func (m *Manager) beginGoogleAuthorization(ctx context.Context, purpose Challeng
 			return nil, fmt.Errorf("load Google identity-link session: %w", err)
 		}
 		if err := m.requireWebmailSessionUser(ctx, session); err != nil {
+			return nil, err
+		}
+		// Checked before asking them to verify, which would be for nothing.
+		if err := m.requireSignInMethod(ctx, m.db.Read(), session.UserID, session.AuthVersion, AuthenticationMethodFederatedGoogle); err != nil {
+			if errors.Is(err, ErrUserNotActive) {
+				return nil, ErrSecuritySessionInvalid
+			}
 			return nil, err
 		}
 		if err := m.requireRecentSecurityStepUp(ctx, session, m.clock.Now().UTC()); err != nil {

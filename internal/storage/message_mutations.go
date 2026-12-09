@@ -133,19 +133,21 @@ func (db *DB) permanentlyDeleteMessagesAndQueue(ctx context.Context, messageIDs 
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO message_mutations (
 					id, account_id, message_id, folder_id, provider_type, kind, target_value,
-					source_uid_validity, status, attempt_count, last_error, locked_at, next_attempt_at
-				) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0, '', NULL, CURRENT_TIMESTAMP)`,
-				mutationID, accountID, messageID, folderID, providerType, MessageMutationDelete,
-				sourceUIDValidity, MessageMutationPending); err != nil {
+					source_uid_validity, status, attempt_count, last_error, locked_at, next_attempt_at,
+					action_id, action_kind, action_source, action_rule_id
+				) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0, '', NULL, CURRENT_TIMESTAMP, ?, ?, ?, ?)`,
+				append([]any{mutationID, accountID, messageID, folderID, providerType, MessageMutationDelete,
+					sourceUIDValidity, MessageMutationPending}, mailActionArgs(ctx)...)...); err != nil {
 				return fmt.Errorf("queue permanent delete for message %d: %w", messageID, err)
 			}
 		} else if _, err := tx.ExecContext(ctx, `
 			UPDATE message_mutations
 			SET account_id = ?, folder_id = ?, provider_type = ?, source_uid_validity = ?,
 			    status = ?, attempt_count = 0, last_error = '', locked_at = NULL,
-			    next_attempt_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-			WHERE id = ?`, accountID, folderID, providerType, sourceUIDValidity,
-			MessageMutationPending, mutationID); err != nil {
+			    next_attempt_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
+			    action_id = ?, action_kind = ?, action_source = ?, action_rule_id = ?
+			WHERE id = ?`, append(append([]any{accountID, folderID, providerType, sourceUIDValidity,
+			MessageMutationPending}, mailActionArgs(ctx)...), mutationID)...); err != nil {
 			return fmt.Errorf("update permanent delete for message %d: %w", messageID, err)
 		}
 
@@ -311,10 +313,11 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO message_mutations (
 					id, account_id, message_id, folder_id, provider_type, kind, target_value,
-					destination_folder_id, status, attempt_count, last_error, locked_at, next_attempt_at
-				) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0, '', NULL, CURRENT_TIMESTAMP)`,
-				mutationID, accountID, messageID, remoteFolderID, providerType, MessageMutationMove,
-				destinationFolderID, MessageMutationPending); err != nil {
+					destination_folder_id, status, attempt_count, last_error, locked_at, next_attempt_at,
+					action_id, action_kind, action_source, action_rule_id
+				) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0, '', NULL, CURRENT_TIMESTAMP, ?, ?, ?, ?)`,
+				append([]any{mutationID, accountID, messageID, remoteFolderID, providerType, MessageMutationMove,
+					destinationFolderID, MessageMutationPending}, mailActionArgs(ctx)...)...); err != nil {
 				return nil, fmt.Errorf("queue move for message %d: %w", messageID, err)
 			}
 		} else if remoteFolderID == destinationFolderID && status != MessageMutationProcessing {
@@ -326,8 +329,9 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 				UPDATE message_mutations
 				SET account_id = ?, provider_type = ?, destination_folder_id = ?, status = ?,
 				    attempt_count = 0, last_error = '', locked_at = NULL,
-				    next_attempt_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-				WHERE id = ?`, accountID, providerType, destinationFolderID, MessageMutationPending, mutationID); err != nil {
+				    next_attempt_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
+				    action_id = ?, action_kind = ?, action_source = ?, action_rule_id = ?
+				WHERE id = ?`, append(append([]any{accountID, providerType, destinationFolderID, MessageMutationPending}, mailActionArgs(ctx)...), mutationID)...); err != nil {
 				return nil, fmt.Errorf("update queued move for message %d: %w", messageID, err)
 			}
 		}
@@ -345,12 +349,13 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 				(SELECT NULLIF(source.remote_message_id, '') FROM message_folder_state source WHERE source.message_id = ? AND source.folder_id = ?))
 			ON CONFLICT(message_id, folder_id) DO UPDATE SET
 				remote_uid = CASE WHEN ? THEN message_folder_state.remote_uid ELSE NULL END,
+				remote_keywords = CASE WHEN ? THEN message_folder_state.remote_keywords END,
 				is_read = excluded.is_read,
 				is_starred = excluded.is_starred,
 				is_deleted = 0,
 				synced_at = CURRENT_TIMESTAMP,
 				remote_message_id = COALESCE(excluded.remote_message_id, message_folder_state.remote_message_id)`,
-			messageID, destinationFolderID, isRead, isStarred, messageID, sourceFolderID, boolInt(preserveRemoteUID)); err != nil {
+			messageID, destinationFolderID, isRead, isStarred, messageID, sourceFolderID, boolInt(preserveRemoteUID), boolInt(preserveRemoteUID)); err != nil {
 			return nil, fmt.Errorf("show destination folder for message %d: %w", messageID, err)
 		}
 		// The move takes the source's further copies along.
@@ -469,8 +474,9 @@ func (db *DB) setMessageStateAndQueue(ctx context.Context, messageIDs []int64, k
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO message_mutations (
 					id, account_id, message_id, folder_id, provider_type, kind, target_value,
-					status, attempt_count, last_error, locked_at, next_attempt_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '', NULL, CURRENT_TIMESTAMP)
+					status, attempt_count, last_error, locked_at, next_attempt_at,
+					action_id, action_kind, action_source, action_rule_id
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '', NULL, CURRENT_TIMESTAMP, ?, ?, ?, ?)
 				ON CONFLICT(message_id, kind, folder_id) DO UPDATE SET
 					account_id = excluded.account_id,
 					provider_type = excluded.provider_type,
@@ -480,8 +486,12 @@ func (db *DB) setMessageStateAndQueue(ctx context.Context, messageIDs []int64, k
 					last_error = '',
 					locked_at = NULL,
 					next_attempt_at = CURRENT_TIMESTAMP,
-					updated_at = CURRENT_TIMESTAMP`,
-				uuid.NewString(), accountID, messageID, folderID, providerType, kind, boolInt(target), MessageMutationPending); err != nil {
+					updated_at = CURRENT_TIMESTAMP,
+					action_id = excluded.action_id,
+					action_kind = excluded.action_kind,
+					action_source = excluded.action_source,
+					action_rule_id = excluded.action_rule_id`,
+				append([]any{uuid.NewString(), accountID, messageID, folderID, providerType, kind, boolInt(target), MessageMutationPending}, mailActionArgs(ctx)...)...); err != nil {
 				return fmt.Errorf("queue %s mutation for message %d: %w", kind, messageID, err)
 			}
 		}
@@ -873,7 +883,11 @@ func advanceMessageMoveMutationTx(ctx context.Context, tx *sql.Tx, id, destinati
 		if _, err := tx.ExecContext(ctx, `DELETE FROM message_folder_state WHERE folder_id = ? AND remote_uid = ? AND message_id != ?`, destinationFolderID, destinationUID, messageID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE message_folder_state SET remote_uid = ?, synced_at = CURRENT_TIMESTAMP WHERE message_id = ? AND folder_id = ?`, destinationUID, messageID, destinationFolderID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE message_folder_state
+			SET remote_keywords = CASE WHEN remote_uid = ? THEN remote_keywords ELSE
+				(SELECT source.remote_keywords FROM message_folder_state source WHERE source.message_id = ? AND source.folder_id = ?) END,
+				remote_uid = ?, synced_at = CURRENT_TIMESTAMP WHERE message_id = ? AND folder_id = ?`,
+			destinationUID, messageID, previousFolderID, destinationUID, messageID, destinationFolderID); err != nil {
 			return err
 		}
 	}

@@ -26,8 +26,15 @@ type TriggerProps struct {
 	Name              string
 	Form              string
 	Disabled          bool
+	// DescribedBy is the ID of what describes the control, such as why it's
+	// turned off; the button people focus points to it.
+	DescribedBy       string
 	DisableClear      bool
 	Required          bool // Keep one option selected in a single-select control.
+	// KeepOpen keeps a single-select's list open once an option is picked,
+	// as a multiple-select's stays, for a list among others in a menu that
+	// apply as they change.
+	KeepOpen          bool
 	HasError          bool
 	Multiple          bool
 	ShowPills         bool
@@ -215,11 +222,13 @@ templ Trigger(props ...TriggerProps) {
 				templ.Attributes{
 					"data-tui-selectbox-multiple":            strconv.FormatBool(p.Multiple),
 					"data-tui-selectbox-required":            utils.If(p.Required, "true"),
+					"data-tui-selectbox-keep-open":           utils.If(p.KeepOpen, "true"),
 					"data-tui-selectbox-show-pills":          strconv.FormatBool(p.ShowPills),
 					"data-tui-selectbox-selected-count-text": p.SelectedCountText,
 					"tabindex":                               "0",
 					"aria-invalid":                           utils.If(p.HasError, "true"),
 				},
+				selectTriggerDescription(p.DescribedBy),
 			),
 		}) {
 			<input
@@ -334,4 +343,13 @@ templ Script() {
 		@popover.Script()
 		@utils.ComponentScript("selectbox")
 	}
+}
+
+// selectTriggerDescription points a trigger to what describes it, when
+// something does.
+func selectTriggerDescription(id string) templ.Attributes {
+	if id == "" {
+		return templ.Attributes{}
+	}
+	return templ.Attributes{"aria-describedby": id}
 }

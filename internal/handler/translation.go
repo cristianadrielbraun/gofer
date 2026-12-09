@@ -3,14 +3,19 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	stdhtml "html"
+	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 
 	mailmessage "github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/translation"
@@ -68,6 +73,11 @@ func (h *Handler) handleTranslateMessage(w http.ResponseWriter, r *http.Request)
 	provider, ok := h.translationProvider(providerName)
 	if !ok {
 		http.Error(w, i18n.T(r.Context(), "server.error.translation_provider_is_not_configured"), http.StatusBadRequest)
+		return
+	}
+	if err := h.checkTranslationProvider(ctx, h.userID(ctx), providerName); err != nil {
+		status, message := translationRefusal(ctx, err)
+		http.Error(w, message, status)
 		return
 	}
 
@@ -128,6 +138,11 @@ func (h *Handler) handleTranslatedEmailBody(w http.ResponseWriter, r *http.Reque
 	provider, ok := h.translationProvider(providerName)
 	if !ok {
 		h.writeTranslatedEmailError(w, emailID, "Translation provider is not configured.", http.StatusBadRequest)
+		return
+	}
+	if err := h.checkTranslationProvider(ctx, h.userID(ctx), providerName); err != nil {
+		status, message := translationRefusal(ctx, err)
+		h.writeTranslatedEmailError(w, emailID, message, status)
 		return
 	}
 
@@ -193,6 +208,34 @@ func (h *Handler) writeTranslatedEmailError(w http.ResponseWriter, emailID, mess
 	w.WriteHeader(status)
 	body := []byte(`<div style="font:14px -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;line-height:1.5;padding:8px;color:inherit">` + stdhtml.EscapeString(message) + `</div>`)
 	w.Write(buildBodyDocument(context.Background(), body, emailResizeScript(emailID), "light", "", "", "", false, 14, nonce))
+}
+
+// errTranslationNotAllowed refuses a translation with a service the
+// person's policies don't allow.
+var errTranslationNotAllowed = errors.New("translation service not allowed")
+
+// checkTranslationProvider refuses translating with provider, by its
+// normalized name, when the policies of the person with owner don't allow
+// it: errTranslationNotAllowed. Policies that can't be read refuse too.
+func (h *Handler) checkTranslationProvider(ctx context.Context, owner, provider string) error {
+	allowed, err := policy.TranslationProvidersForUser(ctx, h.mailAllowlistDB(), owner)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(allowed, provider) {
+		return errTranslationNotAllowed
+	}
+	return nil
+}
+
+// translationRefusal is the answer to a translation checkTranslationProvider
+// refused.
+func translationRefusal(ctx context.Context, err error) (int, string) {
+	if errors.Is(err, errTranslationNotAllowed) {
+		return http.StatusForbidden, i18n.T(ctx, "server.error.translation_not_allowed")
+	}
+	log.Printf("translation: %v", err)
+	return http.StatusServiceUnavailable, i18n.T(ctx, "server.error.settings_unavailable")
 }
 
 func (h *Handler) translationProvider(providerName string) (translation.Provider, bool) {

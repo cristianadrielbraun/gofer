@@ -3,6 +3,7 @@ package views
 import (
 	"bytes"
 	"context"
+	"html"
 	"strings"
 	"testing"
 
@@ -710,5 +711,35 @@ func TestSignInProviderRowsKeepStableIdentityAndHideOccupiedConnectAction(t *tes
 				t.Fatal("provider disconnect uses native confirmation")
 			}
 		}
+	}
+}
+
+// What the person's administrator requires or no longer allows on the
+// Security tab is said in a policy note, set apart from the descriptions
+// around it.
+func TestPasswordSecuritySettingsSetsAdministratorRulesApart(t *testing.T) {
+	render := func(data PasswordSecurityData) string {
+		t.Helper()
+		var output bytes.Buffer
+		if err := PasswordSecuritySettings(data).Render(context.Background(), &output); err != nil {
+			t.Fatal(err)
+		}
+		return output.String()
+	}
+	noted := func(page, text string) bool {
+		at := strings.Index(page, html.EscapeString(text))
+		return at > 0 && strings.Contains(page[strings.LastIndex(page[:at], "<p "):at], "data-policy-note")
+	}
+	if page := render(PasswordSecurityData{HasPasskey: true, HasTOTP: true}); strings.Contains(page, "data-policy-note") {
+		t.Fatalf("with nothing required, the tab has a policy note: %q", page)
+	}
+	if page := render(PasswordSecurityData{HasPasskey: true, HasTOTP: true, PasskeyTOTPLocked: true}); !noted(page, "Your administrator requires the authenticator app code at every sign-in.") {
+		t.Fatalf("the required code isn't a policy note: %q", page)
+	}
+	if page := render(PasswordSecurityData{HasPasskey: true, HasTOTP: true, PasskeyCountsAsSecondFactor: true}); !noted(page, "Your administrator requires a second step at sign-in, and a passkey counts.") {
+		t.Fatalf("a passkey counting isn't a policy note: %q", page)
+	}
+	if page := render(PasswordSecurityData{UnusedOwnProxies: 2}); !noted(page, "Your Gofer administrator doesn't let you use proxies of your own now.") {
+		t.Fatalf("unused proxies aren't a policy note: %q", page)
 	}
 }

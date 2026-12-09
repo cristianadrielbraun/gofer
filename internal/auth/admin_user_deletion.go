@@ -11,6 +11,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/audit"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/directory"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -53,7 +54,7 @@ func (m *Manager) PrepareAdministratorUserDeletion(
 	if actorUserID == "" {
 		return nil, ErrAdministratorRequired
 	}
-	if actorSessionID == "" {
+	if !hasSessionOrToken(ctx, actorSessionID) {
 		return nil, ErrRecentStepUpRequired
 	}
 	if targetUserID == "" || targetUserID == actorUserID {
@@ -65,6 +66,9 @@ func (m *Manager) PrepareAdministratorUserDeletion(
 	owned := m.userStorage.Load()
 	err := m.runSecurityTransition(ctx, SecurityTransitionUserDeletion, func(tx *sql.Tx) error {
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersDelete, now); err != nil {
+			return err
+		}
+		if err := requirePersonInScope(ctx, tx, actorUserID, targetUserID, ErrAdministratorUserDeletionTargetInvalid); err != nil {
 			return err
 		}
 
@@ -131,7 +135,7 @@ func (m *Manager) PrepareAdministratorUserDeletion(
 					id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 					success, reason, metadata_json
 				) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-				eventID, now, actorUserID, targetUserID, actorSessionID,
+				eventID, now, actorUserID, targetUserID, nullableIdentifier(actorSessionID),
 				AuthEventUserDeletionStarted, AuthEventReasonAdministratorAction, string(metadata),
 			); err != nil {
 				return fmt.Errorf("record user deletion start: %w", err)
@@ -273,9 +277,12 @@ func (m *Manager) CompleteAdministratorUserDeletion(ctx context.Context, targetU
 		}); err != nil {
 			return err
 		}
-		// Memberships go here, with the person; the foreign key is only a
-		// safety net, and this moves the membership revision on.
+		// Memberships and policy assignments go here, with the person; the
+		// foreign key is only a safety net, and this moves the revisions on.
 		if _, err := directory.RemovePerson(ctx, tx, targetUserID); err != nil {
+			return err
+		}
+		if _, err := policy.RemoveTarget(ctx, tx, policy.Target{Kind: policy.TargetUser, ID: targetUserID}); err != nil {
 			return err
 		}
 		result, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ? AND deletion_pending = 1`, targetUserID)

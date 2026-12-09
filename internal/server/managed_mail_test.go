@@ -242,7 +242,7 @@ func newManagedMailFixtureOptions(t *testing.T, options managedMailOptions, conf
 		t.Fatal(err)
 	}
 	defer source.Close()
-	if _, err := source.Write().Exec(`INSERT INTO users(id,username,username_normalized,user_type,is_admin) VALUES('owner','owner','owner','management',1); UPDATE auth_system_state SET initialized=1,owner_user_id='owner',initialized_at=CURRENT_TIMESTAMP`); err != nil {
+	if _, err := source.Write().Exec(`INSERT INTO users(id,username,username_normalized,user_type,is_admin) VALUES('owner','owner','owner','management',1);INSERT INTO admin_role_assignments(user_id,role,updated_at) VALUES('owner','super_admin',CURRENT_TIMESTAMP); UPDATE auth_system_state SET initialized=1,owner_user_id='owner',initialized_at=CURRENT_TIMESTAMP`); err != nil {
 		t.Fatal(err)
 	}
 	for _, owner := range options.Owners {

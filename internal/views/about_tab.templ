@@ -133,8 +133,9 @@ templ aboutLibraryList(libs []attribution.Library) {
 }
 
 // AboutUpdateCheck is the check button with the last check's outcome, if
-// any: result, or errMsg when the check failed.
-templ AboutUpdateCheck(result *updatecheck.Result, errMsg string) {
+// any: result, or errMsg when the check failed. action is where the button
+// asks, the About tab's address unless given.
+templ AboutUpdateCheck(result *updatecheck.Result, errMsg string, action ...string) {
 	<div id="about-update-check" class="settings-row border-t border-border/60 pt-5 space-y-4">
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
 			<div class="min-w-0 text-sm" data-about-update-status>
@@ -153,7 +154,7 @@ templ AboutUpdateCheck(result *updatecheck.Result, errMsg string) {
 				Size:    button.SizeSm,
 				Class:   "shrink-0 group",
 				Attributes: templ.Attributes{
-					"hx-post":         "/api/settings/about/update-check",
+					"hx-post":         aboutUpdateCheckAction(action),
 					"hx-target":       "#about-update-check",
 					"hx-swap":         "outerHTML",
 					"hx-disabled-elt": "this",
@@ -252,4 +253,14 @@ func shortSHA(sha string) string {
 templ aboutField(label string) {
 	<dt class="text-muted-foreground">{ label }</dt>
 	<dd class="min-w-0 text-foreground">{ children... }</dd>
+}
+
+// AboutUpdateCheckPath is where the About tab's button asks for updates.
+const AboutUpdateCheckPath = "/api/settings/about/update-check"
+
+func aboutUpdateCheckAction(action []string) string {
+	if len(action) > 0 && action[0] != "" {
+		return action[0]
+	}
+	return AboutUpdateCheckPath
 }

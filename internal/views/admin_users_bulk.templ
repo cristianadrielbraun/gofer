@@ -2,15 +2,59 @@ package views
 
 import (
 	"context"
+	"net/url"
 	"strconv"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/dropdown"
 	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/progress"
 	"github.com/cristianadrielbraun/gofer/components/selectbox"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 )
+
+// AdminUsersBulkJobsPath is the strip of the administrator's changes to
+// many people that run in the background, which the Users page shows
+// above its list and asks for again while one runs.
+const AdminUsersBulkJobsPath = "/admin/users/bulk/jobs"
+
+// AdminUsersBulkJobStopPath stops the background change with id.
+func AdminUsersBulkJobStopPath(id string) string {
+	return AdminUsersBulkJobsPath + "/" + url.PathEscape(id) + "/stop"
+}
+
+// AdminUsersBulkJobResultPath is the Users page with what the finished
+// background change with id did open in its dialog.
+func AdminUsersBulkJobResultPath(id string) string {
+	return "/admin/users?bulk-job=" + url.QueryEscape(id)
+}
+
+// AdminUsersBulkJob is one of the administrator's changes to many people
+// that runs in the background, as the Users page shows it.
+type AdminUsersBulkJob struct {
+	Job models.AdminJob
+	// Changed and LeftOut count what it did, once it finished.
+	Changed int
+	LeftOut int
+}
+
+// AdminUsersBulkJobsData is the strip above the Users list: the
+// administrator's background changes, and the list it sits above, which
+// stopping one returns to.
+type AdminUsersBulkJobsData struct {
+	Jobs       []AdminUsersBulkJob
+	ListPath   string
+	StopTokens map[string]string
+}
+
+// AdminUsersBulkReasonCount is how many people a change to everyone in a
+// list would leave out for one reason.
+type AdminUsersBulkReasonCount struct {
+	Reason string
+	Count  int
+}
 
 // AdminUsersBulkPerson is someone a change to many people at once is about.
 type AdminUsersBulkPerson struct {
@@ -44,6 +88,36 @@ type AdminUsersBulkData struct {
 	// from; Group is the one it was made to, once Done.
 	Groups []AdminGroupRef
 	Group  string
+
+	// Background is a change to everyone a list matches, more people than
+	// one step takes, which runs as a job. Instead of naming people, the
+	// dialog counts them: ChangeCount it would change, and LeftOutCounts
+	// it leaves out, by reason. All is the list, which the job reads again
+	// when it starts.
+	Background    bool
+	ChangeCount   int
+	LeftOutCounts []AdminUsersBulkReasonCount
+	All           AdminUsersQuery
+}
+
+// willChange is how many people the change would make, or made.
+func (data AdminUsersBulkData) willChange() int {
+	if data.Background {
+		return data.ChangeCount
+	}
+	return len(data.Change)
+}
+
+// leftOutCount is how many people the change leaves out.
+func (data AdminUsersBulkData) leftOutCount() int {
+	if !data.Background {
+		return len(data.LeftOut)
+	}
+	count := 0
+	for _, reason := range data.LeftOutCounts {
+		count += reason.Count
+	}
+	return count
 }
 
 // forGroup reports whether the change adds people to a group or removes
@@ -96,7 +170,7 @@ func adminUsersBulkDestructive(action string) bool {
 }
 
 func adminUsersBulkTitle(ctx context.Context, data AdminUsersBulkData) string {
-	count := len(data.Change)
+	count := data.willChange()
 	switch {
 	case data.TooMany:
 		return i18n.T(ctx, "admin.users.bulk.title_too_many")
@@ -175,14 +249,10 @@ templ adminUsersBulkBar(data AdminUsersData) {
 	>
 		<p class="text-sm font-semibold text-foreground" aria-live="polite" data-admin-users-bulk-count></p>
 		if data.Matching > len(data.Users) {
-			if data.Matching <= data.BulkLimit {
-				<button type="button" class="text-sm font-semibold text-primary hover:underline" data-admin-users-bulk-select-matching hidden>
-					{ i18n.T(ctx, "admin.users.bulk.select_matching", "count", i18n.Number(ctx, data.Matching)) }
-				</button>
-				<p class="text-sm text-muted-foreground" data-admin-users-bulk-all-note hidden>{ i18n.T(ctx, "admin.users.bulk.all_matching", "count", i18n.Number(ctx, data.Matching)) }</p>
-			} else {
-				<p class="text-xs text-muted-foreground" data-admin-users-bulk-limit-note hidden>{ i18n.T(ctx, "admin.users.bulk.limit_note", "limit", i18n.Number(ctx, data.BulkLimit)) }</p>
-			}
+			<button type="button" class="text-sm font-semibold text-primary hover:underline" data-admin-users-bulk-select-matching hidden>
+				{ i18n.T(ctx, "admin.users.bulk.select_matching", "count", i18n.Number(ctx, data.Matching)) }
+			</button>
+			<p class="text-sm text-muted-foreground" data-admin-users-bulk-all-note hidden>{ i18n.T(ctx, "admin.users.bulk.all_matching", "count", i18n.Number(ctx, data.Matching)) }</p>
 		}
 		<button type="button" class="text-sm text-muted-foreground hover:text-foreground hover:underline" data-admin-users-bulk-clear>{ i18n.T(ctx, "admin.users.bulk.clear") }</button>
 		<div class="ml-auto">
@@ -240,13 +310,13 @@ templ AdminUsersBulkDialog(data AdminUsersBulkData, verification ...AdminSecurit
 				@dialog.Title() {
 					{ adminUsersBulkTitle(ctx, data) }
 				}
-				if !data.Done && !data.TooMany && len(data.Change) > 0 {
+				if !data.Done && !data.TooMany && data.willChange() > 0 {
 					@dialog.Description() {
 						{ i18n.T(ctx, "admin.users.bulk.detail."+data.Action) }
 					}
 				}
 			}
-			if !data.Done && !data.TooMany && len(data.Change) > 0 && data.forGroup() && len(data.Groups) == 0 {
+			if !data.Done && !data.TooMany && data.willChange() > 0 && data.forGroup() && len(data.Groups) == 0 {
 				<div class={ dataDialogFormClass }>
 					@dataDialogScroll("space-y-5 pb-4") {
 						<p class="text-sm text-muted-foreground" data-admin-users-bulk-no-groups>
@@ -262,6 +332,47 @@ templ AdminUsersBulkDialog(data AdminUsersBulkData, verification ...AdminSecurit
 						}
 					}
 				</div>
+			} else if data.Background && data.ChangeCount > 0 {
+				<form method="post" action={ data.Path } class={ dataDialogFormClass } data-step-up data-admin-users-bulk-form data-admin-users-bulk-background>
+					<input type="hidden" name="_csrf" value={ data.CSRFToken }/>
+					if data.ListPath != "" {
+						<input type="hidden" name="list" value={ data.ListPath }/>
+					}
+					<input type="hidden" name="all" value="1"/>
+					if data.All.Search != "" {
+						<input type="hidden" name="q" value={ data.All.Search }/>
+					}
+					if data.All.Status != "" {
+						<input type="hidden" name="status" value={ data.All.Status }/>
+					}
+					if data.All.Attention != "" {
+						<input type="hidden" name="attention" value={ data.All.Attention }/>
+					}
+					if data.All.Sort != "" {
+						<input type="hidden" name="sort" value={ data.All.Sort }/>
+					}
+					if data.All.Group != "" {
+						// The list's group filter; group names the group a
+						// change to a group's members is for.
+						<input type="hidden" name="list_group" value={ data.All.Group }/>
+					}
+					@dataDialogScroll("space-y-5 pb-4") {
+						if data.forGroup() {
+							@adminUsersBulkGroupChoice(data.Groups)
+						}
+						@adminUsersBulkPeople(data)
+					}
+					@dataDialogFooter() {
+						@dialog.Close() {
+							@button.Button(button.Props{Variant: button.VariantOutline}) {
+								{ i18n.T(ctx, "common.cancel") }
+							}
+						}
+						@button.Button(button.Props{Type: button.TypeSubmit, Variant: adminUsersBulkButtonVariant(data.Action)}) {
+							{ i18n.N(ctx, "admin.users.bulk.button."+data.Action, data.ChangeCount, "count", i18n.Number(ctx, data.ChangeCount)) }
+						}
+					}
+				</form>
 			} else if !data.Done && !data.TooMany && len(data.Change) > 0 {
 				<form method="post" action={ data.Path } class={ dataDialogFormClass } data-step-up data-admin-users-bulk-form>
 					<input type="hidden" name="_csrf" value={ data.CSRFToken }/>
@@ -333,10 +444,41 @@ templ adminUsersBulkGroupChoice(groups []AdminGroupRef) {
 	</div>
 }
 
+// adminUsersBulkButtonVariant colors a change's button by whether it takes
+// something away from people.
+func adminUsersBulkButtonVariant(action string) button.Variant {
+	if adminUsersBulkDestructive(action) {
+		return button.VariantDestructive
+	}
+	return button.VariantDefault
+}
+
 // adminUsersBulkPeople lists whom a change is about: those it changes (or
-// changed) and those it leaves out, each with what to know about them.
+// changed) and those it leaves out, each with what to know about them. A
+// change that runs in the background counts them instead.
 templ adminUsersBulkPeople(data AdminUsersBulkData) {
-	if data.TooMany {
+	if data.Background {
+		<p class="text-sm text-muted-foreground" data-admin-users-bulk-background-note>{ i18n.T(ctx, "admin.users.bulk.background") }</p>
+		if data.ChangeCount == 0 {
+			<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "admin.users.bulk.nothing") }</p>
+		}
+		if len(data.LeftOutCounts) > 0 {
+			<section data-admin-users-bulk-left-out-counts>
+				<h3 class="flex items-baseline gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+					{ i18n.T(ctx, "admin.users.bulk.left_out") }
+					<span class="tabular-nums">{ i18n.Number(ctx, data.leftOutCount()) }</span>
+				</h3>
+				<ul class="mt-2 divide-y divide-border rounded-md border border-border">
+					for _, reason := range data.LeftOutCounts {
+						<li class="flex items-baseline justify-between gap-3 px-3 py-2 text-sm">
+							<span class="min-w-0 text-foreground">{ adminUsersBulkReason(ctx, data.Action, reason.Reason) }</span>
+							<span class="shrink-0 tabular-nums text-muted-foreground">{ i18n.Number(ctx, reason.Count) }</span>
+						</li>
+					}
+				</ul>
+			</section>
+		}
+	} else if data.TooMany {
 		<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "admin.users.bulk.too_many", "limit", i18n.Number(ctx, data.Limit)) }</p>
 	} else {
 		if len(data.Change) == 0 && !data.Done {
@@ -372,4 +514,83 @@ templ adminUsersBulkList(title, action string, people []AdminUsersBulkPerson, ma
 			}
 		</ul>
 	</section>
+}
+
+// adminUsersBulkJobsRunning reports whether one of the jobs is still
+// running, so the strip keeps asking for itself.
+func adminUsersBulkJobsRunning(jobs []AdminUsersBulkJob) bool {
+	for _, job := range jobs {
+		if job.Job.Running() {
+			return true
+		}
+	}
+	return false
+}
+
+// adminUsersBulkJobsAttributes make the strip ask for itself again every
+// two seconds while one of its changes runs.
+func adminUsersBulkJobsAttributes(data AdminUsersBulkJobsData) templ.Attributes {
+	if !adminUsersBulkJobsRunning(data.Jobs) {
+		return nil
+	}
+	return templ.Attributes{
+		"hx-get":     AdminUsersBulkJobsPath + "?list=" + url.QueryEscape(data.ListPath),
+		"hx-trigger": "every 2s",
+		"hx-swap":    "outerHTML",
+	}
+}
+
+// adminUsersBulkJobTitle names a background change: what it does and to
+// how many people.
+func adminUsersBulkJobTitle(ctx context.Context, job models.AdminJob) string {
+	return i18n.N(ctx, "admin.users.bulk.job.title", job.Total,
+		"change", i18n.T(ctx, "admin.users.bulk.action."+job.Action), "count", i18n.Number(ctx, job.Total))
+}
+
+// AdminUsersBulkJobs is the strip above the Users list with the
+// administrator's changes to many people that run in the background: each
+// running one with its progress and Stop, each finished one with what it
+// did and a link to who it changed.
+templ AdminUsersBulkJobs(data AdminUsersBulkJobsData) {
+	<div id="admin-users-bulk-jobs" data-admin-users-bulk-jobs { adminUsersBulkJobsAttributes(data)... }>
+		if len(data.Jobs) > 0 {
+			<section class="mt-6 space-y-3" aria-label={ i18n.T(ctx, "admin.users.bulk.job.region") }>
+				for _, item := range data.Jobs {
+					{{ job := item.Job }}
+					<div class="flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between" data-admin-users-bulk-job={ job.ID } data-admin-job-state={ job.State }>
+						<div class="min-w-0 flex-1">
+							<div class="flex flex-wrap items-center gap-2">
+								<span class="text-sm font-medium text-foreground">{ adminUsersBulkJobTitle(ctx, job) }</span>
+								@adminBadge(adminJobTone(job.State)) {
+									{ adminJobStateName(ctx, job.State) }
+								}
+							</div>
+							if job.Running() {
+								@progress.Progress(progress.Props{Max: max(job.Total, 1), Value: min(job.Done, job.Total), Size: progress.SizeSm, Class: "mt-2 max-w-md", Attributes: templ.Attributes{"aria-label": adminUsersBulkJobTitle(ctx, job)}})
+								<p class="mt-1 text-xs tabular-nums text-muted-foreground">{ i18n.T(ctx, "admin.progress", "done", i18n.Number(ctx, job.Done), "total", i18n.Number(ctx, job.Total)) }</p>
+							} else {
+								<p class="mt-1 text-xs tabular-nums text-muted-foreground">{ i18n.T(ctx, "admin.users.bulk.job.summary", "changed", i18n.Number(ctx, item.Changed), "left_out", i18n.Number(ctx, item.LeftOut)) }</p>
+							}
+							if job.Error != "" {
+								<p class="mt-1 break-words text-xs text-destructive">{ job.Error }</p>
+							}
+						</div>
+						<div class="shrink-0">
+							if job.State == models.AdminJobRunning && job.CanStop && data.StopTokens[job.ID] != "" {
+								<form method="post" action={ templ.SafeURL(AdminUsersBulkJobStopPath(job.ID)) }>
+									<input type="hidden" name="_csrf" value={ data.StopTokens[job.ID] }/>
+									<input type="hidden" name="list" value={ data.ListPath }/>
+									@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{"data-admin-users-bulk-job-stop": job.ID}}) {
+										{ i18n.T(ctx, "admin.jobs.stop") }
+									}
+								</form>
+							} else if !job.Running() {
+								<a href={ templ.SafeURL(AdminUsersBulkJobResultPath(job.ID)) } class="text-sm font-semibold text-primary hover:underline" data-admin-users-bulk-job-result={ job.ID }>{ i18n.T(ctx, "admin.users.bulk.job.see_result") }</a>
+							}
+						</div>
+					</div>
+				}
+			</section>
+		}
+	</div>
 }

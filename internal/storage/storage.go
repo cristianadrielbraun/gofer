@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	mailmessage "github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/store"
@@ -37,13 +36,16 @@ type DB struct {
 	// contactHookSource is the system database on owned stores: its hook
 	// sends their contact activity to the owner's pages.
 	contactHookSource *DB
-	// mailAllowlist holds the allowed mail lists once read, until this
-	// database changes them.
-	mailAllowlist atomic.Pointer[MailAllowlist]
+	// attached keeps what packages above storage hold with the database,
+	// such as the policies' cache (Attached).
+	attached sync.Map
 	// contactChangeHook and contactWatch tell open pages whose contacts
 	// changed (contact_changes.go).
 	contactChangeHook func(userID string)
 	contactWatch      *contactChangeWatch
+	// mailOperationsChangeHook tells open pages whose background mail work
+	// changed (mail_operation_changes.go).
+	mailOperationsChangeHook func(userID string)
 }
 
 type ContactActivityNotification struct {
@@ -64,7 +66,7 @@ type ThreadingState struct {
 	Total      int  `json:"total"`
 }
 
-const CurrentSchemaVersion = 151
+const CurrentSchemaVersion = 163
 
 func New(dbPath string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
@@ -109,6 +111,18 @@ func New(dbPath string) (*DB, error) {
 	if err := forgetStatusKeywordLabels(db.write); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("forget status keyword labels: %w", err)
+	}
+	if err := moveCopiedMailLists(db.write); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("move copied allowed mail lists: %w", err)
+	}
+	if err := moveCopiedServerExceptions(db.write); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("move copied server exceptions: %w", err)
+	}
+	if err := moveCopiedProxyAccess(db.write); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("move who copied proxies are for: %w", err)
 	}
 	db.watchContactTables()
 	log.Printf("storage: schema migration check complete")
@@ -1239,10 +1253,81 @@ func (db *DB) migrate() error {
 			return fmt.Errorf("migrate v149 to v150: %w", err)
 		}
 	}
-
 	if currentVersion <= 150 {
 		if err := migrateV150ToV151(db.write); err != nil {
 			return fmt.Errorf("migrate v150 to v151: %w", err)
+		}
+	}
+
+	if currentVersion <= 151 {
+		if err := migrateV151ToV152(db.write); err != nil {
+			return fmt.Errorf("migrate v151 to v152: %w", err)
+		}
+	}
+
+	if currentVersion <= 152 {
+		if err := migrateV152ToV153(db.write); err != nil {
+			return fmt.Errorf("migrate v152 to v153: %w", err)
+		}
+	}
+
+	if currentVersion <= 153 {
+		if err := migrateV153ToV154(db.write); err != nil {
+			return fmt.Errorf("migrate v153 to v154: %w", err)
+		}
+	}
+
+	if currentVersion <= 154 {
+		if err := migrateV154ToV155(db.write); err != nil {
+			return fmt.Errorf("migrate v154 to v155: %w", err)
+		}
+	}
+
+	if currentVersion <= 155 {
+		if err := migrateV155ToV156(db.write); err != nil {
+			return fmt.Errorf("migrate v155 to v156: %w", err)
+		}
+	}
+
+	if currentVersion <= 156 {
+		if err := migrateV156ToV157(db.write); err != nil {
+			return fmt.Errorf("migrate v156 to v157: %w", err)
+		}
+	}
+
+	if currentVersion <= 157 {
+		if err := migrateV157ToV158(db.write); err != nil {
+			return fmt.Errorf("migrate v157 to v158: %w", err)
+		}
+	}
+
+	if currentVersion <= 158 {
+		if err := migrateV158ToV159(db.write); err != nil {
+			return fmt.Errorf("migrate v158 to v159: %w", err)
+		}
+	}
+
+	if currentVersion <= 159 {
+		if err := migrateV159ToV160(db.write); err != nil {
+			return fmt.Errorf("migrate v159 to v160: %w", err)
+		}
+	}
+
+	if currentVersion <= 160 {
+		if err := migrateV160ToV161(db.write); err != nil {
+			return fmt.Errorf("migrate v160 to v161: %w", err)
+		}
+	}
+
+	if currentVersion <= 161 {
+		if err := migrateV161ToV162(db.write); err != nil {
+			return fmt.Errorf("migrate v161 to v162: %w", err)
+		}
+	}
+
+	if currentVersion <= 162 {
+		if err := migrateV162ToV163(db.write); err != nil {
+			return fmt.Errorf("migrate v162 to v163: %w", err)
 		}
 	}
 
@@ -4795,4 +4880,14 @@ func (db *DB) Close() error {
 
 func (db *DB) Path() string {
 	return db.path
+}
+
+// Attached returns what a package above storage keeps with this database
+// under key, such as a cache, making it with create the first time.
+func (db *DB) Attached(key any, create func() any) any {
+	if value, ok := db.attached.Load(key); ok {
+		return value
+	}
+	value, _ := db.attached.LoadOrStore(key, create())
+	return value
 }

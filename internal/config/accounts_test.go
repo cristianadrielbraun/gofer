@@ -153,12 +153,8 @@ func TestAccountStoreAllowsOnlyApprovedPlaintextEndpoint(t *testing.T) {
 		t.Fatalf("IMAP plaintext policy = mode %q allowed %v", cfg.IMAPTLSMode, cfg.IMAPAllowPlaintext)
 	}
 
-	items, err := db.ListMailSecurityExceptions(ctx)
-	if err != nil || len(items) != 1 {
-		t.Fatalf("ListMailSecurityExceptions() = %#v, %v", items, err)
-	}
-	if err := db.DeleteMailSecurityException(ctx, items[0].ID); err != nil {
-		t.Fatalf("DeleteMailSecurityException() error = %v", err)
+	if err := db.RemoveServerException(ctx, models.MailSecurityExceptionPlaintextTransport, "imap://mail.test:1143", "default"); err != nil {
+		t.Fatalf("RemoveServerException() error = %v", err)
 	}
 	if _, err := store.GetConfig(ctx, account.ID); err == nil || !strings.Contains(err.Error(), "admin-approved server exception") {
 		t.Fatalf("GetConfig() after revoke error = %v, want exception requirement", err)

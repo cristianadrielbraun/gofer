@@ -27,15 +27,19 @@ const (
 )
 
 // auditAdministratorChange records, inside the change's transaction, a
-// change the administrator actorUserID made from actorSessionID. If the
-// record can't be written, the change fails with it. People are named as
-// they are now, so the record still reads after renames and deletions.
+// change the administrator actorUserID made from actorSessionID, or with
+// the API token on ctx (WithAPIToken). If the record can't be written, the
+// change fails with it. People are named as they are now, so the record
+// still reads after renames and deletions.
 func (m *Manager) auditAdministratorChange(ctx context.Context, tx *sql.Tx, actorUserID, actorSessionID string, event audit.Event) error {
 	label, err := usernameForAudit(ctx, tx, actorUserID)
 	if err != nil {
 		return err
 	}
 	event.Actor = audit.Actor{Kind: audit.ActorAdmin, ID: actorUserID, Label: label, SessionID: actorSessionID}
+	if tokenID := apiTokenFrom(ctx); tokenID != "" {
+		event.Actor = audit.Actor{Kind: audit.ActorToken, ID: actorUserID, Label: label, TokenID: tokenID}
+	}
 	return m.auditChange(ctx, tx, event)
 }
 
@@ -151,11 +155,58 @@ func (m *Manager) ListAdministrationEvents(ctx context.Context, actorUserID, act
 	if err := requireAdministratorPermission(ctx, tx, strings.TrimSpace(actorUserID), strings.TrimSpace(actorSessionID), authz.ActivityRead, m.clock.Now().UTC()); err != nil {
 		return audit.Page{}, err
 	}
+	if filter, err = auditWithinScope(ctx, tx, actorUserID, filter); err != nil {
+		return audit.Page{}, err
+	}
 	return audit.List(ctx, tx, filter, cursor, limit)
+}
+
+// auditWithinScope limits filter, for an administrator limited to some
+// groups, to the changes made to their people and their groups: the rest
+// is about people and groups they can't see.
+func auditWithinScope(ctx context.Context, q authz.Querier, actorUserID string, filter audit.Filter) (audit.Filter, error) {
+	scope, err := authz.ActiveScope(ctx, q, actorUserID)
+	if err != nil {
+		return filter, err
+	}
+	if scope == authz.ScopeEveryone {
+		return filter, nil
+	}
+	filter.Within = `(target_kind = '` + auditTargetUser + `' AND target_id IN (
+			SELECT member.user_id FROM directory_group_members member
+			JOIN admin_role_scope_groups chosen ON chosen.group_id = member.group_id
+			WHERE chosen.user_id = ?))
+		OR (target_kind = '` + auditTargetGroup + `' AND target_id IN (
+			SELECT chosen.group_id FROM admin_role_scope_groups chosen WHERE chosen.user_id = ?))`
+	filter.WithinArgs = []any{strings.TrimSpace(actorUserID), strings.TrimSpace(actorUserID)}
+	return filter, nil
 }
 
 // AuditKey is the key that chains the administration audit log, for
 // verifying it.
 func (m *Manager) AuditKey() []byte {
 	return m.audit.Key()
+}
+
+// RecordJobStopped notes in the log that the administrator stopped a job
+// on the console's Jobs page: kind names the work, and forUserID and
+// forUsername the person it was for, both "" when it was for everyone. It
+// refuses an administrator who may no longer operate diagnostics, so the
+// job is only stopped once this succeeds.
+func (m *Manager) RecordJobStopped(ctx context.Context, actorUserID, actorSessionID, kind, forUserID, forUsername string) error {
+	now := m.clock.Now().UTC()
+	target := audit.Target{Kind: auditTargetInstance}
+	if forUserID != "" {
+		target = audit.Target{Kind: auditTargetUser, ID: forUserID, Label: forUsername}
+	}
+	return m.runSecurityTransition(ctx, SecurityTransitionPolicyChange, func(tx *sql.Tx) error {
+		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.DiagnosticsOperate, now); err != nil {
+			return err
+		}
+		return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
+			Action:   "job.stopped",
+			Target:   target,
+			Metadata: map[string]any{"job": kind},
+		})
+	})
 }

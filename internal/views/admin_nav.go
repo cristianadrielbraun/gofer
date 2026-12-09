@@ -8,6 +8,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/toast"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
@@ -15,18 +16,26 @@ import (
 // The admin console's sections. A handler names the one its page belongs
 // to, and the navigation marks it.
 const (
-	AdminSectionOverview        = "overview"
-	AdminSectionUsers           = "users"
-	AdminSectionGroups          = "groups"
-	AdminSectionAdministrators  = "administrators"
-	AdminSectionMailSecurity    = "security"
-	AdminSectionActivity        = "activity"
-	AdminSectionAvatars         = "avatars"
-	AdminSectionContacts        = "contacts"
-	AdminSectionLabels          = "labels"
-	AdminSectionOperations      = "operations"
-	AdminSectionAccountSecurity = "account-security"
-	AdminSectionSignIn          = "sign-in"
+	AdminSectionOverview         = "overview"
+	AdminSectionUsers            = "users"
+	AdminSectionGroups           = "groups"
+	AdminSectionAdministrators   = "administrators"
+	AdminSectionRoles            = "roles"
+	AdminSectionServiceAccounts  = "service-accounts"
+	AdminSectionMailSecurity     = "security"
+	AdminSectionSecurityOverview = "security-overview"
+	AdminSectionSignIn           = "sign-in"
+	AdminSectionNetwork          = "network"
+	AdminSectionActivity         = "activity"
+	AdminSectionAvatars          = "avatars"
+	AdminSectionContacts         = "contacts"
+	AdminSectionLabels           = "labels"
+	AdminSectionOperations       = "operations"
+	AdminSectionSystemHealth     = "system-health"
+	AdminSectionJobs             = "jobs"
+	AdminSectionConfiguration    = "configuration"
+	AdminSectionAccountSecurity  = "account-security"
+	AdminSectionPolicies         = "policies"
 )
 
 // Where the System section's diagnostics live. AdminAvatarsPath ends in a
@@ -49,6 +58,10 @@ type AdminShellPage struct {
 	Scope      models.AdminWebmailScope
 	Content    templ.Component
 	Toasts     []AdminToast
+	// DialogReturn is the address of the page behind a dialog opened at
+	// an address of its own; closing the dialog puts it back in the
+	// browser's address bar, so a reload doesn't open the dialog again.
+	DialogReturn string
 }
 
 // AdminToast is the result of a change, shown as a toast: a success that
@@ -86,6 +99,8 @@ type adminNavItem struct {
 	short   string // translation key for the phone navigation, when it needs a shorter name
 	icon    func(...icon.Props) templ.Component
 	scoped  bool // diagnostics: the link keeps the webmail user they are narrowed to
+	// permission is what the administrator's role needs to see the section.
+	permission authz.Permission
 }
 
 type adminNavGroup struct {
@@ -97,23 +112,33 @@ type adminNavGroup struct {
 // the phone navigation alike.
 var adminNavigation = []adminNavGroup{
 	{items: []adminNavItem{
-		{section: AdminSectionOverview, path: AdminOverviewPath, label: "admin.nav.overview", icon: icon.LayoutDashboard},
+		{section: AdminSectionOverview, path: AdminOverviewPath, permission: authz.OverviewRead, label: "admin.nav.overview", icon: icon.LayoutDashboard},
 	}},
 	{label: "admin.nav.group.people", items: []adminNavItem{
-		{section: AdminSectionUsers, path: "/admin/users", label: "admin.nav.users", icon: icon.Users},
-		{section: AdminSectionGroups, path: AdminGroupsPath, label: "admin.nav.groups", icon: icon.UsersRound},
-		{section: AdminSectionAdministrators, path: AdminAdministratorsPath, label: "admin.nav.administrators", icon: icon.ShieldUser},
+		{section: AdminSectionUsers, path: "/admin/users", permission: authz.UsersRead, label: "admin.nav.users", icon: icon.Users},
+		{section: AdminSectionGroups, path: AdminGroupsPath, permission: authz.GroupsRead, label: "admin.nav.groups", icon: icon.UsersRound},
+		{section: AdminSectionAdministrators, path: AdminAdministratorsPath, permission: authz.AdminsRead, label: "admin.nav.administrators", icon: icon.ShieldUser},
+		{section: AdminSectionRoles, path: AdminRolesPath, permission: authz.AdminsRead, label: "admin.nav.roles", icon: icon.IdCard},
+		{section: AdminSectionServiceAccounts, path: AdminServiceAccountsPath, permission: authz.AdminsRead, label: "admin.nav.service_accounts", icon: icon.Bot},
+	}},
+	{items: []adminNavItem{
+		{section: AdminSectionPolicies, path: AdminPoliciesPath, permission: authz.PoliciesRead, label: "admin.nav.policies", icon: icon.SlidersHorizontal},
 	}},
 	{label: "admin.nav.group.security", items: []adminNavItem{
-		{section: AdminSectionSignIn, path: AdminSignInPath, label: "admin.nav.sign_in", icon: icon.KeyRound},
-		{section: AdminSectionMailSecurity, path: "/admin/security", label: "admin.nav.security", icon: icon.ShieldAlert},
-		{section: AdminSectionActivity, path: "/admin/activity", label: "admin.nav.activity_short", icon: icon.History},
+		{section: AdminSectionSecurityOverview, path: AdminSecurityOverviewPath, permission: authz.SecurityRead, label: "admin.nav.security_overview", icon: icon.ShieldCheck},
+		{section: AdminSectionMailSecurity, path: "/admin/security", permission: authz.SecurityRead, label: "admin.nav.proxies", icon: icon.Network},
+		{section: AdminSectionSignIn, path: AdminSignInPath, permission: authz.SecurityRead, label: "admin.nav.sign_in", icon: icon.LogIn},
+		{section: AdminSectionNetwork, path: AdminNetworkPath, permission: authz.SecurityRead, label: "admin.nav.network", icon: icon.Globe},
+		{section: AdminSectionActivity, path: "/admin/activity", permission: authz.ActivityRead, label: "admin.nav.activity_short", icon: icon.History},
 	}},
 	{label: "admin.nav.group.system", items: []adminNavItem{
-		{section: AdminSectionAvatars, path: AdminAvatarsPath, label: "admin.nav.avatars", short: "admin.nav.avatars_short", icon: icon.CircleUserRound, scoped: true},
-		{section: AdminSectionContacts, path: AdminContactsPath, label: "admin.nav.contacts", icon: icon.BookUser, scoped: true},
-		{section: AdminSectionLabels, path: AdminLabelsPath, label: "admin.nav.labels", icon: icon.Tags, scoped: true},
-		{section: AdminSectionOperations, path: AdminOperationsPath, label: "admin.nav.operations", short: "admin.nav.operations_short", icon: icon.ClipboardList, scoped: true},
+		{section: AdminSectionSystemHealth, path: AdminSystemHealthPath, permission: authz.DiagnosticsRead, label: "admin.nav.system_health", icon: icon.HeartPulse},
+		{section: AdminSectionJobs, path: AdminJobsPath, permission: authz.DiagnosticsRead, label: "admin.nav.jobs", icon: icon.ListChecks},
+		{section: AdminSectionConfiguration, path: AdminConfigurationPath, permission: authz.DiagnosticsRead, label: "admin.nav.configuration", icon: icon.FileCog},
+		{section: AdminSectionAvatars, path: AdminAvatarsPath, permission: authz.DiagnosticsRead, label: "admin.nav.avatars", short: "admin.nav.avatars_short", icon: icon.CircleUserRound, scoped: true},
+		{section: AdminSectionContacts, path: AdminContactsPath, permission: authz.DiagnosticsRead, label: "admin.nav.contacts", icon: icon.BookUser, scoped: true},
+		{section: AdminSectionLabels, path: AdminLabelsPath, permission: authz.DiagnosticsRead, label: "admin.nav.labels", icon: icon.Tags, scoped: true},
+		{section: AdminSectionOperations, path: AdminOperationsPath, permission: authz.DiagnosticsRead, label: "admin.nav.operations", short: "admin.nav.operations_short", icon: icon.ClipboardList, scoped: true},
 	}},
 }
 
@@ -147,6 +172,9 @@ func adminNavigationGroups(ctx context.Context, active string, scope models.Admi
 			view.Label = i18n.T(ctx, group.label)
 		}
 		for _, item := range group.items {
+			if !AdminCan(ctx, item.permission) {
+				continue
+			}
 			view.Items = append(view.Items, adminNavLinkFor(ctx, item, active, scope))
 		}
 		if len(view.Items) > 0 {

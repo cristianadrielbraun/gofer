@@ -122,6 +122,9 @@ type AccountCalendarSource struct {
 	// A subscription's feed URL and how often it is read, in minutes.
 	SubscriptionURL string
 	RefreshMinutes  int
+	// ColorInGoferOnly is set when Color was picked in Gofer and the
+	// calendar's provider didn't take it, so only Gofer shows it.
+	ColorInGoferOnly bool
 }
 
 type Folder struct {
@@ -134,6 +137,9 @@ type Folder struct {
 	Role         string
 	Unread       int
 	IsSystem     bool
+	// Hidden is set for a folder without a role that the user took out of
+	// the sidebar. It still syncs, and every other place still offers it.
+	Hidden       bool
 	IsVirtual    bool
 	IsTag        bool
 	IsUnifiedTag bool
@@ -397,6 +403,9 @@ type Label struct {
 	AppearanceColor string
 	IconStyle       string
 	IsUnified       bool
+	// Hidden is set for a tag the user took out of the sidebar's tags. Mail
+	// keeps it, and every other place still offers it.
+	Hidden bool
 }
 
 type Attachment struct {

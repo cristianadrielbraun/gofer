@@ -56,6 +56,7 @@ func insertSetupOwnerUser(t *testing.T, manager *Manager, id, email, username, n
 		manager.clock.Now(), manager.clock.Now()); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, manager)
 }
 
 func TestSetupOwnerTopologyDistinguishesFreshLegacyAndExistingUsers(t *testing.T) {

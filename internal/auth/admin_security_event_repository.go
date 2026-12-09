@@ -94,6 +94,22 @@ func (m *Manager) ListAdministratorSecurityEventPage(
 	}
 
 	filterClause, filterArguments := administratorSecurityEventFilterQuery(filter)
+	// An administrator limited to some groups sees the activity of the
+	// people in them.
+	if scope, err := authz.ActiveScope(ctx, tx, actorUserID); err != nil {
+		return nil, err
+	} else if scope != authz.ScopeEveryone {
+		if filterClause == "" {
+			filterClause = " WHERE "
+		} else {
+			filterClause += " AND "
+		}
+		filterClause += `event.subject_user_id IN (
+			SELECT member.user_id FROM directory_group_members member
+			JOIN admin_role_scope_groups chosen ON chosen.group_id = member.group_id
+			WHERE chosen.user_id = ?)`
+		filterArguments = append(filterArguments, actorUserID)
+	}
 	var totalEvents int64
 	if err := tx.QueryRowContext(
 		ctx, `SELECT COUNT(*) FROM auth_events event`+filterClause, filterArguments...,
@@ -199,6 +215,9 @@ func (m *Manager) ListAdministratorUserSecurityEvents(ctx context.Context, actor
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.ActivityRead, m.clock.Now().UTC()); err != nil {
+		return nil, err
+	}
+	if err := requirePersonInScope(ctx, tx, actorUserID, userID, ErrAdministratorUserNotFound); err != nil {
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `

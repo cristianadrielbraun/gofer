@@ -1,138 +1,123 @@
 package handler
 
 import (
-	"errors"
-	"log"
 	"net/http"
 
-	"github.com/cristianadrielbraun/gofer/internal/admin"
-	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
-// adminSignInExtras are what the Sign-in page shows besides itself: the
-// confirmation open, and a change that was refused.
-type adminSignInExtras struct {
-	status     int
-	dialogOpen bool
-	pageError  string
-}
-
+// handleAdminSignIn shows how the server is set up for each way to sign in
+// and to connect Gmail and Outlook mailboxes: what's set up, the redirect
+// addresses to register with each provider, and the settings that set up
+// the rest. It changes nothing; those are environment settings, and
+// secrets only show as set.
 func (h *Handler) handleAdminSignIn(w http.ResponseWriter, r *http.Request) {
-	h.renderAdminSignIn(w, r, adminSignInExtras{})
-}
-
-// handleAdminSignInTwoFactorDialog is the confirmation at its own address,
-// which a session that verified again comes back to.
-func (h *Handler) handleAdminSignInTwoFactorDialog(w http.ResponseWriter, r *http.Request) {
-	h.renderAdminSignIn(w, r, adminSignInExtras{dialogOpen: true})
-}
-
-// renderAdminSignIn draws the Sign-in page: who has to use two-factor
-// sign-in, and what requiring it of everyone would do now.
-func (h *Handler) renderAdminSignIn(w http.ResponseWriter, r *http.Request, extras adminSignInExtras) {
 	ctx := r.Context()
 	if h.auth == nil || !h.auth.IsEnabled() {
 		http.NotFound(w, r)
 		return
 	}
-	actor, ok := admin.ActorFromContext(ctx)
-	if !ok {
-		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
-		return
-	}
-	preview, err := h.auth.PreviewInstanceMFAPolicy(ctx, actor.UserID)
-	if admin.CodeOf(err) == admin.CodeForbidden {
-		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
-		return
-	}
-	if err != nil {
-		log.Printf("load the instance two-factor policy: %v", err)
-		http.Error(w, i18n.T(ctx, "server.error.failed_to_load_sign_in_policy"), http.StatusInternalServerError)
-		return
-	}
-	data := views.AdminSignInData{
-		Everyone:  preview.Policy.MFA.RequiresAllUsers(),
-		UpdatedAt: preview.Policy.UpdatedAt, UpdatedByUsername: preview.UpdatedByUsername,
-		WithoutAppTotal: preview.WithoutAppTotal, SessionsToEnd: preview.SessionsToEnd,
-		CSRFToken:  auth.CSRFToken(ctx, http.MethodPost, views.AdminSignInTwoFactorPath),
-		DialogOpen: extras.dialogOpen,
-	}
-	for _, person := range preview.WithoutApp {
-		data.WithoutApp = append(data.WithoutApp, views.AdminSignInPerson{ID: person.ID, Username: person.Username})
+	cfg := h.auth.Config()
+	data := views.AdminSignInSetupData{
+		BaseURL:      cfg.BaseURL,
+		PoliciesHref: views.AdminPolicyPath(policy.DefaultID, views.AdminPolicyTabSecurity),
 	}
 
-	verification := views.AdminSecurityVerificationData{}
-	access, err := h.auth.GetSecuritySettingsAccess(ctx, auth.GetSessionToken(r))
-	switch {
-	case err == nil:
-		if data.StepUpRequired = !access.StepUpFresh; data.StepUpRequired {
-			// Verifying again leads back to the confirmation when it was open.
-			returnTo := views.AdminSignInPath
-			if extras.dialogOpen || extras.pageError != "" {
-				returnTo = views.AdminSignInTwoFactorPath
-				data.DialogOpen = false
+	builtIn := views.AdminSignInCard{Key: "built_in", Title: i18n.T(ctx, "admin.sign_in.built_in"), State: views.AdminSignInBuiltIn, Policies: true,
+		Facts: []views.AdminSignInFact{
+			{Label: "admin.sign_in.password", ValueKey: "admin.sign_in.available"},
+			{Label: "admin.sign_in.authenticator", ValueKey: "admin.sign_in.available"},
+		}}
+	if domain := cfg.PasskeyDomain(); domain != "" {
+		builtIn.Facts = append(builtIn.Facts, views.AdminSignInFact{Label: "admin.sign_in.passkeys", ValueKey: "admin.sign_in.passkeys_for", Placeholder: "domain", Value: domain})
+	} else {
+		builtIn.Facts = append(builtIn.Facts, views.AdminSignInFact{Label: "admin.sign_in.passkeys", ValueKey: "admin.sign_in.passkeys_unavailable"})
+	}
+	data.SignIn = append(data.SignIn, builtIn)
+
+	for _, provider := range cfg.SignInProviders {
+		card := views.AdminSignInCard{Key: provider.Method, Title: i18n.T(ctx, "admin.sign_in.provider."+provider.Method),
+			State: adminSignInState(provider.Ready, provider.Missing), Settings: provider.Settings, Missing: provider.Missing, Policies: true}
+		if provider.Ready {
+			if provider.Method == policy.SignInOIDC {
+				card.Facts = append(card.Facts,
+					views.AdminSignInFact{Label: "admin.sign_in.button_name", Value: provider.Name},
+					views.AdminSignInFact{Label: "admin.sign_in.issuer", Value: provider.Issuer, Code: true})
 			}
-			open := extras.pageError != "" || r.URL.Query().Get("verification_required") == "1"
-			verification = adminSecurityVerificationViewData(ctx, access, returnTo, open)
+			card.Facts = append(card.Facts,
+				views.AdminSignInFact{Label: "admin.sign_in.client_id", Value: provider.ClientID, Code: true, Short: true},
+				views.AdminSignInFact{Label: "admin.sign_in.client_secret", ValueKey: "admin.sign_in.secret_set"})
+			if provider.Method == policy.SignInMicrosoft {
+				card.Facts = append(card.Facts, views.AdminSignInFact{Label: "admin.sign_in.tenant", Value: provider.Tenant, Code: true})
+			}
 		}
-	case errors.Is(err, auth.ErrSecuritySessionInvalid):
-		auth.ClearSessionCookie(w, h.auth.Config().SecureCookies)
-		redirectAdmin(w, r, "/admin/login")
-		return
-	default:
-		log.Printf("load administrator verification state: %v", err)
-		http.Error(w, i18n.T(ctx, "server.error.failed_to_verify_administrator_session"), http.StatusInternalServerError)
-		return
+		// The redirect address is what to register, set up or not yet.
+		card.Facts = append(card.Facts, views.AdminSignInFact{Label: "admin.sign_in.callback", Value: provider.CallbackURL, Code: true})
+		data.SignIn = append(data.SignIn, card)
 	}
-	status := extras.status
-	if status == 0 {
-		status = http.StatusOK
+
+	if mailboxes := h.mailCredentials().Config(); mailboxes != nil {
+		data.Mailboxes = adminMailboxSetupCards(mailboxes)
 	}
-	h.renderAdminPage(w, r, status, views.AdminShellPage{
+	h.renderAdminPage(w, r, http.StatusOK, views.AdminShellPage{
 		Section: views.AdminSectionSignIn,
-		Content: views.AdminSignInPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Content: views.AdminSignInSetupPage(data),
 	})
 }
 
-// handleSetAdminSignInTwoFactor requires two-factor sign-in of everyone, or
-// of administrators only again.
-func (h *Handler) handleSetAdminSignInTwoFactor(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.adminActor(w, r)
-	if !ok {
-		return
-	}
-	ctx := r.Context()
-	policy := auth.InstanceMFAPolicy(r.PostFormValue("policy"))
-	if !policy.Valid() {
-		h.renderAdminSignIn(w, r, adminSignInExtras{status: http.StatusBadRequest, pageError: i18n.T(ctx, "auth.admin.sign_in.request_invalid")})
-		return
-	}
-	result, err := h.auth.SetInstanceMFAPolicy(ctx, auth.SetInstanceMFAPolicyOptions{
-		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, Policy: policy,
-	})
+// adminSignInState is a card's state from what's set.
+func adminSignInState(ready bool, missing []string) string {
 	switch {
-	case err == nil:
-	case admin.CodeOf(err) == admin.CodeForbidden, errors.Is(err, auth.ErrAdministratorRequired):
-		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
-		return
-	case admin.CodeOf(err) == admin.CodeVerificationRequired:
-		h.renderAdminSignIn(w, r, adminSignInExtras{status: http.StatusForbidden, pageError: i18n.T(ctx, "auth.admin.verify.instance_policy")})
-		return
-	default:
-		log.Printf("change the instance two-factor policy: %v", err)
-		h.renderAdminSignIn(w, r, adminSignInExtras{status: http.StatusInternalServerError, pageError: i18n.T(ctx, "auth.admin.sign_in.change_failed")})
-		return
+	case ready:
+		return views.AdminSignInReady
+	case len(missing) > 0:
+		return views.AdminSignInIncomplete
 	}
-	switch {
-	case !result.Changed:
-		h.setAdminFlashSuccess(w, i18n.T(ctx, "auth.admin.sign_in.unchanged"))
-	case policy.RequiresAllUsers():
-		h.setAdminFlashSuccess(w, i18n.N(ctx, "auth.admin.sign_in.required_everyone", int(result.RevokedSessions), "count", i18n.Number(ctx, int(result.RevokedSessions))))
-	default:
-		h.setAdminFlashSuccess(w, i18n.T(ctx, "auth.admin.sign_in.required_administrators"))
+	return views.AdminSignInNotSetUp
+}
+
+// adminMailboxSetupCards are the Gmail and Outlook cards: whose app
+// registration connects mailboxes, and how.
+func adminMailboxSetupCards(cfg *mailauth.Config) []views.AdminSignInCard {
+	gmail := views.AdminSignInCard{Key: "gmail", Title: "Gmail", State: adminSignInState(cfg.GoogleClient != nil, cfg.GoogleMissing),
+		Settings: []string{"GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"}, Missing: cfg.GoogleMissing}
+	if cfg.GoogleClient != nil {
+		gmail.Facts = append(gmail.Facts,
+			views.AdminSignInFact{Label: "admin.sign_in.client_id", Value: cfg.GoogleClient.ClientID, Code: true, Short: true},
+			views.AdminSignInFact{Label: "admin.sign_in.client_secret", ValueKey: "admin.sign_in.secret_set"})
 	}
-	redirectAdmin(w, r, views.AdminSignInPath)
+	gmail.Facts = append(gmail.Facts, views.AdminSignInFact{Label: "admin.sign_in.callback", Value: cfg.BaseURL + mailauth.GoogleMailboxCallbackPath, Code: true})
+
+	outlook := views.AdminSignInCard{Key: "outlook", Title: "Outlook", State: views.AdminSignInReady}
+	switch client := cfg.MicrosoftClient; {
+	case client == nil:
+		// Only "off" leaves Outlook without a client.
+		outlook.State = views.AdminSignInTurnedOff
+		outlook.Facts = []views.AdminSignInFact{{Label: "admin.sign_in.settings", Value: "MICROSOFT_OAUTH_CLIENT_ID=off", Code: true}}
+	case client.ClientID == mailauth.BuiltInMicrosoftClientID:
+		outlook.Facts = []views.AdminSignInFact{
+			{Label: "admin.sign_in.registration", ValueKey: "admin.sign_in.registration_built_in"},
+			{Label: "admin.sign_in.connects_with", ValueKey: "admin.sign_in.device_code"},
+		}
+	default:
+		outlook.Facts = []views.AdminSignInFact{
+			{Label: "admin.sign_in.registration", ValueKey: "admin.sign_in.registration_own"},
+			{Label: "admin.sign_in.client_id", Value: client.ClientID, Code: true, Short: true},
+		}
+		if cfg.MicrosoftDeviceCode {
+			outlook.Facts = append(outlook.Facts, views.AdminSignInFact{Label: "admin.sign_in.connects_with", ValueKey: "admin.sign_in.device_code"})
+		} else {
+			outlook.Facts = append(outlook.Facts,
+				views.AdminSignInFact{Label: "admin.sign_in.client_secret", ValueKey: "admin.sign_in.secret_set"},
+				views.AdminSignInFact{Label: "admin.sign_in.connects_with", ValueKey: "admin.sign_in.redirect"},
+				views.AdminSignInFact{Label: "admin.sign_in.callback", Value: client.RedirectURL, Code: true})
+		}
+	}
+	if cfg.MicrosoftClient != nil {
+		outlook.Facts = append(outlook.Facts, views.AdminSignInFact{Label: "admin.sign_in.tenant", Value: cfg.MicrosoftTenant, Code: true})
+	}
+	return []views.AdminSignInCard{gmail, outlook}
 }

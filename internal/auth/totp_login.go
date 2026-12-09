@@ -108,7 +108,8 @@ func (m *Manager) CompleteTOTPLogin(ctx context.Context, options TOTPLoginOption
 		if err != nil {
 			return ErrTOTPLoginChallengeInvalid
 		}
-		if userID != preflight.UserID || authVersion != primary.AuthVersion || !policy.RequiresMFA {
+		if userID != preflight.UserID || authVersion != primary.AuthVersion || !policy.RequiresMFA ||
+			!policy.allowsSignInMethod(primary.PrimaryMethod) {
 			return ErrTOTPLoginChallengeInvalid
 		}
 		if algorithm != totpAlgorithm || digits != totpDigits || period != totpPeriodSeconds {
@@ -217,10 +218,9 @@ func (m *Manager) CompleteTOTPLogin(ctx context.Context, options TOTPLoginOption
 			return fmt.Errorf("terminate parallel TOTP login challenges: %w", err)
 		}
 
-		idleExpiresAt := now.Add(sessionIdleLifetime)
-		absoluteExpiresAt := now.Add(sessionAbsoluteLifetime)
-		if idleExpiresAt.After(absoluteExpiresAt) {
-			idleExpiresAt = absoluteExpiresAt
+		idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, tx, userID, now)
+		if err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO sessions (

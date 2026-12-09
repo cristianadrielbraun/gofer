@@ -46,7 +46,7 @@ func (m *Manager) SetAdministratorUserMFAPolicy(
 	if actorUserID == "" {
 		return nil, ErrAdministratorRequired
 	}
-	if actorSessionID == "" {
+	if !hasSessionOrToken(ctx, actorSessionID) {
 		return nil, ErrRecentStepUpRequired
 	}
 	if targetUserID == "" {
@@ -58,6 +58,9 @@ func (m *Manager) SetAdministratorUserMFAPolicy(
 	result := &SetAdministratorUserMFAPolicyResult{Required: options.Required, PasskeyCounts: wantPasskey}
 	err := m.runSecurityTransition(ctx, SecurityTransitionPolicyChange, func(tx *sql.Tx) error {
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersMFAPolicy, now); err != nil {
+			return err
+		}
+		if err := requirePersonInScope(ctx, tx, actorUserID, targetUserID, ErrAdministratorUserMFATargetInvalid); err != nil {
 			return err
 		}
 
@@ -118,7 +121,7 @@ func (m *Manager) SetAdministratorUserMFAPolicy(
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, actorUserID, targetUserID, actorSessionID,
+			eventID, now, actorUserID, targetUserID, nullableIdentifier(actorSessionID),
 			AuthEventSecurityPolicyChanged, AuthEventReasonAdministratorAction, string(metadata),
 		); err != nil {
 			return fmt.Errorf("record user MFA policy change: %w", err)

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1364,4 +1365,178 @@ func mustParseGmailAPITestTime(t *testing.T) time.Time {
 		t.Fatalf("parse test time: %v", err)
 	}
 	return parsed
+}
+
+// fakeGmailDrafts is a Gmail mailbox holding drafts, with the change history
+// Gmail keeps. An edit is a new message that replaces the last one, and
+// discarding a draft in Gmail moves it to Trash: it keeps DRAFT and gets
+// TRASH.
+type fakeGmailDrafts struct {
+	mu       sync.Mutex
+	records  []map[string]any
+	messages map[string][]string // Gmail message id → its labels
+}
+
+func (g *fakeGmailDrafts) record(kind, providerID string, extra map[string]any) {
+	change := map[string]any{"message": map[string]any{"id": providerID, "labelIds": g.messages[providerID]}}
+	for key, value := range extra {
+		change[key] = value
+	}
+	g.records = append(g.records, map[string]any{"id": strconv.Itoa(len(g.records) + 1), kind: []map[string]any{change}})
+}
+
+func (g *fakeGmailDrafts) add(providerID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.messages[providerID] = []string{"DRAFT"}
+	g.record("messagesAdded", providerID, nil)
+}
+
+func (g *fakeGmailDrafts) remove(providerID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.record("messagesDeleted", providerID, nil)
+	delete(g.messages, providerID)
+}
+
+func (g *fakeGmailDrafts) discard(providerID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.messages[providerID] = append(g.messages[providerID], "TRASH")
+	g.record("labelsAdded", providerID, map[string]any{"labelIds": []string{"TRASH"}})
+}
+
+func (g *fakeGmailDrafts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/users/me/labels":
+		_ = json.NewEncoder(w).Encode(map[string]any{"labels": []map[string]any{
+			{"id": "INBOX", "name": "INBOX", "type": "system"},
+			{"id": "DRAFT", "name": "DRAFT", "type": "system"},
+			{"id": "TRASH", "name": "TRASH", "type": "system"},
+		}})
+	case r.Method == http.MethodGet && r.URL.Path == "/users/me/history":
+		start, _ := strconv.Atoi(r.URL.Query().Get("startHistoryId"))
+		var records []map[string]any
+		if start < len(g.records) {
+			records = g.records[start:]
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"historyId": strconv.Itoa(len(g.records)), "history": records})
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/users/me/messages/"):
+		providerID := strings.TrimPrefix(r.URL.Path, "/users/me/messages/")
+		labels, ok := g.messages[providerID]
+		if !ok {
+			http.Error(w, `{"error":{"code":404,"message":"Requested entity was not found."}}`, http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": providerID, "threadId": "thread-plans", "labelIds": labels, "snippet": "Lunch on Friday?",
+			"historyId": strconv.Itoa(len(g.records)), "internalDate": "1760000000000",
+			"payload": map[string]any{"headers": []map[string]string{
+				{"name": "Message-ID", "value": "<plans@mail.gmail.test>"},
+				{"name": "Subject", "value": "Plans"},
+				{"name": "From", "value": "User <user@example.com>"},
+				{"name": "To", "value": "alex@example.com"},
+				{"name": "Date", "value": "Fri, 26 Jun 2026 12:00:00 +0000"},
+			}},
+		})
+	default:
+		http.Error(w, "unexpected request", http.StatusNotFound)
+	}
+}
+
+// A draft discarded in Gmail is moved to Trash there and keeps its DRAFT
+// label. It leaves Drafts in Gofer too, and shows in Trash, as in Gmail.
+func TestSyncGmailAPIHistoryMovesDraftDiscardedInGmailToTrash(t *testing.T) {
+	ctx := context.Background()
+	db := newLabelSyncTestDB(t)
+	seedGmailAPIHistoryTestState(t, db, "")
+	drafts, trash := gmailAPITestFolderID("DRAFT"), gmailAPITestFolderID("TRASH")
+	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+		{ID: drafts, AccountID: "acc", RemoteID: "[Gmail]/Drafts", ProviderRemoteID: "DRAFT", Name: "Drafts", Role: "drafts", Selectable: true},
+		{ID: trash, AccountID: "acc", RemoteID: "[Gmail]/Trash", ProviderRemoteID: "TRASH", Name: "Trash", Role: "trash", Selectable: true},
+	}); err != nil {
+		t.Fatalf("UpsertFolders() error = %v", err)
+	}
+	if err := db.MarkLabelSyncRun(ctx, storage.LabelSyncRunStats{AccountID: "acc", ProviderType: storage.LabelProviderGmail, Scope: "messages", Cursor: "0", Full: true}, nil); err != nil {
+		t.Fatalf("MarkLabelSyncRun() error = %v", err)
+	}
+	gmail := &fakeGmailDrafts{messages: map[string][]string{}}
+	server := httptest.NewServer(gmail)
+	defer server.Close()
+	previousBaseURL := gmailAPIBaseURL
+	gmailAPIBaseURL = server.URL
+	t.Cleanup(func() { gmailAPIBaseURL = previousBaseURL })
+	disableGmailAPIRetryWait(t)
+	orchestrator := NewSyncOrchestrator(db, nil, store.NewBlobStore(filepath.Join(t.TempDir(), "blobs")), labelSyncTestTokens{})
+	syncNow := func(step string) {
+		t.Helper()
+		if err := orchestrator.syncGmailAPIAccount(ctx, "acc", true); err != nil {
+			t.Fatalf("%s: syncGmailAPIAccount() error = %v", step, err)
+		}
+	}
+	shown := func(folderID string) []string {
+		t.Helper()
+		rows, err := db.Read().QueryContext(ctx, `SELECT COALESCE(s.remote_message_id, '') FROM message_folder_state s WHERE s.folder_id = ? AND s.is_deleted = 0 ORDER BY s.message_id`, folderID)
+		if err != nil {
+			t.Fatalf("list folder: %v", err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var id string
+			_ = rows.Scan(&id)
+			out = append(out, id)
+		}
+		return out
+	}
+
+	gmail.add("m1")
+	syncNow("written in Gmail")
+	gmail.remove("m1")
+	gmail.add("m2")
+	syncNow("edited in Gmail")
+	if got := shown(drafts); !slices.Equal(got, []string{"m2"}) {
+		t.Fatalf("Drafts after editing in Gmail = %q, want [m2]", got)
+	}
+
+	gmail.discard("m2")
+	syncNow("discarded in Gmail")
+	if got := shown(drafts); len(got) != 0 {
+		t.Fatalf("Drafts after discarding in Gmail = %q, want none", got)
+	}
+	if got := shown(trash); !slices.Equal(got, []string{"m2"}) {
+		t.Fatalf("Trash after discarding in Gmail = %q, want [m2]", got)
+	}
+}
+
+// Gmail shows a message in Trash or Spam there alone, whatever labels it
+// keeps, so Gofer does too.
+func TestGmailAPIMessageInTrashOrSpamIsOnlyThere(t *testing.T) {
+	targets := map[string]gmailAPIFolderSyncTarget{}
+	for _, label := range []string{"INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "ARCHIVE"} {
+		targets[label] = gmailAPIFolderSyncTarget{Folder: storage.FolderSyncInfo{ID: "folder-" + label}, LabelID: label}
+	}
+	for _, tc := range []struct {
+		labels []string
+		want   []string
+	}{
+		{[]string{"DRAFT", "TRASH"}, []string{"folder-TRASH"}},
+		{[]string{"SENT", "TRASH"}, []string{"folder-TRASH"}},
+		{[]string{"INBOX", "SPAM", "UNREAD"}, []string{"folder-SPAM"}},
+		{[]string{"INBOX", "SENT"}, []string{"folder-INBOX", "folder-SENT"}},
+		{[]string{"DRAFT"}, []string{"folder-DRAFT"}},
+		{[]string{"Label_plans"}, []string{"folder-ARCHIVE"}},
+	} {
+		msg := gmailAPIMessage{ID: "m1", LabelIDs: tc.labels}
+		var got []string
+		for _, upsert := range gmailAPIMessageToProviderSyncs("acc", msg, nil, targets) {
+			got = append(got, upsert.FolderID)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("labels %q go to %q, want %q", tc.labels, got, tc.want)
+		}
+	}
 }

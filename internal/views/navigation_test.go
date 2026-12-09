@@ -37,7 +37,7 @@ func TestAppLayoutsPreloadNavigationOnce(t *testing.T) {
 					t.Errorf("expected %s to load exactly once", script)
 				}
 			}
-			if strings.Count(html, `id="choose-account-type-dialog"`) != 1 {
+			if strings.Count(html, `id="add-account-dialog"`) != 1 {
 				t.Error("account setup dialogs must be shared by all screens")
 			}
 			if strings.Count(html, `id="mail-sync-progress-dialog"`) != 1 {

@@ -14,6 +14,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	mailtransport "github.com/cristianadrielbraun/gofer/internal/mail/transport"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/google/uuid"
@@ -122,7 +123,7 @@ func (s *AccountStore) getConfig(ctx context.Context, accountID string, checkAll
 		}
 	}
 	if accountProviderKeepsMailTransports(cfg.Provider) {
-		cfg.IMAPAllowPlaintext, err = s.policyDB.IsPlaintextTransportAllowed(ctx, "imap", cfg.IMAPHost, cfg.IMAPPort)
+		cfg.IMAPAllowPlaintext, err = policy.PlaintextTransportAllowed(ctx, s.policyDB, owner.String, "imap", cfg.IMAPHost, cfg.IMAPPort)
 		if err != nil {
 			return nil, fmt.Errorf("account %s: check IMAP security exception: %w", accountID, err)
 		}
@@ -130,7 +131,7 @@ func (s *AccountStore) getConfig(ctx context.Context, accountID string, checkAll
 		if err != nil {
 			return nil, fmt.Errorf("account %s: %w", accountID, err)
 		}
-		cfg.SMTPAllowPlaintext, err = s.policyDB.IsPlaintextTransportAllowed(ctx, "smtp", cfg.SMTPHost, cfg.SMTPPort)
+		cfg.SMTPAllowPlaintext, err = policy.PlaintextTransportAllowed(ctx, s.policyDB, owner.String, "smtp", cfg.SMTPHost, cfg.SMTPPort)
 		if err != nil {
 			return nil, fmt.Errorf("account %s: check SMTP security exception: %w", accountID, err)
 		}
@@ -141,37 +142,37 @@ func (s *AccountStore) getConfig(ctx context.Context, accountID string, checkAll
 		if (cfg.IMAPTLSMode == mailtransport.TLSModePlaintext || cfg.SMTPTLSMode == mailtransport.TLSModePlaintext) && !strings.EqualFold(strings.TrimSpace(cfg.AuthMethod), "plain") {
 			return nil, fmt.Errorf("account %s: OAuth authentication is not allowed over a plaintext connection", accountID)
 		}
-		cfg.IMAPAllowPrivate, err = s.policyDB.IsPrivateTargetAllowed(ctx, "imap", cfg.IMAPHost, cfg.IMAPPort)
+		cfg.IMAPAllowPrivate, err = policy.PrivateTargetAllowed(ctx, s.policyDB, owner.String, "imap", cfg.IMAPHost, cfg.IMAPPort)
 		if err != nil {
 			return nil, fmt.Errorf("account %s: check IMAP private target exception: %w", accountID, err)
 		}
-		cfg.SMTPAllowPrivate, err = s.policyDB.IsPrivateTargetAllowed(ctx, "smtp", cfg.SMTPHost, cfg.SMTPPort)
+		cfg.SMTPAllowPrivate, err = policy.PrivateTargetAllowed(ctx, s.policyDB, owner.String, "smtp", cfg.SMTPHost, cfg.SMTPPort)
 		if err != nil {
 			return nil, fmt.Errorf("account %s: check SMTP private target exception: %w", accountID, err)
 		}
 	}
 	if accountProviderUsesJMAP(cfg.Provider) {
-		if err := s.applyJMAPTransportPolicy(ctx, &cfg); err != nil {
+		if err := s.applyJMAPTransportPolicy(ctx, &cfg, owner.String); err != nil {
 			return nil, fmt.Errorf("account %s: %w", accountID, err)
 		}
 	}
 	return &cfg, nil
 }
 
-// applyJMAPTransportPolicy reads the exceptions for the session URL's server.
-// They approve only that exact scheme, host and port.
-func (s *AccountStore) applyJMAPTransportPolicy(ctx context.Context, cfg *models.AccountConfig) error {
+// applyJMAPTransportPolicy reads owner's exceptions for the session URL's
+// server. They approve only that exact scheme, host and port.
+func (s *AccountStore) applyJMAPTransportPolicy(ctx context.Context, cfg *models.AccountConfig, owner string) error {
 	endpoint, err := jmap.ParseEndpoint(cfg.JMAPSessionURL)
 	if err != nil {
 		return fmt.Errorf("JMAP session URL: %w", err)
 	}
 	if endpoint.Scheme == "http" {
-		cfg.JMAPAllowPlaintext, err = s.policyDB.IsPlaintextTransportAllowed(ctx, "http", endpoint.Host, endpoint.Port)
+		cfg.JMAPAllowPlaintext, err = policy.PlaintextTransportAllowed(ctx, s.policyDB, owner, "http", endpoint.Host, endpoint.Port)
 		if err != nil {
 			return fmt.Errorf("check JMAP plaintext exception: %w", err)
 		}
 	}
-	cfg.JMAPAllowPrivate, err = s.policyDB.IsPrivateTargetAllowed(ctx, endpoint.Scheme, endpoint.Host, endpoint.Port)
+	cfg.JMAPAllowPrivate, err = policy.PrivateTargetAllowed(ctx, s.policyDB, owner, endpoint.Scheme, endpoint.Host, endpoint.Port)
 	if err != nil {
 		return fmt.Errorf("check JMAP private target exception: %w", err)
 	}
@@ -664,7 +665,9 @@ func normalizeJMAPSessionURL(raw string) (string, error) {
 	return parsed.String(), nil
 }
 
-func (s *AccountStore) normalizeAccountMailTLSModes(ctx context.Context, req *models.CreateAccountRequest, fillDefaults bool) error {
+// normalizeAccountMailTLSModes checks an account's connection security
+// against owner's server exceptions.
+func (s *AccountStore) normalizeAccountMailTLSModes(ctx context.Context, owner string, req *models.CreateAccountRequest, fillDefaults bool) error {
 	if !accountProviderKeepsMailTransports(req.Provider) {
 		return nil
 	}
@@ -675,7 +678,7 @@ func (s *AccountStore) normalizeAccountMailTLSModes(ctx context.Context, req *mo
 		req.SMTPTLSMode = mailtransport.TLSModeImplicit
 	}
 	if strings.TrimSpace(req.IMAPTLSMode) != "" {
-		allowPlaintext, err := s.policyDB.IsPlaintextTransportAllowed(ctx, "imap", req.IMAPHost, req.IMAPPort)
+		allowPlaintext, err := policy.PlaintextTransportAllowed(ctx, s.policyDB, owner, "imap", req.IMAPHost, req.IMAPPort)
 		if err != nil {
 			return fmt.Errorf("check IMAP security exception: %w", err)
 		}
@@ -686,7 +689,7 @@ func (s *AccountStore) normalizeAccountMailTLSModes(ctx context.Context, req *mo
 		req.IMAPTLSMode = mode
 	}
 	if strings.TrimSpace(req.SMTPTLSMode) != "" {
-		allowPlaintext, err := s.policyDB.IsPlaintextTransportAllowed(ctx, "smtp", req.SMTPHost, req.SMTPPort)
+		allowPlaintext, err := policy.PlaintextTransportAllowed(ctx, s.policyDB, owner, "smtp", req.SMTPHost, req.SMTPPort)
 		if err != nil {
 			return fmt.Errorf("check SMTP security exception: %w", err)
 		}
@@ -716,11 +719,18 @@ func (s *AccountStore) CreateAccount(ctx context.Context, userID string, req *mo
 	if accountProviderHasNoMail(req.Provider) {
 		// An account with no mail has no address to name it by.
 		id = generateAccountID("dav_" + strings.ReplaceAll(uuid.NewString(), "-", ""))
+	} else if inUse, err := s.accountIDInUse(ctx, id); err != nil {
+		return nil, err
+	} else if inUse {
+		// Another mailbox with this address has the ID made from it.
+		id = generateAccountID(req.EmailAddress + "_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12])
 	}
 	return s.createAccountWithID(ctx, userID, id, req, true)
 }
 
-func (s *AccountStore) prepareAccountCreation(ctx context.Context, req *models.CreateAccountRequest) error {
+// prepareAccountCreation fills in an account's defaults and checks its
+// connection security against owner's server exceptions.
+func (s *AccountStore) prepareAccountCreation(ctx context.Context, owner string, req *models.CreateAccountRequest) error {
 	if req.Provider == "" {
 		req.Provider = "imap"
 	}
@@ -778,17 +788,21 @@ func (s *AccountStore) prepareAccountCreation(ctx context.Context, req *models.C
 	if !accountProviderUsesJMAP(req.Provider) {
 		req.JMAPSessionURL = ""
 	}
-	if err := s.normalizeAccountMailTLSModes(ctx, req, true); err != nil {
+	if err := s.normalizeAccountMailTLSModes(ctx, owner, req, true); err != nil {
 		return err
 	}
 	return nil
 }
 
 func (s *AccountStore) createAccountWithID(ctx context.Context, userID, id string, req *models.CreateAccountRequest, purgeDeleting bool) (*models.Account, error) {
-	if err := s.prepareAccountCreation(ctx, req); err != nil {
+	if err := s.prepareAccountCreation(ctx, userID, req); err != nil {
 		return nil, err
 	}
 	if err := s.checkMailAllowlist(ctx, userID, requestMailbox(req)); err != nil {
+		return nil, err
+	}
+	limit, err := s.checkAccountLimit(ctx, userID)
+	if err != nil {
 		return nil, err
 	}
 	req.ProxyID = strings.TrimSpace(req.ProxyID)
@@ -831,26 +845,51 @@ func (s *AccountStore) createAccountWithID(ctx context.Context, userID, id strin
 		req.Username, encrypted, req.AuthMethod,
 		req.SmtpUsername, encryptedSmtpPw, req.JMAPSessionURL, boolInt(!req.EmailSyncDisabled), req.ProxyID,
 		userID}
-	if !purgeDeleting {
-		// The single local writer makes this check/insert atomic for concurrent
-		// UUID reservations. The same email may belong to different user stores.
-		// An account with no mail has no address to be the same mailbox by.
-		query += ` WHERE ? = '' OR NOT EXISTS (SELECT 1 FROM accounts WHERE user_id = ? AND email_address = ? COLLATE NOCASE)`
-		args = append(args, req.EmailAddress, userID, req.EmailAddress)
-	} else {
-		// The ID comes from the mailbox, and an account being deleted was purged
-		// above, so a row with this ID is the same mailbox already connected.
-		query += ` WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?)`
+	var conditions []string
+	if purgeDeleting {
+		// An account being deleted with this ID was purged above, so a row with
+		// it is an account created meanwhile.
+		conditions = append(conditions, `NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?)`)
 		args = append(args, id)
 	}
-	result, err := s.db.Write().ExecContext(ctx, query, args...)
+	if limit > 0 {
+		// Checked again as the row goes in, so two accounts added at once
+		// can't both take the last place.
+		conditions = append(conditions, `(`+countedAccountsSQL+`) < ?`)
+		args = append(args, userID, limit)
+	}
+	if len(conditions) > 0 {
+		query += ` WHERE ` + strings.Join(conditions, ` AND `)
+	}
+	tx, err := s.db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("insert account: %w", err)
 	}
 	if n, err := result.RowsAffected(); err != nil {
 		return nil, err
 	} else if n != 1 {
+		var count int
+		if err := tx.QueryRowContext(ctx, countedAccountsSQL, userID).Scan(&count); err != nil {
+			return nil, err
+		}
+		if limit > 0 && count >= limit {
+			return nil, &AccountLimitError{Max: limit}
+		}
 		return nil, ErrMailboxExists
+	}
+	// The same mailbox may be in different user stores, but only once in each.
+	if taken, err := mailboxConnectedTx(ctx, tx, id); err != nil {
+		return nil, err
+	} else if taken {
+		return nil, ErrMailboxExists
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 
 	return &models.Account{
@@ -867,7 +906,13 @@ func (s *AccountStore) UpdateAccount(ctx context.Context, accountID string, req 
 }
 
 func (s *AccountStore) updateAccount(ctx context.Context, accountID, userID string, req *models.CreateAccountRequest) error {
-	if err := s.normalizeAccountMailTLSModes(ctx, req, false); err != nil {
+	// The account's owner's exceptions apply; an account that isn't there
+	// is refused below.
+	owner, err := s.accountOwner(ctx, accountID, userID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("find the account's owner: %w", err)
+	}
+	if err := s.normalizeAccountMailTLSModes(ctx, owner, req, false); err != nil {
 		return err
 	}
 	if err := s.checkUpdatedMailbox(ctx, accountID, userID, req); err != nil {
@@ -991,12 +1036,13 @@ func (s *AccountStore) updateAccount(ctx context.Context, accountID, userID stri
 	if userID != "" {
 		query += ` AND user_id = ?`
 		args = append(args, userID)
-		if req.EmailAddress != "" {
-			query += ` AND NOT EXISTS (SELECT 1 FROM accounts other WHERE other.user_id = ? AND other.id != ? AND other.email_address = ? COLLATE NOCASE)`
-			args = append(args, userID, accountID, req.EmailAddress)
-		}
 	}
-	result, err := s.db.Write().ExecContext(ctx, query, args...)
+	tx, err := s.db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -1008,8 +1054,14 @@ func (s *AccountStore) updateAccount(ctx context.Context, accountID, userID stri
 		if count != 1 {
 			return ErrMailboxExists
 		}
+		// An edit can't make the account another one already connected.
+		if taken, err := mailboxConnectedTx(ctx, tx, accountID); err != nil {
+			return err
+		} else if taken {
+			return ErrMailboxExists
+		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // accountOwner returns the user an account belongs to, checking it against
@@ -1023,6 +1075,29 @@ func (s *AccountStore) accountOwner(ctx context.Context, accountID, userID strin
 	return owner, err
 }
 
+// OAuthAccountSubject returns the Google or Microsoft account ID stored for
+// the user's account signed in to provider with OAuth, "" for an account
+// saved before Gofer kept it. found is false when the user has no such
+// account, or it is being deleted.
+func (s *AccountStore) OAuthAccountSubject(ctx context.Context, userID, accountID, provider string) (subject string, found bool, err error) {
+	err = s.db.Read().QueryRowContext(ctx,
+		`SELECT provider_account_id FROM accounts
+		 WHERE id = ? AND user_id = ? AND provider = ? AND auth_method = 'oauth2' AND COALESCE(is_deleting, 0) = 0`,
+		accountID, userID, provider).Scan(&subject)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("load account sign-in: %w", err)
+	}
+	return strings.TrimSpace(subject), true, nil
+}
+
+// FindProviderAccountID returns the user's account signed in to the
+// provider's account providerAccountID, or "" when there is none. An account
+// saved before Gofer kept that ID matches by provider and address instead. An
+// account signed in to another account of the same provider never matches,
+// even with the same address: it is a different mailbox.
 func (s *AccountStore) FindProviderAccountID(ctx context.Context, userID, provider, providerAccountID, email string) (string, error) {
 	var id string
 	err := s.db.Read().QueryRowContext(ctx,
@@ -1030,9 +1105,10 @@ func (s *AccountStore) FindProviderAccountID(ctx context.Context, userID, provid
 		 WHERE user_id = ? AND COALESCE(is_deleting, 0) = 0
 		   AND (
 		     (provider = ? AND provider_account_id = ? AND provider_account_id != '')
-		     OR (provider = ? AND email_address = ? AND auth_method = 'oauth2')
-		     OR (email_address = ? AND auth_method = 'oauth2' AND ? = 'gmail' AND imap_host = 'imap.gmail.com')
+		     OR (provider = ? AND email_address = ? COLLATE NOCASE AND auth_method = 'oauth2' AND provider_account_id = '')
+		     OR (email_address = ? COLLATE NOCASE AND auth_method = 'oauth2' AND ? = 'gmail' AND imap_host = 'imap.gmail.com' AND provider_account_id = '')
 		   )
+		 ORDER BY provider_account_id != '' DESC
 		 LIMIT 1`,
 		userID, provider, providerAccountID, provider, email, email, provider,
 	).Scan(&id)
@@ -1696,6 +1772,81 @@ func (s *AccountStore) GetFirstAccountID(ctx context.Context, userID string) str
 		return ""
 	}
 	return id
+}
+
+// sameMailboxSQL is a condition on two accounts rows, a and b, that holds when
+// they connect to the same mailbox the same way: Gmail or Outlook signed in to
+// the same Google or Microsoft account, or IMAP or JMAP with the same login on
+// the same server for the same address. An address alone never makes two
+// accounts the same mailbox. One address can belong to separate mailboxes,
+// such as a Microsoft account and the server the address is hosted on, and a
+// mailbox connected in two different ways is the person's choice. A mailbox
+// connected once for each address it sends from is a setup people have, so
+// IMAP and JMAP count the address too. Accounts saved before Gofer kept the
+// Google or Microsoft account ID match by provider and address.
+func sameMailboxSQL(a, b string) string {
+	auth := func(row string) string { return `COALESCE(NULLIF(` + row + `.auth_method, ''), 'plain')` }
+	login := func(row string) string {
+		return `COALESCE(NULLIF(TRIM(COALESCE(` + row + `.username, '')), ''), ` + row + `.email_address)`
+	}
+	imapFamily := func(row string) string {
+		return row + `.provider NOT IN ('outlook', 'jmap', 'dav', 'carddav', 'local')`
+	}
+	address := a + `.email_address = ` + b + `.email_address COLLATE NOCASE`
+	return `((` + auth(a) + ` = 'oauth2' AND ` + auth(b) + ` = 'oauth2' AND ` + a + `.provider = ` + b + `.provider AND CASE
+			WHEN ` + a + `.provider_account_id != '' AND ` + b + `.provider_account_id != '' THEN ` + a + `.provider_account_id = ` + b + `.provider_account_id
+			ELSE ` + a + `.email_address != '' AND ` + a + `.email_address = ` + b + `.email_address COLLATE NOCASE END)
+		OR (` + a + `.provider = 'jmap' AND ` + b + `.provider = 'jmap' AND COALESCE(` + a + `.jmap_session_url, '') != ''
+			AND ` + a + `.jmap_session_url = ` + b + `.jmap_session_url AND ` + login(a) + ` = ` + login(b) + ` COLLATE NOCASE AND ` + address + `)
+		OR (` + auth(a) + ` = 'plain' AND ` + auth(b) + ` = 'plain' AND ` + imapFamily(a) + ` AND ` + imapFamily(b) + `
+			AND TRIM(COALESCE(` + a + `.imap_host, '')) != '' AND TRIM(` + a + `.imap_host) = TRIM(COALESCE(` + b + `.imap_host, '')) COLLATE NOCASE
+			AND ` + login(a) + ` = ` + login(b) + ` COLLATE NOCASE AND ` + address + `))`
+}
+
+// mailboxConnectedTx reports whether another account of accountID's owner,
+// not being deleted, connects to the same mailbox the same way
+// (sameMailboxSQL). Callers write the account first in tx, so the check sees
+// what they wrote and the single writer keeps it atomic.
+func mailboxConnectedTx(ctx context.Context, tx *sql.Tx, accountID string) (bool, error) {
+	var taken bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM accounts a JOIN accounts other
+		ON COALESCE(other.user_id, '') = COALESCE(a.user_id, '') AND other.id != a.id AND COALESCE(other.is_deleting, 0) = 0
+		WHERE a.id = ? AND `+sameMailboxSQL("a", "other")+`)`, accountID).Scan(&taken)
+	if err != nil {
+		return false, fmt.Errorf("check connected mailbox: %w", err)
+	}
+	return taken, nil
+}
+
+// ConnectedMailbox returns the ID and provider of the owner's account, not
+// being deleted, that connects to the mailbox req describes the same way
+// (sameMailboxSQL), or "" when there is none. req needs only the provider,
+// the provider's account ID, the sign-in method, the address, the login and
+// the IMAP or JMAP server.
+func (s *AccountStore) ConnectedMailbox(ctx context.Context, owner string, req *models.CreateAccountRequest) (id, provider string, err error) {
+	err = s.db.Read().QueryRowContext(ctx, `
+		WITH a(provider, provider_account_id, auth_method, email_address, username, imap_host, jmap_session_url) AS (VALUES (?, ?, ?, ?, ?, ?, ?))
+		SELECT other.id, other.provider FROM a JOIN accounts other ON other.user_id = ? AND COALESCE(other.is_deleting, 0) = 0
+		WHERE `+sameMailboxSQL("a", "other")+`
+		ORDER BY other.id LIMIT 1`,
+		strings.TrimSpace(req.Provider), strings.TrimSpace(req.ProviderAccountID), strings.TrimSpace(req.AuthMethod), strings.TrimSpace(req.EmailAddress),
+		strings.TrimSpace(req.Username), strings.TrimSpace(req.IMAPHost), strings.TrimSpace(req.JMAPSessionURL), owner).Scan(&id, &provider)
+	if err == sql.ErrNoRows {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("find connected mailbox: %w", err)
+	}
+	return id, provider, nil
+}
+
+// accountIDInUse reports whether an account that is not being deleted has id.
+func (s *AccountStore) accountIDInUse(ctx context.Context, id string) (bool, error) {
+	var inUse bool
+	if err := s.db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE id = ? AND COALESCE(is_deleting, 0) = 0)`, id).Scan(&inUse); err != nil {
+		return false, fmt.Errorf("check account id: %w", err)
+	}
+	return inUse, nil
 }
 
 func generateAccountID(email string) string {

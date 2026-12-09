@@ -92,6 +92,9 @@ func (h *Handler) handleLoginPasskeyFinish(w http.ResponseWriter, r *http.Reques
 		case errors.Is(err, auth.ErrPasskeyCloneWarning):
 			auth.ClearPasskeyLoginChallengeCookie(w, h.auth.Config().SecureCookies)
 			writePasskeyJSONErrorFor(w, r, http.StatusUnauthorized, "This passkey can no longer be used safely. Sign in another way and replace it.")
+		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
+			auth.ClearPasskeyLoginChallengeCookie(w, h.auth.Config().SecureCookies)
+			writePasskeyJSONError(w, http.StatusForbidden, i18n.T(r.Context(), "auth.login.method_not_allowed"))
 		case errors.As(err, &validationError):
 			auth.ClearPasskeyLoginChallengeCookie(w, h.auth.Config().SecureCookies)
 			writePasskeyJSONErrorFor(w, r, http.StatusUnauthorized, passkeyLoginFailureMessage)
@@ -151,6 +154,8 @@ func (h *Handler) handleSecurityPasskeyStepUpStart(w http.ResponseWriter, r *htt
 			writePasskeyJSONErrorFor(w, r, http.StatusTooManyRequests, passkeyLoginFailureMessage)
 		case errors.Is(err, auth.ErrPasskeyAuthenticationUnavailable):
 			writePasskeyJSONErrorFor(w, r, http.StatusConflict, "No usable passkey is registered for this account. Use your authenticator code.")
+		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
+			writePasskeyJSONError(w, http.StatusForbidden, i18n.T(r.Context(), "auth.verify.method_not_allowed"))
 		case errors.Is(err, auth.ErrSecuritySessionInvalid):
 			auth.ClearSessionCookie(w, h.auth.Config().SecureCookies)
 			writePasskeyJSONErrorFor(w, r, http.StatusUnauthorized, "Your session expired. Sign in again.")
@@ -197,6 +202,9 @@ func (h *Handler) handleSecurityPasskeyStepUpFinish(w http.ResponseWriter, r *ht
 		case errors.Is(err, auth.ErrPasskeyCloneWarning):
 			auth.ClearSecurityChallengeCookie(w, h.auth.Config().SecureCookies)
 			writePasskeyJSONErrorFor(w, r, http.StatusUnauthorized, "This passkey can no longer be used safely. Use your authenticator code and replace it.")
+		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
+			auth.ClearSecurityChallengeCookie(w, h.auth.Config().SecureCookies)
+			writePasskeyJSONError(w, http.StatusForbidden, i18n.T(r.Context(), "auth.verify.method_not_allowed"))
 		case errors.As(err, &validationError):
 			auth.ClearSecurityChallengeCookie(w, h.auth.Config().SecureCookies)
 			writePasskeyJSONErrorFor(w, r, http.StatusUnauthorized, passkeyLoginFailureMessage)

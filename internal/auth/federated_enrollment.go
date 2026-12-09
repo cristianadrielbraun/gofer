@@ -8,9 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/coreos/go-oidc/v3/oidc"
-	"golang.org/x/oauth2"
 )
 
 // BeginGoogleEnrollment exchanges a private, one-time Gofer invitation for a
@@ -35,39 +32,16 @@ func (m *Manager) BeginGoogleEnrollment(ctx context.Context, invitationToken str
 	if err != nil {
 		return nil, err
 	}
+	if !policy.allowsSignInMethod(AuthenticationMethodFederatedGoogle) {
+		return nil, ErrSignInMethodNotAllowed
+	}
 	if err := m.requireUserReadyForAuthenticationPolicy(ctx, m.db.Read(), candidate.userID, policy); err != nil {
 		return nil, err
 	}
-	origin, err := canonicalAuthOrigin(m.config.BaseURL)
+	challenge, draft, err := m.newGoogleEnrollmentChallenge(candidate.userID, candidate.tokenID, now)
 	if err != nil {
 		return nil, err
 	}
-	id, err := m.tokens.ID()
-	if err != nil {
-		return nil, fmt.Errorf("generate Google enrollment challenge ID: %w", err)
-	}
-	state, err := m.tokens.Token(32)
-	if err != nil {
-		return nil, fmt.Errorf("generate Google enrollment state: %w", err)
-	}
-	nonce, err := m.tokens.Token(32)
-	if err != nil {
-		return nil, fmt.Errorf("generate Google enrollment nonce: %w", err)
-	}
-	draft := &googleLoginDraft{
-		Version: googleLoginDraftVersion, CodeVerifier: oauth2.GenerateVerifier(),
-		EnrollmentTokenID: candidate.tokenID,
-	}
-	challenge := &PreAuthChallenge{
-		ID: id, Token: state, Nonce: nonce, UserID: candidate.userID,
-		Purpose: ChallengePurposeFederatedEnrollment, Origin: origin, MaxAttempts: 1,
-		CreatedAt: now, ExpiresAt: now.Add(defaultPreAuthLifetime),
-	}
-	payload, err := m.encryptGoogleLoginDraft(challenge, draft)
-	if err != nil {
-		return nil, err
-	}
-	challenge.PayloadCiphertext = payload
 
 	err = m.runSecurityTransition(ctx, SecurityTransitionEnrollment, func(tx *sql.Tx) error {
 		current, err := scanEnrollmentRedemptionCandidate(tx.QueryRowContext(ctx, `
@@ -100,37 +74,12 @@ func (m *Manager) BeginGoogleEnrollment(ctx context.Context, invitationToken str
 		if err := m.requireUserReadyForAuthenticationPolicy(ctx, tx, current.userID, currentPolicy); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE auth_challenges
-			SET consumed_at = COALESCE(consumed_at, ?), payload_ciphertext = NULL
-			WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL`,
-			now, current.userID, ChallengePurposeFederatedEnrollment,
-		); err != nil {
-			return fmt.Errorf("replace Google enrollment challenge: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO auth_challenges (
-				id, user_id, session_id, challenge_hash, nonce_hash, purpose, origin,
-				attempts, max_attempts, payload_ciphertext, created_at, expires_at
-			) VALUES (?, ?, NULL, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
-			challenge.ID, current.userID, hashToken(challenge.Token), hashToken(challenge.Nonce),
-			challenge.Purpose, challenge.Origin, challenge.MaxAttempts,
-			challenge.PayloadCiphertext, challenge.CreatedAt, challenge.ExpiresAt,
-		); err != nil {
-			return fmt.Errorf("insert Google enrollment challenge: %w", err)
-		}
-		return nil
+		return insertEnrollmentChallenge(ctx, tx, challenge, now)
 	})
 	if err != nil {
 		return nil, err
 	}
-	authorizationURL := googleApplicationAuthorizationURL(
-		m.config.GoogleLoginClient,
-		challenge.Token,
-		oauth2.S256ChallengeOption(draft.CodeVerifier),
-		oidc.Nonce(challenge.Nonce),
-	)
-	return &GoogleLoginStart{Challenge: challenge, AuthorizationURL: authorizationURL}, nil
+	return m.googleEnrollmentStart(challenge, draft), nil
 }
 
 // CompleteGoogleEnrollment verifies Google only as a Gofer authentication
@@ -151,6 +100,10 @@ func (m *Manager) CompleteGoogleEnrollment(
 	if err != nil {
 		_ = m.TerminatePreAuthChallenge(ctx, challengeToken, ChallengePurposeFederatedEnrollment, m.config.BaseURL)
 		return nil, federatedLoginError(FederatedLoginFailurePolicyCompletion)
+	}
+	if !policy.allowsSignInMethod(AuthenticationMethodFederatedGoogle) {
+		_ = m.TerminatePreAuthChallenge(ctx, challengeToken, ChallengePurposeFederatedEnrollment, m.config.BaseURL)
+		return nil, federatedLoginError(FederatedLoginFailureMethodNotAllowed)
 	}
 	if err := m.requireUserReadyForAuthenticationPolicy(ctx, m.db.Read(), challenge.UserID, policy); err != nil {
 		_ = m.TerminatePreAuthChallenge(ctx, challengeToken, ChallengePurposeFederatedEnrollment, m.config.BaseURL)
@@ -194,10 +147,10 @@ func (m *Manager) CompleteGoogleEnrollment(
 			_ = m.TerminatePreAuthChallenge(ctx, challengeToken, ChallengePurposeFederatedEnrollment, m.config.BaseURL)
 			return nil, federatedLoginError(FederatedLoginFailureInternal)
 		}
-		idleExpiresAt := now.Add(sessionIdleLifetime)
-		absoluteExpiresAt := now.Add(sessionAbsoluteLifetime)
-		if idleExpiresAt.After(absoluteExpiresAt) {
-			idleExpiresAt = absoluteExpiresAt
+		idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, m.db.Read(), challenge.UserID, now)
+		if err != nil {
+			_ = m.TerminatePreAuthChallenge(ctx, challengeToken, ChallengePurposeFederatedEnrollment, m.config.BaseURL)
+			return nil, federatedLoginError(FederatedLoginFailureInternal)
 		}
 		stepUpAt := now
 		session = &Session{
@@ -415,9 +368,19 @@ func (m *Manager) queryPendingEnrollmentAuthenticationPolicy(
 	if !instanceMFAPolicy.Valid() {
 		return authenticationPolicy{}, fmt.Errorf("%w: %q", ErrInstanceMFAPolicyInvalid, instanceMFAPolicy)
 	}
-	return m.withEnrolledMFAPolicy(ctx, queryer, userID, resolveAuthenticationPolicy(
-		authVersion, mfaRequired == 1, isAdmin == 1, instanceMFAPolicy.RequiresAllUsers(),
-	))
+	resolved := resolveAuthenticationPolicy(authVersion, mfaRequired == 1, isAdmin == 1, instanceMFAPolicy.RequiresAllUsers())
+	if isAdmin != 1 {
+		required, passkeyCounts, err := policyTwoFactor(ctx, queryer, userID)
+		if err != nil {
+			return authenticationPolicy{}, err
+		}
+		resolved = resolved.withPolicyMFA(required, passkeyCounts)
+		resolved.SignInMethods, err = policySignInMethods(ctx, queryer, userID)
+		if err != nil {
+			return authenticationPolicy{}, err
+		}
+	}
+	return m.withEnrolledMFAPolicy(ctx, queryer, userID, resolved)
 }
 
 func (m *Manager) requireUserReadyForAuthenticationPolicy(

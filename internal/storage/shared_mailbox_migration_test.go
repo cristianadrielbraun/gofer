@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// A database at version 150 gains the folder columns and both tables, keeps
+// A database at version 162 gains the folder columns and both tables, keeps
 // its folders, and running the migration again changes nothing.
-func TestMigrateV150ToV151AddsSharedMailboxesTwice(t *testing.T) {
+func TestMigrateV162ToV163AddsSharedMailboxesTwice(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "gofer.db")
 	db, err := New(path)
 	if err != nil {
@@ -23,19 +23,19 @@ func TestMigrateV150ToV151AddsSharedMailboxesTwice(t *testing.T) {
 		`ALTER TABLE folders DROP COLUMN shared_mailbox`,
 		`ALTER TABLE folders DROP COLUMN shared_role`,
 		`DELETE FROM schema_version`,
-		`INSERT INTO schema_version (version) VALUES (150)`,
+		`INSERT INTO schema_version (version) VALUES (162)`,
 	} {
 		if _, err := db.Write().Exec(statement); err != nil {
 			t.Fatal(statement, err)
 		}
 	}
 	for run := 1; run <= 2; run++ {
-		if err := migrateV150ToV151(db.Write()); err != nil {
+		if err := migrateV162ToV163(db.Write()); err != nil {
 			t.Fatal("run", run, err)
 		}
 	}
 	var version int
-	if err := db.Read().QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 151 {
+	if err := db.Read().QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 163 {
 		t.Fatalf("schema version = %d, %v", version, err)
 	}
 	var sharedMailbox, sharedRole string
@@ -52,18 +52,18 @@ func TestMigrateV150ToV151AddsSharedMailboxesTwice(t *testing.T) {
 	}
 }
 
-// A version 151 database is left alone.
-func TestMigrateV150ToV151SkipsCurrentDatabase(t *testing.T) {
+// A version 163 database is left alone.
+func TestMigrateV162ToV163SkipsCurrentDatabase(t *testing.T) {
 	db, err := New(filepath.Join(t.TempDir(), "gofer.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err := migrateV150ToV151(db.Write()); err != nil {
+	if err := migrateV162ToV163(db.Write()); err != nil {
 		t.Fatal(err)
 	}
 	var rows int
-	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM schema_version WHERE version = 151`).Scan(&rows); err != nil || rows != 1 {
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM schema_version WHERE version = 163`).Scan(&rows); err != nil || rows != 1 {
 		t.Fatalf("version rows = %d, %v", rows, err)
 	}
 }

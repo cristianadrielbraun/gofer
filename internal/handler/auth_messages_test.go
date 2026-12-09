@@ -53,6 +53,13 @@ func TestAuthTextTranslatesKnownAuthMessages(t *testing.T) {
 			t.Errorf("no Spanish for %q", message)
 		}
 	}
+	// A policy's longer minimum is translated with its number.
+	if got := authText(spanish, "password must contain at least 32 characters"); got != "la contraseña debe tener al menos 32 caracteres" {
+		t.Fatalf("Spanish for a 32-character minimum: %q", got)
+	}
+	if got := authText(spanish, "password must contain at least 32 characters or else"); got != "password must contain at least 32 characters or else" {
+		t.Fatalf("a message that only starts like the minimum changed: %q", got)
+	}
 	if got := authText(spanish, "something new from a server"); got != "something new from a server" {
 		t.Fatalf("an unknown message changed: %q", got)
 	}

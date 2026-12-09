@@ -11,11 +11,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	stdmail "net/mail"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 type userDraftAPI struct {
@@ -23,6 +26,8 @@ type userDraftAPI struct {
 	provider                      string
 	entries                       map[string]map[string]UserProviderDraft
 	raw                           map[string]map[string][]byte
+	keys                          map[string]map[string]string
+	saved                         map[string]map[string]time.Time
 	created, versions             map[string]int
 	loseAck, badReply, repeatPage bool
 }
@@ -79,11 +84,19 @@ func (a *userDraftAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			msgID = fmt.Sprintf("message-%d", a.versions[owner])
 		}
 		d := UserProviderDraft{ID: id, MessageID: msgID, InternetMessageID: mime.Header.Get("Message-ID"), RevisionToken: mime.Header.Get("X-Gofer-Draft-Revision")}
+		if a.provider == "gmail" {
+			// Gmail replaces the Message-ID of a draft uploaded through its API
+			// and keeps the other headers.
+			d.InternetMessageID = fmt.Sprintf("<gmail-%d@mail.gmail.test>", a.versions[owner])
+		}
 		if a.entries[owner] == nil {
 			a.entries[owner] = map[string]UserProviderDraft{}
 			a.raw[owner] = map[string][]byte{}
+			a.keys[owner] = map[string]string{}
+			a.saved[owner] = map[string]time.Time{}
 		}
 		a.entries[owner][id], a.raw[owner][id] = d, raw
+		a.keys[owner][id], a.saved[owner][id] = mime.Header.Get("X-Gofer-Draft-Key"), time.Now()
 		if a.loseAck {
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {
@@ -95,17 +108,20 @@ func (a *userDraftAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprint(w, `{`)
 			return
 		}
-		a.reply(w, d)
+		a.reply(w, owner, d)
 		return
 	}
 	if r.Method == "GET" && (r.URL.Path == base || r.URL.Path == "/me/mailFolders/drafts/messages") {
-		if (a.provider == "gmail" && r.URL.Query().Get("q") != "rfc822msgid:<same-draft@mail.test>") || (a.provider == "outlook" && r.URL.Query().Get("$filter") != "internetMessageId eq '<same-draft@mail.test>' and isDraft eq true") {
+		matches, ok := a.draftQuery(r)
+		if !ok {
 			http.Error(w, "wrong draft identity filter", 400)
 			return
 		}
 		var ids []map[string]string
-		for id := range a.entries[owner] {
-			ids = append(ids, map[string]string{"id": id})
+		for id, d := range a.entries[owner] {
+			if matches(d, a.saved[owner][id]) {
+				ids = append(ids, map[string]string{"id": id})
+			}
 		}
 		key := "drafts"
 		if a.provider == "outlook" {
@@ -131,7 +147,7 @@ func (a *userDraftAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" {
-		a.reply(w, d)
+		a.reply(w, owner, d)
 		return
 	}
 	if r.Method == "DELETE" {
@@ -143,8 +159,28 @@ func (a *userDraftAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.NotFound(w, r)
 }
 
-func (a *userDraftAPI) reply(w http.ResponseWriter, d UserProviderDraft) {
+// draftQuery reads a draft search the way the provider does: Gmail by its
+// Message-ID or by date, Outlook by Message-ID.
+func (a *userDraftAPI) draftQuery(r *http.Request) (func(UserProviderDraft, time.Time) bool, bool) {
+	if a.provider == "outlook" {
+		return func(UserProviderDraft, time.Time) bool { return true }, r.URL.Query().Get("$filter") == "internetMessageId eq '<same-draft@mail.test>' and isDraft eq true"
+	}
+	q := r.URL.Query().Get("q")
+	if id, ok := strings.CutPrefix(q, "rfc822msgid:"); ok {
+		return func(d UserProviderDraft, _ time.Time) bool { return d.InternetMessageID == id }, id == "<same-draft@mail.test>"
+	}
+	var after, before int64
+	if _, err := fmt.Sscanf(q, "after:%d before:%d", &after, &before); err != nil {
+		return nil, false
+	}
+	return func(_ UserProviderDraft, saved time.Time) bool { return saved.Unix() >= after && saved.Unix() < before }, true
+}
+
+func (a *userDraftAPI) reply(w http.ResponseWriter, owner string, d UserProviderDraft) {
 	headers := []map[string]string{{"name": "Message-ID", "value": d.InternetMessageID}, {"name": "x-gofer-draft-revision", "value": d.RevisionToken}}
+	if key := a.keys[owner][d.ID]; key != "" {
+		headers = append(headers, map[string]string{"name": "X-Gofer-Draft-Key", "value": key})
+	}
 	if a.provider == "gmail" {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": d.ID, "message": map[string]any{"id": d.MessageID, "payload": map[string]any{"headers": headers}}})
 		return
@@ -160,7 +196,7 @@ type userDraftFixture struct {
 
 func newUserDraftFixture(t *testing.T, provider string) *userDraftFixture {
 	t.Helper()
-	f := &userDraftFixture{api: &userDraftAPI{provider: provider, entries: map[string]map[string]UserProviderDraft{}, raw: map[string]map[string][]byte{}, created: map[string]int{}, versions: map[string]int{}}}
+	f := &userDraftFixture{api: &userDraftAPI{provider: provider, entries: map[string]map[string]UserProviderDraft{}, raw: map[string]map[string][]byte{}, keys: map[string]map[string]string{}, saved: map[string]map[string]time.Time{}, created: map[string]int{}, versions: map[string]int{}}}
 	if provider == "gmail" {
 		prior := newUserGmailFixture(t)
 		f.worker, f.ids = prior.worker, prior.ids
@@ -223,7 +259,7 @@ func TestUserProviderDraftOwnedRevisionsFindAndDelete(t *testing.T) {
 					if provider == "gmail" && (first.ID != second.ID || first.MessageID == second.MessageID) {
 						return errors.New("Gmail container/message identities conflated")
 					}
-					found, err := p.FindDrafts(ctx, second.InternetMessageID)
+					found, err := p.FindDrafts(ctx, second.InternetMessageID, time.Now())
 					if err != nil {
 						return err
 					}
@@ -270,7 +306,7 @@ func TestUserProviderDraftUncertainCreateReconcilesRevision(t *testing.T) {
 					if !errors.Is(err, ErrUserProviderDraftUncertain) {
 						return fmt.Errorf("expected uncertain creation, got %v", err)
 					}
-					found, err := p.FindDrafts(ctx, "<same-draft@mail.test>")
+					found, err := p.FindDrafts(ctx, "<same-draft@mail.test>", time.Now())
 					if err != nil {
 						return err
 					}
@@ -295,7 +331,7 @@ func TestUserProviderDraftSearchAndSessionBoundaries(t *testing.T) {
 			f := newUserDraftFixture(t, provider)
 			f.api.repeatPage = true
 			if err := f.run(t, "alice", func(ctx context.Context, p *UserProviderMail) error {
-				if _, err := p.FindDrafts(ctx, "<same-draft@mail.test>"); err == nil {
+				if _, err := p.FindDrafts(ctx, "<same-draft@mail.test>", time.Now()); err == nil {
 					return errors.New("incomplete search accepted")
 				}
 				life, cancel := context.WithCancel(ctx)
@@ -313,5 +349,179 @@ func TestUserProviderDraftSearchAndSessionBoundaries(t *testing.T) {
 				t.Fatal("expired session made a provider request")
 			}
 		})
+	}
+}
+
+// Gmail replaces the Message-ID of drafts uploaded through its API. Gofer's
+// saves, searches and deletes must still recognize its own drafts, including
+// ones saved before Gofer tagged them with X-Gofer-Draft-Key, and must still
+// refuse a draft that was changed elsewhere.
+func TestUserProviderDraftGmailReplacedMessageID(t *testing.T) {
+	f := newUserDraftFixture(t, "gmail")
+	key := "<same-draft@mail.test>"
+	if err := f.run(t, "alice", func(ctx context.Context, p *UserProviderMail) error {
+		first, err := p.SaveDraft(ctx, "", draftMIME(t, "alice", "first"))
+		if err != nil {
+			return err
+		}
+		if got := f.api.keys["alice"][first.ID]; got != key {
+			return fmt.Errorf("uploaded draft key %q want %q", got, key)
+		}
+		current, err := p.GetDraft(ctx, first.ID)
+		if err != nil {
+			return err
+		}
+		if !current.BelongsTo(key, "") {
+			return errors.New("tagged draft not recognized after Gmail replaced its Message-ID")
+		}
+		second, err := p.SaveDraft(ctx, first.ID, draftMIME(t, "alice", "second"))
+		if err != nil {
+			return err
+		}
+		if err := p.DeleteDraft(ctx, UserProviderDraft{ID: second.ID, InternetMessageID: key, RevisionToken: "first"}); err == nil {
+			return errors.New("deleted a draft holding a newer revision than recorded")
+		}
+		return p.DeleteDraft(ctx, UserProviderDraft{ID: second.ID, InternetMessageID: key, RevisionToken: "second"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.api.entries["alice"]) != 0 {
+		t.Fatal("tagged draft was not deleted")
+	}
+
+	// Drafts saved before the key header carry only Gmail's Message-ID.
+	f.api.mu.Lock()
+	f.api.entries["alice"] = map[string]UserProviderDraft{
+		"legacy":    {ID: "legacy", MessageID: "legacy-message", InternetMessageID: "<gmail-legacy@mail.gmail.test>", RevisionToken: "recorded"},
+		"elsewhere": {ID: "elsewhere", MessageID: "elsewhere-message", InternetMessageID: "<gmail-elsewhere@mail.gmail.test>"},
+	}
+	f.api.mu.Unlock()
+	if err := f.run(t, "alice", func(ctx context.Context, p *UserProviderMail) error {
+		if err := p.DeleteDraft(ctx, UserProviderDraft{ID: "legacy", InternetMessageID: key, RevisionToken: "other"}); err == nil {
+			return errors.New("deleted an older draft by a revision Gofer did not record")
+		}
+		if err := p.DeleteDraft(ctx, UserProviderDraft{ID: "elsewhere", InternetMessageID: key, RevisionToken: "recorded"}); err == nil {
+			return errors.New("deleted a draft that was changed elsewhere")
+		}
+		return p.DeleteDraft(ctx, UserProviderDraft{ID: "legacy", InternetMessageID: key, RevisionToken: "recorded"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.api.entries["alice"]["legacy"]; ok {
+		t.Fatal("older Gofer draft was not deleted")
+	}
+	if _, ok := f.api.entries["alice"]["elsewhere"]; !ok {
+		t.Fatal("draft changed elsewhere was deleted")
+	}
+}
+
+// Gmail puts a reply in the original's conversation only when the request
+// names its thread, so replies sent and saved through Gmail name it. When
+// Gmail refuses the thread, the same request goes again without it.
+func TestUserProviderGmailRepliesNameTheOriginalThread(t *testing.T) {
+	f := newUserDraftFixture(t, "gmail")
+	var mu sync.Mutex
+	var threads []string
+	refuseThreads := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost {
+			// The From check after sending asks for the sent message.
+			http.NotFound(w, r)
+			return
+		}
+		var payload struct {
+			ThreadID string `json:"threadId"`
+			Message  struct {
+				ThreadID string `json:"threadId"`
+			} `json:"message"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		thread := payload.ThreadID
+		if r.URL.Path == "/users/me/drafts" {
+			thread = payload.Message.ThreadID
+		}
+		mu.Lock()
+		threads = append(threads, thread)
+		refuse := refuseThreads && thread != ""
+		mu.Unlock()
+		if refuse {
+			http.Error(w, `{"error":{"code":400,"message":"Invalid thread_id value"}}`, http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "gmail-new", "message": map[string]string{"id": "gmail-new-message"}})
+	}))
+	t.Cleanup(server.Close)
+	prior := gmailAPIBaseURL
+	gmailAPIBaseURL = server.URL
+	t.Cleanup(func() { gmailAPIBaseURL = prior })
+
+	to := []*stdmail.Address{{Address: "alex@mail.test"}}
+	reply := &message.OutgoingMessage{
+		MessageID: "<reply@mail.test>", FromEmail: "alice@mail.test", To: to, Bcc: []*stdmail.Address{{Address: "hidden@mail.test"}},
+		Subject: "Re: Lunch on Friday?", TextBody: "alice private body", InReplyTo: "<lunch@mail.test>", References: "<lunch@mail.test>",
+	}
+	fresh := &message.OutgoingMessage{
+		MessageID: "<fresh@mail.test>", FromEmail: "alice@mail.test", To: to, Bcc: []*stdmail.Address{{Address: "hidden@mail.test"}},
+		Subject: "Plans", TextBody: "alice private body",
+	}
+	named := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := threads
+		threads = nil
+		return got
+	}
+	sendAndSave := func(ctx context.Context, p *UserProviderMail, msg *message.OutgoingMessage) error {
+		sendMIME, err := message.BuildMIMEMessageForGraph(msg)
+		if err != nil {
+			return err
+		}
+		if result := p.Send(ctx, sendMIME); result.Error != nil {
+			return fmt.Errorf("send %s: %w", msg.Subject, result.Error)
+		}
+		draftMIME, err := message.BuildMIMEMessageForIMAPDraft(msg, "first")
+		if err != nil {
+			return err
+		}
+		if _, err := p.SaveDraft(ctx, "", draftMIME); err != nil {
+			return fmt.Errorf("save draft %s: %w", msg.Subject, err)
+		}
+		return nil
+	}
+	if err := f.run(t, "alice", func(ctx context.Context, p *UserProviderMail) error {
+		if err := p.scope.call(ctx, func(db *storage.DB) error {
+			if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: "alice-inbox", AccountID: f.ids["alice"], RemoteID: "INBOX", ProviderRemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true}}); err != nil {
+				return err
+			}
+			_, err := db.UpsertProviderSyncMessages(ctx, []storage.ProviderSyncMessage{{
+				AccountID: f.ids["alice"], FolderID: "alice-inbox", ProviderMessageID: "gmail-lunch", ProviderThreadID: "thread-lunch",
+				InternetMessageID: "<lunch@mail.test>", Subject: "Lunch on Friday?", FromEmail: "alex@mail.test", DateSent: time.Now(), DateReceived: time.Now(),
+			}})
+			return err
+		}); err != nil {
+			return err
+		}
+		if err := sendAndSave(ctx, p, reply); err != nil {
+			return err
+		}
+		if err := sendAndSave(ctx, p, fresh); err != nil {
+			return err
+		}
+		if got, want := named(), []string{"thread-lunch", "thread-lunch", "", ""}; !slices.Equal(got, want) {
+			return fmt.Errorf("threads named = %q, want %q", got, want)
+		}
+		mu.Lock()
+		refuseThreads = true
+		mu.Unlock()
+		if err := sendAndSave(ctx, p, reply); err != nil {
+			return err
+		}
+		if got, want := named(), []string{"thread-lunch", "", "thread-lunch", ""}; !slices.Equal(got, want) {
+			return fmt.Errorf("threads named after Gmail refused the thread = %q, want %q", got, want)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

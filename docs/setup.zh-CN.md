@@ -41,14 +41,14 @@ Gofer 会从 Gravatar、Libravatar、BIMI 以及发件人域名的网站图标�
 
 ## Outlook 变更通知
 
-Outlook 账户会按计划检查新邮件，并在 Gofer 打开时更频繁地检查。如果你的实例可以通过 HTTPS 从互联网访问，Microsoft 就可以在任何文件夹发生变化时立即通知 Gofer。设置 `GOFER_OUTLOOK_WEBHOOKS=true` 后，Gofer 会为每个接收邮件的 Outlook 账户创建订阅，在后台续订，并在 Microsoft 报告变化时同步该账户。这需要：
+Outlook 账户会通过 IDLE 在 Microsoft 的 IMAP 服务器上监视你在 **设置 → 同步与统一的文件夹和标签** 中放到 **IMAP IDLE** 下的文件夹，新邮件一到就能收到。其他文件夹、日历和联系人会按计划检查，并在 Gofer 打开时更频繁地检查。在 Gofer 请求 IMAP 访问权限之前连接的账户，需要从其 ⋮ 菜单重新连接一次，之后才能监视它们的文件夹。如果你的实例可以通过 HTTPS 从互联网访问，Microsoft 就可以在任何文件夹发生变化时立即通知 Gofer。设置 `GOFER_OUTLOOK_WEBHOOKS=true` 后，Gofer 会为每个接收邮件的 Outlook 账户创建订阅，在后台续订，并在 Microsoft 报告变化时同步该账户。这需要：
 
 - personal 或 managed 身份验证。
-- `GOFER_BASE_URL` 使用公网主机名或地址，通过 HTTPS 提供服务，并且证书受 Microsoft 信任。自签名证书和内网地址都无法使用。
+- `GOFER_BASE_URL` 使用公网主机名或地址，通过 HTTPS 提供服务，并且证书受 Microsoft 信任。自签名证书和内网地址都无法使用。如果希望 Gofer 本身只在你的网络内访问，可以保持 `GOFER_BASE_URL` 不变，并将 `GOFER_OUTLOOK_WEBHOOK_URL` 设置为一个公网 HTTPS 地址，由你的代理或隧道转发到 Gofer 的 `/webhooks/outlook`，例如 `https://hooks.example.com/webhooks/outlook`。不带路径时会自动加上 `/webhooks/outlook`。Gofer 只为 Webhook 接受该主机名，因此不会把 Gofer 的其他部分暴露到互联网。修改后，Gofer 会在重启时在新地址创建订阅，旧订阅会在几天内自动过期。
 - `/webhooks/outlook` 无需登录即可从互联网访问。如果你的反向代理添加了自己的登录或 IP 允许列表，请让此路径例外。Gofer 只接受为它自己的某个订阅签名的通知。
 - 如果你设置了 `GOFER_ALLOWED_CIDRS`，还需要设置 `GOFER_OUTLOOK_WEBHOOKS_SKIP_ALLOWED_CIDRS=true`，以便 Microsoft 的服务器访问该路径。缺少此设置时，Gofer 会在启动时记录一条警告。
 
-要从你的网络外部检查该路径，请运行 `curl -X POST 'https://your-host/webhooks/outlook?validationToken=hello'`；它应该输出 `hello`。创建订阅后，Gofer 会记录 `outlook webhook account=…: subscribed until …`。如果 Microsoft 无法访问 Gofer，订阅会失败，Gofer 会稍后重试，在此期间定时检查照常工作。
+要从你的网络外部检查该路径，请运行 `curl -X POST 'https://your-host/webhooks/outlook?validationToken=hello'`（如果设置了 `GOFER_OUTLOOK_WEBHOOK_URL`，请改用该地址）；它应该输出 `hello`。创建订阅后，Gofer 会记录 `outlook webhook account=…: subscribed until …`。如果 Microsoft 无法访问 Gofer，订阅会失败，Gofer 会稍后重试，在此期间定时检查照常工作。
 
 ## Docker
 

@@ -47,6 +47,9 @@ func TestGoogleInvitationEnrollmentActivatesOnlyGoferIdentityAndSession(t *testi
 	if start.Challenge.Purpose != ChallengePurposeFederatedEnrollment || start.Challenge.UserID != "invitee" || start.Challenge.SessionID != "" {
 		t.Fatalf("Google enrollment challenge = %#v", start.Challenge)
 	}
+	if manager.EnrollmentChallengeIsReset(t.Context(), start.Challenge.Token) {
+		t.Fatal("an invitation's challenge is taken for a reset")
+	}
 	authorizationURL, err := url.Parse(start.AuthorizationURL)
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +141,7 @@ func TestGoogleInvitationEnrollmentRejectsCredentialResetAndFactorlessMFAAccount
 	if _, err := manager.db.Write().ExecContext(t.Context(), `UPDATE users SET user_type = 'management', is_admin = 1 WHERE id = 'pending-admin'`); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, manager)
 	insertRedemptionToken(t, manager, "admin-invite-id", "pending-admin", "admin-invite", EnrollmentTokenPurposeEnrollment, now.Add(time.Hour))
 	if start, err := manager.BeginGoogleEnrollment(t.Context(), "admin-invite"); start != nil || !errors.Is(err, ErrEnrollmentTokenInvalid) {
 		t.Fatalf("management-account Google enrollment = %#v, %v", start, err)

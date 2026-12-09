@@ -11,6 +11,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/audit"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/directory"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 )
 
 // auditTargetGroup is what the administration audit log calls a group.
@@ -76,22 +77,66 @@ type ChangeGroupMembersOptions struct {
 	ActorSessionID string
 	GroupID        string
 	UserIDs        []string
+	// TwoFactor answers for the people adding them to the group newly
+	// requires two-factor sign-in of, through its policies.
+	TwoFactor TwoFactorChoice
+	// SignInMethods answers for the people the change takes a way to sign
+	// in from, through the group's policies.
+	SignInMethods SignInMethodsChoice
+	// Impact answers for what else the change takes from people.
+	Impact PolicyImpactChoice
+	// DryRun checks the change, with every refusal it would meet, and
+	// then undoes it: nothing is changed or recorded, and the result is
+	// empty.
+	DryRun bool
 }
 
-// ListGroups returns every group with how many people are in it.
+// errGroupDryRun undoes a dry run's transaction.
+var errGroupDryRun = errors.New("auth: group change was a dry run")
+
+// ListGroups returns every group the administrator's scope reaches, with
+// how many people are in it.
 func (m *Manager) ListGroups(ctx context.Context, actorUserID string) ([]directory.Group, error) {
 	var groups []directory.Group
-	err := m.readGroups(ctx, actorUserID, func(tx *sql.Tx) (err error) {
-		groups, err = directory.List(ctx, tx)
-		return err
+	err := m.readGroups(ctx, actorUserID, func(tx *sql.Tx) error {
+		all, err := directory.List(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, group := range all {
+			if in, err := authz.GroupInScope(ctx, tx, actorUserID, group.ID); err != nil {
+				return err
+			} else if in {
+				groups = append(groups, group)
+			}
+		}
+		return nil
 	})
 	return groups, err
 }
 
-// GetGroup returns a group and who is in it, by username.
+// requireGroupInScope returns directory.ErrNotFound unless the group is one
+// the administrator's scope reaches, so a group outside it looks the same
+// as one that doesn't exist.
+func requireGroupInScope(ctx context.Context, tx *sql.Tx, actorUserID, groupID string) error {
+	in, err := authz.GroupInScope(ctx, tx, actorUserID, groupID)
+	if err != nil {
+		return err
+	}
+	if !in {
+		return directory.ErrNotFound
+	}
+	return nil
+}
+
+// GetGroup returns a group and who is in it, by username. A group the
+// administrator's scope doesn't reach is directory.ErrNotFound.
 func (m *Manager) GetGroup(ctx context.Context, actorUserID, groupID string) (*GroupDetail, error) {
 	var detail *GroupDetail
 	err := m.readGroups(ctx, actorUserID, func(tx *sql.Tx) error {
+		if err := requireGroupInScope(ctx, tx, actorUserID, groupID); err != nil {
+			return err
+		}
 		group, err := directory.Get(ctx, tx, groupID)
 		if err != nil {
 			return err
@@ -127,22 +172,23 @@ type GroupRef struct {
 }
 
 // GroupsOfUsers returns, for each of userIDs who is in a group, the groups
-// they're in by name.
+// they're in by name, among those the administrator's scope reaches.
 func (m *Manager) GroupsOfUsers(ctx context.Context, actorUserID string, userIDs []string) (map[string][]GroupRef, error) {
 	groups := map[string][]GroupRef{}
 	if len(userIDs) == 0 {
 		return groups, nil
 	}
 	err := m.readGroups(ctx, actorUserID, func(tx *sql.Tx) error {
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(userIDs)), ",")
-		args := make([]any, len(userIDs))
+		names := make([]string, len(userIDs))
+		args := []any{authz.ScopeActor(actorUserID)}
 		for i, id := range userIDs {
-			args[i] = id
+			names[i] = fmt.Sprintf(":user%d", i)
+			args = append(args, sql.Named(fmt.Sprintf("user%d", i), id))
 		}
 		rows, err := tx.QueryContext(ctx, `
 			SELECT m.user_id, g.id, g.name FROM directory_group_members m
 			JOIN directory_groups g ON g.id = m.group_id
-			WHERE m.user_id IN (`+placeholders+`)
+			WHERE m.user_id IN (`+strings.Join(names, ", ")+`) AND `+authz.GroupsInScope("g.id")+`
 			ORDER BY g.name_normalized, g.id`, args...)
 		if err != nil {
 			return fmt.Errorf("list people's groups: %w", err)
@@ -161,12 +207,27 @@ func (m *Manager) GroupsOfUsers(ctx context.Context, actorUserID string, userIDs
 	return groups, err
 }
 
-// GroupsOfUser returns the groups someone is in.
+// GroupsOfUser returns the groups someone is in, among those the
+// administrator's scope reaches. Someone outside the scope is
+// ErrAdministratorUserNotFound.
 func (m *Manager) GroupsOfUser(ctx context.Context, actorUserID, userID string) ([]directory.Group, error) {
 	var groups []directory.Group
-	err := m.readGroups(ctx, actorUserID, func(tx *sql.Tx) (err error) {
-		groups, err = directory.GroupsOf(ctx, tx, userID)
-		return err
+	err := m.readGroups(ctx, actorUserID, func(tx *sql.Tx) error {
+		if err := requirePersonInScope(ctx, tx, actorUserID, userID, ErrAdministratorUserNotFound); err != nil {
+			return err
+		}
+		all, err := directory.GroupsOf(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		for _, group := range all {
+			if in, err := authz.GroupInScope(ctx, tx, actorUserID, group.ID); err != nil {
+				return err
+			} else if in {
+				groups = append(groups, group)
+			}
+		}
+		return nil
 	})
 	return groups, err
 }
@@ -200,7 +261,7 @@ func (m *Manager) readGroups(ctx context.Context, actorUserID string, read func(
 // CreateGroup adds a group.
 func (m *Manager) CreateGroup(ctx context.Context, options CreateGroupOptions) (*directory.Group, error) {
 	var created directory.Group
-	err := m.changeGroups(ctx, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
+	err := m.changeGroups(ctx, authz.GroupsManage, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		id, err := m.tokens.ID()
 		if err != nil {
 			return fmt.Errorf("generate group ID: %w", err)
@@ -231,7 +292,7 @@ func (m *Manager) CreateGroup(ctx context.Context, options CreateGroupOptions) (
 // a change that changes nothing isn't recorded.
 func (m *Manager) UpdateGroup(ctx context.Context, options UpdateGroupOptions) (*directory.Group, error) {
 	var updated directory.Group
-	err := m.changeGroups(ctx, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
+	err := m.changeGroups(ctx, authz.GroupsManage, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		before, err := directory.Get(ctx, tx, options.GroupID)
 		if err != nil {
 			return err
@@ -264,21 +325,29 @@ func (m *Manager) UpdateGroup(ctx context.Context, options UpdateGroupOptions) (
 
 // DeleteGroup removes a group, from the version the administrator loaded,
 // and everyone's membership in it. It returns how many people were in it.
-func (m *Manager) DeleteGroup(ctx context.Context, actorUserID, actorSessionID, groupID string, version int64) (int, error) {
+// signIn answers for the people it takes a way to sign in from, through
+// the group's policies, and impact for what else it takes from them.
+func (m *Manager) DeleteGroup(ctx context.Context, actorUserID, actorSessionID, groupID string, version int64, signIn SignInMethodsChoice, impact PolicyImpactChoice) (int, error) {
 	var members int
-	err := m.changeGroups(ctx, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, _ time.Time) error {
+	err := m.changeGroups(ctx, authz.GroupsManage, actorUserID, actorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
 		group, err := directory.Get(ctx, tx, groupID)
 		if err != nil {
 			return err
 		}
-		members, err = directory.Delete(ctx, tx, groupID, version)
-		if err != nil {
-			return err
-		}
-		return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
-			Action:   "group.deleted",
-			Target:   groupAuditTarget(group),
-			Metadata: map[string]any{"members": members},
+		return m.guardSignInMethods(ctx, tx, signIn, impact, actorUserID, actorSessionID, now, groupAuditTarget(group), func() error {
+			members, err = directory.Delete(ctx, tx, groupID, version)
+			if err != nil {
+				return err
+			}
+			// The policies it had stop applying through it, and nothing else.
+			if _, err := policy.RemoveTarget(ctx, tx, policy.Target{Kind: policy.TargetGroup, ID: groupID}); err != nil {
+				return err
+			}
+			return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
+				Action:   "group.deleted",
+				Target:   groupAuditTarget(group),
+				Metadata: map[string]any{"members": members},
+			})
 		})
 	})
 	return members, err
@@ -298,64 +367,113 @@ func (m *Manager) RemoveGroupMembers(ctx context.Context, options ChangeGroupMem
 
 func (m *Manager) changeGroupMembers(ctx context.Context, options ChangeGroupMembersOptions, add bool) (*GroupMembershipChange, error) {
 	result := &GroupMembershipChange{}
-	err := m.changeGroups(ctx, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
+	err := m.changeGroups(ctx, authz.GroupsMembers, options.ActorUserID, options.ActorSessionID, func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error {
+		if err := requireGroupInScope(ctx, tx, actorUserID, options.GroupID); err != nil {
+			return err
+		}
 		group, err := directory.Get(ctx, tx, options.GroupID)
 		if err != nil {
 			return err
 		}
-		var changed []string
-		if add {
-			for _, userID := range options.UserIDs {
-				if userID == "" {
-					continue
-				}
-				if err := requireGroupMemberEligible(ctx, tx, userID); err != nil {
-					return err
-				}
-			}
-			changed, err = directory.AddMembers(ctx, tx, group.ID, options.UserIDs, actorUserID, now)
-		} else {
-			changed, err = directory.RemoveMembers(ctx, tx, group.ID, options.UserIDs)
-		}
+		// Who is in a group that a policy gives security settings decides
+		// how they sign in, so changing it takes managing security
+		// policies too.
+		protected, err := policy.ProtectedGroups(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if result.Group, err = directory.Get(ctx, tx, group.ID); err != nil {
-			return err
-		}
-		if len(changed) == 0 {
-			return nil
-		}
-		people := make([]map[string]string, 0, len(changed))
-		for _, userID := range changed {
-			username, err := usernameForAudit(ctx, tx, userID)
-			if err != nil {
+		if protected[group.ID] {
+			if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.PoliciesManageSecurity, now); err != nil {
 				return err
 			}
-			people = append(people, map[string]string{"id": userID, "username": username})
-			result.Changed = append(result.Changed, username)
-			result.ChangedIDs = append(result.ChangedIDs, userID)
 		}
-		action := "group.members_removed"
-		if add {
-			action = "group.members_added"
+		change := func() error {
+			return m.changeGroupMembersTx(ctx, tx, actorUserID, actorSessionID, now, group, options.UserIDs, add, result)
 		}
-		return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
-			Action:   action,
-			Target:   groupAuditTarget(group),
-			Metadata: map[string]any{"count": len(changed), "people": people},
-		})
+		if !add {
+			err = m.guardSignInMethods(ctx, tx, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
+		} else {
+			err = m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
+		}
+		if err == nil && options.DryRun {
+			return errGroupDryRun
+		}
+		return err
 	})
+	if options.DryRun && errors.Is(err, errGroupDryRun) {
+		return &GroupMembershipChange{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
 	return result, nil
 }
 
-// changeGroups runs change in a transaction once the actor may manage
-// groups from a recently verified session.
+// changeGroupMembersTx adds people to group, or takes them out, inside a
+// change's transaction, filling in result.
+func (m *Manager) changeGroupMembersTx(ctx context.Context, tx *sql.Tx, actorUserID, actorSessionID string, now time.Time, group directory.Group, userIDs []string, add bool, result *GroupMembershipChange) error {
+	var changed []string
+	var err error
+	// Only people the administrator's scope reaches can be put in a group
+	// or taken out of one; anyone else refuses the whole change, as someone
+	// who doesn't exist does.
+	for _, userID := range userIDs {
+		if userID == "" {
+			continue
+		}
+		if err := requirePersonInScope(ctx, tx, actorUserID, userID, ErrGroupMemberInvalid); err != nil {
+			return err
+		}
+	}
+	if add {
+		for _, userID := range userIDs {
+			if userID == "" {
+				continue
+			}
+			if err := requireGroupMemberEligible(ctx, tx, userID); err != nil {
+				return err
+			}
+		}
+		changed, err = directory.AddMembers(ctx, tx, group.ID, userIDs, actorUserID, now)
+	} else {
+		changed, err = directory.RemoveMembers(ctx, tx, group.ID, userIDs)
+	}
+	if err != nil {
+		return err
+	}
+	if result.Group, err = directory.Get(ctx, tx, group.ID); err != nil {
+		return err
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	people := make([]map[string]string, 0, len(changed))
+	for _, userID := range changed {
+		username, err := usernameForAudit(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		people = append(people, map[string]string{"id": userID, "username": username})
+		result.Changed = append(result.Changed, username)
+		result.ChangedIDs = append(result.ChangedIDs, userID)
+	}
+	action := "group.members_removed"
+	if add {
+		action = "group.members_added"
+	}
+	return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
+		Action:   action,
+		Target:   groupAuditTarget(group),
+		Metadata: map[string]any{"count": len(changed), "people": people},
+	})
+}
+
+// changeGroups runs change in a transaction once the actor has permission
+// from a recently verified session, or an API token: groups.manage to
+// create, rename and delete groups, groups.members to change who is in
+// them.
 func (m *Manager) changeGroups(
-	ctx context.Context, actorUserID, actorSessionID string,
+	ctx context.Context, permission authz.Permission, actorUserID, actorSessionID string,
 	change func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error,
 ) error {
 	actorUserID = strings.TrimSpace(actorUserID)
@@ -363,12 +481,12 @@ func (m *Manager) changeGroups(
 	if actorUserID == "" {
 		return ErrAdministratorRequired
 	}
-	if actorSessionID == "" {
+	if !hasSessionOrToken(ctx, actorSessionID) {
 		return ErrRecentStepUpRequired
 	}
 	now := m.clock.Now().UTC()
 	return m.runSecurityTransition(ctx, SecurityTransitionPolicyChange, func(tx *sql.Tx) error {
-		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.GroupsManage, now); err != nil {
+		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, permission, now); err != nil {
 			return err
 		}
 		return change(tx, actorUserID, actorSessionID, now)
