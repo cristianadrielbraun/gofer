@@ -284,6 +284,7 @@ func TestRefusalWithoutABody(t *testing.T) {
 // it's run again accepting it.
 func TestGroupMembersWaitToBeAccepted(t *testing.T) {
 	fake, server := newFakeAPI(t)
+	fake.on("GET /users", answering(http.StatusOK, map[string]any{"data": []any{alex("active")}, "matching": 1}))
 	fake.on("POST /groups/g-1/members", func(w http.ResponseWriter, _ *http.Request, body map[string]any) {
 		accepted, _ := body["accept"].([]any)
 		if !slices.Contains(accepted, any("policy_impact")) {
@@ -312,6 +313,45 @@ func TestGroupMembersWaitToBeAccepted(t *testing.T) {
 	}
 }
 
+// Members are named by ID or username, read from one list; a name that
+// matches nobody stops the change before it's sent.
+func TestGroupMembersByUsername(t *testing.T) {
+	fake, server := newFakeAPI(t)
+	fake.on("GET /users", func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		if r.URL.Query().Get("cursor") == "" {
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{alex("active")}, "matching": 2, "next_cursor": "2"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{map[string]any{"id": "u-blake", "username": "Blake.Hart"}}, "matching": 2})
+	})
+	fake.on("POST /groups/g-1/members", func(w http.ResponseWriter, _ *http.Request, body map[string]any) {
+		if !slices.Equal(body["user_ids"].([]any), []any{"u-alex", "u-blake"}) && !slices.Equal(body["user_ids"].([]any), []any{"u-blake"}) {
+			t.Errorf("sent %v", body["user_ids"])
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"id": "g-1", "name": "Field team"}, "changed": []any{}})
+	})
+	if code, out, errs := runAgainst(t, server, "", "groups", "members", "add", "g-1", "Alex.Rowe", "blake.hart"); code != 0 || !strings.Contains(out, "Nobody changed") {
+		t.Fatalf("by username = %d %q %q", code, out, errs)
+	}
+	if code, _, errs := runAgainst(t, server, "", "groups", "members", "add", "g-1", "u-blake"); code != 0 {
+		t.Fatalf("by ID = %d %q", code, errs)
+	}
+	var many []string
+	for i := range 12 {
+		many = append(many, fmt.Sprintf("ghost-%d", i))
+	}
+	posts := len(fake.requests)
+	code, _, errs := runAgainst(t, server, "", append([]string{"groups", "members", "add", "g-1", "alex.rowe"}, many...)...)
+	if code != exitFailed || !strings.Contains(errs, "ghost-0, ghost-1") || !strings.Contains(errs, "and 2 more; nothing changed") || strings.Contains(errs, "ghost-10") || strings.Contains(errs, "alex.rowe") {
+		t.Fatalf("unknown = %d %q", code, errs)
+	}
+	for _, request := range fake.requests[posts:] {
+		if strings.HasPrefix(request, "POST") {
+			t.Fatalf("sent %s for unknown people", request)
+		}
+	}
+}
+
 // Each confirmation says who it reaches.
 func TestWriteConfirmation(t *testing.T) {
 	var out bytes.Buffer
@@ -333,6 +373,11 @@ func TestGroupMembersFollowTheJob(t *testing.T) {
 	for i := range 205 {
 		ids = append(ids, fmt.Sprintf("person-%03d", i))
 	}
+	people := []any{}
+	for _, id := range ids {
+		people = append(people, map[string]any{"id": id, "username": id})
+	}
+	fake.on("GET /users", answering(http.StatusOK, map[string]any{"data": people, "matching": len(people)}))
 	polls := 0
 	fake.on("POST /groups/g-1/members/remove", func(w http.ResponseWriter, _ *http.Request, body map[string]any) {
 		if len(body["user_ids"].([]any)) != len(ids) {

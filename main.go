@@ -57,7 +57,7 @@ Authentication:
 Administration, through the admin API (gofer admin users --help for its settings):
   gofer admin users list|show|disable|enable|invite
   gofer admin groups list
-  gofer admin groups members add|remove <group ID> <user ID>...
+  gofer admin groups members add|remove <group ID> <ID or username>...
 
 Administration, on this server's database:
   gofer admin audit verify

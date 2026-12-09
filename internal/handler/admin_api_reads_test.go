@@ -293,6 +293,24 @@ func TestAdminAPIReadsHealthAndJobs(t *testing.T) {
 	if response.Code != http.StatusOK || len(body["data"].([]any)) == 0 || !slices.ContainsFunc(body["data"].([]any), func(job any) bool { return job.(map[string]any)["id"] == id }) {
 		t.Fatalf("jobs = %d %v", response.Code, body)
 	}
+
+	// The list comes a page at a time, newest first.
+	_, body = apiSend(t, stack, http.MethodPost, "/groups/"+group+"/members/remove", hr, string(list))
+	second, _ := body["job"].(map[string]any)["id"].(string)
+	_, first := apiCall(t, stack, http.MethodGet, "/jobs?limit=1", operator)
+	if len(first["data"].([]any)) != 1 || first["data"].([]any)[0].(map[string]any)["id"] != second || first["next_cursor"] == nil || first["matching"].(float64) < 2 {
+		t.Fatalf("first page = %v", first)
+	}
+	_, rest := apiCall(t, stack, http.MethodGet, "/jobs?limit=200&cursor="+first["next_cursor"].(string), operator)
+	if !slices.ContainsFunc(rest["data"].([]any), func(job any) bool { return job.(map[string]any)["id"] == id }) || rest["next_cursor"] != nil {
+		t.Fatalf("second page = %v", rest)
+	}
+	if _, whole := apiCall(t, stack, http.MethodGet, fmt.Sprintf("/jobs?limit=%d", int(first["matching"].(float64))), operator); whole["next_cursor"] != nil {
+		t.Fatalf("every job in one page = %v", whole)
+	}
+	if response, body := apiCall(t, stack, http.MethodGet, "/jobs?limit=0", operator); response.Code != http.StatusBadRequest || apiErrorField(body, "limit") == nil {
+		t.Fatalf("limit 0 = %d %v", response.Code, body)
+	}
 	if response, body := apiCall(t, stack, http.MethodGet, "/jobs/no-such-job", operator); response.Code != http.StatusNotFound {
 		t.Fatalf("unknown job = %d %v", response.Code, body)
 	}
