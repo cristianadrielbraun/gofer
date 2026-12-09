@@ -1,0 +1,101 @@
+package views
+
+import (
+	"github.com/cristianadrielbraun/gofer/internal/authz"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/models"
+)
+
+// AdminConfigurationPath is the console's Configuration page.
+const AdminConfigurationPath = AdminSystemPath + "/configuration"
+
+// adminConfigurationLink is the page that covers a group in more depth,
+// with the permission it needs, or an empty path.
+func adminConfigurationLink(group string) (path string, permission authz.Permission, label string) {
+	switch group {
+	case models.ConfigGroupNetwork:
+		return AdminNetworkPath, authz.SecurityRead, "admin.configuration.link.network"
+	case models.ConfigGroupCapacity:
+		return AdminSystemHealthPath, authz.DiagnosticsRead, "admin.configuration.link.capacity"
+	case models.ConfigGroupProviders:
+		return AdminSignInPath, authz.SecurityRead, "admin.configuration.link.providers"
+	}
+	return "", "", ""
+}
+
+// adminConfigurationGroup is the settings of one group, in list order.
+func adminConfigurationGroup(settings []models.ConfigSetting, group string) []models.ConfigSetting {
+	var in []models.ConfigSetting
+	for _, setting := range settings {
+		if setting.Group == group {
+			in = append(in, setting)
+		}
+	}
+	return in
+}
+
+// adminConfigurationShowsSource says whether a setting's value gets an
+// Environment or Default badge. "Not set" and "Not used" already say it.
+func adminConfigurationShowsSource(setting models.ConfigSetting) bool {
+	return setting.Word != models.ConfigValueNotSet && setting.Word != models.ConfigValueUnused
+}
+
+// AdminConfigurationPage lists every environment setting with the value
+// Gofer started with and where it came from. It only shows: the settings
+// change in the environment, and take effect at the next start.
+templ AdminConfigurationPage(settings []models.ConfigSetting) {
+	<div class="flex-1 flex flex-col min-w-0 overflow-hidden" data-admin-configuration>
+		<div class="flex-1 overflow-y-auto">
+			<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
+				@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.nav.configuration"), Description: i18n.T(ctx, "admin.configuration.description")})
+				<p class="mt-4 text-sm text-muted-foreground">{ i18n.T(ctx, "admin.configuration.restart_note") }</p>
+				for _, group := range models.ConfigGroups {
+					if in := adminConfigurationGroup(settings, group); len(in) > 0 {
+						@adminSection(adminSectionProps{ID: "admin-configuration-" + group, Title: i18n.T(ctx, "admin.configuration.group."+group), Aside: adminConfigurationGroupLink(group)}) {
+							<div class="divide-y divide-border" data-admin-configuration-group={ group }>
+								for _, setting := range in {
+									@adminConfigurationRow(setting)
+								}
+							</div>
+						}
+					}
+				}
+			</div>
+		</div>
+	</div>
+}
+
+templ adminConfigurationGroupLink(group string) {
+	if path, permission, label := adminConfigurationLink(group); path != "" && AdminCan(ctx, permission) {
+		<a href={ templ.URL(path) } data-admin-navigation-link class="shrink-0 whitespace-nowrap text-xs font-semibold text-primary hover:underline">{ i18n.T(ctx, label) }</a>
+	}
+}
+
+// adminConfigurationRow is one setting: its name and what it does on the
+// left, its value and source on the right, under the text on phones.
+templ adminConfigurationRow(setting models.ConfigSetting) {
+	<div class="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6" data-admin-configuration-setting={ setting.Name }>
+		<div class="min-w-0">
+			<code class="break-all text-xs font-semibold text-foreground">{ setting.Name }</code>
+			<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.configuration.setting."+setting.Name) }</p>
+		</div>
+		<div class="flex min-w-0 flex-wrap items-center gap-2 sm:max-w-[50%] sm:shrink-0 sm:justify-end">
+			if setting.Word != "" {
+				<span class="text-sm text-foreground" data-admin-configuration-value>{ i18n.T(ctx, "admin.configuration.value."+setting.Word) }</span>
+			} else {
+				<code class="break-all text-xs text-foreground sm:text-right" data-admin-configuration-value>{ setting.Value }</code>
+			}
+			if adminConfigurationShowsSource(setting) {
+				if setting.FromEnvironment {
+					@adminTag(adminToneInfo) {
+						{ i18n.T(ctx, "admin.configuration.source.environment") }
+					}
+				} else {
+					@adminTag(adminToneNeutral) {
+						{ i18n.T(ctx, "admin.configuration.source.default") }
+					}
+				}
+			}
+		</div>
+	</div>
+}

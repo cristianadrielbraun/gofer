@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/httpguard"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -187,5 +189,26 @@ func TestConfigurationShowsValuesInEffectAndHidesSecrets(t *testing.T) {
 				t.Errorf("%s = %+v, want unused outside managed mode", setting.Name, setting)
 			}
 		}
+	}
+}
+
+// TestConfigurationSettingsAreDescribed keeps the page from showing a bare
+// key: every setting has a description, and every group and value word a
+// name.
+func TestConfigurationSettingsAreDescribed(t *testing.T) {
+	ctx := context.Background()
+	described := func(key string) {
+		if got := i18n.T(ctx, key); got == key || got == "" {
+			t.Errorf("%s has no English text", key)
+		}
+	}
+	for _, setting := range configurationSettings(configurationInputs{http: &httpguard.Config{}}) {
+		described("admin.configuration.setting." + setting.Name)
+	}
+	for _, group := range models.ConfigGroups {
+		described("admin.configuration.group." + group)
+	}
+	for _, word := range []string{models.ConfigValueSet, models.ConfigValueNotSet, models.ConfigValueOn, models.ConfigValueOff, models.ConfigValueAnyNetwork, models.ConfigValueBuiltIn, models.ConfigValueGenerated, models.ConfigValueNone, models.ConfigValueUnused} {
+		described("admin.configuration.value." + word)
 	}
 }
