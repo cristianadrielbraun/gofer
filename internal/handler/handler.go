@@ -741,6 +741,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/messages/{id}/prefetch-body", h.handlePrefetchBody)
 	mux.HandleFunc("POST /api/messages/{id}/download-full", h.handleDownloadFullBody)
 	mux.HandleFunc("GET /api/messages/{id}/source", h.handleMessageSource)
+	mux.HandleFunc("GET /api/messages/{id}/pgp", h.handleMessagePGP)
 	mux.HandleFunc("GET /api/compose/source", h.handleComposeSource)
 	mux.HandleFunc("GET /compose/pane", h.handleComposePane)
 	mux.HandleFunc("POST /compose", h.handleCompose)

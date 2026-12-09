@@ -5045,6 +5045,7 @@
   "mail.view.empty_title": "Selecione um e-mail",
   "mail.view.loading": "Carregando mensagem",
   "mail.view.loading_body": "Carregando o corpo do e-mail",
+  "mail.view.mailvelope_failed": "Não foi possível abrir esta mensagem no Mailvelope, então ela aparece como foi recebida.",
   "mail.view.table": "Tabela",
   "mail.view.table_label": "Visualização em tabela",
   "nav.open": "Abrir navegação",
