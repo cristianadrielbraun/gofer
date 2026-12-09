@@ -4,8 +4,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/admin"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 // A reveal is a secret a change made, such as a new API token, waiting to be
@@ -75,4 +79,41 @@ func (h *Handler) takeAdminReveal(w http.ResponseWriter, r *http.Request, sessio
 		return nil, false
 	}
 	return reveal.value, true
+}
+
+// adminResultReveal is a new invitation or reset token waiting to open on
+// the page its change came from, and only there.
+type adminResultReveal struct {
+	path       string
+	invitation *views.AdminUserInvitationData
+	reset      *views.AdminUserCredentialResetData
+}
+
+// revealAdminResult sends the browser to target, where the invitation or
+// reset token opens once.
+func (h *Handler) revealAdminResult(w http.ResponseWriter, r *http.Request, sessionID, target string, invitation *views.AdminUserInvitationData, reset *views.AdminUserCredentialResetData) {
+	path, _, _ := strings.Cut(target, "?")
+	h.setAdminReveal(w, sessionID, adminResultReveal{path: path, invitation: invitation, reset: reset})
+	redirectAdmin(w, r, target)
+}
+
+// takeAdminResult returns the invitation or reset token waiting for this
+// page, if there is one.
+func (h *Handler) takeAdminResult(w http.ResponseWriter, r *http.Request) (adminResultReveal, bool) {
+	if r.Method != http.MethodGet || r.Header.Get("HX-Request") == "true" {
+		return adminResultReveal{}, false
+	}
+	actor, ok := admin.ActorFromContext(r.Context())
+	if !ok {
+		return adminResultReveal{}, false
+	}
+	value, ok := h.takeAdminReveal(w, r, actor.SessionID)
+	if !ok {
+		return adminResultReveal{}, false
+	}
+	result, ok := value.(adminResultReveal)
+	if !ok || result.path != r.URL.Path {
+		return adminResultReveal{}, false
+	}
+	return result, true
 }

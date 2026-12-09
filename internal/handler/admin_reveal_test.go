@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -55,4 +56,23 @@ func TestAdminRevealShowsOnceToItsOwnSession(t *testing.T) {
 	if _, ok := take(keepFor(""), ""); ok {
 		t.Fatal("reveal shown without a session")
 	}
+}
+
+// postAdminResult sends a change that shows a one-time result, such as an
+// invitation, and follows its redirect to the page that shows it, as a
+// browser does. Without a redirect and a result waiting, it returns the
+// change's own answer.
+func postAdminResult(t *testing.T, stack http.Handler, path string, values url.Values, sessionCookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	posted := postSecuritySettings(t, stack, path, values, sessionCookie)
+	var reveal *http.Cookie
+	for _, cookie := range posted.Result().Cookies() {
+		if cookie.Name == adminRevealCookie && cookie.MaxAge > 0 {
+			reveal = cookie
+		}
+	}
+	if posted.Code != http.StatusSeeOther || reveal == nil {
+		return posted
+	}
+	return getSecuritySettingsPath(t, stack, posted.Header().Get("Location"), sessionCookie, reveal)
 }

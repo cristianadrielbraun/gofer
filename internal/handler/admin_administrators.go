@@ -29,7 +29,8 @@ type adminAdministratorsExtras struct {
 }
 
 func (h *Handler) handleAdminAdministrators(w http.ResponseWriter, r *http.Request) {
-	h.renderAdminAdministrators(w, r, adminAdministratorsExtras{})
+	result, _ := h.takeAdminResult(w, r)
+	h.renderAdminAdministrators(w, r, adminAdministratorsExtras{result: result.invitation, credentialReset: result.reset})
 }
 
 // renderAdminAdministrators draws the Administrators page: every

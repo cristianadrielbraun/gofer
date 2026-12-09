@@ -247,7 +247,8 @@ func (h *Handler) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, destination, http.StatusFound)
 		return
 	}
-	h.renderAdminUsersPage(w, r, http.StatusOK, adminUsersQueryFrom(r.URL.Query()), views.AdminUserInvitationFormData{}, nil, nil, "")
+	result, _ := h.takeAdminResult(w, r)
+	h.renderAdminUsersPage(w, r, http.StatusOK, adminUsersQueryFrom(r.URL.Query()), views.AdminUserInvitationFormData{}, result.invitation, result.reset, "")
 }
 
 // adminUsersOldDialogAddress is the new address for /admin/users?reset_user=
@@ -439,12 +440,23 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 		return
 	}
 	// An administrator joins the Administrators page, where the invitation
-	// shows.
+	// shows; anyone else, the list it was made from.
+	target := adminUsersPath
 	if form.Administrator {
-		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, result: h.adminInvitationResult(invitation, false)})
-		return
+		target = views.AdminAdministratorsPath
+	} else if list := adminUsersListFrom(r.PostFormValue("list")); strings.HasPrefix(list, adminUsersPath+"?") {
+		target = list
 	}
-	h.renderAdminUsers(w, r, http.StatusCreated, views.AdminUserInvitationFormData{}, h.adminInvitationResult(invitation, false), "")
+	h.revealAdminResult(w, r, actor.SessionID, target, h.adminInvitationResult(invitation, false), nil)
+}
+
+// adminResultTarget is where a change made from list shows its result: the
+// list or person's page it came from, or the Users list.
+func adminResultTarget(list string) string {
+	if target := adminUsersListFrom(list); target != "" {
+		return target
+	}
+	return adminUsersPath
 }
 
 func (h *Handler) handleRevokeAdminUserInvitation(w http.ResponseWriter, r *http.Request) {
@@ -469,17 +481,9 @@ func (h *Handler) handleRotateAdminUserInvitation(w http.ResponseWriter, r *http
 		h.adminUserChangeFailed(w, r, err, adminUserRotateChange, views.AdminUserInvitationFormData{})
 		return
 	}
-	result := h.adminInvitationResult(invitation, true)
-	if adminUsersListFrom(r.PostFormValue("list")) == views.AdminAdministratorsPath {
-		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, result: result})
-		return
-	}
-	// Made from the person's page, the new invitation shows there.
-	if userID, tab, list, ok := adminUserPageFrom(r.PostFormValue("list")); ok {
-		h.renderAdminUserPage(w, r, userID, tab, list, adminUserPageExtras{status: http.StatusCreated, invitation: result})
-		return
-	}
-	h.renderAdminUsers(w, r, http.StatusCreated, views.AdminUserInvitationFormData{}, result, "")
+	// The new invitation shows where it was asked for: the Administrators
+	// page, the person's page, or the list.
+	h.revealAdminResult(w, r, actor.SessionID, adminResultTarget(r.PostFormValue("list")), h.adminInvitationResult(invitation, true), nil)
 }
 
 // adminInvitationResult shows a new invitation once, with where to use it.
@@ -643,16 +647,9 @@ func (h *Handler) handleIssueAdminUserCredentialReset(w http.ResponseWriter, r *
 		Token:         token.Token, ExpiresAt: token.ExpiresAt,
 		Ways: h.adminResetWays(r.Context(), target.ID),
 	}
-	// Issued from the person's page, the token shows there.
-	if userID, tab, list, ok := adminUserPageFrom(r.PostFormValue("list")); ok {
-		h.renderAdminUserPage(w, r, userID, tab, list, adminUserPageExtras{status: http.StatusCreated, credentialReset: result})
-		return
-	}
-	if adminUsersListFrom(r.PostFormValue("list")) == views.AdminAdministratorsPath {
-		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, credentialReset: result})
-		return
-	}
-	h.renderAdminUsersWithCredentialReset(w, r, http.StatusCreated, result, "")
+	// The token shows where it was asked for: the person's page, the
+	// Administrators page, or the list.
+	h.revealAdminResult(w, r, actor.SessionID, adminResultTarget(r.PostFormValue("list")), nil, result)
 }
 
 func (h *Handler) handleDeleteAdminUser(w http.ResponseWriter, r *http.Request) {
@@ -760,10 +757,6 @@ func redirectAdmin(w http.ResponseWriter, r *http.Request, location string) {
 
 func (h *Handler) renderAdminUsers(w http.ResponseWriter, r *http.Request, status int, form views.AdminUserInvitationFormData, invitation *views.AdminUserInvitationData, pageError string) {
 	h.renderAdminUsersPage(w, r, status, views.AdminUsersQuery{}, form, invitation, nil, pageError)
-}
-
-func (h *Handler) renderAdminUsersWithCredentialReset(w http.ResponseWriter, r *http.Request, status int, reset *views.AdminUserCredentialResetData, pageError string) {
-	h.renderAdminUsersPage(w, r, status, views.AdminUsersQuery{}, views.AdminUserInvitationFormData{}, nil, reset, pageError)
 }
 
 func (h *Handler) renderAdminUsersPage(w http.ResponseWriter, r *http.Request, status int, query views.AdminUsersQuery, form views.AdminUserInvitationFormData, invitation *views.AdminUserInvitationData, reset *views.AdminUserCredentialResetData, pageError string) {

@@ -110,7 +110,8 @@ func (h *Handler) handleAdminUserPage(tab string) http.HandlerFunc {
 		if strings.HasPrefix(list, adminUsersPath+"/") {
 			list = ""
 		}
-		h.renderAdminUserPage(w, r, r.PathValue("userID"), tab, list, adminUserPageExtras{})
+		result, _ := h.takeAdminResult(w, r)
+		h.renderAdminUserPage(w, r, r.PathValue("userID"), tab, list, adminUserPageExtras{invitation: result.invitation, credentialReset: result.reset})
 	}
 }
 
