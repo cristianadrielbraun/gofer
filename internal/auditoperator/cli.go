@@ -20,6 +20,9 @@ const usage = `Usage:
   gofer admin audit verify
   gofer admin audit export [--format csv|jsonl] [--since <time>] [--until <time>] [--action <action, or kind followed by a dot>]
 
+"gofer admin users" and "gofer admin groups" manage people and groups
+through the admin API instead; "gofer admin users --help" says how.
+
 Times are RFC 3339, such as 2026-11-01T00:00:00Z. Both commands read the
 database Gofer uses (GOFER_DB_PATH) and need its secret key
 (GOFER_SECRET_KEY, or secret.key next to the database) to check the chain.
