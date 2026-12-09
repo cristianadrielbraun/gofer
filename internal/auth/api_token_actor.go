@@ -31,6 +31,13 @@ func apiTokenFrom(ctx context.Context) string {
 	return tokenID
 }
 
+// hasSessionOrToken reports whether a change says how it was asked for:
+// from a console session, which may need a recent verification, or with an
+// API token. Changes to people refuse one with neither before they start.
+func hasSessionOrToken(ctx context.Context, actorSessionID string) bool {
+	return actorSessionID != "" || apiTokenFrom(ctx) != ""
+}
+
 // requireAPIToken checks, in tx, that the token tokenID still lets the
 // service account serviceAccountID act: not revoked or expired, and the
 // account still active. Otherwise it's ErrAPITokenInvalid.

@@ -180,8 +180,8 @@ func TestAdminAPIListsAndShowsPeople(t *testing.T) {
 	if message := body["error"].(map[string]any)["message"]; message != i18n.Translate(i18n.Locale("es"), "admin.api.error.invalid") {
 		t.Fatalf("Spanish refusal = %v", body)
 	}
-	if response, body := apiCall(t, stack, http.MethodPost, "/users", token); response.Code != http.StatusMethodNotAllowed || response.Header().Get("Allow") != "GET" || apiErrorCode(body) != "method_not_allowed" {
-		t.Fatalf("POST /users = %d %v %v", response.Code, response.Header(), body)
+	if response, body := apiCall(t, stack, http.MethodDelete, "/users", token); response.Code != http.StatusMethodNotAllowed || response.Header().Get("Allow") != "GET, POST" || apiErrorCode(body) != "method_not_allowed" {
+		t.Fatalf("DELETE /users = %d %v %v", response.Code, response.Header(), body)
 	}
 	if response, body := apiCall(t, stack, http.MethodGet, "/groups-of-nothing", token); response.Code != http.StatusNotFound || apiErrorCode(body) != "not_found" {
 		t.Fatalf("unknown address = %d %v", response.Code, body)
@@ -365,6 +365,17 @@ func TestAdminAPIMatchesItsDescription(t *testing.T) {
 	if err := json.Unmarshal(schemas["Error"], &errorSchema); err != nil || len(errorSchema.Properties.Error.Properties.Code.Enum) == 0 {
 		t.Fatalf("Error schema = %s, %v", schemas["Error"], err)
 	}
+	codes := errorSchema.Properties.Error.Properties.Code.Enum
+	for _, code := range []string{"follow_up_failed", "try_later", "unauthorized", "method_not_allowed", "rate_limited", "internal"} {
+		if !slices.Contains(codes, code) {
+			t.Errorf("refusal %q isn't described", code)
+		}
+	}
+	for code := range adminAPIRefusals {
+		if !slices.Contains(codes, string(code)) {
+			t.Errorf("refusal %q isn't described", code)
+		}
+	}
 	for _, code := range errorSchema.Properties.Error.Properties.Code.Enum {
 		key := "admin.api.error." + code
 		if message := i18n.Translate(i18n.English, key); message == key || message == "" {
@@ -378,9 +389,12 @@ func TestAdminAPIMatchesItsDescription(t *testing.T) {
 	_, token := apiServiceAccount(t, manager, sessionCookie, "hr-sync", authz.RoleAuditor)
 	_, list := apiCall(t, stack, http.MethodGet, "/users", token)
 	_, one := apiCall(t, stack, http.MethodGet, "/users/alex.rowe", token)
+	_, changer := apiServiceAccount(t, manager, sessionCookie, "desk", authz.RoleUserAdmin)
+	_, changed := apiSend(t, stack, http.MethodPost, "/users/alex.rowe/disable", changer, "")
 	for name, got := range map[string]map[string]any{
 		"User":       list["data"].([]any)[0].(map[string]any),
 		"UserDetail": one["data"].(map[string]any),
+		"Changed":    changed,
 	} {
 		schema := doc.Comps.Schemas[name]
 		var keys, described []string
@@ -394,6 +408,11 @@ func TestAdminAPIMatchesItsDescription(t *testing.T) {
 		sort.Strings(described)
 		required := slices.Clone(schema.Required)
 		sort.Strings(required)
+		// A person's fields are always there; a change's sessions_ended
+		// only when the change ends sessions.
+		if name == "Changed" {
+			required = described
+		}
 		if !slices.Equal(keys, described) || !slices.Equal(required, described) {
 			t.Errorf("%s: answered %v, described %v, required %v", name, keys, described, required)
 		}

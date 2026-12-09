@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -662,32 +663,69 @@ func (h *Handler) handleDeleteAdminUser(w http.ResponseWriter, r *http.Request) 
 		h.renderAdminUsers(w, r, http.StatusBadRequest, views.AdminUserInvitationFormData{}, nil, i18n.T(r.Context(), "auth.admin.users.delete_request_invalid"))
 		return
 	}
+	started, err := h.startUserDeletion(ctx, actor, r.PathValue("userID"), r.PostFormValue("confirmation"))
+	switch {
+	case errors.Is(err, errUserDeletionUnavailable):
+		http.Error(w, i18n.T(r.Context(), "server.error.user_deletion_runtime_unavailable_retry_later"), http.StatusServiceUnavailable)
+	case errors.Is(err, errUserDeletionStopped):
+		http.Error(w, i18n.T(r.Context(), "auth.admin.users.delete_stopped"), http.StatusServiceUnavailable)
+	case err != nil:
+		h.adminUserChangeFailed(w, r, err, adminUserDeleteChange, views.AdminUserInvitationFormData{})
+	case started == userDeletionQueued:
+		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_pending"))
+	case started == userDeletionResumed:
+		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_resumed"))
+	default:
+		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_started"))
+	}
+}
+
+// userDeletionStart is how a deletion got under way.
+type userDeletionStart int
+
+const (
+	userDeletionStarted userDeletionStart = iota
+	// userDeletionResumed: the person was already being deleted, and it
+	// starts again where it stopped.
+	userDeletionResumed
+	// userDeletionQueued: another deletion is running; this one waits.
+	userDeletionQueued
+)
+
+var (
+	// errUserDeletionUnavailable: Gofer can't remove anyone's data right
+	// now, so nothing was changed.
+	errUserDeletionUnavailable = errors.New("user deletion runtime unavailable")
+	// errUserDeletionStopped: the person is marked for deletion, but
+	// removing their data couldn't be started.
+	errUserDeletionStopped = errors.New("user deletion could not start")
+)
+
+// startUserDeletion marks a disabled person for deletion, confirmed by
+// typing their username, and starts removing their mail and data beside
+// the running mail. The console and the admin API both delete this way.
+func (h *Handler) startUserDeletion(ctx context.Context, actor admin.Actor, userID, confirmation string) (userDeletionStart, error) {
 	var owned *userRemovalWorker
 	if h.ownedMailbox != nil {
 		owned = h.removalWorker()
 		if owned == nil || owned.ctx.Err() != nil {
-			http.Error(w, i18n.T(r.Context(), "server.error.user_deletion_runtime_unavailable_retry_later"), http.StatusServiceUnavailable)
-			return
+			return 0, errUserDeletionUnavailable
 		}
 	}
-	result, err := h.adminService().PrepareDeletion(ctx, actor, r.PathValue("userID"), r.PostFormValue("confirmation"))
+	result, err := h.adminService().PrepareDeletion(ctx, actor, userID, confirmation)
 	if err != nil {
-		h.adminUserChangeFailed(w, r, err, adminUserDeleteChange, views.AdminUserInvitationFormData{})
-		return
+		return 0, err
 	}
 	if owned != nil {
 		owned.h.userIMAP.StopUser(result.TargetUserID)
 		err := owned.enqueue(userRemovalJob{owner: result.TargetUserID, actorSession: actor.SessionID})
 		if errors.Is(err, errUserRemovalBusy) {
-			h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_pending"))
-			return
+			return userDeletionQueued, nil
 		}
 		if err != nil {
-			http.Error(w, i18n.T(r.Context(), "auth.admin.users.delete_stopped"), http.StatusServiceUnavailable)
-			return
+			return 0, fmt.Errorf("%w: %v", errUserDeletionStopped, err)
 		}
-		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_started"))
-		return
+		return userDeletionStarted, nil
 	}
 	for _, accountID := range result.AccountIDs {
 		h.closeBodyClient(accountID)
@@ -705,10 +743,9 @@ func (h *Handler) handleDeleteAdminUser(w http.ResponseWriter, r *http.Request) 
 	}(result.TargetUserID, actor.SessionID)
 
 	if result.Resumed {
-		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_resumed"))
-		return
+		return userDeletionResumed, nil
 	}
-	h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_started"))
+	return userDeletionStarted, nil
 }
 
 // redirectAdminUsers returns to the Users page, which shows notice as a

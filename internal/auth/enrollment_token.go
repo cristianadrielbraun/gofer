@@ -119,7 +119,7 @@ func (m *Manager) issueEnrollmentToken(ctx context.Context, options IssueEnrollm
 	if createdBy == "" {
 		return nil, ErrAdministratorRequired
 	}
-	if actorSessionID == "" {
+	if !hasSessionOrToken(ctx, actorSessionID) {
 		return nil, ErrRecentStepUpRequired
 	}
 	if !options.Purpose.Valid() {
@@ -215,7 +215,7 @@ func (m *Manager) issueEnrollmentToken(ctx context.Context, options IssueEnrollm
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, createdBy, userID, actorSessionID, AuthEventEnrollmentIssued,
+			eventID, now, createdBy, userID, nullableIdentifier(actorSessionID), AuthEventEnrollmentIssued,
 			AuthEventReasonAdministratorAction, metadata,
 		); err != nil {
 			return fmt.Errorf("record enrollment token issuance: %w", err)
@@ -325,7 +325,7 @@ func (m *Manager) RevokeEnrollmentToken(ctx context.Context, actorID, actorSessi
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, actorID, userID, actorSessionID, AuthEventEnrollmentRevoked,
+			eventID, now, actorID, userID, nullableIdentifier(actorSessionID), AuthEventEnrollmentRevoked,
 			AuthEventReasonAdministratorAction, metadata,
 		); err != nil {
 			return fmt.Errorf("record enrollment token revocation: %w", err)

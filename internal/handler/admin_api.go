@@ -1,13 +1,16 @@
 package handler
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"math"
+	"mime"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -53,6 +56,14 @@ func (h *Handler) adminAPIRoutes() []adminAPIRoute {
 	return []adminAPIRoute{
 		{http.MethodGet, "/users", authz.UsersRead, h.handleAPIUsers},
 		{http.MethodGet, "/users/{id}", authz.UsersRead, h.handleAPIUser},
+		{http.MethodPost, "/users", authz.UsersInvite, h.handleAPIInviteUser},
+		{http.MethodDelete, "/users/{id}", authz.UsersDelete, h.handleAPIDeleteUser},
+		{http.MethodPost, "/users/{id}/disable", authz.UsersAccess, h.handleAPIDisableUser},
+		{http.MethodPost, "/users/{id}/enable", authz.UsersAccess, h.handleAPIEnableUser},
+		{http.MethodPost, "/users/{id}/sign-out", authz.UsersAccess, h.handleAPISignOutUser},
+		{http.MethodPost, "/users/{id}/reset-token", authz.UsersCredentials, h.handleAPIResetToken},
+		{http.MethodPost, "/users/{id}/require-password-change", authz.UsersCredentials, h.handleAPIRequirePasswordChange},
+		{http.MethodPut, "/users/{id}/two-step", authz.UsersMFAPolicy, h.handleAPISetTwoStep},
 	}
 }
 
@@ -197,9 +208,14 @@ type adminAPIErrorBody struct {
 // writeAdminAPIError refuses a request with code, said in the language the
 // request asks for, and what's wrong with each field, if any.
 func writeAdminAPIError(w http.ResponseWriter, r *http.Request, status int, code string, fields map[string]string) {
-	locale := i18n.FromRequest(r)
+	writeAdminAPIErrorSaying(w, r, status, code, "admin.api.error."+code, fields)
+}
+
+// writeAdminAPIErrorSaying is writeAdminAPIError with the message under
+// key instead of the code's own.
+func writeAdminAPIErrorSaying(w http.ResponseWriter, r *http.Request, status int, code, key string, fields map[string]string) {
 	body := adminAPIError{Error: adminAPIErrorBody{
-		Code: code, Message: i18n.Translate(locale, "admin.api.error."+code),
+		Code: code, Message: i18n.Translate(i18n.FromRequest(r), key),
 		Fields: fields, RequestID: w.Header().Get(adminAPIRequestIDHeader),
 	}}
 	writeAdminAPIJSON(w, status, body)
@@ -215,19 +231,80 @@ func adminAPIInternal(w http.ResponseWriter, r *http.Request, doing string, err 
 	writeAdminAPIError(w, r, http.StatusInternalServerError, "internal", nil)
 }
 
+// adminAPIRefusals are the refusals the API passes on from the admin
+// services, with their status. Any other code is an internal error: a
+// token never needs a recent verification, for one.
+var adminAPIRefusals = map[admin.Code]int{
+	admin.CodeForbidden:          http.StatusForbidden,
+	admin.CodeNotFound:           http.StatusNotFound,
+	admin.CodeInvalid:            http.StatusBadRequest,
+	admin.CodeConfirmation:       http.StatusBadRequest,
+	admin.CodeUnavailable:        http.StatusConflict,
+	admin.CodeLastAdministrator:  http.StatusConflict,
+	admin.CodeNeedsAuthenticator: http.StatusConflict,
+	admin.CodeSignInMethods:      http.StatusConflict,
+	admin.CodePolicyImpact:       http.StatusConflict,
+}
+
+// adminAPIChange is one kind of request, for its refusals: what it was
+// doing, for the log, and the message key for a refusal that says more
+// than its code's own message.
+type adminAPIChange struct {
+	doing    string
+	messages map[admin.Code]string
+}
+
 // writeAdminAPIRefusal answers a request a service refused, by the
 // refusal's code.
-func writeAdminAPIRefusal(w http.ResponseWriter, r *http.Request, doing string, err error) {
-	switch code := admin.CodeOf(err); code {
-	case admin.CodeForbidden:
-		writeAdminAPIError(w, r, http.StatusForbidden, string(code), nil)
-	case admin.CodeNotFound, admin.CodeUnavailable:
-		writeAdminAPIError(w, r, http.StatusNotFound, string(admin.CodeNotFound), nil)
-	case admin.CodeInvalid:
-		writeAdminAPIError(w, r, http.StatusBadRequest, string(code), nil)
-	default:
-		adminAPIInternal(w, r, doing, err)
+func writeAdminAPIRefusal(w http.ResponseWriter, r *http.Request, change adminAPIChange, err error) {
+	code := admin.CodeOf(err)
+	status, ok := adminAPIRefusals[code]
+	if !ok {
+		adminAPIInternal(w, r, change.doing, err)
+		return
 	}
+	key := "admin.api.error." + string(code)
+	if message, ok := change.messages[code]; ok {
+		key = message
+	}
+	writeAdminAPIErrorSaying(w, r, status, string(code), key, nil)
+}
+
+// adminAPIMaxBody is the most a request body may hold.
+const adminAPIMaxBody = 64 << 10
+
+// readAdminAPIBody reads a JSON request body into into, refusing anything
+// else: another content type, fields it doesn't know, or more than one
+// value. An empty body leaves into as it was, when empty is allowed.
+func readAdminAPIBody(w http.ResponseWriter, r *http.Request, into any, emptyAllowed bool) bool {
+	refuse := func() bool {
+		writeAdminAPIError(w, r, http.StatusBadRequest, string(admin.CodeInvalid), map[string]string{
+			"body": i18n.Translate(i18n.FromRequest(r), "admin.api.field.body"),
+		})
+		return false
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, adminAPIMaxBody))
+	if err != nil {
+		return refuse()
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		if emptyAllowed {
+			return true
+		}
+		return refuse()
+	}
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
+		return refuse()
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(into); err != nil {
+		return refuse()
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return refuse()
+	}
+	return true
 }
 
 func writeAdminAPIJSON(w http.ResponseWriter, status int, body any) {

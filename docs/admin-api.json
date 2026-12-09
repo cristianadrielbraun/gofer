@@ -3,7 +3,7 @@
   "info": {
     "title": "Gofer admin API",
     "version": "1",
-    "description": "Manage a Gofer server from scripts. Every request signs in with a service account's token, made on the admin console's Service accounts page, and acts with that service account's role: it sees and changes only what the role and its groups allow, and Activity records each change under the service account's name.\n\nEach token may make 600 requests a minute; past that, the answer is 429 with Retry-After. Every answer carries an X-Request-ID header, the one the request sent when it sent one; refusals repeat it in their body, and Gofer's log uses it."
+    "description": "Manage a Gofer server from scripts. Every request signs in with a service account's token, made on the admin console's Service accounts page, and acts with that service account's role: it sees and changes only what the role and its groups allow, and Activity records each change under the service account's name.\n\nChanges take a JSON body when they take anything. Each token may make 600 requests a minute; past that, the answer is 429 with Retry-After. Every answer carries an X-Request-ID header, the one the request sent when it sent one; refusals repeat it in their body, and Gofer's log uses it."
   },
   "servers": [
     {
@@ -134,6 +134,88 @@
             "$ref": "#/components/responses/RateLimited"
           }
         }
+      },
+      "post": {
+        "operationId": "inviteUser",
+        "summary": "Invite someone to use Gofer for mail",
+        "description": "Creates a pending person and the invitation they join with. Give them the link; they choose how to sign in when they use it.",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "The invited person, and their invitation.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The person's address in this API."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "invitation"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/UserDetail"
+                    },
+                    "invitation": {
+                      "$ref": "#/components/schemas/Link"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "username": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "group": {
+                    "type": "string",
+                    "description": "The ID of a group to put them in. A service account limited to some groups must name one of them."
+                  }
+                }
+              },
+              "example": {
+                "username": "blake.hart",
+                "name": "Blake Hart",
+                "group": "g-crew"
+              }
+            }
+          }
+        }
       }
     },
     "/users/{id}": {
@@ -142,12 +224,7 @@
         "summary": "One person, with how they sign in",
         "parameters": [
           {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/id"
           }
         ],
         "responses": {
@@ -212,7 +289,57 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "description": "Nobody with this ID, or nobody the service account can see.",
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteUser",
+        "summary": "Delete a disabled person",
+        "description": "Deletes the person and their mail and data from Gofer, for good. They must be disabled first. Removing their data carries on after the answer.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "required": true,
+            "description": "The person's username, to say you mean it.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The deletion is under way: started, resumed (it had stopped part-way), or queued behind another.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deletion"
+                  ],
+                  "properties": {
+                    "deletion": {
+                      "type": "string",
+                      "enum": [
+                        "started",
+                        "resumed",
+                        "queued"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "confirm isn't the person's username (confirmation).",
             "content": {
               "application/json": {
                 "schema": {
@@ -221,8 +348,385 @@
               }
             }
           },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "503": {
+            "description": "Gofer can't start a deletion right now; nothing changed. Try again after Retry-After.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/users/{id}/disable": {
+      "post": {
+        "operationId": "disableUser",
+        "summary": "Disable someone",
+        "description": "Signs them out and stops their mail. They can't sign in until they're enabled again.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "503": {
+            "description": "The change was saved, but Gofer couldn't finish applying it (follow_up_failed). Send the same request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}/enable": {
+      "post": {
+        "operationId": "enableUser",
+        "summary": "Enable someone again",
+        "description": "Lets a disabled person sign in again and starts their mail.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "503": {
+            "description": "The change was saved, but Gofer couldn't finish applying it (follow_up_failed). Send the same request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}/sign-out": {
+      "post": {
+        "operationId": "signOutUser",
+        "summary": "Sign someone out everywhere",
+        "description": "Ends every session they have. They can sign in again straight away.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person now; changed is false when they had no sessions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}/reset-token": {
+      "post": {
+        "operationId": "issueResetToken",
+        "summary": "Give someone a way back in",
+        "description": "Issues a one-time reset link for someone who uses Gofer for mail. It changes nothing until they use it.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The reset link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "reset"
+                  ],
+                  "properties": {
+                    "reset": {
+                      "$ref": "#/components/schemas/Link"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}/require-password-change": {
+      "post": {
+        "operationId": "requirePasswordChange",
+        "summary": "Make someone choose a new password",
+        "description": "Signs them out, and they choose a new password the next time they sign in.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}/two-step": {
+      "put": {
+        "operationId": "setTwoStep",
+        "summary": "Require two-step sign-in of someone, or stop requiring it",
+        "description": "Their groups' policies may still require it when this doesn't.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "required"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "passkey_counts": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "A passkey on its own meets the requirement; otherwise it takes an authenticator app."
+                  }
+                }
+              },
+              "example": {
+                "required": true,
+                "passkey_counts": true
+              }
+            }
           }
         }
       }
@@ -252,6 +756,14 @@
         "name": "cursor",
         "in": "query",
         "description": "next_cursor from the previous page.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
         "schema": {
           "type": "string"
         }
@@ -295,6 +807,36 @@
             }
           }
         }
+      },
+      "NotFound": {
+        "description": "Nobody with this ID, or nobody the service account can see.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "The body or a parameter isn't right; fields says which.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "The person can't take this change as they are now (unavailable), or it would leave no Super administrator (last_administrator), needs an authenticator app first (needs_authenticator), or affects more than this person and must be made in the console (sign_in_methods, policy_impact).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -321,6 +863,14 @@
                   "method_not_allowed",
                   "rate_limited",
                   "invalid",
+                  "confirmation",
+                  "unavailable",
+                  "last_administrator",
+                  "needs_authenticator",
+                  "sign_in_methods",
+                  "policy_impact",
+                  "follow_up_failed",
+                  "try_later",
                   "internal"
                 ]
               },
@@ -684,6 +1234,49 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "Link": {
+        "type": "object",
+        "required": [
+          "url",
+          "token",
+          "expires_at"
+        ],
+        "additionalProperties": false,
+        "description": "A one-time link: the person opens url and enters token. It's shown only in this answer.",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Changed": {
+        "type": "object",
+        "required": [
+          "data",
+          "changed"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/UserDetail"
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "False when the person already was this way."
+          },
+          "sessions_ended": {
+            "type": "integer",
+            "description": "How many of their sessions the change ended."
           }
         }
       }

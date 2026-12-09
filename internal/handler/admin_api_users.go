@@ -108,7 +108,7 @@ func (h *Handler) handleAPIUsers(w http.ResponseWriter, r *http.Request, actor a
 	}
 	people, err := h.adminService().People(r.Context(), actor, query)
 	if err != nil {
-		writeAdminAPIRefusal(w, r, "list people", err)
+		writeAdminAPIRefusal(w, r, adminAPIChange{doing: "list people"}, err)
 		return
 	}
 	list := adminAPIList[adminAPIUser]{Data: make([]adminAPIUser, 0, len(people.Users)), Matching: people.Matching}
@@ -126,9 +126,13 @@ func (h *Handler) handleAPIUsers(w http.ResponseWriter, r *http.Request, actor a
 func (h *Handler) handleAPIUser(w http.ResponseWriter, r *http.Request, actor admin.Actor) {
 	person, err := h.adminService().Person(r.Context(), actor, r.PathValue("id"))
 	if err != nil {
-		writeAdminAPIRefusal(w, r, "read a person", err)
+		writeAdminAPIRefusal(w, r, adminAPIChange{doing: "read a person"}, err)
 		return
 	}
+	writeAdminAPIJSON(w, http.StatusOK, map[string]any{"data": adminAPIUserDetailFrom(person)})
+}
+
+func adminAPIUserDetailFrom(person *auth.AdministratorUserDetail) adminAPIUserDetail {
 	detail := adminAPIUserDetail{
 		adminAPIUser: adminAPIUserFrom(person.AdministratorUserSummary),
 		DisabledAt:   person.DisabledAt, Passkeys: person.Passkeys, AuthenticatorApp: person.AuthenticatorAppSince != nil,
@@ -140,5 +144,5 @@ func (h *Handler) handleAPIUser(w http.ResponseWriter, r *http.Request, actor ad
 			Provider: identity.Provider, Email: identity.Email, LinkedAt: identity.LinkedAt, LastUsedAt: identity.LastUsedAt,
 		})
 	}
-	writeAdminAPIJSON(w, http.StatusOK, map[string]any{"data": detail})
+	return detail
 }
