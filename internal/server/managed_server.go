@@ -23,6 +23,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/notifications"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/store"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -37,6 +38,9 @@ type managedApplication struct {
 	mailbox       *handler.Handler
 	notifications *notifications.Service
 	httpConfig    *httpguard.Config
+	// configuration is what System → Configuration shows, completed by
+	// RunManaged with the settings it read itself.
+	configuration configurationInputs
 	handler       http.Handler
 	setupNotice   bytes.Buffer
 	cancel        context.CancelFunc
@@ -169,6 +173,15 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 	}
 	if err := app.imap.Start(syncOptions); err != nil {
 		return nil, err
+	}
+	if maxOpen == 0 {
+		maxOpen = storage.DefaultMaxOpenUserStores
+	}
+	avatarProviders, _ := handler.AvatarProvidersFromEnv()
+	app.configuration = configurationInputs{
+		managed: true, databasePath: s.layout.CentralPath, http: app.httpConfig, auth: authConfig, mailbox: mailConfig,
+		capacity: app.imap.Capacity(), maxOpenStores: maxOpen, vapidPublicKey: publicKey, vapidSubject: subject,
+		avatarProviders: avatarProviders,
 	}
 	if err := app.mailbox.StartUserMailRetention(ctx, handler.UserMailRetentionOptions{}); err != nil {
 		return nil, err
@@ -327,6 +340,8 @@ func RunManaged(ctx context.Context, stdout, stderr io.Writer) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, app.Close()) }()
+	app.configuration.shutdown, app.configuration.diagnostics = shutdownTimeout, diagnostics
+	app.mailbox.SetConfiguration(configurationSettings(app.configuration))
 	defer startControlSocket(app.storage.central.Path(), app.storage.central)()
 	listener, err := net.Listen("tcp", app.httpConfig.ListenAddr)
 	if err != nil {

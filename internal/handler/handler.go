@@ -87,6 +87,9 @@ type Handler struct {
 	mailboxAuth         *mailauth.Service
 	// network is how Gofer is reached, for the console's Network page.
 	network *httpguard.Config
+	// configuration is the environment as Gofer read it at start, for
+	// System → Configuration.
+	configuration []models.ConfigSetting
 	// storageLocation is where Gofer keeps its data, for the System health
 	// page.
 	storageLocation            StorageLocation
@@ -321,6 +324,12 @@ func (h *Handler) SetTestPushSender(send func(ctx context.Context, userID, endpo
 // Gofer started with, for its Network page.
 func (h *Handler) SetNetworkConfig(config *httpguard.Config) {
 	h.network = config
+}
+
+// SetConfiguration gives the console every environment setting with the
+// value Gofer started with, for System → Configuration.
+func (h *Handler) SetConfiguration(settings []models.ConfigSetting) {
+	h.configuration = settings
 }
 
 // StorageLocation is where Gofer keeps its data: the system database,
