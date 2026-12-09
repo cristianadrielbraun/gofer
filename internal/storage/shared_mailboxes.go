@@ -645,8 +645,11 @@ func (db *DB) SharedMailboxesCheckedAt(ctx context.Context, accountID string) (t
 
 // SentFolderFor returns the folder a message sent from address is kept in:
 // the Sent folder of the account's shared mailbox at that address while the
-// mailbox is shared with the account, so that the mailbox's other members
-// see it, or else the account's own Sent folder (GetFolderIDByRole).
+// mailbox is shared with the account and the user has it on, so that the
+// mailbox's other members see it, or else the account's own Sent folder
+// (GetFolderIDByRole). A mailbox turned off keeps its folders hidden, so a
+// draft saved from its address goes to the account's own Drafts instead of
+// out of sight.
 func (db *DB) SentFolderFor(ctx context.Context, accountID, address string) (folderID, remoteID string, err error) {
 	return db.sharedOrOwnFolder(ctx, accountID, address, "sent")
 }
@@ -660,7 +663,7 @@ func (db *DB) sharedOrOwnFolder(ctx context.Context, accountID, address, role st
 	address = strings.ToLower(strings.TrimSpace(address))
 	if address != "" {
 		var active int
-		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM shared_mailboxes WHERE account_id = ? AND email = ? AND state = 'active'`, accountID, address).Scan(&active); err != nil {
+		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM shared_mailboxes WHERE account_id = ? AND email = ? AND state = 'active' AND enabled = 1`, accountID, address).Scan(&active); err != nil {
 			return "", "", err
 		}
 		if active > 0 {

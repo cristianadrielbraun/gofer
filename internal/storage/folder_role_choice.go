@@ -140,9 +140,10 @@ type FolderRoleFolder struct {
 // ListFolderRoleFolders returns an account's listed folders by remote name.
 func (db *DB) ListFolderRoleFolders(ctx context.Context, accountID string) ([]FolderRoleFolder, error) {
 	rows, err := db.Read().QueryContext(ctx, `
-		SELECT id, remote_id, role, role_choice, selectable FROM folders
-		WHERE account_id = ? AND COALESCE(remote_id, '') != '' AND COALESCE(discovery_state, 'active') = 'active'
-		ORDER BY remote_id COLLATE NOCASE, remote_id`, accountID)
+		SELECT f.id, f.remote_id, f.role, f.role_choice, f.selectable FROM folders f
+		WHERE f.account_id = ? AND COALESCE(f.remote_id, '') != '' AND COALESCE(f.discovery_state, 'active') = 'active'
+		  AND `+sharedMailboxOnSQL("f")+`
+		ORDER BY f.remote_id COLLATE NOCASE, f.remote_id`, accountID)
 	if err != nil {
 		return nil, err
 	}

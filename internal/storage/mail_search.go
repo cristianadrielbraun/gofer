@@ -23,8 +23,10 @@ func (db *DB) mailSearchFoldersSQL(ctx context.Context, userID string, scope mod
 	if strings.TrimSpace(userID) == "" {
 		return "", nil, ErrMailSearchScope
 	}
+	// A shared mailbox the user turned off is out of every search, as it is
+	// out of the sidebar.
 	owned := `SELECT f.id, f.account_id FROM folders f JOIN accounts a ON a.id=f.account_id
-		WHERE a.user_id=? AND a.is_deleting=0 AND COALESCE(f.discovery_state, 'active')='active'`
+		WHERE a.user_id=? AND a.is_deleting=0 AND COALESCE(f.discovery_state, 'active')='active' AND ` + sharedMailboxOnSQL("f")
 	args := []any{userID}
 	switch scope.Kind {
 	case models.MailSearchAll:

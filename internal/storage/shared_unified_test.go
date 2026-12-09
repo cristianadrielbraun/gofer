@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
 func TestUnifiedFoldersHoldSharedMailboxMail(t *testing.T) {
@@ -127,5 +129,84 @@ func TestSharedMailboxNames(t *testing.T) {
 	}
 	if err := db.SetSharedMailboxName(ctx, "acc", "nobody@example.com", "x"); err != ErrSharedMailboxNotFound {
 		t.Fatalf("naming an unknown mailbox = %v", err)
+	}
+}
+
+// A shared mailbox the user turned off is out of sight everywhere, not only
+// in the sidebar: search, the folders mail rules offer, the folders the
+// folder roles dialog lists, and the Drafts a draft from its address is
+// saved in. Turned on again, it is back in all of them.
+func TestTurnedOffSharedMailboxStaysOutOfSight(t *testing.T) {
+	ctx := context.Background()
+	db := newContactsTestDB(t)
+	if _, err := db.Write().ExecContext(ctx, `INSERT INTO accounts (id, user_id, provider, email_address) VALUES ('acc', 'default', 'imap', 'user@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertFolders(ctx, []UpsertFolderInput{
+		{ID: "own_inbox", AccountID: "acc", RemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true},
+		{ID: "own_drafts", AccountID: "acc", RemoteID: "Drafts", Name: "Drafts", Role: "drafts", Selectable: true},
+		{ID: "support_inbox", AccountID: "acc", RemoteID: "Other Users/support/INBOX", Name: "Inbox", Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "inbox"},
+		{ID: "support_drafts", AccountID: "acc", RemoteID: "Other Users/support/Drafts", Name: "Drafts", Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "drafts"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "acc", []string{"support@example.com"}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	for _, folder := range []string{"own_inbox", "support_inbox"} {
+		if _, err := db.UpsertProviderSyncMessages(ctx, []ProviderSyncMessage{{
+			AccountID: "acc", FolderID: folder, ProviderMessageID: folder + "-1", InternetMessageID: "<" + folder + "@example.com>",
+			Subject: "Lunch on Friday?", FromEmail: "alex@example.com", DateSent: at, DateReceived: at,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seen := func() (search int, rules, roles map[string]bool, drafts string) {
+		t.Helper()
+		for _, scope := range []models.MailSearchScope{{Kind: models.MailSearchAll}, {Kind: models.MailSearchAccount, AccountID: "acc"}} {
+			page, err := db.GetMailSearchPageForUser(ctx, "default", scope, 0, 50, models.EmailFilters{ByMessage: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			search += page.TotalCount
+		}
+		choices, err := db.ListMailRuleFolderChoices(ctx, "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules = map[string]bool{}
+		for _, folder := range choices["acc"] {
+			rules[folder.ID] = true
+		}
+		folders, err := db.ListFolderRoleFolders(ctx, "acc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		roles = map[string]bool{}
+		for _, folder := range folders {
+			roles[folder.ID] = true
+		}
+		if drafts, _, err = db.DraftsFolderFor(ctx, "acc", "support@example.com"); err != nil {
+			t.Fatal(err)
+		}
+		return search, rules, roles, drafts
+	}
+
+	if search, rules, roles, drafts := seen(); search != 4 || !rules["support_inbox"] || !roles["support_inbox"] || drafts != "support_drafts" {
+		t.Fatalf("with the shared mailbox on: search %d, rules %v, roles %v, drafts %q", search, rules, roles, drafts)
+	}
+	if err := db.SetSharedMailboxEnabled(ctx, "acc", "support@example.com", false); err != nil {
+		t.Fatal(err)
+	}
+	if search, rules, roles, drafts := seen(); search != 2 || rules["support_inbox"] || roles["support_inbox"] || !rules["own_inbox"] || !roles["own_inbox"] || drafts != "own_drafts" {
+		t.Fatalf("with the shared mailbox off: search %d, rules %v, roles %v, drafts %q; want only the account's own", search, rules, roles, drafts)
+	}
+	if err := db.SetSharedMailboxEnabled(ctx, "acc", "support@example.com", true); err != nil {
+		t.Fatal(err)
+	}
+	if search, _, _, drafts := seen(); search != 4 || drafts != "support_drafts" {
+		t.Fatalf("turned on again: search %d, drafts %q", search, drafts)
 	}
 }
