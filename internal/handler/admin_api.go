@@ -47,7 +47,8 @@ type adminAPIRoute struct {
 	method string
 	path   string
 	// permission is what the service account's role must allow, checked
-	// before the handler runs, like the console's pages.
+	// before the handler runs, like the console's pages. With none, any
+	// token reaches the handler, which checks for itself.
 	permission authz.Permission
 	handler    func(http.ResponseWriter, *http.Request, admin.Actor)
 }
@@ -72,6 +73,12 @@ func (h *Handler) adminAPIRoutes() []adminAPIRoute {
 		{http.MethodDelete, "/groups/{id}", authz.GroupsManage, h.handleAPIDeleteGroup},
 		{http.MethodPost, "/groups/{id}/members", authz.GroupsMembers, h.handleAPIChangeGroupMembers(true)},
 		{http.MethodPost, "/groups/{id}/members/remove", authz.GroupsMembers, h.handleAPIChangeGroupMembers(false)},
+		{http.MethodGet, "/policies", authz.PoliciesRead, h.handleAPIPolicies},
+		{http.MethodGet, "/policies/{id}", authz.PoliciesRead, h.handleAPIPolicy},
+		{http.MethodGet, "/activity", authz.ActivityRead, h.handleAPIActivity},
+		{http.MethodGet, "/health", authz.DiagnosticsRead, h.handleAPIHealth},
+		{http.MethodGet, "/jobs", authz.DiagnosticsRead, h.handleAPIJobs},
+		{http.MethodGet, "/jobs/{id}", "", h.handleAPIJob},
 	}
 }
 
@@ -158,7 +165,9 @@ func (h *Handler) adminAPISignedIn(permission authz.Permission, next func(http.R
 		ctx, record := h.auth.WithDeniedAttempts(ctx)
 		defer record()
 		// A refusal here is recorded in Activity, as the console's are.
-		_, err = h.auth.CheckAdministratorPermission(ctx, token.ServiceAccountID, "", permission)
+		if permission != "" {
+			_, err = h.auth.CheckAdministratorPermission(ctx, token.ServiceAccountID, "", permission)
+		}
 		if errors.Is(err, authz.ErrForbidden) {
 			writeAdminAPIError(w, r, http.StatusForbidden, string(admin.CodeForbidden), nil)
 			return

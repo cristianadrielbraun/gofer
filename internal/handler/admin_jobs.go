@@ -258,6 +258,23 @@ func (j *adminJobs) bulkResult(id, userID string) (views.AdminUsersBulkData, boo
 
 // list returns the running jobs and those finished in the last day, newest
 // first.
+// bulkFor returns the change to many people with id when the
+// administrator or service account with userID started it, and once it's
+// finished, what it did. It doesn't count as their having seen it.
+func (j *adminJobs) bulkFor(id, userID string) (models.AdminJob, *views.AdminUsersBulkData, bool) {
+	if j == nil || id == "" || userID == "" {
+		return models.AdminJob{}, nil, false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.prune()
+	index := j.index(id)
+	if index < 0 || j.jobs[index].job.Kind != models.AdminJobBulkChange || j.jobs[index].job.StartedByID != userID {
+		return models.AdminJob{}, nil, false
+	}
+	return j.jobs[index].job, j.jobs[index].bulk, true
+}
+
 func (j *adminJobs) list() []models.AdminJob {
 	if j == nil {
 		return nil
