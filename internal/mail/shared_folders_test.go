@@ -110,3 +110,26 @@ func TestIMAPFolderInputsApplyRolesChosenInASharedMailbox(t *testing.T) {
 		}
 	}
 }
+
+// A shared mailbox's mail is synced only while it is known to be on: one
+// turned off isn't, and when which are turned off can't be read, none is,
+// rather than all of them. The account's own mail is synced either way.
+func TestSharedMailboxSyncedOnlyWhenKnownToBeOn(t *testing.T) {
+	off := map[string]bool{"sales@example.com": true}
+	for _, tt := range []struct {
+		mailbox string
+		off     map[string]bool
+		known   bool
+		want    bool
+	}{
+		{"", off, true, true},
+		{"", nil, false, true},
+		{"Support@Example.com", off, true, true},
+		{"sales@example.com", off, true, false},
+		{"support@example.com", nil, false, false},
+	} {
+		if got := sharedMailboxSynced(tt.off, tt.known, tt.mailbox); got != tt.want {
+			t.Errorf("sharedMailboxSynced(%v, %v, %q) = %v, want %v", tt.off, tt.known, tt.mailbox, got, tt.want)
+		}
+	}
+}

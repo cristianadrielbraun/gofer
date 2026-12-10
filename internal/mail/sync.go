@@ -783,7 +783,12 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 			if change := o.jmapContactsChange; change != nil {
 				watcher.WithContacts(func() { change(watcherCtx, accountID) })
 			}
-			watcher.WithSharedMailboxesOff(func(ctx context.Context) map[string]bool { return o.disabledSharedMailboxes(ctx, accountID) })
+			// A failure to read them wakes the sync, which then leaves them
+			// all alone.
+			watcher.WithSharedMailboxesOff(func(ctx context.Context) map[string]bool {
+				off, _ := o.disabledSharedMailboxes(ctx, accountID)
+				return off
+			})
 			watchers = append(watchers, watcher)
 			folderIDs[folderID] = true
 			continue
@@ -2501,10 +2506,10 @@ func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, in
 	idleRemoteNames := idleRemoteNamesFromFolders(folderInfos, idleFolderIDs)
 
 	// Shared mailboxes the user turned off are not synced.
-	sharedOff := o.disabledSharedMailboxes(ctx, accountID)
+	sharedOff, sharedKnown := o.disabledSharedMailboxes(ctx, accountID)
 	var syncFolders []imap.FolderInfo
 	for _, f := range folders {
-		if f.Selectable && !sharedOff[strings.ToLower(f.SharedMailbox)] {
+		if f.Selectable && sharedMailboxSynced(sharedOff, sharedKnown, f.SharedMailbox) {
 			syncFolders = append(syncFolders, f)
 		}
 	}

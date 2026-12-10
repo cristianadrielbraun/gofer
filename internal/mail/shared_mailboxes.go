@@ -151,8 +151,9 @@ func (o *SyncOrchestrator) sharedSenderSMTPPassword(ctx context.Context, account
 }
 
 // disabledSharedMailboxes returns the account's shared mailboxes the user
-// turned off. Failing to read them syncs every mailbox.
-func (o *SyncOrchestrator) disabledSharedMailboxes(ctx context.Context, accountID string) map[string]bool {
+// turned off, by address, and whether they could be read; a failure is
+// logged.
+func (o *SyncOrchestrator) disabledSharedMailboxes(ctx context.Context, accountID string) (map[string]bool, bool) {
 	var off map[string]bool
 	err := o.withSyncStore(ctx, func(db *storage.DB) error {
 		var err error
@@ -160,7 +161,19 @@ func (o *SyncOrchestrator) disabledSharedMailboxes(ctx context.Context, accountI
 		return err
 	})
 	if err != nil {
-		log.Printf("shared mailboxes %s: read which are turned off: %v", accountID, err)
+		log.Printf("shared mailboxes %s: read which are turned off, so none is synced this time: %v", accountID, err)
+		return nil, false
 	}
-	return off
+	return off, true
+}
+
+// sharedMailboxSynced says whether mail in mailbox, a shared mailbox's
+// address or "" for the account's own, is synced: the account's own always,
+// a shared mailbox's unless the user turned it off, or which are turned off
+// (off) couldn't be read (known false), which is never taken to mean none.
+func sharedMailboxSynced(off map[string]bool, known bool, mailbox string) bool {
+	if mailbox == "" {
+		return true
+	}
+	return known && !off[strings.ToLower(mailbox)]
 }

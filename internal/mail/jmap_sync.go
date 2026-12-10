@@ -102,18 +102,18 @@ func (o *SyncOrchestrator) syncJMAPTarget(ctx context.Context, accountID string,
 
 // syncJMAPSharedMailboxes syncs the mailboxes shared with the login, each a
 // JMAP account of its own, which discoverJMAPSharedMailboxes recorded. One
-// the user turned off keeps its folders, listed, and gets no
-// mail. A shared mailbox that fails is logged and does not stop the others,
+// the user turned off keeps its folders, listed, and gets no mail, as every
+// one does when which are turned off can't be read. A shared mailbox that fails is logged and does not stop the others,
 // nor fail the sync of the login's own mail.
 func (o *SyncOrchestrator) syncJMAPSharedMailboxes(ctx context.Context, accountID string, client *jmap.Client, session *jmap.Session) {
 	targets := jmapSharedAccounts(session)
-	off := o.disabledSharedMailboxes(ctx, accountID)
+	off, known := o.disabledSharedMailboxes(ctx, accountID)
 	for _, target := range targets {
 		if ctx.Err() != nil {
 			return
 		}
 		var err error
-		if off[target.mailbox] {
+		if !sharedMailboxSynced(off, known, target.mailbox) {
 			_, err = o.syncJMAPMailboxes(ctx, accountID, client, session, target)
 		} else {
 			err = o.syncJMAPTarget(ctx, accountID, client, session, target)
