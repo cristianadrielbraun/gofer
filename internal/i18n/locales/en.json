@@ -3268,6 +3268,7 @@
   "identities.shared.sender_accepted": "The server accepts this address as a sender.",
   "identities.shared.sender_rejected": "The server refused this address as a sender: {message}",
   "identities.shared.sender_unknown": "Couldn't ask the server whether it accepts this address as a sender.",
+  "identities.shared.sender_jmap_own_account": "The server doesn't let this login send from the shared mailbox itself. Mail from this address goes out through your own account, if the server allows it.",
   "identities.optional": "(optional)",
   "identities.other_smtp": "Another SMTP server",
   "identities.own_address": "The account's own address, set in Edit.",

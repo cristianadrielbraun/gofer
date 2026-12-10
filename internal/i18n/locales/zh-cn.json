@@ -3268,6 +3268,7 @@
   "identities.shared.sender_accepted": "服务器允许以此地址发信。",
   "identities.shared.sender_rejected": "服务器拒绝以此地址发信：{message}",
   "identities.shared.sender_unknown": "无法向服务器确认是否允许以此地址发信。",
+  "identities.shared.sender_jmap_own_account": "服务器不允许此登录直接从共享邮箱发信。从此地址发出的邮件会通过你自己的账户发送（如果服务器允许）。",
   "identities.optional": "（可选）",
   "identities.other_smtp": "其他 SMTP 服务器",
   "identities.own_address": "该账户自己的地址，在“编辑”中设置。",

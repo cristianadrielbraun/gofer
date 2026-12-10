@@ -77,6 +77,9 @@ type fakeJMAPServer struct {
 	// shared with the login under this name (id "a2"). The fake answers
 	// every account with the same mailboxes and emails.
 	sharedAccount string
+	// sharedNoSubmission keeps the login from sending from the shared
+	// account.
+	sharedNoSubmission bool
 }
 
 // emailIndex finds an email; the caller holds f.mu.
@@ -170,7 +173,11 @@ func newFakeJMAPServer(t *testing.T) *fakeJMAPServer {
 			}
 			shared := ""
 			if f.sharedAccount != "" {
-				shared = fmt.Sprintf(`, "a2": {"name": %q, "isPersonal": false, "accountCapabilities": {"urn:ietf:params:jmap:mail": {}, "urn:ietf:params:jmap:submission": {}}}`, f.sharedAccount)
+				submission := `, "urn:ietf:params:jmap:submission": {}`
+				if f.sharedNoSubmission {
+					submission = ""
+				}
+				shared = fmt.Sprintf(`, "a2": {"name": %q, "isPersonal": false, "accountCapabilities": {"urn:ietf:params:jmap:mail": {}`+submission+`}}`, f.sharedAccount)
 			}
 			f.mu.Unlock()
 			fmt.Fprintf(w, `{"capabilities": {"urn:ietf:params:jmap:core": {"maxCallsInRequest": 16, "maxObjectsInGet": %d}, "urn:ietf:params:jmap:mail": {}},

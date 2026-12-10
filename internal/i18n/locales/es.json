@@ -3268,6 +3268,7 @@
   "identities.shared.sender_accepted": "El servidor acepta esta dirección como remitente.",
   "identities.shared.sender_rejected": "El servidor rechazó esta dirección como remitente: {message}",
   "identities.shared.sender_unknown": "No se pudo preguntar al servidor si acepta esta dirección como remitente.",
+  "identities.shared.sender_jmap_own_account": "El servidor no permite que esta cuenta envíe desde el buzón compartido. El correo desde esta dirección sale por tu propia cuenta, si el servidor lo permite.",
   "identities.optional": "(opcional)",
   "identities.other_smtp": "Otro servidor SMTP",
   "identities.own_address": "La dirección propia de la cuenta, que se cambia en Editar.",

@@ -129,10 +129,13 @@ func (o *SyncOrchestrator) syncJMAPSharedMailboxes(ctx context.Context, accountI
 
 // recordJMAPSharedSenders records, for new shared mailbox identities, what
 // the session says of sending from them: a shared account the login may
-// submit from accepts its own address.
+// submit from accepts its own address. Otherwise the answer is unknown,
+// with no server reply: mail from the address goes out through the login's
+// own account if the server lets it, which the identity then says in the
+// user's language.
 func (o *SyncOrchestrator) recordJMAPSharedSenders(ctx context.Context, session *jmap.Session, targets []jmapTarget, unchecked []storage.SharedMailboxIdentity) {
 	for _, identity := range unchecked {
-		result, message := storage.SenderCheckUnknown, "The JMAP server does not let this login send from the mailbox."
+		result, message := storage.SenderCheckUnknown, ""
 		for _, target := range targets {
 			if target.mailbox != strings.ToLower(identity.MailboxEmail) {
 				continue

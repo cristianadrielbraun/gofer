@@ -8612,6 +8612,7 @@
   "identities.shared.sender_accepted": "Der Server akzeptiert diese Adresse als Absender.",
   "identities.shared.sender_rejected": "Der Server hat diese Adresse als Absender abgelehnt: {message}",
   "identities.shared.sender_unknown": "Der Server konnte nicht gefragt werden, ob er diese Adresse als Absender akzeptiert.",
+  "identities.shared.sender_jmap_own_account": "Der Server erlaubt dieser Anmeldung nicht, aus dem freigegebenen Postfach selbst zu senden. E-Mails von dieser Adresse werden über dein eigenes Konto gesendet, sofern der Server das zulässt.",
   "mail.shared_mailboxes.heading": "Freigegebene Postfächer",
   "settings.shared_mailboxes.title": "Freigegebene Postfächer",
   "settings.shared_mailboxes.description": "Postfächer, die ein IMAP- oder JMAP-Konto neben dem eigenen öffnen kann, etwa das einer Gruppe, werden beim Synchronisieren gefunden. Jedes bekommt einen eigenen Platz in der Seitenleiste, behält seine eigenen Ordner Gesendet und Entwürfe und kann eine Absenderadresse bekommen. Welche du verwendest, wählst du im Menü des Kontos unter Konten.",

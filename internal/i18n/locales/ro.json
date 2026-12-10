@@ -8612,6 +8612,7 @@
   "identities.shared.sender_accepted": "Serverul acceptă această adresă ca expeditor.",
   "identities.shared.sender_rejected": "Serverul a refuzat această adresă ca expeditor: {message}",
   "identities.shared.sender_unknown": "Nu s-a putut întreba serverul dacă acceptă această adresă ca expeditor.",
+  "identities.shared.sender_jmap_own_account": "Serverul nu permite acestei autentificări să trimită direct din căsuța poștală partajată. E-mailurile de la această adresă pleacă prin propriul tău cont, dacă serverul permite acest lucru.",
   "mail.shared_mailboxes.heading": "Căsuțe poștale partajate",
   "settings.shared_mailboxes.title": "Căsuțe poștale partajate",
   "settings.shared_mailboxes.description": "Căsuțele poștale pe care un cont IMAP sau JMAP le poate deschide pe lângă a sa, cum ar fi cea a unui grup, sunt găsite la sincronizare. Fiecare primește propriul loc în bara laterală, își păstrează propriile dosare Trimise și Ciorne și poate primi o adresă de expeditor. Alegi pe care le folosești din meniul contului, în Conturi.",

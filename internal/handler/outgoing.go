@@ -1151,11 +1151,7 @@ func (h *Handler) recordSharedSenderResult(ctx context.Context, send storage.Out
 	if !accepted && !smtpclient.IsSenderRefused(err) {
 		return
 	}
-	message := ""
-	if err != nil {
-		message = err.Error()
-	}
-	if dbErr := h.db.RecordSharedSenderResult(ctx, send.AccountID, send.EnvelopeFrom, accepted, message); dbErr != nil {
+	if dbErr := h.db.RecordSharedSenderResult(ctx, send.AccountID, send.EnvelopeFrom, accepted, smtpclient.SenderRefusalReply(err)); dbErr != nil {
 		log.Printf("outgoing-send: record sender result %s: %v", send.ID, dbErr)
 	}
 }

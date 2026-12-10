@@ -184,12 +184,8 @@ func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 		result, err, _ = smtpclient.SendRawMessageWithTiming(work, s.cfg, s.smtpPassword, send.EnvelopeFrom, send.EnvelopeRecipients, send.MIMEData)
 		cancel()
 		if accepted := err == nil && result == models.SendSuccess; accepted || smtpclient.IsSenderRefused(err) {
-			message := ""
-			if err != nil {
-				message = err.Error()
-			}
 			_ = s.call(ctx, func(db *storage.DB) error {
-				return db.RecordSharedSenderResult(ctx, send.AccountID, send.EnvelopeFrom, accepted, message)
+				return db.RecordSharedSenderResult(ctx, send.AccountID, send.EnvelopeFrom, accepted, smtpclient.SenderRefusalReply(err))
 			})
 		}
 	}
