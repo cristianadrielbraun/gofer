@@ -37,3 +37,54 @@ func TestSharedIdentityUnknownSenderSaysWhy(t *testing.T) {
 		t.Errorf("JMAP text missing: %s", out.String())
 	}
 }
+
+// A shared mailbox's identity is turned on or off with a switch, labelled
+// with its name; one of a mailbox no longer shared or turned off has none.
+func TestSharedIdentitySwitch(t *testing.T) {
+	data := models.AccountIdentitiesData{Account: models.Account{ID: "work", Provider: "imap"}}
+	render := func(identity models.Identity) string {
+		var out bytes.Buffer
+		if err := accountIdentitySharedSwitch(data, identity).Render(context.Background(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	identity := models.Identity{ID: "support", Name: "Support desk", Email: "support@example.com", SharedMailbox: "support@example.com", SharedState: "active"}
+	on := render(identity)
+	if !strings.Contains(on, `role="switch"`) || !strings.Contains(on, " checked") || !strings.Contains(on, `aria-label="Offer Support desk as a sender"`) || !strings.Contains(on, `name="active" type="checkbox" value="true"`) {
+		t.Fatalf("switch of an identity on:\n%s", on)
+	}
+	identity.SharedState = "disabled"
+	if off := render(identity); !strings.Contains(off, `role="switch"`) || strings.Contains(off, " checked") {
+		t.Fatalf("switch of an identity off:\n%s", off)
+	}
+	for _, state := range []string{"inactive", "mailbox_off"} {
+		identity.SharedState = state
+		if html := render(identity); strings.Contains(html, "switch") {
+			t.Errorf("%s: has a switch:\n%s", state, html)
+		}
+	}
+	if html := render(models.Identity{ID: "own", Email: "owner@example.com"}); html != "" {
+		t.Errorf("an identity of the account's own has a switch:\n%s", html)
+	}
+}
+
+// A new name for a shared mailbox redraws only its row's summary, so focus
+// stays where the user is, and any error above the list.
+func TestSharedMailboxNameRedrawsOnlyItsSummary(t *testing.T) {
+	var out bytes.Buffer
+	data := SharedMailboxesPanelData{AccountID: "work", Mailboxes: []SharedMailboxChoice{{Email: "support@example.com", Name: "Support", DefaultName: "Support", Enabled: true}}}
+	if err := SharedMailboxesPanel(data).Render(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	html := out.String()
+	for _, want := range []string{
+		`id="shared-mailboxes-panel-work-0-summary"`,
+		`hx-target="#shared-mailboxes-panel-work-0-summary" hx-select="#shared-mailboxes-panel-work-0-summary" hx-select-oob="#shared-mailboxes-panel-work-error"`,
+		`id="shared-mailboxes-panel-work-error"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %s in\n%s", want, html)
+		}
+	}
+}
