@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -85,7 +87,7 @@ func TestPersonalOwnerManagesMailSecurityExceptions(t *testing.T) {
 	if rec := do(staleOwner, http.MethodPost, addPath, staleForm); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/settings/security" {
 		t.Fatalf("unverified add = %d %q, want a redirect to verify", rec.Code, rec.Header().Get("Location"))
 	}
-	if allowed, _ := db.IsPrivateTargetAllowed(t.Context(), "imap", "192.168.1.10", 993); allowed {
+	if allowed, _ := policy.PrivateTargetAllowed(t.Context(), db, "", "imap", "192.168.1.10", 993); allowed {
 		t.Fatal("an unverified session added an exception")
 	}
 
@@ -93,7 +95,7 @@ func TestPersonalOwnerManagesMailSecurityExceptions(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/settings/security?mail_notice=") || !strings.HasSuffix(rec.Header().Get("Location"), "#mail-security") {
 		t.Fatalf("add = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	if allowed, err := db.IsPrivateTargetAllowed(t.Context(), "imap", "192.168.1.10", 993); err != nil || !allowed {
+	if allowed, err := policy.PrivateTargetAllowed(t.Context(), db, "", "imap", "192.168.1.10", 993); err != nil || !allowed {
 		t.Fatalf("exception after add = %t, %v", allowed, err)
 	}
 
@@ -101,16 +103,15 @@ func TestPersonalOwnerManagesMailSecurityExceptions(t *testing.T) {
 	if !strings.Contains(page.Body.String(), "IMAP private target is now allowed for 192.168.1.10:993.") || !strings.Contains(page.Body.String(), "192.168.1.10") {
 		t.Fatalf("settings after add lost the notice or the exception: %q", page.Body.String())
 	}
-	exceptions, err := db.ListMailSecurityExceptions(t.Context())
-	if err != nil || len(exceptions) != 1 {
-		t.Fatalf("exceptions = %#v, %v", exceptions, err)
+	deletePath := ownerMailSecurityBase + "/exceptions/remove"
+	remove := url.Values{
+		"kind": {models.MailSecurityExceptionPrivateTarget}, "entry": {"imap://192.168.1.10:993"},
+		auth.CSRFFormFieldName: {csrfProofFromForm(t, page.Body.String(), deletePath)},
 	}
-	deletePath := ownerMailSecurityBase + "/exceptions/" + exceptions[0].ID + "/delete"
-	remove := url.Values{auth.CSRFFormFieldName: {csrfProofFromForm(t, page.Body.String(), deletePath)}}
 	if rec := do(owner, http.MethodPost, deletePath, remove); rec.Code != http.StatusSeeOther {
 		t.Fatalf("revoke = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	if allowed, _ := db.IsPrivateTargetAllowed(t.Context(), "imap", "192.168.1.10", 993); allowed {
+	if allowed, _ := policy.PrivateTargetAllowed(t.Context(), db, "", "imap", "192.168.1.10", 993); allowed {
 		t.Fatal("exception survived revocation")
 	}
 
@@ -131,7 +132,7 @@ func TestOwnerMailSecurityRoutesAreClosedInManagedMode(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("owner mail security route in managed mode = %d, want 404", rec.Code)
 	}
-	if allowed, _ := db.IsPrivateTargetAllowed(t.Context(), "imap", "10.0.0.5", 993); allowed {
+	if allowed, _ := policy.PrivateTargetAllowed(t.Context(), db, "", "imap", "10.0.0.5", 993); allowed {
 		t.Fatal("added an exception through the owner route in managed mode")
 	}
 	if data, err := handler.ownerMailSecurityData(req); err != nil || data != nil {
@@ -172,7 +173,7 @@ func TestOpenModeSecurityTabManagesMailSecurity(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/settings/security?mail_notice=") {
 		t.Fatalf("add = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	if allowed, err := db.IsPrivateTargetAllowed(t.Context(), "smtp", "127.0.0.1", 2525); err != nil || !allowed {
+	if allowed, err := policy.PrivateTargetAllowed(t.Context(), db, "", "smtp", "127.0.0.1", 2525); err != nil || !allowed {
 		t.Fatalf("exception after add = %t, %v", allowed, err)
 	}
 }

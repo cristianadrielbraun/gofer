@@ -118,6 +118,9 @@ type CreateAccountRequest struct {
 
 type SyncSettings struct {
 	SyncIntervalMinutes int
+	// MinSyncIntervalMinutes is the shortest interval the person's policies
+	// let them choose, 0 for no minimum.
+	MinSyncIntervalMinutes int
 	Accounts            []AccountSyncStatus
 	// UnifiedAccounts are the accounts whose folders the unified folders can
 	// gather: those with mail, Local folders included unless disabled.
@@ -147,7 +150,7 @@ type IdleLimitStatus struct {
 }
 
 // OutlookPushSettings is an Outlook account's choice between Microsoft's
-// change notifications and scheduled checks, with the subscription's state.
+// change notifications and IMAP IDLE, with the subscription's state.
 type OutlookPushSettings struct {
 	AccountID string
 	// Enabled is the account's choice; it only takes effect while Available.
@@ -169,6 +172,9 @@ type OutlookPushSettings struct {
 	// Services are the account's calendar and contacts subscriptions, in
 	// that order, beside the mail one the fields above describe.
 	Services []OutlookPushServiceState
+	// SignInRequired is set when the account has to sign in again before its
+	// folders can be watched with IMAP IDLE.
+	SignInRequired bool
 }
 
 // OutlookPushServiceState is the state of an Outlook account's calendar or
@@ -210,6 +216,10 @@ type Signature struct {
 	TextBody  string `json:"text_body"`
 	CreatedAt string `json:"created_at,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
+	// Format is "markdown" for a signature written in Markdown, whose
+	// TextBody is the Markdown and HTMLBody the HTML it makes. It isn't
+	// stored: the handler tells it from the two (signatureFormat).
+	Format string `json:"format,omitempty"`
 }
 
 // Identity is a further From address an account sends as. The account's own
@@ -281,13 +291,29 @@ type FolderRolesData struct {
 	Account Account
 	Roles   []FolderRole
 	Folders []FolderOption
+	// Shared are the roles of each shared mailbox the user has on, after
+	// the account's own: its folders' roles inside that mailbox.
+	Shared []SharedFolderRoles
+	// Focus is the shared mailbox whose roles the dialog opens at, as when
+	// a refusal for want of its folder offers to choose one.
+	Focus   string
 	Error   string
 	Saved   bool
 	Created string
 }
 
-// FoldersData is what an account's folders dialog shows: its folders, or
-// on Gmail its labels, which Gmail has instead.
+// SharedFolderRoles is one shared mailbox's part of the folder roles dialog:
+// its address and name, each role and its folder there, and the mailbox's
+// folders a role can be given.
+type SharedFolderRoles struct {
+	Mailbox string
+	Name    string
+	Roles   []FolderRole
+	Folders []FolderOption
+}
+
+// FoldersData is what an account's folders dialog shows: its folders and
+// tags, or on Gmail its labels, which Gmail has instead of both.
 type FoldersData struct {
 	Account Account
 	Folders []Folder

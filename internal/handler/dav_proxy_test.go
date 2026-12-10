@@ -26,7 +26,7 @@ func TestSharedModeDAVGoesThroughTheAccountProxy(t *testing.T) {
 	host := strings.TrimPrefix(server.URL, "http://")
 	defaultProxy, chosenProxy := netguardtest.StartHTTPProxy(t), netguardtest.StartHTTPProxy(t)
 	if _, err := h.accountStore.SaveOutboundProxy(t.Context(), config.OutboundProxyInput{Name: "Default", Type: "http",
-		Host: defaultProxy.Config.Host, Port: defaultProxy.Config.Port, IsDefault: true}, "admin"); err != nil {
+		Host: defaultProxy.Config.Host, Port: defaultProxy.Config.Port, MakeDefault: boolPointer(true)}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	chosen, err := h.accountStore.SaveOutboundProxy(t.Context(), config.OutboundProxyInput{Name: "Chosen", Type: "http",
@@ -158,7 +158,7 @@ func TestCalendarFeedsGoThroughTheDefaultProxy(t *testing.T) {
 	useNetguardForLocalDAV(t)
 	proxy := netguardtest.StartHTTPProxy(t)
 	id, err := h.accountStore.SaveOutboundProxy(t.Context(), config.OutboundProxyInput{Name: "Default", Type: "http",
-		Host: proxy.Config.Host, Port: proxy.Config.Port, Username: "feeds", Password: stringPointer("pw"), IsDefault: true}, "admin")
+		Host: proxy.Config.Host, Port: proxy.Config.Port, Username: "feeds", Password: stringPointer("pw"), MakeDefault: boolPointer(true)}, "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,3 +180,5 @@ func TestCalendarFeedsGoThroughTheDefaultProxy(t *testing.T) {
 }
 
 func stringPointer(s string) *string { return &s }
+
+func boolPointer(value bool) *bool { return &value }

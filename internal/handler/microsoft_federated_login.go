@@ -86,11 +86,23 @@ func (h *Handler) handleMicrosoftCallback(w http.ResponseWriter, r *http.Request
 			if errors.Is(err, auth.ErrFederatedIdentityConflict) {
 				reason = auth.FederatedLoginFailureIdentityConflict
 			}
+			if errors.Is(err, auth.ErrSignInMethodNotAllowed) {
+				reason = auth.FederatedLoginFailureMethodNotAllowed
+			}
 			log.Printf("Microsoft identity link rejected: reason=%s", reason)
+			if errors.Is(err, auth.ErrSignInMethodNotAllowed) {
+				http.Redirect(w, r, securityMethodNotAllowedPath, http.StatusSeeOther)
+				return
+			}
 			http.Redirect(w, r, "/settings/security?microsoft_link_failed=1", http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, "/settings/security?microsoft_linked=1", http.StatusSeeOther)
+		return
+	}
+	// Only resets go to this provider with an enrollment challenge.
+	if purpose == auth.ChallengePurposeFederatedEnrollment {
+		h.completeProviderCredentialReset(w, r, microsoftResetProvider, preAuthToken, code)
 		return
 	}
 	if purpose != auth.ChallengePurposeFederatedLogin {
@@ -102,7 +114,7 @@ func (h *Handler) handleMicrosoftCallback(w http.ResponseWriter, r *http.Request
 	auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
 	if err != nil {
 		log.Printf("Microsoft application login rejected: reason=%s", auth.FederatedLoginReason(err))
-		http.Redirect(w, r, "/login?error=auth_failed", http.StatusSeeOther)
+		http.Redirect(w, r, federatedLoginFailedPath(err), http.StatusSeeOther)
 		return
 	}
 	_ = user
@@ -144,6 +156,10 @@ func (h *Handler) rejectMicrosoftCallback(
 		}
 	}
 	auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
+	if purpose == auth.ChallengePurposeFederatedEnrollment {
+		rejectProviderCredentialReset(w, r, microsoftResetProvider, reason)
+		return
+	}
 	if purpose == auth.ChallengePurposeFederatedLink {
 		log.Printf("Microsoft identity link rejected: reason=%s", reason)
 		http.Redirect(w, r, "/settings/security?microsoft_link_failed=1", http.StatusSeeOther)

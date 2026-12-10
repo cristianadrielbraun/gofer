@@ -224,3 +224,58 @@ func TestBulkRefusesWholeRequestsItCannotMake(t *testing.T) {
 		t.Fatalf("milo-rivers = %q, %v", status, err)
 	}
 }
+
+// A long bulk change goes past one step's worth of people, says how far it
+// has got, and, once stopped, leaves everyone it hasn't reached as they
+// are.
+func TestBulkLongGoesPastOneStepAndStops(t *testing.T) {
+	service, db, actor := newTestService(t, nil)
+	ids := make([]string, 450)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("crowd-%03d", i)
+		addPerson(t, db, ids[i], auth.UserStatusActive, false)
+	}
+	var reports []int
+	result, err := service.BulkLong(t.Context(), actor, BulkDisable, append(ids, "missing-person"), LongBulk{Progress: func(done, total int) {
+		if total != len(ids)+1 {
+			t.Fatalf("progress total = %d", total)
+		}
+		reports = append(reports, done)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Changed() != len(ids) || result.Outcomes[len(ids)].Reason != ReasonGone || len(reports) != len(ids)+1 || reports[len(reports)-1] != len(ids)+1 {
+		t.Fatalf("changed %d, last %+v, %d reports", result.Changed(), result.Outcomes[len(ids)], len(reports))
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	enabled, err := service.BulkLong(ctx, actor, BulkEnable, ids, LongBulk{Progress: func(done, _ int) {
+		if done == 210 {
+			cancel()
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := 0
+	for i, outcome := range enabled.Outcomes {
+		switch {
+		case i < 210 && !outcome.Changed:
+			t.Fatalf("%s wasn't enabled before the stop: %+v", outcome.UserID, outcome)
+		case i >= 210 && (outcome.Changed || outcome.Reason != ReasonStopped):
+			t.Fatalf("%s was reached after the stop: %+v", outcome.UserID, outcome)
+		case i >= 210:
+			stopped++
+		}
+	}
+	var active int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM users WHERE id LIKE 'crowd-%' AND status = 'active'`).Scan(&active); err != nil || active != 210 || stopped != 240 {
+		t.Fatalf("active %d, stopped %d, %v", active, stopped, err)
+	}
+	// The ordinary bulk change still takes one step's worth at most.
+	if _, err := service.Bulk(t.Context(), actor, BulkEnable, ids); CodeOf(err) != CodeTooMany {
+		t.Fatalf("Bulk with %d people = %v", len(ids), err)
+	}
+}

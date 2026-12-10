@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"github.com/google/uuid"
 )
@@ -81,13 +83,13 @@ func (c SharedMailboxChanges) Changed() bool {
 // server answered NAMESPACE and LIST in full); only then is a mailbox it left
 // out marked removed. A removed mailbox listed again is active again.
 func (db *DB) SyncSharedMailboxes(ctx context.Context, accountID string, seen []string, complete bool, at time.Time) (SharedMailboxChanges, error) {
-	var changes SharedMailboxChanges
-	tx, err := db.Write().BeginTx(ctx, nil)
-	if err != nil {
-		return changes, err
-	}
-	defer tx.Rollback()
+	return withSharedMailboxWrites(ctx, db, func(tx sharedMailboxStore) (SharedMailboxChanges, error) {
+		return syncSharedMailboxes(ctx, tx, accountID, seen, complete, at)
+	})
+}
 
+func syncSharedMailboxes(ctx context.Context, tx sharedMailboxStore, accountID string, seen []string, complete bool, at time.Time) (SharedMailboxChanges, error) {
+	var changes SharedMailboxChanges
 	current := map[string]string{}
 	// Rows recorded ahead of discovery (PresetSharedMailboxes, server
 	// names) have not been seen yet; found now, they are added.
@@ -139,8 +141,11 @@ func (db *DB) SyncSharedMailboxes(ctx context.Context, accountID string, seen []
 		}
 	}
 	if complete {
+		// One recorded ahead, as a profile's, that a full listing still
+		// lacks is not shared with this login either: it goes like any
+		// other, so its identity is not offered for good.
 		for email, state := range current {
-			if listed[email] || state == SharedMailboxRemoved || pending[email] {
+			if listed[email] || state == SharedMailboxRemoved {
 				continue
 			}
 			changes.Removed = append(changes.Removed, email)
@@ -152,6 +157,48 @@ func (db *DB) SyncSharedMailboxes(ctx context.Context, accountID string, seen []
 	sort.Strings(changes.Added)
 	sort.Strings(changes.Restored)
 	sort.Strings(changes.Removed)
+	return changes, nil
+}
+
+// sharedMailboxStore is what the shared mailbox syncs read and write
+// through: a write transaction, or a sharedMailboxDryRun.
+type sharedMailboxStore interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// sharedMailboxDryRun reads from the read pool and, instead of writing,
+// notes that a write was needed.
+type sharedMailboxDryRun struct {
+	*sql.DB
+	writes bool
+}
+
+func (d *sharedMailboxDryRun) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+	d.writes = true
+	return driver.RowsAffected(0), nil
+}
+
+// withSharedMailboxWrites runs a shared mailbox sync without writing first,
+// and again in a write transaction only if it had something to write. Every
+// sync of every account runs one, and most change nothing: those don't wait
+// for the database's write lock.
+func withSharedMailboxWrites[T any](ctx context.Context, db *DB, sync func(sharedMailboxStore) (T, error)) (T, error) {
+	dry := &sharedMailboxDryRun{DB: db.Read()}
+	changes, err := sync(dry)
+	if err != nil || !dry.writes {
+		return changes, err
+	}
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		var none T
+		return none, err
+	}
+	defer tx.Rollback()
+	if changes, err = sync(tx); err != nil {
+		return changes, err
+	}
 	return changes, tx.Commit()
 }
 
@@ -263,12 +310,13 @@ type SharedMailboxIdentity struct {
 // changed is kept; an identity the user deleted is not made again; and an
 // identity is never deleted, only put aside while its mailbox is removed.
 func (db *DB) SyncSharedMailboxIdentities(ctx context.Context, accountID string, opts SharedIdentityOptions) (SharedIdentityChanges, error) {
+	return withSharedMailboxWrites(ctx, db, func(tx sharedMailboxStore) (SharedIdentityChanges, error) {
+		return syncSharedMailboxIdentities(ctx, tx, accountID, opts)
+	})
+}
+
+func syncSharedMailboxIdentities(ctx context.Context, tx sharedMailboxStore, accountID string, opts SharedIdentityOptions) (SharedIdentityChanges, error) {
 	var changes SharedIdentityChanges
-	tx, err := db.Write().BeginTx(ctx, nil)
-	if err != nil {
-		return changes, err
-	}
-	defer tx.Rollback()
 
 	mailboxes := map[string]string{}
 	rows, err := tx.QueryContext(ctx, `SELECT email, state FROM shared_mailboxes WHERE account_id = ?`, accountID)
@@ -298,12 +346,16 @@ func (db *DB) SyncSharedMailboxIdentities(ctx context.Context, accountID string,
 	if err != nil {
 		return changes, err
 	}
+	var defaultIdentityID string
+	if err := tx.QueryRowContext(ctx, `SELECT default_identity_id FROM accounts WHERE id = ?`, accountID).Scan(&defaultIdentityID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return changes, fmt.Errorf("read the default identity: %w", err)
+	}
 	byID := map[string]models.Identity{}
 	byEmail := map[string]models.Identity{}
 	maxOrder := -1
 	// Identities the provider reports, as a JMAP server lists the shared
-	// mailboxes' addresses for the login, give way to the shared mailbox's
-	// own: those send from the mailbox and keep its Sent and Drafts.
+	// mailboxes' addresses for the login, become the shared mailbox's own:
+	// those send from the mailbox and keep its Sent and Drafts.
 	providerByEmail := map[string][]string{}
 	for _, identity := range identities {
 		byID[identity.ID] = identity
@@ -356,6 +408,12 @@ func (db *DB) SyncSharedMailboxIdentities(ctx context.Context, accountID string,
 				if err := setState(link, SharedIdentityActive); err != nil {
 					return changes, err
 				}
+				if link.SenderCheck != SenderCheckAccepted && link.SenderCheck != "" {
+					// Back again, the mailbox's address is asked about anew.
+					if _, err := tx.ExecContext(ctx, `UPDATE shared_mailbox_identities SET sender_check = '', sender_check_message = '' WHERE identity_id = ?`, link.IdentityID); err != nil {
+						return changes, err
+					}
+				}
 				changes.Reactivated = append(changes.Reactivated, email)
 				link.State = SharedIdentityActive
 				if link.SenderCheck != SenderCheckAccepted {
@@ -393,12 +451,29 @@ func (db *DB) SyncSharedMailboxIdentities(ctx context.Context, accountID string,
 				name = generated
 			}
 		}
-		id := uuid.NewString()
-		maxOrder++
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO account_identities (id, account_id, name, email, source, sort_order)
-			VALUES (?, ?, ?, ?, 'manual', ?)`, id, accountID, name, email, maxOrder); err != nil {
-			return changes, fmt.Errorf("create identity for %s: %w", email, err)
+		// An identity the provider lists for the address becomes the
+		// mailbox's own, so that its signature, its place and its being
+		// the account's default stay as they were: the default one when
+		// the provider lists the address more than once. Being Gofer's own
+		// now, the provider's sync no longer makes it again.
+		id := ""
+		for _, providerID := range providerByEmail[email] {
+			if id == "" || providerID == defaultIdentityID {
+				id = providerID
+			}
+		}
+		if id != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE account_identities SET source = 'manual', provider_identity_id = '', updated_at = CURRENT_TIMESTAMP WHERE id = ?`, id); err != nil {
+				return changes, fmt.Errorf("take over the provider identity for %s: %w", email, err)
+			}
+		} else {
+			id = uuid.NewString()
+			maxOrder++
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO account_identities (id, account_id, name, email, source, sort_order)
+				VALUES (?, ?, ?, ?, 'manual', ?)`, id, accountID, name, email, maxOrder); err != nil {
+				return changes, fmt.Errorf("create identity for %s: %w", email, err)
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO shared_mailbox_identities (identity_id, account_id, mailbox_email, generated_name, state)
@@ -406,6 +481,9 @@ func (db *DB) SyncSharedMailboxIdentities(ctx context.Context, accountID string,
 			return changes, fmt.Errorf("record identity for %s: %w", email, err)
 		}
 		for _, providerID := range providerByEmail[email] {
+			if providerID == id {
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, `DELETE FROM account_identities WHERE id = ? AND source = 'provider'`, providerID); err != nil {
 				return changes, fmt.Errorf("replace the provider identity for %s: %w", email, err)
 			}
@@ -413,7 +491,7 @@ func (db *DB) SyncSharedMailboxIdentities(ctx context.Context, accountID string,
 		changes.Created = append(changes.Created, email)
 		changes.Unchecked = append(changes.Unchecked, SharedMailboxIdentity{IdentityID: id, AccountID: accountID, MailboxEmail: email, GeneratedName: name, State: SharedIdentityActive})
 	}
-	return changes, tx.Commit()
+	return changes, nil
 }
 
 func querySharedMailboxIdentities(ctx context.Context, q interface {
@@ -449,6 +527,21 @@ func (db *DB) ListUserSharedMailboxIdentities(ctx context.Context, userID string
 	return querySharedMailboxIdentities(ctx, db.Read(), `JOIN accounts a ON a.id = s.account_id WHERE a.user_id = ?`, userID)
 }
 
+// SharedSendersToCheck returns an account's shared mailbox identities whose
+// address the server was never asked about, while the owner has the sender
+// check on: active identities of mailboxes still shared and turned on. With
+// the check off there are none. An identity made while it was off is
+// returned once it is turned on.
+func (db *DB) SharedSendersToCheck(ctx context.Context, accountID string) ([]SharedMailboxIdentity, error) {
+	settings, err := db.SharedMailboxSettings(ctx, accountID)
+	if err != nil || !settings.VerifySender {
+		return nil, err
+	}
+	return querySharedMailboxIdentities(ctx, db.Read(), `
+		JOIN shared_mailboxes m ON m.account_id = s.account_id AND m.email = s.mailbox_email
+		WHERE s.account_id = ? AND s.state = 'active' AND s.sender_check = '' AND m.state = 'active' AND m.enabled = 1`, accountID)
+}
+
 // SetSharedIdentitySenderCheck records whether the server accepted a shared
 // mailbox identity's address as a sender, and what it said.
 func (db *DB) SetSharedIdentitySenderCheck(ctx context.Context, identityID, result, message string, at time.Time) error {
@@ -481,6 +574,33 @@ func (db *DB) SetSharedIdentityActive(ctx context.Context, userID, accountID, id
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+// ImportSharedIdentityState turns an account's existing shared mailbox
+// identity on or off as an imported profile has it. Only one on or turned
+// off by hand changes: one whose mailbox is no longer shared, or that the
+// user deleted, stays as it is. The state is the stored one, whatever the
+// mailbox's own switch says. An identity not of the owner's accounts is
+// sql.ErrNoRows.
+func (db *DB) ImportSharedIdentityState(ctx context.Context, userID, accountID, identityID string, off bool) error {
+	from, to := SharedIdentityDisabled, SharedIdentityActive
+	if off {
+		from, to = SharedIdentityActive, SharedIdentityDisabled
+	}
+	var owned int
+	if err := db.Read().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM shared_mailbox_identities
+		WHERE identity_id = ? AND account_id = ? AND account_id IN (SELECT id FROM accounts WHERE user_id = ?)`, identityID, accountID, userID).Scan(&owned); err != nil {
+		return err
+	}
+	if owned == 0 {
+		return sql.ErrNoRows
+	}
+	_, err := db.Write().ExecContext(ctx, `
+		UPDATE shared_mailbox_identities SET state = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE identity_id = ? AND account_id = ? AND state = ?
+		  AND identity_id IN (SELECT id FROM account_identities)`, to, identityID, accountID, from)
+	return err
 }
 
 // ImportSharedMailboxIdentity adds, from an exported profile, the identity
@@ -645,8 +765,13 @@ func (db *DB) SharedMailboxesCheckedAt(ctx context.Context, accountID string) (t
 
 // SentFolderFor returns the folder a message sent from address is kept in:
 // the Sent folder of the account's shared mailbox at that address while the
-// mailbox is shared with the account, so that the mailbox's other members
-// see it, or else the account's own Sent folder (GetFolderIDByRole).
+// mailbox is shared with the account and the user has it on, so that the
+// mailbox's other members see it, or else the account's own Sent folder
+// (GetFolderIDByRole). A shared mailbox without the folder is a
+// *SharedFolderMissingError: the account's own folder is never used instead,
+// where the mailbox's members wouldn't see it. A mailbox turned off keeps its
+// folders hidden, so a draft saved from its address goes to the account's own
+// Drafts instead of out of sight.
 func (db *DB) SentFolderFor(ctx context.Context, accountID, address string) (folderID, remoteID string, err error) {
 	return db.sharedOrOwnFolder(ctx, accountID, address, "sent")
 }
@@ -660,7 +785,7 @@ func (db *DB) sharedOrOwnFolder(ctx context.Context, accountID, address, role st
 	address = strings.ToLower(strings.TrimSpace(address))
 	if address != "" {
 		var active int
-		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM shared_mailboxes WHERE account_id = ? AND email = ? AND state = 'active'`, accountID, address).Scan(&active); err != nil {
+		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM shared_mailboxes WHERE account_id = ? AND email = ? AND state = 'active' AND enabled = 1`, accountID, address).Scan(&active); err != nil {
 			return "", "", err
 		}
 		if active > 0 {
@@ -668,9 +793,10 @@ func (db *DB) sharedOrOwnFolder(ctx context.Context, accountID, address, role st
 			if err != nil {
 				return "", "", err
 			}
-			if ok {
-				return folderID, remoteID, nil
+			if !ok {
+				return "", "", db.sharedFolderMissing(ctx, accountID, address, role)
 			}
+			return folderID, remoteID, nil
 		}
 	}
 	return db.GetFolderIDByRole(ctx, accountID, role)
@@ -699,11 +825,25 @@ func (db *DB) RecordSharedSenderResult(ctx context.Context, accountID, address s
 	if len(message) > 500 {
 		message = message[:500]
 	}
-	_, err := db.Write().ExecContext(ctx, `
+	address = strings.ToLower(strings.TrimSpace(address))
+	// Most sends are from an address that is no shared mailbox's, or one
+	// already recorded the same way: a read finds that out without waiting
+	// for the write lock.
+	var current, currentMessage string
+	err := db.Read().QueryRowContext(ctx, `
+		SELECT sender_check, sender_check_message FROM shared_mailbox_identities
+		WHERE account_id = ? AND mailbox_email = ? AND state != 'deleted'`, accountID, address).Scan(&current, &currentMessage)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && current == result && currentMessage == message) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the sender result: %w", err)
+	}
+	_, err = db.Write().ExecContext(ctx, `
 		UPDATE shared_mailbox_identities
 		SET sender_check = ?, sender_check_message = ?, sender_checked_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
 		WHERE account_id = ? AND mailbox_email = ? AND state != 'deleted'`,
-		result, message, accountID, strings.ToLower(strings.TrimSpace(address)))
+		result, message, accountID, address)
 	return err
 }
 
@@ -721,6 +861,9 @@ func effectiveFolderRoleSQL(alias string) string {
 type SharedFolderMissingError struct {
 	Mailbox string
 	Role    string
+	// Choosable is set when a folder can be given the role by hand, in the
+	// folder roles dialog, as on an IMAP account.
+	Choosable bool
 }
 
 func (e *SharedFolderMissingError) Error() string {
@@ -744,12 +887,23 @@ func (db *DB) FolderIDByRoleNear(ctx context.Context, accountID, nearFolderID, r
 				return "", "", err
 			}
 			if !ok {
-				return "", "", &SharedFolderMissingError{Mailbox: mailbox, Role: role}
+				return "", "", db.sharedFolderMissing(ctx, accountID, mailbox, role)
 			}
 			return folderID, remoteID, nil
 		}
 	}
 	return db.GetFolderIDByRole(ctx, accountID, role)
+}
+
+// sharedFolderMissing is the *SharedFolderMissingError for an account's
+// shared mailbox without a folder of role, choosable where the folder roles
+// dialog gives a shared mailbox's roles: on an IMAP account.
+func (db *DB) sharedFolderMissing(ctx context.Context, accountID, mailbox, role string) error {
+	var provider string
+	if err := db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&provider); err != nil {
+		return err
+	}
+	return &SharedFolderMissingError{Mailbox: mailbox, Role: role, Choosable: provider == providers.ProviderIMAP}
 }
 
 // sharedMailboxNotYetSeen marks a shared mailbox recorded ahead of the

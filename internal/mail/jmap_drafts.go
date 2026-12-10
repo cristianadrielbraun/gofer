@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/mail"
 	"strings"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -16,7 +18,9 @@ import (
 // and Outlook through UserProviderMail, JMAP through JMAPDrafts.
 type ProviderDrafts interface {
 	GetDraft(ctx context.Context, id string) (UserProviderDraft, error)
-	FindDrafts(ctx context.Context, internetID string) ([]UserProviderDraft, error)
+	// FindDrafts returns the drafts kept under internetID. saved is when the
+	// version being looked for was saved, or zero; only Gmail needs it.
+	FindDrafts(ctx context.Context, internetID string, saved time.Time) ([]UserProviderDraft, error)
 	SaveDraft(ctx context.Context, id string, mime []byte) (UserProviderDraft, error)
 	DeleteDraft(ctx context.Context, draft UserProviderDraft) error
 }
@@ -116,7 +120,9 @@ func (d *JMAPDrafts) GetDraft(ctx context.Context, id string) (UserProviderDraft
 	return draft, nil
 }
 
-func (d *JMAPDrafts) FindDrafts(ctx context.Context, internetID string) ([]UserProviderDraft, error) {
+// FindDrafts returns the drafts in the Drafts mailbox whose Message-ID is
+// internetID. JMAP servers keep the Message-ID, so saved is not needed.
+func (d *JMAPDrafts) FindDrafts(ctx context.Context, internetID string, _ time.Time) ([]UserProviderDraft, error) {
 	if strings.TrimSpace(internetID) == "" || strings.ContainsAny(internetID, "\r\n") {
 		return nil, errors.New("draft Internet identity is required")
 	}
@@ -135,23 +141,23 @@ func (d *JMAPDrafts) FindDrafts(ctx context.Context, internetID string) ([]UserP
 	}
 	var out []UserProviderDraft
 	for i, account := range accounts {
+		// The login's own account must answer; a shared mailbox that
+		// can't is passed over, so that it doesn't keep the others from
+		// being searched, and logged.
 		_, _, _, drafts, err := d.openIn(ctx, client, session, account)
+		if err == nil {
+			var found []jmap.Draft
+			found, err = client.FindDrafts(ctx, session, account, drafts, internetID)
+			for _, draft := range found {
+				ref := jmapRefIn(session, account, draft.ID)
+				out = append(out, UserProviderDraft{ID: ref, MessageID: ref, InternetMessageID: draft.MessageID, RevisionToken: draft.Revision})
+			}
+		}
 		if err != nil {
 			if i == 0 {
 				return nil, err
 			}
-			continue
-		}
-		found, err := client.FindDrafts(ctx, session, account, drafts, internetID)
-		if err != nil {
-			if i == 0 {
-				return nil, err
-			}
-			continue
-		}
-		for _, draft := range found {
-			ref := jmapRefIn(session, account, draft.ID)
-			out = append(out, UserProviderDraft{ID: ref, MessageID: ref, InternetMessageID: draft.MessageID, RevisionToken: draft.Revision})
+			log.Printf("jmap drafts %s: shared account %s left out of the search: %v", d.config.AccountID, account, err)
 		}
 	}
 	return out, nil
@@ -232,8 +238,14 @@ func (d *JMAPDrafts) ReplaceDraft(ctx context.Context, previousID string, mime [
 	ref := jmapRefIn(session, account, saved)
 	if removeElsewhere != "" {
 		in, id, _ := jmapAccountOf(session, removeElsewhere)
-		if _, err := client.SetEmails(ctx, session, jmap.EmailSet{AccountID: in, Destroy: []string{id}}); err != nil {
+		removed, err := client.SetEmails(ctx, session, jmap.EmailSet{AccountID: in, Destroy: []string{id}})
+		if err != nil {
 			return ref, fmt.Errorf("remove the previous draft: %w", err)
+		}
+		// One already gone needs nothing more; any other refusal leaves a
+		// second draft behind, which is said, not passed over.
+		if failure, ok := removed.NotDestroyed[id]; ok && failure.Type != "notFound" {
+			return ref, fmt.Errorf("remove the previous draft: %w", &failure)
 		}
 	}
 	return ref, nil

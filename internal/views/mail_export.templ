@@ -52,6 +52,13 @@ type MailExportJob struct {
 	Waiting bool
 	Started string
 	Skipped []string
+	// NotAllowed is set while the person's policies don't allow exporting
+	// mail: a paused export can't continue, nor a finished one be
+	// downloaded.
+	NotAllowed bool
+
+	// StoppedByAdmin is set on a canceled export an administrator stopped.
+	StoppedByAdmin bool
 }
 
 type MailExportPanelData struct {
@@ -217,13 +224,17 @@ templ mailExportJobRow(job MailExportJob) {
 					case "running":
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/cancel" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "common.cancel") }</button>
 					case "paused":
-						<button type="button" class={ profilePrimaryButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/resume" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "common.continue") }</button>
+						if !job.NotAllowed {
+							<button type="button" class={ profilePrimaryButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/resume" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "common.continue") }</button>
+						}
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/delete" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "transfer.delete") }</button>
 					case "done":
-						<a href={ templ.SafeURL("/api/mail/exports/" + job.ID + "/download") } class={ profilePrimaryButtonClass } download data-mail-export-download>
-							@icon.Download(icon.Props{Class: "size-3.5"})
-							{ i18n.T(ctx, "mail.actions.download") }
-						</a>
+						if !job.NotAllowed {
+							<a href={ templ.SafeURL("/api/mail/exports/" + job.ID + "/download") } class={ profilePrimaryButtonClass } download data-mail-export-download>
+								@icon.Download(icon.Props{Class: "size-3.5"})
+								{ i18n.T(ctx, "mail.actions.download") }
+							</a>
+						}
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/delete" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "transfer.delete") }</button>
 					default:
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/exports/" + job.ID + "/delete" } hx-target="#mail-export-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "transfer.delete") }</button>
@@ -273,7 +284,11 @@ func mailExportJobStatus(ctx context.Context, job MailExportJob) string {
 	case "paused":
 		parts = append(parts, mailTransferPausedStatus(ctx, job.Processed, job.Total))
 	case "canceled":
-		parts = append(parts, i18n.T(ctx, "transfer.status.canceled"))
+		if job.StoppedByAdmin {
+			parts = append(parts, i18n.T(ctx, "transfer.status.stopped_by_admin"))
+		} else {
+			parts = append(parts, i18n.T(ctx, "transfer.status.canceled"))
+		}
 	default:
 		parts = append(parts, mailExportCountOf(ctx, "transfer.export.status.exported", job.Exported))
 		if job.NotSaved > 0 {

@@ -237,6 +237,8 @@ func (m *Manager) SaveSetupPasswordDraft(ctx context.Context, token, origin stri
 			"confirmation": "The password confirmation does not match.",
 		}}
 	}
+	// The first administrator is set up before any policy exists, so the
+	// password needs Gofer's own minimum.
 	preparedPassword, err := PrepareNewPassword(input.Password, PasswordPolicyContext{
 		Username: preflight.Draft.Username,
 	})

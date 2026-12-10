@@ -2,6 +2,7 @@ package mail
 
 import (
 	"encoding/json"
+	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
@@ -127,5 +128,39 @@ func TestSyncJMAPSharedMailbox(t *testing.T) {
 	}
 	if folders := jmapFolders(t, f); !folders["mb-in"].Selectable {
 		t.Fatal("the login's own inbox was put aside with the shared mailbox")
+	}
+}
+
+func TestJMAPSentThroughShared(t *testing.T) {
+	for id, want := range map[string]bool{"a2:e9": true, "e9": false, "": false} {
+		if got := JMAPSentThroughShared(id); got != want {
+			t.Errorf("JMAPSentThroughShared(%q) = %v", id, got)
+		}
+	}
+}
+
+// A shared JMAP account the login may not submit from leaves the sender
+// unknown and no text of Gofer's own: the identity says what that means in
+// the user's language.
+func TestJMAPSharedSenderWithoutSubmissionRecordsNoText(t *testing.T) {
+	f := newUserGmailFixture(t)
+	server := newFakeJMAPServer(t)
+	server.sharedAccount, server.sharedNoSubmission = "support@example.test", true
+	server.setMailboxes(jmap.Mailbox{ID: "mb-in", Name: "Inbox", Role: "inbox", MyRights: readable()})
+	useFakeJMAPAccount(t, f, server)
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.MergeUISettings(t.Context(), "alice", map[string]string{sharedmailbox.KeyAutoIdentities: "true", sharedmailbox.KeyVerifySender: "true"})
+	})
+
+	if err := f.worker.Sync(t.Context(), "alice", f.ids["alice"]); err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+
+	var check, message string
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.Read().QueryRow(`SELECT sender_check, sender_check_message FROM shared_mailbox_identities WHERE mailbox_email = ?`, "support@example.test").Scan(&check, &message)
+	})
+	if check != storage.SenderCheckUnknown || message != "" {
+		t.Fatalf("sender check = %q %q", check, message)
 	}
 }

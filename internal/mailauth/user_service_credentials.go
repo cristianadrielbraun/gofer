@@ -24,6 +24,9 @@ const (
 	// userCredentialCalendarCreate makes new calendars, which a Google grant
 	// for event writes alone doesn't allow.
 	userCredentialCalendarCreate
+	// userCredentialIMAP signs an Outlook account in to Microsoft's IMAP
+	// server, for real-time folders.
+	userCredentialIMAP
 )
 
 // Known grants and cached access-token scopes are different for a scoped Graph
@@ -165,6 +168,13 @@ func (s *UserCredentials) GetMicrosoftGraphCalendarTokenForUser(ctx context.Cont
 func (s *UserCredentials) GetMicrosoftGraphCalendarWriteTokenForUser(ctx context.Context, owner, id string) (string, error) {
 	return s.serviceToken(ctx, owner, id, userCredentialCalendarWrite, providers.OAuthMicrosoft, false)
 }
+
+// GetMicrosoftIMAPTokenForUser is GetMicrosoftIMAPTokenForAccount for an
+// owner's account.
+func (s *UserCredentials) GetMicrosoftIMAPTokenForUser(ctx context.Context, owner, id string) (string, error) {
+	token, err := s.serviceToken(ctx, owner, id, userCredentialIMAP, providers.OAuthMicrosoft, false)
+	return token, microsoftIMAPError(err)
+}
 func (s *UserCredentials) GetGoogleCalendarTokenForUser(ctx context.Context, owner, id string) (string, error) {
 	return s.serviceToken(ctx, owner, id, userCredentialCalendarRead, providers.OAuthGoogle, false)
 }
@@ -263,11 +273,14 @@ func (s *UserCredentials) serviceAuthorizationFrom(ctx context.Context, owner, i
 				scopes = []string{microsoftGraphCalendarScope}
 			case userCredentialCalendarWrite, userCredentialCalendarCreate:
 				scopes = []string{microsoftGraphCalendarWriteScope}
+			case userCredentialIMAP:
+				scopes = []string{microsoftIMAPScope}
 			default:
 				return errors.New("unknown credential service")
 			}
 		}
-		cached := ownedGraphHasScopes(record.Scopes, scopes...)
+		// The cached access token is Graph's, which the IMAP server refuses.
+		cached := purpose != userCredentialIMAP && ownedGraphHasScopes(record.Scopes, scopes...)
 		if record.Provider == providers.OAuthGoogle {
 			if purpose == userCredentialCalendarRead {
 				cached = googleCalendarReadAllowed(record.Scopes)

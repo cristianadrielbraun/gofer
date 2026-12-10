@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mail/imap"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -354,13 +355,25 @@ func (s *UserIMAP) stopAllWatches() {
 
 // Called inside the account sync activity/gate, after successful reconciliation.
 // Copy folder/configuration data, then start watchers with no retained DB lease.
-func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope) error {
+// outlookWebhooks is set when Microsoft's webhooks tell Gofer about the
+// account's new mail, so an Outlook account needs no watches.
+func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope, outlookWebhooks bool) error {
 	s.mu.Lock()
 	jmapAccount := scope.config.Provider == providers.ProviderJMAP
-	if (scope.config.Provider != "imap" && !jmapAccount) || scope.config.AuthMethod != "plain" {
+	// Gmail and Outlook accounts signed in with OAuth watch their selected
+	// folders as IMAP accounts do; their API sync fetches what changed.
+	oauthAPI := scope.config.AuthMethod == "oauth2" && scope.tokens != nil
+	gmailAPI := scope.config.Provider == providers.ProviderGmail && oauthAPI
+	outlook := scope.config.Provider == providers.ProviderOutlook && oauthAPI && !outlookWebhooks && scope.account != nil
+	providerAPI := gmailAPI || outlook
+	if (scope.config.Provider != "imap" && !jmapAccount && !providerAPI) || (!providerAPI && scope.config.AuthMethod != "plain") {
 		s.stopWatchesLocked(scope.id)
 		s.mu.Unlock()
 		return nil
+	}
+	watchConfig := scope.config
+	if outlook {
+		watchConfig = outlookIMAPConfig(scope.config, scope.account.Email)
 	}
 	enabled := s.background && !s.backgroundOptions.DisableIDLE
 	if enabled && !s.ownerOnlineLocked(scope.owner) {
@@ -419,7 +432,7 @@ func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope) e
 	}
 	// Inboxes first, so a limit costs people Sent or other folders before
 	// new mail. Repository order breaks ties.
-	host := watchHost(scope.config.IMAPHost)
+	host := watchHost(watchConfig.IMAPHost)
 	if jmapAccount {
 		if session, err := url.Parse(scope.config.JMAPSessionURL); err == nil {
 			host = watchHost(session.Hostname())
@@ -453,6 +466,13 @@ func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope) e
 			s.mu.Lock()
 			if s.watches[key] == w && watchCtx.Err() == nil {
 				w.dirty = true
+				if providerAPI {
+					// API mail is synced through the account, not an IMAP folder, so
+					// a change queues the account's sync.
+					if err := s.enqueueLocked(userIMAPJob{scope.owner, scope.id}, true); err != nil {
+						log.Printf("%s watch account=%s: queue sync: %v", scope.config.Provider, scope.id, err)
+					}
+				}
 			}
 			s.mu.Unlock()
 			s.wakeBackground()
@@ -489,10 +509,36 @@ func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope) e
 					}
 				})
 			}
+			watcher.WithSharedMailboxesOff(func(ctx context.Context) map[string]bool {
+				var off map[string]bool
+				err := scope.accounts.WithAccountForUser(ctx, scope.owner, scope.id, func(_ *config.AccountStore, db *storage.DB) error {
+					var err error
+					off, err = db.DisabledSharedMailboxes(ctx, scope.id)
+					return err
+				})
+				if err != nil {
+					log.Printf("shared mailboxes %s: read which are turned off: %v", scope.id, err)
+				}
+				return off
+			})
 			w.watcher = watcher
 		} else {
-			w.watcher = imap.NewIdleWatcher(scope.config, scope.password, folder.RemoteID, onNotify, onStatus).
+			password := scope.password
+			idle := imap.NewIdleWatcher(watchConfig, password, folder.RemoteID, onNotify, onStatus).
 				WithMailboxLimit(idleFolderRank(ranks, folder.ID), userIdleLimitStore{accounts: scope.accounts, owner: scope.owner, accountID: scope.id})
+			if outlook {
+				// Outlook's folder names come from Graph, which names some
+				// special folders differently than IMAP does on Outlook.com.
+				idle.WithRole(folder.Role).WithPasswordSource(outlookIMAPPassword(scope.tokens, scope.id))
+			} else if gmailAPI {
+				// Gmail signs in with an OAuth token that expires, so each connection
+				// asks for a fresh one.
+				tokens, account := scope.tokens, scope.id
+				idle.WithPasswordSource(func(ctx context.Context) (string, error) {
+					return tokens.GetOAuthTokenForAccount(ctx, account)
+				})
+			}
+			w.watcher = idle
 		}
 		s.watches[key] = w
 		s.idleCount++

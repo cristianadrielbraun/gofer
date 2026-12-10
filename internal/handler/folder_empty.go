@@ -30,6 +30,7 @@ func (h *Handler) handleEmptyFolder(w http.ResponseWriter, r *http.Request) {
 	// With per-user storage, an account whose changes can't be delivered
 	// yet is left as it is; elsewhere every account is allowed.
 	var refused error
+	ctx = storage.WithUserMailAction(ctx, storage.MailActionEmptyFolder)
 	result, err := h.db.EmptyFolderForUser(ctx, folderID, userID, func(accountID string) bool {
 		err := h.checkUserMessageMutation(ctx, &storage.MessageMutationInfo{AccountID: accountID})
 		if err != nil && refused == nil {
@@ -59,6 +60,11 @@ func (h *Handler) handleEmptyFolder(w http.ResponseWriter, r *http.Request) {
 	// One notice per folder rather than one per message.
 	for _, folder := range result.Folders {
 		h.publishMutation(folder.AccountID, folder.FolderID)
+	}
+	// A shared mailbox's Spam left for want of its Trash names the mailbox,
+	// so the page can offer to choose one there.
+	if result.MissingTrash != nil {
+		missingFolder(w, result.MissingTrashAccount, "trash", "", result.MissingTrash)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"removed": result.Removed, "skipped_accounts": refused != nil, "no_trash": result.NoTrash})

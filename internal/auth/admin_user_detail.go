@@ -70,6 +70,15 @@ func (m *Manager) GetAdministratorUser(ctx context.Context, actorUserID, actorSe
 	if err := authz.Require(ctx, tx, actorUserID, authz.UsersRead); err != nil {
 		return nil, err
 	}
+	// An administrator's page is for those who may see administrators;
+	// to anyone else they don't exist.
+	if detail.UserType == UserTypeManagement {
+		if err := authz.Require(ctx, tx, actorUserID, authz.AdminsRead); errors.Is(err, authz.ErrForbidden) {
+			return nil, ErrAdministratorUserNotFound
+		} else if err != nil {
+			return nil, err
+		}
+	}
 	now := m.clock.Now().UTC()
 	var disabledAt, deletionStartedAt, passwordChangedAt, passkeyLastUsed, appSince, appLastUsed sql.NullTime
 	if err := tx.QueryRowContext(ctx, `

@@ -11,7 +11,8 @@ const loginMethodsThrottleAction = "local_login_methods"
 
 // HasPasskeyLogin reports whether the sign-in page should offer a passkey for
 // identifier, after the username step. A username that doesn't exist, isn't
-// active, or has no passkey looks the same: only the password is offered.
+// active, has no passkey, or whose policies leave passkeys out looks the
+// same: only the password is offered.
 //
 // Every lookup counts against its source, so the page can't be used to list
 // who has a passkey any faster than passkey sign-in already allows. A source
@@ -46,8 +47,12 @@ func (m *Manager) HasPasskeyLogin(ctx context.Context, identifier, origin, sourc
 		return false, fmt.Errorf("record login methods lookup: %w", err)
 	}
 	userID, err := m.findPasskeyLoginUser(ctx, identifier, rpID)
+	if err != nil || userID == "" {
+		return false, err
+	}
+	methods, err := userSignInMethods(ctx, m.db.Read(), userID)
 	if err != nil {
 		return false, err
 	}
-	return userID != "", nil
+	return methods&signInWithPasskey != 0, nil
 }

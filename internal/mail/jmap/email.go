@@ -2,8 +2,10 @@ package jmap
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 )
 
@@ -31,6 +33,33 @@ type Email struct {
 	Preview       string          `json:"preview"`
 	// ListID is the List-Id header, decoded; empty when there is none.
 	ListID string `json:"header:List-Id:asText"`
+}
+
+// UnmarshalJSON treats invalid sentAt and receivedAt values as missing so
+// one bad date does not prevent the rest of an Email/get batch from syncing.
+func (e *Email) UnmarshalJSON(data []byte) error {
+	type emailFields Email
+	wire := struct {
+		*emailFields
+		ReceivedAt json.RawMessage `json:"receivedAt"`
+		SentAt     json.RawMessage `json:"sentAt"`
+	}{emailFields: (*emailFields)(e)}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	e.decodeTimestamp("receivedAt", wire.ReceivedAt, &e.ReceivedAt)
+	e.decodeTimestamp("sentAt", wire.SentAt, &e.SentAt)
+	return nil
+}
+
+func (e *Email) decodeTimestamp(property string, data json.RawMessage, target *time.Time) {
+	if data == nil {
+		return
+	}
+	if err := target.UnmarshalJSON(data); err != nil {
+		*target = time.Time{}
+		log.Printf("jmap: Email/get returned invalid %s for email %q", property, e.ID)
+	}
 }
 
 type EmailAddress struct {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -95,6 +96,13 @@ func (h *Handler) sharedMailboxesPanelData(ctx context.Context, accountID string
 		if data.Mailboxes, err = sharedMailboxChoices(ctx, db, accountID); err != nil {
 			return err
 		}
+		// An IMAP server may leave a shared mailbox's folders unmarked, so
+		// their roles can be chosen there; JMAP servers name them.
+		var provider string
+		if err := db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&provider); err != nil {
+			return err
+		}
+		data.FolderRoles = provider == providers.ProviderIMAP
 		checkedAt, checked, err = db.SharedMailboxesCheckedAt(ctx, accountID)
 		return err
 	})

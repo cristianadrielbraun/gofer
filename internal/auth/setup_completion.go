@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 )
 
 const setupCutoverVersion int64 = 1
@@ -105,6 +107,9 @@ func (m *Manager) CompleteSetup(ctx context.Context, options CompleteSetupOption
 		); err != nil {
 			return fmt.Errorf("create setup owner: %w", err)
 		}
+		if err := assignAdministratorRole(ctx, tx, ownerID, authz.RoleSuperAdmin, "", now); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO password_credentials (user_id, password_hash, must_change, created_at, changed_at)
 			VALUES (?, ?, 0, ?, ?)
@@ -175,10 +180,9 @@ func (m *Manager) CompleteSetup(ctx context.Context, options CompleteSetupOption
 		); err != nil {
 			return err
 		}
-		idleExpiresAt := now.Add(sessionIdleLifetime)
-		absoluteExpiresAt := now.Add(sessionAbsoluteLifetime)
-		if idleExpiresAt.After(absoluteExpiresAt) {
-			idleExpiresAt = absoluteExpiresAt
+		idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, tx, ownerID, now)
+		if err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO sessions (

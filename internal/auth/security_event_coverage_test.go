@@ -300,7 +300,12 @@ func TestCoverageFederatedCallbackFailuresAreAtomicAndRedacted(t *testing.T) {
 						user, session, kind = "person", "session", "identity_linked"
 					}
 					if purpose == ChallengePurposeFederatedEnrollment {
+						// Invitations are for people still invited; anyone
+						// else's is a reset.
 						user, kind = "person", "enrollment_completed"
+						if _, err := m.db.Write().ExecContext(t.Context(), `UPDATE users SET status = 'pending' WHERE id = 'person'`); err != nil {
+							t.Fatal(err)
+						}
 					}
 					c, err := m.CreatePreAuthChallenge(t.Context(), PreAuthChallengeOptions{UserID: user, SessionID: session, Purpose: purpose, Origin: m.config.BaseURL, IssueNonce: true})
 					if err != nil {

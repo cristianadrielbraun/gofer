@@ -6,7 +6,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"log"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -15,7 +14,6 @@ import (
 )
 
 const adminSecurityActivityPath = "/admin/activity"
-const adminSecurityActivityRetentionPath = "/admin/activity/retention"
 
 func adminSecurityActivityViewData(ctx context.Context, page *auth.AdministratorSecurityEventPage) views.AdminSecurityActivityData {
 	data := views.AdminSecurityActivityData{ManagedMode: true}
@@ -145,12 +143,11 @@ func (h *Handler) handleAdminSecurityActivity(w http.ResponseWriter, r *http.Req
 			case loadErr == nil:
 				data = adminSecurityActivityViewData(r.Context(), page)
 				data.Filter = string(filter)
-				data.RetentionDays = retention.Days
-				data.RetentionMinimumDays = auth.MinimumAuthenticationEventRetentionDays
-				data.RetentionMaximumDays = auth.MaximumAuthenticationEventRetentionDays
-				data.RetentionCSRFToken = auth.CSRFToken(
-					r.Context(), http.MethodPost, adminSecurityActivityRetentionPath,
-				)
+				if err := h.adminSecurityRetentionViewData(r, &data, retention.Days, actorUserID); err != nil {
+					log.Printf("load authentication event retention: %v", err)
+					http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_administrator_security_activity"), http.StatusInternalServerError)
+					return
+				}
 			case errors.Is(loadErr, auth.ErrRecentStepUpRequired):
 				data.StepUpRequired = true
 				data.Filter = string(filter)
@@ -168,7 +165,6 @@ func (h *Handler) handleAdminSecurityActivity(w http.ResponseWriter, r *http.Req
 			}
 		}
 	}
-	data.RetentionOpen = r.URL.Query().Get("retention") == "1"
 
 	h.renderAdminPage(w, r, http.StatusOK, views.AdminShellPage{
 		Section: views.AdminSectionActivity,
@@ -176,86 +172,94 @@ func (h *Handler) handleAdminSecurityActivity(w http.ResponseWriter, r *http.Req
 	})
 }
 
-func (h *Handler) handleSetAuthenticationEventRetention(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil || !h.auth.IsEnabled() {
-		http.Error(w, i18n.T(r.Context(), "server.error.managed_authentication_is_required"), http.StatusForbidden)
-		return
+// adminSecurityRetentionViewData fills the tab's Settings dialog: how long
+// events are kept, open when ?retention=1 asks. With ?days= shorter than
+// that, the dialog asks first to remove the events older than it.
+func (h *Handler) adminSecurityRetentionViewData(r *http.Request, data *views.AdminSecurityActivityData, days int, actorUserID string) error {
+	ctx := r.Context()
+	data.RetentionDays = days
+	data.RetentionMinimum, data.RetentionMaximum = auth.MinimumAuthenticationEventRetentionDays, auth.MaximumAuthenticationEventRetentionDays
+	data.RetentionCSRFToken = auth.CSRFToken(ctx, http.MethodPost, views.AdminSecurityRetentionPath)
+	query := r.URL.Query()
+	data.RetentionOpen = query.Get("retention") == "1"
+	shorter, err := strconv.Atoi(query.Get("days"))
+	if !data.RetentionOpen || err != nil || shorter < data.RetentionMinimum || shorter >= days {
+		return nil
 	}
-	if err := r.ParseForm(); err != nil {
-		h.redirectAdminSecurityActivity(w, r, "", i18n.T(r.Context(), "auth.admin.form_invalid"), false)
-		return
+	removes, err := h.auth.CountAuthenticationEventsOlderThan(ctx, actorUserID, shorter)
+	if err != nil {
+		return err
 	}
-	days, err := strconv.Atoi(strings.TrimSpace(r.FormValue("days")))
-	if err != nil || days < auth.MinimumAuthenticationEventRetentionDays ||
-		days > auth.MaximumAuthenticationEventRetentionDays {
-		h.redirectAdminSecurityActivity(
-			w, r, "",
-			i18n.T(r.Context(), "auth.admin.retention.invalid", "min", i18n.Number(r.Context(), auth.MinimumAuthenticationEventRetentionDays), "max", i18n.Number(r.Context(), auth.MaximumAuthenticationEventRetentionDays)),
-			false,
-		)
-		return
+	if removes > 0 {
+		data.RetentionConfirmDays, data.RetentionRemoves = shorter, removes
 	}
-	currentUser := auth.GetCurrentUser(r.Context())
-	currentSession := auth.GetCurrentSession(r.Context())
-	if currentUser == nil || currentSession == nil {
-		http.Error(w, i18n.T(r.Context(), "server.error.admin_access_required"), http.StatusForbidden)
-		return
-	}
-	result, err := h.auth.SetAuthenticationEventRetention(
-		r.Context(), auth.SetAuthenticationEventRetentionOptions{
-			ActorUserID: currentUser.ID, ActorSessionID: currentSession.ID, Days: days,
-		},
-	)
-	switch {
-	case err == nil:
-		if result.Changed {
-			h.wakeAuthenticationEventRetention()
-			h.redirectAdminSecurityActivity(
-				w, r, i18n.N(r.Context(), "auth.admin.retention.changed", days, "count", i18n.Number(r.Context(), days)), "", false,
-			)
-			return
-		}
-		h.redirectAdminSecurityActivity(
-			w, r, i18n.N(r.Context(), "auth.admin.retention.unchanged", days, "count", i18n.Number(r.Context(), days)), "", false,
-		)
-	case errors.Is(err, auth.ErrRecentStepUpRequired):
-		h.redirectAdminSecurityActivity(w, r, "", "", true)
-	case errors.Is(err, auth.ErrAdministratorRequired):
-		http.Error(w, i18n.T(r.Context(), "server.error.admin_access_required"), http.StatusForbidden)
-	case errors.Is(err, auth.ErrAuthenticationEventRetentionInvalid):
-		h.redirectAdminSecurityActivity(
-			w, r, "",
-			i18n.T(r.Context(), "auth.admin.retention.invalid", "min", i18n.Number(r.Context(), auth.MinimumAuthenticationEventRetentionDays), "max", i18n.Number(r.Context(), auth.MaximumAuthenticationEventRetentionDays)),
-			false,
-		)
-	default:
-		log.Printf("set authentication event retention: %v", err)
-		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_update_security_activity_retention"), http.StatusInternalServerError)
-	}
+	return nil
 }
 
-// redirectAdminSecurityActivity returns to the Activity page, which shows the
-// result as a toast. A refused value reopens the settings to correct it.
-func (h *Handler) redirectAdminSecurityActivity(
-	w http.ResponseWriter,
-	r *http.Request,
-	notice string,
-	message string,
-	verificationRequired bool,
-) {
-	h.setAdminFlashSuccess(w, notice)
-	h.setAdminFlashError(w, message)
-	values := url.Values{}
-	if message != "" {
-		values.Set("retention", "1")
+// handleSetSecurityRetention keeps sign-in and security events for the
+// chosen number of days. Keeping them for less time removes the older ones,
+// so it asks first, in the dialog, saying how many.
+func (h *Handler) handleSetSecurityRetention(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if h.auth == nil || !h.auth.IsEnabled() {
+		http.Error(w, i18n.T(ctx, "server.error.managed_authentication_is_required"), http.StatusForbidden)
+		return
 	}
-	if verificationRequired {
-		values.Set("verification_required", "1")
+	actor, ok := h.adminActor(w, r)
+	if !ok {
+		return
 	}
-	target := adminSecurityActivityPath
-	if query := values.Encode(); query != "" {
-		target += "?" + query
+	retry := adminSecurityActivityPath + "?retention=1"
+	days, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("days")))
+	if err != nil || days < auth.MinimumAuthenticationEventRetentionDays || days > auth.MaximumAuthenticationEventRetentionDays {
+		h.setAdminFlashError(w, i18n.T(ctx, "auth.admin.retention.invalid", "min", i18n.Number(ctx, auth.MinimumAuthenticationEventRetentionDays), "max", i18n.Number(ctx, auth.MaximumAuthenticationEventRetentionDays)))
+		http.Redirect(w, r, retry, http.StatusSeeOther)
+		return
+	}
+	current, err := h.auth.AuthenticationEventRetention(ctx)
+	if err != nil {
+		log.Printf("load authentication event retention: %v", err)
+		http.Error(w, i18n.T(ctx, "server.error.failed_to_update_security_activity_retention"), http.StatusInternalServerError)
+		return
+	}
+	if days < current.Days && r.PostFormValue("confirm") != "1" {
+		removes, err := h.auth.CountAuthenticationEventsOlderThan(ctx, actor.UserID, days)
+		if err != nil {
+			log.Printf("count authentication events to remove: %v", err)
+			http.Error(w, i18n.T(ctx, "server.error.failed_to_update_security_activity_retention"), http.StatusInternalServerError)
+			return
+		}
+		if removes > 0 {
+			http.Redirect(w, r, retry+"&days="+strconv.Itoa(days), http.StatusSeeOther)
+			return
+		}
+	}
+	result, err := h.auth.SetAuthenticationEventRetention(ctx, auth.SetAuthenticationEventRetentionOptions{
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, Days: days,
+	})
+	switch {
+	case err == nil:
+	case errors.Is(err, auth.ErrRecentStepUpRequired):
+		http.Redirect(w, r, adminSecurityActivityPath+"?verification_required=1", http.StatusSeeOther)
+		return
+	case errors.Is(err, auth.ErrAdministratorRequired):
+		http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
+		return
+	case errors.Is(err, auth.ErrAuthenticationEventRetentionInvalid):
+		h.setAdminFlashError(w, i18n.T(ctx, "auth.admin.retention.invalid", "min", i18n.Number(ctx, auth.MinimumAuthenticationEventRetentionDays), "max", i18n.Number(ctx, auth.MaximumAuthenticationEventRetentionDays)))
+		http.Redirect(w, r, retry, http.StatusSeeOther)
+		return
+	default:
+		log.Printf("set authentication event retention: %v", err)
+		http.Error(w, i18n.T(ctx, "server.error.failed_to_update_security_activity_retention"), http.StatusInternalServerError)
+		return
+	}
+	if result.Changed {
+		h.wakeAuthenticationEventRetention()
+		h.setAdminFlashSuccess(w, i18n.N(ctx, "auth.admin.retention.changed", days, "count", i18n.Number(ctx, days)))
+	} else {
+		h.setAdminFlashSuccess(w, i18n.N(ctx, "auth.admin.retention.unchanged", days, "count", i18n.Number(ctx, days)))
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	http.Redirect(w, r, adminSecurityActivityPath, http.StatusSeeOther)
 }

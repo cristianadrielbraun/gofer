@@ -205,6 +205,7 @@ templ accountIdentityRow(data models.AccountIdentitiesData, identity models.Iden
 			}
 		</div>
 		<div class="flex shrink-0 items-center gap-1">
+			@accountIdentitySharedSwitch(data, identity)
 			@accountIdentityDefaultButton(data, identity.ID, identity.Email)
 			<button
 				type="button"

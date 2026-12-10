@@ -20,7 +20,7 @@ import (
 
 func TestSettingsSyncTabIncludesUnifiedFoldersPanel(t *testing.T) {
 	var out bytes.Buffer
-	if err := SettingsSyncTab(models.SyncSettings{SyncIntervalMinutes: 5}, nil).Render(context.Background(), &out); err != nil {
+	if err := SettingsSyncTab(models.SyncSettings{SyncIntervalMinutes: 5}, nil, nil).Render(context.Background(), &out); err != nil {
 		t.Fatalf("SettingsSyncTab.Render() error = %v", err)
 	}
 	html := out.String()
@@ -281,7 +281,7 @@ func TestSettingsSyncTabRendersUnifiedFolderAccountSwitches(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := SettingsSyncTab(settings, uiSettings).Render(context.Background(), &out); err != nil {
+	if err := SettingsSyncTab(settings, uiSettings, nil).Render(context.Background(), &out); err != nil {
 		t.Fatalf("SettingsSyncTab.Render() error = %v", err)
 	}
 	html := out.String()
@@ -320,7 +320,7 @@ func TestSettingsSyncTabRendersFolderRemotePaths(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := SettingsSyncTab(settings, nil).Render(context.Background(), &out); err != nil {
+	if err := SettingsSyncTab(settings, nil, nil).Render(context.Background(), &out); err != nil {
 		t.Fatalf("SettingsSyncTab.Render() error = %v", err)
 	}
 	html := out.String()
@@ -366,7 +366,7 @@ func TestSettingsSyncTabShowsConfiguredIDLEFolderInPollingDuringFallback(t *test
 	}
 
 	var out bytes.Buffer
-	if err := SettingsSyncTab(settings, nil).Render(context.Background(), &out); err != nil {
+	if err := SettingsSyncTab(settings, nil, nil).Render(context.Background(), &out); err != nil {
 		t.Fatalf("SettingsSyncTab.Render() error = %v", err)
 	}
 	html := out.String()
@@ -439,7 +439,7 @@ func TestIdleFallbackTooltipIncludesTemporaryRetry(t *testing.T) {
 	}
 }
 
-func TestSettingsSyncTabRendersGmailAPIInfoInsteadOfFolderModes(t *testing.T) {
+func TestSettingsSyncTabRendersGmailFolderModes(t *testing.T) {
 	settings := models.SyncSettings{
 		SyncIntervalMinutes: 5,
 		Accounts: []models.AccountSyncStatus{
@@ -456,69 +456,78 @@ func TestSettingsSyncTabRendersGmailAPIInfoInsteadOfFolderModes(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := SettingsSyncTab(settings, nil).Render(context.Background(), &out); err != nil {
+	if err := SettingsSyncTab(settings, nil, nil).Render(context.Background(), &out); err != nil {
 		t.Fatalf("SettingsSyncTab.Render() error = %v", err)
 	}
 	html := out.String()
+	// Gmail accounts choose their real-time folders the same way IMAP accounts
+	// do, so they get the same folder grid and no separate API card.
 	for _, want := range []string{
-		"Gmail API sync",
-		"Gmail sync uses Gmail API history changes instead of per-folder IMAP IDLE.",
+		`data-idle-zone="acc-gmail"`,
+		`data-poll-zone="acc-gmail"`,
+		`data-folder-id="acc_gmail_inbox"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("rendered Gmail sync card missing %q: %s", want, html)
 		}
 	}
 	for _, notWant := range []string{
-		`data-idle-zone="acc-gmail"`,
-		`data-poll-zone="acc-gmail"`,
-		`data-folder-id="acc_gmail_inbox"`,
-		"Real-time note",
-		"Each real-time folder holds open a persistent IMAP connection.",
+		"Gmail API sync",
+		"Gmail sync uses Gmail API history changes instead of per-folder IMAP IDLE.",
 	} {
 		if strings.Contains(html, notWant) {
-			t.Fatalf("Gmail sync card should not render folder mode control %q: %s", notWant, html)
+			t.Fatalf("Gmail sync card should not render the old API card %q: %s", notWant, html)
 		}
 	}
 }
 
-func TestSettingsSyncTabRendersOutlookGraphInfoInsteadOfFolderModes(t *testing.T) {
+// An Outlook account chooses its IMAP IDLE folders in the same grid as other
+// accounts, inside its IMAP IDLE option. Its Reconnect button's form sits
+// after the sync form, since a form can't hold another.
+func TestSettingsSyncTabRendersOutlookFoldersInTheIDLEOption(t *testing.T) {
 	settings := models.SyncSettings{
 		SyncIntervalMinutes: 5,
 		Accounts: []models.AccountSyncStatus{
 			{
 				AccountID:    "acc-outlook",
-				AccountName:  "Outlook",
-				AccountEmail: "user@outlook.com",
+				AccountName:  "Work",
+				AccountEmail: "alex@example.com",
 				Provider:     "outlook",
 				Folders: []models.FolderSyncStatus{
 					{ID: "acc_outlook_inbox", Name: "Inbox", RemoteID: "Inbox", Role: "inbox", Icon: "inbox", IsIDLE: true},
 				},
+				OutlookPush: &models.OutlookPushSettings{AccountID: "acc-outlook", Enabled: true},
 			},
 		},
 	}
 
 	var out bytes.Buffer
-	if err := SettingsSyncTab(settings, nil).Render(context.Background(), &out); err != nil {
+	if err := SettingsSyncTab(settings, nil, nil).Render(context.Background(), &out); err != nil {
 		t.Fatalf("SettingsSyncTab.Render() error = %v", err)
 	}
 	html := out.String()
 	for _, want := range []string{
-		"Outlook Graph sync",
-		"Outlook sync uses Microsoft Graph delta changes instead of per-folder IMAP IDLE.",
+		`data-idle-zone="acc-outlook"`,
+		`data-poll-zone="acc-outlook"`,
+		`data-folder-id="acc_outlook_inbox"`,
+		"IMAP IDLE",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("rendered Outlook sync card missing %q: %s", want, html)
 		}
 	}
-	for _, notWant := range []string{
-		`data-idle-zone="acc-outlook"`,
-		`data-poll-zone="acc-outlook"`,
-		`data-folder-id="acc_outlook_inbox"`,
-		"Real-time note",
-		"Each real-time folder holds open a persistent IMAP connection.",
-	} {
-		if strings.Contains(html, notWant) {
-			t.Fatalf("Outlook sync card should not render folder mode control %q: %s", notWant, html)
+	if strings.Contains(html, "Outlook Graph sync") {
+		t.Fatalf("Outlook sync card still renders the old API card: %s", html)
+	}
+	formStart := strings.Index(html, `id="sync-settings-form"`)
+	formEnd := formStart + strings.Index(html[formStart:], "</form>")
+	reauth := strings.Index(html, `id="outlook-reauth-acc-outlook"`)
+	if formStart < 0 || reauth < formEnd {
+		t.Fatalf("the Reconnect form is missing or inside the sync form: %s", html)
+	}
+	for _, want := range []string{`name="email_address" value="alex@example.com"`, `name="display_name" value="Work"`, `name="flow_action" value="reconnect"`} {
+		if !strings.Contains(html[reauth:], want) {
+			t.Fatalf("the Reconnect form is missing %q: %s", want, html[reauth:])
 		}
 	}
 }
@@ -1192,14 +1201,44 @@ func TestThemeColorsStyleWritesCustomPaletteFirst(t *testing.T) {
 	}
 }
 
+// renderOutlookPushControl renders the card of an Outlook account with an
+// Inbox chosen for IMAP IDLE.
+func renderOutlookPushControl(t *testing.T, push models.OutlookPushSettings) string {
+	t.Helper()
+	account := models.AccountSyncStatus{
+		AccountID: push.AccountID, AccountName: "Work", AccountEmail: "alex@example.com", Provider: "outlook",
+		Folders:     []models.FolderSyncStatus{{ID: "acc_inbox", Name: "Inbox", RemoteID: "Inbox", Role: "inbox", Icon: "inbox", IsIDLE: true}},
+		OutlookPush: &push,
+	}
+	var out bytes.Buffer
+	if err := OutlookPushControl(account, 5).Render(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+// inputTag is the HTML of the input with id.
+func inputTag(t *testing.T, html, id string) string {
+	t.Helper()
+	at := strings.Index(html, `id="`+id+`"`)
+	if at < 0 {
+		t.Fatalf("no input %s in %s", id, html)
+	}
+	start := strings.LastIndex(html[:at], "<input")
+	return html[start : at+strings.Index(html[at:], ">")+1]
+}
+
+// inputChecked reports whether the input with id is checked: its checked
+// attribute, not the radio's checked: style classes.
+func inputChecked(t *testing.T, html, id string) bool {
+	t.Helper()
+	return regexp.MustCompile(`\schecked(\s|/?>)`).MatchString(inputTag(t, html, id))
+}
+
 func TestOutlookPushControlStates(t *testing.T) {
 	render := func(push models.OutlookPushSettings) string {
 		t.Helper()
-		var out bytes.Buffer
-		if err := OutlookPushControl(push).Render(context.Background(), &out); err != nil {
-			t.Fatal(err)
-		}
-		return out.String()
+		return renderOutlookPushControl(t, push)
 	}
 
 	off := render(models.OutlookPushSettings{AccountID: "acc", Enabled: true})
@@ -1226,9 +1265,64 @@ func TestOutlookPushControlStates(t *testing.T) {
 	if !strings.Contains(failing, "Not working") || !strings.Contains(failing, "Microsoft says: Forbidden") || strings.Contains(failing, "minutes") {
 		t.Fatalf("failing subscription = %s", failing)
 	}
-	checks := render(models.OutlookPushSettings{AccountID: "acc", Available: true})
-	if !strings.Contains(checks, "invisible") || strings.Contains(checks, "Working") || !strings.Contains(checks, `id="outlook-push-acc-checks"`) {
-		t.Fatalf("control with scheduled checks = %s", checks)
+	idle := render(models.OutlookPushSettings{AccountID: "acc", Available: true})
+	if !inputChecked(t, idle, "outlook-push-acc-idle") || inputChecked(t, idle, "outlook-push-acc-notifications") {
+		t.Fatalf("control with IMAP IDLE chosen = %s", idle)
+	}
+	// Webhooks that are off on the server leave IMAP IDLE chosen.
+	if !inputChecked(t, off, "outlook-push-acc-idle") {
+		t.Fatalf("IMAP IDLE isn't chosen while webhooks are off = %s", off)
+	}
+}
+
+// Each option has its info button, which the stylesheet shows only while the
+// option is folded, and its body, which opens only while it's chosen. Picking
+// an option saves it and brings back only the webhook option's state, so the
+// folder grid beside it isn't replaced mid-animation.
+func TestOutlookPushControlFoldsTheOtherOption(t *testing.T) {
+	html := renderOutlookPushControl(t, models.OutlookPushSettings{AccountID: "acc", Enabled: true, Available: true, Subscribed: true})
+	for _, want := range []string{
+		`aria-label="About Webhook notifications"`,
+		`aria-label="About IMAP IDLE"`,
+		`hx-target="#outlook-push-acc-webhooks"`,
+		`id="outlook-push-acc-webhooks"`,
+		`data-idle-zone="acc"`,
+		`data-poll-zone="acc"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("card missing %q: %s", want, html)
+		}
+	}
+	if got := strings.Count(html, `class="outlook-push-reveal"`); got != 2 {
+		t.Fatalf("%d folding bodies, want one per option", got)
+	}
+	if got := strings.Count(html, "data-outlook-push-folded"); got != 2 {
+		t.Fatalf("%d info buttons, want one per option", got)
+	}
+	if strings.Contains(html, `hx-target="#outlook-push-acc"`) {
+		t.Fatalf("a choice still replaces the whole card: %s", html)
+	}
+}
+
+// The IMAP IDLE option asks an account that never allowed IMAP to sign in
+// again, with a button that submits the account's Reconnect form.
+func TestOutlookPushControlAsksToSignInAgain(t *testing.T) {
+	note := func(html string) string {
+		t.Helper()
+		at := strings.Index(html, `data-outlook-sign-in-note="acc"`)
+		if at < 0 {
+			t.Fatalf("no sign-in note in %s", html)
+		}
+		start := strings.LastIndex(html[:at], "<div")
+		return html[start : at+strings.Index(html[at:], ">")+1]
+	}
+	allowed := renderOutlookPushControl(t, models.OutlookPushSettings{AccountID: "acc", Enabled: true})
+	if !strings.Contains(note(allowed), "hidden") {
+		t.Fatalf("the note shows for an account that may be watched: %s", note(allowed))
+	}
+	needed := renderOutlookPushControl(t, models.OutlookPushSettings{AccountID: "acc", Enabled: true, SignInRequired: true})
+	if strings.Contains(note(needed), "hidden") || !strings.Contains(needed, `form="outlook-reauth-acc"`) || !strings.Contains(needed, "Reconnect it to allow that.") {
+		t.Fatalf("the note doesn't ask to sign in again: %s", needed)
 	}
 }
 
@@ -1237,11 +1331,7 @@ func TestOutlookPushControlStates(t *testing.T) {
 func TestOutlookPushControlShowsEachService(t *testing.T) {
 	render := func(push models.OutlookPushSettings) string {
 		t.Helper()
-		var out bytes.Buffer
-		if err := OutlookPushControl(push).Render(context.Background(), &out); err != nil {
-			t.Fatal(err)
-		}
-		return out.String()
+		return renderOutlookPushControl(t, push)
 	}
 	base := models.OutlookPushSettings{AccountID: "acc", Enabled: true, Available: true, Subscribed: true}
 
@@ -1344,6 +1434,35 @@ func TestSettingsMailOffersConversationGrouping(t *testing.T) {
 		row = row[:strings.Index(row, ">")]
 		if faded := strings.Contains(row, "opacity-50"); faded == tt.grouped {
 			t.Fatalf("saved %q: thread order row %s faded %v, want %v", tt.saved, row, faded, !tt.grouped)
+		}
+	}
+}
+
+// Group replies at any time is on until turned off, and can only be changed
+// while grouping by subject is on.
+func TestSettingsMailOffersLateReplies(t *testing.T) {
+	for _, tt := range []struct {
+		subject, late     string
+		checked, disabled bool
+	}{
+		{"true", "", true, false},
+		{"true", "false", false, false},
+		{"false", "true", true, true},
+	} {
+		var out bytes.Buffer
+		settings := map[string]string{"subject_threading": tt.subject, "subject_threading_late_replies": tt.late}
+		if err := SettingsComposeDisplayTab(settings, nil).Render(context.Background(), &out); err != nil {
+			t.Fatalf("SettingsComposeDisplayTab.Render() error = %v", err)
+		}
+		html := out.String()
+		start := strings.Index(html, `id="subject-threading-late-replies"`)
+		if start < 0 {
+			t.Fatalf("%v: no group replies at any time switch", settings)
+		}
+		toggle := html[strings.LastIndex(html[:start], "<input"):]
+		toggle = toggle[:strings.Index(toggle, ">")]
+		if strings.Contains(toggle, " checked") != tt.checked || strings.Contains(toggle, " disabled") != tt.disabled {
+			t.Fatalf("%v: switch %s, want checked %v disabled %v", settings, toggle, tt.checked, tt.disabled)
 		}
 	}
 }
@@ -1512,5 +1631,43 @@ func TestMailSourceWarningsFollowTheLanguage(t *testing.T) {
 	}
 	if got := mailSourceFactLabel(ctx, message.SourceFact{Label: "From", Value: "a@a.example"}); got != "From" {
 		t.Fatalf("header label = %q, want it unchanged", got)
+	}
+}
+
+func TestMailCalendarSidebarPhonesSwitchFollowsMainSwitch(t *testing.T) {
+	render := func(settings map[string]string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := mailCalendarSidebarSetting(settings).Render(context.Background(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	phonesSwitch := regexp.MustCompile(`<input[^>]*id="mail-calendar-sidebar-phones"[^>]*>`)
+	phonesRow := regexp.MustCompile(`<div[^>]*data-mail-calendar-sidebar-phones-row[^>]*>`)
+	disabled := regexp.MustCompile(`\sdisabled[\s/>]`)
+	checked := regexp.MustCompile(`\schecked[\s/>]`)
+
+	html := render(map[string]string{})
+	if !disabled.MatchString(phonesSwitch.FindString(html)) {
+		t.Fatal("the small-screen switch should be locked while the calendar sidebar is off")
+	}
+	if !strings.Contains(phonesRow.FindString(html), "data-disabled") {
+		t.Fatal("the small-screen row should be dimmed while the calendar sidebar is off")
+	}
+
+	html = render(map[string]string{"mail_calendar_sidebar_enabled": "true", "mail_calendar_sidebar_phones": "true"})
+	tag := phonesSwitch.FindString(html)
+	if tag == "" {
+		t.Fatal("no small-screen switch")
+	}
+	if disabled.MatchString(tag) || strings.Contains(phonesRow.FindString(html), "data-disabled") {
+		t.Fatal("the small-screen switch should be usable while the calendar sidebar is on")
+	}
+	if !checked.MatchString(tag) {
+		t.Fatal("the small-screen switch should show the saved choice")
+	}
+	if !strings.Contains(tag, `data-ui-setting-switch="mail_calendar_sidebar_phones"`) {
+		t.Fatal("the small-screen switch should save mail_calendar_sidebar_phones")
 	}
 }

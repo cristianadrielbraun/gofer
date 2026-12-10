@@ -104,6 +104,11 @@ func (h *Handler) processUserContactSyncOperation(ctx context.Context, claim *co
 }
 
 func (h *Handler) pushUserContactAccount(ctx context.Context, profile *config.UserContactSyncProfile, owner, account string) error {
+	// A change for an account of a type no longer allowed fails, saying
+	// why, as one for a server the allowed mail lists leave out does.
+	if err := h.checkAccountType(ctx, owner, account); err != nil {
+		return err
+	}
 	snapshot, err := h.userAccounts.SnapshotServices(ctx, owner, account)
 	if err != nil {
 		return err

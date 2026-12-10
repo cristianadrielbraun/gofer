@@ -5,13 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -43,12 +43,19 @@ func TestAdminRoutesRejectNonAdminUsers(t *testing.T) {
 		})
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/admin/activity/retention", nil)
+	req := httptest.NewRequest(http.MethodPost, "/admin/policies/default/settings/auth.mfa_required", nil)
 	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "user", IsAdmin: false}))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("POST /admin/activity/retention status = %d, want 403", rec.Code)
+		t.Fatalf("POST a policy setting status = %d, want 403", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/admin/activity/retention", nil)
+	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "user", IsAdmin: false}))
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("POST the event retention status = %d, want 403", rec.Code)
 	}
 }
 
@@ -219,6 +226,7 @@ func TestAdminContactAndLabelStatusAggregateWebmailUsers(t *testing.T) {
 		VALUES ('mail-account', 'mail-user', 'gmail', 'mail@example.com', 'Mail Account')`); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 
 	h := &Handler{db: db}
 	adminCtx := auth.ContextWithUser(ctx, &auth.User{
@@ -259,12 +267,12 @@ func TestAdminContactAndLabelStatusAggregateWebmailUsers(t *testing.T) {
 	}
 }
 
-func TestPrivateTargetExceptionRouteRejectsNonAdminUsers(t *testing.T) {
+func TestServerExceptionSettingRejectsNonAdminUsers(t *testing.T) {
 	h := &Handler{}
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
 	for _, target := range []string{
-		"/admin/security/private-target",
+		views.AdminPolicySettingPath(policy.MailPrivateServers.Key),
 		"/admin/users/invitations",
 		"/admin/users/webmail-user/credential-reset",
 	} {
@@ -275,25 +283,6 @@ func TestPrivateTargetExceptionRouteRejectsNonAdminUsers(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("%s status = %d, want 403", target, rec.Code)
 		}
-	}
-}
-
-func TestAdminCanAddPrivateTargetException(t *testing.T) {
-	h, db := newAccountOwnershipTestHandler(t)
-	mux := http.NewServeMux()
-	h.RegisterRoutes(mux)
-	form := url.Values{"protocol": {"http"}, "host": {"127.0.0.1"}, "port": {"8080"}, "acknowledge": {"yes"}}
-	req := httptest.NewRequest(http.MethodPost, "/admin/security/private-target", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "admin", IsAdmin: true}))
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d body = %q, want redirect", rec.Code, rec.Body.String())
-	}
-	allowed, err := db.IsPrivateTargetAllowed(t.Context(), "http", "127.0.0.1", 8080)
-	if err != nil || !allowed {
-		t.Fatalf("private target after admin action = %v, %v; want true", allowed, err)
 	}
 }
 

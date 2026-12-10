@@ -217,59 +217,63 @@ templ ComposeMobileBar() {
 templ ComposeToolbar() {
 	// As room runs out, app.js folds the ranked parts into the ⋯ menu, lowest
 	// rank first, as the mail list's toolbar does. Bold to lists, attach and
-	// the format switch stay. The toolbar is one Tab stop; the arrow keys move
-	// between its buttons (data-toolbar-arrows).
+	// the format menu stay. Each part shows in the formats that can use it
+	// (composeFormats); in Markdown the buttons write Markdown. The toolbar is
+	// one Tab stop; the arrow keys move between its buttons
+	// (data-toolbar-arrows).
 	<div class="flex flex-nowrap items-center gap-0.5 border-t border-b py-1 -mx-1 min-w-0 [--collapse-gap:0.125rem]" role="toolbar" aria-label={ i18n.T(ctx, "compose.format.toolbar") } data-compose-toolbar data-toolbar-arrows>
-		@composeFoldPart("1", false) {
+		@composeFoldPart("1", composeAllFormats) {
 			@composeToolButton(i18n.T(ctx, "compose.format.undo"), icon.Undo2(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["composeExec","$this","undo"]`})
 			@composeToolButton(i18n.T(ctx, "compose.format.redo"), icon.Redo2(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["composeExec","$this","redo"]`})
 			@composeToolbarSeparator()
 		}
-		@composeFoldPart("8", true) {
+		@composeFoldPart("8", composeMarkdownToo) {
 			@composeSizeMenu()
 		}
-		<div class="contents" data-compose-rich-only>
+		<div class="contents" data-compose-not-plain>
 			@composeToolButton(i18n.T(ctx, "compose.format.bold"), icon.Bold(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-compose-command": "bold", "data-on-click": `["composeExec","$this","bold"]`})
 			@composeToolButton(i18n.T(ctx, "compose.format.italic"), icon.Italic(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-compose-command": "italic", "data-on-click": `["composeExec","$this","italic"]`})
 			@composeToolButton(i18n.T(ctx, "compose.format.underline"), icon.Underline(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-compose-command": "underline", "data-on-click": `["composeExec","$this","underline"]`})
 			@composeToolButton(i18n.T(ctx, "compose.format.strike"), icon.Strikethrough(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-compose-command": "strikeThrough", "data-on-click": `["composeExec","$this","strikeThrough"]`})
 		</div>
-		@composeFoldPart("7", true) {
+		@composeFoldPart("7", composeHTMLOnly) {
 			@composeColorMenu("foreColor", i18n.T(ctx, "compose.color.text"), i18n.T(ctx, "compose.color.default"), composeTextColors)
 		}
-		@composeFoldPart("6", true) {
+		@composeFoldPart("6", composeHTMLOnly) {
 			@composeColorMenu("hiliteColor", i18n.T(ctx, "compose.color.highlight"), i18n.T(ctx, "compose.color.no_highlight"), composeHighlightColors)
 		}
-		@composeFoldPart("3", true) {
+		@composeFoldPart("3", composeMarkdownToo) {
 			@composeToolButton(i18n.T(ctx, "compose.format.clear"), icon.RemoveFormatting(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["composeExec","$this","removeFormat"]`})
 		}
-		<div class="contents" data-compose-rich-only>
+		<div class="contents" data-compose-not-plain>
 			@composeToolbarSeparator()
 			@composeToolButton(i18n.T(ctx, "compose.format.bullets"), icon.List(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-compose-command": "insertUnorderedList", "data-on-click": `["composeExec","$this","insertUnorderedList"]`})
 			@composeToolButton(i18n.T(ctx, "compose.format.numbers"), icon.ListOrdered(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-compose-command": "insertOrderedList", "data-on-click": `["composeExec","$this","insertOrderedList"]`})
+			@composeToolButton(i18n.T(ctx, "compose.format.checklist"), icon.ListTodo(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-compose-command": "checklist", "data-on-click": `["composeExec","$this","checklist"]`})
 		</div>
-		@composeFoldPart("11", true) {
+		@composeFoldPart("11", composeMarkdownToo) {
 			@composeTableMenu()
 		}
-		@composeFoldPart("4", true) {
+		@composeFoldPart("4", composeMarkdownToo) {
 			@composeToolButton(i18n.T(ctx, "compose.format.outdent"), icon.ListIndentDecrease(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["composeExec","$this","outdent"]`})
 			@composeToolButton(i18n.T(ctx, "compose.format.indent"), icon.ListIndentIncrease(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["composeExec","$this","indent"]`})
 		}
-		@composeFoldPart("5", true) {
+		@composeFoldPart("5", composeHTMLOnly) {
 			@composeAlignMenu()
 		}
-		<div class="contents" data-compose-rich-only>
+		<div class="contents" data-compose-not-plain>
 			@composeToolbarSeparator()
 		</div>
 		@composeToolButton(i18n.T(ctx, "compose.attach_tip"), icon.Paperclip(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-compose-toolbar-attach": "", "data-on-click": `["triggerComposeAttachmentUpload","$this"]`})
-		@composeFoldPart("9", true) {
+		// Markdown inserts images as image lines; plain text has none.
+		@composeFoldPart("9", composeMarkdownToo) {
 			@composeToolButton(i18n.T(ctx, "compose.format.image"), icon.Image(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["triggerComposeInlineImageUpload","$this"]`})
 			@composeLinkButton()
 		}
-		@composeFoldPart("10", false) {
+		@composeFoldPart("10", composeAllFormats) {
 			@composeToolButton(i18n.T(ctx, "compose.format.signature"), icon.Signature(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["showComposeSignaturePicker","$this"]`})
 		}
-		@composeFoldPart("2", true) {
+		@composeFoldPart("2", composeMarkdownToo) {
 			@composeToolbarSeparator()
 			@composeToolButton(i18n.T(ctx, "compose.format.quote"), icon.Quote(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["composeExec","$this","formatBlock","blockquote"]`})
 			@composeToolButton(i18n.T(ctx, "compose.format.code"), icon.Code(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["composeExec","$this","formatBlock","pre"]`})
@@ -277,17 +281,56 @@ templ ComposeToolbar() {
 		}
 		@composeOverflowMenu()
 		<div class="min-w-0 flex-1" data-compose-toolbar-spacer></div>
-		<button type="button" class="flex items-center gap-1.5 h-7 px-2 rounded text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed" data-compose-format-toggle data-on-click='["toggleComposeFormat","$this"]'>
-			<span class="contents" data-compose-format-to-plain>
-				@icon.RemoveFormatting(icon.Props{Class: "size-3.5"})
-				<span>{ i18n.T(ctx, "compose.format.to_plain") }</span>
-			</span>
-			<span data-compose-format-to-html>
-				@icon.Type(icon.Props{Class: "size-3.5"})
-				<span>{ i18n.T(ctx, "compose.format.to_html") }</span>
-			</span>
-		</button>
+		<div class="contents" data-compose-markdown-only>
+			@composeToolButton(i18n.T(ctx, "compose.markdown.preview"), icon.Eye(icon.Props{Class: "size-3.5"}), templ.Attributes{"aria-pressed": "false", "data-compose-markdown-preview-toggle": "", "data-on-click": `["toggleComposeMarkdownPreview","$this"]`})
+		</div>
+		@composeFormatMenu()
 	</div>
+}
+
+// composeFormatMenu picks the format the message is written in: HTML, plain
+// text or Markdown. Its button names the current one (see input.css).
+templ composeFormatMenu() {
+	@composeMenuTooltip(i18n.T(ctx, "compose.format.menu")) {
+		@dropdown.Dropdown() {
+			@dropdown.Trigger() {
+				<button type="button" class="flex items-center gap-1.5 h-7 px-2 rounded text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed" data-compose-format-toggle>
+					<span class="contents" data-compose-format-label="html">
+						@icon.Type(icon.Props{Class: "size-3.5"})
+						<span>{ i18n.T(ctx, "compose.format.html") }</span>
+					</span>
+					<span data-compose-format-label="plain">
+						@icon.RemoveFormatting(icon.Props{Class: "size-3.5"})
+						<span>{ i18n.T(ctx, "compose.format.plain") }</span>
+					</span>
+					<span data-compose-format-label="markdown">
+						@icon.Hash(icon.Props{Class: "size-3.5"})
+						<span>{ i18n.T(ctx, "compose.format.markdown") }</span>
+					</span>
+					@icon.ChevronDown(icon.Props{Class: "size-3"})
+				</button>
+			}
+			@dropdown.Content(dropdown.ContentProps{Class: "min-w-40 normal-case tracking-normal", Placement: dropdown.PlacementBottomEnd}) {
+				@composeFormatItem("html", i18n.T(ctx, "compose.format.html"), icon.Type(icon.Props{Class: "size-4"}))
+				@composeFormatItem("plain", i18n.T(ctx, "compose.format.plain"), icon.RemoveFormatting(icon.Props{Class: "size-4"}))
+				@composeFormatItem("markdown", i18n.T(ctx, "compose.format.markdown"), icon.Hash(icon.Props{Class: "size-4"}))
+			}
+		}
+	}
+}
+
+// composeFormatItem is a choice in the format menu; the current one has a
+// check mark.
+templ composeFormatItem(format, label string, ic templ.Component) {
+	@dropdown.Item(dropdown.ItemProps{Attributes: templ.Attributes{"data-compose-format-choice": format, "data-on-click": `["setComposeFormat","$this","` + format + `"]`}}) {
+		<span class="flex items-center gap-2">
+			@ic
+			{ label }
+		</span>
+		<span data-compose-format-check={ format }>
+			@icon.Check(icon.Props{Class: "size-4"})
+		</span>
+	}
 }
 
 templ composeToolbarSeparator() {
@@ -295,9 +338,9 @@ templ composeToolbarSeparator() {
 }
 
 // composeFoldPart is a part of the toolbar that folds into the ⋯ menu,
-// rank 1 first. A rich-only part hides in plain text mode.
-templ composeFoldPart(rank string, richOnly bool) {
-	<div class="mail-toolbar-collapsible items-center gap-0.5" data-compose-overflow-rank={ rank } data-compose-rich-only?={ richOnly }>
+// rank 1 first. It shows in the given formats (see input.css).
+templ composeFoldPart(rank string, formats composeFormats) {
+	<div class="mail-toolbar-collapsible items-center gap-0.5" data-compose-overflow-rank={ rank } data-compose-not-plain?={ formats == composeMarkdownToo } data-compose-html-only?={ formats == composeHTMLOnly }>
 		{ children... }
 	</div>
 }
@@ -429,10 +472,15 @@ templ composeSizeItems() {
 	@composeSizeItem("h2", i18n.T(ctx, "compose.size.heading"), "text-lg font-semibold")
 	@composeSizeItem("h3", i18n.T(ctx, "compose.size.subheading"), "text-base font-semibold")
 	@dropdown.Separator()
-	@composeSizeItem("huge", i18n.T(ctx, "compose.size.huge"), "text-xl")
-	@composeSizeItem("large", i18n.T(ctx, "compose.size.large"), "text-base")
+	// Markdown has headings, but no text sizes; Normal makes text again.
+	<div data-compose-html-only>
+		@composeSizeItem("huge", i18n.T(ctx, "compose.size.huge"), "text-xl")
+		@composeSizeItem("large", i18n.T(ctx, "compose.size.large"), "text-base")
+	</div>
 	@composeSizeItem("normal", i18n.T(ctx, "compose.size.normal"), "text-sm")
-	@composeSizeItem("small", i18n.T(ctx, "compose.size.small"), "text-xs")
+	<div data-compose-html-only>
+		@composeSizeItem("small", i18n.T(ctx, "compose.size.small"), "text-xs")
+	</div>
 }
 
 templ composeSizeItem(size, label, class string) {
@@ -515,17 +563,17 @@ templ composeOverflowMenu() {
 					</button>
 				}
 				@dropdown.Content(dropdown.ContentProps{Class: "w-56 max-h-[60vh] normal-case tracking-normal", Placement: dropdown.PlacementBottomEnd}) {
-					@composeOverflowSection("1", false) {
+					@composeOverflowSection("1", composeAllFormats) {
 						@composeMenuItem(i18n.T(ctx, "compose.format.undo"), icon.Undo2(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","undo"]`})
 						@composeMenuItem(i18n.T(ctx, "compose.format.redo"), icon.Redo2(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","redo"]`})
 					}
-					@composeOverflowSection("8", true) {
+					@composeOverflowSection("8", composeMarkdownToo) {
 						@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) {
 							{ i18n.T(ctx, "compose.size.menu") }
 						}
 						@composeSizeItems()
 					}
-					@composeOverflowSection("7", true) {
+					@composeOverflowSection("7", composeHTMLOnly) {
 						@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) {
 							{ i18n.T(ctx, "compose.color.text") }
 						}
@@ -533,7 +581,7 @@ templ composeOverflowMenu() {
 							@composeColorGrid("foreColor", i18n.T(ctx, "compose.color.default"), composeTextColors)
 						</div>
 					}
-					@composeOverflowSection("6", true) {
+					@composeOverflowSection("6", composeHTMLOnly) {
 						@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) {
 							{ i18n.T(ctx, "compose.color.highlight") }
 						}
@@ -541,10 +589,10 @@ templ composeOverflowMenu() {
 							@composeColorGrid("hiliteColor", i18n.T(ctx, "compose.color.no_highlight"), composeHighlightColors)
 						</div>
 					}
-					@composeOverflowSection("3", true) {
+					@composeOverflowSection("3", composeMarkdownToo) {
 						@composeMenuItem(i18n.T(ctx, "compose.format.clear"), icon.RemoveFormatting(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","removeFormat"]`})
 					}
-					@composeOverflowSection("11", true) {
+					@composeOverflowSection("11", composeMarkdownToo) {
 						@dropdown.Sub() {
 							@dropdown.SubTrigger() {
 								<span class="flex items-center gap-2">
@@ -557,14 +605,14 @@ templ composeOverflowMenu() {
 							}
 						}
 					}
-					@composeOverflowSection("4", true) {
+					@composeOverflowSection("4", composeMarkdownToo) {
 						@composeMenuItem(i18n.T(ctx, "compose.format.outdent"), icon.ListIndentDecrease(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","outdent"]`})
 						@composeMenuItem(i18n.T(ctx, "compose.format.indent"), icon.ListIndentIncrease(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","indent"]`})
 					}
-					@composeOverflowSection("5", true) {
+					@composeOverflowSection("5", composeHTMLOnly) {
 						@composeAlignItems()
 					}
-					@composeOverflowSection("9", true) {
+					@composeOverflowSection("9", composeMarkdownToo) {
 						@composeMenuItem(i18n.T(ctx, "compose.format.image"), icon.Image(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["triggerComposeInlineImageUpload","$this"]`})
 						@dropdown.Item(dropdown.ItemProps{Attributes: templ.Attributes{"data-on-click": `["composeCreateLink","$this"]`}}) {
 							<span class="flex items-center gap-2">
@@ -573,10 +621,10 @@ templ composeOverflowMenu() {
 							</span>
 						}
 					}
-					@composeOverflowSection("10", false) {
+					@composeOverflowSection("10", composeAllFormats) {
 						@composeMenuItem(i18n.T(ctx, "compose.format.signature"), icon.Signature(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["showComposeSignaturePicker","$this"]`})
 					}
-					@composeOverflowSection("2", true) {
+					@composeOverflowSection("2", composeMarkdownToo) {
 						@composeMenuItem(i18n.T(ctx, "compose.format.quote"), icon.Quote(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","formatBlock","blockquote"]`})
 						@composeMenuItem(i18n.T(ctx, "compose.format.code"), icon.Code(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","formatBlock","pre"]`})
 						@composeMenuItem(i18n.T(ctx, "compose.format.hr"), icon.Minus(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","insertHorizontalRule"]`})
@@ -589,8 +637,8 @@ templ composeOverflowMenu() {
 
 // composeOverflowSection is the ⋯ menu's copy of a toolbar part, shown
 // while that part is folded.
-templ composeOverflowSection(rank string, richOnly bool) {
-	<div data-compose-overflow-menu-item={ rank } data-compose-rich-only?={ richOnly } style="display: none">
+templ composeOverflowSection(rank string, formats composeFormats) {
+	<div data-compose-overflow-menu-item={ rank } data-compose-not-plain?={ formats == composeMarkdownToo } data-compose-html-only?={ formats == composeHTMLOnly } style="display: none">
 		{ children... }
 	</div>
 }
@@ -622,6 +670,9 @@ templ ComposeRichEditor() {
 			data-on-focus='["setActiveComposeEditor","$this"]'
 			data-on-paste='["handleComposePaste","$event"]'
 		></div>
+		// Markdown mode's preview: the message as it will be sent, in place
+		// of the editor while it shows.
+		<div class="compose-rich-editor min-h-[190px] px-3 py-2 text-sm leading-6" aria-label={ i18n.T(ctx, "compose.markdown.preview") } data-compose-markdown-preview hidden></div>
 	</div>
 }
 

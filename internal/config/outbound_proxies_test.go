@@ -12,6 +12,26 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
+func boolPointer(value bool) *bool { return &value }
+
+// offerProxyOnlyTo takes the proxy with id from the Default policy and
+// gives it to userID alone, as their default, with a policy of theirs.
+func offerProxyOnlyTo(t *testing.T, db *storage.DB, userID, id string) {
+	t.Helper()
+	for _, statement := range []string{
+		`DELETE FROM policy_values WHERE policy_id = 'default' AND setting_key IN ('mail.proxies', 'mail.default_proxy')`,
+		`INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES ('just-` + userID + `', 'Just ` + userID + `', 'just ` + userID + `', 0, 10, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES ('just-` + userID + `', 'mail.proxies', '["` + id + `"]', CURRENT_TIMESTAMP)`,
+		`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES ('just-` + userID + `', 'mail.default_proxy', '"` + id + `"', CURRENT_TIMESTAMP)`,
+		`INSERT INTO policy_assignments (policy_id, target_kind, target_id, created_at) VALUES ('just-` + userID + `', 'user', '` + userID + `', CURRENT_TIMESTAMP)`,
+		`INSERT INTO admin_revisions (name, revision) VALUES ('policy', 1) ON CONFLICT (name) DO UPDATE SET revision = revision + 1`,
+	} {
+		if _, err := db.Write().Exec(statement); err != nil {
+			t.Fatal(statement, err)
+		}
+	}
+}
+
 func stringPointer(s string) *string { return &s }
 
 func TestSaveOutboundProxyValidatesAndEncryptsThePassword(t *testing.T) {
@@ -126,7 +146,7 @@ func TestAccountProxyFollowsTheChoiceAndTheDefault(t *testing.T) {
 		t.Fatalf("a new account with no default proxy connects through %s", p)
 	}
 
-	office, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{Name: "Office", Type: "http", Host: "office.example.test", Port: 3128, IsDefault: true}, "admin")
+	office, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{Name: "Office", Type: "http", Host: "office.example.test", Port: 3128, MakeDefault: boolPointer(true)}, "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,15 +192,26 @@ func TestAccountProxyFollowsTheChoiceAndTheDefault(t *testing.T) {
 	}
 
 	// Only one proxy is the default at a time.
-	if _, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{Name: "Branch", Type: "http", Host: "branch.example.test", Port: 3128, IsDefault: true}, "admin"); err != nil {
+	branch, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{Name: "Branch", Type: "http", Host: "branch.example.test", Port: 3128, MakeDefault: boolPointer(true)}, "admin")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if p := resolve(); p == nil || p.Host != "branch.example.test" {
 		t.Fatalf("account on the default connects through %v, want the new default", p)
 	}
-	saved, err := db.GetOutboundProxy(ctx, office)
-	if err != nil || saved.IsDefault {
-		t.Fatalf("old default %+v, %v: want it no longer the default", saved, err)
+	if id, err := store.DefaultOutboundProxyID(ctx, ""); err != nil || id != branch || id == office {
+		t.Fatalf("default = %q, %v; want Branch, not Office", id, err)
+	}
+	// Saving a proxy without choosing leaves the default; unticking it
+	// leaves none.
+	if _, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{ID: office, Name: "Office", Type: "http", Host: "office.example.test", Port: 3129}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{ID: branch, Name: "Branch", Type: "http", Host: "branch.example.test", Port: 3128, MakeDefault: boolPointer(false)}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if p := resolve(); p != nil {
+		t.Fatalf("account on the default with no default proxy connects through %s", p)
 	}
 }
 
@@ -190,7 +221,7 @@ func TestAccountProxyNeverFallsBackToDirectOnErrors(t *testing.T) {
 	ctx := context.Background()
 	db, store := newAccountStoreTestStore(t)
 	id, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{Name: "Office", Type: "http", Host: "proxy.example.test", Port: 3128,
-		Username: "ana", Password: stringPointer("pw"), IsDefault: true}, "admin")
+		Username: "ana", Password: stringPointer("pw"), MakeDefault: boolPointer(true)}, "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +338,7 @@ func TestOutboundProxiesForPeople(t *testing.T) {
 	if _, err := store.SaveOutboundProxy(ctx, private, "ana"); err == nil || !strings.Contains(err.Error(), "public address") {
 		t.Fatalf("own proxy on a private address: %v", err)
 	}
-	mine, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{Name: "Mine", Type: "socks5", Host: "8.8.8.8", Port: 1080, OwnerUserID: "ana", IsDefault: true}, "ana")
+	mine, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{Name: "Mine", Type: "socks5", Host: "8.8.8.8", Port: 1080, OwnerUserID: "ana", MakeDefault: boolPointer(true)}, "ana")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,16 +352,13 @@ func TestOutboundProxiesForPeople(t *testing.T) {
 		t.Fatalf("ana's own proxy became the default %q", name)
 	}
 
-	office, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{Name: "Office", Type: "http", Host: "10.0.0.2", Port: 3128, IsDefault: true}, "admin")
+	office, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{Name: "Office", Type: "http", Host: "10.0.0.2", Port: 3128}, "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetOutboundProxyEveryone(ctx, office, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetOutboundProxyUser(ctx, office, "ana", true); err != nil {
-		t.Fatal(err)
-	}
+	// Office only for ana, and her default: a policy of hers offers it,
+	// and the Default policy doesn't.
+	offerProxyOnlyTo(t, db, "ana", office)
 	if proxy, err := store.ResolveProxyChoice(ctx, "ana", ""); err != nil || proxy == nil || proxy.Host != "10.0.0.2" || proxy.PublicOnly {
 		t.Fatalf("ana on the default = %+v, %v; want Office", proxy, err)
 	}
@@ -340,8 +368,13 @@ func TestOutboundProxiesForPeople(t *testing.T) {
 	if proxy, err := store.ResolveProxyChoice(ctx, "ben", office); err != nil || proxy != nil {
 		t.Fatalf("ben choosing Office = %+v, %v; want direct", proxy, err)
 	}
-	if proxy, err := store.ResolveProxyChoice(ctx, "", ""); err != nil || proxy == nil {
-		t.Fatalf("shared work on the default = %+v, %v; want Office", proxy, err)
+	// Work for nobody in particular takes the Default policy's default,
+	// which a proxy only for ana can't be.
+	if proxy, err := store.ResolveProxyChoice(ctx, "", ""); err != nil || proxy != nil {
+		t.Fatalf("shared work on the default = %+v, %v; want direct", proxy, err)
+	}
+	if proxy, err := store.ResolveProxyChoice(ctx, "", office); err != nil || proxy == nil {
+		t.Fatalf("shared work choosing Office = %+v, %v; want Office", proxy, err)
 	}
 	listed, err := store.OutboundProxiesForUser(ctx, "ben")
 	if err != nil || len(listed) != 0 {
@@ -369,6 +402,77 @@ func TestOutboundProxiesForPeople(t *testing.T) {
 	}
 	if proxy, err := store.ResolveProxyChoice(ctx, "ana", mine); err != nil || proxy == nil || proxy.Host != "10.0.0.2" {
 		t.Fatalf("ana's own proxy after people were stopped = %+v, %v; want her default", proxy, err)
+	}
+}
+
+// A named policy says whether the people it reaches may save proxies of
+// their own and use them, before the Default policy's switch; taking it
+// away leaves their proxies saved, unused.
+func TestOwnOutboundProxiesFollowThePolicies(t *testing.T) {
+	ctx := context.Background()
+	db, store := newAccountStoreTestStore(t)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Write().ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(query, err)
+		}
+	}
+	exec(`INSERT INTO users (id, username, username_normalized, name) VALUES ('ana', 'ana', 'ana', 'Ana'), ('ben', 'ben', 'ben', 'Ben')`)
+	exec(`INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES
+		('travel', 'Travel', 'travel', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+		('locked', 'Locked', 'locked', 0, 2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+	exec(`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES
+		('travel', 'mail.own_proxies', 'true', CURRENT_TIMESTAMP), ('locked', 'mail.own_proxies', 'false', CURRENT_TIMESTAMP)`)
+	exec(`INSERT INTO directory_groups (id, name, name_normalized, created_at, updated_at) VALUES ('field', 'Field', 'field', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+	exec(`INSERT INTO directory_group_members (group_id, user_id, added_at) VALUES ('field', 'ana', CURRENT_TIMESTAMP)`)
+	exec(`INSERT INTO policy_assignments (policy_id, target_kind, target_id, created_at) VALUES ('travel', 'group', 'field', CURRENT_TIMESTAMP)`)
+
+	// The Default policy's switch is off: Travel lets ana, through her
+	// group, and nothing lets ben.
+	for person, want := range map[string]bool{"ana": true, "ben": false, "": false} {
+		if allowed, err := store.PeopleMayAddOutboundProxiesFor(ctx, person); err != nil || allowed != want {
+			t.Fatalf("%q may add own proxies = %v, %v; want %v", person, allowed, err, want)
+		}
+	}
+	mine, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{Name: "Mine", Type: "socks5", Host: "8.8.8.8", Port: 1080, OwnerUserID: "ana"}, "ana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{Name: "Mine", Type: "socks5", Host: "8.8.4.4", Port: 1080, OwnerUserID: "ben"}, "ben"); !errors.Is(err, ErrOwnOutboundProxiesOff) {
+		t.Fatalf("ben's own proxy without a policy that allows it: %v", err)
+	}
+	if proxy, err := store.ResolveProxyChoice(ctx, "ana", mine); err != nil || proxy == nil || proxy.Host != "8.8.8.8" {
+		t.Fatalf("ana through her own proxy = %+v, %v", proxy, err)
+	}
+	seedAccountStoreTestUser(t, ctx, db)
+	exec(`INSERT INTO accounts (id, user_id, provider, email_address) VALUES ('ana-mail', 'ana', 'imap', 'ana@example.test')`)
+	if err := store.SetAccountProxy(ctx, "ana", "ana-mail", mine); err != nil {
+		t.Fatal(err)
+	}
+
+	// The switch on: Locked, put before Travel and on ana herself, takes it
+	// away from her; ben gets it from the Default policy.
+	if err := db.SetPeopleMayAddOutboundProxies(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE policies SET priority = 3 WHERE id = 'travel'`)
+	exec(`INSERT INTO policy_assignments (policy_id, target_kind, target_id, created_at) VALUES ('locked', 'user', 'ana', CURRENT_TIMESTAMP)`)
+	for person, want := range map[string]bool{"ana": false, "ben": true} {
+		if allowed, err := store.PeopleMayAddOutboundProxiesFor(ctx, person); err != nil || allowed != want {
+			t.Fatalf("%q may add own proxies = %v, %v; want %v", person, allowed, err, want)
+		}
+	}
+	if proxy, err := store.ResolveProxyChoice(ctx, "ana", mine); err != nil || proxy != nil {
+		t.Fatalf("ana through her own proxy while Locked = %+v, %v; want direct", proxy, err)
+	}
+	if listed, err := store.OutboundProxiesForUser(ctx, "ana"); err != nil || len(listed) != 0 {
+		t.Fatalf("ana is offered %+v, %v while Locked", listed, err)
+	}
+	if err := store.SetAccountProxy(ctx, "ana", "ana-mail", mine); !errors.Is(err, storage.ErrOutboundProxyNotFound) {
+		t.Fatalf("ana choosing her own proxy while Locked: %v", err)
+	}
+	if kept, err := store.ListOwnOutboundProxies(ctx, "ana"); err != nil || len(kept) != 1 {
+		t.Fatalf("ana's saved proxies while Locked = %+v, %v; want hers kept", kept, err)
 	}
 }
 
@@ -403,11 +507,7 @@ func TestOwnOutboundProxiesOnTheLocalNetwork(t *testing.T) {
 	if proxy, err := store.ResolveProxyChoice(ctx, "ana", id); err != nil || proxy == nil || proxy.PublicOnly {
 		t.Fatalf("approved LAN proxy = %+v, %v; want it reachable", proxy, err)
 	}
-	exceptions, err := db.ListMailSecurityExceptions(ctx)
-	if err != nil || len(exceptions) != 1 {
-		t.Fatalf("exceptions = %+v, %v", exceptions, err)
-	}
-	if err := db.DeleteMailSecurityException(ctx, exceptions[0].ID); err != nil {
+	if err := db.RemoveServerException(ctx, models.MailSecurityExceptionPrivateTarget, "proxy://192.168.1.5:3128", "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if proxy, err := store.ResolveProxyChoice(ctx, "ana", id); err != nil || proxy == nil || !proxy.PublicOnly {

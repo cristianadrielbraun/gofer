@@ -32,6 +32,8 @@ func (h *Handler) handleSecurityPasskeyStart(w http.ResponseWriter, r *http.Requ
 			writePasskeyJSONErrorFor(w, r, http.StatusUnprocessableEntity, "Enter a passkey name between 1 and 64 characters.")
 		case errors.Is(err, auth.ErrRecentStepUpRequired):
 			writePasskeyJSONErrorFor(w, r, http.StatusForbidden, "Verify this session before adding a passkey.")
+		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
+			writePasskeyJSONError(w, http.StatusForbidden, i18n.T(r.Context(), "auth.setup.method_not_allowed"))
 		case errors.Is(err, auth.ErrSecuritySessionInvalid):
 			auth.ClearSessionCookie(w, h.auth.Config().SecureCookies)
 			writePasskeyJSONErrorFor(w, r, http.StatusUnauthorized, "Your session expired. Sign in again.")
@@ -76,6 +78,9 @@ func (h *Handler) handleSecurityPasskeyFinish(w http.ResponseWriter, r *http.Req
 		case errors.Is(err, auth.ErrPasskeyDuplicate):
 			auth.ClearSecurityChallengeCookie(w, h.auth.Config().SecureCookies)
 			writePasskeyJSONErrorFor(w, r, http.StatusConflict, "That passkey is already registered.")
+		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
+			auth.ClearSecurityChallengeCookie(w, h.auth.Config().SecureCookies)
+			writePasskeyJSONError(w, http.StatusForbidden, i18n.T(r.Context(), "auth.setup.method_not_allowed"))
 		case errors.Is(err, auth.ErrRecentStepUpRequired):
 			auth.ClearSecurityChallengeCookie(w, h.auth.Config().SecureCookies)
 			writePasskeyJSONErrorFor(w, r, http.StatusForbidden, "Session verification expired. Verify again, then start over.")

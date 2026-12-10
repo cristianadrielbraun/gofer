@@ -14,6 +14,12 @@ import (
 // handleAboutUpdateCheck asks GitHub whether a newer Gofer exists, when
 // someone presses the button on the About page. It only reports.
 func (h *Handler) handleAboutUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	renderUpdateCheck(w, r, views.AboutUpdateCheckPath)
+}
+
+// renderUpdateCheck checks for updates and answers with the button and the
+// outcome, the button asking at action next time.
+func renderUpdateCheck(w http.ResponseWriter, r *http.Request, action string) {
 	ctx := r.Context()
 	w.Header().Set("Content-Type", "text/html")
 	result, err := updatecheck.Default.Check(ctx, buildinfo.Get())
@@ -23,10 +29,10 @@ func (h *Handler) handleAboutUpdateCheck(w http.ResponseWriter, r *http.Request)
 		if errors.Is(err, updatecheck.ErrRateLimited) {
 			msg = "GitHub is limiting requests right now. Try again later."
 		}
-		views.AboutUpdateCheck(nil, msg).Render(ctx, w)
+		views.AboutUpdateCheck(nil, msg, action).Render(ctx, w)
 		return
 	}
-	views.AboutUpdateCheck(&result, "").Render(ctx, w)
+	views.AboutUpdateCheck(&result, "", action).Render(ctx, w)
 }
 
 // handleAboutLicenses serves the full license texts of the third-party

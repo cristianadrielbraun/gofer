@@ -1471,12 +1471,14 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 /* Settings categories whose icons mean something else elsewhere. */
-[data-theme="express"] [data-settings-sidebar-value="accounts"] svg[data-lucide] {
+[data-theme="express"] [data-settings-sidebar-value="accounts"] svg[data-lucide],
+[data-theme="express"] [data-admin-policy-section="accounts"] svg[data-lucide] {
   --xp-icon: image-set(url("/assets/icons/express/system-users-16.png") 1x, url("/assets/icons/express/system-users-32.png") 2x);
   --xp-icon-paths: hidden;
 }
 
-[data-theme="express"] [data-settings-sidebar-value="security"] svg[data-lucide] {
+[data-theme="express"] [data-settings-sidebar-value="security"] svg[data-lucide],
+[data-theme="express"] [data-admin-policy-section="security"] svg[data-lucide] {
   --xp-icon: image-set(url("/assets/icons/express/system-lock-screen-16.png") 1x, url("/assets/icons/express/system-lock-screen-32.png") 2x);
   --xp-icon-paths: hidden;
 }
@@ -1579,6 +1581,13 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   --xp-icon-paths: hidden;
 }
 
+/* A folder's or a Gmail label's "Hide from sidebar" and the mark on a
+   hidden one in the Folders dialog. */
+[data-theme="express"] svg[data-lucide="eye-off"] {
+  --xp-icon: url("/assets/icons/express/eye-off.svg");
+  --xp-icon-paths: hidden;
+}
+
 [data-theme="express"] svg[data-lucide="layout-list"] {
   --xp-icon: url("/assets/icons/express/cards.svg");
   --xp-icon-paths: hidden;
@@ -1630,7 +1639,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 
 /* Previous/next, the view menu and the week zoom buttons are separate raised
    buttons. */
-[data-theme="express"] div:has(> [data-calendar-navigate]),
+[data-theme="express"] [data-calendar-arrows],
 [data-theme="express"] div:has(> [data-calendar-week-zoom]) {
   gap: 2px;
   overflow: visible;
@@ -1640,7 +1649,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: none;
 }
 
-[data-theme="express"] :is([data-calendar-navigate], [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger) {
+[data-theme="express"] :is([data-calendar-arrows] > a, [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger) {
   border: none;
   border-radius: 0;
   background: var(--xp-face);
@@ -1649,16 +1658,16 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   transition: none;
 }
 
-[data-theme="express"] :is([data-calendar-navigate], [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger):hover:not(:disabled) {
+[data-theme="express"] :is([data-calendar-arrows] > a, [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger):hover:not(:disabled) {
   background: color-mix(in srgb, var(--xp-face) 92%, var(--xp-light));
   color: var(--foreground);
 }
 
-[data-theme="express"] :is([data-calendar-navigate], [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger):active:not(:disabled) {
+[data-theme="express"] :is([data-calendar-arrows] > a, [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger):active:not(:disabled) {
   box-shadow: var(--xp-bevel-pressed);
 }
 
-[data-theme="express"] :is([data-calendar-navigate], [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger):active:not(:disabled) > * {
+[data-theme="express"] :is([data-calendar-arrows] > a, [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger):active:not(:disabled) > * {
   translate: 1px 1px;
 }
 
@@ -1676,7 +1685,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   text-shadow: 1px 1px 0 var(--xp-light);
 }
 
-[data-theme="express"] :is([data-calendar-navigate], [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger):focus-visible {
+[data-theme="express"] :is([data-calendar-arrows] > a, [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger):focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
   outline-offset: -4px;
@@ -1750,6 +1759,35 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   color: var(--xp-select-foreground);
 }
 
+/* The calendar sidebar in Mail: square days, the picked one in navy and today
+   framed in navy, with square calendar dots like the event markers. */
+[data-theme="express"] [data-mail-calendar-day] {
+  border-radius: 0;
+  box-shadow: none;
+  transition: none;
+}
+
+[data-theme="express"] [data-mail-calendar-day].bg-primary {
+  background: var(--xp-select);
+  color: var(--xp-select-foreground);
+}
+
+[data-theme="express"] [data-mail-calendar-day].ring-primary {
+  --tw-ring-color: var(--xp-select);
+  color: var(--xp-select);
+}
+
+[data-theme="express"] [data-mail-calendar-day] .calendar-day-dot {
+  border-radius: 0;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
+}
+
+[data-theme="express"] :is([data-mail-calendar-day], .mail-calendar-grip):focus-visible {
+  --tw-ring-shadow: 0 0 #0000;
+  outline: 1px dotted var(--foreground);
+  outline-offset: -2px;
+}
+
 [data-theme="express"] [data-calendar-timed-column] {
   border-color: var(--xp-mid);
   background: var(--card);
@@ -1817,7 +1855,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 }
 
 /* Agenda: flat white panels. */
-[data-theme="express"] #calendar-agenda-list [data-calendar-event-trigger] {
+[data-theme="express"] [data-calendar-agenda-event] {
   border-color: var(--xp-mid);
   border-radius: 0;
   background: var(--card);
@@ -1825,7 +1863,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   transition: none;
 }
 
-[data-theme="express"] #calendar-agenda-list [data-calendar-event-trigger]:hover {
+[data-theme="express"] [data-calendar-agenda-event]:hover {
   background: var(--accent);
 }
 
@@ -2240,8 +2278,10 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   color: inherit;
 }
 
-/* Unread counts are plain blue "(12)" after the name, and the name turns bold. */
-[data-theme="express"] [data-folder-unread] {
+/* Unread counts are plain blue "(12)" after the name, and the name turns
+   bold. A folder menu's count of rules looks the same, once it has come. */
+[data-theme="express"] [data-folder-unread],
+[data-theme="express"] [data-folder-rules-count] {
   min-width: 0;
   height: auto;
   padding: 0;
@@ -2253,11 +2293,13 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   font-weight: 400;
 }
 
-[data-theme="express"] [data-folder-unread]::before {
+[data-theme="express"] [data-folder-unread]::before,
+[data-theme="express"] [data-folder-rules-count]:not([data-loading])::before {
   content: "(";
 }
 
-[data-theme="express"] [data-folder-unread]::after {
+[data-theme="express"] [data-folder-unread]::after,
+[data-theme="express"] [data-folder-rules-count]:not([data-loading])::after {
   content: ")";
 }
 
@@ -2713,7 +2755,7 @@ html[data-theme="express"] #mail-list .thread-sub-item > .mail-row-check ~ a {
   box-shadow: none;
 }
 
-[data-theme="express"] .resize-handle {
+[data-theme="express"] :is(.resize-handle, .mail-calendar-grip) {
   background: var(--xp-face);
 }
 

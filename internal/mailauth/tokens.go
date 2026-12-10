@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -32,7 +33,29 @@ const (
 	microsoftGraphMailScope            = "https://graph.microsoft.com/Mail.ReadWrite"
 	microsoftGraphMailSendScope        = "https://graph.microsoft.com/Mail.Send"
 	microsoftGraphMailboxSettingsScope = "https://graph.microsoft.com/MailboxSettings.ReadWrite"
+	// microsoftIMAPScope signs in to Microsoft's IMAP server, which real-time
+	// folders watch for new mail.
+	microsoftIMAPScope = "https://outlook.office.com/IMAP.AccessAsUser.All"
 )
+
+// ErrMicrosoftIMAPNotGranted is the answer for an Outlook account whose
+// sign-in didn't allow IMAP, such as one connected before Gofer asked for it.
+// Signing in again allows it.
+var ErrMicrosoftIMAPNotGranted = errors.New("this Outlook account has to sign in again before Gofer can watch its folders")
+
+// microsoftIMAPError tells a sign-in that never allowed IMAP from other
+// failures. Microsoft answers AADSTS65001 when consent is missing and
+// AADSTS70000 when a scope wasn't granted.
+func microsoftIMAPError(err error) error {
+	var failure *OAuthTokenError
+	if !errors.As(err, &failure) {
+		return err
+	}
+	if strings.Contains(failure.Description, "AADSTS65001") || strings.Contains(failure.Description, "AADSTS70000") {
+		return fmt.Errorf("%w: %w", ErrMicrosoftIMAPNotGranted, err)
+	}
+	return err
+}
 
 // OAuthTokenError keeps the non-secret parts of a token endpoint failure so
 // callers can distinguish a permanent authorization problem from a temporary
@@ -229,13 +252,28 @@ func (m *Manager) GetMicrosoftGraphMailTokenForAccount(ctx context.Context, acco
 	return m.getMicrosoftGraphTokenForAccount(ctx, accountID, "mail", microsoftGraphMailScopes()...)
 }
 
+// GetMicrosoftIMAPTokenForAccount returns a token that signs an Outlook
+// account in to Microsoft's IMAP server. An account whose sign-in didn't
+// allow IMAP gets an error that wraps ErrMicrosoftIMAPNotGranted.
+func (m *Manager) GetMicrosoftIMAPTokenForAccount(ctx context.Context, accountID string) (string, error) {
+	token, err := m.routeAccountToken(ctx, accountID, func(ctx context.Context) (string, error) {
+		// The cached access token is Graph's, which the IMAP server refuses.
+		return m.microsoftToken(ctx, accountID, "IMAP", false, microsoftIMAPScope)
+	})
+	return token, microsoftIMAPError(err)
+}
+
 func (m *Manager) getMicrosoftGraphTokenForAccount(ctx context.Context, accountID, label string, scopes ...string) (string, error) {
 	return m.routeAccountToken(ctx, accountID, func(ctx context.Context) (string, error) {
-		return m.microsoftGraphToken(ctx, accountID, label, scopes...)
+		return m.microsoftToken(ctx, accountID, label, true, scopes...)
 	})
 }
 
-func (m *Manager) microsoftGraphToken(ctx context.Context, accountID, label string, scopes ...string) (string, error) {
+// microsoftToken returns an access token with scopes for an Outlook account.
+// With cached set, the stored access token serves when it has them and stays
+// valid; otherwise the refresh token is redeemed for one, and a rotated
+// refresh token is kept.
+func (m *Manager) microsoftToken(ctx context.Context, accountID, label string, cached bool, scopes ...string) (string, error) {
 	var accountProvider string
 	if err := m.db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&accountProvider); err != nil {
 		return "", fmt.Errorf("query account oauth identity: %w", err)
@@ -247,7 +285,7 @@ func (m *Manager) microsoftGraphToken(ctx context.Context, accountID, label stri
 	if err != nil {
 		return "", err
 	}
-	if record.AccessToken != "" && recordHasScopes(record.Scopes, scopes...) && record.ExpiresAt.Valid && record.ExpiresAt.Time.After(time.Now().Add(5*time.Minute)) {
+	if cached && record.AccessToken != "" && recordHasScopes(record.Scopes, scopes...) && record.ExpiresAt.Valid && record.ExpiresAt.Time.After(time.Now().Add(5*time.Minute)) {
 		return record.AccessToken, nil
 	}
 	if strings.TrimSpace(record.RefreshToken) == "" {
@@ -259,14 +297,14 @@ func (m *Manager) microsoftGraphToken(ctx context.Context, accountID, label stri
 	}
 	token, err := refreshTokenForScopes(ctx, cfg, record.RefreshToken, scopes)
 	if err != nil {
-		return "", fmt.Errorf("refresh graph %s token: %w", label, err)
+		return "", fmt.Errorf("refresh microsoft %s token: %w", label, err)
 	}
 	if strings.TrimSpace(token.AccessToken) == "" {
-		return "", fmt.Errorf("empty graph %s access token", label)
+		return "", fmt.Errorf("empty microsoft %s access token", label)
 	}
 	if strings.TrimSpace(token.RefreshToken) != "" && token.RefreshToken != record.RefreshToken {
 		if err := m.storeOAuthRefreshToken(ctx, record.ID, token.RefreshToken); err != nil {
-			return "", fmt.Errorf("store graph %s refresh token: %w", label, err)
+			return "", fmt.Errorf("store microsoft %s refresh token: %w", label, err)
 		}
 	}
 	return token.AccessToken, nil

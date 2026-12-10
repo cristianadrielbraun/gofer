@@ -50,16 +50,30 @@ func (user *User) IsManagement() bool {
 }
 
 type AdministratorUserSummary struct {
-	HasPassword               bool
-	PasswordChangeRequired    bool
-	ID                        string
-	Username                  string
-	Status                    UserStatus
-	UserType                  UserType
-	IsAdmin                   bool
-	MFARequired               bool
-	MFAPasskeyCounts          bool
-	HasSecondFactor           bool // an authenticator app, or a passkey their requirement accepts
+	HasPassword            bool
+	PasswordChangeRequired bool
+	ID                     string
+	Username               string
+	Status                 UserStatus
+	UserType               UserType
+	IsAdmin                bool
+	MFARequired            bool
+	MFAPasskeyCounts       bool
+	// PolicyMFARequired: a named policy requires two-factor sign-in of
+	// them (internal/policy), the one with PolicyMFAPolicyID and
+	// PolicyMFAPolicyName, which may let a passkey be the second step.
+	PolicyMFARequired      bool
+	PolicyMFAPolicyID      string
+	PolicyMFAPolicyName    string
+	PolicyMFAPasskeyCounts bool
+	HasSecondFactor        bool // an authenticator app, or a passkey their requirement accepts
+	// CantSignIn: their policies leave out every way they have to sign
+	// in. SignInPolicyID and SignInPolicyName are the policy that decides
+	// their ways to sign in (policy.DefaultID for the Default policy), or
+	// empty when none does.
+	CantSignIn                bool
+	SignInPolicyID            string
+	SignInPolicyName          string
 	PasswordResetRequestedAt  *time.Time
 	DeletionPending           bool
 	DeletionProtected         bool
@@ -68,6 +82,25 @@ type AdministratorUserSummary struct {
 	InvitationActionReference string
 	CreatedAt                 time.Time
 	LastLoginAt               *time.Time
+	// Health is their latest health snapshot, nil before the first try.
+	Health *AdministratorUserHealth
+}
+
+// AdministratorUserHealth is what someone's health snapshot says about
+// their mail: their mail accounts, how many fail to sync, how many the
+// allowed mail lists refuse, how much mail couldn't be sent, and what their
+// mail takes on disk, measured at StorageAt. CheckedAt is when it was last
+// read, nil when it never could be, and CheckFailedAt when reading it last
+// failed.
+type AdministratorUserHealth struct {
+	Accounts      int
+	Failing       int
+	Refused       int
+	NotSent       int
+	StorageBytes  int64
+	StorageAt     *time.Time
+	CheckedAt     *time.Time
+	CheckFailedAt *time.Time
 }
 
 type UserStatus string
@@ -226,6 +259,9 @@ type Config struct {
 	OIDCLoginName        string
 	BaseURL              string
 	SecureCookies        bool
+	// SignInProviders is how Google, Microsoft and OpenID Connect sign-in
+	// are set up, for the console's Sign-in page.
+	SignInProviders []SignInProviderSetup
 }
 
 func LoadConfig(baseURL string) *Config {
@@ -303,6 +339,7 @@ func LoadConfig(baseURL string) *Config {
 			},
 		}
 	}
+	cfg.SignInProviders = loadSignInProviders(baseURL)
 
 	return cfg
 }

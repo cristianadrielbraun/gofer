@@ -224,6 +224,8 @@ func securityEventDetail(ctx context.Context, reason auth.AuthEventReason, succe
 		return i18n.T(ctx, "security.event.detail.local_operator")
 	case auth.AuthEventReasonSystemInitialization:
 		return i18n.T(ctx, "security.event.detail.system_initialization")
+	case auth.AuthEventReasonMethodNotAllowed:
+		return i18n.T(ctx, "security.event.detail.method_not_allowed")
 	default:
 		if success {
 			return i18n.T(ctx, "security.event.detail.completed")

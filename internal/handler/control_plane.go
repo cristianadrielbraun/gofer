@@ -7,6 +7,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/admin"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
@@ -60,6 +61,11 @@ func (h *Handler) RegisterAuthenticationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+auth.AdminResetPath+"/complete", h.handleAdministratorResetComplete)
 	mux.HandleFunc("GET /account/redeem", h.handleCredentialRedemption)
 	mux.HandleFunc("POST /account/redeem", h.handleCredentialRedemptionSubmit)
+	mux.HandleFunc("POST "+credentialRedemptionPasskeyStartPath, h.handleCredentialRedemptionPasskeyStart)
+	mux.HandleFunc("POST "+credentialRedemptionPasskeyFinishPath, h.handleCredentialRedemptionPasskeyFinish)
+	for _, provider := range resetProviders {
+		mux.HandleFunc("POST "+provider.path(), h.handleCredentialRedemptionProvider(provider))
+	}
 	mux.HandleFunc("GET /account/redeem/complete", h.handleCredentialRedemptionComplete)
 	mux.HandleFunc("GET /account/recover", h.handlePasswordResetRequest)
 	mux.HandleFunc("POST /account/recover", h.handlePasswordResetRequestSubmit)
@@ -76,91 +82,109 @@ func (h *Handler) RegisterAuthenticationRoutes(mux *http.ServeMux) {
 }
 
 func (h *Handler) registerAdministrationRoutes(mux *http.ServeMux) {
-	adminRoute := func(pattern string, handler http.HandlerFunc) {
-		mux.Handle(pattern, h.consoleMovedToSettings(h.adminOnly(withAuditClient(h.recordDeniedAttempts(handler)))))
-	}
 	mux.Handle("GET "+auth.ManagementAccountPath, h.managementAccountOnly(http.HandlerFunc(h.handleManagementAccountSecurity)))
 	mux.Handle("GET /admin/account/security", h.managementAccountOnly(redirectAdminPage(auth.ManagementAccountPath)))
-	adminRoute("GET /admin", h.handleAdminRedirect)
-	adminRoute("GET /admin/{$}", h.handleAdminRedirect)
+	h.registerAdminAPIRoutes(mux)
+	h.registerConsoleRoutes(func(pattern string, permission authz.Permission, handler http.HandlerFunc) {
+		mux.Handle(pattern, h.consoleMovedToSettings(h.adminOnly(withAuditClient(h.recordDeniedAttempts(h.requireAdminPermission(permission, handler))))))
+	})
+}
+
+// adminRouteFunc adds a console route, open to administrators whose role
+// includes permission.
+type adminRouteFunc func(pattern string, permission authz.Permission, handler http.HandlerFunc)
+
+// registerConsoleRoutes adds every console page and action, each with the
+// permission it needs.
+func (h *Handler) registerConsoleRoutes(adminRoute adminRouteFunc) {
+	adminRoute("GET /admin", authz.OverviewRead, h.handleAdminRedirect)
+	adminRoute("GET /admin/{$}", authz.OverviewRead, h.handleAdminRedirect)
 	// System has only its diagnostics until its health page arrives.
 	for _, path := range []string{views.AdminSystemPath, views.AdminDiagnosticsPath} {
-		adminRoute("GET "+path, redirectAdminPage(views.AdminAvatarsPath))
-		adminRoute("GET "+path+"/{$}", redirectAdminPage(views.AdminAvatarsPath))
+		adminRoute("GET "+path, authz.DiagnosticsRead, redirectAdminPage(views.AdminAvatarsPath))
+		adminRoute("GET "+path+"/{$}", authz.DiagnosticsRead, redirectAdminPage(views.AdminAvatarsPath))
 	}
-	adminRoute("GET "+strings.TrimSuffix(views.AdminAvatarsPath, "/"), redirectAdminPage(views.AdminAvatarsPath))
-	adminRoute("GET "+views.AdminAvatarsPath+"{$}", h.handleAdmin)
-	adminRoute("GET "+views.AdminAvatarsPath+"{tab}", h.handleAdmin)
-	adminRoute("GET "+views.AdminContactsPath, h.handleAdminContacts)
-	adminRoute("GET "+views.AdminContactsPath+"/{$}", h.handleAdminContacts)
-	adminRoute("GET "+views.AdminLabelsPath, h.handleAdminLabels)
-	adminRoute("GET "+views.AdminLabelsPath+"/{$}", h.handleAdminLabels)
-	adminRoute("GET "+views.AdminOperationsPath, h.handleAdminOperations)
-	adminRoute("GET "+views.AdminOperationsPath+"/{$}", h.handleAdminOperations)
+	adminRoute("GET "+strings.TrimSuffix(views.AdminAvatarsPath, "/"), authz.DiagnosticsRead, redirectAdminPage(views.AdminAvatarsPath))
+	adminRoute("GET "+views.AdminAvatarsPath+"{$}", authz.DiagnosticsRead, h.handleAdmin)
+	adminRoute("GET "+views.AdminAvatarsPath+"{tab}", authz.DiagnosticsRead, h.handleAdmin)
+	adminRoute("GET "+views.AdminContactsPath, authz.DiagnosticsRead, h.handleAdminContacts)
+	adminRoute("GET "+views.AdminContactsPath+"/{$}", authz.DiagnosticsRead, h.handleAdminContacts)
+	adminRoute("GET "+views.AdminLabelsPath, authz.DiagnosticsRead, h.handleAdminLabels)
+	adminRoute("GET "+views.AdminLabelsPath+"/{$}", authz.DiagnosticsRead, h.handleAdminLabels)
+	adminRoute("GET "+views.AdminOperationsPath, authz.DiagnosticsRead, h.handleAdminOperations)
+	adminRoute("GET "+views.AdminOperationsPath+"/{$}", authz.DiagnosticsRead, h.handleAdminOperations)
 	h.registerOldAdminAddresses(adminRoute)
-	adminRoute("GET /admin/users", h.handleAdminUsers)
-	adminRoute("GET "+views.AdminOverviewPath, h.handleAdminOverview)
-	adminRoute("GET /admin/users/{$}", h.handleAdminUsers)
-	adminRoute("GET "+views.AdminUsersExportPath, h.handleExportAdminUsers)
-	adminRoute("GET "+views.AdminAdministratorsPath, h.handleAdminAdministrators)
-	adminRoute("GET "+views.AdminAdministratorsPath+"/{$}", h.handleAdminAdministrators)
-	adminRoute("GET /admin/users/{userID}", h.handleAdminUserPage(views.AdminUserTabOverview))
-	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabSignIn, h.handleAdminUserPage(views.AdminUserTabSignIn))
-	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabSessions, h.handleAdminUserPage(views.AdminUserTabSessions))
-	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabMailboxes, h.handleAdminUserPage(views.AdminUserTabMailboxes))
-	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabActivity, h.handleAdminUserPage(views.AdminUserTabActivity))
-	adminRoute("POST /admin/users/{userID}/sessions/{reference}/sign-out", h.handleSignOutAdminUserSession)
-	adminRoute("GET /admin/activity", h.handleAdminSecurityActivity)
-	adminRoute("GET "+views.AdminAuditActivityPath, h.handleAdminAuditActivity)
-	adminRoute("GET "+views.AdminAuditActivityPath+"/export", h.handleExportAdminAudit)
-	adminRoute("POST "+views.AdminAuditActivityPath+"/retention", h.handleSetAdminAuditRetention)
-	adminRoute("POST /admin/activity/retention", h.handleSetAuthenticationEventRetention)
+	adminRoute("GET /admin/users", authz.UsersRead, h.handleAdminUsers)
+	adminRoute("GET "+views.AdminOverviewPath, authz.OverviewRead, h.handleAdminOverview)
+	adminRoute("GET /admin/users/{$}", authz.UsersRead, h.handleAdminUsers)
+	adminRoute("GET "+views.AdminUsersExportPath, authz.UsersExport, h.handleExportAdminUsers)
+	adminRoute("GET "+views.AdminAdministratorsPath, authz.AdminsRead, h.handleAdminAdministrators)
+	adminRoute("GET "+views.AdminAdministratorsPath+"/{$}", authz.AdminsRead, h.handleAdminAdministrators)
+	adminRoute("GET "+views.AdminRolesPath, authz.AdminsRead, h.handleAdminRoles)
+	adminRoute("GET "+views.AdminRolesPath+"/{$}", authz.AdminsRead, h.handleAdminRoles)
+	adminRoute("GET /admin/users/{userID}", authz.UsersRead, h.handleAdminUserPage(views.AdminUserTabOverview))
+	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabSignIn, authz.UsersRead, h.handleAdminUserPage(views.AdminUserTabSignIn))
+	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabSessions, authz.UsersRead, h.handleAdminUserPage(views.AdminUserTabSessions))
+	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabMailboxes, authz.UsersRead, h.handleAdminUserPage(views.AdminUserTabMailboxes))
+	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabActivity, authz.UsersRead, h.handleAdminUserPage(views.AdminUserTabActivity))
+	adminRoute("POST /admin/users/{userID}/sessions/{reference}/sign-out", authz.UsersAccess, h.handleSignOutAdminUserSession)
+	h.registerAdminUserPolicyRoutes(adminRoute)
+	adminRoute("GET /admin/activity", authz.ActivityRead, h.handleAdminSecurityActivity)
+	adminRoute("GET "+views.AdminAuditActivityPath, authz.ActivityRead, h.handleAdminAuditActivity)
+	adminRoute("GET "+views.AdminAuditActivityPath+"/export", authz.ActivityExport, h.handleExportAdminAudit)
+	adminRoute("POST "+views.AdminAuditActivityPath+"/retention", authz.ActivityRetention, h.handleSetAdminAuditRetention)
+	adminRoute("POST "+views.AdminSecurityRetentionPath, authz.ActivityRetention, h.handleSetSecurityRetention)
 	for _, route := range adminUserActionDialogRoutes {
-		adminRoute("GET "+route.pattern, h.handleAdminUserActionDialog(route.action))
+		adminRoute("GET "+route.pattern, views.AdminUserActionPermission(route.action), h.handleAdminUserActionDialog(route.action))
 	}
-	adminRoute("POST /admin/users/invitations", h.handleCreateAdminUserInvitation)
-	adminRoute("POST /admin/users/invitations/{reference}/revoke", h.handleRevokeAdminUserInvitation)
-	adminRoute("POST /admin/users/invitations/{reference}/rotate", h.handleRotateAdminUserInvitation)
-	adminRoute("POST /admin/users/{userID}/mfa-policy", h.handleSetAdminUserMFAPolicy)
-	adminRoute("POST /admin/users/{userID}/status", h.handleSetAdminUserStatus)
-	adminRoute("POST /admin/users/{userID}/credential-reset", h.handleIssueAdminUserCredentialReset)
-	adminRoute("POST /admin/users/{userID}/require-password-change", h.handleRequireUserPasswordChange)
-	adminRoute("POST /admin/users/{userID}/delete", h.handleDeleteAdminUser)
-	adminRoute("POST /admin/users/{userID}/sign-out", h.handleSignOutAdminUser)
+	adminRoute("POST /admin/users/invitations", authz.UsersInvite, h.handleCreateAdminUserInvitation)
+	adminRoute("POST /admin/users/invitations/{reference}/revoke", authz.UsersInvite, h.handleRevokeAdminUserInvitation)
+	adminRoute("POST /admin/users/invitations/{reference}/rotate", authz.UsersInvite, h.handleRotateAdminUserInvitation)
+	adminRoute("POST /admin/users/{userID}/mfa-policy", authz.UsersMFAPolicy, h.handleSetAdminUserMFAPolicy)
+	adminRoute("POST /admin/users/{userID}/status", authz.UsersAccess, h.handleSetAdminUserStatus)
+	adminRoute("POST /admin/users/{userID}/credential-reset", authz.UsersCredentials, h.handleIssueAdminUserCredentialReset)
+	adminRoute("POST /admin/users/{userID}/require-password-change", authz.UsersCredentials, h.handleRequireUserPasswordChange)
+	adminRoute("POST /admin/users/{userID}/delete", authz.UsersDelete, h.handleDeleteAdminUser)
+	adminRoute("POST /admin/users/{userID}/sign-out", authz.UsersAccess, h.handleSignOutAdminUser)
+	adminRoute("POST /admin/users/{userID}/role", authz.AdminsManage, h.handleSetAdministratorRole)
 	// Each change to many people has an address of its own: a pattern with
 	// the change as a wildcard would overlap /admin/users/{userID}/….
 	for _, action := range admin.BulkActions {
-		adminRoute("GET "+adminUsersBulkPath(action), h.handleAdminUsersBulkDialog(action))
-		adminRoute("POST "+adminUsersBulkPath(action), h.handleAdminUsersBulk(action))
+		adminRoute("GET "+adminUsersBulkPath(action), action.Permission(), h.handleAdminUsersBulkDialog(action))
+		adminRoute("POST "+adminUsersBulkPath(action), action.Permission(), h.handleAdminUsersBulk(action))
 	}
-	adminRoute("GET "+views.AdminSignInPath, h.handleAdminSignIn)
-	adminRoute("GET "+views.AdminSignInTwoFactorPath, h.handleAdminSignInTwoFactorDialog)
-	adminRoute("POST "+views.AdminSignInTwoFactorPath, h.handleSetAdminSignInTwoFactor)
-	adminRoute("GET /admin/security", h.handleAdminSecurity)
-	adminRoute("POST /admin/security/http-discovery", h.handleAddHTTPDiscoveryException)
-	adminRoute("POST /admin/security/plaintext", h.handleAddPlaintextTransportException)
-	adminRoute("POST /admin/security/private-target", h.handleAddPrivateTargetException)
-	adminRoute("POST /admin/security/exceptions/{id}/delete", h.handleDeleteMailSecurityException)
-	adminRoute("POST /admin/security/proxies", h.handleSaveOutboundProxy)
-	adminRoute("POST /admin/security/proxies/{id}/delete", h.handleDeleteOutboundProxy)
-	adminRoute("POST /admin/security/proxies/{id}/everyone", h.handleSetOutboundProxyEveryone)
-	adminRoute("POST /admin/security/proxies/{id}/people", h.handleSetOutboundProxyPerson)
-	adminRoute("POST /admin/security/proxies/policy", h.handleSetOwnOutboundProxiesPolicy)
-	h.registerAdminMailAllowlistRoutes(adminRoute)
+	// An administrator's own changes to many people that run in the
+	// background; only they see and stop them here.
+	adminRoute("GET "+views.AdminUsersBulkJobsPath, authz.UsersRead, h.handleAdminUsersBulkJobs)
+	adminRoute("POST "+views.AdminUsersBulkJobsPath+"/{id}/stop", authz.UsersRead, h.handleStopAdminUsersBulkJob)
+	adminRoute("GET /admin/security", authz.SecurityRead, h.handleAdminSecurity)
+	adminRoute("GET "+views.AdminSecurityOverviewPath, authz.SecurityRead, h.handleAdminSecurityOverview)
+	adminRoute("GET "+views.AdminSignInPath, authz.SecurityRead, h.handleAdminSignIn)
+	adminRoute("GET "+views.AdminNetworkPath, authz.SecurityRead, h.handleAdminNetwork)
+	adminRoute("GET "+views.AdminSystemHealthPath, authz.DiagnosticsRead, h.handleAdminSystemHealth)
+	adminRoute("GET "+views.AdminConfigurationPath, authz.DiagnosticsRead, h.handleAdminConfiguration)
+	adminRoute("GET "+views.AdminJobsPath, authz.DiagnosticsRead, h.handleAdminJobs)
+	adminRoute("POST "+views.AdminJobsPath+"/{id}/stop", authz.DiagnosticsOperate, h.handleStopAdminJob)
+	adminRoute("POST "+views.AdminSystemHealthUpdateCheckPath, authz.DiagnosticsRead, h.handleAdminSystemHealthUpdateCheck)
+	adminRoute("POST /admin/security/proxies", authz.SecurityChange, h.handleSaveOutboundProxy)
+	adminRoute("POST /admin/security/proxies/{id}/delete", authz.SecurityChange, h.handleDeleteOutboundProxy)
 	h.registerAdminGroupRoutes(adminRoute)
-	adminRoute("GET /api/admin/events", h.handleSSE)
-	adminRoute("GET /api/admin/mail-operations/status", h.handleAdminMailOperationsStatus)
-	adminRoute("GET /api/system/processing", h.handleProcessingStatus)
-	adminRoute("GET /api/admin/avatars/status", h.handleAvatarStatus)
-	adminRoute("GET /api/admin/contacts/status", h.handleContactAdminStatus)
-	adminRoute("GET /api/admin/labels/status", h.handleLabelAdminStatus)
-	adminRoute("GET /api/admin/avatars/attempts", h.handleAvatarAttempts)
-	adminRoute("GET /api/admin/avatars/senders", h.handleAvatarSenders)
-	adminRoute("GET /api/admin/avatars/{hash}", h.handleAdminAvatarImage)
-	adminRoute("POST /api/admin/avatars/senders/{hash}/recheck", h.handleRecheckAvatarSender)
-	adminRoute("POST /admin/avatar-backfill/recheck", h.handleForceAvatarBackfill)
-	adminRoute("POST /admin/avatar-backfill/cancel", h.handleCancelAvatarBackfill)
-	adminRoute("POST /admin/contacts/backfill", h.handleForceContactBackfill)
+	h.registerAdminServiceAccountRoutes(adminRoute)
+	h.registerAdminPolicyRoutes(adminRoute)
+	h.registerAdminPolicyPageRoutes(adminRoute)
+	adminRoute("GET /api/admin/events", authz.DiagnosticsRead, h.handleSSE)
+	adminRoute("GET /api/admin/mail-operations/status", authz.DiagnosticsRead, h.handleAdminMailOperationsStatus)
+	adminRoute("GET /api/system/processing", authz.DiagnosticsRead, h.handleProcessingStatus)
+	adminRoute("GET /api/admin/avatars/status", authz.DiagnosticsRead, h.handleAvatarStatus)
+	adminRoute("GET /api/admin/contacts/status", authz.DiagnosticsRead, h.handleContactAdminStatus)
+	adminRoute("GET /api/admin/labels/status", authz.DiagnosticsRead, h.handleLabelAdminStatus)
+	adminRoute("GET /api/admin/avatars/attempts", authz.DiagnosticsRead, h.handleAvatarAttempts)
+	adminRoute("GET /api/admin/avatars/senders", authz.DiagnosticsRead, h.handleAvatarSenders)
+	adminRoute("GET /api/admin/avatars/{hash}", authz.DiagnosticsRead, h.handleAdminAvatarImage)
+	adminRoute("POST /api/admin/avatars/senders/{hash}/recheck", authz.DiagnosticsOperate, h.handleRecheckAvatarSender)
+	adminRoute("POST /admin/avatar-backfill/recheck", authz.DiagnosticsOperate, h.handleForceAvatarBackfill)
+	adminRoute("POST /admin/avatar-backfill/cancel", authz.DiagnosticsOperate, h.handleCancelAvatarBackfill)
+	adminRoute("POST /admin/contacts/backfill", authz.DiagnosticsOperate, h.handleForceContactBackfill)
 }
 
 // RegisterAdministrationRoutes mounts the central control plane after owned
@@ -173,10 +197,10 @@ func (h *Handler) RegisterAdministrationRoutes(mux *http.ServeMux) {
 // registerOldAdminAddresses keeps the addresses the admin pages had before
 // they moved, so bookmarks and links still arrive. Each sends its query
 // along: the chosen webmail user, and notices after a security change.
-func (h *Handler) registerOldAdminAddresses(adminRoute func(string, http.HandlerFunc)) {
-	adminRoute("GET /admin/avatars", redirectAdminPage(views.AdminAvatarsPath))
-	adminRoute("GET /admin/avatars/{$}", redirectAdminPage(views.AdminAvatarsPath))
-	adminRoute("GET /admin/avatars/{tab}", func(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) registerOldAdminAddresses(adminRoute adminRouteFunc) {
+	adminRoute("GET /admin/avatars", authz.DiagnosticsRead, redirectAdminPage(views.AdminAvatarsPath))
+	adminRoute("GET /admin/avatars/{$}", authz.DiagnosticsRead, redirectAdminPage(views.AdminAvatarsPath))
+	adminRoute("GET /admin/avatars/{tab}", authz.DiagnosticsRead, func(w http.ResponseWriter, r *http.Request) {
 		redirectAdminPage(views.AdminAvatarsPath+url.PathEscape(r.PathValue("tab")))(w, r)
 	})
 	for old, page := range map[string]string{
@@ -184,8 +208,8 @@ func (h *Handler) registerOldAdminAddresses(adminRoute func(string, http.Handler
 		"/admin/labels":     views.AdminLabelsPath,
 		"/admin/operations": views.AdminOperationsPath,
 	} {
-		adminRoute("GET "+old, redirectAdminPage(page))
-		adminRoute("GET "+old+"/{$}", redirectAdminPage(page))
+		adminRoute("GET "+old, authz.DiagnosticsRead, redirectAdminPage(page))
+		adminRoute("GET "+old+"/{$}", authz.DiagnosticsRead, redirectAdminPage(page))
 	}
 }
 

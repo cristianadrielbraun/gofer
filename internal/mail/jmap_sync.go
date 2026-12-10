@@ -67,9 +67,14 @@ func (o *SyncOrchestrator) discoverJMAPSharedMailboxes(ctx context.Context, acco
 			log.Printf("jmap sync %s: shared mailbox names: %v", accountID, err)
 		}
 	}
-	identities, ok := o.recordSharedMailboxes(ctx, accountID, seen, true)
-	if ok && len(identities.Unchecked) > 0 {
-		o.recordJMAPSharedSenders(ctx, session, targets, identities.Unchecked)
+	if _, ok := o.recordSharedMailboxes(ctx, accountID, seen, true); ok {
+		// The session answers for every address at once, so none waits
+		// for a later sync.
+		if unchecked, err := o.imapRepository().SharedSendersToCheck(ctx, accountID); err != nil {
+			log.Printf("jmap sync %s: find senders to check: %v", accountID, err)
+		} else if len(unchecked) > 0 {
+			o.recordJMAPSharedSenders(ctx, session, targets, unchecked)
+		}
 	}
 }
 
@@ -102,18 +107,18 @@ func (o *SyncOrchestrator) syncJMAPTarget(ctx context.Context, accountID string,
 
 // syncJMAPSharedMailboxes syncs the mailboxes shared with the login, each a
 // JMAP account of its own, which discoverJMAPSharedMailboxes recorded. One
-// the user turned off keeps its folders, listed, and gets no
-// mail. A shared mailbox that fails is logged and does not stop the others,
+// the user turned off keeps its folders, listed, and gets no mail, as every
+// one does when which are turned off can't be read. A shared mailbox that fails is logged and does not stop the others,
 // nor fail the sync of the login's own mail.
 func (o *SyncOrchestrator) syncJMAPSharedMailboxes(ctx context.Context, accountID string, client *jmap.Client, session *jmap.Session) {
 	targets := jmapSharedAccounts(session)
-	off := o.disabledSharedMailboxes(ctx, accountID)
+	off, known := o.disabledSharedMailboxes(ctx, accountID)
 	for _, target := range targets {
 		if ctx.Err() != nil {
 			return
 		}
 		var err error
-		if off[target.mailbox] {
+		if !sharedMailboxSynced(off, known, target.mailbox) {
 			_, err = o.syncJMAPMailboxes(ctx, accountID, client, session, target)
 		} else {
 			err = o.syncJMAPTarget(ctx, accountID, client, session, target)
@@ -127,12 +132,15 @@ func (o *SyncOrchestrator) syncJMAPSharedMailboxes(ctx context.Context, accountI
 	}
 }
 
-// recordJMAPSharedSenders records, for new shared mailbox identities, what
-// the session says of sending from them: a shared account the login may
-// submit from accepts its own address.
+// recordJMAPSharedSenders records, for shared mailbox identities never asked
+// about, what the session says of sending from them: a shared account the
+// login may submit from accepts its own address. Otherwise the answer is
+// unknown, with no server reply: mail from the address goes out through the
+// login's own account if the server lets it, which the identity then says in
+// the user's language.
 func (o *SyncOrchestrator) recordJMAPSharedSenders(ctx context.Context, session *jmap.Session, targets []jmapTarget, unchecked []storage.SharedMailboxIdentity) {
 	for _, identity := range unchecked {
-		result, message := storage.SenderCheckUnknown, "The JMAP server does not let this login send from the mailbox."
+		result, message := storage.SenderCheckUnknown, ""
 		for _, target := range targets {
 			if target.mailbox != strings.ToLower(identity.MailboxEmail) {
 				continue
@@ -339,10 +347,11 @@ func jmapNewMail(email jmap.Email) storage.SyncMessage {
 }
 
 const (
-	jmapEmailScope   = "email"
-	jmapMailboxScope = "mailbox"
+	// The earlier cursors skipped a metadata baseline that this version needs.
+	jmapEmailScope   = "email-keywords"
+	jmapMailboxScope = "mailbox-attributes"
 	// jmapImportScope holds the progress of an import that hasn't finished.
-	jmapImportScope = "email-import"
+	jmapImportScope = "email-keywords-import"
 	// jmapImportPage is how many emails one import request fetches, within the
 	// server's own limit.
 	jmapImportPage = 100
@@ -404,6 +413,11 @@ func (o *SyncOrchestrator) importJMAPEmails(ctx context.Context, accountID strin
 			return err
 		}
 		progress.State = before.State
+	} else if progress.ReceivedAt.IsZero() {
+		// Rebuild the seen list by replaying from the start when the
+		// checkpoint has no date for the query filter.
+		log.Printf("jmap sync %s: restarting import from checkpoint with no received date", accountID)
+		progress.jmapPagePoint = jmapPagePoint{}
 	} else {
 		// The cleanup below needs every email this import has seen, and the
 		// earlier attempts' list is gone. Those emails were all received at
@@ -580,8 +594,9 @@ func jmapEmailToProviderSyncs(accountID string, target jmapTarget, email jmap.Em
 		CCRecipients:      jmapRecipients(email.CC),
 		BCCRecipients:     jmapRecipients(email.BCC),
 		Labels:            jmapKeywordLabels(email.Keywords),
-		LabelsKnown:       true,
+		LabelsKnown:       email.Keywords != nil,
 		LabelProvider:     storage.LabelProviderKeyword,
+		KeywordSnapshot:   jmapKeywordSnapshot(email.Keywords),
 	}
 	var rows []storage.ProviderSyncMessage
 	for mailboxID, in := range email.MailboxIDs {
@@ -595,6 +610,19 @@ func jmapEmailToProviderSyncs(accountID string, target jmapTarget, email jmap.Em
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].FolderID < rows[j].FolderID })
 	return rows
+}
+
+func jmapKeywordSnapshot(set map[string]bool) []string {
+	if set == nil {
+		return nil
+	}
+	names := make([]string, 0, len(set))
+	for name, on := range set {
+		if on {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // jmapKeywordLabels gives the email's keywords that are labels rather than
@@ -819,20 +847,25 @@ func (o *SyncOrchestrator) syncJMAPFolders(ctx context.Context, accountID string
 			parentID = jmapLocalFolderID(accountID, target.ref(mailbox.ParentID))
 		}
 		path := jmapMailboxPath(mailbox, byID)
+		attributes := []keywords.MailboxAttribute{}
+		if attr := keywords.RFC9979MailboxAttribute(mailbox.Role); attr != "" {
+			attributes = append(attributes, attr)
+		}
 		input := storage.UpsertFolderInput{
-			ID:               jmapLocalFolderID(accountID, target.ref(mailbox.ID)),
-			AccountID:        accountID,
-			ParentID:         parentID,
-			RemoteID:         path,
-			ProviderRemoteID: target.ref(mailbox.ID),
-			Name:             jmapFolderName(mailbox, role),
-			Icon:             imap.RoleIcon(role),
-			Role:             role,
-			Selectable:       mailbox.MyRights.MayReadItems,
-			SortOrder:        jmapFolderSortOrder(role, i),
-			CountsKnown:      true,
-			TotalCount:       mailbox.TotalEmails,
-			UnreadCount:      mailbox.UnreadEmails,
+			ID:                jmapLocalFolderID(accountID, target.ref(mailbox.ID)),
+			AccountID:         accountID,
+			ParentID:          parentID,
+			RemoteID:          path,
+			ProviderRemoteID:  target.ref(mailbox.ID),
+			Name:              jmapFolderName(mailbox, role),
+			Icon:              imap.RoleIcon(role),
+			Role:              role,
+			Selectable:        mailbox.MyRights.MayReadItems,
+			SortOrder:         jmapFolderSortOrder(role, i),
+			CountsKnown:       true,
+			TotalCount:        mailbox.TotalEmails,
+			UnreadCount:       mailbox.UnreadEmails,
+			MailboxAttributes: attributes,
 		}
 		if target.shared() {
 			// A shared mailbox's folders are custom folders of the account,

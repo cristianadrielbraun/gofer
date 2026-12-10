@@ -1,6 +1,8 @@
 package views
 
 import (
+	"context"
+
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
@@ -20,6 +22,42 @@ type CredentialRedemptionData struct {
 	// Administrator is the administrator reset page: its own address,
 	// words and way back.
 	Administrator bool
+	// PasskeyStartPath and PasskeyFinishPath are where the browser starts
+	// and finishes adding a passkey instead of setting a password, when the
+	// page offers it to webmail users.
+	PasskeyStartPath, PasskeyFinishPath string
+	// Providers are the sign-in providers this server offers, which a
+	// webmail user can link instead of setting a password.
+	Providers []CredentialRedemptionProvider
+}
+
+// CredentialRedemptionProvider is a button on the reset page that links an
+// account from a sign-in provider: where it posts, and the provider's name.
+type CredentialRedemptionProvider struct {
+	Path, Label string
+}
+
+// credentialRedemptionPasskey says whether the reset page offers adding a
+// passkey.
+func credentialRedemptionPasskey(data CredentialRedemptionData) bool {
+	return data.PasskeyStartPath != "" && data.PasskeyFinishPath != "" && !data.Administrator
+}
+
+// credentialRedemptionOtherWays says whether the reset page offers a way to
+// sign in other than a password.
+func credentialRedemptionOtherWays(data CredentialRedemptionData) bool {
+	return credentialRedemptionPasskey(data) || (len(data.Providers) > 0 && !data.Administrator)
+}
+
+// credentialRedemptionNote explains the reset page's other ways to sign in.
+func credentialRedemptionNote(ctx context.Context, data CredentialRedemptionData) string {
+	switch {
+	case !credentialRedemptionPasskey(data):
+		return i18n.T(ctx, "signin.redeem.provider_note")
+	case len(data.Providers) == 0:
+		return i18n.T(ctx, "signin.redeem.passkey_note")
+	}
+	return i18n.T(ctx, "signin.redeem.ways_note")
 }
 
 templ InvitationEnrollmentPage(data InvitationEnrollmentData) {
@@ -160,6 +198,9 @@ templ CredentialRedemptionPage(data CredentialRedemptionData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			if credentialRedemptionPasskey(data) {
+				<script src={ assetver.URL("/assets/js/passkey-registration.js") }></script>
+			}
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -170,6 +211,9 @@ templ CredentialRedemptionPage(data CredentialRedemptionData) {
 						if data.Administrator {
 							<h1 class="mt-6 text-2xl font-semibold">{ i18n.T(ctx, "signin.reset_admin.title") }</h1>
 							<p class="mt-2 text-sm text-muted-foreground">{ i18n.T(ctx, "signin.reset_admin.description") }</p>
+						} else if credentialRedemptionOtherWays(data) {
+							<h1 class="mt-6 text-2xl font-semibold">{ i18n.T(ctx, "signin.redeem.title_any") }</h1>
+							<p class="mt-2 text-sm text-muted-foreground">{ i18n.T(ctx, "signin.redeem.description") }</p>
 						} else {
 							<h1 class="mt-6 text-2xl font-semibold">{ i18n.T(ctx, "signin.redeem.title") }</h1>
 							<p class="mt-2 text-sm text-muted-foreground">{ i18n.T(ctx, "signin.redeem.description") }</p>
@@ -230,6 +274,39 @@ templ CredentialRedemptionPage(data CredentialRedemptionData) {
 						@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
 							{ i18n.T(ctx, "signin.redeem.submit") }
 						}
+						if credentialRedemptionOtherWays(data) {
+							<div class="relative py-1" aria-hidden="true">
+								<div class="absolute inset-0 flex items-center"><div class="w-full border-t border-border"></div></div>
+								<div class="relative flex justify-center"><span class="bg-background px-3 text-xs uppercase tracking-wide text-muted-foreground">{ i18n.T(ctx, "signin.or") }</span></div>
+							</div>
+							if credentialRedemptionPasskey(data) {
+								@button.Button(button.Props{
+									Type: button.TypeButton, Variant: button.VariantOutline, FullWidth: true,
+									Attributes: templ.Attributes{
+										"data-passkey-reset": true, "data-start-path": data.PasskeyStartPath, "data-finish-path": data.PasskeyFinishPath,
+									},
+								}) {
+									{ i18n.T(ctx, "signin.redeem.with_passkey") }
+								}
+							}
+							if !data.Administrator {
+								for _, provider := range data.Providers {
+									@button.Button(button.Props{
+										Type: button.TypeSubmit, Variant: button.VariantOutline, FullWidth: true,
+										Attributes: templ.Attributes{"formaction": provider.Path, "formnovalidate": true, "data-redeem-provider": provider.Path},
+									}) {
+										{ i18n.T(ctx, "signin.redeem.with_provider", "provider", provider.Label) }
+									}
+								}
+							}
+							if credentialRedemptionPasskey(data) {
+								<p data-passkey-status role="status" aria-live="polite" class="text-sm text-muted-foreground empty:hidden"></p>
+								<noscript><p class="text-xs text-amber-800 dark:text-amber-200">{ i18n.T(ctx, "security.passkeys.noscript") }</p></noscript>
+							}
+							<p class="text-xs leading-relaxed text-muted-foreground">
+								{ credentialRedemptionNote(ctx, data) }
+							</p>
+						}
 					</form>
 					<p class="mt-6 text-center text-xs text-muted-foreground">{ i18n.T(ctx, "signin.redeem.note") }</p>
 					<div class="mt-4">
@@ -273,8 +350,24 @@ templ AdministratorResetCompletePage() {
 	@passwordTokenCompletePage(i18n.T(ctx, "signin.redeem.done_title"), i18n.T(ctx, "signin.reset_admin.done"), "/admin/login", i18n.T(ctx, "signin.enroll_admin.sign_in"))
 }
 
-templ CredentialRedemptionCompletePage() {
-	@passwordTokenCompletePage(i18n.T(ctx, "signin.redeem.done_title"), i18n.T(ctx, "signin.redeem.done"), "/login", i18n.T(ctx, "signin.back"))
+// CredentialRedemptionDone is what a reset set up: a new password, unless it
+// added a passkey or linked an account from the sign-in provider called
+// Provider.
+type CredentialRedemptionDone struct {
+	Passkey  bool
+	Provider string
+}
+
+// CredentialRedemptionCompletePage is the done page after a reset that set
+// up what done says.
+templ CredentialRedemptionCompletePage(done CredentialRedemptionDone) {
+	if done.Passkey {
+		@passwordTokenCompletePage(i18n.T(ctx, "signin.redeem.done_passkey_title"), i18n.T(ctx, "signin.redeem.done_passkey"), "/login", i18n.T(ctx, "signin.back"))
+	} else if provider := done.Provider; provider != "" {
+		@passwordTokenCompletePage(i18n.T(ctx, "signin.redeem.done_provider_title", "provider", provider), i18n.T(ctx, "signin.redeem.done_provider", "provider", provider), "/login", i18n.T(ctx, "signin.back"))
+	} else {
+		@passwordTokenCompletePage(i18n.T(ctx, "signin.redeem.done_title"), i18n.T(ctx, "signin.redeem.done"), "/login", i18n.T(ctx, "signin.back"))
+	}
 }
 
 templ passwordTokenCompletePage(title, message, signIn, signInLabel string) {

@@ -600,6 +600,9 @@
 
 .compose-attachment-menu {
   position: fixed;
+  /* It opens as a popover: undo the browser's centring of one. */
+  inset: auto;
+  margin: 0;
   z-index: 90;
   padding: 0.25rem;
   border: 1px solid var(--border);
@@ -988,11 +991,19 @@
   font-size: 0.85em;
 }
 
+/* Images sit in the line, as they do in the sent message and in mail apps,
+   so text beside an image stays beside it. Tailwind's base styles make
+   every image a block, which put the text after one on a line of its own
+   here only. */
+.compose-rich-editor img,
+[data-signature-editor] img {
+  display: inline;
+  vertical-align: baseline;
+}
+
 .compose-rich-editor img[data-compose-inline-image]:not([data-compose-inline-quoted]) {
-  display: block;
   max-width: 100%;
   height: auto;
-  margin: 0.65rem 0;
   border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
@@ -1006,6 +1017,11 @@
 
 .compose-rich-editor img[data-compose-remote-src] {
   display: none;
+}
+
+/* The pointer is over a checklist box, which a click ticks (app.js). */
+.compose-rich-editor[data-compose-over-box] {
+  cursor: pointer;
 }
 
 .compose-float-toolbar {
@@ -1127,11 +1143,28 @@
   list-style: square;
 }
 
-/* Plain text mode: the editor takes text only, keeps the spaces and line
-   breaks as typed, and the formatting tools hide. */
-[data-compose-format="plain"] [data-compose-rich-only],
-[data-compose-format="plain"] .compose-attachment-actions {
+/* Plain text and Markdown mode: the editor takes text only and keeps the
+   spaces and line breaks as typed. Plain text's formatting tools hide;
+   Markdown keeps those it can write as Markdown, and hides colors, sizes
+   and alignment. */
+[data-compose-format="plain"] [data-compose-html-only],
+[data-compose-format="plain"] .compose-attachment-actions,
+[data-compose-format="markdown"] [data-compose-html-only],
+[data-compose-format="markdown"] .compose-attachment-actions {
   display: none;
+}
+
+[data-compose-format="plain"] [data-compose-not-plain] {
+  display: none;
+}
+
+/* Markdown's Preview button shows in Markdown mode only. */
+[data-compose-markdown-only] {
+  display: none;
+}
+
+[data-compose-format="markdown"] [data-compose-markdown-only] {
+  display: contents;
 }
 
 /* The toolbar's parts keep their size; a lack of room folds them into the
@@ -1145,14 +1178,37 @@
   display: none;
 }
 
-/* The format button names the format it switches to. */
-[data-compose-format-to-html],
-[data-compose-format="plain"] [data-compose-format-to-plain] {
+/* The format menu's button names the current format, and its menu checks
+   it. A form not yet set up is in HTML. */
+[data-compose-format-label] {
   display: none;
 }
 
-[data-compose-format="plain"] [data-compose-format-to-html] {
+[data-compose-format-label="html"],
+[data-compose-format="plain"] [data-compose-format-label="plain"],
+[data-compose-format="markdown"] [data-compose-format-label="markdown"] {
   display: contents;
+}
+
+[data-compose-format="plain"] [data-compose-format-label="html"],
+[data-compose-format="markdown"] [data-compose-format-label="html"] {
+  display: none;
+}
+
+[data-compose-format-check] {
+  display: flex;
+  visibility: hidden;
+}
+
+[data-compose-format-check="html"],
+[data-compose-format="plain"] [data-compose-format-check="plain"],
+[data-compose-format="markdown"] [data-compose-format-check="markdown"] {
+  visibility: visible;
+}
+
+[data-compose-format="plain"] [data-compose-format-check="html"],
+[data-compose-format="markdown"] [data-compose-format-check="html"] {
+  visibility: hidden;
 }
 
 .compose-rich-editor[data-compose-plain-mode] {
@@ -1160,7 +1216,16 @@
   overflow-wrap: anywhere;
 }
 
-.compose-rich-editor a {
+/* Markdown is written in the theme's monospace font, so its marks and
+   table columns line up. */
+.compose-rich-editor[data-compose-markdown-mode] {
+  font-family: var(--font-mono);
+}
+
+/* A link in the signature editor looks like one too, so a kept link isn't
+   taken for plain text. */
+.compose-rich-editor a,
+[data-signature-editor] a {
   color: var(--primary);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -1252,6 +1317,22 @@
 
 .account-color-swatch[data-account-color-active="true"] {
   box-shadow: 0 0 0 2px var(--popover), 0 0 0 4px var(--ring), 0 1px 2px rgba(0,0,0,0.16);
+}
+
+/* A color picker's custom color field shows its color with the theme's
+   corners, like the colors beside it, inside the field's own padding. */
+.color-picker-custom::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.color-picker-custom::-webkit-color-swatch {
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.color-picker-custom::-moz-color-swatch {
+  border: none;
+  border-radius: var(--radius-sm);
 }
 
 /* The theme builder's Base switch slides its highlight to the checked side. */
@@ -1664,8 +1745,11 @@ input[role="switch"] + .gofer-switch-track::after {
 }
 
 /* A contacts pill names every value of its filter, account names included,
-   so it takes the room the row has, and pills share it once they don't fit. */
-.contacts-active-filter-strip .mail-active-filter-pill {
+   so it takes the room the row has, and pills share it once they don't fit.
+   So does a rules pill, which names a folder and its account, or every
+   category chosen. */
+.contacts-active-filter-strip .mail-active-filter-pill,
+.rules-active-filter-strip .mail-active-filter-pill {
   flex: 0 1 auto;
   min-width: 4rem;
   max-width: 100%;
@@ -1673,7 +1757,8 @@ input[role="switch"] + .gofer-switch-track::after {
 
 /* Room at the sides as well, for the border and shadow of a pill as wide
    as the row, kept out of the alignment with the search above. */
-.contacts-active-filter-strip .mail-active-filter-visible {
+.contacts-active-filter-strip .mail-active-filter-visible,
+.rules-active-filter-strip .mail-active-filter-visible {
   padding-inline: 2px;
   margin-inline: -2px;
 }
@@ -4462,9 +4547,29 @@ body.mail-list-column-resizing {
   will-change: transform;
 }
 
+/* Collapsed sheets out of view aren't styled, laid out or drawn until they
+   scroll near, so a long conversation opens without doing that work for every
+   message. Until then a sheet counts as about a collapsed sheet's height, or
+   the height it had when last drawn. An open message is always drawn: the
+   reader scrolls to it as the conversation arrives, which needs its real
+   height, and its body only loads and measures itself while drawn. */
+.mail-thread-card {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 11rem;
+}
+
+.mail-thread-card:has(details[open]) {
+  content-visibility: visible;
+}
+
 @container (max-width: 560px) {
   .mail-view-scroll-top-button {
     right: 0;
+  }
+
+  /* A collapsed sheet's buttons wrap under its sender here, so it's taller. */
+  .mail-thread-card {
+    contain-intrinsic-block-size: auto 14rem;
   }
 
   .mail-view-frame {
@@ -4555,6 +4660,197 @@ body.mail-list-column-resizing {
   }
 }
 
+/* === MAIL CALENDAR SIDEBAR === */
+
+/* The calendar sidebar in Mail takes its saved width at the right edge,
+   beside the panes, or goes over them when they'd be left too narrow (see
+   data-mail-calendar-over below). The panel keeps its width and hangs from the shell's left edge, so as the
+   shell narrows to hide it, it slides out to the right. */
+.mail-calendar-shell {
+  --mail-calendar-width: 300px;
+  position: relative;
+  flex: none;
+  width: var(--mail-calendar-width);
+  min-width: 0;
+  height: 100%;
+}
+
+.mail-calendar-shell[data-open="false"] {
+  width: 0;
+}
+
+.mail-calendar-aside {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--mail-calendar-width);
+  overflow: hidden;
+}
+
+/* A hidden calendar stays drawn until it has slid away. */
+.mail-calendar-shell[data-open="false"]:not([data-mail-calendar-sliding]) .mail-calendar-aside,
+.mail-calendar-shell[data-open="false"] .mail-calendar-grip {
+  display: none;
+}
+
+/* The tab's arrow points the way the calendar will go, and turns with the
+   slide, at the same speed and easing as the panes (resize.js). */
+.mail-calendar-toggle-icon {
+  transition: rotate 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.mail-calendar-shell[data-open="false"] .mail-calendar-toggle-icon {
+  rotate: 180deg;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mail-calendar-toggle-icon {
+    transition: none;
+  }
+}
+
+/* The tab that hides and shows it sticks out of its left edge at the top,
+   as far down as the sidebar's sync button (the sidebar header's top
+   padding), so it stays clear of the reading pane's scrollbar. It covers
+   the calendar's border where they meet, so it reads as part of the panel:
+   it reaches over the border, its own top and bottom borders end there, and
+   its background, hover color included, fills the border's width. A pixel
+   in the calendar's color just past it keeps the border from showing
+   through when the page is scaled to a fraction of a pixel. */
+.mail-calendar-toggle {
+  position: absolute;
+  top: 1.25rem;
+  right: calc(100% - 1px);
+  z-index: 41;
+}
+
+.mail-calendar-toggle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 1px;
+  background: var(--background);
+}
+
+/* The grip sits on the calendar's border and looks like the pane dividers. */
+.mail-calendar-grip {
+  position: absolute;
+  z-index: 40;
+  top: 0;
+  bottom: 0;
+  left: -2px;
+  width: 5px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.mail-calendar-grip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+}
+
+/* The tab covers the grip's resting line, but while the grip is highlighted
+   its line runs over the tab too. */
+.mail-calendar-grip:is(:hover, :focus-visible, [data-dragging]) {
+  z-index: 42;
+}
+
+/* Days with events show one dot per calendar, as the Calendar page does on
+   phones. */
+[data-mail-calendar-day] .calendar-day-dots {
+  display: flex;
+  min-height: 0.375rem;
+  justify-content: center;
+  gap: 0.1875rem;
+}
+
+/* The calendar sits beside the panes while the reading pane keeps at least
+   600px. With less room it goes over the panes from the right edge instead,
+   at the same width (data-mail-calendar-over,
+   set by goferMailCalendarFits in saved-panel-size.js before the page is
+   drawn and kept up to date by mail-calendar-sidebar.js). */
+html[data-mail-calendar-over] .mail-calendar-shell {
+  position: fixed;
+  z-index: 70;
+  top: 0;
+  right: 0;
+  height: 100dvh;
+}
+
+html[data-mail-calendar-over] .mail-calendar-aside {
+  box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+}
+
+html[data-mail-calendar-over] .mail-calendar-grip {
+  display: none;
+}
+
+/* Small screens show Mail one pane at a time, so the calendar is only there
+   when it's turned on for them too. Then it's a drawer from the right, opened
+   from a button in the top bar, and slides like the sidebar's drawer from
+   the left, over the same backdrop. */
+.mobile-topbar .mobile-topbar-calendar {
+  display: none;
+}
+
+@media (max-width: 1023.98px) {
+  html:not([data-mail-calendar-phones]) .mail-calendar-shell {
+    display: none;
+  }
+
+  html[data-mail-calendar-phones][data-mail-calendar-in-page] .mobile-topbar .mobile-topbar-calendar {
+    display: inline-flex;
+  }
+
+  /* Small screens always have the calendar over the panes, so this has to
+     win over the rules for that above. */
+  html[data-mail-calendar-over] .mail-calendar-shell {
+    z-index: 46;
+    width: min(20rem, 86vw) !important;
+    background: var(--background);
+    transform: translateX(105%);
+    visibility: hidden;
+    transition: transform 220ms ease, visibility 0s linear 220ms;
+  }
+
+  html[data-mail-calendar-drawer-open] .mail-calendar-shell {
+    transform: none;
+    visibility: visible;
+    transition: transform 220ms ease;
+  }
+
+  /* The drawer shows the calendar whatever the wider screens left it at. */
+  .mail-calendar-shell .mail-calendar-aside {
+    display: flex !important;
+    top: env(safe-area-inset-top);
+    bottom: env(safe-area-inset-bottom);
+    width: 100%;
+    box-shadow: 0 0 2rem rgb(0 0 0 / 0.3);
+  }
+
+  .mail-calendar-shell :is(.mail-calendar-toggle, .mail-calendar-grip) {
+    display: none;
+  }
+
+  html[data-mail-calendar-drawer-open] .mobile-nav-backdrop {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  html[data-mail-calendar-drawer-open] body {
+    overflow: hidden;
+  }
+}
+
+@media (max-width: 1023.98px) and (prefers-reduced-motion: reduce) {
+  .mail-calendar-shell {
+    transition: none !important;
+  }
+}
+
 /* === RESIZE HANDLE === */
 
 .resize-handle {
@@ -4567,7 +4863,8 @@ body.mail-list-column-resizing {
   transition: background 0.15s ease;
 }
 
-.resize-handle::after {
+.resize-handle::after,
+.mail-calendar-grip::after {
   content: '';
   position: absolute;
   top: 0;
@@ -4580,7 +4877,8 @@ body.mail-list-column-resizing {
 }
 
 .resize-handle:hover::after,
-.resize-handle.active::after {
+.resize-handle.active::after,
+.mail-calendar-grip:is(:hover, :focus-visible, [data-dragging])::after {
   width: 3px;
   background: var(--primary);
   border-radius: 2px;
@@ -5095,6 +5393,15 @@ body.mail-list-column-resizing {
 /* === SMALL SCREENS ===
    Below the lg breakpoint the sidebar becomes a drawer opened from a top bar, and
    two-pane sections show one pane at a time. */
+
+/* The app shell fills the window and scrolls its own panes. The document
+   itself must not scroll too, or the whole page (sidebar included) moves
+   once a pane's content is taller than the window, as on the Sync tab. */
+html:has(> body > #app-shell),
+body:has(> #app-shell) {
+  height: 100%;
+  overflow: hidden;
+}
 
 .mobile-topbar,
 .mobile-nav-backdrop,
@@ -7311,6 +7618,25 @@ body.mail-list-column-resizing {
   transition: none;
 }
 
+/* A rule dragged with others selected carries them, and says how many go. */
+[data-mail-rule-row][data-order-group]::after {
+  content: attr(data-order-group);
+  position: absolute;
+  top: -0.5rem;
+  right: -0.5rem;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.375rem;
+  border-radius: 9999px;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  text-align: center;
+  pointer-events: none;
+}
+
 [data-settings-account-card] > .settings-account-card,
 [data-mail-rule-row] > .mail-rule-card {
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
@@ -7765,45 +8091,86 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
   }
 }
 
+/* === SIGNATURES DIALOG ===
+   Both tabs share one grid cell. The closed one stays laid out but hidden, so
+   the dialog is as tall as the taller tab and keeps its size when the tabs
+   switch. */
+
+.signatures-dialog [data-signature-tab-panels] > [data-tui-tabs-content] {
+  display: block;
+}
+
+.signatures-dialog [data-signature-tab-panels] > [data-tui-tabs-content][data-tui-tabs-state="inactive"] {
+  visibility: hidden;
+}
+
+/* Hiding is a change of visibility, which controls with transition-all (the
+   button component, among others) would animate: the closed tab's buttons
+   lingered on screen after switching. Nothing animates while hidden. */
+.signatures-dialog [data-signature-tab-panels] > [data-tui-tabs-content][data-tui-tabs-state="inactive"] * {
+  transition: none !important;
+}
+
+/* The footer's status line: "Changes save automatically", "Saved" in the
+   success color, or an error. Each change slides the old text up and out and
+   the new one up from below (settings.js sets data-status-swap). */
+.signatures-dialog [data-signatures-status] {
+  transition: opacity 150ms ease, transform 150ms ease, color 150ms ease;
+}
+
+.signatures-dialog [data-signatures-status][data-status-swap="out"] {
+  opacity: 0;
+  transform: translateY(-0.375rem);
+}
+
+.signatures-dialog [data-signatures-status][data-status-swap="in"] {
+  opacity: 0;
+  transform: translateY(0.375rem);
+  transition: none;
+}
+
+.signatures-dialog [data-signatures-status][data-status-tone="success"] {
+  color: var(--success);
+  font-weight: 500;
+}
+
+.signatures-dialog [data-signatures-status][data-status-tone="error"] {
+  color: var(--destructive);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signatures-dialog [data-signatures-status] {
+    transition: none;
+    transform: none !important;
+  }
+}
+
 /* === SMALL SCREENS: SIGNATURES ===
-   The signatures dialogs scroll inside their panel, so the title and close button stay
-   put. The library and account sections lose their card boxes and sit one after
-   the other, split by a line. */
+   On a phone the signatures dialog is a page. Its panel fills the screen with no
+   padding of its own, so the tabs' bodies scroll edge to edge between the title
+   and the footer, and each part keeps the page's 1rem side margin. */
 
 @media (max-width: 1023.98px) {
-  .signatures-dialog {
-    overflow: hidden;
-  }
-
   .signatures-dialog > [data-tui-dialog-panel] {
     height: 100%;
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-  }
-
-  .signatures-dialog [data-account-signatures-manager] > .grid,
-  .signatures-dialog [data-account-signatures-manager].grid {
+    max-height: none;
     gap: 0;
+    padding: 0 0 env(safe-area-inset-bottom);
   }
 
-  .signatures-dialog [data-account-signatures-manager] .rounded-lg.border.bg-background\/60 {
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    padding: 0.25rem 0 1.25rem;
+  .signatures-dialog > [data-tui-dialog-panel] > :first-child {
+    margin-inline: 0;
   }
 
-  .signatures-dialog [data-account-signatures-manager] .min-w-0.space-y-4 + .rounded-lg.border.bg-background\/60 {
-    border-top: 1px solid var(--border);
-    padding-top: 1.25rem;
+  .signatures-dialog :is([data-signature-tabs], [data-data-dialog-scroll], [data-data-dialog-footer]) {
+    padding-inline: 1rem;
   }
 
-  .signatures-dialog [data-signature-new] {
+  .signatures-dialog :is([data-signature-new], [data-signature-row]) {
     height: 2.5rem;
   }
 
-  .signatures-dialog :is([data-signature-form], [data-account-signature-settings]) button[type="submit"] {
+  .signatures-dialog [data-data-dialog-footer] button {
     min-height: 2.5rem;
   }
 }
@@ -7942,6 +8309,16 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
   display: none;
 }
 
+.calendar-day-dot {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+}
+
+.calendar-day-dot[hidden] {
+  display: none;
+}
+
 @media (max-width: 1023.98px) {
   #main-content:has(> [data-calendar-agenda]) {
     flex-direction: column;
@@ -8000,16 +8377,6 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     min-height: 0.375rem;
     justify-content: center;
     gap: 0.1875rem;
-  }
-
-  .calendar-day-dot {
-    width: 0.375rem;
-    height: 0.375rem;
-    border-radius: 9999px;
-  }
-
-  .calendar-day-dot[hidden] {
-    display: none;
   }
 
   /* Month: the grid takes the height it needs and the agenda the rest. */
@@ -8684,6 +9051,49 @@ aside [data-sidebar-account-toggle][data-mail-drop-active] {
 
 .login-submit-labels {
   display: grid;
+}
+
+/* Outlook sync settings: the chosen way to learn about new mail opens under
+   its name, and the other folds to its name and info button. The radios
+   decide it, so it moves as soon as one is picked. */
+.outlook-push-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 280ms cubic-bezier(0.2, 0, 0, 1), opacity 160ms ease, visibility 0s linear 280ms;
+}
+
+/* Room for focus rings, which the clipping would otherwise cut off. */
+.outlook-push-reveal > * {
+  min-height: 0;
+  overflow: hidden;
+  margin: -4px;
+  padding: 4px;
+}
+
+.outlook-push-option:has(> [data-outlook-push-choice] input:checked) > .outlook-push-reveal {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows 280ms cubic-bezier(0.2, 0, 0, 1), opacity 240ms ease 80ms;
+}
+
+.outlook-push-option [data-outlook-push-folded] {
+  transition: opacity 160ms ease, visibility 0s;
+}
+
+.outlook-push-option:has(> [data-outlook-push-choice] input:checked) [data-outlook-push-folded] {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 160ms ease, visibility 0s linear 160ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .outlook-push-reveal,
+  .outlook-push-option [data-outlook-push-folded] {
+    transition: none !important;
+  }
 }
 
 .login-submit-label {

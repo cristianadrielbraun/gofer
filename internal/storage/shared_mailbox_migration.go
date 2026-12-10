@@ -35,10 +35,10 @@ CREATE TABLE IF NOT EXISTS shared_mailbox_identities (
 	UNIQUE (account_id, mailbox_email)
 );`
 
-// migrateV150ToV151 adds shared mailboxes: the shared mailbox a folder is in
+// migrateV162ToV163 adds shared mailboxes: the shared mailbox a folder is in
 // and its role there, and the shared_mailboxes and shared_mailbox_identities
 // tables. Both tables start empty; the next folder sync fills them.
-func migrateV150ToV151(db *sql.DB) error {
+func migrateV162ToV163(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -48,7 +48,7 @@ func migrateV150ToV151(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 151 {
+	if version >= 163 {
 		return nil
 	}
 	// An older database being upgraded in parts may have no folders yet.
@@ -71,7 +71,9 @@ func migrateV150ToV151(db *sql.DB) error {
 			return fmt.Errorf("add folders.%s: %w", column, err)
 		}
 	}
-	// Some old test databases hold a folders table without accounts.
+	// A database migrated from far back in a test may hold a folders table
+	// with no account_id column, as TestMigrateV63AddsProviderSyncProgress
+	// does; the index needs that column.
 	indexable := false
 	if folders {
 		if indexable, err = columnExistsTx(tx, "folders", "account_id"); err != nil {
@@ -87,7 +89,7 @@ func migrateV150ToV151(db *sql.DB) error {
 	if _, err := tx.Exec(sharedMailboxTablesSQL); err != nil {
 		return fmt.Errorf("create shared mailbox tables: %w", err)
 	}
-	if err := markSchemaVersion(tx, 151); err != nil {
+	if err := markSchemaVersion(tx, 163); err != nil {
 		return err
 	}
 	return tx.Commit()

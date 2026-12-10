@@ -90,6 +90,8 @@ CREATE TABLE IF NOT EXISTS folders (
     -- A role the user gave an IMAP folder by hand, which the folder sync puts
     -- before the one the server reports; '' for none.
     role_choice TEXT NOT NULL DEFAULT '',
+    mailbox_attributes TEXT,
+    flags_metadata_synced INTEGER NOT NULL DEFAULT 0,
     -- The address of the shared mailbox the folder is in; '' for the
     -- account's own folders.
     shared_mailbox TEXT NOT NULL DEFAULT '',
@@ -191,6 +193,7 @@ CREATE TABLE IF NOT EXISTS message_folder_state (
     message_date DATETIME,
     message_has_attachments INTEGER NOT NULL DEFAULT 0,
     deleted_at DATETIME,
+    remote_keywords TEXT,
     PRIMARY KEY (message_id, folder_id)
 );
 
@@ -202,6 +205,16 @@ CREATE TABLE IF NOT EXISTS message_folder_copies (
     remote_message_id TEXT NOT NULL CHECK (remote_message_id != ''),
     PRIMARY KEY (message_id, folder_id, remote_message_id),
     FOREIGN KEY (message_id, folder_id) REFERENCES message_folder_state(message_id, folder_id) ON DELETE CASCADE
+);
+
+-- JMAP keywords belong to an Email, which may appear in multiple mailboxes.
+-- A legacy row with an empty copy ID has unknown copy provenance.
+CREATE TABLE IF NOT EXISTS message_provider_keywords (
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    remote_message_id TEXT NOT NULL,
+    keywords TEXT NOT NULL,
+    fetched INTEGER NOT NULL,
+    PRIMARY KEY (message_id, remote_message_id)
 );
 
 CREATE TABLE IF NOT EXISTS folder_thread_state (
@@ -304,7 +317,11 @@ CREATE TABLE IF NOT EXISTS label_mutation_queue (
     next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_error TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    action_id TEXT NOT NULL DEFAULT '',
+    action_kind TEXT NOT NULL DEFAULT '',
+    action_source TEXT NOT NULL DEFAULT '',
+    action_rule_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS gmail_message_fetch_queue (
@@ -336,6 +353,10 @@ CREATE TABLE IF NOT EXISTS message_mutations (
     next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    action_id TEXT NOT NULL DEFAULT '',
+    action_kind TEXT NOT NULL DEFAULT '',
+    action_source TEXT NOT NULL DEFAULT '',
+    action_rule_id TEXT NOT NULL DEFAULT '',
     UNIQUE(message_id, kind, folder_id)
 );
 
@@ -349,6 +370,14 @@ CREATE TABLE IF NOT EXISTS label_aliases (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (account_id, provider_type, provider_id)
+);
+
+-- Keep legacy identities so saved rule or filter references can be identified.
+CREATE TABLE IF NOT EXISTS retired_keyword_labels (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    provider_id TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS gmail_poll_state (
@@ -684,6 +713,12 @@ ON message_mutations(status, next_attempt_at, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_message_mutations_account
 ON message_mutations(account_id, status, next_attempt_at);
+
+CREATE INDEX IF NOT EXISTS idx_message_mutations_action
+ON message_mutations(action_id) WHERE action_id != '';
+
+CREATE INDEX IF NOT EXISTS idx_label_mutation_queue_action
+ON label_mutation_queue(action_id) WHERE action_id != '';
 
 CREATE INDEX IF NOT EXISTS idx_label_aliases_display
 ON label_aliases(account_id, provider_type, display_name COLLATE NOCASE);
@@ -1170,6 +1205,104 @@ CREATE TABLE IF NOT EXISTS admin_revisions (
     revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
 );
 
+-- Policies (internal/policy): each a named set of setting values, applied
+-- in priority order to the groups and people it's assigned to, with the
+-- Default policy last and to everyone.
+CREATE TABLE IF NOT EXISTS policies (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_normalized TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+    priority INTEGER CHECK (priority IS NULL OR priority >= 1),
+    created_at DATETIME NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    updated_at DATETIME NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '',
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+    CHECK ((is_default = 1) = (priority IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS policies_one_default ON policies(is_default) WHERE is_default = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS policies_priority ON policies(priority) WHERE priority IS NOT NULL;
+CREATE TABLE IF NOT EXISTS policy_values (
+    policy_id TEXT NOT NULL REFERENCES policies(id) ON DELETE CASCADE,
+    setting_key TEXT NOT NULL,
+    value_json TEXT NOT NULL,
+    locked INTEGER NOT NULL DEFAULT 0 CHECK (locked IN (0, 1)),
+    enforced INTEGER NOT NULL DEFAULT 0 CHECK (enforced IN (0, 1)),
+    updated_at DATETIME NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (policy_id, setting_key)
+);
+CREATE TABLE IF NOT EXISTS policy_assignments (
+    policy_id TEXT NOT NULL REFERENCES policies(id) ON DELETE CASCADE,
+    target_kind TEXT NOT NULL CHECK (target_kind IN ('group', 'user')),
+    target_id TEXT NOT NULL,
+    created_at DATETIME NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (policy_id, target_kind, target_id)
+);
+CREATE INDEX IF NOT EXISTS policy_assignments_target ON policy_assignments(target_kind, target_id);
+
+-- Health snapshots: one row per person, written by the health collector.
+CREATE TABLE IF NOT EXISTS user_health (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    accounts INTEGER NOT NULL DEFAULT 0,
+    accounts_failing INTEGER NOT NULL DEFAULT 0,
+    last_sync_at DATETIME,
+    refused_mailboxes INTEGER NOT NULL DEFAULT 0,
+    outgoing_pending INTEGER NOT NULL DEFAULT 0,
+    outgoing_failed INTEGER NOT NULL DEFAULT 0,
+    mail_ops_pending INTEGER NOT NULL DEFAULT 0,
+    mail_ops_failed INTEGER NOT NULL DEFAULT 0,
+    contact_sync_errors INTEGER NOT NULL DEFAULT 0,
+    calendar_sync_errors INTEGER NOT NULL DEFAULT 0,
+    db_bytes INTEGER NOT NULL DEFAULT 0,
+    file_bytes INTEGER NOT NULL DEFAULT 0,
+    storage_at DATETIME,
+    collected_at DATETIME,
+    collect_failed_at DATETIME
+);
+
+-- Administrator roles: one role per administrator, for everyone or limited
+-- to some groups. The roles themselves are defined in internal/authz.
+CREATE TABLE IF NOT EXISTS admin_role_assignments (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'everyone' CHECK (scope IN ('everyone', 'groups')),
+    updated_at DATETIME NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS admin_role_scope_groups (
+    user_id TEXT NOT NULL REFERENCES admin_role_assignments(user_id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL REFERENCES directory_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, group_id)
+);
+CREATE INDEX IF NOT EXISTS admin_role_scope_groups_group ON admin_role_scope_groups(group_id);
+
+-- Service accounts: administrators nobody signs in as, holding API tokens.
+CREATE TABLE IF NOT EXISTS service_accounts (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    description TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL,
+    created_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id TEXT PRIMARY KEY,
+    service_account_id TEXT NOT NULL REFERENCES service_accounts(user_id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    hint TEXT NOT NULL,
+    created_at DATETIME NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    expires_at DATETIME,
+    last_used_at DATETIME,
+    last_used_client TEXT NOT NULL DEFAULT '',
+    revoked_at DATETIME,
+    revoked_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS api_tokens_service_account ON api_tokens(service_account_id);
+
 CREATE TABLE IF NOT EXISTS oauth_account_flows (
     state_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1600,6 +1733,9 @@ CREATE TABLE IF NOT EXISTS calendar_sources (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_in_gofer INTEGER NOT NULL DEFAULT 0,
     refresh_minutes INTEGER NOT NULL DEFAULT 0,
+    -- The color picked in Gofer when the provider didn't take it, until
+    -- the provider's color changes.
+    chosen_color TEXT NOT NULL DEFAULT '',
     UNIQUE (account_id, remote_id)
 );
 
@@ -1823,6 +1959,10 @@ WHERE status IN ('pending', 'failed');
 CREATE INDEX IF NOT EXISTS idx_imap_draft_operations_due
 ON imap_draft_operations(status, next_attempt_at, created_at);
 
+-- Server exceptions from before schema 160, when they moved into the
+-- policies (mail.discovery_over_http, mail.unencrypted_servers,
+-- mail.private_servers). Nothing reads it; a database split from an older
+-- one copies it, and opening that database moves its rows.
 CREATE TABLE IF NOT EXISTS mail_security_exceptions (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('http_discovery', 'plaintext_transport', 'private_target')),
@@ -1959,6 +2099,13 @@ CREATE TABLE IF NOT EXISTS mail_rule_accounts (
     PRIMARY KEY (rule_id, account_id)
 );
 CREATE INDEX IF NOT EXISTS idx_mail_rule_accounts_account ON mail_rule_accounts(account_id);
+-- A rule's tags say what it is for, to find and change rules together; they
+-- don't change how it runs. Each of an owner's tags has one spelling.
+CREATE TABLE IF NOT EXISTS mail_rule_tags (
+    rule_id TEXT NOT NULL REFERENCES mail_rules(id) ON DELETE CASCADE,
+    tag TEXT NOT NULL COLLATE NOCASE CHECK (tag != ''),
+    PRIMARY KEY (rule_id, tag)
+);
 CREATE TABLE IF NOT EXISTS mail_rule_transfers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1996,8 +2143,11 @@ CREATE TABLE IF NOT EXISTS mail_rule_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_mail_rule_runs_user ON mail_rule_runs(user_id, id);
 
--- Outbound proxies accounts connect through: an administrator's, for
--- everyone or for chosen people, or a person's own (owner_user_id).
+-- Outbound proxies accounts connect through: an administrator's, which
+-- policies offer to people (mail.proxies, mail.default_proxy), or a
+-- person's own (owner_user_id). Since schema 161 nothing reads is_default,
+-- everyone or outbound_proxy_users, which said that before; they keep
+-- their rows for one release.
 CREATE TABLE IF NOT EXISTS outbound_proxies (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL CHECK (name <> ''),
@@ -2084,4 +2234,4 @@ CREATE TABLE IF NOT EXISTS shared_mailbox_identities (
     UNIQUE (account_id, mailbox_email)
 );
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (151);
+INSERT OR REPLACE INTO schema_version (version) VALUES (163);

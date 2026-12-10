@@ -34,6 +34,8 @@ const (
 	ActorOperator ActorKind = "operator"
 	// ActorSystem is Gofer itself, such as retention pruning.
 	ActorSystem ActorKind = "system"
+	// ActorToken is a service account, through one of its API tokens.
+	ActorToken ActorKind = "token"
 )
 
 // Outcome says whether a change happened.

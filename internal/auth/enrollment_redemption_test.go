@@ -122,6 +122,7 @@ func TestRedeemEnrollmentTokenRejectsManagementAccountEnrollment(t *testing.T) {
 		WHERE id = 'management-invitee'`); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, manager)
 	insertRedemptionToken(
 		t, manager, "management-enrollment-token", "management-invitee",
 		"management-enrollment-secret", EnrollmentTokenPurposeEnrollment, now.Add(time.Hour),

@@ -178,17 +178,41 @@ func jmapFormAddressBooks(books []jmap.AddressBook) []models.ContactAddressBook 
 }
 
 // jmapChosenAddressBooks keeps the books chosen in the form that the server
-// still has, named as the server names them.
-func jmapChosenAddressBooks(r *http.Request, available []jmap.AddressBook) []models.ContactAddressBook {
+// still has, named as the server names them. Books of the shared accounts
+// whose address books couldn't be read, by the id prefixes
+// mail.JMAPAddressBooks gave, can't be checked: those chosen in the form or
+// in saved, the settings saved before, stay chosen, so a shared account that
+// fails for a while doesn't lose them.
+func jmapChosenAddressBooks(r *http.Request, available []jmap.AddressBook, unread []string, saved models.ContactSyncConfig) []models.ContactAddressBook {
 	names := make(map[string]string, len(available))
 	for _, book := range available {
 		names[book.ID] = book.Name
 	}
+	unchecked := func(id string) bool {
+		for _, prefix := range unread {
+			if strings.HasPrefix(id, prefix) {
+				return true
+			}
+		}
+		return false
+	}
 	var chosen []models.ContactAddressBook
+	seen := map[string]bool{}
 	for _, book := range contactSyncAddressBooksFromForm(r, "") {
 		if name, ok := names[book.URL]; ok {
 			book.Name = name
-			chosen = append(chosen, book)
+		} else if !unchecked(book.URL) {
+			continue
+		}
+		seen[book.URL] = true
+		chosen = append(chosen, book)
+	}
+	if saved.Provider == providers.ProviderJMAP {
+		for _, book := range saved.AddressBooks {
+			if !seen[book.URL] && unchecked(book.URL) {
+				seen[book.URL] = true
+				chosen = append(chosen, book)
+			}
 		}
 	}
 	return chosen
@@ -247,7 +271,7 @@ func (h *Handler) discoverJMAPContactBooks(w http.ResponseWriter, r *http.Reques
 	}
 	var books []jmap.AddressBook
 	if err == nil {
-		books, err = mail.JMAPAddressBooks(ctx, cfg, password)
+		books, _, err = mail.JMAPAddressBooks(ctx, cfg, password)
 	}
 	if err == nil {
 		h.dropDeletedAddressBook(ctx, h.userID(ctx), accountID, create)
@@ -279,14 +303,22 @@ func (h *Handler) saveJMAPContactSync(w http.ResponseWriter, r *http.Request, us
 	if len(contactSyncAddressBooksFromForm(r, "")) > 0 {
 		mailCfg, password, err := h.jmapAccountConnection(ctx, accountID)
 		var available []jmap.AddressBook
+		var unread []string
 		if err == nil {
-			available, err = mail.JMAPAddressBooks(ctx, mailCfg, password)
+			available, unread, err = mail.JMAPAddressBooks(ctx, mailCfg, password)
 		}
 		if err != nil {
 			htmlStatus(w, r, http.StatusBadRequest, "JMAP contacts save failed: "+err.Error())
 			return
 		}
-		cfg.AddressBooks = jmapChosenAddressBooks(r, available)
+		var saved models.ContactSyncConfig
+		if len(unread) > 0 {
+			if saved, err = h.accountStore.GetContactSyncConfig(ctx, userID, accountID); err != nil {
+				htmlStatus(w, r, http.StatusInternalServerError, "Could not save contact sync settings.")
+				return
+			}
+		}
+		cfg.AddressBooks = jmapChosenAddressBooks(r, available, unread, saved)
 		if len(cfg.AddressBooks) == 0 {
 			htmlStatus(w, r, http.StatusBadRequest, i18n.T(r.Context(), "server.msg.choose_at_least_one_jmap_address_book"))
 			return
@@ -338,7 +370,7 @@ func (h *Handler) discoverUserJMAPContactBooks(w http.ResponseWriter, r *http.Re
 		if lookupErr = changeJMAPAddressBook(ctx, cfg, password, create); lookupErr != nil {
 			return h.userAccounts.ValidateContactServices(ctx, snapshot)
 		}
-		if books, lookupErr = mail.JMAPAddressBooks(ctx, cfg, password); lookupErr != nil {
+		if books, _, lookupErr = mail.JMAPAddressBooks(ctx, cfg, password); lookupErr != nil {
 			return h.userAccounts.ValidateContactServices(ctx, snapshot)
 		}
 		return h.dropUserDeletedAddressBook(ctx, snapshot, create)
@@ -369,12 +401,12 @@ func (h *Handler) saveUserJMAPContactSync(w http.ResponseWriter, r *http.Request
 			if err != nil {
 				return err
 			}
-			available, err := mail.JMAPAddressBooks(ctx, mailCfg, password)
+			available, unread, err := mail.JMAPAddressBooks(ctx, mailCfg, password)
 			if err != nil {
 				inputMessage = "JMAP contacts save failed: " + err.Error()
 				return h.userAccounts.ValidateContactServices(ctx, snapshot)
 			}
-			cfg.AddressBooks = jmapChosenAddressBooks(r, available)
+			cfg.AddressBooks = jmapChosenAddressBooks(r, available, unread, snapshot.ContactConfig())
 			if len(cfg.AddressBooks) == 0 {
 				inputMessage = i18n.T(ctx, "server.msg.choose_at_least_one_jmap_address_book")
 				return nil

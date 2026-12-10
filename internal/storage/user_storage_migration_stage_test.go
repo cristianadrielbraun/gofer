@@ -684,3 +684,49 @@ func TestUserStorageMigrationStageFinalVerifierCannotRepairPersistentDatabases(t
 		t.Fatal(err)
 	}
 }
+
+// A database from before administrator roles has none to copy: moving it to
+// per-user storage makes its administrators super administrators, as the
+// upgrade would. A database that has roles keeps them as they are.
+func TestUserStorageMigrationStageGivesAdministratorsTheirRole(t *testing.T) {
+	for _, legacy := range []bool{true, false} {
+		t.Run(fmt.Sprintf("before roles %v", legacy), func(t *testing.T) {
+			options, _ := newMigrationStageFixture(t)
+			source, err := storage.OpenExisting(options.SourcePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := source.Write().Exec(`INSERT INTO users(id,username,username_normalized,user_type,is_admin) VALUES('keeper-admin','keeper-admin','keeper-admin','management',1)`); err != nil {
+				t.Fatal(err)
+			}
+			statement := `INSERT INTO admin_role_assignments(user_id,role,updated_at) VALUES('keeper-admin','auditor',CURRENT_TIMESTAMP)`
+			if legacy {
+				statement = `DROP TABLE admin_role_scope_groups; DROP TABLE admin_role_assignments; UPDATE schema_version SET version=158`
+			}
+			if _, err := source.Write().Exec(statement); err != nil {
+				t.Fatal(err)
+			}
+			source.Close()
+			stage, err := storage.StageUserStorageMigration(t.Context(), options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			central, err := sql.Open("sqlite", filepath.Join(stage.Directory, "central.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer central.Close()
+			var role string
+			if err := central.QueryRow(`SELECT role FROM admin_role_assignments WHERE user_id='keeper-admin'`).Scan(&role); err != nil {
+				t.Fatal(err)
+			}
+			want := "auditor"
+			if legacy {
+				want = "super_admin"
+			}
+			if role != want {
+				t.Fatalf("role after the move = %q, want %q", role, want)
+			}
+		})
+	}
+}

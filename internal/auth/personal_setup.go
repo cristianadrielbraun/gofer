@@ -33,6 +33,8 @@ func (m *Manager) CompletePersonalSetup(ctx context.Context, input PersonalSetup
 	if subtle.ConstantTimeCompare([]byte(input.Password), []byte(input.PasswordConfirmation)) != 1 {
 		return nil, &SetupPasswordValidationError{Fields: map[string]string{"confirmation": "The password confirmation does not match."}}
 	}
+	// Personal mode has no policies, so the password needs Gofer's own
+	// minimum.
 	password, err := PrepareNewPassword(input.Password, PasswordPolicyContext{Username: draft.Username})
 	if err != nil {
 		return nil, &SetupPasswordValidationError{Fields: map[string]string{"password": err.Error()}}
@@ -108,9 +110,9 @@ func (m *Manager) CompletePersonalSetup(ctx context.Context, input PersonalSetup
 		if _, err := m.requireAuthenticationAssurance(ctx, tx, "default", version, AssuranceLevelSingleFactor); err != nil {
 			return err
 		}
-		idle, absolute := now.Add(sessionIdleLifetime), now.Add(sessionAbsoluteLifetime)
-		if idle.After(absolute) {
-			idle = absolute
+		idle, absolute, err := sessionExpiry(ctx, tx, "default", now)
+		if err != nil {
+			return err
 		}
 		agent := boundedUserAgent(input.UserAgent)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id,user_id,token_hash,auth_version,authentication_method,assurance_level,user_agent,authenticated_at,last_used_at,idle_expires_at,absolute_expires_at,step_up_at,step_up_method,created_at) VALUES (?,'default',?,?,?,?,?,?,?,?,?,?,?,?)`, sessionID, hashToken(sessionToken), version, AuthenticationMethodPassword, AssuranceLevelSingleFactor, agent, now, now, idle, absolute, now, AuthenticationMethodPassword, now); err != nil {

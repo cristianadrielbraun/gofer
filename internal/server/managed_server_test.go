@@ -56,7 +56,7 @@ func TestManagedApplicationUsesOwnedHTTPRoutesAndPersistsAcrossRestart(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.Write().Exec(`UPDATE accounts SET email_sync_enabled=0; INSERT INTO users(id,username,username_normalized,user_type,is_admin) VALUES('owner','owner','owner','management',1); UPDATE auth_system_state SET initialized=1,owner_user_id='owner',initialized_at=CURRENT_TIMESTAMP; INSERT INTO app_settings(user_id,key,value) VALUES('alice','ui_settings','{"theme":"dark"}'),('bob','ui_settings','{"theme":"light"}')`); err != nil {
+	if _, err := source.Write().Exec(`UPDATE accounts SET email_sync_enabled=0; INSERT INTO users(id,username,username_normalized,user_type,is_admin) VALUES('owner','owner','owner','management',1);INSERT INTO admin_role_assignments(user_id,role,updated_at) VALUES('owner','super_admin',CURRENT_TIMESTAMP); UPDATE auth_system_state SET initialized=1,owner_user_id='owner',initialized_at=CURRENT_TIMESTAMP; INSERT INTO app_settings(user_id,key,value) VALUES('alice','ui_settings','{"theme":"dark"}'),('bob','ui_settings','{"theme":"light"}')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := source.Close(); err != nil {
@@ -259,7 +259,7 @@ func TestManagedMainProcessServesPopulatedUsersAndJoinsOnSignal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.Write().Exec(`UPDATE accounts SET email_sync_enabled=0; INSERT INTO users(id,username,username_normalized,user_type,is_admin) VALUES('owner','owner','owner','management',1); UPDATE auth_system_state SET initialized=1,owner_user_id='owner',initialized_at=CURRENT_TIMESTAMP; INSERT INTO app_settings(user_id,key,value) VALUES('alice','ui_settings','{"theme":"dark"}'),('bob','ui_settings','{"theme":"light"}')`); err != nil {
+	if _, err := source.Write().Exec(`UPDATE accounts SET email_sync_enabled=0; INSERT INTO users(id,username,username_normalized,user_type,is_admin) VALUES('owner','owner','owner','management',1);INSERT INTO admin_role_assignments(user_id,role,updated_at) VALUES('owner','super_admin',CURRENT_TIMESTAMP); UPDATE auth_system_state SET initialized=1,owner_user_id='owner',initialized_at=CURRENT_TIMESTAMP; INSERT INTO app_settings(user_id,key,value) VALUES('alice','ui_settings','{"theme":"dark"}'),('bob','ui_settings','{"theme":"light"}')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := source.Close(); err != nil {

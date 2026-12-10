@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
@@ -125,11 +126,20 @@ func (q *userMailDelivery) Run(ctx context.Context, owner, id string, providerMa
 
 func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 	var claimed []storage.OutgoingSend
-	var calendarReply bool
+	var calendarReply, mailboxOff bool
 	if err := s.call(ctx, func(db *storage.DB) error {
 		var err error
 		claimed, err = db.ClaimDueOutgoingSendsForAccount(ctx, s.id, time.Now(), 1)
 		if err == nil && len(claimed) != 0 {
+			// A message scheduled, or held for undo, from a shared mailbox
+			// that was turned off since isn't sent from it either. It stays
+			// failed, to be retried once the mailbox is on again.
+			if mailboxOff, err = db.SharedMailboxOff(ctx, s.id, claimed[0].EnvelopeFrom); err != nil || mailboxOff {
+				if err == nil {
+					err = db.FinishOutgoingSendWithError(ctx, claimed[0].ID, storage.OutgoingSendFailed, errComposeSharedMailboxOff.Error())
+				}
+				return err
+			}
 			_, replyErr := db.CalendarReplyForSend(ctx, claimed[0].ID)
 			calendarReply = replyErr == nil
 			if replyErr != nil && !errors.Is(replyErr, sql.ErrNoRows) {
@@ -144,6 +154,10 @@ func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	send := claimed[0]
+	if mailboxOff {
+		s.runner.h.userIMAP.Events().Publish(mail.Event{Type: mail.EventSendResult, UserID: s.owner, AccountID: s.id, Status: storage.OutgoingSendFailed, Error: errComposeSharedMailboxOff.Error(), Payload: map[string]any{"send_id": send.ID}})
+		return true, nil
+	}
 	if calendarReply {
 		return s.sendCalendarReply(ctx, send)
 	}
@@ -171,13 +185,11 @@ func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 		result, err, _ = smtpclient.SendRawMessageWithTiming(work, s.cfg, s.smtpPassword, send.EnvelopeFrom, send.EnvelopeRecipients, send.MIMEData)
 		cancel()
 		if accepted := err == nil && result == models.SendSuccess; accepted || smtpclient.IsSenderRefused(err) {
-			message := ""
-			if err != nil {
-				message = err.Error()
+			if dbErr := s.call(ctx, func(db *storage.DB) error {
+				return db.RecordSharedSenderResult(ctx, send.AccountID, send.EnvelopeFrom, accepted, smtpclient.SenderRefusalReply(err))
+			}); dbErr != nil {
+				log.Printf("mail delivery: record sender result %s: %v", send.ID, dbErr)
 			}
-			_ = s.call(ctx, func(db *storage.DB) error {
-				return db.RecordSharedSenderResult(ctx, send.AccountID, send.EnvelopeFrom, accepted, message)
-			})
 		}
 	}
 	return s.finishSMTP(ctx, send, snapshot.MessageID, result, err, true)
@@ -252,12 +264,12 @@ func (s *userMailDeliveryScope) finishSMTP(ctx context.Context, send storage.Out
 	// of only "Message sent".
 	if status == storage.OutgoingSendSent && sentCopy {
 		var folder string
-		if s.call(ctx, func(db *storage.DB) error {
-			var err error
-			folder, _, err = db.SentFolderFor(ctx, s.id, send.EnvelopeFrom)
-			return err
-		}) == nil && folder == "" {
-			payload["missing_folder"] = "sent"
+		var lookupErr error
+		if err := s.call(ctx, func(db *storage.DB) error {
+			folder, _, lookupErr = db.SentFolderFor(ctx, s.id, send.EnvelopeFrom)
+			return nil
+		}); err == nil {
+			noteMissingSent(payload, folder, lookupErr)
 		}
 	}
 	if status == storage.OutgoingSendPending {
@@ -303,7 +315,7 @@ func (s *userMailDeliveryScope) sentCopy(ctx context.Context) (bool, error) {
 		// Search the stable Message-ID before every subsequent append. Without
 		// a Sent folder nothing was appended, and the copy simply failed.
 		state := storage.SentCopyAmbiguous
-		if errors.Is(err, errNoSentFolder) {
+		if errors.Is(err, errNoSentFolder) || errors.Is(err, errNoSharedSentFolder) {
 			state = storage.SentCopyFailed
 		}
 		saveErr := s.call(ctx, func(db *storage.DB) error {
@@ -314,8 +326,13 @@ func (s *userMailDeliveryScope) sentCopy(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// errNoSentFolder means the IMAP account has no Sent folder to copy into.
-var errNoSentFolder = errors.New(models.NoSentFolderError)
+// errNoSentFolder means the IMAP account has no Sent folder to copy into,
+// and errNoSharedSentFolder that the shared mailbox the message was sent as
+// has none, whose copy doesn't go to the account's own instead.
+var (
+	errNoSentFolder       = errors.New(models.NoSentFolderError)
+	errNoSharedSentFolder = errors.New(models.NoSharedSentFolderError)
+)
 
 func (s *userMailDeliveryScope) copySent(ctx context.Context, send storage.OutgoingSend) error {
 	var folder, remote string
@@ -324,6 +341,10 @@ func (s *userMailDeliveryScope) copySent(ctx context.Context, send storage.Outgo
 		folder, remote, err = db.SentFolderFor(ctx, s.id, send.EnvelopeFrom)
 		return err
 	}); err != nil {
+		var shared *storage.SharedFolderMissingError
+		if errors.As(err, &shared) {
+			return errNoSharedSentFolder
+		}
 		return err
 	}
 	if folder == "" {

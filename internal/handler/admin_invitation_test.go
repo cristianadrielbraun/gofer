@@ -11,17 +11,23 @@ import (
 
 func TestAdministratorInvitationLeadsToTheAdministratorSignUp(t *testing.T) {
 	_, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
-	page := getSecuritySettingsPath(t, stack, "/admin/users", sessionCookie).Body.String()
-	if !strings.Contains(page, `name="role" value="administrator"`) || !strings.Contains(page, "data-admin-invitation-role") {
-		t.Fatalf("the invitation dialog doesn't offer inviting an administrator: %q", page)
+	// The Users page invites mail users, and the Administrators page
+	// administrators.
+	users := getSecuritySettingsPath(t, stack, "/admin/users", sessionCookie).Body.String()
+	if !strings.Contains(users, `name="role" value="user"`) || strings.Contains(users, `name="role" value="administrator"`) {
+		t.Fatalf("the Users page's invitation isn't for mail users: %q", users)
 	}
-	created := postSecuritySettings(t, stack, adminUserInvitationPath, url.Values{
+	page := getSecuritySettingsPath(t, stack, "/admin/administrators", sessionCookie).Body.String()
+	if !strings.Contains(page, `name="role" value="administrator"`) || !strings.Contains(page, "data-admin-invitation-role") {
+		t.Fatalf("the Administrators page's invitation isn't for administrators: %q", page)
+	}
+	created := postAdminResult(t, stack, adminUserInvitationPath, url.Values{
 		"name": {"Ines Varga"}, "username": {"ines.varga"}, "role": {"administrator"},
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, page, adminUserInvitationPath)},
 	}, sessionCookie)
 	body := created.Body.String()
 	match := administratorInvitationTokenPattern.FindStringSubmatch(body)
-	if created.Code != http.StatusCreated || match == nil || !strings.Contains(body, "/admin/enroll") ||
+	if created.Code != http.StatusOK || match == nil || !strings.Contains(body, "/admin/enroll") ||
 		!strings.Contains(body, "data-admin-invitation-administrator") || !strings.Contains(body, "Gofer administrator invitation for ines.varga") {
 		t.Fatalf("administrator invitation = %d %q", created.Code, body)
 	}

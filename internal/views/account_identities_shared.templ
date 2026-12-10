@@ -2,7 +2,9 @@ package views
 
 import (
 	"github.com/cristianadrielbraun/gofer/components/badge"
-	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/collapsible"
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
@@ -24,30 +26,23 @@ templ accountIdentitySharedStatus(data models.AccountIdentitiesData, identity mo
 				case "mailbox_off":
 					<span class="text-muted-foreground">{ i18n.T(ctx, "identities.shared.mailbox_off") }</span>
 			}
-			if identity.SharedState != "inactive" && identity.SharedState != "mailbox_off" {
-				@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm, Class: "h-6 px-2 text-xs text-muted-foreground", Attributes: templ.Attributes{
-					"hx-post":                             accountIdentitiesPath(data.Account.ID, "/"+identity.ID+"/shared"),
-					"hx-vals":                             sharedIdentityToggleValues(identity.SharedState),
-					"hx-target":                           "#account-identities-panel",
-					"hx-swap":                             "outerHTML",
-					"data-account-identity-shared-toggle": "",
-				}}) {
-					if identity.SharedState == "disabled" {
-						{ i18n.T(ctx, "identities.shared.turn_on") }
-					} else {
-						{ i18n.T(ctx, "identities.shared.turn_off") }
-					}
-				}
-			}
 		</div>
 		switch identity.SenderCheck {
 			case "rejected":
-				<p class="text-xs text-destructive" data-account-identity-sender-check="rejected">{ i18n.T(ctx, "identities.shared.sender_rejected", "message", identity.SenderCheckMessage) }</p>
+				<div data-account-identity-sender-check="rejected">
+					<p class="text-xs text-destructive">{ i18n.T(ctx, "identities.shared.sender_rejected") }</p>
+					@sharedSenderReply(identity.SenderCheckMessage)
+				</div>
 			case "unknown":
-				if identity.SenderCheckMessage == "" {
+				if identity.SenderCheckMessage == "" && data.Account.Provider == "jmap" {
+					<p class="text-xs text-muted-foreground" data-account-identity-sender-check="own-account">{ i18n.T(ctx, "identities.shared.sender_jmap_own_account") }</p>
+				} else if identity.SenderCheckMessage == "" {
 					<p class="text-xs text-muted-foreground" data-account-identity-sender-check="unknown">{ i18n.T(ctx, "identities.shared.sender_unknown") }</p>
 				} else {
-					<p class="text-xs text-muted-foreground" data-account-identity-sender-check="deferred">{ i18n.T(ctx, "identities.shared.sender_deferred", "message", identity.SenderCheckMessage) }</p>
+					<div data-account-identity-sender-check="deferred">
+						<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "identities.shared.sender_deferred") }</p>
+						@sharedSenderReply(identity.SenderCheckMessage)
+					</div>
 				}
 			case "accepted":
 				<p class="text-xs text-muted-foreground" data-account-identity-sender-check="accepted">{ i18n.T(ctx, "identities.shared.sender_accepted") }</p>
@@ -55,11 +50,53 @@ templ accountIdentitySharedStatus(data models.AccountIdentitiesData, identity mo
 	}
 }
 
-// sharedIdentityToggleValues are what turning a shared mailbox's identity on
-// or off sends: the opposite of its state.
-func sharedIdentityToggleValues(state string) string {
-	if state == "disabled" {
-		return `{"active":"true"}`
+// sharedSenderReply shows the server's own reply to a sender check, closed
+// until opened: it is for whoever sets up the server, and the sentence above
+// it already says what it means.
+templ sharedSenderReply(reply string) {
+	if reply != "" {
+		@collapsible.Collapsible() {
+			@collapsible.Trigger(collapsible.TriggerProps{Class: "group cursor-pointer"}) {
+				<button type="button" class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+					@icon.ChevronRight(icon.Props{Class: "size-3 transition-transform group-aria-expanded:rotate-90"})
+					{ i18n.T(ctx, "identities.shared.server_reply") }
+				</button>
+			}
+			@collapsible.Content() {
+				<p class="pt-1 text-xs break-words text-muted-foreground" data-account-identity-sender-reply>{ reply }</p>
+			}
+		}
 	}
-	return `{"active":"false"}`
+}
+
+// accountIdentitySharedSwitch turns a shared mailbox's identity on or off in
+// the From menu, at the right of its row. A mailbox no longer shared or
+// turned off has none: its identity is off until the mailbox is back.
+templ accountIdentitySharedSwitch(data models.AccountIdentitiesData, identity models.Identity) {
+	if identity.SharedMailbox != "" && identity.SharedState != "inactive" && identity.SharedState != "mailbox_off" {
+		<form
+			class="flex items-center pr-1"
+			hx-post={ accountIdentitiesPath(data.Account.ID, "/"+identity.ID+"/shared") }
+			hx-trigger="change"
+			hx-target="#account-identities-panel"
+			hx-swap="outerHTML"
+		>
+			@switchcomp.Switch(switchcomp.Props{
+				ID:         "account-identity-shared-" + identity.ID,
+				Name:       "active",
+				Value:      "true",
+				Checked:    identity.SharedState != "disabled",
+				Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "identities.shared.offer_label", "name", identitySeenName(identity)), "data-account-identity-shared-toggle": ""},
+			})
+		</form>
+	}
+}
+
+// identitySeenName is an identity as people know it: its name, or its
+// address when it has none.
+func identitySeenName(identity models.Identity) string {
+	if identity.Name != "" {
+		return identity.Name
+	}
+	return identity.Email
 }

@@ -257,6 +257,17 @@ document.addEventListener("click", function (e) {
 document.addEventListener("DOMContentLoaded", syncContactHeaderOverflow)
 document.addEventListener("htmx:afterSettle", function () { syncContactHeaderOverflow() })
 
+// A tooltip that repeats a label in full (tooltip.TriggerProps.WhenCut)
+// opens only while the label is cut short: otherwise its trigger is
+// switched to "manual". This runs before the tooltip's own hover handling,
+// which opens only "hover" triggers.
+document.addEventListener("pointerover", function (event) {
+  var trigger = event.target.closest && event.target.closest("[data-tooltip-when-cut]")
+  if (!trigger) return
+  var cut = Array.prototype.some.call(trigger.querySelectorAll(".truncate"), function (text) { return text.scrollWidth > text.clientWidth })
+  trigger.setAttribute("data-tui-popover-type", cut ? "hover" : "manual")
+}, true)
+
 // collapseContactSection closes part of a contact form, padding and divider
 // included, and hides it once closed; the dialog follows as it shrinks.
 function collapseContactSection(section, done) {
@@ -513,6 +524,7 @@ document.addEventListener("DOMContentLoaded", function () {
   })
   setupOutgoingSendStatus()
   setupMailOperationActions()
+  setupMailOperationsAttention()
   setupContactAvatarImages()
   setupAvatarWarmup()
   setupMailListActions()
@@ -582,25 +594,24 @@ document.addEventListener("DOMContentLoaded", function () {
       var button = document.querySelector("[data-contact-filter-trigger]")
       if (!button) return
       button.dataset.active = count > 0 ? "true" : "false"
-      // The count is the pill after the icon; the first span is the "Filters" label.
-      var badge = button.querySelector("span.rounded-full")
+      // The count after the icon; the first span is the "Filters" label.
+      var badge = button.querySelector("[data-contact-filter-count]")
       if (count === 0) {
         if (badge) badge.remove()
         return
       }
       if (!badge) {
         badge = document.createElement("span")
-        badge.className = "min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 text-primary-foreground"
+        badge.className = "min-w-4 rounded-md bg-primary px-1 text-center text-[10px] leading-4 text-primary-foreground"
+        badge.setAttribute("data-contact-filter-count", "")
         button.appendChild(badge)
       }
       badge.textContent = String(count)
     }
 
     // The strip under the search with a pill for each active filter, the mail
-    // list's own (styles and open/close transition included). A pill's text is
-    // the label of the matching entry in the filter form, which the server
-    // draws with the same names.
-    var contactPillClearTimer = null
+    // list's own (syncFilterPills). A pill's text is the label of the matching
+    // entry in the filter form, which the server draws with the same names.
 
     function activeFilterPills(filters) {
       var pills = []
@@ -628,44 +639,12 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function syncActiveFilterChips(filters) {
-      var strip = document.querySelector("[data-contact-active-filter-pills]")
-      if (!strip) return
-      if (contactPillClearTimer) { clearTimeout(contactPillClearTimer); contactPillClearTimer = null }
-      var pills = activeFilterPills(filters)
-      if (pills.length === 0) {
-        // The pills stay while the strip closes, then go.
-        strip.classList.add("hidden")
-        contactPillClearTimer = setTimeout(function () {
-          contactPillClearTimer = null
-          if (strip.classList.contains("hidden")) strip.innerHTML = ""
-        }, 190)
-        return
-      }
-      var existing = Object.create(null)
-      strip.querySelectorAll("[data-contact-active-filter-key]").forEach(function (pill) {
-        existing[pill.getAttribute("data-contact-active-filter-key")] = true
+      var pills = activeFilterPills(filters).map(function (pill) {
+        return { name: pill.name, text: pill.text, label: goferT("js.contacts.filter.remove", { filter: pill.text }) }
       })
-      // Each pill is the server's own, tooltip included, from its template.
-      var template = document.querySelector("[data-contact-active-filter-pill-template]")
-      var visible = document.createElement("div")
-      visible.className = "mail-active-filter-visible"
-      pills.forEach(function (pill) {
-        var key = pill.name + ":" + pill.text
-        var node = template && template.content.firstElementChild ? template.content.firstElementChild.cloneNode(true) : null
-        var button = node && node.querySelector("[data-contact-active-filter-remove]")
-        if (!button) return
-        button.setAttribute("data-contact-active-filter-remove", pill.name)
-        button.setAttribute("data-contact-active-filter-key", key)
-        button.setAttribute("aria-label", goferT("js.contacts.filter.remove", { filter: pill.text }))
-        button.classList.toggle("mail-active-filter-pill-stable", !!existing[key])
-        var label = button.querySelector(".mail-active-filter-pill-label")
-        if (label) label.textContent = pill.text
-        var tip = node.querySelector("[data-contact-active-filter-tooltip]")
-        if (tip) tip.textContent = pill.text
-        visible.appendChild(node)
+      syncFilterPills(document.querySelector("[data-contact-active-filter-pills]"), document.querySelector("[data-contact-active-filter-pill-template]"), pills, {
+        remove: "data-contact-active-filter-remove", key: "data-contact-active-filter-key", tooltip: "data-contact-active-filter-tooltip",
       })
-      strip.replaceChildren(visible)
-      strip.classList.remove("hidden")
     }
 
     // The sidebar item that stands for the filters, as the server picks it.
@@ -1977,6 +1956,9 @@ document.addEventListener("DOMContentLoaded", function () {
     syncTranslationControls(document)
 
     document.body.addEventListener("htmx:afterSwap", function (event) {
+      syncTranslationControls(event.target || document)
+    })
+    document.body.addEventListener("gofer:thread-body-added", function (event) {
       syncTranslationControls(event.target || document)
     })
     document.body.addEventListener("htmx:oobAfterSwap", function (event) {
@@ -3317,6 +3299,10 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         e.preventDefault()
         window.tui.popover.close("sidebar-context-menu")
+        // How many rules move mail into the folder loads now, only when its
+        // Rules item shows.
+        var rules = root.querySelector('[data-sidebar-context-action="folder-rules"]')
+        if (rules && !rules.hidden) loadFolderRulesCount(rules.querySelector("[data-folder-rules-count]"), target.folderID)
         placePointPopover(root, e.clientX, e.clientY)
         window.tui.popover.open("sidebar-context-menu")
         // Sizes load while the menu is open, so the dialog opens filled.
@@ -4428,11 +4414,12 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       if (link && body.contains(link)) {
         var role = String(link.dataset.folderRole || "").toLowerCase()
+        var sharedRole = String(link.dataset.folderSharedRole || "").toLowerCase()
         var path = (link.getAttribute("hx-get") || "").split("?")[0].replace(/^\/folder\//, "")
         var name = link.querySelector(".flex-1")
         var folderAccount = link.dataset.mailDropAccount || ""
         // Unified folders belong to no single account.
-        return { kind: "folder", folderID: decodeURIComponent(path), accountID: folderAccount, provider: sidebarAccountProvider(folderAccount), role: role, virtual: link.hasAttribute("data-folder-appearance-virtual"), inTrash: sidebarFolderInTrash(link), name: name ? name.textContent.trim() : goferT("js.mail.this_folder") }
+        return { kind: "folder", folderID: decodeURIComponent(path), accountID: folderAccount, provider: sidebarAccountProvider(folderAccount), role: role, sharedRole: sharedRole, virtual: link.hasAttribute("data-folder-appearance-virtual"), inTrash: sidebarFolderInTrash(link), name: name ? name.textContent.trim() : goferT("js.mail.this_folder") }
       }
       var toggle = el.closest("[data-sidebar-account-toggle]")
       var accountID = toggle && toggle.getAttribute("data-sidebar-account-toggle")
@@ -4443,13 +4430,14 @@ document.addEventListener("DOMContentLoaded", function () {
       return null
     }
 
-    // Whether a folder's link is inside the Trash folder's subfolders.
+    // Whether a folder's link is inside the subfolders of a Trash folder,
+    // the account's or a shared mailbox's.
     function sidebarFolderInTrash(link) {
       var children = link.closest("[data-sidebar-folder-children]")
       while (children) {
         var group = children.parentElement
         var row = group && group.querySelector(":scope > a[data-sidebar-folder-row]")
-        if (row && String(row.dataset.folderRole || "").toLowerCase() === "trash") return true
+        if (row && (String(row.dataset.folderRole || "").toLowerCase() === "trash" || String(row.dataset.folderSharedRole || "").toLowerCase() === "trash")) return true
         children = group && group.parentElement ? group.parentElement.closest("[data-sidebar-folder-children]") : null
       }
       return false
@@ -4463,24 +4451,38 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Shows the items for the target; false when none apply.
     function fillSidebarContextMenu(root, target) {
+      // A folder without a role, in its account and, in a shared mailbox,
+      // in that mailbox: only those can be renamed, deleted or hidden.
+      var plain = target.role === "custom" && (!target.sharedRole || target.sharedRole === "custom")
       var shown = {
         // Starred is a view across folders, not a folder the server can mark.
         "mark-read": target.kind === "folder" && target.role !== "starred" && target.role !== "scheduled" && !/^starred(-|$)/.test(target.folderID),
-        "empty-trash": target.kind === "folder" && target.role === "trash",
-        "spam-to-trash": target.kind === "folder" && target.role === "spam",
+        "empty-trash": target.kind === "folder" && (target.role === "trash" || target.sharedRole === "trash"),
+        "spam-to-trash": target.kind === "folder" && (target.role === "spam" || target.role === "junk" || target.sharedRole === "junk"),
         // A paused account has no sync button to press.
         "sync-account": target.kind === "account" && !!sidebarAccountSyncButton(target.accountID),
         "mailbox-size": target.kind !== "tag" && !!target.accountID,
+        // Rules move mail into an account's folders, but never into Sent or
+        // Drafts, nor into a view such as Starred.
+        "folder-rules": target.kind === "folder" && !!target.accountID && !target.virtual && ["sent", "drafts", "starred", "scheduled"].indexOf(target.role) < 0 && !/^starred(-|$)/.test(target.folderID),
         // Gmail has labels rather than folders, so its items say so.
         "new-folder": target.kind === "account" && target.provider !== "gmail",
         "new-label": target.kind === "account" && target.provider === "gmail",
         "new-subfolder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role !== "starred",
         "folder-appearance": document.documentElement.getAttribute("data-theme") !== "express" && ((target.kind === "tag" && !!target.labelID) || (target.kind === "folder" && (target.virtual || (!!target.accountID && target.role !== "starred" && !/^starred(-|$)/.test(target.folderID))))),
-        "rename-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom",
-        "delete-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom",
-        "restore-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom" && target.inTrash,
+        // Only folders without a role can be hidden, so Inbox and the other
+        // special folders always show. Hidden ones aren't in the sidebar to
+        // show again: the Folders dialog does that.
+        "hide-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
+        // Any tag can be hidden, of an account or of all accounts, as any
+        // can be given a color. The account's Folders dialog shows an
+        // account's again, and Settings → Sync the unified ones.
+        "hide-tag": target.kind === "tag" && !!target.labelID,
+        "rename-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
+        "delete-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
+        "restore-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain && target.inTrash,
         // Only Local folders move for now: they change nothing on a server.
-        "move-folder": target.kind === "folder" && !!target.accountID && target.provider === "local" && target.role === "custom",
+        "move-folder": target.kind === "folder" && !!target.accountID && target.provider === "local" && plain,
         "rename-label": target.kind === "tag" && target.provider === "gmail",
         "delete-label": target.kind === "tag" && target.provider === "gmail",
       }
@@ -4511,9 +4513,12 @@ document.addEventListener("DOMContentLoaded", function () {
         var button = sidebarAccountSyncButton(target.accountID)
         if (button) button.click()
       } else if (action === "mailbox-size") window.goferOpenMailboxSize(target.accountID, target.kind === "folder" ? target.folderID : "")
+      else if (action === "folder-rules") openFolderRules(target)
       else if (action === "new-folder") createMailFolder(target.accountID, "", "")
       else if (action === "new-subfolder") createMailFolder(target.accountID, target.folderID, target.name)
       else if (action === "folder-appearance") window.goferOpenFolderAppearance(target)
+      else if (action === "hide-folder") setSidebarVisibility(target, false)
+      else if (action === "hide-tag") setSidebarVisibility(target, false)
       else if (action === "rename-folder") renameMailFolder(target)
       else if (action === "delete-folder") deleteMailFolder(target)
       else if (action === "restore-folder") restoreMailFolder(target)
@@ -4562,18 +4567,53 @@ document.addEventListener("DOMContentLoaded", function () {
         .finally(function () { folderChangeBusy = false })
     }
 
-    function folderChangeDone(id, title, accountID, refreshList) {
+    // description, when given, goes under the toast's title.
+    function folderChangeDone(id, title, accountID, refreshList, description) {
       if (accountID && window.goferRefreshSidebarAccount) window.goferRefreshSidebarAccount(accountID)
       document.dispatchEvent(new CustomEvent("gofer:folders-changed", { detail: { accountID: accountID } }))
       if (refreshList && virtualMailList && typeof virtualMailList.refreshCurrentFolder === "function") {
         virtualMailList.refreshCurrentFolder({ noAnimation: true }).catch(function () {})
       }
-      showGoferToast({ id: id, title: title, variant: "success", icon: "success", position: "bottom-right", duration: 3000, dismissible: true })
+      showGoferToast({ id: id, title: title, description: description || "", variant: "success", icon: "success", position: "bottom-right", duration: description ? 6000 : 3000, dismissible: true })
     }
 
-    // The account settings' folders dialog runs these too.
+    // The rules that move mail into a folder, in Settings → Rules.
+    function openFolderRules(target) {
+      window.location.assign("/settings/rules?folder=" + encodeURIComponent(target.folderID))
+    }
+
+    // Hiding a folder or a tag only takes it out of the sidebar, so the
+    // toast says where to show it again: the account's Folders dialog, or
+    // Settings → Sync for a tag of all accounts, unless that's where it was
+    // hidden (quiet). It resolves true once saved.
+    function setSidebarVisibility(target, visible, quiet) {
+      var tag = !!target.tag
+      var url = tag
+        ? (target.unifiedTag ? "/api/unified-tags/" : "/api/tags/") + encodeURIComponent(target.labelID)
+        : "/api/folders/" + encodeURIComponent(target.folderID)
+      return runFolderChange("mail-folder-visibility", goferT(tag ? "js.folders.tag_visibility_failed" : "js.folders.visibility_failed"), function () {
+        return postFolderChange(url + "/visibility", { visible: visible ? "true" : "false" }).then(function () {
+          var title = goferT(visible ? "js.folders.shown" : "js.folders.hidden", { name: target.name })
+          var where = !tag ? "js.folders.hidden_where" : target.unifiedTag ? "js.folders.hidden_unified_tag_where" : target.provider === "gmail" ? "js.folders.hidden_label_where" : "js.folders.hidden_tag_where"
+          var description = visible || quiet ? "" : goferT(where)
+          folderChangeDone("mail-folder-visibility", title, target.accountID, false, description)
+          // A tag of all accounts is in no account's part of the sidebar.
+          if (tag && !target.accountID && window.goferRefreshMailSidebarBody) window.goferRefreshMailSidebarBody()
+          return true
+        })
+      })
+    }
+    window.goferSetSidebarVisibility = setSidebarVisibility
+
+    // The account settings' folders dialog runs these too. It's where a
+    // hidden folder or tag is shown again, so hiding there needn't say so.
     window.goferFolderActions = {
+      "hide-folder": function (t) { setSidebarVisibility(t, false, true) },
+      "show-folder": function (t) { setSidebarVisibility(t, true) },
+      "hide-tag": function (t) { setSidebarVisibility(t, false, true) },
+      "show-tag": function (t) { setSidebarVisibility(t, true) },
       "new-folder": function (t) { createMailFolder(t.accountID, "", "") },
+      "folder-rules": openFolderRules,
       "new-subfolder": function (t) { createMailFolder(t.accountID, t.folderID, t.name) },
       "folder-appearance": function (t) { window.goferOpenFolderAppearance(t) },
       "rename-folder": renameMailFolder,
@@ -4649,7 +4689,7 @@ document.addEventListener("DOMContentLoaded", function () {
             return sendFolderDelete(target, info, gone >= 0, false)
           })
         }
-        var why = info.in_trash ? "js.folders.delete_in_trash" : "js.folders.delete_no_trash"
+        var why = (info.in_trash ? "js.folders.delete_in_trash" : "js.folders.delete_no_trash") + (info.shared ? "_shared" : "")
         return confirmPermanentFolderDelete(target, info, goferT(why, { inside: inside }), gone >= 0)
       }).catch(function (err) {
         console.warn(err)
@@ -5207,7 +5247,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!all || !folderID || mailSelectionBusy) return
       window.goferConfirm({
         title: all.title,
-        message: all.message,
+        message: mailDeleteAllMessage(kind, folderID),
         destructive: all.destructive,
         confirmLabel: all.confirm,
       }).then(function (accepted) {
@@ -5215,9 +5255,12 @@ document.addEventListener("DOMContentLoaded", function () {
         mailSelectionBusy = true
         syncMailSelectionControls()
         // The server takes the whole folder in one request, however large.
+        var missingTrash = null
         return fetch("/api/folders/" + encodeURIComponent(folderID) + "/empty", { method: "POST", headers: { Accept: "application/json" } })
           .then(function (response) {
             if (!response.ok) throw new Error("delete all in " + kind + ": " + response.status)
+            // A shared mailbox's Spam stays where it is without its Trash.
+            missingTrash = missingFolderFromResponse(response)
             return response.json()
           })
           .then(function (data) {
@@ -5242,7 +5285,9 @@ document.addEventListener("DOMContentLoaded", function () {
               showGoferToast({ id: "mail-delete-all-folders-done", title: goferT("js.folders.deleted_in_trash", { folders: folderCount(data.folders_deleted, "js.folders.count.folders") }), variant: "success", icon: "success", position: "bottom-right", duration: 3000, dismissible: true })
               return
             }
+            if (missingTrash && missingTrash.shared) showMissingFolderToast(missingTrash, all.failed)
             if (!data || !data.removed) {
+              if (missingTrash && missingTrash.shared) return
               var note = data && data.no_trash ? all.noTrash : all.alreadyEmpty
               showGoferToast({ id: "mail-delete-all-empty", title: note, variant: "info", icon: "info", position: "bottom-right", duration: 4000, dismissible: true })
               return
@@ -8405,6 +8450,8 @@ document.addEventListener("DOMContentLoaded", function () {
       proxy_unavailable: goferT("js.accounts.connect_error.proxy_unavailable"),
       mail_allowlist_provider: goferT("js.accounts.connect_error.mail_allowlist_provider"),
       mail_allowlist_domain: goferT("js.accounts.connect_error.mail_allowlist_domain"),
+      account_type: goferT("js.accounts.connect_error.account_type"),
+      account_limit: goferT("js.accounts.connect_error.account_limit"),
     }
     var errorCode = params.get("error")
     var errorMessage = Object.prototype.hasOwnProperty.call(errors, errorCode) ? errors[errorCode] : ""
@@ -8688,6 +8735,15 @@ document.addEventListener("DOMContentLoaded", function () {
       showComposeSendResult(data)
     })
 
+    // The person's background mail work changed: the attention mark and an
+    // open Mail operations list (settings.js) read it again. After a
+    // reconnect they do so once, since changes may have been missed.
+    source.addEventListener("mail-operations-changed", mailOperationsChanged)
+    source.addEventListener("connected", function () {
+      if (setupSSE.reconnecting) mailOperationsChanged()
+      setupSSE.reconnecting = false
+    })
+
     source.addEventListener("mutation", function (e) {
       var data
       try { data = JSON.parse(e.data) } catch (_) { data = null }
@@ -8846,6 +8902,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     source.onerror = function () {
       // Updates sent while reconnecting are lost.
+      setupSSE.reconnecting = true
       markKeptStale("mail", "all")
       markKeptStale("calendar", "all")
       markKeptStale("contacts", "sidebar")
@@ -9189,8 +9246,10 @@ document.addEventListener("DOMContentLoaded", function () {
     if (mode === "web_push") return activateWebPushNotifications(opts.prompt)
     if (mode === "browser_tab") return activateBrowserTabNotifications(opts.prompt)
 
-    return activateWebPushNotifications(opts.prompt).catch(function () {
-      return activateBrowserTabNotifications(opts.prompt)
+    // When the policies don't allow Web Push, this device stays set up for
+    // it on the server, to get it back once they do.
+    return activateWebPushNotifications(opts.prompt).catch(function (err) {
+      return activateBrowserTabNotifications(opts.prompt, err && err.webPushNotAllowed)
     })
   }
 
@@ -9200,9 +9259,10 @@ document.addEventListener("DOMContentLoaded", function () {
     })
   }
 
-  function activateBrowserTabNotifications(prompt) {
+  function activateBrowserTabNotifications(prompt, keepWebPush) {
     return requestNotificationPermission(prompt).then(function (permission) {
       if (permission !== "granted") throw new Error(goferT("js.notify.permission_denied"))
+      if (keepWebPush) return
       return deleteWebPushSubscription().catch(function () {})
     }).then(function () {
       setNotificationActiveMethod("browser_tab")
@@ -9258,6 +9318,11 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!res.ok) throw new Error(goferT("js.notify.config_failed"))
       return res.json()
     }).then(function (data) {
+      if (data.not_allowed) {
+        var refused = new Error(goferT("js.notify.not_allowed"))
+        refused.webPushNotAllowed = true
+        throw refused
+      }
       if (!data.public_key) throw new Error(goferT("js.notify.not_configured"))
       return navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then(waitForNotificationWorker).then(function (registration) {
         return registration.pushManager.getSubscription().then(function (existing) {
@@ -9895,7 +9960,7 @@ document.addEventListener("DOMContentLoaded", function () {
             if (span) {
               var badge = document.createElement("span")
               badge.dataset.folderUnread = id
-              badge.className = "min-w-5 h-5 px-1.5 flex items-center justify-center rounded-full text-[11px] font-semibold tabular-nums bg-sidebar-accent text-sidebar-foreground"
+              badge.className = "min-w-5 h-5 px-1.5 flex items-center justify-center rounded-md text-[11px] font-semibold tabular-nums bg-sidebar-accent text-sidebar-foreground"
               badge.textContent = String(counts[id])
               link.appendChild(badge)
             }
@@ -10295,7 +10360,7 @@ document.addEventListener("DOMContentLoaded", function () {
       '<div class="mail-list-title-row flex items-center justify-between">' +
       '<div class="mail-list-title flex items-center gap-2 min-w-0">' +
       '<h2 id="mail-folder-name" class="text-lg font-bold tracking-tight" style="font-family: var(--font-serif)">' + escapeHTML(folderName) + '</h2>' +
-      (count ? '<span id="mail-folder-count" class="inline-flex h-5 min-w-10 items-center justify-center rounded-full bg-muted px-2 text-xs font-medium text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)]">' + escapeHTML(count) + '</span>' : '') +
+      (count ? '<span id="mail-folder-count" class="inline-flex h-5 min-w-10 items-center justify-center rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)]">' + escapeHTML(count) + '</span>' : '') +
       '</div>' +
       '<div class="h-8 w-8 rounded-md bg-muted/50"></div>' +
       '</div>' +
@@ -10336,8 +10401,29 @@ document.addEventListener("DOMContentLoaded", function () {
           evt.detail.pathInfo.requestPath.match(/^\/email\/[^/?]+(?:\?.*)?$/)
       ) {
         showMailViewLoading(evt.detail.elt)
+        selectOpeningEmail(evt)
       }
     })
+
+    // The list marks the message as soon as it starts loading, together with
+    // the reader's loading sheet. Marking it once the reader arrived left the
+    // previous message marked for as long as a long conversation took.
+    function selectOpeningEmail(evt) {
+      if (!virtualMailList) return
+      var emailId = evt.detail.pathInfo.requestPath.replace("/email/", "").split("?")[0]
+      var inThread = !!(evt.detail.elt && evt.detail.elt.closest && evt.detail.elt.closest(".thread-sub-item"))
+      if (preserveMailListSelectionFor === emailId) {
+        preserveMailListSelectionFor = null
+        virtualMailList.syncSelectionClasses(virtualMailList.itemsContainer)
+      } else if (suppressEmailUrlPushFor === emailId) {
+        suppressEmailUrlPushFor = null
+        virtualMailList.selectedEmailId = emailId
+        virtualMailList.selectedInThread = inThread
+        virtualMailList.syncSelectionClasses(virtualMailList.itemsContainer)
+      } else {
+        virtualMailList.onEmailSelected(emailId, { inThread: inThread })
+      }
+    }
 
 	document.body.addEventListener("htmx:afterRequest", function (evt) {
 	  if (
@@ -10346,20 +10432,6 @@ document.addEventListener("DOMContentLoaded", function () {
 		evt.detail.pathInfo.requestPath.startsWith("/email/")
 	  ) {
 		var emailId = evt.detail.pathInfo.requestPath.replace("/email/", "").split("?")[0]
-		var inThread = !!(evt.detail.elt && evt.detail.elt.closest && evt.detail.elt.closest(".thread-sub-item"))
-		if (virtualMailList) {
-		  if (preserveMailListSelectionFor === emailId) {
-		    preserveMailListSelectionFor = null
-		    virtualMailList.syncSelectionClasses(virtualMailList.itemsContainer)
-		  } else if (suppressEmailUrlPushFor === emailId) {
-		    suppressEmailUrlPushFor = null
-		    virtualMailList.selectedEmailId = emailId
-		    virtualMailList.selectedInThread = inThread
-		    virtualMailList.syncSelectionClasses(virtualMailList.itemsContainer)
-		  } else {
-		    virtualMailList.onEmailSelected(emailId, { inThread: inThread })
-		  }
-		}
 		scheduleAutoMarkRead(emailId, evt.detail.elt)
 	  }
 	})
@@ -10798,7 +10870,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function mailPendingHeaderHTML() {
     return '<div class="mail-list-header px-4 py-4 space-y-3">' +
-      '<div class="mail-list-title-row flex items-center justify-between"><div class="mail-list-title flex items-center gap-2 min-w-0"><h2 id="mail-folder-name" class="text-lg font-bold tracking-tight" style="font-family: var(--font-serif)">' + goferT("js.mail.inbox") + '</h2><span id="mail-folder-count" class="inline-flex h-5 min-w-10 items-center justify-center rounded-full bg-muted px-2 text-xs font-medium text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)] animate-pulse"></span></div></div>' +
+      '<div class="mail-list-title-row flex items-center justify-between"><div class="mail-list-title flex items-center gap-2 min-w-0"><h2 id="mail-folder-name" class="text-lg font-bold tracking-tight" style="font-family: var(--font-serif)">' + goferT("js.mail.inbox") + '</h2><span id="mail-folder-count" class="inline-flex h-5 min-w-10 items-center justify-center rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)] animate-pulse"></span></div></div>' +
       '<div class="mail-list-search-section"><div class="mail-list-search-primary">' + pendingMailSearchHTML() +
         '<div class="mail-list-search-actions">' + pendingFiltersButtonHTML() + '</div></div></div>' +
     '</div>'
@@ -12065,7 +12137,7 @@ function showComposeSendResult(data) {
   if (data.status === "sent" && data.missing_folder === "sent" && data.account_id) {
     hideSendStatus()
     _outgoingMissingSentNoticed[data.send_id] = true
-    showMissingSentFolderToast(data.account_id)
+    showMissingSentFolderToast(data.account_id, data.missing_folder_shared ? (data.missing_folder_mailbox || true) : "")
     handleComposeSendResult("sent", data)
   } else if (data.status === "sent") {
     showSendStatus("sent", goferT("js.compose.sent"))
@@ -12153,8 +12225,16 @@ function noticeMissingSentFolder(summary) {
   showMissingSentFolderToast(summary.account_id)
 }
 
-function showMissingSentFolderToast(accountID) {
-  showMissingFolderToast({ account: accountID, role: "sent" }, goferT("js.compose.sent_not_saved"), {
+// showMissingSentFolderToast says the copy wasn't kept for want of the
+// account's Sent folder, or with shared set, of the shared mailbox's it was
+// sent as: its address where one of its folders can be chosen, else true.
+function showMissingSentFolderToast(accountID, shared) {
+  var missing = { account: accountID, role: "sent" }
+  if (shared) {
+    missing.shared = true
+    if (typeof shared === "string") missing.mailbox = shared
+  }
+  showMissingFolderToast(missing, goferT("js.compose.sent_not_saved"), {
     description: goferT("js.compose.sent_not_saved_help"),
     variant: "warning", icon: "warning",
   })
@@ -12318,10 +12398,10 @@ function setupMailOperationActions() {
     if (!button) return
     event.preventDefault()
     event.stopImmediatePropagation()
-    var operationID = button.getAttribute("data-mail-operation-id") || ""
-    if (!operationID) return
+    var url = button.getAttribute("data-mail-operation-retry-url") || ""
+    if (!url) return
     button.disabled = true
-    fetch("/api/mail-operations/" + encodeURIComponent(operationID) + "/retry", {
+    fetch(url, {
       method: "POST",
       headers: { "Accept": "application/json" },
     }).then(function (response) {
@@ -12335,6 +12415,7 @@ function setupMailOperationActions() {
       } else {
         window.location.reload()
       }
+      refreshMailOperationsAttention(true)
       if (typeof showGoferToast === "function") {
         showGoferToast({ id: "mail-operation-toast", title: goferT("js.operations.queued"), description: goferT("js.operations.queued_help"), variant: "success", icon: "success", position: "bottom-right", duration: 4500, dismissible: true })
       }
@@ -12344,6 +12425,202 @@ function setupMailOperationActions() {
       }
       button.disabled = false
     })
+  })
+  // Retry all failed needs no confirmation: retrying loses nothing. The toast
+  // says how many went, and how many couldn't.
+  document.addEventListener("click", function (event) {
+    var button = event.target && event.target.closest ? event.target.closest("[data-mail-operations-retry-all]") : null
+    if (!button) return
+    event.preventDefault()
+    button.disabled = true
+    fetch("/api/mail-operations/retry-failed", {
+      method: "POST",
+      headers: { "Accept": "application/json" },
+    }).then(function (response) {
+      return response.json().catch(function () { return {} }).then(function (data) {
+        if (!response.ok) throw new Error(data.error || goferT("js.operations.retry_failed"))
+        return data
+      })
+    }).then(function (data) {
+      if (window.htmx && typeof window.htmx.ajax === "function") {
+        window.htmx.ajax("GET", "/settings/operations/content", { target: "#mail-operations-content", swap: "outerHTML" })
+      } else {
+        window.location.reload()
+      }
+      refreshMailOperationsAttention(true)
+      var retried = data.retried || 0
+      var skipped = data.skipped || 0
+      var title = retried > 0 ? goferTn("js.operations.retry_all.retrying", retried) : goferT("js.operations.retry_all.none")
+      var description = retried > 0 ? goferT("js.operations.retry_all.help") : ""
+      if (skipped > 0) description = (description ? description + " " : "") + goferTn("js.operations.retry_all.skipped", skipped)
+      if (typeof showGoferToast === "function") {
+        showGoferToast({ id: "mail-operation-toast", title: title, description: description, variant: skipped > 0 ? "warning" : "success", icon: skipped > 0 ? "warning" : "success", position: "bottom-right", duration: 5000, dismissible: true })
+      }
+    }).catch(function (error) {
+      if (typeof showGoferToast === "function") {
+        showGoferToast({ id: "mail-operation-toast", title: goferT("js.operations.retry_failed_title"), description: error && error.message ? error.message : goferT("js.operations.unchanged"), variant: "error", icon: "error", position: "bottom-right", duration: 7000, dismissible: true })
+      }
+      button.disabled = false
+    })
+  })
+  // Undo asks first. The dialog lives outside the list, which reloads itself,
+  // and remembers where the Undo that opened it posts: one change, or every
+  // change of a group that can't be completed.
+  document.addEventListener("click", function (event) {
+    var button = event.target && event.target.closest ? event.target.closest("[data-mail-operation-undo]") : null
+    if (!button) return
+    event.preventDefault()
+    var dialog = document.getElementById("mail-operation-undo-dialog")
+    if (!dialog || !window.tui || !window.tui.dialog) return
+    dialog.setAttribute("data-mail-operation-undo-url", button.getAttribute("data-mail-operation-undo-url") || "")
+    var text = dialog.querySelector("[data-mail-operation-undo-text]")
+    if (text) text.textContent = button.getAttribute("data-mail-operation-undo-text") || ""
+    var confirm = dialog.querySelector("[data-mail-operation-undo-confirm]")
+    if (confirm) confirm.disabled = false
+    window.tui.dialog.open("mail-operation-undo-dialog")
+  })
+  document.addEventListener("click", function (event) {
+    var confirm = event.target && event.target.closest ? event.target.closest("[data-mail-operation-undo-confirm]") : null
+    if (!confirm) return
+    event.preventDefault()
+    var dialog = document.getElementById("mail-operation-undo-dialog")
+    var url = dialog ? dialog.getAttribute("data-mail-operation-undo-url") || "" : ""
+    if (!url) return
+    confirm.disabled = true
+    fetch(url, {
+      method: "POST",
+      headers: { "Accept": "application/json" },
+    }).then(function (response) {
+      return response.json().catch(function () { return {} }).then(function (data) {
+        if (!response.ok) throw new Error(data.error || goferT("js.operations.unchanged"))
+        return data
+      })
+    }).then(function () {
+      if (window.tui && window.tui.dialog) window.tui.dialog.close("mail-operation-undo-dialog")
+      if (window.htmx && typeof window.htmx.ajax === "function") {
+        window.htmx.ajax("GET", "/settings/operations/content", { target: "#mail-operations-content", swap: "outerHTML" })
+      } else {
+        window.location.reload()
+      }
+      refreshMailOperationsAttention(true)
+      if (typeof showGoferToast === "function") {
+        showGoferToast({ id: "mail-operation-toast", title: goferT("js.operations.undone"), description: goferT("js.operations.undone_help"), variant: "success", icon: "success", position: "bottom-right", duration: 4500, dismissible: true })
+      }
+    }).catch(function (error) {
+      if (typeof showGoferToast === "function") {
+        showGoferToast({ id: "mail-operation-toast", title: goferT("js.operations.undo_failed_title"), description: error && error.message ? error.message : goferT("js.operations.unchanged"), variant: "error", icon: "error", position: "bottom-right", duration: 7000, dismissible: true })
+      }
+      confirm.disabled = false
+    })
+  })
+}
+
+// Background mail work that needs attention shows as a dot on the way into
+// Settings and a count on Mail operations, and once as a toast outside
+// Settings. The page asks when it loads, after live events about mail, when
+// it is shown again, and after a Retry or Undo; nothing polls. State lives on
+// the function, since startup calls it before later vars are assigned.
+function mailOperationsAttentionState() {
+  var fn = mailOperationsAttentionState
+  if (!fn.state) fn.state = { data: null, last: 0, timer: null, loading: false }
+  return fn.state
+}
+
+function setupMailOperationsAttention() {
+  var state = mailOperationsAttentionState()
+  if (state.setup) return
+  state.setup = true
+  refreshMailOperationsAttention(true)
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) refreshMailOperationsAttention(false)
+  })
+  // Sidebars arrive with the dot hidden; show what is already known.
+  document.addEventListener("htmx:afterSettle", function () {
+    applyMailOperationsAttention(document, mailOperationsAttentionState().data)
+  })
+  if (typeof window.goferOnContent === "function") {
+    window.goferOnContent("[data-mail-operations-attention-dot], [data-mail-operations-attention-count]", function () {
+      applyMailOperationsAttention(document, mailOperationsAttentionState().data)
+    })
+  }
+}
+
+// refreshMailOperationsAttention asks again, at most once every few seconds
+// unless now is set; a request held back runs when the wait is over.
+// mailOperationsChanged tells what follows background mail work that it
+// changed.
+function mailOperationsChanged() {
+  refreshMailOperationsAttention(false)
+  document.dispatchEvent(new CustomEvent("gofer:mail-operations-changed"))
+}
+
+function refreshMailOperationsAttention(now) {
+  var state = mailOperationsAttentionState()
+  var wait = 5000 - (Date.now() - state.last)
+  if (!now && wait > 0) {
+    if (!state.timer) state.timer = setTimeout(function () { state.timer = null; refreshMailOperationsAttention(true) }, wait)
+    return
+  }
+  if (state.loading) return
+  state.loading = true
+  state.last = Date.now()
+  fetch("/api/mail-operations/attention", { headers: { "Accept": "application/json" } }).then(function (response) {
+    return response.ok ? response.json() : null
+  }).then(function (data) {
+    state.loading = false
+    if (!data) return
+    state.data = data
+    applyMailOperationsAttention(document, data)
+    showMailOperationsAttentionToast(data)
+  }).catch(function () {
+    state.loading = false
+  })
+}
+
+function applyMailOperationsAttention(root, data) {
+  var count = data && data.count > 0 ? data.count : 0
+  var label = count > 0 ? goferTn("js.operations.attention.title", count, { count: goferNumber(count) }) : ""
+  root.querySelectorAll("[data-mail-operations-attention-dot]").forEach(function (dot) { dot.hidden = count === 0 })
+  root.querySelectorAll("[data-mail-operations-attention-count]").forEach(function (badge) {
+    badge.hidden = count === 0
+    badge.textContent = count > 0 ? goferNumber(count) : ""
+  })
+  root.querySelectorAll("[data-mail-operations-attention-label]").forEach(function (text) { text.textContent = label })
+}
+
+// mailOperationsAttentionToastWanted reports whether the toast should show:
+// something needs attention that wasn't shown before, and the person isn't in
+// Settings, Contacts, Calendar or the admin pages.
+function mailOperationsAttentionToastWanted(data, pathname, seen) {
+  if (!data || !(data.count > 0) || !data.fingerprint || data.fingerprint === seen) return false
+  return !/^\/(settings|contacts|calendar|admin)(\/|$)/.test(pathname || "")
+}
+
+function showMailOperationsAttentionToast(data) {
+  var key = "gofer.mailOperations.attentionSeen"
+  var seen = ""
+  try { seen = window.localStorage.getItem(key) || "" } catch (_) {}
+  if (!mailOperationsAttentionToastWanted(data, window.location.pathname, seen)) return
+  try { window.localStorage.setItem(key, data.fingerprint) } catch (_) {}
+  if (typeof showGoferToast !== "function") return
+  showGoferToast({
+    id: "mail-operations-attention-toast",
+    title: goferTn("js.operations.attention.title", data.count, { count: goferNumber(data.count) }),
+    description: goferT("js.operations.attention.help"),
+    variant: "warning",
+    icon: "warning",
+    position: "bottom-right",
+    duration: 10000,
+    dismissible: true,
+    actions: [{
+      label: goferT("js.operations.attention.open"),
+      onClick: function () {
+        var toast = document.getElementById("mail-operations-attention-toast")
+        if (toast && typeof dismissGoferToast === "function") dismissGoferToast(toast)
+        if (typeof window.goferNavigate === "function") window.goferNavigate("/settings/operations")
+        else window.location.href = "/settings/operations"
+      },
+    }],
   })
 }
 
@@ -15608,11 +15885,18 @@ var CALENDAR_MONTH_FADE_MS = 240
 
 function fadeInCalendarMonthContents(calendar, direction) {
   var grid = calendar && calendar.querySelector("[data-calendar-month-grid]")
-  if (!grid || !grid.animate) return
+  if (!grid) return
+  fadeInCalendarDays(grid.querySelectorAll("[data-calendar-day-head], [data-calendar-day-dots], [data-calendar-day-overflow]:not([hidden])"), direction)
+}
+
+// fadeInCalendarDays fades a new month's days in, drifting 4px in from the
+// side the user moved towards (direction: -1 back, 1 forward, 0 none). The
+// Calendar page's month and the calendar sidebar in Mail both use it.
+function fadeInCalendarDays(nodes, direction) {
   var timing = { duration: CALENDAR_MONTH_FADE_MS, easing: "ease-out" }
   var frames = [{ opacity: 0, transform: "translateX(" + (direction || 0) * 4 + "px)" }, { opacity: 1, transform: "translateX(0)" }]
-  grid.querySelectorAll("[data-calendar-day-head], [data-calendar-day-dots], [data-calendar-day-overflow]:not([hidden])").forEach(function (node) {
-    node.animate(frames, timing)
+  Array.prototype.forEach.call(nodes, function (node) {
+    if (node.animate) node.animate(frames, timing)
   })
 }
 
@@ -15752,12 +16036,16 @@ window.addEventListener("blur", function () {
 var _calendarEventRequest = null
 
 function calendarEventRequestCurrent(xhr) {
-  var calendar = document.getElementById("calendar-main")
   var dialog = xhr.goferCalendarEventDialog
-  return xhr === _calendarEventRequest && calendar && !calendar.hasAttribute("data-calendar-loading") &&
+  if (xhr !== _calendarEventRequest || (dialog && !(dialog.isConnected && dialog.open && !dialog.hasAttribute("data-tui-dialog-closing")))) return false
+  // An event opened from the calendar sidebar in Mail stays current while
+  // that calendar is on screen; the Calendar page's period and calendar
+  // toggles don't apply to it.
+  if (xhr.goferCalendarEventFromSidebar) return !!document.querySelector("#main-content [data-mail-calendar-shell]")
+  var calendar = document.getElementById("calendar-main")
+  return !!calendar && !calendar.hasAttribute("data-calendar-loading") &&
     calendar.dataset.calendarPeriod === xhr.goferCalendarEventPeriod &&
-    _calendarSourceIsVisible({dataset: {calendarSourceId: xhr.goferCalendarEventSource}}) &&
-    (!dialog || (dialog.isConnected && dialog.open && !dialog.hasAttribute("data-tui-dialog-closing")))
+    _calendarSourceIsVisible({dataset: {calendarSourceId: xhr.goferCalendarEventSource}})
 }
 
 function clearCalendarEventLoading(xhr, removeDialog) {
@@ -15806,6 +16094,7 @@ document.body.addEventListener("htmx:beforeRequest", function (event) {
   var xhr = _calendarEventRequest = event.detail.xhr
   xhr.goferCalendarEventPeriod = calendar ? calendar.dataset.calendarPeriod : ""
   xhr.goferCalendarEventSource = trigger.dataset.calendarSourceId
+  xhr.goferCalendarEventFromSidebar = !!(trigger.closest && trigger.closest("[data-mail-calendar-shell]"))
   // Fast requests open the complete dialog with no loading flash.
   xhr.goferCalendarEventTimer = setTimeout(function () { showCalendarEventPending(xhr, trigger) }, 250)
   trigger.setAttribute("aria-busy", "true")
@@ -16180,6 +16469,18 @@ function promptForLink() {
     placeholder: goferT("js.compose.link.placeholder"),
     confirmLabel: goferT("js.compose.link.confirm"),
   }).then(_normalizeLinkAddress)
+}
+
+// _safeLinkHref answers the link to keep for a link written in a signature or
+// in compose, or "" for one to drop. It keeps the same links the server keeps
+// (safeLinkURL in sanitize.go): web, mail and phone links and places in the
+// message. Like browsers and mail apps, it ignores spaces around the address
+// and line breaks inside it, which some signature generators leave there.
+function _safeLinkHref(value) {
+  value = String(value || "").replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "")
+  if (value.charAt(0) === "#") return value
+  if (value.indexOf("//") === 0) return "https:" + value
+  return /^(https?:\/\/|mailto:|tel:)/i.test(value) ? value : ""
 }
 
 // _normalizeLinkAddress turns what was typed as an address into a web or
@@ -17954,10 +18255,10 @@ document.addEventListener("click", function (event) {
 function offerFullCalendarAccess(data, action) {
   var name = data.calendarSourceName || goferT("js.calendar.source.this")
   var personal = action === "rename-mine" || action === "remove"
-  var doing = { "delete": "delete", "rename-mine": "rename_mine", remove: "remove" }[action] || "rename"
+  var doing = { "delete": "delete", "rename-mine": "rename_mine", remove: "remove", color: "color" }[action] || "rename"
   window.goferConfirm({
     title: goferT("js.calendar.access.title." + doing, { calendar: name }),
-    message: goferT(personal ? "js.calendar.access.personal" : "js.calendar.access.owned", { calendar: name }),
+    message: goferT(action === "color" ? "js.calendar.access.color" : personal ? "js.calendar.access.personal" : "js.calendar.access.owned", { calendar: name }),
     confirmLabel: goferT("js.calendar.access.allow"),
   }).then(function (accepted) {
     if (!accepted) return
@@ -18049,6 +18350,233 @@ document.addEventListener("click", function (event) {
   }).catch(function (error) {
     showGoferToast({ title: rename ? goferT("js.calendar.source.rename_failed") : personal ? goferT("js.calendar.source.remove_failed") : goferT("js.calendar.source.delete_failed"), description: error && error.message ? error.message : goferT("js.common.please_try_again"), variant: "error", icon: "error", position: "bottom-right", duration: 6000, dismissible: true })
   })
+})
+
+// Color… in a synced calendar's menu opens the calendar color picker at the
+// calendar's dot. A color picked there is saved at once: on the calendar's
+// provider where Gofer can change it there, otherwise only in Gofer, which
+// the picker's note says beforehand. A calendar showing a color only Gofer
+// has can go back to its own. The calendar's dot, its menu and its events on
+// the page take the new color at once.
+var calendarColorTarget = null
+
+function normalizeCalendarColor(color) {
+  color = (color || "").trim().toLowerCase()
+  return /^#[0-9a-f]{6}$/.test(color) ? color : ""
+}
+
+function calendarColorElements(id) {
+  var found = { picker: document.querySelector("[data-calendar-color-picker]") }
+  document.querySelectorAll("[data-calendar-color-dot]").forEach(function (dot) {
+    if (dot.getAttribute("data-calendar-color-dot") === id) found.dot = dot
+  })
+  document.querySelectorAll("[data-calendar-source-color]").forEach(function (item) {
+    if (item.getAttribute("data-calendar-source-color") === id) found.item = item
+  })
+  return found
+}
+
+// setColorPickerStatus shows a color picker's status, in the calendar color
+// picker and the account marker picker (settings.js): "saving", "saved" or
+// "error", each with its icon, and message, or with no state nothing. The
+// line opens and closes by sliding its own height, so what is below it and
+// the popover's size follow it smoothly, at the pace of dialogs that change
+// size. Changing only its words leaves a slide running; turning back midway
+// slides back from where it is.
+function setColorPickerStatus(picker, state, message) {
+  var status = picker && picker.querySelector("[data-color-picker-status]")
+  if (!status) return
+  var text = status.querySelector("[data-color-picker-status-text]")
+  function show() {
+    status.setAttribute("data-state", state || "")
+    if (text) text.textContent = message || ""
+    status.querySelectorAll("[data-color-picker-status-icon]").forEach(function (icon) {
+      icon.hidden = icon.getAttribute("data-color-picker-status-icon") !== state
+    })
+  }
+  var slide = status._colorPickerSlide
+  var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  // Only a picker on screen slides; a closed one just changes.
+  var onScreen = !picker.getClientRects || picker.getClientRects().length > 0
+  var slides = !reduced && onScreen && !!status.animate
+  if (state) {
+    show()
+    if (!status.hidden && (!slide || slide.goferOpening)) return
+    var from = slide ? stopColorPickerStatusSlide(status) : 0
+    status.hidden = false
+    if (slides) slideColorPickerStatus(status, true, from)
+    return
+  }
+  if (status.hidden || (slide && !slide.goferOpening)) return
+  var height = slide ? stopColorPickerStatusSlide(status) : null
+  if (!slides) {
+    status.hidden = true
+    show()
+    return
+  }
+  // Closing keeps its last words while it slides shut.
+  slideColorPickerStatus(status, false, height).onfinish = function () {
+    status._colorPickerSlide = null
+    status.style.overflow = ""
+    status.hidden = true
+    show()
+  }
+}
+
+// stopColorPickerStatusSlide stops a status line's slide where it is and
+// returns the height it had reached.
+function stopColorPickerStatusSlide(status) {
+  var slide = status._colorPickerSlide
+  var height = status.getBoundingClientRect ? status.getBoundingClientRect().height : 0
+  slide.cancel()
+  status._colorPickerSlide = null
+  status.style.overflow = ""
+  return height
+}
+
+// slideColorPickerStatus slides a status line open or shut, from the height
+// a slide stopped at when it is given.
+function slideColorPickerStatus(status, opening, from) {
+  var full = {height: status.offsetHeight, marginTop: parseFloat(getComputedStyle(status).marginTop) || 0}
+  function frame(height) {
+    var part = full.height ? Math.min(1, height / full.height) : 0
+    return {height: height + "px", marginTop: full.marginTop * part + "px", opacity: part}
+  }
+  var start = from == null ? (opening ? 0 : full.height) : from
+  status.style.overflow = "hidden"
+  var animation = status.animate([frame(start), frame(opening ? full.height : 0)], {duration: 220, easing: "ease"})
+  animation.goferOpening = opening
+  if (opening) animation.onfinish = function () { status._colorPickerSlide = null; status.style.overflow = "" }
+  status._colorPickerSlide = animation
+  return animation
+}
+
+// paintCalendarColorPicker shows the calendar data describes: its name and
+// color, the note for its provider, and the way back to its own color when
+// only Gofer has the one it shows.
+function paintCalendarColorPicker(picker, data) {
+  var color = normalizeCalendarColor(data.calendarColor)
+  var name = picker.querySelector("[data-color-picker-name]")
+  if (name) name.textContent = data.calendarSourceName || ""
+  var preview = picker.querySelector("[data-calendar-color-preview]")
+  if (preview) preview.style.backgroundColor = color || "var(--primary)"
+  picker.querySelectorAll("[data-color-picker-option]").forEach(function (swatch) {
+    var active = normalizeCalendarColor(swatch.getAttribute("data-color-picker-option")) === color
+    swatch.setAttribute("data-account-color-active", active ? "true" : "false")
+    swatch.setAttribute("aria-pressed", active ? "true" : "false")
+  })
+  var input = picker.querySelector("[data-color-picker-custom]")
+  if (input) input.value = color || "#2563eb"
+  var code = picker.querySelector("[data-color-picker-code]")
+  if (code && input) code.textContent = input.value
+  picker.querySelectorAll("[data-calendar-color-note]").forEach(function (note) {
+    note.hidden = note.getAttribute("data-calendar-color-note") !== (data.calendarColorNote || "")
+  })
+  var reset = picker.querySelector("[data-calendar-color-reset]")
+  if (reset) reset.hidden = data.calendarColorInGofer !== "true"
+}
+
+// paintCalendarEventColors gives a calendar's events on the page its new
+// color where they are, rather than loading the calendar again.
+function paintCalendarEventColors(sourceID, color) {
+  document.querySelectorAll("[data-calendar-source-id]").forEach(function (event) {
+    if (event.getAttribute("data-calendar-source-id") !== sourceID) return
+    var marks = event.hasAttribute("data-calendar-event-color") ? [event] : event.querySelectorAll("[data-calendar-event-color]")
+    marks.forEach(function (mark) { mark.style.backgroundColor = color || "var(--primary)" })
+  })
+}
+
+function saveCalendarColor(rawColor) {
+  var target = calendarColorTarget
+  var picker = document.querySelector("[data-calendar-color-picker]")
+  if (!target || !picker) return
+  var color = rawColor === "" ? "" : normalizeCalendarColor(rawColor)
+  // One change at a time; the picker looks the same meanwhile.
+  if ((rawColor !== "" && !color) || target.saving) return
+  target.saving = true
+  setColorPickerStatus(picker, "saving", goferT("js.settings.status.saving_dots"))
+  fetch("/api/calendar/sources/" + encodeURIComponent(target.id) + "/color", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Accept": "application/json" },
+    body: JSON.stringify({ color: color }),
+  }).then(function (response) {
+    if (response.ok) return response.json()
+    return response.text().then(function (text) { throw new Error((text || "").trim() || goferT("js.calendar.color.failed")) })
+  }).then(function (result) {
+    var shown = normalizeCalendarColor(result && result.color)
+    target.data.calendarColor = shown
+    target.data.calendarColorInGofer = result && result.in_gofer_only ? "true" : "false"
+    if (result && result.in_gofer_only) target.data.calendarColorNote = result.reason || ""
+    var found = calendarColorElements(target.id)
+    if (found.dot) found.dot.style.backgroundColor = shown || "var(--primary)"
+    if (found.item) {
+      found.item.setAttribute("data-calendar-color", shown)
+      found.item.setAttribute("data-calendar-color-in-gofer", target.data.calendarColorInGofer)
+      found.item.setAttribute("data-calendar-color-note", target.data.calendarColorNote || "")
+    }
+    paintCalendarEventColors(target.id, shown)
+    if (calendarColorTarget !== target) return
+    // The picker stays open to try other colors. A provider that refused the
+    // color shows the note that says so.
+    paintCalendarColorPicker(picker, target.data)
+    setColorPickerStatus(picker, "saved", goferT("js.settings.status.saved"))
+    var status = picker.querySelector("[data-color-picker-status]")
+    setTimeout(function () {
+      if (status && status.getAttribute("data-state") === "saved" && calendarColorTarget === target) setColorPickerStatus(picker, "")
+    }, 1800)
+  }).catch(function (error) {
+    if (calendarColorTarget === target) setColorPickerStatus(picker, "error", error && error.message ? error.message : goferT("js.calendar.color.failed"))
+  }).finally(function () {
+    target.saving = false
+  })
+}
+
+document.addEventListener("click", function (event) {
+  var item = event.target.closest && event.target.closest("[data-calendar-source-color]")
+  if (!item) return
+  event.preventDefault()
+  var id = item.getAttribute("data-calendar-source-color")
+  var found = calendarColorElements(id)
+  if (!found.picker || !found.dot || !window.tui || !window.tui.popover) return
+  calendarColorTarget = { id: id, data: Object.assign({}, item.dataset) }
+  paintCalendarColorPicker(found.picker, calendarColorTarget.data)
+  setColorPickerStatus(found.picker, "")
+  // After this click is over, which closes the menu and anything else open.
+  setTimeout(function () { window.tui.popover.open("calendar-color-popover", found.dot) }, 0)
+})
+
+document.addEventListener("click", function (event) {
+  var picker = event.target.closest && event.target.closest("[data-calendar-color-picker]")
+  if (!picker) return
+  var swatch = event.target.closest("[data-color-picker-option]")
+  if (swatch) {
+    event.preventDefault()
+    saveCalendarColor(swatch.getAttribute("data-color-picker-option"))
+    return
+  }
+  if (event.target.closest("[data-calendar-color-reset]")) {
+    event.preventDefault()
+    saveCalendarColor("")
+    return
+  }
+  if (event.target.closest("[data-calendar-color-allow-access]") && calendarColorTarget) {
+    event.preventDefault()
+    if (window.tui && window.tui.popover) window.tui.popover.close("calendar-color-popover")
+    offerFullCalendarAccess(calendarColorTarget.data, "color")
+  }
+})
+
+document.addEventListener("change", function (event) {
+  var input = event.target.closest && event.target.closest("[data-calendar-color-picker] [data-color-picker-custom]")
+  if (input) saveCalendarColor(input.value)
+})
+
+// A color picker's color code follows its custom color as it is picked, in
+// every picker (the account marker's too).
+document.addEventListener("input", function (event) {
+  var input = event.target.closest && event.target.closest("[data-color-picker-custom]")
+  var code = input && input.parentElement && input.parentElement.querySelector("[data-color-picker-code]")
+  if (code) code.textContent = input.value
 })
 
 // Import events… and Export calendar… open their dialogs, from the New event
@@ -18682,6 +19210,9 @@ function scheduleCalendarCacheRefresh() {
   if (_calendarCacheRefreshTimer) return
   _calendarCacheRefreshTimer = setTimeout(function () {
     _calendarCacheRefreshTimer = null
+    // The calendar sidebar in Mail takes the same changes
+    // (mail-calendar-sidebar.js).
+    document.dispatchEvent(new CustomEvent("gofer:calendar-cache-changed"))
     var calendar = document.getElementById("calendar-main")
     if (!calendar) { _calendarCacheRefreshPending = false; return }
     if (calendar.hasAttribute("data-calendar-loading") || _calendarContentRequest || _calendarSyncRequest || _calendarCacheRequest) return
@@ -19342,9 +19873,16 @@ function loadComposeSignatures(form, refresh) {
     .catch(function () { return null })
 }
 
-function composeSignatureHTML(sig, source, plain) {
+// composeSignatureHTML gives the signature's markup for a message in format:
+// its text in plain text, its HTML written as Markdown in Markdown, and its
+// HTML otherwise.
+function composeSignatureHTML(sig, source, format) {
   var html = ""
-  if (plain) html = _composePlainToHTML((sig && sig.text_body) || _composeHTMLText((sig && sig.html_body) || ""))
+  // A signature written in Markdown keeps its Markdown as its text; plain
+  // text gets the text its HTML shows instead, without the marks.
+  var text = sig && sig.format !== "markdown" ? sig.text_body : ""
+  if (format === "plain") html = _composePlainToHTML(text || _composeHTMLText((sig && sig.html_body) || ""))
+  else if (format === "markdown") html = _composePlainToHTML((sig && sig.html_body ? _composeHTMLMarkdown(sig.html_body) : "") || (sig && sig.text_body) || "")
   else html = sig && sig.html_body ? _sanitizeComposeHTML(sig.html_body, true) : _composePlainToHTML((sig && sig.text_body) || "")
   return '<div data-gofer-signature="' + source + '" data-signature-id="' + _escapeComposeHTML(sig.id || "") + '" data-signature-html="' + _escapeComposeHTML(html) + '">' + html + '</div>'
 }
@@ -19406,8 +19944,7 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
   var editor = form && form.querySelector("[data-compose-editor]")
   if (!editor || !sig) return false
   var existing = existingComposeSignature(editor)
-  var plain = composeFormat(form) === "plain"
-  var html = composeSignatureHTML(sig, source, plain)
+  var html = composeSignatureHTML(sig, source, composeFormat(form))
   if (existing) {
     if (source === "auto" && autoComposeSignatureWasEdited(existing)) return false
     if (source === "auto") {
@@ -19435,7 +19972,8 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
   } else {
     editor.focus()
     _restoreComposeSelection(editor)
-    if (plain) _composeInsertHTMLAtSelection(editor, html)
+    // A text editor would take the markup as text.
+    if (composeWritesText(form)) _composeInsertHTMLAtSelection(editor, html)
     else document.execCommand("insertHTML", false, html)
   }
   if (source === "auto") placeComposeCursorBeforeSignature(editor, existingComposeSignature(editor))
@@ -19471,6 +20009,7 @@ function _composeDataURLFile(dataURL, name) {
 // Signatures can embed images as data: URLs, which many mail apps refuse to
 // show. Upload each one as an inline image so it is sent as a cid: part.
 function uploadComposeSignatureImages(form) {
+  if (composeFormat(form) === "markdown") return uploadComposeMarkdownImages(form)
   var editor = form && form.querySelector("[data-compose-editor]")
   var imgs = editor ? editor.querySelectorAll('img[src^="data:"]') : []
   Array.prototype.forEach.call(imgs, function (img, index) {
@@ -19509,6 +20048,35 @@ function uploadComposeSignatureImages(form) {
   })
 }
 
+// uploadComposeMarkdownImages uploads the signature images a Markdown
+// message names but hasn't uploaded, under the Content-ID its lines give
+// them. Sending waits for them, as for any upload.
+function uploadComposeMarkdownImages(form) {
+  var editor = form && form.querySelector("[data-compose-editor]")
+  if (!editor) return
+  _composeMarkdownCIDs(_composePlainBody(editor)).forEach(function (cid) {
+    var pending = _composeMarkdownPendingImages[cid]
+    if (!pending || pending.uploading || _composeMarkdownImages[cid]) return
+    var file = _composeDataURLFile(pending.src, "signature-image")
+    if (!file || !validateComposeUploadFile(form, file)) return
+    pending.uploading = true
+    changeComposeUploadCount(form, 1)
+    uploadComposeAttachmentFile(file, null)
+      .then(function (att) {
+        if (!att.preview_url) throw new Error("That image type cannot be previewed inline")
+        _composeRememberMarkdownImage({ id: att.id || "", existing: false, content_id: cid, filename: att.filename || file.name, content_type: att.content_type || file.type, size: Number(att.size || file.size), preview_url: att.preview_url })
+        delete _composeMarkdownPendingImages[cid]
+        syncComposeEditor(editor)
+        changeComposeUploadCount(form, -1)
+      })
+      .catch(function (err) {
+        pending.uploading = false
+        changeComposeUploadCount(form, -1, "failed")
+        composeUploadFailed(form, composeUploadErrorMessage("insert", file, err))
+      })
+  })
+}
+
 function composeSignaturePlacement(form, data) {
   var mode = composeModeForForm(form)
   var settings = (data && data.settings) || {}
@@ -19530,6 +20098,30 @@ function applyDefaultComposeSignatureWhenReady(form, refresh) {
   requestAnimationFrame(function () {
     applyDefaultComposeSignature(form, refresh)
   })
+}
+
+// The compose window's small menus (the signature picker and an attachment's
+// actions) open as popovers inside the compose window: the compose dialog is
+// modal, so a menu outside it would sit under it and take no clicks. Only a
+// press outside the menu closes it, so the press that starts picking one of
+// its items doesn't remove it before the click; a menu that is already gone
+// leaves a newer one alone.
+function _openComposeMenu(menu, anchor, close) {
+  var host = (anchor && anchor.closest && anchor.closest("dialog")) || document.body
+  menu.popover = "manual"
+  host.appendChild(menu)
+  if (menu.showPopover) {
+    try { menu.showPopover() } catch (_) {}
+  }
+  var rect = anchor.getBoundingClientRect()
+  menu.style.top = Math.min(window.innerHeight - menu.offsetHeight - 8, rect.bottom + 6) + "px"
+  menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8)) + "px"
+  function outside(event) {
+    if (menu.isConnected && event.target && menu.contains(event.target)) return
+    document.removeEventListener("mousedown", outside)
+    if (menu.isConnected) close()
+  }
+  setTimeout(function () { document.addEventListener("mousedown", outside) }, 0)
 }
 
 function closeComposeSignatureMenu() {
@@ -19563,15 +20155,11 @@ function showComposeSignaturePicker(el) {
         menu.appendChild(btn)
       })(signatures[i])
     }
-    document.body.appendChild(menu)
     _composeSignatureMenu = menu
     // From the ⋯ menu, which closes, the picker opens by the ⋯ button.
     var overflow = el.closest && el.closest("[data-compose-overflow-menu]")
     var anchor = (overflow && overflow.querySelector("[data-compose-overflow-trigger]")) || el
-    var rect = anchor.getBoundingClientRect()
-    menu.style.top = Math.min(window.innerHeight - menu.offsetHeight - 8, rect.bottom + 6) + "px"
-    menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8)) + "px"
-    setTimeout(function () { document.addEventListener("mousedown", closeComposeSignatureMenu, { once: true }) }, 0)
+    _openComposeMenu(menu, anchor, closeComposeSignatureMenu)
   })
 }
 
@@ -20184,7 +20772,7 @@ function _sanitizeComposeStyle(style) {
     "background": true, "background-color": true, "border": true, "border-bottom": true, "border-collapse": true,
     "border-left": true, "border-radius": true, "border-right": true, "border-spacing": true, "border-top": true,
     "color": true, "display": true, "font": true, "font-family": true, "font-size": true, "font-style": true,
-    "font-weight": true, "height": true, "letter-spacing": true, "line-height": true, "margin": true,
+    "font-weight": true, "height": true, "letter-spacing": true, "line-height": true, "list-style-type": true, "margin": true,
     "margin-bottom": true, "margin-left": true, "margin-right": true, "margin-top": true, "max-height": true,
     "max-width": true, "min-height": true, "min-width": true, "mso-line-height-rule": true, "opacity": true,
     "overflow": true, "padding": true, "padding-bottom": true, "padding-left": true, "padding-right": true, "padding-top": true,
@@ -20297,8 +20885,9 @@ function _sanitizeComposeHTML(html, allowDataImages) {
       }
     }
     if (tag === "A") {
-      var href = node.getAttribute("href") || ""
-      if (!/^(https?:|mailto:|#)/i.test(href)) node.removeAttribute("href")
+      var href = _safeLinkHref(node.getAttribute("href"))
+      if (href) node.setAttribute("href", href)
+      else node.removeAttribute("href")
       node.setAttribute("rel", "noopener noreferrer")
       if (href && href.charAt(0) !== "#") node.setAttribute("target", "_blank")
     } else if (tag === "IMG") {
@@ -20404,10 +20993,12 @@ function syncComposeEditor(editor) {
   if (!form) return
   var plain = form.querySelector('textarea[name="body"]')
   var html = form.querySelector('textarea[name="html_body"]')
-  if (composeFormat(form) === "plain") {
+  if (composeWritesText(form)) {
+    // Markdown is sent as written; the server makes its HTML.
     if (plain) plain.value = _composePlainBody(editor)
     if (html) html.value = ""
   } else {
+    _syncComposeChecklist(editor)
     if (plain) plain.value = _composeEditorText(editor)
     if (html) html.value = _composeHTMLForSending(editor)
   }
@@ -20415,25 +21006,47 @@ function syncComposeEditor(editor) {
 }
 
 // Plain text mode writes the message as text alone: the editor takes only
-// text, and sending or saving leaves out the HTML part.
+// text, and sending or saving leaves out the HTML part. Markdown mode writes
+// text too, which is sent and saved together with the HTML the server makes
+// of it.
 function composeFormat(form) {
   var field = form && form.querySelector("[data-compose-format-field]")
-  return field && field.value === "plain" ? "plain" : "html"
+  return _composeKnownFormat(field && field.value) || "html"
+}
+
+function _composeKnownFormat(format) {
+  return format === "plain" || format === "markdown" || format === "html" ? format : ""
+}
+
+// composeWritesText says whether the form's editor takes text only, in
+// plain text or Markdown mode.
+function composeWritesText(form) {
+  return composeFormat(form) !== "html"
 }
 
 function composeDefaultFormat() {
-  return window.GoferSettings && GoferSettings.get("compose_format") === "plain" ? "plain" : "html"
+  return (window.GoferSettings && _composeKnownFormat(GoferSettings.get("compose_format"))) || "html"
+}
+
+// A draft saved with text alone reopens in Markdown when that is the format
+// the person writes in, and in plain text otherwise. The two keep the same
+// text, so switching between them loses nothing.
+function composeDefaultTextFormat() {
+  return composeDefaultFormat() === "markdown" ? "markdown" : "plain"
 }
 
 function _applyComposeFormat(form, format) {
   if (!form) return
-  var plain = format === "plain"
+  format = _composeKnownFormat(format) || "html"
+  var plain = format !== "html"
   var field = form.querySelector("[data-compose-format-field]")
-  if (field) field.value = plain ? "plain" : "html"
-  form.dataset.composeFormat = plain ? "plain" : "html"
+  if (field) field.value = format
+  form.dataset.composeFormat = format
+  _closeComposeMarkdownPreview(form)
   var editor = form.querySelector("[data-compose-editor]")
   if (editor) {
     editor.toggleAttribute("data-compose-plain-mode", plain)
+    editor.toggleAttribute("data-compose-markdown-mode", format === "markdown")
     editor.setAttribute("contenteditable", plain ? "plaintext-only" : "true")
     // A browser without plaintext-only would stop editing; it keeps the rich
     // editor, and paste, drop and the shortcuts still keep to plain text.
@@ -20532,6 +21145,313 @@ function _composePlainBody(editor) {
   return _composeNodeText(editor).replace(/^\n+/, "").replace(/\s+$/, "")
 }
 
+// Markdown mode puts an image in the message as an ![name](cid:…) line,
+// which sends it with the message. _composeMarkdownImages knows the
+// uploaded image for each Content-ID; _composeMarkdownPendingImages holds a
+// signature's own images, saved in it as data: addresses, until they are
+// uploaded under the Content-ID their line names (uploadComposeMarkdownImages).
+var _composeMarkdownImages = {}
+var _composeMarkdownPendingImages = {}
+var _composeMarkdownDataImageCIDs = {}
+
+function _composeMarkdownImageRef(alt, cid) {
+  return "![" + _composeMarkdownText(String(alt || "").replace(/\s+/g, " ").trim()) + "](cid:" + cid + ")"
+}
+
+// _composeMarkdownCIDs lists the Content-IDs the text's image lines name,
+// each once.
+function _composeMarkdownCIDs(text) {
+  var seen = {}
+  var cids = []
+  String(text || "").replace(/!\[(?:\\.|[^\]\\])*\]\(cid:([^)\s]+)\)/g, function (match, cid) {
+    if (!seen[cid]) cids.push(cid)
+    seen[cid] = true
+    return match
+  })
+  return cids
+}
+
+// _composeInlineImageFromElement reads an image the editor sends with the
+// message, as compose's forms keep inline images.
+function _composeInlineImageFromElement(img) {
+  var existing = img.getAttribute("data-existing-attachment-id") || ""
+  return {
+    id: img.getAttribute("data-attachment-id") || existing,
+    existing: !!existing,
+    content_id: img.getAttribute("data-content-id") || "",
+    filename: img.getAttribute("data-filename") || img.getAttribute("alt") || "image",
+    content_type: img.getAttribute("data-content-type") || "image/png",
+    size: Number(img.getAttribute("data-size") || 0),
+    preview_url: img.getAttribute("data-preview-url") || img.getAttribute("src") || ""
+  }
+}
+
+function _composeRememberMarkdownImage(att) {
+  if (att && att.id && att.content_id) _composeMarkdownImages[att.content_id] = att
+}
+
+// _composeMarkdownDataImageCID gives a signature's data: image the
+// Content-ID it is sent under. The same image keeps its Content-ID, so a
+// signature put in again is not uploaded again.
+function _composeMarkdownDataImageCID(src, alt) {
+  var cid = _composeMarkdownDataImageCIDs[src]
+  if (!cid) {
+    cid = "signature-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + "@gofer"
+    _composeMarkdownDataImageCIDs[src] = cid
+    _composeMarkdownPendingImages[cid] = { src: src, alt: alt || "" }
+  }
+  return cid
+}
+
+// _composeStripMarkdownImages takes the image lines out of text that turns
+// plain text, whose images are attachments.
+function _composeStripMarkdownImages(text) {
+  return String(text || "").replace(/[ \t]*!\[(?:\\.|[^\]\\])*\]\(cid:[^)\s]+\)[ \t]*\n?/g, "")
+}
+
+// _composeMarkdownText keeps text as text in Markdown: a backslash goes
+// before the marks Markdown would act on. An underscore inside a word marks
+// nothing, so only one at a word's edge gets one; at the start of a line,
+// so do what would start a heading, quote or list.
+function _composeMarkdownText(text, lineStart) {
+  var out = String(text || "")
+    .replace(/([\\`*\[\]<~])/g, "\\$1")
+    .replace(/(^|[^0-9A-Za-z])_|_(?=[^0-9A-Za-z]|$)/g, function (match, before) { return (before === undefined ? "" : before) + "\\_" })
+  if (!lineStart) return out
+  return out
+    .replace(/^(\s*)([#>+-])(?=\s|$)/, "$1\\$2")
+    .replace(/^(\s*\d+)([.)])(?=\s|$)/, "$1\\$2")
+    .replace(/^(\s*)(-+|=+)(\s*)$/, "$1\\$2$3")
+}
+
+// _composeMarkdownWrap puts marks around text, outside its spaces, as
+// "** bold**" would mark nothing.
+function _composeMarkdownWrap(text, open, close) {
+  var parts = String(text || "").match(/^(\s*)([\s\S]*?)(\s*)$/)
+  if (!parts[2]) return text
+  return parts[1] + open + parts[2] + (close === undefined ? open : close) + parts[3]
+}
+
+// _composeMarkdownCode puts code in a fence longer than any run of
+// backticks in it.
+function _composeMarkdownFence(code, min) {
+  var longest = 0
+  String(code).replace(/`+/g, function (run) { longest = Math.max(longest, run.length); return run })
+  return new Array(Math.max(min, longest + 1) + 1).join("`")
+}
+
+function _composeMarkdownURL(href) {
+  return String(href).replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29")
+}
+
+var _COMPOSE_MARKDOWN_BLOCK = /^(BLOCKQUOTE|H[1-6]|HR|OL|PRE|TABLE|UL)$/
+
+// _composeNodeMarkdown writes compose markup as Markdown: bold, italics,
+// strikethrough, code, links, headings, quotes, lists and tables keep their
+// marks, underlines stay as HTML, and text is escaped so it reads as typed.
+// Colors, sizes and alignment are left out. Like _composeNodeText it reads
+// the markup, and with signatureMark leaves the signature out and puts the
+// mark in its place.
+function _composeNodeMarkdown(node, signatureMark, inList) {
+  var out = ""
+  var ordinal = 0
+  var start = node.tagName === "OL" ? (parseInt(node.getAttribute("start"), 10) || 1) : 1
+  function atLineStart() {
+    return !out || out.charAt(out.length - 1) === "\n"
+  }
+  function lineBreak() {
+    if (!atLineStart()) out += "\n"
+  }
+  // Lists, quotes, headings, tables and code need an empty line around
+  // them, or the next line would join them.
+  function blankLine() {
+    lineBreak()
+    if (out && !/\n\n$/.test(out)) out += "\n"
+  }
+  for (var child = node.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      // Line breaks in markup are spaces, as the browser shows them.
+      var text = child.nodeValue.replace(/ /g, " ").replace(/[ \t\r\n]+/g, " ")
+      if (atLineStart()) text = text.replace(/^ +/, "")
+      out += _composeMarkdownText(text, atLineStart())
+      continue
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) continue
+    var tag = child.tagName
+    if (tag === "BR") {
+      out += "\n"
+      continue
+    }
+    if (/^(STYLE|SCRIPT|TEMPLATE|HEAD|TITLE|META|LINK)$/.test(tag)) continue
+    if (signatureMark && child.hasAttribute("data-gofer-signature")) {
+      blankLine()
+      out += signatureMark + "\n\n"
+      continue
+    }
+    if (tag === "IMG") {
+      // A saved signature keeps a web image's address in data-remote-src.
+      var src = child.getAttribute("src") || child.getAttribute("data-remote-src") || ""
+      var alt = child.getAttribute("alt") || ""
+      if (child.hasAttribute("data-compose-inline-image")) {
+        // An image sent with the message stays, by its Content-ID. A quoted
+        // one is left out, as in plain text.
+        var att = _composeInlineImageFromElement(child)
+        if (!child.hasAttribute("data-compose-inline-quoted") && att.id && att.content_id) {
+          _composeRememberMarkdownImage(att)
+          out += _composeMarkdownImageRef(alt || att.filename, att.content_id)
+        }
+      } else if (/^data:image\//i.test(src)) {
+        out += _composeMarkdownImageRef(alt, _composeMarkdownDataImageCID(src, alt))
+      } else if (/^cid:/i.test(src)) {
+        out += _composeMarkdownImageRef(alt, src.slice(4))
+      } else if (/^https?:/i.test(src) && !child.hasAttribute("data-compose-remote-src")) {
+        out += "![" + _composeMarkdownText(alt.replace(/\s+/g, " ")) + "](" + _composeMarkdownURL(src) + ")"
+      }
+      continue
+    }
+    if (tag === "CODE" && !child.closest("pre")) {
+      var code = child.textContent.replace(/\s+/g, " ")
+      if (!code.trim()) continue
+      var ticks = _composeMarkdownFence(code, 1)
+      var pad = /^`|`$/.test(code) ? " " : ""
+      out += ticks + pad + code + pad + ticks
+      continue
+    }
+    if (tag === "PRE") {
+      var block = child.textContent.replace(/\n$/, "")
+      var fence = _composeMarkdownFence(block, 3)
+      blankLine()
+      out += fence + "\n" + block + "\n" + fence + "\n\n"
+      continue
+    }
+    if (tag === "TABLE") {
+      blankLine()
+      out += _composeTableMarkdown(child) + "\n"
+      continue
+    }
+    var inner = _composeNodeMarkdown(child, signatureMark, inList || tag === "LI")
+    if (tag === "A") {
+      var href = child.getAttribute("href") || ""
+      var address = href.replace(/^mailto:/i, "")
+      var label = inner.trim()
+      if (!href || /^(javascript|data):/i.test(href)) {
+        out += inner
+      } else if (!label) {
+        out += "<" + address + ">"
+      } else if (label === href || label === _composeMarkdownText(href) || label === _composeMarkdownText(address)) {
+        // A web or mail address is a link in Markdown as it is.
+        out += inner
+      } else {
+        out += _composeMarkdownWrap(inner, "[", "](" + _composeMarkdownURL(href) + ")")
+      }
+      continue
+    }
+    if (tag === "B" || tag === "STRONG") {
+      out += _composeMarkdownWrap(inner, "**")
+      continue
+    }
+    if (tag === "I" || tag === "EM") {
+      out += _composeMarkdownWrap(inner, "*")
+      continue
+    }
+    if (tag === "S" || tag === "STRIKE" || tag === "DEL") {
+      out += _composeMarkdownWrap(inner, "~~")
+      continue
+    }
+    if (tag === "U" || tag === "INS") {
+      out += _composeMarkdownWrap(inner, "<u>", "</u>")
+      continue
+    }
+    if (!_COMPOSE_TEXT_BLOCK.test(tag)) {
+      out += inner
+      continue
+    }
+    var spaced = _COMPOSE_MARKDOWN_BLOCK.test(tag) && !(inList && (tag === "UL" || tag === "OL"))
+    if (spaced) blankLine()
+    else lineBreak()
+    // A block's own last line break is the one after it; an empty line
+    // keeps its break.
+    if (/[^\n]\n$/.test(inner)) inner = inner.slice(0, -1)
+    if (tag === "HR") {
+      inner = "---"
+    } else if (/^H[1-6]$/.test(tag)) {
+      inner = inner.replace(/\s*\n\s*/g, " ").trim()
+      inner = inner ? new Array(Number(tag.charAt(1)) + 1).join("#") + " " + inner : ""
+    } else if (tag === "BLOCKQUOTE" && /border\s*:\s*none/i.test(child.getAttribute("style") || "")) {
+      // An indent, which Markdown hasn't got: the text stays as it is.
+      inner = inner.replace(/\n+$/, "")
+    } else if (tag === "BLOCKQUOTE") {
+      inner = inner.replace(/\n+$/, "").split("\n").map(function (line) {
+        if (!line) return ">"
+        return line.charAt(0) === ">" ? ">" + line : "> " + line
+      }).join("\n")
+    } else if (tag === "LI") {
+      var marker = node.tagName === "OL" ? (start + ordinal) + ". " : "- "
+      ordinal++
+      // A checklist item's box is a task's in Markdown.
+      var item = inner.replace(/^\n+/, "").replace(/\n+$/, "").replace(/^☐ ?/, "[ ] ").replace(/^☑ ?/, "[x] ")
+      inner = marker + item.split("\n").join("\n" + new Array(marker.length + 1).join(" "))
+    } else if (tag === "UL" || tag === "OL") {
+      inner = inner.replace(/\n+$/, "")
+    } else if (tag === "P") {
+      spaced = true
+    }
+    out += inner
+    if (spaced) blankLine()
+    else lineBreak()
+  }
+  return out
+}
+
+// _composeTableMarkdown writes a table as Markdown's: its first row is the
+// header, and a cell keeps its text on one line.
+function _composeTableMarkdown(table) {
+  var rows = Array.prototype.filter.call(table.querySelectorAll("tr"), function (row) { return row.closest("table") === table })
+  var lines = rows.map(function (row) {
+    return Array.prototype.filter.call(row.children, function (cell) { return cell.tagName === "TD" || cell.tagName === "TH" }).map(function (cell) {
+      return _composeNodeMarkdown(cell).replace(/\s*\n\s*/g, " ").trim().replace(/\|/g, "\\|")
+    })
+  })
+  var columns = lines.reduce(function (most, cells) { return Math.max(most, cells.length) }, 0)
+  if (!columns) return ""
+  var text = lines.map(function (cells) {
+    while (cells.length < columns) cells.push("")
+    return "| " + cells.join(" | ") + " |"
+  })
+  text.splice(1, 0, "|" + new Array(columns + 1).join(" --- |"))
+  return text.join("\n") + "\n"
+}
+
+function _composeHTMLMarkdown(html) {
+  if (!html) return ""
+  var template = document.createElement("template")
+  template.innerHTML = html
+  return _composeMarkdownTidy(_composeNodeMarkdown(template.content))
+}
+
+// _composeMarkdownTidy keeps one empty line where several were: Markdown
+// shows no more than one.
+function _composeMarkdownTidy(text) {
+  return String(text || "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "").replace(/\s+$/, "")
+}
+
+// _composeEditorLosesMarkdownFormatting says whether Markdown would drop
+// something: colors, sizes, alignment, indents or images sent with the
+// message. A signature nobody edited comes back from the saved signature.
+function _composeEditorLosesMarkdownFormatting(editor) {
+  var clone = editor.cloneNode(true)
+  var signature = clone.querySelector("[data-gofer-signature]")
+  if (signature && signature.getAttribute("data-signature-html") === signature.innerHTML) signature.remove()
+  var tableParts = /^(TABLE|TBODY|THEAD|TFOOT|TR|TD|TH)$/
+  var styled = Array.prototype.some.call(clone.querySelectorAll("[style],[align]"), function (el) {
+    // A checklist item's style only hides its bullet; Markdown has tasks.
+    var checklist = el.tagName === "LI" && !el.hasAttribute("align") && /^\s*list-style-type\s*:\s*none\s*;?\s*$/i.test(el.getAttribute("style") || "")
+    return !tableParts.test(el.tagName) && !checklist
+  })
+  // Images sent with the message stay; quoted ones are left out.
+  return styled || !!clone.querySelector("font,mark,sub,sup,img:not([src^='http']):not([data-compose-inline-image]),img[data-compose-inline-quoted],img[data-compose-remote-src]")
+}
+
 // _composeEditorLosesFormatting says whether plain text would drop
 // something: formatting, links or images. A signature nobody edited comes
 // back in its own plain text version, so it loses nothing.
@@ -20540,6 +21460,10 @@ function _composeEditorLosesFormatting(editor) {
   var signature = clone.querySelector("[data-gofer-signature]")
   if (signature && signature.getAttribute("data-signature-html") === signature.innerHTML) signature.remove()
   return !!clone.querySelector("b,strong,i,em,u,s,strike,del,ins,mark,sub,sup,font,ul,ol,a[href],img,pre,code,h1,h2,h3,h4,h5,h6,table,hr,[style]")
+}
+
+function _composeSignatureUnedited(node) {
+  return node.getAttribute("data-signature-html") === node.innerHTML
 }
 
 function _composeCachedSignature(form, id) {
@@ -20554,16 +21478,35 @@ function _composeCachedSignature(form, id) {
 
 // _composeSignatureInFormat gives the signature's markup for the other
 // format: an unedited one is rendered again from the saved signature,
-// an edited one keeps its text.
-function _composeSignatureInFormat(form, node, format) {
+// an edited one keeps its text, written as Markdown when HTML turns
+// Markdown. renderedHTML is an edited Markdown signature as HTML, which the
+// server renders (_switchComposeMarkdownToHTML).
+function _composeSignatureInFormat(form, node, format, renderedHTML) {
   var source = node.getAttribute("data-gofer-signature") || "manual"
   var id = node.getAttribute("data-signature-id") || ""
-  var unedited = node.getAttribute("data-signature-html") === node.innerHTML
+  var unedited = _composeSignatureUnedited(node)
   var sig = unedited ? _composeCachedSignature(form, id) : null
-  if (sig) return composeSignatureHTML(sig, source, format === "plain")
-  var inner = _composePlainToHTML(_composeNodeText(node).replace(/\s+$/, ""))
+  if (sig) return composeSignatureHTML(sig, source, format)
+  var text = format === "markdown" && composeFormat(form) === "html" ? _composeMarkdownTidy(_composeNodeMarkdown(node)) : _composeNodeText(node)
+  if (format === "plain") text = _composeStripMarkdownImages(text)
+  var inner = renderedHTML !== undefined ? renderedHTML : _composePlainToHTML(text.replace(/\s+$/, ""))
   var saved = unedited ? inner : (node.getAttribute("data-signature-html") || "")
   return '<div data-gofer-signature="' + _escapeComposeHTML(source) + '" data-signature-id="' + _escapeComposeHTML(id) + '" data-signature-html="' + _escapeComposeHTML(saved) + '">' + inner + '</div>'
+}
+
+// _composeMarkdownImagesToAttachments attaches the images a Markdown
+// message names when it turns plain text. text has the signature's mark in
+// its place, so the signature's images are left out.
+function _composeMarkdownImagesToAttachments(form, text) {
+  var have = {}
+  readComposeAttachments(form).forEach(function (att) { have[(att.existing ? "existing:" : "new:") + att.id] = true })
+  _composeMarkdownCIDs(text).forEach(function (cid) {
+    var att = _composeMarkdownImages[cid]
+    var key = att && (att.existing ? "existing:" : "new:") + att.id
+    if (!att || have[key]) return
+    have[key] = true
+    addComposeAttachment(form, { id: att.id, existing: att.existing, filename: att.filename, content_type: att.content_type, size: att.size, preview_url: att.preview_url })
+  })
 }
 
 // Images the user inserted stay with the message as attachments when it
@@ -20591,19 +21534,38 @@ function _composeInlineImagesToAttachments(form, editor) {
   }
 }
 
+// _switchComposeFormat rewrites the message for format. HTML becomes text
+// for plain text and Markdown for Markdown; plain text and Markdown keep the
+// text as it is, and become HTML line by line. Markdown becomes HTML as the
+// server renders it, in _switchComposeMarkdownToHTML.
 function _switchComposeFormat(form, format) {
   var editor = form && form.querySelector("[data-compose-editor]")
   if (!editor) return
+  var from = composeFormat(form)
   var mark = "\u0000gofer-signature\u0000"
   var signature = existingComposeSignature(editor)
   var signatureHTML = signature ? _composeSignatureInFormat(form, signature, format) : ""
-  if (format === "plain") _composeInlineImagesToAttachments(form, editor)
-  var parts = _composeNodeText(editor, signature ? mark : "").split(mark + "\n")
+  // Images go with the message in Markdown too; plain text attaches them.
+  if (from === "html" && format === "plain") _composeInlineImagesToAttachments(form, editor)
+  // Empty lines at the start stay, as in plain text: the first is where a
+  // new message is written, above the signature.
+  var text = from === "html" && format === "markdown"
+    ? _composeNodeMarkdown(editor, signature ? mark : "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n")
+    : _composeNodeText(editor, signature ? mark : "")
+  if (from === "markdown" && format === "plain") {
+    _composeMarkdownImagesToAttachments(form, text)
+    text = _composeStripMarkdownImages(text)
+  }
+  var parts = text.split(mark + "\n")
   var html = _composePlainToHTML(parts[0])
-  if (signature) html += signatureHTML + _composePlainToHTML(parts.slice(1).join(""))
+  if (signature) html += signatureHTML + _composePlainToHTML(parts.slice(1).join("").replace(format === "markdown" ? /^\n+/ : /^$/, ""))
   _applyComposeFormat(form, format)
   editor.innerHTML = html
-  if (format === "html") uploadComposeSignatureImages(form)
+  _finishComposeFormatSwitch(form, editor, format)
+}
+
+function _finishComposeFormatSwitch(form, editor, format) {
+  if (format !== "plain") uploadComposeSignatureImages(form)
   syncComposeEditor(editor)
   syncComposeRemoteImagesNotice(form)
   _markComposeDirty(form)
@@ -20611,26 +21573,150 @@ function _switchComposeFormat(form, format) {
   updateComposeToolbar(editor)
 }
 
-function toggleComposeFormat(el) {
+// _renderComposeMarkdown asks the server for the HTML that text makes when
+// sent, so the preview and the switch to HTML show what recipients get.
+function _renderComposeMarkdown(text) {
+  var params = new URLSearchParams()
+  params.set("body", text || "")
+  return fetch("/compose/markdown", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: params.toString()
+  }).then(function (r) {
+    return r.json().catch(function () { return {} }).then(function (data) {
+      if (!r.ok) throw new Error(data.error || goferT("js.compose.markdown.render_failed"))
+      // The line breaks between the server's tags would be text in the editor.
+      return String(data.html || "").replace(/(<br\s*\/?>)\n/gi, "$1").replace(/>\n+</g, "><").replace(/\n+$/, "")
+    })
+  })
+}
+
+function _showComposeMarkdownError(err) {
+  showGoferToast({ title: goferT("js.compose.markdown.render_failed"), description: err && err.message && err.message !== goferT("js.compose.markdown.render_failed") ? err.message : "", variant: "error", icon: "error", duration: 6000, dismissible: true })
+}
+
+// _composeEditableCells gives each empty table cell a line break, as the
+// cells of a table made in the editor have: an empty cell has no line, so
+// it would be too short to click into and write in.
+function _composeEditableCells(html) {
+  return String(html || "").replace(/(<t[dh]\b[^>]*>)\s*(<\/t[dh]>)/gi, "$1<br>$2")
+}
+
+// _switchComposeMarkdownToHTML turns the Markdown into the HTML it makes.
+// The editor takes no typing until it comes back, so nothing typed is lost.
+function _switchComposeMarkdownToHTML(form) {
+  var editor = form && form.querySelector("[data-compose-editor]")
+  if (!editor || form.dataset.composeFormatSwitching === "true") return
+  // A word Markdown leaves alone, as a paragraph of its own.
+  var mark = "GoferSignature" + Date.now()
+  var signature = existingComposeSignature(editor)
+  // A signature as it was saved comes back as saved; one edited here is
+  // Markdown too.
+  var saved = signature && _composeSignatureUnedited(signature) && _composeCachedSignature(form, signature.getAttribute("data-signature-id") || "")
+  var signatureText = signature && !saved ? _composeNodeText(signature).replace(/\s+$/, "") : ""
+  var written = _composeNodeText(editor, signature ? mark : "")
+  var aboveSignature = signature ? written.slice(0, written.indexOf(mark)) : ""
+  var text = written.replace(mark + "\n", "\n\n" + mark + "\n\n")
+  form.dataset.composeFormatSwitching = "true"
+  editor.setAttribute("contenteditable", "false")
+  updateComposeSendState(form)
+  Promise.all([_renderComposeMarkdown(text), signatureText ? _renderComposeMarkdown(signatureText) : ""]).then(function (rendered) {
+    var html = rendered[0]
+    // Image lines become the editor's images of the same uploads.
+    var images = readComposeInlineImages(form)
+    var toEditor = function (part) { return _composeEditableCells(_sanitizeComposeHTML(_composeHTMLForEditor(part, images))) }
+    var signatureHTML = signature ? _composeSignatureInFormat(form, signature, "html", saved ? undefined : toEditor(rendered[1])) : ""
+    var parts = html.split("<p>" + mark + "</p>")
+    if (signature && parts.length < 2) parts.push("")
+    // Markdown drops empty lines, but the editor keeps those above the
+    // signature: with nothing written yet, the line to write on and the
+    // one between it and the signature; after text, an empty line there.
+    var above = toEditor(parts[0])
+    if (signature && !aboveSignature.trim()) above = autoComposeSignatureSpacerHTML()
+    else if (signature && /\n[ \t]*\n\s*$/.test(aboveSignature)) above += autoComposeSignatureGapHTML()
+    _applyComposeFormat(form, "html")
+    editor.innerHTML = above + (signature ? signatureHTML + toEditor(parts.slice(1).join("")) : "")
+    _finishComposeFormatSwitch(form, editor, "html")
+  }).catch(function (err) {
+    _applyComposeFormat(form, "markdown")
+    _showComposeMarkdownError(err)
+  }).then(function () {
+    delete form.dataset.composeFormatSwitching
+    updateComposeSendState(form)
+  })
+}
+
+// setComposeFormat switches the message to the format picked in the format
+// menu. What a switch would drop is named first, in a dialog.
+function setComposeFormat(el, format) {
   var form = _composeFormFrom(el)
   var editor = form && form.querySelector("[data-compose-editor]")
-  if (!editor || _composePendingUploads(form) > 0) return
-  if (composeFormat(form) === "plain") {
-    _switchComposeFormat(form, "html")
+  format = _composeKnownFormat(format)
+  if (!editor || !format || _composePendingUploads(form) > 0 || form.dataset.composeFormatSwitching === "true") return
+  var from = composeFormat(form)
+  if (from === format) return
+  if (from === "markdown" && format === "html") {
+    _switchComposeMarkdownToHTML(form)
     return
   }
-  if (!_composeEditorLosesFormatting(editor)) {
-    _switchComposeFormat(form, "plain")
+  var loses = from === "html" && (format === "plain" ? _composeEditorLosesFormatting(editor) : _composeEditorLosesMarkdownFormatting(editor))
+  if (!loses) {
+    _switchComposeFormat(form, format)
     return
   }
+  var key = format === "plain" ? "js.compose.plain" : "js.compose.markdown"
   window.goferConfirm({
-    title: goferT("js.compose.plain.title"),
-    message: goferT("js.compose.plain.message"),
-    confirmLabel: goferT("js.compose.plain.confirm"),
-    cancelLabel: goferT("js.compose.plain.cancel"),
+    title: goferT(key + ".title"),
+    message: goferT(key + ".message"),
+    confirmLabel: goferT(key + ".confirm"),
+    cancelLabel: goferT(key + ".cancel"),
   }).then(function (ok) {
-    if (ok) _switchComposeFormat(form, "plain")
+    if (ok) _switchComposeFormat(form, format)
   })
+}
+
+// toggleComposeMarkdownPreview shows the message as it will be sent, in
+// place of the Markdown, or goes back to writing.
+function toggleComposeMarkdownPreview(el) {
+  var form = _composeFormFrom(el)
+  var editor = form && form.querySelector("[data-compose-editor]")
+  var preview = form && form.querySelector("[data-compose-markdown-preview]")
+  if (!editor || !preview || composeFormat(form) !== "markdown") return
+  if (!preview.hidden) {
+    _closeComposeMarkdownPreview(form)
+    editor.focus()
+    return
+  }
+  var token = String(Date.now())
+  form.dataset.composeMarkdownPreview = token
+  _renderComposeMarkdown(_composePlainBody(editor)).then(function (html) {
+    // Writing went on, or the format changed, while it rendered.
+    if (form.dataset.composeMarkdownPreview !== token || composeFormat(form) !== "markdown") return
+    preview.innerHTML = _sanitizeComposeHTML(_composeHTMLForEditor(html, readComposeInlineImages(form)))
+    preview.hidden = false
+    editor.hidden = true
+    _setComposeMarkdownPreviewPressed(form, true)
+  }).catch(function (err) {
+    if (form.dataset.composeMarkdownPreview === token) delete form.dataset.composeMarkdownPreview
+    _showComposeMarkdownError(err)
+  })
+}
+
+function _closeComposeMarkdownPreview(form) {
+  var preview = form && form.querySelector("[data-compose-markdown-preview]")
+  var editor = form && form.querySelector("[data-compose-editor]")
+  if (form) delete form.dataset.composeMarkdownPreview
+  if (preview) {
+    preview.hidden = true
+    preview.innerHTML = ""
+  }
+  if (editor) editor.hidden = false
+  _setComposeMarkdownPreviewPressed(form, false)
+}
+
+function _setComposeMarkdownPreviewPressed(form, pressed) {
+  var button = form && form.querySelector("[data-compose-markdown-preview-toggle]")
+  if (button) button.setAttribute("aria-pressed", pressed ? "true" : "false")
 }
 
 // A toolbar marked data-toolbar-arrows is one Tab stop, as in the ARIA
@@ -20786,22 +21872,1008 @@ function _setComposeEditorValue(form, plain, html, inlineImages) {
   var htmlField = form.querySelector('textarea[name="html_body"]')
   hideComposeLinkToolbar()
   hideComposeTableToolbar()
-  var plainMode = composeFormat(form) === "plain"
-  if (plainMode && !plain && html) plain = _composeHTMLText(html)
+  var format = composeFormat(form)
+  var plainMode = format !== "html"
+  ;(inlineImages || []).forEach(_composeRememberMarkdownImage)
+  if (plainMode && !plain && html) plain = format === "markdown" ? _composeHTMLMarkdown(html) : _composeHTMLText(html)
   if (plainField) plainField.value = plain || ""
   if (htmlField) htmlField.value = plainMode ? "" : (html || "")
   if (editor) {
     editor.innerHTML = html && !plainMode ? _sanitizeComposeHTML(_composeHTMLForEditor(html, inlineImages || [])) : _composePlainToHTML(plain || "")
+    if (!plainMode) _syncComposeChecklist(editor)
   }
   syncComposeInlineImageInputs(form)
 }
+
+// Markdown mode's toolbar writes Markdown: a button puts its marks around
+// the selection, or at the start of the lines the selection touches, and
+// takes them off when they are there already. _composeMarkdownPlan works
+// the change out from the text and the selection alone, as offsets in the
+// text; _composeMarkdownRun types it into the editor, so undo takes it back.
+var _COMPOSE_MARKDOWN_MARKS = {
+  bold: { kind: "strong", open: "**", close: "**" },
+  italic: { kind: "em", open: "*", close: "*" },
+  strikeThrough: { kind: "strike", open: "~~", close: "~~" },
+  underline: { kind: "underline", open: "<u>", close: "</u>" },
+}
+var _COMPOSE_MARKDOWN_CODE = { kind: "code", open: "`", close: "`" }
+var _COMPOSE_MARKDOWN_BULLET = /^([ \t]*)([-*+])(?:[ \t]+|$)/
+var _COMPOSE_MARKDOWN_NUMBER = /^([ \t]*)(\d{1,9})[.)](?:[ \t]+|$)/
+var _COMPOSE_MARKDOWN_HEADING = /^ {0,3}#{1,6}(?:[ \t]+|$)/
+var _COMPOSE_MARKDOWN_PUNCT = /[!-\/:-@\[-`{-~]/
+var _COMPOSE_MARKDOWN_LINK = /(!?)\[((?:\\.|[^\]\\\n])*)\]\((<[^<>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)\)/g
+
+// _composeMarkdownLines lists the whole lines the selection touches, each
+// with where it starts. A selection that ends at the start of a line
+// leaves that line out.
+function _composeMarkdownLines(model) {
+  var text = model.text
+  var end = model.end > model.start && text.charAt(model.end - 1) === "\n" ? model.end - 1 : model.end
+  var at = model.start > 0 ? text.lastIndexOf("\n", model.start - 1) + 1 : 0
+  var to = text.indexOf("\n", end)
+  if (to < 0) to = text.length
+  return text.slice(at, Math.max(at, to)).split("\n").map(function (line) {
+    var item = { at: at, text: line }
+    at += line.length + 1
+    return item
+  })
+}
+
+// _composeMarkdownLineAt is the line the caret is on.
+function _composeMarkdownLineAt(model) {
+  var at = model.start > 0 ? model.text.lastIndexOf("\n", model.start - 1) + 1 : 0
+  var to = model.text.indexOf("\n", model.start)
+  return { at: at, text: model.text.slice(at, to < 0 ? model.text.length : to) }
+}
+
+// _composeMarkdownTargets is the lines a line format goes on: the ones with
+// text, or the caret's line when none has any, to start writing in.
+function _composeMarkdownTargets(lines) {
+  var filled = lines.filter(function (line) { return line.text.trim() })
+  return filled.length ? filled : lines.slice(0, 1)
+}
+
+// _composeMarkdownQuoteLead is the "> " a quoted line starts with; its
+// heading or list marker comes after it.
+function _composeMarkdownQuoteLead(line) {
+  return /^(?:[ \t]{0,3}>[ \t]?)*/.exec(line)[0]
+}
+
+// _composeMarkdownSpans finds a line's marked stretches, each with its kind
+// (code, strong, em, strike or underline) and where its opening and closing
+// marks are. It follows Markdown's rules closely enough for the marks the
+// toolbar writes: a backslash escapes a mark, code is found first and marks
+// nothing inside, and * and ~~ must touch the text they mark.
+function _composeMarkdownSpans(line) {
+  var spans = []
+  var runs = []
+  var tags = []
+  var punct = _COMPOSE_MARKDOWN_PUNCT
+  for (var i = 0; i < line.length;) {
+    var ch = line.charAt(i)
+    if (ch === "\\" && punct.test(line.charAt(i + 1))) {
+      i += 2
+      continue
+    }
+    if (ch === "`") {
+      var size = /^`+/.exec(line.slice(i))[0].length
+      var close = -1
+      for (var j = i + size; j < line.length;) {
+        var other = /^`*/.exec(line.slice(j))[0].length
+        if (other === size) {
+          close = j
+          break
+        }
+        j += other || 1
+      }
+      if (close < 0) {
+        i += size
+        continue
+      }
+      spans.push({ kind: "code", open: [i, i + size], close: [close, close + size] })
+      i = close + size
+      continue
+    }
+    var tag = /^<\/?u>/i.exec(line.slice(i))
+    if (tag) {
+      tags.push({ at: i, length: tag[0].length, closing: tag[0].charAt(1) === "/" })
+      i += tag[0].length
+      continue
+    }
+    if (ch === "*" || ch === "~") {
+      var length = (ch === "*" ? /^\*+/ : /^~+/).exec(line.slice(i))[0].length
+      var before = line.charAt(i - 1)
+      var after = line.charAt(i + length)
+      var spaceBefore = !before || /\s/.test(before)
+      var spaceAfter = !after || /\s/.test(after)
+      runs.push({
+        ch: ch,
+        lo: i,
+        hi: i + length,
+        length: length,
+        open: !spaceAfter && (!punct.test(after) || spaceBefore || punct.test(before)),
+        close: !spaceBefore && (!punct.test(before) || spaceAfter || punct.test(after)),
+      })
+      i += length
+      continue
+    }
+    i++
+  }
+  // A closing run takes the nearest opening one of its kind, two marks each
+  // when both have them (bold), else one (italics); an opener uses its marks
+  // nearest the text. Runs between the two can't pair any more.
+  var stack = []
+  runs.forEach(function (run) {
+    if (run.ch === "~" && run.length !== 2) return
+    for (var k = stack.length - 1; run.close && k >= 0 && run.lo < run.hi; k--) {
+      var opener = stack[k]
+      if (opener.ch !== run.ch) continue
+      var use = run.ch === "~" || (opener.hi - opener.lo >= 2 && run.hi - run.lo >= 2) ? 2 : 1
+      spans.push({ kind: run.ch === "~" ? "strike" : use === 2 ? "strong" : "em", open: [opener.hi - use, opener.hi], close: [run.lo, run.lo + use] })
+      opener.hi -= use
+      run.lo += use
+      stack.length = opener.lo < opener.hi ? k + 1 : k
+      k = stack.length
+    }
+    if (run.open && run.lo < run.hi) stack.push(run)
+  })
+  var opened = []
+  tags.forEach(function (tag) {
+    if (!tag.closing) {
+      opened.push(tag)
+    } else if (opened.length) {
+      var open = opened.pop()
+      spans.push({ kind: "underline", open: [open.at, open.at + open.length], close: [tag.at, tag.at + tag.length] })
+    }
+  })
+  return spans
+}
+
+// _composeMarkdownEnclosing is the innermost span of a kind around a..b: a
+// caret within its text, or a selection within it, marks included.
+function _composeMarkdownEnclosing(spans, kind, a, b) {
+  var found = null
+  spans.forEach(function (span) {
+    if (span.kind !== kind) return
+    var inside = a === b
+      ? span.open[1] <= a && a <= span.close[0]
+      : span.open[0] <= a && b <= span.close[1] && a <= span.close[0] && b >= span.open[1]
+    if (inside && (!found || span.open[0] >= found.open[0])) found = span
+  })
+  return found
+}
+
+// _composeMarkdownMarkPlan puts a mark around the selected text on each
+// line, inside its spaces, or takes it off when all of it has the mark. A
+// caret gets an empty pair to type in, or leaves the pair it is in.
+function _composeMarkdownMarkPlan(model, mark) {
+  var collapsed = model.start === model.end
+  var parts = []
+  _composeMarkdownLines(model).forEach(function (line) {
+    var a = Math.max(0, Math.min(line.text.length, model.start - line.at))
+    var b = Math.max(a, Math.min(line.text.length, model.end - line.at))
+    if (!collapsed && !line.text.slice(a, b).trim()) return
+    parts.push({ line: line, a: a, b: b, span: _composeMarkdownEnclosing(_composeMarkdownSpans(line.text), mark.kind, a, b) })
+  })
+  if (!parts.length) return null
+  var empty = collapsed && !parts[0].span ? _composeMarkdownEmptyPair(model.text, model.start, mark) : null
+  if (empty) return { edits: [{ at: model.start - empty[0], cut: empty[0] + empty[1], put: "" }], caret: model.start - empty[0] }
+  var edits = []
+  if (parts.every(function (part) { return part.span })) {
+    parts.forEach(function (part) {
+      var span = part.span
+      edits.push({ at: part.line.at + span.open[0], cut: span.open[1] - span.open[0], put: "" })
+      edits.push({ at: part.line.at + span.close[0], cut: span.close[1] - span.close[0], put: "" })
+    })
+    return { edits: edits }
+  }
+  var caret = null
+  parts.forEach(function (part) {
+    if (part.span) return
+    var text = part.line.text.slice(part.a, part.b)
+    var from = part.line.at + part.a + /^\s*/.exec(text)[0].length
+    var to = Math.max(from, part.line.at + part.b - /\s*$/.exec(text)[0].length)
+    var open = mark.open
+    var close = mark.close
+    if (mark.kind === "code") {
+      var code = model.text.slice(from, to)
+      var fence = _composeMarkdownFence(code, 1)
+      var pad = /^`|`$/.test(code) ? " " : ""
+      open = fence + pad
+      close = pad + fence
+    }
+    if (collapsed) {
+      edits.push({ at: from, cut: 0, put: open + close })
+      caret = from + open.length
+    } else {
+      edits.push({ at: from, cut: 0, put: open }, { at: to, cut: 0, put: close })
+    }
+  })
+  return { edits: edits, caret: caret }
+}
+
+// _composeMarkdownEmptyPair is the lengths of the empty pair of a mark the
+// caret is in, as pressing a button twice leaves, or null. "**" pairs are
+// bold, odd runs of "*" italics, so "***" is both.
+function _composeMarkdownEmptyPair(text, at, mark) {
+  var before = text.slice(0, at)
+  var after = text.slice(at)
+  if (mark.kind === "strong" || mark.kind === "em" || mark.kind === "code") {
+    var ch = mark.kind === "code" ? "`" : "*"
+    var a = before.length - before.replace(new RegExp("\\" + ch + "+$"), "").length
+    var b = after.length - after.replace(new RegExp("^\\" + ch + "+"), "").length
+    var least = Math.min(a, b)
+    if (mark.kind === "code") return a && a === b ? [a, b] : null
+    if (mark.kind === "strong" ? least >= 2 : least % 2 === 1) return [mark.open.length, mark.close.length]
+    return null
+  }
+  return before.slice(-mark.open.length) === mark.open && after.slice(0, mark.close.length) === mark.close ? [mark.open.length, mark.close.length] : null
+}
+
+// _composeMarkdownClearPlan takes the marks off what the selection touches,
+// or off the marks a caret is in. Links, headings, lists and quotes stay,
+// as they do in HTML.
+function _composeMarkdownClearPlan(model) {
+  var collapsed = model.start === model.end
+  var edits = []
+  _composeMarkdownLines(model).forEach(function (line) {
+    var a = Math.max(0, Math.min(line.text.length, model.start - line.at))
+    var b = Math.max(a, Math.min(line.text.length, model.end - line.at))
+    _composeMarkdownSpans(line.text).forEach(function (span) {
+      if (collapsed ? !(span.open[1] <= a && a <= span.close[0]) : !(span.open[0] < b && a < span.close[1])) return
+      edits.push({ at: line.at + span.open[0], cut: span.open[1] - span.open[0], put: "" })
+      edits.push({ at: line.at + span.close[0], cut: span.close[1] - span.close[0], put: "" })
+    })
+  })
+  return edits.length ? { edits: edits } : null
+}
+
+// _composeMarkdownHeadingPlan makes the lines headings of a level, 2 or 3,
+// or with level 0 text again.
+function _composeMarkdownHeadingPlan(model, level) {
+  var put = level ? new Array(level + 1).join("#") + " " : ""
+  return {
+    edits: _composeMarkdownTargets(_composeMarkdownLines(model)).map(function (line) {
+      var lead = _composeMarkdownQuoteLead(line.text).length
+      var marker = _COMPOSE_MARKDOWN_HEADING.exec(line.text.slice(lead))
+      var cut = marker ? marker[0].length : 0
+      return line.text.substr(lead, cut) === put ? null : { at: line.at + lead, cut: cut, put: put }
+    }),
+  }
+}
+
+// _composeMarkdownListMarker reads the marker a line starts with, after its
+// quote: its kind ("bullet", "number" or "task", a bullet with a box), its
+// indent, and its whole length, box included.
+function _composeMarkdownListMarker(rest) {
+  var marker = _COMPOSE_MARKDOWN_NUMBER.exec(rest) || _COMPOSE_MARKDOWN_BULLET.exec(rest)
+  if (!marker) return null
+  var number = /\d/.test(marker[2])
+  var box = !number && /^\[[ xX]\](?:[ \t]+|$)/.exec(rest.slice(marker[0].length))
+  return { kind: box ? "task" : number ? "number" : "bullet", indent: marker[1], length: marker[0].length + (box ? box[0].length : 0) }
+}
+
+// _composeMarkdownListPlan makes the lines a list of a kind: "bullet",
+// "number", or "task", a checklist. With all of them that kind already, it
+// takes the list off. Numbers go on from an item just above at the same
+// depth.
+function _composeMarkdownListPlan(model, kind) {
+  var lines = _composeMarkdownLines(model)
+  var items = _composeMarkdownTargets(lines).map(function (line) {
+    var lead = _composeMarkdownQuoteLead(line.text)
+    var rest = line.text.slice(lead.length)
+    return { line: line, lead: lead, rest: rest, marker: _composeMarkdownListMarker(rest) }
+  })
+  var listed = items.every(function (item) { return item.marker && item.marker.kind === kind })
+  var counts = {}
+  if (lines[0].at > 0) {
+    var above = model.text.slice(0, lines[0].at - 1)
+    above = above.slice(above.lastIndexOf("\n") + 1)
+    var number = _COMPOSE_MARKDOWN_NUMBER.exec(above.slice(_composeMarkdownQuoteLead(above).length))
+    if (number) counts[number[1].length] = Number(number[2])
+  }
+  return {
+    edits: items.map(function (item) {
+      var marker = item.marker
+      var at = item.line.at + item.lead.length
+      if (listed) return { at: at, cut: marker.length, put: "" }
+      if (marker && marker.kind === kind) return null
+      var indent = marker ? marker.indent : /^[ \t]*/.exec(item.rest)[0]
+      var put = indent + (kind === "task" ? "- [ ] " : "- ")
+      if (kind === "number") {
+        counts[indent.length] = (counts[indent.length] || 0) + 1
+        put = indent + counts[indent.length] + ". "
+      }
+      return { at: at, cut: marker ? marker.length : indent.length, put: put }
+    }),
+  }
+}
+
+// _composeMarkdownListItem reads a list item's marker: how deep it is, and
+// how wide, which is how far an item nested under it goes in.
+function _composeMarkdownListItem(line) {
+  var marker = _COMPOSE_MARKDOWN_BULLET.exec(line) || _COMPOSE_MARKDOWN_NUMBER.exec(line)
+  if (!marker) return null
+  var least = /\d/.test(marker[2]) ? marker[2].length + 2 : 2
+  return { indent: marker[1].replace(/\t/g, "    ").length, indentText: marker[1], width: Math.max(least, marker[0].length - marker[1].length) }
+}
+
+// _composeMarkdownIndentPlan moves list items a level in, under the item
+// before them, or a level out. Other lines stay: indenting text would make
+// it code.
+function _composeMarkdownIndentPlan(model, deeper) {
+  var all = model.text.split("\n")
+  var lines = _composeMarkdownLines(model)
+  var first = model.text.slice(0, lines[0].at).split("\n").length - 1
+  return {
+    edits: lines.map(function (line, n) {
+      var item = _composeMarkdownListItem(line.text)
+      if (!item) return null
+      var target = null
+      for (var i = first + n - 1; i >= 0; i--) {
+        var other = _composeMarkdownListItem(all[i])
+        if (!other) {
+          // Text that isn't indented ends the list; empty and indented
+          // lines belong to its items.
+          if (all[i].trim() && !/^[ \t]/.test(all[i])) break
+          continue
+        }
+        if (deeper && other.indent === item.indent) {
+          target = other.indent + other.width
+          break
+        }
+        if (other.indent < item.indent) {
+          if (!deeper) target = other.indent
+          break
+        }
+      }
+      if (!deeper && target === null && item.indent > 0) target = 0
+      if (target === null || target === item.indent) return null
+      return { at: line.at, cut: item.indentText.length, put: new Array(target + 1).join(" ") }
+    }),
+  }
+}
+
+// _composeMarkdownQuotePlan quotes the lines, empty ones between them too,
+// so they stay one quote; or takes a level of quote off when all are quoted.
+function _composeMarkdownQuotePlan(model) {
+  var lines = _composeMarkdownLines(model)
+  var filled = lines.filter(function (line) { return line.text.trim() })
+  if (filled.length && filled.every(function (line) { return /^[ \t]{0,3}>/.test(line.text) })) {
+    return {
+      edits: lines.map(function (line) {
+        var mark = /^[ \t]{0,3}> ?/.exec(line.text)
+        return mark ? { at: line.at, cut: mark[0].length, put: "" } : null
+      }),
+    }
+  }
+  var first = filled.length ? lines.indexOf(filled[0]) : 0
+  var last = filled.length ? lines.indexOf(filled[filled.length - 1]) : 0
+  return {
+    edits: lines.slice(first, last + 1).map(function (line) {
+      return { at: line.at, cut: 0, put: line.text ? "> " : ">" }
+    }),
+  }
+}
+
+// _composeMarkdownFences finds the text's fenced code blocks: their opening
+// and closing lines, each with where it starts. An unclosed one runs to the
+// end of the text.
+function _composeMarkdownFences(text) {
+  var blocks = []
+  var open = null
+  var at = 0
+  text.split("\n").forEach(function (line) {
+    var fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (open) {
+      if (fence && fence[1].charAt(0) === open.mark.charAt(0) && fence[1].length >= open.mark.length && !fence[2].trim()) {
+        blocks.push({ open: open.line, close: { at: at, text: line } })
+        open = null
+      }
+    } else if (fence && !(fence[1].charAt(0) === "`" && fence[2].indexOf("`") >= 0)) {
+      open = { mark: fence[1], line: { at: at, text: line } }
+    }
+    at += line.length + 1
+  })
+  if (open) blocks.push({ open: open.line, close: null })
+  return blocks
+}
+
+// _composeMarkdownCodePlan makes code: a fenced block of the lines when the
+// selection spans several, or an empty block on an empty line, else code
+// within the line. In code already, it takes the code off.
+function _composeMarkdownCodePlan(model) {
+  var lines = _composeMarkdownLines(model)
+  var first = lines[0]
+  var last = lines[lines.length - 1]
+  var block = null
+  _composeMarkdownFences(model.text).forEach(function (fenced) {
+    if (first.at >= fenced.open.at && (!fenced.close || last.at <= fenced.close.at)) block = fenced
+  })
+  if (block) {
+    var open = block.open
+    var close = block.close
+    if (!close) return { edits: [{ at: open.at, cut: Math.min(open.text.length + 1, model.text.length - open.at), put: "" }] }
+    if (close.at === open.at + open.text.length + 1) return { edits: [{ at: open.at, cut: close.at + close.text.length - open.at, put: "" }] }
+    return { edits: [{ at: open.at, cut: open.text.length + 1, put: "" }, { at: close.at - 1, cut: close.text.length + 1, put: "" }] }
+  }
+  if (lines.length > 1) {
+    var end = last.at + last.text.length
+    var fence = _composeMarkdownFence(model.text.slice(first.at, end), 3)
+    return { edits: [{ at: first.at, cut: 0, put: fence + "\n" }, { at: end, cut: 0, put: "\n" + fence }] }
+  }
+  if (model.start === model.end && !first.text.trim()) {
+    return { edits: [{ at: first.at, cut: first.text.length, put: "```\n\n```" }], caret: first.at + 4 }
+  }
+  return _composeMarkdownMarkPlan(model, _COMPOSE_MARKDOWN_CODE)
+}
+
+// _composeMarkdownBlockPlan puts a block, a line or a table, in place of the
+// selection, with an empty line before it: "---" under text would make
+// that text a heading. A table needs one after it too, or the next line
+// would join it. caret is where the caret goes in the block; by default it
+// goes after it.
+function _composeMarkdownBlockPlan(model, block, caret, spaceAfter) {
+  var before = model.text.slice(0, model.start)
+  var after = model.text.slice(model.end)
+  var lead = !before || /\n\n$/.test(before) ? "" : /\n$/.test(before) ? "\n" : "\n\n"
+  var trail = /^\n\n/.test(after) || (!spaceAfter && /^\n/.test(after)) ? "" : /^\n/.test(after) ? "\n" : spaceAfter ? "\n\n" : "\n"
+  var put = lead + block + trail
+  var at = model.start + lead.length
+  return {
+    edits: [{ at: model.start, cut: model.end - model.start, put: put }],
+    caret: caret === undefined ? model.start + put.length + (!trail && after.charAt(0) === "\n" ? 1 : 0) : at + caret,
+  }
+}
+
+// _composeMarkdownTablePlan puts in an empty table of rows rows, the first
+// its header, and cols columns, with the caret in its first cell.
+function _composeMarkdownTablePlan(model, rows, cols) {
+  var row = "|" + new Array(cols + 1).join("   |")
+  var lines = [row, "|" + new Array(cols + 1).join("---|")]
+  for (var r = 1; r < rows; r++) lines.push(row)
+  return _composeMarkdownBlockPlan(model, lines.join("\n"), 2, true)
+}
+
+// _composeMarkdownLinkAt is the [text](address) link the selection is in,
+// on one line, with its text and address as written. An image isn't one.
+function _composeMarkdownLinkAt(model) {
+  var line = _composeMarkdownLineAt(model)
+  if (model.end > line.at + line.text.length) return null
+  var code = _composeMarkdownSpans(line.text).filter(function (span) { return span.kind === "code" })
+  var found = null
+  var match
+  _COMPOSE_MARKDOWN_LINK.lastIndex = 0
+  while ((match = _COMPOSE_MARKDOWN_LINK.exec(line.text))) {
+    var at = match.index
+    if (match[1] || code.some(function (span) { return span.open[0] <= at && at < span.close[1] })) continue
+    var start = line.at + at
+    var end = start + match[0].length
+    if (start <= model.start && model.end <= end) found = { start: start, end: end, label: match[2], address: match[3].replace(/^<|>$/g, "") }
+  }
+  return found
+}
+
+// _composeMarkdownLinkPlan writes the link the link dialog asked for, in
+// place of the selection or of the link it edits; removing a link keeps its
+// text. Text left as the dialog showed it keeps its own Markdown, and a
+// link that shows its own address is the address alone.
+function _composeMarkdownLinkPlan(model, link, shown, label, result) {
+  var from = link ? link.start : model.start
+  var to = link ? link.end : model.end
+  var put = ""
+  if (result.extra) {
+    if (!link) return null
+    put = link.label
+  } else {
+    var url = _normalizeLinkAddress(result[1])
+    if (!url) return null
+    var text = String(result[0] || "").trim()
+    var bare = url.replace(/^mailto:/i, "")
+    if (!text || text === url || text === bare) put = bare
+    else put = "[" + (text === shown ? label : _composeMarkdownText(text)) + "](" + _composeMarkdownURL(url) + ")"
+  }
+  return { edits: [{ at: from, cut: to - from, put: put }], caret: from + put.length }
+}
+
+// _composeMarkdownEnterPlan is what Enter does on a list item or a quoted
+// line: the next line starts with the same bullet, the next number, or an
+// empty task box, inside the same quote. On an empty item the marker goes,
+// which ends the list; on an empty quoted line, a level of quote goes.
+// Null elsewhere, in code, or with the caret in the marker, where Enter is
+// a plain line break.
+function _composeMarkdownEnterPlan(model) {
+  var line = _composeMarkdownLineAt(model)
+  if (model.end > line.at + line.text.length) return null
+  var inCode = _composeMarkdownFences(model.text).some(function (block) {
+    return line.at > block.open.at && (!block.close || line.at < block.close.at)
+  })
+  if (inCode) return null
+  var lead = _composeMarkdownQuoteLead(line.text)
+  var rest = line.text.slice(lead.length)
+  var number = _COMPOSE_MARKDOWN_NUMBER.exec(rest)
+  var marker = number || _COMPOSE_MARKDOWN_BULLET.exec(rest)
+  var task = marker && /^\[[ xX]\](?:[ \t]+|$)/.exec(rest.slice(marker[0].length))
+  var prefix = lead.length + (marker ? marker[0].length + (task ? task[0].length : 0) : 0)
+  if (!prefix || model.start - line.at < prefix) return null
+  if (!line.text.slice(prefix).trim()) {
+    var keep = marker ? lead : lead.replace(/>[ \t]?$/, "")
+    if (keep.indexOf(">") < 0) keep = ""
+    return { edits: [{ at: line.at, cut: line.text.length, put: keep }], caret: line.at + keep.length }
+  }
+  var next = ""
+  if (number) {
+    var delimiter = rest.charAt(number[1].length + number[2].length)
+    next = number[1] + (Number(number[2]) + 1) + delimiter + number[0].slice(number[1].length + number[2].length + 1)
+  } else if (marker) {
+    next = marker[0]
+  }
+  if (task) next += "[ ] "
+  var put = "\n" + lead + next
+  return { edits: [{ at: model.start, cut: model.end - model.start, put: put }], caret: model.start + put.length }
+}
+
+// _composeMarkdownActive says which toolbar buttons show as on: the marks
+// around the selection on the caret's line, and that line's list.
+function _composeMarkdownActive(model) {
+  var line = _composeMarkdownLineAt(model)
+  var a = model.start - line.at
+  var b = Math.min(model.end, line.at + line.text.length) - line.at
+  var spans = _composeMarkdownSpans(line.text)
+  var active = {}
+  Object.keys(_COMPOSE_MARKDOWN_MARKS).forEach(function (command) {
+    active[command] = !!_composeMarkdownEnclosing(spans, _COMPOSE_MARKDOWN_MARKS[command].kind, a, b)
+  })
+  var marker = _composeMarkdownListMarker(line.text.slice(_composeMarkdownQuoteLead(line.text).length))
+  active.insertUnorderedList = !!marker && marker.kind === "bullet"
+  active.insertOrderedList = !!marker && marker.kind === "number"
+  active.checklist = !!marker && marker.kind === "task"
+  active.link = !!_composeMarkdownLinkAt(model)
+  return active
+}
+
+// _composeMarkdownPlan is the change a toolbar command makes to the text,
+// as edits ({at, cut, put}) and maybe where the caret goes; null when it
+// changes nothing.
+function _composeMarkdownPlan(model, command, value) {
+  if (_COMPOSE_MARKDOWN_MARKS[command]) return _composeMarkdownMarkPlan(model, _COMPOSE_MARKDOWN_MARKS[command])
+  if (command === "removeFormat") return _composeMarkdownClearPlan(model)
+  if (command === "insertUnorderedList") return _composeMarkdownListPlan(model, "bullet")
+  if (command === "insertOrderedList") return _composeMarkdownListPlan(model, "number")
+  if (command === "checklist") return _composeMarkdownListPlan(model, "task")
+  if (command === "indent" || command === "outdent") return _composeMarkdownIndentPlan(model, command === "indent")
+  if (command === "formatBlock" && value === "blockquote") return _composeMarkdownQuotePlan(model)
+  if (command === "formatBlock" && value === "pre") return _composeMarkdownCodePlan(model)
+  if (command === "insertHorizontalRule") return _composeMarkdownBlockPlan(model, "---")
+  if (command === "heading") return _composeMarkdownHeadingPlan(model, value)
+  if (command === "table") return _composeMarkdownTablePlan(model, value[0], value[1])
+  return null
+}
+
+// _composeMarkdownApply turns a plan's edits into one change: the stretch
+// from..to of the text that becomes put, the new text, and the selection
+// in it. The selection keeps to its text: its start goes after what is put
+// where it starts, and its end before.
+function _composeMarkdownApply(model, plan) {
+  var edits = ((plan && plan.edits) || []).filter(Boolean).sort(function (x, y) { return x.at - y.at })
+  if (!edits.length) return null
+  var from = edits[0].at
+  var to = from
+  var put = ""
+  edits.forEach(function (edit) {
+    put += model.text.slice(to, edit.at) + edit.put
+    to = Math.max(to, edit.at + edit.cut)
+  })
+  function map(x, after) {
+    var shift = 0
+    for (var i = 0; i < edits.length; i++) {
+      var edit = edits[i]
+      if (x < edit.at) break
+      if (x === edit.at && !edit.cut) {
+        if (!after) break
+        shift += edit.put.length
+        continue
+      }
+      if (x === edit.at) return edit.at + shift + (after ? edit.put.length : 0)
+      if (x < edit.at + edit.cut) return edit.at + shift + edit.put.length
+      shift += edit.put.length - edit.cut
+    }
+    return x + shift
+  }
+  var start = plan.caret != null ? plan.caret : map(model.start, true)
+  var end = plan.caret != null || model.start === model.end ? start : Math.max(start, map(model.end, false))
+  return { from: from, to: to, put: put, text: model.text.slice(0, from) + put + model.text.slice(to), start: start, end: end }
+}
+
+// _composeTextPieces reads a text editor as _composeNodeText does, keeping
+// where each piece of the text comes from: a text node, a <br>, or the line
+// break a block adds. A place in the editor then has an offset in the text,
+// and an offset a place in the editor.
+function _composeTextPieces(node) {
+  var text = ""
+  var pieces = []
+  function lineBreak(at, offset) {
+    if (!text || text.charAt(text.length - 1) === "\n") return
+    pieces.push({ at: text.length, length: 1, node: at, offset: offset })
+    text += "\n"
+  }
+  for (var i = 0; i < node.childNodes.length; i++) {
+    var child = node.childNodes[i]
+    if (child.nodeType === Node.TEXT_NODE) {
+      if (!child.nodeValue) continue
+      pieces.push({ at: text.length, length: child.nodeValue.length, node: child, offset: 0, inText: true })
+      text += child.nodeValue.replace(/ /g, " ")
+      continue
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) continue
+    var tag = child.tagName
+    if (tag === "BR") {
+      pieces.push({ at: text.length, length: 1, node: node, offset: i })
+      text += "\n"
+      continue
+    }
+    if (/^(IMG|STYLE|SCRIPT|TEMPLATE|HEAD|TITLE|META|LINK)$/.test(tag)) continue
+    var inner = _composeTextPieces(child)
+    var block = _COMPOSE_TEXT_BLOCK.test(tag)
+    if (block) {
+      lineBreak(node, i)
+      // A block's own last line break is the one after it.
+      if (/[^\n]\n$/.test(inner.text)) {
+        inner.text = inner.text.slice(0, -1)
+        if (!--inner.pieces[inner.pieces.length - 1].length) inner.pieces.pop()
+      }
+    }
+    var base = text.length
+    inner.pieces.forEach(function (piece) {
+      piece.at += base
+      pieces.push(piece)
+    })
+    text += inner.text
+    if (block) lineBreak(child, child.childNodes.length)
+  }
+  return { root: node, text: text, pieces: pieces }
+}
+
+// _composeTextPoint is the place in the editor before the text's character
+// at, or after the last one.
+function _composeTextPoint(model, at) {
+  var pieces = model.pieces
+  var lo = 0
+  var hi = pieces.length - 1
+  var found = -1
+  while (lo <= hi) {
+    var mid = (lo + hi) >> 1
+    if (pieces[mid].at <= at) {
+      found = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  var piece = pieces[found]
+  if (piece && at < piece.at + piece.length) return { node: piece.node, offset: piece.inText ? at - piece.at : piece.offset }
+  // After the last character: the end of its text node, after its <br>, or
+  // the end of the editor.
+  if (piece && piece.inText) return { node: piece.node, offset: piece.length }
+  if (piece && piece.node.childNodes[piece.offset] && piece.node.childNodes[piece.offset].tagName === "BR") return { node: piece.node, offset: piece.offset + 1 }
+  return { node: model.root, offset: model.root.childNodes.length }
+}
+
+// _composeTextOffset is the offset in the text of a place in the editor.
+function _composeTextOffset(model, node, offset) {
+  var range = document.createRange()
+  range.setStart(node, offset)
+  var pieces = model.pieces
+  var lo = 0
+  var hi = pieces.length - 1
+  var found = -1
+  while (lo <= hi) {
+    var mid = (lo + hi) >> 1
+    if (range.comparePoint(pieces[mid].node, pieces[mid].offset) <= 0) {
+      found = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  var piece = pieces[found]
+  if (!piece) return 0
+  if (piece.inText && piece.node === node) return piece.at + Math.max(0, Math.min(offset, piece.length))
+  return range.comparePoint(piece.node, piece.offset) === 0 ? piece.at : piece.at + piece.length
+}
+
+// _composeMarkdownModel is the Markdown editor's text and selection, as
+// offsets in it; null when the editor holds markup the text can't be
+// mapped onto.
+function _composeMarkdownModel(editor) {
+  var model = _composeTextPieces(editor)
+  if (model.text !== _composeNodeText(editor)) return null
+  model.start = model.end = model.text.length
+  var selection = window.getSelection && window.getSelection()
+  var range = selection && selection.rangeCount ? selection.getRangeAt(0) : null
+  if (range && editor.contains(range.startContainer) && editor.contains(range.endContainer)) {
+    model.start = _composeTextOffset(model, range.startContainer, range.startOffset)
+    model.end = Math.max(model.start, _composeTextOffset(model, range.endContainer, range.endOffset))
+  }
+  return model
+}
+
+function _composeSelectText(model, start, end) {
+  var from = _composeTextPoint(model, start)
+  var to = _composeTextPoint(model, end)
+  var range = document.createRange()
+  range.setStart(from.node, from.offset)
+  range.setEnd(to.node, to.offset)
+  var selection = window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
+// _composeMarkdownReplace types a change into the editor, only the part
+// that differs, so the rest of the text and undo stay as they were, and
+// selects the change's selection.
+function _composeMarkdownReplace(editor, model, change) {
+  if (!change) return
+  var old = model.text.slice(change.from, change.to)
+  var put = change.put
+  var head = 0
+  while (head < old.length && head < put.length && old.charAt(head) === put.charAt(head)) head++
+  var tail = 0
+  while (tail < old.length - head && tail < put.length - head && old.charAt(old.length - 1 - tail) === put.charAt(put.length - 1 - tail)) tail++
+  // Never between the halves of an emoji.
+  if (head && /[\ud800-\udbff]/.test(old.charAt(head - 1))) head--
+  if (tail && /[\udc00-\udfff]/.test(old.charAt(old.length - tail))) tail--
+  if (head + tail < old.length || head + tail < put.length) {
+    _composeSelectText(model, change.from + head, change.to - tail)
+    var typed = put.slice(head, put.length - tail)
+    if (typed) _composeTypeText(typed)
+    else document.execCommand("delete", false)
+  }
+  _composeSelectText(_composeTextPieces(editor), change.start, change.end)
+}
+
+// _composeTypeText types text into a text editor at the selection, its line
+// breaks as line breaks. Typed as part of the text, Chrome takes each for a
+// new paragraph and splits the block it is in into copies, the signature's
+// included, which then reads as several signatures.
+function _composeTypeText(text) {
+  text = String(text).replace(/\r\n?/g, "\n")
+  var lines = text.split("\n")
+  if (lines.length > 1 && !document.queryCommandSupported("insertLineBreak")) {
+    document.execCommand("insertText", false, text)
+    return
+  }
+  lines.forEach(function (line, i) {
+    if (i) document.execCommand("insertLineBreak", false)
+    if (line) document.execCommand("insertText", false, line)
+  })
+}
+
+// _composeMarkdownRun makes a toolbar command's change to the Markdown
+// editor's text.
+function _composeMarkdownRun(editor, command, value) {
+  var model = _composeMarkdownModel(editor)
+  if (!model) return
+  _composeMarkdownReplace(editor, model, _composeMarkdownApply(model, _composeMarkdownPlan(model, command, value)))
+}
+
+// _composeMarkdownKey handles Enter and Tab in the Markdown editor: Enter
+// goes on with a list or quote, and Tab and Shift+Tab move list items a
+// level in or out. Elsewhere Enter is a line break and Tab leaves the
+// editor; Shift+Enter is always a line break, to write on in the same item.
+// It says whether it took the key.
+function _composeMarkdownKey(editor, event) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return false
+  if (event.key !== "Tab" && (event.key !== "Enter" || event.shiftKey)) return false
+  var model = _composeMarkdownModel(editor)
+  if (!model) return false
+  if (event.key === "Tab") {
+    if (!_composeMarkdownLines(model).some(function (line) { return _composeMarkdownListItem(line.text) })) return false
+    event.preventDefault()
+    composeExec(editor, event.shiftKey ? "outdent" : "indent")
+    return true
+  }
+  var plan = _composeMarkdownEnterPlan(model)
+  if (!plan) return false
+  event.preventDefault()
+  _composeMarkdownReplace(editor, model, _composeMarkdownApply(model, plan))
+  updateComposeToolbar(editor)
+  return true
+}
+
+// A checklist item, in HTML, is a list item that starts with a box, ☐ or
+// ☑: the characters Markdown's tasks are sent as, which every mail app
+// shows. It has no bullet, as sent (_syncComposeChecklist), and a click on
+// its box ticks it.
+var COMPOSE_CHECKLIST_EMPTY = "☐"
+var COMPOSE_CHECKLIST_TICKED = "☑"
+
+// _composeChecklistBox is where a list item's box is, when the item starts
+// with one: the text node, the offset in it, and the box.
+function _composeChecklistBox(li) {
+  var walker = document.createTreeWalker(li, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) {
+    var node = walker.currentNode
+    if (node.parentNode.closest("li") !== li) return null
+    var offset = node.nodeValue.search(/[^\s ]/)
+    if (offset < 0) continue
+    var box = node.nodeValue.charAt(offset)
+    return box === COMPOSE_CHECKLIST_EMPTY || box === COMPOSE_CHECKLIST_TICKED ? { node: node, offset: offset, box: box } : null
+  }
+  return null
+}
+
+// _syncComposeChecklist hides each checklist item's bullet, and shows it
+// again on an item whose box was taken off.
+function _syncComposeChecklist(editor) {
+  editor.querySelectorAll("li").forEach(function (li) {
+    if (_composeChecklistBox(li)) {
+      if (li.style.listStyleType !== "none") li.style.listStyleType = "none"
+      if (!li.hasAttribute("data-compose-checklist")) li.setAttribute("data-compose-checklist", "")
+    } else if (li.hasAttribute("data-compose-checklist")) {
+      li.style.listStyleType = ""
+      if (!li.getAttribute("style")) li.removeAttribute("style")
+      li.removeAttribute("data-compose-checklist")
+    }
+  })
+}
+
+// _composeChecklistAtSelection is the checklist item the caret is in.
+function _composeChecklistAtSelection(editor) {
+  var selection = window.getSelection && window.getSelection()
+  var anchor = selection && selection.rangeCount ? selection.anchorNode : null
+  var el = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor : anchor.parentElement)
+  var li = el && el.closest ? el.closest("li") : null
+  return li && editor.contains(li) && _composeChecklistBox(li) ? li : null
+}
+
+// _composeSelectedItems is the list items the selection is in or runs
+// through, leaving out an item around a nested list the selection is in.
+function _composeSelectedItems(editor) {
+  var selection = window.getSelection && window.getSelection()
+  if (!selection || !selection.rangeCount) return []
+  var range = selection.getRangeAt(0)
+  if (!editor.contains(range.commonAncestorContainer)) return []
+  return Array.prototype.filter.call(editor.querySelectorAll("li"), function (li) {
+    if (!range.intersectsNode(li)) return false
+    return !Array.prototype.some.call(li.querySelectorAll("li"), function (inner) {
+      return inner.contains(range.startContainer) && inner.contains(range.endContainer)
+    })
+  })
+}
+
+// _composeSetChecklistBox puts a box at the start of a list item, swaps the
+// one there, or with box "" takes it off with its space. It goes through
+// the editor, so undo takes it back.
+function _composeSetChecklistBox(li, box) {
+  var found = _composeChecklistBox(li)
+  var range = document.createRange()
+  if (found) {
+    var end = found.offset + 1
+    if (!box && /[  ]/.test(found.node.nodeValue.charAt(end))) end++
+    range.setStart(found.node, found.offset)
+    range.setEnd(found.node, end)
+  } else if (box) {
+    range.setStart(li, 0)
+    range.collapse(true)
+    box += " "
+  } else {
+    return
+  }
+  var selection = window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+  if (box) document.execCommand("insertText", false, box)
+  else document.execCommand("delete", false)
+}
+
+function _composeSelectRange(range) {
+  if (!range) return
+  var selection = window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
+// _composeHTMLChecklist makes the selected lines a checklist, turning a
+// numbered list or plain lines into a bulleted list first; with all of them
+// checklist items already, it makes them plain lines again.
+function _composeHTMLChecklist(editor) {
+  var selection = window.getSelection()
+  var saved = selection && selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null
+  var items = _composeSelectedItems(editor)
+  if (items.length && items.every(_composeChecklistBox)) {
+    var ordered = items[0].parentNode.tagName === "OL"
+    items.forEach(function (li) { _composeSetChecklistBox(li, "") })
+    _composeSelectRange(saved)
+    document.execCommand(ordered ? "insertOrderedList" : "insertUnorderedList")
+    return
+  }
+  if (!items.length || items.some(function (li) { return li.parentNode.tagName !== "UL" })) {
+    document.execCommand("insertUnorderedList")
+    saved = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : saved
+    items = _composeSelectedItems(editor)
+  }
+  items.forEach(function (li) {
+    if (!_composeChecklistBox(li)) _composeSetChecklistBox(li, COMPOSE_CHECKLIST_EMPTY)
+  })
+  _composeSelectRange(saved)
+}
+
+// _composeChecklistEnter goes on with a checklist in HTML: Enter on an item
+// starts the next one with an empty box, and on an empty item takes its box
+// off and ends the list, as Enter on an empty item of any list does. With
+// the caret before the box, Enter is left to the editor. It says whether it
+// took the key.
+function _composeChecklistEnter(editor, event) {
+  if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return false
+  var selection = window.getSelection && window.getSelection()
+  if (!selection || !selection.rangeCount || !selection.isCollapsed) return false
+  var li = _composeChecklistAtSelection(editor)
+  var box = li && _composeChecklistBox(li)
+  if (!box || selection.getRangeAt(0).comparePoint(box.node, box.offset + 1) > 0) return false
+  event.preventDefault()
+  var own = li.cloneNode(true)
+  own.querySelectorAll("ul, ol").forEach(function (list) { list.remove() })
+  if (!own.textContent.replace(/[☐☑]/, "").trim() && !own.querySelector("img")) {
+    _composeSetChecklistBox(li, "")
+    document.execCommand("insertParagraph", false)
+  } else {
+    document.execCommand("insertParagraph", false)
+    document.execCommand("insertText", false, COMPOSE_CHECKLIST_EMPTY + " ")
+  }
+  return true
+}
+
+// _composeChecklistBoxAt is the checklist box under the pointer in an HTML
+// editor, with the range of its character, or null.
+function _composeChecklistBoxAt(event) {
+  var editor = event.target && event.target.closest ? event.target.closest("[data-compose-editor]") : null
+  if (!editor || composeWritesText(_composeFormFrom(editor))) return null
+  var li = event.target.closest("li")
+  var box = li && editor.contains(li) ? _composeChecklistBox(li) : null
+  if (!box) return null
+  var range = document.createRange()
+  range.setStart(box.node, box.offset)
+  range.setEnd(box.node, box.offset + 1)
+  var rect = range.getBoundingClientRect()
+  if (event.clientX < rect.left - 2 || event.clientX > rect.right + 2 || event.clientY < rect.top - 2 || event.clientY > rect.bottom + 2) return null
+  box.editor = editor
+  box.range = range
+  return box
+}
+
+// A click on a checklist item's box ticks it, or unticks it.
+document.addEventListener("click", function (event) {
+  var box = _composeChecklistBoxAt(event)
+  if (!box) return
+  _composeSelectRange(box.range)
+  document.execCommand("insertText", false, box.box === COMPOSE_CHECKLIST_EMPTY ? COMPOSE_CHECKLIST_TICKED : COMPOSE_CHECKLIST_EMPTY)
+})
+
+// Over a box, the pointer is a hand, as a click there ticks it; the box is
+// a character in the text, so the editor shows it (input.css).
+var _composeChecklistHover = null
+document.addEventListener("mousemove", function (event) {
+  var box = _composeChecklistBoxAt(event)
+  var editor = box ? box.editor : null
+  if (editor === _composeChecklistHover) return
+  if (_composeChecklistHover) _composeChecklistHover.removeAttribute("data-compose-over-box")
+  if (editor) editor.setAttribute("data-compose-over-box", "")
+  _composeChecklistHover = editor
+})
 
 function composeExec(el, command, value) {
   var editor = _composeEditorFrom(el)
   if (!editor) return
   editor.focus()
   _restoreComposeSelection(editor)
-  document.execCommand(command, false, value || null)
+  if (composeFormat(_composeFormFrom(editor)) === "markdown" && command !== "undo" && command !== "redo") {
+    _composeMarkdownRun(editor, command, value)
+  } else if (command === "checklist") {
+    _composeHTMLChecklist(editor)
+  } else {
+    document.execCommand(command, false, value || null)
+  }
   syncComposeEditor(editor)
   updateComposeToolbar(editor)
 }
@@ -20869,7 +22941,11 @@ function composeSetTextSize(el, size) {
   var state = _composeEditorSelection(el)
   if (!state) return
   var editor = state.editor
-  if (size === "h2" || size === "h3") {
+  if (composeFormat(_composeFormFrom(editor)) === "markdown") {
+    // Markdown has headings, but no sizes.
+    var level = { h2: 2, h3: 3, normal: 0 }[size]
+    if (level !== undefined) _composeMarkdownRun(editor, "heading", level)
+  } else if (size === "h2" || size === "h3") {
     document.execCommand("formatBlock", false, size)
   } else if (COMPOSE_FONT_SIZES[size]) {
     document.execCommand("fontSize", false, COMPOSE_FONT_SIZES[size])
@@ -20954,6 +23030,10 @@ function composeCreateLink(el) {
   editor.focus()
   _restoreComposeSelection(editor)
   _saveComposeSelection(editor)
+  if (composeFormat(_composeFormFrom(editor)) === "markdown") {
+    _composeMarkdownLink(editor)
+    return
+  }
   var link = _composeLinkAtSelection(editor)
   var selection = window.getSelection()
   var selected = !link && selection && selection.rangeCount ? selection.toString() : ""
@@ -20996,15 +23076,55 @@ function composeCreateLink(el) {
   })
 }
 
+// _composeMarkdownLink is the link dialog in Markdown: it writes
+// [text](address), or edits or removes the link the caret is in.
+function _composeMarkdownLink(editor) {
+  var model = _composeMarkdownModel(editor)
+  if (!model) return
+  var link = _composeMarkdownLinkAt(model)
+  var label = link ? link.label : model.text.slice(model.start, model.end).replace(/\s*\n\s*/g, " ")
+  var shown = link ? label.replace(/\\([!-\/:-@\[-`{-~])/g, "$1") : label
+  var address = link ? link.address.replace(/%20/g, " ").replace(/%28/g, "(").replace(/%29/g, ")").replace(/^mailto:/i, "") : ""
+  window.goferPrompt({
+    title: goferT(link ? "js.compose.link.edit_title" : "js.compose.link.title"),
+    confirmLabel: goferT(link ? "js.compose.link.save" : "js.compose.link.confirm"),
+    fields: [
+      { label: goferT("js.compose.link.text_label"), value: shown },
+      { label: goferT("js.compose.link.label"), value: address, placeholder: goferT("js.compose.link.placeholder") },
+    ],
+    focus: shown ? 1 : 0,
+    extraLabel: link ? goferT("js.compose.link.remove") : "",
+  }).then(function (result) {
+    editor.focus()
+    _restoreComposeSelection(editor)
+    if (!result) return
+    // The dialog's answer goes where the link or selection was, as long as
+    // the text is still what the dialog was opened on.
+    var now = _composeMarkdownModel(editor)
+    if (!now || now.text !== model.text) return
+    _composeMarkdownReplace(editor, now, _composeMarkdownApply(now, _composeMarkdownLinkPlan(model, link, shown, label, result)))
+    syncComposeEditor(editor)
+    _markComposeDirty(_composeFormFrom(editor))
+    updateComposeToolbar(editor)
+  })
+}
+
 function updateComposeToolbar(editor) {
   var form = _composeFormFrom(editor)
   if (!form) return
   _saveComposeSelection(editor)
+  // Markdown's buttons show the marks and list the caret is in.
+  var markdown = composeFormat(form) === "markdown" ? _composeMarkdownModel(editor) : null
+  var markdownActive = markdown ? _composeMarkdownActive(markdown) : null
+  // A checklist is a bulleted list to the browser; only Checklist shows on.
+  var checklist = !markdownActive && !composeWritesText(form) && !!_composeChecklistAtSelection(editor)
   var buttons = form.querySelectorAll("[data-compose-command]")
   for (var i = 0; i < buttons.length; i++) {
     var command = buttons[i].dataset.composeCommand
     var active = false
-    try { active = document.queryCommandState(command) } catch (e) {}
+    if (markdownActive) active = !!markdownActive[command]
+    else if (command === "checklist") active = checklist
+    else if (!(checklist && command === "insertUnorderedList")) try { active = document.queryCommandState(command) } catch (e) {}
     buttons[i].classList.toggle("bg-accent", active)
     buttons[i].classList.toggle("text-foreground", active)
   }
@@ -21014,7 +23134,7 @@ function updateComposeToolbar(editor) {
     else if (document.queryCommandState("justifyRight")) align = "right"
   } catch (e) {}
   // The link button and its ⋯ menu copy say Edit link on a link.
-  var onLink = !!_composeLinkAtSelection(editor)
+  var onLink = markdownActive ? markdownActive.link : !!_composeLinkAtSelection(editor)
   form.querySelectorAll("[data-compose-link-insert]").forEach(function (el) { el.hidden = onLink })
   form.querySelectorAll("[data-compose-link-edit]").forEach(function (el) { el.hidden = !onLink })
   form.querySelectorAll("[data-compose-link-button]").forEach(function (button) {
@@ -21026,6 +23146,46 @@ function updateComposeToolbar(editor) {
     alignIcons[a].classList.toggle("hidden", !current)
     alignIcons[a].classList.toggle("contents", current)
   }
+}
+
+// _composePastedLink is the address a paste is, when it is one web or mail
+// address and nothing else, or "".
+function _composePastedLink(text) {
+  var value = String(text || "").trim()
+  if (!value || /\s/.test(value)) return ""
+  if (!/^(https?:\/\/|mailto:)/i.test(value) && !/^www\.[^.]+\./i.test(value) && !/^[^@]+@[^@]+\.[^@.]+$/.test(value)) return ""
+  return _normalizeLinkAddress(value)
+}
+
+// _composePasteLink makes the selected text a link to an address pasted
+// over it, as other editors do, rather than putting the address in its
+// place; pasted over a link's text in Markdown, it changes that link's
+// address. It says whether it did: with nothing selected, an address
+// selected, lines selected in Markdown, or in plain text, the paste goes
+// in as usual.
+function _composePasteLink(editor, url) {
+  var selection = window.getSelection && window.getSelection()
+  if (!selection || !selection.rangeCount || selection.isCollapsed) return false
+  var selected = selection.toString()
+  if (!selected.trim() || _composePastedLink(selected)) return false
+  var format = composeFormat(_composeFormFrom(editor))
+  if (format === "html") {
+    document.execCommand("createLink", false, url)
+    selection.collapseToEnd()
+    return true
+  }
+  if (format !== "markdown") return false
+  var model = _composeMarkdownModel(editor)
+  var text = model ? model.text.slice(model.start, model.end) : ""
+  if (!text.trim() || text.indexOf("\n") >= 0) return false
+  // The link goes around the text, not the spaces beside it.
+  model.start += text.length - text.replace(/^\s+/, "").length
+  model.end -= text.length - text.replace(/\s+$/, "").length
+  var link = _composeMarkdownLinkAt(model)
+  var label = link ? link.label : model.text.slice(model.start, model.end)
+  var shown = link ? label.replace(/\\([!-\/:-@\[-`{-~])/g, "$1") : label
+  _composeMarkdownReplace(editor, model, _composeMarkdownApply(model, _composeMarkdownLinkPlan(model, link, shown, label, [shown, url])))
+  return true
 }
 
 function handleComposePaste(event) {
@@ -21042,8 +23202,15 @@ function handleComposePaste(event) {
   event.preventDefault()
   var html = clipboard.getData("text/html")
   var text = clipboard.getData("text/plain")
-  if (composeFormat(_composeFormFrom(editor)) === "plain") {
-    document.execCommand("insertText", false, text || _composeHTMLText(html))
+  var pastedLink = _composePastedLink(text)
+  if (pastedLink && _composePasteLink(editor, pastedLink)) {
+    syncComposeEditor(editor)
+    updateComposeToolbar(editor)
+    return
+  }
+  if (composeWritesText(_composeFormFrom(editor))) {
+    var markdown = composeFormat(_composeFormFrom(editor)) === "markdown"
+    _composeTypeText(text || (markdown ? _composeHTMLMarkdown(html) : _composeHTMLText(html)))
   } else {
     document.execCommand("insertHTML", false, html ? _sanitizeComposeHTML(html) : _composePlainToHTML(text))
   }
@@ -21065,8 +23232,10 @@ document.addEventListener("keydown", function (event) {
       return
     }
   }
+  if (editor && composeFormat(form) === "markdown" && _composeMarkdownKey(editor, event)) return
+  if (editor && !composeWritesText(form) && _composeChecklistEnter(editor, event)) return
   // Tab and Shift+Tab nest list items; elsewhere Tab still leaves the editor.
-  if (editor && event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && composeFormat(form) !== "plain") {
+  if (editor && event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && !composeWritesText(form)) {
     var tabSelection = window.getSelection && window.getSelection()
     var anchor = tabSelection && tabSelection.anchorNode
     var item = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor : anchor.parentElement)
@@ -21087,7 +23256,7 @@ document.addEventListener("keydown", function (event) {
   var key = event.key.toLowerCase()
   if (composeFormat(form) === "plain") {
     // Plain text has no formatting; the keys do nothing rather than the
-    // browser's own action.
+    // browser's own action. Markdown's write their marks, as its buttons do.
     if (key === "b" || key === "i" || key === "u" || key === "k") event.preventDefault()
     return
   }
@@ -21287,7 +23456,7 @@ function updateComposeSendState(form) {
   // Switching format while an image uploads would lose it.
   var formatToggle = form.querySelector("[data-compose-format-toggle]")
   if (formatToggle) {
-    formatToggle.disabled = disabled
+    formatToggle.disabled = disabled || form.dataset.composeFormatSwitching === "true"
     syncToolbarTabStop(formatToggle.closest("[data-toolbar-arrows]"))
   }
   var root = _composeRootForForm(form)
@@ -21884,6 +24053,13 @@ function insertComposeInlineImage(form, att) {
   if (!editor) return
   editor.focus()
   _restoreComposeSelection(editor)
+  if (composeFormat(form) === "markdown") {
+    var cid = att.content_id || composeInlineContentID(att)
+    _composeRememberMarkdownImage({ id: att.id || "", existing: !!att.existing, content_id: cid, filename: att.filename || "image", content_type: att.content_type || "image/png", size: Number(att.size || 0), preview_url: att.preview_url || "" })
+    document.execCommand("insertText", false, _composeMarkdownImageRef(att.filename || goferT("js.compose.image.inline"), cid))
+    syncComposeEditor(editor)
+    return
+  }
 
   var img = document.createElement("img")
   img.src = att.preview_url
@@ -22186,7 +24362,7 @@ function syncComposeLinkToolbar() {
   var node = selection && selection.rangeCount ? selection.anchorNode : null
   var el = node && (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)
   var editor = el && el.closest ? el.closest("[data-compose-editor]") : null
-  var link = editor && composeFormat(_composeFormFrom(editor)) !== "plain" ? _composeLinkAtSelection(editor) : null
+  var link = editor && !composeWritesText(_composeFormFrom(editor)) ? _composeLinkAtSelection(editor) : null
   if (link) {
     if (link !== _selectedComposeLink) selectComposeLink(link)
     else positionComposeLinkToolbar()
@@ -22239,6 +24415,12 @@ function composeInsertTable(el, rows, cols) {
   if (!editor) return
   editor.focus()
   _restoreComposeSelection(editor)
+  if (composeFormat(_composeFormFrom(editor)) === "markdown") {
+    _composeMarkdownRun(editor, "table", [rows, cols])
+    syncComposeEditor(editor)
+    updateComposeToolbar(editor)
+    return
+  }
   var cell = '<td style="' + COMPOSE_TABLE_CELL_STYLE + '"><br></td>'
   var row = "<tr>" + new Array(cols + 1).join(cell) + "</tr>"
   // A line after the table, to go on writing below it. The table sits in a
@@ -22389,7 +24571,7 @@ function syncComposeTableToolbar() {
   var node = selection && selection.rangeCount ? selection.anchorNode : null
   var el = node && (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)
   var editor = el && el.closest ? el.closest("[data-compose-editor]") : null
-  var plain = !editor || composeFormat(_composeFormFrom(editor)) === "plain"
+  var plain = !editor || composeWritesText(_composeFormFrom(editor))
   // On a link in a cell, the link's bar shows instead.
   var cell = !plain && !_composeLinkAtSelection(editor) ? _composeCellAtSelection(editor) : null
   if (!cell) {
@@ -22666,12 +24848,8 @@ function showComposeAttachmentActions(item) {
     convertComposeAttachmentToInline(item)
   }
   menu.appendChild(convert)
-  document.body.appendChild(menu)
   _composeAttachmentMenu = menu
-  var rect = item.getBoundingClientRect()
-  menu.style.top = Math.min(window.innerHeight - menu.offsetHeight - 8, rect.bottom + 6) + "px"
-  menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8)) + "px"
-  setTimeout(function () { document.addEventListener("mousedown", closeComposeAttachmentActions, { once: true }) }, 0)
+  _openComposeMenu(menu, item, closeComposeAttachmentActions)
 }
 
 function convertComposeAttachmentToInline(item) {
@@ -22828,6 +25006,12 @@ function readComposeAttachments(form) {
 }
 
 function readComposeInlineImages(form) {
+  // Markdown sends the uploaded images its image lines name.
+  if (composeFormat(form) === "markdown") {
+    return _composeMarkdownCIDs(_composePlainBody(form.querySelector("[data-compose-editor]"))).map(function (cid) {
+      return _composeMarkdownImages[cid]
+    }).filter(Boolean)
+  }
   var imgs = form ? form.querySelectorAll("[data-compose-editor] img[data-compose-inline-image]") : []
   var inlineImages = []
   var seen = {}
@@ -22870,6 +25054,11 @@ function syncComposeInlineImageInputs(form) {
   }
 }
 
+function _composeDraftHasMarkdownImages(draft) {
+  var cids = _composeMarkdownCIDs(draft.body || "")
+  return (draft.inline_images || []).some(function (att) { return cids.indexOf(att.content_id) >= 0 })
+}
+
 function _composeValsFromDraft(draft) {
   var oneTime = draft.one_time_from || null
   return {
@@ -22886,8 +25075,11 @@ function _composeValsFromDraft(draft) {
     subject: draft.subject || "",
     body: draft.body || "",
     html_body: draft.html_body || "",
-    // A draft keeps its format: one saved with text alone reopens as plain text.
-    compose_format: String(draft.html_body || "").trim() ? "html" : (String(draft.body || "").trim() ? "plain" : ""),
+    // A draft keeps its format: one written in Markdown reopens in it (the
+    // server knows it by its HTML, the one its text makes), one with HTML in
+    // HTML, and one saved with text alone as text (composeDefaultTextFormat),
+    // or as Markdown when its text names its inline images, which sends them.
+    compose_format: draft.compose_format === "markdown" ? "markdown" : String(draft.html_body || "").trim() ? "html" : (String(draft.body || "").trim() ? (_composeDraftHasMarkdownImages(draft) ? "markdown" : composeDefaultTextFormat()) : ""),
     compose_mode: draft.compose_mode || "new",
     in_reply_to: draft.in_reply_to || "",
     references: draft.references || "",
@@ -23664,6 +25856,30 @@ function composeReplyPlain(source) {
   return "\n\n" + header + "\n" + quotedBody
 }
 
+// composeMarkdownQuoteText writes quoted text as Markdown that shows it as
+// it was written: its marks are escaped, an indent stays an indent instead
+// of making code, and the > of the quotes it has of its own stays, so they
+// show nested as in HTML. A reply's own text, written around it, is
+// Markdown as usual.
+function composeMarkdownQuoteText(text) {
+  return String(text || "").replace(/\r\n?/g, "\n").split("\n").map(function (line) {
+    var quotes = /^(?:[ \t]{0,3}>[ \t]?)*/.exec(line)[0]
+    var rest = line.slice(quotes.length)
+    var indent = /^[ \t]*/.exec(rest)[0]
+    var spaces = new Array(indent.replace(/\t/g, "    ").length + 1).join(" ")
+    return quotes + spaces + _composeMarkdownText(rest.slice(indent.length), true)
+  }).join("\n")
+}
+
+// composeReplyMarkdown is a Markdown reply's quote: the plain text quote,
+// written to show as written.
+function composeReplyMarkdown(source) {
+  var fromLine = composeAddress(source.from_name, source.from_email)
+  var header = composeQuoteAttribution(source, fromLine)
+  var quotedBody = composeMarkdownQuoteText(composeSourcePlainBody(source)).split("\n").map(function (line) { return "> " + line }).join("\n")
+  return "\n\n" + composeMarkdownQuoteText(header) + "\n" + quotedBody
+}
+
 // composeSourceRemoteAllowed says whether the reader loaded the quoted
 // message's remote content: always for it or its sender, or just now in the
 // reading pane.
@@ -23756,6 +25972,13 @@ function composeForwardPlain(source) {
   return "\n\n" + composeForwardLines(source, fromLine).join("\n") + "\n\n" + composeSourcePlainBody(source)
 }
 
+// composeForwardMarkdown is a Markdown forward's text: the plain text one,
+// written to show as written.
+function composeForwardMarkdown(source) {
+  var fromLine = composeAddress(source.from_name, source.from_email)
+  return "\n\n" + composeMarkdownQuoteText(composeForwardLines(source, fromLine).join("\n")) + "\n\n" + composeMarkdownQuoteText(composeSourcePlainBody(source))
+}
+
 // composeSourcePlainBody is the quoted message's text, made from its HTML
 // when it came without a text part.
 function composeSourcePlainBody(source) {
@@ -23799,7 +26022,7 @@ function composeValuesFromSource(source, mode) {
     body: "",
     html_body: "",
     // Plain text messages get plain text replies and forwards.
-    compose_format: composeDefaultFormat() === "plain" || (!String(source.html_body || "").trim() && String(source.body || "").trim()) ? "plain" : "html",
+    compose_format: !String(source.html_body || "").trim() && String(source.body || "").trim() ? "plain" : composeDefaultFormat(),
     compose_mode: mode === "forward" ? "forward" : "reply",
     in_reply_to: "",
     references: "",
@@ -23814,14 +26037,15 @@ function composeValuesFromSource(source, mode) {
     vals.to = mode === "reply-all" ? composeDedupeAddresses([replyTo, source.to || ""], exclude) : composeDedupeAddresses([replyTo], exclude)
     vals.cc = mode === "reply-all" ? composeDedupeAddresses([source.cc || ""], exclude) : ""
     vals.subject = /^(Re:|(回复|答复)[:：])/i.test(source.subject || "") ? source.subject : "Re: " + (source.subject || "")
-    vals.body = composeReplyPlain(source)
+    // A Markdown reply's quote is Markdown that shows as written.
+    vals.body = vals.compose_format === "markdown" ? composeReplyMarkdown(source) : composeReplyPlain(source)
     vals.html_body = composeReplyHTML(source)
     vals.in_reply_to = composeNormalizeMessageID(source.message_id)
     vals.references = composeReferencesForReply(source)
     vals._ccVisible = !!vals.cc
   } else {
     vals.subject = /^((Fwd?|RV):|转发[:：])/i.test(source.subject || "") ? source.subject : "Fwd: " + (source.subject || "")
-    vals.body = composeForwardPlain(source)
+    vals.body = vals.compose_format === "markdown" ? composeForwardMarkdown(source) : composeForwardPlain(source)
     vals.html_body = composeForwardHTML(source)
     vals.attachments = source.attachments || []
   }
@@ -24469,10 +26693,16 @@ function showMailActionSkippedToast(action, totals) {
 // missingFolderFromResponse reads which account, and which of its folder
 // roles, held a mail action back: the server names them as "<account> <role>",
 // or "<account> <role> shared" when the mail is in a shared mailbox without
-// that folder.
+// that folder, followed by the mailbox's address when a folder there can be
+// chosen for the role.
 function missingFolderFromResponse(response) {
   var value = response && response.headers ? response.headers.get("X-Gofer-Missing-Folder") || "" : ""
-  var parts = value.split(" ")
+  return parseMissingFolder(value)
+}
+
+function parseMissingFolder(value) {
+  var parts = String(value || "").split(" ")
+  if (parts.length === 4 && parts[0] && parts[1] && parts[2] === "shared" && parts[3]) return { account: parts[0], role: parts[1], shared: true, mailbox: parts[3] }
   if (parts.length === 3 && parts[0] && parts[1] && parts[2] === "shared") return { account: parts[0], role: parts[1], shared: true }
   return parts.length === 2 && parts[0] && parts[1] ? { account: parts[0], role: parts[1] } : null
 }
@@ -24482,14 +26712,22 @@ var MISSING_FOLDER_ROLES = { sent: true, drafts: true, trash: true, junk: true, 
 // showMissingFolderToast says an account has no folder for a role and offers
 // to choose one. extra adds to the toast, such as a way around it.
 function showMissingFolderToast(missing, title, extra) {
+  // The unified Spam's id names the role Gofer calls junk. Any other role
+  // without a sentence of its own is not named: its id means nothing to
+  // people.
+  if (missing.role === "spam") missing.role = "junk"
   var known = MISSING_FOLDER_ROLES[missing.role]
   if (missing.shared) {
-    // A shared mailbox's folders are the server's to make, and none of the
-    // account's own is used instead, so there is no folder to choose.
+    // None of the account's own folders is used instead. Where the server
+    // names the mailbox, one of its folders can be chosen for the role.
     var sharedToast = {
       id: "mail-missing-folder", title: title,
-      description: known ? goferT("js.mail.missing_folder.shared_" + missing.role) : goferT("js.mail.missing_folder.shared_other", { role: missing.role }),
+      description: known ? goferT("js.mail.missing_folder.shared_" + missing.role) : goferT("js.mail.missing_folder.shared_other"),
       variant: "error", icon: "error", position: "bottom-right", duration: 10000, dismissible: true,
+    }
+    if (missing.mailbox) {
+      sharedToast.actionLabel = known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other")
+      sharedToast.onClick = function () { openFolderRolesSettings(missing.account, missing.mailbox) }
     }
     for (var sharedKey in extra || {}) if (sharedKey !== "description") sharedToast[sharedKey] = extra[sharedKey]
     showGoferToast(sharedToast)
@@ -24497,9 +26735,9 @@ function showMissingFolderToast(missing, title, extra) {
   }
   var toast = {
     id: "mail-missing-folder", title: title,
-    description: known ? goferT("js.mail.missing_folder." + missing.role) : goferT("js.mail.missing_folder.other", { role: missing.role }),
+    description: known ? goferT("js.mail.missing_folder." + missing.role) : goferT("js.mail.missing_folder.other"),
     variant: "error", icon: "error", position: "bottom-right", duration: 10000, dismissible: true,
-    actionLabel: known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other", { role: missing.role }),
+    actionLabel: known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other"),
     onClick: function () { openFolderRolesSettings(missing.account) },
   }
   for (var key in extra || {}) toast[key] = extra[key]
@@ -24507,9 +26745,15 @@ function showMissingFolderToast(missing, title, extra) {
 }
 
 // openFolderRolesSettings goes to the accounts settings, with the folder roles
-// of accountID open.
-function openFolderRolesSettings(accountID) {
-  window.location.href = "/settings/accounts?folder_roles=" + encodeURIComponent(accountID)
+// of accountID open, at the shared mailbox's when mailbox is given.
+function openFolderRolesSettings(accountID, mailbox) {
+  window.location.href = folderRolesSettingsURL(accountID, mailbox)
+}
+
+function folderRolesSettingsURL(accountID, mailbox) {
+  var url = "/settings/accounts?folder_roles=" + encodeURIComponent(accountID)
+  if (mailbox) url += "&folder_roles_mailbox=" + encodeURIComponent(mailbox)
+  return url
 }
 
 function deleteMessage(emailId) {
@@ -24804,6 +27048,8 @@ var MAIL_DELETE_ALL = {
     label: goferT("js.mail.delete_all.trash.tooltip"),
     title: goferT("js.mail.delete_all.trash.title"),
     message: goferT("js.mail.delete_all.trash.message"),
+    messageShared: goferT("js.mail.delete_all.trash.message_shared"),
+    messageWithShared: goferT("js.mail.delete_all.trash.message_with_shared"),
     destructive: true,
     confirm: goferT("js.mail.delete_all.trash.confirm"),
     failed: goferT("js.mail.delete_all.trash.failed"),
@@ -24838,30 +27084,45 @@ var mailPermanentDeleteClasses = [
   "dark:hover:text-red-200"
 ]
 
+// mailFolderRoles gives a sidebar folder's role and, for a shared mailbox's
+// folder, its role in that mailbox; null for a folder not in the sidebar.
+function mailFolderRoles(folderID) {
+  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
+  for (var i = 0; i < links.length; i++) {
+    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
+    return { role: String(links[i].dataset.folderRole || "").toLowerCase(), shared: String(links[i].dataset.folderSharedRole || "").toLowerCase() }
+  }
+  return null
+}
+
 function mailFolderIsTrash(folderID) {
   folderID = String(folderID || "").trim()
   if (!folderID) return false
   if (folderID.toLowerCase() === "trash") return true
-  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
-  for (var i = 0; i < links.length; i++) {
-    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
-    return String(links[i].dataset.folderRole || "").toLowerCase() === "trash"
-  }
-  return false
+  var roles = mailFolderRoles(folderID)
+  return !!roles && (roles.role === "trash" || roles.shared === "trash")
 }
 
 function mailFolderIsSpam(folderID) {
   folderID = String(folderID || "").trim()
   if (!folderID) return false
   if (folderID.toLowerCase() === "spam") return true
-  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
-  for (var i = 0; i < links.length; i++) {
-    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
-    // IMAP servers call their spam folder junk.
-    var role = String(links[i].dataset.folderRole || "").toLowerCase()
-    return role === "spam" || role === "junk"
-  }
-  return false
+  // IMAP servers call their spam folder junk.
+  var roles = mailFolderRoles(folderID)
+  return !!roles && (roles.role === "spam" || roles.role === "junk" || roles.shared === "spam" || roles.shared === "junk")
+}
+
+// mailDeleteAllMessage is what emptying a Trash says it will do: a shared
+// mailbox's Trash, alone or with the unified Trash when the user chose so,
+// is emptied for everyone who uses the mailbox.
+function mailDeleteAllMessage(kind, folderID) {
+  var all = MAIL_DELETE_ALL[kind]
+  if (kind !== "trash") return all.message
+  var roles = mailFolderRoles(folderID)
+  if (roles && roles.shared === "trash") return all.messageShared
+  var setting = function (key) { return !!(window.GoferSettings && GoferSettings.get(key) === "true") }
+  if (folderID === "trash" && setting("shared_mailboxes_in_unified") && setting("shared_mailboxes_empty_with_unified")) return all.messageWithShared
+  return all.message
 }
 
 function mailFolderIsArchive(folderID) {
@@ -24926,7 +27187,9 @@ function syncSharedMailboxUnread(root) {
         if (link && SHARED_UNCOUNTED_ROLES[link.getAttribute("data-folder-shared-role")]) continue
         n += sidebarUnreadCount(badges[b])
       }
-      setSharedUnreadBadge(holder, n, n > 0)
+      // Open, the mailbox's folders show their own counts: its total shows
+      // only while they are folded away, as the account's does.
+      setSharedUnreadBadge(holder, n, n > 0 && mailboxes[m].getAttribute("data-sidebar-folder-collapsed") === "true")
       total += n
     }
     var all = groups[g].querySelector("[data-sidebar-shared-unread-total]")
@@ -25483,6 +27746,99 @@ function confirmMoveDialog(emailId, thread) {
   moveMessage(emailId, selected.getAttribute("data-mail-move-folder"), thread)
 }
 
+// loadFolderRulesCount shows in badge how many rules move mail into a
+// folder: the rules its menu's Rules item opens. It loads only when the
+// menu opens. Until the number comes the badge is a blank pill; a count
+// that comes after the menu opened again, for this folder or another, is
+// dropped, and a failure leaves no badge.
+function loadFolderRulesCount(badge, folderID) {
+  if (!badge) return Promise.resolve()
+  var load = {}
+  badge._folderRulesLoad = load
+  badge.textContent = ""
+  badge.setAttribute("data-loading", "")
+  badge.hidden = !folderID
+  if (!folderID) return Promise.resolve()
+  return fetch("/api/settings/rules/folder-count?folder=" + encodeURIComponent(folderID), { headers: { Accept: "application/json" } })
+    .then(function (response) {
+      if (!response.ok) throw new Error("rules for folder: " + response.status)
+      return response.json()
+    })
+    .then(function (data) {
+      if (badge._folderRulesLoad !== load) return
+      badge.removeAttribute("data-loading")
+      badge.textContent = String(data && typeof data.count === "number" ? data.count : 0)
+    })
+    .catch(function (err) {
+      if (badge._folderRulesLoad !== load) return
+      console.warn(err)
+      badge.hidden = true
+    })
+}
+
+// Opening a folder's menu in the account settings' folders dialog loads
+// how many rules move mail into it. The menu toggles on the same click, so
+// whether it opened is read once that click is done.
+document.addEventListener("click", function (e) {
+  var trigger = e.target && e.target.closest && e.target.closest("[data-folder-actions-trigger]")
+  var root = trigger && trigger.closest("[data-tui-popover-root]")
+  if (!root) return
+  setTimeout(function () {
+    var content = Array.prototype.find.call(root.children, function (child) { return child.matches("[data-tui-popover-content]") })
+    var badge = content && content.matches(":popover-open") && content.querySelector("[data-folder-rules-count]")
+    var item = badge && badge.closest("[data-folder-id]")
+    if (item) loadFolderRulesCount(badge, item.getAttribute("data-folder-id"))
+  }, 0)
+})
+
+// syncFilterPills draws a list's active filters as pills in strip, the mail
+// list's strip under its search (styles and open/close transition
+// included), each a copy of template's pill, the server's own, tooltip and
+// all. pills are { name, text, label }; attrs names the pill's attributes
+// for its filter's name (remove) and its key (key), and its tooltip's text
+// (tooltip). A pill already shown stays still and a new one drops in. With
+// none, the pills stay while the strip closes, then go. The contacts list
+// and the rules list in Settings use it.
+function syncFilterPills(strip, template, pills, attrs) {
+  if (!strip) return
+  if (strip._goferPillsClearing) {
+    clearTimeout(strip._goferPillsClearing)
+    strip._goferPillsClearing = null
+  }
+  if (pills.length === 0) {
+    strip.classList.add("hidden")
+    strip._goferPillsClearing = setTimeout(function () {
+      strip._goferPillsClearing = null
+      if (strip.classList.contains("hidden")) strip.innerHTML = ""
+    }, 190)
+    return
+  }
+  var existing = Object.create(null)
+  strip.querySelectorAll("[" + attrs.key + "]").forEach(function (pill) {
+    existing[pill.getAttribute(attrs.key)] = true
+  })
+  var visible = document.createElement("div")
+  visible.className = "mail-active-filter-visible"
+  pills.forEach(function (pill) {
+    var key = pill.name + ":" + pill.text
+    var node = template && template.content.firstElementChild ? template.content.firstElementChild.cloneNode(true) : null
+    var button = node && node.querySelector("[" + attrs.remove + "]")
+    if (!button) return
+    button.setAttribute(attrs.remove, pill.name)
+    button.setAttribute(attrs.key, key)
+    button.setAttribute("aria-label", pill.label)
+    button.classList.toggle("mail-active-filter-pill-stable", !!existing[key])
+    var label = button.querySelector(".mail-active-filter-pill-label")
+    if (label) label.textContent = pill.text
+    var tip = node.querySelector("[" + attrs.tooltip + "]")
+    if (tip) tip.textContent = pill.text
+    visible.appendChild(node)
+  })
+  strip.replaceChildren(visible)
+  strip.classList.remove("hidden")
+}
+window.goferSyncFilterPills = syncFilterPills
+
 // A button in the account settings' folders dialog runs the folder action
 // it names, as the sidebar's menu does.
 function manageFolderAction(button) {
@@ -25498,6 +27854,23 @@ function manageFolderAction(button) {
     virtual: button.hasAttribute("data-folder-appearance-virtual"),
     tag: button.hasAttribute("data-tag-appearance"),
     unifiedTag: button.hasAttribute("data-tag-appearance-unified"),
+  })
+}
+
+// A unified tag's switch in Settings → Sync shows it in the sidebar, or
+// hides it; it turns back when that fails.
+function toggleTagSidebarVisibility(input) {
+  if (!input || !window.goferSetSidebarVisibility) return
+  var visible = input.checked
+  var target = {
+    tag: true,
+    unifiedTag: input.hasAttribute("data-tag-visibility-unified"),
+    labelID: input.getAttribute("data-tag-visibility") || "",
+    accountID: input.getAttribute("data-tag-visibility-account") || "",
+    name: input.getAttribute("data-tag-visibility-name") || "",
+  }
+  Promise.resolve(window.goferSetSidebarVisibility(target, visible, true)).then(function (saved) {
+    if (!saved && input.isConnected) input.checked = !visible
   })
 }
 
@@ -26285,7 +28658,11 @@ function applyEmailBodyTheme(targetFrame) {
   var fg = palette.fg
   var link = palette.link
   if (original) {
-    iframe.style.backgroundColor = ""
+    // Messages shown as sent assume the browser's white page. A frame's own
+    // page is transparent, so without this a message that sets no background
+    // shows its default black text over a dark Gofer theme. The message's own
+    // backgrounds still paint over this one.
+    iframe.style.backgroundColor = "#ffffff"
   } else if (bg) {
     iframe.style.backgroundColor = bg
   }
@@ -26649,7 +29026,7 @@ function _writeComposeFormValues(form, vals, prefix) {
   }
   if (vals.account_id) syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", vals.account_id, vals.identity_id)
   syncComposeOneTimeFrom(form)
-  _applyComposeFormat(form, vals.compose_format === "plain" || vals.compose_format === "html" ? vals.compose_format : composeDefaultFormat())
+  _applyComposeFormat(form, _composeKnownFormat(vals.compose_format) || composeDefaultFormat())
   _setComposeEditorValue(form, vals.body || "", vals.html_body || "", vals.inline_images || [])
   renderComposeAttachments(form, vals.attachments || [])
   form.dataset.composeUploadsPending = "0"
@@ -26956,6 +29333,17 @@ function collapseComposeFullWidth() {
     return el.querySelector('.thread-details-content')
   }
 
+  // A collapsed message's body waits in a template (see MailViewThreadContent)
+  // and is filled in when the message first opens.
+  function fillThreadBody(el) {
+    var ct = contentOf(el)
+    var template = ct && ct.querySelector(':scope > template[data-thread-body]')
+    if (!template) return
+    template.replaceWith(template.content.cloneNode(true))
+    if (window.htmx) htmx.process(ct)
+    ct.dispatchEvent(new CustomEvent('gofer:thread-body-added', { bubbles: true }))
+  }
+
   function measure(cards) {
     return cards.map(function (card) {
       var rect = card.getBoundingClientRect()
@@ -26975,6 +29363,7 @@ function collapseComposeFullWidth() {
     var waiting = 0
     var finished = false
     var timer = null
+    var loading = false
     function finish() {
       if (finished) return
       finished = true
@@ -26984,6 +29373,7 @@ function collapseComposeFullWidth() {
     cts.forEach(function (ct) {
       var iframe = ct.querySelector('[data-email-body-frame]')
       if (!iframe || iframe._bodyMeasuredWidth === iframe.clientWidth) return
+      if (!iframe._bodyReported) loading = true
       waiting++
       function onMeasured() {
         if (iframe._bodyMeasuredWidth !== iframe.clientWidth) return
@@ -26996,7 +29386,10 @@ function collapseComposeFullWidth() {
       finish()
       return
     }
-    timer = setTimeout(finish, 150)
+    // A body opened for the first time still has to load. It gets longer, so
+    // it usually opens at its real height, but a slow one opens on its loading
+    // lines rather than holding the click up.
+    timer = setTimeout(finish, loading ? 500 : 150)
   }
 
   // clipSlot makes a slot clip its sheet for the animation. The clip reaches
@@ -27034,6 +29427,7 @@ function collapseComposeFullWidth() {
     list._threadBusy = true
     opening.forEach(function (el, i) {
       var ct = openingContent[i]
+      fillThreadBody(el)
       ct.style.height = '1px'
       ct.style.overflow = 'hidden'
       el.open = true

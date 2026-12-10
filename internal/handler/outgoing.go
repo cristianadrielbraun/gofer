@@ -59,6 +59,11 @@ type outgoingMessageSnapshot struct {
 	IdentityID           string                        `json:"identity_id,omitempty"`
 	// IdentitySMTP sends the message through the identity's own server.
 	IdentitySMTP bool `json:"identity_smtp,omitempty"`
+	// DraftRevision is the version of the draft Gofer had saved when this was
+	// queued, for drafts in Gmail, Outlook and JMAP accounts. Sync can drop
+	// such a draft's stored body, so after sending, this version tells whether
+	// the draft was saved again since, not the body.
+	DraftRevision string `json:"draft_revision,omitempty"`
 }
 
 type sentCopyIMAPClient interface {
@@ -216,7 +221,13 @@ func (h *Handler) queueOutgoingMessage(ctx context.Context, accountID string, lo
 	if err != nil {
 		return storage.OutgoingSend{}, fmt.Errorf("build outgoing message: %w", err)
 	}
-	snapshotJSON, err := json.Marshal(snapshotOutgoingMessage(msg))
+	snapshot := snapshotOutgoingMessage(msg)
+	if localMessageID > 0 && strings.TrimSpace(draftID) != "" {
+		if snapshot.DraftRevision, err = h.db.UserProviderDraftLocalRevision(ctx, accountID, strings.TrimSpace(draftID)); err != nil {
+			return storage.OutgoingSend{}, err
+		}
+	}
+	snapshotJSON, err := json.Marshal(snapshot)
 	if err != nil {
 		return storage.OutgoingSend{}, fmt.Errorf("encode outgoing message: %w", err)
 	}
@@ -357,6 +368,21 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 		h.finishOutgoingSend(send, storage.OutgoingSendFailed, fmt.Errorf("account not found"))
 		return
 	}
+	// A message scheduled, or held for undo, from a shared mailbox that was
+	// turned off since isn't sent from it either. It stays failed, to be
+	// retried once the mailbox is on again.
+	if off, err := h.db.SharedMailboxOff(parent, send.AccountID, send.EnvelopeFrom); err != nil {
+		err = fmt.Errorf("check the shared mailbox: %w", err)
+		if send.AttemptCount < outgoingSendMaxAttempts {
+			h.finishOutgoingSendRetry(send, markOutgoingSendRetryable(err))
+		} else {
+			h.finishOutgoingSend(send, storage.OutgoingSendFailed, err)
+		}
+		return
+	} else if off {
+		h.finishOutgoingSend(send, storage.OutgoingSendFailed, errComposeSharedMailboxOff)
+		return
+	}
 
 	sendCtx, cancel := outgoingSendContext(parent)
 	defer cancel()
@@ -404,7 +430,17 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 		return
 	}
 
-	h.saveSentMessageSnapshot(parent, send.AccountID, msg, send.MIMEData)
+	if send.Transport == storage.OutgoingTransportJMAP {
+		// The copy goes where the server kept it, which depends on the
+		// JMAP account the message went out through.
+		if folderID, err := jmapSentFolder(parent, h.db, send.AccountID, msg.FromEmail, providerMessageID); err != nil {
+			log.Printf("outgoing-send: find JMAP Sent folder for %s: %v", send.ID, err)
+		} else {
+			h.saveSentMessageSnapshotIn(parent, send.AccountID, folderID, msg, send.MIMEData)
+		}
+	} else {
+		h.saveSentMessageSnapshot(parent, send.AccountID, msg, send.MIMEData)
+	}
 	if send.Transport == storage.OutgoingTransportGmail {
 		h.cacheGmailSentMessageID(parent, send.AccountID, msg, providerToken, providerMessageID)
 	}
@@ -424,9 +460,8 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 	// Without a Sent folder the copy can't be kept; the page says so instead
 	// of only "Message sent".
 	if needsSentCopy {
-		if folderID, _, err := h.db.SentFolderFor(parent, send.AccountID, send.EnvelopeFrom); err == nil && folderID == "" {
-			extra["missing_folder"] = "sent"
-		}
+		folderID, _, err := h.db.SentFolderFor(parent, send.AccountID, send.EnvelopeFrom)
+		noteMissingSent(extra, folderID, err)
 	}
 	if send.Transport == storage.OutgoingTransportGmail {
 		if warning := mailpkg.GmailFromWarning(send.MIMEData, h.gmailSentFrom(sendCtx, providerToken, providerMessageID)); warning != "" {
@@ -440,6 +475,23 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 		}
 	}
 	h.publishOutgoingResultWithPayload(send, "sent", "", extra)
+}
+
+// noteMissingSent tells the page, in a send result's payload, that no copy
+// of the message could be kept for want of a Sent folder (folderID "" with no
+// error), or of one in the shared mailbox it was sent as. Then the page names
+// that mailbox, and where one of its folders can be chosen, which.
+func noteMissingSent(payload map[string]any, folderID string, err error) {
+	var shared *storage.SharedFolderMissingError
+	switch {
+	case errors.As(err, &shared):
+		payload["missing_folder"], payload["missing_folder_shared"] = "sent", true
+		if shared.Choosable {
+			payload["missing_folder_mailbox"] = shared.Mailbox
+		}
+	case err == nil && folderID == "":
+		payload["missing_folder"] = "sent"
+	}
 }
 
 func (h *Handler) runDueSentCopies(ctx context.Context) {
@@ -463,6 +515,11 @@ func (h *Handler) runDueSentCopies(ctx context.Context) {
 func (h *Handler) reconcileSentCopy(parent context.Context, send storage.OutgoingSend) {
 	// A message sent as a shared mailbox is kept in that mailbox's Sent.
 	folderID, remoteName, err := h.db.SentFolderFor(parent, send.AccountID, send.EnvelopeFrom)
+	var sharedMissing *storage.SharedFolderMissingError
+	if errors.As(err, &sharedMissing) {
+		h.finishSentCopy(send, storage.SentCopyFailed, errors.New(models.NoSharedSentFolderError))
+		return
+	}
 	if err != nil {
 		h.finishSentCopy(send, storage.SentCopyFailed, fmt.Errorf("load Sent folder: %w", err))
 		return
@@ -898,18 +955,35 @@ func (h *Handler) deliveredSnapshotMatchesDraft(ctx context.Context, send storag
 	if send.MessageID <= 0 || len(send.MessageJSON) == 0 {
 		return true
 	}
-	current, err := h.outgoingMessageFromDraft(ctx, send.MessageID)
-	if err != nil {
-		return false
-	}
 	var delivered outgoingMessageSnapshot
 	if err := json.Unmarshal(send.MessageJSON, &delivered); err != nil {
+		return false
+	}
+	if delivered.DraftRevision != "" {
+		// Gofer still keeps the version that was sent unless the draft was
+		// saved again since. Its stored body can't tell: sync may have dropped
+		// it, to fetch it again when the draft is opened.
+		revision, err := h.db.UserProviderDraftLocalRevision(ctx, send.AccountID, send.DraftID)
+		if err != nil {
+			return false
+		}
+		if revision != "" {
+			return revision == delivered.DraftRevision
+		}
+		delivered.DraftRevision = ""
+	}
+	current, err := h.outgoingMessageFromDraft(ctx, send.MessageID)
+	if err != nil {
 		return false
 	}
 	current.MessageID = delivered.MessageID
 	current.Date = delivered.Date
 	// The draft keeps no way of sending, so only what was sent is compared.
 	current.IdentityID, current.IdentitySMTP = delivered.IdentityID, delivered.IdentitySMTP
+	// Line breaks don't count. A draft read back from the server has CRLF, as
+	// MIME carries text, while the compose form sends the same text with LF.
+	current.TextBody, current.HTMLBody = unixLineBreaks(current.TextBody), unixLineBreaks(current.HTMLBody)
+	delivered.TextBody, delivered.HTMLBody = unixLineBreaks(delivered.TextBody), unixLineBreaks(delivered.HTMLBody)
 	// Text-only compose adds a generated HTML view at delivery. That view is
 	// equivalent to the unchanged draft's text, not a newer unsent edit.
 	if current.HTMLBody == "" && current.TextBody != "" {
@@ -924,6 +998,11 @@ func (h *Handler) deliveredSnapshotMatchesDraft(ctx context.Context, send storag
 	}
 	deliveredJSON, err := json.Marshal(delivered)
 	return err == nil && bytes.Equal(currentJSON, deliveredJSON)
+}
+
+// unixLineBreaks turns CRLF and lone CR line breaks into LF.
+func unixLineBreaks(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
 func (h *Handler) outgoingMessageFromDraft(ctx context.Context, localMessageID int64) (*message.OutgoingMessage, error) {
@@ -1017,8 +1096,23 @@ func (h *Handler) refreshPendingOutgoingSend(ctx context.Context, saved composeD
 	return h.db.PrepareOutgoingSend(ctx, existing.ID, saved.DraftID, transport, msg.FromEmail, recipients, raw, snapshotJSON)
 }
 
+// saveSentMessageSnapshot keeps a local copy of a sent message in the Sent
+// folder of the mailbox it is from (SentFolderFor); none when there is no
+// such folder.
 func (h *Handler) saveSentMessageSnapshot(ctx context.Context, accountID string, msg *message.OutgoingMessage, raw []byte) {
-	h.saveSentMessageRecord(ctx, accountID, msg)
+	sentFolderID, _, err := h.db.SentFolderFor(ctx, accountID, msg.FromEmail)
+	if err != nil {
+		return
+	}
+	h.saveSentMessageSnapshotIn(ctx, accountID, sentFolderID, msg, raw)
+}
+
+// saveSentMessageSnapshotIn is saveSentMessageSnapshot in sentFolderID.
+func (h *Handler) saveSentMessageSnapshotIn(ctx context.Context, accountID, sentFolderID string, msg *message.OutgoingMessage, raw []byte) {
+	if sentFolderID == "" {
+		return
+	}
+	h.saveSentMessageRecordIn(ctx, accountID, sentFolderID, msg)
 	localID, err := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, msg.MessageID)
 	if err != nil || localID == 0 {
 		return
@@ -1045,9 +1139,7 @@ func (h *Handler) saveSentMessageSnapshot(ctx context.Context, accountID string,
 	}
 	_ = h.db.ReplaceAttachmentsInternal(ctx, localID, attachments)
 	h.deleteComposeAttachmentPaths(outgoingAttachmentPaths(msg.Attachments))
-	if sentFolderID, _, err := h.db.SentFolderFor(ctx, accountID, msg.FromEmail); err == nil && sentFolderID != "" {
-		h.publishMutation(accountID, sentFolderID)
-	}
+	h.publishMutation(accountID, sentFolderID)
 }
 
 // recordSharedSenderResult notes on a shared mailbox's identity whether the
@@ -1059,11 +1151,7 @@ func (h *Handler) recordSharedSenderResult(ctx context.Context, send storage.Out
 	if !accepted && !smtpclient.IsSenderRefused(err) {
 		return
 	}
-	message := ""
-	if err != nil {
-		message = err.Error()
-	}
-	if dbErr := h.db.RecordSharedSenderResult(ctx, send.AccountID, send.EnvelopeFrom, accepted, message); dbErr != nil {
+	if dbErr := h.db.RecordSharedSenderResult(ctx, send.AccountID, send.EnvelopeFrom, accepted, smtpclient.SenderRefusalReply(err)); dbErr != nil {
 		log.Printf("outgoing-send: record sender result %s: %v", send.ID, dbErr)
 	}
 }

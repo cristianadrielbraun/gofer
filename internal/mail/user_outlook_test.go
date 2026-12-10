@@ -23,6 +23,7 @@ import (
 )
 
 const userOutlookScopes = "https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite"
+const userOutlookIMAPScope = "https://outlook.office.com/IMAP.AccessAsUser.All"
 
 type routedOutlookState struct {
 	tokenThrottled                                                                      bool
@@ -124,6 +125,14 @@ func (a *routedOutlookAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Retry-After", "300")
 			w.WriteHeader(429)
 			_, _ = fmt.Fprint(w, `{"error":"temporarily_unavailable"}`)
+			return
+		}
+		if r.FormValue("scope") == userOutlookIMAPScope {
+			// No account here allowed IMAP, so no watch ever reaches Microsoft's
+			// IMAP server.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(400)
+			_, _ = fmt.Fprint(w, `{"error":"invalid_grant","error_description":"AADSTS65001: The user or administrator has not consented to use the application."}`)
 			return
 		}
 		if r.FormValue("scope") != userOutlookScopes {
@@ -1117,5 +1126,68 @@ func TestUserOutlookWebhookSubscribesCalendarsAndContacts(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("a calendar notification refreshed nothing")
+	}
+}
+
+// userOutlookWatches is the reason code of each of the account's watches,
+// by folder role, with the host they watch.
+func userOutlookWatches(f *userOutlookFixture, account string) (map[string]string, []string) {
+	f.worker.mu.Lock()
+	defer f.worker.mu.Unlock()
+	codes := map[string]string{}
+	var hosts []string
+	for key, w := range f.worker.watches {
+		if key.account == account {
+			codes[w.role] = w.status.ReasonCode
+			hosts = append(hosts, w.host)
+		}
+	}
+	return codes, hosts
+}
+
+// With webhooks chosen, an Outlook account's folders aren't watched. Choosing
+// IDLE watches its Inbox on Microsoft's IMAP server, and an account whose
+// sign-in never allowed IMAP is asked to sign in again.
+func TestUserOutlookWatchesFoldersOverIMAPWhenWebhooksAreOff(t *testing.T) {
+	f := newUserOutlookFixture(t)
+	f.worker.EnableOutlookWebhooks("https://mail.example.com/webhooks/outlook", []byte("fedcba9876543210fedcba9876543210"))
+	alice := f.ids["alice"]
+	release, err := f.worker.BeginActiveUserSession(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := f.worker.Start(UserIMAPBackgroundOptions{PollInterval: time.Hour, ScanInterval: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.worker.Sync(t.Context(), "alice", alice); err != nil {
+		t.Fatal(err)
+	}
+	if codes, _ := userOutlookWatches(f, alice); len(codes) != 0 {
+		t.Fatalf("watches %v while webhooks are chosen, want none", codes)
+	}
+
+	f.local(t, "alice", func(db *storage.DB) error { return db.SetProviderPushEnabled(t.Context(), "alice", alice, false) })
+	if err := f.worker.Sync(t.Context(), "alice", alice); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		codes, hosts := userOutlookWatches(f, alice)
+		if codes["inbox"] == "sign_in_required" {
+			for _, host := range hosts {
+				if host != "outlook.office365.com" {
+					t.Fatalf("watches on %q, want Microsoft's IMAP server", host)
+				}
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("watches %v, want the Inbox asking to sign in again", codes)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if f.api.count("alice", "/token") == 0 {
+		t.Fatal("the watch never asked for an IMAP token")
 	}
 }

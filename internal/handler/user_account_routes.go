@@ -90,14 +90,25 @@ func (h *Handler) handleUserSyncSettingsView(w http.ResponseWriter, r *http.Requ
 		}
 		settings := local.db.GetUISettings(ctx, userID)
 		syncSettings := local.buildSyncSettings(ctx, accounts)
+		// The policies are in the central database, which only h reaches.
+		h.applySyncMinimum(ctx, userID, &syncSettings)
 		signatures := local.buildAccountSignatureData(ctx, accounts)
-		if r.Header.Get("HX-Request") == "true" {
-			if r.Header.Get("HX-Target") == "settings-content" {
-				return views.SettingsPage(display, syncSettings, tab, settings, signatures), nil
-			}
-			return views.SettingsPartial(display, syncSettings, tab, settings, signatures), nil
+		var page templ.Component
+		switch {
+		case r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Target") == "settings-content":
+			page = views.SettingsPage(display, syncSettings, tab, settings, signatures)
+		case r.Header.Get("HX-Request") == "true":
+			page = views.SettingsPartial(display, syncSettings, tab, settings, signatures)
+		default:
+			page = views.SettingsLayout(display, syncSettings, tab, settings, signatures)
 		}
-		return views.SettingsLayout(display, syncSettings, tab, settings, signatures), nil
+		switch tab {
+		case "accounts":
+			page = views.WithAccountAdding(page, h.accountAdding(ctx, userID, display))
+		case "export-import":
+			page = views.WithDataTransfersOff(page, h.dataTransfersOff(ctx, userID))
+		}
+		return page, nil
 	})
 }
 
@@ -122,7 +133,12 @@ func (h *Handler) handleUserEditAccount(w http.ResponseWriter, r *http.Request) 
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if data.Provider == providers.ProviderDAV {
-		_ = views.DAVAccountDialog(davAccountDialogData(*data)).Render(r.Context(), w)
+		// Its "Add email" is there when the person may have IMAP or JMAP.
+		adding := views.AccountAdding{}
+		if list, err := h.mailAllowlist(r.Context()); err == nil {
+			adding.Types = list.Types
+		}
+		_ = views.WithAccountAdding(views.DAVAccountDialog(davAccountDialogData(*data)), adding).Render(r.Context(), w)
 		return
 	}
 	_ = views.EditAccountDialog(*data).Render(r.Context(), w)
@@ -136,6 +152,10 @@ func (h *Handler) handleUserCreateAccount(w http.ResponseWriter, r *http.Request
 	req := accountRequestFromForm(r)
 	var ok bool
 	if r, ok = h.withProxyChoice(w, r); !ok {
+		return
+	}
+	if err := h.checkNewAccount(r.Context(), req.Provider); err != nil {
+		userAccountError(w, r, err)
 		return
 	}
 	if req.Provider == providers.ProviderJMAP {
@@ -354,7 +374,9 @@ func (h *Handler) handleUserDeleteAccount(w http.ResponseWriter, r *http.Request
 		defer cancel()
 		if err := h.userAccounts.DeleteAccount(ctx, owner, id, h.userAccountHooks.Cleanup); err != nil {
 			log.Printf("routed account %s deletion remains pending: %v", id, err)
+			return
 		}
+		h.healthChanged(owner)
 	}
 	if h.userIMAP != nil {
 		if err := h.userIMAP.StartBackgroundService(h.userStorageContext, cleanup); err != nil {
@@ -378,7 +400,7 @@ func userAccountError(w http.ResponseWriter, r *http.Request, err error) {
 		http.Error(w, i18n.T(r.Context(), "server.error.this_mailbox_is_already_connected_to_gofer"), http.StatusConflict)
 		return
 	}
-	if storage.IsMailAllowlistError(err) {
+	if storage.IsMailAllowlistError(err) || config.IsAccountLimitError(err) {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusForbidden)
 		return
 	}

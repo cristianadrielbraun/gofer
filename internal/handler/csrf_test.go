@@ -57,6 +57,7 @@ func TestAdminSecurityFormsRequireRenderedSessionCSRFProof(t *testing.T) {
 			'Management Admin', 'active', 1, 'management', 1, ?, ?)`, now, now); err != nil {
 		t.Fatalf("insert management administrator: %v", err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	manager := auth.NewManager(&auth.Config{Enabled: true, BaseURL: "https://gofer.example"}, db)
 	handler.auth = manager
 	session, err := manager.CreateAuthenticatedSession(
@@ -71,12 +72,9 @@ func TestAdminSecurityFormsRequireRenderedSessionCSRFProof(t *testing.T) {
 	); err != nil || !steppedUp {
 		t.Fatalf("RecordSessionStepUp() = %t, %v", steppedUp, err)
 	}
-	if err := db.AddHTTPDiscoveryException(t.Context(), "mail.example.test", "management-admin"); err != nil {
-		t.Fatalf("seed HTTP discovery exception: %v", err)
-	}
-	exceptions, err := db.ListMailSecurityExceptions(t.Context())
-	if err != nil || len(exceptions) != 1 {
-		t.Fatalf("seeded security exceptions = %#v, %v", exceptions, err)
+	seeded := storage.OutboundProxy{ID: storage.NewOutboundProxyID(), Name: "Office", Type: "http", Host: "proxy.example.test", Port: 3128}
+	if err := db.SaveOutboundProxy(t.Context(), seeded, "management-admin"); err != nil {
+		t.Fatalf("seed proxy: %v", err)
 	}
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
@@ -92,12 +90,10 @@ func TestAdminSecurityFormsRequireRenderedSessionCSRFProof(t *testing.T) {
 	if strings.Contains(recorder.Body.String(), session.Token) {
 		t.Fatal("admin security page exposed the raw session bearer")
 	}
-	const action = "/admin/security/private-target"
+	const action = "/admin/security/proxies"
 	actions := []string{
-		"/admin/security/http-discovery",
-		"/admin/security/plaintext",
 		action,
-		"/admin/security/exceptions/" + exceptions[0].ID + "/delete",
+		"/admin/security/proxies/" + seeded.ID + "/delete",
 	}
 	proofs := map[string]string{}
 	seenProofs := map[string]bool{}
@@ -110,11 +106,14 @@ func TestAdminSecurityFormsRequireRenderedSessionCSRFProof(t *testing.T) {
 	}
 	proof := proofs[action]
 
-	form := url.Values{
-		"protocol":    {"http"},
-		"host":        {"127.0.0.1"},
-		"port":        {"8080"},
-		"acknowledge": {"yes"},
+	form := url.Values{"name": {"Lab"}, "type": {"http"}, "host": {"proxy.lab.test"}, "port": {"8080"}}
+	labProxies := func() int {
+		t.Helper()
+		var count int
+		if err := db.Read().QueryRow(`SELECT COUNT(*) FROM outbound_proxies WHERE name = 'Lab'`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
 	}
 	request = httptest.NewRequest(http.MethodPost, action, strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -124,8 +123,8 @@ func TestAdminSecurityFormsRequireRenderedSessionCSRFProof(t *testing.T) {
 	if recorder.Code != http.StatusForbidden {
 		t.Fatalf("missing-proof mutation status = %d, want 403", recorder.Code)
 	}
-	if allowed, err := db.IsPrivateTargetAllowed(t.Context(), "http", "127.0.0.1", 8080); err != nil || allowed {
-		t.Fatalf("private target after rejected mutation = %t, %v", allowed, err)
+	if labProxies() != 0 {
+		t.Fatal("proxy saved by a rejected mutation")
 	}
 
 	form.Set(auth.CSRFFormFieldName, proof)
@@ -137,12 +136,12 @@ func TestAdminSecurityFormsRequireRenderedSessionCSRFProof(t *testing.T) {
 	if recorder.Code != http.StatusSeeOther {
 		t.Fatalf("valid-proof mutation status = %d body=%q", recorder.Code, recorder.Body.String())
 	}
-	if allowed, err := db.IsPrivateTargetAllowed(t.Context(), "http", "127.0.0.1", 8080); err != nil || !allowed {
-		t.Fatalf("private target after valid mutation = %t, %v", allowed, err)
+	if labProxies() != 1 {
+		t.Fatal("proxy not saved by a valid mutation")
 	}
 }
 
-func TestAdminMailSecurityMutationsRequireRecentStrongStepUp(t *testing.T) {
+func TestAdminProxyMutationsRequireRecentStrongStepUp(t *testing.T) {
 	handler, db := newAccountOwnershipTestHandler(t)
 	now := time.Now().UTC()
 	if _, err := db.Write().ExecContext(t.Context(), `
@@ -153,6 +152,7 @@ func TestAdminMailSecurityMutationsRequireRecentStrongStepUp(t *testing.T) {
 			'Management Admin', 'active', 1, 'management', 1, ?, ?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	manager := auth.NewManager(&auth.Config{Enabled: true, BaseURL: "https://gofer.example"}, db)
 	handler.auth = manager
 	session, err := manager.CreateAuthenticatedSession(
@@ -162,14 +162,11 @@ func TestAdminMailSecurityMutationsRequireRecentStrongStepUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AddHTTPDiscoveryException(t.Context(), "existing.example.test", "management-admin"); err != nil {
+	seeded := storage.OutboundProxy{ID: storage.NewOutboundProxyID(), Name: "Office", Type: "http", Host: "proxy.example.test", Port: 3128}
+	if err := db.SaveOutboundProxy(t.Context(), seeded, "management-admin"); err != nil {
 		t.Fatal(err)
 	}
-	exceptions, err := db.ListMailSecurityExceptions(t.Context())
-	if err != nil || len(exceptions) != 1 {
-		t.Fatalf("seeded exceptions = %#v, %v", exceptions, err)
-	}
-	deletePath := "/admin/security/exceptions/" + exceptions[0].ID + "/delete"
+	deletePath := "/admin/security/proxies/" + seeded.ID + "/delete"
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
 	stack := manager.Middleware(mux)
@@ -191,9 +188,7 @@ func TestAdminMailSecurityMutationsRequireRecentStrongStepUp(t *testing.T) {
 		path string
 		form url.Values
 	}{
-		{path: "/admin/security/http-discovery", form: url.Values{"domain": {"new.example.test"}, "acknowledge": {"yes"}}},
-		{path: "/admin/security/plaintext", form: url.Values{"protocol": {"imap"}, "host": {"mail.lab.test"}, "port": {"1143"}, "acknowledge": {"yes"}}},
-		{path: "/admin/security/private-target", form: url.Values{"protocol": {"http"}, "host": {"127.0.0.1"}, "port": {"8080"}, "acknowledge": {"yes"}}},
+		{path: "/admin/security/proxies", form: url.Values{"name": {"Lab"}, "type": {"http"}, "host": {"proxy.lab.test"}, "port": {"8080"}}},
 		{path: deletePath, form: url.Values{}},
 	}
 	post := func(test struct {
@@ -212,7 +207,8 @@ func TestAdminMailSecurityMutationsRequireRecentStrongStepUp(t *testing.T) {
 	staleRedirect := ""
 	for index, test := range tests {
 		recorder := post(test)
-		if recorder.Code != http.StatusSeeOther || (recorder.Header().Get("Location") != "/admin/security?verification_required=1" || !adminFlashFailed(t, recorder)) {
+		if recorder.Code != http.StatusSeeOther || (!strings.HasPrefix(recorder.Header().Get("Location"), "/admin/security?") ||
+			!strings.Contains(recorder.Header().Get("Location"), "verification_required=1") || !adminFlashFailed(t, recorder)) {
 			t.Fatalf("stale mutation %q = %d %q", test.path, recorder.Code, recorder.Header().Get("Location"))
 		}
 		if index == 0 {
@@ -229,9 +225,19 @@ func TestAdminMailSecurityMutationsRequireRecentStrongStepUp(t *testing.T) {
 	}
 	assertOnlySeeded := func(t *testing.T) {
 		t.Helper()
-		stored, err := db.ListMailSecurityExceptions(t.Context())
-		if err != nil || len(stored) != 1 || stored[0].ID != exceptions[0].ID {
-			t.Fatalf("exceptions after rejected mutation = %#v, %v", stored, err)
+		var names []string
+		rows, err := db.Read().Query(`SELECT name FROM outbound_proxies ORDER BY name`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var name string
+			_ = rows.Scan(&name)
+			names = append(names, name)
+		}
+		rows.Close()
+		if strings.Join(names, ",") != "Office" {
+			t.Fatalf("proxies after rejected mutation = %v", names)
 		}
 	}
 	assertOnlySeeded(t)
@@ -241,7 +247,7 @@ func TestAdminMailSecurityMutationsRequireRecentStrongStepUp(t *testing.T) {
 	); err != nil || !steppedUp {
 		t.Fatalf("RecordSessionStepUp(password) = %t, %v", steppedUp, err)
 	}
-	if recorder := post(tests[2]); recorder.Code != http.StatusSeeOther || (recorder.Header().Get("Location") != "/admin/security?verification_required=1" || !adminFlashFailed(t, recorder)) {
+	if recorder := post(tests[0]); recorder.Code != http.StatusSeeOther || (!strings.Contains(recorder.Header().Get("Location"), "verification_required=1") || !adminFlashFailed(t, recorder)) {
 		t.Fatalf("weak admin step-up mutation = %d %q", recorder.Code, recorder.Header().Get("Location"))
 	}
 	assertOnlySeeded(t)
@@ -251,13 +257,10 @@ func TestAdminMailSecurityMutationsRequireRecentStrongStepUp(t *testing.T) {
 	); err != nil || !steppedUp {
 		t.Fatalf("RecordSessionStepUp(TOTP) = %t, %v", steppedUp, err)
 	}
-	recorder := post(tests[2])
-	if recorder.Code != http.StatusSeeOther || recorder.Header().Get("Location") != "/admin/security" ||
-		adminFlashMessage(t, recorder) != "HTTP private target is now allowed for 127.0.0.1:8080." {
+	recorder := post(tests[0])
+	if recorder.Code != http.StatusSeeOther || adminFlashFailed(t, recorder) ||
+		adminFlashMessage(t, recorder) != "Saved the proxy Lab. Accounts are reconnecting." {
 		t.Fatalf("strong admin step-up mutation = %d %q flash=%q", recorder.Code, recorder.Header().Get("Location"), adminFlashMessage(t, recorder))
-	}
-	if allowed, err := db.IsPrivateTargetAllowed(t.Context(), "http", "127.0.0.1", 8080); err != nil || !allowed {
-		t.Fatalf("private target after strong step-up = %t, %v", allowed, err)
 	}
 }
 

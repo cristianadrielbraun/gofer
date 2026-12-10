@@ -127,7 +127,7 @@ func (m *Manager) GetActiveMFAChallenge(ctx context.Context, token, origin strin
 		return nil, err
 	}
 	policy, err := m.loadAuthenticationPolicy(ctx, m.db.Read(), challenge.UserID, draft.AuthVersion)
-	if errors.Is(err, ErrUserNotActive) || (err == nil && !policy.RequiresMFA) {
+	if errors.Is(err, ErrUserNotActive) || (err == nil && (!policy.RequiresMFA || !policy.allowsSignInMethod(draft.PrimaryMethod))) {
 		return nil, nil
 	}
 	if err != nil {
@@ -268,7 +268,7 @@ func (m *Manager) GetMFAContinuationFactors(ctx context.Context, token, origin s
 	if err != nil {
 		return nil, err
 	}
-	if !policy.RequiresMFA || draft.Enrollment != nil {
+	if !policy.RequiresMFA || draft.Enrollment != nil || !policy.allowsSignInMethod(draft.PrimaryMethod) {
 		return nil, ErrMFAContinuationInvalid
 	}
 	result := MFAContinuationFactors{PrimaryMethod: draft.PrimaryMethod, VerifiedEmail: draft.VerifiedEmail}

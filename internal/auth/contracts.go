@@ -166,6 +166,9 @@ const (
 	AuthEventReasonUserAction           AuthEventReason = "user_action"
 	AuthEventReasonLocalOperator        AuthEventReason = "local_operator"
 	AuthEventReasonSystemInitialization AuthEventReason = "system_initialization"
+	// AuthEventReasonMethodNotAllowed: the person's policies leave the way
+	// they signed in or verified out.
+	AuthEventReasonMethodNotAllowed AuthEventReason = "method_not_allowed"
 )
 
 type SecurityTransition string

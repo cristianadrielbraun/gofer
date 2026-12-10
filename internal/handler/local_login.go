@@ -29,10 +29,32 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	message := ""
-	if r.URL.Query().Get("error") != "" {
+	switch r.URL.Query().Get("error") {
+	case "":
+	case loginErrorMethodNotAllowed:
+		message = i18n.T(r.Context(), "auth.login.method_not_allowed")
+	default:
 		message = i18n.T(r.Context(), "auth.login.incomplete")
 	}
 	h.renderLoginPage(w, r, http.StatusOK, message, "")
+}
+
+// loginErrorMethodNotAllowed is the sign-in page's error for a way to sign
+// in the person's policies leave out.
+const loginErrorMethodNotAllowed = "method_not_allowed"
+
+// securityMethodNotAllowedPath is where setting up a way to sign in the
+// person's policies leave out ends: the security page, saying so.
+const securityMethodNotAllowedPath = "/settings/security?method_not_allowed=1"
+
+// federatedLoginFailedPath is where a refused Google, Microsoft or
+// organization sign-in goes: the sign-in page, saying why when the person's
+// policies leave that way out.
+func federatedLoginFailedPath(err error) string {
+	if auth.FederatedLoginReason(err) == auth.FederatedLoginFailureMethodNotAllowed {
+		return "/login?error=" + loginErrorMethodNotAllowed
+	}
+	return "/login?error=auth_failed"
 }
 
 func (h *Handler) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +113,8 @@ func (h *Handler) handlePasswordLoginSubmit(w http.ResponseWriter, r *http.Reque
 			h.renderTypedLoginPage(w, r, requiredType, http.StatusTooManyRequests, i18n.T(r.Context(), "auth.login.failed"), identifier)
 		case errors.Is(err, auth.ErrInvalidCredentials):
 			h.renderTypedLoginPage(w, r, requiredType, http.StatusUnauthorized, i18n.T(r.Context(), "auth.login.failed"), identifier)
+		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
+			h.renderTypedLoginPage(w, r, requiredType, http.StatusForbidden, i18n.T(r.Context(), "auth.login.method_not_allowed"), identifier)
 		default:
 			log.Printf("local password login failed: %v", err)
 			h.renderTypedLoginPage(w, r, requiredType, http.StatusInternalServerError, i18n.T(r.Context(), "auth.login.unavailable"), identifier)

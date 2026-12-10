@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/admin"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
+	"github.com/cristianadrielbraun/gofer/internal/directory"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -53,6 +56,10 @@ func adminUserSignOutPath(userID string) string {
 	return "/admin/users/" + url.PathEscape(userID) + "/sign-out"
 }
 
+func adminUserRolePath(userID string) string {
+	return "/admin/users/" + url.PathEscape(userID) + "/role"
+}
+
 // adminUserActionDialogRoutes are the addresses of the Users page's actions.
 // Each shows its action's dialog (GET) and is where that dialog's form posts.
 var adminUserActionDialogRoutes = []struct {
@@ -67,6 +74,7 @@ var adminUserActionDialogRoutes = []struct {
 	{"/admin/users/{userID}/require-password-change", views.AdminUserActionRequiredChange},
 	{"/admin/users/{userID}/delete", views.AdminUserActionDeletion},
 	{"/admin/users/{userID}/sign-out", views.AdminUserActionSignOut},
+	{"/admin/users/{userID}/role", views.AdminUserActionRole},
 }
 
 // adminUserActionAddress reports whether path is one of those addresses, with
@@ -169,6 +177,9 @@ func adminUsersViewData(users []auth.AdministratorUserSummary, currentUserID str
 		if actions.SignOut {
 			view.SignOutPath = adminUserSignOutPath(user.ID)
 		}
+		if actions.ChangeRole {
+			view.RolePath = adminUserRolePath(user.ID)
+		}
 		if user.IsAdmin {
 			view.Role = "management_admin"
 			data.Administrators++
@@ -178,11 +189,17 @@ func adminUsersViewData(users []auth.AdministratorUserSummary, currentUserID str
 		if user.UserType == auth.UserTypeWebmail && user.IsAdmin {
 			view.Role = "legacy"
 		}
+		// A policy that always takes the app code is stricter than a person's
+		// own requirement that accepts a passkey, and is the one named.
+		policyStricter := user.PolicyMFARequired && !user.PolicyMFAPasskeyCounts && user.MFAPasskeyCounts
+		if user.PolicyMFARequired {
+			view.MFAPolicyID, view.MFAPolicyName, view.MFAPolicyPasskey = user.PolicyMFAPolicyID, user.PolicyMFAPolicyName, user.PolicyMFAPasskeyCounts
+		}
 		switch {
 		case user.UserType == auth.UserTypeManagement:
 			view.MFALabel = "required"
 			view.MFADetail = "management_policy"
-		case user.MFARequired:
+		case user.MFARequired && !policyStricter:
 			view.MFALabel = "required"
 			view.MFADetail = "individual_policy"
 			if user.MFAPasskeyCounts {
@@ -191,12 +208,35 @@ func adminUsersViewData(users []auth.AdministratorUserSummary, currentUserID str
 		case instancePolicy.RequiresAllUsers():
 			view.MFALabel = "required"
 			view.MFADetail = "instance_policy"
+		case user.PolicyMFARequired:
+			view.MFALabel = "required"
+			view.MFADetail = "assigned_policy"
+			if user.PolicyMFAPasskeyCounts {
+				view.MFADetail = "assigned_policy_passkey"
+			}
 		}
 		view.MFASetupPending = view.MFALabel == "required" && !user.HasSecondFactor &&
 			user.Status == auth.UserStatusActive && !user.DeletionPending
+		view.CantSignIn, view.SignInPolicyID, view.SignInPolicyName = user.CantSignIn, user.SignInPolicyID, user.SignInPolicyName
+		if user.UserType == auth.UserTypeWebmail && !user.IsAdmin {
+			view.Mail = adminUserMail(user.Health)
+		}
 		data.Users = append(data.Users, view)
 	}
 	return data
+}
+
+// adminUserMail is what health says about someone's mail for the Users
+// list: nothing checked yet when there's no snapshot.
+func adminUserMail(health *auth.AdministratorUserHealth) *views.AdminUserMail {
+	if health == nil {
+		return &views.AdminUserMail{}
+	}
+	return &views.AdminUserMail{
+		Accounts: health.Accounts, Failing: health.Failing, Refused: health.Refused, NotSent: health.NotSent,
+		StorageBytes: health.StorageBytes, StorageAt: health.StorageAt, CheckedAt: health.CheckedAt,
+		CheckFailed: health.CheckFailedAt != nil && (health.CheckedAt == nil || health.CheckFailedAt.After(*health.CheckedAt)),
+	}
 }
 
 func (h *Handler) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
@@ -208,7 +248,8 @@ func (h *Handler) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, destination, http.StatusFound)
 		return
 	}
-	h.renderAdminUsersPage(w, r, http.StatusOK, adminUsersQueryFrom(r.URL.Query()), views.AdminUserInvitationFormData{}, nil, nil, "")
+	result, _ := h.takeAdminResult(w, r)
+	h.renderAdminUsersPage(w, r, http.StatusOK, adminUsersQueryFrom(r.URL.Query()), views.AdminUserInvitationFormData{}, result.invitation, result.reset, "")
 }
 
 // adminUsersOldDialogAddress is the new address for /admin/users?reset_user=
@@ -252,10 +293,22 @@ func (h *Handler) handleAdminUserActionDialog(action views.AdminUserAction) http
 			redirectAdmin(w, r, adminUsersPath)
 			return
 		}
+		if action == views.AdminUserActionCredentialReset {
+			user.Reset = h.adminResetWays(r.Context(), user.ID)
+		}
 		dialog := views.AdminUserDialog{
 			Action: action, User: user,
 			CSRFToken:      auth.CSRFToken(r.Context(), http.MethodPost, user.Path(action)),
 			ProviderSignIn: h.auth.HasGoogleLogin() || h.auth.HasMicrosoftLogin() || h.auth.HasOIDCLogin(),
+		}
+		if action == views.AdminUserActionRole {
+			roles, groups, err := h.adminRolesAndGroups(r.Context())
+			if err != nil {
+				log.Printf("load administrator roles: %v", err)
+				http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_administrator_users"), http.StatusInternalServerError)
+				return
+			}
+			dialog.Role, dialog.Groups = roles[user.ID], groups
 		}
 		// A session that must verify again is asked when the change is sent
 		// (admin.js). A page drawn while the session was fresh has nothing to
@@ -280,6 +333,28 @@ func (h *Handler) handleAdminUserActionDialog(action views.AdminUserAction) http
 		state.data.Dialog = &dialog
 		h.writeAdminUsersPage(w, r, http.StatusOK, state, user.Path(action), false, "")
 	}
+}
+
+// adminResetWays is what a reset token can set up for userID, for the
+// pages that offer or show one. When it can't be read, they say nothing
+// more than they would for a password.
+func (h *Handler) adminResetWays(ctx context.Context, userID string) views.AdminResetWays {
+	ways, err := h.auth.CredentialResetWays(ctx, userID)
+	if err != nil {
+		log.Printf("load what a reset can set up for %q: %v", userID, err)
+		return views.AdminResetWays{}
+	}
+	switch {
+	case len(ways.Methods) == 0:
+		return views.AdminResetWays{None: true}
+	case len(ways.Methods) == 1 && ways.Methods[0] == auth.AuthenticationMethodPassword:
+		return views.AdminResetWays{}
+	}
+	var result views.AdminResetWays
+	for _, method := range ways.Methods {
+		result.Ways = append(result.Ways, securitySessionAuthenticationLabel(ctx, method, h.auth.OIDCLoginName()))
+	}
+	return result
 }
 
 // adminUserAt finds the person whose address for action is path.
@@ -317,21 +392,33 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 		return
 	}
 	form := views.AdminUserInvitationFormData{
-		Name: r.PostFormValue("name"), Username: r.PostFormValue("username"),
+		Name: r.PostFormValue("name"), Username: r.PostFormValue("username"), Group: r.PostFormValue("group"),
 	}
 	var invitation *auth.AdministratorUserInvitation
 	var err error
 	switch r.PostFormValue("role") {
 	case "", "user":
-		invitation, err = h.adminService().InviteUser(r.Context(), actor, form.Name, form.Username)
+		invitation, err = h.adminService().InviteUser(r.Context(), actor, form.Name, form.Username, form.Group)
 	case "administrator":
 		form.Administrator = true
-		invitation, err = h.adminService().InviteAdministrator(r.Context(), actor, form.Name, form.Username)
+		role, groupIDs := adminRoleFromForm(r)
+		form.AdminRole = views.AdminRoleData{Role: string(role)}
+		for _, id := range groupIDs {
+			form.AdminRole.Groups = append(form.AdminRole.Groups, views.AdminGroupRef{ID: id})
+		}
+		invitation, err = h.adminService().InviteAdministrator(r.Context(), actor, form.Name, form.Username, role, groupIDs)
 	default:
 		h.renderAdminUsers(w, r, http.StatusBadRequest, form, nil, i18n.T(r.Context(), "auth.admin.users.invitation_form_invalid"))
 		return
 	}
 	if err != nil {
+		// A group outside the administrator's reach is one they can't
+		// choose, the same as none.
+		if !form.Administrator && (errors.Is(err, auth.ErrInvitationGroupRequired) || errors.Is(err, directory.ErrNotFound)) {
+			form.FieldErrors = map[string]string{"group": i18n.T(r.Context(), "admin.invite.group_required")}
+			h.renderAdminUsers(w, r, http.StatusBadRequest, form, nil, i18n.T(r.Context(), "auth.admin.users.invitation_fix"))
+			return
+		}
 		var validationErr *auth.AdministratorUserInvitationValidationError
 		if errors.As(err, &validationErr) {
 			form.FieldErrors = authFields(r.Context(), validationErr.Fields)
@@ -342,6 +429,10 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 			h.renderAdminUsers(w, r, http.StatusBadRequest, form, nil, i18n.T(r.Context(), "auth.admin.users.invitation_fix"))
 			return
 		}
+		if form.Administrator && (admin.CodeOf(err) == admin.CodeInvalid || errors.Is(err, directory.ErrNotFound)) {
+			h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusBadRequest, form: form, pageError: i18n.T(r.Context(), "auth.admin.administrators.role_invalid")})
+			return
+		}
 		if form.Administrator && errors.Is(err, auth.ErrRecentStepUpRequired) {
 			h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusForbidden, form: form, pageError: i18n.T(r.Context(), adminUserInviteChange.verify)})
 			return
@@ -350,12 +441,23 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 		return
 	}
 	// An administrator joins the Administrators page, where the invitation
-	// shows.
+	// shows; anyone else, the list it was made from.
+	target := adminUsersPath
 	if form.Administrator {
-		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, result: h.adminInvitationResult(invitation, false)})
-		return
+		target = views.AdminAdministratorsPath
+	} else if list := adminUsersListFrom(r.PostFormValue("list")); strings.HasPrefix(list, adminUsersPath+"?") {
+		target = list
 	}
-	h.renderAdminUsers(w, r, http.StatusCreated, views.AdminUserInvitationFormData{}, h.adminInvitationResult(invitation, false), "")
+	h.revealAdminResult(w, r, actor.SessionID, target, h.adminInvitationResult(invitation, false), nil)
+}
+
+// adminResultTarget is where a change made from list shows its result: the
+// list or person's page it came from, or the Users list.
+func adminResultTarget(list string) string {
+	if target := adminUsersListFrom(list); target != "" {
+		return target
+	}
+	return adminUsersPath
 }
 
 func (h *Handler) handleRevokeAdminUserInvitation(w http.ResponseWriter, r *http.Request) {
@@ -380,17 +482,9 @@ func (h *Handler) handleRotateAdminUserInvitation(w http.ResponseWriter, r *http
 		h.adminUserChangeFailed(w, r, err, adminUserRotateChange, views.AdminUserInvitationFormData{})
 		return
 	}
-	result := h.adminInvitationResult(invitation, true)
-	if adminUsersListFrom(r.PostFormValue("list")) == views.AdminAdministratorsPath {
-		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, result: result})
-		return
-	}
-	// Made from the person's page, the new invitation shows there.
-	if userID, tab, list, ok := adminUserPageFrom(r.PostFormValue("list")); ok {
-		h.renderAdminUserPage(w, r, userID, tab, list, adminUserPageExtras{status: http.StatusCreated, invitation: result})
-		return
-	}
-	h.renderAdminUsers(w, r, http.StatusCreated, views.AdminUserInvitationFormData{}, result, "")
+	// The new invitation shows where it was asked for: the Administrators
+	// page, the person's page, or the list.
+	h.revealAdminResult(w, r, actor.SessionID, adminResultTarget(r.PostFormValue("list")), h.adminInvitationResult(invitation, true), nil)
 }
 
 // adminInvitationResult shows a new invitation once, with where to use it.
@@ -552,17 +646,11 @@ func (h *Handler) handleIssueAdminUserCredentialReset(w http.ResponseWriter, r *
 		Administrator: administrator, Username: target.Username,
 		RedemptionURL: strings.TrimRight(h.auth.Config().BaseURL, "/") + path,
 		Token:         token.Token, ExpiresAt: token.ExpiresAt,
+		Ways: h.adminResetWays(r.Context(), target.ID),
 	}
-	// Issued from the person's page, the token shows there.
-	if userID, tab, list, ok := adminUserPageFrom(r.PostFormValue("list")); ok {
-		h.renderAdminUserPage(w, r, userID, tab, list, adminUserPageExtras{status: http.StatusCreated, credentialReset: result})
-		return
-	}
-	if adminUsersListFrom(r.PostFormValue("list")) == views.AdminAdministratorsPath {
-		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, credentialReset: result})
-		return
-	}
-	h.renderAdminUsersWithCredentialReset(w, r, http.StatusCreated, result, "")
+	// The token shows where it was asked for: the person's page, the
+	// Administrators page, or the list.
+	h.revealAdminResult(w, r, actor.SessionID, adminResultTarget(r.PostFormValue("list")), nil, result)
 }
 
 func (h *Handler) handleDeleteAdminUser(w http.ResponseWriter, r *http.Request) {
@@ -575,32 +663,69 @@ func (h *Handler) handleDeleteAdminUser(w http.ResponseWriter, r *http.Request) 
 		h.renderAdminUsers(w, r, http.StatusBadRequest, views.AdminUserInvitationFormData{}, nil, i18n.T(r.Context(), "auth.admin.users.delete_request_invalid"))
 		return
 	}
+	started, err := h.startUserDeletion(ctx, actor, r.PathValue("userID"), r.PostFormValue("confirmation"))
+	switch {
+	case errors.Is(err, errUserDeletionUnavailable):
+		http.Error(w, i18n.T(r.Context(), "server.error.user_deletion_runtime_unavailable_retry_later"), http.StatusServiceUnavailable)
+	case errors.Is(err, errUserDeletionStopped):
+		http.Error(w, i18n.T(r.Context(), "auth.admin.users.delete_stopped"), http.StatusServiceUnavailable)
+	case err != nil:
+		h.adminUserChangeFailed(w, r, err, adminUserDeleteChange, views.AdminUserInvitationFormData{})
+	case started == userDeletionQueued:
+		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_pending"))
+	case started == userDeletionResumed:
+		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_resumed"))
+	default:
+		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_started"))
+	}
+}
+
+// userDeletionStart is how a deletion got under way.
+type userDeletionStart int
+
+const (
+	userDeletionStarted userDeletionStart = iota
+	// userDeletionResumed: the person was already being deleted, and it
+	// starts again where it stopped.
+	userDeletionResumed
+	// userDeletionQueued: another deletion is running; this one waits.
+	userDeletionQueued
+)
+
+var (
+	// errUserDeletionUnavailable: Gofer can't remove anyone's data right
+	// now, so nothing was changed.
+	errUserDeletionUnavailable = errors.New("user deletion runtime unavailable")
+	// errUserDeletionStopped: the person is marked for deletion, but
+	// removing their data couldn't be started.
+	errUserDeletionStopped = errors.New("user deletion could not start")
+)
+
+// startUserDeletion marks a disabled person for deletion, confirmed by
+// typing their username, and starts removing their mail and data beside
+// the running mail. The console and the admin API both delete this way.
+func (h *Handler) startUserDeletion(ctx context.Context, actor admin.Actor, userID, confirmation string) (userDeletionStart, error) {
 	var owned *userRemovalWorker
 	if h.ownedMailbox != nil {
 		owned = h.removalWorker()
 		if owned == nil || owned.ctx.Err() != nil {
-			http.Error(w, i18n.T(r.Context(), "server.error.user_deletion_runtime_unavailable_retry_later"), http.StatusServiceUnavailable)
-			return
+			return 0, errUserDeletionUnavailable
 		}
 	}
-	result, err := h.adminService().PrepareDeletion(ctx, actor, r.PathValue("userID"), r.PostFormValue("confirmation"))
+	result, err := h.adminService().PrepareDeletion(ctx, actor, userID, confirmation)
 	if err != nil {
-		h.adminUserChangeFailed(w, r, err, adminUserDeleteChange, views.AdminUserInvitationFormData{})
-		return
+		return 0, err
 	}
 	if owned != nil {
 		owned.h.userIMAP.StopUser(result.TargetUserID)
 		err := owned.enqueue(userRemovalJob{owner: result.TargetUserID, actorSession: actor.SessionID})
 		if errors.Is(err, errUserRemovalBusy) {
-			h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_pending"))
-			return
+			return userDeletionQueued, nil
 		}
 		if err != nil {
-			http.Error(w, i18n.T(r.Context(), "auth.admin.users.delete_stopped"), http.StatusServiceUnavailable)
-			return
+			return 0, fmt.Errorf("%w: %v", errUserDeletionStopped, err)
 		}
-		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_started"))
-		return
+		return userDeletionStarted, nil
 	}
 	for _, accountID := range result.AccountIDs {
 		h.closeBodyClient(accountID)
@@ -618,10 +743,9 @@ func (h *Handler) handleDeleteAdminUser(w http.ResponseWriter, r *http.Request) 
 	}(result.TargetUserID, actor.SessionID)
 
 	if result.Resumed {
-		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_resumed"))
-		return
+		return userDeletionResumed, nil
 	}
-	h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.delete_started"))
+	return userDeletionStarted, nil
 }
 
 // redirectAdminUsers returns to the Users page, which shows notice as a
@@ -672,10 +796,6 @@ func (h *Handler) renderAdminUsers(w http.ResponseWriter, r *http.Request, statu
 	h.renderAdminUsersPage(w, r, status, views.AdminUsersQuery{}, form, invitation, nil, pageError)
 }
 
-func (h *Handler) renderAdminUsersWithCredentialReset(w http.ResponseWriter, r *http.Request, status int, reset *views.AdminUserCredentialResetData, pageError string) {
-	h.renderAdminUsersPage(w, r, status, views.AdminUsersQuery{}, views.AdminUserInvitationFormData{}, nil, reset, pageError)
-}
-
 func (h *Handler) renderAdminUsersPage(w http.ResponseWriter, r *http.Request, status int, query views.AdminUsersQuery, form views.AdminUserInvitationFormData, invitation *views.AdminUserInvitationData, reset *views.AdminUserCredentialResetData, pageError string) {
 	state, ok := h.loadAdminUsers(w, r, query)
 	if !ok {
@@ -686,9 +806,24 @@ func (h *Handler) renderAdminUsersPage(w http.ResponseWriter, r *http.Request, s
 	if r.Method == http.MethodGet && r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("HX-Push-Url", state.data.Query.Path(max(state.data.Query.Page, 1)))
 	}
+	// An administrator limited to some groups invites people into one of
+	// them.
+	if views.AdminScopedToGroups(r.Context()) {
+		form.Groups = state.data.Groups
+	}
 	state.data.InvitationForm = form
 	state.data.Invitation = invitation
 	state.data.CredentialReset = reset
+	// A finished background change's result, for whoever started it,
+	// opens with the page; the strip above the list stops offering it.
+	if id := r.URL.Query().Get("bulk-job"); r.Method == http.MethodGet && id != "" {
+		if user := auth.GetCurrentUser(r.Context()); user != nil {
+			if result, found := h.jobs.bulkResult(id, user.ID); found {
+				state.data.Bulk = &result
+				state.data.BulkJobs = h.adminUsersBulkJobsData(r.Context(), user.ID, state.data.BulkJobs.ListPath)
+			}
+		}
+	}
 	// A refused change comes back to its own dialog once the session verifies.
 	returnTo := adminUsersPath
 	if r.Method == http.MethodGet && r.URL.Query().Get("verification_required") == "1" {
@@ -799,6 +934,8 @@ func (h *Handler) loadAdminUserList(w http.ResponseWriter, r *http.Request, quer
 		return h.auth.ListAdministratorUserPage(ctx, currentUser.ID, currentSession.ID, auth.AdministratorUserQuery{
 			Search: query.Search, Status: auth.UserStatus(query.Status), Attention: auth.AdministratorUserAttention(query.Attention),
 			Sort: auth.AdministratorUserSort(query.Sort), Group: query.Group, Offset: (pageNumber - 1) * size, Limit: size,
+			// Administrators have a page of their own.
+			Webmail: true,
 		})
 	}
 	page, err := list()
@@ -846,9 +983,10 @@ func (h *Handler) loadAdminUserList(w http.ResponseWriter, r *http.Request, quer
 		}
 	}
 	if h.auth.IsEnabled() {
-		state.data.BulkActions = adminUsersBulkActionNames()
+		state.data.BulkActions = adminUsersBulkActionNames(ctx)
 		state.data.BulkLimit = admin.MaxBulkPeople
-		state.data.Exportable = true
+		state.data.BulkJobs = h.adminUsersBulkJobsData(ctx, currentUser.ID, query.Path(max(query.Page, 1)))
+		state.data.Exportable = views.AdminCan(ctx, authz.UsersExport)
 	}
 	offset := (pageNumber - 1) * size
 	if len(page.Users) > 0 {
@@ -919,8 +1057,9 @@ func (h *Handler) writeAdminUsersPage(w http.ResponseWriter, r *http.Request, st
 	}
 	state.data.InvitationCSRFToken = auth.CSRFToken(ctx, http.MethodPost, adminUserInvitationPath)
 	h.renderAdminPage(w, r, status, views.AdminShellPage{
-		Section: views.AdminSectionUsers,
-		Content: views.AdminUsersPage(state.data, verification),
-		Toasts:  adminErrorToasts(pageError),
+		Section:      views.AdminSectionUsers,
+		Content:      views.AdminUsersPage(state.data, verification),
+		Toasts:       adminErrorToasts(pageError),
+		DialogReturn: state.data.Query.Path(max(state.data.Query.Page, 1)),
 	})
 }

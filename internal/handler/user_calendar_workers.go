@@ -365,6 +365,14 @@ func (w *userCalendarWorkers) process(parent context.Context, job userCalendarJo
 		w.report(ctx, "reserve due account", err)
 		return
 	}
+	// An account of a type no longer allowed is left until it is; the
+	// reservation brings it back to check again.
+	if err := w.h.checkAccountType(ctx, job.owner, job.account); err != nil {
+		if !storage.IsMailAllowlistError(err) {
+			w.report(ctx, "check the account's type", err)
+		}
+		return
+	}
 	replyErr := w.h.runUserCalendarReplyFollowups(ctx, job.owner, job.account)
 	w.report(ctx, "finish accepted replies", replyErr)
 	if ctx.Err() != nil {

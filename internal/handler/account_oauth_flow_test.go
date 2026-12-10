@@ -147,3 +147,51 @@ func TestAccountOAuthReturnPath(t *testing.T) {
 		t.Fatalf("an added account went to %q", got)
 	}
 }
+
+// Signing an account in again is bound to its Google or Microsoft account.
+// When that matches, a new address is the account's new address, as after its
+// primary alias changed. Another Google or Microsoft account is refused, and
+// adding an account, or signing in one saved before Gofer kept that account
+// ID, needs the address asked for.
+func TestOAuthSignInFollowsTheAccountsNewAddress(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	ctx := t.Context()
+	if _, err := db.Write().ExecContext(ctx, `
+		INSERT INTO accounts (id, user_id, provider, provider_account_id, email_address, display_name, auth_method) VALUES
+		('lena-outlook', 'owner', 'outlook', 'ms-lena', 'lena@example.com', 'Lena', 'oauth2'),
+		('robin-outlook', 'owner', 'outlook', '', 'robin@example.com', 'Robin', 'oauth2'),
+		('other-outlook', 'attacker', 'outlook', 'ms-other', 'other@example.com', 'Other', 'oauth2')`); err != nil {
+		t.Fatal(err)
+	}
+	reconnect := func(id, asked string) map[string]string {
+		return map[string]string{"flow_action": "reconnect", "account_id": id, "email_address": asked}
+	}
+	for _, tc := range []struct {
+		name           string
+		flow           map[string]string
+		subject, email string
+		want           string
+	}{
+		{"same Microsoft account, new address", reconnect("lena-outlook", "lena@example.com"), "ms-lena", "lena.vale@example.com", ""},
+		{"another Microsoft account", reconnect("lena-outlook", "lena@example.com"), "ms-other", "lena@example.com", "oauth_identity_mismatch"},
+		{"someone else's account", reconnect("other-outlook", "other@example.com"), "ms-other", "other@example.com", "oauth_identity_mismatch"},
+		{"older account, new address", reconnect("robin-outlook", "robin@example.com"), "ms-robin", "robin.ash@example.com", "oauth_email_mismatch"},
+		{"older account, same address", reconnect("robin-outlook", "robin@example.com"), "ms-robin", "Robin@example.com", ""},
+		{"adding, another address", map[string]string{"flow_action": "add", "email_address": "lena@example.com"}, "ms-lena", "lena.vale@example.com", "oauth_email_mismatch"},
+		{"adding, no address asked", map[string]string{"flow_action": "add"}, "ms-lena", "lena.vale@example.com", ""},
+	} {
+		got, err := h.oauthSignInMismatch(ctx, "owner", tc.flow, providers.ProviderOutlook, tc.subject, tc.email)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: oauthSignInMismatch() = %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+
+	id, err := h.createOrUpdateOAuthMailAccount(ctx, "owner", providers.OutlookAccountRequest("lena.vale@example.com", "Lena", "ms-lena"))
+	if err != nil || id != "lena-outlook" {
+		t.Fatalf("createOrUpdateOAuthMailAccount() = %q, %v; want lena-outlook", id, err)
+	}
+	var address string
+	if err := db.Read().QueryRowContext(ctx, `SELECT email_address FROM accounts WHERE id = 'lena-outlook'`).Scan(&address); err != nil || address != "lena.vale@example.com" {
+		t.Fatalf("address after signing in again = %q, %v", address, err)
+	}
+}

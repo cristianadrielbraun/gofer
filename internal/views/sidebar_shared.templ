@@ -12,7 +12,7 @@ import (
 // under its own entry. Both levels fold like a folder with subfolders and
 // remember whether they were folded (sidebar_folder_collapsed).
 templ SidebarAccountFolders(account models.Account, activeFolder string, uiSettings map[string]string) {
-	{{ own, shared := sidebarSplitSharedFolders(account.Folders) }}
+	{{ own, shared := sidebarSplitSharedFolders(sidebarFoldersForAccount(account)) }}
 	for _, folder := range own {
 		@SidebarFolderItem(folder, activeFolder, account.ID, uiSettings)
 	}
@@ -86,7 +86,7 @@ templ sidebarSharedMailboxRow(mailbox sidebarSharedMailbox, groupID string, coll
 				<span class="truncate text-[11px] text-sidebar-foreground/70" data-sidebar-shared-mailbox-address>{ mailbox.Email }</span>
 			}
 		</span>
-		<span data-sidebar-shared-unread-mailbox={ mailbox.Email } hidden?={ mailbox.Unread == 0 }>
+		<span data-sidebar-shared-unread-mailbox={ mailbox.Email } hidden?={ mailbox.Unread == 0 || !collapsed }>
 			@sidebarSharedUnreadBadge(mailbox.Unread)
 		</span>
 		@sidebarFolderChevron()
@@ -98,7 +98,7 @@ templ sidebarSharedMailboxRow(mailbox sidebarSharedMailbox, groupID string, coll
 templ sidebarSharedUnreadBadge(unread int) {
 	<span
 		data-sidebar-shared-unread
-		class="min-w-5 h-5 px-1.5 flex items-center justify-center rounded-full bg-sidebar-accent text-[11px] font-semibold tabular-nums text-sidebar-foreground"
+		class="min-w-5 h-5 px-1.5 flex items-center justify-center rounded-md bg-sidebar-accent text-[11px] font-semibold tabular-nums text-sidebar-foreground"
 	>
 		{ fmt.Sprintf("%d", unread) }
 	</span>

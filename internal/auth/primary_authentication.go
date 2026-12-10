@@ -31,6 +31,13 @@ func (m *Manager) completeFederatedPrimaryAuthenticationWithTransition(
 	if err != nil {
 		return nil, err
 	}
+	if !policy.allowsSignInMethod(method) {
+		var use func(*sql.Tx) error
+		if transition != nil {
+			use = func(tx *sql.Tx) error { return transition(tx, m.clock.Now().UTC()) }
+		}
+		return nil, m.refuseSignInMethod(ctx, userID, "", method, use)
+	}
 	now := m.clock.Now().UTC()
 	userAgent = boundedUserAgent(userAgent)
 	var session *Session
@@ -59,10 +66,9 @@ func (m *Manager) completeFederatedPrimaryAuthenticationWithTransition(
 		if err != nil {
 			return nil, fmt.Errorf("generate federated session token: %w", err)
 		}
-		idleExpiresAt := now.Add(sessionIdleLifetime)
-		absoluteExpiresAt := now.Add(sessionAbsoluteLifetime)
-		if idleExpiresAt.After(absoluteExpiresAt) {
-			idleExpiresAt = absoluteExpiresAt
+		idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, m.db.Read(), userID, now)
+		if err != nil {
+			return nil, err
 		}
 		stepUpAt := now
 		session = &Session{

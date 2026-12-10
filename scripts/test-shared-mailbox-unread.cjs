@@ -41,7 +41,7 @@ const inbox = folderBadge('in', 3)
 const trash = folderBadge('tr', 5)
 const mailboxHolder = el({ 'data-sidebar-shared-unread-mailbox': 'support@example.com' }, [badge(0)])
 const totalHolder = el({ 'data-sidebar-shared-unread-total': 'acc' }, [badge(0)])
-const mailbox = el({ 'data-sidebar-shared-mailbox': 'support@example.com' }, [
+const mailbox = el({ 'data-sidebar-shared-mailbox': 'support@example.com', 'data-sidebar-folder-collapsed': 'true' }, [
   el({}, [mailboxHolder]),
   el({ 'data-sidebar-folder-children': 'g2' }, [
     el({ 'data-folder-shared-role': 'inbox' }, [inbox]),
@@ -69,11 +69,17 @@ context.syncSharedMailboxUnread(root)
 assert.equal(mailboxHolder.hidden, true)
 assert.equal(totalHolder.hidden, true)
 
-// Unfolded, the total is not shown; each mailbox keeps its own.
+// Unfolded, the total is not shown; each folded mailbox keeps its own.
 inbox.textContent = '2'
 inbox.style.display = ''
 group.attrs['data-sidebar-folder-collapsed'] = 'false'
 context.syncSharedMailboxUnread(root)
 assert.equal(mailboxHolder.hidden, false)
 assert.equal(totalHolder.hidden, true)
+
+// A mailbox opened shows its folders' own counts, not its total beside
+// them as well.
+mailbox.attrs['data-sidebar-folder-collapsed'] = 'false'
+context.syncSharedMailboxUnread(root)
+assert.equal(mailboxHolder.hidden, true, 'an open mailbox counts its unread twice')
 console.log('shared mailbox unread: ok')

@@ -89,5 +89,8 @@ func (m *Manager) ExportAdministrationEvents(ctx context.Context, actorUserID, a
 	if err != nil {
 		return 0, err
 	}
+	if filter, err = auditWithinScope(ctx, m.db.Read(), actorUserID, filter); err != nil {
+		return 0, err
+	}
 	return audit.Export(ctx, m.db.Read(), filter, format, out)
 }

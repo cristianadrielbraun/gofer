@@ -52,7 +52,7 @@ func (h *Handler) StartCalendarSync(ctx context.Context) {
 }
 
 func (h *Handler) calendarSyncInterval(ctx context.Context, userID string) time.Duration {
-	minutes := h.db.GetSyncInterval(ctx, userID)
+	minutes := h.syncMinutes(ctx, userID, h.db.GetSyncInterval(ctx, userID))
 	if minutes < 1 {
 		minutes = 5
 	}
@@ -160,6 +160,9 @@ send:
 // Single-flight per owned source: matching reads join, different windows wait,
 // and scheduled reads skip active work. No provider or cache writes overlap.
 func (h *Handler) syncCalendarSource(ctx context.Context, source storage.CalendarSource, start, end time.Time, scheduled bool, credentials map[string]calendarCredentials) (int, error) {
+	if paused, err := h.calendarSubscriptionPaused(ctx, source); paused || err != nil {
+		return 0, err
+	}
 	key := source.UserID + "\x00" + source.ID
 	for {
 		if err := ctx.Err(); err != nil {

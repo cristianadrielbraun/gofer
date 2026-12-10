@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -264,7 +266,19 @@ func TestSentAndDraftsFolderForASharedSender(t *testing.T) {
 	check("own Sent", func() (string, string, error) { return db.SentFolderFor(ctx, "work", "ana@example.com") }, "own-sent")
 	check("support Sent", func() (string, string, error) { return db.SentFolderFor(ctx, "work", "Support@Example.com") }, "support-sent")
 	check("support Drafts", func() (string, string, error) { return db.DraftsFolderFor(ctx, "work", "support@example.com") }, "support-drafts")
-	check("sales Drafts falls back", func() (string, string, error) { return db.DraftsFolderFor(ctx, "work", "sales@example.com") }, "own-drafts")
+	// A shared mailbox without the folder never borrows the account's own,
+	// where its other members wouldn't see the draft or the sent copy.
+	var missing *SharedFolderMissingError
+	if id, _, err := db.DraftsFolderFor(ctx, "work", "sales@example.com"); !errors.As(err, &missing) || id != "" || missing.Mailbox != "sales@example.com" || missing.Role != "drafts" {
+		t.Errorf("sales Drafts = %q, %v; want its missing Drafts", id, err)
+	}
+	var provider string
+	if err := db.Read().QueryRow(`SELECT provider FROM accounts WHERE id = 'work'`).Scan(&provider); err != nil {
+		t.Fatal(err)
+	}
+	if missing != nil && missing.Choosable != (provider == "imap") {
+		t.Errorf("sales Drafts choosable = %v on a %s account", missing.Choosable, provider)
+	}
 
 	// Once the mailbox is no longer shared, its Sent is not written to.
 	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"sales@example.com"}, true, time.Now()); err != nil {
@@ -328,5 +342,251 @@ func TestSharedMailboxDiscoveryWritesNothingWhenNothingChanged(t *testing.T) {
 	}
 	if checked, ok, err := db.SharedMailboxesCheckedAt(ctx, "home"); err != nil || !ok || checked.Before(asked) {
 		t.Fatalf("checked at %v (%v), %v; want after the request", checked, ok, err)
+	}
+}
+
+// An identity the provider lists for a shared mailbox's address, as a JMAP
+// server does, becomes the mailbox's own: the same identity, with its name,
+// its signature and its being the account's default. The provider's next
+// identity sync doesn't make it again.
+func TestSharedMailboxIdentityTakesOverTheProvidersIdentity(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	sharedIdentitiesOn(t, db)
+	reported := []models.Identity{
+		{ProviderIdentityID: "p-support-1", Name: "Support desk", Email: "support@example.com"},
+		{ProviderIdentityID: "p-support-2", Name: "Support (old)", Email: "support@example.com"},
+	}
+	if err := db.ReplaceProviderIdentities(ctx, "work", reported); err != nil {
+		t.Fatal(err)
+	}
+	identities, err := db.ListAccountIdentitiesInternal(ctx, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(identities) != 1 || identities[0].ProviderIdentityID != "p-support-1" {
+		t.Fatalf("provider identities = %+v", identities)
+	}
+	provider := identities[0]
+	if _, err := db.Write().ExecContext(ctx, `INSERT INTO signatures (id, user_id, name, text_body) VALUES ('sig-support', 'default', 'Support', 'The support team')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE account_identities SET signature_id = 'sig-support' WHERE id = ?`, provider.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE accounts SET default_identity_id = ? WHERE id = 'work'`, provider.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"support@example.com"}, true, time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceProviderIdentities(ctx, "work", reported); err != nil {
+		t.Fatal(err)
+	}
+
+	support, n := identityByEmail(t, db, "support@example.com")
+	if n != 1 || support.ID != provider.ID || support.Name != "Support desk" || support.SignatureID != "sig-support" || support.Source != models.IdentitySourceManual {
+		t.Fatalf("support identities = %d, %+v; want the provider's %s kept", n, support, provider.ID)
+	}
+	if state := sharedLinkState(t, db, "support@example.com"); state != SharedIdentityActive {
+		t.Fatalf("shared identity state = %q", state)
+	}
+	var defaultID string
+	if err := db.Read().QueryRowContext(ctx, `SELECT default_identity_id FROM accounts WHERE id = 'work'`).Scan(&defaultID); err != nil || defaultID != provider.ID {
+		t.Fatalf("default identity = %q, %v; want %s", defaultID, err, provider.ID)
+	}
+}
+
+// Recording what the server said after a send doesn't wait for the write
+// lock when there is nothing to change: for an address that is no shared
+// mailbox's, and for one already recorded the same way. A new answer is
+// still recorded.
+func TestSharedSenderResultWritesOnlyChanges(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	sharedIdentitiesOn(t, db)
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"support@example.com"}, true, time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordSharedSenderResult(ctx, "work", "Support@Example.com", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	links, err := db.ListSharedMailboxIdentities(ctx, "work")
+	if err != nil || len(links) != 1 || links[0].SenderCheck != SenderCheckAccepted {
+		t.Fatalf("after the first accepted send: %+v, %v", links, err)
+	}
+
+	// Another writer holds the lock while two sends that change nothing
+	// are recorded.
+	held, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Rollback()
+	for _, address := range []string{"alex@example.com", "support@example.com"} {
+		quick, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		err := db.RecordSharedSenderResult(quick, "work", address, true, "")
+		cancel()
+		if err != nil {
+			t.Errorf("recording an accepted send from %s waited for the write lock: %v", address, err)
+		}
+	}
+}
+
+// A sync that finds the same shared mailboxes as last time, or none again,
+// doesn't wait for the write lock; one that finds a new mailbox still
+// records it.
+func TestSharedMailboxDiscoveryWithNothingNewTakesNoWriteLock(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	sharedIdentitiesOn(t, db)
+	at := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	for account, seen := range map[string][]string{"work": {"support@example.com"}, "home": nil} {
+		if _, _, err := db.ApplySharedMailboxDiscovery(ctx, account, seen, true, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	held, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for account, seen := range map[string][]string{"work": {"support@example.com"}, "home": nil} {
+		quick, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		_, _, err := db.ApplySharedMailboxDiscovery(quick, account, seen, true, at.Add(time.Hour))
+		cancel()
+		if err != nil {
+			t.Errorf("%s: a sync with nothing new waited for the write lock: %v", account, err)
+		}
+	}
+	if err := held.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	mailboxes, identities, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"support@example.com", "sales@example.com"}, true, at.Add(2*time.Hour))
+	if err != nil || len(mailboxes.Added) != 1 || mailboxes.Added[0] != "sales@example.com" || len(identities.Created) != 1 {
+		t.Fatalf("new mailbox: %+v %+v, %v", mailboxes, identities, err)
+	}
+	if _, n := identityByEmail(t, db, "sales@example.com"); n != 1 {
+		t.Fatalf("sales identities = %d", n)
+	}
+}
+
+// An imported profile turns an existing shared mailbox identity on or off,
+// but leaves one no longer shared or deleted as it is, and refuses one of
+// another user's accounts.
+func TestImportSharedIdentityState(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	sharedIdentitiesOn(t, db)
+	at := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	all := []string{"support@example.com", "sales@example.com", "events@example.com", "team@example.com"}
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", all, true, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", all[:2], true, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{all[0], all[1], all[3]}, true, at.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	team, _ := identityByEmail(t, db, "team@example.com")
+	if err := db.DeleteAccountIdentityGuarded(ctx, "default", "work", team.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The next sync notes the deletion.
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{all[0], all[1], all[3]}, true, at.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	set := func(email string, off bool) {
+		t.Helper()
+		var id string
+		links, err := db.ListSharedMailboxIdentities(ctx, "work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, link := range links {
+			if link.MailboxEmail == email {
+				id = link.IdentityID
+			}
+		}
+		if err := db.ImportSharedIdentityState(ctx, "default", "work", id, off); err != nil {
+			t.Fatalf("%s: %v", email, err)
+		}
+	}
+	set("support@example.com", true)
+	set("sales@example.com", true)
+	set("sales@example.com", false)
+	set("events@example.com", false)
+	set("events@example.com", true)
+	set("team@example.com", false)
+	for email, want := range map[string]string{
+		"support@example.com": SharedIdentityDisabled,
+		"sales@example.com":   SharedIdentityActive,
+		"events@example.com":  SharedIdentityInactive,
+		"team@example.com":    SharedIdentityDeleted,
+	} {
+		if got := sharedLinkState(t, db, email); got != want {
+			t.Errorf("%s = %q, want %q", email, got, want)
+		}
+	}
+	support, _ := identityByEmail(t, db, "support@example.com")
+	if err := db.ImportSharedIdentityState(ctx, "someone-else", "work", support.ID, false); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("another user's identity: %v", err)
+	}
+}
+
+// A shared mailbox and its identity brought in by a profile, that a full
+// listing of the server's shared mailboxes doesn't include, are put aside
+// like any other no longer shared, not offered for good; an incomplete
+// listing changes nothing, and a later listing brings them back.
+func TestImportedSharedMailboxNeverListedIsPutAside(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	sharedIdentitiesOn(t, db)
+	at := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	if err := db.PresetSharedMailboxes(ctx, "work", map[string]bool{"support@example.com": true}); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := db.ImportSharedMailboxIdentity(ctx, "default", models.Identity{AccountID: "work", Name: "Support", Email: "support@example.com"}, "support@example.com", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailboxState := func() string {
+		t.Helper()
+		var state string
+		if err := db.Read().QueryRow(`SELECT state FROM shared_mailboxes WHERE account_id = 'work' AND email = 'support@example.com'`).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"sales@example.com"}, false, at); err != nil {
+		t.Fatal(err)
+	}
+	if mailboxState() != SharedMailboxActive || sharedLinkState(t, db, "support@example.com") != SharedIdentityActive {
+		t.Fatal("an incomplete listing put the imported mailbox aside")
+	}
+
+	mailboxes, identities, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"sales@example.com"}, true, at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mailboxes.Removed) != 1 || mailboxes.Removed[0] != "support@example.com" || mailboxState() != SharedMailboxRemoved {
+		t.Fatalf("full listing without it: %+v, state %s", mailboxes, mailboxState())
+	}
+	if state := sharedLinkState(t, db, "support@example.com"); state != SharedIdentityInactive || len(identities.Deactivated) != 1 {
+		t.Fatalf("its identity = %s, %+v", state, identities)
+	}
+
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"sales@example.com", "support@example.com"}, true, at.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if mailboxState() != SharedMailboxActive || sharedLinkState(t, db, "support@example.com") != SharedIdentityActive {
+		t.Fatal("listed later, it did not come back")
+	}
+	if back, n := identityByEmail(t, db, "support@example.com"); n != 1 || back.ID != identity.ID {
+		t.Fatalf("identity after coming back = %+v (%d)", back, n)
 	}
 }

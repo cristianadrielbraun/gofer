@@ -3,6 +3,7 @@ package smtp
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -59,15 +60,18 @@ func TestCheckSenderReportsTheRefusal(t *testing.T) {
 }
 
 func TestIsSenderRefused(t *testing.T) {
-	refused := classifyPreAcceptanceError(fmt.Errorf("mail from: %w", &gosmtp.SMTPError{Code: 550, Message: "not allowed"}))
+	refused := classifyPreAcceptanceError(&mailFromError{err: &gosmtp.SMTPError{Code: 550, Message: "not allowed"}})
 	if !IsSenderRefused(refused) {
 		t.Fatal("a permanent MAIL FROM refusal is not taken for a refused sender")
 	}
 	for name, err := range map[string]error{
-		"temporary":   classifyPreAcceptanceError(fmt.Errorf("mail from: %w", &gosmtp.SMTPError{Code: 451, Message: "later"})),
+		"temporary":   classifyPreAcceptanceError(&mailFromError{err: &gosmtp.SMTPError{Code: 451, Message: "later"}}),
 		"recipient":   classifyPreAcceptanceError(fmt.Errorf("rcpt to x: %w", &gosmtp.SMTPError{Code: 550, Message: "no such user"})),
-		"no response": fmt.Errorf("mail from: connection reset"),
-		"nil":         nil,
+		"no response": &mailFromError{err: errors.New("connection reset")},
+		// A later refusal whose reply names MAIL FROM is not the sender's.
+		"recipient naming mail from": classifyPreAcceptanceError(fmt.Errorf("rcpt to alex@example.com: %w", &gosmtp.SMTPError{Code: 550, Message: "rejected by policy for mail from: robin@example.com"})),
+		"data naming mail from":      classifyPreAcceptanceError(fmt.Errorf("data: %w", &gosmtp.SMTPError{Code: 554, Message: "SPF check failed for mail from: robin@example.com"})),
+		"nil":                        nil,
 	} {
 		if IsSenderRefused(err) {
 			t.Errorf("%s: taken for a refused sender", name)

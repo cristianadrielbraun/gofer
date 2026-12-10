@@ -54,6 +54,8 @@ func (h *Handler) handleSecurityGoogleIdentityLink(w http.ResponseWriter, r *htt
 		switch {
 		case errors.Is(err, auth.ErrRecentStepUpRequired):
 			http.Redirect(w, r, "/settings/security?verify=1", http.StatusSeeOther)
+		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
+			http.Redirect(w, r, securityMethodNotAllowedPath, http.StatusSeeOther)
 		case errors.Is(err, auth.ErrSecuritySessionInvalid):
 			auth.ClearSessionCookie(w, h.auth.Config().SecureCookies)
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -135,6 +137,8 @@ func (h *Handler) handleSecurityMicrosoftIdentityLink(w http.ResponseWriter, r *
 		switch {
 		case errors.Is(err, auth.ErrRecentStepUpRequired):
 			http.Redirect(w, r, "/settings/security?verify=1", http.StatusSeeOther)
+		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
+			http.Redirect(w, r, securityMethodNotAllowedPath, http.StatusSeeOther)
 		case errors.Is(err, auth.ErrSecuritySessionInvalid):
 			auth.ClearSessionCookie(w, h.auth.Config().SecureCookies)
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -216,6 +220,8 @@ func (h *Handler) handleSecurityOIDCIdentityLink(w http.ResponseWriter, r *http.
 		switch {
 		case errors.Is(err, auth.ErrRecentStepUpRequired):
 			http.Redirect(w, r, "/settings/security?verify=1", http.StatusSeeOther)
+		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
+			http.Redirect(w, r, securityMethodNotAllowedPath, http.StatusSeeOther)
 		case errors.Is(err, auth.ErrSecuritySessionInvalid):
 			auth.ClearSessionCookie(w, h.auth.Config().SecureCookies)
 			http.Redirect(w, r, "/login", http.StatusSeeOther)

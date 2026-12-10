@@ -60,8 +60,17 @@ func ApplyJMAPMutationMoving(ctx context.Context, cfg *models.AccountConfig, pas
 		if err != nil {
 			return false, "", err
 		}
-		_, from, _ := jmapAccountOf(session, m.FromMailboxID)
+		fromAccount, from, err := jmapAccountOf(session, m.FromMailboxID)
+		if err != nil {
+			return false, "", fmt.Errorf("find the mailbox the email leaves: %w", err)
+		}
 		if toAccount != account {
+			// Across accounts the email is copied and the original removed
+			// from the mailbox it leaves. Without that mailbox, in the
+			// email's own account, the original would stay beside the copy.
+			if from == "" || fromAccount != account {
+				return false, "", errors.New("the mailbox the email leaves is unknown, so it was not moved to another account")
+			}
 			return moveJMAPEmailAcross(ctx, client, session, account, toAccount, emailIDs, from, toMailbox)
 		}
 		m.FromMailboxID, m.ToMailboxID = from, toMailbox

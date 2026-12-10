@@ -99,10 +99,14 @@ func (h *Handler) handleUserTranslation(w http.ResponseWriter, r *http.Request, 
 		if err != nil {
 			return err
 		}
-		provider, ok := h.translationProvider(normalizeTranslationProvider(firstNonEmptyString(request.Provider, settings["translation_provider"])))
+		providerName := normalizeTranslationProvider(firstNonEmptyString(request.Provider, settings["translation_provider"]))
+		provider, ok := h.translationProvider(providerName)
 		if !ok {
 			status = 400
 			return fmt.Errorf("translation provider is not configured")
+		}
+		if err := h.checkTranslationProvider(ctx, owner, providerName); err != nil {
+			return err
 		}
 		status = http.StatusBadGateway
 		result, translatedHTML, err = translateMessageBody(ctx, provider, normalizeTranslationLanguage(request.SourceLanguage, "auto"), normalizeTranslationLanguage(firstNonEmptyString(request.TargetLanguage, settings["translation_target_language"]), "en"), text, sourceHTML)
@@ -128,6 +132,15 @@ func (h *Handler) handleUserTranslation(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, storage.ErrAccountRoute) {
 			userAccountError(w, r, err)
+			return
+		}
+		if errors.Is(err, errTranslationNotAllowed) {
+			status, message := translationRefusal(ctx, err)
+			if document {
+				h.writeTranslatedEmailError(w, r.PathValue("id"), message, status)
+			} else {
+				http.Error(w, message, status)
+			}
 			return
 		}
 		if document {

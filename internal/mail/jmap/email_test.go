@@ -131,6 +131,38 @@ func TestGetEmailsSendsIDsAndProperties(t *testing.T) {
 	}
 }
 
+func TestGetEmailsKeepsBatchWithInvalidTimestamps(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"methodResponses": [["Email/get",
+		  {"state": "es2", "list": [
+		    {"id": "bad-sent", "sentAt": "2026-02-30T09:15:00Z", "receivedAt": "2026-03-02T09:15:00Z"},
+		    {"id": "bad-received", "sentAt": "2026-03-02T10:14:58+01:00", "receivedAt": "unknown"},
+		    {"id": "wrong-type", "sentAt": null, "receivedAt": 42},
+		    `+testEmailJSON+`]}, "0"]]}`)
+	}))
+	defer server.Close()
+
+	client := &Client{HTTP: server.Client()}
+	session := &Session{APIURL: server.URL}
+	ids := []string{"bad-sent", "bad-received", "wrong-type", "e1"}
+	got, err := client.GetEmails(t.Context(), session, "a1", ids, EmailSummaryProperties)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != "es2" || len(got.List) != len(ids) {
+		t.Fatalf("get result = %+v", got)
+	}
+	received := time.Date(2026, 3, 2, 9, 15, 0, 0, time.UTC)
+	sent := received.Add(-2 * time.Second)
+	wantReceived := []time.Time{received, {}, {}, received}
+	wantSent := []time.Time{{}, sent, {}, sent}
+	for i, email := range got.List {
+		if email.ID != ids[i] || !email.ReceivedAt.Equal(wantReceived[i]) || !email.SentAt.Equal(wantSent[i]) {
+			t.Fatalf("email %d = %+v, want %s received at %v and sent at %v", i, email, ids[i], wantReceived[i], wantSent[i])
+		}
+	}
+}
+
 func TestQueryAndGetEmailsLiveServer(t *testing.T) {
 	client, session := liveSession(t)
 	accountID := session.PrimaryAccount(CapabilityMail)

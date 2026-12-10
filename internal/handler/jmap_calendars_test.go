@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
+	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -135,13 +136,17 @@ func TestJMAPCalendarSourcesKeepRightsAndDefault(t *testing.T) {
 // jmapCalendarsTestServer serves a JMAP account with two calendars to any
 // username with the password; events are JSON keyed by id, all in calendar
 // "c1", and state is the account's event state. Calendar/set adds calendars,
-// named in created.
+// named in created, and changes their colors, kept in colors, as
+// colorAnswer says: "" keeps the color, "ignore" keeps the old one, or a
+// SetError type refuses it.
 type jmapCalendarsTestServer struct {
-	password string
-	mu       sync.Mutex
-	state    string
-	events   map[string]string
-	created  []string
+	password    string
+	mu          sync.Mutex
+	state       string
+	events      map[string]string
+	created     []string
+	colors      map[string]string
+	colorAnswer string
 	// failingShared lists a mailbox shared with the login as account a2,
 	// whose every call fails.
 	failingShared bool
@@ -173,59 +178,91 @@ func (f *jmapCalendarsTestServer) handler() http.Handler {
 			MethodCalls [][]json.RawMessage `json:"methodCalls"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&request)
-		var name string
-		var args struct {
-			AccountID string                    `json:"accountId"`
-			IDs       []string                  `json:"ids"`
-			Filter    map[string]string         `json:"filter"`
-			Create    map[string]map[string]any `json:"create"`
+		var first struct {
+			AccountID string `json:"accountId"`
 		}
-		_ = json.Unmarshal(request.MethodCalls[0][0], &name)
-		_ = json.Unmarshal(request.MethodCalls[0][1], &args)
-		if args.AccountID == "a2" {
+		if len(request.MethodCalls) > 0 {
+			_ = json.Unmarshal(request.MethodCalls[0][1], &first)
+		}
+		if first.AccountID == "a2" {
 			_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{[]any{"error", map[string]any{"type": "serverFail"}, "0"}}, "sessionState": "s"})
 			return
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		var answer any
-		switch name {
-		case "Calendar/get":
-			list := []any{
-				map[string]any{"id": "c1", "name": "Personal", "isDefault": true, "timeZone": "Europe/Prague", "myRights": map[string]bool{"mayReadItems": true, "mayWriteAll": true}},
-				map[string]any{"id": "c2", "name": "Holidays", "myRights": map[string]bool{"mayReadItems": true}},
-			}
-			for i, name := range f.created {
-				list = append(list, map[string]any{"id": fmt.Sprintf("new%d", i), "name": name, "myRights": map[string]bool{"mayReadItems": true, "mayWriteAll": true}})
-			}
-			answer = map[string]any{"accountId": "a1", "state": "c", "list": list}
-		case "Calendar/set":
-			created := map[string]any{}
-			for key, calendar := range args.Create {
-				created[key] = map[string]string{"id": fmt.Sprintf("new%d", len(f.created))}
-				f.created = append(f.created, fmt.Sprint(calendar["name"]))
-			}
-			answer = map[string]any{"accountId": "a1", "created": created}
-		case "CalendarEvent/get":
-			list := []json.RawMessage{}
-			for _, id := range args.IDs {
-				if event, ok := f.events[id]; ok {
-					list = append(list, json.RawMessage(event))
-				}
-			}
-			answer = map[string]any{"accountId": "a1", "state": f.state, "list": list, "notFound": []string{}}
-		case "CalendarEvent/query":
-			ids := []string{}
-			if args.Filter["inCalendar"] == "c1" {
-				for id := range f.events {
-					ids = append(ids, id)
-				}
-				slices.Sort(ids)
-			}
-			answer = map[string]any{"accountId": "a1", "ids": ids, "position": 0, "total": len(ids)}
+		responses := []any{}
+		for _, call := range request.MethodCalls {
+			var name, callID string
+			_ = json.Unmarshal(call[0], &name)
+			_ = json.Unmarshal(call[2], &callID)
+			responses = append(responses, []any{name, f.answer(name, call[1]), callID})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{[]any{name, answer, "0"}}, "sessionState": "s"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": responses, "sessionState": "s"})
 	})
+}
+
+// answer is the fake's answer to one method call.
+func (f *jmapCalendarsTestServer) answer(name string, raw json.RawMessage) any {
+	var args struct {
+		IDs    []string                  `json:"ids"`
+		Filter map[string]string         `json:"filter"`
+		Create map[string]map[string]any `json:"create"`
+		Update map[string]map[string]any `json:"update"`
+	}
+	_ = json.Unmarshal(raw, &args)
+	var answer any
+	switch name {
+	case "Calendar/get":
+		list := []any{
+			map[string]any{"id": "c1", "name": "Personal", "isDefault": true, "timeZone": "Europe/Prague", "color": f.colors["c1"], "myRights": map[string]bool{"mayReadItems": true, "mayWriteAll": true}},
+			map[string]any{"id": "c2", "name": "Holidays", "color": f.colors["c2"], "myRights": map[string]bool{"mayReadItems": true}},
+		}
+		for i, name := range f.created {
+			list = append(list, map[string]any{"id": fmt.Sprintf("new%d", i), "name": name, "myRights": map[string]bool{"mayReadItems": true, "mayWriteAll": true}})
+		}
+		answer = map[string]any{"accountId": "a1", "state": "c", "list": list}
+	case "Calendar/set":
+		created := map[string]any{}
+		for key, calendar := range args.Create {
+			created[key] = map[string]string{"id": fmt.Sprintf("new%d", len(f.created))}
+			f.created = append(f.created, fmt.Sprint(calendar["name"]))
+		}
+		updated, notUpdated := map[string]any{}, map[string]any{}
+		for id, patch := range args.Update {
+			color, ok := patch["color"].(string)
+			switch {
+			case !ok || f.colorAnswer == "ignore":
+				updated[id] = nil
+			case f.colorAnswer != "":
+				notUpdated[id] = map[string]string{"type": f.colorAnswer}
+			default:
+				if f.colors == nil {
+					f.colors = map[string]string{}
+				}
+				f.colors[id] = strings.ToUpper(color)
+				updated[id] = nil
+			}
+		}
+		answer = map[string]any{"accountId": "a1", "created": created, "updated": updated, "notUpdated": notUpdated}
+	case "CalendarEvent/get":
+		list := []json.RawMessage{}
+		for _, id := range args.IDs {
+			if event, ok := f.events[id]; ok {
+				list = append(list, json.RawMessage(event))
+			}
+		}
+		answer = map[string]any{"accountId": "a1", "state": f.state, "list": list, "notFound": []string{}}
+	case "CalendarEvent/query":
+		ids := []string{}
+		if args.Filter["inCalendar"] == "c1" {
+			for id := range f.events {
+				ids = append(ids, id)
+			}
+			slices.Sort(ids)
+		}
+		answer = map[string]any{"accountId": "a1", "ids": ids, "position": 0, "total": len(ids)}
+	}
+	return answer
 }
 
 func TestJMAPCalendarDiscoveryAndSyncForTheSharedStore(t *testing.T) {
@@ -329,7 +366,7 @@ func TestJMAPCalendarLiveExpansion(t *testing.T) {
 	}
 	ctx := context.Background()
 	cfg := &models.AccountConfig{Provider: "jmap", JMAPSessionURL: sessionURL, Username: user, JMAPAllowPlaintext: true, JMAPAllowPrivate: true}
-	calendars, err := mail.JMAPCalendars(ctx, cfg, password)
+	calendars, _, err := mail.JMAPCalendars(ctx, cfg, password)
 	if err != nil || len(calendars) == 0 {
 		t.Fatalf("calendars = %+v, %v", calendars, err)
 	}
@@ -432,6 +469,100 @@ func TestJMAPCalendarCreateForTheSharedStore(t *testing.T) {
 		if source.IsSelected != want {
 			t.Fatalf("source %s selected = %v", source.Name, source.IsSelected)
 		}
+	}
+}
+
+// A shared account whose calendars can't be listed keeps its stored
+// calendars, ticked as they were, through discovery and the background list
+// refresh, instead of losing them as if they were removed on the server.
+func TestJMAPCalendarListKeepsAFailingSharedAccount(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	fake := &jmapCalendarsTestServer{password: "saved-secret", failingShared: true}
+	fake.set("s1", map[string]string{})
+	server := httptest.NewServer(fake.handler())
+	t.Cleanup(server.Close)
+	address, _ := url.Parse(server.URL)
+	port, _ := strconv.Atoi(address.Port())
+	if err := db.AddPlaintextTransportException(t.Context(), "http", address.Hostname(), port, "administrator"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddPrivateTargetException(t.Context(), "http", address.Hostname(), port, "administrator"); err != nil {
+		t.Fatal(err)
+	}
+	account, err := h.accountStore.CreateAccount(t.Context(), "owner", &models.CreateAccountRequest{
+		Provider: "jmap", EmailAddress: "lena@example.test", DisplayName: "Lena",
+		JMAPSessionURL: server.URL + "/.well-known/jmap", Username: "lena@example.test", Password: "saved-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	team := jmapCalendarDAVCollection("a2:rota")
+	if err := db.ReplaceCalendarSources(t.Context(), "owner", account.ID, storage.CalendarSourceProviderJMAP, []storage.CalendarSource{
+		{RemoteID: jmapCalendarDAVCollection("c1"), Name: "Lena", IsPrimary: true, IsSelected: true},
+		{RemoteID: team, Name: "Team rota", IsSelected: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	teamKept := func(step string) {
+		t.Helper()
+		sources, err := db.ListCalendarSourcesForAccount(t.Context(), "owner", account.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, source := range sources {
+			if source.RemoteID == team {
+				if !source.IsSelected {
+					t.Fatalf("after %s the shared calendar is no longer ticked", step)
+				}
+				return
+			}
+		}
+		t.Fatalf("after %s the shared calendar is gone: %+v", step, sources)
+	}
+
+	if _, err := h.discoverJMAPCalendarSources(t.Context(), "owner", account.ID, nil); err != nil {
+		t.Fatalf("discovery: %v", err)
+	}
+	teamKept("discovery")
+	if err := h.refreshCalendarList(t.Context(), storage.CalendarSource{UserID: "owner", AccountID: account.ID, Provider: storage.CalendarSourceProviderJMAP}, map[string]calendarCredentials{}); err != nil {
+		t.Fatalf("list refresh: %v", err)
+	}
+	teamKept("the list refresh")
+}
+
+// The same for a per-user account, whose list is read again in the
+// background through calendar discovery.
+func TestUserJMAPCalendarListKeepsAFailingSharedAccount(t *testing.T) {
+	fake := &jmapCalendarsTestServer{password: "synthetic", failingShared: true}
+	fake.set("s1", map[string]string{})
+	f := newUserContactPushFixture(t, "jmap", fake.handler())
+	account := f.accounts["alice"]
+	team := jmapCalendarDAVCollection("a2:rota")
+	sources := func() map[string]calendarChoice {
+		var out map[string]calendarChoice
+		if err := f.h.userAccounts.WithAccountForUser(t.Context(), "alice", account.ID, func(_ *config.AccountStore, db *storage.DB) error {
+			list, err := db.ListCalendarSourcesForAccount(t.Context(), "alice", account.ID)
+			out = calendarChoices(list)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if err := f.h.userAccounts.WithAccountForUser(t.Context(), "alice", account.ID, func(_ *config.AccountStore, db *storage.DB) error {
+		return db.ReplaceCalendarSources(t.Context(), "alice", account.ID, storage.CalendarSourceProviderJMAP, []storage.CalendarSource{
+			{RemoteID: jmapCalendarDAVCollection("c1"), Name: "Lena", IsPrimary: true, IsSelected: true},
+			{RemoteID: team, Name: "Team rota", IsSelected: true},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.h.runUserCalendarDiscovery(t.Context(), "alice", account.ID, nil, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if choice, ok := sources()[team]; !ok || !choice.selected {
+		t.Fatalf("after the background read the shared calendar is %+v (kept %v), want kept and ticked: %+v", choice, ok, sources())
 	}
 }
 

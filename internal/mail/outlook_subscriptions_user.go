@@ -26,7 +26,7 @@ func (s *UserIMAP) OnOutlookServiceChange(change OutlookServiceChange) {
 // keepOutlookSubscription subscribes or renews after the account's receive
 // succeeded, through the sync's orchestrator, so the Graph calls share its
 // token refresh and the account's provider retry deadline, and deletes the
-// subscriptions of an account set to scheduled checks. Besides the mailbox,
+// subscriptions of an account set to IMAP IDLE. Besides the mailbox,
 // the account is subscribed to the changes of the calendars and contacts it
 // syncs. Managed mode has no subscription loop: background syncs come far
 // more often than renewals.

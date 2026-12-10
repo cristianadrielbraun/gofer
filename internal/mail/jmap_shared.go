@@ -71,6 +71,14 @@ func jmapSplitRef(stored string) (account, id string) {
 	return "", stored
 }
 
+// JMAPSentThroughShared says whether a message SendJMAPMessage sent, by the
+// id it returned, went out through a shared mailbox's JMAP account, whose
+// Sent the server keeps it in, rather than the login's own.
+func JMAPSentThroughShared(emailID string) bool {
+	account, _ := jmapSplitRef(strings.TrimSpace(emailID))
+	return account != ""
+}
+
 // jmapSharedAccounts returns the mailboxes shared with the login: the
 // session's accounts that are not its own and hold mail, by address. An
 // account named without an address gives no mailbox to show or send from.

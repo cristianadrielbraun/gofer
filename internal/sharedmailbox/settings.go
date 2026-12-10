@@ -23,21 +23,27 @@ type Settings struct {
 	// InUnified shows the shared mailboxes' mail in the unified folders,
 	// with the account's own.
 	InUnified bool `json:"in_unified"`
+	// EmptyWithUnified has emptying the unified Trash empty the shared
+	// mailboxes' Trash it shows too, for everyone who uses them; until then
+	// a shared mailbox's Trash is only emptied from that folder.
+	EmptyWithUnified bool `json:"empty_with_unified"`
 }
 
 const (
-	KeyShowAddress    = "shared_mailboxes_show_address"
-	KeyAutoIdentities = "shared_mailboxes_auto_identities"
-	KeyDisableRemoved = "shared_mailboxes_disable_removed"
-	KeyVerifySender   = "shared_mailboxes_verify_sender"
-	KeyPrefixMode     = "shared_mailboxes_name_prefix_mode"
-	KeyCustomPrefix   = "shared_mailboxes_name_prefix"
-	KeyInUnified      = "shared_mailboxes_in_unified"
+	KeyShowAddress      = "shared_mailboxes_show_address"
+	KeyAutoIdentities   = "shared_mailboxes_auto_identities"
+	KeyDisableRemoved   = "shared_mailboxes_disable_removed"
+	KeyVerifySender     = "shared_mailboxes_verify_sender"
+	KeyPrefixMode       = "shared_mailboxes_name_prefix_mode"
+	KeyCustomPrefix     = "shared_mailboxes_name_prefix"
+	KeyInUnified        = "shared_mailboxes_in_unified"
+	KeyEmptyWithUnified = "shared_mailboxes_empty_with_unified"
 )
 
 // DefaultSettings shows shared mailboxes in their own group and changes
-// nothing else: making From addresses for them, asking the server about them
-// and adding their mail to the unified folders are each the user's choice.
+// nothing else: making From addresses for them, asking the server about them,
+// adding their mail to the unified folders and emptying their Trash with the
+// unified Trash are each the user's choice.
 func DefaultSettings() Settings {
 	return Settings{ShowAddress: true, DisableRemoved: true, PrefixMode: PrefixServer}
 }
@@ -59,6 +65,7 @@ func SettingsFrom(values map[string]string) Settings {
 	flag(KeyDisableRemoved, &s.DisableRemoved)
 	flag(KeyVerifySender, &s.VerifySender)
 	flag(KeyInUnified, &s.InUnified)
+	flag(KeyEmptyWithUnified, &s.EmptyWithUnified)
 	switch mode := strings.TrimSpace(values[KeyPrefixMode]); mode {
 	case PrefixDomain, PrefixNone, PrefixCustom, PrefixServer:
 		s.PrefixMode = mode

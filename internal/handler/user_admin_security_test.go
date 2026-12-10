@@ -19,7 +19,9 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 func TestOwnedAdminSecurityListsLocalTransportReferences(t *testing.T) {
@@ -63,14 +65,11 @@ func TestOwnedAdminSecurityListsLocalTransportReferences(t *testing.T) {
 		} else if len(item.Accounts) != 0 {
 			t.Fatal("nontransport policy gained accounts", item)
 		}
-		policy, err := f.system.GetMailSecurityPolicy(ctx, item.ID)
-		if err != nil || policy == nil || len(policy.Accounts) != 0 {
-			t.Fatal("policy metadata joined central mailboxes", policy, err)
+		for _, account := range item.Accounts {
+			if account.ID == "central-only" || strings.Contains(account.Email, "central-transport-secret") {
+				t.Fatal("central mailbox listed", item)
+			}
 		}
-	}
-	page := f.request("/admin/security")
-	if page.Code != 200 || !strings.Contains(page.Body.String(), "alice@example.com") || !strings.Contains(page.Body.String(), "bob@example.com") || strings.Contains(page.Body.String(), "central-transport-secret") {
-		t.Fatal("security page", page.Code, page.Body.String())
 	}
 	if _, err := f.admin.mailSecurityExceptions(auth.ContextWithUser(t.Context(), &auth.User{ID: "alice", AuthVersion: 1})); !errors.Is(err, storage.ErrUserDiagnosticsAccess) {
 		t.Fatal("private identity inspected transports", err)
@@ -90,6 +89,19 @@ func TestOwnedAdminSecurityListsLocalTransportReferences(t *testing.T) {
 			t.Fatal("deleting account included", item)
 		}
 	}
+}
+
+// ownedServerExceptionChange sends a server exception list's dialog on the
+// Default policy a change, confirming what it changes for people.
+func ownedServerExceptionChange(t *testing.T, f *ownedAdminDiagnosticFixture, setting *policy.Setting, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	path := views.AdminPolicySettingPath(setting.Key)
+	dialog := f.request(path)
+	if dialog.Code != 200 {
+		t.Fatal(path, dialog.Code, dialog.Body.String())
+	}
+	form.Set("confirm_policy_impact", "1")
+	return ownedSecurityPost(t, f, dialog.Body.String(), path, form)
 }
 
 func ownedSecurityPost(t *testing.T, f *ownedAdminDiagnosticFixture, page, path string, form url.Values) *httptest.ResponseRecorder {
@@ -129,10 +141,6 @@ func TestOwnedAdminSecurityRestartAndNativeRevocation(t *testing.T) {
 			if err := f.h.withUserDB(t.Context(), "alice", func(db *storage.DB) error { _, err := db.Write().Exec(`UPDATE folders SET uid_validity=1`); return err }); err != nil {
 				t.Fatal(err)
 			}
-			page := f.request("/admin/security")
-			if page.Code != 200 {
-				t.Fatal(page.Code, page.Body.String())
-			}
 			// Re-adding an existing permission restarts affected owned sessions.
 			started := make(chan struct{})
 			serviceDone := make(chan error, 1)
@@ -144,7 +152,7 @@ func TestOwnedAdminSecurityRestartAndNativeRevocation(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("owned service did not start")
 			}
-			post := ownedSecurityPost(t, f, page.Body.String(), "/admin/security/plaintext", url.Values{"protocol": {"imap"}, "host": {host}, "port": {portText}, "acknowledge": {"yes"}})
+			post := ownedServerExceptionChange(t, f, policy.MailUnencryptedServers, url.Values{"op": {"add"}, "protocol": {"imap"}, "host": {host}, "port": {portText}})
 			if post.Code != 303 || adminFlashFailed(t, post) {
 				t.Fatal("add permission", post.Code, post.Header())
 			}
@@ -209,24 +217,6 @@ func TestOwnedAdminSecurityRestartAndNativeRevocation(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("other owner held off by native wait")
 			}
-			policies, err := f.system.ListMailSecurityPolicies(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			var id string
-			for _, policy := range policies {
-				if policy.Kind == models.MailSecurityExceptionPlaintextTransport {
-					id = policy.ID
-				}
-			}
-			if id == "" {
-				t.Fatal("permission absent")
-			}
-			deletePath := "/admin/security/exceptions/" + id + "/delete"
-			page = f.request("/admin/security")
-			if page.Code != 200 {
-				t.Fatal(page.Code, page.Body.String())
-			}
 			if missing {
 				var path string
 				if err := f.h.withUserDB(t.Context(), "bob", func(db *storage.DB) error { path = db.Path(); return nil }); err != nil {
@@ -239,11 +229,11 @@ func TestOwnedAdminSecurityRestartAndNativeRevocation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			post = ownedSecurityPost(t, f, page.Body.String(), deletePath, url.Values{})
+			post = ownedServerExceptionChange(t, f, policy.MailUnencryptedServers, url.Values{"op": {"remove"}, "value": {storage.ServerExceptionEntry("imap", host, port)}})
 			if post.Code != 303 || adminFlashFailed(t, post) {
 				t.Fatal("revocation", post.Code, post.Header())
 			}
-			if allowed, err := f.system.IsPlaintextTransportAllowed(t.Context(), "imap", host, port); err != nil || allowed {
+			if allowed, err := policy.PlaintextTransportAllowed(t.Context(), f.system, "alice", "imap", host, port); err != nil || allowed {
 				t.Fatal("central permission survived", allowed, err)
 			}
 			select {
@@ -307,23 +297,19 @@ func TestOwnedAdminSecurityShutdownPreventsPolicyMutation(t *testing.T) {
 	if err := f.system.AddPlaintextTransportException(t.Context(), "imap", "mail.lab.test", 143, "administrator"); err != nil {
 		t.Fatal(err)
 	}
-	policies, err := f.system.ListMailSecurityPolicies(t.Context())
-	if err != nil || len(policies) != 1 {
-		t.Fatal(policies, err)
-	}
-	page := f.request("/admin/security")
-	if page.Code != 200 {
-		t.Fatal(page.Code, page.Body.String())
+	path := views.AdminPolicySettingPath(policy.MailUnencryptedServers.Key)
+	dialog := f.request(path)
+	if dialog.Code != 200 {
+		t.Fatal(dialog.Code, dialog.Body.String())
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	f.h.userStorageContext = ctx
 	cancel()
-	path := "/admin/security/exceptions/" + policies[0].ID + "/delete"
-	response := ownedSecurityPost(t, f, page.Body.String(), path, url.Values{})
+	response := ownedSecurityPost(t, f, dialog.Body.String(), path, url.Values{"op": {"remove"}, "value": {"imap://mail.lab.test:143"}, "confirm_policy_impact": {"1"}})
 	if response.Code == 303 && !adminFlashFailed(t, response) {
 		t.Fatal("shutdown accepted revocation", response.Header())
 	}
-	if allowed, err := f.system.IsPlaintextTransportAllowed(t.Context(), "imap", "mail.lab.test", 143); err != nil || !allowed {
+	if allowed, err := policy.PlaintextTransportAllowed(t.Context(), f.system, "", "imap", "mail.lab.test", 143); err != nil || !allowed {
 		t.Fatal("shutdown changed central policy", allowed, err)
 	}
 }
@@ -333,22 +319,22 @@ func TestOwnedAdminSecurityAddsHTTPPlaintextException(t *testing.T) {
 	if _, err := f.system.Write().Exec(`UPDATE sessions SET step_up_at=CURRENT_TIMESTAMP,step_up_method='totp' WHERE user_id='administrator'`); err != nil {
 		t.Fatal(err)
 	}
-	page := f.request("/admin/security")
-	if page.Code != 200 {
-		t.Fatal(page.Code, page.Body.String())
-	}
-	post := ownedSecurityPost(t, f, page.Body.String(), "/admin/security/plaintext", url.Values{"protocol": {"http"}, "host": {"jmap.lab.test"}, "port": {"8080"}, "acknowledge": {"yes"}})
+	post := ownedServerExceptionChange(t, f, policy.MailUnencryptedServers, url.Values{"op": {"add"}, "protocol": {"http"}, "host": {"jmap.lab.test"}, "port": {"8080"}})
 	if post.Code != 303 || adminFlashFailed(t, post) {
 		t.Fatal("add HTTP plaintext exception", post.Code, post.Header())
 	}
-	if allowed, err := f.system.IsPlaintextTransportAllowed(t.Context(), "http", "jmap.lab.test", 8080); err != nil || !allowed {
+	if allowed, err := policy.PlaintextTransportAllowed(t.Context(), f.system, "alice", "http", "jmap.lab.test", 8080); err != nil || !allowed {
 		t.Fatalf("HTTP plaintext allowed = %v, %v", allowed, err)
 	}
 
-	page = f.request("/admin/security")
-	post = ownedSecurityPost(t, f, page.Body.String(), "/admin/security/plaintext", url.Values{"protocol": {"ftp"}, "host": {"jmap.lab.test"}, "port": {"21"}, "acknowledge": {"yes"}})
-	if post.Code != 303 || !adminFlashFailed(t, post) {
+	// A server the setting can't hold is refused in the dialog, which keeps
+	// what was typed.
+	post = ownedServerExceptionChange(t, f, policy.MailUnencryptedServers, url.Values{"op": {"add"}, "protocol": {"ftp"}, "host": {"jmap.lab.test"}, "port": {"21"}})
+	if post.Code == 303 && !adminFlashFailed(t, post) {
 		t.Fatal("unknown protocol accepted", post.Code, post.Header())
+	}
+	if allowed, _ := policy.PlaintextTransportAllowed(t.Context(), f.system, "alice", "ftp", "jmap.lab.test", 21); allowed {
+		t.Fatal("an FTP server was allowed")
 	}
 }
 
@@ -372,15 +358,17 @@ func TestOwnedAdminSecurityListsJMAPAccounts(t *testing.T) {
 	if err := f.system.AddPrivateTargetException(t.Context(), "https", "jmap.lab.test", 8443, "administrator"); err != nil {
 		t.Fatal(err)
 	}
-	page := f.request("/admin/security")
-	if page.Code != 200 {
-		t.Fatal(page.Code, page.Body.String())
+	items, err := f.admin.mailSecurityExceptions(auth.ContextWithUser(t.Context(), &auth.User{ID: "administrator", AuthVersion: 1}))
+	if err != nil {
+		t.Fatal(err)
 	}
-	body := page.Body.String()
-	if !strings.Contains(body, "robin@example.test") {
-		t.Error("JMAP account missing from its HTTP exception")
+	var listed []string
+	for _, item := range items {
+		for _, account := range item.Accounts {
+			listed = append(listed, item.Kind+" "+account.Email)
+		}
 	}
-	if strings.Contains(body, "sam@example.test") {
-		t.Error("IMAP account listed under an HTTPS exception")
+	if got := strings.Join(listed, ", "); got != models.MailSecurityExceptionPlaintextTransport+" robin@example.test" {
+		t.Errorf("accounts listed under the exceptions = %q, want only the JMAP account under its HTTP exception", got)
 	}
 }
