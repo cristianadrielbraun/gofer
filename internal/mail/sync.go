@@ -783,6 +783,7 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 			if change := o.jmapContactsChange; change != nil {
 				watcher.WithContacts(func() { change(watcherCtx, accountID) })
 			}
+			watcher.WithSharedMailboxesOff(func(ctx context.Context) map[string]bool { return o.disabledSharedMailboxes(ctx, accountID) })
 			watchers = append(watchers, watcher)
 			folderIDs[folderID] = true
 			continue
