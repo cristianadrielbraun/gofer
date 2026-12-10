@@ -343,3 +343,56 @@ func TestSharedMailboxDiscoveryWritesNothingWhenNothingChanged(t *testing.T) {
 		t.Fatalf("checked at %v (%v), %v; want after the request", checked, ok, err)
 	}
 }
+
+// An identity the provider lists for a shared mailbox's address, as a JMAP
+// server does, becomes the mailbox's own: the same identity, with its name,
+// its signature and its being the account's default. The provider's next
+// identity sync doesn't make it again.
+func TestSharedMailboxIdentityTakesOverTheProvidersIdentity(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	sharedIdentitiesOn(t, db)
+	reported := []models.Identity{
+		{ProviderIdentityID: "p-support-1", Name: "Support desk", Email: "support@example.com"},
+		{ProviderIdentityID: "p-support-2", Name: "Support (old)", Email: "support@example.com"},
+	}
+	if err := db.ReplaceProviderIdentities(ctx, "work", reported); err != nil {
+		t.Fatal(err)
+	}
+	identities, err := db.ListAccountIdentitiesInternal(ctx, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(identities) != 1 || identities[0].ProviderIdentityID != "p-support-1" {
+		t.Fatalf("provider identities = %+v", identities)
+	}
+	provider := identities[0]
+	if _, err := db.Write().ExecContext(ctx, `INSERT INTO signatures (id, user_id, name, text_body) VALUES ('sig-support', 'default', 'Support', 'The support team')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE account_identities SET signature_id = 'sig-support' WHERE id = ?`, provider.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE accounts SET default_identity_id = ? WHERE id = 'work'`, provider.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"support@example.com"}, true, time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceProviderIdentities(ctx, "work", reported); err != nil {
+		t.Fatal(err)
+	}
+
+	support, n := identityByEmail(t, db, "support@example.com")
+	if n != 1 || support.ID != provider.ID || support.Name != "Support desk" || support.SignatureID != "sig-support" || support.Source != models.IdentitySourceManual {
+		t.Fatalf("support identities = %d, %+v; want the provider's %s kept", n, support, provider.ID)
+	}
+	if state := sharedLinkState(t, db, "support@example.com"); state != SharedIdentityActive {
+		t.Fatalf("shared identity state = %q", state)
+	}
+	var defaultID string
+	if err := db.Read().QueryRowContext(ctx, `SELECT default_identity_id FROM accounts WHERE id = 'work'`).Scan(&defaultID); err != nil || defaultID != provider.ID {
+		t.Fatalf("default identity = %q, %v; want %s", defaultID, err, provider.ID)
+	}
+}

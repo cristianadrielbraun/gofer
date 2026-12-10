@@ -299,12 +299,16 @@ func (db *DB) SyncSharedMailboxIdentities(ctx context.Context, accountID string,
 	if err != nil {
 		return changes, err
 	}
+	var defaultIdentityID string
+	if err := tx.QueryRowContext(ctx, `SELECT default_identity_id FROM accounts WHERE id = ?`, accountID).Scan(&defaultIdentityID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return changes, fmt.Errorf("read the default identity: %w", err)
+	}
 	byID := map[string]models.Identity{}
 	byEmail := map[string]models.Identity{}
 	maxOrder := -1
 	// Identities the provider reports, as a JMAP server lists the shared
-	// mailboxes' addresses for the login, give way to the shared mailbox's
-	// own: those send from the mailbox and keep its Sent and Drafts.
+	// mailboxes' addresses for the login, become the shared mailbox's own:
+	// those send from the mailbox and keep its Sent and Drafts.
 	providerByEmail := map[string][]string{}
 	for _, identity := range identities {
 		byID[identity.ID] = identity
@@ -394,12 +398,29 @@ func (db *DB) SyncSharedMailboxIdentities(ctx context.Context, accountID string,
 				name = generated
 			}
 		}
-		id := uuid.NewString()
-		maxOrder++
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO account_identities (id, account_id, name, email, source, sort_order)
-			VALUES (?, ?, ?, ?, 'manual', ?)`, id, accountID, name, email, maxOrder); err != nil {
-			return changes, fmt.Errorf("create identity for %s: %w", email, err)
+		// An identity the provider lists for the address becomes the
+		// mailbox's own, so that its signature, its place and its being
+		// the account's default stay as they were: the default one when
+		// the provider lists the address more than once. Being Gofer's own
+		// now, the provider's sync no longer makes it again.
+		id := ""
+		for _, providerID := range providerByEmail[email] {
+			if id == "" || providerID == defaultIdentityID {
+				id = providerID
+			}
+		}
+		if id != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE account_identities SET source = 'manual', provider_identity_id = '', updated_at = CURRENT_TIMESTAMP WHERE id = ?`, id); err != nil {
+				return changes, fmt.Errorf("take over the provider identity for %s: %w", email, err)
+			}
+		} else {
+			id = uuid.NewString()
+			maxOrder++
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO account_identities (id, account_id, name, email, source, sort_order)
+				VALUES (?, ?, ?, ?, 'manual', ?)`, id, accountID, name, email, maxOrder); err != nil {
+				return changes, fmt.Errorf("create identity for %s: %w", email, err)
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO shared_mailbox_identities (identity_id, account_id, mailbox_email, generated_name, state)
@@ -407,6 +428,9 @@ func (db *DB) SyncSharedMailboxIdentities(ctx context.Context, accountID string,
 			return changes, fmt.Errorf("record identity for %s: %w", email, err)
 		}
 		for _, providerID := range providerByEmail[email] {
+			if providerID == id {
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, `DELETE FROM account_identities WHERE id = ? AND source = 'provider'`, providerID); err != nil {
 				return changes, fmt.Errorf("replace the provider identity for %s: %w", email, err)
 			}
