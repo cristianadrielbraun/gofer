@@ -2490,7 +2490,10 @@ func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, in
 		}
 	}
 
-	o.applySharedMailboxDiscovery(ctx, accountID, cfg, password, folders, client.SharedMailboxesComplete())
+	o.applySharedMailboxDiscovery(ctx, accountID, folders, client.SharedMailboxesComplete())
+	// Once the folders are synced, whatever the outcome, the server is asked
+	// about shared mailbox addresses it wasn't asked about yet.
+	defer o.checkPendingSharedSenders(ctx, accountID, cfg, password)
 
 	folderInfos, err := o.imapRepository().GetFoldersForAccount(ctx, accountID)
 	if err != nil {

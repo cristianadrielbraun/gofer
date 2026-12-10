@@ -67,9 +67,14 @@ func (o *SyncOrchestrator) discoverJMAPSharedMailboxes(ctx context.Context, acco
 			log.Printf("jmap sync %s: shared mailbox names: %v", accountID, err)
 		}
 	}
-	identities, ok := o.recordSharedMailboxes(ctx, accountID, seen, true)
-	if ok && len(identities.Unchecked) > 0 {
-		o.recordJMAPSharedSenders(ctx, session, targets, identities.Unchecked)
+	if _, ok := o.recordSharedMailboxes(ctx, accountID, seen, true); ok {
+		// The session answers for every address at once, so none waits
+		// for a later sync.
+		if unchecked, err := o.imapRepository().SharedSendersToCheck(ctx, accountID); err != nil {
+			log.Printf("jmap sync %s: find senders to check: %v", accountID, err)
+		} else if len(unchecked) > 0 {
+			o.recordJMAPSharedSenders(ctx, session, targets, unchecked)
+		}
 	}
 }
 
@@ -127,12 +132,12 @@ func (o *SyncOrchestrator) syncJMAPSharedMailboxes(ctx context.Context, accountI
 	}
 }
 
-// recordJMAPSharedSenders records, for new shared mailbox identities, what
-// the session says of sending from them: a shared account the login may
-// submit from accepts its own address. Otherwise the answer is unknown,
-// with no server reply: mail from the address goes out through the login's
-// own account if the server lets it, which the identity then says in the
-// user's language.
+// recordJMAPSharedSenders records, for shared mailbox identities never asked
+// about, what the session says of sending from them: a shared account the
+// login may submit from accepts its own address. Otherwise the answer is
+// unknown, with no server reply: mail from the address goes out through the
+// login's own account if the server lets it, which the identity then says in
+// the user's language.
 func (o *SyncOrchestrator) recordJMAPSharedSenders(ctx context.Context, session *jmap.Session, targets []jmapTarget, unchecked []storage.SharedMailboxIdentity) {
 	for _, identity := range unchecked {
 		result, message := storage.SenderCheckUnknown, ""

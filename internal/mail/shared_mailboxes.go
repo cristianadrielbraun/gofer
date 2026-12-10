@@ -19,10 +19,34 @@ import (
 // them. It runs with every folder sync, which already lists the folders, so
 // it asks the server nothing more. A failure is logged and does not stop the
 // sync of the folders themselves.
-func (o *SyncOrchestrator) applySharedMailboxDiscovery(ctx context.Context, accountID string, cfg *models.AccountConfig, password string, folders []imap.FolderInfo, complete bool) {
-	identities, ok := o.recordSharedMailboxes(ctx, accountID, sharedMailboxesListed(folders), complete)
-	if ok && len(identities.Unchecked) > 0 {
-		o.checkSharedSenders(ctx, accountID, cfg, password, identities.Unchecked)
+func (o *SyncOrchestrator) applySharedMailboxDiscovery(ctx context.Context, accountID string, folders []imap.FolderInfo, complete bool) {
+	o.recordSharedMailboxes(ctx, accountID, sharedMailboxesListed(folders), complete)
+}
+
+// sharedSendersPerSync is how many shared mailbox addresses one sync asks
+// the SMTP server about, so that turning the sender check on for many
+// mailboxes doesn't hold up the account's syncs: the rest are asked about in
+// the next ones.
+const sharedSendersPerSync = 3
+
+// checkPendingSharedSenders asks the SMTP server about the shared mailbox
+// addresses it was never asked about (SharedSendersToCheck), a few per
+// sync. A sync runs it once its folders are done, so new mail never waits
+// for it.
+func (o *SyncOrchestrator) checkPendingSharedSenders(ctx context.Context, accountID string, cfg *models.AccountConfig, password string) {
+	if ctx.Err() != nil {
+		return
+	}
+	identities, err := o.imapRepository().SharedSendersToCheck(ctx, accountID)
+	if err != nil {
+		log.Printf("shared mailboxes %s: find senders to check: %v", accountID, err)
+		return
+	}
+	if len(identities) > sharedSendersPerSync {
+		identities = identities[:sharedSendersPerSync]
+	}
+	if len(identities) > 0 {
+		o.checkSharedSenders(ctx, accountID, cfg, password, identities)
 	}
 }
 
@@ -66,12 +90,12 @@ func sharedMailboxesListed(folders []imap.FolderInfo) []string {
 }
 
 // sharedSenderCheckTimeout bounds asking the server about one address.
-const sharedSenderCheckTimeout = 30 * time.Second
+const sharedSenderCheckTimeout = 10 * time.Second
 
 // checkSharedSenders asks the account's SMTP server, signed in with the
 // account's SMTP credentials, whether it takes each new shared mailbox
-// identity's address as a sender, and records the answer. It runs within the
-// sync, under its context, so it ends with the sync or the account. Only a
+// identity's address as a sender, and records the answer. It runs at the end
+// of the sync, under its context, so it ends with the sync or the account. Only a
 // permanent refusal (5xx) counts as refused; a temporary one (4xx), or a
 // server that can't be asked, leaves the answer unknown.
 func (o *SyncOrchestrator) checkSharedSenders(ctx context.Context, accountID string, cfg *models.AccountConfig, password string, identities []storage.SharedMailboxIdentity) {

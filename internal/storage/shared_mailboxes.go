@@ -405,6 +405,12 @@ func syncSharedMailboxIdentities(ctx context.Context, tx sharedMailboxStore, acc
 				if err := setState(link, SharedIdentityActive); err != nil {
 					return changes, err
 				}
+				if link.SenderCheck != SenderCheckAccepted && link.SenderCheck != "" {
+					// Back again, the mailbox's address is asked about anew.
+					if _, err := tx.ExecContext(ctx, `UPDATE shared_mailbox_identities SET sender_check = '', sender_check_message = '' WHERE identity_id = ?`, link.IdentityID); err != nil {
+						return changes, err
+					}
+				}
 				changes.Reactivated = append(changes.Reactivated, email)
 				link.State = SharedIdentityActive
 				if link.SenderCheck != SenderCheckAccepted {
@@ -516,6 +522,21 @@ func (db *DB) ListSharedMailboxIdentities(ctx context.Context, accountID string)
 // shared mailboxes of all the owner's accounts.
 func (db *DB) ListUserSharedMailboxIdentities(ctx context.Context, userID string) ([]SharedMailboxIdentity, error) {
 	return querySharedMailboxIdentities(ctx, db.Read(), `JOIN accounts a ON a.id = s.account_id WHERE a.user_id = ?`, userID)
+}
+
+// SharedSendersToCheck returns an account's shared mailbox identities whose
+// address the server was never asked about, while the owner has the sender
+// check on: active identities of mailboxes still shared and turned on. With
+// the check off there are none. An identity made while it was off is
+// returned once it is turned on.
+func (db *DB) SharedSendersToCheck(ctx context.Context, accountID string) ([]SharedMailboxIdentity, error) {
+	settings, err := db.SharedMailboxSettings(ctx, accountID)
+	if err != nil || !settings.VerifySender {
+		return nil, err
+	}
+	return querySharedMailboxIdentities(ctx, db.Read(), `
+		JOIN shared_mailboxes m ON m.account_id = s.account_id AND m.email = s.mailbox_email
+		WHERE s.account_id = ? AND s.state = 'active' AND s.sender_check = '' AND m.state = 'active' AND m.enabled = 1`, accountID)
 }
 
 // SetSharedIdentitySenderCheck records whether the server accepted a shared

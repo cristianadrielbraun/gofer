@@ -33,6 +33,7 @@ type imapSyncRepository interface {
 	ReconcileDiscoveredFolders(ctx context.Context, accountID, providerKind string, seenIdentities []string, completedAt time.Time) (storage.FolderDiscoveryResult, error)
 	ApplySharedMailboxDiscovery(ctx context.Context, accountID string, seen []string, complete bool, at time.Time) (storage.SharedMailboxChanges, storage.SharedIdentityChanges, error)
 	SetSharedIdentitySenderCheck(ctx context.Context, identityID, result, message string, at time.Time) error
+	SharedSendersToCheck(ctx context.Context, accountID string) ([]storage.SharedMailboxIdentity, error)
 	GetFoldersForAccount(ctx context.Context, accountID string) ([]storage.FolderSyncInfo, error)
 	UpdateFolderSyncState(ctx context.Context, folderID string, highestUID uint32, uidValidity uint32, totalCount int) error
 	ListFolderUIDsMissingSize(ctx context.Context, folderID string, limit int) ([]uint32, error)
@@ -215,6 +216,15 @@ func (r *userIMAPScope) ApplySharedMailboxDiscovery(ctx context.Context, account
 		return err
 	})
 	return mailboxes, identities, err
+}
+func (r *userIMAPScope) SharedSendersToCheck(ctx context.Context, accountID string) ([]storage.SharedMailboxIdentity, error) {
+	var identities []storage.SharedMailboxIdentity
+	err := r.call(ctx, func(db *storage.DB) error {
+		var err error
+		identities, err = db.SharedSendersToCheck(ctx, accountID)
+		return err
+	})
+	return identities, err
 }
 func (r *userIMAPScope) SetSharedIdentitySenderCheck(ctx context.Context, identityID, result, message string, at time.Time) error {
 	return r.call(ctx, func(db *storage.DB) error {
