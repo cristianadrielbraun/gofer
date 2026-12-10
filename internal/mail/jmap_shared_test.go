@@ -129,3 +129,11 @@ func TestSyncJMAPSharedMailbox(t *testing.T) {
 		t.Fatal("the login's own inbox was put aside with the shared mailbox")
 	}
 }
+
+func TestJMAPSentThroughShared(t *testing.T) {
+	for id, want := range map[string]bool{"a2:e9": true, "e9": false, "": false} {
+		if got := JMAPSentThroughShared(id); got != want {
+			t.Errorf("JMAPSentThroughShared(%q) = %v", id, got)
+		}
+	}
+}

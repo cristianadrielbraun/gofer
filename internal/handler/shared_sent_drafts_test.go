@@ -14,6 +14,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -191,5 +192,78 @@ func TestDeletingInASharedTrashIsForGood(t *testing.T) {
 	_ = db.Read().QueryRow(`SELECT COUNT(*) FROM message_mutations WHERE message_id = ? AND kind = 'move'`, id).Scan(&moves)
 	if rec.Code != http.StatusOK || deletes != 1 || moves != 0 {
 		t.Fatalf("status %d %s; deletes %d moves %d", rec.Code, rec.Body.String(), deletes, moves)
+	}
+}
+
+// A message sent over JMAP is kept locally in the Sent of the account it went
+// out through, as the server keeps it: a shared mailbox's when it was sent
+// through the shared mailbox's account, the account's own when the login sent
+// it, from the shared mailbox's address, as the server allows.
+func TestJMAPSentCopyGoesWhereTheServerKeptIt(t *testing.T) {
+	for _, tt := range []struct {
+		name             string
+		identities       map[string][]string
+		sharedSubmission bool
+		through, want    string
+	}{
+		{"through the shared mailbox", map[string][]string{"a1": {"owner@example.com"}, "a2": {"support@example.com"}}, true, "a2", "support-sent"},
+		{"as the shared mailbox through the login's", map[string][]string{"a1": {"owner@example.com", "support@example.com"}}, false, "a1", "victim-sent"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, db := sharedMailboxWithoutSentOrDrafts(t)
+			server := newSendingJMAPServer(t, tt.identities, tt.sharedSubmission)
+			endpoint, err := jmap.ParseEndpoint(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.AddPlaintextTransportException(t.Context(), "http", endpoint.Host, endpoint.Port, "fixture"); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.AddPrivateTargetException(t.Context(), "http", endpoint.Host, endpoint.Port, "fixture"); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.accountStore.UpdateAccount(t.Context(), "victim-account", &models.CreateAccountRequest{
+				Provider: "jmap", JMAPSessionURL: server.URL + "/.well-known/jmap", Username: "owner@example.com", Password: "secret",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.UpsertFolders(t.Context(), []storage.UpsertFolderInput{
+				{ID: "support-sent", AccountID: "victim-account", RemoteID: "support@example.com/Sent", ProviderRemoteID: "a2:sent", Name: "Sent", Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "sent"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			to, _ := message.ParseAddressList("customer@example.net")
+			msg := &message.OutgoingMessage{
+				FromName: "Support", FromEmail: "support@example.com", To: to, Subject: "Your ticket", TextBody: "We fixed it.",
+				MessageID: "<ticket-reply@example.com>", Date: time.Now().UTC(),
+			}
+			queued, err := h.queueOutgoingMessage(t.Context(), "victim-account", 0, "", msg, time.Now().Add(-time.Second), false)
+			if err != nil || queued.Transport != storage.OutgoingTransportJMAP {
+				t.Fatalf("queued %+v, %v", queued.Transport, err)
+			}
+
+			h.runDueOutgoingSends(t.Context())
+
+			if send, err := db.GetOutgoingSend(t.Context(), queued.ID); err != nil || send.Status != storage.OutgoingSendSent {
+				t.Fatalf("send = %q %q, %v", send.Status, send.LastError, err)
+			}
+			if len(server.sentThrough) != 1 || server.sentThrough[0] != tt.through {
+				t.Fatalf("sent through %v, want %s", server.sentThrough, tt.through)
+			}
+			var folders []string
+			rows, err := db.Read().Query(`SELECT mfs.folder_id FROM message_folder_state mfs JOIN messages m ON m.id = mfs.message_id WHERE m.internet_message_id = ? AND mfs.is_deleted = 0`, "<ticket-reply@example.com>")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rows.Next() {
+				var folder string
+				_ = rows.Scan(&folder)
+				folders = append(folders, folder)
+			}
+			rows.Close()
+			if len(folders) != 1 || folders[0] != tt.want {
+				t.Fatalf("local copy in %v, want %s", folders, tt.want)
+			}
+		})
 	}
 }

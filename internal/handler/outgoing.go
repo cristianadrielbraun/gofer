@@ -430,7 +430,17 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 		return
 	}
 
-	h.saveSentMessageSnapshot(parent, send.AccountID, msg, send.MIMEData)
+	if send.Transport == storage.OutgoingTransportJMAP {
+		// The copy goes where the server kept it, which depends on the
+		// JMAP account the message went out through.
+		if folderID, err := jmapSentFolder(parent, h.db, send.AccountID, msg.FromEmail, providerMessageID); err != nil {
+			log.Printf("outgoing-send: find JMAP Sent folder for %s: %v", send.ID, err)
+		} else {
+			h.saveSentMessageSnapshotIn(parent, send.AccountID, folderID, msg, send.MIMEData)
+		}
+	} else {
+		h.saveSentMessageSnapshot(parent, send.AccountID, msg, send.MIMEData)
+	}
 	if send.Transport == storage.OutgoingTransportGmail {
 		h.cacheGmailSentMessageID(parent, send.AccountID, msg, providerToken, providerMessageID)
 	}
@@ -1086,8 +1096,23 @@ func (h *Handler) refreshPendingOutgoingSend(ctx context.Context, saved composeD
 	return h.db.PrepareOutgoingSend(ctx, existing.ID, saved.DraftID, transport, msg.FromEmail, recipients, raw, snapshotJSON)
 }
 
+// saveSentMessageSnapshot keeps a local copy of a sent message in the Sent
+// folder of the mailbox it is from (SentFolderFor); none when there is no
+// such folder.
 func (h *Handler) saveSentMessageSnapshot(ctx context.Context, accountID string, msg *message.OutgoingMessage, raw []byte) {
-	h.saveSentMessageRecord(ctx, accountID, msg)
+	sentFolderID, _, err := h.db.SentFolderFor(ctx, accountID, msg.FromEmail)
+	if err != nil {
+		return
+	}
+	h.saveSentMessageSnapshotIn(ctx, accountID, sentFolderID, msg, raw)
+}
+
+// saveSentMessageSnapshotIn is saveSentMessageSnapshot in sentFolderID.
+func (h *Handler) saveSentMessageSnapshotIn(ctx context.Context, accountID, sentFolderID string, msg *message.OutgoingMessage, raw []byte) {
+	if sentFolderID == "" {
+		return
+	}
+	h.saveSentMessageRecordIn(ctx, accountID, sentFolderID, msg)
 	localID, err := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, msg.MessageID)
 	if err != nil || localID == 0 {
 		return
@@ -1114,9 +1139,7 @@ func (h *Handler) saveSentMessageSnapshot(ctx context.Context, accountID string,
 	}
 	_ = h.db.ReplaceAttachmentsInternal(ctx, localID, attachments)
 	h.deleteComposeAttachmentPaths(outgoingAttachmentPaths(msg.Attachments))
-	if sentFolderID, _, err := h.db.SentFolderFor(ctx, accountID, msg.FromEmail); err == nil && sentFolderID != "" {
-		h.publishMutation(accountID, sentFolderID)
-	}
+	h.publishMutation(accountID, sentFolderID)
 }
 
 // recordSharedSenderResult notes on a shared mailbox's identity whether the

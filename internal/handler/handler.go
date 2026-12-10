@@ -6789,11 +6789,8 @@ func (h *Handler) saveSentMessage(ctx context.Context, accountID string, msg *me
 	h.saveSentMessageSnapshot(ctx, accountID, msg, raw)
 }
 
-func (h *Handler) saveSentMessageRecord(ctx context.Context, accountID string, msg *message.OutgoingMessage) {
-	sentFolderID, _, err := h.db.SentFolderFor(ctx, accountID, msg.FromEmail)
-	if err != nil || sentFolderID == "" {
-		return
-	}
+// saveSentMessageRecordIn records a sent message in sentFolderID.
+func (h *Handler) saveSentMessageRecordIn(ctx context.Context, accountID, sentFolderID string, msg *message.OutgoingMessage) {
 
 	toRecipients := make([]storage.Recipient, 0, len(msg.To))
 	for _, addr := range msg.To {
