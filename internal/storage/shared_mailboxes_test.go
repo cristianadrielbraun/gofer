@@ -536,3 +536,57 @@ func TestImportSharedIdentityState(t *testing.T) {
 		t.Fatalf("another user's identity: %v", err)
 	}
 }
+
+// A shared mailbox and its identity brought in by a profile, that a full
+// listing of the server's shared mailboxes doesn't include, are put aside
+// like any other no longer shared, not offered for good; an incomplete
+// listing changes nothing, and a later listing brings them back.
+func TestImportedSharedMailboxNeverListedIsPutAside(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	sharedIdentitiesOn(t, db)
+	at := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	if err := db.PresetSharedMailboxes(ctx, "work", map[string]bool{"support@example.com": true}); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := db.ImportSharedMailboxIdentity(ctx, "default", models.Identity{AccountID: "work", Name: "Support", Email: "support@example.com"}, "support@example.com", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailboxState := func() string {
+		t.Helper()
+		var state string
+		if err := db.Read().QueryRow(`SELECT state FROM shared_mailboxes WHERE account_id = 'work' AND email = 'support@example.com'`).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"sales@example.com"}, false, at); err != nil {
+		t.Fatal(err)
+	}
+	if mailboxState() != SharedMailboxActive || sharedLinkState(t, db, "support@example.com") != SharedIdentityActive {
+		t.Fatal("an incomplete listing put the imported mailbox aside")
+	}
+
+	mailboxes, identities, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"sales@example.com"}, true, at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mailboxes.Removed) != 1 || mailboxes.Removed[0] != "support@example.com" || mailboxState() != SharedMailboxRemoved {
+		t.Fatalf("full listing without it: %+v, state %s", mailboxes, mailboxState())
+	}
+	if state := sharedLinkState(t, db, "support@example.com"); state != SharedIdentityInactive || len(identities.Deactivated) != 1 {
+		t.Fatalf("its identity = %s, %+v", state, identities)
+	}
+
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"sales@example.com", "support@example.com"}, true, at.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if mailboxState() != SharedMailboxActive || sharedLinkState(t, db, "support@example.com") != SharedIdentityActive {
+		t.Fatal("listed later, it did not come back")
+	}
+	if back, n := identityByEmail(t, db, "support@example.com"); n != 1 || back.ID != identity.ID {
+		t.Fatalf("identity after coming back = %+v (%d)", back, n)
+	}
+}

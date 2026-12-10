@@ -141,8 +141,11 @@ func syncSharedMailboxes(ctx context.Context, tx sharedMailboxStore, accountID s
 		}
 	}
 	if complete {
+		// One recorded ahead, as a profile's, that a full listing still
+		// lacks is not shared with this login either: it goes like any
+		// other, so its identity is not offered for good.
 		for email, state := range current {
-			if listed[email] || state == SharedMailboxRemoved || pending[email] {
+			if listed[email] || state == SharedMailboxRemoved {
 				continue
 			}
 			changes.Removed = append(changes.Removed, email)

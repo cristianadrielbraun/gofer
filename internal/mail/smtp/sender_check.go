@@ -69,8 +69,9 @@ func IsSenderRefused(err error) bool {
 	if err == nil || IsRetryable(err) {
 		return false
 	}
+	var mailFrom *mailFromError
 	var smtpErr *smtp.SMTPError
-	return errors.As(err, &smtpErr) && smtpErr.Code >= 500 && strings.Contains(err.Error(), "mail from:")
+	return errors.As(err, &mailFrom) && errors.As(mailFrom.err, &smtpErr) && smtpErr.Code >= 500
 }
 
 // SenderRefusalReply is the server's reply in a refused send, as its code and
