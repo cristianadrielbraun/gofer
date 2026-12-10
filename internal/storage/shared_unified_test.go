@@ -210,3 +210,43 @@ func TestTurnedOffSharedMailboxStaysOutOfSight(t *testing.T) {
 		t.Fatalf("turned on again: search %d, drafts %q", search, drafts)
 	}
 }
+
+// Leaving Spam and Trash out of a search leaves out a shared mailbox's too,
+// whose roles are its folders' roles in that mailbox.
+func TestSearchWithoutSpamAndTrashLeavesOutASharedMailboxs(t *testing.T) {
+	ctx := context.Background()
+	db := newContactsTestDB(t)
+	if _, err := db.Write().ExecContext(ctx, `INSERT INTO accounts (id, user_id, provider, email_address) VALUES ('acc', 'default', 'imap', 'user@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertFolders(ctx, []UpsertFolderInput{
+		{ID: "own_inbox", AccountID: "acc", RemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true},
+		{ID: "own_trash", AccountID: "acc", RemoteID: "Trash", Name: "Trash", Role: "trash", Selectable: true},
+		{ID: "support_inbox", AccountID: "acc", RemoteID: "Other Users/support/INBOX", Name: "Inbox", Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "inbox"},
+		{ID: "support_trash", AccountID: "acc", RemoteID: "Other Users/support/Trash", Name: "Trash", Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "trash"},
+		{ID: "support_junk", AccountID: "acc", RemoteID: "Other Users/support/Junk", Name: "Junk", Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "junk"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "acc", []string{"support@example.com"}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	for _, folder := range []string{"own_inbox", "own_trash", "support_inbox", "support_trash", "support_junk"} {
+		if _, err := db.UpsertProviderSyncMessages(ctx, []ProviderSyncMessage{{
+			AccountID: "acc", FolderID: folder, ProviderMessageID: folder + "-1", InternetMessageID: "<" + folder + "@example.com>",
+			Subject: "Lunch on Friday?", FromEmail: "alex@example.com", DateSent: at, DateReceived: at,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, scope := range []models.MailSearchScope{{Kind: models.MailSearchAll, ExcludeSpamTrash: true}, {Kind: models.MailSearchAccount, AccountID: "acc", ExcludeSpamTrash: true}} {
+		page, err := db.GetMailSearchPageForUser(ctx, "default", scope, 0, 50, models.EmailFilters{ByMessage: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.TotalCount != 2 {
+			t.Errorf("%s search without Spam and Trash found %d messages, want the two Inboxes'", scope.Kind, page.TotalCount)
+		}
+	}
+}

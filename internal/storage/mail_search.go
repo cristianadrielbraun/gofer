@@ -94,7 +94,8 @@ func (db *DB) mailSearchStatesSQL(ctx context.Context, userID string, scope mode
 	}
 	excluded := ""
 	if scope.ExcludeSpamTrash {
-		excluded = ` AND f.role NOT IN ('spam', 'junk', 'trash')`
+		// A shared mailbox's Spam and Trash have their role in shared_role.
+		excluded = ` AND f.role NOT IN ('spam', 'junk', 'trash') AND f.shared_role NOT IN ('spam', 'junk', 'trash')`
 	}
 	if scope.Kind == models.MailSearchAll && !scope.IncludeLocal {
 		// Disabled Local folders are searched only when asked for; a search
