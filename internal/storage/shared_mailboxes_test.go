@@ -432,3 +432,42 @@ func TestSharedSenderResultWritesOnlyChanges(t *testing.T) {
 		}
 	}
 }
+
+// A sync that finds the same shared mailboxes as last time, or none again,
+// doesn't wait for the write lock; one that finds a new mailbox still
+// records it.
+func TestSharedMailboxDiscoveryWithNothingNewTakesNoWriteLock(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	sharedIdentitiesOn(t, db)
+	at := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	for account, seen := range map[string][]string{"work": {"support@example.com"}, "home": nil} {
+		if _, _, err := db.ApplySharedMailboxDiscovery(ctx, account, seen, true, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	held, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for account, seen := range map[string][]string{"work": {"support@example.com"}, "home": nil} {
+		quick, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		_, _, err := db.ApplySharedMailboxDiscovery(quick, account, seen, true, at.Add(time.Hour))
+		cancel()
+		if err != nil {
+			t.Errorf("%s: a sync with nothing new waited for the write lock: %v", account, err)
+		}
+	}
+	if err := held.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	mailboxes, identities, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"support@example.com", "sales@example.com"}, true, at.Add(2*time.Hour))
+	if err != nil || len(mailboxes.Added) != 1 || mailboxes.Added[0] != "sales@example.com" || len(identities.Created) != 1 {
+		t.Fatalf("new mailbox: %+v %+v, %v", mailboxes, identities, err)
+	}
+	if _, n := identityByEmail(t, db, "sales@example.com"); n != 1 {
+		t.Fatalf("sales identities = %d", n)
+	}
+}

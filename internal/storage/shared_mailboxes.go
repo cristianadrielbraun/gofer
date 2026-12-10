@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"sort"
@@ -82,13 +83,13 @@ func (c SharedMailboxChanges) Changed() bool {
 // server answered NAMESPACE and LIST in full); only then is a mailbox it left
 // out marked removed. A removed mailbox listed again is active again.
 func (db *DB) SyncSharedMailboxes(ctx context.Context, accountID string, seen []string, complete bool, at time.Time) (SharedMailboxChanges, error) {
-	var changes SharedMailboxChanges
-	tx, err := db.Write().BeginTx(ctx, nil)
-	if err != nil {
-		return changes, err
-	}
-	defer tx.Rollback()
+	return withSharedMailboxWrites(ctx, db, func(tx sharedMailboxStore) (SharedMailboxChanges, error) {
+		return syncSharedMailboxes(ctx, tx, accountID, seen, complete, at)
+	})
+}
 
+func syncSharedMailboxes(ctx context.Context, tx sharedMailboxStore, accountID string, seen []string, complete bool, at time.Time) (SharedMailboxChanges, error) {
+	var changes SharedMailboxChanges
 	current := map[string]string{}
 	// Rows recorded ahead of discovery (PresetSharedMailboxes, server
 	// names) have not been seen yet; found now, they are added.
@@ -153,6 +154,48 @@ func (db *DB) SyncSharedMailboxes(ctx context.Context, accountID string, seen []
 	sort.Strings(changes.Added)
 	sort.Strings(changes.Restored)
 	sort.Strings(changes.Removed)
+	return changes, nil
+}
+
+// sharedMailboxStore is what the shared mailbox syncs read and write
+// through: a write transaction, or a sharedMailboxDryRun.
+type sharedMailboxStore interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// sharedMailboxDryRun reads from the read pool and, instead of writing,
+// notes that a write was needed.
+type sharedMailboxDryRun struct {
+	*sql.DB
+	writes bool
+}
+
+func (d *sharedMailboxDryRun) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+	d.writes = true
+	return driver.RowsAffected(0), nil
+}
+
+// withSharedMailboxWrites runs a shared mailbox sync without writing first,
+// and again in a write transaction only if it had something to write. Every
+// sync of every account runs one, and most change nothing: those don't wait
+// for the database's write lock.
+func withSharedMailboxWrites[T any](ctx context.Context, db *DB, sync func(sharedMailboxStore) (T, error)) (T, error) {
+	dry := &sharedMailboxDryRun{DB: db.Read()}
+	changes, err := sync(dry)
+	if err != nil || !dry.writes {
+		return changes, err
+	}
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		var none T
+		return none, err
+	}
+	defer tx.Rollback()
+	if changes, err = sync(tx); err != nil {
+		return changes, err
+	}
 	return changes, tx.Commit()
 }
 
@@ -264,12 +307,13 @@ type SharedMailboxIdentity struct {
 // changed is kept; an identity the user deleted is not made again; and an
 // identity is never deleted, only put aside while its mailbox is removed.
 func (db *DB) SyncSharedMailboxIdentities(ctx context.Context, accountID string, opts SharedIdentityOptions) (SharedIdentityChanges, error) {
+	return withSharedMailboxWrites(ctx, db, func(tx sharedMailboxStore) (SharedIdentityChanges, error) {
+		return syncSharedMailboxIdentities(ctx, tx, accountID, opts)
+	})
+}
+
+func syncSharedMailboxIdentities(ctx context.Context, tx sharedMailboxStore, accountID string, opts SharedIdentityOptions) (SharedIdentityChanges, error) {
 	var changes SharedIdentityChanges
-	tx, err := db.Write().BeginTx(ctx, nil)
-	if err != nil {
-		return changes, err
-	}
-	defer tx.Rollback()
 
 	mailboxes := map[string]string{}
 	rows, err := tx.QueryContext(ctx, `SELECT email, state FROM shared_mailboxes WHERE account_id = ?`, accountID)
@@ -438,7 +482,7 @@ func (db *DB) SyncSharedMailboxIdentities(ctx context.Context, accountID string,
 		changes.Created = append(changes.Created, email)
 		changes.Unchecked = append(changes.Unchecked, SharedMailboxIdentity{IdentityID: id, AccountID: accountID, MailboxEmail: email, GeneratedName: name, State: SharedIdentityActive})
 	}
-	return changes, tx.Commit()
+	return changes, nil
 }
 
 func querySharedMailboxIdentities(ctx context.Context, q interface {
