@@ -105,18 +105,16 @@ var errMCPMailboxNotAllowed = errors.New("this token is not allowed to reach tha
 var errMCPLimitedToken = errors.New("this token is limited to some mailboxes, so it cannot manage accounts or settings, which reach every mailbox")
 
 // mcpCheckFolder refuses a folder of a mailbox the token may not reach. A
-// folder of every account ("inbox" and the like) is refused to a limited
-// token unless accountID names an account whose own mailbox it may reach.
-func (h *Handler) mcpCheckFolder(ctx context.Context, userID, folderID, accountID string) error {
+// folder of every account ("inbox", "starred" and the like) is refused to a
+// limited token even with an account: it holds that account's shared
+// mailboxes too, and Starred every account's starred mail.
+func (h *Handler) mcpCheckFolder(ctx context.Context, userID, folderID string) error {
 	p := mcpPolicy(ctx)
 	if !p.Limited() {
 		return nil
 	}
 	if isCombinedFolderID(folderID) {
-		if accountID == "" || !p.Allows(mcpOwnMailboxKey(accountID)) {
-			return errors.New("this token is limited to some mailboxes: give the folder's own ID (list_folders), or account_id for an account whose own mailbox it may reach")
-		}
-		return nil
+		return errors.New("this token is limited to some mailboxes, so it cannot open folders that combine mailboxes: give the folder's own ID (list_folders)")
 	}
 	folderAccount, err := h.db.GetFolderAccountID(ctx, folderID)
 	if err != nil {

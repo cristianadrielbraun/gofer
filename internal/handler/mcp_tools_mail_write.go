@@ -223,7 +223,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if strings.TrimSpace(in.FolderID) == "" {
 				return nil, mcpChangeOut{}, errors.New("folder_id is required")
 			}
-			if err := h.mcpCheckFolder(ctx, userID, strings.TrimSpace(in.FolderID), ""); err != nil {
+			if err := h.mcpCheckFolder(ctx, userID, strings.TrimSpace(in.FolderID)); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpChange(ctx, h.handleMoveMessages, "/api/messages/move", messageBulkRequest{Targets: targets, FolderID: strings.TrimSpace(in.FolderID)})

@@ -91,3 +91,26 @@ func TestMCPTurnsASharedMailboxOff(t *testing.T) {
 		t.Fatal("changed another user's account")
 	}
 }
+
+// A token limited to an account's own mailbox can't open the folders that
+// combine mailboxes, which hold the account's shared mailboxes too (and
+// Starred every account's starred mail); the account's own folders work.
+func TestMCPLimitedTokenCannotOpenCombinedFolders(t *testing.T) {
+	_, db, ticket, call := mcpWriteSessionFor(t, []string{mcpOwnMailboxKey("victim-account")}, MCPScopeMailRead)
+	if _, err := db.Write().ExecContext(t.Context(), `UPDATE message_folder_state SET is_starred = 1 WHERE message_id = ?`, ticket); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{"starred", "inbox"} {
+		out, isErr, text := call("list_messages", map[string]any{"folder_id": folder, "account_id": "victim-account"})
+		if !isErr || !strings.Contains(text, "list_folders") {
+			t.Fatalf("list_messages %s with a limited token: %+v %v %s", folder, out, isErr, text)
+		}
+	}
+	if _, isErr, text := call("search_messages", map[string]any{"folder_ids": []string{"starred"}}); !isErr {
+		t.Fatalf("searched Starred with a limited token: %s", text)
+	}
+	out, isErr, text := call("list_messages", map[string]any{"folder_id": "own-inbox"})
+	if isErr || !strings.Contains(fmt.Sprint(out["messages"]), "Hello there") || strings.Contains(fmt.Sprint(out["messages"]), "Ticket") {
+		t.Fatalf("list_messages of the account's own Inbox: %+v %s", out, text)
+	}
+}

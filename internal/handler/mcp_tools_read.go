@@ -354,7 +354,7 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpMessagePage{}, err
 			}
-			if err := h.mcpCheckFolder(ctx, userID, folderID, strings.TrimSpace(in.AccountID)); err != nil {
+			if err := h.mcpCheckFolder(ctx, userID, folderID); err != nil {
 				return nil, mcpMessagePage{}, err
 			}
 			filters := models.EmailFilters{
@@ -494,7 +494,7 @@ func mcpAllowedFolders(ctx context.Context, folders []mcpFolder) []mcpFolder {
 func (h *Handler) mcpSearchFolders(ctx context.Context, userID string, asked []string, accountID string) ([]string, error) {
 	if len(asked) > 0 {
 		for _, id := range asked {
-			if err := h.mcpCheckFolder(ctx, userID, strings.TrimSpace(id), ""); err != nil {
+			if err := h.mcpCheckFolder(ctx, userID, strings.TrimSpace(id)); err != nil {
 				return nil, err
 			}
 		}

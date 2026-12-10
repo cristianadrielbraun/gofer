@@ -308,7 +308,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckFolder(ctx, userID, in.FolderID, ""); err != nil {
+			if err := h.mcpCheckFolder(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
@@ -328,7 +328,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckFolder(ctx, userID, in.FolderID, ""); err != nil {
+			if err := h.mcpCheckFolder(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, h.handleMarkFolderRead, mcpRequest{Path: "/api/folders/" + in.FolderID + "/mark-read", PathValues: map[string]string{"id": in.FolderID}})
