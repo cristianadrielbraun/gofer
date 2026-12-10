@@ -61,4 +61,17 @@ context.showMissingSentFolderToast('acc', '')
 sent = toasts.pop()
 assert.equal(sent.description, "This account has no Sent folder, so the message wasn't saved to one. Choose a Sent folder and Gofer will save it there.")
 assert.equal(sent.actionLabel, 'Choose a Sent folder')
+// The unified Spam's id is the junk role, with its own sentences; a role
+// without any never shows its id.
+context.showMissingFolderToast({ account: 'acc', role: 'spam', shared: true, mailbox: 'support@example.com' }, 'Not moved')
+const spam = toasts.pop()
+assert.equal(spam.description, 'This shared mailbox has no Spam folder. Its mail stays in the shared mailbox.')
+assert.equal(spam.actionLabel, 'Choose a Spam folder')
+for (const shared of [true, false]) {
+  context.showMissingFolderToast({ account: 'acc', role: 'inbox', shared, mailbox: shared ? 'support@example.com' : undefined }, 'Not moved')
+  const unknown = toasts.pop()
+  assert.doesNotMatch(unknown.description, /inbox|\{role\}/, 'the role id is shown')
+  assert.doesNotMatch(unknown.actionLabel, /inbox|\{role\}/, 'the role id is shown')
+  assert.match(unknown.description, shared ? /^This shared mailbox is missing a folder/ : /^This account is missing a folder/)
+}
 console.log('shared missing folder: ok')

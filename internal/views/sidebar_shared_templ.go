@@ -463,7 +463,7 @@ func sidebarSharedMailboxRow(mailbox sidebarSharedMailbox, groupID string, colla
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if mailbox.Unread == 0 {
+		if mailbox.Unread == 0 || !collapsed {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, " hidden")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

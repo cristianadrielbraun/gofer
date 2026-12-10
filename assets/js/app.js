@@ -26712,17 +26712,21 @@ var MISSING_FOLDER_ROLES = { sent: true, drafts: true, trash: true, junk: true, 
 // showMissingFolderToast says an account has no folder for a role and offers
 // to choose one. extra adds to the toast, such as a way around it.
 function showMissingFolderToast(missing, title, extra) {
+  // The unified Spam's id names the role Gofer calls junk. Any other role
+  // without a sentence of its own is not named: its id means nothing to
+  // people.
+  if (missing.role === "spam") missing.role = "junk"
   var known = MISSING_FOLDER_ROLES[missing.role]
   if (missing.shared) {
     // None of the account's own folders is used instead. Where the server
     // names the mailbox, one of its folders can be chosen for the role.
     var sharedToast = {
       id: "mail-missing-folder", title: title,
-      description: known ? goferT("js.mail.missing_folder.shared_" + missing.role) : goferT("js.mail.missing_folder.shared_other", { role: missing.role }),
+      description: known ? goferT("js.mail.missing_folder.shared_" + missing.role) : goferT("js.mail.missing_folder.shared_other"),
       variant: "error", icon: "error", position: "bottom-right", duration: 10000, dismissible: true,
     }
     if (missing.mailbox) {
-      sharedToast.actionLabel = known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other", { role: missing.role })
+      sharedToast.actionLabel = known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other")
       sharedToast.onClick = function () { openFolderRolesSettings(missing.account, missing.mailbox) }
     }
     for (var sharedKey in extra || {}) if (sharedKey !== "description") sharedToast[sharedKey] = extra[sharedKey]
@@ -26731,9 +26735,9 @@ function showMissingFolderToast(missing, title, extra) {
   }
   var toast = {
     id: "mail-missing-folder", title: title,
-    description: known ? goferT("js.mail.missing_folder." + missing.role) : goferT("js.mail.missing_folder.other", { role: missing.role }),
+    description: known ? goferT("js.mail.missing_folder." + missing.role) : goferT("js.mail.missing_folder.other"),
     variant: "error", icon: "error", position: "bottom-right", duration: 10000, dismissible: true,
-    actionLabel: known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other", { role: missing.role }),
+    actionLabel: known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other"),
     onClick: function () { openFolderRolesSettings(missing.account) },
   }
   for (var key in extra || {}) toast[key] = extra[key]
@@ -27183,7 +27187,9 @@ function syncSharedMailboxUnread(root) {
         if (link && SHARED_UNCOUNTED_ROLES[link.getAttribute("data-folder-shared-role")]) continue
         n += sidebarUnreadCount(badges[b])
       }
-      setSharedUnreadBadge(holder, n, n > 0)
+      // Open, the mailbox's folders show their own counts: its total shows
+      // only while they are folded away, as the account's does.
+      setSharedUnreadBadge(holder, n, n > 0 && mailboxes[m].getAttribute("data-sidebar-folder-collapsed") === "true")
       total += n
     }
     var all = groups[g].querySelector("[data-sidebar-shared-unread-total]")

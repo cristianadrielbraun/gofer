@@ -910,8 +910,10 @@ templ MailListEmails(accounts []models.Account, emails []models.Email, folderID 
 			@MailListTableHeader(accountMarkerStyle(accounts))
 		}
 		if scrollCount >= 0 {
-			for i, email := range emails {
-				@MailListItem(accounts, email, windowStart+i, selectedEmail, senderDisplayMode, mailListViewMode(viewMode))
+			@mailListSharedMailboxes(accounts) {
+				for i, email := range emails {
+					@MailListItem(accounts, email, windowStart+i, selectedEmail, senderDisplayMode, mailListViewMode(viewMode))
+				}
 			}
 			if len(emails) == 0 {
 				@MailListEmpty()
@@ -1321,7 +1323,7 @@ templ MailListCardItem(accounts []models.Account, email models.Email, position i
 				>
 					@mailListDate(email.Date, email.DateWithTime)
 				</span>
-				{{ sharedMailbox, sharedMailboxName := mailListSharedMailbox(accounts, email) }}
+				{{ sharedMailbox, sharedMailboxName := mailListSharedMailbox(ctx, accounts, email) }}
 				<span
 					data-mail-card-field="account"
 					class="mail-list-card-account inline-flex min-w-0 max-w-[42%] items-center gap-1 rounded-lg border border-border/70 bg-background/40 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
@@ -1578,8 +1580,10 @@ templ MailListItemsFragment(accounts []models.Account, emails []models.Email, fo
 		data-folder-id={ folderID }
 		data-view-mode={ mailListViewMode(viewMode) }
 	>
-		for i, email := range emails {
-			@MailListItem(accounts, email, windowStart+i, &models.Email{ID: selectedEmailId}, senderDisplayMode, mailListViewMode(viewMode))
+		@mailListSharedMailboxes(accounts) {
+			for i, email := range emails {
+				@MailListItem(accounts, email, windowStart+i, &models.Email{ID: selectedEmailId}, senderDisplayMode, mailListViewMode(viewMode))
+			}
 		}
 	</div>
 }
