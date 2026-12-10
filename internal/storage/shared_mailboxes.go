@@ -730,11 +730,25 @@ func (db *DB) RecordSharedSenderResult(ctx context.Context, accountID, address s
 	if len(message) > 500 {
 		message = message[:500]
 	}
-	_, err := db.Write().ExecContext(ctx, `
+	address = strings.ToLower(strings.TrimSpace(address))
+	// Most sends are from an address that is no shared mailbox's, or one
+	// already recorded the same way: a read finds that out without waiting
+	// for the write lock.
+	var current, currentMessage string
+	err := db.Read().QueryRowContext(ctx, `
+		SELECT sender_check, sender_check_message FROM shared_mailbox_identities
+		WHERE account_id = ? AND mailbox_email = ? AND state != 'deleted'`, accountID, address).Scan(&current, &currentMessage)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && current == result && currentMessage == message) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the sender result: %w", err)
+	}
+	_, err = db.Write().ExecContext(ctx, `
 		UPDATE shared_mailbox_identities
 		SET sender_check = ?, sender_check_message = ?, sender_checked_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
 		WHERE account_id = ? AND mailbox_email = ? AND state != 'deleted'`,
-		result, message, accountID, strings.ToLower(strings.TrimSpace(address)))
+		result, message, accountID, address)
 	return err
 }
 

@@ -396,3 +396,39 @@ func TestSharedMailboxIdentityTakesOverTheProvidersIdentity(t *testing.T) {
 		t.Fatalf("default identity = %q, %v; want %s", defaultID, err, provider.ID)
 	}
 }
+
+// Recording what the server said after a send doesn't wait for the write
+// lock when there is nothing to change: for an address that is no shared
+// mailbox's, and for one already recorded the same way. A new answer is
+// still recorded.
+func TestSharedSenderResultWritesOnlyChanges(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	sharedIdentitiesOn(t, db)
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"support@example.com"}, true, time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordSharedSenderResult(ctx, "work", "Support@Example.com", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	links, err := db.ListSharedMailboxIdentities(ctx, "work")
+	if err != nil || len(links) != 1 || links[0].SenderCheck != SenderCheckAccepted {
+		t.Fatalf("after the first accepted send: %+v, %v", links, err)
+	}
+
+	// Another writer holds the lock while two sends that change nothing
+	// are recorded.
+	held, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Rollback()
+	for _, address := range []string{"alex@example.com", "support@example.com"} {
+		quick, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		err := db.RecordSharedSenderResult(quick, "work", address, true, "")
+		cancel()
+		if err != nil {
+			t.Errorf("recording an accepted send from %s waited for the write lock: %v", address, err)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
@@ -184,9 +185,11 @@ func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 		result, err, _ = smtpclient.SendRawMessageWithTiming(work, s.cfg, s.smtpPassword, send.EnvelopeFrom, send.EnvelopeRecipients, send.MIMEData)
 		cancel()
 		if accepted := err == nil && result == models.SendSuccess; accepted || smtpclient.IsSenderRefused(err) {
-			_ = s.call(ctx, func(db *storage.DB) error {
+			if dbErr := s.call(ctx, func(db *storage.DB) error {
 				return db.RecordSharedSenderResult(ctx, send.AccountID, send.EnvelopeFrom, accepted, smtpclient.SenderRefusalReply(err))
-			})
+			}); dbErr != nil {
+				log.Printf("mail delivery: record sender result %s: %v", send.ID, dbErr)
+			}
 		}
 	}
 	return s.finishSMTP(ctx, send, snapshot.MessageID, result, err, true)
