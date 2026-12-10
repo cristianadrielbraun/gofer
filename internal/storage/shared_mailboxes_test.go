@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -469,5 +470,69 @@ func TestSharedMailboxDiscoveryWithNothingNewTakesNoWriteLock(t *testing.T) {
 	}
 	if _, n := identityByEmail(t, db, "sales@example.com"); n != 1 {
 		t.Fatalf("sales identities = %d", n)
+	}
+}
+
+// An imported profile turns an existing shared mailbox identity on or off,
+// but leaves one no longer shared or deleted as it is, and refuses one of
+// another user's accounts.
+func TestImportSharedIdentityState(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	sharedIdentitiesOn(t, db)
+	at := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	all := []string{"support@example.com", "sales@example.com", "events@example.com", "team@example.com"}
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", all, true, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", all[:2], true, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{all[0], all[1], all[3]}, true, at.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	team, _ := identityByEmail(t, db, "team@example.com")
+	if err := db.DeleteAccountIdentityGuarded(ctx, "default", "work", team.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The next sync notes the deletion.
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{all[0], all[1], all[3]}, true, at.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	set := func(email string, off bool) {
+		t.Helper()
+		var id string
+		links, err := db.ListSharedMailboxIdentities(ctx, "work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, link := range links {
+			if link.MailboxEmail == email {
+				id = link.IdentityID
+			}
+		}
+		if err := db.ImportSharedIdentityState(ctx, "default", "work", id, off); err != nil {
+			t.Fatalf("%s: %v", email, err)
+		}
+	}
+	set("support@example.com", true)
+	set("sales@example.com", true)
+	set("sales@example.com", false)
+	set("events@example.com", false)
+	set("events@example.com", true)
+	set("team@example.com", false)
+	for email, want := range map[string]string{
+		"support@example.com": SharedIdentityDisabled,
+		"sales@example.com":   SharedIdentityActive,
+		"events@example.com":  SharedIdentityInactive,
+		"team@example.com":    SharedIdentityDeleted,
+	} {
+		if got := sharedLinkState(t, db, email); got != want {
+			t.Errorf("%s = %q, want %q", email, got, want)
+		}
+	}
+	support, _ := identityByEmail(t, db, "support@example.com")
+	if err := db.ImportSharedIdentityState(ctx, "someone-else", "work", support.ID, false); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("another user's identity: %v", err)
 	}
 }

@@ -573,6 +573,33 @@ func (db *DB) SetSharedIdentityActive(ctx context.Context, userID, accountID, id
 	return nil
 }
 
+// ImportSharedIdentityState turns an account's existing shared mailbox
+// identity on or off as an imported profile has it. Only one on or turned
+// off by hand changes: one whose mailbox is no longer shared, or that the
+// user deleted, stays as it is. The state is the stored one, whatever the
+// mailbox's own switch says. An identity not of the owner's accounts is
+// sql.ErrNoRows.
+func (db *DB) ImportSharedIdentityState(ctx context.Context, userID, accountID, identityID string, off bool) error {
+	from, to := SharedIdentityDisabled, SharedIdentityActive
+	if off {
+		from, to = SharedIdentityActive, SharedIdentityDisabled
+	}
+	var owned int
+	if err := db.Read().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM shared_mailbox_identities
+		WHERE identity_id = ? AND account_id = ? AND account_id IN (SELECT id FROM accounts WHERE user_id = ?)`, identityID, accountID, userID).Scan(&owned); err != nil {
+		return err
+	}
+	if owned == 0 {
+		return sql.ErrNoRows
+	}
+	_, err := db.Write().ExecContext(ctx, `
+		UPDATE shared_mailbox_identities SET state = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE identity_id = ? AND account_id = ? AND state = ?
+		  AND identity_id IN (SELECT id FROM account_identities)`, to, identityID, accountID, from)
+	return err
+}
+
 // ImportSharedMailboxIdentity adds, from an exported profile, the identity
 // of one of an account's shared mailboxes: an ordinary identity linked to the
 // mailbox, turned off when off is set, so that discovery finds it instead of

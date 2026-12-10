@@ -1045,6 +1045,87 @@ func TestProfileSharedMailboxesRoundTrip(t *testing.T) {
 	}
 }
 
+// A profile imported over an account that already has its shared mailboxes'
+// identities, made when they were found, brings those identities in line
+// with the profile, renamed and on or off as it has them, with no second
+// identity; one whose mailbox is no longer shared is renamed but stays
+// unoffered.
+func TestProfileImportUpdatesExistingSharedIdentities(t *testing.T) {
+	h := newProfileTestHandler(t)
+	imapID, _ := seedProfileSource(t, h)
+	ctx := t.Context()
+	if err := h.db.MergeUISettings(ctx, "default", map[string]string{sharedmailbox.KeyAutoIdentities: "true", sharedmailbox.KeyDisableRemoved: "true"}); err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"support@example.test", "orders@example.test", "billing@example.test", "events@example.test"}
+	if _, _, err := h.db.ApplySharedMailboxDiscovery(ctx, imapID, all, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// events@ is no longer shared; billing@ was turned off here, and its
+	// mailbox as well, which hides how the identity itself is stored.
+	if _, _, err := h.db.ApplySharedMailboxDiscovery(ctx, imapID, all[:3], true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	identities := func() map[string]models.Identity {
+		t.Helper()
+		list, err := h.db.ListAccountIdentitiesInternal(ctx, imapID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byMailbox := map[string]models.Identity{}
+		for _, identity := range list {
+			if identity.SharedMailbox != "" {
+				if _, twice := byMailbox[identity.SharedMailbox]; twice {
+					t.Fatalf("shared mailbox %s has two identities", identity.SharedMailbox)
+				}
+				byMailbox[identity.SharedMailbox] = identity
+			}
+		}
+		return byMailbox
+	}
+	if err := h.db.SetSharedIdentityActive(ctx, "default", imapID, identities()["billing@example.test"].ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.SetSharedMailboxEnabled(ctx, imapID, "billing@example.test", false); err != nil {
+		t.Fatal(err)
+	}
+
+	err := importProfileIdentities(ctx, h.db, "default", imapID, []profileIdentity{
+		{Name: "Help desk", Email: "support@example.test", ReplyTo: "help@example.test", SharedMailbox: "support@example.test", Default: true},
+		{Name: identities()["orders@example.test"].Name, Email: "orders@example.test", SharedMailbox: "orders@example.test", Off: true},
+		{Name: "Billing", Email: "billing@example.test", SharedMailbox: "billing@example.test"},
+		{Name: "Events", Email: "events@example.test", SharedMailbox: "events@example.test"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.SetSharedMailboxEnabled(ctx, imapID, "billing@example.test", true); err != nil {
+		t.Fatal(err)
+	}
+	got := identities()
+	if support := got["support@example.test"]; support.Name != "Help desk" || support.ReplyTo != "<help@example.test>" || support.SharedState != storage.SharedIdentityActive {
+		t.Errorf("support = %q %q %s, want renamed with its reply-to and on", support.Name, support.ReplyTo, support.SharedState)
+	}
+	if state := got["orders@example.test"].SharedState; state != storage.SharedIdentityDisabled {
+		t.Errorf("orders = %s, want turned off as in the profile", state)
+	}
+	if state := got["billing@example.test"].SharedState; state != storage.SharedIdentityActive {
+		t.Errorf("billing = %s, want turned on as in the profile", state)
+	}
+	if events := got["events@example.test"]; events.SharedState != storage.SharedIdentityInactive || events.Name != "Events" {
+		t.Errorf("events = %q %s, want renamed and still no longer shared", events.Name, events.SharedState)
+	}
+	accounts, err := h.db.GetAccounts(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range accounts {
+		if account.ID == imapID && account.DefaultIdentityID != got["support@example.test"].ID {
+			t.Errorf("default identity = %q, want support's", account.DefaultIdentityID)
+		}
+	}
+}
+
 // A profile carries the mail rules. Those for an account the import adds
 // wait for its folders, turned off, and the ones that were on turn on again
 // once the account syncs them; a rule already there is skipped.

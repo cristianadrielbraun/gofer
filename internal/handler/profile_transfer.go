@@ -1551,8 +1551,10 @@ func (h *Handler) replaceProfileAccount(ctx context.Context, owner, id string, a
 // importProfileIdentities adds a profile's identities to an account. Ones the
 // account already has with the same name and address are left as they are,
 // and ones that are not valid addresses, or that the account's provider
-// would not send as, are skipped. The one marked Default becomes the one new
-// messages start from.
+// would not send as, are skipped. A shared mailbox's identity the account
+// already has, such as one made when the mailbox was found, takes the
+// profile's name, reply-to address, signature and on/off state instead. The
+// one marked Default becomes the one new messages start from.
 func importProfileIdentities(ctx context.Context, db *storage.DB, owner, accountID string, identities []profileIdentity, signatureIDs map[string]string) error {
 	if len(identities) == 0 {
 		return nil
@@ -1562,6 +1564,16 @@ func importProfileIdentities(ctx context.Context, db *storage.DB, owner, account
 		return err
 	}
 	for _, imported := range identities {
+		// A shared mailbox has one identity, found by its mailbox: its name
+		// may have been changed on either side.
+		if index := slices.IndexFunc(existing, func(identity models.Identity) bool {
+			return imported.SharedMailbox != "" && strings.EqualFold(identity.SharedMailbox, strings.TrimSpace(imported.SharedMailbox))
+		}); index >= 0 {
+			if err := importProfileSharedIdentity(ctx, db, owner, accountID, existing[index], imported, signatureIDs); err != nil {
+				return err
+			}
+			continue
+		}
 		if index := slices.IndexFunc(existing, func(identity models.Identity) bool {
 			return strings.EqualFold(identity.Email, strings.TrimSpace(imported.Email)) && identity.Name == strings.TrimSpace(imported.Name)
 		}); index >= 0 {
@@ -1614,6 +1626,31 @@ func importProfileIdentities(ctx context.Context, db *storage.DB, owner, account
 			}
 		}
 		existing = append(existing, saved)
+	}
+	return nil
+}
+
+// importProfileSharedIdentity brings an account's existing shared mailbox
+// identity in line with the profile's: its name, reply-to address and
+// signature, and whether it is offered (see ImportSharedIdentityState). A
+// reply-to address that is not valid leaves those as they are.
+func importProfileSharedIdentity(ctx context.Context, db *storage.DB, owner, accountID string, current models.Identity, imported profileIdentity, signatureIDs map[string]string) error {
+	updated := current
+	updated.Name, updated.SignatureID = strings.TrimSpace(imported.Name), signatureIDs[imported.Signature]
+	if _, replyTo, err := storage.NormalizeIdentityAddresses(updated.Email, imported.ReplyTo); err != nil {
+		log.Printf("profile import: keeping shared mailbox identity of account %s as it is: %v", accountID, err)
+	} else if updated.ReplyTo = replyTo; updated.Name != current.Name || updated.ReplyTo != current.ReplyTo || updated.SignatureID != current.SignatureID {
+		if _, err := db.SaveAccountIdentityGuarded(ctx, owner, updated, nil); err != nil {
+			return fmt.Errorf("import shared mailbox identity: %w", err)
+		}
+	}
+	if err := db.ImportSharedIdentityState(ctx, owner, accountID, current.ID, imported.Off); err != nil {
+		return fmt.Errorf("import shared mailbox identity state: %w", err)
+	}
+	if imported.Default && !imported.Off {
+		if err := db.SetAccountDefaultIdentityGuarded(ctx, owner, accountID, current.ID, nil); err != nil {
+			return fmt.Errorf("import default identity: %w", err)
+		}
 	}
 	return nil
 }
