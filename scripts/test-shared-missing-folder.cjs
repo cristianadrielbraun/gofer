@@ -42,4 +42,23 @@ assert.equal(window.location.href, '/settings/accounts?folder_roles=acc&folder_r
 
 context.showMissingFolderToast({ account: 'acc', role: 'trash' }, 'Not deleted')
 assert.equal(toasts.pop().actionLabel, 'Choose a Trash folder')
+// A message sent as a shared mailbox without a Sent folder says no copy was
+// kept there, and offers to choose one where the server named the mailbox.
+const sentStart = source.indexOf('function showMissingSentFolderToast(accountID, shared) {')
+assert(sentStart >= 0)
+vm.runInContext(source.slice(sentStart, source.indexOf('\n}\n', sentStart) + 3), context)
+context.showMissingSentFolderToast('acc', 'support@example.com')
+let sent = toasts.pop()
+assert.equal(sent.description, 'This shared mailbox has no Sent folder, so no copy of the message was kept there.')
+assert.equal(sent.actionLabel, 'Choose a Sent folder')
+sent.onClick()
+assert.equal(window.location.href, '/settings/accounts?folder_roles=acc&folder_roles_mailbox=support%40example.com')
+context.showMissingSentFolderToast('acc', true)
+sent = toasts.pop()
+assert.equal(sent.description, 'This shared mailbox has no Sent folder, so no copy of the message was kept there.')
+assert.equal(sent.actionLabel, undefined, 'no folder to choose where the server names them')
+context.showMissingSentFolderToast('acc', '')
+sent = toasts.pop()
+assert.equal(sent.description, "This account has no Sent folder, so the message wasn't saved to one. Choose a Sent folder and Gofer will save it there.")
+assert.equal(sent.actionLabel, 'Choose a Sent folder')
 console.log('shared missing folder: ok')

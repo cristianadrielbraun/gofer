@@ -5824,8 +5824,10 @@ type composeRequestError struct {
 	status  int
 	message string
 	// noDraftsAccount is the account whose missing Drafts folder refused
-	// the draft, which the page offers to choose.
+	// the draft, which the page offers to choose; noSharedDrafts is set when
+	// the folder missing is a shared mailbox's.
 	noDraftsAccount string
+	noSharedDrafts  *storage.SharedFolderMissingError
 }
 
 // noDraftsFolderError refuses a draft of an account without a Drafts folder.
@@ -5833,8 +5835,21 @@ func noDraftsFolderError(accountID string) *composeRequestError {
 	return &composeRequestError{status: http.StatusBadRequest, message: "This account has no Drafts folder.", noDraftsAccount: accountID}
 }
 
+// draftsFolderError refuses a draft whose Drafts folder lookup failed: for
+// want of a Drafts folder in the shared mailbox it is from, or else for a
+// reason the page can't help with.
+func draftsFolderError(accountID string, err error) *composeRequestError {
+	var shared *storage.SharedFolderMissingError
+	if errors.As(err, &shared) {
+		return &composeRequestError{status: http.StatusBadRequest, message: "This shared mailbox has no Drafts folder.", noDraftsAccount: accountID, noSharedDrafts: shared}
+	}
+	return &composeRequestError{status: http.StatusInternalServerError, message: "failed to load drafts folder"}
+}
+
 func writeComposeRequestError(w http.ResponseWriter, r *http.Request, err *composeRequestError) {
-	if err.noDraftsAccount != "" {
+	if err.noSharedDrafts != nil {
+		missingFolder(w, err.noDraftsAccount, "drafts", "", err.noSharedDrafts)
+	} else if err.noDraftsAccount != "" {
 		noteMissingFolder(w, err.noDraftsAccount, "drafts")
 	}
 	writeComposeJSONError(w, r, err.status, err.message)
@@ -5885,7 +5900,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		return composeDraftSaveResult{}, noDraftsFolderError(accountID)
 	}
 	if err != nil {
-		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to load drafts folder"}
+		return composeDraftSaveResult{}, draftsFolderError(accountID, err)
 	}
 
 	draftID := strings.TrimSpace(r.FormValue("draft_id"))

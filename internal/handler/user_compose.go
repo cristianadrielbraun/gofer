@@ -127,7 +127,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		return composeDraftSaveResult{}, noDraftsFolderError(accountID)
 	}
 	if err != nil {
-		return fail(500, "failed to load drafts folder")
+		return composeDraftSaveResult{}, draftsFolderError(accountID, err)
 	}
 	draftID := strings.TrimSpace(r.FormValue("draft_id"))
 	if draftID == "" {

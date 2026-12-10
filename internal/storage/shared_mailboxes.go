@@ -648,9 +648,11 @@ func (db *DB) SharedMailboxesCheckedAt(ctx context.Context, accountID string) (t
 // the Sent folder of the account's shared mailbox at that address while the
 // mailbox is shared with the account and the user has it on, so that the
 // mailbox's other members see it, or else the account's own Sent folder
-// (GetFolderIDByRole). A mailbox turned off keeps its folders hidden, so a
-// draft saved from its address goes to the account's own Drafts instead of
-// out of sight.
+// (GetFolderIDByRole). A shared mailbox without the folder is a
+// *SharedFolderMissingError: the account's own folder is never used instead,
+// where the mailbox's members wouldn't see it. A mailbox turned off keeps its
+// folders hidden, so a draft saved from its address goes to the account's own
+// Drafts instead of out of sight.
 func (db *DB) SentFolderFor(ctx context.Context, accountID, address string) (folderID, remoteID string, err error) {
 	return db.sharedOrOwnFolder(ctx, accountID, address, "sent")
 }
@@ -672,9 +674,10 @@ func (db *DB) sharedOrOwnFolder(ctx context.Context, accountID, address, role st
 			if err != nil {
 				return "", "", err
 			}
-			if ok {
-				return folderID, remoteID, nil
+			if !ok {
+				return "", "", db.sharedFolderMissing(ctx, accountID, address, role)
 			}
+			return folderID, remoteID, nil
 		}
 	}
 	return db.GetFolderIDByRole(ctx, accountID, role)
@@ -751,16 +754,23 @@ func (db *DB) FolderIDByRoleNear(ctx context.Context, accountID, nearFolderID, r
 				return "", "", err
 			}
 			if !ok {
-				var provider string
-				if err := db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&provider); err != nil {
-					return "", "", err
-				}
-				return "", "", &SharedFolderMissingError{Mailbox: mailbox, Role: role, Choosable: provider == providers.ProviderIMAP}
+				return "", "", db.sharedFolderMissing(ctx, accountID, mailbox, role)
 			}
 			return folderID, remoteID, nil
 		}
 	}
 	return db.GetFolderIDByRole(ctx, accountID, role)
+}
+
+// sharedFolderMissing is the *SharedFolderMissingError for an account's
+// shared mailbox without a folder of role, choosable where the folder roles
+// dialog gives a shared mailbox's roles: on an IMAP account.
+func (db *DB) sharedFolderMissing(ctx context.Context, accountID, mailbox, role string) error {
+	var provider string
+	if err := db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&provider); err != nil {
+		return err
+	}
+	return &SharedFolderMissingError{Mailbox: mailbox, Role: role, Choosable: provider == providers.ProviderIMAP}
 }
 
 // sharedMailboxNotYetSeen marks a shared mailbox recorded ahead of the

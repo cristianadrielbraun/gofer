@@ -435,9 +435,8 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 	// Without a Sent folder the copy can't be kept; the page says so instead
 	// of only "Message sent".
 	if needsSentCopy {
-		if folderID, _, err := h.db.SentFolderFor(parent, send.AccountID, send.EnvelopeFrom); err == nil && folderID == "" {
-			extra["missing_folder"] = "sent"
-		}
+		folderID, _, err := h.db.SentFolderFor(parent, send.AccountID, send.EnvelopeFrom)
+		noteMissingSent(extra, folderID, err)
 	}
 	if send.Transport == storage.OutgoingTransportGmail {
 		if warning := mailpkg.GmailFromWarning(send.MIMEData, h.gmailSentFrom(sendCtx, providerToken, providerMessageID)); warning != "" {
@@ -451,6 +450,23 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 		}
 	}
 	h.publishOutgoingResultWithPayload(send, "sent", "", extra)
+}
+
+// noteMissingSent tells the page, in a send result's payload, that no copy
+// of the message could be kept for want of a Sent folder (folderID "" with no
+// error), or of one in the shared mailbox it was sent as. Then the page names
+// that mailbox, and where one of its folders can be chosen, which.
+func noteMissingSent(payload map[string]any, folderID string, err error) {
+	var shared *storage.SharedFolderMissingError
+	switch {
+	case errors.As(err, &shared):
+		payload["missing_folder"], payload["missing_folder_shared"] = "sent", true
+		if shared.Choosable {
+			payload["missing_folder_mailbox"] = shared.Mailbox
+		}
+	case err == nil && folderID == "":
+		payload["missing_folder"] = "sent"
+	}
 }
 
 func (h *Handler) runDueSentCopies(ctx context.Context) {
@@ -474,6 +490,11 @@ func (h *Handler) runDueSentCopies(ctx context.Context) {
 func (h *Handler) reconcileSentCopy(parent context.Context, send storage.OutgoingSend) {
 	// A message sent as a shared mailbox is kept in that mailbox's Sent.
 	folderID, remoteName, err := h.db.SentFolderFor(parent, send.AccountID, send.EnvelopeFrom)
+	var sharedMissing *storage.SharedFolderMissingError
+	if errors.As(err, &sharedMissing) {
+		h.finishSentCopy(send, storage.SentCopyFailed, errors.New(models.NoSharedSentFolderError))
+		return
+	}
 	if err != nil {
 		h.finishSentCopy(send, storage.SentCopyFailed, fmt.Errorf("load Sent folder: %w", err))
 		return

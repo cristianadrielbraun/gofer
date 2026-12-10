@@ -252,12 +252,12 @@ func (s *userMailDeliveryScope) finishSMTP(ctx context.Context, send storage.Out
 	// of only "Message sent".
 	if status == storage.OutgoingSendSent && sentCopy {
 		var folder string
-		if s.call(ctx, func(db *storage.DB) error {
-			var err error
-			folder, _, err = db.SentFolderFor(ctx, s.id, send.EnvelopeFrom)
-			return err
-		}) == nil && folder == "" {
-			payload["missing_folder"] = "sent"
+		var lookupErr error
+		if err := s.call(ctx, func(db *storage.DB) error {
+			folder, _, lookupErr = db.SentFolderFor(ctx, s.id, send.EnvelopeFrom)
+			return nil
+		}); err == nil {
+			noteMissingSent(payload, folder, lookupErr)
 		}
 	}
 	if status == storage.OutgoingSendPending {
@@ -303,7 +303,7 @@ func (s *userMailDeliveryScope) sentCopy(ctx context.Context) (bool, error) {
 		// Search the stable Message-ID before every subsequent append. Without
 		// a Sent folder nothing was appended, and the copy simply failed.
 		state := storage.SentCopyAmbiguous
-		if errors.Is(err, errNoSentFolder) {
+		if errors.Is(err, errNoSentFolder) || errors.Is(err, errNoSharedSentFolder) {
 			state = storage.SentCopyFailed
 		}
 		saveErr := s.call(ctx, func(db *storage.DB) error {
@@ -314,8 +314,13 @@ func (s *userMailDeliveryScope) sentCopy(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// errNoSentFolder means the IMAP account has no Sent folder to copy into.
-var errNoSentFolder = errors.New(models.NoSentFolderError)
+// errNoSentFolder means the IMAP account has no Sent folder to copy into,
+// and errNoSharedSentFolder that the shared mailbox the message was sent as
+// has none, whose copy doesn't go to the account's own instead.
+var (
+	errNoSentFolder       = errors.New(models.NoSentFolderError)
+	errNoSharedSentFolder = errors.New(models.NoSharedSentFolderError)
+)
 
 func (s *userMailDeliveryScope) copySent(ctx context.Context, send storage.OutgoingSend) error {
 	var folder, remote string
@@ -324,6 +329,10 @@ func (s *userMailDeliveryScope) copySent(ctx context.Context, send storage.Outgo
 		folder, remote, err = db.SentFolderFor(ctx, s.id, send.EnvelopeFrom)
 		return err
 	}); err != nil {
+		var shared *storage.SharedFolderMissingError
+		if errors.As(err, &shared) {
+			return errNoSharedSentFolder
+		}
 		return err
 	}
 	if folder == "" {

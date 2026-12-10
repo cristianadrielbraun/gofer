@@ -12132,7 +12132,7 @@ function showComposeSendResult(data) {
   if (data.status === "sent" && data.missing_folder === "sent" && data.account_id) {
     hideSendStatus()
     _outgoingMissingSentNoticed[data.send_id] = true
-    showMissingSentFolderToast(data.account_id)
+    showMissingSentFolderToast(data.account_id, data.missing_folder_shared ? (data.missing_folder_mailbox || true) : "")
     handleComposeSendResult("sent", data)
   } else if (data.status === "sent") {
     showSendStatus("sent", goferT("js.compose.sent"))
@@ -12220,8 +12220,16 @@ function noticeMissingSentFolder(summary) {
   showMissingSentFolderToast(summary.account_id)
 }
 
-function showMissingSentFolderToast(accountID) {
-  showMissingFolderToast({ account: accountID, role: "sent" }, goferT("js.compose.sent_not_saved"), {
+// showMissingSentFolderToast says the copy wasn't kept for want of the
+// account's Sent folder, or with shared set, of the shared mailbox's it was
+// sent as: its address where one of its folders can be chosen, else true.
+function showMissingSentFolderToast(accountID, shared) {
+  var missing = { account: accountID, role: "sent" }
+  if (shared) {
+    missing.shared = true
+    if (typeof shared === "string") missing.mailbox = shared
+  }
+  showMissingFolderToast(missing, goferT("js.compose.sent_not_saved"), {
     description: goferT("js.compose.sent_not_saved_help"),
     variant: "warning", icon: "warning",
   })

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -264,7 +265,19 @@ func TestSentAndDraftsFolderForASharedSender(t *testing.T) {
 	check("own Sent", func() (string, string, error) { return db.SentFolderFor(ctx, "work", "ana@example.com") }, "own-sent")
 	check("support Sent", func() (string, string, error) { return db.SentFolderFor(ctx, "work", "Support@Example.com") }, "support-sent")
 	check("support Drafts", func() (string, string, error) { return db.DraftsFolderFor(ctx, "work", "support@example.com") }, "support-drafts")
-	check("sales Drafts falls back", func() (string, string, error) { return db.DraftsFolderFor(ctx, "work", "sales@example.com") }, "own-drafts")
+	// A shared mailbox without the folder never borrows the account's own,
+	// where its other members wouldn't see the draft or the sent copy.
+	var missing *SharedFolderMissingError
+	if id, _, err := db.DraftsFolderFor(ctx, "work", "sales@example.com"); !errors.As(err, &missing) || id != "" || missing.Mailbox != "sales@example.com" || missing.Role != "drafts" {
+		t.Errorf("sales Drafts = %q, %v; want its missing Drafts", id, err)
+	}
+	var provider string
+	if err := db.Read().QueryRow(`SELECT provider FROM accounts WHERE id = 'work'`).Scan(&provider); err != nil {
+		t.Fatal(err)
+	}
+	if missing != nil && missing.Choosable != (provider == "imap") {
+		t.Errorf("sales Drafts choosable = %v on a %s account", missing.Choosable, provider)
+	}
 
 	// Once the mailbox is no longer shared, its Sent is not written to.
 	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "work", []string{"sales@example.com"}, true, time.Now()); err != nil {

@@ -1124,6 +1124,7 @@ var serverTextKeys = map[string]string{
 	"This account can't write to its calendar. Check it in Accounts.":                                                    "server.text.this_account_can_t_write_to_its_calendar",
 	"This account doesn't sync calendars. Set up its calendars in Accounts first.":                                       "server.text.this_account_doesn_t_sync_calendars_set_up",
 	"This account has no Archive folder.":                                                                                "server.error.this_account_has_no_archive_folder",
+	"This shared mailbox has no Drafts folder.":                                                                          "server.text.this_shared_mailbox_has_no_drafts_folder",
 	"This account has no Drafts folder.":                                                                                 "server.text.this_account_has_no_drafts_folder",
 	"This account has no Spam folder.":                                                                                   "server.text.this_account_has_no_spam_folder",
 	"This account has no Trash folder.":                                                                                  "server.error.this_account_has_no_trash_folder",

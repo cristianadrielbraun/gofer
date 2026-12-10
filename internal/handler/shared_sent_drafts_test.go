@@ -1,0 +1,120 @@
+package handler
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/auth"
+	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/mail/message"
+	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/store"
+)
+
+// sharedMailboxWithoutSentOrDrafts gives the test account its own Sent and
+// Drafts, and a shared mailbox, support@example.com, that has neither.
+func sharedMailboxWithoutSentOrDrafts(t *testing.T) (*Handler, *storage.DB) {
+	t.Helper()
+	h, db := newAccountOwnershipTestHandler(t)
+	h.blobStore = store.NewBlobStore(filepath.Join(t.TempDir(), "blobs"))
+	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
+	if err := db.UpsertFolders(t.Context(), []storage.UpsertFolderInput{
+		{ID: "victim-sent", AccountID: "victim-account", RemoteID: "Sent", Name: "Sent", Role: "sent", Selectable: true},
+		{ID: "victim-drafts", AccountID: "victim-account", RemoteID: "Drafts", Name: "Drafts", Role: "drafts", Selectable: true},
+		{ID: "support-inbox", AccountID: "victim-account", RemoteID: "Shared/support/INBOX", Name: "Inbox", Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "inbox"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.ApplySharedMailboxDiscovery(t.Context(), "victim-account", []string{"support@example.com"}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return h, db
+}
+
+// A message sent as a shared mailbox without a Sent folder keeps no copy:
+// none goes into the account's own Sent, where the mailbox's other members
+// wouldn't see it, and the copy fails for good, saying why, until a folder
+// is chosen and it is tried again.
+func TestSentCopyOfASharedMailboxWithoutSentIsNotKeptInTheAccounts(t *testing.T) {
+	h, db := sharedMailboxWithoutSentOrDrafts(t)
+	to, _ := message.ParseAddressList("customer@example.net")
+	msg := &message.OutgoingMessage{
+		FromName: "Support", FromEmail: "support@example.com", To: to,
+		Subject: "Your ticket", TextBody: "We fixed it.", MessageID: "<ticket-reply@example.com>", Date: time.Now().UTC(),
+	}
+	queued, err := h.queueOutgoingMessage(t.Context(), "victim-account", 0, "", msg, time.Now().Add(-time.Second), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sends, err := db.ClaimDueOutgoingSends(t.Context(), time.Now(), 1); err != nil || len(sends) != 1 {
+		t.Fatalf("ClaimDueOutgoingSends() = %#v, %v", sends, err)
+	}
+	if err := db.CompleteOutgoingSend(t.Context(), queued.ID, msg.MessageID, true); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSentCopyIMAPClient{}
+	h.sentCopyIMAPFactory = func(context.Context, *models.AccountConfig, string) (sentCopyIMAPClient, error) { return fake, nil }
+
+	h.runDueSentCopies(t.Context())
+
+	if fake.appendCalls != 0 {
+		t.Fatalf("appended the copy to %q", fake.mailbox)
+	}
+	send, err := db.GetOutgoingSend(t.Context(), queued.ID)
+	if err != nil || send.SentCopyStatus != storage.SentCopyFailed || send.SentCopyLastError != models.NoSharedSentFolderError {
+		t.Fatalf("sent copy = %q %q, %v", send.SentCopyStatus, send.SentCopyLastError, err)
+	}
+}
+
+// The send result tells the page which Sent folder was missing: the
+// account's, or a shared mailbox's, named where its folders' roles can be
+// chosen.
+func TestNoteMissingSent(t *testing.T) {
+	for name, tt := range map[string]struct {
+		folder string
+		err    error
+		want   map[string]any
+	}{
+		"kept":               {folder: "sent", want: map[string]any{}},
+		"account without":    {want: map[string]any{"missing_folder": "sent"}},
+		"shared on IMAP":     {err: &storage.SharedFolderMissingError{Mailbox: "support@example.com", Role: "sent", Choosable: true}, want: map[string]any{"missing_folder": "sent", "missing_folder_shared": true, "missing_folder_mailbox": "support@example.com"}},
+		"shared on JMAP":     {err: &storage.SharedFolderMissingError{Mailbox: "support@example.com", Role: "sent"}, want: map[string]any{"missing_folder": "sent", "missing_folder_shared": true}},
+		"lookup that failed": {err: context.DeadlineExceeded, want: map[string]any{}},
+	} {
+		payload := map[string]any{}
+		noteMissingSent(payload, tt.folder, tt.err)
+		if !reflect.DeepEqual(payload, tt.want) {
+			t.Errorf("%s: payload = %v, want %v", name, payload, tt.want)
+		}
+	}
+}
+
+// A draft from a shared mailbox without a Drafts folder is refused, naming
+// the mailbox so the page can offer to choose one there, instead of going
+// into the account's own Drafts.
+func TestDraftOfASharedMailboxWithoutDraftsIsRefused(t *testing.T) {
+	h, db := sharedMailboxWithoutSentOrDrafts(t)
+	form := url.Values{"account_id": {"victim-account"}, "from_email": {"support@example.com"}, "from_name": {"Support"}, "to": {"customer@example.net"}, "body": {"Draft reply"}}
+	req := httptest.NewRequest(http.MethodPost, "/compose/draft", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner", Username: "owner"}))
+	rec := httptest.NewRecorder()
+
+	h.handleComposeDraft(rec, req)
+
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "This shared mailbox has no Drafts folder.") || rec.Header().Get(missingFolderHeader) != "victim-account drafts shared support@example.com" {
+		t.Fatalf("status = %d body = %q header = %q", rec.Code, rec.Body.String(), rec.Header().Get(missingFolderHeader))
+	}
+	var drafts int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM message_folder_state WHERE folder_id = 'victim-drafts'`).Scan(&drafts); err != nil || drafts != 0 {
+		t.Fatalf("drafts in the account's own Drafts = %d, %v", drafts, err)
+	}
+}
