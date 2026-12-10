@@ -50,47 +50,87 @@ func (t MCPToken) Active(at time.Time) bool {
 	return t.RevokedAt == nil && (t.ExpiresAt == nil || at.Before(*t.ExpiresAt))
 }
 
-// ensureMCPTokenSchema adds the table of MCP tokens. Like the shared mailbox
-// schema, it checks before it changes anything and runs on every start.
-func ensureMCPTokenSchema(db *sql.DB) error {
-	var users int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'users'`).Scan(&users); err != nil {
-		return fmt.Errorf("check users table: %w", err)
+// mcpTablesSQL holds what the MCP server keeps: tokens AI clients sign in
+// with, and for OAuth the clients that registered themselves, their one-use
+// codes and the grants a user approved (mcp_oauth.go). Only hashes of
+// tokens, codes and refresh tokens are stored. schema.sql has the same.
+const mcpTablesSQL = `
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
+    token_hash TEXT NOT NULL UNIQUE,
+    scopes TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'personal' CHECK (kind IN ('personal', 'oauth')),
+    client_id TEXT NOT NULL DEFAULT '',
+    -- The OAuth grant an access token was issued under; '' for a personal token.
+    grant_id TEXT NOT NULL DEFAULT '',
+    -- The mailboxes the token may reach, one key a line; '' for all.
+    mailboxes TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at DATETIME,
+    last_used_at DATETIME,
+    revoked_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_grant ON mcp_tokens(grant_id) WHERE grant_id != '';
+CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    redirect_uris TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    redirect_uri TEXT NOT NULL,
+    scopes TEXT NOT NULL DEFAULT '',
+    code_challenge TEXT NOT NULL,
+    resource TEXT NOT NULL DEFAULT '',
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME,
+    -- The grant the code was traded for, revoked if the code comes again.
+    grant_id TEXT NOT NULL DEFAULT '',
+    mailboxes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
+    id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scopes TEXT NOT NULL DEFAULT '',
+    -- The mailboxes the user let it reach, one key a line; '' for all.
+    mailboxes TEXT NOT NULL DEFAULT '',
+    refresh_hash TEXT NOT NULL UNIQUE,
+    refresh_expires_at DATETIME NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at DATETIME,
+    revoked_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_user ON mcp_oauth_grants(user_id, created_at);
+`
+
+// migrateV163ToV164 adds the MCP server's tables. Nothing existing changes.
+func migrateV163ToV164(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
 	}
-	if users == 0 {
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version >= 164 {
 		return nil
 	}
-	if _, err := db.Exec(`
-		CREATE TABLE IF NOT EXISTS mcp_tokens (
-			id TEXT PRIMARY KEY,
-			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			name TEXT NOT NULL DEFAULT '',
-			token_hash TEXT NOT NULL UNIQUE,
-			scopes TEXT NOT NULL DEFAULT '',
-			kind TEXT NOT NULL DEFAULT 'personal' CHECK (kind IN ('personal', 'oauth')),
-			client_id TEXT NOT NULL DEFAULT '',
-			-- The OAuth grant an access token was issued under (mcp_oauth.go).
-			grant_id TEXT NOT NULL DEFAULT '',
-			-- The mailboxes the token may reach, one key a line; '' for all.
-			mailboxes TEXT NOT NULL DEFAULT '',
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			expires_at DATETIME,
-			last_used_at DATETIME,
-			revoked_at DATETIME
-		)`); err != nil {
-		return fmt.Errorf("create mcp_tokens: %w", err)
+	if _, err := tx.Exec(mcpTablesSQL); err != nil {
+		return fmt.Errorf("create the MCP tables: %w", err)
 	}
-	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens(user_id, created_at)`); err != nil {
-		return fmt.Errorf("index mcp_tokens: %w", err)
+	if err := markSchemaVersion(tx, 164); err != nil {
+		return err
 	}
-	return ensureMCPOAuthSchema(db)
-}
-
-func init() {
-	userStorageMigrationTables["mcp_tokens"] = migrationTableRule{migrationCentral, ``,
-		"id,user_id,name,token_hash,scopes,kind,client_id,grant_id,mailboxes,created_at,expires_at,last_used_at,revoked_at"}
-	userStorageMigrationLinks = append(userStorageMigrationLinks,
-		migrationLink{"mcp_tokens", "users", []string{"user_id"}, []string{"id"}})
+	return tx.Commit()
 }
 
 // HashMCPToken is how a token is stored and looked up.

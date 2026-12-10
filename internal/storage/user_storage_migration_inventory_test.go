@@ -144,9 +144,7 @@ func TestUserStorageMigrationInventoryCoversActualRuntimeTablesColumnsAndForeign
 			}
 		}
 	}
-	// MCP tokens add 1 table and 1 link (mcp_tokens.go), MCP OAuth 3 and 4
-	// (mcp_oauth.go).
-	if len(actualTables) != 131+1+3 || len(actualLinks) != 163+1+4 {
+	if len(actualTables) != 135 || len(actualLinks) != 168 {
 		t.Fatal("runtime inventory changed", len(actualTables), len(actualLinks))
 	}
 }

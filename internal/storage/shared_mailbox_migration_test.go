@@ -59,7 +59,7 @@ func TestMigrateV162ToV163AddsSharedMailboxesTwice(t *testing.T) {
 	}
 }
 
-// A version 163 database is left alone.
+// A database already at 163 or later is left alone.
 func TestMigrateV162ToV163SkipsCurrentDatabase(t *testing.T) {
 	db, err := New(filepath.Join(t.TempDir(), "gofer.db"))
 	if err != nil {
@@ -69,8 +69,8 @@ func TestMigrateV162ToV163SkipsCurrentDatabase(t *testing.T) {
 	if err := migrateV162ToV163(db.Write()); err != nil {
 		t.Fatal(err)
 	}
-	var rows int
-	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM schema_version WHERE version = 163`).Scan(&rows); err != nil || rows != 1 {
-		t.Fatalf("version rows = %d, %v", rows, err)
+	var rows, version int
+	if err := db.Read().QueryRow(`SELECT COUNT(*), MAX(version) FROM schema_version`).Scan(&rows, &version); err != nil || rows != 1 || version != CurrentSchemaVersion {
+		t.Fatalf("version rows = %d, latest %d, %v", rows, version, err)
 	}
 }

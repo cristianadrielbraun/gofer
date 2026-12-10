@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -90,5 +91,67 @@ func TestMCPTokenAndGrantMailboxes(t *testing.T) {
 	got, err = db.VerifyMCPToken(ctx, refreshed.AccessToken, now.Add(time.Minute))
 	if err != nil || strings.Join(got.Mailboxes, " ") != strings.Join(mailboxes, " ") {
 		t.Fatalf("refreshed mailboxes = %v, %v", got.Mailboxes, err)
+	}
+}
+
+// Schema 164 adds the MCP server's tables to a database without them.
+// Running it again keeps what was added since, and a user's tokens, codes
+// and grants go with the user.
+func TestMigrateV163ToV164AddsMCPTables(t *testing.T) {
+	db, err := New(filepath.Join(t.TempDir(), "gofer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(statements ...string) {
+		t.Helper()
+		for _, statement := range statements {
+			if _, err := db.Write().Exec(statement); err != nil {
+				t.Fatal(statement, err)
+			}
+		}
+	}
+	exec(
+		`DROP TABLE mcp_tokens`,
+		`DROP TABLE mcp_oauth_codes`,
+		`DROP TABLE mcp_oauth_grants`,
+		`DROP TABLE mcp_oauth_clients`,
+		`DELETE FROM schema_version`,
+		`INSERT INTO schema_version (version) VALUES (163)`,
+		`INSERT INTO users (id, username, username_normalized, status, user_type) VALUES ('alex', 'alex', 'alex', 'active', 'webmail')`,
+	)
+	if err := migrateV163ToV164(db.Write()); err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	if err := db.Read().QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 164 {
+		t.Fatalf("schema version = %d, %v", version, err)
+	}
+	exec(
+		`INSERT INTO mcp_oauth_clients (id, name, redirect_uris) VALUES ('c1', 'Notes app', 'https://notes.example.com/callback')`,
+		`INSERT INTO mcp_oauth_grants (id, client_id, user_id, refresh_hash, refresh_expires_at) VALUES ('g1', 'c1', 'alex', 'refresh-hash-1', CURRENT_TIMESTAMP)`,
+		`INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, expires_at) VALUES ('code-hash-1', 'c1', 'alex', 'https://notes.example.com/callback', 'challenge', CURRENT_TIMESTAMP)`,
+		`INSERT INTO mcp_tokens (id, user_id, name, token_hash) VALUES ('t1', 'alex', 'Laptop', 'token-hash-1')`,
+		`INSERT INTO mcp_tokens (id, user_id, token_hash, kind, client_id, grant_id) VALUES ('t2', 'alex', 'token-hash-2', 'oauth', 'c1', 'g1')`,
+		`DELETE FROM schema_version`,
+		`INSERT INTO schema_version (version) VALUES (163)`,
+	)
+	if err := migrateV163ToV164(db.Write()); err != nil {
+		t.Fatal(err)
+	}
+	count := func(table string) int {
+		t.Helper()
+		var n int
+		if err := db.Read().QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if count("mcp_tokens") != 2 || count("mcp_oauth_grants") != 1 || count("mcp_oauth_codes") != 1 || count("mcp_oauth_clients") != 1 {
+		t.Fatal("a second run lost what was added")
+	}
+	exec(`DELETE FROM users WHERE id = 'alex'`)
+	if count("mcp_tokens") != 0 || count("mcp_oauth_grants") != 0 || count("mcp_oauth_codes") != 0 {
+		t.Fatal("a deleted user's tokens, grants or codes stayed")
 	}
 }

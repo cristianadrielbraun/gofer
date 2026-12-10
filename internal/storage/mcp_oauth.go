@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -31,79 +30,6 @@ const (
 	OAuthAccessLifetime  = time.Hour
 	OAuthRefreshLifetime = 90 * 24 * time.Hour
 )
-
-func ensureMCPOAuthSchema(db *sql.DB) error {
-	statements := []string{
-		`CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
-			id TEXT PRIMARY KEY,
-			name TEXT NOT NULL DEFAULT '',
-			redirect_uris TEXT NOT NULL,
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`,
-		`CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
-			code_hash TEXT PRIMARY KEY,
-			client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
-			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			redirect_uri TEXT NOT NULL,
-			scopes TEXT NOT NULL DEFAULT '',
-			code_challenge TEXT NOT NULL,
-			resource TEXT NOT NULL DEFAULT '',
-			expires_at DATETIME NOT NULL,
-			used_at DATETIME,
-			-- The grant the code was traded for, revoked if it comes again.
-			grant_id TEXT NOT NULL DEFAULT '',
-			mailboxes TEXT NOT NULL DEFAULT ''
-		)`,
-		`CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
-			id TEXT PRIMARY KEY,
-			client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
-			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			scopes TEXT NOT NULL DEFAULT '',
-			-- The mailboxes the user let it reach, one key a line; '' for all.
-			mailboxes TEXT NOT NULL DEFAULT '',
-			refresh_hash TEXT NOT NULL UNIQUE,
-			refresh_expires_at DATETIME NOT NULL,
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			last_used_at DATETIME,
-			revoked_at DATETIME
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_user ON mcp_oauth_grants(user_id, created_at)`,
-	}
-	for _, statement := range statements {
-		if _, err := db.Exec(statement); err != nil {
-			return fmt.Errorf("mcp oauth schema: %w", err)
-		}
-	}
-	for _, c := range []struct{ table, column string }{
-		{"mcp_tokens", "grant_id"}, {"mcp_tokens", "mailboxes"},
-		{"mcp_oauth_codes", "grant_id"}, {"mcp_oauth_codes", "mailboxes"}, {"mcp_oauth_grants", "mailboxes"},
-	} {
-		var present int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&present); err != nil {
-			return err
-		}
-		if present == 0 {
-			if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.column + ` TEXT NOT NULL DEFAULT ''`); err != nil {
-				return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
-			}
-		}
-	}
-	return nil
-}
-
-func init() {
-	userStorageMigrationTables["mcp_oauth_clients"] = migrationTableRule{migrationCentral, ``, "id,name,redirect_uris,created_at"}
-	userStorageMigrationTables["mcp_oauth_codes"] = migrationTableRule{migrationCentral, ``,
-		"code_hash,client_id,user_id,redirect_uri,scopes,code_challenge,resource,expires_at,used_at,grant_id,mailboxes"}
-	userStorageMigrationTables["mcp_oauth_grants"] = migrationTableRule{migrationCentral, ``,
-		"id,client_id,user_id,scopes,mailboxes,refresh_hash,refresh_expires_at,created_at,last_used_at,revoked_at"}
-	userStorageMigrationLinks = append(userStorageMigrationLinks,
-		migrationLink{"mcp_oauth_codes", "mcp_oauth_clients", []string{"client_id"}, []string{"id"}},
-		migrationLink{"mcp_oauth_codes", "users", []string{"user_id"}, []string{"id"}},
-		migrationLink{"mcp_oauth_grants", "mcp_oauth_clients", []string{"client_id"}, []string{"id"}},
-		migrationLink{"mcp_oauth_grants", "users", []string{"user_id"}, []string{"id"}},
-	)
-}
 
 // OAuthClient is a client that registered itself.
 type OAuthClient struct {

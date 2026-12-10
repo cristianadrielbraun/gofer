@@ -2234,4 +2234,60 @@ CREATE TABLE IF NOT EXISTS shared_mailbox_identities (
     UNIQUE (account_id, mailbox_email)
 );
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (163);
+-- The MCP server: tokens AI clients sign in with, and the OAuth clients,
+-- codes and grants behind the ones that signed in through a browser.
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
+    token_hash TEXT NOT NULL UNIQUE,
+    scopes TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'personal' CHECK (kind IN ('personal', 'oauth')),
+    client_id TEXT NOT NULL DEFAULT '',
+    -- The OAuth grant an access token was issued under; '' for a personal token.
+    grant_id TEXT NOT NULL DEFAULT '',
+    -- The mailboxes the token may reach, one key a line; '' for all.
+    mailboxes TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at DATETIME,
+    last_used_at DATETIME,
+    revoked_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_grant ON mcp_tokens(grant_id) WHERE grant_id != '';
+CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    redirect_uris TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    redirect_uri TEXT NOT NULL,
+    scopes TEXT NOT NULL DEFAULT '',
+    code_challenge TEXT NOT NULL,
+    resource TEXT NOT NULL DEFAULT '',
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME,
+    -- The grant the code was traded for, revoked if the code comes again.
+    grant_id TEXT NOT NULL DEFAULT '',
+    mailboxes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
+    id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scopes TEXT NOT NULL DEFAULT '',
+    -- The mailboxes the user let it reach, one key a line; '' for all.
+    mailboxes TEXT NOT NULL DEFAULT '',
+    refresh_hash TEXT NOT NULL UNIQUE,
+    refresh_expires_at DATETIME NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at DATETIME,
+    revoked_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_user ON mcp_oauth_grants(user_id, created_at);
+
+INSERT OR REPLACE INTO schema_version (version) VALUES (164);
