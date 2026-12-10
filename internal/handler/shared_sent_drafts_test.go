@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -144,5 +145,51 @@ func TestSharedJunkWithoutTrashNamesTheMailbox(t *testing.T) {
 
 	if rec.Code != http.StatusOK || rec.Header().Get(missingFolderHeader) != "victim-account trash shared support@example.com" || !strings.Contains(rec.Body.String(), `"no_trash":true`) {
 		t.Fatalf("status = %d header = %q body = %q", rec.Code, rec.Header().Get(missingFolderHeader), rec.Body.String())
+	}
+}
+
+// A message already in a shared mailbox's Trash is deleted for good, as in
+// the account's own Trash, instead of being moved into the folder it's in;
+// the reading pane, told the folder is Trash, asks first.
+func TestDeletingInASharedTrashIsForGood(t *testing.T) {
+	h, db := sharedMailboxWithoutSentOrDrafts(t)
+	if err := db.UpsertFolders(t.Context(), []storage.UpsertFolderInput{
+		{ID: "support-trash", AccountID: "victim-account", RemoteID: "Shared/support/Trash", Name: "Trash", Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "trash"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertSyncMessages(t.Context(), []storage.SyncMessage{{
+		AccountID: "victim-account", FolderID: "support-trash", RemoteUID: 7, MessageID: "<old-ticket@example.com>",
+		Subject: "Old ticket", FromEmail: "customer@example.net", DateSent: time.Now(),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := db.GetMessageLocalIDByInternetIDInternal(t.Context(), "victim-account", "<old-ticket@example.com>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`UPDATE messages SET thread_id = 'old-ticket' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	messageID := strconv.FormatInt(id, 10)
+	if email, err := db.GetEmailByIDForUser(t.Context(), messageID, "owner"); err != nil || email.FolderRole != "trash" {
+		t.Fatalf("message folder role = %q, %v", email.FolderRole, err)
+	}
+	if items, err := db.GetThreadMessagesForUser(t.Context(), "victim-account", "old-ticket", "owner"); err != nil || len(items) != 1 || items[0].FolderRole != "trash" {
+		t.Fatalf("thread items = %+v, %v", items, err)
+	}
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/messages/"+messageID+"/thread?folder_id=support-trash", nil)
+	req.SetPathValue("id", messageID)
+	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner", Username: "owner"}))
+	rec := httptest.NewRecorder()
+
+	h.handleDeleteThread(rec, req)
+
+	var deletes, moves int
+	_ = db.Read().QueryRow(`SELECT COUNT(*) FROM message_mutations WHERE message_id = ? AND kind = 'delete'`, id).Scan(&deletes)
+	_ = db.Read().QueryRow(`SELECT COUNT(*) FROM message_mutations WHERE message_id = ? AND kind = 'move'`, id).Scan(&moves)
+	if rec.Code != http.StatusOK || deletes != 1 || moves != 0 {
+		t.Fatalf("status %d %s; deletes %d moves %d", rec.Code, rec.Body.String(), deletes, moves)
 	}
 }

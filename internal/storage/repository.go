@@ -5871,7 +5871,7 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		        COALESCE((SELECT MAX(is_draft) FROM message_folder_state WHERE message_id = m.id AND is_deleted = 0), 0),
 		        COALESCE((SELECT f.name FROM message_folder_state mfs JOIN folders f ON mfs.folder_id = f.id WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
 		        COALESCE((SELECT mfs.folder_id FROM message_folder_state mfs WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
-		        COALESCE((SELECT f.role FROM message_folder_state mfs JOIN folders f ON mfs.folder_id = f.id WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
+		        COALESCE((SELECT ` + effectiveFolderRoleSQL("f") + ` FROM message_folder_state mfs JOIN folders f ON mfs.folder_id = f.id WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
 		        m.internet_message_id, m."references", m.body_text_path
 		 FROM messages m
 		 JOIN accounts a ON m.account_id = a.id
@@ -6104,7 +6104,7 @@ func (db *DB) getEmailByID(ctx context.Context, id, userID string) (*models.Emai
 	var folderID, folderRole string
 	var isRead, isStarred, isDraft int
 	err = db.Read().QueryRowContext(ctx,
-		`SELECT mfs.folder_id, f.role, mfs.is_read, mfs.is_starred, mfs.is_draft
+		`SELECT mfs.folder_id, `+effectiveFolderRoleSQL("f")+`, mfs.is_read, mfs.is_starred, mfs.is_draft
 			 FROM message_folder_state mfs
 			 JOIN folders f ON mfs.folder_id = f.id
 			 WHERE mfs.message_id = ? LIMIT 1`, msgID,
@@ -7639,6 +7639,8 @@ type MessageMutationInfo struct {
 	FolderID        string
 	FolderRemoteID  string
 	RemoteUID       uint32
+	// FolderRole is the folder's role as it acts: a shared mailbox's
+	// folder has its role in that mailbox, so its Trash is Trash.
 	FolderRole      string
 	RemoteMessageID string
 	// FolderCopyIDs are further provider copies of the message in the same
@@ -7872,7 +7874,7 @@ func (db *DB) getThreadMutationInfos(ctx context.Context, accountID, threadID, f
 		return nil, nil
 	}
 
-	query := `SELECT m.id, m.account_id, a.provider, mfs.folder_id, f.remote_id, mfs.remote_uid, f.role,
+	query := `SELECT m.id, m.account_id, a.provider, mfs.folder_id, f.remote_id, mfs.remote_uid, ` + effectiveFolderRoleSQL("f") + `,
 	                 ` + stateOrAnyProviderCopyIDSQL("mfs", "m") + `, m.internet_message_id, m.provider_thread_id,
 	                 mfs.is_read, mfs.is_starred
 			 FROM messages m
