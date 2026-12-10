@@ -37,7 +37,7 @@ type mcpMoveIn struct {
 type mcpDeleteIn struct {
 	mcpMessagesIn
 	Permanent bool `json:"permanent,omitempty" jsonschema:"delete for good instead of moving to Trash; needs confirm"`
-	Confirm   bool `json:"confirm,omitempty" jsonschema:"must be true to delete for good: it cannot be undone"`
+	Confirm   bool `json:"confirm,omitempty" jsonschema:"must be true to delete for good, with permanent or for messages already in Trash: it cannot be undone"`
 }
 
 type mcpSpamIn struct {
@@ -142,6 +142,25 @@ func mcpTargets(in mcpMessagesIn) ([]messageBulkTarget, error) {
 		}
 	}
 	return targets, nil
+}
+
+// mcpMessagesInTrash names the targets that deleting would remove for good
+// rather than move to Trash: those, or a part of whose conversation, are
+// already in a Trash. They are found as the delete action finds them.
+func (h *Handler) mcpMessagesInTrash(ctx context.Context, targets []messageBulkTarget) ([]string, error) {
+	resolved, err := h.resolveOwnedMessageTargets(ctx, messageBulkTargets(messageBulkRequest{Targets: targets}), "", false)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	named := map[string]bool{}
+	for _, target := range resolved {
+		if len(target.Infos) > 0 && target.Infos[0].FolderRole == "trash" && !named[target.Target.ID] {
+			named[target.Target.ID] = true
+			ids = append(ids, target.Target.ID)
+		}
+	}
+	return ids, nil
 }
 
 // mcpChange runs one of the message actions of the web app's selection bar.
@@ -253,7 +272,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages", Title: "Delete messages", Annotations: destructive,
-		Description: "Move messages to Trash; messages already in Trash, or with permanent and confirm, are deleted for good, which cannot be undone."},
+		Description: "Move messages to Trash. Deleting for good, with permanent or for messages already in Trash, cannot be undone and needs confirm: true once the user agreed."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -268,6 +287,15 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			}
 			if in.Permanent && !in.Confirm {
 				return nil, mcpChangeOut{}, errors.New("deleting for good cannot be undone: ask the user, then call again with confirm: true")
+			}
+			if !in.Confirm {
+				inTrash, err := h.mcpMessagesInTrash(ctx, targets)
+				if err != nil {
+					return nil, mcpChangeOut{}, err
+				}
+				if len(inTrash) > 0 {
+					return nil, mcpChangeOut{}, fmt.Errorf("messages %s are already in Trash, so deleting them is for good and cannot be undone: ask the user, then call again with confirm: true", strings.Join(inTrash, ", "))
+				}
 			}
 			out, err := h.mcpChange(ctx, h.handleDeleteMessages, "/api/messages/delete", messageBulkRequest{Targets: targets, ForGood: in.Permanent, Permanent: in.Permanent})
 			return nil, out, err
