@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/mail"
 	"strings"
 	"time"
@@ -140,23 +141,23 @@ func (d *JMAPDrafts) FindDrafts(ctx context.Context, internetID string, _ time.T
 	}
 	var out []UserProviderDraft
 	for i, account := range accounts {
+		// The login's own account must answer; a shared mailbox that
+		// can't is passed over, so that it doesn't keep the others from
+		// being searched, and logged.
 		_, _, _, drafts, err := d.openIn(ctx, client, session, account)
+		if err == nil {
+			var found []jmap.Draft
+			found, err = client.FindDrafts(ctx, session, account, drafts, internetID)
+			for _, draft := range found {
+				ref := jmapRefIn(session, account, draft.ID)
+				out = append(out, UserProviderDraft{ID: ref, MessageID: ref, InternetMessageID: draft.MessageID, RevisionToken: draft.Revision})
+			}
+		}
 		if err != nil {
 			if i == 0 {
 				return nil, err
 			}
-			continue
-		}
-		found, err := client.FindDrafts(ctx, session, account, drafts, internetID)
-		if err != nil {
-			if i == 0 {
-				return nil, err
-			}
-			continue
-		}
-		for _, draft := range found {
-			ref := jmapRefIn(session, account, draft.ID)
-			out = append(out, UserProviderDraft{ID: ref, MessageID: ref, InternetMessageID: draft.MessageID, RevisionToken: draft.Revision})
+			log.Printf("jmap drafts %s: shared account %s left out of the search: %v", d.config.AccountID, account, err)
 		}
 	}
 	return out, nil
@@ -237,8 +238,14 @@ func (d *JMAPDrafts) ReplaceDraft(ctx context.Context, previousID string, mime [
 	ref := jmapRefIn(session, account, saved)
 	if removeElsewhere != "" {
 		in, id, _ := jmapAccountOf(session, removeElsewhere)
-		if _, err := client.SetEmails(ctx, session, jmap.EmailSet{AccountID: in, Destroy: []string{id}}); err != nil {
+		removed, err := client.SetEmails(ctx, session, jmap.EmailSet{AccountID: in, Destroy: []string{id}})
+		if err != nil {
 			return ref, fmt.Errorf("remove the previous draft: %w", err)
+		}
+		// One already gone needs nothing more; any other refusal leaves a
+		// second draft behind, which is said, not passed over.
+		if failure, ok := removed.NotDestroyed[id]; ok && failure.Type != "notFound" {
+			return ref, fmt.Errorf("remove the previous draft: %w", &failure)
 		}
 	}
 	return ref, nil

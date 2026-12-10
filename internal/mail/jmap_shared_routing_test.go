@@ -47,7 +47,11 @@ func (f *accountsJMAPServer) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"capabilities":{"urn:ietf:params:jmap:core":{"maxCallsInRequest":1},"urn:ietf:params:jmap:mail":{}},
 			"accounts":{"a1":{"name":"ana@example.com","isPersonal":true,"accountCapabilities":{"urn:ietf:params:jmap:mail":{}}},
 			"a2":{"name":"support@example.com","isPersonal":false,"accountCapabilities":{"urn:ietf:params:jmap:mail":{}}}},
-			"primaryAccounts":{"urn:ietf:params:jmap:mail":"a1"},"apiUrl":%q,"state":"s"}`, f.URL+"/api")
+			"primaryAccounts":{"urn:ietf:params:jmap:mail":"a1"},"apiUrl":%q,"uploadUrl":%q,"state":"s"}`, f.URL+"/api", f.URL+"/upload/{accountId}/")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/upload/") {
+		fmt.Fprint(w, `{"blobId":"blob","type":"message/rfc822","size":1}`)
 		return
 	}
 	var req struct {
@@ -122,6 +126,15 @@ func (f *accountsJMAPServer) call(name string, args map[string]json.RawMessage, 
 			created[key] = map[string]string{"id": id}
 		}
 		return map[string]any{"accountId": account, "created": created}
+	case "Mailbox/get":
+		return map[string]any{"accountId": account, "state": "m", "notFound": []string{}, "list": []any{
+			map[string]any{"id": account + "-drafts", "name": "Drafts", "role": "drafts"},
+		}}
+	case "Email/import":
+		f.next++
+		id := fmt.Sprintf("d%d", f.next)
+		emails[id] = accountsJMAPEmail{mailboxes: map[string]bool{account + "-drafts": true}}
+		return map[string]any{"accountId": account, "newState": "e2", "created": map[string]any{"draft": map[string]string{"id": id}}}
 	case "Email/set":
 		var destroy []string
 		_ = json.Unmarshal(args["destroy"], &destroy)
@@ -223,6 +236,35 @@ func TestJMAPSendingIdentityFallsBackToTheLoginsAccount(t *testing.T) {
 		account, _, ok, err := jmapSendingIdentity(t.Context(), client, session, "support@example.com")
 		if err != nil || ok != c.wantOK || account != c.wantAccount {
 			t.Errorf("%s: account %q, ok %v, %v", c.name, account, ok, err)
+		}
+	}
+}
+
+// A draft whose From moved from a shared mailbox to the login's own address
+// is saved in the login's account, and the earlier version in the shared one
+// removed: a removal the server refuses is reported, not left as a second
+// draft unnoticed.
+func TestReplaceJMAPDraftAcrossAccountsReportsARefusedRemoval(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		server := newAccountsJMAPServer(t)
+		server.emails["a2"]["old"] = accountsJMAPEmail{mailboxes: map[string]bool{"a2-drafts": true}, messageID: "notes@example.com"}
+		if refused {
+			server.refuseDestroys = 1
+		}
+		drafts := NewJMAPDrafts(&models.AccountConfig{Provider: "jmap", JMAPSessionURL: server.URL + "/.well-known/jmap", Username: "ana@example.com", JMAPAllowPlaintext: true, JMAPAllowPrivate: true}, "secret")
+		mime := []byte("From: Ana <ana@example.com>\r\nMessage-ID: <notes@example.com>\r\nSubject: Notes\r\n\r\nDraft text\r\n")
+
+		saved, err := drafts.ReplaceDraft(t.Context(), "a2:old", mime)
+
+		if saved == "" || strings.Contains(saved, ":") {
+			t.Fatalf("refused %v: saved as %q, want in the login's own account", refused, saved)
+		}
+		_, kept := server.emails["a2"]["old"]
+		if refused && (err == nil || !kept) {
+			t.Fatalf("refused removal: err %v, earlier draft kept %v; want the refusal reported", err, kept)
+		}
+		if !refused && (err != nil || kept) {
+			t.Fatalf("removal: err %v, earlier draft kept %v", err, kept)
 		}
 	}
 }
