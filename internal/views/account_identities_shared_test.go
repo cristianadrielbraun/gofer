@@ -88,3 +88,25 @@ func TestSharedMailboxNameRedrawsOnlyItsSummary(t *testing.T) {
 		}
 	}
 }
+
+// A server's answer on a shared mailbox's sender is said in plain words; the
+// server's own reply is kept apart, closed until opened.
+func TestSharedSenderCheckKeepsTheServersReplyApart(t *testing.T) {
+	data := models.AccountIdentitiesData{Account: models.Account{ID: "work", Provider: "imap"}}
+	for check, sentence := range map[string]string{
+		"rejected": "The server refused this address as a sender.</p>",
+		"unknown":  "The server gave no final answer on this address as a sender.</p>",
+	} {
+		var out bytes.Buffer
+		identity := models.Identity{ID: "support", Email: "support@example.com", SharedMailbox: "support@example.com", SharedState: "active", SenderCheck: check, SenderCheckMessage: "553 Not allowed"}
+		if err := accountIdentitySharedStatus(data, identity).Render(context.Background(), &out); err != nil {
+			t.Fatal(err)
+		}
+		html := out.String()
+		reply := strings.Index(html, "553 Not allowed")
+		content := strings.Index(html, `data-tui-collapsible="content"`)
+		if !strings.Contains(html, sentence) || !strings.Contains(html, "Server&#39;s reply") || reply < 0 || content < 0 || reply < content || strings.Count(html, "553 Not allowed") != 1 {
+			t.Errorf("%s:\n%s", check, html)
+		}
+	}
+}
