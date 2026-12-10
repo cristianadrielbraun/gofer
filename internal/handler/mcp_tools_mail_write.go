@@ -456,7 +456,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			compose := mcpComposeIn{
 				AccountID: account.ID, From: in.From, To: in.To, CC: in.CC,
 				Subject: mcpPrefixedSubject("Fwd:", original.Subject), Attachments: in.Attachments,
-				Body: strings.TrimSpace(in.Body+"\n\n"+mcpForwardHeader(ctx, original)) + "\n\n" + original.TextBody,
+				Body: strings.TrimSpace(in.Body+"\n\n"+mcpForwardHeader(ctx, original)) + "\n\n" + mcpOriginalText(original),
 			}
 			extra := url.Values{}
 			if in.From == "" && identityID != "" {
@@ -531,6 +531,8 @@ func mcpPrefixedSubject(prefix, subject string) string {
 	return prefix + " " + trimmed
 }
 
+// mcpOriginalText is the text of a message answered or passed on: its plain
+// text, or for mail written only in HTML, the text of the HTML.
 func mcpOriginalText(e *models.Email) string {
 	if strings.TrimSpace(e.TextBody) != "" {
 		return e.TextBody

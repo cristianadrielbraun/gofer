@@ -2,6 +2,8 @@ package handler
 
 import (
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -166,5 +168,33 @@ func TestMCPDeleteFromTrashNeedsConfirm(t *testing.T) {
 	}
 	if folder := inFolder(); folder != "" {
 		t.Fatalf("confirmed delete left the message in %q", folder)
+	}
+}
+
+// A short message written only in HTML, whose whole text is its preview, is
+// forwarded with that text, not empty.
+func TestMCPForwardHTMLOnlyMessage(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "body.html")
+	if err := os.WriteFile(path, []byte(`<html><body><p>Please <b>help</b></p></body></html>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE messages SET body_text_path = NULL, body_html_path = ? WHERE id = ?`, path, ticket); err != nil {
+		t.Fatal(err)
+	}
+	out, isErr, text := call("forward_message", map[string]any{"message_id": ticket, "to": []string{"sam@example.net"}, "body": "See below."})
+	if isErr {
+		t.Fatalf("forward: %s", text)
+	}
+	send, err := db.GetOutgoingSend(ctx, out["send_id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mime := string(send.MIMEData)
+	for _, want := range []string{"See below.", "Forwarded message", "Please help"} {
+		if !strings.Contains(mime, want) {
+			t.Fatalf("forward lacks %q:\n%s", want, mime)
+		}
 	}
 }
