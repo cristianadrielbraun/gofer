@@ -105,15 +105,33 @@ func mailFolderIDIsSpam(folderID string, accounts []models.Account) bool {
 	if strings.TrimSpace(folderID) == "spam" {
 		return true
 	}
-	for _, account := range accounts {
-		for _, folder := range account.Folders {
-			if folder.ID == folderID && mailRoleIsSpam(folder.Role) {
-				return true
+	folder, ok := mailFolderByID(accounts, folderID)
+	return ok && (mailRoleIsSpam(folder.Role) || (folder.SharedMailbox != "" && mailRoleIsSpam(folder.SharedRole)))
+}
+
+// mailFolderByID finds an account's folder by id, at any depth, as a shared
+// mailbox's folders sit inside the folder that holds them.
+func mailFolderByID(accounts []models.Account, folderID string) (models.Folder, bool) {
+	var find func([]models.Folder) (models.Folder, bool)
+	find = func(folders []models.Folder) (models.Folder, bool) {
+		for _, folder := range folders {
+			if folder.ID == folderID {
+				return folder, true
+			}
+			if found, ok := find(folder.Children); ok {
+				return found, true
 			}
 		}
+		return models.Folder{}, false
 	}
-	return false
+	for _, account := range accounts {
+		if folder, ok := find(account.Folders); ok {
+			return folder, true
+		}
+	}
+	return models.Folder{}, false
 }
+
 
 func mailEmailIsSpam(email *models.Email) bool {
 	if email == nil {
@@ -225,14 +243,8 @@ func mailFolderIDIsTrash(folderID string, accounts []models.Account) bool {
 	if strings.TrimSpace(folderID) == "trash" {
 		return true
 	}
-	for _, account := range accounts {
-		for _, folder := range account.Folders {
-			if folder.ID == folderID && mailRoleIsTrash(folder.Role) {
-				return true
-			}
-		}
-	}
-	return false
+	folder, ok := mailFolderByID(accounts, folderID)
+	return ok && (mailRoleIsTrash(folder.Role) || (folder.SharedMailbox != "" && mailRoleIsTrash(folder.SharedRole)))
 }
 
 func mailEmailIsTrash(email *models.Email) bool {

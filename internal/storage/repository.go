@@ -174,7 +174,14 @@ func unifiedFolderRolePredicate(alias, folderID string) (string, []any) {
 // shared mailboxes in unified folders (sharedmailbox.KeyInUnified); they are
 // left out until then.
 func sharedMailboxesInUnifiedSQL(alias string) string {
-	return `COALESCE(CAST((SELECT json_extract(unified_setting.value, '$.` + sharedmailbox.KeyInUnified + `')
+	return sharedMailboxSettingOnSQL(alias, sharedmailbox.KeyInUnified)
+}
+
+// sharedMailboxSettingOnSQL is true when the owner of the folder alias names
+// turned on the shared mailbox setting key, one of sharedmailbox's flags
+// that are off by default.
+func sharedMailboxSettingOnSQL(alias, key string) string {
+	return `COALESCE(CAST((SELECT json_extract(unified_setting.value, '$.` + key + `')
 		FROM app_settings unified_setting JOIN accounts unified_account ON unified_account.user_id = unified_setting.user_id
 		WHERE unified_account.id = ` + alias + `.account_id AND unified_setting.key = 'ui_settings') AS TEXT), '') IN ('true', '1', 'on')`
 }

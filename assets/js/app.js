@@ -4457,8 +4457,8 @@ document.addEventListener("DOMContentLoaded", function () {
       var shown = {
         // Starred is a view across folders, not a folder the server can mark.
         "mark-read": target.kind === "folder" && target.role !== "starred" && target.role !== "scheduled" && !/^starred(-|$)/.test(target.folderID),
-        "empty-trash": target.kind === "folder" && target.role === "trash",
-        "spam-to-trash": target.kind === "folder" && target.role === "spam",
+        "empty-trash": target.kind === "folder" && (target.role === "trash" || target.sharedRole === "trash"),
+        "spam-to-trash": target.kind === "folder" && (target.role === "spam" || target.role === "junk" || target.sharedRole === "junk"),
         // A paused account has no sync button to press.
         "sync-account": target.kind === "account" && !!sidebarAccountSyncButton(target.accountID),
         "mailbox-size": target.kind !== "tag" && !!target.accountID,
@@ -5247,7 +5247,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!all || !folderID || mailSelectionBusy) return
       window.goferConfirm({
         title: all.title,
-        message: all.message,
+        message: mailDeleteAllMessage(kind, folderID),
         destructive: all.destructive,
         confirmLabel: all.confirm,
       }).then(function (accepted) {
@@ -5255,9 +5255,12 @@ document.addEventListener("DOMContentLoaded", function () {
         mailSelectionBusy = true
         syncMailSelectionControls()
         // The server takes the whole folder in one request, however large.
+        var missingTrash = null
         return fetch("/api/folders/" + encodeURIComponent(folderID) + "/empty", { method: "POST", headers: { Accept: "application/json" } })
           .then(function (response) {
             if (!response.ok) throw new Error("delete all in " + kind + ": " + response.status)
+            // A shared mailbox's Spam stays where it is without its Trash.
+            missingTrash = missingFolderFromResponse(response)
             return response.json()
           })
           .then(function (data) {
@@ -5282,7 +5285,9 @@ document.addEventListener("DOMContentLoaded", function () {
               showGoferToast({ id: "mail-delete-all-folders-done", title: goferT("js.folders.deleted_in_trash", { folders: folderCount(data.folders_deleted, "js.folders.count.folders") }), variant: "success", icon: "success", position: "bottom-right", duration: 3000, dismissible: true })
               return
             }
+            if (missingTrash && missingTrash.shared) showMissingFolderToast(missingTrash, all.failed)
             if (!data || !data.removed) {
+              if (missingTrash && missingTrash.shared) return
               var note = data && data.no_trash ? all.noTrash : all.alreadyEmpty
               showGoferToast({ id: "mail-delete-all-empty", title: note, variant: "info", icon: "info", position: "bottom-right", duration: 4000, dismissible: true })
               return
@@ -27039,6 +27044,8 @@ var MAIL_DELETE_ALL = {
     label: goferT("js.mail.delete_all.trash.tooltip"),
     title: goferT("js.mail.delete_all.trash.title"),
     message: goferT("js.mail.delete_all.trash.message"),
+    messageShared: goferT("js.mail.delete_all.trash.message_shared"),
+    messageWithShared: goferT("js.mail.delete_all.trash.message_with_shared"),
     destructive: true,
     confirm: goferT("js.mail.delete_all.trash.confirm"),
     failed: goferT("js.mail.delete_all.trash.failed"),
@@ -27073,30 +27080,45 @@ var mailPermanentDeleteClasses = [
   "dark:hover:text-red-200"
 ]
 
+// mailFolderRoles gives a sidebar folder's role and, for a shared mailbox's
+// folder, its role in that mailbox; null for a folder not in the sidebar.
+function mailFolderRoles(folderID) {
+  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
+  for (var i = 0; i < links.length; i++) {
+    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
+    return { role: String(links[i].dataset.folderRole || "").toLowerCase(), shared: String(links[i].dataset.folderSharedRole || "").toLowerCase() }
+  }
+  return null
+}
+
 function mailFolderIsTrash(folderID) {
   folderID = String(folderID || "").trim()
   if (!folderID) return false
   if (folderID.toLowerCase() === "trash") return true
-  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
-  for (var i = 0; i < links.length; i++) {
-    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
-    return String(links[i].dataset.folderRole || "").toLowerCase() === "trash"
-  }
-  return false
+  var roles = mailFolderRoles(folderID)
+  return !!roles && (roles.role === "trash" || roles.shared === "trash")
 }
 
 function mailFolderIsSpam(folderID) {
   folderID = String(folderID || "").trim()
   if (!folderID) return false
   if (folderID.toLowerCase() === "spam") return true
-  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
-  for (var i = 0; i < links.length; i++) {
-    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
-    // IMAP servers call their spam folder junk.
-    var role = String(links[i].dataset.folderRole || "").toLowerCase()
-    return role === "spam" || role === "junk"
-  }
-  return false
+  // IMAP servers call their spam folder junk.
+  var roles = mailFolderRoles(folderID)
+  return !!roles && (roles.role === "spam" || roles.role === "junk" || roles.shared === "spam" || roles.shared === "junk")
+}
+
+// mailDeleteAllMessage is what emptying a Trash says it will do: a shared
+// mailbox's Trash, alone or with the unified Trash when the user chose so,
+// is emptied for everyone who uses the mailbox.
+function mailDeleteAllMessage(kind, folderID) {
+  var all = MAIL_DELETE_ALL[kind]
+  if (kind !== "trash") return all.message
+  var roles = mailFolderRoles(folderID)
+  if (roles && roles.shared === "trash") return all.messageShared
+  var setting = function (key) { return !!(window.GoferSettings && GoferSettings.get(key) === "true") }
+  if (folderID === "trash" && setting("shared_mailboxes_in_unified") && setting("shared_mailboxes_empty_with_unified")) return all.messageWithShared
+  return all.message
 }
 
 function mailFolderIsArchive(folderID) {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"strings"
 	"unicode/utf8"
 
@@ -238,13 +239,16 @@ func (db *DB) FoldersInTrash(ctx context.Context, userID, trashID string) ([]str
 	query := `SELECT f.id FROM folders f
 		JOIN folders t ON t.id = f.parent_id
 		JOIN accounts a ON a.id = t.account_id
-		WHERE a.user_id = ? AND t.role = 'trash'
+		WHERE a.user_id = ? AND (t.role = 'trash' OR (t.shared_mailbox != '' AND t.shared_role = 'trash'))
 		  AND COALESCE(f.discovery_state, 'active') = 'active'
 		  AND COALESCE(t.discovery_state, 'active') = 'active'`
 	args := []any{strings.TrimSpace(userID)}
 	if trashID != "trash" {
 		query += ` AND t.id = ?`
 		args = append(args, strings.TrimSpace(trashID))
+	} else {
+		// The unified Trash takes in a shared mailbox's as emptying it does.
+		query += ` AND (t.shared_mailbox = '' OR (` + sharedMailboxOnSQL("t") + ` AND ` + sharedMailboxesInUnifiedSQL("t") + ` AND ` + sharedMailboxSettingOnSQL("t", sharedmailbox.KeyEmptyWithUnified) + `))`
 	}
 	rows, err := db.Read().QueryContext(ctx, query+` ORDER BY f.id`, args...)
 	if err != nil {

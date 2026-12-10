@@ -118,3 +118,31 @@ func TestDraftOfASharedMailboxWithoutDraftsIsRefused(t *testing.T) {
 		t.Fatalf("drafts in the account's own Drafts = %d, %v", drafts, err)
 	}
 }
+
+// Moving all of a shared mailbox's Junk to Trash, when the mailbox has no
+// Trash, leaves it there and names the mailbox, so the page offers to choose
+// its Trash.
+func TestSharedJunkWithoutTrashNamesTheMailbox(t *testing.T) {
+	h, db := sharedMailboxWithoutSentOrDrafts(t)
+	if err := db.UpsertFolders(t.Context(), []storage.UpsertFolderInput{
+		{ID: "support-junk", AccountID: "victim-account", RemoteID: "Shared/support/Junk", Name: "Junk", Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "junk"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertSyncMessages(t.Context(), []storage.SyncMessage{{
+		AccountID: "victim-account", FolderID: "support-junk", RemoteUID: 1, MessageID: "<prize@example.net>",
+		Subject: "You won a prize", FromEmail: "prize@example.net", DateSent: time.Now(),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/folders/support-junk/empty", nil)
+	req.SetPathValue("id", "support-junk")
+	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner", Username: "owner"}))
+	rec := httptest.NewRecorder()
+
+	h.handleEmptyFolder(rec, req)
+
+	if rec.Code != http.StatusOK || rec.Header().Get(missingFolderHeader) != "victim-account trash shared support@example.com" || !strings.Contains(rec.Body.String(), `"no_trash":true`) {
+		t.Fatalf("status = %d header = %q body = %q", rec.Code, rec.Header().Get(missingFolderHeader), rec.Body.String())
+	}
+}

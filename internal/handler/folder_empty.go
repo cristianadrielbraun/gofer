@@ -61,6 +61,11 @@ func (h *Handler) handleEmptyFolder(w http.ResponseWriter, r *http.Request) {
 	for _, folder := range result.Folders {
 		h.publishMutation(folder.AccountID, folder.FolderID)
 	}
+	// A shared mailbox's Spam left for want of its Trash names the mailbox,
+	// so the page can offer to choose one there.
+	if result.MissingTrash != nil {
+		missingFolder(w, result.MissingTrashAccount, "trash", "", result.MissingTrash)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"removed": result.Removed, "skipped_accounts": refused != nil, "no_trash": result.NoTrash})
 }
