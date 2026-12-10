@@ -246,6 +246,14 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		fatal(i18n.T(ctx, "mcp.consent.not_signed_in"))
 		return
 	}
+	if h.mcpNeedsVerification(r) {
+		// Verification leads back to this page, as the client asked for it.
+		back := url.Values{"scope": {q.Scope}}
+		for name, value := range q.hidden() {
+			back.Set(name, value)
+		}
+		page.VerifyURL = mcpVerifyURL(httpguard.OAuthAuthorizePath + "?" + back.Encode())
+	}
 
 	if r.Method == http.MethodPost {
 		if r.PostFormValue("decision") != "allow" {
@@ -255,6 +263,9 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		scopes := validMCPScopes(r.PostForm["scope"])
 		mailboxes, mailboxErr := h.mcpChosenMailboxes(ctx, user.ID, mcpFormAllMailboxes(r.PostForm), r.PostForm["mailbox"])
 		switch {
+		case page.VerifyURL != "":
+			// Allowed without a recent verification: the page below asks
+			// for one, and no code is given.
 		case len(scopes) == 0:
 			page.Error = i18n.T(ctx, "settings.mcp.scope_required")
 		case mailboxErr != nil:

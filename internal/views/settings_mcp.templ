@@ -56,55 +56,70 @@ templ MCPSettingsPanel(data MCPSettingsData) {
 					<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "settings.mcp.new_token_description") }</p>
 				</div>
 			}
-			<form
-				class="settings-row border-t border-border/60 pt-5 space-y-3"
-				hx-post="/api/settings/mcp/tokens"
-				hx-target="#mcp-settings-panel"
-				hx-swap="outerHTML"
-				data-mcp-create
-			>
-				<div class="flex flex-col gap-2 sm:flex-row sm:items-end">
-					<div class="min-w-0 flex-1 space-y-1">
-						<label for="mcp-token-name" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.token_name") }</label>
-						@input.Input(input.Props{ID: "mcp-token-name", Name: "name", Required: true, Placeholder: i18n.T(ctx, "settings.mcp.token_name_placeholder"), Attributes: templ.Attributes{"maxlength": "80"}})
+			if data.VerifyURL != "" {
+				<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between" data-mcp-verify>
+					<div class="min-w-0">
+						<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.verify_title") }</h4>
+						<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.mcp.verify_description") }</p>
 					</div>
-					<div class="space-y-1 sm:w-40">
-						<span id="mcp-token-expires-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.expires") }</span>
-						@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-							@selectbox.Trigger(selectbox.TriggerProps{ID: "mcp-token-expires", Name: "expires_days", Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"aria-labelledby": "mcp-token-expires-label"}}) {
-								@selectbox.Value(selectbox.ValueProps{}) {
-									{ mcpExpiryLabel(ctx, "90") }
-								}
-							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-								for _, days := range []string{"30", "90", "365", "0"} {
-									@selectbox.Item(selectbox.ItemProps{Value: days, Selected: days == "90"}) {
-										{ mcpExpiryLabel(ctx, days) }
-									}
-								}
-							}
+					<div class="shrink-0">
+						@button.Button(button.Props{Href: data.VerifyURL, Variant: button.VariantOutline, Size: button.SizeSm}) {
+							{ i18n.T(ctx, "security.verify.title") }
 						}
 					</div>
 				</div>
-				<fieldset class="space-y-2">
-					<legend class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.scopes") }</legend>
-					for _, scope := range data.Scopes {
-						<label class="flex cursor-pointer items-start gap-2 text-sm">
-							@checkbox.Checkbox(checkbox.Props{Name: "scope", Value: scope, Checked: mcpScopeDefault(scope), Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-scope": scope}})
-							<span class="min-w-0">
-								<span class="font-medium text-foreground">{ mcpScopeLabel(ctx, scope) }</span>
-								<span class="block text-xs text-muted-foreground">{ mcpScopeDescription(ctx, scope) }</span>
-							</span>
-						</label>
+			} else {
+				<form
+					class="settings-row border-t border-border/60 pt-5 space-y-3"
+					hx-post="/api/settings/mcp/tokens"
+					hx-target="#mcp-settings-panel"
+					hx-swap="outerHTML"
+					data-mcp-create
+				>
+					<input type="hidden" name="_csrf" value={ data.CreateCSRF }/>
+					<div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+						<div class="min-w-0 flex-1 space-y-1">
+							<label for="mcp-token-name" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.token_name") }</label>
+							@input.Input(input.Props{ID: "mcp-token-name", Name: "name", Required: true, Placeholder: i18n.T(ctx, "settings.mcp.token_name_placeholder"), Attributes: templ.Attributes{"maxlength": "80"}})
+						</div>
+						<div class="space-y-1 sm:w-40">
+							<span id="mcp-token-expires-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.expires") }</span>
+							@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
+								@selectbox.Trigger(selectbox.TriggerProps{ID: "mcp-token-expires", Name: "expires_days", Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"aria-labelledby": "mcp-token-expires-label"}}) {
+									@selectbox.Value(selectbox.ValueProps{}) {
+										{ mcpExpiryLabel(ctx, "90") }
+									}
+								}
+								@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+									for _, days := range []string{"30", "90", "365", "0"} {
+										@selectbox.Item(selectbox.ItemProps{Value: days, Selected: days == "90"}) {
+											{ mcpExpiryLabel(ctx, days) }
+										}
+									}
+								}
+							}
+						</div>
+					</div>
+					<fieldset class="space-y-2">
+						<legend class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.scopes") }</legend>
+						for _, scope := range data.Scopes {
+							<label class="flex cursor-pointer items-start gap-2 text-sm">
+								@checkbox.Checkbox(checkbox.Props{Name: "scope", Value: scope, Checked: mcpScopeDefault(scope), Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-scope": scope}})
+								<span class="min-w-0">
+									<span class="font-medium text-foreground">{ mcpScopeLabel(ctx, scope) }</span>
+									<span class="block text-xs text-muted-foreground">{ mcpScopeDescription(ctx, scope) }</span>
+								</span>
+							</label>
+						}
+					</fieldset>
+					if len(data.Mailboxes) > 0 {
+						@mcpMailboxChooser(data.Mailboxes, "mcp-token")
 					}
-				</fieldset>
-				if len(data.Mailboxes) > 0 {
-					@mcpMailboxChooser(data.Mailboxes, "mcp-token")
-				}
-				@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm}) {
-					{ i18n.T(ctx, "settings.mcp.create") }
-				}
-			</form>
+					@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm}) {
+						{ i18n.T(ctx, "settings.mcp.create") }
+					}
+				</form>
+			}
 			<div class="settings-row border-t border-border/60 pt-5 space-y-2" data-mcp-grants>
 				<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.apps") }</h4>
 				<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "settings.mcp.apps_description") }</p>

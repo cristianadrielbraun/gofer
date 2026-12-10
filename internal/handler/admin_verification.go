@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/httpguard"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
@@ -43,6 +44,33 @@ func adminSecurityVerificationViewData(
 		data.PasskeyFinishCSRFToken = auth.CSRFToken(ctx, http.MethodPost, securityPasskeyStepUpFinishPath)
 	}
 	return data
+}
+
+// securityVerificationReturnTo is where verifying on the Security page may
+// lead back to: an administration page, as adminSecurityVerificationReturnTo
+// allows, AI access in Settings, or the page where an AI app asks to be
+// allowed, with the app's request. Anything else is "".
+func securityVerificationReturnTo(value string) string {
+	if address := adminSecurityVerificationReturnTo(value); address != "" {
+		return address
+	}
+	parsed, err := url.ParseRequestURI(strings.TrimSpace(value))
+	if err != nil || parsed.IsAbs() || parsed.Host != "" || parsed.Fragment != "" {
+		return ""
+	}
+	switch parsed.Path {
+	case mcpSettingsPath:
+		if parsed.RawQuery == "" {
+			return parsed.Path
+		}
+	case httpguard.OAuthAuthorizePath:
+		// The page only shows the request again; it allows nothing by
+		// itself.
+		if query := parsed.Query().Encode(); query != "" {
+			return parsed.Path + "?" + query
+		}
+	}
+	return ""
 }
 
 func adminSecurityVerificationReturnTo(value string) string {

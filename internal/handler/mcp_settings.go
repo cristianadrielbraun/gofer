@@ -5,10 +5,12 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/httpguard"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -20,9 +22,52 @@ import (
 
 func (h *Handler) registerMCPSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/settings/mcp", h.handleMCPSettingsPanel)
-	mux.HandleFunc("POST /api/settings/mcp/tokens", h.handleCreateMCPToken)
+	mux.HandleFunc("POST "+mcpTokensPath, h.handleCreateMCPToken)
 	mux.HandleFunc("POST /api/settings/mcp/tokens/{id}/revoke", h.handleRevokeMCPToken)
 	mux.HandleFunc("POST /api/settings/mcp/grants/{id}/revoke", h.handleRevokeMCPGrant)
+}
+
+// mcpSettingsPath is the page that holds AI access.
+const mcpSettingsPath = "/settings/advanced"
+
+// mcpTokensPath is where a new token is asked for.
+const mcpTokensPath = "/api/settings/mcp/tokens"
+
+// mcpNeedsVerification reports whether the signed-in user must verify it's
+// them before making a token or allowing an app. A token reaches the mail
+// as a signed-in browser does, so where Gofer has sign-in it takes the same
+// recent verification as the security settings; open mode has none. A
+// session that can't be checked counts as unverified.
+func (h *Handler) mcpNeedsVerification(r *http.Request) bool {
+	if h.auth == nil || !h.auth.Config().Enabled {
+		return false
+	}
+	err := h.auth.RequireRecentSecurityStepUp(r.Context(), auth.GetSessionToken(r))
+	if err != nil && !errors.Is(err, auth.ErrRecentStepUpRequired) {
+		log.Printf("mcp: check recent verification: %v", err)
+	}
+	return err != nil
+}
+
+// mcpVerifyURL is the Security page's verification, leading back to
+// returnTo afterwards (securityVerificationReturnTo).
+func mcpVerifyURL(returnTo string) string {
+	return "/settings/security?" + url.Values{"return_to": {returnTo}}.Encode()
+}
+
+// mcpTokenExpiry is when a token asked for with the expires_days value
+// ends: "0" never, a number of days up to ten years after that many, and
+// anything else after 90 days.
+func mcpTokenExpiry(value string, now time.Time) *time.Time {
+	if value == "0" {
+		return nil
+	}
+	days, err := strconv.Atoi(value)
+	if err != nil || days <= 0 || days > 3650 {
+		days = 90
+	}
+	at := now.UTC().AddDate(0, 0, days)
+	return &at
 }
 
 func (h *Handler) mcpSettingsData(r *http.Request) (views.MCPSettingsData, error) {
@@ -30,6 +75,10 @@ func (h *Handler) mcpSettingsData(r *http.Request) (views.MCPSettingsData, error
 	if !data.Enabled {
 		return data, nil
 	}
+	if h.mcpNeedsVerification(r) {
+		data.VerifyURL = mcpVerifyURL(mcpSettingsPath)
+	}
+	data.CreateCSRF = auth.CSRFToken(r.Context(), http.MethodPost, mcpTokensPath)
 	data.Endpoint = strings.TrimRight(h.auth.Config().BaseURL, "/") + httpguard.MCPPath
 	userID := h.userID(r.Context())
 	mailboxes, err := h.mcpMailboxChoices(r.Context(), userID)
@@ -109,6 +158,8 @@ func (h *Handler) handleCreateMCPToken(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.FormValue("name"))
 	var created, failure string
 	switch {
+	case h.mcpNeedsVerification(r):
+		// The panel rendered below asks to verify first.
 	case name == "":
 		failure = i18n.T(r.Context(), "settings.mcp.name_required")
 	case len(name) > 80:
@@ -116,11 +167,7 @@ func (h *Handler) handleCreateMCPToken(w http.ResponseWriter, r *http.Request) {
 	case len(scopes) == 0:
 		failure = i18n.T(r.Context(), "settings.mcp.scope_required")
 	default:
-		var expires *time.Time
-		if days, err := strconv.Atoi(r.FormValue("expires_days")); err == nil && days > 0 && days <= 3650 {
-			at := time.Now().UTC().AddDate(0, 0, days)
-			expires = &at
-		}
+		expires := mcpTokenExpiry(r.FormValue("expires_days"), time.Now())
 		mailboxes, mailboxErr := h.mcpChosenMailboxes(r.Context(), h.userID(r.Context()), mcpFormAllMailboxes(r.Form), r.Form["mailbox"])
 		if mailboxErr != nil {
 			failure = i18n.T(r.Context(), "settings.mcp.mailbox_required")

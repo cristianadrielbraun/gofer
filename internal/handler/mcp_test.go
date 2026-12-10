@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -195,5 +196,80 @@ func TestMCPReadToolsSeeOnlyTheTokensUser(t *testing.T) {
 	attackerID, _ := db.GetMessageLocalIDByInternetIDInternal(t.Context(), "attacker-account", "<secret@example.com>")
 	if _, r := mcpCall[mcpMessage](t, session, "read_message", map[string]any{"message_id": attackerID}); !r.IsError {
 		t.Fatal("read another user's message")
+	}
+}
+
+// mcpOwnerSession signs the owner in, as a session cookie. A verified one
+// verified it's them just now; otherwise the last verification is too old.
+func mcpOwnerSession(t *testing.T, h *Handler, verified bool) *http.Cookie {
+	t.Helper()
+	session, err := h.auth.CreateAuthenticatedSession(t.Context(), "owner", "Browser", auth.AuthenticationMethodPassword, auth.AssuranceLevelSingleFactor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stepUp := time.Now().UTC().Add(-time.Hour)
+	if verified {
+		stepUp = time.Now().UTC()
+	}
+	if _, err := h.auth.DB().Write().ExecContext(t.Context(), `UPDATE sessions SET step_up_at = ?, step_up_method = ? WHERE id = ?`, stepUp, string(auth.AuthenticationMethodPassword), session.ID); err != nil {
+		t.Fatal(err)
+	}
+	return &http.Cookie{Name: "gofer_session", Value: session.Token}
+}
+
+// Making a token in Settings takes a recent verification. Without one the
+// panel asks for it instead of offering the form, and nothing is made; a
+// token asked for without an expiry lasts 90 days.
+func TestMCPSettingsTokenNeedsRecentVerification(t *testing.T) {
+	h, db, _ := mcpTestServer(t)
+	create := func(session *http.Cookie, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/settings/mcp/tokens", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(session)
+		req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner"}))
+		rec := httptest.NewRecorder()
+		h.handleCreateMCPToken(rec, req)
+		return rec
+	}
+	form := url.Values{"name": {"Laptop"}, "scope": {MCPScopeMailRead}}
+
+	rec := create(mcpOwnerSession(t, h, false), form)
+	if strings.Contains(rec.Body.String(), "data-mcp-new-token") || strings.Contains(rec.Body.String(), "data-mcp-create") ||
+		!strings.Contains(rec.Body.String(), `href="/settings/security?return_to=%2Fsettings%2Fadvanced"`) {
+		t.Fatalf("token made without a recent verification:\n%s", rec.Body.String())
+	}
+	if tokens, _ := db.ListMCPTokens(t.Context(), "owner"); len(tokens) != 0 {
+		t.Fatalf("tokens = %+v", tokens)
+	}
+
+	rec = create(mcpOwnerSession(t, h, true), form)
+	if !strings.Contains(rec.Body.String(), "data-mcp-new-token") {
+		t.Fatalf("token not made after verifying:\n%s", rec.Body.String())
+	}
+	tokens, err := db.ListMCPTokens(t.Context(), "owner")
+	if err != nil || len(tokens) != 1 || tokens[0].ExpiresAt == nil {
+		t.Fatalf("tokens = %+v, %v", tokens, err)
+	}
+	if days := time.Until(*tokens[0].ExpiresAt).Hours() / 24; days < 89 || days > 90 {
+		t.Fatalf("a token asked for without an expiry lasts %.1f days", days)
+	}
+}
+
+// Verifying on the Security page leads back only to AI access, the page an
+// app asks to be allowed on, or an administration page.
+func TestSecurityVerificationReturnTo(t *testing.T) {
+	for value, want := range map[string]string{
+		"/settings/advanced":                       "/settings/advanced",
+		"/settings/advanced?x=1":                   "",
+		"/oauth/authorize?client_id=c1&state=s":    "/oauth/authorize?client_id=c1&state=s",
+		"/oauth/authorize":                         "",
+		"https://evil.example/oauth/authorize?x=1": "",
+		"//evil.example/settings/advanced":         "",
+		"/settings/accounts":                       "",
+	} {
+		if got := securityVerificationReturnTo(value); got != want {
+			t.Errorf("securityVerificationReturnTo(%q) = %q, want %q", value, got, want)
+		}
 	}
 }

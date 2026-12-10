@@ -3994,10 +3994,20 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
 		return
 	}
+	// Verifying here may lead back to the page that sent the user to do it.
+	returnTo := ""
+	if !managementSurface {
+		returnTo = securityVerificationReturnTo(r.FormValue("return_to"))
+	}
+	if access.StepUpFresh && returnTo != "" && r.Method == http.MethodGet {
+		http.Redirect(w, r, returnTo, http.StatusSeeOther)
+		return
+	}
 	if !access.StepUpFresh {
 		data := views.PasswordSecurityVerificationData{
 			HasTOTP:    access.HasTOTP,
 			HasPasskey: access.HasPasskey,
+			ReturnTo:   returnTo,
 			CSRFTokens: map[string]string{},
 		}
 		if access.HasTOTP {

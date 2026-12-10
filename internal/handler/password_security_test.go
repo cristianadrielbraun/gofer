@@ -322,3 +322,24 @@ func TestPasswordSecurityPageExplainsMissingLocalCredentialWithoutRenderingForm(
 		t.Fatalf("federated-only security page = %d %q", recorder.Code, recorder.Body.String())
 	}
 }
+
+// Someone already verified who is sent to verify goes straight back; an
+// address it may not lead to is ignored.
+func TestPasswordSecurityPageLeadsBackWhenVerified(t *testing.T) {
+	_, manager, mux, current, _ := passwordSecurityStack(t)
+	for returnTo, want := range map[string]string{"/settings/advanced": "/settings/advanced", "https://evil.example/": ""} {
+		request := httptest.NewRequest(http.MethodGet, "/settings/security?return_to="+url.QueryEscape(returnTo), nil)
+		request.AddCookie(&http.Cookie{Name: "gofer_session", Value: current.Token})
+		recorder := httptest.NewRecorder()
+		manager.Middleware(mux).ServeHTTP(recorder, request)
+		if want == "" {
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("security page with return_to %q = %d %q", returnTo, recorder.Code, recorder.Header().Get("Location"))
+			}
+			continue
+		}
+		if recorder.Code != http.StatusSeeOther || recorder.Header().Get("Location") != want {
+			t.Fatalf("security page with return_to %q = %d %q", returnTo, recorder.Code, recorder.Header().Get("Location"))
+		}
+	}
+}

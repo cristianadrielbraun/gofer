@@ -21,6 +21,11 @@ type MCPSettingsData struct {
 	// NewToken is a token just made, shown this once.
 	NewToken string
 	Error    string
+	// VerifyURL, when set, is where the user must verify it's them before
+	// making a token; the form to make one waits until then.
+	VerifyURL string
+	// CreateCSRF proves a request to make a token came from this page.
+	CreateCSRF string
 }
 
 // MCPMailboxChoice is one mailbox a token can be limited to: an account's

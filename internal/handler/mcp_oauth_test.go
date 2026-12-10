@@ -82,6 +82,7 @@ func TestMCPOAuthFlow(t *testing.T) {
 	if err != nil || user == nil {
 		t.Fatal(err)
 	}
+	signedIn := mcpOwnerSession(t, h, true)
 	authorize := func(method string, values url.Values) *httptest.ResponseRecorder {
 		var req *http.Request
 		if method == http.MethodGet {
@@ -91,6 +92,7 @@ func TestMCPOAuthFlow(t *testing.T) {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
 		req = req.WithContext(goferauth.ContextWithUser(req.Context(), user))
+		req.AddCookie(signedIn)
 		rec := httptest.NewRecorder()
 		h.handleOAuthAuthorize(rec, req)
 		return rec
@@ -198,5 +200,65 @@ func TestMCPOAuthFlow(t *testing.T) {
 	after.Body.Close()
 	if after.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("revoked app still works: %d %s", after.StatusCode, body)
+	}
+}
+
+// Allowing an app takes a recent verification, as the security settings
+// do. Without one, Allow gives no code and the page leads to the Security
+// page's verification, which leads back to the same request.
+func TestMCPOAuthAllowNeedsRecentVerification(t *testing.T) {
+	h, db, _ := mcpTestServer(t)
+	client, err := db.RegisterOAuthClient(t.Context(), "Notes app", []string{"https://notes.example.com/callback"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := h.auth.GetUserByID(t.Context(), "owner")
+	if err != nil || user == nil {
+		t.Fatal(err)
+	}
+	_, challenge := oauthPKCE()
+	query := url.Values{"client_id": {client.ID}, "redirect_uri": {"https://notes.example.com/callback"}, "response_type": {"code"},
+		"state": {"abc"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}, "scope": {"mail.read"}}
+	authorize := func(session *http.Cookie, method string, values url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		var req *http.Request
+		if method == http.MethodGet {
+			req = httptest.NewRequest(method, "/oauth/authorize?"+values.Encode(), nil)
+		} else {
+			req = httptest.NewRequest(method, "/oauth/authorize", strings.NewReader(values.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		req = req.WithContext(goferauth.ContextWithUser(req.Context(), user))
+		req.AddCookie(session)
+		rec := httptest.NewRecorder()
+		h.handleOAuthAuthorize(rec, req)
+		return rec
+	}
+	allow := url.Values{"decision": {"allow"}}
+	for k, v := range query {
+		allow[k] = v
+	}
+
+	stale := mcpOwnerSession(t, h, false)
+	rec := authorize(stale, http.MethodPost, allow)
+	if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" || strings.Contains(rec.Body.String(), "data-mcp-consent-allow") {
+		t.Fatalf("allow without a recent verification = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	link := regexp.MustCompile(`href="(/settings/security\?return_to=[^"]+)"[^>]*data-mcp-consent-verify-link`).FindStringSubmatch(rec.Body.String())
+	if link == nil {
+		t.Fatalf("no link to verify:\n%s", rec.Body.String())
+	}
+	verify, err := url.Parse(strings.ReplaceAll(link[1], "&amp;", "&"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := url.Parse(securityVerificationReturnTo(verify.Query().Get("return_to")))
+	if err != nil || back.Path != "/oauth/authorize" || back.Query().Get("client_id") != client.ID || back.Query().Get("state") != "abc" || back.Query().Get("scope") != "mail.read" {
+		t.Fatalf("verification leads back to %q (%v)", back, err)
+	}
+
+	rec = authorize(mcpOwnerSession(t, h, true), http.MethodPost, allow)
+	if location, _ := url.Parse(rec.Header().Get("Location")); rec.Code != http.StatusFound || location.Query().Get("code") == "" {
+		t.Fatalf("allow after verifying = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 }

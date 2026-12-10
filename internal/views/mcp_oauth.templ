@@ -20,6 +20,9 @@ type MCPConsentData struct {
 	UserName   string
 	Error      string
 	FatalError string
+	// VerifyURL, when set, is where the user must verify it's them before
+	// allowing the app; Allow waits until then.
+	VerifyURL string
 }
 
 templ MCPConsentPage(data MCPConsentData) {
@@ -52,6 +55,9 @@ templ MCPConsentPage(data MCPConsentData) {
 						if data.Error != "" {
 							<div role="alert" class="bg-destructive/10 border border-destructive/20 text-destructive rounded-lg px-4 py-3 text-sm mb-4">{ data.Error }</div>
 						}
+						if data.VerifyURL != "" {
+							<div role="status" class="bg-card border border-border rounded-lg px-4 py-3 text-sm mb-4" data-mcp-consent-verify>{ i18n.T(ctx, "mcp.consent.verify_note") }</div>
+						}
 						<form method="post" action="/oauth/authorize" class="space-y-4" data-mcp-consent>
 							<input type="hidden" name="_csrf" value={ data.CSRF }/>
 							for name, value := range data.Hidden {
@@ -80,8 +86,14 @@ templ MCPConsentPage(data MCPConsentData) {
 								@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeLg, Class: "flex-1", Attributes: templ.Attributes{"name": "decision", "value": "deny"}}) {
 									{ i18n.T(ctx, "mcp.consent.deny") }
 								}
-								@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeLg, Class: "flex-1", Attributes: templ.Attributes{"name": "decision", "value": "allow", "data-mcp-consent-allow": ""}}) {
-									{ i18n.T(ctx, "mcp.consent.allow") }
+								if data.VerifyURL != "" {
+									@button.Button(button.Props{Href: data.VerifyURL, Size: button.SizeLg, Class: "flex-1", Attributes: templ.Attributes{"data-mcp-consent-verify-link": ""}}) {
+										{ i18n.T(ctx, "security.verify.title") }
+									}
+								} else {
+									@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeLg, Class: "flex-1", Attributes: templ.Attributes{"name": "decision", "value": "allow", "data-mcp-consent-allow": ""}}) {
+										{ i18n.T(ctx, "mcp.consent.allow") }
+									}
 								}
 							</div>
 						</form>
