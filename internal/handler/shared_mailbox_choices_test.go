@@ -76,6 +76,18 @@ func TestSharedMailboxChoices(t *testing.T) {
 	if rec := as("attacker", httptest.NewRequest(http.MethodGet, "/api/accounts/victim-account/shared-mailboxes/manage", nil)); rec.Code != http.StatusNotFound {
 		t.Fatalf("another user's dialog = %d", rec.Code)
 	}
+	// On an IMAP account each mailbox in use opens its folder roles; one
+	// turned off has no folders to give roles to. JMAP servers name them.
+	if !strings.Contains(body, `data-shared-mailbox-folder-roles="sales@example.com"`) || !strings.Contains(body, `/folder-roles/manage?mailbox=sales%40example.com`) ||
+		!strings.Contains(body, `aria-label="Folder roles of Sales"`) || strings.Contains(body, `data-shared-mailbox-folder-roles="support@example.com"`) {
+		t.Fatalf("folder roles buttons:\n%s", body)
+	}
+	if _, err := db.Write().Exec(`UPDATE accounts SET provider = 'jmap' WHERE id = 'victim-account'`); err != nil {
+		t.Fatal(err)
+	}
+	if body := as("owner", httptest.NewRequest(http.MethodGet, "/api/accounts/victim-account/shared-mailboxes/manage", nil)).Body.String(); strings.Contains(body, "data-shared-mailbox-folder-roles") {
+		t.Fatalf("JMAP account offers folder roles:\n%s", body)
+	}
 }
 
 func TestSharedMailboxPanelSaysWhenNoneAreFound(t *testing.T) {

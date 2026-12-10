@@ -291,9 +291,25 @@ type FolderRolesData struct {
 	Account Account
 	Roles   []FolderRole
 	Folders []FolderOption
+	// Shared are the roles of each shared mailbox the user has on, after
+	// the account's own: its folders' roles inside that mailbox.
+	Shared []SharedFolderRoles
+	// Focus is the shared mailbox whose roles the dialog opens at, as when
+	// a refusal for want of its folder offers to choose one.
+	Focus   string
 	Error   string
 	Saved   bool
 	Created string
+}
+
+// SharedFolderRoles is one shared mailbox's part of the folder roles dialog:
+// its address and name, each role and its folder there, and the mailbox's
+// folders a role can be given.
+type SharedFolderRoles struct {
+	Mailbox string
+	Name    string
+	Roles   []FolderRole
+	Folders []FolderOption
 }
 
 // FoldersData is what an account's folders dialog shows: its folders and

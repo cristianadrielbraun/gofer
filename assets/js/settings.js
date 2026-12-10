@@ -3071,9 +3071,29 @@ document.addEventListener("htmx:afterSettle", function (e) {
 // swaps only its panel, so it stays open.
 document.addEventListener("htmx:afterSettle", function (e) {
   if (e.target && e.target.querySelector && e.target.querySelector("#folder-roles-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("folder-roles-dialog") }, 20)
+    setTimeout(function () {
+      window.tui.dialog.open("folder-roles-dialog")
+      focusFolderRolesMailbox(e.target)
+    }, 20)
   }
 })
+
+// focusFolderRolesMailbox brings the shared mailbox the folder roles dialog
+// was opened for into view, as from its row in the shared mailboxes dialog,
+// and moves focus to its first role.
+function focusFolderRolesMailbox(root) {
+  var panel = root.querySelector("[data-folder-roles-focus]")
+  if (!panel) return
+  var mailbox = panel.getAttribute("data-folder-roles-focus")
+  var section = null
+  panel.querySelectorAll("[data-folder-roles-mailbox]").forEach(function (candidate) {
+    if (!section && candidate.getAttribute("data-folder-roles-mailbox") === mailbox) section = candidate
+  })
+  if (!section) return
+  section.scrollIntoView({ block: "start" })
+  var first = section.querySelector("button, [tabindex]")
+  if (first) first.focus({ preventScroll: true })
+}
 
 // The Mail operations list reloads when the person's background mail work
 // changes: app.js passes on the server's mail-operations-changed event as
@@ -3191,15 +3211,20 @@ function reopenMailOperations(list, attribute, ids) {
 }
 
 // /settings/accounts?folder_roles=<account> opens that account's folder roles,
-// as a delete refused for want of a Trash folder offers.
+// as a delete refused for want of a Trash folder offers; with
+// folder_roles_mailbox, at that shared mailbox's roles.
 goferOnContent("#edit-account-container", function () {
   var params = new URLSearchParams(window.location.search)
   var accountID = params.get("folder_roles")
   if (!accountID || !window.htmx) return
+  var mailbox = params.get("folder_roles_mailbox") || ""
   params.delete("folder_roles")
+  params.delete("folder_roles_mailbox")
   var query = params.toString()
   history.replaceState(history.state, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash)
-  htmx.ajax("GET", "/api/accounts/" + encodeURIComponent(accountID) + "/folder-roles/manage", { target: "#edit-account-container", swap: "innerHTML" })
+  var url = "/api/accounts/" + encodeURIComponent(accountID) + "/folder-roles/manage"
+  if (mailbox) url += "?mailbox=" + encodeURIComponent(mailbox)
+  htmx.ajax("GET", url, { target: "#edit-account-container", swap: "innerHTML" })
 })
 
 // /settings/accounts?edit=<account> opens that account's settings, as the

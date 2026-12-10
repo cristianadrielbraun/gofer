@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"github.com/google/uuid"
 )
@@ -724,6 +725,9 @@ func effectiveFolderRoleSQL(alias string) string {
 type SharedFolderMissingError struct {
 	Mailbox string
 	Role    string
+	// Choosable is set when a folder can be given the role by hand, in the
+	// folder roles dialog, as on an IMAP account.
+	Choosable bool
 }
 
 func (e *SharedFolderMissingError) Error() string {
@@ -747,7 +751,11 @@ func (db *DB) FolderIDByRoleNear(ctx context.Context, accountID, nearFolderID, r
 				return "", "", err
 			}
 			if !ok {
-				return "", "", &SharedFolderMissingError{Mailbox: mailbox, Role: role}
+				var provider string
+				if err := db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&provider); err != nil {
+					return "", "", err
+				}
+				return "", "", &SharedFolderMissingError{Mailbox: mailbox, Role: role, Choosable: provider == providers.ProviderIMAP}
 			}
 			return folderID, remoteID, nil
 		}

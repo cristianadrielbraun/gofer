@@ -8,6 +8,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"net/url"
 	"strconv"
 	"time"
 )
@@ -42,6 +43,9 @@ type SharedMailboxesPanelData struct {
 	// a new account's first sync runs.
 	NotYet bool
 	Error  string
+	// FolderRoles is set when the account's shared mailboxes' folder roles
+	// can be chosen, as on an IMAP account.
+	FolderRoles bool
 }
 
 // sharedMailboxesPollURL asks for the panel again, one poll fewer.
@@ -172,6 +176,18 @@ templ SharedMailboxesPanel(data SharedMailboxesPanelData) {
 									Attributes:  templ.Attributes{"maxlength": "120", "aria-label": i18n.T(ctx, "settings.shared_mailboxes.name_label", "mailbox", mailbox.Name), "data-shared-mailbox-name": mailbox.Email},
 								})
 							</form>
+							if data.FolderRoles && mailbox.Enabled && !mailbox.Removed {
+								@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{
+									"hx-get":                             fmt.Sprintf("/api/accounts/%s/folder-roles/manage?mailbox=%s", data.AccountID, url.QueryEscape(mailbox.Email)),
+									"hx-target":                          "#edit-account-container",
+									"hx-swap":                            "innerHTML",
+									"aria-label":                         i18n.T(ctx, "settings.shared_mailboxes.folder_roles_label", "mailbox", mailbox.Name),
+									"data-shared-mailbox-folder-roles":   mailbox.Email,
+								}}) {
+									@icon.FolderCog(icon.Props{Class: "size-3.5"})
+									{ i18n.T(ctx, "settings.account.folder_roles") }
+								}
+							}
 						</div>
 					</li>
 				}

@@ -201,7 +201,7 @@ func (h *Handler) spamDestinationFolder(ctx context.Context, accountID, fromFold
 		folderID, remoteID, err := h.db.FolderIDByRoleNear(ctx, accountID, fromFolderID, role)
 		var shared *storage.SharedFolderMissingError
 		if errors.As(err, &shared) {
-			sharedMissing = &storage.SharedFolderMissingError{Mailbox: shared.Mailbox, Role: "junk"}
+			sharedMissing = &storage.SharedFolderMissingError{Mailbox: shared.Mailbox, Role: "junk", Choosable: shared.Choosable}
 			continue
 		}
 		if err != nil {

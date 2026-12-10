@@ -6,14 +6,17 @@ const loadI18n = require('./i18n-test-helper.cjs')
 
 // A mail action held back because a shared mailbox lacks the folder says so,
 // offers no folder of the account's own to choose, and keeps the way around
-// it, such as deleting for good.
+// it, such as deleting for good. When the server names the mailbox, as on an
+// IMAP account, it offers to choose one of that mailbox's folders, opening
+// the folder roles at that mailbox.
 const source = fs.readFileSync(path.join(__dirname, '../assets/js/app.js'), 'utf8')
 const start = source.indexOf('function missingFolderFromResponse(response) {')
-const end = source.indexOf('// openFolderRolesSettings goes to', start)
+const end = source.indexOf('function deleteMessage(', start)
 assert(start >= 0 && end > start)
 
 const toasts = []
-const context = vm.createContext(loadI18n({ showGoferToast(toast) { toasts.push(toast) } }))
+const window = { location: { href: '' } }
+const context = vm.createContext(loadI18n({ showGoferToast(toast) { toasts.push(toast) }, window }))
 vm.runInContext(source.slice(start, end), context)
 const response = value => ({ headers: { get: name => (name === 'X-Gofer-Missing-Folder' ? value : null) } })
 
@@ -27,6 +30,15 @@ const toast = toasts.pop()
 assert.equal(toast.description, 'This shared mailbox has no Trash folder. Its mail stays in the shared mailbox.')
 assert.equal(toast.actionLabel, undefined, 'no folder of the account is offered')
 assert.equal(toast.secondaryActionLabel, 'Delete permanently')
+
+const choosable = context.missingFolderFromResponse(response('acc trash shared support@example.com'))
+assert.deepEqual({ ...choosable }, { account: 'acc', role: 'trash', shared: true, mailbox: 'support@example.com' })
+context.showMissingFolderToast(choosable, 'Not deleted')
+const offered = toasts.pop()
+assert.equal(offered.description, 'This shared mailbox has no Trash folder. Its mail stays in the shared mailbox.')
+assert.equal(offered.actionLabel, 'Choose a Trash folder')
+offered.onClick()
+assert.equal(window.location.href, '/settings/accounts?folder_roles=acc&folder_roles_mailbox=support%40example.com')
 
 context.showMissingFolderToast({ account: 'acc', role: 'trash' }, 'Not deleted')
 assert.equal(toasts.pop().actionLabel, 'Choose a Trash folder')

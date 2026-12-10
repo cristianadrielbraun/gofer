@@ -26680,10 +26680,16 @@ function showMailActionSkippedToast(action, totals) {
 // missingFolderFromResponse reads which account, and which of its folder
 // roles, held a mail action back: the server names them as "<account> <role>",
 // or "<account> <role> shared" when the mail is in a shared mailbox without
-// that folder.
+// that folder, followed by the mailbox's address when a folder there can be
+// chosen for the role.
 function missingFolderFromResponse(response) {
   var value = response && response.headers ? response.headers.get("X-Gofer-Missing-Folder") || "" : ""
-  var parts = value.split(" ")
+  return parseMissingFolder(value)
+}
+
+function parseMissingFolder(value) {
+  var parts = String(value || "").split(" ")
+  if (parts.length === 4 && parts[0] && parts[1] && parts[2] === "shared" && parts[3]) return { account: parts[0], role: parts[1], shared: true, mailbox: parts[3] }
   if (parts.length === 3 && parts[0] && parts[1] && parts[2] === "shared") return { account: parts[0], role: parts[1], shared: true }
   return parts.length === 2 && parts[0] && parts[1] ? { account: parts[0], role: parts[1] } : null
 }
@@ -26695,12 +26701,16 @@ var MISSING_FOLDER_ROLES = { sent: true, drafts: true, trash: true, junk: true, 
 function showMissingFolderToast(missing, title, extra) {
   var known = MISSING_FOLDER_ROLES[missing.role]
   if (missing.shared) {
-    // A shared mailbox's folders are the server's to make, and none of the
-    // account's own is used instead, so there is no folder to choose.
+    // None of the account's own folders is used instead. Where the server
+    // names the mailbox, one of its folders can be chosen for the role.
     var sharedToast = {
       id: "mail-missing-folder", title: title,
       description: known ? goferT("js.mail.missing_folder.shared_" + missing.role) : goferT("js.mail.missing_folder.shared_other", { role: missing.role }),
       variant: "error", icon: "error", position: "bottom-right", duration: 10000, dismissible: true,
+    }
+    if (missing.mailbox) {
+      sharedToast.actionLabel = known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other", { role: missing.role })
+      sharedToast.onClick = function () { openFolderRolesSettings(missing.account, missing.mailbox) }
     }
     for (var sharedKey in extra || {}) if (sharedKey !== "description") sharedToast[sharedKey] = extra[sharedKey]
     showGoferToast(sharedToast)
@@ -26718,9 +26728,15 @@ function showMissingFolderToast(missing, title, extra) {
 }
 
 // openFolderRolesSettings goes to the accounts settings, with the folder roles
-// of accountID open.
-function openFolderRolesSettings(accountID) {
-  window.location.href = "/settings/accounts?folder_roles=" + encodeURIComponent(accountID)
+// of accountID open, at the shared mailbox's when mailbox is given.
+function openFolderRolesSettings(accountID, mailbox) {
+  window.location.href = folderRolesSettingsURL(accountID, mailbox)
+}
+
+function folderRolesSettingsURL(accountID, mailbox) {
+  var url = "/settings/accounts?folder_roles=" + encodeURIComponent(accountID)
+  if (mailbox) url += "&folder_roles_mailbox=" + encodeURIComponent(mailbox)
+  return url
 }
 
 function deleteMessage(emailId) {
