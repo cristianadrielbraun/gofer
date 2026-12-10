@@ -125,11 +125,20 @@ func (q *userMailDelivery) Run(ctx context.Context, owner, id string, providerMa
 
 func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 	var claimed []storage.OutgoingSend
-	var calendarReply bool
+	var calendarReply, mailboxOff bool
 	if err := s.call(ctx, func(db *storage.DB) error {
 		var err error
 		claimed, err = db.ClaimDueOutgoingSendsForAccount(ctx, s.id, time.Now(), 1)
 		if err == nil && len(claimed) != 0 {
+			// A message scheduled, or held for undo, from a shared mailbox
+			// that was turned off since isn't sent from it either. It stays
+			// failed, to be retried once the mailbox is on again.
+			if mailboxOff, err = db.SharedMailboxOff(ctx, s.id, claimed[0].EnvelopeFrom); err != nil || mailboxOff {
+				if err == nil {
+					err = db.FinishOutgoingSendWithError(ctx, claimed[0].ID, storage.OutgoingSendFailed, errComposeSharedMailboxOff.Error())
+				}
+				return err
+			}
 			_, replyErr := db.CalendarReplyForSend(ctx, claimed[0].ID)
 			calendarReply = replyErr == nil
 			if replyErr != nil && !errors.Is(replyErr, sql.ErrNoRows) {
@@ -144,6 +153,10 @@ func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	send := claimed[0]
+	if mailboxOff {
+		s.runner.h.userIMAP.Events().Publish(mail.Event{Type: mail.EventSendResult, UserID: s.owner, AccountID: s.id, Status: storage.OutgoingSendFailed, Error: errComposeSharedMailboxOff.Error(), Payload: map[string]any{"send_id": send.ID}})
+		return true, nil
+	}
 	if calendarReply {
 		return s.sendCalendarReply(ctx, send)
 	}

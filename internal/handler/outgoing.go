@@ -368,6 +368,21 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 		h.finishOutgoingSend(send, storage.OutgoingSendFailed, fmt.Errorf("account not found"))
 		return
 	}
+	// A message scheduled, or held for undo, from a shared mailbox that was
+	// turned off since isn't sent from it either. It stays failed, to be
+	// retried once the mailbox is on again.
+	if off, err := h.db.SharedMailboxOff(parent, send.AccountID, send.EnvelopeFrom); err != nil {
+		err = fmt.Errorf("check the shared mailbox: %w", err)
+		if send.AttemptCount < outgoingSendMaxAttempts {
+			h.finishOutgoingSendRetry(send, markOutgoingSendRetryable(err))
+		} else {
+			h.finishOutgoingSend(send, storage.OutgoingSendFailed, err)
+		}
+		return
+	} else if off {
+		h.finishOutgoingSend(send, storage.OutgoingSendFailed, errComposeSharedMailboxOff)
+		return
+	}
 
 	sendCtx, cancel := outgoingSendContext(parent)
 	defer cancel()
