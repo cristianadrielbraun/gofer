@@ -133,7 +133,6 @@ func mailFolderByID(accounts []models.Account, folderID string) (models.Folder, 
 	return models.Folder{}, false
 }
 
-
 func mailEmailIsSpam(email *models.Email) bool {
 	if email == nil {
 		return false

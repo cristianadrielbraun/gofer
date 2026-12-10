@@ -71,7 +71,9 @@ func migrateV162ToV163(db *sql.DB) error {
 			return fmt.Errorf("add folders.%s: %w", column, err)
 		}
 	}
-	// Some old test databases hold a folders table without accounts.
+	// A database migrated from far back in a test may hold a folders table
+	// with no account_id column, as TestMigrateV63AddsProviderSyncProgress
+	// does; the index needs that column.
 	indexable := false
 	if folders {
 		if indexable, err = columnExistsTx(tx, "folders", "account_id"); err != nil {

@@ -6,7 +6,8 @@ import (
 )
 
 // A database at version 162 gains the folder columns and both tables, keeps
-// its folders, and running the migration again changes nothing.
+// its folders, and running the migration again over what it added, as after
+// a crash before the version was recorded, changes nothing.
 func TestMigrateV162ToV163AddsSharedMailboxesTwice(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "gofer.db")
 	db, err := New(path)
@@ -32,6 +33,12 @@ func TestMigrateV162ToV163AddsSharedMailboxesTwice(t *testing.T) {
 	for run := 1; run <= 2; run++ {
 		if err := migrateV162ToV163(db.Write()); err != nil {
 			t.Fatal("run", run, err)
+		}
+		if run == 1 {
+			// Back to 162, so the second run goes past the version check.
+			if _, err := db.Write().Exec(`DELETE FROM schema_version WHERE version = 163`); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	var version int
