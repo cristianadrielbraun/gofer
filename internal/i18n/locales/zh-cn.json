@@ -5779,6 +5779,7 @@
   "security.sessions.retention": "已退出的登录会话最多保留 30 天。登录会话令牌和内部标识符永远不会显示。让其他登录会话退出登录不会更改其凭据。",
   "security.sessions.revoke_others": "退出其他所有登录会话",
   "security.sessions.revoke_others_confirm": "其他所有活动的登录会话都将退出登录。你当前的登录会话会保持登录。",
+  "security.sessions.revoke_others_confirm_ai": "其他所有活动的登录会话都将退出登录，“AI 访问”中的 AI 应用和访问令牌也将失效。你当前的登录会话会保持登录。",
   "security.sessions.show_older": "显示更早的",
   "security.sessions.sign_out": "退出登录",
   "security.sessions.sign_out_confirm": "要让 {client} 上的登录会话退出登录吗？你当前的登录会话会保持登录。",

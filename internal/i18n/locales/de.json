@@ -5767,6 +5767,7 @@
   "security.sessions.retention": "Abgemeldete Sitzungen werden bis zu 30 Tage gespeichert. Sitzungstokens und interne Kennungen werden niemals angezeigt. Das Abmelden einer anderen Sitzung ändert deren Zugangsdaten nicht.",
   "security.sessions.revoke_others": "Alle anderen Sitzungen abmelden",
   "security.sessions.revoke_others_confirm": "Alle anderen aktiven Sitzungen werden abgemeldet. Deine aktuelle Sitzung bleibt angemeldet.",
+  "security.sessions.revoke_others_confirm_ai": "Alle anderen aktiven Sitzungen werden abgemeldet, und die KI-Apps und Zugriffstokens unter KI-Zugriff funktionieren nicht mehr. Deine aktuelle Sitzung bleibt angemeldet.",
   "security.sessions.show_older": "Ältere anzeigen",
   "security.sessions.sign_out": "Abmelden",
   "security.sessions.sign_out_confirm": "Die Sitzung auf {client} abmelden? Deine aktuelle Sitzung bleibt angemeldet.",

@@ -43,11 +43,14 @@ type MCPToken struct {
 	ExpiresAt  *time.Time
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
+	// SignedOut is a token made before the user's password was changed or
+	// reset, which ended it as it ended the user's sessions.
+	SignedOut bool
 }
 
 // Active reports whether the token can still be used at.
 func (t MCPToken) Active(at time.Time) bool {
-	return t.RevokedAt == nil && (t.ExpiresAt == nil || at.Before(*t.ExpiresAt))
+	return t.RevokedAt == nil && !t.SignedOut && (t.ExpiresAt == nil || at.Before(*t.ExpiresAt))
 }
 
 // mcpTablesSQL holds what the MCP server keeps: tokens AI clients sign in
@@ -67,6 +70,9 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
     grant_id TEXT NOT NULL DEFAULT '',
     -- The mailboxes the token may reach, one key a line; '' for all.
     mailboxes TEXT NOT NULL DEFAULT '',
+    -- The user's auth_version when the token was made: a password change
+    -- or reset raises it and so ends the token, as it ends sessions.
+    auth_version INTEGER NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at DATETIME,
     last_used_at DATETIME,
@@ -92,7 +98,8 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
     used_at DATETIME,
     -- The grant the code was traded for, revoked if the code comes again.
     grant_id TEXT NOT NULL DEFAULT '',
-    mailboxes TEXT NOT NULL DEFAULT ''
+    mailboxes TEXT NOT NULL DEFAULT '',
+    auth_version INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
     id TEXT PRIMARY KEY,
@@ -101,6 +108,7 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
     scopes TEXT NOT NULL DEFAULT '',
     -- The mailboxes the user let it reach, one key a line; '' for all.
     mailboxes TEXT NOT NULL DEFAULT '',
+    auth_version INTEGER NOT NULL,
     refresh_hash TEXT NOT NULL UNIQUE,
     refresh_expires_at DATETIME NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -158,12 +166,15 @@ type MCPTokenInput struct {
 	ExpiresAt *time.Time
 	GrantID   string
 	Mailboxes []string
+	// AuthVersion is the user's auth_version the token belongs to; 0 takes
+	// the current one. An OAuth access token takes its grant's.
+	AuthVersion int64
 	// Secret is the token's text; one is made when it is empty.
 	Secret string
 }
 
 // CreateMCPToken stores a new token and returns it with its text, which is
-// not kept and cannot be read again.
+// not kept and cannot be read again. An unknown user is an error.
 func (db *DB) CreateMCPToken(ctx context.Context, in MCPTokenInput) (MCPToken, string, error) {
 	if strings.TrimSpace(in.UserID) == "" {
 		return MCPToken{}, "", fmt.Errorf("a token needs a user")
@@ -187,22 +198,29 @@ func (db *DB) CreateMCPToken(ctx context.Context, in MCPTokenInput) (MCPToken, s
 	if in.ExpiresAt != nil {
 		expires = in.ExpiresAt.UTC()
 	}
-	if _, err := db.Write().ExecContext(ctx, `
-		INSERT INTO mcp_tokens (id, user_id, name, token_hash, scopes, kind, client_id, grant_id, mailboxes, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		token.ID, token.UserID, token.Name, HashMCPToken(secret), strings.Join(in.Scopes, " "), kind, in.ClientID, in.GrantID, joinMailboxKeys(in.Mailboxes), token.CreatedAt, expires); err != nil {
+	result, err := db.Write().ExecContext(ctx, `
+		INSERT INTO mcp_tokens (id, user_id, name, token_hash, scopes, kind, client_id, grant_id, mailboxes, auth_version, created_at, expires_at)
+		SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? > 0 THEN ? ELSE auth_version END, ?, ? FROM users WHERE id = ?`,
+		token.ID, token.Name, HashMCPToken(secret), strings.Join(in.Scopes, " "), kind, in.ClientID, in.GrantID, joinMailboxKeys(in.Mailboxes),
+		in.AuthVersion, in.AuthVersion, token.CreatedAt, expires, token.UserID)
+	if err != nil {
 		return MCPToken{}, "", fmt.Errorf("save MCP token: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return MCPToken{}, "", fmt.Errorf("save MCP token: unknown user %q", token.UserID)
 	}
 	return token, secret, nil
 }
 
-const mcpTokenColumns = `id, user_id, name, scopes, kind, client_id, grant_id, mailboxes, created_at, expires_at, last_used_at, revoked_at`
+// mcpTokenColumns are read from mcp_tokens t joined to its user u; the
+// last one tells a token the user's sign-out ended.
+const mcpTokenColumns = `t.id, t.user_id, t.name, t.scopes, t.kind, t.client_id, t.grant_id, t.mailboxes, t.created_at, t.expires_at, t.last_used_at, t.revoked_at, t.auth_version != u.auth_version`
 
 func scanMCPToken(scan func(...any) error) (MCPToken, error) {
 	var t MCPToken
 	var scopes, mailboxes string
 	var expires, used, revoked sql.NullTime
-	if err := scan(&t.ID, &t.UserID, &t.Name, &scopes, &t.Kind, &t.ClientID, &t.GrantID, &mailboxes, &t.CreatedAt, &expires, &used, &revoked); err != nil {
+	if err := scan(&t.ID, &t.UserID, &t.Name, &scopes, &t.Kind, &t.ClientID, &t.GrantID, &mailboxes, &t.CreatedAt, &expires, &used, &revoked, &t.SignedOut); err != nil {
 		return t, err
 	}
 	t.Scopes = strings.Fields(scopes)
@@ -220,13 +238,14 @@ func scanMCPToken(scan func(...any) error) (MCPToken, error) {
 }
 
 // VerifyMCPToken returns the active token with this text, and notes that it
-// was used. A token that is unknown, revoked or expired, or whose OAuth grant
-// was revoked, is ErrMCPTokenInvalid.
+// was used. A token that is unknown, revoked or expired, made before the
+// user's password was last changed or reset, or whose OAuth grant was
+// revoked, is ErrMCPTokenInvalid.
 func (db *DB) VerifyMCPToken(ctx context.Context, secret string, at time.Time) (MCPToken, error) {
 	if !strings.HasPrefix(secret, MCPTokenPrefix) {
 		return MCPToken{}, ErrMCPTokenInvalid
 	}
-	t, err := scanMCPToken(db.Read().QueryRowContext(ctx, `SELECT `+mcpTokenColumns+` FROM mcp_tokens WHERE token_hash = ?`, HashMCPToken(secret)).Scan)
+	t, err := scanMCPToken(db.Read().QueryRowContext(ctx, `SELECT `+mcpTokenColumns+` FROM mcp_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?`, HashMCPToken(secret)).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MCPToken{}, ErrMCPTokenInvalid
 	}
@@ -252,7 +271,7 @@ func (db *DB) VerifyMCPToken(ctx context.Context, secret string, at time.Time) (
 
 // ListMCPTokens returns the user's tokens, newest first, revoked ones too.
 func (db *DB) ListMCPTokens(ctx context.Context, userID string) ([]MCPToken, error) {
-	rows, err := db.Read().QueryContext(ctx, `SELECT `+mcpTokenColumns+` FROM mcp_tokens WHERE user_id = ? ORDER BY created_at DESC, id`, userID)
+	rows, err := db.Read().QueryContext(ctx, `SELECT `+mcpTokenColumns+` FROM mcp_tokens t JOIN users u ON u.id = t.user_id WHERE t.user_id = ? ORDER BY t.created_at DESC, t.id`, userID)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -79,10 +80,7 @@ func TestMCPTokenAndGrantMailboxes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens, err := db.CreateOAuthGrant(ctx, client, "default", []string{"mail.read"}, mailboxes, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tokens := approveMCPTestApp(t, db, client, "default", []string{"mail.read"}, mailboxes, now)
 	refreshed, err := db.RefreshOAuthGrant(ctx, tokens.RefreshToken, client.ID, now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
@@ -129,10 +127,10 @@ func TestMigrateV163ToV164AddsMCPTables(t *testing.T) {
 	}
 	exec(
 		`INSERT INTO mcp_oauth_clients (id, name, redirect_uris) VALUES ('c1', 'Notes app', 'https://notes.example.com/callback')`,
-		`INSERT INTO mcp_oauth_grants (id, client_id, user_id, refresh_hash, refresh_expires_at) VALUES ('g1', 'c1', 'alex', 'refresh-hash-1', CURRENT_TIMESTAMP)`,
-		`INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, expires_at) VALUES ('code-hash-1', 'c1', 'alex', 'https://notes.example.com/callback', 'challenge', CURRENT_TIMESTAMP)`,
-		`INSERT INTO mcp_tokens (id, user_id, name, token_hash) VALUES ('t1', 'alex', 'Laptop', 'token-hash-1')`,
-		`INSERT INTO mcp_tokens (id, user_id, token_hash, kind, client_id, grant_id) VALUES ('t2', 'alex', 'token-hash-2', 'oauth', 'c1', 'g1')`,
+		`INSERT INTO mcp_oauth_grants (id, client_id, user_id, auth_version, refresh_hash, refresh_expires_at) VALUES ('g1', 'c1', 'alex', 1, 'refresh-hash-1', CURRENT_TIMESTAMP)`,
+		`INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, expires_at, auth_version) VALUES ('code-hash-1', 'c1', 'alex', 'https://notes.example.com/callback', 'challenge', CURRENT_TIMESTAMP, 1)`,
+		`INSERT INTO mcp_tokens (id, user_id, name, token_hash, auth_version) VALUES ('t1', 'alex', 'Laptop', 'token-hash-1', 1)`,
+		`INSERT INTO mcp_tokens (id, user_id, token_hash, kind, client_id, grant_id, auth_version) VALUES ('t2', 'alex', 'token-hash-2', 'oauth', 'c1', 'g1', 1)`,
 		`DELETE FROM schema_version`,
 		`INSERT INTO schema_version (version) VALUES (163)`,
 	)
@@ -153,5 +151,95 @@ func TestMigrateV163ToV164AddsMCPTables(t *testing.T) {
 	exec(`DELETE FROM users WHERE id = 'alex'`)
 	if count("mcp_tokens") != 0 || count("mcp_oauth_grants") != 0 || count("mcp_oauth_codes") != 0 {
 		t.Fatal("a deleted user's tokens, grants or codes stayed")
+	}
+}
+
+// approveMCPTestApp goes through the steps a user's approval takes: a code,
+// then the code traded for a grant.
+func approveMCPTestApp(t *testing.T, db *DB, client OAuthClient, userID string, scopes, mailboxes []string, at time.Time) OAuthTokens {
+	t.Helper()
+	secret, err := db.CreateOAuthCode(t.Context(), OAuthCode{ClientID: client.ID, UserID: userID, RedirectURI: client.RedirectURIs[0], Scopes: scopes, CodeChallenge: "challenge", Mailboxes: mailboxes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := db.ConsumeOAuthCode(t.Context(), secret, client.ID, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := db.CreateOAuthGrantFromCode(t.Context(), client, code, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tokens
+}
+
+// A change to how the user signs in (a password change or reset, which
+// raises auth_version) ends the tokens and apps made before it, as it ends
+// sessions; what is made afterwards works.
+func TestMCPAccessEndsWhenSignInChanges(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	now := time.Now().UTC()
+	_, personal, err := db.CreateMCPToken(ctx, MCPTokenInput{UserID: "default", Name: "Laptop", Scopes: []string{"mail.read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := db.RegisterOAuthClient(ctx, "Notes app", []string{"https://notes.example.com/callback"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := approveMCPTestApp(t, db, client, "default", []string{"mail.read"}, nil, now)
+	// A code given before the change but traded in after it.
+	pending, err := db.CreateOAuthCode(ctx, OAuthCode{ClientID: client.ID, UserID: "default", RedirectURI: client.RedirectURIs[0], Scopes: []string{"mail.read"}, CodeChallenge: "challenge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.Write().ExecContext(ctx, `UPDATE users SET auth_version = auth_version + 1 WHERE id = 'default'`); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, secret := range map[string]string{"personal token": personal, "app token": app.AccessToken} {
+		if _, err := db.VerifyMCPToken(ctx, secret, now); !errors.Is(err, ErrMCPTokenInvalid) {
+			t.Fatalf("%s after the change: %v, want ErrMCPTokenInvalid", name, err)
+		}
+	}
+	if _, err := db.RefreshOAuthGrant(ctx, app.RefreshToken, client.ID, now); !errors.Is(err, ErrOAuthInvalidGrant) {
+		t.Fatalf("refresh after the change: %v, want ErrOAuthInvalidGrant", err)
+	}
+	code, err := db.ConsumeOAuthCode(ctx, pending, client.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := db.CreateOAuthGrantFromCode(ctx, client, code, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.VerifyMCPToken(ctx, late.AccessToken, now); !errors.Is(err, ErrMCPTokenInvalid) {
+		t.Fatalf("app approved before the change: %v, want ErrMCPTokenInvalid", err)
+	}
+	if grants, err := db.ListOAuthGrants(ctx, "default"); err != nil || len(grants) != 0 {
+		t.Fatalf("apps listed after the change = %+v, %v", grants, err)
+	}
+	tokens, err := db.ListMCPTokens(ctx, "default")
+	if err != nil || len(tokens) == 0 {
+		t.Fatalf("tokens = %+v, %v", tokens, err)
+	}
+	for _, token := range tokens {
+		if !token.SignedOut || token.Active(now) {
+			t.Fatalf("token %q listed as still working: %+v", token.Name, token)
+		}
+	}
+
+	_, fresh, err := db.CreateMCPToken(ctx, MCPTokenInput{UserID: "default", Name: "Desktop", Scopes: []string{"mail.read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.VerifyMCPToken(ctx, fresh, now); err != nil {
+		t.Fatalf("token made after the change: %v", err)
+	}
+	again := approveMCPTestApp(t, db, client, "default", []string{"mail.read"}, nil, now)
+	if _, err := db.RefreshOAuthGrant(ctx, again.RefreshToken, client.ID, now.Add(time.Minute)); err != nil {
+		t.Fatalf("app approved after the change: %v", err)
 	}
 }

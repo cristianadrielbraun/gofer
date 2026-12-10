@@ -4144,6 +4144,7 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 			break
 		}
 	}
+	data.SignOutEndsAIAccess = h.mcpEnabled()
 	for _, path := range []string{
 		passwordChangePath, securityStepUpPath, securityTOTPStartPath, securityTOTPConfirmPath,
 		securityTOTPDisablePath, securityPasskeyTOTPPath, securityRecoveryStartPath, securityRecoveryCompletePath,

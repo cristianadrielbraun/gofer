@@ -2248,6 +2248,9 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
     grant_id TEXT NOT NULL DEFAULT '',
     -- The mailboxes the token may reach, one key a line; '' for all.
     mailboxes TEXT NOT NULL DEFAULT '',
+    -- The user's auth_version when the token was made: a password change
+    -- or reset raises it and so ends the token, as it ends sessions.
+    auth_version INTEGER NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at DATETIME,
     last_used_at DATETIME,
@@ -2273,7 +2276,8 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
     used_at DATETIME,
     -- The grant the code was traded for, revoked if the code comes again.
     grant_id TEXT NOT NULL DEFAULT '',
-    mailboxes TEXT NOT NULL DEFAULT ''
+    mailboxes TEXT NOT NULL DEFAULT '',
+    auth_version INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
     id TEXT PRIMARY KEY,
@@ -2282,6 +2286,7 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
     scopes TEXT NOT NULL DEFAULT '',
     -- The mailboxes the user let it reach, one key a line; '' for all.
     mailboxes TEXT NOT NULL DEFAULT '',
+    auth_version INTEGER NOT NULL,
     refresh_hash TEXT NOT NULL UNIQUE,
     refresh_expires_at DATETIME NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

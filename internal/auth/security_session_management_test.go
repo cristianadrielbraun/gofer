@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 func securitySessionActionReferenceFor(t *testing.T, list *SecuritySessionList, sessionID string) string {
@@ -386,5 +388,73 @@ func TestRevokeSecuritySessionRollsBackWhenAuditEventFails(t *testing.T) {
 	}
 	if revokedAt.Valid || events != 0 {
 		t.Fatalf("audit rollback state = revokedAt:%#v events:%d", revokedAt, events)
+	}
+}
+
+// Signing out other sessions also revokes the user's AI apps and access
+// tokens, even when no other browser was signed in, and leaves other
+// people's alone.
+func TestRevokeOtherSecuritySessionsEndsMCPAccess(t *testing.T) {
+	now := time.Date(2026, time.August, 19, 13, 0, 0, 0, time.UTC)
+	manager := newDeterministicManager(t, &fixedClock{now: now}, &deterministicTokenGenerator{
+		ids:    []string{"current-session", "revocation-event"},
+		tokens: []string{"current-token"},
+	})
+	insertActiveUser(t, manager, "person", false, now)
+	insertActiveUser(t, manager, "other-person", false, now)
+	current, err := manager.CreateAuthenticatedSession(
+		t.Context(), "person", "Current Browser", AuthenticationMethodPassword, AssuranceLevelSingleFactor,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if steppedUp, err := manager.RecordSessionStepUp(
+		t.Context(), current.UserID, current.ID, AuthenticationMethodPassword,
+	); err != nil || !steppedUp {
+		t.Fatalf("RecordSessionStepUp() = %t, %v", steppedUp, err)
+	}
+	ctx := t.Context()
+	_, personal, err := manager.db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "person", Name: "Laptop", Scopes: []string{"mail.read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, foreign, err := manager.db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "other-person", Name: "Desktop", Scopes: []string{"mail.read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := manager.db.RegisterOAuthClient(ctx, "Notes app", []string{"https://notes.example.com/callback"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	codeSecret, err := manager.db.CreateOAuthCode(ctx, storage.OAuthCode{ClientID: client.ID, UserID: "person", RedirectURI: client.RedirectURIs[0], Scopes: []string{"mail.read"}, CodeChallenge: "challenge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := manager.db.ConsumeOAuthCode(ctx, codeSecret, client.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := manager.db.CreateOAuthGrantFromCode(ctx, client, code, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := manager.RevokeOtherSecuritySessions(ctx, current.Token, "Security Browser")
+	if err != nil || result == nil || result.RevokedSessions != 0 || result.RevokedAIAccess != 2 {
+		t.Fatalf("RevokeOtherSecuritySessions() = %#v, %v", result, err)
+	}
+	for name, secret := range map[string]string{"token": personal, "app token": app.AccessToken} {
+		if _, err := manager.db.VerifyMCPToken(ctx, secret, now); !errors.Is(err, storage.ErrMCPTokenInvalid) {
+			t.Fatalf("%s after signing out others: %v, want ErrMCPTokenInvalid", name, err)
+		}
+	}
+	if _, err := manager.db.RefreshOAuthGrant(ctx, app.RefreshToken, client.ID, now); !errors.Is(err, storage.ErrOAuthInvalidGrant) {
+		t.Fatalf("app refresh after signing out others: %v, want ErrOAuthInvalidGrant", err)
+	}
+	if _, err := manager.db.VerifyMCPToken(ctx, foreign, now); err != nil {
+		t.Fatalf("another person's token: %v", err)
+	}
+	if found, err := manager.GetSessionByToken(ctx, current.Token); err != nil || found == nil {
+		t.Fatalf("current session = %#v, %v", found, err)
 	}
 }

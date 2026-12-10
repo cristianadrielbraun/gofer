@@ -5767,6 +5767,7 @@
   "security.sessions.retention": "Sesiunile închise sunt păstrate timp de cel mult 30 de zile. Tokenurile de sesiune și identificatorii interni sunt ascunși. Închiderea unei sesiuni păstrează datele de autentificare.",
   "security.sessions.revoke_others": "Închide toate celelalte sesiuni",
   "security.sessions.revoke_others_confirm": "Toate celelalte sesiuni active vor fi închise. Sesiunea curentă rămâne deschisă.",
+  "security.sessions.revoke_others_confirm_ai": "Toate celelalte sesiuni active vor fi închise, iar aplicațiile AI și tokenurile de acces din Acces AI nu vor mai funcționa. Sesiunea curentă rămâne deschisă.",
   "security.sessions.show_older": "Afișează sesiunile mai vechi",
   "security.sessions.sign_out": "Închide sesiunea",
   "security.sessions.sign_out_confirm": "Închizi sesiunea de pe {client}? Sesiunea curentă rămâne deschisă.",

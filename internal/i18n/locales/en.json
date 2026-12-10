@@ -5779,6 +5779,7 @@
   "security.sessions.retention": "Signed-out sessions are retained for up to 30 days. Session tokens and internal identifiers are never shown. Signing out another session does not change its credentials.",
   "security.sessions.revoke_others": "Sign out all other sessions",
   "security.sessions.revoke_others_confirm": "Every other active session will be signed out. Your current session will remain signed in.",
+  "security.sessions.revoke_others_confirm_ai": "Every other active session will be signed out, and the AI apps and access tokens in AI access will stop working. Your current session will remain signed in.",
   "security.sessions.show_older": "Show older",
   "security.sessions.sign_out": "Sign out",
   "security.sessions.sign_out_confirm": "Sign out the session on {client}? Your current session will remain signed in.",

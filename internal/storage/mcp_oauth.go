@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -72,6 +73,9 @@ type OAuthCode struct {
 	Resource      string
 	// Mailboxes the user let the client reach; none for all.
 	Mailboxes []string
+	// AuthVersion is the user's auth_version when they approved the
+	// client; the grant keeps it, so a password change in between ends it.
+	AuthVersion int64
 	// secret is the code's text once it was consumed.
 	secret string
 }
@@ -83,12 +87,18 @@ func (db *DB) CreateOAuthCode(ctx context.Context, code OAuthCode) (string, erro
 		return "", err
 	}
 	secret = "gofer_code_" + strings.TrimPrefix(secret, MCPTokenPrefix)
-	_, err = db.Write().ExecContext(ctx, `
-		INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, redirect_uri, scopes, code_challenge, resource, expires_at, mailboxes)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		HashMCPToken(secret), code.ClientID, code.UserID, code.RedirectURI, strings.Join(code.Scopes, " "), code.CodeChallenge, code.Resource,
-		time.Now().UTC().Add(OAuthCodeLifetime), joinMailboxKeys(code.Mailboxes))
-	return secret, err
+	result, err := db.Write().ExecContext(ctx, `
+		INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, redirect_uri, scopes, code_challenge, resource, expires_at, mailboxes, auth_version)
+		SELECT ?, ?, id, ?, ?, ?, ?, ?, ?, auth_version FROM users WHERE id = ?`,
+		HashMCPToken(secret), code.ClientID, code.RedirectURI, strings.Join(code.Scopes, " "), code.CodeChallenge, code.Resource,
+		time.Now().UTC().Add(OAuthCodeLifetime), joinMailboxKeys(code.Mailboxes), code.UserID)
+	if err != nil {
+		return "", err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return "", fmt.Errorf("save OAuth code: unknown user %q", code.UserID)
+	}
+	return secret, nil
 }
 
 // ConsumeOAuthCode uses up a code presented by clientID. A code used twice
@@ -104,9 +114,9 @@ func (db *DB) ConsumeOAuthCode(ctx context.Context, secret, clientID string, at 
 	var expires time.Time
 	var used sql.NullTime
 	err = tx.QueryRowContext(ctx, `
-		SELECT client_id, user_id, redirect_uri, scopes, code_challenge, resource, expires_at, used_at, grant_id, mailboxes
+		SELECT client_id, user_id, redirect_uri, scopes, code_challenge, resource, expires_at, used_at, grant_id, mailboxes, auth_version
 		FROM mcp_oauth_codes WHERE code_hash = ?`, HashMCPToken(secret)).
-		Scan(&code.ClientID, &code.UserID, &code.RedirectURI, &scopes, &code.CodeChallenge, &code.Resource, &expires, &used, &grantID, &mailboxes)
+		Scan(&code.ClientID, &code.UserID, &code.RedirectURI, &scopes, &code.CodeChallenge, &code.Resource, &expires, &used, &grantID, &mailboxes, &code.AuthVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return OAuthCode{}, ErrOAuthInvalidGrant
 	}
@@ -144,16 +154,16 @@ type OAuthTokens struct {
 	GrantID      string
 }
 
-func (db *DB) issueOAuthAccess(ctx context.Context, grantID, clientID, clientName, userID string, scopes, mailboxes []string, at time.Time) (string, error) {
+func (db *DB) issueOAuthAccess(ctx context.Context, grantID, clientID, clientName, userID string, scopes, mailboxes []string, authVersion int64, at time.Time) (string, error) {
 	expires := at.UTC().Add(OAuthAccessLifetime)
-	_, secret, err := db.CreateMCPToken(ctx, MCPTokenInput{UserID: userID, Name: clientName, Scopes: scopes, Mailboxes: mailboxes, Kind: "oauth", ClientID: clientID, GrantID: grantID, ExpiresAt: &expires})
+	_, secret, err := db.CreateMCPToken(ctx, MCPTokenInput{UserID: userID, Name: clientName, Scopes: scopes, Mailboxes: mailboxes, Kind: "oauth", ClientID: clientID, GrantID: grantID, AuthVersion: authVersion, ExpiresAt: &expires})
 	return secret, err
 }
 
 // CreateOAuthGrantFromCode records the grant a consumed code is traded for,
 // and remembers it on the code, so that the code coming again revokes it.
 func (db *DB) CreateOAuthGrantFromCode(ctx context.Context, client OAuthClient, code OAuthCode, at time.Time) (OAuthTokens, error) {
-	tokens, err := db.CreateOAuthGrant(ctx, client, code.UserID, code.Scopes, code.Mailboxes, at)
+	tokens, err := db.createOAuthGrant(ctx, client, code.UserID, code.Scopes, code.Mailboxes, code.AuthVersion, at)
 	if err != nil {
 		return tokens, err
 	}
@@ -163,8 +173,9 @@ func (db *DB) CreateOAuthGrantFromCode(ctx context.Context, client OAuthClient, 
 	return tokens, nil
 }
 
-// CreateOAuthGrant records a user's approval and issues its first tokens.
-func (db *DB) CreateOAuthGrant(ctx context.Context, client OAuthClient, userID string, scopes, mailboxes []string, at time.Time) (OAuthTokens, error) {
+// createOAuthGrant records a user's approval, given under authVersion, and
+// issues its first tokens.
+func (db *DB) createOAuthGrant(ctx context.Context, client OAuthClient, userID string, scopes, mailboxes []string, authVersion int64, at time.Time) (OAuthTokens, error) {
 	refresh, err := NewMCPTokenSecret()
 	if err != nil {
 		return OAuthTokens{}, err
@@ -172,12 +183,12 @@ func (db *DB) CreateOAuthGrant(ctx context.Context, client OAuthClient, userID s
 	refresh = "gofer_refresh_" + strings.TrimPrefix(refresh, MCPTokenPrefix)
 	grantID := uuid.NewString()
 	if _, err := db.Write().ExecContext(ctx, `
-		INSERT INTO mcp_oauth_grants (id, client_id, user_id, scopes, mailboxes, refresh_hash, refresh_expires_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		grantID, client.ID, userID, strings.Join(scopes, " "), joinMailboxKeys(mailboxes), HashMCPToken(refresh), at.UTC().Add(OAuthRefreshLifetime), at.UTC()); err != nil {
+		INSERT INTO mcp_oauth_grants (id, client_id, user_id, scopes, mailboxes, auth_version, refresh_hash, refresh_expires_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		grantID, client.ID, userID, strings.Join(scopes, " "), joinMailboxKeys(mailboxes), authVersion, HashMCPToken(refresh), at.UTC().Add(OAuthRefreshLifetime), at.UTC()); err != nil {
 		return OAuthTokens{}, err
 	}
-	access, err := db.issueOAuthAccess(ctx, grantID, client.ID, client.Name, userID, scopes, mailboxes, at)
+	access, err := db.issueOAuthAccess(ctx, grantID, client.ID, client.Name, userID, scopes, mailboxes, authVersion, at)
 	if err != nil {
 		return OAuthTokens{}, err
 	}
@@ -185,21 +196,25 @@ func (db *DB) CreateOAuthGrant(ctx context.Context, client OAuthClient, userID s
 }
 
 // RefreshOAuthGrant trades a refresh token for a new access token and a new
-// refresh token; the old refresh token stops working.
+// refresh token; the old refresh token stops working. A grant given before
+// the user's password was last changed or reset is ErrOAuthInvalidGrant.
 func (db *DB) RefreshOAuthGrant(ctx context.Context, refresh, clientID string, at time.Time) (OAuthTokens, error) {
 	var grantID, userID, scopes, mailboxes string
+	var authVersion int64
+	var signedOut bool
 	var expires time.Time
 	var revoked sql.NullTime
 	err := db.Read().QueryRowContext(ctx, `
-		SELECT id, user_id, scopes, mailboxes, refresh_expires_at, revoked_at FROM mcp_oauth_grants
-		WHERE refresh_hash = ? AND client_id = ?`, HashMCPToken(refresh), clientID).Scan(&grantID, &userID, &scopes, &mailboxes, &expires, &revoked)
+		SELECT g.id, g.user_id, g.scopes, g.mailboxes, g.auth_version, g.auth_version != u.auth_version, g.refresh_expires_at, g.revoked_at
+		FROM mcp_oauth_grants g JOIN users u ON u.id = g.user_id
+		WHERE g.refresh_hash = ? AND g.client_id = ?`, HashMCPToken(refresh), clientID).Scan(&grantID, &userID, &scopes, &mailboxes, &authVersion, &signedOut, &expires, &revoked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return OAuthTokens{}, ErrOAuthInvalidGrant
 	}
 	if err != nil {
 		return OAuthTokens{}, err
 	}
-	if revoked.Valid || !at.Before(expires) {
+	if revoked.Valid || signedOut || !at.Before(expires) {
 		return OAuthTokens{}, ErrOAuthInvalidGrant
 	}
 	client, err := db.GetOAuthClient(ctx, clientID)
@@ -222,7 +237,7 @@ func (db *DB) RefreshOAuthGrant(ctx context.Context, refresh, clientID string, a
 		return OAuthTokens{}, ErrOAuthInvalidGrant
 	}
 	list := strings.Fields(scopes)
-	access, err := db.issueOAuthAccess(ctx, grantID, client.ID, client.Name, userID, list, splitMailboxKeys(mailboxes), at)
+	access, err := db.issueOAuthAccess(ctx, grantID, client.ID, client.Name, userID, list, splitMailboxKeys(mailboxes), authVersion, at)
 	if err != nil {
 		return OAuthTokens{}, err
 	}
@@ -267,13 +282,15 @@ type OAuthGrant struct {
 	LastUsedAt *time.Time
 }
 
-// ListOAuthGrants returns the user's apps still let in, newest first.
+// ListOAuthGrants returns the user's apps still let in, newest first:
+// not those revoked, expired, or given before the user's password was last
+// changed or reset.
 func (db *DB) ListOAuthGrants(ctx context.Context, userID string) ([]OAuthGrant, error) {
 	rows, err := db.Read().QueryContext(ctx, `
 		SELECT g.id, c.name, g.scopes, g.mailboxes, g.created_at,
 		       (SELECT MAX(t.last_used_at) FROM mcp_tokens t WHERE t.grant_id = g.id)
-		FROM mcp_oauth_grants g JOIN mcp_oauth_clients c ON c.id = g.client_id
-		WHERE g.user_id = ? AND g.revoked_at IS NULL AND g.refresh_expires_at > ?
+		FROM mcp_oauth_grants g JOIN mcp_oauth_clients c ON c.id = g.client_id JOIN users u ON u.id = g.user_id
+		WHERE g.user_id = ? AND g.revoked_at IS NULL AND g.refresh_expires_at > ? AND g.auth_version = u.auth_version
 		ORDER BY g.created_at DESC`, userID, time.Now().UTC())
 	if err != nil {
 		return nil, err

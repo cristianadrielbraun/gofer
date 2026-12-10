@@ -50,7 +50,7 @@ func (h *Handler) mcpSettingsData(r *http.Request) (views.MCPSettingsData, error
 		data.Tokens = append(data.Tokens, views.MCPTokenRow{
 			ID: t.ID, Name: t.Name, Scopes: t.Scopes, Mailboxes: h.mcpMailboxLabels(r.Context(), userID, t.Mailboxes), Kind: t.Kind,
 			CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt,
-			Revoked: t.RevokedAt != nil, Expired: t.RevokedAt == nil && !t.Active(now),
+			Revoked: t.RevokedAt != nil || t.SignedOut, Expired: t.RevokedAt == nil && !t.SignedOut && !t.Active(now),
 		})
 	}
 	grants, err := h.db.ListOAuthGrants(r.Context(), h.userID(r.Context()))

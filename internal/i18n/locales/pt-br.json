@@ -5779,6 +5779,7 @@
   "security.sessions.retention": "As sessões encerradas ficam guardadas por até 30 dias. Tokens de sessão e identificadores internos nunca são exibidos. Encerrar outra sessão não altera as credenciais dela.",
   "security.sessions.revoke_others": "Sair de todas as outras sessões",
   "security.sessions.revoke_others_confirm": "Todas as outras sessões ativas serão encerradas. Sua sessão atual continua conectada.",
+  "security.sessions.revoke_others_confirm_ai": "Todas as outras sessões ativas serão encerradas, e os apps de IA e os tokens de acesso do Acesso de IA deixarão de funcionar. Sua sessão atual continua conectada.",
   "security.sessions.show_older": "Mostrar mais antigas",
   "security.sessions.sign_out": "Sair",
   "security.sessions.sign_out_confirm": "Encerrar a sessão em {client}? Sua sessão atual continua conectada.",
