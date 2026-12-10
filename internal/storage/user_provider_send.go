@@ -94,7 +94,7 @@ func (db *DB) CompleteUserProviderSentCache(ctx context.Context, send OutgoingSe
 	}
 	var messageID int64
 	if err := tx.QueryRowContext(ctx, `SELECT m.id FROM messages m JOIN message_folder_state s ON s.message_id=m.id JOIN folders f ON f.id=s.folder_id
-		WHERE m.account_id=? AND m.internet_message_id=? AND f.id=? AND f.account_id=m.account_id AND f.role='sent' AND s.is_deleted=0`, send.AccountID, internetID, folder).Scan(&messageID); err != nil {
+		WHERE m.account_id=? AND m.internet_message_id=? AND f.id=? AND f.account_id=m.account_id AND `+effectiveFolderRoleSQL("f")+`='sent' AND s.is_deleted=0`, send.AccountID, internetID, folder).Scan(&messageID); err != nil {
 		return err
 	}
 	if providerID != "" {

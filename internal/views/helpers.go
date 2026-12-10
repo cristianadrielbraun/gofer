@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
+	"io"
 	"math/rand"
 	"net/url"
 	"sort"
@@ -104,14 +106,31 @@ func mailFolderIDIsSpam(folderID string, accounts []models.Account) bool {
 	if strings.TrimSpace(folderID) == "spam" {
 		return true
 	}
-	for _, account := range accounts {
-		for _, folder := range account.Folders {
-			if folder.ID == folderID && mailRoleIsSpam(folder.Role) {
-				return true
+	folder, ok := mailFolderByID(accounts, folderID)
+	return ok && (mailRoleIsSpam(folder.Role) || (folder.SharedMailbox != "" && mailRoleIsSpam(folder.SharedRole)))
+}
+
+// mailFolderByID finds an account's folder by id, at any depth, as a shared
+// mailbox's folders sit inside the folder that holds them.
+func mailFolderByID(accounts []models.Account, folderID string) (models.Folder, bool) {
+	var find func([]models.Folder) (models.Folder, bool)
+	find = func(folders []models.Folder) (models.Folder, bool) {
+		for _, folder := range folders {
+			if folder.ID == folderID {
+				return folder, true
+			}
+			if found, ok := find(folder.Children); ok {
+				return found, true
 			}
 		}
+		return models.Folder{}, false
 	}
-	return false
+	for _, account := range accounts {
+		if folder, ok := find(account.Folders); ok {
+			return folder, true
+		}
+	}
+	return models.Folder{}, false
 }
 
 func mailEmailIsSpam(email *models.Email) bool {
@@ -224,14 +243,8 @@ func mailFolderIDIsTrash(folderID string, accounts []models.Account) bool {
 	if strings.TrimSpace(folderID) == "trash" {
 		return true
 	}
-	for _, account := range accounts {
-		for _, folder := range account.Folders {
-			if folder.ID == folderID && mailRoleIsTrash(folder.Role) {
-				return true
-			}
-		}
-	}
-	return false
+	folder, ok := mailFolderByID(accounts, folderID)
+	return ok && (mailRoleIsTrash(folder.Role) || (folder.SharedMailbox != "" && mailRoleIsTrash(folder.SharedRole)))
 }
 
 func mailEmailIsTrash(email *models.Email) bool {
@@ -988,6 +1001,75 @@ func mailListAccountDisplay(accounts []models.Account, accountID string) string 
 		return account.ID
 	}
 	return accountID
+}
+
+// mailListSharedMailboxKey holds, in a list's render context, the shared
+// mailbox of each shared folder, so each card looks its folder up instead of
+// walking every folder of the account.
+type mailListSharedMailboxKey struct{}
+
+// mailListSharedFolder is a shared folder's mailbox, by address and by name.
+type mailListSharedFolder struct{ address, name string }
+
+// mailListSharedMailboxes renders its children with the shared mailbox of
+// each of the accounts' shared folders at hand, for mailListSharedMailbox.
+func mailListSharedMailboxes(accounts []models.Account) templ.Component {
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		children := templ.GetChildren(ctx)
+		ctx = templ.ClearChildren(ctx)
+		index := map[string]map[string]mailListSharedFolder{}
+		var add func(accountID string, folders []models.Folder)
+		add = func(accountID string, folders []models.Folder) {
+			for _, folder := range folders {
+				if folder.SharedMailbox != "" {
+					if index[accountID] == nil {
+						index[accountID] = map[string]mailListSharedFolder{}
+					}
+					index[accountID][folder.ID] = mailListSharedFolder{folder.SharedMailbox, sharedmailbox.MailboxName(folder.SharedMailbox, folder.SharedMailboxName, "")}
+				}
+				add(accountID, folder.Children)
+			}
+		}
+		for _, account := range accounts {
+			add(account.ID, account.Folders)
+		}
+		return children.Render(context.WithValue(ctx, mailListSharedMailboxKey{}, index), w)
+	})
+}
+
+// mailListSharedMailbox gives the shared mailbox an email's folder is in,
+// by address and by name, "" for one of the account's own folders. Inside
+// mailListSharedMailboxes it looks the folder up; a card rendered on its own
+// walks the account's folders.
+func mailListSharedMailbox(ctx context.Context, accounts []models.Account, email models.Email) (string, string) {
+	if email.FolderID == "" {
+		return "", ""
+	}
+	if index, ok := ctx.Value(mailListSharedMailboxKey{}).(map[string]map[string]mailListSharedFolder); ok {
+		folder := index[email.AccountID][email.FolderID]
+		return folder.address, folder.name
+	}
+	var find func(folders []models.Folder) (string, string)
+	find = func(folders []models.Folder) (string, string) {
+		for _, folder := range folders {
+			if folder.ID == email.FolderID {
+				if folder.SharedMailbox == "" {
+					return "", ""
+				}
+				return folder.SharedMailbox, sharedmailbox.MailboxName(folder.SharedMailbox, folder.SharedMailboxName, "")
+			}
+			if address, name := find(folder.Children); address != "" {
+				return address, name
+			}
+		}
+		return "", ""
+	}
+	for _, account := range accounts {
+		if account.ID == email.AccountID {
+			return find(account.Folders)
+		}
+	}
+	return "", ""
 }
 
 func contactAvatarListFallback(isRead bool) string {

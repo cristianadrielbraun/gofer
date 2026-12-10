@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mail/imap"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -508,6 +509,18 @@ func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope, o
 					}
 				})
 			}
+			watcher.WithSharedMailboxesOff(func(ctx context.Context) map[string]bool {
+				var off map[string]bool
+				err := scope.accounts.WithAccountForUser(ctx, scope.owner, scope.id, func(_ *config.AccountStore, db *storage.DB) error {
+					var err error
+					off, err = db.DisabledSharedMailboxes(ctx, scope.id)
+					return err
+				})
+				if err != nil {
+					log.Printf("shared mailboxes %s: read which are turned off: %v", scope.id, err)
+				}
+				return off
+			})
 			w.watcher = watcher
 		} else {
 			password := scope.password

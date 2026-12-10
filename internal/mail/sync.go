@@ -783,6 +783,12 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 			if change := o.jmapContactsChange; change != nil {
 				watcher.WithContacts(func() { change(watcherCtx, accountID) })
 			}
+			// A failure to read them wakes the sync, which then leaves them
+			// all alone.
+			watcher.WithSharedMailboxesOff(func(ctx context.Context) map[string]bool {
+				off, _ := o.disabledSharedMailboxes(ctx, accountID)
+				return off
+			})
 			watchers = append(watchers, watcher)
 			folderIDs[folderID] = true
 			continue
@@ -2484,6 +2490,11 @@ func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, in
 		}
 	}
 
+	o.applySharedMailboxDiscovery(ctx, accountID, folders, client.SharedMailboxesComplete())
+	// Once the folders are synced, whatever the outcome, the server is asked
+	// about shared mailbox addresses it wasn't asked about yet.
+	defer o.checkPendingSharedSenders(ctx, accountID, cfg, password)
+
 	folderInfos, err := o.imapRepository().GetFoldersForAccount(ctx, accountID)
 	if err != nil {
 		return err
@@ -2497,9 +2508,11 @@ func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, in
 	}
 	idleRemoteNames := idleRemoteNamesFromFolders(folderInfos, idleFolderIDs)
 
+	// Shared mailboxes the user turned off are not synced.
+	sharedOff, sharedKnown := o.disabledSharedMailboxes(ctx, accountID)
 	var syncFolders []imap.FolderInfo
 	for _, f := range folders {
-		if f.Selectable {
+		if f.Selectable && sharedMailboxSynced(sharedOff, sharedKnown, f.SharedMailbox) {
 			syncFolders = append(syncFolders, f)
 		}
 	}
@@ -2783,6 +2796,30 @@ func (o *SyncOrchestrator) reconcileAndRefresh(ctx context.Context, client *imap
 // which was never created as a folder of its own. Without it the child has
 // nowhere to go and shows at the top under its full name. Each missing
 // parent comes just before its first child, as a folder that holds no mail.
+// synthesizedIMAPParent is the folder a listing left out above child. Above a
+// folder in a shared mailbox it is that mailbox's own folder, the folder that
+// holds the shared mailboxes, or a folder inside the mailbox.
+func synthesizedIMAPParent(child imap.FolderInfo, parent string) imap.FolderInfo {
+	folder := imap.FolderInfo{Name: parent, Delimiter: child.Delimiter, Role: "custom"}
+	if child.SharedMailbox == "" {
+		if child.SharedRole == imap.SharedRoleNamespace {
+			folder.SharedRole = imap.SharedRoleNamespace
+		}
+		return folder
+	}
+	lower := strings.ToLower(parent)
+	sep := string(child.Delimiter)
+	switch {
+	case strings.HasSuffix(lower, sep+child.SharedMailbox):
+		folder.SharedMailbox, folder.SharedRole = child.SharedMailbox, imap.SharedRoleRoot
+	case strings.Contains(lower, sep+child.SharedMailbox+sep):
+		folder.SharedMailbox, folder.SharedRole = child.SharedMailbox, "custom"
+	default:
+		folder.SharedRole = imap.SharedRoleNamespace
+	}
+	return folder
+}
+
 func imapFoldersWithParents(folders []imap.FolderInfo) []imap.FolderInfo {
 	known := make(map[string]bool, len(folders))
 	for _, f := range folders {
@@ -2803,7 +2840,7 @@ func imapFoldersWithParents(folders []imap.FolderInfo) []imap.FolderInfo {
 					break
 				}
 				known[parent] = true
-				missing = append(missing, imap.FolderInfo{Name: parent, Delimiter: f.Delimiter, Role: "custom"})
+				missing = append(missing, synthesizedIMAPParent(f, parent))
 			}
 			for i := len(missing) - 1; i >= 0; i-- {
 				out = append(out, missing[i])
@@ -2822,11 +2859,13 @@ func imapFolderInputs(accountID string, folders []imap.FolderInfo, choices, exis
 	folderInputs := make([]storage.UpsertFolderInput, 0, len(folders))
 	sortOrder := map[string]int{"inbox": 0, "starred": 1, "sent": 2, "drafts": 3, "archive": 4, "junk": 5, "trash": 6}
 	knownFolders := make(map[string]bool, len(folders))
-	chosenRoles := map[string]bool{}
+	// Roles are chosen per set of folders: the account's own, and each
+	// shared mailbox's, keyed by the mailbox and the role.
+	chosenRoles := map[[2]string]bool{}
 	for _, f := range folders {
 		knownFolders[f.Name] = true
-		if role, ok := choices[f.Name]; ok {
-			chosenRoles[role] = true
+		if role, ok := choices[f.Name]; ok && imapRoleChoosable(f) {
+			chosenRoles[[2]string{f.SharedMailbox, role}] = true
 		}
 	}
 	takenIDs := make(map[string]bool, len(existingIDs))
@@ -2849,16 +2888,39 @@ func imapFolderInputs(accountID string, folders []imap.FolderInfo, choices, exis
 			return nil, fmt.Errorf("IMAP folder has no stable remote identity (name=%q)", f.Name)
 		}
 		role := f.Role
-		if choice, ok := choices[f.Name]; ok {
+		if f.SharedRole != "" {
+			// A shared mailbox's folders never stand for the account's own
+			// Inbox, Sent or Trash (imap/shared.go). A role chosen for one is
+			// its role inside its mailbox, in place of the one found there.
+			role = "custom"
+			if choice, ok := choices[f.Name]; ok && imapRoleChoosable(f) {
+				f.SharedRole = choice
+			} else if imapRoleChoosable(f) && chosenRoles[[2]string{f.SharedMailbox, f.SharedRole}] {
+				f.SharedRole = "custom"
+			}
+		} else if choice, ok := choices[f.Name]; ok {
 			role = choice
-		} else if chosenRoles[role] {
+		} else if chosenRoles[[2]string{"", role}] {
 			role = "custom"
 		}
 		order, ok := sortOrder[role]
 		if !ok {
 			order = 100 + i
 		}
+		if f.SharedRole != "" {
+			// After the account's own folders, each shared mailbox's special
+			// folders first.
+			if roleOrder, special := sortOrder[f.SharedRole]; special {
+				order = 10000 + roleOrder
+			} else {
+				order = 10100 + i
+			}
+		}
 
+		iconRole := role
+		if f.SharedRole != "" {
+			iconRole = f.SharedRole
+		}
 		parentID := ""
 		name := displayName(f.Name, role)
 		// Special folders stay at the top even when the server keeps them
@@ -2886,14 +2948,28 @@ func imapFolderInputs(accountID string, folders []imap.FolderInfo, choices, exis
 			ParentID:          parentID,
 			RemoteID:          f.Name,
 			Name:              name,
-			Icon:              imap.RoleIcon(role),
+			Icon:              imap.RoleIcon(iconRole),
 			Role:              role,
 			Selectable:        f.Selectable,
 			SortOrder:         order,
 			MailboxAttributes: attributes,
+			SharedMailbox:     f.SharedMailbox,
+			SharedRole:        f.SharedRole,
 		})
 	}
 	return folderInputs, nil
+}
+
+// imapRoleChoosable reports whether a role chosen by hand applies to f: any
+// of the account's own folders, and a shared mailbox's folders other than its
+// inbox and the folders that only hold others, as the folder roles dialog
+// offers them.
+func imapRoleChoosable(f imap.FolderInfo) bool {
+	switch f.SharedRole {
+	case "inbox", imap.SharedRoleRoot, imap.SharedRoleNamespace:
+		return false
+	}
+	return true
 }
 
 func containsDelimiter(name string, delim rune) bool {

@@ -50,6 +50,13 @@ type deliveryError struct {
 func (e *deliveryError) Error() string { return e.err.Error() }
 func (e *deliveryError) Unwrap() error { return e.err }
 
+// mailFromError is the server's answer to MAIL FROM, so a refused sender is
+// told apart from a later refusal whose reply happens to name MAIL FROM.
+type mailFromError struct{ err error }
+
+func (e *mailFromError) Error() string { return "mail from: " + e.err.Error() }
+func (e *mailFromError) Unwrap() error { return e.err }
+
 func markDeliveryError(err error, retryable bool) error {
 	if err == nil {
 		return nil
@@ -353,7 +360,7 @@ func (c *Client) SendRaw(ctx context.Context, from string, recipients []string, 
 		UTF8: requiresSMTPUTF8,
 	}
 	if err := c.client.Mail(from, mailOptions); err != nil {
-		mailErr := fmt.Errorf("mail from: %w", contextError(sendCtx, err))
+		mailErr := error(&mailFromError{err: contextError(sendCtx, err)})
 		if requiresSMTPUTF8 && strings.Contains(strings.ToLower(mailErr.Error()), "server does not support smtputf8") {
 			return models.SendFailed, markDeliveryError(fmt.Errorf("SMTPUTF8 is required for %s, but the server does not advertise SMTPUTF8", smtpUTF8RequirementDescription(from, recipients)), false)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"log"
 	"net/http"
@@ -112,18 +113,24 @@ func (s *Service) handleNewMail(ctx context.Context, event mail.Event) {
 			if event.AdminOnly || (event.UserID != "" && event.UserID != owner) {
 				return storage.ErrAccountRoute
 			}
-			var role string
-			if err := db.Read().QueryRowContext(ctx, `SELECT role FROM folders WHERE id = ? AND account_id = ?`, event.FolderID, event.AccountID).Scan(&role); err != nil {
+			suppressed, err := folderSuppressesNotification(ctx, db, event.AccountID, event.FolderID)
+			if err != nil {
 				return err
 			}
-			if roleSuppressesNotification(role) {
+			if suppressed {
 				return storage.ErrAccountRoute
 			}
 			userID, settings = owner, db.GetUISettings(ctx, owner)
 			return nil
 		})
 	} else {
-		userID, err = s.db.GetAccountUserID(ctx, event.AccountID)
+		var suppressed bool
+		if suppressed, err = folderSuppressesNotification(ctx, s.db, event.AccountID, event.FolderID); err == nil && suppressed {
+			return
+		}
+		if err == nil {
+			userID, err = s.db.GetAccountUserID(ctx, event.AccountID)
+		}
 		if err == nil {
 			settings = s.db.GetUISettings(ctx, userID)
 		}
@@ -334,6 +341,17 @@ func (s *Service) withOwner(ctx context.Context, userID, accountID string, fn fu
 		return s.userStorage.WithUser(ctx, userID, fn)
 	}
 	return s.userStorage.WithAccountForUser(ctx, userID, accountID, fn)
+}
+
+// folderSuppressesNotification reports whether new mail in the folder is
+// kept quiet for its role: its own, or for a shared mailbox's folder, its
+// role in that mailbox, so a shared Junk is as quiet as the account's own.
+func folderSuppressesNotification(ctx context.Context, db *storage.DB, accountID, folderID string) (bool, error) {
+	var role, sharedRole string
+	if err := db.Read().QueryRowContext(ctx, `SELECT role, shared_role FROM folders WHERE id = ? AND account_id = ?`, folderID, accountID).Scan(&role, &sharedRole); err != nil {
+		return false, fmt.Errorf("read the folder's role: %w", err)
+	}
+	return roleSuppressesNotification(role) || roleSuppressesNotification(sharedRole), nil
 }
 
 func roleSuppressesNotification(role string) bool {

@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -399,4 +400,43 @@ func TestJMAPPushWatcherReportsContactChanges(t *testing.T) {
 		}
 		watcher.Close()
 	}
+}
+
+// A change in a shared mailbox wakes the sync while the mailbox is on, and
+// not once the user turns it off, since the sync would skip it; turned on
+// again, it wakes the sync at once, without a new connection.
+func TestJMAPPushWatcherSkipsTurnedOffSharedMailboxes(t *testing.T) {
+	server := newFakeJMAPServer(t)
+	server.pushes = make(chan string, 8)
+	server.sharedAccount = "support@example.test"
+	cfg := &models.AccountConfig{AccountID: "acc-push", Provider: "jmap", JMAPSessionURL: server.URL + "/.well-known/jmap",
+		Username: "robin@example.test", JMAPAllowPlaintext: true, JMAPAllowPrivate: true}
+	var mu sync.Mutex
+	off := map[string]bool{"support@example.test": true}
+	record := newPushRecorder()
+	watcher := NewJMAPPushWatcher(cfg, "secret", record.notify, record.status).WithSharedMailboxesOff(func(context.Context) map[string]bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return maps.Clone(off)
+	})
+	go watcher.Run(t.Context())
+	defer watcher.Close()
+	record.waitFor(t, "the push connection", func(r *pushRecorder) bool { return len(r.statuses) > 0 && r.statuses[0].Healthy })
+
+	server.pushes <- `{"@type":"StateChange","changed":{"a2":{"Email":"x"}}}`
+	server.pushes <- `{"@type":"StateChange","changed":{"a1":{"Email":"y"}}}`
+	record.waitFor(t, "the own mail push", func(r *pushRecorder) bool { return r.notified == 1 })
+	time.Sleep(100 * time.Millisecond)
+	record.mu.Lock()
+	notified := record.notified
+	record.mu.Unlock()
+	if notified != 1 {
+		t.Fatalf("notified %d times; the turned-off mailbox's change woke the sync", notified)
+	}
+
+	mu.Lock()
+	off = map[string]bool{}
+	mu.Unlock()
+	server.pushes <- `{"@type":"StateChange","changed":{"a2":{"Mailbox":"z"}}}`
+	record.waitFor(t, "the shared mailbox push", func(r *pushRecorder) bool { return r.notified == 2 })
 }
