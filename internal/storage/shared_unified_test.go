@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	mailmessage "github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"testing"
 	"time"
 
@@ -248,5 +249,35 @@ func TestSearchWithoutSpamAndTrashLeavesOutASharedMailboxs(t *testing.T) {
 		if page.TotalCount != 2 {
 			t.Errorf("%s search without Spam and Trash found %d messages, want the two Inboxes'", scope.Kind, page.TotalCount)
 		}
+	}
+}
+
+// A sent message's local copy can be completed in a shared mailbox's Sent as
+// in the account's own, so its body is kept there too.
+func TestSentBodyIsKeptInASharedMailboxsSent(t *testing.T) {
+	ctx := context.Background()
+	db := newContactsTestDB(t)
+	if _, err := db.Write().ExecContext(ctx, `INSERT INTO accounts (id, user_id, provider, email_address) VALUES ('acc', 'default', 'imap', 'user@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertFolders(ctx, []UpsertFolderInput{
+		{ID: "support_sent", AccountID: "acc", RemoteID: "Other Users/support/Sent", Name: "Sent", Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "sent"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	if err := db.UpsertSyncMessages(ctx, []SyncMessage{{AccountID: "acc", FolderID: "support_sent", MessageID: "<ticket-reply@example.com>", Subject: "Your ticket", FromEmail: "support@example.com", DateSent: at, IsRead: true}}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := db.GetMessageLocalIDByInternetIDInternal(ctx, "acc", "<ticket-reply@example.com>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PublishSentBody(ctx, id, "acc", "<ticket-reply@example.com>", &mailmessage.ParsedMessage{RawPath: "raw/ticket-reply.eml"}, "text/ticket-reply.txt", ""); err != nil {
+		t.Fatalf("keep the body in the shared Sent: %v", err)
+	}
+	var raw string
+	if err := db.Read().QueryRowContext(ctx, `SELECT raw_path FROM messages WHERE id=?`, id).Scan(&raw); err != nil || raw != "raw/ticket-reply.eml" {
+		t.Fatalf("raw path %q, %v", raw, err)
 	}
 }
