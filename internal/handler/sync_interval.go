@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 
@@ -31,6 +33,24 @@ func (h *Handler) applySyncMinimum(ctx context.Context, owner string, settings *
 	}
 	settings.MinSyncIntervalMinutes = minimum
 	settings.SyncIntervalMinutes = max(settings.SyncIntervalMinutes, minimum)
+}
+
+// mcpCheckSyncInterval refuses an AI client's interval as Settings does: one
+// over a day, one shorter than the minimum owner's policies set, or any
+// when the policies can't be read.
+func (h *Handler) mcpCheckSyncInterval(ctx context.Context, owner string, minutes int) error {
+	if minutes > 1440 {
+		return errors.New("sync_interval_minutes is at most 1440")
+	}
+	minimum, err := policy.MinSyncIntervalForUser(ctx, h.mailAllowlistDB(), owner)
+	if err != nil {
+		log.Printf("check the minimum sync interval: %v", err)
+		return errors.New("the sync interval can't be changed right now: the shortest interval allowed couldn't be read")
+	}
+	if minutes < minimum {
+		return fmt.Errorf("sync_interval_minutes is at least %d: the administrator set that as the shortest interval", minimum)
+	}
+	return nil
 }
 
 // syncIntervalRefused refuses saving an interval shorter than the minimum

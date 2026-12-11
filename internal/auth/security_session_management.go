@@ -18,6 +18,9 @@ var ErrSecuritySessionTargetInvalid = errors.New("security session target is inv
 
 type SecuritySessionRevocationResult struct {
 	RevokedSessions int64
+	// RevokedAIAccess counts the AI apps and access tokens for the MCP
+	// server that signing out other sessions ended.
+	RevokedAIAccess int64
 }
 
 func (m *Manager) securitySessionActionReference(currentSessionID, targetSessionID string) (string, error) {
@@ -137,6 +140,8 @@ func (m *Manager) RevokeSecuritySession(
 
 // RevokeOtherSecuritySessions signs out every other active session on the
 // current auth version while preserving the exact verified current session.
+// The user's AI apps and access tokens for the MCP server are other ways in
+// too, so it revokes them as well.
 func (m *Manager) RevokeOtherSecuritySessions(
 	ctx context.Context, sessionToken, userAgent string,
 ) (*SecuritySessionRevocationResult, error) {
@@ -167,7 +172,10 @@ func (m *Manager) RevokeOtherSecuritySessions(
 		if err != nil {
 			return fmt.Errorf("count revoked other security sessions: %w", err)
 		}
-		if result.RevokedSessions == 0 {
+		if result.RevokedAIAccess, err = revokeMCPAccess(ctx, tx, current.UserID, now); err != nil {
+			return err
+		}
+		if result.RevokedSessions == 0 && result.RevokedAIAccess == 0 {
 			return nil
 		}
 		return recordUserSessionRevocationEvent(
@@ -178,6 +186,32 @@ func (m *Manager) RevokeOtherSecuritySessions(
 		return nil, err
 	}
 	return result, nil
+}
+
+// revokeMCPAccess revokes every AI app (OAuth grant) and access token the
+// user has for the MCP server, and returns how many apps and personal tokens
+// it ended; an app's own short-lived tokens go with it uncounted.
+func revokeMCPAccess(ctx context.Context, tx *sql.Tx, userID string, now time.Time) (int64, error) {
+	grants, err := tx.ExecContext(ctx, `UPDATE mcp_oauth_grants SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, now, userID)
+	if err != nil {
+		return 0, fmt.Errorf("revoke AI apps: %w", err)
+	}
+	personal, err := tx.ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND kind = 'personal' AND revoked_at IS NULL`, now, userID)
+	if err != nil {
+		return 0, fmt.Errorf("revoke AI access tokens: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND kind = 'oauth' AND revoked_at IS NULL`, now, userID); err != nil {
+		return 0, fmt.Errorf("revoke AI app tokens: %w", err)
+	}
+	apps, err := grants.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	tokens, err := personal.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return apps + tokens, nil
 }
 
 func recordUserSessionRevocationEvent(

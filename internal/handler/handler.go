@@ -643,6 +643,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/discover", h.handleDiscoverSharedMailboxes)
 	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/enabled", h.handleSetSharedMailboxEnabled)
 	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/name", h.handleSetSharedMailboxName)
+	h.registerMCPRoutes(mux)
+	h.registerMCPSettingsRoutes(mux)
+	h.registerMCPOAuthRoutes(mux)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/refresh", h.handleRefreshAccountIdentities)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/smtp-test", h.handleTestIdentitySMTP)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/sender-name", h.handleSaveAccountSenderName)
@@ -2388,22 +2391,34 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMes
 	h.db.UpdateMessageThreadHeadersInternal(ctx, msgID, accountID, parsed.InReplyTo, parsed.References, parsed.Subject)
 }
 
-func (h *Handler) ensureBodyFetched(ctx context.Context, msgID int64, accountID string) {
+// ensureBodyFetched downloads and saves a message's body unless it is
+// saved already. The error says why it couldn't be, such as a
+// *message.TooLargeError; callers that show the body another way may
+// ignore it.
+func (h *Handler) ensureBodyFetched(ctx context.Context, msgID int64, accountID string) error {
 	if h.db.IsBodyFetchedInternal(ctx, msgID) {
-		return
+		return nil
 	}
-	h.fetchAndStoreBody(ctx, msgID, accountID)
+	return h.fetchAndStoreBody(ctx, msgID, accountID)
 }
 
-func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID string) {
+// errBodyNotFetched: another download of the same body, which this one
+// waited for, didn't save it.
+var errBodyNotFetched = errors.New("the message body could not be downloaded")
+
+func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID string) error {
 	h.bodyFetchMu.Lock()
 	if done, ok := h.bodyFetches[msgID]; ok {
 		h.bodyFetchMu.Unlock()
 		select {
 		case <-done:
 		case <-ctx.Done():
+			return ctx.Err()
 		}
-		return
+		if !h.db.IsBodyFetchedInternal(ctx, msgID) {
+			return errBodyNotFetched
+		}
+		return nil
 	}
 	done := make(chan struct{})
 	h.bodyFetches[msgID] = done
@@ -2417,13 +2432,17 @@ func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID 
 	}()
 
 	if h.db.IsBodyFetchedInternal(ctx, msgID) {
-		return
+		return nil
 	}
 	parsed, err := h.fetchParsedBody(ctx, msgID, accountID)
-	if err != nil || parsed == nil {
-		return
+	if err != nil {
+		return err
+	}
+	if parsed == nil {
+		return errBodyNotFetched
 	}
 	h.storeParsedBody(ctx, parsed, msgID, accountID)
+	return nil
 }
 
 func (h *Handler) persistParsedBodyAsync(msgID int64, accountID string, parsed *message.ParsedMessage) {
@@ -3991,10 +4010,20 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
 		return
 	}
+	// Verifying here may lead back to the page that sent the user to do it.
+	returnTo := ""
+	if !managementSurface {
+		returnTo = securityVerificationReturnTo(r.FormValue("return_to"))
+	}
+	if access.StepUpFresh && returnTo != "" && r.Method == http.MethodGet {
+		http.Redirect(w, r, returnTo, http.StatusSeeOther)
+		return
+	}
 	if !access.StepUpFresh {
 		data := views.PasswordSecurityVerificationData{
 			HasTOTP:    access.HasTOTP,
 			HasPasskey: access.HasPasskey,
+			ReturnTo:   returnTo,
 			CSRFTokens: map[string]string{},
 		}
 		if access.HasTOTP {
@@ -4141,6 +4170,7 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 			break
 		}
 	}
+	data.SignOutEndsAIAccess = h.mcpEnabled()
 	for _, path := range []string{
 		passwordChangePath, securityStepUpPath, securityTOTPStartPath, securityTOTPConfirmPath,
 		securityTOTPDisablePath, securityPasskeyTOTPPath, securityRecoveryStartPath, securityRecoveryCompletePath,

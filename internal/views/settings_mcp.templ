@@ -1,0 +1,245 @@
+package views
+
+import (
+	"fmt"
+	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/checkbox"
+	"github.com/cristianadrielbraun/gofer/components/copybutton"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/input"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"slices"
+)
+
+// MCPSettingsCard holds Settings > Advanced > AI access, loaded after the
+// page.
+templ MCPSettingsCard() {
+	<div class="settings-card bg-card rounded-lg border p-6 space-y-5" data-mcp-settings>
+		<div>
+			<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.mcp.title") }</h3>
+			<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "settings.mcp.description") }</p>
+		</div>
+		<div hx-get="/api/settings/mcp" hx-trigger="load" hx-swap="outerHTML">
+			<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.loading") }</p>
+		</div>
+	</div>
+}
+
+templ MCPSettingsPanel(data MCPSettingsData) {
+	<div id="mcp-settings-panel" class="space-y-5">
+		if !data.Enabled {
+			<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.unavailable") }</p>
+		} else {
+			<div class="settings-row border-t border-border/60 pt-5 space-y-2">
+				<label for="mcp-endpoint" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.endpoint") }</label>
+				<div class="flex items-center gap-2">
+					<div class="min-w-0 flex-1">
+						@input.Input(input.Props{ID: "mcp-endpoint", Readonly: true, Value: data.Endpoint, Class: "font-mono text-xs"})
+					</div>
+					@copybutton.CopyButton(copybutton.Props{TargetID: "mcp-endpoint", Attrs: templ.Attributes{"aria-label": i18n.T(ctx, "settings.mcp.copy_endpoint")}})
+				</div>
+				<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "settings.mcp.endpoint_description_oauth") }</p>
+			</div>
+			if data.Error != "" {
+				<p class="text-xs text-destructive" role="alert" data-mcp-error>{ data.Error }</p>
+			}
+			<div class="settings-row border-t border-border/60 pt-5 space-y-3" data-mcp-grants>
+				<div class="min-w-0">
+					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.apps") }</h4>
+					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.mcp.apps_description") }</p>
+				</div>
+				if len(data.Grants) == 0 {
+					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.no_apps") }</p>
+				} else {
+					<ul class="divide-y divide-border/60 rounded-md border border-border/60">
+						for _, grant := range data.Grants {
+							<li class="flex items-start gap-3 p-3" data-mcp-grant={ grant.ID }>
+								<div class="min-w-0 flex-1 space-y-0.5">
+									<p class="truncate text-sm font-medium text-foreground">{ grant.ClientName }</p>
+									<p class="text-xs text-muted-foreground" data-mcp-grant-scopes>{ mcpScopeSummary(ctx, grant.Scopes) }</p>
+									<p class="text-xs text-muted-foreground" data-mcp-grant-mailboxes>{ mcpMailboxSummary(ctx, grant.Mailboxes) }</p>
+									<p class="text-xs text-muted-foreground">
+										{ i18n.T(ctx, "settings.mcp.allowed_on", "date", mcpDate(ctx, grant.CreatedAt)) }
+										if grant.LastUsedAt != nil {
+											· { i18n.T(ctx, "settings.mcp.last_used", "date", mcpDate(ctx, *grant.LastUsedAt)) }
+										}
+									</p>
+								</div>
+								@mcpRevokeButton("mcp-grant-revoke-"+grant.ID, i18n.T(ctx, "settings.mcp.sign_out"), i18n.T(ctx, "settings.mcp.sign_out_label", "name", grant.ClientName), "data-mcp-grant-revoke")
+								@mcpRevokeDialog("mcp-grant-revoke-"+grant.ID, "/api/settings/mcp/grants/"+grant.ID+"/revoke", grant.RevokeCSRF, i18n.T(ctx, "settings.mcp.sign_out_title", "app", grant.ClientName), i18n.T(ctx, "settings.mcp.revoke_app_detail", "app", grant.ClientName), i18n.T(ctx, "settings.mcp.sign_out"))
+							</li>
+						}
+					</ul>
+				}
+			</div>
+			<div class="settings-row border-t border-border/60 pt-5 space-y-3" data-mcp-tokens>
+				<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+					<div class="min-w-0">
+						<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.tokens") }</h4>
+						if data.VerifyURL != "" {
+							<p class="text-xs text-muted-foreground mt-1" data-mcp-verify>{ i18n.T(ctx, "settings.mcp.verify_description") }</p>
+						} else {
+							<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.mcp.tokens_description") }</p>
+						}
+					</div>
+					<div class="shrink-0">
+						if data.VerifyURL != "" {
+							@button.Button(button.Props{Href: data.VerifyURL, Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{"data-mcp-verify-link": ""}}) {
+								{ i18n.T(ctx, "security.verify.title") }
+							}
+						} else {
+							@dialog.Trigger(dialog.TriggerProps{For: mcpCreateDialogID}) {
+								@button.Button(button.Props{Size: button.SizeSm, Attributes: templ.Attributes{"data-mcp-create-open": ""}}) {
+									@icon.KeyRound(icon.Props{Class: "size-4"})
+									{ i18n.T(ctx, "settings.mcp.create") }
+								}
+							}
+						}
+					</div>
+				</div>
+				if len(data.Tokens) == 0 {
+					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.no_tokens") }</p>
+				} else {
+					<ul class="divide-y divide-border/60 rounded-md border border-border/60">
+						for _, token := range data.Tokens {
+							<li class={ "flex items-start gap-3 p-3", templ.KV("opacity-60", token.Revoked || token.Expired) } data-mcp-token={ token.ID }>
+								<div class="min-w-0 flex-1 space-y-0.5">
+									<p class="flex min-w-0 items-baseline gap-2">
+										<span class="truncate text-sm font-medium text-foreground">{ token.Name }</span>
+										if token.Hint != "" {
+											<span class="shrink-0 font-mono text-xs text-muted-foreground" data-mcp-token-hint>{ "…" + token.Hint }</span>
+										}
+									</p>
+									<p class="text-xs text-muted-foreground" data-mcp-token-scopes>{ mcpScopeSummary(ctx, token.Scopes) }</p>
+									<p class="text-xs text-muted-foreground" data-mcp-token-mailboxes>{ mcpMailboxSummary(ctx, token.Mailboxes) }</p>
+									<p class="text-xs text-muted-foreground">
+										{ i18n.T(ctx, "settings.mcp.created", "date", mcpDate(ctx, token.CreatedAt)) }
+										if token.ExpiresAt != nil && !token.Revoked {
+											· { i18n.T(ctx, "settings.mcp.expires_on", "date", mcpDate(ctx, *token.ExpiresAt)) }
+										}
+										· { mcpTokenStatus(ctx, token) }
+									</p>
+								</div>
+								if !token.Revoked && !token.Expired {
+									@mcpRevokeButton("mcp-token-revoke-"+token.ID, i18n.T(ctx, "settings.mcp.revoke"), i18n.T(ctx, "settings.mcp.revoke_label", "name", token.Name), "data-mcp-revoke")
+									@mcpRevokeDialog("mcp-token-revoke-"+token.ID, "/api/settings/mcp/tokens/"+token.ID+"/revoke", token.RevokeCSRF, i18n.T(ctx, "settings.mcp.revoke_token_title", "name", token.Name), i18n.T(ctx, "settings.mcp.revoke_token_detail"), i18n.T(ctx, "settings.mcp.revoke"))
+								}
+							</li>
+						}
+					</ul>
+				}
+			</div>
+			if data.VerifyURL == "" {
+				@mcpCreateDialog(data)
+			}
+			if data.Created != nil {
+				@tokenCreatedDialog(createdToken{Prefix: "mcp", Name: data.Created.Name, Token: data.Created.Token, ExpiresAt: data.Created.ExpiresAt, Note: i18n.T(ctx, "settings.mcp.created_note")})
+			}
+		}
+	</div>
+}
+
+// mcpCreateDialogID is the dialog that makes a token.
+const mcpCreateDialogID = "mcp-create-dialog"
+
+// mcpCreateDialog asks for a new token's name, how long it lasts, what it
+// may do and which mailboxes it reaches. It opens again, with what was
+// chosen, when the form needs fixing.
+templ mcpCreateDialog(data MCPSettingsData) {
+	@formDialog(mcpCreateDialogID, i18n.T(ctx, "settings.mcp.create"), i18n.T(ctx, "settings.mcp.create_detail"), data.Form.Open) {
+		<form
+			hx-post="/api/settings/mcp/tokens"
+			hx-target="#mcp-settings-panel"
+			hx-swap="outerHTML"
+			class={ dataDialogFormClass }
+			data-mcp-create
+		>
+			<input type="hidden" name="_csrf" value={ data.CreateCSRF }/>
+			@dataDialogScroll("space-y-5 pb-4") {
+				if data.Form.Error != "" {
+					<p class="text-xs font-medium text-destructive" role="alert" data-mcp-create-error>{ data.Form.Error }</p>
+				}
+				<div class="space-y-1.5">
+					<label for="mcp-token-name" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "settings.mcp.token_name") }</label>
+					@input.Input(input.Props{ID: "mcp-token-name", Name: "name", Value: data.Form.Name, Required: true, Placeholder: i18n.T(ctx, "settings.mcp.token_name_placeholder"), Attributes: templ.Attributes{"maxlength": "80", "autocomplete": "off"}})
+				</div>
+				@tokenLifetimeChoices("mcp-token", data.Form.Lifetime)
+				<fieldset class="space-y-2">
+					<legend class="mb-2 block text-sm font-semibold text-foreground">{ i18n.T(ctx, "settings.mcp.scopes") }</legend>
+					for _, scope := range data.Scopes {
+						<label class="flex cursor-pointer items-start gap-2 text-sm">
+							@checkbox.Checkbox(checkbox.Props{Name: "scope", Value: scope, Checked: data.Form.Scope(scope), Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-scope": scope}})
+							<span class="min-w-0">
+								<span class="font-medium text-foreground">{ mcpScopeLabel(ctx, scope) }</span>
+								<span class="block text-xs text-muted-foreground">{ mcpScopeDescription(ctx, scope) }</span>
+							</span>
+						</label>
+					}
+				</fieldset>
+				if len(data.Mailboxes) > 0 {
+					@mcpMailboxChooser(data.Mailboxes, "mcp-token", data.Form.Mailboxes)
+				}
+			}
+			@formDialogFooter(mcpCreateDialogID, i18n.T(ctx, "admin.service_account.token_submit"), false)
+		</form>
+	}
+}
+
+// mcpRevokeButton opens the dialog that revokes a token or an app.
+// mcpRevokeButton opens the dialog that revokes a token or signs an app
+// out; ariaLabel names which one.
+templ mcpRevokeButton(dialogID, label, ariaLabel, marker string) {
+	@dialog.Trigger(dialog.TriggerProps{For: dialogID}) {
+		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{marker: "", "aria-label": ariaLabel}}) {
+			{ label }
+		}
+	}
+}
+
+// mcpRevokeDialog asks before revoking a token or signing an app out,
+// which can't be undone.
+templ mcpRevokeDialog(id, action, csrf, title, detail, confirm string) {
+	@formDialog(id, title, detail, false) {
+		<form hx-post={ action } hx-target="#mcp-settings-panel" hx-swap="outerHTML" class={ dataDialogFormClass }>
+			<input type="hidden" name="_csrf" value={ csrf }/>
+			@formDialogFooter(id, confirm, true)
+		</form>
+	}
+}
+
+// mcpMailboxChooser lets a token or app reach every mailbox, as it starts
+// when chosen is nil, or, with "every mailbox" unticked, only the ones
+// ticked: those in chosen. While every mailbox is ticked the others are
+// off, so none looks chosen when it isn't; mcp-mailboxes.js turns them on
+// and off as it changes.
+templ mcpMailboxChooser(choices []MCPMailboxChoice, idPrefix string, chosen []string) {
+	<fieldset class="group/mailboxes space-y-2" data-mcp-mailboxes>
+		<legend class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.mailboxes") }</legend>
+		<input type="hidden" name="mailbox_choice" value="1"/>
+		<label class="flex cursor-pointer items-start gap-2 text-sm">
+			@checkbox.Checkbox(checkbox.Props{Name: "mailbox_all", Value: "1", Checked: chosen == nil, Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-mailbox-all": ""}})
+			<span class="min-w-0">
+				<span class="font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.mailboxes_all") }</span>
+				<span class="block text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.mailboxes_all_description") }</span>
+			</span>
+		</label>
+		<div class="ml-6 space-y-1.5 transition-opacity group-has-[[data-mcp-mailbox-all]:checked]/mailboxes:opacity-50" data-mcp-mailbox-list>
+			for i, choice := range choices {
+				<label class="flex cursor-pointer items-start gap-2 text-sm has-[:disabled]:cursor-not-allowed" for={ idPrefix + "-mailbox-" + fmt.Sprint(i) }>
+					@checkbox.Checkbox(checkbox.Props{ID: idPrefix + "-mailbox-" + fmt.Sprint(i), Name: "mailbox", Value: choice.Key, Checked: slices.Contains(chosen, choice.Key), Disabled: chosen == nil, Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-mailbox": choice.Key}})
+					<span class="min-w-0">
+						<span class="text-foreground">{ choice.Label }</span>
+						<span class="block text-xs text-muted-foreground">
+							if choice.Shared {
+								{ i18n.T(ctx, "settings.mcp.mailbox_shared", "account", choice.Account) }
+							} else {
+								{ i18n.T(ctx, "settings.mcp.mailbox_own") }
+							}
+						</span>
+					</span>
+				</label>
+			}
+		</div>
+	</fieldset>
+}

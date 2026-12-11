@@ -3283,3 +3283,15 @@ function showAboutUpdateCheckFailure(e) {
 }
 document.addEventListener("htmx:responseError", showAboutUpdateCheckFailure)
 document.addEventListener("htmx:sendError", showAboutUpdateCheckFailure)
+
+// AI access comes back from each change as a new panel, with the dialog
+// that makes a token open again when it needs fixing, or the new token's
+// dialog. templui opens dialogs rendered open only at page load, so they're
+// opened here once the panel is in place.
+document.body.addEventListener("htmx:afterSettle", function () {
+  if (!window.tui || !window.tui.dialog) return
+  document.querySelectorAll("#mcp-settings-panel [data-tui-dialog]").forEach(function (root) {
+    var content = root.querySelector("[data-tui-dialog-content]")
+    if (content && content.getAttribute("data-tui-dialog-initial-open") === "true" && !content.open) window.tui.dialog.open(root)
+  })
+})
