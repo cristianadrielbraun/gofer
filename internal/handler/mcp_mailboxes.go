@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/url"
@@ -208,7 +207,8 @@ func mcpCheckSender(ctx context.Context, account *models.Account, address string
 	return nil
 }
 
-// mcpCheckDraft refuses a draft in a mailbox the token may not reach.
+// mcpCheckDraft refuses, for a token limited to some mailboxes, a draft in
+// a mailbox it may not reach, or one the account doesn't have.
 func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) error {
 	if !mcpPolicy(ctx).Limited() {
 		return nil
@@ -218,7 +218,7 @@ func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) 
 		return err
 	}
 	if info == nil {
-		return sql.ErrNoRows
+		return errors.New("no draft with that ID in the account (save_draft gives a draft's ID)")
 	}
 	mailbox, err := h.db.FolderSharedMailbox(ctx, info.FolderID)
 	if err != nil {

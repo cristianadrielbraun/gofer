@@ -700,6 +700,13 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 	if err := mcpCheckSender(ctx, account, sender); err != nil {
 		return mcpSendOut{}, err
 	}
+	// Sending or saving over a draft changes it too, so a limited token may
+	// do it only to a draft of a mailbox it may reach.
+	if in.DraftID != "" {
+		if err := h.mcpCheckDraft(ctx, account.ID, in.DraftID); err != nil {
+			return mcpSendOut{}, err
+		}
+	}
 	form.Set("to", strings.Join(in.To, ", "))
 	form.Set("cc", strings.Join(in.CC, ", "))
 	form.Set("bcc", strings.Join(in.BCC, ", "))

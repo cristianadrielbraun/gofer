@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 func TestMCPTokenLimitedToASharedMailbox(t *testing.T) {
@@ -145,5 +147,34 @@ func TestMCPLimitedTokenDoesNotDownloadOtherMailboxes(t *testing.T) {
 		if h.db.IsBodyFetchedInternal(ctx, hello) {
 			t.Fatalf("%s downloaded a message outside the token's mailboxes", try.tool)
 		}
+	}
+}
+
+// A token limited to some mailboxes can't send, or save over, a draft of a
+// mailbox outside them by giving its draft_id along with an address it may
+// send as.
+func TestMCPLimitedTokenCannotUseOtherMailboxesDrafts(t *testing.T) {
+	_, db, _, call := mcpWriteSessionFor(t, []string{mcpSharedMailboxKey("victim-account", "support@example.com")}, MCPScopeMailSend)
+	ctx := t.Context()
+	if _, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: "victim-account", FolderID: "own-drafts", InternetMessageID: "<plan@example.com>", FromEmail: "owner@example.com", Subject: "Team plan", Snippet: "Draft of the plan", ToRecipients: []storage.Recipient{{Email: "sam@example.net"}}}); err != nil {
+		t.Fatal(err)
+	}
+	message := map[string]any{"account_id": "victim-account", "from": "support@example.com", "to": []string{"alex@example.org"}, "subject": "Replaced", "body": "Not yours", "draft_id": "<plan@example.com>"}
+	for _, tool := range []string{"save_draft", "send_message"} {
+		if _, isErr, text := call(tool, message); !isErr || !strings.Contains(text, "mailbox") {
+			t.Fatalf("%s over a draft outside the token's mailboxes: %s", tool, text)
+		}
+	}
+	var subject string
+	var sends int
+	if err := db.Read().QueryRowContext(ctx, `SELECT subject FROM messages WHERE internet_message_id = '<plan@example.com>'`).Scan(&subject); err != nil || subject != "Team plan" {
+		t.Fatalf("the draft is now %q, %v", subject, err)
+	}
+	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM outgoing_sends`).Scan(&sends); err != nil || sends != 0 {
+		t.Fatalf("sends = %d, %v", sends, err)
+	}
+	message["draft_id"] = "<no-such-draft@example.com>"
+	if _, isErr, text := call("send_message", message); !isErr || !strings.Contains(text, "no draft with that ID") {
+		t.Fatalf("send with an unknown draft: %s", text)
 	}
 }
