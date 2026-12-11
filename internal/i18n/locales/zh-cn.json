@@ -5327,6 +5327,7 @@
   "mail.view.empty_title": "选择一封邮件",
   "mail.view.loading": "正在加载邮件",
   "mail.view.loading_body": "正在加载邮件正文",
+  "mail.view.mailvelope_failed": "无法在 Mailvelope 中打开此邮件，因此按收到时的原样显示。",
   "mail.view.table": "表格",
   "mail.view.table_label": "表格视图",
   "nav.open": "打开导航",

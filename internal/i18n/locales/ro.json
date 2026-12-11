@@ -5315,6 +5315,7 @@
   "mail.view.empty_title": "Selectează un mesaj",
   "mail.view.loading": "Se încarcă mesajul",
   "mail.view.loading_body": "Se încarcă corpul mesajului",
+  "mail.view.mailvelope_failed": "Acest mesaj nu a putut fi deschis în Mailvelope, așa că este afișat așa cum a fost primit.",
   "mail.view.table": "Tabel",
   "mail.view.table_label": "Vizualizare tabelară",
   "nav.open": "Deschide navigarea",

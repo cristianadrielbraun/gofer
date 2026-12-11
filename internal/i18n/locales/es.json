@@ -5327,6 +5327,7 @@
   "mail.view.empty_title": "Selecciona un correo",
   "mail.view.loading": "Cargando el mensaje",
   "mail.view.loading_body": "Cargando el cuerpo del correo",
+  "mail.view.mailvelope_failed": "No se pudo abrir este correo en Mailvelope, así que se muestra tal como llegó.",
   "mail.view.table": "Tabla",
   "mail.view.table_label": "Vista de tabla",
   "nav.open": "Abrir la navegación",

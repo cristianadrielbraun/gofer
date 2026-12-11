@@ -5315,6 +5315,7 @@
   "mail.view.empty_title": "E-Mail auswählen",
   "mail.view.loading": "Nachricht wird geladen",
   "mail.view.loading_body": "E-Mail-Inhalt wird geladen",
+  "mail.view.mailvelope_failed": "Diese E-Mail konnte nicht in Mailvelope geöffnet werden, deshalb wird sie so angezeigt, wie sie angekommen ist.",
   "mail.view.table": "Tabelle",
   "mail.view.table_label": "Tabellenansicht",
   "nav.open": "Navigation öffnen",

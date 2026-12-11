@@ -67,6 +67,48 @@ func (h *Handler) handleUserMessageSource(w http.ResponseWriter, r *http.Request
 	}
 }
 
+func (h *Handler) handleMessagePGP(w http.ResponseWriter, r *http.Request) {
+	if _, data, ok := h.readMessageSource(w, r); ok {
+		writeMessagePGP(w, data)
+	}
+}
+
+// handleUserMessagePGP is handleMessagePGP for per-user storage. Unlike View
+// source, it keeps a message it had to download, as it runs each time the
+// message is opened.
+func (h *Handler) handleUserMessagePGP(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, i18n.T(r.Context(), "server.error.invalid_message_id"), http.StatusBadRequest)
+		return
+	}
+	raw, err := h.userIMAP.ReadRawMessage(r.Context(), h.userID(r.Context()), id)
+	if err != nil {
+		userAccountError(w, r, err)
+		return
+	}
+	writeMessagePGP(w, raw.Bytes())
+}
+
+// writeMessagePGP answers with the encrypted OpenPGP message a mail carries,
+// armored, for the reader to hand to Mailvelope, or with 204 when it carries
+// none. The message body frame is sandboxed, which keeps Mailvelope from
+// decrypting inside it, so the reader shows Mailvelope's own frame instead.
+// The text is the sender's, so it is never sniffed and runs nothing.
+func writeMessagePGP(w http.ResponseWriter, data []byte) {
+	header := w.Header()
+	header.Set("Cache-Control", "private, no-store")
+	armored := message.PGPMessage(data)
+	if armored == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	header.Set("Content-Security-Policy", mailFileContentSecurityPolicy)
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write(armored)
+}
+
 func (h *Handler) handleMessageSourceDialog(w http.ResponseWriter, r *http.Request) {
 	if id, data, ok := h.readMessageSource(w, r); ok {
 		renderMessageSourceDialog(w, r, id, data)

@@ -1134,7 +1134,7 @@ templ remoteContentNoticeButton(attrs templ.Attributes, label string) {
 // blocked images icon on the left, the body style and translation icons on
 // the right.
 templ mailViewBodyTools(emailID string) {
-	<div class="mail-view-body-tools mail-view-message-actions -mx-1 mb-3 flex items-center gap-0.5 lg:hidden">
+	<div data-email-body-tools={ emailID } class="mail-view-body-tools mail-view-message-actions -mx-1 mb-3 flex items-center gap-0.5 lg:hidden">
 		@RemoteContentIconButton(emailID)
 		<div class="ml-auto flex items-center gap-0.5">
 			@EmailBodyStyleCycleButton(emailID)
@@ -1245,6 +1245,12 @@ templ MailViewBodyByID(emailID string) {
 		<div class="h-4 w-4/5 rounded bg-ink/5 animate-pulse"></div>
 		<div class="h-4 w-2/3 rounded bg-ink/5 animate-pulse"></div>
 	</div>
+	// Mailvelope can't decrypt inside the sandboxed frame, so with its API on,
+	// an encrypted message is shown in Mailvelope's own frame here instead.
+	<p data-email-mailvelope-error={ emailID } role="alert" class="hidden mb-3 rounded-lg border border-ink/10 bg-ink/[0.02] px-4 py-3 text-xs text-muted-foreground">
+		{ i18n.T(ctx, "mail.view.mailvelope_failed") }
+	</p>
+	<div id={ "email-mailvelope-" + emailID } data-email-mailvelope={ emailID } class="hidden h-[70vh] min-h-80 w-full overflow-hidden rounded-lg border border-border"></div>
 	<iframe id={ "email-body-frame-" + emailID }
 		sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
 		class="w-full border-0 min-h-[100px] overflow-hidden opacity-0 transition-opacity duration-150"
