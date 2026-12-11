@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/directory"
 	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMCPManageFoldersIdentitiesSettings(t *testing.T) {
@@ -101,5 +103,50 @@ func TestMCPManageFoldersIdentitiesSettings(t *testing.T) {
 	}
 	if got, _ := mcpCall[mcpSettingsOut](t, session, "get_settings", nil); got.Settings["shared_mailboxes_show_address"] != "false" {
 		t.Fatalf("get_settings = %+v", got.Settings)
+	}
+}
+
+// An AI client can't make mail sync more often than the administrator's
+// minimum, as Settings can't; a refused interval changes no other setting
+// asked for with it.
+func TestMCPSyncIntervalFollowsTheMinimum(t *testing.T) {
+	h, db, srv := mcpTestServer(t)
+	ctx := t.Context()
+	_, secret, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeSettings}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := mcpConnect(t, srv, secret)
+	update := func(minutes int) (mcpSettingsOut, *mcp.CallToolResult) {
+		t.Helper()
+		return mcpCall[mcpSettingsOut](t, session, "update_settings", map[string]any{"settings": map[string]string{"shared_mailboxes_show_address": "false"}, "sync_interval_minutes": minutes})
+	}
+	before := db.GetSyncInterval(ctx, "owner")
+	setDefaultMinSyncInterval(t, h.db, "15")
+
+	if _, r := update(5); !r.IsError || !strings.Contains(mcpResultText(r), "at least 15") {
+		t.Fatalf("5 minutes with a 15-minute minimum: %s", mcpResultText(r))
+	}
+	if got := db.GetSyncInterval(ctx, "owner"); got != before {
+		t.Fatalf("interval after a refusal = %d, want %d", got, before)
+	}
+	if got := db.GetUISettings(ctx, "owner")["shared_mailboxes_show_address"]; got == "false" {
+		t.Fatal("a refused interval still saved the other setting")
+	}
+
+	if out, r := update(30); r.IsError || out.SyncMinutes != 30 || db.GetSyncInterval(ctx, "owner") != 30 {
+		t.Fatalf("30 minutes: %+v %s", out, mcpResultText(r))
+	}
+
+	// Policies that can't be read refuse any interval, rather than letting
+	// one through unchecked.
+	if _, err := db.Write().ExecContext(ctx, `DROP TABLE policy_values`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE admin_revisions SET revision = revision + 1 WHERE name = ?`, directory.RevisionPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if _, r := update(60); !r.IsError || db.GetSyncInterval(ctx, "owner") != 30 {
+		t.Fatalf("with unreadable policies: %s", mcpResultText(r))
 	}
 }

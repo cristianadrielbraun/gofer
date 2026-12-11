@@ -614,6 +614,13 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSettingsOut{}, err
 			}
+			// The interval is checked before anything is saved, so a refused
+			// one changes nothing.
+			if in.SyncIntervalMinutes > 0 {
+				if err := h.mcpCheckSyncInterval(ctx, userID, in.SyncIntervalMinutes); err != nil {
+					return nil, mcpSettingsOut{}, err
+				}
+			}
 			if len(in.Settings) > 0 {
 				resp, err := h.mcpInvoke(ctx, h.handleSaveUISettings, mcpRequest{Method: http.MethodPatch, Path: "/api/settings/ui", JSON: in.Settings})
 				if err != nil {
@@ -626,9 +633,6 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if in.SyncIntervalMinutes > 0 {
 				// Only the interval: the sync settings form also sets which
 				// folders are watched, which this leaves as it is.
-				if in.SyncIntervalMinutes > 1440 {
-					return nil, mcpSettingsOut{}, errors.New("sync_interval_minutes is at most 1440")
-				}
 				if err := h.db.SetSetting(ctx, userID, "sync_interval_minutes", strconv.Itoa(in.SyncIntervalMinutes)); err != nil {
 					return nil, mcpSettingsOut{}, fmt.Errorf("sync interval: %w", err)
 				}
