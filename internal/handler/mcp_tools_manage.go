@@ -685,28 +685,65 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			out := map[string]any{}
+			var failures []string
 			if in.AccountID != "" {
 				if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
 					return nil, mcpChangeOut{}, err
 				}
-				contacts, err := h.mcpSimple(ctx, h.handleSyncContactNow, mcpRequest{Path: "/api/contacts/" + in.AccountID + "/sync-now", PathValues: map[string]string{"id": in.AccountID}})
+				resp, err := h.mcpInvoke(ctx, h.handleSyncAccountContacts, mcpRequest{Path: "/api/settings/contacts/accounts/sync", Form: url.Values{"account_id": {in.AccountID}}})
+				if err == nil {
+					err = resp.Err()
+				}
 				if err != nil {
 					out["contacts_error"] = err.Error()
+					failures = append(failures, "contacts: "+err.Error())
 				} else {
-					out["contacts"] = contacts
+					out["contacts"] = mcpHTMLText(string(resp.Body))
 				}
 			}
-			resp, err := h.mcpInvoke(ctx, h.handleCalendarSync, mcpRequest{Path: "/api/calendar/sync"})
-			if err == nil {
-				err = resp.Err()
-			}
+			calendars, err := h.mcpSyncCalendars(ctx)
 			if err != nil {
 				out["calendar_error"] = err.Error()
+				failures = append(failures, "calendars: "+err.Error())
 			} else {
-				out["calendars"] = "syncing"
+				out["calendars"] = calendars
+			}
+			// Nothing synced is a failure, not a result with its errors
+			// tucked inside.
+			if len(failures) == len(out) {
+				return nil, mcpChangeOut{}, errors.New(strings.Join(failures, "; "))
 			}
 			return nil, result(out), nil
 		})
+}
+
+// mcpCalendarSyncStatus is the line the calendar shows about its last sync.
+var mcpCalendarSyncStatus = regexp.MustCompile(`(?s)<span data-calendar-sync-status>(.*?)</span>`)
+
+// mcpSyncCalendars syncs every calendar now, as the calendar's refresh
+// button does, and returns what the calendar then says about it. The
+// calendar answers a failed sync with its page as usual, marked failed in
+// a header; that is an error here.
+func (h *Handler) mcpSyncCalendars(ctx context.Context) (string, error) {
+	resp, err := h.mcpInvoke(ctx, h.handleCalendarSync, mcpRequest{Path: "/api/calendar/sync"})
+	if err != nil {
+		return "", err
+	}
+	status := ""
+	if match := mcpCalendarSyncStatus.FindSubmatch(resp.Body); match != nil {
+		status = mcpHTMLText(string(match[1]))
+	}
+	if !resp.OK() {
+		// The page's own words, not the whole calendar as text.
+		if status == "" || resp.Status >= 300 {
+			return "", resp.Err()
+		}
+		return "", errors.New(status)
+	}
+	if status == "" {
+		status = "synced"
+	}
+	return status, nil
 }
 
 func mcpFolderIconNames() string {

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"os"
 	"path/filepath"
@@ -236,5 +237,28 @@ func TestMCPToolsDoNotFallBackToTheFirstAccount(t *testing.T) {
 	accounts, err := db.GetAccounts(ctx, "owner")
 	if err != nil || len(accounts) == 0 || !accounts[0].EmailSyncEnabled {
 		t.Fatalf("accounts after the refusals = %+v, %v", accounts, err)
+	}
+}
+
+// Syncing contacts and calendars says what happened to each, and is an
+// error when nothing synced, rather than reporting success with the
+// failures inside it.
+func TestMCPSyncContactsAndCalendarsReportsFailures(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeAccounts)
+	// The account doesn't sync contacts; the calendars, none here, sync.
+	out, isErr, text := call("sync_contacts_and_calendars", map[string]any{"account_id": "victim-account"})
+	result, _ := out["result"].(map[string]any)
+	if isErr || !strings.Contains(fmt.Sprint(result["contacts_error"]), "contact sync") || result["calendars"] == nil || result["calendars"] == "syncing" {
+		t.Fatalf("sync with contacts off: %+v %s", out, text)
+	}
+	// The calendar's saved events can't be read either: nothing synced.
+	if _, err := db.Write().ExecContext(t.Context(), `DROP TABLE calendar_events`); err != nil {
+		t.Fatal(err)
+	}
+	if _, isErr, text := call("sync_contacts_and_calendars", map[string]any{"account_id": "victim-account"}); !isErr || !strings.Contains(text, "contacts:") || !strings.Contains(text, "calendars:") {
+		t.Fatalf("sync where nothing synced: %v %s", isErr, text)
+	}
+	if _, isErr, text := call("sync_contacts_and_calendars", map[string]any{"account_id": ""}); !isErr || !strings.Contains(text, "calendars:") {
+		t.Fatalf("calendar sync that failed: %v %s", isErr, text)
 	}
 }

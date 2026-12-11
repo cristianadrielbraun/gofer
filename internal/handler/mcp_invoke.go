@@ -46,8 +46,12 @@ type mcpResponse struct {
 	Header http.Header
 }
 
-// OK reports a 2xx answer.
-func (r mcpResponse) OK() bool { return r.Status >= 200 && r.Status < 300 }
+// OK reports a 2xx answer that isn't a failure. Gofer's htmx handlers
+// answer some failures with 200, so the page can show them in place,
+// and mark them with an X-Gofer-Status: error header.
+func (r mcpResponse) OK() bool {
+	return r.Status >= 200 && r.Status < 300 && r.Header.Get("X-Gofer-Status") != "error"
+}
 
 // Decode reads a JSON answer into v.
 func (r mcpResponse) Decode(v any) error { return json.Unmarshal(r.Body, v) }
