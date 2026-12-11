@@ -124,6 +124,14 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
     revoked_at DATETIME
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_user ON mcp_oauth_grants(user_id, created_at);
+-- Refresh tokens a grant has replaced. One presented again was copied, so
+-- the grant ends (RFC 9700 section 4.14.2).
+CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
+    refresh_hash TEXT PRIMARY KEY,
+    grant_id TEXT NOT NULL REFERENCES mcp_oauth_grants(id) ON DELETE CASCADE,
+    spent_at DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 `
 
 // migrateV163ToV164 adds the MCP server's tables. Nothing existing changes.

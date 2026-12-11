@@ -288,7 +288,7 @@ func TestUserStorageMigrationPreflightAcceptsMainSchemaAndKeepsHistoricalClaimsU
 			version := 164
 			if mode != "shared-164" {
 				// Before the MCP server.
-				migrationFixtureSQL(t, db, `DROP TABLE mcp_tokens; DROP TABLE mcp_oauth_codes; DROP TABLE mcp_oauth_grants; DROP TABLE mcp_oauth_clients; DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(163)`)
+				migrationFixtureSQL(t, db, `DROP TABLE mcp_tokens; DROP TABLE mcp_oauth_codes; DROP TABLE mcp_oauth_spent_refresh; DROP TABLE mcp_oauth_grants; DROP TABLE mcp_oauth_clients; DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(163)`)
 				version = 163
 			}
 			if mode != "shared-163" && mode != "shared-164" {

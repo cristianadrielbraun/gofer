@@ -21,6 +21,10 @@ var (
 	// ErrOAuthInvalidGrant is a code or refresh token that is unknown,
 	// used, expired, revoked, or presented by another client.
 	ErrOAuthInvalidGrant = errors.New("invalid grant")
+	// ErrOAuthRefreshReused is a refresh token presented again after it was
+	// replaced: someone copied it, so its grant has been ended. It is also
+	// an ErrOAuthInvalidGrant.
+	ErrOAuthRefreshReused = fmt.Errorf("%w: a replaced refresh token came again", ErrOAuthInvalidGrant)
 	// ErrOAuthUnknownClient is a client_id never registered.
 	ErrOAuthUnknownClient = errors.New("unknown client")
 )
@@ -243,17 +247,23 @@ func (db *DB) createOAuthGrant(ctx context.Context, client OAuthClient, userID s
 // refresh token; the old refresh token stops working. A grant given before
 // the user's password was last changed or reset is ErrOAuthInvalidGrant.
 func (db *DB) RefreshOAuthGrant(ctx context.Context, refresh, clientID string, at time.Time) (OAuthTokens, error) {
+	hash := HashMCPToken(refresh)
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return OAuthTokens{}, err
+	}
+	defer tx.Rollback()
 	var grantID, userID, scopes, mailboxes string
 	var authVersion int64
 	var signedOut bool
 	var expires time.Time
 	var revoked sql.NullTime
-	err := db.Read().QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		SELECT g.id, g.user_id, g.scopes, g.mailboxes, g.auth_version, g.auth_version != u.auth_version, g.refresh_expires_at, g.revoked_at
 		FROM mcp_oauth_grants g JOIN users u ON u.id = g.user_id
-		WHERE g.refresh_hash = ? AND g.client_id = ?`, HashMCPToken(refresh), clientID).Scan(&grantID, &userID, &scopes, &mailboxes, &authVersion, &signedOut, &expires, &revoked)
+		WHERE g.refresh_hash = ? AND g.client_id = ?`, hash, clientID).Scan(&grantID, &userID, &scopes, &mailboxes, &authVersion, &signedOut, &expires, &revoked)
 	if errors.Is(err, sql.ErrNoRows) {
-		return OAuthTokens{}, ErrOAuthInvalidGrant
+		return OAuthTokens{}, db.endGrantOfSpentRefresh(ctx, tx, hash, clientID, at)
 	}
 	if err != nil {
 		return OAuthTokens{}, err
@@ -270,15 +280,26 @@ func (db *DB) RefreshOAuthGrant(ctx context.Context, refresh, clientID string, a
 		return OAuthTokens{}, err
 	}
 	next = "gofer_refresh_" + strings.TrimPrefix(next, MCPTokenPrefix)
-	result, err := db.Write().ExecContext(ctx, `
+	result, err := tx.ExecContext(ctx, `
 		UPDATE mcp_oauth_grants SET refresh_hash = ?, refresh_expires_at = ?, last_used_at = ?
 		WHERE id = ? AND refresh_hash = ? AND revoked_at IS NULL`,
-		HashMCPToken(next), at.UTC().Add(OAuthRefreshLifetime), at.UTC(), grantID, HashMCPToken(refresh))
+		HashMCPToken(next), at.UTC().Add(OAuthRefreshLifetime), at.UTC(), grantID, hash)
 	if err != nil {
 		return OAuthTokens{}, err
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
 		return OAuthTokens{}, ErrOAuthInvalidGrant
+	}
+	// The replaced token is remembered while it could still have worked,
+	// so a copy of it is caught.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO mcp_oauth_spent_refresh (refresh_hash, grant_id, spent_at) VALUES (?, ?, ?)`, hash, grantID, at.UTC()); err != nil {
+		return OAuthTokens{}, fmt.Errorf("remember the replaced refresh token: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mcp_oauth_spent_refresh WHERE grant_id = ? AND spent_at < ?`, grantID, at.UTC().Add(-OAuthRefreshLifetime)); err != nil {
+		return OAuthTokens{}, fmt.Errorf("forget old refresh tokens: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return OAuthTokens{}, err
 	}
 	list := strings.Fields(scopes)
 	access, err := db.issueOAuthAccess(ctx, grantID, client.ID, client.Name, userID, list, splitMailboxKeys(mailboxes), authVersion, at)
@@ -288,6 +309,33 @@ func (db *DB) RefreshOAuthGrant(ctx context.Context, refresh, clientID string, a
 	// Access tokens of the grant that have expired go.
 	_, _ = db.Write().ExecContext(ctx, `DELETE FROM mcp_tokens WHERE grant_id = ? AND expires_at < ?`, grantID, at.UTC().Add(-24*time.Hour))
 	return OAuthTokens{AccessToken: access, RefreshToken: next, ExpiresIn: int(OAuthAccessLifetime.Seconds()), Scopes: list, GrantID: grantID}, nil
+}
+
+// endGrantOfSpentRefresh handles a refresh token that is no grant's current
+// one. One the grant already replaced was copied, by whoever presents it now
+// or by whoever presented it first, so the grant and its access tokens end
+// and the result is ErrOAuthRefreshReused. Any other is ErrOAuthInvalidGrant.
+func (db *DB) endGrantOfSpentRefresh(ctx context.Context, tx *sql.Tx, hash, clientID string, at time.Time) error {
+	var grantID string
+	err := tx.QueryRowContext(ctx, `
+		SELECT s.grant_id FROM mcp_oauth_spent_refresh s JOIN mcp_oauth_grants g ON g.id = s.grant_id
+		WHERE s.refresh_hash = ? AND g.client_id = ?`, hash, clientID).Scan(&grantID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrOAuthInvalidGrant
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE mcp_oauth_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, at.UTC(), grantID); err != nil {
+		return fmt.Errorf("end the grant of a reused refresh token: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL`, at.UTC(), grantID); err != nil {
+		return fmt.Errorf("end the grant of a reused refresh token: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return ErrOAuthRefreshReused
 }
 
 // RevokeOAuthToken ends the grant an access or refresh token belongs to, as

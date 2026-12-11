@@ -113,6 +113,7 @@ func TestMigrateV163ToV164AddsMCPTables(t *testing.T) {
 	exec(
 		`DROP TABLE mcp_tokens`,
 		`DROP TABLE mcp_oauth_codes`,
+		`DROP TABLE mcp_oauth_spent_refresh`,
 		`DROP TABLE mcp_oauth_grants`,
 		`DROP TABLE mcp_oauth_clients`,
 		`DELETE FROM schema_version`,
@@ -132,6 +133,7 @@ func TestMigrateV163ToV164AddsMCPTables(t *testing.T) {
 		`INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, expires_at, auth_version) VALUES ('code-hash-1', 'c1', 'alex', 'https://notes.example.com/callback', 'challenge', CURRENT_TIMESTAMP, 1)`,
 		`INSERT INTO mcp_tokens (id, user_id, name, token_hash, auth_version) VALUES ('t1', 'alex', 'Laptop', 'token-hash-1', 1)`,
 		`INSERT INTO mcp_tokens (id, user_id, token_hash, kind, client_id, grant_id, auth_version) VALUES ('t2', 'alex', 'token-hash-2', 'oauth', 'c1', 'g1', 1)`,
+		`INSERT INTO mcp_oauth_spent_refresh (refresh_hash, grant_id, spent_at) VALUES ('refresh-hash-0', 'g1', CURRENT_TIMESTAMP)`,
 		`DELETE FROM schema_version`,
 		`INSERT INTO schema_version (version) VALUES (163)`,
 	)
@@ -146,11 +148,11 @@ func TestMigrateV163ToV164AddsMCPTables(t *testing.T) {
 		}
 		return n
 	}
-	if count("mcp_tokens") != 2 || count("mcp_oauth_grants") != 1 || count("mcp_oauth_codes") != 1 || count("mcp_oauth_clients") != 1 {
+	if count("mcp_tokens") != 2 || count("mcp_oauth_grants") != 1 || count("mcp_oauth_codes") != 1 || count("mcp_oauth_clients") != 1 || count("mcp_oauth_spent_refresh") != 1 {
 		t.Fatal("a second run lost what was added")
 	}
 	exec(`DELETE FROM users WHERE id = 'alex'`)
-	if count("mcp_tokens") != 0 || count("mcp_oauth_grants") != 0 || count("mcp_oauth_codes") != 0 {
+	if count("mcp_tokens") != 0 || count("mcp_oauth_grants") != 0 || count("mcp_oauth_codes") != 0 || count("mcp_oauth_spent_refresh") != 0 {
 		t.Fatal("a deleted user's tokens, grants or codes stayed")
 	}
 }
@@ -355,6 +357,56 @@ func TestPruneOAuthClients(t *testing.T) {
 		t.Fatalf("codes = %d, %v", codes, err)
 	}
 	if grants, _ := db.ListOAuthGrants(ctx, "default"); len(grants) != 1 {
+		t.Fatalf("grants = %+v", grants)
+	}
+}
+
+// A refresh token presented after its grant replaced it was copied: the
+// grant ends, with every token it gave, even when the copy is several
+// refreshes old. A token that was never a grant's, or another app's, ends
+// nothing.
+func TestRefreshTokenUsedAgainEndsItsGrant(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	now := time.Now().UTC()
+	client, err := db.RegisterOAuthClient(ctx, "Notes app", []string{"https://notes.example/callback"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := db.RegisterOAuthClient(ctx, "Other app", []string{"https://other.example/callback"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := approveMCPTestApp(t, db, client, "default", []string{"mail.read"}, nil, now)
+	second, err := db.RefreshOAuthGrant(ctx, first.RefreshToken, client.ID, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, err := db.RefreshOAuthGrant(ctx, second.RefreshToken, client.ID, now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, try := range []struct{ token, client string }{{"gofer_refresh_never_issued", client.ID}, {first.RefreshToken, other.ID}} {
+		if _, err := db.RefreshOAuthGrant(ctx, try.token, try.client, now.Add(3*time.Minute)); !errors.Is(err, ErrOAuthInvalidGrant) || errors.Is(err, ErrOAuthRefreshReused) {
+			t.Fatalf("refresh with %q as %s = %v", try.token, try.client, err)
+		}
+	}
+	if _, err := db.VerifyMCPToken(ctx, third.AccessToken, now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("the app lost access to a token that was never its own: %v", err)
+	}
+
+	if _, err := db.RefreshOAuthGrant(ctx, first.RefreshToken, client.ID, now.Add(4*time.Minute)); !errors.Is(err, ErrOAuthRefreshReused) || !errors.Is(err, ErrOAuthInvalidGrant) {
+		t.Fatalf("refresh with a token replaced twice = %v", err)
+	}
+	if _, err := db.RefreshOAuthGrant(ctx, third.RefreshToken, client.ID, now.Add(5*time.Minute)); !errors.Is(err, ErrOAuthInvalidGrant) {
+		t.Fatalf("the current refresh token still works: %v", err)
+	}
+	for _, access := range []string{first.AccessToken, second.AccessToken, third.AccessToken} {
+		if _, err := db.VerifyMCPToken(ctx, access, now.Add(5*time.Minute)); err == nil {
+			t.Fatal("an access token of the ended grant still works")
+		}
+	}
+	if grants, _ := db.ListOAuthGrants(ctx, "default"); len(grants) != 0 {
 		t.Fatalf("grants = %+v", grants)
 	}
 }

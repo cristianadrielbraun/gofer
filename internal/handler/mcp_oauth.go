@@ -413,6 +413,9 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		}
 	case "refresh_token":
 		tokens, err = h.db.RefreshOAuthGrant(ctx, r.PostFormValue("refresh_token"), client.ID, now)
+		if errors.Is(err, storage.ErrOAuthRefreshReused) {
+			log.Printf("oauth: %q (%s) presented a replaced refresh token; its access was ended", client.Name, client.ID)
+		}
 		if errors.Is(err, storage.ErrOAuthInvalidGrant) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the refresh token is unknown, expired or revoked")
 			return

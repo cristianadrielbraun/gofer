@@ -176,13 +176,11 @@ func TestMCPOAuthFlow(t *testing.T) {
 		t.Fatal("sent without the scope the user left out")
 	}
 
-	// Refresh turns the refresh token over.
+	// Refresh turns the refresh token over. (Presenting the old one again
+	// ends the grant: TestRefreshTokenUsedAgainEndsItsGrant.)
 	status, renewed := postForm("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {clientID}})
 	if status != 200 || renewed["refresh_token"] == refresh || renewed["access_token"] == "" {
 		t.Fatalf("refresh = %d %+v", status, renewed)
-	}
-	if status, _ := postForm("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {clientID}}); status != 400 {
-		t.Fatalf("old refresh token still works: %d", status)
 	}
 
 	// The app shows in Settings, and revoking it there signs it out.
