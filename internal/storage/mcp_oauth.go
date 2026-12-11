@@ -30,6 +30,10 @@ const (
 	OAuthCodeLifetime    = 10 * time.Minute
 	OAuthAccessLifetime  = time.Hour
 	OAuthRefreshLifetime = 90 * 24 * time.Hour
+	// OAuthUnusedClientLifetime is how long a registered app nobody
+	// allowed is kept, and a used or expired code, for telling a code used
+	// twice from an unknown one.
+	OAuthUnusedClientLifetime = 24 * time.Hour
 )
 
 // OAuthClient is a client that registered itself.
@@ -37,6 +41,32 @@ type OAuthClient struct {
 	ID           string
 	Name         string
 	RedirectURIs []string
+}
+
+// PruneOAuthClients forgets apps that registered more than
+// OAuthUnusedClientLifetime before at and that nobody ever allowed, with
+// their codes, and codes that expired that long before. Anyone may
+// register an app, so the ones never used would otherwise pile up.
+func (db *DB) PruneOAuthClients(ctx context.Context, at time.Time) (int64, error) {
+	cutoff := at.UTC().Add(-OAuthUnusedClientLifetime)
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `
+		DELETE FROM mcp_oauth_clients
+		WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM mcp_oauth_grants g WHERE g.client_id = mcp_oauth_clients.id)`, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("forget unused OAuth clients: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mcp_oauth_codes WHERE expires_at < ?`, cutoff); err != nil {
+		return 0, fmt.Errorf("forget old OAuth codes: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 // RegisterOAuthClient records a new public client (it has no secret; PKCE

@@ -309,3 +309,52 @@ func TestMCPAccessChangeUndoneWhenNotRecorded(t *testing.T) {
 		t.Fatalf("revoke app again = %v, recorded %d", err, recorded)
 	}
 }
+
+// Apps that registered a day ago and that nobody allowed are forgotten,
+// with codes long expired; apps someone allowed, and new ones, stay.
+func TestPruneOAuthClients(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	now := time.Now().UTC()
+	register := func(name string) OAuthClient {
+		t.Helper()
+		client, err := db.RegisterOAuthClient(ctx, name, []string{"https://notes.example/callback"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+	abandoned, allowed, fresh := register("Abandoned"), register("Allowed"), register("Fresh")
+	approveMCPTestApp(t, db, allowed, "default", []string{"mail.read"}, nil, now)
+	pending, err := db.CreateOAuthCode(ctx, OAuthCode{ClientID: allowed.ID, UserID: "default", RedirectURI: allowed.RedirectURIs[0], Scopes: []string{"mail.read"}, CodeChallenge: "challenge"}, nil)
+	if err != nil || pending == "" {
+		t.Fatal(err)
+	}
+	old := now.Add(-OAuthUnusedClientLifetime - time.Hour)
+	for _, exec := range []struct {
+		query string
+		args  []any
+	}{
+		{`UPDATE mcp_oauth_clients SET created_at = ? WHERE id IN (?, ?)`, []any{old, abandoned.ID, allowed.ID}},
+		{`UPDATE mcp_oauth_codes SET expires_at = ?`, []any{old}},
+	} {
+		if _, err := db.Write().ExecContext(ctx, exec.query, exec.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := db.PruneOAuthClients(ctx, now); err != nil || n != 1 {
+		t.Fatalf("pruned %d, %v", n, err)
+	}
+	for client, kept := range map[string]bool{abandoned.ID: false, allowed.ID: true, fresh.ID: true} {
+		if _, err := db.GetOAuthClient(ctx, client); (err == nil) != kept {
+			t.Errorf("client %s: kept %v, want %v", client, err == nil, kept)
+		}
+	}
+	var codes int
+	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM mcp_oauth_codes`).Scan(&codes); err != nil || codes != 0 {
+		t.Fatalf("codes = %d, %v", codes, err)
+	}
+	if grants, _ := db.ListOAuthGrants(ctx, "default"); len(grants) != 1 {
+		t.Fatalf("grants = %+v", grants)
+	}
+}

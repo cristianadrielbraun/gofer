@@ -281,3 +281,50 @@ func TestMCPOAuthAllowNeedsRecentVerification(t *testing.T) {
 		t.Fatalf("allow after verifying = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 }
+
+// Registering apps and presenting codes or refresh tokens are limited for
+// each address: past the limit the address is told to wait, even with a
+// request that would have been fine.
+func TestMCPOAuthLimitsEachAddress(t *testing.T) {
+	_, _, srv := mcpTestServer(t)
+	savedRegistrations, savedFailures := oauthRegistrations, oauthTokenFailures
+	oauthRegistrations, oauthTokenFailures = newAdminAPIWindow(2), newAdminAPIWindow(2)
+	t.Cleanup(func() { oauthRegistrations, oauthTokenFailures = savedRegistrations, savedFailures })
+
+	register := func() *http.Response {
+		t.Helper()
+		resp, err := http.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(`{"client_name":"Notes app","redirect_uris":["https://notes.example/callback"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	for range 2 {
+		if resp := register(); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("register = %d", resp.StatusCode)
+		}
+	}
+	if resp := register(); resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("third registration in a minute = %d, Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+
+	token := func(form url.Values) int {
+		t.Helper()
+		resp, err := http.PostForm(srv.URL+"/oauth/token", form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	guess := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"gofer_refresh_guess"}, "client_id": {"no-such-client"}}
+	for range 2 {
+		if status := token(guess); status != http.StatusUnauthorized {
+			t.Fatalf("guess = %d", status)
+		}
+	}
+	if status := token(guess); status != http.StatusTooManyRequests {
+		t.Fatalf("third refused try in a minute = %d", status)
+	}
+}
