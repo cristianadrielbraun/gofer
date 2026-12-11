@@ -82,7 +82,7 @@ On Android you can install it as an app.
 
 ### your data
 
-Mailboxes export as mbox. You can also move a whole setup to another Gofer with a profile export. Passwords and tokens are encrypted on disk. Remote images stay blocked until you allow them. For sign-in there are passkeys and authenticator app codes (TOTP).
+Mailboxes export as mbox. You can also move a whole setup to another Gofer with a profile export. Passwords and tokens are encrypted on disk. Remote images stay blocked until you allow them. For sign-in there are passkeys and authenticator app codes (TOTP). Encrypted mail opens in [Mailvelope](./docs/mailvelope.md) if you use it.
 
 ### for more than one person
 
