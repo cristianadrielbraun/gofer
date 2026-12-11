@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -82,6 +83,63 @@ type mcpUpdateAccountIn struct {
 	SenderName string `json:"sender_name,omitempty" jsonschema:"the name the account's own address sends under"`
 	mcpServerSettings
 	JMAPServer string `json:"jmap_server,omitempty" jsonschema:"for a jmap account: its server or session URL"`
+}
+
+// mcpAccountChangeRefused refuses the parts of an update_account request
+// that don't fit the account, as Gofer's settings leave them out: server
+// settings of Gmail, Outlook and iCloud accounts, which are their
+// provider's, IMAP and SMTP for JMAP and a JMAP server for IMAP, everything
+// but the name of an account with only contacts and calendars, and
+// anything of Local folders.
+func mcpAccountChangeRefused(data models.EditAccountData, in mcpUpdateAccountIn) error {
+	given := []struct {
+		field string
+		set   bool
+	}{
+		{"name", in.Name != ""}, {"email", in.Email != ""}, {"sender_name", in.SenderName != ""},
+		{"imap_host", in.IMAPHost != ""}, {"imap_port", in.IMAPPort > 0}, {"imap_security", in.IMAPSecurity != ""},
+		{"smtp_host", in.SMTPHost != ""}, {"smtp_port", in.SMTPPort > 0}, {"smtp_security", in.SMTPSecurity != ""},
+		{"username", in.Username != ""}, {"password", in.Password != ""},
+		{"smtp_username", in.SMTPUsername != ""}, {"smtp_password", in.SMTPPassword != ""},
+		{"jmap_server", in.JMAPServer != ""},
+	}
+	var kind string
+	var allowed []string
+	switch provider := strings.ToLower(strings.TrimSpace(data.Provider)); {
+	case provider == providers.ProviderLocal:
+		kind = "the Local folders account, which has nothing to change"
+	case provider == providers.ProviderDAV:
+		kind, allowed = "an account with only contacts and calendars (its sign-in is changed in Gofer's settings)", []string{"name"}
+	case provider == providers.ProviderGmail:
+		kind, allowed = "a Gmail account, which signs in with Google", []string{"name", "email", "sender_name"}
+	case provider == providers.ProviderOutlook:
+		kind, allowed = "an Outlook account, which signs in with Microsoft", []string{"name", "email", "sender_name"}
+	case providers.IsICloudAccount(data.Provider, data.AuthMethod, data.IMAPHost):
+		kind, allowed = "an iCloud account, whose servers are always Apple's", []string{"name", "email", "sender_name", "username", "password"}
+	case provider == providers.ProviderJMAP:
+		kind, allowed = "a JMAP account", []string{"name", "email", "sender_name", "username", "password", "jmap_server"}
+	default:
+		kind = "an IMAP account"
+		for _, g := range given {
+			if g.field != "jmap_server" {
+				allowed = append(allowed, g.field)
+			}
+		}
+	}
+	var refused []string
+	for _, g := range given {
+		if g.set && !slices.Contains(allowed, g.field) {
+			refused = append(refused, g.field)
+		}
+	}
+	switch {
+	case len(refused) == 0:
+		return nil
+	case len(allowed) == 0:
+		return fmt.Errorf("%s: not for %s", strings.Join(refused, ", "), kind)
+	default:
+		return fmt.Errorf("%s: not for %s, which takes only %s", strings.Join(refused, ", "), kind, strings.Join(allowed, ", "))
+	}
 }
 
 type mcpSharedMailboxNameIn struct {
@@ -442,7 +500,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "update_account", Title: "Change an account", Annotations: changes,
-		Description: "Change an account's name, address, sender name, server settings or password. Only what is given changes."},
+		Description: "Change an account's name, address, sender name, server settings or password. Only what is given changes. What can change depends on the account, as in Gofer's settings: Gmail and Outlook accounts take only the name, address and sender name; iCloud ones no server settings; JMAP ones no IMAP or SMTP settings; accounts with only contacts and calendars only their name; Local folders nothing."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpUpdateAccountIn) (*mcp.CallToolResult, mcpAccount, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
 			if err != nil {
@@ -450,6 +508,27 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			}
 			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
+			}
+			data, err := h.accountStore.GetEditData(ctx, in.AccountID)
+			if err != nil {
+				return nil, mcpAccount{}, err
+			}
+			// Nothing changes when any part of the request doesn't fit the
+			// account.
+			if err := mcpAccountChangeRefused(*data, in); err != nil {
+				return nil, mcpAccount{}, err
+			}
+			if data.Provider == providers.ProviderDAV {
+				// Its sign-in is changed in Settings, which checks it with the
+				// server and keeps the calendars or address books chosen;
+				// the name is Gofer's own.
+				if in.Name != "" {
+					if err := h.accountStore.UpdateAccount(ctx, in.AccountID, &models.CreateAccountRequest{Provider: providers.ProviderDAV, DisplayName: strings.TrimSpace(in.Name)}); err != nil {
+						return nil, mcpAccount{}, err
+					}
+				}
+				view, err := h.mcpAccountView(ctx, userID, in.AccountID)
+				return nil, view, err
 			}
 			if in.SenderName != "" {
 				resp, err := h.mcpInvoke(ctx, h.handleSaveAccountSenderName, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/identities/sender-name", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"sender_name": {in.SenderName}}})
@@ -462,10 +541,6 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			}
 			changed := in.Name != "" || in.Email != "" || in.mcpServerSettings != (mcpServerSettings{}) || in.JMAPServer != ""
 			if changed {
-				data, err := h.accountStore.GetEditData(ctx, in.AccountID)
-				if err != nil {
-					return nil, mcpAccount{}, err
-				}
 				pick := func(given, current string) string { return firstNonEmptyString(strings.TrimSpace(given), current) }
 				pickPort := func(given, current int) int {
 					if given > 0 {
