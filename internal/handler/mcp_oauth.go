@@ -274,7 +274,7 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 			code, err := h.db.CreateOAuthCode(ctx, storage.OAuthCode{
 				ClientID: client.ID, UserID: user.ID, RedirectURI: q.RedirectURI, Scopes: scopes, Mailboxes: mailboxes,
 				CodeChallenge: q.CodeChallenge, Resource: q.Resource,
-			})
+			}, h.mcpAccessAudit(r, goferauth.AuthEventAIAppAllowed))
 			if err != nil {
 				log.Printf("oauth: create code: %v", err)
 				fail("server_error", "the authorization could not be saved")

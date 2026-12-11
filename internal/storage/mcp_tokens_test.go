@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -42,10 +43,10 @@ func TestMCPTokenLifecycle(t *testing.T) {
 		t.Errorf("expired token = %v", err)
 	}
 
-	if err := db.RevokeMCPToken(ctx, "someone-else", token.ID); err == nil {
+	if err := db.RevokeMCPToken(ctx, "someone-else", token.ID, nil); err == nil {
 		t.Fatal("another user revoked the token")
 	}
-	if err := db.RevokeMCPToken(ctx, "default", token.ID); err != nil {
+	if err := db.RevokeMCPToken(ctx, "default", token.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.VerifyMCPToken(ctx, secret, now); err != ErrMCPTokenInvalid {
@@ -158,7 +159,7 @@ func TestMigrateV163ToV164AddsMCPTables(t *testing.T) {
 // then the code traded for a grant.
 func approveMCPTestApp(t *testing.T, db *DB, client OAuthClient, userID string, scopes, mailboxes []string, at time.Time) OAuthTokens {
 	t.Helper()
-	secret, err := db.CreateOAuthCode(t.Context(), OAuthCode{ClientID: client.ID, UserID: userID, RedirectURI: client.RedirectURIs[0], Scopes: scopes, CodeChallenge: "challenge", Mailboxes: mailboxes})
+	secret, err := db.CreateOAuthCode(t.Context(), OAuthCode{ClientID: client.ID, UserID: userID, RedirectURI: client.RedirectURIs[0], Scopes: scopes, CodeChallenge: "challenge", Mailboxes: mailboxes}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +191,7 @@ func TestMCPAccessEndsWhenSignInChanges(t *testing.T) {
 	}
 	app := approveMCPTestApp(t, db, client, "default", []string{"mail.read"}, nil, now)
 	// A code given before the change but traded in after it.
-	pending, err := db.CreateOAuthCode(ctx, OAuthCode{ClientID: client.ID, UserID: "default", RedirectURI: client.RedirectURIs[0], Scopes: []string{"mail.read"}, CodeChallenge: "challenge"})
+	pending, err := db.CreateOAuthCode(ctx, OAuthCode{ClientID: client.ID, UserID: "default", RedirectURI: client.RedirectURIs[0], Scopes: []string{"mail.read"}, CodeChallenge: "challenge"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,5 +242,70 @@ func TestMCPAccessEndsWhenSignInChanges(t *testing.T) {
 	again := approveMCPTestApp(t, db, client, "default", []string{"mail.read"}, nil, now)
 	if _, err := db.RefreshOAuthGrant(ctx, again.RefreshToken, client.ID, now.Add(time.Minute)); err != nil {
 		t.Fatalf("app approved after the change: %v", err)
+	}
+}
+
+// A change to AI access and its record in sign-in activity are kept or lost
+// together: when recording fails, the token isn't made, stays working, and
+// the app stays allowed.
+func TestMCPAccessChangeUndoneWhenNotRecorded(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	recorded := 0
+	record := func(ctx context.Context, tx *sql.Tx) error { recorded++; return nil }
+	failing := func(ctx context.Context, tx *sql.Tx) error { return errors.New("disk full") }
+
+	if _, _, err := db.CreateMCPToken(ctx, MCPTokenInput{UserID: "default", Name: "Laptop", Scopes: []string{"mail.read"}, Audit: failing}); err == nil {
+		t.Fatal("token made without its record")
+	}
+	if tokens, _ := db.ListMCPTokens(ctx, "default"); len(tokens) != 0 {
+		t.Fatalf("tokens = %+v", tokens)
+	}
+	token, secret, err := db.CreateMCPToken(ctx, MCPTokenInput{UserID: "default", Name: "Laptop", Scopes: []string{"mail.read"}, Audit: record})
+	if err != nil || recorded != 1 {
+		t.Fatalf("make = %v, recorded %d", err, recorded)
+	}
+	if err := db.RevokeMCPToken(ctx, "default", token.ID, failing); err == nil {
+		t.Fatal("token revoked without its record")
+	}
+	if _, err := db.VerifyMCPToken(ctx, secret, time.Now().UTC()); err != nil {
+		t.Fatalf("token stopped working: %v", err)
+	}
+	if err := db.RevokeMCPToken(ctx, "default", token.ID, record); err != nil || recorded != 2 {
+		t.Fatalf("revoke = %v, recorded %d", err, recorded)
+	}
+	if err := db.RevokeMCPToken(ctx, "default", token.ID, record); !errors.Is(err, sql.ErrNoRows) || recorded != 2 {
+		t.Fatalf("revoke again = %v, recorded %d", err, recorded)
+	}
+
+	client, err := db.RegisterOAuthClient(ctx, "Claude", []string{"https://claude.example/callback"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := OAuthCode{ClientID: client.ID, UserID: "default", RedirectURI: client.RedirectURIs[0], Scopes: []string{"mail.read"}, CodeChallenge: "challenge"}
+	if _, err := db.CreateOAuthCode(ctx, code, failing); err == nil {
+		t.Fatal("app allowed without its record")
+	}
+	var codes int
+	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM mcp_oauth_codes`).Scan(&codes); err != nil || codes != 0 {
+		t.Fatalf("codes = %d, %v", codes, err)
+	}
+	approveMCPTestApp(t, db, client, "default", []string{"mail.read"}, nil, time.Now().UTC())
+	grants, err := db.ListOAuthGrants(ctx, "default")
+	if err != nil || len(grants) != 1 {
+		t.Fatalf("grants = %+v, %v", grants, err)
+	}
+	grant := grants[0].ID
+	if err := db.RevokeOAuthGrant(ctx, "default", grant, failing); err == nil {
+		t.Fatal("app revoked without its record")
+	}
+	if grants, _ := db.ListOAuthGrants(ctx, "default"); len(grants) != 1 {
+		t.Fatalf("grants = %+v", grants)
+	}
+	if err := db.RevokeOAuthGrant(ctx, "default", grant, record); err != nil || recorded != 3 {
+		t.Fatalf("revoke app = %v, recorded %d", err, recorded)
+	}
+	if err := db.RevokeOAuthGrant(ctx, "default", grant, record); !errors.Is(err, sql.ErrNoRows) || recorded != 3 {
+		t.Fatalf("revoke app again = %v, recorded %d", err, recorded)
 	}
 }

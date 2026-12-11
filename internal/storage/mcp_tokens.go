@@ -164,6 +164,11 @@ func NewMCPTokenSecret() (string, error) {
 	return MCPTokenPrefix + base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
+// MCPAccessAudit records a change a person made to their AI access, in the
+// transaction that makes it, so the change and its record are kept or lost
+// together. A nil one records nothing.
+type MCPAccessAudit func(ctx context.Context, tx *sql.Tx) error
+
 // MCPTokenInput describes a token to make.
 type MCPTokenInput struct {
 	UserID    string
@@ -179,6 +184,8 @@ type MCPTokenInput struct {
 	AuthVersion int64
 	// Secret is the token's text; one is made when it is empty.
 	Secret string
+	// Audit records that the person made it; nil for tokens made for apps.
+	Audit MCPAccessAudit
 }
 
 // CreateMCPToken stores a new token and returns it with its text, which is
@@ -206,7 +213,12 @@ func (db *DB) CreateMCPToken(ctx context.Context, in MCPTokenInput) (MCPToken, s
 	if in.ExpiresAt != nil {
 		expires = in.ExpiresAt.UTC()
 	}
-	result, err := db.Write().ExecContext(ctx, `
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return MCPToken{}, "", err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO mcp_tokens (id, user_id, name, token_hash, hint, scopes, kind, client_id, grant_id, mailboxes, auth_version, created_at, expires_at)
 		SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? > 0 THEN ? ELSE auth_version END, ?, ? FROM users WHERE id = ?`,
 		token.ID, token.Name, HashMCPToken(secret), token.Hint, strings.Join(in.Scopes, " "), kind, in.ClientID, in.GrantID, joinMailboxKeys(in.Mailboxes),
@@ -216,6 +228,14 @@ func (db *DB) CreateMCPToken(ctx context.Context, in MCPTokenInput) (MCPToken, s
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return MCPToken{}, "", fmt.Errorf("save MCP token: unknown user %q", token.UserID)
+	}
+	if in.Audit != nil {
+		if err := in.Audit(ctx, tx); err != nil {
+			return MCPToken{}, "", fmt.Errorf("record MCP token: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return MCPToken{}, "", fmt.Errorf("save MCP token: %w", err)
 	}
 	return token, secret, nil
 }
@@ -295,16 +315,28 @@ func (db *DB) ListMCPTokens(ctx context.Context, userID string) ([]MCPToken, err
 	return out, rows.Err()
 }
 
-// RevokeMCPToken stops one of the user's tokens from working.
-func (db *DB) RevokeMCPToken(ctx context.Context, userID, id string) error {
-	result, err := db.Write().ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND revoked_at IS NULL`, id, userID)
+// RevokeMCPToken stops one of the user's tokens from working, recorded by
+// audit. A token that isn't theirs, or is already revoked, is
+// sql.ErrNoRows, and nothing is recorded.
+func (db *DB) RevokeMCPToken(ctx context.Context, userID, id string, audit MCPAccessAudit) error {
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND revoked_at IS NULL`, id, userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	return nil
+	if audit != nil {
+		if err := audit(ctx, tx); err != nil {
+			return fmt.Errorf("record MCP token revoke: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
 // Mailbox keys are stored one a line, since a shared mailbox's key holds its

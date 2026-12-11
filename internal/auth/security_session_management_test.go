@@ -426,7 +426,7 @@ func TestRevokeOtherSecuritySessionsEndsMCPAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	codeSecret, err := manager.db.CreateOAuthCode(ctx, storage.OAuthCode{ClientID: client.ID, UserID: "person", RedirectURI: client.RedirectURIs[0], Scopes: []string{"mail.read"}, CodeChallenge: "challenge"})
+	codeSecret, err := manager.db.CreateOAuthCode(ctx, storage.OAuthCode{ClientID: client.ID, UserID: "person", RedirectURI: client.RedirectURIs[0], Scopes: []string{"mail.read"}, CodeChallenge: "challenge"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

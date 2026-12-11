@@ -80,14 +80,20 @@ type OAuthCode struct {
 	secret string
 }
 
-// CreateOAuthCode stores a new one-use code and returns its text.
-func (db *DB) CreateOAuthCode(ctx context.Context, code OAuthCode) (string, error) {
+// CreateOAuthCode stores a new one-use code, given when the person allows
+// an app, and returns its text; audit records that they allowed it.
+func (db *DB) CreateOAuthCode(ctx context.Context, code OAuthCode, audit MCPAccessAudit) (string, error) {
 	secret, err := NewMCPTokenSecret()
 	if err != nil {
 		return "", err
 	}
 	secret = "gofer_code_" + strings.TrimPrefix(secret, MCPTokenPrefix)
-	result, err := db.Write().ExecContext(ctx, `
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, redirect_uri, scopes, code_challenge, resource, expires_at, mailboxes, auth_version)
 		SELECT ?, ?, id, ?, ?, ?, ?, ?, ?, auth_version FROM users WHERE id = ?`,
 		HashMCPToken(secret), code.ClientID, code.RedirectURI, strings.Join(code.Scopes, " "), code.CodeChallenge, code.Resource,
@@ -97,6 +103,14 @@ func (db *DB) CreateOAuthCode(ctx context.Context, code OAuthCode) (string, erro
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return "", fmt.Errorf("save OAuth code: unknown user %q", code.UserID)
+	}
+	if audit != nil {
+		if err := audit(ctx, tx); err != nil {
+			return "", fmt.Errorf("record OAuth code: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("save OAuth code: %w", err)
 	}
 	return secret, nil
 }
@@ -319,11 +333,29 @@ func (db *DB) ListOAuthGrants(ctx context.Context, userID string) ([]OAuthGrant,
 	return out, rows.Err()
 }
 
-// RevokeOAuthGrant ends one of the user's grants.
-func (db *DB) RevokeOAuthGrant(ctx context.Context, userID, grantID string) error {
-	var owner string
-	if err := db.Read().QueryRowContext(ctx, `SELECT user_id FROM mcp_oauth_grants WHERE id = ?`, grantID).Scan(&owner); err != nil || owner != userID {
+// RevokeOAuthGrant ends one of the user's grants and the tokens it gave,
+// recorded by audit. A grant that isn't theirs, or is already revoked, is
+// sql.ErrNoRows, and nothing is recorded.
+func (db *DB) RevokeOAuthGrant(ctx context.Context, userID, grantID string, audit MCPAccessAudit) error {
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE mcp_oauth_grants SET revoked_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND revoked_at IS NULL`, grantID, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	return db.revokeOAuthGrant(ctx, grantID)
+	if _, err := tx.ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE grant_id = ? AND revoked_at IS NULL`, grantID); err != nil {
+		return err
+	}
+	if audit != nil {
+		if err := audit(ctx, tx); err != nil {
+			return fmt.Errorf("record OAuth grant revoke: %w", err)
+		}
+	}
+	return tx.Commit()
 }

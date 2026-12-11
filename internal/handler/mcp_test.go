@@ -116,7 +116,7 @@ func TestMCPNeedsAValidToken(t *testing.T) {
 	}
 	// A revoked token stops working.
 	tok, secret, _ := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeMailRead}})
-	_ = db.RevokeMCPToken(t.Context(), "owner", tok.ID)
+	_ = db.RevokeMCPToken(t.Context(), "owner", tok.ID, nil)
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 	if _, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: bearerTransport{secret}}, MaxRetries: -1, DisableStandaloneSSE: true}, nil); err == nil {
 		t.Fatal("a revoked token connected")
@@ -328,6 +328,79 @@ func TestMCPSettingsTokenDialogs(t *testing.T) {
 		!strings.Contains(panel, `id="mcp-token-revoke-`+tokens[0].ID+`"`) ||
 		!regexp.MustCompile(`hx-post="/api/settings/mcp/tokens/`+tokens[0].ID+`/revoke"[^>]*>\s*<input type="hidden" name="_csrf"`).MatchString(panel) {
 		t.Fatalf("panel later:\n%s", panel)
+	}
+}
+
+// mcpAccessEvents counts the owner's AI access events in sign-in activity,
+// each of which must name what happened and the device, and nothing else.
+func mcpAccessEvents(t *testing.T, h *Handler) map[auth.AuthEventType]int {
+	t.Helper()
+	rows, err := h.auth.DB().Read().QueryContext(t.Context(), `
+		SELECT event_type, success, reason, user_agent, metadata_json FROM auth_events
+		WHERE subject_user_id = 'owner' AND actor_user_id = 'owner' AND event_type LIKE 'ai_%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[auth.AuthEventType]int{}
+	for rows.Next() {
+		var kind auth.AuthEventType
+		var success bool
+		var reason, userAgent, metadata string
+		if err := rows.Scan(&kind, &success, &reason, &userAgent, &metadata); err != nil {
+			t.Fatal(err)
+		}
+		if !success || reason != string(auth.AuthEventReasonUserAction) || userAgent == "" || metadata != "{}" {
+			t.Fatalf("%s event: success %v, reason %q, device %q, details %s", kind, success, reason, userAgent, metadata)
+		}
+		out[kind]++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// Making and revoking a token in Settings shows in sign-in activity, under
+// its own title. A revoke that changes nothing, such as of a token already
+// revoked, doesn't.
+func TestMCPTokenChangesShowInSignInActivity(t *testing.T) {
+	h, db, _ := mcpTestServer(t)
+	session := mcpOwnerSession(t, h, true)
+	owner := func(req *http.Request) *http.Request {
+		req.AddCookie(session)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
+		return req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner"}))
+	}
+	req := owner(httptest.NewRequest(http.MethodPost, "/api/settings/mcp/tokens", strings.NewReader(url.Values{"name": {"Laptop"}, "scope": {MCPScopeMailRead}}.Encode())))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	h.handleCreateMCPToken(httptest.NewRecorder(), req)
+	tokens, err := db.ListMCPTokens(t.Context(), "owner")
+	if err != nil || len(tokens) != 1 {
+		t.Fatalf("tokens = %+v, %v", tokens, err)
+	}
+	revoke := func() int {
+		t.Helper()
+		req := owner(httptest.NewRequest(http.MethodPost, "/api/settings/mcp/tokens/"+tokens[0].ID+"/revoke", nil))
+		req.SetPathValue("id", tokens[0].ID)
+		rec := httptest.NewRecorder()
+		h.handleRevokeMCPToken(rec, req)
+		return rec.Code
+	}
+	if code := revoke(); code != http.StatusOK {
+		t.Fatalf("revoke = %d", code)
+	}
+	if code := revoke(); code != http.StatusNotFound {
+		t.Fatalf("revoke again = %d", code)
+	}
+	if events := mcpAccessEvents(t, h); len(events) != 2 || events[auth.AuthEventAITokenCreated] != 1 || events[auth.AuthEventAITokenRevoked] != 1 {
+		t.Fatalf("AI access events = %v", events)
+	}
+	generic := securityEventTitle(t.Context(), "something_else", true)
+	for _, kind := range []auth.AuthEventType{auth.AuthEventAITokenCreated, auth.AuthEventAITokenRevoked, auth.AuthEventAIAppAllowed, auth.AuthEventAIAppRevoked} {
+		if title := securityEventTitle(t.Context(), kind, true); title == generic {
+			t.Errorf("%s shows as %q", kind, title)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"log"
@@ -18,6 +19,23 @@ import (
 
 // Settings > Advanced > AI access: the tokens AI clients sign in to the MCP
 // server with.
+
+// mcpAccessAudit records, in sign-in activity, that the person signed in
+// on r made the AI access change kind, from that device.
+func (h *Handler) mcpAccessAudit(r *http.Request, kind auth.AuthEventType) storage.MCPAccessAudit {
+	if h.auth == nil {
+		return nil
+	}
+	userID := h.userID(r.Context())
+	var sessionID string
+	if session := auth.SessionFromContext(r.Context()); session != nil {
+		sessionID = session.ID
+	}
+	userAgent := r.UserAgent()
+	return func(ctx context.Context, tx *sql.Tx) error {
+		return h.auth.AppendAIAccessEvent(ctx, tx, userID, sessionID, kind, userAgent)
+	}
+}
 
 func (h *Handler) registerMCPSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/settings/mcp", h.handleMCPSettingsPanel)
@@ -121,7 +139,7 @@ func (h *Handler) handleRevokeMCPGrant(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	err := h.db.RevokeOAuthGrant(r.Context(), h.userID(r.Context()), r.PathValue("id"))
+	err := h.db.RevokeOAuthGrant(r.Context(), h.userID(r.Context()), r.PathValue("id"), h.mcpAccessAudit(r, auth.AuthEventAIAppRevoked))
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -178,7 +196,10 @@ func (h *Handler) handleCreateMCPToken(w http.ResponseWriter, r *http.Request) {
 			failure = i18n.T(r.Context(), "settings.mcp.mailbox_required")
 			break
 		}
-		_, secret, err := h.db.CreateMCPToken(r.Context(), storage.MCPTokenInput{UserID: h.userID(r.Context()), Name: name, Scopes: scopes, Mailboxes: mailboxes, ExpiresAt: expires})
+		_, secret, err := h.db.CreateMCPToken(r.Context(), storage.MCPTokenInput{
+			UserID: h.userID(r.Context()), Name: name, Scopes: scopes, Mailboxes: mailboxes, ExpiresAt: expires,
+			Audit: h.mcpAccessAudit(r, auth.AuthEventAITokenCreated),
+		})
 		if err != nil {
 			log.Printf("mcp settings: create token: %v", err)
 			failure = i18n.T(r.Context(), "settings.mcp.create_failed")
@@ -212,7 +233,7 @@ func (h *Handler) handleRevokeMCPToken(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	err := h.db.RevokeMCPToken(r.Context(), h.userID(r.Context()), r.PathValue("id"))
+	err := h.db.RevokeMCPToken(r.Context(), h.userID(r.Context()), r.PathValue("id"), h.mcpAccessAudit(r, auth.AuthEventAITokenRevoked))
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return

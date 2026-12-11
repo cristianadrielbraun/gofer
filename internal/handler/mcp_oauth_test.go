@@ -93,6 +93,7 @@ func TestMCPOAuthFlow(t *testing.T) {
 		}
 		req = req.WithContext(goferauth.ContextWithUser(req.Context(), user))
 		req.AddCookie(signedIn)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
 		rec := httptest.NewRecorder()
 		h.handleOAuthAuthorize(rec, req)
 		return rec
@@ -189,8 +190,26 @@ func TestMCPOAuthFlow(t *testing.T) {
 	if err != nil || len(grants) != 1 || grants[0].ClientName != "Claude" {
 		t.Fatalf("grants = %+v %v", grants, err)
 	}
-	if err := db.RevokeOAuthGrant(t.Context(), "owner", grants[0].ID); err != nil {
-		t.Fatal(err)
+	revoke := func() int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/settings/mcp/grants/"+grants[0].ID+"/revoke", nil)
+		req.SetPathValue("id", grants[0].ID)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
+		req = req.WithContext(goferauth.ContextWithUser(req.Context(), user))
+		rec := httptest.NewRecorder()
+		h.handleRevokeMCPGrant(rec, req)
+		return rec.Code
+	}
+	if code := revoke(); code != http.StatusOK {
+		t.Fatalf("revoke the app = %d", code)
+	}
+	// Each time the app was allowed shows in sign-in activity, and so does
+	// revoking it, once: revoking it again changes nothing.
+	if code := revoke(); code != http.StatusNotFound {
+		t.Fatalf("revoke the app again = %d", code)
+	}
+	if events := mcpAccessEvents(t, h); events[goferauth.AuthEventAIAppAllowed] != 3 || events[goferauth.AuthEventAIAppRevoked] != 1 {
+		t.Fatalf("AI access events = %v", events)
 	}
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	req.Header.Set("Authorization", "Bearer "+renewed["access_token"].(string))
