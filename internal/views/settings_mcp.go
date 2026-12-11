@@ -2,6 +2,7 @@ package views
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,14 +19,44 @@ type MCPSettingsData struct {
 	Tokens    []MCPTokenRow
 	// Grants are the apps let in through OAuth.
 	Grants []MCPGrantRow
-	// NewToken is a token just made, shown this once.
-	NewToken string
-	Error    string
+	// Created is a token just made, shown this once.
+	Created *MCPCreatedToken
+	// Form is what the dialog that makes a token holds.
+	Form  MCPTokenForm
+	Error string
 	// VerifyURL, when set, is where the user must verify it's them before
 	// making a token; the form to make one waits until then.
 	VerifyURL string
 	// CreateCSRF proves a request to make a token came from this page.
 	CreateCSRF string
+}
+
+// MCPCreatedToken is a token just made.
+type MCPCreatedToken struct {
+	Name      string
+	Token     string
+	ExpiresAt *time.Time
+}
+
+// MCPTokenForm is the dialog that makes a token: open again, with what was
+// chosen and what to fix, when a try failed.
+type MCPTokenForm struct {
+	Open     bool
+	Name     string
+	Lifetime string
+	// Scopes are those chosen; nil starts with reading mail.
+	Scopes []string
+	// Mailboxes are the keys of those ticked; nil is every mailbox.
+	Mailboxes []string
+	Error     string
+}
+
+// Scope reports whether the form has scope ticked.
+func (f MCPTokenForm) Scope(scope string) bool {
+	if f.Scopes == nil {
+		return mcpScopeDefault(scope)
+	}
+	return slices.Contains(f.Scopes, scope)
 }
 
 // MCPMailboxChoice is one mailbox a token can be limited to: an account's
@@ -46,12 +77,15 @@ type MCPGrantRow struct {
 	Mailboxes  []string
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
+	// RevokeCSRF proves a request to revoke it came from this page.
+	RevokeCSRF string
 }
 
 // MCPTokenRow is one token in the list.
 type MCPTokenRow struct {
 	ID         string
 	Name       string
+	Hint       string
 	Scopes     []string
 	Mailboxes  []string
 	Kind       string
@@ -60,6 +94,8 @@ type MCPTokenRow struct {
 	LastUsedAt *time.Time
 	Revoked    bool
 	Expired    bool
+	// RevokeCSRF proves a request to revoke it came from this page.
+	RevokeCSRF string
 }
 
 // mcpMailboxSummary says which mailboxes a token or app may reach.

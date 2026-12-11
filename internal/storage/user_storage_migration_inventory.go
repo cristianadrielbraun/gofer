@@ -21,7 +21,7 @@ var userStorageMigrationTables = map[string]migrationTableRule{
 	"admin_role_assignments":          {migrationCentral, ``, "user_id,role,scope,updated_at,updated_by"},
 	"admin_role_scope_groups":         {migrationCentral, ``, "user_id,group_id"},
 	"api_tokens":                      {migrationCentral, ``, "id,service_account_id,name,token_hash,hint,created_at,created_by,expires_at,last_used_at,last_used_client,revoked_at,revoked_by"},
-	"mcp_tokens":                      {migrationCentral, ``, "id,user_id,name,token_hash,scopes,kind,client_id,grant_id,mailboxes,auth_version,created_at,expires_at,last_used_at,revoked_at"},
+	"mcp_tokens":                      {migrationCentral, ``, "id,user_id,name,token_hash,hint,scopes,kind,client_id,grant_id,mailboxes,auth_version,created_at,expires_at,last_used_at,revoked_at"},
 	"mcp_oauth_clients":               {migrationCentral, ``, "id,name,redirect_uris,created_at"},
 	"mcp_oauth_codes":                 {migrationCentral, ``, "code_hash,client_id,user_id,redirect_uri,scopes,code_challenge,resource,expires_at,used_at,grant_id,mailboxes,auth_version"},
 	"mcp_oauth_grants":                {migrationCentral, ``, "id,client_id,user_id,scopes,mailboxes,auth_version,refresh_hash,refresh_expires_at,created_at,last_used_at,revoked_at"},

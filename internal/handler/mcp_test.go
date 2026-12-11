@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -235,7 +236,7 @@ func TestMCPSettingsTokenNeedsRecentVerification(t *testing.T) {
 	form := url.Values{"name": {"Laptop"}, "scope": {MCPScopeMailRead}}
 
 	rec := create(mcpOwnerSession(t, h, false), form)
-	if strings.Contains(rec.Body.String(), "data-mcp-new-token") || strings.Contains(rec.Body.String(), "data-mcp-create") ||
+	if strings.Contains(rec.Body.String(), "data-mcp-created-token") || strings.Contains(rec.Body.String(), "data-mcp-create") ||
 		!strings.Contains(rec.Body.String(), `href="/settings/security?return_to=%2Fsettings%2Fadvanced"`) {
 		t.Fatalf("token made without a recent verification:\n%s", rec.Body.String())
 	}
@@ -244,7 +245,7 @@ func TestMCPSettingsTokenNeedsRecentVerification(t *testing.T) {
 	}
 
 	rec = create(mcpOwnerSession(t, h, true), form)
-	if !strings.Contains(rec.Body.String(), "data-mcp-new-token") {
+	if !strings.Contains(rec.Body.String(), "data-mcp-created-token") {
 		t.Fatalf("token not made after verifying:\n%s", rec.Body.String())
 	}
 	tokens, err := db.ListMCPTokens(t.Context(), "owner")
@@ -253,6 +254,80 @@ func TestMCPSettingsTokenNeedsRecentVerification(t *testing.T) {
 	}
 	if days := time.Until(*tokens[0].ExpiresAt).Hours() / 24; days < 89 || days > 90 {
 		t.Fatalf("a token asked for without an expiry lasts %.1f days", days)
+	}
+}
+
+// AI access makes tokens in a dialog like the one for service accounts:
+// the lifetime is one of its choices, a mistake opens the dialog again with
+// what was chosen, the new token shows once in its own dialog, and the list
+// tells tokens apart by their last characters. Revoking asks in a dialog
+// that sends the page's proof, not in the browser's confirm box.
+func TestMCPSettingsTokenDialogs(t *testing.T) {
+	h, db, _ := mcpTestServer(t)
+	session := mcpOwnerSession(t, h, true)
+	post := func(form url.Values) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/settings/mcp/tokens", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(session)
+		req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner"}))
+		rec := httptest.NewRecorder()
+		h.handleCreateMCPToken(rec, req)
+		return rec.Body.String()
+	}
+	mailbox := mcpOwnMailboxKey("victim-account")
+	opened := regexp.MustCompile(`id="mcp-create-dialog"[^>]*>\s*<dialog[^>]*data-tui-dialog-initial-open="true"`)
+
+	// No name: the dialog opens again, keeping the lifetime, what it may do
+	// and the one mailbox ticked, instead of falling back to all of them.
+	body := post(url.Values{"name": {" "}, "lifetime": {"365"}, "scope": {MCPScopeMailSend}, "mailbox_choice": {"1"}, "mailbox": {mailbox}})
+	// checked reports whether the input with attr is ticked.
+	checked := func(body, attr string) bool {
+		t.Helper()
+		tag := regexp.MustCompile(`<input[^>]*` + regexp.QuoteMeta(attr) + `[^>]*>`).FindString(body)
+		if tag == "" {
+			t.Fatalf("no input with %s", attr)
+		}
+		// Tailwind's "checked:" classes aren't the attribute.
+		return regexp.MustCompile(`\schecked[\s/>]`).MatchString(tag)
+	}
+	for what, ok := range map[string]bool{
+		"the dialog is open":             opened.MatchString(body),
+		"it says what to fix":            strings.Contains(body, "data-mcp-create-error"),
+		"1 year is chosen":               checked(body, `id="mcp-token-lifetime-365"`) && !checked(body, `id="mcp-token-lifetime-90"`),
+		"sending is ticked, not reading": checked(body, `value="`+MCPScopeMailSend+`"`) && !checked(body, `value="`+MCPScopeMailRead+`"`),
+		"only the one mailbox is ticked": checked(body, `value="`+mailbox+`"`) && !checked(body, `name="mailbox_all"`),
+	} {
+		if !ok {
+			t.Errorf("after a mistake, %s is false", what)
+		}
+	}
+	if tokens, _ := db.ListMCPTokens(t.Context(), "owner"); len(tokens) != 0 {
+		t.Fatalf("tokens = %+v", tokens)
+	}
+
+	body = post(url.Values{"name": {"Laptop"}, "lifetime": {"never"}, "scope": {MCPScopeMailRead}})
+	raw := regexp.MustCompile(storage.MCPTokenPrefix + `[A-Za-z0-9_-]+`).FindString(body)
+	tokens, err := db.ListMCPTokens(t.Context(), "owner")
+	if err != nil || len(tokens) != 1 || tokens[0].ExpiresAt != nil || raw == "" {
+		t.Fatalf("tokens = %+v, %v; token shown %q", tokens, err, raw)
+	}
+	if opened.MatchString(body) || !strings.Contains(body, `id="mcp-created-dialog"`) || !strings.Contains(body, "data-mcp-created-token") ||
+		!strings.Contains(body, "…"+raw[len(raw)-4:]) || tokens[0].Hint != raw[len(raw)-4:] {
+		t.Fatalf("panel after making a token:\n%s", body)
+	}
+	// The token shows only this once. (The session middleware fills in the
+	// revoke forms' proof and refuses a revoke without it, see csrf_test.)
+	req := httptest.NewRequest(http.MethodGet, "/api/settings/mcp", nil)
+	req.AddCookie(session)
+	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner"}))
+	rec := httptest.NewRecorder()
+	h.handleMCPSettingsPanel(rec, req)
+	if panel := rec.Body.String(); strings.Contains(panel, raw) || strings.Contains(panel, "mcp-created-dialog") ||
+		strings.Contains(panel, "hx-confirm") ||
+		!strings.Contains(panel, `id="mcp-token-revoke-`+tokens[0].ID+`"`) ||
+		!regexp.MustCompile(`hx-post="/api/settings/mcp/tokens/`+tokens[0].ID+`/revoke"[^>]*>\s*<input type="hidden" name="_csrf"`).MatchString(panel) {
+		t.Fatalf("panel later:\n%s", panel)
 	}
 }
 

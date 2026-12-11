@@ -6,7 +6,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -55,18 +54,18 @@ func mcpVerifyURL(returnTo string) string {
 	return "/settings/security?" + url.Values{"return_to": {returnTo}}.Encode()
 }
 
-// mcpTokenExpiry is when a token asked for with the expires_days value
-// ends: "0" never, a number of days up to ten years after that many, and
-// anything else after 90 days.
-func mcpTokenExpiry(value string, now time.Time) *time.Time {
-	if value == "0" {
+// mcpTokenExpiry is when a token asked for with a lifetime choice of the
+// dialog that makes one ends, as for API tokens (adminAPITokenLifetime):
+// nil for never, and after 90 days for no choice or one it doesn't know.
+func mcpTokenExpiry(choice string, now time.Time) *time.Time {
+	lifetime, ok := adminAPITokenLifetime(choice)
+	if !ok {
+		lifetime, _ = adminAPITokenLifetime(views.AdminServiceAccountDefaultLifetime)
+	}
+	if lifetime == 0 {
 		return nil
 	}
-	days, err := strconv.Atoi(value)
-	if err != nil || days <= 0 || days > 3650 {
-		days = 90
-	}
-	at := now.UTC().AddDate(0, 0, days)
+	at := now.UTC().Add(lifetime)
 	return &at
 }
 
@@ -79,6 +78,7 @@ func (h *Handler) mcpSettingsData(r *http.Request) (views.MCPSettingsData, error
 		data.VerifyURL = mcpVerifyURL(mcpSettingsPath)
 	}
 	data.CreateCSRF = auth.CSRFToken(r.Context(), http.MethodPost, mcpTokensPath)
+	data.Form.Lifetime = views.AdminServiceAccountDefaultLifetime
 	data.Endpoint = strings.TrimRight(h.auth.Config().BaseURL, "/") + httpguard.MCPPath
 	userID := h.userID(r.Context())
 	mailboxes, err := h.mcpMailboxChoices(r.Context(), userID)
@@ -97,7 +97,8 @@ func (h *Handler) mcpSettingsData(r *http.Request) (views.MCPSettingsData, error
 			continue
 		}
 		data.Tokens = append(data.Tokens, views.MCPTokenRow{
-			ID: t.ID, Name: t.Name, Scopes: t.Scopes, Mailboxes: h.mcpMailboxLabels(r.Context(), userID, t.Mailboxes), Kind: t.Kind,
+			ID: t.ID, Name: t.Name, Hint: t.Hint, Scopes: t.Scopes,
+			RevokeCSRF: auth.CSRFToken(r.Context(), http.MethodPost, "/api/settings/mcp/tokens/"+t.ID+"/revoke"), Mailboxes: h.mcpMailboxLabels(r.Context(), userID, t.Mailboxes), Kind: t.Kind,
 			CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt,
 			Revoked: t.RevokedAt != nil || t.SignedOut, Expired: t.RevokedAt == nil && !t.SignedOut && !t.Active(now),
 		})
@@ -107,7 +108,10 @@ func (h *Handler) mcpSettingsData(r *http.Request) (views.MCPSettingsData, error
 		return data, err
 	}
 	for _, g := range grants {
-		data.Grants = append(data.Grants, views.MCPGrantRow{ID: g.ID, ClientName: g.ClientName, Scopes: g.Scopes, Mailboxes: h.mcpMailboxLabels(r.Context(), userID, g.Mailboxes), CreatedAt: g.CreatedAt, LastUsedAt: g.LastUsedAt})
+		data.Grants = append(data.Grants, views.MCPGrantRow{
+			ID: g.ID, ClientName: g.ClientName, Scopes: g.Scopes, Mailboxes: h.mcpMailboxLabels(r.Context(), userID, g.Mailboxes), CreatedAt: g.CreatedAt, LastUsedAt: g.LastUsedAt,
+			RevokeCSRF: auth.CSRFToken(r.Context(), http.MethodPost, "/api/settings/mcp/grants/"+g.ID+"/revoke"),
+		})
 	}
 	return data, nil
 }
@@ -156,7 +160,8 @@ func (h *Handler) handleCreateMCPToken(w http.ResponseWriter, r *http.Request) {
 	}
 	scopes := validMCPScopes(r.Form["scope"])
 	name := strings.TrimSpace(r.FormValue("name"))
-	var created, failure string
+	var created *views.MCPCreatedToken
+	var failure string
 	switch {
 	case h.mcpNeedsVerification(r):
 		// The panel rendered below asks to verify first.
@@ -167,7 +172,7 @@ func (h *Handler) handleCreateMCPToken(w http.ResponseWriter, r *http.Request) {
 	case len(scopes) == 0:
 		failure = i18n.T(r.Context(), "settings.mcp.scope_required")
 	default:
-		expires := mcpTokenExpiry(r.FormValue("expires_days"), time.Now())
+		expires := mcpTokenExpiry(r.FormValue("lifetime"), time.Now())
 		mailboxes, mailboxErr := h.mcpChosenMailboxes(r.Context(), h.userID(r.Context()), mcpFormAllMailboxes(r.Form), r.Form["mailbox"])
 		if mailboxErr != nil {
 			failure = i18n.T(r.Context(), "settings.mcp.mailbox_required")
@@ -178,14 +183,27 @@ func (h *Handler) handleCreateMCPToken(w http.ResponseWriter, r *http.Request) {
 			log.Printf("mcp settings: create token: %v", err)
 			failure = i18n.T(r.Context(), "settings.mcp.create_failed")
 		} else {
-			created = secret
+			created = &views.MCPCreatedToken{Name: name, Token: secret, ExpiresAt: expires}
 		}
 	}
 	data, err := h.mcpSettingsData(r)
 	if err != nil {
 		log.Printf("mcp settings: %v", err)
 	}
-	data.NewToken, data.Error = created, failure
+	data.Created = created
+	if failure != "" {
+		// The dialog opens again with what was chosen and what to fix.
+		data.Form = views.MCPTokenForm{Open: true, Name: name, Lifetime: r.FormValue("lifetime"), Scopes: scopes, Error: failure}
+		if _, ok := adminAPITokenLifetime(data.Form.Lifetime); !ok {
+			data.Form.Lifetime = views.AdminServiceAccountDefaultLifetime
+		}
+		if data.Form.Scopes == nil {
+			data.Form.Scopes = []string{}
+		}
+		if !mcpFormAllMailboxes(r.Form) {
+			data.Form.Mailboxes = append([]string{}, r.Form["mailbox"]...)
+		}
+	}
 	h.renderMCPSettings(w, r, data)
 }
 

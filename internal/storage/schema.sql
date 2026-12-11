@@ -2241,6 +2241,8 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL DEFAULT '',
     token_hash TEXT NOT NULL UNIQUE,
+    -- The token's last characters, to tell tokens apart.
+    hint TEXT NOT NULL DEFAULT '',
     scopes TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'personal' CHECK (kind IN ('personal', 'oauth')),
     client_id TEXT NOT NULL DEFAULT '',

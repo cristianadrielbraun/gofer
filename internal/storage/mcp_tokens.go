@@ -19,15 +19,21 @@ import (
 // leaked one is easy to recognize and scan for.
 const MCPTokenPrefix = "gofer_mcp_"
 
+// mcpTokenHintLength is how many of a token's last characters are kept to
+// tell it apart, as for API tokens.
+const mcpTokenHintLength = 4
+
 // ErrMCPTokenInvalid is a token that is unknown, revoked or expired.
 var ErrMCPTokenInvalid = errors.New("invalid MCP token")
 
 // MCPToken is a token an AI client signs in to the MCP server with. Only its
 // hash is stored; the token itself is shown once, when it is made.
 type MCPToken struct {
-	ID       string
-	UserID   string
-	Name     string
+	ID     string
+	UserID string
+	Name   string
+	// Hint is the token's last characters, to tell it from others.
+	Hint     string
 	Scopes   []string
 	ClientID string
 	// GrantID is the OAuth grant the token belongs to, "" for a personal
@@ -63,6 +69,8 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL DEFAULT '',
     token_hash TEXT NOT NULL UNIQUE,
+    -- The token's last characters, to tell tokens apart.
+    hint TEXT NOT NULL DEFAULT '',
     scopes TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'personal' CHECK (kind IN ('personal', 'oauth')),
     client_id TEXT NOT NULL DEFAULT '',
@@ -191,7 +199,7 @@ func (db *DB) CreateMCPToken(ctx context.Context, in MCPTokenInput) (MCPToken, s
 		kind = "personal"
 	}
 	token := MCPToken{
-		ID: uuid.NewString(), UserID: in.UserID, Name: strings.TrimSpace(in.Name), Scopes: in.Scopes,
+		ID: uuid.NewString(), UserID: in.UserID, Name: strings.TrimSpace(in.Name), Hint: secret[max(len(secret)-mcpTokenHintLength, 0):], Scopes: in.Scopes,
 		Kind: kind, ClientID: in.ClientID, GrantID: in.GrantID, Mailboxes: in.Mailboxes, CreatedAt: time.Now().UTC(), ExpiresAt: in.ExpiresAt,
 	}
 	var expires any
@@ -199,9 +207,9 @@ func (db *DB) CreateMCPToken(ctx context.Context, in MCPTokenInput) (MCPToken, s
 		expires = in.ExpiresAt.UTC()
 	}
 	result, err := db.Write().ExecContext(ctx, `
-		INSERT INTO mcp_tokens (id, user_id, name, token_hash, scopes, kind, client_id, grant_id, mailboxes, auth_version, created_at, expires_at)
-		SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? > 0 THEN ? ELSE auth_version END, ?, ? FROM users WHERE id = ?`,
-		token.ID, token.Name, HashMCPToken(secret), strings.Join(in.Scopes, " "), kind, in.ClientID, in.GrantID, joinMailboxKeys(in.Mailboxes),
+		INSERT INTO mcp_tokens (id, user_id, name, token_hash, hint, scopes, kind, client_id, grant_id, mailboxes, auth_version, created_at, expires_at)
+		SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? > 0 THEN ? ELSE auth_version END, ?, ? FROM users WHERE id = ?`,
+		token.ID, token.Name, HashMCPToken(secret), token.Hint, strings.Join(in.Scopes, " "), kind, in.ClientID, in.GrantID, joinMailboxKeys(in.Mailboxes),
 		in.AuthVersion, in.AuthVersion, token.CreatedAt, expires, token.UserID)
 	if err != nil {
 		return MCPToken{}, "", fmt.Errorf("save MCP token: %w", err)
@@ -214,13 +222,13 @@ func (db *DB) CreateMCPToken(ctx context.Context, in MCPTokenInput) (MCPToken, s
 
 // mcpTokenColumns are read from mcp_tokens t joined to its user u; the
 // last one tells a token the user's sign-out ended.
-const mcpTokenColumns = `t.id, t.user_id, t.name, t.scopes, t.kind, t.client_id, t.grant_id, t.mailboxes, t.created_at, t.expires_at, t.last_used_at, t.revoked_at, t.auth_version != u.auth_version`
+const mcpTokenColumns = `t.id, t.user_id, t.name, t.hint, t.scopes, t.kind, t.client_id, t.grant_id, t.mailboxes, t.created_at, t.expires_at, t.last_used_at, t.revoked_at, t.auth_version != u.auth_version`
 
 func scanMCPToken(scan func(...any) error) (MCPToken, error) {
 	var t MCPToken
 	var scopes, mailboxes string
 	var expires, used, revoked sql.NullTime
-	if err := scan(&t.ID, &t.UserID, &t.Name, &scopes, &t.Kind, &t.ClientID, &t.GrantID, &mailboxes, &t.CreatedAt, &expires, &used, &revoked, &t.SignedOut); err != nil {
+	if err := scan(&t.ID, &t.UserID, &t.Name, &t.Hint, &scopes, &t.Kind, &t.ClientID, &t.GrantID, &mailboxes, &t.CreatedAt, &expires, &used, &revoked, &t.SignedOut); err != nil {
 		return t, err
 	}
 	t.Scopes = strings.Fields(scopes)

@@ -27,6 +27,8 @@ func TestSessionCSRFIncludesAdministratorUserMutations(t *testing.T) {
 		"/settings/security/password",
 		"/auth/logout",
 		"/api/settings/mcp/tokens",
+		"/api/settings/mcp/tokens/t-1/revoke",
+		"/api/settings/mcp/grants/g-1/revoke",
 	} {
 		request := httptest.NewRequest(http.MethodPost, path, nil)
 		if !requiresSessionCSRF(request) {

@@ -77,7 +77,7 @@ templ MCPConsentPage(data MCPConsentData) {
 							</fieldset>
 							if len(data.Mailboxes) > 0 {
 								<div class="rounded-lg border border-border bg-card p-4">
-									@mcpMailboxChooser(data.Mailboxes, "mcp-consent")
+									@mcpMailboxChooser(data.Mailboxes, "mcp-consent", nil)
 								</div>
 							}
 							<p class="text-xs text-muted-foreground break-all">{ i18n.T(ctx, "mcp.consent.redirect", "to", data.RedirectTo) }</p>
