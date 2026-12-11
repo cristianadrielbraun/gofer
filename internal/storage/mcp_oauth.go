@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -83,6 +84,50 @@ func (db *DB) RegisterOAuthClient(ctx context.Context, name string, redirectURIs
 	_, err := db.Write().ExecContext(ctx, `INSERT INTO mcp_oauth_clients (id, name, redirect_uris) VALUES (?, ?, ?)`,
 		client.ID, client.Name, strings.Join(redirectURIs, "\n"))
 	return client, err
+}
+
+// OAuthRedirectPlace is where an app's redirect address leads, to show
+// and compare: its host for http and https, without the port, which a
+// program on the device changes each time, and its scheme, such as
+// "cursor:", for an app's own. An address that can't be read is "".
+func OAuthRedirectPlace(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" {
+		return ""
+	}
+	if u.Scheme == "http" || u.Scheme == "https" {
+		return strings.ToLower(u.Hostname())
+	}
+	return strings.ToLower(u.Scheme) + ":"
+}
+
+// OAuthPlaceAllowedBefore reports whether userID has allowed an app that
+// returns to place (OAuthRedirectPlace) before, even one since revoked.
+// Apps register again for each connection, so its place, not its ID, tells
+// a known app from a new one.
+func (db *DB) OAuthPlaceAllowedBefore(ctx context.Context, userID, place string) (bool, error) {
+	if place == "" {
+		return false, nil
+	}
+	rows, err := db.Read().QueryContext(ctx, `
+		SELECT DISTINCT c.redirect_uris FROM mcp_oauth_grants g JOIN mcp_oauth_clients c ON c.id = g.client_id
+		WHERE g.user_id = ?`, userID)
+	if err != nil {
+		return false, fmt.Errorf("list allowed apps: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var uris string
+		if err := rows.Scan(&uris); err != nil {
+			return false, err
+		}
+		for _, uri := range strings.Split(uris, "\n") {
+			if OAuthRedirectPlace(uri) == place {
+				return true, nil
+			}
+		}
+	}
+	return false, rows.Err()
 }
 
 // GetOAuthClient returns a registered client, or ErrOAuthUnknownClient.

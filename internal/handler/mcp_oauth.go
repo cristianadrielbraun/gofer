@@ -339,6 +339,15 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	if u, err := url.Parse(q.RedirectURI); err == nil {
 		page.RedirectTo = u.Scheme + "://" + u.Host
 	}
+	// Anyone can register an app under any name, so the page shows where
+	// it really leads, and says so when no app from there was allowed yet.
+	page.RedirectPlace = storage.OAuthRedirectPlace(q.RedirectURI)
+	if known, err := h.db.OAuthPlaceAllowedBefore(ctx, user.ID, page.RedirectPlace); err != nil {
+		log.Printf("oauth: check apps allowed before: %v", err)
+		page.NewApp = true
+	} else {
+		page.NewApp = !known
+	}
 	page.CSRF = goferauth.CSRFToken(ctx, http.MethodPost, httpguard.OAuthAuthorizePath)
 	page.UserName = user.Name
 	if page.UserName == "" {

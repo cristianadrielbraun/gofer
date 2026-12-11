@@ -12,6 +12,10 @@ import (
 type MCPConsentData struct {
 	ClientName string
 	RedirectTo string
+	// RedirectPlace is the host, or the app's own scheme, it leads to.
+	RedirectPlace string
+	// NewApp: no app leading there was allowed before.
+	NewApp     bool
 	Scopes     []string
 	Mailboxes  []MCPMailboxChoice
 	Requested  map[string]bool
@@ -58,29 +62,40 @@ templ MCPConsentPage(data MCPConsentData) {
 						if data.VerifyURL != "" {
 							<div role="status" class="bg-card border border-border rounded-lg px-4 py-3 text-sm mb-4" data-mcp-consent-verify>{ i18n.T(ctx, "mcp.consent.verify_note") }</div>
 						}
+						<div class="rounded-lg border border-border bg-card px-4 py-3 mb-4" data-mcp-consent-place>
+							<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "mcp.consent.place_label") }</p>
+							<p class="text-base font-semibold break-all">{ data.RedirectPlace }</p>
+							<p class="text-xs text-muted-foreground break-all">{ data.RedirectTo }</p>
+						</div>
+						if data.NewApp {
+							<div role="alert" class={ "rounded-lg border px-4 py-3 text-sm mb-4 " + adminToneClass(adminToneWarning) } data-mcp-consent-new>
+								{ i18n.T(ctx, "mcp.consent.new_app", "place", data.RedirectPlace, "client", data.ClientName) }
+							</div>
+						}
 						<form method="post" action="/oauth/authorize" class="space-y-4" data-mcp-consent>
 							<input type="hidden" name="_csrf" value={ data.CSRF }/>
 							for name, value := range data.Hidden {
 								<input type="hidden" name={ name } value={ value }/>
 							}
-							<fieldset class="space-y-3 rounded-lg border border-border bg-card p-4">
-								<legend class="px-1 text-sm font-medium">{ i18n.T(ctx, "mcp.consent.scopes") }</legend>
-								for _, scope := range data.Scopes {
-									<label class="flex cursor-pointer items-start gap-2 text-sm">
-										@checkbox.Checkbox(checkbox.Props{Name: "scope", Value: scope, Checked: data.Requested[scope], Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-consent-scope": scope}})
-										<span class="min-w-0">
-											<span class="font-medium">{ mcpScopeLabel(ctx, scope) }</span>
-											<span class="block text-xs text-muted-foreground">{ mcpScopeDescription(ctx, scope) }</span>
-										</span>
-									</label>
-								}
-							</fieldset>
+							<div class="rounded-lg border border-border bg-card p-4">
+								<fieldset class="space-y-3">
+									<legend class="text-sm font-medium text-foreground">{ i18n.T(ctx, "mcp.consent.scopes") }</legend>
+									for _, scope := range data.Scopes {
+										<label class="flex cursor-pointer items-start gap-2 text-sm">
+											@checkbox.Checkbox(checkbox.Props{Name: "scope", Value: scope, Checked: data.Requested[scope], Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-consent-scope": scope}})
+											<span class="min-w-0">
+												<span class="font-medium">{ mcpScopeLabel(ctx, scope) }</span>
+												<span class="block text-xs text-muted-foreground">{ mcpScopeDescription(ctx, scope) }</span>
+											</span>
+										</label>
+									}
+								</fieldset>
+							</div>
 							if len(data.Mailboxes) > 0 {
 								<div class="rounded-lg border border-border bg-card p-4">
 									@mcpMailboxChooser(data.Mailboxes, "mcp-consent", nil)
 								</div>
 							}
-							<p class="text-xs text-muted-foreground break-all">{ i18n.T(ctx, "mcp.consent.redirect", "to", data.RedirectTo) }</p>
 							<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "mcp.consent.revoke_hint") }</p>
 							<div class="flex gap-2">
 								@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeLg, Class: "flex-1", Attributes: templ.Attributes{"name": "decision", "value": "deny"}}) {

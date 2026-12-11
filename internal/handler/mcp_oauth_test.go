@@ -109,6 +109,12 @@ func TestMCPOAuthFlow(t *testing.T) {
 	if page.Code != 200 || !checked("mail.read") || !checked("mail.send") || checked("accounts.manage") {
 		t.Fatalf("consent page = %d\n%s", page.Code, page.Body.String())
 	}
+	// It shows where the app leads, and that no app from there was allowed
+	// before: the name is the app's own choice.
+	place := regexp.MustCompile(`(?s)data-mcp-consent-place.*?font-semibold[^>]*>([^<]*)<`).FindStringSubmatch(page.Body.String())
+	if len(place) != 2 || place[1] != "claude.example" || !strings.Contains(page.Body.String(), "data-mcp-consent-new") {
+		t.Fatalf("consent page doesn't say where the new app leads:\n%s", page.Body.String())
+	}
 	// A redirect it did not register is never followed.
 	evil := url.Values{}
 	for k, v := range query {
@@ -150,6 +156,23 @@ func TestMCPOAuthFlow(t *testing.T) {
 	}
 	if status, out := postForm("/oauth/token", exchange); status != 400 || out["error"] != "invalid_grant" {
 		t.Fatalf("code used twice = %d %+v", status, out)
+	}
+	// Once allowed, an app leading to the same place is no longer new,
+	// even registered again; one leading elsewhere still is.
+	for redirect, isNew := range map[string]bool{"https://claude.example/callback": false, "https://notes.example/callback": true} {
+		again, _ := http.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(`{"client_name":"Claude","redirect_uris":["`+redirect+`"]}`))
+		var reg map[string]any
+		_ = json.NewDecoder(again.Body).Decode(&reg)
+		again.Body.Close()
+		visit := url.Values{}
+		for k, v := range query {
+			visit[k] = v
+		}
+		visit.Set("client_id", reg["client_id"].(string))
+		visit.Set("redirect_uri", redirect)
+		if page := authorize(http.MethodGet, visit); page.Code != 200 || strings.Contains(page.Body.String(), "data-mcp-consent-new") != isNew {
+			t.Fatalf("consent page for %s: new-app notice shown %v, want %v", redirect, !isNew, isNew)
+		}
 	}
 	// A code that comes again revokes what it was traded for (RFC 6749
 	// 4.1.2): someone else may have it.
