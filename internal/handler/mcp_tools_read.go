@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -429,12 +430,13 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			if err != nil || msgID <= 0 {
 				return nil, mcpMessage{}, errors.New("message_id is a message ID from list_messages or search_messages")
 			}
-			// The body is downloaded the first time it is read, as the reading
-			// pane does.
-			if !h.db.IsBodyFetchedInternal(ctx, msgID) {
-				if info, err := h.db.GetMessageFetchInfoForUser(ctx, msgID, userID); err == nil && info != nil {
-					h.ensureBodyFetched(message.WithDownloadLimit(ctx, message.AutoDownloadMaxBytes), msgID, info.AccountID)
-				}
+			// A token limited to some mailboxes may not even make Gofer
+			// download a message of another.
+			if err := h.mcpCheckMessage(ctx, userID, msgID); err != nil {
+				return nil, mcpMessage{}, err
+			}
+			if err := h.mcpFetchBody(ctx, userID, msgID); err != nil {
+				return nil, mcpMessage{}, err
 			}
 			ctx = storage.WithTimezone(ctx, h.db.GetUISettings(ctx, userID)["timezone"])
 			email, err := h.db.GetEmailByIDForUser(ctx, strconv.FormatInt(msgID, 10), userID)
@@ -444,19 +446,17 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			if email == nil {
 				return nil, mcpMessage{}, errors.New("no message with that ID")
 			}
-			if err := h.mcpCheckMessage(ctx, userID, msgID); err != nil {
-				return nil, mcpMessage{}, err
-			}
 			out := mcpMessage{
 				mcpMessageSummary: mcpSummary(*email),
 				CC:                mcpAddresses(email.CC), BCC: mcpAddresses(email.BCC),
 				MessageID: email.InternetMessageID, InReplyTo: email.InReplyTo, Format: "text",
 			}
 			out.Preview = ""
-			html := ""
-			if raw, err := h.db.GetEmailBodyForUser(ctx, email.ID, userID); err == nil {
-				html = string(raw)
+			raw, err := h.db.GetEmailBodyForUser(ctx, email.ID, userID)
+			if err != nil {
+				return nil, mcpMessage{}, fmt.Errorf("load the message's body: %w", err)
 			}
+			html := string(raw)
 			body := email.TextBody
 			if in.Format == "html" && html != "" {
 				out.Format, body = "html", html
@@ -471,6 +471,32 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			}
 			return nil, out, nil
 		})
+}
+
+// mcpFetchBody downloads a message's body the first time it is read, as the
+// reading pane does, and says why when it can't: too large to download
+// here, or the mail server didn't give it.
+func (h *Handler) mcpFetchBody(ctx context.Context, userID string, msgID int64) error {
+	if h.db.IsBodyFetchedInternal(ctx, msgID) {
+		return nil
+	}
+	info, err := h.db.GetMessageFetchInfoForUser(ctx, msgID, userID)
+	if err != nil {
+		return fmt.Errorf("load the message: %w", err)
+	}
+	if info == nil {
+		return errors.New("no message with that ID")
+	}
+	err = h.ensureBodyFetched(message.WithDownloadLimit(ctx, message.AutoDownloadMaxBytes), msgID, info.AccountID)
+	var tooLarge *message.TooLargeError
+	if errors.As(err, &tooLarge) {
+		_, text, _ := messageTooLargeFailure(tooLarge)
+		return errors.New(text)
+	}
+	if err != nil {
+		return fmt.Errorf("the message's body couldn't be downloaded from the mail server: %w", err)
+	}
+	return nil
 }
 
 // mcpAllowedFolders keeps the folders of the mailboxes the token may reach.

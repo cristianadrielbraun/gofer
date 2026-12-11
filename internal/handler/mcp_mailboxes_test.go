@@ -2,6 +2,8 @@ package handler
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -112,5 +114,36 @@ func TestMCPLimitedTokenCannotOpenCombinedFolders(t *testing.T) {
 	out, isErr, text := call("list_messages", map[string]any{"folder_id": "own-inbox"})
 	if isErr || !strings.Contains(fmt.Sprint(out["messages"]), "Hello there") || strings.Contains(fmt.Sprint(out["messages"]), "Ticket") {
 		t.Fatalf("list_messages of the account's own Inbox: %+v %s", out, text)
+	}
+}
+
+// A token limited to some mailboxes is refused a message of another before
+// Gofer downloads anything of it: reading, replying to and forwarding it
+// leave its body as it was, not downloaded.
+func TestMCPLimitedTokenDoesNotDownloadOtherMailboxes(t *testing.T) {
+	h, db, _, call := mcpWriteSessionFor(t, []string{mcpSharedMailboxKey("victim-account", "support@example.com")}, MCPScopeMailRead, MCPScopeMailSend)
+	ctx := t.Context()
+	hello, _ := db.GetMessageLocalIDByInternetIDInternal(ctx, "victim-account", "<hello@example.com>")
+	raw := filepath.Join(t.TempDir(), "hello.eml")
+	if err := os.WriteFile(raw, []byte("From: Customer <customer@example.net>\r\nTo: owner@example.com\r\nSubject: Hello there\r\nMessage-ID: <hello@example.com>\r\nContent-Type: text/plain\r\n\r\nCan you help with my order?\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE messages SET body_text_path = NULL, body_html_path = NULL, raw_path = ? WHERE id = ?`, raw, hello); err != nil {
+		t.Fatal(err)
+	}
+	for _, try := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"read_message", map[string]any{"message_id": fmt.Sprint(hello)}},
+		{"reply_to_message", map[string]any{"message_id": fmt.Sprint(hello), "body": "On it."}},
+		{"forward_message", map[string]any{"message_id": fmt.Sprint(hello), "to": []string{"sam@example.net"}, "body": "See below."}},
+	} {
+		if _, isErr, text := call(try.tool, try.args); !isErr || !strings.Contains(text, "mailbox") {
+			t.Fatalf("%s of a message outside the token's mailboxes: %s", try.tool, text)
+		}
+		if h.db.IsBodyFetchedInternal(ctx, hello) {
+			t.Fatalf("%s downloaded a message outside the token's mailboxes", try.tool)
+		}
 	}
 }

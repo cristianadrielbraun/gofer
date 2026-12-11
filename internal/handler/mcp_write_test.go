@@ -45,6 +45,7 @@ func mcpWriteSessionFor(t *testing.T, mailboxes []string, scopes ...string) (*Ha
 	if _, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: "victim-account", FolderID: "support-inbox", InternetMessageID: "<ticket@example.net>", FromName: "Customer", FromEmail: "customer@example.net", Subject: "Ticket", Snippet: "Please help", ToRecipients: []storage.Recipient{{Email: "owner@example.com"}}}); err != nil {
 		t.Fatal(err)
 	}
+	mcpSaveTestBodies(t, db)
 	_, secret, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "owner", Scopes: scopes, Mailboxes: mailboxes})
 	if err != nil {
 		t.Fatal(err)

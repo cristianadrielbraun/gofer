@@ -3,9 +3,12 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -49,12 +52,44 @@ func mcpTestServer(t *testing.T) (*Handler, *storage.DB, *httptest.Server) {
 			t.Fatal(err)
 		}
 	}
+	mcpSaveTestBodies(t, db)
 	// Every route, as Gofer serves them, so a clash shows here.
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return h, db, srv
+}
+
+// mcpSaveTestBodies gives each test message without a body its preview as
+// a saved text body, as if it had been downloaded: there's no mail server
+// to download it from.
+func mcpSaveTestBodies(t *testing.T, db *storage.DB) {
+	t.Helper()
+	rows, err := db.Read().QueryContext(t.Context(), `SELECT id, COALESCE(snippet, '') FROM messages WHERE COALESCE(body_text_path, '') = '' AND COALESCE(body_html_path, '') = ''`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodies := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var text string
+		if err := rows.Scan(&id, &text); err != nil {
+			t.Fatal(err)
+		}
+		bodies[id] = text
+	}
+	rows.Close()
+	dir := t.TempDir()
+	for id, text := range bodies {
+		path := filepath.Join(dir, fmt.Sprintf("%d.txt", id))
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Write().ExecContext(t.Context(), `UPDATE messages SET body_text_path = ? WHERE id = ?`, path, id); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func mcpConnect(t *testing.T, srv *httptest.Server, token string) *mcp.ClientSession {
@@ -418,6 +453,29 @@ func TestSecurityVerificationReturnTo(t *testing.T) {
 	} {
 		if got := securityVerificationReturnTo(value); got != want {
 			t.Errorf("securityVerificationReturnTo(%q) = %q, want %q", value, got, want)
+		}
+	}
+}
+
+// When a message's body can't be downloaded, reading it says so instead of
+// giving the message with an empty body, and replying to it is refused
+// instead of quoting nothing.
+func TestMCPReadMessageSaysWhenTheBodyIsMissing(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailRead, MCPScopeMailSend)
+	// No saved body and no saved copy; the test account has no server to
+	// download it from.
+	if _, err := db.Write().ExecContext(t.Context(), `UPDATE messages SET body_text_path = NULL, body_html_path = NULL, raw_path = NULL WHERE id = ?`, ticket); err != nil {
+		t.Fatal(err)
+	}
+	for _, try := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"read_message", map[string]any{"message_id": ticket}},
+		{"reply_to_message", map[string]any{"message_id": ticket, "body": "On it."}},
+	} {
+		if out, isErr, text := call(try.tool, try.args); !isErr || !strings.Contains(text, "couldn't be downloaded") {
+			t.Fatalf("%s without a body: %+v %v %s", try.tool, out, isErr, text)
 		}
 	}
 }

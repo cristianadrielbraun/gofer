@@ -564,10 +564,13 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 	if err != nil || id <= 0 {
 		return nil, nil, "", errors.New("message_id is a message ID from list_messages or search_messages")
 	}
-	if !h.db.IsBodyFetchedInternal(ctx, id) {
-		if info, err := h.db.GetMessageFetchInfoForUser(ctx, id, userID); err == nil && info != nil {
-			h.ensureBodyFetched(message.WithDownloadLimit(ctx, message.AutoDownloadMaxBytes), id, info.AccountID)
-		}
+	// A token limited to some mailboxes may not even make Gofer download
+	// a message of another.
+	if err := h.mcpCheckMessage(ctx, userID, id); err != nil {
+		return nil, nil, "", err
+	}
+	if err := h.mcpFetchBody(ctx, userID, id); err != nil {
+		return nil, nil, "", err
 	}
 	email, err := h.db.GetEmailByIDForUser(ctx, strconv.FormatInt(id, 10), userID)
 	if err != nil {
@@ -576,11 +579,12 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 	if email == nil {
 		return nil, nil, "", errors.New("no message with that ID")
 	}
-	if err := h.mcpCheckMessage(ctx, userID, id); err != nil {
-		return nil, nil, "", err
-	}
 	if strings.TrimSpace(email.TextBody) == "" || email.TextBody == email.Preview {
-		if raw, err := h.db.GetEmailBodyForUser(ctx, email.ID, userID); err == nil && len(raw) > 0 {
+		raw, err := h.db.GetEmailBodyForUser(ctx, email.ID, userID)
+		if err != nil {
+			return nil, nil, "", fmt.Errorf("load the message's body: %w", err)
+		}
+		if len(raw) > 0 {
 			email.HTMLBody = string(raw)
 			email.TextBody = ""
 		}
