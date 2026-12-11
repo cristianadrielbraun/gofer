@@ -106,7 +106,8 @@ func TestMCPOAuthFlow(t *testing.T) {
 		// The attribute, not a checked: style in its class.
 		return regexp.MustCompile(`\schecked[\s/>]`).MatchString(re.FindString(page.Body.String()))
 	}
-	if page.Code != 200 || !checked("mail.read") || !checked("mail.send") || checked("accounts.manage") {
+	if page.Code != 200 || !checked("mail.read") || !checked("mail.send") || checked("accounts.manage") ||
+		!strings.Contains(page.Body.String(), "/assets/js/mcp-mailboxes.js") || !mcpInputDisabled(t, page.Body.String(), "data-mcp-mailbox=") {
 		t.Fatalf("consent page = %d\n%s", page.Code, page.Body.String())
 	}
 	// It shows where the app leads, and that no app from there was allowed

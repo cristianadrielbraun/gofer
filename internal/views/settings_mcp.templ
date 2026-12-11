@@ -210,7 +210,9 @@ templ mcpRevokeDialog(id, action, csrf, title, detail, confirm string) {
 
 // mcpMailboxChooser lets a token or app reach every mailbox, as it starts
 // when chosen is nil, or, with "every mailbox" unticked, only the ones
-// ticked: those in chosen.
+// ticked: those in chosen. While every mailbox is ticked the others are
+// off, so none looks chosen when it isn't; mcp-mailboxes.js turns them on
+// and off as it changes.
 templ mcpMailboxChooser(choices []MCPMailboxChoice, idPrefix string, chosen []string) {
 	<fieldset class="group/mailboxes space-y-2" data-mcp-mailboxes>
 		<legend class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.mailboxes") }</legend>
@@ -224,8 +226,8 @@ templ mcpMailboxChooser(choices []MCPMailboxChoice, idPrefix string, chosen []st
 		</label>
 		<div class="ml-6 space-y-1.5 transition-opacity group-has-[[data-mcp-mailbox-all]:checked]/mailboxes:opacity-50" data-mcp-mailbox-list>
 			for i, choice := range choices {
-				<label class="flex cursor-pointer items-start gap-2 text-sm" for={ idPrefix + "-mailbox-" + fmt.Sprint(i) }>
-					@checkbox.Checkbox(checkbox.Props{ID: idPrefix + "-mailbox-" + fmt.Sprint(i), Name: "mailbox", Value: choice.Key, Checked: slices.Contains(chosen, choice.Key), Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-mailbox": choice.Key}})
+				<label class="flex cursor-pointer items-start gap-2 text-sm has-[:disabled]:cursor-not-allowed" for={ idPrefix + "-mailbox-" + fmt.Sprint(i) }>
+					@checkbox.Checkbox(checkbox.Props{ID: idPrefix + "-mailbox-" + fmt.Sprint(i), Name: "mailbox", Value: choice.Key, Checked: slices.Contains(chosen, choice.Key), Disabled: chosen == nil, Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-mailbox": choice.Key}})
 					<span class="min-w-0">
 						<span class="text-foreground">{ choice.Label }</span>
 						<span class="block text-xs text-muted-foreground">

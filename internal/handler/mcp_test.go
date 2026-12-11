@@ -332,6 +332,7 @@ func TestMCPSettingsTokenDialogs(t *testing.T) {
 		"1 year is chosen":               checked(body, `id="mcp-token-lifetime-365"`) && !checked(body, `id="mcp-token-lifetime-90"`),
 		"sending is ticked, not reading": checked(body, `value="`+MCPScopeMailSend+`"`) && !checked(body, `value="`+MCPScopeMailRead+`"`),
 		"only the one mailbox is ticked": checked(body, `value="`+mailbox+`"`) && !checked(body, `name="mailbox_all"`),
+		"the mailboxes can be changed":   !mcpInputDisabled(t, body, `value="`+mailbox+`"`),
 	} {
 		if !ok {
 			t.Errorf("after a mistake, %s is false", what)
@@ -358,12 +359,28 @@ func TestMCPSettingsTokenDialogs(t *testing.T) {
 	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner"}))
 	rec := httptest.NewRecorder()
 	h.handleMCPSettingsPanel(rec, req)
-	if panel := rec.Body.String(); strings.Contains(panel, raw) || strings.Contains(panel, "mcp-created-dialog") ||
+	panel := rec.Body.String()
+	if strings.Contains(panel, raw) || strings.Contains(panel, "mcp-created-dialog") ||
 		strings.Contains(panel, "hx-confirm") ||
 		!strings.Contains(panel, `id="mcp-token-revoke-`+tokens[0].ID+`"`) ||
 		!regexp.MustCompile(`hx-post="/api/settings/mcp/tokens/`+tokens[0].ID+`/revoke"[^>]*>\s*<input type="hidden" name="_csrf"`).MatchString(panel) {
 		t.Fatalf("panel later:\n%s", panel)
 	}
+	// A new token starts with every mailbox, and the mailboxes under it are
+	// off until that is unticked (mcp-mailboxes.js turns them on).
+	if !mcpInputDisabled(t, panel, `value="`+mailbox+`"`) || mcpInputDisabled(t, panel, `name="mailbox_all"`) {
+		t.Fatal("a mailbox can be ticked while all of them are")
+	}
+}
+
+// mcpInputDisabled reports whether the input with attr is turned off.
+func mcpInputDisabled(t *testing.T, body, attr string) bool {
+	t.Helper()
+	tag := regexp.MustCompile(`<input[^>]*` + regexp.QuoteMeta(attr) + `[^>]*>`).FindString(body)
+	if tag == "" {
+		t.Fatalf("no input with %s", attr)
+	}
+	return regexp.MustCompile(`\sdisabled[\s/>]`).MatchString(tag)
 }
 
 // mcpAccessEvents counts the owner's AI access events in sign-in activity,

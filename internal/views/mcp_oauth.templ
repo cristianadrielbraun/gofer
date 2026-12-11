@@ -39,6 +39,7 @@ templ MCPConsentPage(data MCPConsentData) {
 			<title>{ i18n.T(ctx, "mcp.consent.title") }</title>
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
+			<script src={ assetver.URL("/assets/js/mcp-mailboxes.js") } defer></script>
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
