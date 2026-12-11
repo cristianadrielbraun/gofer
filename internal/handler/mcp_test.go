@@ -479,3 +479,59 @@ func TestMCPReadMessageSaysWhenTheBodyIsMissing(t *testing.T) {
 		}
 	}
 }
+
+// The AI access panel names what each token and app may do and the
+// mailboxes it reaches as people know them, never by internal keys, and
+// an app is signed out where a token is revoked.
+func TestMCPSettingsShowNamesNotKeys(t *testing.T) {
+	h, db, _ := mcpTestServer(t)
+	session := mcpOwnerSession(t, h, true)
+	ctx := t.Context()
+	now := time.Now()
+	if _, _, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "owner", Name: "Laptop", Scopes: []string{MCPScopeMailRead, MCPScopeMailSend}, Mailboxes: []string{mcpOwnMailboxKey("removed-account")}}); err != nil {
+		t.Fatal(err)
+	}
+	client, err := db.RegisterOAuthClient(ctx, "Notes app", []string{"https://notes.example.com/callback"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := storage.OAuthCode{ClientID: client.ID, UserID: "owner", RedirectURI: client.RedirectURIs[0], Scopes: []string{MCPScopeMailRead}, CodeChallenge: "challenge"}
+	secret, err := db.CreateOAuthCode(ctx, code, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, err = db.ConsumeOAuthCode(ctx, secret, client.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateOAuthGrantFromCode(ctx, client, code, now); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/settings/mcp", nil)
+	req.AddCookie(session)
+	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner"}))
+	rec := httptest.NewRecorder()
+	h.handleMCPSettingsPanel(rec, req)
+	panel := rec.Body.String()
+	text := func(attr string) string {
+		t.Helper()
+		m := regexp.MustCompile(attr + `[^>]*>([^<]*)<`).FindStringSubmatch(panel)
+		if m == nil {
+			t.Fatalf("no %s in the panel:\n%s", attr, panel)
+		}
+		return m[1]
+	}
+	for what, ok := range map[string]bool{
+		"the token's scopes are named":      text("data-mcp-token-scopes") == "Read mail · Send mail",
+		"the app's scopes are named":        text("data-mcp-grant-scopes") == "Read mail",
+		"a removed mailbox says so":         text("data-mcp-token-mailboxes") == "Removed mailbox",
+		"no mailbox key shows":              !strings.Contains(panel, "removed-account"),
+		"the app is signed out":             strings.Contains(panel, `aria-label="Sign Notes app out"`) && strings.Contains(panel, "Sign Notes app out?"),
+		"the token is revoked":              strings.Contains(panel, `aria-label="Revoke Laptop"`) && strings.Contains(panel, "Revoke the token Laptop?"),
+		"no service account title borrowed": !strings.Contains(panel, "Revoke Notes app?"),
+	} {
+		if !ok {
+			t.Errorf("%s: false", what)
+		}
+	}
+}

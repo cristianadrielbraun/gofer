@@ -106,6 +106,15 @@ func mcpMailboxSummary(ctx context.Context, labels []string) string {
 	return strings.Join(labels, ", ")
 }
 
+// mcpScopeSummary names what a token or app may do, as people see it.
+func mcpScopeSummary(ctx context.Context, scopes []string) string {
+	labels := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		labels = append(labels, mcpScopeLabel(ctx, scope))
+	}
+	return strings.Join(labels, " · ")
+}
+
 func mcpScopeLabel(ctx context.Context, scope string) string {
 	return i18n.T(ctx, "settings.mcp.scope."+scope)
 }

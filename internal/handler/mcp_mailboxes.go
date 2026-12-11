@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -281,7 +282,9 @@ func (h *Handler) mcpChosenMailboxes(ctx context.Context, userID string, all boo
 	return keys, nil
 }
 
-// mcpMailboxLabels names the mailboxes of keys, for showing a token.
+// mcpMailboxLabels names the mailboxes of keys, for showing a token or an
+// app. A mailbox no longer in Gofer, its account removed or its sharing
+// turned off, is named as removed: its key means nothing to people.
 func (h *Handler) mcpMailboxLabels(ctx context.Context, userID string, keys []string) []string {
 	if len(keys) == 0 {
 		return nil
@@ -296,7 +299,7 @@ func (h *Handler) mcpMailboxLabels(ctx context.Context, userID string, keys []st
 		if name := names[key]; name != "" {
 			out = append(out, name)
 		} else {
-			out = append(out, key)
+			out = append(out, i18n.T(ctx, "settings.mcp.mailbox_removed"))
 		}
 	}
 	return out

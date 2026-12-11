@@ -147,7 +147,7 @@ func (h *Handler) handleRevokeMCPGrant(w http.ResponseWriter, r *http.Request) {
 	data, loadErr := h.mcpSettingsData(r)
 	if err != nil || loadErr != nil {
 		log.Printf("mcp settings: revoke app: %v %v", err, loadErr)
-		data.Error = i18n.T(r.Context(), "settings.mcp.revoke_failed")
+		data.Error = i18n.T(r.Context(), "settings.mcp.sign_out_failed")
 	}
 	h.renderMCPSettings(w, r, data)
 }
