@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -408,5 +409,87 @@ func TestRefreshTokenUsedAgainEndsItsGrant(t *testing.T) {
 	}
 	if grants, _ := db.ListOAuthGrants(ctx, "default"); len(grants) != 0 {
 		t.Fatalf("grants = %+v", grants)
+	}
+}
+
+// A token revoked or expired more than 30 days ago leaves the list, and is
+// deleted the next time the user makes or revokes a token. One that ended
+// more recently, or still works, stays. A token the user's sign-out ended
+// has no end time, so making a token starts its 30 days.
+func TestOldEndedMCPTokensLeaveTheList(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	newToken := func(name string) MCPToken {
+		t.Helper()
+		token, _, err := db.CreateMCPToken(ctx, MCPTokenInput{UserID: "default", Name: name, Scopes: []string{"mail.read"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	signedOut := newToken("Signed out")
+	if _, err := db.Write().ExecContext(ctx, `UPDATE users SET auth_version = auth_version + 1 WHERE id = 'default'`); err != nil {
+		t.Fatal(err)
+	}
+	oldRevoked, recentRevoked, oldExpired, working := newToken("Old revoked"), newToken("Recently revoked"), newToken("Old expired"), newToken("Working")
+	day := 24 * time.Hour
+	now := time.Now().UTC()
+	for _, exec := range []struct {
+		query string
+		args  []any
+	}{
+		{`UPDATE mcp_tokens SET revoked_at = ? WHERE id = ?`, []any{now.Add(-MCPTokenKeptAfterEnd - day), oldRevoked.ID}},
+		// Revokes stamped by SQLite's own clock, as an app's are.
+		{`UPDATE mcp_tokens SET revoked_at = datetime('now', '-10 days') WHERE id = ?`, []any{recentRevoked.ID}},
+		{`UPDATE mcp_tokens SET expires_at = ? WHERE id = ?`, []any{now.Add(-MCPTokenKeptAfterEnd - day), oldExpired.ID}},
+	} {
+		if _, err := db.Write().ExecContext(ctx, exec.query, exec.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := func() []string {
+		t.Helper()
+		tokens, err := db.ListMCPTokens(ctx, "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, token := range tokens {
+			out = append(out, token.Name)
+		}
+		slices.Sort(out)
+		return out
+	}
+	stored := func() int {
+		t.Helper()
+		var n int
+		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM mcp_tokens WHERE user_id = 'default'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	want := []string{"Recently revoked", "Signed out", "Working"}
+	if got := names(); !slices.Equal(got, want) || stored() != 5 {
+		t.Fatalf("listed %v with %d stored, want %v with 5", got, stored(), want)
+	}
+
+	if err := db.RevokeMCPToken(ctx, "default", working.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); !slices.Equal(got, want) || stored() != 3 {
+		t.Fatalf("after a revoke: listed %v with %d stored, want %v with 3", got, stored(), want)
+	}
+	var marked sql.NullTime
+	if err := db.Read().QueryRowContext(ctx, `SELECT revoked_at FROM mcp_tokens WHERE id = ?`, signedOut.ID).Scan(&marked); err != nil || !marked.Valid {
+		t.Fatalf("the signed-out token has no end time: %v %v", marked, err)
+	}
+
+	// 30 days on, the ones that ended then go too, when a token is made.
+	if _, err := db.Write().ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at = ? WHERE revoked_at IS NOT NULL`, now.Add(-MCPTokenKeptAfterEnd-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	newToken("New")
+	if got := names(); !slices.Equal(got, []string{"New"}) || stored() != 1 {
+		t.Fatalf("30 days on: listed %v with %d stored", got, stored())
 	}
 }

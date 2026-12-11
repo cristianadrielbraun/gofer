@@ -196,8 +196,36 @@ type MCPTokenInput struct {
 	Audit MCPAccessAudit
 }
 
+// MCPTokenKeptAfterEnd is how long a token that was revoked or expired stays
+// in the user's list, greyed out, before it is left out and then deleted.
+// Sign-in activity keeps the record that it was made and revoked.
+const MCPTokenKeptAfterEnd = 30 * 24 * time.Hour
+
+// pruneEndedMCPTokens deletes userID's tokens that ended more than
+// MCPTokenKeptAfterEnd before at. A token the user's sign-out ended has no
+// end time of its own, so it is marked revoked at at, and goes 30 days
+// later. It runs when the user makes or revokes a token, not on reads.
+func pruneEndedMCPTokens(ctx context.Context, tx *sql.Tx, userID string, at time.Time) error {
+	at = at.UTC()
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE mcp_tokens SET revoked_at = ?
+		WHERE user_id = ? AND revoked_at IS NULL AND auth_version != (SELECT auth_version FROM users WHERE id = ?)`, at, userID, userID); err != nil {
+		return fmt.Errorf("mark signed-out MCP tokens: %w", err)
+	}
+	cutoff := at.Add(-MCPTokenKeptAfterEnd)
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM mcp_tokens
+		WHERE user_id = ? AND (revoked_at < ? OR expires_at < ?)`, userID, cutoff, cutoff); err != nil {
+		return fmt.Errorf("delete old MCP tokens: %w", err)
+	}
+	return nil
+}
+
 // CreateMCPToken stores a new token and returns it with its text, which is
-// not kept and cannot be read again. An unknown user is an error.
+// not kept and cannot be read again. Making a personal token also deletes
+// the user's tokens that ended long ago (pruneEndedMCPTokens); the ones
+// made for apps on each refresh leave that alone. An unknown user is an
+// error.
 func (db *DB) CreateMCPToken(ctx context.Context, in MCPTokenInput) (MCPToken, string, error) {
 	if strings.TrimSpace(in.UserID) == "" {
 		return MCPToken{}, "", fmt.Errorf("a token needs a user")
@@ -240,6 +268,11 @@ func (db *DB) CreateMCPToken(ctx context.Context, in MCPTokenInput) (MCPToken, s
 	if in.Audit != nil {
 		if err := in.Audit(ctx, tx); err != nil {
 			return MCPToken{}, "", fmt.Errorf("record MCP token: %w", err)
+		}
+	}
+	if kind == "personal" {
+		if err := pruneEndedMCPTokens(ctx, tx, token.UserID, token.CreatedAt); err != nil {
+			return MCPToken{}, "", err
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -305,9 +338,13 @@ func (db *DB) VerifyMCPToken(ctx context.Context, secret string, at time.Time) (
 	return t, nil
 }
 
-// ListMCPTokens returns the user's tokens, newest first, revoked ones too.
+// ListMCPTokens returns the user's tokens, newest first, revoked and
+// expired ones too until MCPTokenKeptAfterEnd has passed.
 func (db *DB) ListMCPTokens(ctx context.Context, userID string) ([]MCPToken, error) {
-	rows, err := db.Read().QueryContext(ctx, `SELECT `+mcpTokenColumns+` FROM mcp_tokens t JOIN users u ON u.id = t.user_id WHERE t.user_id = ? ORDER BY t.created_at DESC, t.id`, userID)
+	cutoff := time.Now().UTC().Add(-MCPTokenKeptAfterEnd)
+	rows, err := db.Read().QueryContext(ctx, `SELECT `+mcpTokenColumns+` FROM mcp_tokens t JOIN users u ON u.id = t.user_id
+		WHERE t.user_id = ? AND NOT (COALESCE(t.revoked_at < ?, 0) OR COALESCE(t.expires_at < ?, 0))
+		ORDER BY t.created_at DESC, t.id`, userID, cutoff, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -324,20 +361,25 @@ func (db *DB) ListMCPTokens(ctx context.Context, userID string) ([]MCPToken, err
 }
 
 // RevokeMCPToken stops one of the user's tokens from working, recorded by
-// audit. A token that isn't theirs, or is already revoked, is
-// sql.ErrNoRows, and nothing is recorded.
+// audit, and deletes those that ended long ago (pruneEndedMCPTokens). A
+// token that isn't theirs, or is already revoked, is sql.ErrNoRows, and
+// nothing is recorded or deleted.
 func (db *DB) RevokeMCPToken(ctx context.Context, userID, id string, audit MCPAccessAudit) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND revoked_at IS NULL`, id, userID)
+	now := time.Now().UTC()
+	result, err := tx.ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL`, now, id, userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
+	}
+	if err := pruneEndedMCPTokens(ctx, tx, userID, now); err != nil {
+		return err
 	}
 	if audit != nil {
 		if err := audit(ctx, tx); err != nil {
