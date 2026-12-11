@@ -161,6 +161,19 @@ func (h *Handler) mcpAccounts(ctx context.Context, userID, accountID string) ([]
 	return nil, errors.New("no account with that ID (see list_accounts)")
 }
 
+// mcpOneAccount is the account a tool that acts on one account was given.
+// An empty account_id is refused rather than taken as the first account.
+func (h *Handler) mcpOneAccount(ctx context.Context, userID, accountID string) (models.Account, error) {
+	if strings.TrimSpace(accountID) == "" {
+		return models.Account{}, errors.New("account_id is required: give the ID of the account to change (see list_accounts)")
+	}
+	accounts, err := h.mcpAccounts(ctx, userID, accountID)
+	if err != nil {
+		return models.Account{}, err
+	}
+	return accounts[0], nil
+}
+
 type mcpListAccountsIn struct{}
 
 type mcpListAccountsOut struct {

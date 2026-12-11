@@ -220,11 +220,11 @@ func mcpHTMLText(fragment string) string {
 
 // mcpAccountView is one account as list_accounts shows it.
 func (h *Handler) mcpAccountView(ctx context.Context, userID, accountID string) (mcpAccount, error) {
-	accounts, err := h.mcpAccounts(ctx, userID, accountID)
+	account, err := h.mcpOneAccount(ctx, userID, accountID)
 	if err != nil {
 		return mcpAccount{}, err
 	}
-	return h.mcpAccountDetails(ctx, accounts[0]), nil
+	return h.mcpAccountDetails(ctx, account), nil
 }
 
 func (h *Handler) mcpSetService(ctx context.Context, accountID, service string, enabled bool) error {
@@ -448,7 +448,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
 			if in.SenderName != "" {
@@ -511,7 +511,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
 			err = h.db.SetSharedMailboxEnabled(ctx, in.AccountID, in.Email, in.Enabled)
@@ -533,7 +533,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
 			err = h.db.SetSharedMailboxName(ctx, in.AccountID, in.Email, in.Name)
@@ -554,11 +554,10 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
-			accounts, err := h.mcpAccounts(ctx, userID, in.AccountID)
+			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
-			account := accounts[0]
 			if in.Mail != nil {
 				if err := h.mcpSetService(ctx, account.ID, "email", *in.Mail); err != nil {
 					return nil, mcpAccount{}, fmt.Errorf("mail: %w", err)
@@ -671,7 +670,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {

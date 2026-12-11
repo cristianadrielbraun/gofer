@@ -199,3 +199,42 @@ func TestMCPForwardHTMLOnlyMessage(t *testing.T) {
 		}
 	}
 }
+
+// Tools never act on the first account in place of one they weren't told:
+// a From address of no account needs the account that sends it, and a tool
+// that changes one account needs its ID.
+func TestMCPToolsDoNotFallBackToTheFirstAccount(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend, MCPScopeAccounts, MCPScopeSettings)
+	ctx := t.Context()
+	sends := func() int {
+		t.Helper()
+		var n int
+		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM outgoing_sends`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	message := map[string]any{"from": "alex@example.org", "to": []string{"sam@example.net"}, "subject": "Lunch on Friday?", "body": "Are you free?"}
+	if _, isErr, text := call("send_message", message); !isErr || !strings.Contains(text, "account_id") || sends() != 0 {
+		t.Fatalf("sent as an address of no account without its account: %s", text)
+	}
+	message["account_id"] = "victim-account"
+	if _, isErr, text := call("send_message", message); isErr || sends() != 1 {
+		t.Fatalf("send as another address through a given account: %s", text)
+	}
+
+	for tool, args := range map[string]map[string]any{
+		"set_account_services": {"account_id": "", "mail": false},
+		"update_account":       {"account_id": "", "sender_name": "Alex"},
+		"remove_account":       {"account_id": ""},
+		"create_folder":        {"account_id": "", "name": "Receipts"},
+	} {
+		if _, isErr, text := call(tool, args); !isErr || !strings.Contains(text, "account_id is required") {
+			t.Errorf("%s without an account: %s", tool, text)
+		}
+	}
+	accounts, err := db.GetAccounts(ctx, "owner")
+	if err != nil || len(accounts) == 0 || !accounts[0].EmailSyncEnabled {
+		t.Fatalf("accounts after the refusals = %+v, %v", accounts, err)
+	}
+}

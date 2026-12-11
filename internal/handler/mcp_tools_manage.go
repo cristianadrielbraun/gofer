@@ -242,7 +242,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, h.handleCreateFolder, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/folders", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"name": {in.Name}, "parent": {in.ParentFolderID}}})
@@ -377,7 +377,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, h.handleFolderOrder, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/folders/order", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"folder_id": in.FolderIDs}})
@@ -391,7 +391,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			form := url.Values{}
@@ -586,7 +586,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			form := url.Values{"new_signature_id": {in.NewSignatureID}, "reply_signature_id": {in.ReplySignatureID}, "forward_signature_id": {in.ForwardSignatureID},

@@ -67,7 +67,7 @@ type mcpAttachmentIn struct {
 }
 
 type mcpComposeIn struct {
-	AccountID   string            `json:"account_id,omitempty" jsonschema:"the account to send from; by default the one with the From address, or the first"`
+	AccountID   string            `json:"account_id,omitempty" jsonschema:"the account to send from; by default the one with the From address, or the first in your account order. Needed to send as an address of no account or identity"`
 	From        string            `json:"from,omitempty" jsonschema:"the From address: the account's own, one of its identities (list_accounts), or another the server allows"`
 	FromName    string            `json:"from_name,omitempty" jsonschema:"the From name, for an address that is not an identity"`
 	To          []string          `json:"to,omitempty" jsonschema:"addresses, each 'Name <a@b.c>' or 'a@b.c'"`
@@ -638,6 +638,12 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 		}
 		if len(accounts) == 0 {
 			return mcpSendOut{}, errors.New("there is no account to send from")
+		}
+		// An address of no account or identity isn't sent through whichever
+		// account comes first: the caller says which account's server
+		// sends it.
+		if from != "" {
+			return mcpSendOut{}, fmt.Errorf("no account or identity has the address %s (see list_accounts): give account_id to send as it through that account", in.From)
 		}
 		account = &accounts[0]
 	}
