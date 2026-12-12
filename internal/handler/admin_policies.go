@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"net/http"
 	"net/url"
@@ -37,6 +38,7 @@ var adminPolicyTabs = []struct {
 	{views.AdminPolicyTabComposeDisplay, policy.CategoryComposeDisplay, "settings.section.compose-display.title", "compose-display"},
 	{views.AdminPolicyTabAdvanced, policy.CategoryAdvanced, "settings.section.advanced.title", "advanced"},
 	{views.AdminPolicyTabExportImport, policy.CategoryData, "settings.section.export-import.title", "export-import"},
+	{views.AdminPolicyTabBranding, policy.CategoryBranding, "admin.policies.tab.branding", "branding"},
 }
 
 // adminPolicySettings are the settings the Policies page changes, by key,
@@ -72,6 +74,16 @@ var adminPolicySettings = map[string]string{
 	policy.MailImport.Key:             views.AdminPolicyRowChoice,
 	policy.ProfileTransfer.Key:        views.AdminPolicyRowChoice,
 	policy.TranslationProviders.Key:   views.AdminPolicyDialogOptions,
+	policy.ServerName.Key:             views.AdminPolicyRowText,
+	policy.SignInMessage.Key:          views.AdminPolicyRowText,
+	policy.SupportLink.Key:            views.AdminPolicyRowText,
+}
+
+// adminPolicyInRow reports whether a setting is changed in its row, with
+// no dialog of its own.
+func adminPolicyInRow(setting *policy.Setting) bool {
+	shown := adminPolicySettings[setting.Key]
+	return shown == views.AdminPolicyRowChoice || shown == views.AdminPolicyRowText
 }
 
 func (h *Handler) registerAdminPolicyRoutes(adminRoute adminRouteFunc) {
@@ -152,7 +164,7 @@ func (h *Handler) handleDefaultPolicySettingDialog(w http.ResponseWriter, r *htt
 		return
 	}
 	// A setting changed in its row has no dialog.
-	if adminPolicySettings[setting.Key] == views.AdminPolicyRowChoice {
+	if adminPolicyInRow(setting) {
 		http.NotFound(w, r)
 		return
 	}
@@ -256,9 +268,10 @@ func (h *Handler) renderDefaultPolicy(w http.ResponseWriter, r *http.Request, ta
 	}
 	data.Verifying = stepUp && verification.Open
 	h.renderAdminPage(w, r, adminStatus(extras.status), views.AdminShellPage{
-		Section: views.AdminSectionPolicies,
-		Content: views.AdminDefaultPolicyPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionPolicies,
+		Content:      views.AdminDefaultPolicyPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminDefaultPolicyTabPath(tab),
 	})
 }
 
@@ -301,6 +314,21 @@ func (h *Handler) adminPolicyRow(ctx context.Context, actor admin.Actor, setting
 	}
 	if _, list := adminPolicyLists[setting.Key]; list {
 		row.Value = adminPolicyListText(ctx, setting, resolved.Value)
+		return row, nil
+	}
+	if adminPolicySettings[setting.Key] == views.AdminPolicyRowText {
+		text, _ := resolved.Value.(string)
+		row.Value = text
+		control.Kind, control.Current = views.AdminPolicyControlText, text
+		switch setting {
+		case policy.ServerName:
+			control.MaxLength = policy.MaxServerNameLength
+		case policy.SignInMessage:
+			control.Kind, control.MaxLength = views.AdminPolicyControlTextArea, policy.MaxSignInMessageLength
+		case policy.SupportLink:
+			control.Placeholder = i18n.T(ctx, "admin.policy.setting.support_link.placeholder")
+		}
+		row.Control = control
 		return row, nil
 	}
 	if adminPolicySettings[setting.Key] == views.AdminPolicyRowChoice {
@@ -493,6 +521,9 @@ func (h *Handler) handleSetDefaultPolicySetting(w http.ResponseWriter, r *http.R
 	case views.AdminPolicyRowChoice:
 		h.setDefaultPolicyChoice(w, r, actor, setting)
 		return
+	case views.AdminPolicyRowText:
+		h.setDefaultPolicyText(w, r, actor, setting)
+		return
 	case views.AdminPolicyDialogOptions:
 		h.setDefaultPolicyOptions(w, r, actor, setting)
 		return
@@ -509,7 +540,7 @@ func (h *Handler) handleSetDefaultPolicySetting(w http.ResponseWriter, r *http.R
 // change didn't go through, or verification when that's why. A setting
 // changed in its row shows its tab with why.
 func (h *Handler) refuseDefaultPolicyChange(w http.ResponseWriter, r *http.Request, actor admin.Actor, setting *policy.Setting, status int, message string, verify bool, edit func(*views.AdminPolicySettingDialog)) {
-	if adminPolicySettings[setting.Key] == views.AdminPolicyRowChoice {
+	if adminPolicyInRow(setting) {
 		h.renderDefaultPolicy(w, r, adminPolicyTabOf(setting), adminDefaultPolicyExtras{status: status, pageError: message, verify: verify})
 		return
 	}
@@ -540,6 +571,34 @@ func (h *Handler) setDefaultPolicyChoice(w http.ResponseWriter, r *http.Request,
 	}
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	_, err := h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, adminChoiceChanges(setting, value, r.PostFormValue("locked") == "1"),
+		adminTwoFactorChoice(r), adminSignInMethodsChoice(r), adminPolicyImpactChoice(r))
+	h.finishDefaultPolicyChange(w, r, actor, setting, err)
+}
+
+// setDefaultPolicyText sets one of the Default policy's settings written
+// as text, such as the sign-in page's message. Empty text takes it back to
+// none; text the setting doesn't take is refused, saying why.
+func (h *Handler) setDefaultPolicyText(w http.ResponseWriter, r *http.Request, actor admin.Actor, setting *policy.Setting) {
+	ctx := r.Context()
+	raw, err := json.Marshal(r.PostFormValue("value"))
+	if err != nil {
+		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusBadRequest, i18n.T(ctx, "auth.admin.form_invalid"), false, nil)
+		return
+	}
+	cleaned, err := setting.Decode(raw)
+	if err != nil {
+		h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusBadRequest, i18n.T(ctx, setting.Label+".invalid"), false, nil)
+		return
+	}
+	change := policy.ValueChange{Key: setting.Key}
+	if cleaned != "" {
+		if change.JSON, err = json.Marshal(cleaned); err != nil {
+			h.refuseDefaultPolicyChange(w, r, actor, setting, http.StatusBadRequest, i18n.T(ctx, "auth.admin.form_invalid"), false, nil)
+			return
+		}
+	}
+	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
+	_, err = h.adminService().SetPolicyValues(ctx, actor, policy.DefaultID, version, []policy.ValueChange{change},
 		adminTwoFactorChoice(r), adminSignInMethodsChoice(r), adminPolicyImpactChoice(r))
 	h.finishDefaultPolicyChange(w, r, actor, setting, err)
 }

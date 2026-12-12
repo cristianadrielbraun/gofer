@@ -22,6 +22,7 @@ type AvatarBackfillState struct {
 	InProgress      bool                  `json:"in_progress"`
 	CancelRequested bool                  `json:"cancel_requested"`
 	Canceled        bool                  `json:"canceled"`
+	Failed          bool                  `json:"failed,omitempty"`
 	Mode            string                `json:"mode"`
 	Processed       int                   `json:"processed"`
 	Total           int                   `json:"total"`

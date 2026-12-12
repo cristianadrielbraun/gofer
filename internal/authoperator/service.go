@@ -104,7 +104,8 @@ func (service *Service) Status(ctx context.Context) (InstanceStatus, error) {
 	status.SetupTokenAttempts = setupState.TokenAttempts
 	if err := service.db.Read().QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM users
-		WHERE status = 'active' AND is_admin = 1`,
+		WHERE status = 'active' AND is_admin = 1
+		  AND NOT EXISTS (SELECT 1 FROM service_accounts WHERE service_accounts.user_id = users.id)`,
 	).Scan(&status.ActiveAdministrators); err != nil {
 		return InstanceStatus{}, fmt.Errorf("count active administrators: %w", err)
 	}

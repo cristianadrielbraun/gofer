@@ -85,7 +85,14 @@ type ChangeGroupMembersOptions struct {
 	SignInMethods SignInMethodsChoice
 	// Impact answers for what else the change takes from people.
 	Impact PolicyImpactChoice
+	// DryRun checks the change, with every refusal it would meet, and
+	// then undoes it: nothing is changed or recorded, and the result is
+	// empty.
+	DryRun bool
 }
+
+// errGroupDryRun undoes a dry run's transaction.
+var errGroupDryRun = errors.New("auth: group change was a dry run")
 
 // ListGroups returns every group the administrator's scope reaches, with
 // how many people are in it.
@@ -384,10 +391,18 @@ func (m *Manager) changeGroupMembers(ctx context.Context, options ChangeGroupMem
 			return m.changeGroupMembersTx(ctx, tx, actorUserID, actorSessionID, now, group, options.UserIDs, add, result)
 		}
 		if !add {
-			return m.guardSignInMethods(ctx, tx, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
+			err = m.guardSignInMethods(ctx, tx, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
+		} else {
+			err = m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
 		}
-		return m.guardPolicyChange(ctx, tx, options.TwoFactor, options.SignInMethods, options.Impact, actorUserID, actorSessionID, now, groupAuditTarget(group), change)
+		if err == nil && options.DryRun {
+			return errGroupDryRun
+		}
+		return err
 	})
+	if options.DryRun && errors.Is(err, errGroupDryRun) {
+		return &GroupMembershipChange{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -454,8 +469,9 @@ func (m *Manager) changeGroupMembersTx(ctx context.Context, tx *sql.Tx, actorUse
 }
 
 // changeGroups runs change in a transaction once the actor has permission
-// from a recently verified session: groups.manage to create, rename and
-// delete groups, groups.members to change who is in them.
+// from a recently verified session, or an API token: groups.manage to
+// create, rename and delete groups, groups.members to change who is in
+// them.
 func (m *Manager) changeGroups(
 	ctx context.Context, permission authz.Permission, actorUserID, actorSessionID string,
 	change func(tx *sql.Tx, actorUserID, actorSessionID string, now time.Time) error,
@@ -465,7 +481,7 @@ func (m *Manager) changeGroups(
 	if actorUserID == "" {
 		return ErrAdministratorRequired
 	}
-	if actorSessionID == "" {
+	if !hasSessionOrToken(ctx, actorSessionID) {
 		return ErrRecentStepUpRequired
 	}
 	now := m.clock.Now().UTC()

@@ -368,6 +368,21 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 		h.finishOutgoingSend(send, storage.OutgoingSendFailed, fmt.Errorf("account not found"))
 		return
 	}
+	// A message scheduled, or held for undo, from a shared mailbox that was
+	// turned off since isn't sent from it either. It stays failed, to be
+	// retried once the mailbox is on again.
+	if off, err := h.db.SharedMailboxOff(parent, send.AccountID, send.EnvelopeFrom); err != nil {
+		err = fmt.Errorf("check the shared mailbox: %w", err)
+		if send.AttemptCount < outgoingSendMaxAttempts {
+			h.finishOutgoingSendRetry(send, markOutgoingSendRetryable(err))
+		} else {
+			h.finishOutgoingSend(send, storage.OutgoingSendFailed, err)
+		}
+		return
+	} else if off {
+		h.finishOutgoingSend(send, storage.OutgoingSendFailed, errComposeSharedMailboxOff)
+		return
+	}
 
 	sendCtx, cancel := outgoingSendContext(parent)
 	defer cancel()
@@ -415,7 +430,17 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 		return
 	}
 
-	h.saveSentMessageSnapshot(parent, send.AccountID, msg, send.MIMEData)
+	if send.Transport == storage.OutgoingTransportJMAP {
+		// The copy goes where the server kept it, which depends on the
+		// JMAP account the message went out through.
+		if folderID, err := jmapSentFolder(parent, h.db, send.AccountID, msg.FromEmail, providerMessageID); err != nil {
+			log.Printf("outgoing-send: find JMAP Sent folder for %s: %v", send.ID, err)
+		} else {
+			h.saveSentMessageSnapshotIn(parent, send.AccountID, folderID, msg, send.MIMEData)
+		}
+	} else {
+		h.saveSentMessageSnapshot(parent, send.AccountID, msg, send.MIMEData)
+	}
 	if send.Transport == storage.OutgoingTransportGmail {
 		h.cacheGmailSentMessageID(parent, send.AccountID, msg, providerToken, providerMessageID)
 	}
@@ -435,9 +460,8 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 	// Without a Sent folder the copy can't be kept; the page says so instead
 	// of only "Message sent".
 	if needsSentCopy {
-		if folderID, _, err := h.db.GetFolderIDByRole(parent, send.AccountID, "sent"); err == nil && folderID == "" {
-			extra["missing_folder"] = "sent"
-		}
+		folderID, _, err := h.db.SentFolderFor(parent, send.AccountID, send.EnvelopeFrom)
+		noteMissingSent(extra, folderID, err)
 	}
 	if send.Transport == storage.OutgoingTransportGmail {
 		if warning := mailpkg.GmailFromWarning(send.MIMEData, h.gmailSentFrom(sendCtx, providerToken, providerMessageID)); warning != "" {
@@ -451,6 +475,23 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 		}
 	}
 	h.publishOutgoingResultWithPayload(send, "sent", "", extra)
+}
+
+// noteMissingSent tells the page, in a send result's payload, that no copy
+// of the message could be kept for want of a Sent folder (folderID "" with no
+// error), or of one in the shared mailbox it was sent as. Then the page names
+// that mailbox, and where one of its folders can be chosen, which.
+func noteMissingSent(payload map[string]any, folderID string, err error) {
+	var shared *storage.SharedFolderMissingError
+	switch {
+	case errors.As(err, &shared):
+		payload["missing_folder"], payload["missing_folder_shared"] = "sent", true
+		if shared.Choosable {
+			payload["missing_folder_mailbox"] = shared.Mailbox
+		}
+	case err == nil && folderID == "":
+		payload["missing_folder"] = "sent"
+	}
 }
 
 func (h *Handler) runDueSentCopies(ctx context.Context) {
@@ -472,7 +513,13 @@ func (h *Handler) runDueSentCopies(ctx context.Context) {
 }
 
 func (h *Handler) reconcileSentCopy(parent context.Context, send storage.OutgoingSend) {
-	folderID, remoteName, err := h.db.GetFolderIDByRole(parent, send.AccountID, "sent")
+	// A message sent as a shared mailbox is kept in that mailbox's Sent.
+	folderID, remoteName, err := h.db.SentFolderFor(parent, send.AccountID, send.EnvelopeFrom)
+	var sharedMissing *storage.SharedFolderMissingError
+	if errors.As(err, &sharedMissing) {
+		h.finishSentCopy(send, storage.SentCopyFailed, errors.New(models.NoSharedSentFolderError))
+		return
+	}
 	if err != nil {
 		h.finishSentCopy(send, storage.SentCopyFailed, fmt.Errorf("load Sent folder: %w", err))
 		return
@@ -728,6 +775,7 @@ func (h *Handler) deliverSMTPOutgoing(ctx context.Context, cfg *models.AccountCo
 	timing.Total = time.Since(startedAt)
 	timing.QueueWait = queueWait
 	h.recordSMTPDelivery(result, timing)
+	h.recordSharedSenderResult(ctx, send, result, err)
 	if err != nil {
 		if result == models.SendAmbiguous {
 			return fmt.Errorf("%w: %v", errOutgoingSendAmbiguous, err)
@@ -1048,8 +1096,23 @@ func (h *Handler) refreshPendingOutgoingSend(ctx context.Context, saved composeD
 	return h.db.PrepareOutgoingSend(ctx, existing.ID, saved.DraftID, transport, msg.FromEmail, recipients, raw, snapshotJSON)
 }
 
+// saveSentMessageSnapshot keeps a local copy of a sent message in the Sent
+// folder of the mailbox it is from (SentFolderFor); none when there is no
+// such folder.
 func (h *Handler) saveSentMessageSnapshot(ctx context.Context, accountID string, msg *message.OutgoingMessage, raw []byte) {
-	h.saveSentMessageRecord(ctx, accountID, msg)
+	sentFolderID, _, err := h.db.SentFolderFor(ctx, accountID, msg.FromEmail)
+	if err != nil {
+		return
+	}
+	h.saveSentMessageSnapshotIn(ctx, accountID, sentFolderID, msg, raw)
+}
+
+// saveSentMessageSnapshotIn is saveSentMessageSnapshot in sentFolderID.
+func (h *Handler) saveSentMessageSnapshotIn(ctx context.Context, accountID, sentFolderID string, msg *message.OutgoingMessage, raw []byte) {
+	if sentFolderID == "" {
+		return
+	}
+	h.saveSentMessageRecordIn(ctx, accountID, sentFolderID, msg)
 	localID, err := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, msg.MessageID)
 	if err != nil || localID == 0 {
 		return
@@ -1076,7 +1139,19 @@ func (h *Handler) saveSentMessageSnapshot(ctx context.Context, accountID string,
 	}
 	_ = h.db.ReplaceAttachmentsInternal(ctx, localID, attachments)
 	h.deleteComposeAttachmentPaths(outgoingAttachmentPaths(msg.Attachments))
-	if sentFolderID, _, err := h.db.GetFolderIDByRole(ctx, accountID, "sent"); err == nil && sentFolderID != "" {
-		h.publishMutation(accountID, sentFolderID)
+	h.publishMutation(accountID, sentFolderID)
+}
+
+// recordSharedSenderResult notes on a shared mailbox's identity whether the
+// server took mail from its address: accepted once a message went out, or
+// refused when the server turned the sender down for good. Other failures
+// say nothing about the sender. The identity is kept either way.
+func (h *Handler) recordSharedSenderResult(ctx context.Context, send storage.OutgoingSend, result models.SendResult, err error) {
+	accepted := err == nil && result == models.SendSuccess
+	if !accepted && !smtpclient.IsSenderRefused(err) {
+		return
+	}
+	if dbErr := h.db.RecordSharedSenderResult(ctx, send.AccountID, send.EnvelopeFrom, accepted, smtpclient.SenderRefusalReply(err)); dbErr != nil {
+		log.Printf("outgoing-send: record sender result %s: %v", send.ID, dbErr)
 	}
 }

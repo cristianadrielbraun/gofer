@@ -29,7 +29,8 @@ type adminAdministratorsExtras struct {
 }
 
 func (h *Handler) handleAdminAdministrators(w http.ResponseWriter, r *http.Request) {
-	h.renderAdminAdministrators(w, r, adminAdministratorsExtras{})
+	result, _ := h.takeAdminResult(w, r)
+	h.renderAdminAdministrators(w, r, adminAdministratorsExtras{result: result.invitation, credentialReset: result.reset})
 }
 
 // renderAdminAdministrators draws the Administrators page: every
@@ -134,9 +135,10 @@ func (h *Handler) renderAdminAdministrators(w http.ResponseWriter, r *http.Reque
 		status = http.StatusOK
 	}
 	h.renderAdminPage(w, r, status, views.AdminShellPage{
-		Section: views.AdminSectionAdministrators,
-		Content: views.AdminAdministratorsPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionAdministrators,
+		Content:      views.AdminAdministratorsPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminAdministratorsPath,
 	})
 }
 

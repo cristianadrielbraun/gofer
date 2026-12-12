@@ -84,7 +84,7 @@ func TestAdministratorsPageChangesRoles(t *testing.T) {
 	invite := url.Values{"name": {"Riley Chen"}, "username": {"riley.chen"}, "role": {"administrator"},
 		"admin_role": {"auditor"}, "role_groups": {"g-crew"},
 		auth.CSRFFormFieldName: {sessionCSRFProof(sessionCookie.Value, "/admin/users/invitations")}}
-	if invited := postSecuritySettings(t, stack, "/admin/users/invitations", invite, sessionCookie); invited.Code != http.StatusCreated {
+	if invited := postAdminResult(t, stack, "/admin/users/invitations", invite, sessionCookie); invited.Code != http.StatusOK {
 		t.Fatalf("inviting an auditor = %d %q", invited.Code, invited.Body.String())
 	}
 	var rileyID string

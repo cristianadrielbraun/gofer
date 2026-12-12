@@ -172,3 +172,22 @@ func TestAuthCommandHelperProcess(t *testing.T) {
 	})
 	os.Exit(exitCode)
 }
+
+// "gofer admin users" and "gofer admin groups" go to the admin API's
+// client; "gofer admin audit" still reads the database here.
+func TestRunApplicationDispatchesAdminCommands(t *testing.T) {
+	serve := func() { t.Fatal("the server started") }
+	var stdout, stderr bytes.Buffer
+	if code := runApplication(context.Background(), []string{"admin", "users", "--help"}, &stdout, &stderr, serve); code != 0 || !strings.Contains(stdout.String(), "GOFER_ADMIN_URL") {
+		t.Fatalf("admin users --help = %d %q %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	t.Setenv("GOFER_ADMIN_URL", "")
+	if code := runApplication(context.Background(), []string{"admin", "groups", "list"}, &stdout, &stderr, serve); code != 2 || !strings.Contains(stderr.String(), "set GOFER_ADMIN_URL") {
+		t.Fatalf("admin groups list = %d %q", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := runApplication(context.Background(), []string{"admin", "--help"}, &stdout, &stderr, serve); code != 0 || !strings.Contains(stdout.String(), "gofer admin audit verify") {
+		t.Fatalf("admin --help = %d %q", code, stdout.String())
+	}
+}

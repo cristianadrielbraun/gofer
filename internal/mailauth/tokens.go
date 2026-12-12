@@ -36,6 +36,10 @@ const (
 	// microsoftIMAPScope signs in to Microsoft's IMAP server, which real-time
 	// folders watch for new mail.
 	microsoftIMAPScope = "https://outlook.office.com/IMAP.AccessAsUser.All"
+	// microsoftGraphIMAPScope is the same IMAP permission under Graph's name.
+	// A device code sign-in can only ask for one service's permissions, so it
+	// allows IMAP this way; the IMAP token is still microsoftIMAPScope.
+	microsoftGraphIMAPScope = "https://graph.microsoft.com/IMAP.AccessAsUser.All"
 )
 
 // ErrMicrosoftIMAPNotGranted is the answer for an Outlook account whose

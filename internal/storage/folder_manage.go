@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"strings"
 	"unicode/utf8"
 
@@ -25,13 +26,24 @@ type ManagedFolder struct {
 	ProviderRemoteID string
 	Name             string
 	Role             string
+	// SharedMailbox is the address of the shared mailbox the folder is in,
+	// and SharedRole its role there; "" for the account's own folders.
+	SharedMailbox string
+	SharedRole    string
 	// Messages counts the messages in the folder and the folders under it.
 	Messages int
 	// Descendants are the folders under it, deepest first.
 	Descendants []ManagedFolder
-	// InTrash says the folder is inside the account's Trash, where deleting
-	// it deletes it for good.
+	// InTrash says the folder is inside a Trash, the account's or, in a
+	// shared mailbox, that mailbox's, where deleting it deletes it for good.
 	InTrash bool
+}
+
+// HasRole says whether the folder is one of its mailbox's own folders, such
+// as Inbox or Trash, in its account or in its shared mailbox. Those are
+// never renamed, moved or deleted.
+func (f ManagedFolder) HasRole() bool {
+	return f.Role != "custom" || models.SharedRoleIsSpecial(f.SharedRole)
 }
 
 // ManagedFolderForUser returns one of the owner's folders with the folders
@@ -40,13 +52,13 @@ func (db *DB) ManagedFolderForUser(ctx context.Context, userID, folderID string)
 	var folder ManagedFolder
 	var parentID sql.NullString
 	err := db.Read().QueryRowContext(ctx, `
-		SELECT f.id, f.account_id, f.parent_id, COALESCE(f.remote_id, ''), COALESCE(f.provider_remote_id, ''), f.name, f.role
+		SELECT f.id, f.account_id, f.parent_id, COALESCE(f.remote_id, ''), COALESCE(f.provider_remote_id, ''), f.name, f.role, f.shared_mailbox, f.shared_role
 		FROM folders f
 		JOIN accounts a ON a.id = f.account_id
 		WHERE f.id = ? AND a.user_id = ?
 		  AND COALESCE(f.discovery_state, 'active') = 'active'`,
 		strings.TrimSpace(folderID), strings.TrimSpace(userID),
-	).Scan(&folder.ID, &folder.AccountID, &parentID, &folder.RemoteID, &folder.ProviderRemoteID, &folder.Name, &folder.Role)
+	).Scan(&folder.ID, &folder.AccountID, &parentID, &folder.RemoteID, &folder.ProviderRemoteID, &folder.Name, &folder.Role, &folder.SharedMailbox, &folder.SharedRole)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ManagedFolder{}, ErrFolderNotManaged
 	}
@@ -55,12 +67,12 @@ func (db *DB) ManagedFolderForUser(ctx context.Context, userID, folderID string)
 	}
 	folder.ParentID = parentID.String
 	if err := db.Read().QueryRowContext(ctx, `
-		WITH RECURSIVE up(id, parent_id, role) AS (
-			SELECT id, parent_id, role FROM folders WHERE id = ?
+		WITH RECURSIVE up(id, parent_id, role, shared_role) AS (
+			SELECT id, parent_id, role, shared_role FROM folders WHERE id = ?
 			UNION ALL
-			SELECT f.id, f.parent_id, f.role FROM folders f JOIN up ON f.id = up.parent_id
+			SELECT f.id, f.parent_id, f.role, f.shared_role FROM folders f JOIN up ON f.id = up.parent_id
 		)
-		SELECT EXISTS(SELECT 1 FROM up WHERE id != ? AND role = 'trash')`, folder.ParentID, folder.ID).Scan(&folder.InTrash); err != nil {
+		SELECT EXISTS(SELECT 1 FROM up WHERE id != ? AND (role = 'trash' OR shared_role = 'trash'))`, folder.ParentID, folder.ID).Scan(&folder.InTrash); err != nil {
 		return ManagedFolder{}, err
 	}
 	rows, err := db.Read().QueryContext(ctx, `
@@ -70,7 +82,7 @@ func (db *DB) ManagedFolderForUser(ctx context.Context, userID, folderID string)
 			SELECT f.id, tree.depth + 1 FROM folders f JOIN tree ON f.parent_id = tree.id
 			WHERE COALESCE(f.discovery_state, 'active') = 'active'
 		)
-		SELECT f.id, f.account_id, COALESCE(f.parent_id, ''), COALESCE(f.remote_id, ''), COALESCE(f.provider_remote_id, ''), f.name, f.role,
+		SELECT f.id, f.account_id, COALESCE(f.parent_id, ''), COALESCE(f.remote_id, ''), COALESCE(f.provider_remote_id, ''), f.name, f.role, f.shared_mailbox, f.shared_role,
 		       (SELECT COUNT(*) FROM message_folder_state s WHERE s.folder_id = f.id AND s.is_deleted = 0)
 		FROM tree JOIN folders f ON f.id = tree.id
 		ORDER BY tree.depth DESC, f.id`, folder.ID)
@@ -81,7 +93,7 @@ func (db *DB) ManagedFolderForUser(ctx context.Context, userID, folderID string)
 	for rows.Next() {
 		var entry ManagedFolder
 		var messages int
-		if err := rows.Scan(&entry.ID, &entry.AccountID, &entry.ParentID, &entry.RemoteID, &entry.ProviderRemoteID, &entry.Name, &entry.Role, &messages); err != nil {
+		if err := rows.Scan(&entry.ID, &entry.AccountID, &entry.ParentID, &entry.RemoteID, &entry.ProviderRemoteID, &entry.Name, &entry.Role, &entry.SharedMailbox, &entry.SharedRole, &messages); err != nil {
 			return ManagedFolder{}, err
 		}
 		folder.Messages += messages
@@ -206,10 +218,12 @@ func (db *DB) moveFolder(ctx context.Context, accountID, folderID string, parent
 	return tx.Commit()
 }
 
-// TrashFolder returns an account's Trash folder, or ErrFolderNotManaged
-// when it has none.
-func (db *DB) TrashFolder(ctx context.Context, userID, accountID string) (ManagedFolder, error) {
-	id, _, err := db.GetFolderIDByRole(ctx, accountID, "trash")
+// TrashFolder returns the Trash a folder of the account goes into: for one
+// in a shared mailbox, that mailbox's own, or a *SharedFolderMissingError
+// when it has none, never the account's; for any other, the account's, or
+// ErrFolderNotManaged when it has none.
+func (db *DB) TrashFolder(ctx context.Context, userID, accountID, folderID string) (ManagedFolder, error) {
+	id, _, err := db.FolderIDByRoleNear(ctx, accountID, folderID, "trash")
 	if err != nil {
 		return ManagedFolder{}, err
 	}
@@ -225,13 +239,16 @@ func (db *DB) FoldersInTrash(ctx context.Context, userID, trashID string) ([]str
 	query := `SELECT f.id FROM folders f
 		JOIN folders t ON t.id = f.parent_id
 		JOIN accounts a ON a.id = t.account_id
-		WHERE a.user_id = ? AND t.role = 'trash'
+		WHERE a.user_id = ? AND (t.role = 'trash' OR (t.shared_mailbox != '' AND t.shared_role = 'trash'))
 		  AND COALESCE(f.discovery_state, 'active') = 'active'
 		  AND COALESCE(t.discovery_state, 'active') = 'active'`
 	args := []any{strings.TrimSpace(userID)}
 	if trashID != "trash" {
 		query += ` AND t.id = ?`
 		args = append(args, strings.TrimSpace(trashID))
+	} else {
+		// The unified Trash takes in a shared mailbox's as emptying it does.
+		query += ` AND (t.shared_mailbox = '' OR (` + sharedMailboxOnSQL("t") + ` AND ` + sharedMailboxesInUnifiedSQL("t") + ` AND ` + sharedMailboxSettingOnSQL("t", sharedmailbox.KeyEmptyWithUnified) + `))`
 	}
 	rows, err := db.Read().QueryContext(ctx, query+` ORDER BY f.id`, args...)
 	if err != nil {

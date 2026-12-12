@@ -743,3 +743,25 @@ func TestPasswordSecuritySettingsSetsAdministratorRulesApart(t *testing.T) {
 		t.Fatalf("unused proxies aren't a policy note: %q", page)
 	}
 }
+
+// Verifying leads back to the page that asked for it: the code form posts
+// the address and the passkey form goes there when done.
+func TestPasswordSecurityVerificationLeadsBack(t *testing.T) {
+	data := PasswordSecurityVerificationData{HasTOTP: true, HasPasskey: true, ReturnTo: "/settings/advanced", CSRFTokens: map[string]string{}}
+	var output bytes.Buffer
+	if err := PasswordSecurityVerification(data).Render(context.Background(), &output); err != nil {
+		t.Fatal(err)
+	}
+	page := output.String()
+	if !strings.Contains(page, `<input type="hidden" name="return_to" value="/settings/advanced">`) || !strings.Contains(page, `data-success-redirect="/settings/advanced"`) {
+		t.Fatalf("verification does not lead back:\n%s", page)
+	}
+	output.Reset()
+	data.ReturnTo = ""
+	if err := PasswordSecurityVerification(data).Render(context.Background(), &output); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), "return_to") || strings.Contains(output.String(), "data-success-redirect") {
+		t.Fatal("verification without a page to go back to names one")
+	}
+}

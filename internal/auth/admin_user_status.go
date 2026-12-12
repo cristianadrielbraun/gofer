@@ -42,7 +42,7 @@ func (m *Manager) SetAdministratorUserStatus(
 	if actorUserID == "" {
 		return nil, ErrAdministratorRequired
 	}
-	if actorSessionID == "" {
+	if !hasSessionOrToken(ctx, actorSessionID) {
 		return nil, ErrRecentStepUpRequired
 	}
 	if targetUserID == "" {
@@ -114,7 +114,7 @@ func (m *Manager) SetAdministratorUserStatus(
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, actorUserID, targetUserID, actorSessionID,
+			eventID, now, actorUserID, targetUserID, nullableIdentifier(actorSessionID),
 			eventType, AuthEventReasonAdministratorAction, string(metadata),
 		); err != nil {
 			return fmt.Errorf("record user status change: %w", err)

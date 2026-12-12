@@ -56,6 +56,9 @@ type MailExportJob struct {
 	// mail: a paused export can't continue, nor a finished one be
 	// downloaded.
 	NotAllowed bool
+
+	// StoppedByAdmin is set on a canceled export an administrator stopped.
+	StoppedByAdmin bool
 }
 
 type MailExportPanelData struct {
@@ -281,7 +284,11 @@ func mailExportJobStatus(ctx context.Context, job MailExportJob) string {
 	case "paused":
 		parts = append(parts, mailTransferPausedStatus(ctx, job.Processed, job.Total))
 	case "canceled":
-		parts = append(parts, i18n.T(ctx, "transfer.status.canceled"))
+		if job.StoppedByAdmin {
+			parts = append(parts, i18n.T(ctx, "transfer.status.stopped_by_admin"))
+		} else {
+			parts = append(parts, i18n.T(ctx, "transfer.status.canceled"))
+		}
 	default:
 		parts = append(parts, mailExportCountOf(ctx, "transfer.export.status.exported", job.Exported))
 		if job.NotSaved > 0 {

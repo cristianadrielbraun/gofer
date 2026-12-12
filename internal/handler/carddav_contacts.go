@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,8 +63,8 @@ type davProp struct {
 	CTag                  string      `xml:"getctag"`
 	SyncToken             string      `xml:"DAV: sync-token"`
 	CurrentUserPrincipal  davHrefProp `xml:"current-user-principal"`
-	AddressBookHomeSet    davHrefProp `xml:"addressbook-home-set"`
-	CalendarHomeSet       davHrefProp `xml:"calendar-home-set"`
+	AddressBookHomeSet    davHrefSet  `xml:"addressbook-home-set"`
+	CalendarHomeSet       davHrefSet  `xml:"calendar-home-set"`
 	CalendarUserAddresses struct {
 		Hrefs []string `xml:"DAV: href"`
 	} `xml:"urn:ietf:params:xml:ns:caldav calendar-user-address-set"`
@@ -88,6 +89,35 @@ type davPrivilegeSet struct {
 
 type davHrefProp struct {
 	Href string `xml:"href"`
+}
+
+// davHrefSet is a property that may name several collections, such as a
+// calendar-home-set listing the user's own home and one for each group they
+// belong to.
+type davHrefSet struct {
+	Hrefs []string `xml:"href"`
+}
+
+// list is the set's hrefs in the server's order, without blanks or repeats.
+func (s davHrefSet) list() []string {
+	hrefs := make([]string, 0, len(s.Hrefs))
+	for _, href := range s.Hrefs {
+		if href = strings.TrimSpace(href); href != "" && !slices.Contains(hrefs, href) {
+			hrefs = append(hrefs, href)
+		}
+	}
+	return hrefs
+}
+
+// davHomeHolding is the home among homes that target lies in, or the first
+// home when none does, so a change to a collection goes to its own home.
+func davHomeHolding(homes []string, target string) string {
+	for _, home := range homes {
+		if strings.HasPrefix(absoluteDAVHref(home, target), strings.TrimRight(home, "/")+"/") {
+			return home
+		}
+	}
+	return homes[0]
 }
 
 type davResourceType struct {
@@ -796,11 +826,13 @@ func (h *Handler) pushContactToCardDAVBook(ctx context.Context, userID string, c
 	if err != nil {
 		return err
 	}
+	created := etag == ""
 	newEtag, err := cardDAVPut(ctx, bookCfg, password, remoteID, etag, body)
 	if err != nil {
 		if isCardDAVStatus(err, http.StatusNotFound, http.StatusGone) {
 			remoteID = newCardDAVContactHref(bookCfg.AddressBookURL)
 			newEtag, err = cardDAVPut(ctx, bookCfg, password, remoteID, "", body)
+			created = true
 		}
 		if isCardDAVStatus(err, http.StatusPreconditionFailed) {
 			latest, fetchErr := cardDAVFetchContact(ctx, bookCfg, password, remoteID)
@@ -812,6 +844,9 @@ func (h *Handler) pushContactToCardDAVBook(ctx context.Context, userID string, c
 	}
 	if err != nil {
 		return err
+	}
+	if created {
+		remoteID, newEtag = cardDAVCreatedCard(ctx, bookCfg, password, remoteID, newEtag, "urn:uuid:"+contact.ID)
 	}
 	return h.upsertContactSourceAndSnapshot(ctx, userID, contact, storage.ContactSource{ContactID: contact.ID, UserID: userID, Provider: providers.ProviderCardDAV, AccountID: cfg.AccountID, AddressBookID: book.ID, RemoteID: remoteID, Etag: newEtag})
 }
@@ -1085,6 +1120,63 @@ func cardDAVAddressBookEmailQuery(ctx context.Context, cfg models.ContactSyncCon
 	return multi.Responses, nil
 }
 
+// cardDAVAddressBookUIDQuery finds the cards in the address book whose UID is uid.
+func cardDAVAddressBookUIDQuery(ctx context.Context, cfg models.ContactSyncConfig, password, uid string) ([]davResponse, error) {
+	body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
+<card:addressbook-query xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">
+  <d:prop><d:getetag/></d:prop>
+  <card:filter>
+    <card:prop-filter name="UID">
+      <card:text-match collation="i;octet" match-type="equals">%s</card:text-match>
+    </card:prop-filter>
+  </card:filter>
+</card:addressbook-query>`, xmlEscapeText(uid))
+	req, err := newCardDAVRequest(ctx, "REPORT", cfg.AddressBookURL, cfg.Username, password, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Depth", "1")
+	req.Header.Set("Content-Type", `application/xml; charset="utf-8"`)
+	resp, err := (&http.Client{Transport: cardDAVHTTPTransport, Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, cardDAVHTTPError{Status: resp.StatusCode, Body: string(body)}
+	}
+	multi, err := decodeDAVMultiStatus(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	return multi.Responses, nil
+}
+
+// cardDAVCreatedCard is where a card just created at remoteID lives, with its
+// version. Some servers keep a new card under a name of their own: Aruba files
+// it by its UID, so remoteID no longer exists and the next change or delete
+// would miss it. Then the card is found again by its UID.
+func cardDAVCreatedCard(ctx context.Context, cfg models.ContactSyncConfig, password, remoteID, etag, uid string) (string, string) {
+	if _, err := cardDAVFetchContact(ctx, cfg, password, remoteID); !isCardDAVStatus(err, http.StatusNotFound, http.StatusGone) {
+		return remoteID, etag
+	}
+	found, err := cardDAVAddressBookUIDQuery(ctx, cfg, password, uid)
+	if err != nil {
+		return remoteID, etag
+	}
+	var live []davResponse
+	for _, response := range found {
+		if !response.deleted() && strings.TrimSpace(response.Href) != "" {
+			live = append(live, response)
+		}
+	}
+	if len(live) != 1 {
+		return remoteID, etag
+	}
+	return absoluteDAVHref(cfg.AddressBookURL, live[0].Href), live[0].etag()
+}
+
 func cardDAVSyncCollection(ctx context.Context, cfg models.ContactSyncConfig, password string) (cardDAVSyncResult, error) {
 	body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
 <d:sync-collection xmlns:d="DAV:">
@@ -1242,16 +1334,15 @@ func discoverCardDAVAddressBooks(ctx context.Context, rawBaseURL, username, pass
 	}
 	principalURL = absoluteDAVHref(baseURL, principalURL)
 
-	homeURL, err := discoverCardDAVAddressBookHome(ctx, principalURL, username, password)
+	homes, err := discoverCardDAVAddressBookHomes(ctx, principalURL, username, password)
 	if err != nil {
 		return nil, err
 	}
-	if homeURL == "" {
+	if len(homes) == 0 {
 		return nil, fmt.Errorf("CardDAV server did not return an address book home")
 	}
-	homeURL = absoluteDAVHref(principalURL, homeURL)
 
-	books, err := listCardDAVAddressBooks(ctx, homeURL, username, password)
+	books, err := listCardDAVAddressBookHomes(ctx, homes, username, password)
 	if err != nil {
 		return nil, err
 	}
@@ -1384,28 +1475,29 @@ func discoverCardDAVAddressBooksCandidate(ctx context.Context, rawBaseURL, baseU
 	}
 	principalURL = absoluteDAVHref(baseURL, principalURL)
 
-	homeURL, err := discoverCardDAVAddressBookHome(ctx, principalURL, username, password)
+	homes, err := discoverCardDAVAddressBookHomes(ctx, principalURL, username, password)
 	if err != nil {
 		return nil, used, err
 	}
-	if homeURL == "" {
+	if len(homes) == 0 {
 		return nil, used, fmt.Errorf("CardDAV server did not return an address book home")
 	}
-	homeURL = absoluteDAVHref(principalURL, homeURL)
 
 	created := ""
 	if create != nil && create.Target != "" {
-		if err := changeDAVAddressBook(ctx, homeURL, username, password, create); err != nil {
+		if err := changeDAVAddressBook(ctx, davHomeHolding(homes, create.Target), username, password, create); err != nil {
 			return nil, used, err
 		}
 	} else if create != nil {
+		// New address books go in the first home, the user's own on servers
+		// that also list their groups' homes.
 		create.attempted = true
-		if created, err = createCardDAVAddressBook(ctx, homeURL, username, password, create.Name); err != nil {
+		if created, err = createCardDAVAddressBook(ctx, homes[0], username, password, create.Name); err != nil {
 			return nil, used, err
 		}
 		create.Created = created
 	}
-	books, err := listCardDAVAddressBooks(ctx, homeURL, username, password)
+	books, err := listCardDAVAddressBookHomes(ctx, homes, username, password)
 	if err != nil {
 		return nil, used, err
 	}
@@ -1597,18 +1689,54 @@ func discoverCardDAVCurrentUserPrincipal(ctx context.Context, endpoint, username
 	return "", nil
 }
 
-func discoverCardDAVAddressBookHome(ctx context.Context, principalURL, username, password string) (string, error) {
+// discoverCardDAVAddressBookHomes returns every address book home the
+// principal names, as absolute URLs in the server's order: the user's own
+// and, on some servers, one for each group they belong to. None is an empty
+// list.
+func discoverCardDAVAddressBookHomes(ctx context.Context, principalURL, username, password string) ([]string, error) {
 	multi, err := cardDAVPropfind(ctx, principalURL, username, password, "0", `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav"><d:prop><card:addressbook-home-set/></d:prop></d:propfind>`)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, response := range multi.Responses {
-		prop := response.okProp()
-		if strings.TrimSpace(prop.AddressBookHomeSet.Href) != "" {
-			return strings.TrimSpace(prop.AddressBookHomeSet.Href), nil
+		if hrefs := response.okProp().AddressBookHomeSet.list(); len(hrefs) > 0 {
+			homes := make([]string, 0, len(hrefs))
+			for _, href := range hrefs {
+				homes = append(homes, absoluteDAVHref(principalURL, href))
+			}
+			return homes, nil
 		}
 	}
-	return "", nil
+	return nil, nil
+}
+
+// listCardDAVAddressBookHomes lists the address books in every home, each
+// once. A home that can't be listed is logged and passed over while another
+// one can; when none can, the first home's error is returned.
+func listCardDAVAddressBookHomes(ctx context.Context, homes []string, username, password string) ([]models.ContactAddressBook, error) {
+	books := []models.ContactAddressBook{}
+	var errs []error
+	listed := false
+	for _, home := range homes {
+		found, err := listCardDAVAddressBooks(ctx, home, username, password)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list address books in %s: %w", home, err))
+			continue
+		}
+		listed = true
+		for _, book := range found {
+			if !slices.ContainsFunc(books, func(have models.ContactAddressBook) bool { return have.URL == book.URL }) {
+				books = append(books, book)
+			}
+		}
+	}
+	if !listed {
+		return nil, errs[0]
+	}
+	for _, err := range errs {
+		log.Printf("carddav discovery: %v", err)
+	}
+	return books, nil
 }
 
 func listCardDAVAddressBooks(ctx context.Context, homeURL, username, password string) ([]models.ContactAddressBook, error) {

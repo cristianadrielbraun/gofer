@@ -21,6 +21,7 @@ const (
 	AdminSectionGroups           = "groups"
 	AdminSectionAdministrators   = "administrators"
 	AdminSectionRoles            = "roles"
+	AdminSectionServiceAccounts  = "service-accounts"
 	AdminSectionMailSecurity     = "security"
 	AdminSectionSecurityOverview = "security-overview"
 	AdminSectionSignIn           = "sign-in"
@@ -31,6 +32,8 @@ const (
 	AdminSectionLabels           = "labels"
 	AdminSectionOperations       = "operations"
 	AdminSectionSystemHealth     = "system-health"
+	AdminSectionJobs             = "jobs"
+	AdminSectionConfiguration    = "configuration"
 	AdminSectionAccountSecurity  = "account-security"
 	AdminSectionPolicies         = "policies"
 )
@@ -55,6 +58,10 @@ type AdminShellPage struct {
 	Scope      models.AdminWebmailScope
 	Content    templ.Component
 	Toasts     []AdminToast
+	// DialogReturn is the address of the page behind a dialog opened at
+	// an address of its own; closing the dialog puts it back in the
+	// browser's address bar, so a reload doesn't open the dialog again.
+	DialogReturn string
 }
 
 // AdminToast is the result of a change, shown as a toast: a success that
@@ -112,6 +119,7 @@ var adminNavigation = []adminNavGroup{
 		{section: AdminSectionGroups, path: AdminGroupsPath, permission: authz.GroupsRead, label: "admin.nav.groups", icon: icon.UsersRound},
 		{section: AdminSectionAdministrators, path: AdminAdministratorsPath, permission: authz.AdminsRead, label: "admin.nav.administrators", icon: icon.ShieldUser},
 		{section: AdminSectionRoles, path: AdminRolesPath, permission: authz.AdminsRead, label: "admin.nav.roles", icon: icon.IdCard},
+		{section: AdminSectionServiceAccounts, path: AdminServiceAccountsPath, permission: authz.AdminsRead, label: "admin.nav.service_accounts", icon: icon.Bot},
 	}},
 	{items: []adminNavItem{
 		{section: AdminSectionPolicies, path: AdminPoliciesPath, permission: authz.PoliciesRead, label: "admin.nav.policies", icon: icon.SlidersHorizontal},
@@ -125,6 +133,8 @@ var adminNavigation = []adminNavGroup{
 	}},
 	{label: "admin.nav.group.system", items: []adminNavItem{
 		{section: AdminSectionSystemHealth, path: AdminSystemHealthPath, permission: authz.DiagnosticsRead, label: "admin.nav.system_health", icon: icon.HeartPulse},
+		{section: AdminSectionJobs, path: AdminJobsPath, permission: authz.DiagnosticsRead, label: "admin.nav.jobs", icon: icon.ListChecks},
+		{section: AdminSectionConfiguration, path: AdminConfigurationPath, permission: authz.DiagnosticsRead, label: "admin.nav.configuration", icon: icon.FileCog},
 		{section: AdminSectionAvatars, path: AdminAvatarsPath, permission: authz.DiagnosticsRead, label: "admin.nav.avatars", short: "admin.nav.avatars_short", icon: icon.CircleUserRound, scoped: true},
 		{section: AdminSectionContacts, path: AdminContactsPath, permission: authz.DiagnosticsRead, label: "admin.nav.contacts", icon: icon.BookUser, scoped: true},
 		{section: AdminSectionLabels, path: AdminLabelsPath, permission: authz.DiagnosticsRead, label: "admin.nav.labels", icon: icon.Tags, scoped: true},

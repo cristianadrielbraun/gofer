@@ -640,10 +640,10 @@ func TestAdministratorCanIssueAndRedeemWebmailUserCredentialReset(t *testing.T) 
 	).Scan(&stillRequested); err != nil || stillRequested != 1 {
 		t.Fatalf("credential reset request after rejected issuance = %d, %v", stillRequested, err)
 	}
-	issued := postSecuritySettings(t, stack, path, url.Values{
+	issued := postAdminResult(t, stack, path, url.Values{
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, page.Body.String(), path)},
 	}, sessionCookie)
-	if issued.Code != http.StatusCreated {
+	if issued.Code != http.StatusOK {
 		t.Fatalf("issue credential reset = %d %q", issued.Code, issued.Body.String())
 	}
 	match := administratorCredentialResetTokenPattern.FindStringSubmatch(issued.Body.String())
@@ -765,8 +765,8 @@ func TestAdministratorCanCreateAndRedeemSingleUseUserInvitation(t *testing.T) {
 	}
 
 	invitationForm.Set(auth.CSRFFormFieldName, csrfProofFromForm(t, page.Body.String(), adminUserInvitationPath))
-	created := postSecuritySettings(t, stack, adminUserInvitationPath, invitationForm, sessionCookie)
-	if created.Code != http.StatusCreated {
+	created := postAdminResult(t, stack, adminUserInvitationPath, invitationForm, sessionCookie)
+	if created.Code != http.StatusOK {
 		t.Fatalf("created invitation = %d %q", created.Code, created.Body.String())
 	}
 	if created.Header().Get("Location") != "" || created.Header().Get("Cache-Control") != "no-store" ||
@@ -878,8 +878,8 @@ func TestAdministratorCanRotateAndRevokeInvitationWithoutExposingInternalTargets
 		"name": {"Lifecycle Person"}, "username": {"lifecycle.person"},
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, page.Body.String(), adminUserInvitationPath)},
 	}
-	created := postSecuritySettings(t, stack, adminUserInvitationPath, createForm, sessionCookie)
-	if created.Code != http.StatusCreated {
+	created := postAdminResult(t, stack, adminUserInvitationPath, createForm, sessionCookie)
+	if created.Code != http.StatusOK {
 		t.Fatalf("create lifecycle invitation = %d %q", created.Code, created.Body.String())
 	}
 	originalMatch := administratorInvitationTokenPattern.FindStringSubmatch(created.Body.String())
@@ -912,8 +912,10 @@ func TestAdministratorCanRotateAndRevokeInvitationWithoutExposingInternalTargets
 	rotateForm := url.Values{
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, adminUserActionDialog(t, stack, sessionCookie, rotatePath), rotatePath)},
 	}
-	rotated := postSecuritySettings(t, stack, rotatePath, rotateForm, sessionCookie)
-	if rotated.Code != http.StatusCreated {
+	// The new invitation shows once, on the page the redirect leads to;
+	// reloading that page, or sending the change again, doesn't repeat it.
+	rotated := postAdminResult(t, stack, rotatePath, rotateForm, sessionCookie)
+	if rotated.Code != http.StatusOK {
 		t.Fatalf("rotate invitation = %d %q", rotated.Code, rotated.Body.String())
 	}
 	rotatedHTML := rotated.Body.String()
@@ -922,6 +924,9 @@ func TestAdministratorCanRotateAndRevokeInvitationWithoutExposingInternalTargets
 		!strings.Contains(rotatedHTML, "Invitation rotated") ||
 		!strings.Contains(rotatedHTML, "New invitation ready for lifecycle.person") {
 		t.Fatalf("rotated invitation result = %q", rotatedHTML)
+	}
+	if reloaded := getSecuritySettingsPath(t, stack, adminUsersPath, sessionCookie); strings.Contains(reloaded.Body.String(), "Invitation rotated") {
+		t.Fatalf("reloaded list shows the invitation again: %q", reloaded.Body.String())
 	}
 	replacementToken := replacementMatch[1]
 	var originalRevoked int

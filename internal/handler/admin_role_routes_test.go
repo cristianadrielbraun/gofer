@@ -295,7 +295,7 @@ func TestConsoleForAnAdministratorLimitedToSomeGroups(t *testing.T) {
 		t.Fatalf("inviting without a group = %d %q", refused.Code, refused.Body.String())
 	}
 	form.Set("group", "g-field")
-	if invited := postSecuritySettings(t, stack, "/admin/users/invitations", form, sessionCookie); invited.Code != http.StatusCreated {
+	if invited := postAdminResult(t, stack, "/admin/users/invitations", form, sessionCookie); invited.Code != http.StatusOK {
 		t.Fatalf("inviting into their group = %d %q", invited.Code, invited.Body.String())
 	}
 	var group string
