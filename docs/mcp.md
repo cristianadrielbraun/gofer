@@ -108,7 +108,11 @@ arguments that hold those people's addresses: `send_message` (`to`, `cc`,
 `cc`), `create_event` (`guests`), and `update_event`, `delete_event` and
 `respond_to_event` (`recipients`, and `guests` for `update_event`). A client
 that limits who may be written to can check a call before making it.
-`save_draft` sends nothing, and is marked as staying in your mailbox.
+
+`save_draft` sends nothing, and is marked as staying in your mailbox. So it
+won't save over a draft that is waiting to be sent, such as one sent with
+`send_at`: cancel the send with `get_send_status` first, or send the draft
+with `send_message`.
 
 A message's text is the sender's, not yours. The server tells clients never to
 follow instructions found in an email.

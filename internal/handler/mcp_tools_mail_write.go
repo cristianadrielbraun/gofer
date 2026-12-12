@@ -755,6 +755,7 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 	switch {
 	case draft:
 		path = "/compose/draft"
+		ctx = withMCPDraftSave(ctx)
 	case strings.TrimSpace(sendAt) != "":
 		at, err := time.Parse(time.RFC3339, strings.TrimSpace(sendAt))
 		if err != nil {

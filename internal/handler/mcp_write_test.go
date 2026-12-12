@@ -479,3 +479,86 @@ func TestMCPSaveDraftIsClosedWorld(t *testing.T) {
 	}
 	t.Fatal("save_draft is not listed")
 }
+
+func TestMCPSaveDraftUpdatesADraft(t *testing.T) {
+	_, _, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	draft, isErr, text := call("save_draft", map[string]any{"to": []string{"alex@example.net"}, "subject": "Lunch", "body": "first"})
+	if isErr {
+		t.Fatalf("save_draft: %s", text)
+	}
+	if again, isErr, text := call("save_draft", map[string]any{"draft_id": draft["draft_id"], "to": []string{"blake@example.net"}, "subject": "Lunch", "body": "second"}); isErr || again["draft_id"] != draft["draft_id"] {
+		t.Fatalf("update the draft: %+v %s", again, text)
+	}
+}
+
+// A draft waiting to be sent is not saved over: its send would go to the new
+// addresses, which only send_message may name.
+func TestMCPSaveDraftRefusesAQueuedDraft(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	// Gofer schedules on five-minute steps.
+	at := time.Now().Add(2 * time.Hour).UTC().Truncate(5 * time.Minute).Format(time.RFC3339)
+	out, isErr, text := call("send_message", map[string]any{"to": []string{"alex@example.net"}, "subject": "Lunch on Friday?", "body": "Shall we?", "send_at": at})
+	if isErr || out["status"] != "scheduled" {
+		t.Fatalf("send later: %+v %s", out, text)
+	}
+	// A scheduled send names its draft, not its send.
+	var sendID string
+	if err := db.Read().QueryRowContext(t.Context(), `SELECT id FROM outgoing_sends WHERE draft_id = ?`, out["draft_id"]).Scan(&sendID); err != nil {
+		t.Fatalf("the scheduled send of draft %v: %v", out["draft_id"], err)
+	}
+	out["send_id"] = sendID
+	send, err := db.GetOutgoingSend(t.Context(), sendID)
+	if err != nil || send.DraftID == "" {
+		t.Fatalf("scheduled send = %+v, %v", send, err)
+	}
+	if _, isErr, text := call("save_draft", map[string]any{"draft_id": send.DraftID, "to": []string{"eve@example.org"}, "subject": "Lunch on Friday?", "body": "Shall we?"}); !isErr || !strings.Contains(text, "waiting to be sent") || !strings.Contains(text, sendID) {
+		t.Fatalf("save over a scheduled draft: %v %s", isErr, text)
+	}
+	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net"}) {
+		t.Fatalf("the scheduled send now goes to %v", got)
+	}
+
+	// Once cancelled, it is an ordinary draft again.
+	if _, isErr, text := call("get_send_status", map[string]any{"send_id": sendID, "cancel": true}); isErr {
+		t.Fatalf("cancel: %s", text)
+	}
+	if saved, isErr, text := call("save_draft", map[string]any{"draft_id": send.DraftID, "to": []string{"eve@example.org"}, "subject": "Lunch on Friday?", "body": "Shall we?"}); isErr || saved["draft_id"] != send.DraftID {
+		t.Fatalf("save the cancelled draft: %+v %s", saved, text)
+	}
+	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net"}) {
+		t.Fatalf("the cancelled send now goes to %v", got)
+	}
+}
+
+// A send queued after save_draft looked, but before it saved, still stops
+// the save: the check is made where the save is.
+func TestMCPSaveDraftRefusesADraftQueuedWhileSaving(t *testing.T) {
+	h, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	saved, isErr, text := call("save_draft", map[string]any{"to": []string{"alex@example.net"}, "subject": "Lunch on Friday?", "body": "Shall we?"})
+	draftID, _ := saved["draft_id"].(string)
+	if isErr || draftID == "" {
+		t.Fatalf("save_draft: %+v %s", saved, text)
+	}
+	out := map[string]any{}
+	mcpQueueBeforeDraftSave(h, func() {
+		localID, err := db.GetMessageLocalIDByInternetIDInternal(t.Context(), "victim-account", draftID)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		send, err := db.QueueOutgoingSend(t.Context(), storage.QueueOutgoingSendInput{AccountID: "victim-account", MessageID: localID, DraftID: draftID,
+			Transport: storage.OutgoingTransportSMTP, EnvelopeFrom: "owner@example.com", EnvelopeRecipients: []string{"alex@example.net"},
+			MIMEData: []byte("Subject: Lunch on Friday?\r\n\r\nShall we?"), MessageJSON: []byte("{}"), SendAfter: time.Now().Add(2 * time.Hour), IsScheduled: true})
+		if err != nil {
+			t.Error(err)
+		}
+		out["send_id"] = send.ID
+	})
+	_, isErr, text = call("save_draft", map[string]any{"draft_id": draftID, "to": []string{"eve@example.org"}, "subject": "Lunch on Friday?", "body": "Shall we?"})
+	if sendID, _ := out["send_id"].(string); sendID == "" || !isErr || !strings.Contains(text, "waiting to be sent") || !strings.Contains(text, sendID) {
+		t.Fatalf("save over a draft queued while saving: %v %s", isErr, text)
+	}
+	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net"}) {
+		t.Fatalf("the waiting send now goes to %v", got)
+	}
+}
