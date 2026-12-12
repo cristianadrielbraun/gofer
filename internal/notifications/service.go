@@ -169,7 +169,7 @@ func (s *Service) handleNewMail(ctx context.Context, event mail.Event) {
 		if initials := newMailNotificationInitials(event.Payload, settings); initials != "" {
 			payload["initials"] = initials
 		}
-		s.sendWebPush(ctx, userID, event.AccountID, payload, "gofer-new-mail", webpush.UrgencyNormal)
+		s.sendWebPush(ctx, userID, event.AccountID, payload, "gofer-new-mail", webpush.UrgencyNormal, webPushTTL)
 	}
 }
 
@@ -205,7 +205,9 @@ func (s *Service) handleCalendarReminder(ctx context.Context, event mail.Event) 
 		return
 	}
 	payload := map[string]any{"title": stringPayload(event.Payload, "title"), "body": stringPayload(event.Payload, "body"), "tag": stringPayload(event.Payload, "tag"), "url": stringPayload(event.Payload, "url")}
-	s.sendWebPush(ctx, event.UserID, event.AccountID, payload, "gofer-calendar-reminder", webpush.UrgencyHigh)
+	// No topic: the push service would keep only the last of two reminders
+	// waiting for the same device.
+	s.sendWebPush(ctx, event.UserID, event.AccountID, payload, "", webpush.UrgencyHigh, calendarReminderTTL(event.Payload, time.Now()))
 }
 
 // handleContactsUnresolved pushes that synced contacts were deleted in one
@@ -243,7 +245,7 @@ func (s *Service) handleContactsUnresolved(ctx context.Context, event mail.Event
 		title = i18n.T(userCtx, "js.contacts.unresolved.arrived_one", "name", name)
 	}
 	payload := map[string]any{"title": title, "body": i18n.T(userCtx, "js.contacts.unresolved.arrived_detail"), "tag": "gofer-contacts-unresolved", "url": "/contacts?resolve=1"}
-	s.sendWebPush(ctx, event.UserID, "", payload, "gofer-contacts-unresolved", webpush.UrgencyNormal)
+	s.sendWebPush(ctx, event.UserID, "", payload, "gofer-contacts-unresolved", webpush.UrgencyNormal, webPushTTL)
 }
 
 func notificationMode(mode string) string {
@@ -255,7 +257,32 @@ func notificationMode(mode string) string {
 	}
 }
 
-func (s *Service) sendWebPush(ctx context.Context, userID, accountID string, payloadData map[string]any, topic string, urgency webpush.Urgency) {
+// How long the push service keeps a notification for a device it can't
+// reach. An Android phone lying unused sleeps deeply and only checks in now
+// and then, up to six hours apart with Android's defaults, so a notification
+// kept for a minute was usually thrown away before the phone woke up.
+const (
+	webPushTTL = 6 * time.Hour
+	// webPushShortTTL is for notifications that are useless once late: a
+	// test someone is waiting for, or a reminder for an event starting now.
+	webPushShortTTL = time.Minute
+)
+
+// calendarReminderTTL keeps a reminder until its event starts, as "starts
+// in 15 minutes" is wrong after that, and at least webPushShortTTL. A
+// reminder without a known start gets webPushShortTTL.
+func calendarReminderTTL(payload map[string]any, now time.Time) time.Duration {
+	start, err := time.Parse(time.RFC3339, stringPayload(payload, "starts_at"))
+	if err != nil {
+		return webPushShortTTL
+	}
+	return max(start.Sub(now), webPushShortTTL)
+}
+
+// sendWebPush pushes a notification to each of the user's devices. The push
+// service keeps it for ttl while a device is unreachable, and keeps only the
+// latest one per topic; an empty topic keeps them all.
+func (s *Service) sendWebPush(ctx context.Context, userID, accountID string, payloadData map[string]any, topic string, urgency webpush.Urgency, ttl time.Duration) {
 	if s.vapidPublicKey == "" || s.vapidPrivateKey == "" {
 		return
 	}
@@ -300,7 +327,7 @@ func (s *Service) sendWebPush(ctx context.Context, userID, accountID string, pay
 			Subscriber:      s.vapidSubject,
 			VAPIDPublicKey:  s.vapidPublicKey,
 			VAPIDPrivateKey: s.vapidPrivateKey,
-			TTL:             60,
+			TTL:             int(ttl / time.Second),
 			Topic:           topic,
 			Urgency:         urgency,
 		})
@@ -499,7 +526,7 @@ func (s *Service) SendTestPush(ctx context.Context, userID, endpoint string) err
 		Subscriber:      s.vapidSubject,
 		VAPIDPublicKey:  s.vapidPublicKey,
 		VAPIDPrivateKey: s.vapidPrivateKey,
-		TTL:             60,
+		TTL:             int(webPushShortTTL / time.Second),
 		Topic:           "gofer-test",
 		Urgency:         webpush.UrgencyHigh,
 	})
