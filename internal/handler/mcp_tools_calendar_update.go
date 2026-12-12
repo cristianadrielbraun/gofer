@@ -32,6 +32,7 @@ type mcpUpdateEventIn struct {
 	ShowAs          *string      `json:"show_as,omitempty" jsonschema:"busy or free; tentative, oof and working_elsewhere on Outlook"`
 	Private         *bool        `json:"private,omitempty"`
 	Repeat          *mcpRepeatIn `json:"repeat,omitempty" jsonschema:"new repeat settings; only with series"`
+	Recipients      []string     `json:"recipients,omitempty" jsonschema:"everyone the change emails: the guests after it, of every date of a series, and the guests it removes; needed when there are guests, and the change is refused if they differ from the ones Gofer works out"`
 }
 
 // mcpEditForm is the event editor's form as the web app fills it in for
@@ -203,15 +204,18 @@ func (h *Handler) mcpEditData(ctx context.Context, userID string, event storage.
 }
 
 func (h *Handler) addMCPCalendarUpdateTool(server *mcp.Server) {
-	mcp.AddTool(server, &mcp.Tool{Name: "update_event", Title: "Change an event", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)}, Meta: mcpRecipientFields("guests"),
+	mcp.AddTool(server, &mcp.Tool{Name: "update_event", Title: "Change an event", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)}, Meta: mcpRecipientFields("recipients", "guests"),
 		Description: "Change an event the user organizes: only the fields given change. Guests are told of the change. A changed series is read again from its calendar, so list_events gives its dates' new IDs."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpUpdateEventIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeCalendarManage)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			event, _, err := h.mcpCalendarEvent(ctx, userID, in.EventID)
+			event, source, err := h.mcpCalendarEvent(ctx, userID, in.EventID)
 			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if ctx, err = h.mcpCalendarRecipients(ctx, userID, event, source, in.Recipients); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			data, err := h.mcpEditData(ctx, userID, event, in.Series)

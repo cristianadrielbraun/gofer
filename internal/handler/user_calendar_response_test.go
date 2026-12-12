@@ -6,10 +6,14 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -213,6 +217,78 @@ func TestUserCalendarResponseReservationRealGraphSequenceAndNoAmbiguousReplay(t 
 				if _, err := p.reserveResponse(ctx, target, "declined"); !errors.Is(err, storage.ErrCalendarResponsePending) {
 					t.Fatal("unconfirmed response can resend after eviction", err)
 				}
+			}
+		})
+	}
+}
+
+// An MCP call's answer to an invitation in the user's own store goes only to
+// the organizer the call named. One naming someone else is refused before
+// anything is reserved or sent to the provider. (Microsoft offers no answer
+// to an invitation without an organizer, so that refusal is tested through
+// the shared check in TestMCPRespondToEventRefusesAnUnknownOrganizer.)
+func TestUserCalendarResponseChecksWhoAnMCPAnswerEmails(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		declared []string
+		sends    bool
+	}{
+		{"naming someone else", []string{"eve@example.org"}, false},
+		{"naming the organizer", []string{"Host <host@example.com>"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var posts atomic.Int32
+			f := ownedCalendarWorkerFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodPost && r.URL.Path == "/me/calendars/primary/events/kept/accept" {
+					posts.Add(1)
+					w.WriteHeader(http.StatusAccepted)
+					return
+				}
+				version, response := "old-version", "notResponded"
+				if posts.Load() > 0 {
+					version, response = "new-version", "accepted"
+				}
+				event := map[string]any{"id": "kept", "changeKey": version, "@odata.etag": `W/"` + version + `"`, "type": "singleInstance", "isOrganizer": false, "subject": "Invitation",
+					"responseStatus": map[string]string{"response": response}, "attendees": []any{map[string]any{"emailAddress": map[string]string{"address": "alice@example.com"}, "status": map[string]string{"response": response}}},
+					"start": map[string]string{"dateTime": "2026-10-03T07:00:00", "timeZone": "UTC"}, "end": map[string]string{"dateTime": "2026-10-03T08:00:00", "timeZone": "UTC"},
+					"organizer": map[string]any{"emailAddress": map[string]string{"name": "Host", "address": "host@example.com"}}}
+				_ = json.NewEncoder(w).Encode(event)
+			}), "alice")
+			draft := calendarProviderDraft(t, false)
+			if err := f.h.userAccounts.WithUser(t.Context(), "alice", func(_ *config.AccountStore, db *storage.DB) error {
+				if _, err := db.Write().Exec(`UPDATE calendar_sources SET access_role='owner'`); err != nil {
+					return err
+				}
+				return db.ReplaceCalendarEvents(t.Context(), "alice", "same-source", []storage.CalendarEvent{{ID: "same-event", RemoteID: "kept", ETag: "old-version", Summary: "Invitation", OrganizerEmail: "host@example.com", ResponseStatus: "needsAction", StartAt: draft.StartAt, EndAt: draft.EndAt}}, draft.StartAt.Add(-time.Hour), draft.EndAt.Add(time.Hour))
+			}); err != nil {
+				t.Fatal(err)
+			}
+			form := url.Values{"scope": {"event"}, "response": {"accepted"}, "version": {"old-version"}}
+			request := httptest.NewRequest(http.MethodPost, "/api/calendar/events/same-event/response", strings.NewReader(form.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			request.SetPathValue("id", "same-event")
+			ctx := withMCPRecipients(auth.ContextWithUser(t.Context(), &auth.User{ID: "alice"}), tc.declared, map[string]bool{"alice@example.com": true})
+			response := httptest.NewRecorder()
+			f.h.handleUserCalendarResponse(response, request.WithContext(ctx))
+			if tc.sends {
+				if response.Code != http.StatusOK || posts.Load() != 1 {
+					t.Fatalf("answer naming the organizer: %d %s, %d sent", response.Code, response.Body.String(), posts.Load())
+				}
+				return
+			}
+			if response.Code != http.StatusBadRequest || posts.Load() != 0 {
+				t.Fatalf("refused answer: %d %s, %d sent", response.Code, response.Body.String(), posts.Load())
+			}
+			if err := f.h.userAccounts.WithUser(t.Context(), "alice", func(_ *config.AccountStore, db *storage.DB) error {
+				var reserved int
+				err := db.Read().QueryRow(`SELECT COUNT(*) FROM calendar_response_requests`).Scan(&reserved)
+				if err == nil && reserved != 0 {
+					t.Errorf("a refused answer reserved %d responses", reserved)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
