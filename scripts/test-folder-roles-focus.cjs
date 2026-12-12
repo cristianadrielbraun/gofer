@@ -66,4 +66,25 @@ for (const focus of ['', 'gone@example.com']) {
   assert.equal(d.sales.scrolled, null)
   assert.equal(d.ownPicker.focused || d.supportPicker.focused, false)
 }
+
+// Account group dialogs share the settle listener. Only a folder roles
+// dialog should move focus to the requested mailbox.
+const roles = source.indexOf('focusFolderRolesMailbox(e.target)')
+const listener = source.lastIndexOf('document.addEventListener("htmx:afterSettle"', roles)
+const after = source.indexOf('\n})', roles)
+assert(listener >= 0 && after > listener)
+let settle
+const opened = []
+context.document = { addEventListener(type, fn) { settle = fn } }
+context.window = { tui: { dialog: { open(id) { opened.push(id) } } } }
+context.setTimeout = fn => fn()
+vm.runInContext(source.slice(listener, after + 3), context)
+for (const id of ['account-group-dialog', 'move-account-group-dialog', 'add-group-accounts-dialog', 'folder-roles-dialog']) {
+  const { root, supportPicker } = dialog('support@example.com')
+  const query = root.querySelector
+  root.querySelector = selector => selector === '#' + id ? root : query(selector)
+  settle({ target: root })
+  assert.deepEqual(opened.splice(0), [id])
+  assert.equal(supportPicker.focused, id === 'folder-roles-dialog')
+}
 console.log('folder roles focus: ok')
