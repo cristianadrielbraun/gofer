@@ -16,7 +16,7 @@ import (
 
 func TestCalendarDeleteJSONProvidersConditionalAndSafe(t *testing.T) {
 	for _, graph := range []bool{false, true} {
-		for _, mode := range []string{"success", "changed", "wrong-id", "invalid-etag", "recurring", "guests", "invitation", "online", "organizer-online", "organizer-online-guests", "race", "denied", "missing", "redirect", "accepted", "read-failure",
+		for _, mode := range []string{"success", "changed", "wrong-id", "invalid-etag", "recurring", "guests", "invitation", "online", "organizer-online", "organizer-online-guests", "organizer-guests-declared", "organizer-guests-undeclared", "race", "denied", "missing", "redirect", "accepted", "read-failure",
 			"series-success", "series-organizer-guests", "series-organizer-online", "series-changed", "series-wrong-id", "series-invalid-etag", "series-guests", "series-invitation", "series-online", "series-race", "series-denied", "series-missing", "series-redirect", "series-accepted", "series-read-failure", "series-occurrence", "series-single"} {
 			t.Run(fmt.Sprintf("graph=%v/%s", graph, mode), func(t *testing.T) {
 				series := strings.HasPrefix(mode, "series-")
@@ -62,7 +62,7 @@ func TestCalendarDeleteJSONProvidersConditionalAndSafe(t *testing.T) {
 					current["organizer"], current["isOrganizer"] = map[string]bool{"self": false}, false
 				case "online":
 					current["hangoutLink"], current["isOnlineMeeting"] = "https://meet.example", true
-				case "organizer-guests":
+				case "organizer-guests", "organizer-guests-declared", "organizer-guests-undeclared":
 					current["organizer"], current["isOrganizer"] = map[string]any{"self": true, "email": "owner@example.com", "emailAddress": map[string]string{"address": "owner@example.com"}}, true
 					current["attendees"] = []any{map[string]any{"email": "guest@example.com", "emailAddress": map[string]string{"address": "guest@example.com"}, "type": "required"}}
 					existing.ResponseStatus, existing.AttendeesJSON = "organizer", `[{"email":"guest@example.com"}]`
@@ -118,7 +118,7 @@ func TestCalendarDeleteJSONProvidersConditionalAndSafe(t *testing.T) {
 					if gets != 1 || r.Header.Get("If-Match") != expected || r.Header.Get("Prefer") != `IdType="ImmutableId"` {
 						t.Error("missing read-before-delete or exact provider version")
 					}
-					if sendUpdates := r.URL.Query().Get("sendUpdates"); !graph && (mode == "organizer-online-guests" || mode == "organizer-guests") != (sendUpdates == "all") {
+					if sendUpdates := r.URL.Query().Get("sendUpdates"); !graph && (mode == "organizer-online-guests" || strings.HasPrefix(mode, "organizer-guests")) != (sendUpdates == "all") {
 						t.Errorf("guest notification mismatch: sendUpdates=%q", sendUpdates)
 					}
 					if body, _ := io.ReadAll(r.Body); len(body) != 0 {
@@ -141,24 +141,35 @@ func TestCalendarDeleteJSONProvidersConditionalAndSafe(t *testing.T) {
 					}
 				}))
 				defer server.Close()
+				ctx := davTestContext(t)
+				switch mode {
+				case "organizer-guests-declared":
+					ctx = withMCPRecipients(ctx, []string{"Guest <guest@example.com>"}, nil)
+				case "organizer-guests-undeclared":
+					ctx = withMCPRecipients(ctx, []string{"eve@example.org"}, nil)
+				}
 				var err error
 				if graph {
 					old := outlookGraphBaseURL
 					outlookGraphBaseURL = server.URL
 					defer func() { outlookGraphBaseURL = old }()
-					err = deleteOutlookCalendarEventScope(davTestContext(t), "test-token", "work", existing, series)
+					err = deleteOutlookCalendarEventScope(ctx, "test-token", "work", existing, series)
 				} else {
 					old := googleCalendarAPIBaseURL
 					googleCalendarAPIBaseURL = server.URL
 					defer func() { googleCalendarAPIBaseURL = old }()
-					err = deleteGoogleCalendarEventScope(davTestContext(t), "test-token", "work", existing, series)
+					err = deleteGoogleCalendarEventScope(ctx, "test-token", "work", existing, series)
 				}
 				if redirects != 0 || deletes > 1 {
 					t.Fatal("delete followed a redirect or retried")
 				}
 				switch mode {
-				case "success", "organizer-online", "organizer-online-guests", "organizer-guests":
+				case "success", "organizer-online", "organizer-online-guests", "organizer-guests", "organizer-guests-declared":
 					if err != nil || deletes != 1 {
+						t.Fatalf("deletes=%d err=%v", deletes, err)
+					}
+				case "organizer-guests-undeclared":
+					if !errors.Is(err, errCalendarUpdateUnsupported) || deletes != 0 || !strings.Contains(err.Error(), "this change emails: guest@example.com") {
 						t.Fatalf("deletes=%d err=%v", deletes, err)
 					}
 				case "changed", "wrong-id":

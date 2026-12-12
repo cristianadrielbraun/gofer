@@ -428,7 +428,9 @@ func TestMCPSendToolsDeclareRecipientFields(t *testing.T) {
 		"forward_message":  {"to", "cc"},
 		"reply_to_message": {"recipients", "cc"},
 		"create_event":     {"guests"},
-		"update_event":     {"guests"},
+		"update_event":     {"recipients", "guests"},
+		"delete_event":     {"recipients"},
+		"respond_to_event": {"recipients"},
 	}
 	declared := 0
 	for _, tool := range mcpListTools(t, MCPScopes...) {

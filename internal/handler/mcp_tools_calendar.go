@@ -99,15 +99,17 @@ type mcpCreateEventOut struct {
 }
 
 type mcpDeleteEventIn struct {
-	EventID string `json:"event_id"`
-	Series  bool   `json:"series,omitempty" jsonschema:"delete every date of a repeating event instead of this one"`
-	Confirm bool   `json:"confirm,omitempty" jsonschema:"must be true: guests are told it is cancelled, and it cannot be undone"`
+	EventID    string   `json:"event_id"`
+	Series     bool     `json:"series,omitempty" jsonschema:"delete every date of a repeating event instead of this one"`
+	Confirm    bool     `json:"confirm,omitempty" jsonschema:"must be true: guests are told it is cancelled, and it cannot be undone"`
+	Recipients []string `json:"recipients,omitempty" jsonschema:"everyone told it is cancelled: the guests, of every date of a series; needed when there are guests, and the deletion is refused if they differ from the ones Gofer works out"`
 }
 
 type mcpRespondEventIn struct {
-	EventID  string `json:"event_id"`
-	Response string `json:"response" jsonschema:"accepted, tentative or declined"`
-	Series   bool   `json:"series,omitempty" jsonschema:"answer for every date of a repeating invitation instead of this one"`
+	EventID    string   `json:"event_id"`
+	Response   string   `json:"response" jsonschema:"accepted, tentative or declined"`
+	Series     bool     `json:"series,omitempty" jsonschema:"answer for every date of a repeating invitation instead of this one"`
+	Recipients []string `json:"recipients,omitempty" jsonschema:"who the answer goes to: the organizer, as read_event shows them; needed when the answer changes, and refused if it differs from the organizer"`
 }
 
 // mcpEventSources are the user's selected calendars the token may reach, by
@@ -449,15 +451,18 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			return nil, mcpCreateEventOut{RequestID: in.RequestID, Result: out}, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "delete_event", Title: "Delete an event", Annotations: destructive,
+	mcp.AddTool(server, &mcp.Tool{Name: "delete_event", Title: "Delete an event", Annotations: destructive, Meta: mcpRecipientFields("recipients"),
 		Description: "Delete an event, or every date of a repeating one with series. Guests are told it is cancelled. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteEventIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeCalendarManage)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			event, _, err := h.mcpCalendarEvent(ctx, userID, in.EventID)
+			event, source, err := h.mcpCalendarEvent(ctx, userID, in.EventID)
 			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if ctx, err = h.mcpCalendarRecipients(ctx, userID, event, source, in.Recipients); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
@@ -474,15 +479,18 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			return nil, mcpChangeOut{Result: out}, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "respond_to_event", Title: "Answer an invitation", Annotations: writes,
+	mcp.AddTool(server, &mcp.Tool{Name: "respond_to_event", Title: "Answer an invitation", Annotations: writes, Meta: mcpRecipientFields("recipients"),
 		Description: "Accept, tentatively accept or decline an invitation on the user's calendar; the organizer is told."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpRespondEventIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeCalendarManage)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			event, _, err := h.mcpCalendarEvent(ctx, userID, in.EventID)
+			event, source, err := h.mcpCalendarEvent(ctx, userID, in.EventID)
 			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if ctx, err = h.mcpCalendarRecipients(ctx, userID, event, source, in.Recipients); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			scope := mcpEventScope(event, in.Series)

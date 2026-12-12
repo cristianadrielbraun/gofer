@@ -93,12 +93,22 @@ out who a reply goes to itself, and refuses the reply, draft included, when
 may appear in `recipients` and are ignored. So a client always knows who it is
 writing to.
 
+Calendar changes that email people work the same way. `update_event`,
+`delete_event` and `respond_to_event` need `recipients` whenever they would
+email anyone: everyone told of the change (guests after it, on every date of a
+series, and guests it removes), everyone told of a cancellation, or the
+organizer an answer goes to. Gofer refuses the call before changing anything
+when `recipients` differs from the people it would email, whether Gofer sends
+the email or the calendar provider does. A change that emails nobody needs no
+`recipients`.
+
 The tools that write to people list, in their `_meta.recipient_fields`, the
 arguments that hold those people's addresses: `send_message` (`to`, `cc`,
 `bcc`), `forward_message` (`to`, `cc`), `reply_to_message` (`recipients`,
-`cc`), `create_event` and `update_event` (`guests`). A client that limits who
-may be written to can check a call before making it. `save_draft` sends
-nothing, and is marked as staying in your mailbox.
+`cc`), `create_event` (`guests`), and `update_event`, `delete_event` and
+`respond_to_event` (`recipients`, and `guests` for `update_event`). A client
+that limits who may be written to can check a call before making it.
+`save_draft` sends nothing, and is marked as staying in your mailbox.
 
 A message's text is the sender's, not yours. The server tells clients never to
 follow instructions found in an email.

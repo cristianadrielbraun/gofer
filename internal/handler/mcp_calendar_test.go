@@ -199,7 +199,7 @@ func TestMCPCalendarAnswersInvitations(t *testing.T) {
 				return send(ctx, source, event, target, response)
 			}
 			session := mcpCalendarSession(t, h, []string{MCPScopeCalendarManage})
-			out, r := mcpCall[mcpChangeOut](t, session, "respond_to_event", map[string]any{"event_id": "edit-event", "response": "accepted", "series": tc.series})
+			out, r := mcpCall[mcpChangeOut](t, session, "respond_to_event", map[string]any{"event_id": "edit-event", "response": "accepted", "series": tc.series, "recipients": []string{"host@example.com"}})
 			if r.IsError || sent != "accepted" {
 				t.Fatalf("respond_to_event = %+v, sent %q: %s", out, sent, mcpResultText(r))
 			}
