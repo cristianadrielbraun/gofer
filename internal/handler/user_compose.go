@@ -171,7 +171,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		}
 	}()
 	previousDraft, _ := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
-	draft := storage.DraftMessageInput{AccountID: accountID, FolderID: folder, InternetMessageID: draftID, InReplyTo: msg.InReplyTo, References: msg.References, Subject: msg.Subject, FromName: msg.FromName, FromEmail: msg.FromEmail, Snippet: sentSnippet(body, msg.Subject), ToRecipients: draftRecipients(to), CCRecipients: draftRecipients(cc), BCCRecipients: draftRecipients(bcc), Date: msg.Date}
+	draft := storage.DraftMessageInput{AccountID: accountID, FolderID: folder, InternetMessageID: draftID, InReplyTo: msg.InReplyTo, References: msg.References, Subject: msg.Subject, FromName: msg.FromName, FromEmail: msg.FromEmail, Snippet: sentSnippet(body, msg.Subject), ToRecipients: draftRecipients(to), CCRecipients: draftRecipients(cc), BCCRecipients: draftRecipients(bcc), Date: msg.Date, RefuseWaitingSend: mcpDraftSave(ctx)}
 	id, err := h.db.PublishDraft(ctx, draft, func(id int64) (storage.DraftPublication, error) {
 		stagedID = id
 		c := storage.DraftPublication{}
@@ -256,6 +256,9 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		}
 		return c, nil
 	})
+	if refused := composeDraftWaitingError(err); refused != nil {
+		return composeDraftSaveResult{}, refused
+	}
 	if err != nil {
 		log.Printf("publish user draft: %v", err)
 		return fail(500, "failed to save draft")
