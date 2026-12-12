@@ -4643,7 +4643,7 @@ window.addEventListener("popstate", function (e) {
     var target = window.location.pathname
     if (/^\/folder\//.test(target)) target = "/folder/" + target.split("/")[2] + "/full"
     var search = window.location.search
-    if (typeof syncSidebarTagLinks === "function") syncSidebarTagLinks()
+    if (typeof syncSidebarSearchLinks === "function") syncSidebarSearchLinks()
     // Let all history listeners advance request ownership before starting
     // this navigation, so its own response isn't mistaken for a stale page.
     // Moving into or out of search clears the old list first.

@@ -36,7 +36,7 @@ func TestSidebarFolderTreeCanHideUnifiedFolders(t *testing.T) {
 		t.Fatalf("SidebarFolderTree.Render() hidden error = %v", err)
 	}
 	html := hidden.String()
-	if strings.Contains(html, "Unified folders") {
+	if strings.Contains(html, "Unified folders") || strings.Contains(html, "data-sidebar-all-mail") {
 		t.Fatalf("disabled sidebar still rendered unified folders: %s", html)
 	}
 	if !strings.Contains(html, "Personal") {
@@ -95,11 +95,69 @@ func TestSidebarFolderTreeCanHideIndividualUnifiedFolders(t *testing.T) {
 		t.Fatalf("SidebarFolderTree.Render() all disabled error = %v", err)
 	}
 	html = emptyUnified.String()
-	if strings.Contains(html, "Unified folders") {
-		t.Fatalf("all disabled unified section still rendered: %s", html)
+	if !strings.Contains(html, "data-sidebar-all-mail") || strings.Contains(html, `hx-get="/folder/sent"`) {
+		t.Fatalf("disabled unified folders should leave the All link: %s", html)
 	}
 	if !strings.Contains(html, "Personal") {
 		t.Fatalf("all disabled unified section should keep account folders: %s", html)
+	}
+}
+
+func TestSidebarAllMailLink(t *testing.T) {
+	accounts := []models.Account{{
+		ID:               "acc",
+		EmailSyncEnabled: true,
+		Folders: []models.Folder{
+			{ID: "acc-archive", Role: "archive", Name: "Archive"},
+			{ID: "acc-spam", Role: "spam", Name: "Spam"},
+		},
+	}}
+	settings := map[string]string{"sidebar_account_collapsed": `{"__unified__":true}`}
+	for _, allMail := range []bool{false, true} {
+		filters := models.EmailFilters{SearchScope: &models.MailSearchScope{
+			Kind: models.MailSearchAll, IncludeLocal: true, ExcludeSpamTrash: true, AllMailView: allMail,
+		}}
+		var buf bytes.Buffer
+		if err := SidebarFolderTree(accounts, "search", settings, 0, filters).Render(t.Context(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		html := buf.String()
+		href := `href="/mail/search?all_mail=1&amp;exclude_spam_trash=1&amp;include_local=1&amp;scope=all&amp;search_from=inbox"`
+		archive := strings.Index(html, `hx-get="/folder/archive"`)
+		all := strings.Index(html, href)
+		spam := strings.Index(html, `hx-get="/folder/spam"`)
+		if archive < 0 || all < archive || spam < all {
+			t.Fatalf("All should follow unified Archive and precede Spam: %s", html)
+		}
+		link, _, _ := strings.Cut(html[all:], "</a>")
+		if !strings.Contains(link, "data-sidebar-all-mail") || !strings.Contains(link, ">All</span>") ||
+			strings.Contains(link, "data-mail-drop-folder") || strings.Contains(link, "hx-get") {
+			t.Fatalf("All should be a search link with the All label: %s", link)
+		}
+		if strings.Contains(link, `aria-current="page"`) != allMail ||
+			strings.Contains(link, "bg-sidebar-accent text-sidebar-primary font-medium") != allMail {
+			t.Fatalf("All link with all_mail=%t has the wrong active state: %s", allMail, link)
+		}
+		if collapsed := strings.Contains(html, `data-sidebar-account-collapsed="true"`); collapsed == allMail {
+			t.Fatalf("Unified section should honor saved collapse unless All is active: %s", html)
+		}
+	}
+}
+
+func TestSidebarAllMailWithOnlyHiddenLocalFolders(t *testing.T) {
+	accounts := []models.Account{{
+		ID:               "local",
+		Provider:         "local",
+		EmailSyncEnabled: true,
+		Hidden:           true,
+		Folders:          []models.Folder{{ID: "local-projects", Role: "custom", Name: "Projects"}},
+	}}
+	var buf bytes.Buffer
+	if err := SidebarFolderTree(accounts, "", nil, 0, models.EmailFilters{}).Render(t.Context(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "data-sidebar-all-mail") {
+		t.Fatalf("Unified section should offer All when only Local folders exist: %s", buf.String())
 	}
 }
 

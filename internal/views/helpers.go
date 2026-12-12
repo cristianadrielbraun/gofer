@@ -602,6 +602,9 @@ func folderHasActiveDescendant(folder models.Folder, activeFolder string) bool {
 }
 
 func unifiedHasActiveFolder(activeFolder string, settings map[string]string, filters models.EmailFilters) bool {
+	if activeFolder == "search" && isAllMailSearch(filters.SearchScope) {
+		return true
+	}
 	if sidebarFlagColorMatch(filters, "") {
 		return true
 	}
@@ -808,7 +811,7 @@ func sidebarTagActive(activeFolder string, filters models.EmailFilters, label mo
 	}
 	scope := filters.SearchScope
 	if accountID == "" {
-		return scope.Kind == models.MailSearchAll
+		return scope.Kind == models.MailSearchAll && !scope.AllMailView
 	}
 	return scope.Kind == models.MailSearchAccount && scope.AccountID == accountID
 }
@@ -828,7 +831,7 @@ func sidebarFlagColorMatch(filters models.EmailFilters, accountID string) bool {
 		return false
 	}
 	if accountID == "" {
-		return scope.Kind == models.MailSearchAll
+		return scope.Kind == models.MailSearchAll && !scope.AllMailView
 	}
 	return scope.Kind == models.MailSearchAccount && scope.AccountID == accountID
 }

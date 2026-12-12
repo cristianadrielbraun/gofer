@@ -972,10 +972,10 @@ func mailContextItem(action string, label string) templ.Component {
 }
 
 func mailListFolderHeading(ctx context.Context, activeFolder string, filters models.EmailFilters) string {
-	if filters.SearchScope != nil {
+	if filters.SearchScope != nil && !isAllMailSearch(filters.SearchScope) {
 		return i18n.T(ctx, "mail.search.results")
 	}
-	if strings.TrimSpace(filters.Participant) != "" {
+	if isAllMailSearch(filters.SearchScope) || strings.TrimSpace(filters.Participant) != "" {
 		return i18n.T(ctx, "mail.all_mail")
 	}
 	return folderDisplayName(ctx, activeFolder)
