@@ -69,6 +69,14 @@ func microsoftAccountTokenScopes() []string {
 	return append(microsoftAccountTokenExchangeScopes(), microsoftIMAPScope)
 }
 
+// microsoftDeviceSignInScopes are what a device code sign-in asks to allow.
+// Microsoft refuses to redeem one whose scopes name more than one service
+// (AADSTS70011, "not compatible with each other"), so IMAP is asked for under
+// Graph's name.
+func microsoftDeviceSignInScopes() []string {
+	return append(microsoftAccountTokenExchangeScopes(), microsoftGraphIMAPScope)
+}
+
 func microsoftAccountTokenExchangeScopes() []string {
 	return []string{"openid", "email", "profile", "offline_access", microsoftGraphContactsScope, microsoftGraphCalendarWriteScope, microsoftGraphMailScope, microsoftGraphMailSendScope, microsoftGraphMailboxSettingsScope}
 }

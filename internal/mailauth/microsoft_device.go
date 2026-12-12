@@ -70,7 +70,7 @@ func (m *Service) StartMicrosoftDeviceSignIn(ctx context.Context, state, userID,
 	cfg := m.config.MicrosoftClient
 	// Through the proxy of the account being connected, which ctx carries.
 	proxy := netguard.ProxyFrom(ctx)
-	response, err := (&oauth2.Config{ClientID: cfg.ClientID, Scopes: cfg.Scopes, Endpoint: cfg.Endpoint}).DeviceAuth(withOAuthProxy(ctx, proxy))
+	response, err := (&oauth2.Config{ClientID: cfg.ClientID, Scopes: microsoftDeviceSignInScopes(), Endpoint: cfg.Endpoint}).DeviceAuth(withOAuthProxy(ctx, proxy))
 	if err != nil {
 		return nil, fmt.Errorf("start microsoft device sign-in: %w", err)
 	}

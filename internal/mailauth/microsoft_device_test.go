@@ -165,6 +165,25 @@ func TestMicrosoftDeviceSignInWaitsThenReturnsGrant(t *testing.T) {
 	}
 }
 
+// Microsoft refuses to redeem a device code whose scopes name more than one
+// service (AADSTS70011), so the sign-in allows IMAP under Graph's name.
+func TestMicrosoftDeviceSignInAsksForOneServiceOnly(t *testing.T) {
+	server := newMicrosoftDeviceServer(t, "success")
+	m := newMicrosoftDeviceService(server)
+
+	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session"); err != nil {
+		t.Fatalf("StartMicrosoftDeviceSignIn() error = %v", err)
+	}
+	for _, scope := range strings.Fields(server.scope) {
+		if strings.HasPrefix(scope, "https://") && !strings.HasPrefix(scope, "https://graph.microsoft.com/") {
+			t.Fatalf("device scope = %q, asks for %q outside Graph", server.scope, scope)
+		}
+	}
+	if !strings.Contains(server.scope, microsoftGraphIMAPScope) || !strings.Contains(server.scope, microsoftGraphMailScope) {
+		t.Fatalf("device scope = %q, want Graph mail and IMAP", server.scope)
+	}
+}
+
 func TestMicrosoftDeviceSignInBelongsToItsSession(t *testing.T) {
 	server := newMicrosoftDeviceServer(t, "success")
 	m := newMicrosoftDeviceService(server)
