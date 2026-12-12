@@ -85,7 +85,7 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 			keys = append(keys, setting.Key)
 		}
 	}
-	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.password_min_length auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods branding.server_name branding.sign_in_message branding.support_link data.mail_export data.mail_import data.profile_transfer mail.account_types mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.default_proxy mail.discovery_over_http mail.max_accounts mail.min_sync_interval mail.own_proxies mail.private_servers mail.proxies mail.unencrypted_servers prefs.date_format prefs.group_conversations prefs.language prefs.theme prefs.theme_style prefs.time_format prefs.week_start privacy.calendar_subscriptions privacy.translation_providers privacy.web_push" {
+	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.password_min_length auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods branding.server_name branding.sign_in_message branding.support_link data.ai_access data.mail_export data.mail_import data.profile_transfer mail.account_types mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.default_proxy mail.discovery_over_http mail.max_accounts mail.min_sync_interval mail.own_proxies mail.private_servers mail.proxies mail.unencrypted_servers prefs.date_format prefs.group_conversations prefs.language prefs.theme prefs.theme_style prefs.time_format prefs.week_start privacy.calendar_subscriptions privacy.translation_providers privacy.web_push" {
 		t.Fatalf("declared settings = %s", got)
 	}
 	empty := resolve(resolveInput{policies: []Policy{unsavedDefault()}, settings: Settings()})
@@ -114,6 +114,10 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 	if !empty.Bool(MailExport) || !empty.Bool(MailImport) || !empty.Bool(ProfileTransfer) {
 		t.Fatalf("mail export %v, mail import %v, profile export and import %v with nothing set",
 			empty.Bool(MailExport), empty.Bool(MailImport), empty.Bool(ProfileTransfer))
+	}
+	// Managed servers served no MCP server before AI access was a setting.
+	if empty.Bool(AIAccess) {
+		t.Fatal("AI access is on with nothing set")
 	}
 	// Sessions last 30 days, idle or not, as they did before policies.
 	for _, setting := range []*Setting{SessionIdleTimeout, SessionLifetime} {
