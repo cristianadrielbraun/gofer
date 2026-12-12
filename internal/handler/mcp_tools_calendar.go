@@ -414,7 +414,7 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			return nil, mcpEventDetails(ctx, event, source, location), nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "create_event", Title: "Create an event", Annotations: writes,
+	mcp.AddTool(server, &mcp.Tool{Name: "create_event", Title: "Create an event", Annotations: writes, Meta: mcpRecipientFields("guests"),
 		Description: "Add an event to a calendar, once or repeating. Guests get an invitation by email."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpCreateEventIn) (*mcp.CallToolResult, mcpCreateEventOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeCalendarManage)

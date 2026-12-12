@@ -91,6 +91,7 @@ type mcpSendIn struct {
 type mcpReplyIn struct {
 	MessageID   string            `json:"message_id" jsonschema:"the message to answer"`
 	ReplyAll    bool              `json:"reply_all,omitempty" jsonschema:"answer every recipient, not only the sender"`
+	Recipients  []string          `json:"recipients" jsonschema:"the addresses this reply goes to, as read_message shows them, besides those added in cc; the reply is refused if they differ from the ones Gofer works out"`
 	Body        string            `json:"body,omitempty" jsonschema:"the reply as plain text; the original is quoted below it"`
 	HTMLBody    string            `json:"html_body,omitempty"`
 	From        string            `json:"from,omitempty" jsonschema:"by default the address the message was sent to, or the shared mailbox it is in"`
@@ -355,7 +356,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "send_message", Title: "Send a message", Annotations: sends,
+	mcp.AddTool(server, &mcp.Tool{Name: "send_message", Title: "Send a message", Annotations: sends, Meta: mcpRecipientFields("to", "cc", "bcc"),
 		Description: "Write and send a new message, now or at send_at, from an account or one of its identities (shared mailboxes' included). Its copy goes to the Sent folder of the mailbox it is sent from."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSendIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
@@ -366,7 +367,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "save_draft", Title: "Save a draft", Annotations: sends,
+	mcp.AddTool(server, &mcp.Tool{Name: "save_draft", Title: "Save a draft", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(false)},
 		Description: "Save a message as a draft, in the Drafts folder of the mailbox it is from, to send later with send_message and its draft_id. With draft_id, update that draft."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpComposeIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
@@ -397,7 +398,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, mcpChangeOut{Result: map[string]any{"discarded": in.DraftID}}, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "reply_to_message", Title: "Reply", Annotations: sends,
+	mcp.AddTool(server, &mcp.Tool{Name: "reply_to_message", Title: "Reply", Annotations: sends, Meta: mcpRecipientFields("recipients", "cc"),
 		Description: "Answer a message, or everyone on it with reply_all, in its conversation. By default it is sent from the address the message came to, so a message in a shared mailbox is answered as that mailbox."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpReplyIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
@@ -416,26 +417,11 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			for _, address := range ownAddresses(account, identities) {
 				own[address] = true
 			}
-			to := []string{mcpFormatAddress(original.From)}
-			var cc []string
-			if in.ReplyAll {
-				for _, c := range original.To {
-					if !own[strings.ToLower(c.Email)] && !strings.EqualFold(c.Email, original.From.Email) {
-						to = append(to, mcpFormatAddress(c))
-					}
-				}
-				for _, c := range original.CC {
-					if !own[strings.ToLower(c.Email)] {
-						cc = append(cc, mcpFormatAddress(c))
-					}
-				}
-			}
-			// A message the user sent is answered to its recipients.
-			if own[strings.ToLower(original.From.Email)] && len(original.To) > 0 {
-				to = nil
-				for _, c := range original.To {
-					to = append(to, mcpFormatAddress(c))
-				}
+			to, cc := mcpReplyRecipients(original, own, in.ReplyAll)
+			// Checked before anything is uploaded or queued, drafts included:
+			// sending a draft later uses the addresses it holds.
+			if err := mcpCheckReplyRecipients(in.Recipients, to, cc, in.CC, own); err != nil {
+				return nil, mcpSendOut{}, err
 			}
 			compose := mcpComposeIn{
 				AccountID: account.ID, From: in.From, To: to, CC: append(cc, in.CC...),
@@ -452,7 +438,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "forward_message", Title: "Forward", Annotations: sends,
+	mcp.AddTool(server, &mcp.Tool{Name: "forward_message", Title: "Forward", Annotations: sends, Meta: mcpRecipientFields("to", "cc"),
 		Description: "Pass a message on to others, with its attachments unless left out, and a note above it."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpForwardIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
