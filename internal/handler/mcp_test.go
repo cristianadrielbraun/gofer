@@ -490,7 +490,7 @@ func TestMCPReadMessageSaysWhenTheBodyIsMissing(t *testing.T) {
 		args map[string]any
 	}{
 		{"read_message", map[string]any{"message_id": ticket}},
-		{"reply_to_message", map[string]any{"message_id": ticket, "body": "On it."}},
+		{"reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "On it."}},
 	} {
 		if out, isErr, text := call(try.tool, try.args); !isErr || !strings.Contains(text, "couldn't be downloaded") {
 			t.Fatalf("%s without a body: %+v %v %s", try.tool, out, isErr, text)

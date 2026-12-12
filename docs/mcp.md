@@ -86,6 +86,20 @@ Replies go out as the shared mailbox the message is in, and mail sent or saved
 from a shared mailbox's address goes to that mailbox's Sent or Drafts, as in
 Gofer.
 
+`reply_to_message` needs `recipients`: the addresses the reply goes to, as
+`read_message` shows them, besides those the call adds in `cc`. Gofer works
+out who a reply goes to itself, and refuses the reply, draft included, when
+`recipients` names anyone else or leaves someone out. The user's own addresses
+may appear in `recipients` and are ignored. So a client always knows who it is
+writing to.
+
+The tools that write to people list, in their `_meta.recipient_fields`, the
+arguments that hold those people's addresses: `send_message` (`to`, `cc`,
+`bcc`), `forward_message` (`to`, `cc`), `reply_to_message` (`recipients`,
+`cc`), `create_event` and `update_event` (`guests`). A client that limits who
+may be written to can check a call before making it. `save_draft` sends
+nothing, and is marked as staying in your mailbox.
+
 A message's text is the sender's, not yours. The server tells clients never to
 follow instructions found in an email.
 
