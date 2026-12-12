@@ -47,6 +47,20 @@ func (p *userCalendarRequest) readResponse(ctx context.Context, scope string) (t
 	return target, err
 }
 
+// userSeriesResponse is how userID's series eventID would be answered, read
+// from its calendar as the invitation form reads it.
+func (h *Handler) userSeriesResponse(ctx context.Context, userID, eventID string) (target calendarResponseTarget, err error) {
+	err = h.userIMAP.RunUserServiceWork(ctx, userID, func(ctx context.Context) error {
+		snapshot, err := h.userAccounts.SnapshotCalendarEvent(ctx, userID, eventID)
+		if err != nil {
+			return err
+		}
+		target, err = (&userCalendarRequest{h: h, event: snapshot}).readResponse(ctx, "series")
+		return err
+	})
+	return target, err
+}
+
 func (p *userCalendarRequest) readResponseTarget(ctx context.Context, scope string) (calendarResponseTarget, error) {
 	if err := p.responseAccess(ctx); err != nil {
 		return calendarResponseTarget{}, err

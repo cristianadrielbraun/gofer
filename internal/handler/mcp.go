@@ -26,12 +26,17 @@ const (
 	MCPScopeMailRead     = "mail.read"
 	MCPScopeMailOrganize = "mail.organize"
 	MCPScopeMailSend     = "mail.send"
-	MCPScopeAccounts     = "accounts.manage"
-	MCPScopeSettings     = "settings.manage"
+	// Calendars read and change apart from mail, so a client can see the
+	// user's day without being able to move it.
+	MCPScopeCalendarRead   = "calendar.read"
+	MCPScopeCalendarManage = "calendar.manage"
+	MCPScopeAccounts       = "accounts.manage"
+	MCPScopeSettings       = "settings.manage"
 )
 
 // MCPScopes are every scope, in the order Settings lists them.
-var MCPScopes = []string{MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeAccounts, MCPScopeSettings}
+var MCPScopes = []string{MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeCalendarRead, MCPScopeCalendarManage,
+	MCPScopeAccounts, MCPScopeSettings}
 
 // validMCPScopes keeps the known scopes of scopes, each once, in order.
 func validMCPScopes(scopes []string) []string {
@@ -188,6 +193,7 @@ func (h *Handler) newMCPServer() *mcp.Server {
 	server.AddReceivingMiddleware(mcpRecoverPanics)
 	h.addMCPReadTools(server)
 	h.addMCPMailWriteTools(server)
+	h.addMCPCalendarTools(server)
 	h.addMCPAccountTools(server)
 	h.addMCPManageTools(server)
 	return server
