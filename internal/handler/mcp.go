@@ -30,18 +30,27 @@ const (
 	// user's day without being able to move it.
 	MCPScopeCalendarRead   = "calendar.read"
 	MCPScopeCalendarManage = "calendar.manage"
+	// Contacts read and change apart from mail, so a client can look someone
+	// up without being able to change the address book.
+	MCPScopeContactsRead   = "contacts.read"
+	MCPScopeContactsManage = "contacts.manage"
 	MCPScopeAccounts       = "accounts.manage"
 	MCPScopeSettings       = "settings.manage"
 )
 
 // MCPScopes are every scope, in the order Settings lists them.
 var MCPScopes = []string{MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeCalendarRead, MCPScopeCalendarManage,
-	MCPScopeAccounts, MCPScopeSettings}
+	MCPScopeContactsRead, MCPScopeContactsManage, MCPScopeAccounts, MCPScopeSettings}
 
 // mcpScopeReachesEveryMailbox says whether a scope's tools reach past single
-// mailboxes, so a token limited to some mailboxes is refused them.
+// mailboxes: accounts, settings, and contacts, which one address book
+// gathers from every account.
 func mcpScopeReachesEveryMailbox(scope string) bool {
-	return scope == MCPScopeAccounts || scope == MCPScopeSettings
+	switch scope {
+	case MCPScopeAccounts, MCPScopeSettings, MCPScopeContactsRead, MCPScopeContactsManage:
+		return true
+	}
+	return false
 }
 
 // validMCPScopes keeps the known scopes of scopes, each once, in order.
@@ -208,6 +217,7 @@ func (h *Handler) addMCPTools(server *mcp.Server) {
 	h.addMCPReadTools(server)
 	h.addMCPMailWriteTools(server)
 	h.addMCPCalendarTools(server)
+	h.addMCPContactTools(server)
 	h.addMCPAccountTools(server)
 	h.addMCPManageTools(server)
 }
