@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -335,10 +337,23 @@ func managedMCPAddAccount(t *testing.T, session *mcp.ClientSession, args map[str
 	return added
 }
 
+// withoutDNS makes every name lookup fail at once until the test ends, so
+// looking for an account's calendars and contacts doesn't wait on the
+// network's DNS. Call it before starting the server that looks them up.
+func withoutDNS(t *testing.T) {
+	t.Helper()
+	previous := net.DefaultResolver
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("no DNS in this test")
+	}}
+	t.Cleanup(func() { net.DefaultResolver = previous })
+}
+
 // add_account with calendar on reads the new account's settings from the
 // user's own store once the calendars are looked for; none are found, and
 // the account is still added.
 func TestManagedMCPAddAccountWithCalendarReadsTheUsersStore(t *testing.T) {
+	withoutDNS(t)
 	f := newManagedMCPFixture(t)
 	added := managedMCPAddAccount(t, f.session(t, managedMCPAlex), map[string]any{"calendar": true})
 	if len(added.Notes) != 1 || !strings.HasPrefix(added.Notes[0], "calendar: ") {
@@ -361,6 +376,7 @@ func TestManagedMCPUpdateAccountReadsTheUsersStore(t *testing.T) {
 // user's own store before looking for them; the servers given do not
 // exist, so the tool says which service failed.
 func TestManagedMCPSetAccountServicesReadsTheUsersStore(t *testing.T) {
+	withoutDNS(t)
 	f := newManagedMCPFixture(t)
 	alex := f.session(t, managedMCPAlex)
 	added := managedMCPAddAccount(t, alex, nil)
