@@ -78,6 +78,7 @@ func parseMailSearchScope(r *http.Request) (models.MailSearchScope, error) {
 		if scope.AccountID != "" || len(scope.FolderIDs) != 0 || scope.IncludeDescendants {
 			return scope, errInvalidMailSearch
 		}
+		scope.AllMailView = q.Get("all_mail") == "1" && scope.IncludeLocal && scope.ExcludeSpamTrash
 	case models.MailSearchAccount:
 		if scope.AccountID == "" || len(scope.FolderIDs) != 0 || scope.IncludeDescendants {
 			return scope, errInvalidMailSearch

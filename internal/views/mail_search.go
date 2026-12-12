@@ -2,11 +2,38 @@ package views
 
 import (
 	"context"
-	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"encoding/json"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"net/url"
+
+	"github.com/a-h/templ"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
+
+func hasAllMailAccount(accounts []models.Account) bool {
+	for _, account := range accounts {
+		if account.EmailSyncEnabled && !account.IsDeleting {
+			return true
+		}
+	}
+	return false
+}
+
+func sidebarAllMailURL() templ.SafeURL {
+	values := url.Values{
+		"all_mail":           {"1"},
+		"scope":              {string(models.MailSearchAll)},
+		"include_local":      {"1"},
+		"exclude_spam_trash": {"1"},
+		"search_from":        {"inbox"},
+	}
+	return templ.URL("/mail/search?" + values.Encode())
+}
+
+func isAllMailSearch(scope *models.MailSearchScope) bool {
+	return scope != nil && scope.AllMailView
+}
 
 func mailSearchScopeJSON(scope *models.MailSearchScope) string {
 	if scope == nil {

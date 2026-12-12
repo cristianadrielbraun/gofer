@@ -15,10 +15,18 @@
     try { return JSON.parse(root && root.dataset.mailSearchScope || "null") } catch (_) { return null }
   }
 
+  function isAllMail(selected) {
+    return selected && selected.all_mail && selected.kind === "all" && selected.include_local && selected.exclude_spam_trash
+  }
+
+  function heading(selected) {
+    return goferT(isAllMail(selected) ? "js.mail.all_mail" : "js.mail.search_results")
+  }
+
   function scopeURL(url, selected) {
     var parts = url.split("?")
     var params = new URLSearchParams(parts[1] || "")
-    ;["scope", "scope_account_id", "scope_folder_id", "include_descendants", "exclude_spam_trash", "include_local"].forEach(function (name) { params.delete(name) })
+    ;["scope", "scope_account_id", "scope_folder_id", "include_descendants", "exclude_spam_trash", "include_local", "all_mail"].forEach(function (name) { params.delete(name) })
     if (selected) {
       params.set("scope", selected.kind)
       if (selected.account_id) params.set("scope_account_id", selected.account_id)
@@ -26,6 +34,7 @@
       if (selected.include_descendants) params.set("include_descendants", "1")
       if (selected.exclude_spam_trash) params.set("exclude_spam_trash", "1")
       if (selected.include_local && selected.kind === "all") params.set("include_local", "1")
+      if (isAllMail(selected)) params.set("all_mail", "1")
     }
     var query = params.toString()
     return parts[0] + (query ? "?" + query : "")
@@ -66,7 +75,7 @@
   }
 
   function sync() {
-    if (typeof syncSidebarTagLinks === "function") syncSidebarTagLinks()
+    if (typeof syncSidebarSearchLinks === "function") syncSidebarSearchLinks()
     var controls = document.querySelector("[data-mail-search-controls]")
     if (!controls) return
     var selected = scope()
@@ -171,6 +180,7 @@
     if (params.get("include_descendants") === "1") selected.include_descendants = true
     if (params.get("exclude_spam_trash") === "1") selected.exclude_spam_trash = true
     if (params.get("include_local") === "1") selected.include_local = true
+    if (params.get("all_mail") === "1") selected.all_mail = true
     return selected
   }
 
@@ -200,8 +210,8 @@
       if (controller.searchFrom) menu.dataset.currentFolder = controller.searchFrom
     }
     showScope(selected)
-    var heading = document.getElementById("mail-folder-name")
-    if (heading) heading.textContent = goferT("js.mail.search_results")
+    var title = document.getElementById("mail-folder-name")
+    if (title) title.textContent = heading(selected)
     var link = document.querySelector("[data-mail-scope-navigation]")
     if (link) link.setAttribute("href", url.pathname + url.search)
     var filters = controller.readFiltersFromURL(url.search)
@@ -275,7 +285,7 @@
     controller.filters = filters
     controller.syncFilterInputs()
     if (typeof syncMailArchiveActionState === "function") syncMailArchiveActionState()
-    if (typeof syncSidebarTagLinks === "function") syncSidebarTagLinks(url.pathname + url.search)
+    if (typeof syncSidebarSearchLinks === "function") syncSidebarSearchLinks(url.pathname + url.search)
     markFolder(folderID)
     var before = window.location.pathname + window.location.search
     controller.applyFilters(filters, { replace: !(options && options.move), pushUrl: true }).catch(function () {
@@ -447,7 +457,7 @@
     return false
   }
 
-  window.GoferMailSearch = { scope: scope, scopeURL: scopeURL, payload: payload, folderFor: folderFor, rowData: rowData, sync: sync, touches: touches,
+  window.GoferMailSearch = { scope: scope, heading: heading, isAllMailAddress: function (address) { return isAllMail(scopeFromAddress(address)) }, scopeURL: scopeURL, payload: payload, folderFor: folderFor, rowData: rowData, sync: sync, touches: touches,
     remember: function (ids) { rememberedFolders.clear(); ids.forEach(function (id) { if (id.folder_id) rememberedFolders.set(String(id.id), id.folder_id) }) },
     navigate: navigate, replaceList: replaceList, enter: enter, pending: pending }
 })()

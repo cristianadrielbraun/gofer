@@ -10,14 +10,14 @@ const cleared = []
 // Clearing resolves at once here, so a request it waits for is visible right away.
 const controller = {searchScope: {kind: 'all'}, indexById: new Map(), cache: new Map(),
   clearForTransition() { cleared.push(requests.length); return {then(next) { next(); return this }} }}
-const location = {pathname: '/mail/search', search: '?search_from=projects&q=invoice'}
+const location = {origin: 'http://localhost', pathname: '/mail/search', search: '?search_from=projects&q=invoice'}
 const history = {state: {folder: 'search'}, pushState(state, _, url) { this.state = state; urls.push(url) },
   replaceState(state, _, url) { this.state = state; urls.push(url) }}
 const document = {getElementById(id) { return id === 'mail-list-scroll' ? {_virtualMailList: controller} : null },
   querySelector() { return null }, addEventListener() {}}
 const window = {location, addEventListener(name, listener) { (events[name] ||= []).push(listener) }}
 const swaps = []
-const context = vm.createContext({window, document, history, URLSearchParams, Map, Set, Promise,
+const context = vm.createContext({window, document, history, URL, URLSearchParams, Map, Set, Promise, goferT: key => key,
   setTimeout(callback) { timers.push(callback) },
   fetch(url) { requests.push({url, ownership}); return Promise.resolve({ok: true, text() { return Promise.resolve('<div id="main-content"></div>') }}) },
   htmx: {ajax(method, url) { requests.push({url, ownership}) }, swap(target, html) { swaps.push(target) }}})
@@ -33,6 +33,19 @@ assert.deepEqual(encoded.searchParams.getAll('scope_folder_id'), folders.folder_
 assert.equal(encoded.searchParams.get('include_descendants'), '1')
 assert.equal(encoded.searchParams.get('exclude_spam_trash'), '1')
 assert.equal(new URL(search.scopeURL(encoded.pathname + encoded.search, null), 'http://localhost').searchParams.has('scope'), false)
+
+// All mail stays selected when its results are refined. Ordinary searches
+// with the same scope still have the Search results heading.
+const allMail = {kind: 'all', include_local: true, exclude_spam_trash: true, all_mail: true}
+const allMailAddress = search.scopeURL('/mail/search?q=invoice&tag=Projects', allMail)
+assert.equal(new URL(allMailAddress, location.origin).searchParams.get('all_mail'), '1')
+assert.equal(search.isAllMailAddress(allMailAddress), true)
+assert.equal(search.heading(allMail), 'js.mail.all_mail')
+const advanced = {...allMail, all_mail: false}
+assert.ok(!search.isAllMailAddress(search.scopeURL(allMailAddress, advanced)))
+assert.equal(search.heading(advanced), 'js.mail.search_results')
+assert.ok(!search.isAllMailAddress(search.scopeURL(allMailAddress, {...allMail, exclude_spam_trash: false})))
+assert.ok(!search.isAllMailAddress(search.scopeURL(allMailAddress, null)))
 
 search.remember([{id: '12', folder_id: 'work:finance'}])
 const request = {targets: [{id: '12', thread: true}], folder_id: 'search', source_folder_id: 'search'}

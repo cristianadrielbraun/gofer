@@ -1006,7 +1006,8 @@ templ SidebarUnifiedSection(accounts []models.Account, activeFolder string, uiSe
 	{{ folders := unifiedFolders(accounts, uiSettings) }}
 	{{ labels := sidebarLabels(unifiedSidebarLabels(accounts, uiSettings)) }}
 	{{ flagColors := sidebarFlagColors(ctx) }}
-	if len(folders) > 0 || len(labels) > 0 {
+	{{ showAllMail := hasAllMailAccount(accounts) }}
+	if showAllMail || len(folders) > 0 || len(labels) > 0 {
 		{{ active := unifiedHasActiveFolder(activeFolder, uiSettings, filters) }}
 		{{ collapsed := sidebarAccountCollapsed(uiSettings, "__unified__", active) }}
 		<div class="mb-1.5" data-sidebar-account="__unified__" data-sidebar-account-active?={ active } data-sidebar-account-collapsed={ fmt.Sprintf("%t", collapsed) }>
@@ -1030,12 +1031,33 @@ templ SidebarUnifiedSection(accounts []models.Account, activeFolder string, uiSe
 						} else {
 							@SidebarFolderItem(folder, activeFolder, "", uiSettings)
 						}
+						if showAllMail && folder.ID == "archive" {
+							@sidebarAllMailLink(activeFolder, filters)
+							{{ showAllMail = false }}
+						}
+					}
+					if showAllMail {
+						@sidebarAllMailLink(activeFolder, filters)
 					}
 					@SidebarTagGroup(labels, activeFolder, filters, "", uiSettings)
 				</div>
 			</div>
 		</div>
 	}
+}
+
+templ sidebarAllMailLink(activeFolder string, filters models.EmailFilters) {
+	{{ active := activeFolder == "search" && isAllMailSearch(filters.SearchScope) }}
+	<a href={ sidebarAllMailURL() } data-sidebar-all-mail class={ sidebarFolderRowClass(active) }
+		if active {
+			aria-current="page"
+		}
+	>
+		<span class="flex size-5 shrink-0 items-center justify-center rounded text-sidebar-foreground">
+			@icon.Mail(icon.Props{Class: "size-4"})
+		</span>
+		<span class="flex-1 truncate">{ i18n.T(ctx, "mail.select.all") }</span>
+	</a>
 }
 
 templ SidebarAccountSection(account models.Account, activeFolder string, uiSettings map[string]string, filters models.EmailFilters) {
