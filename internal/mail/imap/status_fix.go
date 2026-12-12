@@ -7,10 +7,12 @@ import (
 	"strconv"
 )
 
-// quirksConn sits between go-imap and the server and smooths over two server
-// quirks. Reading, it fixes a space before the closing paren of a STATUS
-// response, as imap.139.com sends in `* STATUS "INBOX" (MESSAGES 11 UNSEEN 7 )`:
-// go-imap reads an empty value there and drops the connection. Writing, it
+// quirksConn sits between go-imap and the server and smooths over server
+// quirks and go-imap's own. Reading, it fixes a space before the closing paren
+// of a STATUS response, as imap.139.com sends in
+// `* STATUS "INBOX" (MESSAGES 11 UNSEEN 7 )`: go-imap reads an empty value
+// there and drops the connection. It also hides IMAP4rev2 from a server that
+// offers IMAP4rev1 too (capability_fix.go). Writing, it
 // sends the header names of a FETCH's HEADER.FIELDS list as atoms instead of
 // quoted strings (header_fields_fix.go). Every other byte passes through as
 // it came, above all the literals that carry message contents, which the
@@ -116,6 +118,9 @@ func (c *quirksConn) filter(line []byte, partial bool) []byte {
 	c.midLine = false
 	if start {
 		if fixed, ok := fixStatusLine(line); ok {
+			return c.keep(fixed)
+		}
+		if fixed, ok := hideIMAP4rev2(line); ok {
 			return c.keep(fixed)
 		}
 	}
