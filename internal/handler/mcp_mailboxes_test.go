@@ -51,7 +51,7 @@ func TestMCPTokenLimitedToASharedMailbox(t *testing.T) {
 	if _, isErr, _ := call("send_message", map[string]any{"from": "owner@example.com", "to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !isErr {
 		t.Fatal("sent as an address outside the token's mailboxes")
 	}
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "body": "On it."})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "On it."})
 	if isErr || out["from"] != "support@example.com" {
 		t.Fatalf("reply: %+v %s", out, text)
 	}
@@ -138,7 +138,7 @@ func TestMCPLimitedTokenDoesNotDownloadOtherMailboxes(t *testing.T) {
 		args map[string]any
 	}{
 		{"read_message", map[string]any{"message_id": fmt.Sprint(hello)}},
-		{"reply_to_message", map[string]any{"message_id": fmt.Sprint(hello), "body": "On it."}},
+		{"reply_to_message", map[string]any{"message_id": fmt.Sprint(hello), "recipients": []string{"customer@example.net"}, "body": "On it."}},
 		{"forward_message", map[string]any{"message_id": fmt.Sprint(hello), "to": []string{"sam@example.net"}, "body": "See below."}},
 	} {
 		if _, isErr, text := call(try.tool, try.args); !isErr || !strings.Contains(text, "mailbox") {

@@ -97,6 +97,9 @@ func deleteGoogleCalendarEventScope(ctx context.Context, token, calendarID strin
 	}
 	if calendarUpdateHasDetails(current.Attendees) {
 		endpoint += "?sendUpdates=all"
+		if err := calendarCheckEmailedAttendees(ctx, current.Organizer.Email, current.Attendees, nil); err != nil {
+			return calendarDeletePreflightError{err}
+		}
 	}
 	return calendarDeleteJSON(ctx, endpoint, token, current.ETag)
 }
@@ -135,6 +138,10 @@ func deleteOutlookCalendarEventScope(ctx context.Context, token, calendarID stri
 	}
 	if current.IsOrganizer != nil && !*current.IsOrganizer {
 		return calendarUpdateUnsupported("Invitations cannot be deleted in Gofer yet.")
+	}
+	// Deleting a meeting the user organizes cancels it for its attendees.
+	if err := calendarCheckEmailedAttendees(ctx, current.Organizer.EmailAddress.Address, current.Attendees, nil); err != nil {
+		return calendarDeletePreflightError{err}
 	}
 	// changeKey is not an HTTP validator; use the freshly read OData entity tag.
 	return calendarDeleteJSON(ctx, endpoint, token, current.ODataETag)

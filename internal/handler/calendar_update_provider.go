@@ -372,6 +372,10 @@ func updateGoogleCalendarEventScope(ctx context.Context, token, remoteCalendarID
 	}
 	if len(draft.Guests) > 0 || calendarUpdateHasDetails(current.Attendees) {
 		params.Set("sendUpdates", "all")
+		// Google tells the guests, removed ones included.
+		if err := calendarCheckEmailedAttendees(ctx, current.Organizer.Email, current.Attendees, draft.Guests); err != nil {
+			return calendar.RemoteEvent{}, err
+		}
 	}
 	if len(params) > 0 {
 		writeEndpoint += "?" + params.Encode()
@@ -582,6 +586,10 @@ func updateOutlookCalendarEventScope(ctx context.Context, token, remoteCalendarI
 	}
 	if draft.PrivateSet && draft.Private != existing.Private {
 		payload["sensitivity"] = outlookCalendarSensitivity(draft.Private)
+	}
+	// Microsoft sends a changed meeting to its attendees, removed ones included.
+	if err := calendarCheckEmailedAttendees(ctx, current.Organizer.EmailAddress.Address, current.Attendees, draft.Guests); err != nil {
+		return calendar.RemoteEvent{}, err
 	}
 	var updated outlookCalendarUpdateEvent
 	if err := calendarUpdateJSON(ctx, endpoint, token, current.ODataETag, payload, &updated); err != nil {

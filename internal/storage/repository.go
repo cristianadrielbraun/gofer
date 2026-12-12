@@ -1177,6 +1177,10 @@ type DraftMessageInput struct {
 	CCRecipients      []Recipient
 	BCCRecipients     []Recipient
 	Date              time.Time
+	// RefuseWaitingSend refuses the save, with DraftWaitingToSendError, when
+	// the draft has a send waiting: a save that may not change whom that
+	// send reaches.
+	RefuseWaitingSend bool
 }
 
 func (db *DB) ReindexMessageSearch(ctx context.Context, messageID int64) error {
@@ -1327,6 +1331,9 @@ func (db *DB) SaveDraftMessage(ctx context.Context, draft DraftMessageInput) (in
 func (db *DB) saveDraftMessageTx(ctx context.Context, tx *sql.Tx, draft DraftMessageInput) (int64, error) {
 	if draft.AccountID == "" || draft.FolderID == "" || draft.InternetMessageID == "" {
 		return 0, fmt.Errorf("missing draft identity")
+	}
+	if err := refuseWaitingSendTx(ctx, tx, draft); err != nil {
+		return 0, err
 	}
 	if draft.Date.IsZero() {
 		draft.Date = time.Now().UTC()

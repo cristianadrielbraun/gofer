@@ -284,6 +284,13 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		fatal(i18n.T(ctx, "mcp.consent.not_signed_in"))
 		return
 	}
+	if allowed, err := h.mcpAllowed(ctx, user.ID); err != nil || !allowed {
+		if err != nil {
+			log.Printf("oauth: check AI access: %v", err)
+		}
+		fatal(i18n.T(ctx, "mcp.consent.not_allowed"))
+		return
+	}
 	if h.mcpNeedsVerification(r) {
 		// Verification leads back to this page, as the client asked for it.
 		back := url.Values{"scope": {q.Scope}}

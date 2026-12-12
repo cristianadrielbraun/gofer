@@ -63,6 +63,7 @@ type Handler struct {
 	userStorage         *storage.AccountRouting
 	settingsRouting     *storage.AccountRouting // users' own settings stores, for the base handler (see withSettingsDB)
 	ownedMailbox        *Handler
+	mcpDispatch         http.Handler // the routes MCP tools run through (mcp_invoke.go)
 	userIMAP            *mail.UserIMAP
 	userCredentials     *mailauth.UserCredentials
 	userMutationState   *userMessageMutationState
@@ -6002,7 +6003,11 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		CCRecipients:      draftRecipients(ccAddrs),
 		BCCRecipients:     draftRecipients(bccAddrs),
 		Date:              time.Now().UTC(),
+		RefuseWaitingSend: mcpDraftSave(ctx),
 	})
+	if refused := composeDraftWaitingError(err); refused != nil {
+		return composeDraftSaveResult{}, refused
+	}
 	if err != nil {
 		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save draft"}
 	}

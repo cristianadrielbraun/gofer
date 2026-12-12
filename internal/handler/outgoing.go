@@ -1051,6 +1051,11 @@ func (h *Handler) refreshPendingOutgoingSend(ctx context.Context, saved composeD
 	if h.userMutationState != nil {
 		return nil // The routed draft publication updates its waiting snapshot atomically.
 	}
+	if mcpDraftSave(ctx) {
+		// The save refused a draft with a send waiting, so a send waiting
+		// now was queued after it, from its own form, and is not the save's.
+		return nil
+	}
 	existing, err := h.db.OutgoingSendForMessageInternal(ctx, saved.MessageID)
 	if err != nil || existing == nil || existing.Status != storage.OutgoingSendPending {
 		return err
