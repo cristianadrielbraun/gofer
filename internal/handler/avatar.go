@@ -158,7 +158,11 @@ func (h *Handler) startAvatarWarmupWorkers(parent context.Context) {
 		}
 		h.avatarWorkerContext, h.avatarWorkerCancel = context.WithCancel(parent)
 		ctx := h.avatarWorkerContext
-		h.avatarWorkers.Add(avatarWarmupWorkers)
+		h.avatarWorkers.Add(avatarWarmupWorkers + 1)
+		go func() {
+			defer h.avatarWorkers.Done()
+			h.forgetEmptyAvatars(ctx)
+		}()
 		for i := 0; i < avatarWarmupWorkers; i++ {
 			go func() {
 				defer h.avatarWorkers.Done()
@@ -910,6 +914,9 @@ func (h *Handler) reuseStoredDomainIconAvatarGuarded(ctx context.Context, hash, 
 	if err != nil || rec == nil {
 		return avatarresolver.Image{}, "", false, err
 	}
+	if len(h.storedAvatarData(rec)) == 0 {
+		return avatarresolver.Image{}, "", false, nil
+	}
 	if err := validate(); err != nil {
 		return avatarresolver.Image{}, "", false, err
 	}
@@ -1185,27 +1192,24 @@ func (h *Handler) handleAdminAvatarImage(w http.ResponseWriter, r *http.Request)
 	h.serveAvatarImage(w, r, rec)
 }
 
+// storedAvatarData returns the picture of a saved avatar, nothing if its file
+// is empty or can't be read.
+func (h *Handler) storedAvatarData(rec *storage.SenderAvatarRecord) []byte {
+	if rec.StoragePath != "" && h.blobStore != nil {
+		if data, err := h.blobStore.ReadAvatar(rec.StoragePath); err == nil {
+			return data
+		}
+	}
+	return rec.ImageData
+}
+
 func (h *Handler) serveAvatarImage(w http.ResponseWriter, r *http.Request, rec *storage.SenderAvatarRecord) {
 	if rec == nil || rec.Status != "found" || (rec.ExpiresAtValid && time.Now().After(rec.ExpiresAt)) {
 		http.NotFound(w, r)
 		return
 	}
 
-	data := rec.ImageData
-	if rec.StoragePath != "" {
-		if h.blobStore == nil {
-			http.NotFound(w, r)
-			return
-		}
-		fileData, err := h.blobStore.ReadAvatar(rec.StoragePath)
-		if err != nil && len(data) == 0 {
-			http.NotFound(w, r)
-			return
-		}
-		if err == nil {
-			data = fileData
-		}
-	}
+	data := h.storedAvatarData(rec)
 	if len(data) == 0 {
 		http.NotFound(w, r)
 		return

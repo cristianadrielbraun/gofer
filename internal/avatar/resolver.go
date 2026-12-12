@@ -401,6 +401,9 @@ func (r *Resolver) fetchHashedAvatar(ctx context.Context, source, rawURL string)
 	if err != nil {
 		return Image{}, false, err
 	}
+	if len(data) == 0 {
+		return Image{}, false, nil
+	}
 	if len(data) > maxImageSize {
 		return Image{}, false, fmt.Errorf("%s image exceeds %d bytes", source, maxImageSize)
 	}
@@ -466,6 +469,9 @@ func (r *Resolver) fetchBIMILogo(ctx context.Context, rawURL string) (Image, boo
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageSize+1))
 	if err != nil {
 		return Image{}, false, err
+	}
+	if len(data) == 0 {
+		return Image{}, false, nil
 	}
 	if len(data) > maxImageSize {
 		return Image{}, false, fmt.Errorf("bimi logo exceeds %d bytes", maxImageSize)
@@ -664,6 +670,9 @@ func (r *Resolver) fetchRemoteAvatarImage(ctx context.Context, source, rawURL st
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageSize+1))
 	if err != nil {
 		return Image{}, false, err
+	}
+	if len(data) == 0 {
+		return Image{}, false, nil
 	}
 	if len(data) > maxImageSize {
 		return Image{}, false, fmt.Errorf("%s image exceeds %d bytes", source, maxImageSize)
