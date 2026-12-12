@@ -1026,7 +1026,7 @@ templ SidebarUnifiedSection(accounts []models.Account, activeFolder string, uiSe
 				<div class="sidebar-account-folders-inner space-y-px mt-0.5">
 					for _, folder := range folders {
 						if folder.ID == "starred" && len(flagColors) > 0 {
-							@SidebarStarredColors(folder, activeFolder, filters, flagColors)
+							@SidebarStarredColors(folder, activeFolder, filters, flagColors, uiSettings)
 						} else {
 							@SidebarFolderItem(folder, activeFolder, "", uiSettings)
 						}
@@ -1098,33 +1098,32 @@ templ SidebarTagGroup(labels []models.Label, activeFolder string, filters models
 	}
 }
 
-templ SidebarStarredColors(folder models.Folder, activeFolder string, filters models.EmailFilters, colors []keywords.FlagColor) {
-	<div class="sidebar-starred-colors relative">
-		<div class="pr-8">
-			@SidebarFolderLink(folder, activeFolder, "")
-		</div>
-		<details open>
-			<summary class="absolute right-0 top-0 flex h-8 w-8 cursor-pointer items-center justify-center rounded-md hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-sidebar-primary" aria-label={ i18n.T(ctx, "mail.flag_color.title") }>
-				@icon.ChevronDown(icon.Props{Class: "size-3.5"})
-			</summary>
-			<div class="space-y-px pl-5">
-				for _, color := range colors {
-					{{ selected := activeFolder == "search" && color == filters.FlagColor && sidebarFlagColorMatch(filters, "") }}
-					<a href={ sidebarFlagColorURL("starred", color, "") } data-sidebar-tag-filter
-						if selected {
-							aria-current="page"
-						}
-						class={
-							"flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors",
-							templ.KV("bg-sidebar-accent text-sidebar-primary font-medium", selected),
-							templ.KV("text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground", !selected),
-						}>
-						@MailFlagColorMark(color, true)
-					</a>
+// SidebarStarredColors is Unified's Starred with the flag colors in use
+// under it. It opens and folds like a folder with subfolders, and stays open
+// while one of its colors is shown.
+templ SidebarStarredColors(folder models.Folder, activeFolder string, filters models.EmailFilters, colors []keywords.FlagColor, uiSettings map[string]string) {
+	{{ groupID := sidebarFolderGroupID("", folder.ID) }}
+	{{ colorActive := activeFolder == "search" && sidebarFlagColorMatch(filters, "") }}
+	{{ collapsed := sidebarGroupCollapsed(uiSettings, groupID, colorActive) }}
+	@sidebarFolderGroup(groupID, colorActive, collapsed, templ.Attributes{"data-sidebar-starred-colors": ""}, sidebarFolderGroupLink(folder, activeFolder, "", groupID, collapsed), "pl-5") {
+		for _, color := range colors {
+			{{ selected := colorActive && color == filters.FlagColor }}
+			<a
+				href={ sidebarFlagColorURL("starred", color, "") }
+				data-sidebar-tag-filter
+				if selected {
+					aria-current="page"
 				}
-			</div>
-		</details>
-	</div>
+				class={
+					"flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors",
+					templ.KV("bg-sidebar-accent text-sidebar-primary font-medium", selected),
+					templ.KV("text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground", !selected),
+				}
+			>
+				@MailFlagColorMark(color, true)
+			</a>
+		}
+	}
 }
 
 templ SidebarTagFilterLink(label models.Label, folderID string, activeFolder string, filters models.EmailFilters, accountID string) {

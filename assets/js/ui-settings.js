@@ -725,7 +725,9 @@ var GoferSettings;
       { id: "date", min: 64 },
     ],
     legacyColumnIds: ["accountMarker", "starred", "attachment", "thread", "from", "to", "subject", "date"],
-    defaultIds: ["accountMarker", "starred", "flagColor", "attachment", "thread", "from", "to", "subject", "date"],
+    // The flag color column is off until someone turns it on: most accounts
+    // never have a flag color, and the list keeps looking as it did.
+    defaultIds: ["accountMarker", "starred", "attachment", "thread", "from", "to", "subject", "date"],
     defaultWidths: "0.8,0.8,0.8,0.8,1,3,3,5,2",
     fallbackId: "subject",
     scrollId: "mail-list-scroll",

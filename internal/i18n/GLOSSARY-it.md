@@ -15,6 +15,7 @@ The Italian text addresses the reader informally using **tu** ("Scegli", "il tuo
 | Trash | Cestino |
 | Archive | Archivio (to archive: Archivia) |
 | Starred | Speciali (to star: Aggiungi a Speciali) |
+| Flag color | Colore del contrassegno |
 | Scheduled | Programmati |
 | Folder | Cartella |
 | Label | Etichetta |

@@ -53,6 +53,11 @@ assert.equal(table.hasPlace(), true)
 open('inbox')
 assert.equal(shown(), 'from,subject,date')
 
+// The flag color column is off until someone turns it on, so the list
+// looks as it did for everyone who never chose columns.
+assert.equal(table.normalizeIds('').indexOf('flagColor'), -1)
+assert.equal(table.normalizeIds('').indexOf('starred') >= 0, true)
+
 // Sent starts from the list's columns, then keeps its own.
 open('sent')
 assert.equal(table.hasOwn(), false)

@@ -9282,15 +9282,3 @@ html.dark:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:no
   flex: none;
   fill: currentColor;
 }
-
-.sidebar-starred-colors > details > summary {
-  list-style: none;
-}
-
-.sidebar-starred-colors > details > summary::-webkit-details-marker {
-  display: none;
-}
-
-.sidebar-starred-colors > details[open] > summary svg {
-  transform: rotate(180deg);
-}
