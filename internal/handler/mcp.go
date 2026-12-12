@@ -26,12 +26,28 @@ const (
 	MCPScopeMailRead     = "mail.read"
 	MCPScopeMailOrganize = "mail.organize"
 	MCPScopeMailSend     = "mail.send"
-	MCPScopeAccounts     = "accounts.manage"
-	MCPScopeSettings     = "settings.manage"
+	// Contacts read and change apart from mail, so a client can look someone
+	// up without being able to change the address book.
+	MCPScopeContactsRead   = "contacts.read"
+	MCPScopeContactsManage = "contacts.manage"
+	MCPScopeAccounts       = "accounts.manage"
+	MCPScopeSettings       = "settings.manage"
 )
 
 // MCPScopes are every scope, in the order Settings lists them.
-var MCPScopes = []string{MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeAccounts, MCPScopeSettings}
+var MCPScopes = []string{MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeContactsRead, MCPScopeContactsManage,
+	MCPScopeAccounts, MCPScopeSettings}
+
+// mcpScopeReachesEveryMailbox says whether a scope's tools reach past single
+// mailboxes: accounts, settings, and contacts, which one address book
+// gathers from every account.
+func mcpScopeReachesEveryMailbox(scope string) bool {
+	switch scope {
+	case MCPScopeAccounts, MCPScopeSettings, MCPScopeContactsRead, MCPScopeContactsManage:
+		return true
+	}
+	return false
+}
 
 // validMCPScopes keeps the known scopes of scopes, each once, in order.
 func validMCPScopes(scopes []string) []string {
@@ -157,7 +173,7 @@ func (h *Handler) mcpBegin(ctx context.Context, req *mcp.CallToolRequest, scope 
 	}
 	mailboxes, _ := info.Extra["mailboxes"].([]string)
 	policy := mcpPolicyFrom(mailboxes)
-	if policy.Limited() && (scope == MCPScopeAccounts || scope == MCPScopeSettings) {
+	if policy.Limited() && mcpScopeReachesEveryMailbox(scope) {
 		return ctx, "", errMCPLimitedToken
 	}
 	ctx = withMCPPolicy(ctx, policy)
@@ -188,6 +204,7 @@ func (h *Handler) newMCPServer() *mcp.Server {
 	server.AddReceivingMiddleware(mcpRecoverPanics)
 	h.addMCPReadTools(server)
 	h.addMCPMailWriteTools(server)
+	h.addMCPContactTools(server)
 	h.addMCPAccountTools(server)
 	h.addMCPManageTools(server)
 	return server
