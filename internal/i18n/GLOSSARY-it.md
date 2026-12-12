@@ -36,6 +36,7 @@ The Italian text addresses the reader informally using **tu** ("Scegli", "il tuo
 | Plain text | Testo semplice |
 | Mailbox | Casella di posta |
 | Shared mailbox | Casella condivisa |
+| From address | Indirizzo del mittente |
 
 ## Everything else
 
@@ -58,6 +59,11 @@ The Italian text addresses the reader informally using **tu** ("Scegli", "il tuo
 | Administrator | Amministratore |
 | User | Utente |
 | Invitation | Invito |
+| Service account | Account di servizio |
+| Token | Token (il token) |
+| Job (long-running work in the admin console) | Processo (Jobs: Processi) |
+| AI access / AI client | Accesso IA / Client IA |
+| Get help | Assistenza |
 
 ## Style notes
 
