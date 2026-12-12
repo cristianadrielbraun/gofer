@@ -502,6 +502,7 @@ type ThreadItem struct {
 	From              Contact
 	To                []Contact
 	CC                []Contact
+	BCC               []Contact
 	Subject           string
 	Preview           string
 	TextBody          string

@@ -1000,8 +1000,71 @@ func (h *Handler) handleMoveDialog(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		return views.MailMoveDialog(email, accounts), nil
+		// The button that opened the dialog says whether it moves the
+		// conversation: a thread message's own menu moves just that message.
+		scope := views.MailMoveScope{Thread: email.ThreadCount > 1}
+		if asked := r.URL.Query().Get("thread"); asked != "" {
+			scope.Thread = scope.Thread && asked == "1"
+		}
+		if scope.Thread {
+			scope, err = h.moveThreadScope(ctx, emailID, folderID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return views.MailMoveDialog(email, accounts, scope), nil
 	})
+}
+
+// moveThreadScope counts what moving an email's conversation out of folderID
+// takes, as handleMoveMessages picks it: the conversation's emails in that
+// folder, while the ones elsewhere, such as replies in Sent, stay.
+func (h *Handler) moveThreadScope(ctx context.Context, emailID, folderID string) (views.MailMoveScope, error) {
+	scope := views.MailMoveScope{Thread: true}
+	_, info, err := h.getMessageInfoForFolder(ctx, emailID, folderID)
+	if err != nil {
+		return scope, err
+	}
+	if strings.TrimSpace(info.ThreadID) == "" {
+		return scope, nil
+	}
+	userID := h.userID(ctx)
+	moving, err := h.db.GetThreadMutationInfosForFolderForUser(ctx, info.AccountID, info.ThreadID, info.FolderID, userID)
+	if err != nil {
+		return scope, fmt.Errorf("get moving thread emails: %w", err)
+	}
+	all, err := h.db.GetThreadMutationInfosForUser(ctx, info.AccountID, info.ThreadID, userID)
+	if err != nil {
+		return scope, fmt.Errorf("get thread emails: %w", err)
+	}
+	moved := map[int64]bool{}
+	for _, m := range moving {
+		if !moved[m.MessageID] {
+			moved[m.MessageID] = true
+			scope.Moving++
+			if scope.FolderID == "" {
+				scope.FolderID = m.FolderID
+			}
+		}
+	}
+	// An email filed in several folders, like a Gmail message with labels,
+	// counts once, in the first of them.
+	counted := map[int64]bool{}
+	index := map[string]int{}
+	for _, m := range all {
+		if moved[m.MessageID] || counted[m.MessageID] {
+			continue
+		}
+		counted[m.MessageID] = true
+		i, ok := index[m.FolderID]
+		if !ok {
+			i = len(scope.Staying)
+			index[m.FolderID] = i
+			scope.Staying = append(scope.Staying, views.MailMoveStay{FolderID: m.FolderID})
+		}
+		scope.Staying[i].Count++
+	}
+	return scope, nil
 }
 
 // handleLabelsDialog lists the labels of the emails' accounts for the Labels

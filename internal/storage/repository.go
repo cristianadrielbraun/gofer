@@ -5977,12 +5977,13 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		}
 		toMap, _ := db.batchGetRecipients(ctx, msgIDs, "to")
 		ccMap, _ := db.batchGetRecipients(ctx, msgIDs, "cc")
+		bccMap, _ := db.batchGetRecipients(ctx, msgIDs, "bcc")
 		for i, item := range items {
 			id, err := strconv.ParseInt(item.ID, 10, 64)
 			if err != nil {
 				continue
 			}
-			items[i].To, items[i].CC = toMap[id], ccMap[id]
+			items[i].To, items[i].CC, items[i].BCC = toMap[id], ccMap[id], bccMap[id]
 			if item.HasAttachment {
 				items[i].Attachments, _ = db.GetAttachmentsInternal(ctx, id)
 			}
