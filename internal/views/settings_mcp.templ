@@ -28,8 +28,10 @@ templ MCPSettingsCard() {
 
 templ MCPSettingsPanel(data MCPSettingsData) {
 	<div id="mcp-settings-panel" class="space-y-5">
-		if !data.Enabled {
-			<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.unavailable") }</p>
+		if !data.Enabled && data.Error != "" {
+			<p class="text-xs text-destructive" role="alert" data-mcp-error>{ data.Error }</p>
+		} else if !data.Enabled {
+			<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.not_allowed") }</p>
 		} else {
 			<div class="settings-row border-t border-border/60 pt-5 space-y-2">
 				<label for="mcp-endpoint" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.endpoint") }</label>
