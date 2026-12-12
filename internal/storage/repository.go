@@ -1044,6 +1044,9 @@ type ProviderSyncMessage struct {
 	BCCRecipients     []Recipient
 	SizeBytes         int64
 	ListID            string
+	// AttachmentsUnknown says the provider gave no word on attachments, so
+	// HasAttachments means nothing and a stored message keeps what it has.
+	AttachmentsUnknown bool
 	// Arrived marks mail that just came in, as opposed to mail a first or
 	// catch-up sync finds. Mail rules act on it.
 	Arrived bool
@@ -1900,7 +1903,7 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 			snippet = ?,
 			preview_text = ?,
 			provider_thread_id = CASE WHEN ? != '' THEN ? ELSE provider_thread_id END,
-			has_attachments = ?,
+			has_attachments = CASE WHEN ? THEN has_attachments ELSE ? END,
 			size_bytes = CASE WHEN ? > 0 THEN ? ELSE size_bytes END,
 			list_id = CASE WHEN ? != '' THEN ? ELSE list_id END,
 			updated_at = CURRENT_TIMESTAMP
@@ -2048,7 +2051,7 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 				boolInt(hasDateSent), dateSentDB, dateSentDB,
 				boolInt(hasDateReceived), dateReceivedDB, dateReceivedDB,
 				inReplyTo, m.References, snippet, snippet,
-				m.ProviderThreadID, m.ProviderThreadID, boolInt(m.HasAttachments), m.SizeBytes, m.SizeBytes, m.ListID, m.ListID, msgID); err != nil {
+				m.ProviderThreadID, m.ProviderThreadID, m.AttachmentsUnknown, boolInt(m.HasAttachments), m.SizeBytes, m.SizeBytes, m.ListID, m.ListID, msgID); err != nil {
 				return nil, fmt.Errorf("update provider message: %w", err)
 			}
 			// A draft edited elsewhere keeps its id, so the body and
@@ -5926,6 +5929,7 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		item.IsStarred = isStarred == 1
 		item.IsDraft = isDraft == 1
 		item.HasAttachment = hasAttach == 1
+		item.BodyCached = bodyTextPath.String != ""
 		if internetMsgID.Valid {
 			item.InternetMessageID = internetMsgID.String
 		}
@@ -5983,9 +5987,7 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 				continue
 			}
 			items[i].To, items[i].CC = toMap[id], ccMap[id]
-			if item.HasAttachment {
-				items[i].Attachments, _ = db.GetAttachmentsInternal(ctx, id)
-			}
+			items[i].Attachments, _ = db.GetAttachmentsInternal(ctx, id)
 		}
 	}
 
@@ -6060,6 +6062,7 @@ func (db *DB) getEmailByID(ctx context.Context, id, userID string) (*models.Emai
 	db.hydrateContactAvatar(ctx, &email.From)
 	email.Preview = mailmessage.PreviewFromText(snippet)
 	email.HasAttachment = hasAttach == 1
+	email.BodyCached = bodyTextPath.String != "" || bodyHTMLPath.String != ""
 
 	if internetMessageID.Valid {
 		email.InternetMessageID = internetMessageID.String
@@ -7422,11 +7425,7 @@ func (db *DB) InsertAttachmentsInternal(ctx context.Context, messageID int64, at
 		}
 	}
 
-	hasAttach := 0
-	if len(atts) > 0 {
-		hasAttach = 1
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, hasAttach, messageID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, showsAttachments(atts), messageID); err != nil {
 		return fmt.Errorf("update has_attachments: %w", err)
 	}
 
@@ -7492,11 +7491,7 @@ func (db *DB) ReplaceAttachmentsInternal(ctx context.Context, messageID int64, a
 			}
 		}
 	}
-	hasAttach := 0
-	if len(atts) > 0 {
-		hasAttach = 1
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, hasAttach, messageID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, showsAttachments(atts), messageID); err != nil {
 		return fmt.Errorf("update has_attachments: %w", err)
 	}
 	if err := db.reindexMessagesSearchTx(ctx, tx, []int64{messageID}); err != nil {

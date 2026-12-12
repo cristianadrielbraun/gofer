@@ -141,12 +141,7 @@ func formatContacts(contacts []models.Contact) string {
 }
 
 func shouldShowAttachment(att models.Attachment) bool {
-	if !att.Inline {
-		return true
-	}
-	ct := strings.ToLower(att.ContentType)
-	name := strings.ToLower(att.Filename)
-	return !(strings.HasPrefix(ct, "image/") || strings.HasSuffix(name, ".png") || strings.HasSuffix(name, ".jpg") || strings.HasSuffix(name, ".jpeg") || strings.HasSuffix(name, ".gif") || strings.HasSuffix(name, ".webp") || strings.HasSuffix(name, ".svg"))
+	return message.ShownAsAttachment(att.Filename, att.ContentType, att.Inline)
 }
 
 templ MailView(email *models.Email, thread []models.ThreadItem) {
@@ -277,7 +272,7 @@ templ MailViewContent(email *models.Email, thread []models.ThreadItem) {
 				</div>
 				<div class="flex-1 overflow-y-auto" data-mail-view-scroll>
 					<div class="mail-view-content mx-auto px-8 py-6">
-						@MailViewAttachments(email)
+						@mailViewAttachments(email.ID, email.Attachments, email.BodyCached, "mb-6")
 						@MailViewBody(email)
 					</div>
 					@mailViewScrollTopButton()
@@ -329,9 +324,7 @@ templ MailViewThreadContent(email *models.Email, thread []models.ThreadItem) {
 						<div class="mail-view-content mx-auto px-8 py-6">
 							@MailViewThreadItemSender(email, &item)
 							@MailViewThreadItemMiniHeader(&item)
-							if len(item.Attachments) > 0 {
-								@MailViewThreadItemAttachments(&item)
-							}
+							@mailViewAttachments(item.ID, item.Attachments, item.BodyCached, "mt-5")
 							<details open?={ item.ID == email.ID } data-thread-details class="mt-4 group">
 								<summary class="flex items-center gap-3 cursor-pointer list-none marker:hidden text-xs text-muted-foreground transition-colors select-none">
 									<span class="flex items-center gap-1.5 hover:text-ink transition-colors">
@@ -473,36 +466,6 @@ templ MailViewThreadItemSender(email *models.Email, item *models.ThreadItem) {
 							</div>
 						</div>
 					}
-				</div>
-			}
-		}
-	</div>
-}
-
-templ MailViewThreadItemAttachments(item *models.ThreadItem) {
-	<div class="mt-5 space-y-2">
-		for _, att := range item.Attachments {
-			if shouldShowAttachment(att) {
-				<div class="mail-view-attachment flex items-center gap-3 px-4 py-2.5 rounded-lg border border-ink/8 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-					<div class="flex items-center justify-center size-9 rounded-md bg-ink/[0.03] shadow-[0_1px_2px_rgba(0,0,0,0.06)_inset]">
-						@icon.File(icon.Props{Class: "size-4 text-muted-foreground"})
-					</div>
-					<div class="flex-1 min-w-0">
-						<p class="text-sm font-medium text-ink truncate">{ att.Filename }</p>
-						<p class="text-[11px] text-muted-foreground">{ i18n.Bytes(ctx, uint64(att.SizeBytes)) }</p>
-					</div>
-					<a href={ fmt.Sprintf("/api/attachments/%d/download", att.ID) } download>
-						@button.Button(button.Props{
-							Variant: button.VariantOutline,
-							Size:    button.SizeSm,
-							Class:   "shrink-0 border-ink/10 text-muted-foreground hover:text-ink",
-						}) {
-							<span class="flex items-center gap-1.5">
-								@icon.Download(icon.Props{Class: "size-3.5"})
-								{ i18n.T(ctx, "mail.actions.download") }
-							</span>
-						}
-					</a>
 				</div>
 			}
 		}
@@ -1071,35 +1034,49 @@ templ MailViewSender(email *models.Email) {
 	</div>
 }
 
-templ MailViewAttachments(email *models.Email) {
-	if len(email.Attachments) > 0 {
-		<div class="mb-6 space-y-2">
-			for _, att := range email.Attachments {
-				if shouldShowAttachment(att) {
-					<div class="mail-view-attachment flex items-center gap-3 px-4 py-2.5 rounded-lg border border-ink/8 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-						<div class="flex items-center justify-center size-9 rounded-md bg-ink/[0.03] shadow-[0_1px_2px_rgba(0,0,0,0.06)_inset]">
-							@icon.File(icon.Props{Class: "size-4 text-muted-foreground"})
-						</div>
-						<div class="flex-1 min-w-0">
-							<p class="text-sm font-medium text-ink truncate">{ att.Filename }</p>
-							<p class="text-[11px] text-muted-foreground">{ i18n.Bytes(ctx, uint64(att.SizeBytes)) }</p>
-						</div>
-						<a href={ fmt.Sprintf("/api/attachments/%d/download", att.ID) } download>
-							@button.Button(button.Props{
-								Variant: button.VariantOutline,
-								Size:    button.SizeSm,
-								Class:   "shrink-0 border-ink/10 text-muted-foreground hover:text-ink",
-							}) {
-								<span class="flex items-center gap-1.5">
-									@icon.Download(icon.Props{Class: "size-3.5"})
-									{ i18n.T(ctx, "mail.actions.download") }
-								</span>
-							}
-						</a>
-					</div>
-				}
-			}
-		</div>
+// mailViewAttachments lists a message's files. Some providers name them only
+// with the body, so a message opened for the first time asks for them once its
+// body is on the page.
+templ mailViewAttachments(id string, attachments []models.Attachment, bodyCached bool, margin string) {
+	<div
+		class={ "space-y-2 empty:hidden", margin }
+		data-mail-attachments={ id }
+		if !bodyCached {
+			hx-get={ "/email/" + id + "/attachments" }
+			hx-trigger="gofer:body-measured from:closest .mail-view-content once"
+			hx-swap="innerHTML"
+		}
+	>
+		@MailViewAttachmentList(attachments)
+	</div>
+}
+
+// MailViewAttachmentList is the files themselves, as they go into the list.
+templ MailViewAttachmentList(attachments []models.Attachment) {
+	for _, att := range attachments {
+		if shouldShowAttachment(att) {
+			<div class="mail-view-attachment flex items-center gap-3 px-4 py-2.5 rounded-lg border border-ink/8 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
+				<div class="flex items-center justify-center size-9 rounded-md bg-ink/[0.03] shadow-[0_1px_2px_rgba(0,0,0,0.06)_inset]">
+					@icon.File(icon.Props{Class: "size-4 text-muted-foreground"})
+				</div>
+				<div class="flex-1 min-w-0">
+					<p class="text-sm font-medium text-ink truncate">{ att.Filename }</p>
+					<p class="text-[11px] text-muted-foreground">{ i18n.Bytes(ctx, uint64(att.SizeBytes)) }</p>
+				</div>
+				<a href={ fmt.Sprintf("/api/attachments/%d/download", att.ID) } download>
+					@button.Button(button.Props{
+						Variant: button.VariantOutline,
+						Size:    button.SizeSm,
+						Class:   "shrink-0 border-ink/10 text-muted-foreground hover:text-ink",
+					}) {
+						<span class="flex items-center gap-1.5">
+							@icon.Download(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "mail.actions.download") }
+						</span>
+					}
+				</a>
+			</div>
+		}
 	}
 }
 

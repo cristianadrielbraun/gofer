@@ -209,6 +209,8 @@ type Email struct {
 	InReplyTo         string
 	References        string
 	IsDraft           bool
+	// BodyCached says the body is stored here, and with it the attachments.
+	BodyCached bool
 }
 
 type Contact struct {
@@ -523,6 +525,8 @@ type ThreadItem struct {
 	Attachments       []Attachment
 	InternetMessageID string
 	References        string
+	// BodyCached says the body is stored here, and with it the attachments.
+	BodyCached bool
 }
 
 type ComposeRequest struct {
