@@ -303,18 +303,25 @@ func TestUserCalendarCreateCalDAVKeepsEscapedCollectionPath(t *testing.T) {
 	collection := "/alex%40example.com/cal/"
 	var mu sync.Mutex
 	var puts []string
+	var stored []byte
 	native := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPut {
-			mu.Lock()
-			puts = append(puts, r.RequestURI)
-			mu.Unlock()
-		}
 		if r.RequestURI != collection+draft.RequestID+".ics" {
 			t.Error("wrong create resource", r.Method, r.RequestURI)
 			w.WriteHeader(400)
 			return
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("ETag", `"created-v1"`)
+		// Creation reads the event back, so serve what the PUT stored.
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(stored)
+			return
+		}
+		if r.Method == http.MethodPut {
+			puts = append(puts, r.RequestURI)
+			stored, _ = io.ReadAll(r.Body)
+		}
 		w.WriteHeader(201)
 	})
 	f := newUserContactPushFixture(t, "carddav", native)
