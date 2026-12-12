@@ -5,10 +5,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -219,40 +221,38 @@ func discoverCalDAVCalendars(ctx context.Context, rawBaseURL, username, password
 	var lastErr error
 	emptyHome := false
 	for _, endpoint := range endpoints {
-		principalURL, home, requestErr := calDAVDiscoveryProperties(ctx, endpoint, username, password)
+		principalURL, homes, requestErr := calDAVDiscoveryProperties(ctx, endpoint, username, password)
 		if requestErr != nil {
 			lastErr = requestErr
 			continue
 		}
-		if home == "" && principalURL != "" {
+		homesBase := endpoint
+		if len(homes) == 0 && principalURL != "" {
 			principalURL, requestErr = resolveCalDAVHref(endpoint, principalURL)
 			if requestErr != nil {
 				lastErr = requestErr
 				continue
 			}
-			home, requestErr = calDAVCalendarHome(ctx, principalURL, username, password)
+			homes, requestErr = calDAVCalendarHomes(ctx, principalURL, username, password)
 			if requestErr != nil {
 				lastErr = requestErr
 				continue
 			}
-			if home != "" {
-				home, requestErr = resolveCalDAVHref(principalURL, home)
-				if requestErr != nil {
-					lastErr = requestErr
-					continue
-				}
-			}
-		} else if home != "" {
-			home, requestErr = resolveCalDAVHref(endpoint, home)
-			if requestErr != nil {
-				lastErr = requestErr
-				continue
+			homesBase = principalURL
+		}
+		for i := range homes {
+			if homes[i], requestErr = resolveCalDAVHref(homesBase, homes[i]); requestErr != nil {
+				break
 			}
 		}
-		reported := home != ""
+		if requestErr != nil {
+			lastErr = requestErr
+			continue
+		}
+		reported := len(homes) > 0
 		if !reported {
 			// Some servers use the configured endpoint itself as the calendar home.
-			home = endpoint
+			homes = []string{endpoint}
 		}
 		if create != nil {
 			// Only a home the server named is known to take new calendars.
@@ -260,13 +260,15 @@ func discoverCalDAVCalendars(ctx context.Context, rawBaseURL, username, password
 				lastErr = fmt.Errorf("%s did not say where new calendars go", endpoint)
 				continue
 			}
+			// New calendars go in the first home, the user's own on servers
+			// that also list their groups' homes.
 			create.attempted = true
-			created, createErr := createCalDAVCalendar(ctx, home, username, password, create.Name)
+			created, createErr := createCalDAVCalendar(ctx, homes[0], username, password, create.Name)
 			if createErr != nil {
 				return nil, createErr
 			}
 			create.Created = created
-			calendars, listErr := listCalDAVCalendars(ctx, home, username, password, userID, accountID)
+			calendars, listErr := listCalDAVCalendarHomes(ctx, homes, username, password, userID, accountID)
 			if listErr != nil {
 				return nil, listErr
 			}
@@ -277,7 +279,7 @@ func discoverCalDAVCalendars(ctx context.Context, rawBaseURL, username, password
 			}
 			return calendars, nil
 		}
-		calendars, listErr := listCalDAVCalendars(ctx, home, username, password, userID, accountID)
+		calendars, listErr := listCalDAVCalendarHomes(ctx, homes, username, password, userID, accountID)
 		if listErr == nil && len(calendars) > 0 {
 			return calendars, nil
 		}
@@ -287,7 +289,7 @@ func discoverCalDAVCalendars(ctx context.Context, rawBaseURL, username, password
 			// A home the server named counts as an empty server; the endpoint
 			// itself, listed only as a fallback, could be any WebDAV folder.
 			emptyHome = emptyHome || reported
-			lastErr = fmt.Errorf("no calendars were returned from %s", home)
+			lastErr = fmt.Errorf("no calendars were returned from %s", strings.Join(homes, ", "))
 		}
 	}
 	if emptyHome {
@@ -299,31 +301,70 @@ func discoverCalDAVCalendars(ctx context.Context, rawBaseURL, username, password
 	return nil, fmt.Errorf("the CalDAV server did not return a calendar home or any calendars")
 }
 
-func calDAVDiscoveryProperties(ctx context.Context, endpoint, username, password string) (string, string, error) {
+// calDAVDiscoveryProperties returns the principal and the calendar homes an
+// endpoint names, unresolved. A server can name several homes: the user's
+// own and one for each group they belong to.
+func calDAVDiscoveryProperties(ctx context.Context, endpoint, username, password string) (string, []string, error) {
 	body := `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:current-user-principal/><c:calendar-home-set/></d:prop></d:propfind>`
 	multi, err := calDAVPropfind(ctx, endpoint, username, password, "0", body)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	for _, response := range multi.Responses {
 		prop := response.okProp()
-		return strings.TrimSpace(prop.CurrentUserPrincipal.Href), strings.TrimSpace(prop.CalendarHomeSet.Href), nil
+		return strings.TrimSpace(prop.CurrentUserPrincipal.Href), prop.CalendarHomeSet.list(), nil
 	}
-	return "", "", nil
+	return "", nil, nil
 }
 
-func calDAVCalendarHome(ctx context.Context, principalURL, username, password string) (string, error) {
+// calDAVCalendarHomes returns every calendar home a principal names,
+// unresolved, in the server's order. None is an empty list.
+func calDAVCalendarHomes(ctx context.Context, principalURL, username, password string) ([]string, error) {
 	body := `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-home-set/></d:prop></d:propfind>`
 	multi, err := calDAVPropfind(ctx, principalURL, username, password, "0", body)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, response := range multi.Responses {
-		if home := strings.TrimSpace(response.okProp().CalendarHomeSet.Href); home != "" {
-			return home, nil
+		if homes := response.okProp().CalendarHomeSet.list(); len(homes) > 0 {
+			return homes, nil
 		}
 	}
-	return "", nil
+	return nil, nil
+}
+
+// listCalDAVCalendarHomes lists the calendars in every home, each once.
+// Only the first calendar is primary and selected, as with a single home. A
+// home that can't be listed is logged and passed over while another one can;
+// when none can, the first home's error is returned.
+func listCalDAVCalendarHomes(ctx context.Context, homes []string, username, password, userID, accountID string) ([]storage.CalendarSource, error) {
+	calendars := []storage.CalendarSource{}
+	var errs []error
+	listed := false
+	for _, home := range homes {
+		found, err := listCalDAVCalendars(ctx, home, username, password, userID, accountID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list calendars in %s: %w", home, err))
+			continue
+		}
+		listed = true
+		for _, calendar := range found {
+			if slices.ContainsFunc(calendars, func(have storage.CalendarSource) bool { return have.RemoteID == calendar.RemoteID }) {
+				continue
+			}
+			if len(calendars) > 0 {
+				calendar.IsPrimary, calendar.IsSelected = false, false
+			}
+			calendars = append(calendars, calendar)
+		}
+	}
+	if !listed {
+		return nil, errs[0]
+	}
+	for _, err := range errs {
+		log.Printf("caldav discovery: %v", err)
+	}
+	return calendars, nil
 }
 
 func listCalDAVCalendars(ctx context.Context, homeURL, username, password, userID, accountID string) ([]storage.CalendarSource, error) {
