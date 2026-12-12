@@ -186,14 +186,15 @@ func RunShared(rootCtx context.Context) error {
 		} else {
 			log.Printf("boot: background threading worker finished")
 		}
-		// The search index no longer counts inline images as attachments;
-		// older entries are corrected once.
-		if err := db.EnsureSearchAttachmentNames(ctx); err != nil {
-			log.Printf("boot: %v", err)
-		}
-
 		log.Printf("boot: sync orchestrator startup launched")
 		syncer.Start(ctx)
+
+		// The search index no longer counts inline images as attachments;
+		// older entries are corrected after sync has started, so it doesn't
+		// wait for this.
+		if err := db.EnsureSearchAttachmentNames(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("boot: %v", err)
+		}
 	}()
 
 	h.StartAvatarBackfill(ctx)

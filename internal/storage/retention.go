@@ -16,7 +16,7 @@ const (
 )
 
 // DurableJobPruneResult is the aggregate result of one bounded maintenance
-// transaction. A zero result means that the next pass can stop.
+// pass. A zero result means that the next pass can stop.
 type DurableJobPruneResult struct {
 	OutgoingSends       int
 	MessageMutations    int
@@ -36,9 +36,10 @@ func (r DurableJobPruneResult) Total() int {
 // not age out failed, ambiguous, or in-flight work: those rows are still part
 // of recovery and user-visible diagnostics.
 //
-// Each call is one small transaction. The maintenance worker may call it
-// repeatedly, but no individual transaction can take an unbounded SQLite
-// writer lock.
+// Each step of a call writes in its own short transaction, and leftovers are
+// looked for on the read connections, so a sign-in or any other write waits
+// for one small step at most. On error, what earlier steps removed stays
+// removed and is counted in the result.
 func (db *DB) PruneDurableMailJobs(ctx context.Context, now time.Time, batch int) (DurableJobPruneResult, error) {
 	return db.pruneDurableMailJobs(ctx, now, batch, nil)
 }
@@ -51,22 +52,15 @@ func (db *DB) pruneDurableMailJobs(ctx context.Context, now time.Time, batch int
 	completedCutoff := now.Add(-OutgoingSendRetentionPeriod)
 	canceledCutoff := now.Add(-CanceledOutgoingSendRetentionPeriod)
 
-	tx, err := db.Write().BeginTx(ctx, nil)
-	if err != nil {
-		return DurableJobPruneResult{}, err
-	}
-	defer tx.Rollback()
-	if guard != nil {
-		if err := guard(tx); err != nil {
-			return DurableJobPruneResult{}, err
-		}
-	}
 	providerDraftBarrier := ""
 	if db.userMailDelivery {
 		providerDraftBarrier = ` AND NOT EXISTS (SELECT 1 FROM gofer_provider_draft_operations draft_op WHERE draft_op.account_id=os.account_id AND draft_op.draft_key=os.draft_id)`
 	}
 
-	deleteResult, err := tx.ExecContext(ctx, `
+	var result DurableJobPruneResult
+	var err error
+	result.OutgoingSends, err = db.retentionWrite(ctx, guard, func(tx *sql.Tx) (int, error) {
+		deleteResult, err := tx.ExecContext(ctx, `
 		DELETE FROM outgoing_sends
 		WHERE id IN (
 			SELECT os.id
@@ -100,38 +94,55 @@ func (db *DB) pruneDurableMailJobs(ctx context.Context, now time.Time, batch int
 			ORDER BY os.updated_at ASC, os.id ASC
 			LIMIT ?
 		)`,
-		OutgoingSendSent, SentCopyNotRequired, SentCopyComplete, completedCutoff,
-		OutgoingSendCanceled, canceledCutoff, batch)
+			OutgoingSendSent, SentCopyNotRequired, SentCopyComplete, completedCutoff,
+			OutgoingSendCanceled, canceledCutoff, batch)
+		if err != nil {
+			return 0, err
+		}
+		deleted, err := deleteResult.RowsAffected()
+		return int(deleted), err
+	})
 	if err != nil {
-		return DurableJobPruneResult{}, err
+		return result, err
 	}
-	deleted, err := deleteResult.RowsAffected()
+	result.FolderStates, err = db.retentionWrite(ctx, guard, func(tx *sql.Tx) (int, error) {
+		return pruneDeletedFolderStatesTx(ctx, tx, now.Add(-DeletedFolderStateRetentionPeriod), deletedFolderStateBatchSize)
+	})
 	if err != nil {
-		return DurableJobPruneResult{}, err
+		return result, err
 	}
-	pruneResult := DurableJobPruneResult{OutgoingSends: int(deleted)}
+	if result.Messages, err = db.pruneFolderlessMessages(ctx, now, folderlessMessageBatchSize, guard); err != nil {
+		return result, err
+	}
+	result.Threads, err = db.pruneEmptyThreads(ctx, emptyThreadBatchSize, guard)
+	return result, err
+}
 
-	pruneResult.FolderStates, err = pruneDeletedFolderStatesTx(ctx, tx, now.Add(-DeletedFolderStateRetentionPeriod), deletedFolderStateBatchSize)
+// retentionWrite runs one step of maintenance in its own write transaction,
+// with guard checked once the writer is held and again before committing.
+// It returns what step removed.
+func (db *DB) retentionWrite(ctx context.Context, guard func(*sql.Tx) error, step func(*sql.Tx) (int, error)) (int, error) {
+	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
-		return DurableJobPruneResult{}, err
+		return 0, err
 	}
-	pruneResult.Messages, err = db.pruneFolderlessMessagesTx(ctx, tx, now, folderlessMessageBatchSize)
-	if err != nil {
-		return DurableJobPruneResult{}, err
-	}
-	pruneResult.Threads, err = pruneEmptyThreadsTx(ctx, tx, emptyThreadBatchSize)
-	if err != nil {
-		return DurableJobPruneResult{}, err
-	}
-
+	defer tx.Rollback()
 	if guard != nil {
 		if err := guard(tx); err != nil {
-			return DurableJobPruneResult{}, err
+			return 0, err
 		}
 	}
-
-	if err := tx.Commit(); err != nil {
-		return DurableJobPruneResult{}, err
+	n, err := step(tx)
+	if err != nil {
+		return 0, err
 	}
-	return pruneResult, nil
+	if guard != nil {
+		if err := guard(tx); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return n, nil
 }

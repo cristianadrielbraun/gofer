@@ -17,6 +17,10 @@ const (
 	folderlessMessageMinAge    = 24 * time.Hour
 	folderlessMessageBatchSize = 500
 	emptyThreadBatchSize       = 20000
+	// Leftovers are looked for this many rows at a time on a read
+	// connection, and removed this many at a time on the writer.
+	retentionScanRows   = 2000
+	retentionWriteChunk = 200
 )
 
 // message_folder_state.deleted_at is when a folder state was marked deleted,
@@ -124,26 +128,72 @@ func pruneDeletedFolderStatesTx(ctx context.Context, tx *sql.Tx, cutoff time.Tim
 	return int(n), err
 }
 
-// pruneFolderlessMessagesTx removes up to batch messages that are in no folder
+// pruneFolderlessMessages removes up to limit messages that are in no folder
 // at all, such as ones whose marked states were let go, and drops them from
 // search. Messages with queued or applied changes, a local draft or a send
 // stay, and so do messages created within the last day.
-func (db *DB) pruneFolderlessMessagesTx(ctx context.Context, tx *sql.Tx, now time.Time, batch int) (int, error) {
+//
+// It walks the messages a window at a time on a read connection, and removes
+// what each window turns up in short write transactions that check every
+// message again, so the writer is never held while the table is read.
+func (db *DB) pruneFolderlessMessages(ctx context.Context, now time.Time, limit int, guard func(*sql.Tx) error) (int, error) {
+	cutoff := now.Add(-folderlessMessageMinAge).UTC().Format("2006-01-02 15:04:05")
+	removed := 0
+	var after int64
+	for removed < limit {
+		// The CASE reads created_at only for messages in no folder, which
+		// keeps the walk to the start of each row.
+		last, candidates, err := retentionScanWindow(ctx, db.Read(), `
+			SELECT m.id, CASE
+				WHEN EXISTS (SELECT 1 FROM message_folder_state mfs WHERE mfs.message_id = m.id) THEN 0
+				WHEN m.created_at < ? THEN 1
+				ELSE 0 END
+			FROM messages m
+			WHERE m.id > ?
+			ORDER BY m.id
+			LIMIT ?`, cutoff, after)
+		if err != nil || last == 0 {
+			return removed, err
+		}
+		after = last
+		for len(candidates) > 0 && removed < limit {
+			chunk := candidates[:min(len(candidates), retentionWriteChunk, limit-removed)]
+			candidates = candidates[len(chunk):]
+			n, err := db.retentionWrite(ctx, guard, func(tx *sql.Tx) (int, error) {
+				return db.pruneFolderlessMessagesTx(ctx, tx, cutoff, chunk)
+			})
+			removed += n
+			if err != nil {
+				return removed, err
+			}
+		}
+	}
+	return removed, nil
+}
+
+// pruneFolderlessMessagesTx removes those of ids that are still in no folder
+// and still have nothing that keeps them; see pruneFolderlessMessages.
+func (db *DB) pruneFolderlessMessagesTx(ctx context.Context, tx *sql.Tx, cutoff string, ids []int64) (int, error) {
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, cutoff)
+	for _, id := range ids {
+		args = append(args, id)
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT m.id, m.account_id, COALESCE(m.thread_id, '')
 		FROM messages m
 		WHERE m.created_at < ?
+		  AND m.id IN (?`+strings.Repeat(",?", len(ids)-1)+`)
 		  AND NOT EXISTS (SELECT 1 FROM message_folder_state mfs WHERE mfs.message_id = m.id)
 		  AND NOT EXISTS (SELECT 1 FROM message_mutations mm WHERE mm.message_id = m.id)
 		  AND NOT EXISTS (SELECT 1 FROM label_mutation_queue lmq WHERE lmq.message_id = m.id)
 		  AND NOT EXISTS (SELECT 1 FROM imap_draft_states ids WHERE ids.local_message_id = m.id)
 		  AND NOT EXISTS (SELECT 1 FROM outgoing_sends os WHERE os.message_id = m.id)
-		ORDER BY m.id
-		LIMIT ?`, now.Add(-folderlessMessageMinAge).UTC().Format("2006-01-02 15:04:05"), batch)
+		ORDER BY m.id`, args...)
 	if err != nil {
 		return 0, err
 	}
-	var ids []int64
+	var gone []int64
 	threads := make(pendingThreadTotals)
 	for rows.Next() {
 		var id int64
@@ -152,7 +202,7 @@ func (db *DB) pruneFolderlessMessagesTx(ctx context.Context, tx *sql.Tx, now tim
 			rows.Close()
 			return 0, err
 		}
-		ids = append(ids, id)
+		gone = append(gone, id)
 		if thread.threadID != "" {
 			threads[thread] = struct{}{}
 		}
@@ -160,14 +210,14 @@ func (db *DB) pruneFolderlessMessagesTx(ctx context.Context, tx *sql.Tx, now tim
 	if err := rows.Close(); err != nil {
 		return 0, err
 	}
-	if len(ids) == 0 {
+	if len(gone) == 0 {
 		return 0, nil
 	}
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
+	args = args[:0]
+	for _, id := range gone {
+		args = append(args, id)
 	}
-	result, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
+	result, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE id IN (?`+strings.Repeat(",?", len(gone)-1)+`)`, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -175,7 +225,7 @@ func (db *DB) pruneFolderlessMessagesTx(ctx context.Context, tx *sql.Tx, now tim
 	if err != nil {
 		return 0, err
 	}
-	if err := db.reindexMessagesSearchTx(ctx, tx, ids); err != nil {
+	if err := db.reindexMessagesSearchTx(ctx, tx, gone); err != nil {
 		return 0, err
 	}
 	if err := db.flushThreadTotalsTx(ctx, tx, threads); err != nil {
@@ -184,20 +234,74 @@ func (db *DB) pruneFolderlessMessagesTx(ctx context.Context, tx *sql.Tx, now tim
 	return int(n), nil
 }
 
-// pruneEmptyThreadsTx removes up to batch threads no message belongs to any
+// pruneEmptyThreads removes up to limit threads no message belongs to any
 // more. Earlier versions left one behind each time a conversation was synced
-// again, and whenever a thread lost its last message.
-func pruneEmptyThreadsTx(ctx context.Context, tx *sql.Tx, batch int) (int, error) {
-	result, err := tx.ExecContext(ctx, `
-		DELETE FROM threads
-		WHERE rowid IN (
-			SELECT t.rowid FROM threads t
-			WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.account_id = t.account_id AND m.thread_id = t.id)
-			LIMIT ?
-		)`, batch)
-	if err != nil {
-		return 0, err
+// again, and whenever a thread lost its last message. Like
+// pruneFolderlessMessages, it looks for them on a read connection and
+// removes them in short write transactions that check each one again.
+func (db *DB) pruneEmptyThreads(ctx context.Context, limit int, guard func(*sql.Tx) error) (int, error) {
+	removed := 0
+	var after int64
+	for removed < limit {
+		last, candidates, err := retentionScanWindow(ctx, db.Read(), `
+			SELECT t.rowid, NOT EXISTS (SELECT 1 FROM messages m WHERE m.account_id = t.account_id AND m.thread_id = t.id)
+			FROM threads t
+			WHERE t.rowid > ?
+			ORDER BY t.rowid
+			LIMIT ?`, after)
+		if err != nil || last == 0 {
+			return removed, err
+		}
+		after = last
+		for len(candidates) > 0 && removed < limit {
+			chunk := candidates[:min(len(candidates), retentionWriteChunk, limit-removed)]
+			candidates = candidates[len(chunk):]
+			n, err := db.retentionWrite(ctx, guard, func(tx *sql.Tx) (int, error) {
+				args := make([]any, len(chunk))
+				for i, id := range chunk {
+					args[i] = id
+				}
+				result, err := tx.ExecContext(ctx, `
+					DELETE FROM threads
+					WHERE rowid IN (?`+strings.Repeat(",?", len(chunk)-1)+`)
+					  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.account_id = threads.account_id AND m.thread_id = threads.id)`, args...)
+				if err != nil {
+					return 0, err
+				}
+				n, err := result.RowsAffected()
+				return int(n), err
+			})
+			removed += n
+			if err != nil {
+				return removed, err
+			}
+		}
 	}
-	n, err := result.RowsAffected()
-	return int(n), err
+	return removed, nil
+}
+
+// retentionScanWindow runs query, which selects a row id and whether the row
+// is a candidate from the rows after a given id, with args and then
+// retentionScanRows as the row limit. It returns the window's last row id, 0
+// when there are no more rows, and the candidates' ids.
+func retentionScanWindow(ctx context.Context, read *sql.DB, query string, args ...any) (int64, []int64, error) {
+	rows, err := read.QueryContext(ctx, query, append(args, retentionScanRows)...)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	var last int64
+	var candidates []int64
+	for rows.Next() {
+		var id int64
+		var candidate bool
+		if err := rows.Scan(&id, &candidate); err != nil {
+			return 0, nil, err
+		}
+		last = id
+		if candidate {
+			candidates = append(candidates, id)
+		}
+	}
+	return last, candidates, rows.Err()
 }
