@@ -19,9 +19,8 @@ import (
 // filter skips without looking at them, so a message holding a line like
 // those is never changed.
 //
-// It wraps the connection go-imap reads and writes, so it only works where
-// Gofer does the TLS itself or there is none: with STARTTLS, go-imap starts
-// TLS inside itself, beneath this filter. Remove the STATUS fix once go-imap
+// It wraps the connection go-imap reads and writes, above TLS: Gofer starts
+// TLS itself, STARTTLS included (starttls.go). Remove the STATUS fix once go-imap
 // accepts the space (https://github.com/emersion/go-imap/pull/788).
 type quirksConn struct {
 	net.Conn

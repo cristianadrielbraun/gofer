@@ -113,19 +113,16 @@ func connectWithContext(ctx context.Context, cfg *models.AccountConfig, password
 	// This callback also covers the greeting and STARTTLS handshake, before the
 	// high-level client is available. Closing the underlying connection interrupts
 	// commands without acquiring Client.mu.
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	raw := conn
+	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
-	var c *imapclient.Client
 	if tlsMode == mailtransport.TLSModeStartTLS {
-		c, err = imapclient.NewStartTLS(conn, options)
-	} else {
-		// STARTTLS can't have the filter: go-imap starts its TLS beneath it.
-		c = imapclient.New(newQuirksConn(conn), options)
+		// Gofer starts TLS itself so that the filter sits above it.
+		if conn, err = startTLS(ctx, conn, options.TLSConfig, options.Dialer.Timeout); err != nil {
+			return nil, fmt.Errorf("start TLS with %s: %w", addr, err)
+		}
 	}
-	if err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
+	c := imapclient.New(newQuirksConn(conn), options)
 	if err := c.WaitGreeting(); err != nil {
 		c.Close()
 		return nil, fmt.Errorf("wait for greeting: %w", err)
