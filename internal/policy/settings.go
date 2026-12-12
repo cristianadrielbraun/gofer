@@ -285,6 +285,18 @@ var MailImport = Bool(Spec{
 	Label: "admin.policy.setting.mail_import", Help: "admin.policy.setting.mail_import.help",
 }, true)
 
+// AIAccess lets people connect AI apps to their mail in managed mode: make
+// tokens and allow apps in Settings > Advanced > AI access, which then reach
+// the MCP server. It's off unless a policy turns it on, as managed servers
+// had no MCP server before it. Turned off, the tokens and apps people
+// already have stay listed but are refused until it's allowed again. It's
+// a security setting: who has it decides what can reach their mail. In
+// personal and open mode Gofer has no policies and AI access is always on.
+var AIAccess = Bool(Spec{
+	Key: "data.ai_access", Category: CategoryAdvanced, Kind: KindSecurity,
+	Label: "admin.policy.setting.ai_access", Help: "admin.policy.setting.ai_access.help",
+}, false)
+
 // ProfileTransfer lets people export their profile, and import one, in
 // Settings.
 var ProfileTransfer = Bool(Spec{

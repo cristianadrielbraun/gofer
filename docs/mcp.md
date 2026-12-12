@@ -4,9 +4,15 @@ Gofer serves a [Model Context Protocol](https://modelcontextprotocol.io) server,
 so an AI client such as Claude can read your mail, organize it, send it, and
 manage your accounts, folders and settings, as you, with only what you allow.
 
-The server is at `https://your-gofer/mcp` (Streamable HTTP). It is available in
-personal and open mode. Settings → Advanced → AI access shows the address and
-everything let in.
+The server is at `https://your-gofer/mcp` (Streamable HTTP). Settings → Advanced
+→ AI access shows the address and everything let in.
+
+In personal and open mode AI access is always available. In managed mode it is
+off until an administrator turns on **AI access** in a policy (Policies →
+Advanced), for everyone in the Default policy or for the groups and people a
+policy is assigned to. Each person's tools then read and change only their own
+mail. Turning it off again refuses the tokens and apps people already have, and
+they work again once it is allowed.
 
 ## Connecting a client
 
@@ -59,13 +65,15 @@ Each tool needs a scope, chosen when you allow a client or make a token:
 | Read mail (`mail.read`) | `list_accounts`, `list_folders`, `get_unread_summary`, `list_messages`, `search_messages`, `read_message`, `list_tags`, `list_identities`, `list_signatures`, `list_calendars` |
 | Organize mail (`mail.organize`) | `mark_messages` (read, unread, starred), `move_messages`, `archive_messages`, `mark_spam`, `tag_messages`, `delete_messages`, `mark_folder_read`, `empty_folder` |
 | Send mail (`mail.send`) | `send_message` (now or later, with attachments), `save_draft`, `discard_draft`, `reply_to_message` (and reply-all), `forward_message`, `get_send_status` |
+| Read calendars (`calendar.read`) | `list_events` (between two days, up to a year), `read_event` (description, organizer, guests and their answers, meeting link) |
+| Manage calendars (`calendar.manage`) | `create_event` (once or repeating, with guests), `update_event` (only the fields given; one date or the whole series), `delete_event`, `respond_to_event` (accept, tentative, decline; one date or the whole series) |
 | Manage accounts (`accounts.manage`) | `discover_account_settings`, `test_account_connection` (IMAP/SMTP or JMAP), `add_account` (IMAP/SMTP or JMAP), `update_account`, `set_account_services` (mail, contacts, calendar), `set_shared_mailbox_enabled`, `rename_shared_mailbox`, `set_account_color`, `reorder_accounts`, `sync_accounts`, `remove_account`, `sync_contacts_and_calendars` |
 | Manage folders and settings (`settings.manage`) | `create_folder`, `rename_folder`, `move_folder`, `delete_folder`, `set_appearance` (color and icon of a folder or tag), `reorder_folders`, `set_folder_roles`, `rename_tag`, `delete_tag`, `save_identity`, `delete_identity`, `set_default_identity`, `set_shared_identity_enabled`, `save_signature`, `delete_signature`, `set_account_signatures`, `get_settings`, `update_settings`, `subscribe_calendar` |
 
 Every tool does what the same action in Gofer does, with the same checks, and
 only on your own mail. Deleting for good, emptying Trash or Spam, deleting a
-folder or tag and removing an account need `confirm: true`, so a client asks
-you first. Each call is logged with the token's name.
+folder, tag or event and removing an account need `confirm: true`, so a client
+asks you first. Each call is logged with the token's name.
 
 `add_account` finds a new address's IMAP and SMTP servers when none are given,
 checks that it can sign in before adding it, and can turn on its contacts and
