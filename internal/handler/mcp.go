@@ -17,6 +17,7 @@ import (
 	goferauth "github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/buildinfo"
 	"github.com/cristianadrielbraun/gofer/internal/httpguard"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -43,10 +44,25 @@ func validMCPScopes(scopes []string) []string {
 	return out
 }
 
-// mcpEnabled reports whether this Gofer serves the MCP server: for now in
-// its personal and open modes, where one store holds the user's mail.
+// mcpEnabled reports whether this Gofer serves the MCP server, which needs
+// its sign-in to know whose mail a token reaches. Who may use it is
+// mcpAllowed.
 func (h *Handler) mcpEnabled() bool {
-	return h.userStorage == nil && h.auth != nil
+	return h.auth != nil
+}
+
+// errMCPNotAllowed is a user the administrator's policies give no AI access.
+var errMCPNotAllowed = errors.New("the administrator doesn't allow AI access for this account")
+
+// mcpAllowed reports whether the user may use AI access: always in personal
+// and open mode, where one store holds the mail, and in managed mode, where
+// each user has their own, when one of their policies allows it
+// (policy.AIAccess), which is off by default.
+func (h *Handler) mcpAllowed(ctx context.Context, userID string) (bool, error) {
+	if h.userStorage == nil {
+		return true, nil
+	}
+	return policy.AIAccessForUser(ctx, h.mailAllowlistDB(), userID)
 }
 
 // registerMCPRoutes serves the MCP server at httpguard.MCPPath. A client
@@ -59,7 +75,7 @@ func (h *Handler) registerMCPRoutes(mux *http.ServeMux) {
 	if !h.mcpEnabled() {
 		for _, method := range methods {
 			mux.HandleFunc(method+" "+httpguard.MCPPath, func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, "The MCP server is available in personal and open mode.", http.StatusNotFound)
+				http.Error(w, "The MCP server needs Gofer's sign-in.", http.StatusNotFound)
 			})
 		}
 		return
@@ -104,6 +120,15 @@ func (h *Handler) verifyMCPToken(ctx context.Context, secret string, r *http.Req
 	}
 	if user == nil || !user.Status.AllowsAuthentication() {
 		return nil, auth.ErrInvalidToken
+	}
+	allowed, err := h.mcpAllowed(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		// A 401 like any refused token: the client's next sign-in shows
+		// the user why on the consent page.
+		return nil, fmt.Errorf("%w: %w", auth.ErrInvalidToken, errMCPNotAllowed)
 	}
 	info := &auth.TokenInfo{Scopes: token.Scopes, UserID: token.UserID, Extra: map[string]any{"token_id": token.ID, "token_name": token.Name, "mailboxes": token.Mailboxes}}
 	if token.ExpiresAt != nil {

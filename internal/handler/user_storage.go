@@ -503,6 +503,12 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		}
 	}
 	routed.healthMark = h.markHealthStale
+	if option.IMAP != nil && option.Accounts != nil {
+		// Who may use it is each person's AI access policy (mcpAllowed).
+		routed.registerMCPRoutes(mux)
+		routed.registerMCPSettingsRoutes(mux)
+		routed.registerMCPOAuthRoutes(mux)
+	}
 	h.ownedMailbox = routed
 	return nil
 }

@@ -88,17 +88,22 @@ func mcpTokenExpiry(choice string, now time.Time) *time.Time {
 }
 
 func (h *Handler) mcpSettingsData(r *http.Request) (views.MCPSettingsData, error) {
-	data := views.MCPSettingsData{Enabled: h.mcpEnabled(), Scopes: MCPScopes}
-	if !data.Enabled {
+	data := views.MCPSettingsData{Scopes: MCPScopes}
+	if !h.mcpEnabled() {
 		return data, nil
 	}
+	userID := h.userID(r.Context())
+	allowed, err := h.mcpAllowed(r.Context(), userID)
+	if err != nil || !allowed {
+		return data, err
+	}
+	data.Enabled = true
 	if h.mcpNeedsVerification(r) {
 		data.VerifyURL = mcpVerifyURL(mcpSettingsPath)
 	}
 	data.CreateCSRF = auth.CSRFToken(r.Context(), http.MethodPost, mcpTokensPath)
 	data.Form.Lifetime = views.AdminServiceAccountDefaultLifetime
 	data.Endpoint = strings.TrimRight(h.auth.Config().BaseURL, "/") + httpguard.MCPPath
-	userID := h.userID(r.Context())
 	mailboxes, err := h.mcpMailboxChoices(r.Context(), userID)
 	if err != nil {
 		return data, err
@@ -167,9 +172,28 @@ func (h *Handler) handleMCPSettingsPanel(w http.ResponseWriter, r *http.Request)
 	h.renderMCPSettings(w, r, data)
 }
 
-func (h *Handler) handleCreateMCPToken(w http.ResponseWriter, r *http.Request) {
+// mcpRefused answers a request to give the signed-in user AI access they
+// may not have, and reports whether it answered.
+func (h *Handler) mcpRefused(w http.ResponseWriter, r *http.Request) bool {
 	if !h.mcpEnabled() {
 		http.NotFound(w, r)
+		return true
+	}
+	allowed, err := h.mcpAllowed(r.Context(), h.userID(r.Context()))
+	switch {
+	case err != nil:
+		log.Printf("mcp settings: check AI access: %v", err)
+		http.Error(w, i18n.T(r.Context(), "server.error.settings_unavailable"), http.StatusServiceUnavailable)
+	case !allowed:
+		http.Error(w, i18n.T(r.Context(), "settings.mcp.not_allowed"), http.StatusForbidden)
+	default:
+		return false
+	}
+	return true
+}
+
+func (h *Handler) handleCreateMCPToken(w http.ResponseWriter, r *http.Request) {
+	if h.mcpRefused(w, r) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
