@@ -1002,7 +1002,7 @@ func (h *Handler) handleMoveDialog(w http.ResponseWriter, r *http.Request) {
 		}
 		// The button that opened the dialog says whether it moves the
 		// conversation: a thread message's own menu moves just that message.
-		scope := views.MailMoveScope{Thread: email.ThreadCount > 1}
+		scope := views.MailThreadScope{Thread: email.ThreadCount > 1}
 		if asked := r.URL.Query().Get("thread"); asked != "" {
 			scope.Thread = scope.Thread && asked == "1"
 		}
@@ -1019,24 +1019,26 @@ func (h *Handler) handleMoveDialog(w http.ResponseWriter, r *http.Request) {
 // moveThreadScope counts what moving an email's conversation out of folderID
 // takes, as handleMoveMessages picks it: the conversation's emails in that
 // folder, while the ones elsewhere, such as replies in Sent, stay.
-func (h *Handler) moveThreadScope(ctx context.Context, emailID, folderID string) (views.MailMoveScope, error) {
-	scope := views.MailMoveScope{Thread: true}
+func (h *Handler) moveThreadScope(ctx context.Context, emailID, folderID string) (views.MailThreadScope, error) {
 	_, info, err := h.getMessageInfoForFolder(ctx, emailID, folderID)
 	if err != nil {
-		return scope, err
+		return views.MailThreadScope{Thread: true}, err
 	}
 	if strings.TrimSpace(info.ThreadID) == "" {
-		return scope, nil
+		return views.MailThreadScope{Thread: true}, nil
 	}
-	userID := h.userID(ctx)
-	moving, err := h.db.GetThreadMutationInfosForFolderForUser(ctx, info.AccountID, info.ThreadID, info.FolderID, userID)
+	moving, err := h.db.GetThreadMutationInfosForFolderForUser(ctx, info.AccountID, info.ThreadID, info.FolderID, h.userID(ctx))
 	if err != nil {
-		return scope, fmt.Errorf("get moving thread emails: %w", err)
+		return views.MailThreadScope{Thread: true}, fmt.Errorf("get moving thread emails: %w", err)
 	}
-	all, err := h.db.GetThreadMutationInfosForUser(ctx, info.AccountID, info.ThreadID, userID)
-	if err != nil {
-		return scope, fmt.Errorf("get thread emails: %w", err)
-	}
+	return h.threadScope(ctx, info.AccountID, info.ThreadID, moving)
+}
+
+// threadScope counts the emails of a conversation that a move or archive
+// takes, moving, and the ones of it it leaves, by folder. Call it before the
+// change, while the emails are still where they were.
+func (h *Handler) threadScope(ctx context.Context, accountID, threadID string, moving []storage.ThreadMessageMutationInfo) (views.MailThreadScope, error) {
+	scope := views.MailThreadScope{Thread: true}
 	moved := map[int64]bool{}
 	for _, m := range moving {
 		if !moved[m.MessageID] {
@@ -1046,6 +1048,13 @@ func (h *Handler) moveThreadScope(ctx context.Context, emailID, folderID string)
 				scope.FolderID = m.FolderID
 			}
 		}
+	}
+	if strings.TrimSpace(threadID) == "" {
+		return scope, nil
+	}
+	all, err := h.db.GetThreadMutationInfosForUser(ctx, accountID, threadID, h.userID(ctx))
+	if err != nil {
+		return scope, fmt.Errorf("get thread emails: %w", err)
 	}
 	// An email filed in several folders, like a Gmail message with labels,
 	// counts once, in the first of them.
@@ -1060,7 +1069,7 @@ func (h *Handler) moveThreadScope(ctx context.Context, emailID, folderID string)
 		if !ok {
 			i = len(scope.Staying)
 			index[m.FolderID] = i
-			scope.Staying = append(scope.Staying, views.MailMoveStay{FolderID: m.FolderID})
+			scope.Staying = append(scope.Staying, views.MailThreadStay{FolderID: m.FolderID})
 		}
 		scope.Staying[i].Count++
 	}
@@ -7785,6 +7794,21 @@ func (h *Handler) handleArchiveThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The page says how many emails went and which of the conversation's
+	// stayed, such as replies in Sent; counted before they move.
+	scope, err := h.threadScope(ctx, info.AccountID, info.ThreadID, infos)
+	if err != nil {
+		log.Printf("archive thread: %v", err)
+	}
+	staying := ""
+	if len(scope.Staying) > 0 {
+		if accounts, err := h.db.GetAccounts(ctx, h.userID(ctx)); err != nil {
+			log.Printf("archive thread: name folders: %v", err)
+		} else {
+			staying = views.MailThreadStayingText(r.Context(), scope, accounts)
+		}
+	}
+
 	ctx = storage.WithUserMailAction(ctx, storage.MailActionArchive)
 	if err := h.queueMessageMoves(ctx, infos, archiveFolderID); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
@@ -7795,7 +7819,7 @@ func (h *Handler) handleArchiveThread(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"status": "archived"})
+	json.NewEncoder(w).Encode(map[string]any{"status": "archived", "count": scope.Moving, "staying": staying})
 }
 
 func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {

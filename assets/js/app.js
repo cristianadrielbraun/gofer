@@ -26980,7 +26980,11 @@ function placeArchiveUnavailable(panel, anchor) {
   panel.style.top = Math.round(top) + "px"
 }
 
-function archiveThread(emailId, button) {
+// archiveThread archives the reader's email, with its conversation's emails
+// in the same folder. thread says it has a conversation, for the wording of
+// a failure. Once done, a toast counts what went and names what stayed,
+// such as replies in Sent; when the server refuses, the email stays open.
+function archiveThread(emailId, button, thread) {
   var account = button && button.dataset ? button.dataset.mailArchiveAccount : ""
   var withoutArchive = mailAccountsWithoutArchive([account])
   if (withoutArchive.length) {
@@ -26988,23 +26992,50 @@ function archiveThread(emailId, button) {
     return
   }
   if (window.GoferMailSearch && window.GoferMailSearch.scope()) return runScopedMailAction(emailId, "archive", true)
+  var failed = function (reason) {
+    showGoferToast({ title: thread ? goferT("js.mail.archive.thread_failed") : goferT("js.mail.archive.failed"), description: reason || goferT("js.common.please_try_again"), variant: "error", icon: "error", duration: 8000 })
+  }
   fetch("/api/messages/" + emailId + "/thread/archive", { method: "POST" })
     .then(function (response) {
-      var missing = missingFolderFromResponse(response)
-      if (missing) showMissingFolderToast(missing, goferT("js.mail.archive.failed"))
-      var mailView = document.getElementById("mail-view")
-      if (mailView) setMailViewEmpty()
-      var container = document.getElementById("mail-list-scroll")
-      if (container && container._virtualMailList) {
-        var vml = container._virtualMailList
-        if (vml.selectedEmailId === emailId) vml.selectedEmailId = null
-        vml.reset()
-        vml.hydrateFromDOM()
-        vml.switchFolder(vml.folderID)
+      if (!response.ok) {
+        var missing = missingFolderFromResponse(response)
+        if (missing) {
+          showMissingFolderToast(missing, goferT("js.mail.archive.failed"))
+          return
+        }
+        return response.text().then(function (text) { failed(String(text || "").trim()) })
       }
-      refreshSidebarUnread()
+      return response.json().catch(function () { return {} }).then(function (result) {
+        showMailArchivedToast(result)
+        archivedFromReader(emailId)
+      })
     })
-    .catch(function () {})
+    .catch(function () { failed("") })
+}
+
+// showMailArchivedToast counts the emails an archive took and says which of
+// the conversation's stayed where they are, as the server put it.
+function showMailArchivedToast(result) {
+  var count = result && result.count > 0 ? Number(result.count) : 1
+  var toast = { id: "mail-archived", title: goferTn("js.mail.archived", count), variant: "success", icon: "success", position: "bottom-right", duration: 4000, dismissible: true }
+  if (result && result.staying) toast.description = String(result.staying)
+  showGoferToast(toast)
+}
+
+// archivedFromReader clears the reader and refreshes the list once the
+// email it showed is archived.
+function archivedFromReader(emailId) {
+  var mailView = document.getElementById("mail-view")
+  if (mailView) setMailViewEmpty()
+  var container = document.getElementById("mail-list-scroll")
+  if (container && container._virtualMailList) {
+    var vml = container._virtualMailList
+    if (vml.selectedEmailId === emailId) vml.selectedEmailId = null
+    vml.reset()
+    vml.hydrateFromDOM()
+    vml.switchFolder(vml.folderID)
+  }
+  refreshSidebarUnread()
 }
 
 function deleteThread(emailId) {

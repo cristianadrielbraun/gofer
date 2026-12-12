@@ -735,7 +735,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 							Variant:    button.VariantGhost,
 							Size:       button.SizeIcon,
 							Class:      "h-8 w-8 text-icon hover:text-ink hover:bg-ink/5",
-							Attributes: templ.Attributes{"data-on-click": onAction("archiveThread", email.ID, actionElement), "data-mail-archive-account": email.AccountID},
+							Attributes: templ.Attributes{"data-on-click": onAction("archiveThread", email.ID, actionElement, email.ThreadCount > 1), "data-mail-archive-account": email.AccountID},
 						}) {
 							@icon.Archive(icon.Props{Class: "size-4"})
 						}
@@ -1259,33 +1259,41 @@ templ MailViewMobileLabels(email *models.Email) {
 	}
 }
 
-// MailMoveScope says what the Move dialog moves: one email, or its
+// MailThreadScope says what a move or archive takes: one email, or its
 // conversation. A conversation moves only the part of it in one folder, so
 // Moving counts those emails and Staying the others, by folder.
-type MailMoveScope struct {
+type MailThreadScope struct {
 	Thread   bool
 	FolderID string
 	Moving   int
-	Staying  []MailMoveStay
+	Staying  []MailThreadStay
 }
 
-// MailMoveStay counts a conversation's emails in a folder that a move of it
-// leaves alone.
-type MailMoveStay struct {
+// MailThreadStay counts a conversation's emails in a folder that a move of
+// it leaves alone.
+type MailThreadStay struct {
 	FolderID string
 	Count    int
 }
 
 // mailMoveScopeText says which of a conversation's emails a move takes:
-// "The 2 emails in Inbox will move. The 1 in Sent stays where it is."
-func mailMoveScopeText(ctx context.Context, scope MailMoveScope, accounts []models.Account) string {
+// "The 2 emails in Inbox will move. The one in Sent stays where it is."
+func mailMoveScopeText(ctx context.Context, scope MailThreadScope, accounts []models.Account) string {
 	if !scope.Thread || scope.Moving == 0 {
 		return ""
 	}
 	if len(scope.Staying) == 0 {
 		return i18n.N(ctx, "mail.move.thread_all", scope.Moving)
 	}
-	parts := []string{i18n.N(ctx, "mail.move.thread_part", scope.Moving, "folder", mailFolderDisplayName(ctx, accounts, scope.FolderID))}
+	part := i18n.N(ctx, "mail.move.thread_part", scope.Moving, "folder", mailFolderDisplayName(ctx, accounts, scope.FolderID))
+	return part + " " + MailThreadStayingText(ctx, scope, accounts)
+}
+
+// MailThreadStayingText says which of a conversation's emails a move or
+// archive leaves where they are: "The one in Sent stays where it is." It is
+// "" when there are none.
+func MailThreadStayingText(ctx context.Context, scope MailThreadScope, accounts []models.Account) string {
+	parts := make([]string, 0, len(scope.Staying))
 	for _, stay := range scope.Staying {
 		parts = append(parts, i18n.N(ctx, "mail.move.thread_stays", stay.Count, "folder", mailFolderDisplayName(ctx, accounts, stay.FolderID)))
 	}
@@ -1320,7 +1328,7 @@ func mailFolderDisplayName(ctx context.Context, accounts []models.Account, folde
 // since that copies the email there and deletes it here. thread moves the
 // email's conversation with it, the part of it in the same folder, and the
 // dialog says which emails that is.
-templ MailMoveDialog(email *models.Email, accounts []models.Account, scope MailMoveScope) {
+templ MailMoveDialog(email *models.Email, accounts []models.Account, scope MailThreadScope) {
 	{{ thread := scope.Thread }}
 	{{ accounts = mailAccounts(accounts) }}
 	@dialog.Dialog(dialog.Props{ID: "mail-move-dialog"}) {

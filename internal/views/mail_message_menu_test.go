@@ -159,13 +159,13 @@ func TestMoveScopeSaysWhichEmailsMove(t *testing.T) {
 		{ID: "trips", Name: "Trips", Children: []models.Folder{{ID: "rome", Name: "Rome"}}},
 	}}}
 	for _, tc := range []struct {
-		scope MailMoveScope
+		scope MailThreadScope
 		want  string
 	}{
-		{MailMoveScope{Thread: true, FolderID: "in", Moving: 3}, "All 3 emails in this conversation will move."},
-		{MailMoveScope{Thread: true, FolderID: "in", Moving: 2, Staying: []MailMoveStay{{FolderID: "sent", Count: 1}}}, "The 2 emails in Inbox will move. The one in Sent stays where it is."},
-		{MailMoveScope{Thread: true, FolderID: "rome", Moving: 1, Staying: []MailMoveStay{{FolderID: "in", Count: 2}, {FolderID: "sent", Count: 1}}}, "The email in Rome will move. The 2 in Inbox stay where they are. The one in Sent stays where it is."},
-		{MailMoveScope{Moving: 0}, ""},
+		{MailThreadScope{Thread: true, FolderID: "in", Moving: 3}, "All 3 emails in this conversation will move."},
+		{MailThreadScope{Thread: true, FolderID: "in", Moving: 2, Staying: []MailThreadStay{{FolderID: "sent", Count: 1}}}, "The 2 emails in Inbox will move. The one in Sent stays where it is."},
+		{MailThreadScope{Thread: true, FolderID: "rome", Moving: 1, Staying: []MailThreadStay{{FolderID: "in", Count: 2}, {FolderID: "sent", Count: 1}}}, "The email in Rome will move. The 2 in Inbox stay where they are. The one in Sent stays where it is."},
+		{MailThreadScope{Moving: 0}, ""},
 	} {
 		if got := mailMoveScopeText(ctx, tc.scope, accounts); got != tc.want {
 			t.Errorf("mailMoveScopeText(%+v) = %q, want %q", tc.scope, got, tc.want)
