@@ -4,9 +4,15 @@ Gofer serves a [Model Context Protocol](https://modelcontextprotocol.io) server,
 so an AI client such as Claude can read your mail, organize it, send it, and
 manage your accounts, folders and settings, as you, with only what you allow.
 
-The server is at `https://your-gofer/mcp` (Streamable HTTP). It is available in
-personal and open mode. Settings → Advanced → AI access shows the address and
-everything let in.
+The server is at `https://your-gofer/mcp` (Streamable HTTP). Settings → Advanced
+→ AI access shows the address and everything let in.
+
+In personal and open mode AI access is always available. In managed mode it is
+off until an administrator turns on **AI access** in a policy (Policies →
+Advanced), for everyone in the Default policy or for the groups and people a
+policy is assigned to. Each person's tools then read and change only their own
+mail. Turning it off again refuses the tokens and apps people already have, and
+they work again once it is allowed.
 
 ## Connecting a client
 

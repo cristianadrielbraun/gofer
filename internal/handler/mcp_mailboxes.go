@@ -10,6 +10,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
@@ -116,16 +117,20 @@ func (h *Handler) mcpCheckFolder(ctx context.Context, userID, folderID string) e
 	if isCombinedFolderID(folderID) {
 		return errors.New("this token is limited to some mailboxes, so it cannot open folders that combine mailboxes: give the folder's own ID (list_folders)")
 	}
-	folderAccount, err := h.db.GetFolderAccountID(ctx, folderID)
+	var folderAccount, mailbox string
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		var err error
+		if folderAccount, err = db.GetFolderAccountID(ctx, folderID); err != nil || folderAccount == "" {
+			return err
+		}
+		mailbox, err = db.FolderSharedMailbox(ctx, folderID)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 	if folderAccount == "" {
 		return errors.New("no folder with that ID (see list_folders)")
-	}
-	mailbox, err := h.db.FolderSharedMailbox(ctx, folderID)
-	if err != nil {
-		return err
 	}
 	if !p.AllowsFolder(folderAccount, mailbox) {
 		return errMCPMailboxNotAllowed
@@ -170,16 +175,21 @@ func (h *Handler) mcpCheckMessage(ctx context.Context, userID string, id int64) 
 	if !p.Limited() {
 		return nil
 	}
-	info, err := h.db.GetMessageMutationInfoForUser(ctx, id, userID)
+	var info *storage.MessageMutationInfo
+	var mailbox string
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		var err error
+		if info, err = db.GetMessageMutationInfoForUser(ctx, id, userID); err != nil || info == nil {
+			return err
+		}
+		mailbox, err = db.FolderSharedMailbox(ctx, info.FolderID)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 	if info == nil {
 		return errors.New("no message with that ID")
-	}
-	mailbox, err := h.db.FolderSharedMailbox(ctx, info.FolderID)
-	if err != nil {
-		return err
 	}
 	if !p.AllowsFolder(info.AccountID, mailbox) {
 		return errMCPMailboxNotAllowed
@@ -214,14 +224,18 @@ func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) 
 	if !mcpPolicy(ctx).Limited() {
 		return nil
 	}
-	info, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
-	if err != nil {
+	var mailbox string
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		info, err := db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
+		if err != nil {
+			return err
+		}
+		if info == nil {
+			return errors.New("no draft with that ID in the account (save_draft gives a draft's ID)")
+		}
+		mailbox, err = db.FolderSharedMailbox(ctx, info.FolderID)
 		return err
-	}
-	if info == nil {
-		return errors.New("no draft with that ID in the account (save_draft gives a draft's ID)")
-	}
-	mailbox, err := h.db.FolderSharedMailbox(ctx, info.FolderID)
+	})
 	if err != nil {
 		return err
 	}
@@ -234,7 +248,7 @@ func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) 
 // mcpMailboxChoices lists the user's mailboxes, for choosing what a token
 // may reach.
 func (h *Handler) mcpMailboxChoices(ctx context.Context, userID string) ([]views.MCPMailboxChoice, error) {
-	accounts, err := h.db.GetAccounts(ctx, userID)
+	accounts, err := h.mcpAccounts(ctx, userID, "")
 	if err != nil {
 		return nil, err
 	}
