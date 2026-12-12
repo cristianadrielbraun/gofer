@@ -1139,6 +1139,19 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 /* Common icons are swapped for Tango Desktop Project pictures (public domain,
    see assets/icons/express/README.md): the line drawing is hidden and the
    picture shown in its place. Icons without a match keep the line drawing. */
+[data-theme="express"] :is(.mail-flag-mark, [data-mail-table-cell="flagColor"]) > svg[data-lucide="flag"] {
+  background-color: currentColor;
+  mask: url("/assets/icons/express/flag.svg") center / contain no-repeat;
+}
+
+[data-theme="express"] :is(.mail-flag-mark, [data-mail-table-cell="flagColor"]) > svg[data-lucide="flag"] > * {
+  display: none;
+}
+
+[data-theme="express"] .mail-flag-mark > svg[data-lucide="flag"] {
+  background-color: var(--mail-flag-color);
+}
+
 [data-theme="express"] svg[data-lucide="arrow-left"] {
   --xp-icon: image-set(url("/assets/icons/express/go-previous-16.png") 1x, url("/assets/icons/express/go-previous-32.png") 2x);
   --xp-icon-paths: hidden;

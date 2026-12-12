@@ -357,6 +357,8 @@ CREATE TABLE IF NOT EXISTS message_mutations (
     action_kind TEXT NOT NULL DEFAULT '',
     action_source TEXT NOT NULL DEFAULT '',
     action_rule_id TEXT NOT NULL DEFAULT '',
+    target_flag_color INTEGER NOT NULL DEFAULT 0 CHECK (target_flag_color BETWEEN 0 AND 7),
+    target_flag_copy TEXT NOT NULL DEFAULT '',
     UNIQUE(message_id, kind, folder_id)
 );
 
@@ -2305,4 +2307,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (164);
+INSERT OR REPLACE INTO schema_version (version) VALUES (165);

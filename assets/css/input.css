@@ -2542,7 +2542,7 @@ html:not([data-theme="express"]) [data-view-mode="table"] .mail-list-item > a {
 }
 
 .mail-list-table-grid {
-  grid-template-columns: var(--mail-list-table-columns, 1.5rem 1.5rem 1.5rem 1.75rem minmax(7.5rem, 0.8fr) minmax(7.5rem, 0.8fr) minmax(10rem, 1.3fr) minmax(4.5rem, auto));
+  grid-template-columns: var(--mail-list-table-columns, 1.5rem 1.5rem 1.5rem 1.5rem 1.75rem minmax(7.5rem, 0.8fr) minmax(7.5rem, 0.8fr) minmax(10rem, 1.3fr) minmax(4.5rem, auto));
 }
 
 .mail-list-table-heading {
@@ -3559,6 +3559,7 @@ html:not([data-theme="express"]) [data-view-mode="table"] .mail-list-item > a {
 #mail-list-scroll[data-mail-table-hidden~="to"] [data-mail-table-cell="to"],
 #mail-list-scroll[data-mail-table-hidden~="subject"] [data-mail-table-cell="subject"],
 #mail-list-scroll[data-mail-table-hidden~="starred"] [data-mail-table-cell="starred"],
+#mail-list-scroll[data-mail-table-hidden~="flagColor"] [data-mail-table-cell="flagColor"],
 #mail-list-scroll[data-mail-table-hidden~="attachment"] [data-mail-table-cell="attachment"],
 #mail-list-scroll[data-mail-table-hidden~="date"] [data-mail-table-cell="date"] {
   display: none;
@@ -3872,21 +3873,21 @@ body.mail-list-column-resizing {
 }
 
 [data-view-mode="table"] .thread-sub-item [data-mail-table-cell="thread"] {
-  order: 4;
+  order: 5;
 }
 
 [data-view-mode="table"] .thread-sub-item [data-mail-table-cell="from"] {
-  order: 5;
+  order: 6;
   padding-left: 0.625rem;
 }
 
 [data-view-mode="table"] .thread-sub-item [data-mail-table-cell="subject"] {
-  order: 7;
+  order: 8;
   padding-left: 0.25rem;
 }
 
 [data-view-mode="table"] .thread-sub-item [data-mail-table-cell="to"] {
-  order: 6;
+  order: 7;
   padding-left: 0.25rem;
 }
 
@@ -3894,12 +3895,16 @@ body.mail-list-column-resizing {
   order: 2;
 }
 
-[data-view-mode="table"] .thread-sub-item [data-mail-table-cell="attachment"] {
+[data-view-mode="table"] .thread-sub-item [data-mail-table-cell="flagColor"] {
   order: 3;
 }
 
+[data-view-mode="table"] .thread-sub-item [data-mail-table-cell="attachment"] {
+  order: 4;
+}
+
 [data-view-mode="table"] .thread-sub-item [data-mail-table-cell="date"] {
-  order: 8;
+  order: 9;
   justify-self: end;
   justify-content: flex-end;
   width: 100%;
@@ -6159,7 +6164,7 @@ body:has(> #app-shell) {
     opacity: 1;
   }
 
-  #mail-list[data-mail-list-view] .mail-list-card [data-mail-card-field="starred"] svg {
+  #mail-list[data-mail-list-view] .mail-list-card [data-mail-card-field="starred"] > svg {
     width: 1.125rem;
     height: 1.125rem;
   }
@@ -9247,4 +9252,33 @@ html.dark:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:no
     max-height: none;
     grid-template-rows: auto minmax(0, 1fr);
   }
+}
+
+.mail-flag-color-badge {
+  background-color: color-mix(in srgb, var(--mail-flag-color) 18%, var(--background));
+}
+
+.mail-flag-color-dot {
+  width: .5rem;
+  height: .5rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--mail-flag-color);
+}
+
+[data-mail-flag-color="orange"] { --mail-flag-color: #e87900; }
+[data-mail-flag-color="yellow"] { --mail-flag-color: var(--color-yellow-500); }
+[data-mail-flag-color="green"] { --mail-flag-color: var(--color-green-500); }
+[data-mail-flag-color="blue"] { --mail-flag-color: var(--color-blue-500); }
+[data-mail-flag-color="purple"] { --mail-flag-color: var(--color-purple-500); }
+[data-mail-flag-color="gray"] { --mail-flag-color: var(--color-gray-500); }
+
+.mail-flag-mark {
+  display: inline-flex;
+  color: var(--mail-flag-color);
+}
+
+.mail-flag-mark > svg {
+  flex: none;
+  fill: currentColor;
 }

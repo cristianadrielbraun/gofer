@@ -53,6 +53,11 @@ assert.equal(table.hasPlace(), true)
 open('inbox')
 assert.equal(shown(), 'from,subject,date')
 
+// The flag color column is off until someone turns it on, so the list
+// looks as it did for everyone who never chose columns.
+assert.equal(table.normalizeIds('').indexOf('flagColor'), -1)
+assert.equal(table.normalizeIds('').indexOf('starred') >= 0, true)
+
 // Sent starts from the list's columns, then keeps its own.
 open('sent')
 assert.equal(table.hasOwn(), false)
@@ -99,6 +104,18 @@ open('sent')
 table.setOwn(false)
 assert.equal(shown(), 'from,date')
 assert.deepEqual(JSON.parse(context.GoferSettings.get('mail_table_place_columns')), {})
+
+// The flag is a display column of its own. It can be shown when the star
+// is hidden and can be removed without hiding the star.
+open('inbox')
+table.saveColumns(['starred', 'flagColor', 'from', 'date'])
+assert.equal(shown(), 'starred,flagColor,from,date')
+table.saveColumns(['flagColor', 'from', 'date'])
+assert.equal(shown(), 'flagColor,from,date')
+assert.match(scroll.dataset.mailTableHidden, /\bstarred\b/)
+table.saveColumns(['starred', 'from', 'date'])
+assert.equal(shown(), 'starred,from,date')
+assert.match(scroll.dataset.mailTableHidden, /\bflagColor\b/)
 // Saves wait in a queue behind earlier ones, so the request goes out a tick later.
 setImmediate(() => {
   assert(saved.length > 0 && 'mail_table_place_columns' in saved[saved.length - 1], 'The places are saved with the other settings')

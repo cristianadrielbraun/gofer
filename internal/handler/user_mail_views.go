@@ -10,6 +10,7 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 // errFolderGone marks a folder page whose folder no longer exists, such as one
@@ -78,4 +79,16 @@ func (h *Handler) renderMailboxView(w http.ResponseWriter, r *http.Request, ctx 
 	if err := component.Render(*ctx, w); err != nil {
 		log.Printf("render mailbox view: %v", err)
 	}
+}
+
+func (h *Handler) withSidebarFlagColors(ctx context.Context, userID string, settings map[string]string) context.Context {
+	if settings["unified_folders_enabled"] == "false" || settings["unified_folder_starred_enabled"] == "false" {
+		return ctx
+	}
+	colors, err := h.db.UnifiedFlagColors(ctx, userID)
+	if err != nil {
+		log.Printf("sidebar flag colors unavailable: %v", err)
+		return ctx
+	}
+	return views.WithSidebarFlagColors(ctx, colors)
 }

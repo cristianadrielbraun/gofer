@@ -15,6 +15,7 @@ The Romanian text addresses the reader informally using **tu** ("Alege", "contul
 | Trash | Coș de gunoi |
 | Archive | Arhivă (to archive: Arhivează) |
 | Starred | Cu stea |
+| Flag color | Culoarea stegulețului (not "marcaj", which is Tag) |
 | Scheduled | Programate |
 | Folder | Dosar |
 | Label | Etichetă |
