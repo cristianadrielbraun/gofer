@@ -86,7 +86,9 @@ func (a Account) DefaultIdentity() (Identity, bool) {
 	}
 	for _, identity := range a.Identities {
 		if identity.ID == a.DefaultIdentityID {
-			return identity, true
+			// A shared mailbox's identity put aside is not sent as by
+			// default; the account's own address is.
+			return identity, identity.Usable()
 		}
 	}
 	return Identity{}, false
@@ -144,6 +146,28 @@ type Folder struct {
 	IsTag        bool
 	IsUnifiedTag bool
 	Children     []Folder
+	// SharedMailbox is the address of the shared mailbox an IMAP folder is
+	// in, and SharedRole its role there; "" for the account's own folders.
+	SharedMailbox string
+	SharedRole    string
+	// SharedMailboxName is the shared mailbox's name as the user or the
+	// server gave it, "" when neither did.
+	SharedMailboxName string
+}
+
+// SharedRoleIsSpecial says whether a folder's role in its shared mailbox
+// makes it one of that mailbox's own folders, such as its Inbox or Trash,
+// or a folder that holds shared mailboxes. "" and "custom" are ordinary
+// folders.
+func SharedRoleIsSpecial(role string) bool {
+	return role != "" && role != "custom"
+}
+
+// HasRole says whether the folder is one of its mailbox's own folders: one
+// with a role in its account or, in a shared mailbox, in that mailbox.
+// Those can't be renamed, deleted or hidden from the sidebar.
+func (f Folder) HasRole() bool {
+	return f.Role != "custom" || SharedRoleIsSpecial(f.SharedRole)
 }
 
 type Email struct {

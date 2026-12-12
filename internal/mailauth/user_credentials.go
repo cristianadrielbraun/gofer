@@ -453,6 +453,16 @@ func (s *UserAccountCredentials) GetMicrosoftGraphMailTokenForAccount(ctx contex
 	return s.credentials.GetMicrosoftGraphMailTokenForUser(ctx, s.owner, id)
 }
 
+// GetMicrosoftIMAPTokenForAccount signs the Outlook account in to Microsoft's
+// IMAP server. An account whose sign-in didn't allow IMAP gets an error that
+// wraps ErrMicrosoftIMAPNotGranted.
+func (s *UserAccountCredentials) GetMicrosoftIMAPTokenForAccount(ctx context.Context, id string) (string, error) {
+	if id != s.id {
+		return "", storage.ErrAccountRoute
+	}
+	return s.credentials.GetMicrosoftIMAPTokenForUser(ctx, s.owner, id)
+}
+
 // CleanupAccount is an internal lifecycle hook, valid only after the directory
 // blocks new activity. It also works for disabled/deleting owners and tombstones.
 func (s *UserCredentials) CleanupAccount(ctx context.Context, id string) error {

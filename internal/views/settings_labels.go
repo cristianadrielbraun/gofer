@@ -25,10 +25,26 @@ func composeViewOptionLabel(ctx context.Context, view string) string {
 }
 
 func composeFormatOptionLabel(ctx context.Context, format string) string {
-	if format == "plain" {
+	switch format {
+	case "plain":
 		return i18n.T(ctx, "settings.compose.format.plain")
+	case "markdown":
+		return i18n.T(ctx, "settings.compose.format.markdown")
+	default:
+		return i18n.T(ctx, "settings.compose.format.html")
 	}
-	return i18n.T(ctx, "settings.compose.format.html")
+}
+
+// composeFormatSetting is the format new messages start in: "html",
+// "plain" or "markdown". A value it doesn't know is "html", as compose
+// reads it.
+func composeFormatSetting(settings map[string]string) string {
+	switch format := uiSettingGet(settings, "compose_format", "html"); format {
+	case "plain", "markdown":
+		return format
+	default:
+		return "html"
+	}
 }
 
 func autosaveConditionsLabel(ctx context.Context, settings map[string]string) string {

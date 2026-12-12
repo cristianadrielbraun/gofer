@@ -47,3 +47,28 @@ func TestCalendarSidebarListsSubscriptions(t *testing.T) {
 		t.Errorf("subscriptions without Local folders = %v", subscriptions)
 	}
 }
+
+// When the policies don't allow subscriptions, the sidebar offers no way
+// to add one and says the ones listed aren't refreshed. They can still be
+// edited and removed.
+func TestCalendarSidebarWithSubscriptionsNotAllowed(t *testing.T) {
+	accounts := []models.Account{
+		{ID: "local", Provider: "local", Name: "Local folders", CalendarSyncEnabled: true, CalendarSources: []models.AccountCalendarSource{
+			{ID: "feed", Name: "Garden club", Provider: "ics", AccessRole: "reader", SubscriptionURL: "https://feeds.example.test/garden.ics", RefreshMinutes: 360},
+		}},
+	}
+	var output bytes.Buffer
+	ctx := ContextWithCalendarSubscriptionsAllowed(t.Context(), func() bool { return false })
+	if err := CalendarSidebarContent(accounts, false).Render(ctx, &output); err != nil {
+		t.Fatal(err)
+	}
+	page := output.String()
+	if strings.Contains(page, `data-calendar-subscription-add`) {
+		t.Error("the sidebar offers to add a subscription")
+	}
+	for _, want := range []string{`data-calendar-subscriptions-paused`, "Not refreshed: your administrator doesn&#39;t allow them", `data-calendar-subscription-edit="feed"`, `data-calendar-subscription-remove="feed"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("sidebar lacks %s", want)
+		}
+	}
+}

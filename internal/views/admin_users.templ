@@ -16,6 +16,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/pagination"
 	"github.com/cristianadrielbraun/gofer/components/radio"
 	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -36,12 +37,26 @@ type AdminUserData struct {
 	PasswordChangeRequired   bool
 	MFALabel                 string
 	MFADetail                string
+	// MFAPolicyID and MFAPolicyName are the policy that requires two-factor
+	// sign-in of them, if any, and MFAPolicyPasskey whether it lets a
+	// passkey be the second step.
+	MFAPolicyID      string
+	MFAPolicyName    string
+	MFAPolicyPasskey bool
 	MFARequired              bool
 	// MFAPasskeyCounts: the requirement accepts a passkey on its own.
 	MFAPasskeyCounts         bool
 	// MFASetupPending: two-factor authentication is required, but the
 	// person hasn't set it up yet; they will be asked to.
 	MFASetupPending          bool
+	// CantSignIn: their policies leave out every way they have to sign in;
+	// SignInPolicyID and SignInPolicyName are the policy that decides it.
+	CantSignIn       bool
+	SignInPolicyID   string
+	SignInPolicyName string
+	// Reset is what a reset token can set up for them, where a page or
+	// dialog that offers one says so.
+	Reset AdminResetWays
 	DeletionPending          bool
 	PasswordResetRequestedAt *time.Time
 	InvitationState          string
@@ -54,8 +69,13 @@ type AdminUserData struct {
 	InvitationRevokePath     string
 	InvitationRotatePath     string
 	SignOutPath              string
+	// RolePath changes another administrator's role.
+	RolePath string
 	// Groups are the groups they're in.
 	Groups []AdminGroupRef
+	// Mail is what their health snapshot says about their mail, nil for
+	// people with no mail in Gofer.
+	Mail *AdminUserMail
 }
 
 // AdminGroupRef names a group.
@@ -94,6 +114,9 @@ type AdminUsersData struct {
 	BulkActions []string
 	BulkLimit   int
 	Bulk        *AdminUsersBulkData
+	// BulkJobs are the administrator's changes to many people that run in
+	// the background, shown above the list.
+	BulkJobs AdminUsersBulkJobsData
 	// Exportable shows the button that downloads the list as CSV.
 	Exportable bool
 	// Groups are every group, for the group filter; Grouped shows the
@@ -108,6 +131,14 @@ type AdminUserInvitationFormData struct {
 	// Administrator invites them as an administrator.
 	Administrator bool
 	FieldErrors   map[string]string
+	// Groups, for an administrator limited to some groups, are theirs: a
+	// mail user they invite joins Group, one of them.
+	Groups []AdminGroupRef
+	Group  string
+	// AdminRole is an administrator's role, and AllGroups every group it
+	// could be limited to.
+	AdminRole AdminRoleData
+	AllGroups []AdminGroupRef
 }
 
 type AdminUserInvitationData struct {
@@ -129,6 +160,36 @@ type AdminUserCredentialResetData struct {
 	RedemptionURL string
 	Token         string
 	ExpiresAt     time.Time
+	// Ways are what a mail user's token can set up.
+	Ways AdminResetWays
+}
+
+// AdminResetWays are what a mail user's reset token can set up. The zero
+// value is a password only, as for administrators.
+type AdminResetWays struct {
+	// Ways are the ways to sign in the token can set up, by name, when
+	// they're more or other than a password.
+	Ways []string
+	// None: their policies allow nothing a token can set up.
+	None bool
+}
+
+// ways are the ways to sign in in words, for a message counted by how
+// many there are.
+func (ways AdminResetWays) ways() string {
+	return strings.Join(ways.Ways, ", ")
+}
+
+// adminResetWaysText says what a mail user's reset token can set up, when
+// it isn't just a password.
+func adminResetWaysText(ctx context.Context, ways AdminResetWays) string {
+	switch {
+	case ways.None:
+		return i18n.T(ctx, "admin.reset.ways_none")
+	case len(ways.Ways) > 0:
+		return i18n.N(ctx, "admin.reset.ways", len(ways.Ways), "ways", ways.ways())
+	}
+	return ""
 }
 
 // AdminUserAction is one thing the Users page can do to a person.
@@ -143,6 +204,7 @@ const (
 	AdminUserActionInvitationRevoke AdminUserAction = "invitation-revoke"
 	AdminUserActionInvitationRotate AdminUserAction = "invitation-rotate"
 	AdminUserActionSignOut          AdminUserAction = "sign-out"
+	AdminUserActionRole             AdminUserAction = "role"
 )
 
 // Path is the address of action for this person, or "" when it doesn't
@@ -167,6 +229,8 @@ func (user AdminUserData) Path(action AdminUserAction) string {
 		return user.InvitationRotatePath
 	case AdminUserActionSignOut:
 		return user.SignOutPath
+	case AdminUserActionRole:
+		return user.RolePath
 	}
 	return ""
 }
@@ -181,6 +245,10 @@ type AdminUserDialog struct {
 	// ProviderSignIn: Google, Microsoft or an organization's provider can be
 	// used to sign in, so the two-factor preview lists it.
 	ProviderSignIn bool
+	// Role is an administrator's role now, and Groups every group their
+	// role could be limited to, for the Change role dialog.
+	Role   AdminRoleData
+	Groups []AdminGroupRef
 }
 
 // adminUserDialogSlotID is where the Users page puts the dialog of the
@@ -230,43 +298,46 @@ func adminUserActionFromList(path, list string) string {
 
 func adminUserActionEntries(ctx context.Context, user AdminUserData) []adminUserMenuEntry {
 	var entries []adminUserMenuEntry
-	if path := user.Path(AdminUserActionInvitationRevoke); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionRole); path != "" {
+		entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.role.change"), Icon: icon.ShieldUser})
+	}
+	if path := user.PathFor(ctx, AdminUserActionInvitationRevoke); path != "" {
 		entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.revoke_button"), Icon: icon.MailX})
 	}
-	if path := user.Path(AdminUserActionInvitationRotate); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionInvitationRotate); path != "" {
 		if user.InvitationState == "active" {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.rotate_menu"), Icon: icon.RefreshCw})
 		} else {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.issue"), Icon: icon.MailPlus})
 		}
 	}
-	if path := user.Path(AdminUserActionCredentialReset); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionCredentialReset); path != "" {
 		entries = append(entries, adminUserMenuEntry{Path: path, Label: adminResetText(ctx, user.administrator(), "generate"), Icon: icon.KeyRound})
 	}
-	if path := user.Path(AdminUserActionRequiredChange); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionRequiredChange); path != "" {
 		entries = append(entries, adminUserMenuEntry{
 			Path: path, Label: i18n.T(ctx, "admin.required_change.button"), Icon: icon.RectangleEllipsis,
 			Disabled: user.PasswordChangeRequired,
 		})
 	}
-	if path := user.Path(AdminUserActionMFAPolicy); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionMFAPolicy); path != "" {
 		if user.MFARequired {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.mfa.change_menu"), Icon: icon.ShieldEllipsis})
 		} else {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.mfa.require"), Icon: icon.ShieldCheck})
 		}
 	}
-	if path := user.Path(AdminUserActionSignOut); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionSignOut); path != "" {
 		entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.users.sign_out"), Icon: icon.LogOut})
 	}
-	if path := user.Path(AdminUserActionStatus); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionStatus); path != "" {
 		if user.Status == "disabled" {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.users.enable"), Icon: icon.UserCheck})
 		} else {
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.users.disable"), Icon: icon.UserX})
 		}
 	}
-	if path := user.Path(AdminUserActionDeletion); path != "" {
+	if path := user.PathFor(ctx, AdminUserActionDeletion); path != "" {
 		label := i18n.T(ctx, "admin.delete.button")
 		if user.DeletionPending {
 			label = i18n.T(ctx, "admin.delete.retry")
@@ -342,7 +413,11 @@ func adminUserCredentialResetCopyText(ctx context.Context, data *AdminUserCreden
 	if data == nil {
 		return ""
 	}
-	return adminResetText(ctx, data.Administrator, "copy_text", "username", data.Username, "url", data.RedemptionURL, "token", data.Token, "expires", adminDateTimeZone(ctx, data.ExpiresAt))
+	args := []any{"username", data.Username, "url", data.RedemptionURL, "token", data.Token, "expires", adminDateTimeZone(ctx, data.ExpiresAt)}
+	if data.Administrator || len(data.Ways.Ways) == 0 {
+		return adminResetText(ctx, data.Administrator, "copy_text", args...)
+	}
+	return i18n.N(ctx, "admin.reset.copy_text_ways", len(data.Ways.Ways), append(args, "ways", data.Ways.ways())...)
 }
 
 func adminUserInvitationStateLabel(ctx context.Context, state string) string {
@@ -392,12 +467,12 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 						@AdminUsersBulkDialog(*data.Bulk)
 					}
 				</div>
-				<div class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label={ i18n.T(ctx, "admin.users.summary") }>
+				<div class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label={ i18n.T(ctx, "admin.users.summary") }>
 					@adminStatCard(i18n.T(ctx, "admin.users.stat.active"), data.Active)
 					@adminStatCard(i18n.T(ctx, "admin.users.stat.pending"), data.Pending)
 					@adminStatCard(i18n.T(ctx, "admin.users.stat.disabled"), data.Disabled)
-					@adminStatCard(i18n.T(ctx, "admin.users.stat.admins"), data.Administrators)
 				</div>
+				@AdminUsersBulkJobs(data.BulkJobs)
 				@adminSection(adminSectionProps{ID: "admin-users-heading", Title: i18n.T(ctx, "admin.users.heading"), Aside: adminSectionNote(i18n.T(ctx, "admin.users.heading_detail"))}) {
 					@adminUsersFilters(data.Query, data.Groups)
 					<div id="admin-users-results" data-admin-users-results>
@@ -413,7 +488,7 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 							@adminUsersBulkBar(data)
 						}
 						<div class="overflow-x-auto">
-							<table class="w-full min-w-[70rem] text-left text-sm">
+							<table class="w-full min-w-[80rem] text-left text-sm">
 								<thead class="bg-muted/45 text-xs font-semibold text-muted-foreground">
 									<tr>
 										if len(data.BulkActions) > 0 {
@@ -423,15 +498,15 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 										}
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.user") }</th>
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.status") }</th>
-										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.role") }</th>
 										if data.Grouped {
 											<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.groups") }</th>
 										}
+										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.mail") }</th>
+										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.storage") }</th>
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.mfa") }</th>
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.invitation") }</th>
 										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.last_sign_in") }</th>
 										<th scope="col" class="px-4 py-3 text-right">{ i18n.T(ctx, "admin.col.actions") }</th>
-										<th scope="col" class="px-4 py-3">{ i18n.T(ctx, "admin.col.user_id") }</th>
 									</tr>
 								</thead>
 								<tbody class="divide-y divide-border">
@@ -460,6 +535,13 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 														{ adminValueLabel(ctx, user.Status) }
 													}
 												}
+												if user.CantSignIn {
+													<p class="mt-2">
+														@adminBadge(adminToneDanger, templ.Attributes{"data-admin-user-cant-sign-in": ""}) {
+															{ i18n.T(ctx, "admin.users.cant_sign_in") }
+														}
+													</p>
+												}
 												if user.PasswordChangeRequired {
 													<p class="mt-2">
 														@adminBadge(adminToneWarning) {
@@ -467,30 +549,24 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 														}
 													</p>
 												}
-												if user.PasswordResetRequestedAt != nil {
-													<p class="mt-2">
-														@adminBadge(adminToneWarning) {
-															{ i18n.T(ctx, "admin.users.reset_requested") }
-														}
-													</p>
-													<p class="mt-1 whitespace-nowrap text-xs text-muted-foreground">{ i18n.T(ctx, "admin.users.requested_at", "date", i18n.Dates(ctx).ShortDateTime(user.PasswordResetRequestedAt.Local())) }</p>
-												}
-											</td>
-											<td class="px-4 py-3">
-												@adminBadge(adminUserRoleTone(user.Role)) {
-													{ adminValueLabel(ctx, user.Role) }
-												}
+												@adminUserResetRequested(user)
 											</td>
 											if data.Grouped {
 												<td class="px-4 py-3">
 													@adminUserGroupTags(user.Groups, 3)
 												</td>
 											}
+											<td class="px-4 py-3" data-admin-user-mail>
+												@adminUserMailCell(user.Mail)
+											</td>
+											<td class="whitespace-nowrap px-4 py-3" data-admin-user-storage>
+												@adminUserStorageCell(user.Mail)
+											</td>
 											<td class="px-4 py-3">
 												@adminBadge(adminUserMFATone(user.MFALabel)) {
 													{ adminValueLabel(ctx, user.MFALabel) }
 												}
-												<p class="mt-1 whitespace-nowrap text-xs text-muted-foreground">{ adminValueLabel(ctx, user.MFADetail) }</p>
+												<p class="mt-1 whitespace-nowrap text-xs text-muted-foreground">{ adminUserMFADetail(ctx, user) }</p>
 												if user.MFASetupPending {
 													<p class="mt-2">
 														@adminBadge(adminToneWarning, templ.Attributes{"data-admin-user-mfa-setup-pending": ""}) {
@@ -531,7 +607,6 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 													@adminUserActionsMenu(user, entries)
 												}
 											</td>
-											<td class="px-4 py-3"><code class="break-all font-mono text-xs text-muted-foreground">{ user.ID }</code></td>
 										</tr>
 									}
 								</tbody>
@@ -546,6 +621,72 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 		</div>
 	</div>
 	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
+}
+
+// adminUserResetRequested says, in a person's status, that they asked for
+// a password reset and when, in the Users and Administrators lists alike.
+templ adminUserResetRequested(user AdminUserData) {
+	if user.PasswordResetRequestedAt != nil {
+		<p class="mt-2">
+			@adminBadge(adminToneWarning, templ.Attributes{"data-admin-user-reset-requested": ""}) {
+				{ i18n.T(ctx, "admin.users.reset_requested") }
+			}
+		</p>
+		<p class="mt-1 whitespace-nowrap text-xs text-muted-foreground">{ i18n.T(ctx, "admin.users.requested_at", "date", i18n.Dates(ctx).ShortDateTime(user.PasswordResetRequestedAt.Local())) }</p>
+	}
+}
+
+// adminUserMailCell is someone's mail in the Users list: their mail
+// accounts, with a tag for those failing to sync or refused and for mail
+// that couldn't be sent, and when it was checked on hover.
+templ adminUserMailCell(mail *AdminUserMail) {
+	if mail == nil {
+		<span class="text-xs text-muted-foreground">—</span>
+	} else {
+		if mail.CheckedAt == nil {
+			<span class="whitespace-nowrap text-xs text-muted-foreground">{ i18n.T(ctx, "admin.users.health.not_checked") }</span>
+		} else {
+			@adminPolicyIconAction(adminUserMailChecked(ctx, mail), "") {
+				<span class="whitespace-nowrap text-sm text-foreground tabular-nums">{ i18n.N(ctx, "admin.accounts_count", mail.Accounts, "count", i18n.Number(ctx, mail.Accounts)) }</span>
+			}
+		}
+		if mail.Failing > 0 || mail.Refused > 0 || mail.NotSent > 0 || mail.CheckFailed {
+			<div class="mt-2 flex flex-wrap gap-1.5">
+				if mail.Failing > 0 {
+					@adminBadge(adminToneDanger, templ.Attributes{"data-admin-user-mail-failing": ""}) {
+						{ i18n.N(ctx, "admin.users.health.failing", mail.Failing, "count", i18n.Number(ctx, mail.Failing)) }
+					}
+				}
+				if mail.Refused > 0 {
+					@adminBadge(adminToneDanger, templ.Attributes{"data-admin-user-mail-refused": ""}) {
+						{ i18n.N(ctx, "admin.users.health.refused", mail.Refused, "count", i18n.Number(ctx, mail.Refused)) }
+					}
+				}
+				if mail.NotSent > 0 {
+					@adminBadge(adminToneWarning, templ.Attributes{"data-admin-user-mail-not-sent": ""}) {
+						{ i18n.N(ctx, "admin.users.health.not_sent", mail.NotSent, "count", i18n.Number(ctx, mail.NotSent)) }
+					}
+				}
+				if mail.CheckFailed {
+					@adminBadge(adminToneWarning, templ.Attributes{"data-admin-user-mail-check-failed": ""}) {
+						{ i18n.T(ctx, "admin.users.health.check_failed") }
+					}
+				}
+			</div>
+		}
+	}
+}
+
+// adminUserStorageCell is what someone's mail takes on disk, and when it
+// was measured on hover.
+templ adminUserStorageCell(mail *AdminUserMail) {
+	if mail == nil || mail.StorageAt == nil {
+		<span class="text-xs text-muted-foreground">—</span>
+	} else {
+		@adminPolicyIconAction(adminUserStorageMeasured(ctx, mail), "") {
+			<span class="text-sm text-foreground tabular-nums">{ formatMailboxBytes(ctx, mail.StorageBytes) }</span>
+		}
+	}
 }
 
 // adminUserGroupTags are the groups someone is in, each linking to its
@@ -640,6 +781,8 @@ templ AdminUserActionDialog(d AdminUserDialog, verification ...AdminSecurityVeri
 			@adminUserInvitationRotateDialog(d.User, d.CSRFToken)
 		case AdminUserActionSignOut:
 			@adminUserSignOutDialog(d.User, d.CSRFToken)
+		case AdminUserActionRole:
+			@adminAdministratorRoleDialog(d)
 	}
 	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
 }
@@ -648,18 +791,47 @@ func adminUserMFAPolicyDialogID(user AdminUserData) string {
 	return "admin-user-mfa-policy-" + strings.NewReplacer("/", "-", " ", "-").Replace(user.ID)
 }
 
+// adminMFAPreviewProps describe a two-factor preview: the choices its
+// passkey line shows "alone" and "with the app code" for, which is chosen
+// now, and a policy that always takes the app code whatever is chosen.
+type adminMFAPreviewProps struct {
+	Title          string
+	AloneWhen      string
+	CodeWhen       string
+	PasskeyCounts  bool
+	ProviderSignIn bool
+	// ShownFor are the choices the preview shows for, space-separated;
+	// empty shows it always. Hidden is whether it's hidden now.
+	ShownFor   string
+	Hidden     bool
+	PolicyName string
+	PolicyCode bool
+}
+
 // adminMFAPreview shows what each way of signing in will need under the
 // chosen second step. admin.js swaps the passkey line when the choice changes.
-templ adminMFAPreview(passkeyCounts, providerSignIn bool) {
-	<div class="mx-1 mb-2 rounded-md border border-border bg-muted/40 px-3 py-2.5 text-sm" data-admin-mfa-preview>
-		<p class="mb-1.5 text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "admin.mfa.preview_title") }</p>
+templ adminMFAPreview(p adminMFAPreviewProps) {
+	// A policy that always takes the app code decides the passkey line,
+	// whichever is chosen here.
+	{{ policyCode := p.PolicyCode }}
+	{{ passkeyCounts, providerSignIn := p.PasskeyCounts, p.ProviderSignIn }}
+	{{ previewAttributes := templ.Attributes{} }}
+	if p.ShownFor != "" {
+		{{ previewAttributes["data-admin-mfa-for"] = p.ShownFor }}
+	}
+	<div class="mx-1 mb-2 rounded-md border border-border bg-muted/40 px-3 py-2.5 text-sm" data-admin-mfa-preview hidden?={ p.Hidden } { previewAttributes... }>
+		<p class="mb-1.5 text-xs font-medium text-muted-foreground">{ p.Title }</p>
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
 			<dt class="text-muted-foreground">{ i18n.T(ctx, "admin.mfa.preview_password") }</dt>
 			<dd class="text-foreground">{ i18n.T(ctx, "admin.mfa.preview_password_result") }</dd>
 			<dt class="text-muted-foreground">{ i18n.T(ctx, "admin.mfa.preview_passkey") }</dt>
 			<dd class="text-foreground">
-				<span data-admin-mfa-when="true" hidden?={ !passkeyCounts }>{ i18n.T(ctx, "admin.mfa.preview_passkey_alone") }</span>
-				<span data-admin-mfa-when="false" hidden?={ passkeyCounts }>{ i18n.T(ctx, "admin.mfa.preview_passkey_code") }</span>
+				if policyCode {
+					<span data-admin-mfa-policy-code>{ i18n.T(ctx, "admin.mfa.preview_passkey_code") }</span>
+				} else {
+					<span data-admin-mfa-when={ p.AloneWhen } hidden?={ !passkeyCounts }>{ i18n.T(ctx, "admin.mfa.preview_passkey_alone") }</span>
+					<span data-admin-mfa-when={ p.CodeWhen } hidden?={ passkeyCounts }>{ i18n.T(ctx, "admin.mfa.preview_passkey_code") }</span>
+				}
 			</dd>
 			if providerSignIn {
 				<dt class="text-muted-foreground">{ i18n.T(ctx, "admin.mfa.preview_provider") }</dt>
@@ -667,6 +839,9 @@ templ adminMFAPreview(passkeyCounts, providerSignIn bool) {
 			}
 		</dl>
 		<p class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.mfa.preview_note") }</p>
+		if policyCode {
+			<p class="mt-2 text-xs text-amber-800 dark:text-amber-200" data-admin-mfa-policy-note>{ i18n.T(ctx, "admin.mfa.preview_policy_code", "policy", p.PolicyName) }</p>
+		}
 	</div>
 }
 
@@ -712,7 +887,11 @@ templ adminUserMFAPolicyDialog(user AdminUserData, csrfToken string, providerSig
 						</span>
 					</label>
 				</fieldset>
-				@adminMFAPreview(passkeyCounts, providerSignIn)
+				@adminMFAPreview(adminMFAPreviewProps{
+					Title: i18n.T(ctx, "admin.mfa.preview_title"), AloneWhen: "true", CodeWhen: "false",
+					PasskeyCounts: passkeyCounts, ProviderSignIn: providerSignIn,
+					PolicyName: user.MFAPolicyName, PolicyCode: user.MFAPolicyName != "" && !user.MFAPolicyPasskey,
+				})
 				@dialog.Footer() {
 					@dialog.Close() {
 						@button.Button(button.Props{Variant: button.VariantOutline}) {
@@ -990,6 +1169,9 @@ templ adminUserCredentialResetDialog(user AdminUserData, csrfToken string) {
 					{ adminResetText(ctx, user.administrator(), "detail") }
 				}
 			}
+			if line := adminResetWaysText(ctx, user.Reset); line != "" && !user.administrator() {
+				<p class="text-sm text-muted-foreground" data-admin-reset-ways>{ line }</p>
+			}
 			<form method="post" action={ user.CredentialResetPath } data-step-up>
 				<input type="hidden" name="_csrf" value={ csrfToken }/>
 				if user.ListPath != "" {
@@ -1001,8 +1183,10 @@ templ adminUserCredentialResetDialog(user AdminUserData, csrfToken string) {
 							{ i18n.T(ctx, "common.cancel") }
 						}
 					}
-					@button.Button(button.Props{Type: button.TypeSubmit}) {
-						{ adminResetText(ctx, user.administrator(), "submit") }
+					if user.administrator() || !user.Reset.None {
+						@button.Button(button.Props{Type: button.TypeSubmit}) {
+							{ adminResetText(ctx, user.administrator(), "submit") }
+						}
 					}
 				}
 			</form>
@@ -1041,104 +1225,149 @@ templ adminUserRequiredChangeDialog(user AdminUserData, csrfToken string) {
 	}
 }
 
-templ AdminUserInvitationDialog(data AdminUsersData) {
-	@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-dialog", Open: !data.StepUpRequired && adminUserInvitationFormOpen(data.InvitationForm)}) {
-		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-xl max-h-[calc(100vh-2rem)]"}) {
-			@dialog.Header() {
-				@dialog.Title() {
-					{ i18n.T(ctx, "admin.invite.title") }
-				}
-				@dialog.Description() {
-					{ i18n.T(ctx, "admin.invite.description") }
+// adminUserInvitationGroupField picks which of the administrator's groups
+// the person joins; with one group, it's already picked.
+templ adminUserInvitationGroupField(form AdminUserInvitationFormData) {
+	{{ fieldError := adminUserInvitationFieldError(form, "group") }}
+	<div class="space-y-1.5" data-admin-invitation-group>
+		<label for="admin-invitation-group" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.group") }</label>
+		@selectbox.SelectBox() {
+			@selectbox.Trigger(selectbox.TriggerProps{ID: "admin-invitation-group", Name: "group", Class: "h-10 bg-background", DisableClear: true, Required: true, HasError: fieldError != "", DescribedBy: "admin-invitation-group-help"}) {
+				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.invite.group_choose")})
+			}
+			@selectbox.Content(selectbox.ContentProps{Class: "mobile-sheet"}) {
+				for _, group := range form.Groups {
+					@selectbox.Item(selectbox.ItemProps{Value: group.ID, Selected: group.ID == form.Group || len(form.Groups) == 1}) {
+						{ group.Name }
+					}
 				}
 			}
-			<form method="post" action="/admin/users/invitations" class="space-y-4" data-step-up>
-				if data.InvitationCSRFToken != "" {
-					<input type="hidden" name="_csrf" value={ data.InvitationCSRFToken }/>
-				}
-				<div class="space-y-1.5">
-					<label for="admin-invitation-name" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "compose.from.display_name") }</label>
-					<input
-						id="admin-invitation-name"
-						name="name"
-						type="text"
-						value={ data.InvitationForm.Name }
-						maxlength="100"
-						required
-						autocomplete="off"
-						if adminUserInvitationFieldError(data.InvitationForm, "name") != "" {
-							aria-invalid="true"
-							aria-describedby="admin-invitation-name-error"
-						}
-						class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-[invalid=true]:border-destructive"
-					/>
-					if fieldError := adminUserInvitationFieldError(data.InvitationForm, "name"); fieldError != "" {
-						<p id="admin-invitation-name-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
-					}
-				</div>
-				<div class="space-y-1.5">
-					<div class="space-y-1.5">
-						<label for="admin-invitation-username" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.username") }</label>
-						<input
-							id="admin-invitation-username"
-							name="username"
-							type="text"
-							value={ data.InvitationForm.Username }
-							minlength="3"
-							maxlength="32"
-							required
-							autocomplete="off"
-							autocapitalize="none"
-							spellcheck="false"
-							if adminUserInvitationFieldError(data.InvitationForm, "username") != "" {
-								aria-invalid="true"
-								aria-describedby="admin-invitation-username-help admin-invitation-username-error"
-							} else {
-								aria-describedby="admin-invitation-username-help"
-							}
-							class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-[invalid=true]:border-destructive"
-						/>
-						<p id="admin-invitation-username-help" class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.invite.username_help") }</p>
-						if fieldError := adminUserInvitationFieldError(data.InvitationForm, "username"); fieldError != "" {
-							<p id="admin-invitation-username-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
-						}
-					</div>
-				</div>
-				<fieldset class="space-y-2" data-admin-invitation-role>
-					<legend class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.role") }</legend>
-					@adminInvitationRole("user", i18n.T(ctx, "admin.invite.role_user"), i18n.T(ctx, "admin.invite.role_user_detail"), !data.InvitationForm.Administrator)
-					@adminInvitationRole("administrator", i18n.T(ctx, "admin.invite.role_administrator"), i18n.T(ctx, "admin.invite.role_administrator_detail"), data.InvitationForm.Administrator)
-				</fieldset>
-				<div class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-					{ i18n.T(ctx, "admin.invite.note") }
-				</div>
-				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: "admin-user-invitation-dialog"}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
-					}
-					@button.Button(button.Props{Type: button.TypeSubmit, Disabled: data.InvitationCSRFToken == ""}) {
-						@icon.UserPlus(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "admin.invite.create") }
-					}
-				}
-			</form>
 		}
-	}
+		<p id="admin-invitation-group-help" class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.invite.group_help") }</p>
+		if fieldError != "" {
+			<p id="admin-invitation-group-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
+		}
+	</div>
 }
 
-// adminInvitationRole is one of what someone can be invited as.
-templ adminInvitationRole(value, label, detail string, checked bool) {
-	<label class="flex items-start gap-2.5 text-sm text-foreground">
-		<span class="mt-0.5 flex shrink-0">
-			@radio.Radio(radio.Props{Name: "role", Value: value, Checked: checked})
-		</span>
-		<span>
-			<span class="font-medium">{ label }</span>
-			<span class="mt-0.5 block text-xs text-muted-foreground">{ detail }</span>
-		</span>
-	</label>
+// adminCanInvite reports whether the administrator's role may invite an
+// administrator, or a mail user: one limited to some groups needs a group
+// to invite them into.
+func adminCanInvite(ctx context.Context, form AdminUserInvitationFormData) bool {
+	if form.Administrator {
+		return AdminCan(ctx, authz.AdminsManage)
+	}
+	return AdminCan(ctx, authz.UsersInvite) && (!AdminScopedToGroups(ctx) || len(form.Groups) > 0)
+}
+
+templ AdminUserInvitationDialog(data AdminUsersData) {
+	// Only roles that may invite get the dialog: administrators are invited
+	// with admins.manage, mail users with users.invite.
+	if adminCanInvite(ctx, data.InvitationForm) {
+		@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-dialog", Open: !data.StepUpRequired && adminUserInvitationFormOpen(data.InvitationForm)}) {
+			@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-xl"}) {
+				@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
+					// Each page invites its own: the Users page mail users, the
+					// Administrators page administrators.
+					if data.InvitationForm.Administrator {
+						@dialog.Title() {
+							{ i18n.T(ctx, "admin.invite.title_administrator") }
+						}
+						@dialog.Description() {
+							{ i18n.T(ctx, "admin.invite.description_administrator") }
+						}
+					} else {
+						@dialog.Title() {
+							{ i18n.T(ctx, "admin.invite.title") }
+						}
+						@dialog.Description() {
+							{ i18n.T(ctx, "admin.invite.description") }
+						}
+					}
+				}
+				<form method="post" action="/admin/users/invitations" class={ dataDialogFormClass } data-step-up>
+					if data.InvitationCSRFToken != "" {
+						<input type="hidden" name="_csrf" value={ data.InvitationCSRFToken }/>
+					}
+					@dataDialogScroll("space-y-4 pb-4") {
+						<div class="space-y-1.5">
+							<label for="admin-invitation-name" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "compose.from.display_name") }</label>
+							<input
+								id="admin-invitation-name"
+								name="name"
+								type="text"
+								value={ data.InvitationForm.Name }
+								maxlength="100"
+								required
+								autocomplete="off"
+								if adminUserInvitationFieldError(data.InvitationForm, "name") != "" {
+									aria-invalid="true"
+									aria-describedby="admin-invitation-name-error"
+								}
+								class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-[invalid=true]:border-destructive"
+							/>
+							if fieldError := adminUserInvitationFieldError(data.InvitationForm, "name"); fieldError != "" {
+								<p id="admin-invitation-name-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
+							}
+						</div>
+						<div class="space-y-1.5">
+							<div class="space-y-1.5">
+								<label for="admin-invitation-username" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.username") }</label>
+								<input
+									id="admin-invitation-username"
+									name="username"
+									type="text"
+									value={ data.InvitationForm.Username }
+									minlength="3"
+									maxlength="32"
+									required
+									autocomplete="off"
+									autocapitalize="none"
+									spellcheck="false"
+									if adminUserInvitationFieldError(data.InvitationForm, "username") != "" {
+										aria-invalid="true"
+										aria-describedby="admin-invitation-username-help admin-invitation-username-error"
+									} else {
+										aria-describedby="admin-invitation-username-help"
+									}
+									class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 aria-[invalid=true]:border-destructive"
+								/>
+								<p id="admin-invitation-username-help" class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.invite.username_help") }</p>
+								if fieldError := adminUserInvitationFieldError(data.InvitationForm, "username"); fieldError != "" {
+									<p id="admin-invitation-username-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
+								}
+							</div>
+						</div>
+						if !data.InvitationForm.Administrator && len(data.InvitationForm.Groups) > 0 {
+							@adminUserInvitationGroupField(data.InvitationForm)
+						}
+						if data.InvitationForm.Administrator {
+							<input type="hidden" name="role" value="administrator" data-admin-invitation-role/>
+						} else {
+							<input type="hidden" name="role" value="user" data-admin-invitation-role/>
+						}
+						if data.InvitationForm.Administrator {
+							@adminRoleFields(adminRoleFieldsProps{ID: "admin-invitation-role", Chosen: data.InvitationForm.AdminRole, Groups: data.InvitationForm.AllGroups})
+						}
+						<div class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+							{ i18n.T(ctx, "admin.invite.note") }
+						</div>
+					}
+					@dataDialogFooter() {
+						@dialog.Close(dialog.CloseProps{For: "admin-user-invitation-dialog"}) {
+							@button.Button(button.Props{Variant: button.VariantOutline}) {
+								{ i18n.T(ctx, "common.cancel") }
+							}
+						}
+						@button.Button(button.Props{Type: button.TypeSubmit, Disabled: data.InvitationCSRFToken == ""}) {
+							@icon.UserPlus(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "admin.invite.create") }
+						}
+					}
+				</form>
+			}
+		}
+	}
 }
 
 templ AdminUserInvitationResultDialog(data *AdminUserInvitationData) {
@@ -1242,10 +1471,12 @@ templ AdminUserCredentialResetResultDialog(data *AdminUserCredentialResetData) {
 
 // adminUsersHeaderActions invites someone, beside how many people there are.
 templ adminUsersHeaderActions(data AdminUsersData) {
-	@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
-		@button.Button() {
-			@icon.UserPlus(icon.Props{Class: "size-4"})
-			{ i18n.T(ctx, "admin.users.invite") }
+	if adminCanInvite(ctx, data.InvitationForm) {
+		@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
+			@button.Button() {
+				@icon.UserPlus(icon.Props{Class: "size-4"})
+				{ i18n.T(ctx, "admin.users.invite") }
+			}
 		}
 	}
 	@adminBadge(adminToneNeutral) {
@@ -1376,4 +1607,38 @@ templ adminUsersPaging(data AdminUsersData) {
 			}
 		}
 	</div>
+}
+
+// adminUserMFADetail says why two-factor sign-in is, or isn't, required of
+// someone, naming the policy when one requires it.
+func adminUserMFADetail(ctx context.Context, user AdminUserData) string {
+	if key := adminUserMFAPolicyKey(user); key != "" {
+		return i18n.T(ctx, key, "policy", user.MFAPolicyName)
+	}
+	return adminValueLabel(ctx, user.MFADetail)
+}
+
+// adminUserMFAPolicyKey is the words naming the policy that requires
+// two-factor sign-in, when one is why.
+func adminUserMFAPolicyKey(user AdminUserData) string {
+	switch {
+	case user.MFAPolicyName == "":
+		return ""
+	case user.MFADetail == "assigned_policy":
+		return "admin.value.assigned_policy_named"
+	case user.MFADetail == "assigned_policy_passkey":
+		return "admin.value.assigned_policy_passkey_named"
+	}
+	return ""
+}
+
+// adminUserMFADetailLinked is adminUserMFADetail with the policy's name
+// leading to it.
+templ adminUserMFADetailLinked(user AdminUserData) {
+	if key := adminUserMFAPolicyKey(user); key != "" {
+		{{ before, after, _ := strings.Cut(i18n.T(ctx, key, "policy", "\x00"), "\x00") }}
+		{ before }<a href={ templ.SafeURL(AdminPolicyPath(user.MFAPolicyID, "")) } class="font-medium text-primary underline-offset-4 hover:underline" data-admin-user-mfa-policy>{ user.MFAPolicyName }</a>{ after }
+	} else {
+		{ adminValueLabel(ctx, user.MFADetail) }
+	}
 }

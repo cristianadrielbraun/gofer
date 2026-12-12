@@ -50,14 +50,14 @@ Runtime data is stored in `data/` by default. Protect the data directory, config
 
 ## outlook change notifications
 
-Outlook accounts are checked for new mail on a schedule, and more often while Gofer is open. If your installation is reachable from the internet over HTTPS, Microsoft can instead tell Gofer about changes in any folder as they happen. Set `GOFER_OUTLOOK_WEBHOOKS=true` and Gofer subscribes each Outlook account that receives mail, renews the subscriptions in the background, and syncs an account when Microsoft reports a change. This needs:
+Outlook accounts watch the folders you put under **IMAP IDLE** in **Settings → Sync and unified folders & tags** on Microsoft's IMAP server with IDLE, and get their new mail as it arrives. The other folders, calendars and contacts are checked on a schedule, and more often while Gofer is open. Accounts connected before Gofer asked for IMAP access have to be reconnected once, from their ⋮ menu, before their folders can be watched. If your installation is reachable from the internet over HTTPS, Microsoft can instead tell Gofer about changes in any folder as they happen. Set `GOFER_OUTLOOK_WEBHOOKS=true` and Gofer subscribes each Outlook account that receives mail, renews the subscriptions in the background, and syncs an account when Microsoft reports a change. This needs:
 
 - Personal or managed authentication.
-- A `GOFER_BASE_URL` on a public host name or address, served over HTTPS with a certificate Microsoft trusts. Self-signed certificates and private addresses don't work.
+- A `GOFER_BASE_URL` on a public host name or address, served over HTTPS with a certificate Microsoft trusts. Self-signed certificates and private addresses don't work. If Gofer itself should stay on your network, leave `GOFER_BASE_URL` as it is and set `GOFER_OUTLOOK_WEBHOOK_URL` to a public HTTPS address that your proxy or tunnel sends to Gofer's `/webhooks/outlook`, such as `https://hooks.example.com/webhooks/outlook`. Without a path, `/webhooks/outlook` is added. Gofer accepts that host name only for the webhook, so it doesn't open the rest of Gofer to the internet. After you change it, Gofer subscribes at the new address when it restarts, and the old subscriptions run out within a few days.
 - `/webhooks/outlook` reachable from the internet without signing in. If your reverse proxy adds its own login or an IP allowlist, exempt this path. Gofer only accepts notifications signed for one of its own subscriptions.
 - `GOFER_OUTLOOK_WEBHOOKS_SKIP_ALLOWED_CIDRS=true` if you set `GOFER_ALLOWED_CIDRS`, so Microsoft's servers can reach that path. Gofer logs a warning at startup when it's missing.
 
-To check the path from outside your network, run `curl -X POST 'https://your-host/webhooks/outlook?validationToken=hello'`; it should print `hello`. Gofer logs `outlook webhook account=…: subscribed until …` when a subscription is made. If Microsoft can't reach Gofer, subscribing fails, Gofer tries again later, and the scheduled checks keep working meanwhile.
+To check the path from outside your network, run `curl -X POST 'https://your-host/webhooks/outlook?validationToken=hello'`, with your `GOFER_OUTLOOK_WEBHOOK_URL` if you set one; it should print `hello`. Gofer logs `outlook webhook account=…: subscribed until …` when a subscription is made. If Microsoft can't reach Gofer, subscribing fails, Gofer tries again later, and the scheduled checks keep working meanwhile.
 
 ## docker
 

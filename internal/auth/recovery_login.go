@@ -172,7 +172,8 @@ func (m *Manager) StartRecoveryCodeRepair(ctx context.Context, options RecoveryC
 		if err != nil {
 			return ErrRecoveryCodeLoginChallengeInvalid
 		}
-		if userID != preflight.UserID || authVersion != primary.AuthVersion || !policy.RequiresMFA {
+		if userID != preflight.UserID || authVersion != primary.AuthVersion || !policy.RequiresMFA ||
+			!policy.allowsSignInMethod(primary.PrimaryMethod) {
 			return ErrRecoveryCodeLoginChallengeInvalid
 		}
 
@@ -666,10 +667,9 @@ func (m *Manager) CompleteRecoveryRepair(ctx context.Context, options CompleteRe
 			return fmt.Errorf("terminate parallel recovery login challenges: %w", err)
 		}
 
-		idleExpiresAt := now.Add(sessionIdleLifetime)
-		absoluteExpiresAt := now.Add(sessionAbsoluteLifetime)
-		if idleExpiresAt.After(absoluteExpiresAt) {
-			idleExpiresAt = absoluteExpiresAt
+		idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, tx, currentChallenge.UserID, now)
+		if err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO sessions (

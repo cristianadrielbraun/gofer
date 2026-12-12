@@ -72,15 +72,40 @@ func (h *Handler) handleAdminContacts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_webmail_accounts"), http.StatusInternalServerError)
 		return
 	}
-	contactStatus, err := h.contactAdminStatus(ctx, scope)
+	var data views.AdminContactsData
+	if h.ownedMailbox != nil && scope.SelectedUserID == "" {
+		data, err = h.adminContactsEveryone(ctx, scope)
+	} else {
+		data.Status, err = h.contactAdminStatus(ctx, scope)
+	}
 	if err != nil {
+		log.Printf("admin contacts: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_get_contact_admin_status"), http.StatusInternalServerError)
 		return
 	}
 	h.renderAdminPage(w, r, http.StatusOK, views.AdminShellPage{
-		Section: views.AdminSectionContacts, Scope: contactStatus.Scope,
-		Content: views.AdminContactsPage(contactStatus),
+		Section: views.AdminSectionContacts, Scope: data.Status.Scope,
+		Content: views.AdminContactsPage(data),
 	})
+}
+
+// adminContactsEveryone is the Contacts page for everyone when each person
+// has their own store: whose contacts don't sync comes from the health
+// snapshots and the backfill's state from memory, so no person's store is
+// opened. Choosing a person reads theirs.
+func (h *Handler) adminContactsEveryone(ctx context.Context, scope models.AdminWebmailScope) (views.AdminContactsData, error) {
+	summary, err := h.db.SummarizeUserHealth(ctx)
+	if err != nil {
+		return views.AdminContactsData{}, err
+	}
+	people, total, err := h.db.ListUserHealthPeople(ctx, storage.UserHealthNeedContacts, views.AdminDiagnosticsPeopleLimit)
+	if err != nil {
+		return views.AdminContactsData{}, err
+	}
+	data := views.AdminContactsData{Everyone: &views.AdminDiagnosticsEveryone{Summary: summary, People: people, More: total - len(people)}}
+	data.Status.Scope = scope
+	data.Status.Backfill = h.ownedMailbox.getContactBackfillState()
+	return data, nil
 }
 
 func (h *Handler) handleAdminLabels(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +119,12 @@ func (h *Handler) handleAdminLabels(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_webmail_accounts"), http.StatusInternalServerError)
 		return
 	}
-	labelStatus, err := h.labelAdminStatus(ctx, scope)
+	// Labels are read from one person's data at a time; until someone is
+	// chosen the page only asks for a person.
+	labelStatus := models.LabelAdminStatus{Scope: scope}
+	if !views.AdminLabelsNeedPerson(scope) {
+		labelStatus, err = h.labelAdminStatus(ctx, scope)
+	}
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_get_label_admin_status"), http.StatusInternalServerError)
 		return
@@ -107,6 +137,12 @@ func (h *Handler) handleAdminLabels(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleAdminSecurity(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	// Server exceptions are policy settings now, on the Default policy's
+	// Security tab.
+	if r.URL.Query().Get("tab") == "exceptions" {
+		http.Redirect(w, r, views.AdminDefaultPolicyTabPath(views.AdminPolicyTabSecurity), http.StatusFound)
+		return
+	}
 	stepUpRequired := false
 	verification := views.AdminSecurityVerificationData{}
 	if h.auth != nil && h.auth.Config().Enabled {
@@ -130,48 +166,17 @@ func (h *Handler) handleAdminSecurity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	exceptions, err := h.mailSecurityExceptions(ctx)
-	if err != nil {
-		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_mail_security_exceptions"), http.StatusInternalServerError)
-		return
-	}
 	data := models.MailSecurityAdminData{
 		ActionBase:       "/admin/security",
-		Exceptions:       exceptions,
 		StepUpRequired:   stepUpRequired,
 		VerifiesOnSubmit: true,
 		CSRFTokens:       map[string]string{},
-	}
-	for _, action := range []string{
-		"/admin/security/http-discovery",
-		"/admin/security/plaintext",
-		"/admin/security/private-target",
-	} {
-		data.CSRFTokens[action] = auth.CSRFToken(ctx, http.MethodPost, action)
-	}
-	for _, item := range exceptions {
-		action := "/admin/security/exceptions/" + item.ID + "/delete"
-		data.CSRFTokens[action] = auth.CSRFToken(ctx, http.MethodPost, action)
+		ReadOnly:         !views.AdminCan(ctx, authz.SecurityChange),
 	}
 	if err := h.addOutboundProxyData(ctx, &data, "/admin/security"); err != nil {
 		log.Printf("admin mail security: load proxies: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_mail_security_exceptions"), http.StatusInternalServerError)
 		return
-	}
-	if data.Allowlist, err = h.mailAllowlistAdminData(ctx, data.CSRFTokens); err != nil {
-		log.Printf("admin mail security: load allowed mail lists: %v", err)
-		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_the_allowed_mail_lists"), http.StatusInternalServerError)
-		return
-	}
-	if data.Allowlist != nil {
-		data.Tab = "allowlist"
-		switch r.URL.Query().Get("tab") {
-		case "exceptions", "proxies":
-			data.Tab = r.URL.Query().Get("tab")
-		}
-		if err := h.markExceptionsOutsideAllowlist(ctx, data.Exceptions); err != nil {
-			log.Printf("admin mail security: compare exceptions with allowed servers: %v", err)
-		}
 	}
 	h.renderAdminPage(w, r, http.StatusOK, views.AdminShellPage{
 		Section: views.AdminSectionMailSecurity,
@@ -179,217 +184,104 @@ func (h *Handler) handleAdminSecurity(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// The owner of personal and open mode changes the server exceptions in
+// Settings, Security, which writes the Default policy: there are no
+// administrators, and no other policies to choose from. In managed mode
+// they're changed on the Policies pages.
+
 func (h *Handler) handleAddHTTPDiscoveryException(w http.ResponseWriter, r *http.Request) {
-	if h.ownedMailbox != nil {
-		ctx, cancel := h.ownedAdminDiagnosticContext(r.Context())
-		defer cancel()
-		r = r.WithContext(ctx)
-	}
-	if !h.requireRecentAdminSecurityStepUp(w, r) {
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.form_invalid"))
-		return
-	}
-	if r.FormValue("acknowledge") != "yes" {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.exception.confirm_risk"))
-		return
-	}
-	domain := normalizeDiscoveryExceptionDomain(r.FormValue("domain"))
-	if !validDiscoveryExceptionDomain(domain) {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.exception.domain_invalid"))
-		return
-	}
-	user := h.userID(r.Context())
-	if err := h.validateMailSecurityAdministrator(r.Context()); err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.access_lost"))
-		return
-	}
-	recorded := h.withAdminAudit(r.Context(), exceptionAuditEvent("security.exception_added", "", string(models.MailSecurityExceptionHTTPDiscovery), "", domain, 0))
-	if err := h.db.AddHTTPDiscoveryException(recorded, domain, user); err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.exception.http_failed"))
-		return
-	}
-	h.redirectAdminSecurity(w, r, i18n.T(r.Context(), "auth.admin.exception.http_added", "domain", domain), "")
+	h.addServerException(w, r, models.MailSecurityExceptionHTTPDiscovery)
 }
 
 func (h *Handler) handleAddPlaintextTransportException(w http.ResponseWriter, r *http.Request) {
-	if h.ownedMailbox != nil {
-		ctx, cancel := h.ownedAdminDiagnosticContext(r.Context())
-		defer cancel()
-		r = r.WithContext(ctx)
-	}
-	if !h.requireRecentAdminSecurityStepUp(w, r) {
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.form_invalid"))
-		return
-	}
-	if r.FormValue("acknowledge") != "yes" {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.exception.confirm_risk"))
-		return
-	}
-	protocol := strings.ToLower(strings.TrimSpace(r.FormValue("protocol")))
-	host := normalizePlaintextExceptionHost(r.FormValue("host"))
-	port, err := strconv.Atoi(strings.TrimSpace(r.FormValue("port")))
-	if (protocol != "http" && protocol != "imap" && protocol != "smtp") || !validPlaintextExceptionHost(host) || err != nil || port < 1 || port > 65535 {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.exception.plaintext_invalid"))
-		return
-	}
-	if err := h.validateMailSecurityAdministrator(r.Context()); err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.access_lost"))
-		return
-	}
-	recorded := h.withAdminAudit(r.Context(), exceptionAuditEvent("security.exception_added", "", string(models.MailSecurityExceptionPlaintextTransport), protocol, host, port))
-	if err := h.db.AddPlaintextTransportException(recorded, protocol, host, port, h.userID(r.Context())); err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.exception.plaintext_failed"))
-		return
-	}
-	h.restartAccountsUsingException(r.Context(), models.MailSecurityExceptionPlaintextTransport, protocol, host, port)
-	h.redirectAdminSecurity(w, r, i18n.T(r.Context(), "auth.admin.exception.plaintext_added", "protocol", strings.ToUpper(protocol), "target", host+":"+strconv.Itoa(port)), "")
+	h.addServerException(w, r, models.MailSecurityExceptionPlaintextTransport)
 }
 
 func (h *Handler) handleAddPrivateTargetException(w http.ResponseWriter, r *http.Request) {
-	if h.ownedMailbox != nil {
-		ctx, cancel := h.ownedAdminDiagnosticContext(r.Context())
-		defer cancel()
-		r = r.WithContext(ctx)
-	}
+	h.addServerException(w, r, models.MailSecurityExceptionPrivateTarget)
+}
+
+// addServerException adds the domain, or the protocol, host and port, the
+// form sent to the Default policy's exceptions of kind, once the owner
+// confirmed the risk.
+func (h *Handler) addServerException(w http.ResponseWriter, r *http.Request, kind string) {
+	ctx := r.Context()
 	if !h.requireRecentAdminSecurityStepUp(w, r) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.form_invalid"))
+		h.redirectAdminSecurity(w, r, "", i18n.T(ctx, "auth.admin.form_invalid"))
 		return
 	}
 	if r.FormValue("acknowledge") != "yes" {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.exception.confirm_risk"))
+		h.redirectAdminSecurity(w, r, "", i18n.T(ctx, "auth.admin.exception.confirm_risk"))
 		return
 	}
-	protocol := strings.ToLower(strings.TrimSpace(r.FormValue("protocol")))
-	host := normalizePrivateTargetHost(r.FormValue("host"))
-	port, err := strconv.Atoi(strings.TrimSpace(r.FormValue("port")))
-	if (protocol != "http" && protocol != "https" && protocol != "imap" && protocol != "smtp" && protocol != "proxy") || !validPrivateTargetHost(host) || err != nil || port < 1 || port > 65535 {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.exception.private_invalid"))
-		return
+	// The messages for an entry that isn't one, and for one not saved.
+	messages := map[string][2]string{
+		models.MailSecurityExceptionHTTPDiscovery:      {"auth.admin.exception.domain_invalid", "auth.admin.exception.http_failed"},
+		models.MailSecurityExceptionPlaintextTransport: {"auth.admin.exception.plaintext_invalid", "auth.admin.exception.plaintext_failed"},
+		models.MailSecurityExceptionPrivateTarget:      {"auth.admin.exception.private_invalid", "auth.admin.exception.private_failed"},
+	}[kind]
+	invalid, failed := messages[0], messages[1]
+	entry := r.FormValue("domain")
+	if kind != models.MailSecurityExceptionHTTPDiscovery {
+		port, err := strconv.Atoi(strings.TrimSpace(r.FormValue("port")))
+		if err != nil {
+			h.redirectAdminSecurity(w, r, "", i18n.T(ctx, invalid))
+			return
+		}
+		entry = storage.ServerExceptionEntry(r.FormValue("protocol"), r.FormValue("host"), port)
 	}
-	if err := h.validateMailSecurityAdministrator(r.Context()); err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.access_lost"))
-		return
-	}
-	recorded := h.withAdminAudit(r.Context(), exceptionAuditEvent("security.exception_added", "", string(models.MailSecurityExceptionPrivateTarget), protocol, host, port))
-	if err := h.db.AddPrivateTargetException(recorded, protocol, host, port, h.userID(r.Context())); err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.exception.private_failed"))
-		return
-	}
-	if protocol == "proxy" {
-		// People's own proxies at this address may now be used.
-		h.reconnectAllAccounts(r.Context())
-	} else {
-		h.restartAccountsUsingException(r.Context(), models.MailSecurityExceptionPrivateTarget, protocol, host, port)
-	}
-	h.redirectAdminSecurity(w, r, i18n.T(r.Context(), "auth.admin.exception.private_added", "protocol", strings.ToUpper(protocol), "target", host+":"+strconv.Itoa(port)), "")
-}
-
-// restartAccountsUsingException reconnects the accounts an exception just
-// approved, so they don't wait for their next retry.
-func (h *Handler) restartAccountsUsingException(ctx context.Context, kind, protocol, host string, port int) {
-	if h.syncer == nil && h.ownedMailbox == nil {
-		return
-	}
-	items, err := h.mailSecurityExceptions(ctx)
+	entry, err := storage.NormalizeServerException(kind, entry)
 	if err != nil {
-		log.Printf("mail security: list accounts after adding %s %s:%d: %v", protocol, host, port, err)
+		h.redirectAdminSecurity(w, r, "", i18n.T(ctx, invalid))
 		return
 	}
-	for _, item := range items {
-		if item.Kind != kind || item.Protocol != protocol || item.Host != host || item.Port != port {
-			continue
-		}
-		for _, account := range item.Accounts {
-			if h.ownedMailbox != nil {
-				if h.ownedMailbox.userIMAP != nil {
-					if err := h.ownedMailbox.userIMAP.RestartAccount(ctx, account.ID); err != nil {
-						log.Printf("mail security: restart owned account %s: %v", account.ID, err)
-					}
-				}
-				continue
-			}
-			h.closeBodyClient(account.ID)
-			h.syncer.RestartAccount(account.ID)
-		}
+	item := serverExceptionItem(kind, entry)
+	recorded := h.withAdminAudit(ctx, exceptionAuditEvent("security.exception_added", "", kind, item.Protocol, item.Host, item.Port))
+	if err := h.mailAllowlistDB().AddServerException(recorded, kind, entry, h.userID(ctx)); err != nil {
+		log.Printf("mail security: add %s %s: %v", kind, entry, err)
+		h.redirectAdminSecurity(w, r, "", i18n.T(ctx, failed))
 		return
+	}
+	h.restartAccountsUsingServerException(ctx, kind, entry)
+	switch kind {
+	case models.MailSecurityExceptionHTTPDiscovery:
+		h.redirectAdminSecurity(w, r, i18n.T(ctx, "auth.admin.exception.http_added", "domain", entry), "")
+	case models.MailSecurityExceptionPlaintextTransport:
+		h.redirectAdminSecurity(w, r, i18n.T(ctx, "auth.admin.exception.plaintext_added", "protocol", strings.ToUpper(item.Protocol), "target", item.Host+":"+strconv.Itoa(item.Port)), "")
+	default:
+		h.redirectAdminSecurity(w, r, i18n.T(ctx, "auth.admin.exception.private_added", "protocol", strings.ToUpper(item.Protocol), "target", item.Host+":"+strconv.Itoa(item.Port)), "")
 	}
 }
 
-func (h *Handler) handleDeleteMailSecurityException(w http.ResponseWriter, r *http.Request) {
-	if h.ownedMailbox != nil {
-		ctx, cancel := h.ownedAdminDiagnosticContext(r.Context())
-		defer cancel()
-		r = r.WithContext(ctx)
-	}
+// handleRemoveServerException takes the kind and entry the form sent off
+// the Default policy's exceptions.
+func (h *Handler) handleRemoveServerException(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	if !h.requireRecentAdminSecurityStepUp(w, r) {
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	var item *models.MailSecurityException
-	var err error
-	if h.ownedMailbox == nil {
-		item, err = h.db.GetMailSecurityException(r.Context(), id)
-	} else {
-		item, err = h.db.GetMailSecurityPolicy(r.Context(), id)
-	}
-	if err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.exception.load_failed"))
+	if err := r.ParseForm(); err != nil {
+		h.redirectAdminSecurity(w, r, "", i18n.T(ctx, "auth.admin.form_invalid"))
 		return
 	}
-	if item == nil {
+	kind := r.FormValue("kind")
+	entry, err := storage.NormalizeServerException(kind, r.FormValue("entry"))
+	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	stopAll := false
-	if h.ownedMailbox != nil && (item.Kind == models.MailSecurityExceptionPlaintextTransport || item.Kind == models.MailSecurityExceptionPrivateTarget) {
-		items, readErr := h.mailSecurityExceptions(r.Context())
-		if readErr != nil {
-			if r.Context().Err() != nil || errors.Is(readErr, storage.ErrUserDiagnosticsAccess) {
-				h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.verify_failed"))
-				return
-			}
-			// Missing/damaged stores must not prevent revoking central policy.
-			// Cancel all current owned sessions when matching cannot be trusted.
-			stopAll = true
-			log.Printf("mail security: cannot enumerate owned accounts for revocation: %v", readErr)
-		} else {
-			for _, candidate := range items {
-				if candidate.ID == id {
-					item.Accounts = candidate.Accounts
-					break
-				}
-			}
-		}
-	}
-	if err := h.validateMailSecurityAdministrator(r.Context()); err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.access_lost"))
+	item := serverExceptionItem(kind, entry)
+	recorded := h.withAdminAudit(ctx, exceptionAuditEvent("security.exception_removed", "", kind, item.Protocol, item.Host, item.Port))
+	if err := h.mailAllowlistDB().RemoveServerException(recorded, kind, entry, h.userID(ctx)); err != nil {
+		log.Printf("mail security: remove %s %s: %v", kind, entry, err)
+		h.redirectAdminSecurity(w, r, "", i18n.T(ctx, "auth.admin.exception.revoke_failed"))
 		return
 	}
-	recorded := h.withAdminAudit(r.Context(), exceptionAuditEvent("security.exception_removed", id, string(item.Kind), item.Protocol, item.Host, item.Port))
-	if err := h.db.DeleteMailSecurityException(recorded, id); err != nil {
-		h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "auth.admin.exception.revoke_failed"))
-		return
-	}
-	for _, account := range item.Accounts {
-		h.stopMailSecurityAccount(account.ID)
-	}
-	if item.Kind == models.MailSecurityExceptionPrivateTarget && item.Protocol == "proxy" {
-		// Accounts using a proxy at this address stop connecting through it.
-		h.reconnectAllAccounts(r.Context())
-	}
-	if stopAll && h.ownedMailbox.userIMAP != nil {
-		h.ownedMailbox.userIMAP.StopMailSecuritySessions()
-	}
-	h.redirectAdminSecurity(w, r, i18n.T(r.Context(), "auth.admin.exception.revoked"), "")
+	h.restartAccountsUsingServerException(ctx, kind, entry)
+	h.redirectAdminSecurity(w, r, i18n.T(ctx, "auth.admin.exception.revoked"), "")
 }
 
 func (h *Handler) requireRecentAdminSecurityStepUp(w http.ResponseWriter, r *http.Request) bool {
@@ -457,53 +349,13 @@ func (h *Handler) redirectAdminSecurityToVerify(w http.ResponseWriter, r *http.R
 	http.Redirect(w, r, h.adminSecurityTarget(r, url.Values{"verification_required": {"1"}}), http.StatusSeeOther)
 }
 
-// adminSecurityTarget is the admin Mail security page on the tab a change
-// was made on, when the page has tabs.
+// adminSecurityTarget is the admin Proxies page with values in its query.
 func (h *Handler) adminSecurityTarget(r *http.Request, values url.Values) string {
-	if h.ownedMailbox != nil && strings.HasPrefix(r.URL.Path, "/admin/security/proxies") {
-		values.Set("tab", "proxies")
-	} else if h.ownedMailbox != nil && !strings.HasPrefix(r.URL.Path, adminMailAllowlistBase+"/") {
-		values.Set("tab", "exceptions")
-	}
 	target := "/admin/security"
 	if query := values.Encode(); query != "" {
 		target += "?" + query
 	}
 	return target
-}
-
-func normalizeDiscoveryExceptionDomain(value string) string {
-	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
-}
-
-func validDiscoveryExceptionDomain(domain string) bool {
-	if domain == "" || len(domain) > 253 || strings.ContainsAny(domain, "/:@ ") {
-		return false
-	}
-	labels := strings.Split(domain, ".")
-	if len(labels) < 2 {
-		return false
-	}
-	for _, label := range labels {
-		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
-			return false
-		}
-		for _, char := range label {
-			if (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') || char == '-' {
-				continue
-			}
-			return false
-		}
-	}
-	return true
-}
-
-func normalizePlaintextExceptionHost(value string) string {
-	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
-}
-
-func validPlaintextExceptionHost(host string) bool {
-	return host != "" && len(host) <= 253 && !strings.ContainsAny(host, "/@ ")
 }
 
 func normalizePrivateTargetHost(value string) string {
@@ -647,7 +499,7 @@ func (h *Handler) handleForceContactBackfill(w http.ResponseWriter, r *http.Requ
 	if h.ownedMailbox != nil {
 		started = h.startOwnedContactBackfill(r.Context(), scope)
 	} else {
-		started = h.startContactBackfill(context.WithoutCancel(r.Context()), scope.SelectedUserID)
+		started = h.startContactBackfill(context.WithoutCancel(r.Context()), scope.SelectedUserID, scope.SelectedUsername, currentUsername(r.Context()))
 	}
 	if r.Header.Get("Accept") == "application/json" {
 		w.Header().Set("Content-Type", "application/json")
@@ -667,10 +519,14 @@ func (h *Handler) handleForceContactBackfill(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *Handler) startInstanceContactBackfill(ctx context.Context) bool {
-	return h.startContactBackfill(ctx, "")
+	return h.startContactBackfill(ctx, "", "", "")
 }
 
-func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID string) bool {
+// startContactBackfill adds the people a person has written to as
+// contacts, for selectedUserID or everyone when it's "". It runs for up to
+// ten minutes, and the Jobs page can stop it; forUsername and startedBy
+// name the person and the administrator there.
+func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID, forUsername, startedBy string) bool {
 	h.contactBackfillMu.Lock()
 	if h.contactBackfillState.InProgress {
 		h.contactBackfillMu.Unlock()
@@ -698,8 +554,11 @@ func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID strin
 	}
 	state := models.ContactBackfillState{InProgress: true, Total: total, StartedAt: time.Now().UTC()}
 	h.contactBackfillState = state
+	backfillCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	h.contactBackfillJobID = h.jobs.start(models.AdminJobContactCheck, selectedUserID, forUsername, startedBy, cancel, false)
 	h.contactBackfillMu.Unlock()
 	h.publishInstanceContactBackfill(state)
+	h.jobs.progress(h.contactJobID(), 0, total)
 
 	for _, userID := range userIDs {
 		message := "Instance contact backfill requested"
@@ -709,7 +568,6 @@ func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID strin
 		_ = h.db.LogContactActivity(ctx, userID, "backfill_forced", "", message, 0)
 	}
 	go func() {
-		backfillCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		processedBeforeUser := 0
 		backfillErr := listErr
@@ -720,8 +578,10 @@ func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID strin
 				h.contactBackfillMu.Lock()
 				h.contactBackfillState.Processed = processedBeforeUser + processed
 				state := h.contactBackfillState
+				jobID := h.contactBackfillJobID
 				h.contactBackfillMu.Unlock()
 				h.publishInstanceContactBackfill(state)
+				h.jobs.progress(jobID, state.Processed, state.Total)
 			})
 			processedBeforeUser += processedForUser
 			if backfillErr != nil {
@@ -732,18 +592,46 @@ func (h *Handler) startContactBackfill(ctx context.Context, selectedUserID strin
 		h.contactBackfillMu.Lock()
 		h.contactBackfillState.InProgress = false
 		h.contactBackfillState.FinishedAt = time.Now().UTC()
-		if backfillErr != nil {
+		switch {
+		case errors.Is(backfillErr, context.Canceled):
+			h.contactBackfillState.LastError = ""
+		case backfillErr != nil:
 			h.contactBackfillState.LastError = backfillErr.Error()
 			log.Printf("contacts: manual backfill failed: %v", backfillErr)
-		} else {
+		default:
 			h.contactBackfillState.LastError = ""
 			h.contactBackfillState.Processed = h.contactBackfillState.Total
 		}
 		state := h.contactBackfillState
 		h.contactBackfillMu.Unlock()
 		h.publishInstanceContactBackfill(state)
+		h.finishContactJob(backfillErr)
 	}()
 	return true
+}
+
+// contactJobID is the running contact check's id on the Jobs page.
+func (h *Handler) contactJobID() string {
+	h.contactBackfillMu.RLock()
+	defer h.contactBackfillMu.RUnlock()
+	return h.contactBackfillJobID
+}
+
+// finishContactJob ends the contact check's row on the Jobs page: stopped
+// when it was canceled, failed with err, or done.
+func (h *Handler) finishContactJob(err error) {
+	h.contactBackfillMu.Lock()
+	jobID := h.contactBackfillJobID
+	h.contactBackfillJobID = ""
+	h.contactBackfillMu.Unlock()
+	switch {
+	case err == nil:
+		h.jobs.finish(jobID, models.AdminJobDone, "")
+	case errors.Is(err, context.Canceled):
+		h.jobs.finish(jobID, models.AdminJobStopped, "")
+	default:
+		h.jobs.finish(jobID, models.AdminJobFailed, err.Error())
+	}
 }
 
 func (h *Handler) getContactBackfillState() models.ContactBackfillState {

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/a-h/templ"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
@@ -109,6 +110,10 @@ func adminUsersAttentionChoices(ctx context.Context) []adminUsersChoiceOption {
 		{"mfa_setup", i18n.T(ctx, "admin.users.filter.mfa_setup")},
 		{"invitation_expired", i18n.T(ctx, "admin.users.filter.invitation_expired")},
 		{"deleting", i18n.T(ctx, "admin.users.filter.deleting")},
+		{"cant_sign_in", i18n.T(ctx, "admin.users.filter.cant_sign_in")},
+		{"sync_failing", i18n.T(ctx, "admin.users.filter.sync_failing")},
+		{"mail_refused", i18n.T(ctx, "admin.users.filter.mail_refused")},
+		{"mail_not_sent", i18n.T(ctx, "admin.users.filter.mail_not_sent")},
 	}
 }
 
@@ -118,5 +123,34 @@ func adminUsersSortChoices(ctx context.Context) []adminUsersChoiceOption {
 		{"newest", i18n.T(ctx, "admin.users.sort.newest")},
 		{"last_sign_in", i18n.T(ctx, "admin.users.sort.last_sign_in")},
 		{"status", i18n.T(ctx, "admin.users.sort.status")},
+		{"mail", i18n.T(ctx, "admin.users.sort.mail")},
+		{"storage", i18n.T(ctx, "admin.users.sort.storage")},
 	}
+}
+
+// AdminUserMail is what someone's health snapshot says about their mail,
+// for the Users list: their mail accounts, how many fail to sync, how many
+// the allowed mail lists refuse, how much mail couldn't be sent, and what
+// their mail takes on disk, measured at StorageAt. CheckedAt is nil until
+// it's first read; CheckFailed says the last try to read it failed.
+type AdminUserMail struct {
+	Accounts     int
+	Failing      int
+	Refused      int
+	NotSent      int
+	StorageBytes int64
+	StorageAt    *time.Time
+	CheckedAt    *time.Time
+	CheckFailed  bool
+}
+
+// adminUserMailChecked is the hint on someone's mail: when it was checked.
+func adminUserMailChecked(ctx context.Context, mail *AdminUserMail) string {
+	return i18n.T(ctx, "admin.users.health.checked", "date", i18n.Dates(ctx).ShortDateTime(mail.CheckedAt.Local()))
+}
+
+// adminUserStorageMeasured is the hint on someone's storage: when it was
+// measured.
+func adminUserStorageMeasured(ctx context.Context, mail *AdminUserMail) string {
+	return i18n.T(ctx, "admin.users.health.measured", "date", i18n.Dates(ctx).ShortDateTime(mail.StorageAt.Local()))
 }

@@ -1,0 +1,117 @@
+package views
+
+import (
+	"github.com/cristianadrielbraun/gofer/internal/authz"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+)
+
+// AdminRolesPath lists the administrator roles.
+const AdminRolesPath = "/admin/roles"
+
+// AdminRolesData is the Roles page: every role, what it may do, and the
+// administrators who have it.
+type AdminRolesData struct {
+	Roles []AdminRoleSummary
+}
+
+// AdminRoleSummary is one role and its administrators.
+type AdminRoleSummary struct {
+	Role           string
+	Administrators []AdminAdministratorData
+}
+
+// adminPermissionOrder is the order a role's permissions are read in: by
+// area, what's seen before what's changed.
+var adminPermissionOrder = []authz.Permission{
+	authz.OverviewRead,
+	authz.UsersRead, authz.UsersInvite, authz.UsersAccess, authz.UsersCredentials, authz.UsersMFAPolicy, authz.UsersDelete, authz.UsersExport,
+	authz.GroupsRead, authz.GroupsMembers, authz.GroupsManage,
+	authz.PoliciesRead, authz.PoliciesManage, authz.PoliciesManageSecurity, authz.InstancePolicy,
+	authz.SecurityRead, authz.SecurityChange,
+	authz.ActivityRead, authz.ActivityExport, authz.ActivityRetention,
+	authz.AdminsRead, authz.AdminsManage,
+	authz.DiagnosticsRead, authz.DiagnosticsOperate,
+}
+
+// adminRolePermissions are what role may do, in reading order.
+func adminRolePermissions(role string) []authz.Permission {
+	var list []authz.Permission
+	for _, permission := range adminPermissionOrder {
+		if authz.RoleAllows(authz.Role(role), permission) {
+			list = append(list, permission)
+		}
+	}
+	return list
+}
+
+templ AdminRolesPage(data AdminRolesData) {
+	<div class="flex-1 flex flex-col min-w-0 overflow-hidden" data-admin-roles>
+		<div class="flex-1 overflow-y-auto">
+			<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
+				@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.nav.roles"), Description: i18n.T(ctx, "admin.roles.description")})
+				for _, summary := range data.Roles {
+					@adminRoleCard(summary)
+				}
+			</div>
+		</div>
+	</div>
+}
+
+templ adminRoleCard(summary AdminRoleSummary) {
+	@adminSection(adminSectionProps{
+		ID:    "admin-role-" + summary.Role,
+		Title: adminRoleName(ctx, summary.Role),
+		Aside: adminSectionNote(i18n.N(ctx, "admin.administrators.count", len(summary.Administrators), "count", i18n.Number(ctx, len(summary.Administrators)))),
+	}) {
+		<div class="grid gap-6 px-4 py-4 sm:grid-cols-2" data-admin-role={ summary.Role }>
+			<div class="min-w-0 space-y-3">
+				<p class="text-sm text-foreground">{ i18n.T(ctx, "admin.role."+summary.Role+"_help") }</p>
+				if summary.Role != string(authz.RoleSuperAdmin) {
+					<div>
+						<h4 class="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "admin.roles.may") }</h4>
+						<ul class="list-disc space-y-1 pl-5 text-sm text-foreground" data-admin-role-permissions>
+							for _, permission := range adminRolePermissions(summary.Role) {
+								<li data-admin-role-permission={ string(permission) }>{ i18n.T(ctx, "admin.permission."+string(permission)) }</li>
+							}
+						</ul>
+					</div>
+				}
+				<p class="text-xs text-muted-foreground">
+					if adminRoleScopable(summary.Role) {
+						{ i18n.T(ctx, "admin.roles.scopable") }
+					} else {
+						{ i18n.T(ctx, "admin.roles.everyone_only") }
+					}
+				</p>
+			</div>
+			<div class="min-w-0">
+				<h4 class="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "admin.roles.who") }</h4>
+				if len(summary.Administrators) == 0 {
+					<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "admin.roles.nobody") }</p>
+				} else {
+					<ul class="divide-y divide-border rounded-md border border-border">
+						for _, administrator := range summary.Administrators {
+							{{ user := administrator.User }}
+							<li class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2" data-admin-role-holder={ user.ID }>
+								<div class="min-w-0">
+									<a href={ templ.SafeURL(AdminUserPagePath(user.ID, AdminUserTabOverview, AdminAdministratorsPath)) } class="font-semibold text-foreground hover:underline">{ adminUserUsername(ctx, user.Username) }</a>
+									<p class="text-xs text-muted-foreground">{ adminRoleWhose(ctx, administrator.Role) }</p>
+								</div>
+								<div class="flex flex-wrap items-center gap-2">
+									if user.Current {
+										@adminTag(adminToneInfo) {
+											{ i18n.T(ctx, "admin.users.you") }
+										}
+									}
+									if user.Status != "active" {
+										@adminUserStatusBadge(user)
+									}
+								</div>
+							</li>
+						}
+					</ul>
+				}
+			</div>
+		</div>
+	}
+}

@@ -169,6 +169,13 @@ func RunShared(rootCtx context.Context) error {
 	syncer.OnOutlookServiceChange(h.OutlookServiceChanged)
 	syncer.OnJMAPContactsChange(h.JMAPContactsChanged)
 	h.SetTestPushSender(notificationService.SendTestPush)
+	h.SetNetworkConfig(httpConfig)
+	avatarProviders, _ := handler.AvatarProvidersFromEnv()
+	h.SetConfiguration(configurationSettings(configurationInputs{
+		databasePath: db.Path(), shutdown: shutdownTimeout, http: httpConfig, auth: authConfig, mailbox: mailboxOAuthConfig,
+		vapidPublicKey: vapidPublicKey, vapidSubject: vapidSubject, diagnostics: diagnostics, avatarProviders: avatarProviders,
+	}))
+	h.SetStorageLocation(handler.StorageLocation{SystemDatabase: db.Path(), MessageFiles: filepath.Join(dataDir, "accounts")})
 
 	go func() {
 		log.Printf("boot: background threading worker started")
@@ -179,14 +186,15 @@ func RunShared(rootCtx context.Context) error {
 		} else {
 			log.Printf("boot: background threading worker finished")
 		}
-		// The search index no longer counts inline images as attachments;
-		// older entries are corrected once.
-		if err := db.EnsureSearchAttachmentNames(ctx); err != nil {
-			log.Printf("boot: %v", err)
-		}
-
 		log.Printf("boot: sync orchestrator startup launched")
 		syncer.Start(ctx)
+
+		// The search index no longer counts inline images as attachments;
+		// older entries are corrected after sync has started, so it doesn't
+		// wait for this.
+		if err := db.EnsureSearchAttachmentNames(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("boot: %v", err)
+		}
 	}()
 
 	h.StartAvatarBackfill(ctx)
@@ -199,6 +207,7 @@ func RunShared(rootCtx context.Context) error {
 	h.StartMailExports(ctx)
 	h.StartMailImports(ctx)
 	h.StartMailTransfers(ctx)
+	h.StartHealthCollector(ctx)
 	h.RegisterRoutes(mux)
 	if httpConfig.OutlookWebhooks {
 		mux.Handle("POST "+httpguard.OutlookWebhookPath, mail.OutlookWebhookHandler(syncer))

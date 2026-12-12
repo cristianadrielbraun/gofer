@@ -121,23 +121,23 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	if err != nil {
 		return fail(composeSenderError(err))
 	}
-	folder, remote, err := h.db.GetFolderIDByRole(ctx, accountID, "drafts")
+	// A shared mailbox's draft goes in that mailbox's Drafts.
+	folder, remote, err := h.db.DraftsFolderFor(ctx, accountID, sender.Email)
 	if err == nil && (folder == "" || remote == "") {
 		return composeDraftSaveResult{}, noDraftsFolderError(accountID)
 	}
 	if err != nil {
-		return fail(500, "failed to load drafts folder")
+		return composeDraftSaveResult{}, draftsFolderError(accountID, err)
 	}
 	draftID := strings.TrimSpace(r.FormValue("draft_id"))
 	if draftID == "" {
 		draftID = message.NewMessageID()
 	}
-	body, html := r.FormValue("body"), strings.TrimSpace(r.FormValue("html_body"))
-	if composePlainText(r) {
-		html = ""
-	}
-	if html != "" {
-		html = string(message.SanitizeOutgoingHTML([]byte(html)))
+	body := r.FormValue("body")
+	html, err := composeDraftHTML(r, body)
+	if err != nil {
+		log.Printf("compose: %v", err)
+		return fail(500, i18n.T(ctx, "compose.markdown.render_failed"))
 	}
 	attachments, _, err := h.collectComposeAttachments(r)
 	if err != nil {
@@ -170,6 +170,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 			_ = candidate.DeleteMessage(accountID, stagedID)
 		}
 	}()
+	previousDraft, _ := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
 	draft := storage.DraftMessageInput{AccountID: accountID, FolderID: folder, InternetMessageID: draftID, InReplyTo: msg.InReplyTo, References: msg.References, Subject: msg.Subject, FromName: msg.FromName, FromEmail: msg.FromEmail, Snippet: sentSnippet(body, msg.Subject), ToRecipients: draftRecipients(to), CCRecipients: draftRecipients(cc), BCCRecipients: draftRecipients(bcc), Date: msg.Date}
 	id, err := h.db.PublishDraft(ctx, draft, func(id int64) (storage.DraftPublication, error) {
 		stagedID = id
@@ -260,6 +261,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		return fail(500, "failed to save draft")
 	}
 	success = true
+	h.moveDraftOutOfOldFolder(ctx, account, draftID, id, previousDraft, folder)
 	h.publishMutation(accountID, folder)
 	return composeDraftSaveResult{AccountID: accountID, DraftID: draftID, MessageID: id, DraftFolderID: folder, Sender: &sender}, nil
 }
@@ -326,4 +328,6 @@ func (h *Handler) registerUserCompose(private func(string, http.HandlerFunc)) {
 	local := &Handler{auth: h.auth, blobStore: h.blobStore}
 	private("GET /compose/attachments/{id}/preview", local.handleComposeAttachmentPreview)
 	private("DELETE /compose/attachments/{id}", local.handleComposeAttachmentDelete)
+	// The Markdown preview reads and keeps nothing of the user's.
+	private("POST /compose/markdown", local.handleComposeMarkdown)
 }

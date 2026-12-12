@@ -95,7 +95,7 @@ func TestSettingsJMAPSyncUsesAccountWideUpdates(t *testing.T) {
 					t.Fatalf("JMAP renders an IMAP control: %s", unwanted)
 				}
 			}
-			if strings.Contains(html, `data-idle-zone="acc-imap"`) != mixed || strings.Contains(html, "Real-time note") != mixed {
+			if strings.Contains(html, `data-idle-zone="acc-imap"`) != mixed || strings.Contains(html, "IMAP IDLE note") != mixed {
 				t.Fatal("IMAP folder controls do not match the connected account types")
 			}
 		})

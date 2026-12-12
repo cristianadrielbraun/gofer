@@ -36,7 +36,7 @@ type userDeletionBrowser struct {
 
 func newUserDeletionBrowser(t *testing.T, f *userStorageFixture) *userDeletionBrowser {
 	t.Helper()
-	if _, err := f.system.Write().Exec(`INSERT INTO users(id,username,username_normalized,user_type,is_admin) VALUES('deletion-admin','deletion-admin','deletion-admin','management',1)`); err != nil {
+	if _, err := f.system.Write().Exec(`INSERT INTO users(id,username,username_normalized,user_type,is_admin) VALUES('deletion-admin','deletion-admin','deletion-admin','management',1);INSERT INTO admin_role_assignments(user_id,role,updated_at) VALUES('deletion-admin','super_admin',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatal(err)
 	}
 	session, err := f.auth.CreateAuthenticatedSession(t.Context(), "deletion-admin", "deletion browser", auth.AuthenticationMethodTOTP, auth.AssuranceLevelMultiFactor)

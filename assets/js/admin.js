@@ -114,6 +114,8 @@
     var change = waiting
     waiting = null
     if (change.holder && window.tui && window.tui.dialog) window.tui.dialog.open(change.holder)
+    // A setting changed in its row shows its value again as it still is.
+    if (change.form.hasAttribute("data-admin-policy-inline")) window.location.reload()
   }, true)
 
   // A person's row actions fetch their dialog with htmx. It arrives rendered
@@ -126,6 +128,21 @@
       if (content && content.getAttribute("data-tui-dialog-initial-open") === "true") window.tui.dialog.open(root)
     })
   })
+
+  // A dialog opened at an address of its own leaves that address in the
+  // bar, so a reload would open it again. Once it closes, the page behind
+  // it gets its own address back, without loading it again. "close" doesn't
+  // bubble, so it's caught on its way down.
+  document.addEventListener("close", function (event) {
+    if (!event.target || event.target.tagName !== "DIALOG") return
+    var main = document.querySelector("[data-admin-dialog-return]")
+    if (!main) return
+    var address = main.getAttribute("data-admin-dialog-return")
+    main.removeAttribute("data-admin-dialog-return")
+    if (!address || address.charAt(0) !== "/" || address.charAt(1) === "/") return
+    if (window.location.pathname + window.location.search === address) return
+    window.history.replaceState(window.history.state, "", address)
+  }, true)
 })();
 
 (function () {
@@ -232,7 +249,6 @@
     if (count) count.textContent = goferTn("js.admin.users.selected", all ? parseInt(bar.getAttribute("data-matching"), 10) || checked : checked)
     show(bar.querySelector("[data-admin-users-bulk-select-matching]"), whole && !all)
     show(bar.querySelector("[data-admin-users-bulk-all-note]"), all)
-    show(bar.querySelector("[data-admin-users-bulk-limit-note]"), whole)
     bar.querySelectorAll("[data-admin-users-bulk-all] input").forEach(function (input) { input.disabled = !all })
   }
 
@@ -280,14 +296,98 @@
   }
 })();
 
-// The two-factor requirement dialog's preview follows the chosen second
-// step, so the administrator sees what each sign-in needs.
+// The two-factor requirement dialogs' preview follows the chosen second
+// step, so the administrator sees what each sign-in needs: each line shows
+// for the choice it names, and a preview that names its choices
+// (data-admin-mfa-for) shows only for those.
 document.addEventListener('change', function(event) {
   var choice = event.target
-  if (!choice || !choice.matches || !choice.matches('[data-admin-mfa-choice] input[name="passkey"]')) return
+  if (!choice || !choice.matches || !choice.matches('[data-admin-mfa-choice] input[type="radio"]')) return
   var form = choice.closest('form')
   if (!form) return
   form.querySelectorAll('[data-admin-mfa-when]').forEach(function(line) {
     line.hidden = line.getAttribute('data-admin-mfa-when') !== choice.value
   })
+  form.querySelectorAll('[data-admin-mfa-for]').forEach(function(preview) {
+    preview.hidden = preview.getAttribute('data-admin-mfa-for').split(' ').indexOf(choice.value) < 0
+  })
 })
+
+// An administrator's role fields offer groups only for a role that can be
+// limited to some: the others always cover everyone.
+document.addEventListener('change', function(event) {
+  var choice = event.target
+  if (!choice || !choice.matches || !choice.matches('[data-admin-role-choice] input[type="radio"]')) return
+  var form = choice.closest('form')
+  var groups = form && form.querySelector('[data-admin-role-groups]')
+  if (groups) groups.hidden = choice.getAttribute('data-admin-role-scopable') !== 'true'
+})
+
+// A named policy's setting chosen with checkboxes, such as the ways to
+// sign in: checking or unchecking an option chooses "Only these", so the
+// change isn't lost under "Not set".
+document.addEventListener('change', function(event) {
+  var box = event.target
+  if (!box || !box.matches || !box.matches('[data-admin-policy-only] [data-admin-policy-options] input[type="checkbox"]')) return
+  var only = box.closest('[data-admin-policy-only]').querySelector('input[type="radio"][value="set"]')
+  if (only) only.checked = true
+})
+
+// A policy setting changed in its row, with a switch, a dropdown or text,
+// is sent as soon as it changes, text when its field is left. A change with consequences opens the setting's
+// dialog instead, to say what it will do before it's made.
+document.addEventListener('change', function(event) {
+  var control = event.target
+  if (!control || !control.closest) return
+  var form = control.closest('form[data-admin-policy-inline]')
+  if (!form) return
+  var value
+  if (control.matches('[data-admin-policy-switch]')) {
+    value = control.checked ? 'true' : 'false'
+    var hidden = form.querySelector('[data-admin-policy-switch-value]')
+    if (hidden) hidden.value = value
+  } else if (control.matches('[data-admin-policy-select]')) {
+    value = control.value
+  } else if (control.matches('[data-admin-policy-text]')) {
+    // Text is sent when the field is left, with what it says then.
+    value = control.value.trim()
+  } else {
+    return
+  }
+  // Picking the choice it already has changes nothing.
+  if (value === form.getAttribute('data-admin-policy-current')) return
+  // Splitting no list gives one empty value, which emptied text would match.
+  var confirm = (form.getAttribute('data-admin-policy-confirm') || '').split(' ').filter(Boolean)
+  if (confirm.indexOf(value) >= 0) {
+    window.location.assign(form.getAttribute('data-admin-policy-confirm-path') + '?value=' + encodeURIComponent(value))
+    return
+  }
+  form.requestSubmit()
+})
+
+// The Jobs page follows its jobs: a change to any of them fetches the lists
+// again, at most once a second, and not while a Stop dialog is open, which
+// would close it; that waits until the dialog has closed.
+function followAdminJobs() {
+  var root = document.querySelector('[data-admin-jobs]')
+  if (!root || !window.EventSource || !window.htmx) return
+  var timer = null
+  function refresh() {
+    timer = null
+    if (root.querySelector('[data-tui-dialog-open="true"]')) {
+      timer = setTimeout(refresh, 1000)
+      return
+    }
+    window.htmx.ajax('GET', root.getAttribute('data-admin-jobs-list-path'), { target: root.querySelector('[data-admin-jobs-list]'), swap: 'outerHTML' })
+  }
+  var source = new EventSource('/api/admin/events')
+  source.addEventListener('admin-job', function () {
+    if (!timer) timer = setTimeout(refresh, 1000)
+  })
+  window.addEventListener('pagehide', function () { source.close() })
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', followAdminJobs)
+} else {
+  followAdminJobs()
+}

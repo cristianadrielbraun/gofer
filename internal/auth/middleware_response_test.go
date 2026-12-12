@@ -198,3 +198,45 @@ func TestMiddlewareKeepsSetupUnauthenticatedInLegacyLocalMode(t *testing.T) {
 		}
 	}
 }
+
+// The admin API signs its requests in with a token itself: the middleware
+// lets them through without a session, never with one, and only when
+// Gofer has sign-in.
+func TestMiddlewareLeavesTheAdminAPIToItsTokens(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		manager, _ := newAccountOAuthFlowTestManager(t, enabled)
+		reached := 0
+		handler := manager.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reached++
+			if GetCurrentUser(r.Context()) != nil || GetCurrentSession(r.Context()) != nil {
+				t.Fatalf("API request carries a user %#v or session %#v", GetCurrentUser(r.Context()), GetCurrentSession(r.Context()))
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		for _, path := range []string{AdminAPIPath + "/users", AdminAPIPath} {
+			request := httptest.NewRequest(http.MethodPost, path, nil)
+			request.AddCookie(&http.Cookie{Name: "gofer_session", Value: "someone-elses"})
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			want := http.StatusNoContent
+			if !enabled {
+				want = http.StatusNotFound
+			}
+			if recorder.Code != want {
+				t.Fatalf("sign-in %v: POST %s = %d, want %d", enabled, path, recorder.Code, want)
+			}
+		}
+		if enabled && reached != 2 || !enabled && reached != 0 {
+			t.Fatalf("sign-in %v: reached the API %d times", enabled, reached)
+		}
+		// With sign-in, an address that only starts the same way needs a
+		// session.
+		if enabled {
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, AdminAPIPath+"x", nil))
+			if recorder.Code == http.StatusNoContent || reached != 2 {
+				t.Fatalf("%sx reached without a session: %d", AdminAPIPath, recorder.Code)
+			}
+		}
+	}
+}

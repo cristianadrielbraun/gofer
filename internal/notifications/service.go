@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"log"
 	"net/http"
@@ -15,8 +16,13 @@ import (
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
+
+// ErrWebPushNotAllowed is a test notification for someone whose policies
+// don't allow Web Push.
+var ErrWebPushNotAllowed = errors.New("web push isn't allowed")
 
 type Service struct {
 	workers          sync.WaitGroup
@@ -107,18 +113,24 @@ func (s *Service) handleNewMail(ctx context.Context, event mail.Event) {
 			if event.AdminOnly || (event.UserID != "" && event.UserID != owner) {
 				return storage.ErrAccountRoute
 			}
-			var role string
-			if err := db.Read().QueryRowContext(ctx, `SELECT role FROM folders WHERE id = ? AND account_id = ?`, event.FolderID, event.AccountID).Scan(&role); err != nil {
+			suppressed, err := folderSuppressesNotification(ctx, db, event.AccountID, event.FolderID)
+			if err != nil {
 				return err
 			}
-			if roleSuppressesNotification(role) {
+			if suppressed {
 				return storage.ErrAccountRoute
 			}
 			userID, settings = owner, db.GetUISettings(ctx, owner)
 			return nil
 		})
 	} else {
-		userID, err = s.db.GetAccountUserID(ctx, event.AccountID)
+		var suppressed bool
+		if suppressed, err = folderSuppressesNotification(ctx, s.db, event.AccountID, event.FolderID); err == nil && suppressed {
+			return
+		}
+		if err == nil {
+			userID, err = s.db.GetAccountUserID(ctx, event.AccountID)
+		}
 		if err == nil {
 			settings = s.db.GetUISettings(ctx, userID)
 		}
@@ -157,7 +169,7 @@ func (s *Service) handleNewMail(ctx context.Context, event mail.Event) {
 		if initials := newMailNotificationInitials(event.Payload, settings); initials != "" {
 			payload["initials"] = initials
 		}
-		s.sendWebPush(ctx, userID, event.AccountID, payload, "gofer-new-mail", webpush.UrgencyNormal)
+		s.sendWebPush(ctx, userID, event.AccountID, payload, "gofer-new-mail", webpush.UrgencyNormal, webPushTTL)
 	}
 }
 
@@ -193,7 +205,9 @@ func (s *Service) handleCalendarReminder(ctx context.Context, event mail.Event) 
 		return
 	}
 	payload := map[string]any{"title": stringPayload(event.Payload, "title"), "body": stringPayload(event.Payload, "body"), "tag": stringPayload(event.Payload, "tag"), "url": stringPayload(event.Payload, "url")}
-	s.sendWebPush(ctx, event.UserID, event.AccountID, payload, "gofer-calendar-reminder", webpush.UrgencyHigh)
+	// No topic: the push service would keep only the last of two reminders
+	// waiting for the same device.
+	s.sendWebPush(ctx, event.UserID, event.AccountID, payload, "", webpush.UrgencyHigh, calendarReminderTTL(event.Payload, time.Now()))
 }
 
 // handleContactsUnresolved pushes that synced contacts were deleted in one
@@ -231,7 +245,7 @@ func (s *Service) handleContactsUnresolved(ctx context.Context, event mail.Event
 		title = i18n.T(userCtx, "js.contacts.unresolved.arrived_one", "name", name)
 	}
 	payload := map[string]any{"title": title, "body": i18n.T(userCtx, "js.contacts.unresolved.arrived_detail"), "tag": "gofer-contacts-unresolved", "url": "/contacts?resolve=1"}
-	s.sendWebPush(ctx, event.UserID, "", payload, "gofer-contacts-unresolved", webpush.UrgencyNormal)
+	s.sendWebPush(ctx, event.UserID, "", payload, "gofer-contacts-unresolved", webpush.UrgencyNormal, webPushTTL)
 }
 
 func notificationMode(mode string) string {
@@ -243,8 +257,41 @@ func notificationMode(mode string) string {
 	}
 }
 
-func (s *Service) sendWebPush(ctx context.Context, userID, accountID string, payloadData map[string]any, topic string, urgency webpush.Urgency) {
+// How long the push service keeps a notification for a device it can't
+// reach. An Android phone lying unused sleeps deeply and only checks in now
+// and then, up to six hours apart with Android's defaults, so a notification
+// kept for a minute was usually thrown away before the phone woke up.
+const (
+	webPushTTL = 6 * time.Hour
+	// webPushShortTTL is for notifications that are useless once late: a
+	// test someone is waiting for, or a reminder for an event starting now.
+	webPushShortTTL = time.Minute
+)
+
+// calendarReminderTTL keeps a reminder until its event starts, as "starts
+// in 15 minutes" is wrong after that, and at least webPushShortTTL. A
+// reminder without a known start gets webPushShortTTL.
+func calendarReminderTTL(payload map[string]any, now time.Time) time.Duration {
+	start, err := time.Parse(time.RFC3339, stringPayload(payload, "starts_at"))
+	if err != nil {
+		return webPushShortTTL
+	}
+	return max(start.Sub(now), webPushShortTTL)
+}
+
+// sendWebPush pushes a notification to each of the user's devices. The push
+// service keeps it for ttl while a device is unreachable, and keeps only the
+// latest one per topic; an empty topic keeps them all.
+func (s *Service) sendWebPush(ctx context.Context, userID, accountID string, payloadData map[string]any, topic string, urgency webpush.Urgency, ttl time.Duration) {
 	if s.vapidPublicKey == "" || s.vapidPrivateKey == "" {
+		return
+	}
+	// Devices stay set up while the policies don't allow Web Push, and get
+	// notifications again once they do.
+	if allowed, err := policy.WebPushForUser(ctx, s.db, userID); err != nil || !allowed {
+		if err != nil {
+			log.Printf("notifications: %v", err)
+		}
 		return
 	}
 	subs, err := s.db.ListWebPushSubscriptions(ctx, userID)
@@ -280,7 +327,7 @@ func (s *Service) sendWebPush(ctx context.Context, userID, accountID string, pay
 			Subscriber:      s.vapidSubject,
 			VAPIDPublicKey:  s.vapidPublicKey,
 			VAPIDPrivateKey: s.vapidPrivateKey,
-			TTL:             60,
+			TTL:             int(ttl / time.Second),
 			Topic:           topic,
 			Urgency:         urgency,
 		})
@@ -321,6 +368,17 @@ func (s *Service) withOwner(ctx context.Context, userID, accountID string, fn fu
 		return s.userStorage.WithUser(ctx, userID, fn)
 	}
 	return s.userStorage.WithAccountForUser(ctx, userID, accountID, fn)
+}
+
+// folderSuppressesNotification reports whether new mail in the folder is
+// kept quiet for its role: its own, or for a shared mailbox's folder, its
+// role in that mailbox, so a shared Junk is as quiet as the account's own.
+func folderSuppressesNotification(ctx context.Context, db *storage.DB, accountID, folderID string) (bool, error) {
+	var role, sharedRole string
+	if err := db.Read().QueryRowContext(ctx, `SELECT role, shared_role FROM folders WHERE id = ? AND account_id = ?`, folderID, accountID).Scan(&role, &sharedRole); err != nil {
+		return false, fmt.Errorf("read the folder's role: %w", err)
+	}
+	return roleSuppressesNotification(role) || roleSuppressesNotification(sharedRole), nil
 }
 
 func roleSuppressesNotification(role string) bool {
@@ -411,6 +469,11 @@ func (s *Service) SendTestPush(ctx context.Context, userID, endpoint string) err
 	if s == nil || s.db == nil || s.vapidPublicKey == "" || s.vapidPrivateKey == "" {
 		return storage.ErrNoWebPushSubscription
 	}
+	if allowed, err := policy.WebPushForUser(ctx, s.db, userID); err != nil {
+		return err
+	} else if !allowed {
+		return ErrWebPushNotAllowed
+	}
 	endpoint = strings.TrimSpace(endpoint)
 	subs, err := s.db.ListWebPushSubscriptions(ctx, userID)
 	if err != nil {
@@ -463,7 +526,7 @@ func (s *Service) SendTestPush(ctx context.Context, userID, endpoint string) err
 		Subscriber:      s.vapidSubject,
 		VAPIDPublicKey:  s.vapidPublicKey,
 		VAPIDPrivateKey: s.vapidPrivateKey,
-		TTL:             60,
+		TTL:             int(webPushShortTTL / time.Second),
 		Topic:           "gofer-test",
 		Urgency:         webpush.UrgencyHigh,
 	})

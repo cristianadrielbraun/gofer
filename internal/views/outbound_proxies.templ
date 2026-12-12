@@ -2,16 +2,20 @@ package views
 
 import (
 	"context"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"net"
 	"strconv"
+	"strings"
 
+	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/selectbox"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // outboundProxyAddress is how a saved proxy is written: its type, host and
@@ -49,7 +53,7 @@ templ OutboundProxiesPanel(data models.MailSecurityAdminData) {
 				<div class="text-xs font-semibold tabular-nums text-muted-foreground">{ i18n.T(ctx, "admin.proxies.total", "count", i18n.Number(ctx, len(data.Proxies))) }</div>
 			}
 		</div>
-		if data.ProxyPeople {
+		if data.ProxyPolicies {
 			@outboundProxyPolicy(data)
 		}
 		if len(data.Proxies) == 0 {
@@ -78,35 +82,41 @@ templ OutboundProxiesPanel(data models.MailSecurityAdminData) {
 							}
 						</div>
 						<div class="flex shrink-0 items-center gap-2">
-							@dialog.Trigger(dialog.TriggerProps{For: "outbound-proxy-edit-" + proxy.ID}) {
-								<button type="button" class="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50" disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.edit") }</button>
-							}
-							<form method="post" data-step-up action={ templ.URL(data.ActionBase + "/proxies/" + proxy.ID + "/delete") } data-confirm-action={ i18n.T(ctx, "admin.proxies.delete") } data-confirm-destructive data-confirm={ i18n.T(ctx, "admin.proxies.delete_confirm", "name", proxy.Name) }>
-								if action := data.ActionBase + "/proxies/" + proxy.ID + "/delete"; data.CSRFTokens[action] != "" {
-									<input type="hidden" name="_csrf" value={ data.CSRFTokens[action] }/>
+							if !data.ReadOnly {
+								@dialog.Trigger(dialog.TriggerProps{For: "outbound-proxy-edit-" + proxy.ID}) {
+									<button type="button" class="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50" disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.edit") }</button>
 								}
-								<button type="submit" class="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-red-300" disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.delete") }</button>
-							</form>
+								<form method="post" data-step-up action={ templ.URL(data.ActionBase + "/proxies/" + proxy.ID + "/delete") } data-confirm-action={ i18n.T(ctx, "admin.proxies.delete") } data-confirm-destructive data-confirm={ outboundProxyDeleteConfirm(ctx, proxy) }>
+									if action := data.ActionBase + "/proxies/" + proxy.ID + "/delete"; data.CSRFTokens[action] != "" {
+										<input type="hidden" name="_csrf" value={ data.CSRFTokens[action] }/>
+									}
+									<button type="submit" class="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-red-300" disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.delete") }</button>
+								</form>
+							}
 						</div>
 					</div>
-					if data.ProxyPeople {
-						@outboundProxyPeople(data, proxy)
+					if data.ProxyPolicies {
+						@outboundProxyOffers(proxy)
 					}
 					</div>
-					@outboundProxyEditDialog(data, proxy)
+					if !data.ReadOnly {
+						@outboundProxyEditDialog(data, proxy)
+					}
 				}
 			</div>
 		}
-		<div class="mt-6 border-t border-border pt-5">
-			<div class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.proxies.add_title") }</div>
-			<form method="post" data-step-up action={ templ.URL(data.ActionBase + "/proxies") } class="mt-4 space-y-4">
-				if data.CSRFTokens[data.ActionBase+"/proxies"] != "" {
-					<input type="hidden" name="_csrf" value={ data.CSRFTokens[data.ActionBase+"/proxies"] }/>
-				}
-				@outboundProxyFields("outbound-proxy-new", models.OutboundProxyView{Type: "http"}, false, !data.OwnProxies)
-				<button type="submit" class="rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50" disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.add") }</button>
-			</form>
-		</div>
+		if !data.ReadOnly {
+			<div class="mt-6 border-t border-border pt-5">
+				<div class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.proxies.add_title") }</div>
+				<form method="post" data-step-up action={ templ.URL(data.ActionBase + "/proxies") } class="mt-4 space-y-4">
+					if data.CSRFTokens[data.ActionBase+"/proxies"] != "" {
+						<input type="hidden" name="_csrf" value={ data.CSRFTokens[data.ActionBase+"/proxies"] }/>
+					}
+					@outboundProxyFields("outbound-proxy-new", models.OutboundProxyView{Type: "http"}, false, outboundProxyFormChoosesDefault(data))
+					<button type="submit" class="rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50" disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.add") }</button>
+				</form>
+			</div>
+		}
 	</section>
 }
 
@@ -126,7 +136,7 @@ templ outboundProxyEditDialog(data models.MailSecurityAdminData, proxy models.Ou
 					<input type="hidden" name="_csrf" value={ data.CSRFTokens[data.ActionBase+"/proxies"] }/>
 				}
 				<input type="hidden" name="id" value={ proxy.ID }/>
-				@outboundProxyFields("outbound-proxy-"+proxy.ID, proxy, proxy.IsDefault, !data.OwnProxies)
+				@outboundProxyFields("outbound-proxy-"+proxy.ID, proxy, proxy.IsDefault, outboundProxyFormChoosesDefault(data))
 				if proxy.HasPassword {
 					<label class="flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground">
 						<input type="checkbox" name="clear_password" value="yes" class="mt-0.5 size-4 shrink-0"/>
@@ -220,11 +230,22 @@ templ outboundProxyFields(id string, proxy models.OutboundProxyView, isDefault b
 	}
 }
 
-// outboundProxyPolicy lets an administrator let people add proxies for their
-// own accounts.
+// outboundProxyPolicy says whether people may add proxies for their own
+// accounts, which the Policies page changes.
 templ outboundProxyPolicy(data models.MailSecurityAdminData) {
-	<div class="mt-4 rounded-lg border border-border bg-background/45 p-4">
-		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+	<div class="mt-4 divide-y divide-border/60 rounded-lg border border-border bg-background/45">
+		<div class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+			<div class="min-w-0">
+				<div class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.proxies.offers_title") }</div>
+				<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.proxies.offers_detail") }</p>
+			</div>
+			if AdminCan(ctx, authz.PoliciesManage) {
+				@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: AdminPolicySettingPath(storage.ProxiesKey), Class: "shrink-0", Attributes: templ.Attributes{"data-admin-proxies-policy": ""}}) {
+					{ i18n.T(ctx, "admin.policies.change_in_policies") }
+				}
+			}
+		</div>
+		<div class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
 			<div class="min-w-0">
 				<div class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.proxies.policy_title") }</div>
 				<p class="mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -235,66 +256,56 @@ templ outboundProxyPolicy(data models.MailSecurityAdminData) {
 					}
 				</p>
 			</div>
-			<form method="post" data-step-up action={ templ.URL(data.ActionBase + "/proxies/policy") } class="shrink-0">
-				if action := data.ActionBase + "/proxies/policy"; data.CSRFTokens[action] != "" {
-					<input type="hidden" name="_csrf" value={ data.CSRFTokens[action] }/>
+			// Whether people may is a policy setting.
+			if AdminCan(ctx, authz.PoliciesManage) {
+				@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: AdminPolicySettingPath("mail.own_proxies"), Class: "shrink-0", Attributes: templ.Attributes{"data-admin-own-proxies-policy": ""}}) {
+					{ i18n.T(ctx, "admin.policies.change_in_policies") }
 				}
-				if data.PeopleMayAddProxies {
-					<input type="hidden" name="people_add" value="no"/>
-					<button type="submit" class={ mailAllowlistRemoveButtonClass() } disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.policy_disable") }</button>
-				} else {
-					<input type="hidden" name="people_add" value="yes"/>
-					<button type="submit" class={ mailAllowlistAddButtonClass() } disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.policy_enable") }</button>
-				}
-			</form>
+			}
 		</div>
 	</div>
 }
 
-// outboundProxyPeople says who an administrator's proxy is for, and changes
-// it.
-templ outboundProxyPeople(data models.MailSecurityAdminData, proxy models.OutboundProxyView) {
-	{{ everyoneAction := data.ActionBase + "/proxies/" + proxy.ID + "/everyone" }}
-	<div class="mt-4 border-t border-border/60 pt-4">
-		<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-			<div class="text-xs font-semibold text-muted-foreground">
-				if proxy.Everyone {
-					{ i18n.T(ctx, "admin.proxies.for_everyone") }
-				} else if proxy.IsDefault {
-					{ i18n.T(ctx, "admin.proxies.for_chosen_default") }
-				} else {
-					{ i18n.T(ctx, "admin.proxies.for_chosen") }
+// outboundProxyOffers lists the policies that offer an administrator's
+// proxy, each a link to where it's changed, marking those it's the default
+// of.
+templ outboundProxyOffers(proxy models.OutboundProxyView) {
+	<div class="mt-3 border-t border-border/60 pt-3 text-xs text-muted-foreground" data-outbound-proxy-offers>
+		if len(proxy.OfferedBy) == 0 {
+			{ i18n.T(ctx, "admin.proxies.offered_by_none") }
+		} else {
+			<span class="font-semibold">{ i18n.T(ctx, "admin.proxies.offered_by") }</span>{ " " }
+			for i, offer := range proxy.OfferedBy {
+				if i > 0 {
+					{ ", " }
 				}
-			</div>
-			<form method="post" data-step-up action={ templ.URL(everyoneAction) }>
-				if data.CSRFTokens[everyoneAction] != "" {
-					<input type="hidden" name="_csrf" value={ data.CSRFTokens[everyoneAction] }/>
+				<a href={ templ.SafeURL(offer.Href) } class="font-medium text-foreground underline-offset-2 hover:underline">{ offer.Name }</a>
+				if offer.Default {
+					{ " " + i18n.T(ctx, "admin.proxies.offered_default") }
 				}
-				if proxy.Everyone {
-					<input type="hidden" name="everyone" value="false"/>
-					<button type="submit" class={ mailAllowlistRemoveButtonClass() } disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.limit_people") }</button>
-				} else {
-					<input type="hidden" name="everyone" value="true"/>
-					<button type="submit" class={ mailAllowlistAddButtonClass() } disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.everyone") }</button>
-				}
-			</form>
-		</div>
-		if !proxy.Everyone {
-			<div class="mt-3">
-				@adminPeoplePicker(adminPeoplePickerProps{
-					Empty:       i18n.T(ctx, "admin.proxies.people_empty"),
-					Chosen:      proxy.People,
-					Candidates:  proxy.Candidates,
-					Action:      data.ActionBase + "/proxies/" + proxy.ID + "/people",
-					CSRFToken:   data.CSRFTokens[data.ActionBase+"/proxies/"+proxy.ID+"/people"],
-					Field:       "chosen",
-					AddLabel:    i18n.T(ctx, "admin.proxies.people_add"),
-					RemoveLabel: i18n.T(ctx, "admin.proxies.people_remove"),
-					Disabled:    data.ChangesDisabled(),
-				})
-			</div>
+			}
 		}
 	</div>
+}
+
+// outboundProxyFormChoosesDefault reports whether a proxy's form has the
+// "use as the default" choice: only an administrator's proxies where there
+// are no Policies pages to choose it on.
+func outboundProxyFormChoosesDefault(data models.MailSecurityAdminData) bool {
+	return !data.OwnProxies && !data.ProxyPolicies
+}
+
+// outboundProxyDeleteConfirm says what deleting a proxy does, naming the
+// policies that stop offering it.
+func outboundProxyDeleteConfirm(ctx context.Context, proxy models.OutboundProxyView) string {
+	if len(proxy.OfferedBy) == 0 {
+		return i18n.T(ctx, "admin.proxies.delete_confirm", "name", proxy.Name)
+	}
+	names := make([]string, 0, len(proxy.OfferedBy))
+	for _, offer := range proxy.OfferedBy {
+		names = append(names, offer.Name)
+	}
+	return i18n.T(ctx, "admin.proxies.delete_confirm_offered", "name", proxy.Name, "policies", strings.Join(names, ", "))
 }
 
 // AccountProxyDialog is where a person picks the proxy one of their accounts

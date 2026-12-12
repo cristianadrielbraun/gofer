@@ -240,12 +240,12 @@ func TestFlagColorRuleKeepsAnOrdinaryStarWhenRemovingColor(t *testing.T) {
 	}
 }
 
-// useSharedSchemaBeforeFlagColors restores the queue shape from schema 155.
+// useSharedSchemaBeforeFlagColors restores the queue shape from schema 164.
 func useSharedSchemaBeforeFlagColors(t *testing.T, db *DB) {
 	t.Helper()
 	migrationFixtureSQL(t, db, `ALTER TABLE message_mutations DROP COLUMN target_flag_color;
 		ALTER TABLE message_mutations DROP COLUMN target_flag_copy;
-		DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(155)`)
+		DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(164)`)
 }
 
 func TestFlagColorMigrationPreservesQueuedFlags(t *testing.T) {
@@ -255,7 +255,7 @@ func TestFlagColorMigrationPreservesQueuedFlags(t *testing.T) {
 		INSERT INTO message_mutations(id, account_id, message_id, folder_id, provider_type, kind, target_value)
 		SELECT 'flag-mutation', 'alice-mail', id, 'alice-folder', 'imap', 'starred', 1 FROM messages WHERE account_id='alice-mail'`)
 	for range 2 {
-		if err := migrateV155ToV156(db.Write()); err != nil {
+		if err := migrateV164ToV165(db.Write()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -264,13 +264,13 @@ func TestFlagColorMigrationPreservesQueuedFlags(t *testing.T) {
 		t.Fatalf("legacy mutation = %+v (%v)", m, err)
 	}
 	var version int
-	if err := db.Read().QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 156 {
-		t.Fatalf("upgraded schema = %d (%v), want 156", version, err)
+	if err := db.Read().QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 165 {
+		t.Fatalf("upgraded schema = %d (%v), want 165", version, err)
 	}
 }
 
 func TestUserStorageCopyPreservesFlagColorQueueAcrossSchemaVersions(t *testing.T) {
-	for _, version := range []int{154, 155, CurrentSchemaVersion} {
+	for _, version := range []int{164, CurrentSchemaVersion} {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			ctx := t.Context()
 			source := sharedMigrationFixture(t)
@@ -283,17 +283,12 @@ func TestUserStorageCopyPreservesFlagColorQueueAcrossSchemaVersions(t *testing.T
 			var wantColor keywords.FlagColor
 			wantCopy := ""
 			wantCalendarColor := "#d97706"
-			if version < 156 {
+			if version < 165 {
 				useSharedSchemaBeforeFlagColors(t, source)
 			} else {
 				migrationFixtureSQL(t, source, `
 					UPDATE message_mutations SET target_flag_color=5, target_flag_copy=account_id || '-email'`)
 				wantColor, wantCopy = keywords.FlagColorPurple, "alice-mail-email"
-			}
-			if version < 155 {
-				migrationFixtureSQL(t, source, `ALTER TABLE calendar_sources DROP COLUMN chosen_color;
-					DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(154)`)
-				wantCalendarColor = ""
 			}
 
 			report := migrationCopyReport(t, source)

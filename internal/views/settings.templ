@@ -152,12 +152,13 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
 						@selectbox.Trigger(selectbox.TriggerProps{Name: "compose_format", Class: "bg-background", DisableClear: true}) {
 							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.compose.format.html")}) {
-								{ composeFormatOptionLabel(ctx, uiSettingGet(uiSettings, "compose_format", "html")) }
+								{ composeFormatOptionLabel(ctx, composeFormatSetting(uiSettings)) }
 							}
 						}
 						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "html", Selected: uiSettingGet(uiSettings, "compose_format", "html") != "plain"}) { { i18n.T(ctx, "settings.compose.format.html") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "plain", Selected: uiSettingGet(uiSettings, "compose_format", "html") == "plain"}) { { i18n.T(ctx, "settings.compose.format.plain") } }
+							@selectbox.Item(selectbox.ItemProps{Value: "html", Selected: composeFormatSetting(uiSettings) == "html"}) { { i18n.T(ctx, "settings.compose.format.html") } }
+							@selectbox.Item(selectbox.ItemProps{Value: "plain", Selected: composeFormatSetting(uiSettings) == "plain"}) { { i18n.T(ctx, "settings.compose.format.plain") } }
+							@selectbox.Item(selectbox.ItemProps{Value: "markdown", Selected: composeFormatSetting(uiSettings) == "markdown"}) { { i18n.T(ctx, "settings.compose.format.markdown") } }
 						}
 					}
 				</div>
@@ -309,14 +310,17 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 				<div class="min-w-0">
 					<span id="group-conversations-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.group.title") }</span>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.group.description") }</p>
+					@preferenceLockedNote("group_conversations", "group-conversations-locked")
 				</div>
 				<div class="w-full sm:w-44 shrink-0">
 					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
 						@switchcomp.Switch(switchcomp.Props{
-							ID:      "group-conversations",
-							Name:    "group_conversations",
-							Checked: GroupConversations(uiSettings),
-							Attributes: templ.Attributes{"aria-labelledby": "group-conversations-label", "data-group-conversations-setting": ""},
+							ID:       "group-conversations",
+							Name:     "group_conversations",
+							Checked:  GroupConversations(uiSettings),
+							Disabled: PreferenceLocked(ctx, "group_conversations"),
+							Attributes: preferenceControlAttributes(ctx, "group_conversations", "group-conversations-locked",
+								templ.Attributes{"aria-labelledby": "group-conversations-label", "data-group-conversations-setting": ""}),
 						})
 					}
 				</div>
@@ -406,10 +410,19 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 				</form>
 			</div>
 		</div>
-		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		// Translation is off, and can't be turned on, while the person's
+		// policies allow no translation service.
+		{{ translationOff := !TranslationAllowed(ctx) }}
+		{{ translationOn := !translationOff && uiSettingGet(uiSettings, "translation_button_enabled", "true") != "false" }}
+		<div class="settings-card bg-card rounded-lg border p-6 space-y-5" data-translation-settings>
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.translation.title") }</h3>
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.translation.description") }</p>
+				if translationOff {
+					@policyNote(policyNoteProps{ID: "translation-not-allowed", Class: "mt-3", Attributes: templ.Attributes{"data-translation-not-allowed": ""}}) {
+						{ i18n.T(ctx, "settings.translation.not_allowed") }
+					}
+				}
 			</div>
 			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 				<div class="min-w-0">
@@ -421,20 +434,21 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 						@switchcomp.Switch(switchcomp.Props{
 							ID:      "translation-button-enabled",
 							Name:    "translation_button_enabled",
-							Checked: uiSettingGet(uiSettings, "translation_button_enabled", "true") != "false",
-							Attributes: templ.Attributes{"aria-labelledby": "translation-button-enabled-label", "data-translation-setting": "enabled"},
+							Checked:  translationOn,
+							Disabled: translationOff,
+							Attributes: translationSwitchAttributes(translationOff),
 						})
 					}
 				</div>
 			</div>
-			<div data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", uiSettingGet(uiSettings, "translation_button_enabled", "true") == "false") }>
+			<div data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !translationOn) }>
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.translation.service_title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.translation.service_description") }</p>
 				</div>
 				<div class="w-full sm:w-64 shrink-0" data-translation-provider-picker>
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "translation_provider", Class: "bg-background", DisableClear: true, Disabled: uiSettingGet(uiSettings, "translation_button_enabled", "true") == "false"}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: "translation_provider", Class: "bg-background", DisableClear: true, Disabled: !translationOn}) {
 							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.translation.google_basic")}) {
 								{ translationProviderLabel(ctx, uiSettingGet(uiSettings, "translation_provider", "google_web_basic")) }
 							}
@@ -450,14 +464,14 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", uiSettingGet(uiSettings, "translation_button_enabled", "true") == "false") }>
+			<div data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !translationOn) }>
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.translation.target_title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.translation.target_description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0" data-translation-language-picker>
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "translation_target_language", Class: "bg-background", DisableClear: true, Disabled: uiSettingGet(uiSettings, "translation_button_enabled", "true") == "false"}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: "translation_target_language", Class: "bg-background", DisableClear: true, Disabled: !translationOn}) {
 							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.LanguageName(ctx, "en")}) {
 								{ translationLanguageSettingLabel(ctx, uiSettingGet(uiSettings, "translation_target_language", "en")) }
 							}
@@ -481,14 +495,24 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 					<div>
 						<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.appearance.style_title") }</h3>
 						<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.appearance.style_description") }</p>
+						@preferenceLockedNote("theme_style", "theme-style-locked")
 					</div>
-					<div class="space-y-1 sm:text-right" data-mode-picker>
+					<div
+						class="space-y-1 sm:text-right"
+						data-mode-picker
+						if PreferenceLocked(ctx, "theme") {
+							data-mode-locked
+						}
+					>
 						<h4 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider">{ i18n.T(ctx, "settings.appearance.mode_title") }</h4>
 						<div class="inline-flex rounded-lg border border-border bg-background p-0.5 gap-0.5">
 							<button
 								type="button"
 								data-mode="light"
-								disabled?={ themeStyle(uiSettings) == themebuilder.StyleName }
+								disabled?={ themeStyle(uiSettings) == themebuilder.StyleName || PreferenceLocked(ctx, "theme") }
+								if PreferenceLocked(ctx, "theme") {
+									aria-describedby="theme-mode-locked"
+								}
 								class={
 									"inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all duration-200",
 									templ.KV("bg-background text-foreground shadow-sm", themeClass(uiSettings) != "dark"),
@@ -503,7 +527,10 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 									<button
 										type="button"
 										data-mode="dark"
-										disabled?={ themeStyle(uiSettings) == "express" || themeStyle(uiSettings) == themebuilder.StyleName }
+										disabled?={ themeStyle(uiSettings) == "express" || themeStyle(uiSettings) == themebuilder.StyleName || PreferenceLocked(ctx, "theme") }
+										if PreferenceLocked(ctx, "theme") {
+											aria-describedby="theme-mode-locked"
+										}
 										class={
 											"inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all duration-200",
 											templ.KV("bg-background text-foreground shadow-sm", themeClass(uiSettings) == "dark"),
@@ -520,12 +547,13 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 							}
 						</div>
 						<p class={ "text-xs text-muted-foreground", templ.KV("hidden", themeStyle(uiSettings) != themebuilder.StyleName) } data-mode-custom-note>{ i18n.T(ctx, "settings.appearance.mode_custom") }</p>
+						@preferenceLockedNote("theme", "theme-mode-locked")
 					</div>
 				</div>
 				<div class="grid grid-cols-2 sm:grid-cols-3 gap-4 max-w-2xl" data-theme-picker>
 					<div class="group/theme relative flex" data-theme-card="classic">
-					<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-						@radio.Radio(radio.Props{Name: "theme_style", Value: "classic", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "classic", Class: "absolute right-2.5 bottom-2.5 z-10"})
+					<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
+						@radio.Radio(radio.Props{Name: "theme_style", Value: "classic", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "classic", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
 						<div data-theme="classic" data-theme-preview class={ "overflow-hidden h-36 mb-2 flex", templ.KV("dark", uiSettingGet(uiSettings, "theme", "dark") == "dark") } style="background:var(--background); border-radius:12px">
 							<div class="w-1/4 p-2 flex flex-col gap-1.5" style="background:var(--sidebar)">
 								<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.5; border-radius:10px"></div>
@@ -559,8 +587,8 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 					</div>
 
 					<div class="group/theme relative flex" data-theme-card="minimal">
-					<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-						@radio.Radio(radio.Props{Name: "theme_style", Value: "minimal", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "minimal", Class: "absolute right-2.5 bottom-2.5 z-10"})
+					<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
+						@radio.Radio(radio.Props{Name: "theme_style", Value: "minimal", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "minimal", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
 						<div data-theme="minimal" data-theme-preview class={ "overflow-hidden h-36 mb-2 flex", templ.KV("dark", uiSettingGet(uiSettings, "theme", "dark") == "dark") } style="background:var(--background); border-radius:0">
 							<div class="w-1/4 p-2 flex flex-col gap-1.5" style="background:var(--sidebar); border-right:1px solid var(--sidebar-border)">
 								<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.4; border-radius:0"></div>
@@ -593,8 +621,8 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 					@ThemeColorsCardActions(uiSettings, "minimal")
 					</div>
 
-					<label class="relative flex flex-col rounded-lg border-2 p-3 cursor-pointer transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-						@radio.Radio(radio.Props{Name: "theme_style", Value: "express", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "express", Class: "absolute right-2.5 bottom-2.5 z-10"})
+					<label class="relative flex flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
+						@radio.Radio(radio.Props{Name: "theme_style", Value: "express", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "express", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
 						<div data-theme="express" data-theme-preview class="overflow-hidden h-36 mb-2 flex flex-col" style="background:var(--xp-face); border-radius:0; box-shadow:var(--xp-bevel-out); padding:3px">
 							<div style="height:8px; background:var(--xp-title); margin-bottom:3px"></div>
 							<div class="flex gap-1 px-1 mb-1">
@@ -837,10 +865,11 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.language.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.language.description") }</p>
+					@preferenceLockedNote(i18n.SettingKey, "language-locked")
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-language-picker>
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.SettingKey, Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"data-language-input": ""}}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.SettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.SettingKey), DescribedBy: preferenceNoteID(ctx, i18n.SettingKey, "language-locked"), Attributes: templ.Attributes{"data-language-input": ""}}) {
 							@selectbox.Value() {
 								{ languageSettingLabel(ctx, uiSettingGet(uiSettings, i18n.SettingKey, "auto")) }
 							}
@@ -862,10 +891,11 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.date_format.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.date_format.description") }</p>
+					@preferenceLockedNote(i18n.DateFormatSettingKey, "date-format-locked")
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-date-format-picker>
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.DateFormatSettingKey, Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"data-date-format-input": ""}}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.DateFormatSettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.DateFormatSettingKey), DescribedBy: preferenceNoteID(ctx, i18n.DateFormatSettingKey, "date-format-locked"), Attributes: templ.Attributes{"data-date-format-input": ""}}) {
 							@selectbox.Value() {
 								{ dateFormatLabel(ctx, dateFormatSetting(uiSettings)) }
 							}
@@ -884,10 +914,11 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.time_format.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.time_format.description") }</p>
+					@preferenceLockedNote(i18n.TimeFormatSettingKey, "time-format-locked")
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-time-format-picker>
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.TimeFormatSettingKey, Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"data-time-format-input": ""}}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.TimeFormatSettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.TimeFormatSettingKey), DescribedBy: preferenceNoteID(ctx, i18n.TimeFormatSettingKey, "time-format-locked"), Attributes: templ.Attributes{"data-time-format-input": ""}}) {
 							@selectbox.Value() {
 								{ timeFormatLabel(ctx, timeFormatSetting(uiSettings)) }
 							}
@@ -906,11 +937,12 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.week_start.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.week_start.description") }</p>
+					@preferenceLockedNote(i18n.WeekStartSettingKey, "week-start-locked")
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-week-start-picker>
 					{{ weekStart := i18n.ParseWeekStart(uiSettingGet(uiSettings, i18n.WeekStartSettingKey, "")) }}
 					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.WeekStartSettingKey, Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"data-week-start-input": ""}}) {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.WeekStartSettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.WeekStartSettingKey), DescribedBy: preferenceNoteID(ctx, i18n.WeekStartSettingKey, "week-start-locked"), Attributes: templ.Attributes{"data-week-start-input": ""}}) {
 							@selectbox.Value() {
 								{ weekStartLabel(ctx, weekStart) }
 							}
@@ -1016,6 +1048,8 @@ func weekStartLabel(ctx context.Context, day time.Weekday) string {
 
 templ SettingsAdvancedTab(uiSettings map[string]string) {
 	<div class="mt-6 space-y-6">
+		@SharedMailboxSettingsCard(uiSettings)
+		@MCPSettingsCard()
 		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.advanced.title") }</h3>
@@ -1039,6 +1073,11 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 					<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.notifications.description") }</p>
 					<p class="text-xs text-muted-foreground mt-2" data-desktop-notifications-status>{ i18n.T(ctx, "settings.notifications.permission_note") }</p>
 					<p class="text-xs font-medium text-muted-foreground mt-1" data-notification-active-method>{ i18n.T(ctx, "settings.notifications.active_method") }</p>
+					if !WebPushAllowed(ctx) {
+						@policyNote(policyNoteProps{ID: "web-push-not-allowed", Class: "mt-3", Attributes: templ.Attributes{"data-web-push-not-allowed": ""}}) {
+							{ i18n.T(ctx, "settings.notifications.web_push_not_allowed") }
+						}
+					}
 				</div>
 				<div class="w-full sm:w-44 shrink-0 space-y-3">
 					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enable")) {
@@ -1058,7 +1097,11 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 							}
 							@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
 								@selectbox.Item(selectbox.ItemProps{Value: "auto", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "auto"}) { { i18n.T(ctx, "settings.notifications.mode.auto") } }
-								@selectbox.Item(selectbox.ItemProps{Value: "web_push", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "web_push"}) { { i18n.T(ctx, "settings.notifications.mode.web_push") } }
+								// Web Push stays listed while it's someone's choice, so the
+								// choice shows, with the note saying why it doesn't work.
+								if WebPushAllowed(ctx) || uiSettingGet(uiSettings, "notification_mode", "auto") == "web_push" {
+									@selectbox.Item(selectbox.ItemProps{Value: "web_push", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "web_push"}) { { i18n.T(ctx, "settings.notifications.mode.web_push") } }
+								}
 								@selectbox.Item(selectbox.ItemProps{Value: "browser_tab", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "browser_tab"}) { { i18n.T(ctx, "settings.notifications.mode.browser_tab") } }
 								@selectbox.Item(selectbox.ItemProps{Value: "off", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "off"}) { { i18n.T(ctx, "settings.notifications.mode.off") } }
 							}
@@ -1363,6 +1406,7 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 templ GmailReauthForm(account models.Account) {
 	<form method="POST" action="/api/accounts/oauth2/authorize" class="contents">
 		<input type="hidden" name="flow_action" value="reconnect"/>
+		<input type="hidden" name="account_id" value={ account.ID }/>
 		<input type="hidden" name="provider" value="gmail"/>
 		<input type="hidden" name="email_address" value={ account.Email }/>
 		<input type="hidden" name="display_name" value={ account.Name }/>
@@ -1383,15 +1427,21 @@ templ GmailReauthForm(account models.Account) {
 
 templ OutlookReauthForm(account models.Account) {
 	<form method="POST" action="/api/accounts/oauth2/authorize" class="contents">
-		<input type="hidden" name="flow_action" value="reconnect"/>
-		<input type="hidden" name="provider" value="outlook"/>
-		<input type="hidden" name="email_address" value={ account.Email }/>
-		<input type="hidden" name="display_name" value={ account.Name }/>
+		@outlookReauthFields(account.ID, account.Email, account.Name)
 		@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "submit", "data-account-secondary-action": "reconnect"}}) {
 			@icon.RefreshCw(icon.Props{Class: "size-3.5"})
 			{ i18n.T(ctx, "settings.account.reconnect") }
 		}
 	</form>
+}
+
+// outlookReauthFields are what signing an Outlook account in again posts.
+templ outlookReauthFields(id, email, name string) {
+	<input type="hidden" name="flow_action" value="reconnect"/>
+	<input type="hidden" name="account_id" value={ id }/>
+	<input type="hidden" name="provider" value="outlook"/>
+	<input type="hidden" name="email_address" value={ email }/>
+	<input type="hidden" name="display_name" value={ name }/>
 }
 
 func gmailAccounts(accounts []models.Account) []models.Account {
@@ -1495,14 +1545,24 @@ templ SettingsSuppressedContacts(contacts []models.Contact, totalCount int) {
 }
 
 templ SettingsAccountsTab(accounts []models.Account) {
+	{{ adding := accountAddingOf(ctx) }}
 	<div class="settings-card mt-6 bg-card rounded-lg border p-6 space-y-5">
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 			<div class="min-w-0">
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.accounts.title") }</h3>
 				<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "settings.accounts.description") }</p>
+				if adding.Full() {
+					@policyNote(policyNoteProps{ID: "settings-account-limit", Class: "mt-3", Attributes: templ.Attributes{"data-account-limit": ""}}) {
+						{ i18n.T(ctx, "settings.accounts.limit_reached", "count", i18n.Number(ctx, adding.Limit)) }
+					}
+				}
 			</div>
-			@SettingsAddAccountButton()
+			@SettingsAddAccountButton(adding)
 		</div>
+		// The choices of account to add depend on the person's policies, so
+		// they come with the tab rather than with every page.
+		@ChooseAccountTypeDialog(adding)
+		@ChooseMailTypeDialog(adding)
 		if len(connectedAccounts(accounts)) == 0 {
 			@SettingsNoAccounts()
 		}
@@ -1544,6 +1604,11 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 						<div class="min-w-0">
 							<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.sync.frequency_title") }</h3>
 							<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "settings.sync.frequency_description") }</p>
+							if settings.MinSyncIntervalMinutes > 0 {
+								@policyNote(policyNoteProps{ID: "sync-interval-minimum", Class: "mt-3", Attributes: templ.Attributes{"data-sync-interval-minimum": ""}}) {
+									{ i18n.T(ctx, "settings.sync.minimum_note", "interval", i18n.N(ctx, "settings.sync.minutes", settings.MinSyncIntervalMinutes)) }
+								}
+							}
 						</div>
 						<div class="w-full sm:w-40 shrink-0">
 							@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
@@ -1553,11 +1618,11 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 									}
 								}
 								@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-									@selectbox.Item(selectbox.ItemProps{Value: "1", Selected: settings.SyncIntervalMinutes == 1}) { { i18n.N(ctx, "settings.sync.minutes", 1) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "5", Selected: settings.SyncIntervalMinutes == 5}) { { i18n.N(ctx, "settings.sync.minutes", 5) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "10", Selected: settings.SyncIntervalMinutes == 10}) { { i18n.N(ctx, "settings.sync.minutes", 10) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "15", Selected: settings.SyncIntervalMinutes == 15}) { { i18n.N(ctx, "settings.sync.minutes", 15) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "30", Selected: settings.SyncIntervalMinutes == 30}) { { i18n.N(ctx, "settings.sync.minutes", 30) } }
+									@selectbox.Item(selectbox.ItemProps{Value: "1", Selected: settings.SyncIntervalMinutes == 1, Disabled: 1 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 1) } }
+									@selectbox.Item(selectbox.ItemProps{Value: "5", Selected: settings.SyncIntervalMinutes == 5, Disabled: 5 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 5) } }
+									@selectbox.Item(selectbox.ItemProps{Value: "10", Selected: settings.SyncIntervalMinutes == 10, Disabled: 10 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 10) } }
+									@selectbox.Item(selectbox.ItemProps{Value: "15", Selected: settings.SyncIntervalMinutes == 15, Disabled: 15 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 15) } }
+									@selectbox.Item(selectbox.ItemProps{Value: "30", Selected: settings.SyncIntervalMinutes == 30, Disabled: 30 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 30) } }
 								}
 								}
 								<span id="sync-save-status" class="sr-only" aria-live="polite"></span>
@@ -1611,7 +1676,7 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 										</div>
 									</div>
 									if account.OutlookPush != nil {
-										@OutlookPushControl(*account.OutlookPush)
+										@OutlookPushControl(account, settings.SyncIntervalMinutes)
 									} else if syncSettingsAccountUsesProviderAPI(account.Provider) {
 										<div class="rounded-md border border-border/70 bg-card/60 p-3">
 											<div class="flex items-start gap-2.5">
@@ -1627,37 +1692,7 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 											</div>
 										</div>
 									} else {
-										<div class="grid gap-3 md:grid-cols-2">
-											<div class="rounded-md border border-border/70 bg-card/60 p-3">
-												<div class="flex items-center gap-1.5 mb-2">
-													@icon.Zap(icon.Props{Class: "size-3 text-amber-700 opacity-70 dark:text-amber-300"})
-											<span class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">{ i18n.T(ctx, "settings.sync.realtime") }</span>
-										</div>
-										<div class="flex flex-wrap gap-1.5 min-h-[28px]" data-idle-zone={ account.AccountID }>
-											for _, f := range account.Folders {
-												if syncFolderUsesEffectiveIDLE(f) {
-													@syncFolderPill(f, settings.SyncIntervalMinutes, account.AccountID)
-												}
-											}
-												</div>
-											</div>
-											<div class="rounded-md border border-border/70 bg-card/60 p-3">
-												<div class="flex items-center gap-1.5 mb-2">
-													@icon.Clock(icon.Props{Class: "size-3 text-muted-foreground"})
-											<span class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider" data-sync-polling-title>{ i18n.T(ctx, "settings.sync.polling", "minutes", settings.SyncIntervalMinutes) }</span>
-										</div>
-										<div class="flex flex-wrap gap-1.5 min-h-[28px]" data-poll-zone={ account.AccountID }>
-											for _, f := range account.Folders {
-												if !syncFolderUsesEffectiveIDLE(f) {
-													@syncFolderPill(f, settings.SyncIntervalMinutes, account.AccountID)
-												}
-											}
-												</div>
-											</div>
-										</div>
-										if account.IdleLimit != nil {
-											@syncIdleLimitNote(*account.IdleLimit)
-										}
+										@syncFolderZones(account, settings.SyncIntervalMinutes)
 									}
 								</div>
 							}
@@ -1665,6 +1700,15 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 					</div>
 				}
 				</form>
+				// Outside the sync form, which can't hold another form: each Outlook
+				// card's Sign in again button submits its account's form here.
+				for _, account := range settings.Accounts {
+					if account.OutlookPush != nil {
+						<form id={ "outlook-reauth-" + account.AccountID } method="POST" action="/api/accounts/oauth2/authorize" class="hidden">
+							@outlookReauthFields(account.AccountID, account.AccountEmail, account.AccountName)
+						</form>
+					}
+				}
 		}
 		@tabs.Content(tabs.ContentProps{Value: "unified", Class: "space-y-5"}) {
 			<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
@@ -1884,6 +1928,43 @@ templ syncFolderPillToggle(f models.FolderSyncStatus) {
 		@folderIcon(icon.Props{Class: "size-3 shrink-0"})
 		<span class="truncate">{ syncFolderLabel(ctx, f) }</span>
 	</button>
+}
+
+// syncFolderZones are an account's folders in two boxes, those watched with
+// IMAP IDLE and those checked at the sync interval, which folders move
+// between when clicked.
+templ syncFolderZones(account models.AccountSyncStatus, interval int) {
+	<div class="grid gap-3 md:grid-cols-2">
+		<div class="rounded-md border border-border/70 bg-card/60 p-3">
+			<div class="flex items-center gap-1.5 mb-2">
+				@icon.Zap(icon.Props{Class: "size-3 text-amber-700 opacity-70 dark:text-amber-300"})
+				<span class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">{ i18n.T(ctx, "settings.sync.realtime") }</span>
+			</div>
+			<div class="flex flex-wrap gap-1.5 min-h-[28px]" data-idle-zone={ account.AccountID }>
+				for _, f := range account.Folders {
+					if syncFolderUsesEffectiveIDLE(f) {
+						@syncFolderPill(f, interval, account.AccountID)
+					}
+				}
+			</div>
+		</div>
+		<div class="rounded-md border border-border/70 bg-card/60 p-3">
+			<div class="flex items-center gap-1.5 mb-2">
+				@icon.Clock(icon.Props{Class: "size-3 text-muted-foreground"})
+				<span class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider" data-sync-polling-title>{ i18n.T(ctx, "settings.sync.polling", "minutes", interval) }</span>
+			</div>
+			<div class="flex flex-wrap gap-1.5 min-h-[28px]" data-poll-zone={ account.AccountID }>
+				for _, f := range account.Folders {
+					if !syncFolderUsesEffectiveIDLE(f) {
+						@syncFolderPill(f, interval, account.AccountID)
+					}
+				}
+			</div>
+		</div>
+	</div>
+	if account.IdleLimit != nil {
+		@syncIdleLimitNote(*account.IdleLimit)
+	}
 }
 
 // syncIdleLimitNote explains, once more folders are chosen for real time than
@@ -2217,6 +2298,7 @@ templ AccountReconnectButton(account models.Account) {
 	if slices.Contains(account.ReconnectNeeds, reconnectSignIn) {
 		<form method="POST" action="/api/accounts/oauth2/authorize" class="contents">
 			<input type="hidden" name="flow_action" value="reconnect"/>
+			<input type="hidden" name="account_id" value={ account.ID }/>
 			<input type="hidden" name="provider" value={ account.Provider }/>
 			<input type="hidden" name="email_address" value={ account.Email }/>
 			<input type="hidden" name="display_name" value={ account.Name }/>
@@ -2563,6 +2645,21 @@ templ SettingsAccountActionsMenu(account models.Account) {
 						@icon.Folders(icon.Props{Class: "size-3.5"})
 					}
 					{ foldersDialogName(ctx, account, len(account.Labels) > 0) }
+				}
+			}
+			if accountOpensSharedMailboxes(account) {
+				@dropdown.Item(dropdown.ItemProps{
+					Class: "justify-start gap-2",
+					Attributes: templ.Attributes{
+						"type":                        "button",
+						"hx-get":                      fmt.Sprintf("/api/accounts/%s/shared-mailboxes/manage", account.ID),
+						"hx-target":                   "#edit-account-container",
+						"hx-swap":                     "innerHTML",
+						"data-account-shared-mailboxes": account.ID,
+					},
+				}) {
+					@icon.Users(icon.Props{Class: "size-3.5"})
+					{ i18n.T(ctx, "settings.account.shared_mailboxes") }
 				}
 			}
 			if account.Provider == "imap" {
@@ -2952,7 +3049,7 @@ templ customThemesSection(uiSettings map[string]string) {
 					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.theme.own_description") }</p>
 				}
 			</div>
-			@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Class: "shrink-0", Disabled: full, Attributes: templ.Attributes{"data-custom-theme-build": ""}}) {
+			@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Class: "shrink-0", Disabled: full || PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{"data-custom-theme-build": ""})}) {
 				@icon.WandSparkles(icon.Props{Class: "size-4"})
 				{ i18n.T(ctx, "settings.theme.new") }
 			}
@@ -2972,8 +3069,8 @@ templ customThemesSection(uiSettings map[string]string) {
 // drawn with the theme's own palette (customThemeCardsCSS).
 templ CustomThemeCard(theme themebuilder.Saved, selected bool, full bool) {
 	<div id={ customThemeCardID(theme.ID) } class="group/theme relative flex" data-theme-card="custom" data-custom-theme-id={ theme.ID }>
-		<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-			@radio.Radio(radio.Props{Name: "theme_style", Value: "custom", Checked: selected, Class: "absolute right-2.5 bottom-2.5 z-10", Attributes: templ.Attributes{"data-custom-theme-id": theme.ID}})
+		<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
+			@radio.Radio(radio.Props{Name: "theme_style", Value: "custom", Checked: selected, Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{"data-custom-theme-id": theme.ID})})
 			<div data-theme="custom" data-theme-preview class={ "overflow-hidden h-36 mb-2 flex", customThemeModeClass(theme) } style="background:var(--background); border-radius:var(--radius)">
 				<div class="w-1/4 p-2 flex flex-col gap-1.5" style="background:var(--sidebar); border-right:1px solid var(--sidebar-border)">
 					<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.5; border-radius:var(--radius)"></div>
@@ -3684,7 +3781,11 @@ templ SignatureLibrary(signatures []models.Signature) {
 								// A name too long for the list shows in full on hover.
 								@tooltip.Tooltip() {
 									@tooltip.Trigger(tooltip.TriggerProps{WhenCut: true}) {
-										<button type="button" class="flex h-9 w-full min-w-0 shrink-0 items-center gap-2 rounded-md px-3 text-left text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground aria-[current=true]:bg-accent aria-[current=true]:font-medium aria-[current=true]:text-foreground" aria-current="false" data-signature-row={ sig.ID } data-signature-row-name={ sig.Name } data-signature-row-html={ sig.HTMLBody }>
+										<button type="button" class="flex h-9 w-full min-w-0 shrink-0 items-center gap-2 rounded-md px-3 text-left text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground aria-[current=true]:bg-accent aria-[current=true]:font-medium aria-[current=true]:text-foreground" aria-current="false" data-signature-row={ sig.ID } data-signature-row-name={ sig.Name } data-signature-row-html={ sig.HTMLBody }
+												if sig.Format == "markdown" {
+													data-signature-row-markdown={ sig.TextBody }
+												}
+											>
 											@icon.Signature(icon.Props{Class: "size-3.5 shrink-0"})
 											<span class="truncate">{ sig.Name }</span>
 										</button>
@@ -3715,11 +3816,13 @@ templ SignatureLibrary(signatures []models.Signature) {
 						<div class="inline-flex shrink-0 rounded-[var(--radius)] border border-border bg-background p-0.5 text-[11px]" data-signature-editor-mode>
 							<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-foreground bg-card shadow-sm" data-signature-mode-button="visual">{ i18n.T(ctx, "settings.signatures.rendered") }</button>
 							<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground" data-signature-mode-button="source">HTML</button>
+							<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground" data-signature-mode-button="markdown">{ i18n.T(ctx, "compose.format.markdown") }</button>
 						</div>
 					</div>
 					<textarea name="html_body" class="hidden" data-signature-html></textarea>
 					<div class="min-h-60 max-w-full overflow-x-auto rounded-md border border-border bg-background px-3 py-2 text-sm leading-6 outline-none focus:ring-2 focus:ring-ring" contenteditable="true" role="textbox" aria-multiline="true" data-signature-editor data-placeholder={ i18n.T(ctx, "settings.signatures.editor_placeholder") } data-on-input='["syncSignatureEditor","$this"]'></div>
 					<textarea class="hidden min-h-60 w-full resize-y rounded-md border border-border bg-background px-3 py-2 font-mono text-xs leading-5 text-foreground outline-none focus:ring-2 focus:ring-ring" spellcheck="false" placeholder={ i18n.T(ctx, "settings.signatures.source_placeholder") } data-signature-source></textarea>
+					<textarea class="hidden min-h-60 w-full resize-y rounded-md border border-border bg-background px-3 py-2 font-mono text-xs leading-5 text-foreground outline-none focus:ring-2 focus:ring-ring" spellcheck="false" placeholder={ i18n.T(ctx, "settings.signatures.markdown_placeholder") } aria-label={ i18n.T(ctx, "compose.format.markdown") } data-signature-markdown></textarea>
 					<p class="text-[11px] text-muted-foreground mt-1.5">{ i18n.T(ctx, "settings.signatures.mode_hint") }</p>
 				</div>
 			</div>
@@ -3838,7 +3941,9 @@ templ AccountSignatureAssignmentRow(kind string, label string, description strin
 	</div>
 }
 
-templ ChooseAccountTypeDialog() {
+// ChooseAccountTypeDialog offers the types of mail account the person's
+// policies allow.
+templ ChooseAccountTypeDialog(adding AccountAdding) {
 	@dialog.Dialog(dialog.Props{ID: "choose-account-type-dialog"}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-md"}) {
 			@dialog.Header() {
@@ -3850,56 +3955,66 @@ templ ChooseAccountTypeDialog() {
 				}
 			}
 		<div class="space-y-3 px-1 pt-2 pb-4">
-				<button type="button" data-on-click='["openAddAccountWizard",""]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
-					<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
-						@AccountProviderIcon("imap", "size-5")
-					</div>
-					<div class="flex-1 min-w-0">
-						<div class="text-sm font-medium text-foreground">IMAP / SMTP</div>
-						<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.imap_description") }</div>
-					</div>
-					<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-				</button>
-				<button type="button" data-on-click='["goferSwitchDialog","choose-account-type-dialog","gmail-account-dialog"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
-					<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
-						@AccountProviderIcon("gmail", "size-5")
-					</div>
-					<div class="flex-1 min-w-0">
-						<div class="text-sm font-medium text-foreground">Gmail</div>
-						<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.gmail_description") }</div>
-					</div>
-					<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-				</button>
-				<button type="button" data-on-click='["goferSwitchDialog","choose-account-type-dialog","outlook-account-dialog"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
-					<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
-						@AccountProviderIcon("outlook", "size-5")
-					</div>
-					<div class="flex-1 min-w-0">
-						<div class="text-sm font-medium text-foreground">Outlook</div>
-						<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.outlook_description") }</div>
-					</div>
-					<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-				</button>
-				<button type="button" data-on-click='["openAddAccountWizard","icloud"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
-					<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
-						@AccountProviderIcon(providers.MailServiceICloud, "size-5")
-					</div>
-					<div class="flex-1 min-w-0">
-						<div class="text-sm font-medium text-foreground">iCloud</div>
-						<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.icloud_description") }</div>
-					</div>
-					<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-				</button>
-				<button type="button" data-on-click='["openAddAccountWizard","jmap"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
-					<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
-						@AccountProviderIcon(providers.ProviderJMAP, "size-5")
-					</div>
-					<div class="flex-1 min-w-0">
-						<div class="text-sm font-medium text-foreground">JMAP</div>
-						<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.jmap_description") }</div>
-					</div>
-					<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-				</button>
+				if adding.Allows(providers.ProviderIMAP) {
+					<button type="button" data-on-click='["openAddAccountWizard",""]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
+						<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
+							@AccountProviderIcon("imap", "size-5")
+						</div>
+						<div class="flex-1 min-w-0">
+							<div class="text-sm font-medium text-foreground">IMAP / SMTP</div>
+							<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.imap_description") }</div>
+						</div>
+						<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+					</button>
+				}
+				if adding.Allows(providers.ProviderGmail) {
+					<button type="button" data-on-click='["goferSwitchDialog","choose-account-type-dialog","gmail-account-dialog"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
+						<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
+							@AccountProviderIcon("gmail", "size-5")
+						</div>
+						<div class="flex-1 min-w-0">
+							<div class="text-sm font-medium text-foreground">Gmail</div>
+							<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.gmail_description") }</div>
+						</div>
+						<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+					</button>
+				}
+				if adding.Allows(providers.ProviderOutlook) {
+					<button type="button" data-on-click='["goferSwitchDialog","choose-account-type-dialog","outlook-account-dialog"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
+						<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
+							@AccountProviderIcon("outlook", "size-5")
+						</div>
+						<div class="flex-1 min-w-0">
+							<div class="text-sm font-medium text-foreground">Outlook</div>
+							<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.outlook_description") }</div>
+						</div>
+						<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+					</button>
+				}
+				if adding.Allows(providers.ProviderIMAP) {
+					<button type="button" data-on-click='["openAddAccountWizard","icloud"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
+						<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
+							@AccountProviderIcon(providers.MailServiceICloud, "size-5")
+						</div>
+						<div class="flex-1 min-w-0">
+							<div class="text-sm font-medium text-foreground">iCloud</div>
+							<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.icloud_description") }</div>
+						</div>
+						<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+					</button>
+				}
+				if adding.Allows(providers.ProviderJMAP) {
+					<button type="button" data-on-click='["openAddAccountWizard","jmap"]' class="w-full group flex items-center gap-4 p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-accent/50 transition-all duration-200 text-left">
+						<div class="flex items-center justify-center w-10 h-10 rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
+							@AccountProviderIcon(providers.ProviderJMAP, "size-5")
+						</div>
+						<div class="flex-1 min-w-0">
+							<div class="text-sm font-medium text-foreground">JMAP</div>
+							<div class="text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "settings.add_account.jmap_description") }</div>
+						</div>
+						<svg class="size-4 text-muted-foreground group-hover:text-foreground transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+					</button>
+				}
 			</div>
 		}
 	}
@@ -6183,7 +6298,7 @@ func syncSettingsHasConfigurableFolderModes(settings models.SyncSettings) bool {
 
 func syncSettingsAccountUsesProviderAPI(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "gmail", "outlook", providers.ProviderJMAP:
+	case providers.ProviderJMAP:
 		return true
 	default:
 		return false
@@ -6194,9 +6309,6 @@ func syncSettingsProviderAPITitle(ctx context.Context, provider string) string {
 	if strings.EqualFold(strings.TrimSpace(provider), providers.ProviderJMAP) {
 		return i18n.T(ctx, "settings.sync.api_title_jmap")
 	}
-	if strings.EqualFold(strings.TrimSpace(provider), "outlook") {
-		return i18n.T(ctx, "settings.sync.api_title_outlook")
-	}
 	return i18n.T(ctx, "settings.sync.api_title_gmail")
 }
 
@@ -6204,96 +6316,168 @@ func syncSettingsProviderAPIDescription(ctx context.Context, provider string) st
 	if strings.EqualFold(strings.TrimSpace(provider), providers.ProviderJMAP) {
 		return i18n.T(ctx, "settings.sync.api_description_jmap")
 	}
-	if strings.EqualFold(strings.TrimSpace(provider), "outlook") {
-		return i18n.T(ctx, "settings.sync.api_description_outlook")
-	}
 	return i18n.T(ctx, "settings.sync.api_description_gmail")
 }
 
-// OutlookPushControl lets an Outlook account choose between Microsoft's
-// change notifications and scheduled checks. Its own requests save the
-// choice, so the sync form around it ignores its changes. The test button
-// keeps its column while scheduled checks are chosen, so switching options
-// doesn't reflow the descriptions.
-templ OutlookPushControl(push models.OutlookPushSettings) {
+// OutlookPushControl lets an Outlook account choose how Gofer learns about
+// its new mail: Microsoft's webhooks, or folders watched with IMAP IDLE.
+// The chosen option opens under its name, and the other folds to its name and
+// an info button. The radios do that on their own, so it shows at once, and
+// their own request saves the choice: the sync form around them ignores their
+// changes, but saves the IMAP IDLE folders as it does any account's.
+templ OutlookPushControl(account models.AccountSyncStatus, interval int) {
+	{{ push := *account.OutlookPush }}
 	{{ id := "outlook-push-" + push.AccountID }}
 	{{ usesPush := push.Enabled && push.Available }}
-	<fieldset id={ id } class="rounded-md border border-border/70 bg-card/60 p-3" data-sync-autosave-ignore data-outlook-push={ push.AccountID }>
-		<legend class="sr-only">{ i18n.T(ctx, "settings.outlook_push.legend") }</legend>
-		<div class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "settings.sync.api_title_outlook") }</div>
-		<div class="mt-3 flex items-start gap-4">
-			<div class="min-w-0 flex-1 space-y-3">
-				<div class={ templ.KV("opacity-60", !push.Available) }>
-					<div class="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1">
-						@radio.Radio(radio.Props{
-							ID:         id + "-notifications",
-							Name:       id,
-							Value:      "true",
-							Checked:    usesPush,
-							Disabled:   !push.Available,
-							Class:      "shrink-0",
-							Attributes: outlookPushChoiceAttributes(push.AccountID, true),
-						})
-						<label for={ id + "-notifications" } class={ "text-sm font-medium", templ.KV("cursor-not-allowed", !push.Available) }>{ i18n.T(ctx, "settings.outlook_push.webhooks") }</label>
-						if !push.Available {
-							@outlookPushUnavailableNote(id+"-unavailable", push.Managed)
-						}
-						if usesPush {
-							@outlookPushStatus(id, push)
-						}
-					</div>
-					if push.Available {
-						// Each subscription's state, kept in place while scheduled checks
-						// are chosen so switching options doesn't move the card.
-						<div class={ "flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 pl-[1.625rem] text-xs", templ.KV("invisible", !usesPush) } aria-hidden={ strconv.FormatBool(!usesPush) } data-outlook-push-services>
-							@outlookPushServiceState(id+"-mail", i18n.T(ctx, "settings.reconnect.mail"), outlookPushMailState(push), outlookPushFailure(push))
-							for _, service := range push.Services {
-								@outlookPushServiceState(id+"-"+service.Service, outlookPushServiceLabel(ctx, service.Service), outlookPushServiceStateOf(service), outlookPushServiceFailure(service))
-							}
-						</div>
+	<fieldset id={ id } class="min-w-0 space-y-1" data-outlook-push={ push.AccountID }>
+		<legend class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "settings.outlook_push.legend") }</legend>
+		<div class="outlook-push-option">
+			<div class="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1" data-outlook-push-choice data-sync-autosave-ignore>
+				@radio.Radio(radio.Props{
+					ID:         id + "-notifications",
+					Name:       id,
+					Value:      "true",
+					Checked:    usesPush,
+					Disabled:   !push.Available,
+					Class:      "shrink-0",
+					Attributes: outlookPushChoiceAttributes(push.AccountID, true),
+				})
+				<label for={ id + "-notifications" } class={ "text-sm font-medium", templ.KV("cursor-not-allowed opacity-60", !push.Available) }>{ i18n.T(ctx, "settings.outlook_push.webhooks") }</label>
+				@outlookPushInfo(id+"-notifications-info", i18n.T(ctx, "settings.outlook_push.webhooks")) {
+					if !push.Available {
+						@outlookPushUnavailableText(push.Managed)
 					}
-					<p class="pl-[1.625rem] text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.outlook_push.webhooks_description") }</p>
-				</div>
+					<p>{ i18n.T(ctx, "settings.outlook_push.webhooks_description") }</p>
+				}
+			</div>
+			<div class="outlook-push-reveal">
 				<div>
-					<div class="flex min-h-8 items-center gap-2.5">
-						@radio.Radio(radio.Props{
-							ID:         id + "-checks",
-							Name:       id,
-							Value:      "false",
-							Checked:    !usesPush,
-							Class:      "shrink-0",
-							Attributes: outlookPushChoiceAttributes(push.AccountID, false),
-						})
-						<label for={ id + "-checks" } class="text-sm font-medium">{ i18n.T(ctx, "settings.outlook_push.scheduled") }</label>
-					</div>
-					<p class="pl-[1.625rem] text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.outlook_push.scheduled_description") }</p>
+					@OutlookPushWebhooks(push)
 				</div>
 			</div>
-			if push.Available {
+		</div>
+		<div class="outlook-push-option">
+			<div class="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1" data-outlook-push-choice data-sync-autosave-ignore>
+				@radio.Radio(radio.Props{
+					ID:         id + "-idle",
+					Name:       id,
+					Value:      "false",
+					Checked:    !usesPush,
+					Class:      "shrink-0",
+					Attributes: outlookPushChoiceAttributes(push.AccountID, false),
+				})
+				<label for={ id + "-idle" } class="text-sm font-medium">{ i18n.T(ctx, "settings.outlook_push.idle") }</label>
+				@outlookPushInfo(id+"-idle-info", i18n.T(ctx, "settings.outlook_push.idle")) {
+					<p>{ i18n.T(ctx, "settings.outlook_push.idle_description") }</p>
+				}
+			</div>
+			<div class="outlook-push-reveal">
+				<div>
+					<div class="space-y-3 sm:pl-[1.625rem]">
+						@outlookSignInNote(account)
+						@syncFolderZones(account, interval)
+					</div>
+				</div>
+			</div>
+		</div>
+	</fieldset>
+}
+
+// OutlookPushWebhooks is what the webhook option shows when it's chosen:
+// whether each subscription works, and a button to test them again. Choosing
+// an option and testing both answer with it.
+templ OutlookPushWebhooks(push models.OutlookPushSettings) {
+	{{ id := "outlook-push-" + push.AccountID }}
+	<div id={ id + "-webhooks" } class="space-y-2 sm:pl-[1.625rem]">
+		if push.Available {
+			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+				<div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs" data-outlook-push-services>
+					@outlookPushStatus(id, push)
+					@outlookPushServiceState(id+"-mail", i18n.T(ctx, "settings.reconnect.mail"), outlookPushMailState(push), outlookPushFailure(push))
+					for _, service := range push.Services {
+						@outlookPushServiceState(id+"-"+service.Service, outlookPushServiceLabel(ctx, service.Service), outlookPushServiceStateOf(service), outlookPushServiceFailure(service))
+					}
+				</div>
 				@button.Button(button.Props{
-					Variant:  button.VariantOutline,
-					Size:     button.SizeSm,
-					Class:    "shrink-0 group" + outlookPushHidden(!usesPush),
-					Disabled: !usesPush,
+					Variant: button.VariantOutline,
+					Size:    button.SizeSm,
+					Class:   "shrink-0 group",
 					Attributes: templ.Attributes{
 						"hx-post":         "/api/settings/accounts/" + push.AccountID + "/outlook-push/check",
-						"hx-target":       "#" + id,
+						"hx-target":       "#" + id + "-webhooks",
 						"hx-swap":         "outerHTML",
 						"hx-disabled-elt": "this",
-						"aria-hidden":     strconv.FormatBool(!usesPush),
 					},
 				}) {
 					@icon.RefreshCw(icon.Props{Class: "size-3.5 group-[.htmx-request]:animate-spin"})
 					{ i18n.T(ctx, "settings.outlook_push.test") }
 				}
+			</div>
+		} else {
+			<div class="space-y-2 text-xs leading-relaxed text-muted-foreground">
+				@outlookPushUnavailableText(push.Managed)
+			</div>
+		}
+		<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.outlook_push.webhooks_description") }</p>
+	</div>
+}
+
+// outlookPushInfo is an option's info button, which says what the option
+// does. It shows only while the option is folded: the chosen one says it in
+// full.
+templ outlookPushInfo(id, option string) {
+	<span class="inline-flex" data-outlook-push-folded>
+		@popover.Root(popover.RootProps{ID: id, Class: "shrink-0"}) {
+			@popover.Trigger() {
+				<button
+					type="button"
+					class="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					aria-label={ i18n.T(ctx, "settings.outlook_push.about", "option", option) }
+				>
+					@icon.Info(icon.Props{Class: "size-3.5"})
+				</button>
+			}
+			@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomStart, Offset: 8, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
+				<div class="space-y-2 text-xs leading-relaxed text-muted-foreground">
+					{ children... }
+				</div>
+			}
+		}
+	</span>
+}
+
+// outlookSignInNote asks an account that never allowed IMAP to sign in again
+// before its folders can be watched. The settings script shows and hides it as
+// the account's watches report in; its button submits the account's form,
+// which sits outside the sync form.
+templ outlookSignInNote(account models.AccountSyncStatus) {
+	<div
+		data-outlook-sign-in-note={ account.AccountID }
+		hidden?={ !account.OutlookPush.SignInRequired }
+		class="rounded-md border border-amber-700/20 bg-amber-800/5 p-3 dark:border-amber-300/20 dark:bg-amber-300/5"
+		role="note"
+	>
+		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+			<div class="flex min-w-0 items-start gap-2.5">
+				@icon.TriangleAlert(icon.Props{Class: "size-3.5 mt-0.5 shrink-0 text-amber-700 dark:text-amber-300"})
+				<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.outlook_push.sign_in_needed") }</p>
+			</div>
+			@button.Button(button.Props{
+				Variant: button.VariantOutline,
+				Size:    button.SizeSm,
+				Class:   "shrink-0 self-start sm:self-auto",
+				Type:    button.TypeSubmit,
+				Form:    "outlook-reauth-" + account.AccountID,
+			}) {
+				@icon.RefreshCw(icon.Props{Class: "size-3.5"})
+				{ i18n.T(ctx, "settings.account.reconnect") }
 			}
 		</div>
-	</fieldset>
+	</div>
 }
 
 // outlookPushStatus only says whether webhook notifications work, for every
-// service the account is subscribed for, on the option's own line so
-// switching options doesn't move the card.
+// service the account is subscribed for.
 templ outlookPushStatus(id string, push models.OutlookPushSettings) {
 	{{ state := outlookPushOverall(push) }}
 	<span class="inline-flex items-center gap-1 text-xs" role="status">
@@ -6378,45 +6562,28 @@ templ outlookPushServiceState(id, label, state, failure string) {
 	</span>
 }
 
-templ outlookPushUnavailableNote(id string, managed bool) {
-	@popover.Root(popover.RootProps{ID: id, Class: "shrink-0"}) {
-		@popover.Trigger() {
-			<button
-				type="button"
-				class="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-				aria-label={ i18n.T(ctx, "settings.outlook_push.why_unavailable") }
-			>
-				@icon.Info(icon.Props{Class: "size-3.5"})
-			</button>
-		}
-		@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomStart, Offset: 8, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
-			if managed {
-				<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.outlook_push.managed_off") }</p>
-			} else {
-				<div class="space-y-2 text-xs leading-relaxed text-muted-foreground">
-					<p>{ i18n.T(ctx, "settings.outlook_push.off") }</p>
-					<p>{ i18n.T(ctx, "settings.outlook_push.setup_1") }<code class="font-mono text-foreground">GOFER_OUTLOOK_WEBHOOKS=true</code>{ i18n.T(ctx, "settings.outlook_push.setup_2") }<code class="font-mono text-foreground">GOFER_BASE_URL</code>{ i18n.T(ctx, "settings.outlook_push.setup_3") }<code class="font-mono text-foreground">/webhooks/outlook</code>{ i18n.T(ctx, "settings.outlook_push.setup_4") }</p>
-				</div>
-			}
-		}
+// outlookPushUnavailableText says why webhooks can't be chosen: they are off
+// on this server. Only someone who runs the server can turn them on, so
+// managed users aren't shown how.
+templ outlookPushUnavailableText(managed bool) {
+	if managed {
+		<p class="text-foreground">{ i18n.T(ctx, "settings.outlook_push.managed_off") }</p>
+	} else {
+		<p class="text-foreground">{ i18n.T(ctx, "settings.outlook_push.off") }</p>
+		<p>{ i18n.T(ctx, "settings.outlook_push.setup_1") }<code class="font-mono text-foreground">GOFER_OUTLOOK_WEBHOOKS=true</code>{ i18n.T(ctx, "settings.outlook_push.setup_2") }<code class="font-mono text-foreground">GOFER_BASE_URL</code>{ i18n.T(ctx, "settings.outlook_push.setup_3") }<code class="font-mono text-foreground">/webhooks/outlook</code>{ i18n.T(ctx, "settings.outlook_push.setup_4") }</p>
 	}
 }
 
+// outlookPushChoiceAttributes save a choice as soon as it's made, and bring
+// back the webhook option's state for it.
 func outlookPushChoiceAttributes(accountID string, enabled bool) templ.Attributes {
 	return templ.Attributes{
 		"hx-post":    "/api/settings/accounts/" + accountID + "/outlook-push",
 		"hx-trigger": "change",
 		"hx-vals":    fmt.Sprintf(`{"enabled":"%t"}`, enabled),
-		"hx-target":  "#outlook-push-" + accountID,
+		"hx-target":  "#outlook-push-" + accountID + "-webhooks",
 		"hx-swap":    "outerHTML",
 	}
-}
-
-func outlookPushHidden(hidden bool) string {
-	if hidden {
-		return " invisible"
-	}
-	return ""
 }
 
 func outlookPushFailure(push models.OutlookPushSettings) string {

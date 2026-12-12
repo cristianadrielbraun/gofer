@@ -192,6 +192,14 @@ func securityEventTitle(ctx context.Context, eventType auth.AuthEventType, succe
 			return i18n.T(ctx, "security.event.title.identity_unlinked")
 		}
 		return i18n.T(ctx, "security.event.title.identity_unlink_failed")
+	case auth.AuthEventAITokenCreated:
+		return i18n.T(ctx, "security.event.title.ai_token_created")
+	case auth.AuthEventAITokenRevoked:
+		return i18n.T(ctx, "security.event.title.ai_token_revoked")
+	case auth.AuthEventAIAppAllowed:
+		return i18n.T(ctx, "security.event.title.ai_app_allowed")
+	case auth.AuthEventAIAppRevoked:
+		return i18n.T(ctx, "security.event.title.ai_app_revoked")
 	default:
 		if success {
 			return i18n.T(ctx, "security.event.title.activity_completed")
@@ -224,6 +232,8 @@ func securityEventDetail(ctx context.Context, reason auth.AuthEventReason, succe
 		return i18n.T(ctx, "security.event.detail.local_operator")
 	case auth.AuthEventReasonSystemInitialization:
 		return i18n.T(ctx, "security.event.detail.system_initialization")
+	case auth.AuthEventReasonMethodNotAllowed:
+		return i18n.T(ctx, "security.event.detail.method_not_allowed")
 	default:
 		if success {
 			return i18n.T(ctx, "security.event.detail.completed")

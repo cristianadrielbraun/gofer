@@ -99,36 +99,80 @@ func davDialogID(data DAVAccountDialogData) string {
 }
 
 // SettingsAddAccountButton adds a mail account, and from its menu an account
-// with only calendars or contacts.
-templ SettingsAddAccountButton() {
-	<div class="inline-flex shrink-0 items-stretch rounded-md shadow-sm">
-		@dialog.Trigger(dialog.TriggerProps{For: "choose-account-type-dialog"}) {
+// with only calendars or contacts, among the types the person's policies
+// allow. With as many accounts as they may have, it can't be used, and the
+// Accounts tab says why (settings-account-limit).
+templ SettingsAddAccountButton(adding AccountAdding) {
+	switch {
+		case adding.Full():
 			@button.Button(button.Props{
-				Size:  button.SizeSm,
-				Class: "btn-skeuo shrink-0 rounded-r-none",
+				Size:       button.SizeSm,
+				Class:      "btn-skeuo shrink-0",
+				Disabled:   true,
+				Attributes: templ.Attributes{"aria-describedby": "settings-account-limit", "data-account-add-full": ""},
 			}) {
 				@icon.Plus(icon.Props{Class: "size-4"})
 				{ i18n.T(ctx, "dav.add_account") }
 			}
-		}
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
-				<button type="button" class="btn-skeuo inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-l-none rounded-r-md border-l border-primary-foreground/25 text-primary-foreground" aria-label={ i18n.T(ctx, "dav.more_ways") }>
-					@icon.EllipsisVertical(icon.Props{Class: "size-4"})
-				</button>
-			}
-			@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "w-48 normal-case tracking-normal"}) {
-				@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-on-click": onAction("openDAVAccountDialog", davServiceCalendar)}}) {
-					@icon.CalendarDays(icon.Props{Class: "size-4 text-muted-foreground"})
-					{ i18n.T(ctx, "dav.calendar_only") }
+		case !adding.AllowsMail():
+			// Only accounts with calendars or contacts are allowed, so the
+			// button opens their menu.
+			@dropdown.Dropdown() {
+				@dropdown.Trigger() {
+					@button.Button(button.Props{Size: button.SizeSm, Class: "btn-skeuo shrink-0"}) {
+						@icon.Plus(icon.Props{Class: "size-4"})
+						{ i18n.T(ctx, "dav.add_account") }
+					}
 				}
-				@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-on-click": onAction("openDAVAccountDialog", davServiceContacts)}}) {
-					@icon.BookUser(icon.Props{Class: "size-4 text-muted-foreground"})
-					{ i18n.T(ctx, "dav.contacts_only") }
-				}
+				@settingsAddDAVAccountItems()
 			}
+		default:
+			<div class="inline-flex shrink-0 items-stretch rounded-md shadow-sm">
+				@dialog.Trigger(dialog.TriggerProps{For: "choose-account-type-dialog"}) {
+					@button.Button(button.Props{
+						Size:  button.SizeSm,
+						Class: settingsAddAccountClass(adding.Allows(providers.ProviderDAV)),
+					}) {
+						@icon.Plus(icon.Props{Class: "size-4"})
+						{ i18n.T(ctx, "dav.add_account") }
+					}
+				}
+				if adding.Allows(providers.ProviderDAV) {
+					@dropdown.Dropdown() {
+						@dropdown.Trigger() {
+							<button type="button" class="btn-skeuo inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-l-none rounded-r-md border-l border-primary-foreground/25 text-primary-foreground" aria-label={ i18n.T(ctx, "dav.more_ways") }>
+								@icon.EllipsisVertical(icon.Props{Class: "size-4"})
+							</button>
+						}
+						@settingsAddDAVAccountItems()
+					}
+				}
+			</div>
+	}
+}
+
+// settingsAddAccountClass is the Add account button's class: its right
+// side square when the menu's button sits beside it.
+func settingsAddAccountClass(split bool) string {
+	if split {
+		return "btn-skeuo shrink-0 rounded-r-none"
+	}
+	return "btn-skeuo shrink-0"
+}
+
+// settingsAddDAVAccountItems add an account with only calendars, or only
+// contacts.
+templ settingsAddDAVAccountItems() {
+	@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "w-48 normal-case tracking-normal"}) {
+		@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-on-click": onAction("openDAVAccountDialog", davServiceCalendar)}}) {
+			@icon.CalendarDays(icon.Props{Class: "size-4 text-muted-foreground"})
+			{ i18n.T(ctx, "dav.calendar_only") }
 		}
-	</div>
+		@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-on-click": onAction("openDAVAccountDialog", davServiceContacts)}}) {
+			@icon.BookUser(icon.Props{Class: "size-4 text-muted-foreground"})
+			{ i18n.T(ctx, "dav.contacts_only") }
+		}
+	}
 }
 
 // DAVAccountDialog adds or edits an account with no mail: a CalDAV server
@@ -203,7 +247,7 @@ templ DAVAccountDialog(data DAVAccountDialogData) {
 					</div>
 				}
 				@dataDialogFooter() {
-					if editing {
+					if editing && accountAddingOf(ctx).AllowsMailForDAV() {
 						<button type="button" data-on-click={ onAction("openAddMailChooser", data.AccountID, data.Name) } class="mr-auto inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium transition-colors hover:bg-accent">
 							@icon.MailPlus(icon.Props{Class: "size-4"})
 							{ i18n.T(ctx, "dav.add_email") }
@@ -321,8 +365,10 @@ templ AccountNoMailBadge(account models.Account) {
 }
 
 // AccountAddMailButton starts adding a mailbox to an account with no mail,
-// which then becomes a mail account like any other.
+// which then becomes a mail account like any other. It isn't there when
+// the person's policies allow neither IMAP nor JMAP.
 templ AccountAddMailButton(accountID string, name string, class string) {
+	if accountAddingOf(ctx).AllowsMailForDAV() {
 	<button
 		type="button"
 		data-account-primary-action="add-mail"
@@ -332,11 +378,12 @@ templ AccountAddMailButton(accountID string, name string, class string) {
 		@icon.MailPlus(icon.Props{Class: "size-3.5"})
 		{ i18n.T(ctx, "dav.add_email") }
 	</button>
+	}
 }
 
 // ChooseMailTypeDialog picks how the mailbox added to an account with no
-// mail connects.
-templ ChooseMailTypeDialog() {
+// mail connects, among the types the person's policies allow.
+templ ChooseMailTypeDialog(adding AccountAdding) {
 	@dialog.Dialog(dialog.Props{ID: "choose-mail-type-dialog"}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-md"}) {
 			@dialog.Header() {
@@ -348,9 +395,13 @@ templ ChooseMailTypeDialog() {
 				}
 			}
 			<div class="space-y-3 px-1 pt-2 pb-4">
-				@chooseMailTypeOption("", "imap", "IMAP / SMTP", i18n.T(ctx, "dav.type_imap"))
-				@chooseMailTypeOption(providers.MailServiceICloud, providers.MailServiceICloud, "iCloud", i18n.T(ctx, "dav.type_icloud"))
-				@chooseMailTypeOption(providers.ProviderJMAP, providers.ProviderJMAP, "JMAP", i18n.T(ctx, "dav.type_jmap"))
+				if adding.Allows(providers.ProviderIMAP) {
+					@chooseMailTypeOption("", "imap", "IMAP / SMTP", i18n.T(ctx, "dav.type_imap"))
+					@chooseMailTypeOption(providers.MailServiceICloud, providers.MailServiceICloud, "iCloud", i18n.T(ctx, "dav.type_icloud"))
+				}
+				if adding.Allows(providers.ProviderJMAP) {
+					@chooseMailTypeOption(providers.ProviderJMAP, providers.ProviderJMAP, "JMAP", i18n.T(ctx, "dav.type_jmap"))
+				}
 			</div>
 		}
 	}

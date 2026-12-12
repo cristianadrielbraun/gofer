@@ -68,8 +68,12 @@ func (m *Manager) RedeemEnrollmentToken(ctx context.Context, options RedeemEnrol
 		candidate = nil
 	}
 	if candidate != nil {
+		minimum, err := m.PasswordMinimumLength(ctx, candidate.userID)
+		if err != nil {
+			return nil, err
+		}
 		preparedPassword, err = PrepareNewPassword(options.NewPassword, PasswordPolicyContext{
-			Username: candidate.username,
+			Username: candidate.username, MinimumLength: minimum,
 		})
 		if err != nil {
 			return nil, err
@@ -114,6 +118,13 @@ func (m *Manager) RedeemEnrollmentToken(ctx context.Context, options RedeemEnrol
 		}
 		// Whoever two-factor sign-in is required of sets up the authenticator
 		// app at their first sign-in, administrators and everyone else alike.
+		methods, err := userSignInMethods(ctx, tx, current.userID)
+		if err != nil {
+			return err
+		}
+		if methods&signInWithPassword == 0 {
+			return ErrSignInMethodNotAllowed
+		}
 
 		resetAt := any(nil)
 		if current.purpose == EnrollmentTokenPurposeCredentialReset {

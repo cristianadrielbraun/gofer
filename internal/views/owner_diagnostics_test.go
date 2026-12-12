@@ -42,7 +42,7 @@ func TestOwnerDiagnosticsUseTheOwnersAddresses(t *testing.T) {
 		}
 	}
 	contacts := renderDiagnostics(t, func(out *bytes.Buffer) error {
-		return OwnerDiagnosticsPartial("contacts", AdminContactsPage(models.ContactAdminStatus{Scope: owner})).Render(ctx, out)
+		return OwnerDiagnosticsPartial("contacts", AdminContactsPage(AdminContactsData{Status: models.ContactAdminStatus{Scope: owner}})).Render(ctx, out)
 	})
 	requireAdminUsersHTML(t, "owner contacts", contacts, `action="/settings/diagnostics/contacts/backfill"`, "data-tui-tabs-local", `data-diagnostics-events="app"`)
 	labels := renderDiagnostics(t, func(out *bytes.Buffer) error {

@@ -25,6 +25,9 @@ func (m *Manager) RequirePasswordChange(ctx context.Context, options RequirePass
 		if err := requireAdministratorPermission(ctx, tx, options.CreatedBy, options.ActorSessionID, authz.UsersCredentials, now); err != nil {
 			return err
 		}
+		if err := requirePersonInScope(ctx, tx, options.CreatedBy, options.UserID, ErrEnrollmentTokenTargetInvalid); err != nil {
+			return err
+		}
 		if err := requireEnrollmentTokenTarget(ctx, tx, options.UserID, EnrollmentTokenPurposeCredentialReset); err != nil {
 			return err
 		}

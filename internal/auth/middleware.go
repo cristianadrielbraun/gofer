@@ -37,6 +37,17 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// The admin API signs requests in with a service account's token,
+		// never a session, so a browser's cookie can't act through it. Without
+		// sign-in there are no administrators, and no API.
+		if path == AdminAPIPath || strings.HasPrefix(path, AdminAPIPath+"/") {
+			if !m.config.Enabled {
+				http.NotFound(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		if !m.config.Enabled {
 			defaultUser := m.GetDefaultUser()
 			ctx := ContextWithUser(r.Context(), defaultUser)
@@ -60,7 +71,11 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		session, err := m.GetSessionByToken(r.Context(), token)
+		lookup := m.GetSessionByToken
+		if backgroundRequest(r) {
+			lookup = m.PeekSessionByToken
+		}
+		session, err := lookup(r.Context(), token)
 		if err != nil {
 			log.Printf("session lookup error: %v", err)
 			m.rejectUnauthenticated(w, r)
@@ -222,6 +237,9 @@ func isHTMXRequest(r *http.Request) bool {
 // AdminEnrollmentPath is where an invited administrator accepts their
 // invitation, and AdminResetPath where an administrator uses the reset
 // another administrator gave them.
+// AdminAPIPath is where the admin API's version 1 lives.
+const AdminAPIPath = "/api/admin/v1"
+
 const (
 	AdminEnrollmentPath = "/admin/enroll"
 	AdminResetPath      = "/admin/reset"
@@ -235,7 +253,7 @@ func isPublicPath(path string) bool {
 		"/account/enroll", "/account/enroll/google", "/account/enroll/complete",
 		AdminEnrollmentPath, AdminEnrollmentPath + "/complete",
 		AdminResetPath, AdminResetPath + "/complete",
-		"/account/redeem", "/account/redeem/complete", "/account/recover",
+		"/account/redeem", "/account/redeem/google", "/account/redeem/microsoft", "/account/redeem/oidc", "/account/redeem/passkey/start", "/account/redeem/passkey/finish", "/account/redeem/complete", "/account/recover",
 		"/auth/google", "/auth/google/login/callback", "/auth/microsoft", "/auth/microsoft/login/callback", "/auth/oidc", "/auth/oidc/callback", "/sw.js",
 		// Outlook notifications prove themselves with their subscription's secret.
 		httpguard.OutlookWebhookPath,
@@ -244,6 +262,10 @@ func isPublicPath(path string) bool {
 		if path == p {
 			return true
 		}
+	}
+	// The MCP server checks its own bearer tokens.
+	if httpguard.IsTokenAuthenticated(path) {
+		return true
 	}
 	// Signed message-file links carry their own proof of access: the frame
 	// showing a message can't send the session cookie with its image requests.
@@ -256,4 +278,16 @@ func GetCurrentUser(ctx context.Context) *User {
 
 func GetCurrentSession(ctx context.Context) *Session {
 	return SessionFromContext(ctx)
+}
+
+// backgroundRequestHeader marks a request an open page makes on its own,
+// while the person isn't using it (assets/js/activity.js).
+const backgroundRequestHeader = "X-Gofer-Background"
+
+// backgroundRequest reports whether r is one the person didn't make
+// themselves, which doesn't count as using Gofer: one the page marks with
+// backgroundRequestHeader, or a stream of live updates, which a browser
+// opens and reopens on its own.
+func backgroundRequest(r *http.Request) bool {
+	return r.Header.Get(backgroundRequestHeader) == "1" || strings.Contains(r.Header.Get("Accept"), "text/event-stream")
 }

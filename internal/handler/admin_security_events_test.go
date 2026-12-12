@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
-	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 func TestAdministratorSecurityActivityRendersSanitizedPaginatedInstanceEvents(t *testing.T) {
@@ -103,8 +102,7 @@ func TestAdministratorSecurityActivityRendersSanitizedPaginatedInstanceEvents(t 
 	for _, want := range []string{
 		`data-admin-security-activity`, "Sign-in and security", `href="/admin/activity/administration"`, fmt.Sprintf("%d events", totalEvents),
 		`href="/admin/activity"`, `aria-current="page"`, "Instance events",
-		`data-admin-security-retention`, "Security activity settings", "180 days",
-		`action="/admin/activity/retention"`, `name="days"`, `min="1"`, `max="365"`,
+		`data-admin-security-retention`, `data-tui-dialog-target="admin-security-retention-dialog"`, "Sign-in and security events are kept for 180 days.",
 		`aria-label="Filter administrator security activity"`,
 		`href="/admin/activity?filter=failures"`, `href="/admin/activity?filter=recovery"`,
 		`href="/admin/activity?filter=policy"`, `href="/admin/activity?filter=identities"`,
@@ -235,88 +233,6 @@ func TestAdministratorSecurityActivityRejectsMalformedPageAndLocksBeforeQuerying
 	}
 }
 
-func TestAdministratorSecurityActivityRetentionSettingRequiresCSRFAndRecentVerification(t *testing.T) {
-	manager, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
-	pageRequest := httptest.NewRequest(http.MethodGet, adminSecurityActivityPath, nil)
-	pageRequest.AddCookie(sessionCookie)
-	page := httptest.NewRecorder()
-	stack.ServeHTTP(page, pageRequest)
-	if page.Code != http.StatusOK {
-		t.Fatalf("administrator activity page = %d %q", page.Code, page.Body.String())
-	}
-	proof := csrfProofFromForm(t, page.Body.String(), adminSecurityActivityRetentionPath)
-	post := func(days string, includeCSRF bool) *httptest.ResponseRecorder {
-		values := url.Values{"days": {days}}
-		if includeCSRF {
-			values.Set(auth.CSRFFormFieldName, proof)
-		}
-		request := httptest.NewRequest(
-			http.MethodPost, adminSecurityActivityRetentionPath, strings.NewReader(values.Encode()),
-		)
-		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		request.AddCookie(sessionCookie)
-		response := httptest.NewRecorder()
-		stack.ServeHTTP(response, request)
-		return response
-	}
-
-	if response := post("365", false); response.Code != http.StatusForbidden {
-		t.Fatalf("retention change without CSRF = %d %q", response.Code, response.Body.String())
-	}
-	if response := post("366", true); response.Code != http.StatusSeeOther ||
-		response.Header().Get("Location") != "/admin/activity?retention=1" {
-		t.Fatalf("invalid retention change = %d %q", response.Code, response.Header().Get("Location"))
-	} else if flash, ok := adminFlashOf(t, response); !ok || flash.Variant != views.AdminToastError ||
-		!strings.Contains(flash.Message, "Enter a retention period between 1 and 365 days") {
-		t.Fatalf("invalid retention change result = %+v %v", flash, ok)
-	}
-	policy, err := manager.AuthenticationEventRetention(t.Context())
-	if err != nil || policy.Days != auth.DefaultAuthenticationEventRetentionDays {
-		t.Fatalf("retention after rejected changes = %#v, %v", policy, err)
-	}
-
-	changed := post("365", true)
-	if changed.Code != http.StatusSeeOther || changed.Header().Get("Location") != "/admin/activity" {
-		t.Fatalf("valid retention change = %d %q", changed.Code, changed.Header().Get("Location"))
-	}
-	if flash, ok := adminFlashOf(t, changed); !ok || flash.Variant != views.AdminToastSuccess ||
-		flash.Message != "Security activity will now be retained for 365 days." {
-		t.Fatalf("valid retention change result = %+v %v", flash, ok)
-	}
-	policy, err = manager.AuthenticationEventRetention(t.Context())
-	if err != nil || policy.Days != 365 {
-		t.Fatalf("stored retention = %#v, %v", policy, err)
-	}
-
-	current, err := manager.GetSessionByToken(t.Context(), sessionCookie.Value)
-	if err != nil || current == nil {
-		t.Fatalf("load administrator session = %#v, %v", current, err)
-	}
-	if _, err := db.Write().ExecContext(t.Context(), `
-		UPDATE sessions SET step_up_at = ? WHERE id = ?`, time.Now().UTC().Add(-11*time.Minute), current.ID,
-	); err != nil {
-		t.Fatal(err)
-	}
-	stale := post("90", true)
-	if stale.Code != http.StatusSeeOther || stale.Header().Get("Location") != "/admin/activity?verification_required=1" {
-		t.Fatalf("stale retention change = %d %q", stale.Code, stale.Header().Get("Location"))
-	}
-	policy, err = manager.AuthenticationEventRetention(t.Context())
-	if err != nil || policy.Days != 365 {
-		t.Fatalf("retention after stale change = %#v, %v", policy, err)
-	}
-	lockedRequest := httptest.NewRequest(http.MethodGet, stale.Header().Get("Location"), nil)
-	lockedRequest.AddCookie(sessionCookie)
-	locked := httptest.NewRecorder()
-	stack.ServeHTTP(locked, lockedRequest)
-	if locked.Code != http.StatusOK ||
-		!strings.Contains(locked.Body.String(), `data-admin-security-activity-locked`) ||
-		!strings.Contains(locked.Body.String(), `data-tui-dialog-open="true"`) ||
-		strings.Contains(locked.Body.String(), `data-admin-security-retention`) {
-		t.Fatalf("locked retention page = %d %q", locked.Code, locked.Body.String())
-	}
-}
-
 func TestAdministratorSecurityActivityExplainsLocalModeWithoutQueryingAuthenticationEvents(t *testing.T) {
 	h := &Handler{}
 	mux := http.NewServeMux()
@@ -342,5 +258,71 @@ func TestAdministratorSecurityActivityExplainsLocalModeWithoutQueryingAuthentica
 	}
 	if strings.Contains(html, "Instance events") {
 		t.Fatalf("local-mode security activity rendered the managed event table: %q", html)
+	}
+}
+
+// How long sign-in and security events are kept is changed on the Activity
+// page, like the administration log's, and not in Policies: it's about the
+// server, not about people. A shorter period says first what it removes.
+func TestActivityPageConfirmsAShorterRetentionWithWhatItRemoves(t *testing.T) {
+	manager, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	for _, gone := range []string{"/admin/policies/default/activity", "/admin/policies/default/settings/audit.security_retention_days"} {
+		if page := getSecuritySettingsPath(t, stack, gone, sessionCookie); page.Code != http.StatusNotFound {
+			t.Fatalf("%s = %d", gone, page.Code)
+		}
+	}
+	if page := getSecuritySettingsPath(t, stack, "/admin/policies/default", sessionCookie).Body.String(); strings.Contains(page, "audit.security_retention_days") || strings.Contains(page, `data-admin-policy-section="activity"`) {
+		t.Fatalf("Policies still offer the retention: %q", page)
+	}
+	page := getSecuritySettingsPath(t, stack, "/admin/activity?retention=1", sessionCookie).Body.String()
+	if !strings.Contains(page, `id="admin-security-retention-dialog"`) || !strings.Contains(page, `name="days" value="180"`) || !strings.Contains(page, `data-tui-dialog-open="true"`) {
+		t.Fatalf("the Settings dialog = %q", page)
+	}
+	csrf := csrfProofFromForm(t, page, "/admin/activity/retention")
+	post := func(values url.Values) (string, string) {
+		t.Helper()
+		values.Set(auth.CSRFFormFieldName, csrf)
+		response := postSecuritySettings(t, stack, "/admin/activity/retention", values, sessionCookie)
+		return response.Header().Get("Location"), response.Body.String()
+	}
+	if location, _ := post(url.Values{"days": {"366"}}); location != "/admin/activity?retention=1" {
+		t.Fatalf("too long = %q", location)
+	}
+	if location, _ := post(url.Values{"days": {"365"}}); location != "/admin/activity" {
+		t.Fatalf("longer = %q", location)
+	}
+
+	// Two events older than 30 days, one newer.
+	for i, age := range []time.Duration{40 * 24 * time.Hour, 31 * 24 * time.Hour, time.Hour} {
+		if _, err := db.Write().Exec(`INSERT INTO auth_events (id, occurred_at, event_type, success) VALUES (?, ?, 'login', 1)`,
+			"old-event-"+string(rune('a'+i)), time.Now().UTC().Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	location, _ := post(url.Values{"days": {"30"}})
+	if location != "/admin/activity?retention=1&days=30" {
+		t.Fatalf("shorter, not confirmed = %q", location)
+	}
+	confirm := getSecuritySettingsPath(t, stack, location, sessionCookie).Body.String()
+	if !strings.Contains(confirm, "removes 2 events") || !strings.Contains(confirm, `name="confirm" value="1"`) || !strings.Contains(confirm, "Remove them and save") {
+		t.Fatalf("the confirmation = %q", confirm)
+	}
+	if current, err := manager.AuthenticationEventRetention(t.Context()); err != nil || current.Days != 365 {
+		t.Fatalf("retention before confirming = %+v, %v", current, err)
+	}
+	if location, _ := post(url.Values{"days": {"30"}, "confirm": {"1"}}); location != "/admin/activity" {
+		t.Fatalf("shorter, confirmed = %q", location)
+	}
+	if current, err := manager.AuthenticationEventRetention(t.Context()); err != nil || current.Days != 30 {
+		t.Fatalf("retention after confirming = %+v, %v", current, err)
+	}
+	// Longer needs no confirmation, even with old events still there:
+	// pruning hasn't run in the test.
+	if location, _ := post(url.Values{"days": {"60"}}); location != "/admin/activity" {
+		t.Fatalf("longer again = %q", location)
+	}
+	// Asking with a period that's not shorter shows the plain dialog.
+	if page := getSecuritySettingsPath(t, stack, "/admin/activity?retention=1&days=90", sessionCookie).Body.String(); strings.Contains(page, `name="confirm"`) {
+		t.Fatalf("a longer ?days= asks to confirm: %q", page)
 	}
 }

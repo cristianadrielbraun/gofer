@@ -111,7 +111,10 @@ func TestUserMailboxAccountHTTPLifecycleAndIsolation(t *testing.T) {
 			t.Fatalf("foreign %s %s: %d", attempt.method, attempt.path, rec.Code)
 		}
 	}
-	if rec := f.request("alice", http.MethodPost, "/api/accounts/"+id+"/edit", userAccountForm("ALICE@example.com", "Duplicate", "changed")); rec.Code != http.StatusConflict {
+	// Pointing the account at Alice's first mailbox, the same way, is refused.
+	duplicate, _ := url.ParseQuery(userAccountForm("ALICE@example.com", "Duplicate", "changed"))
+	duplicate.Set("username", "alice")
+	if rec := f.request("alice", http.MethodPost, "/api/accounts/"+id+"/edit", duplicate.Encode()); rec.Code != http.StatusConflict {
 		t.Fatalf("duplicate update: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = f.request("alice", http.MethodPost, "/api/accounts/"+id+"/edit", userAccountForm("renamed@example.com", "Renamed Alice", ""))

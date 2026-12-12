@@ -91,7 +91,14 @@ CREATE TABLE IF NOT EXISTS folders (
     -- before the one the server reports; '' for none.
     role_choice TEXT NOT NULL DEFAULT '',
     mailbox_attributes TEXT,
-    flags_metadata_synced INTEGER NOT NULL DEFAULT 0
+    flags_metadata_synced INTEGER NOT NULL DEFAULT 0,
+    -- The address of the shared mailbox the folder is in; '' for the
+    -- account's own folders.
+    shared_mailbox TEXT NOT NULL DEFAULT '',
+    -- The folder's role inside that shared mailbox: a folder role, or 'root'
+    -- for the mailbox's own folder and 'namespace' for the folder that holds
+    -- the shared mailboxes. Its role column stays 'custom'.
+    shared_role TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS folder_id_aliases (
@@ -1200,6 +1207,104 @@ CREATE TABLE IF NOT EXISTS admin_revisions (
     revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
 );
 
+-- Policies (internal/policy): each a named set of setting values, applied
+-- in priority order to the groups and people it's assigned to, with the
+-- Default policy last and to everyone.
+CREATE TABLE IF NOT EXISTS policies (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_normalized TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+    priority INTEGER CHECK (priority IS NULL OR priority >= 1),
+    created_at DATETIME NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    updated_at DATETIME NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '',
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+    CHECK ((is_default = 1) = (priority IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS policies_one_default ON policies(is_default) WHERE is_default = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS policies_priority ON policies(priority) WHERE priority IS NOT NULL;
+CREATE TABLE IF NOT EXISTS policy_values (
+    policy_id TEXT NOT NULL REFERENCES policies(id) ON DELETE CASCADE,
+    setting_key TEXT NOT NULL,
+    value_json TEXT NOT NULL,
+    locked INTEGER NOT NULL DEFAULT 0 CHECK (locked IN (0, 1)),
+    enforced INTEGER NOT NULL DEFAULT 0 CHECK (enforced IN (0, 1)),
+    updated_at DATETIME NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (policy_id, setting_key)
+);
+CREATE TABLE IF NOT EXISTS policy_assignments (
+    policy_id TEXT NOT NULL REFERENCES policies(id) ON DELETE CASCADE,
+    target_kind TEXT NOT NULL CHECK (target_kind IN ('group', 'user')),
+    target_id TEXT NOT NULL,
+    created_at DATETIME NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (policy_id, target_kind, target_id)
+);
+CREATE INDEX IF NOT EXISTS policy_assignments_target ON policy_assignments(target_kind, target_id);
+
+-- Health snapshots: one row per person, written by the health collector.
+CREATE TABLE IF NOT EXISTS user_health (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    accounts INTEGER NOT NULL DEFAULT 0,
+    accounts_failing INTEGER NOT NULL DEFAULT 0,
+    last_sync_at DATETIME,
+    refused_mailboxes INTEGER NOT NULL DEFAULT 0,
+    outgoing_pending INTEGER NOT NULL DEFAULT 0,
+    outgoing_failed INTEGER NOT NULL DEFAULT 0,
+    mail_ops_pending INTEGER NOT NULL DEFAULT 0,
+    mail_ops_failed INTEGER NOT NULL DEFAULT 0,
+    contact_sync_errors INTEGER NOT NULL DEFAULT 0,
+    calendar_sync_errors INTEGER NOT NULL DEFAULT 0,
+    db_bytes INTEGER NOT NULL DEFAULT 0,
+    file_bytes INTEGER NOT NULL DEFAULT 0,
+    storage_at DATETIME,
+    collected_at DATETIME,
+    collect_failed_at DATETIME
+);
+
+-- Administrator roles: one role per administrator, for everyone or limited
+-- to some groups. The roles themselves are defined in internal/authz.
+CREATE TABLE IF NOT EXISTS admin_role_assignments (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'everyone' CHECK (scope IN ('everyone', 'groups')),
+    updated_at DATETIME NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS admin_role_scope_groups (
+    user_id TEXT NOT NULL REFERENCES admin_role_assignments(user_id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL REFERENCES directory_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, group_id)
+);
+CREATE INDEX IF NOT EXISTS admin_role_scope_groups_group ON admin_role_scope_groups(group_id);
+
+-- Service accounts: administrators nobody signs in as, holding API tokens.
+CREATE TABLE IF NOT EXISTS service_accounts (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    description TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL,
+    created_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id TEXT PRIMARY KEY,
+    service_account_id TEXT NOT NULL REFERENCES service_accounts(user_id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    hint TEXT NOT NULL,
+    created_at DATETIME NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    expires_at DATETIME,
+    last_used_at DATETIME,
+    last_used_client TEXT NOT NULL DEFAULT '',
+    revoked_at DATETIME,
+    revoked_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS api_tokens_service_account ON api_tokens(service_account_id);
+
 CREATE TABLE IF NOT EXISTS oauth_account_flows (
     state_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1856,6 +1961,10 @@ WHERE status IN ('pending', 'failed');
 CREATE INDEX IF NOT EXISTS idx_imap_draft_operations_due
 ON imap_draft_operations(status, next_attempt_at, created_at);
 
+-- Server exceptions from before schema 160, when they moved into the
+-- policies (mail.discovery_over_http, mail.unencrypted_servers,
+-- mail.private_servers). Nothing reads it; a database split from an older
+-- one copies it, and opening that database moves its rows.
 CREATE TABLE IF NOT EXISTS mail_security_exceptions (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('http_discovery', 'plaintext_transport', 'private_target')),
@@ -2036,8 +2145,11 @@ CREATE TABLE IF NOT EXISTS mail_rule_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_mail_rule_runs_user ON mail_rule_runs(user_id, id);
 
--- Outbound proxies accounts connect through: an administrator's, for
--- everyone or for chosen people, or a person's own (owner_user_id).
+-- Outbound proxies accounts connect through: an administrator's, which
+-- policies offer to people (mail.proxies, mail.default_proxy), or a
+-- person's own (owner_user_id). Since schema 161 nothing reads is_default,
+-- everyone or outbound_proxy_users, which said that before; they keep
+-- their rows for one release.
 CREATE TABLE IF NOT EXISTS outbound_proxies (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL CHECK (name <> ''),
@@ -2083,4 +2195,116 @@ CREATE TABLE IF NOT EXISTS account_idle_limits (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (156);
+CREATE INDEX IF NOT EXISTS idx_folders_shared_mailbox
+    ON folders(account_id, shared_mailbox, shared_role) WHERE shared_mailbox != '';
+
+-- The shared mailboxes an account can open, as its folder sync last found
+-- them. A mailbox no longer listed is kept as 'removed', so what belongs to it
+-- (its sender identity) is put aside, not deleted. One the user turned off
+-- (enabled = 0) is neither synced nor shown. server_name is the name the
+-- server gives it, custom_name the one the user gave it.
+CREATE TABLE IF NOT EXISTS shared_mailboxes (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    email TEXT NOT NULL CHECK (email != ''),
+    state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'removed')),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    server_name TEXT NOT NULL DEFAULT '',
+    custom_name TEXT NOT NULL DEFAULT '',
+    discovered_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    removed_at DATETIME,
+    PRIMARY KEY (account_id, email)
+);
+
+-- The sender identity Gofer made for a shared mailbox. The identity itself is
+-- an ordinary one in account_identities; this says it was made automatically,
+-- whether the user renamed it, and whether the server accepted the address as
+-- a sender. State is 'inactive' while the mailbox is no longer shared,
+-- 'disabled' while the user has it off, and 'deleted' once the user deleted
+-- the identity, so it is not made again.
+CREATE TABLE IF NOT EXISTS shared_mailbox_identities (
+    identity_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    mailbox_email TEXT NOT NULL CHECK (mailbox_email != ''),
+    generated_name TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'inactive', 'disabled', 'deleted')),
+    sender_check TEXT NOT NULL DEFAULT '' CHECK (sender_check IN ('', 'accepted', 'rejected', 'unknown')),
+    sender_check_message TEXT NOT NULL DEFAULT '',
+    sender_checked_at DATETIME,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (account_id, mailbox_email)
+);
+
+-- The MCP server: tokens AI clients sign in with, and the OAuth clients,
+-- codes and grants behind the ones that signed in through a browser.
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
+    token_hash TEXT NOT NULL UNIQUE,
+    -- The token's last characters, to tell tokens apart.
+    hint TEXT NOT NULL DEFAULT '',
+    scopes TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'personal' CHECK (kind IN ('personal', 'oauth')),
+    client_id TEXT NOT NULL DEFAULT '',
+    -- The OAuth grant an access token was issued under; '' for a personal token.
+    grant_id TEXT NOT NULL DEFAULT '',
+    -- The mailboxes the token may reach, one key a line; '' for all.
+    mailboxes TEXT NOT NULL DEFAULT '',
+    -- The user's auth_version when the token was made: a password change
+    -- or reset raises it and so ends the token, as it ends sessions.
+    auth_version INTEGER NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at DATETIME,
+    last_used_at DATETIME,
+    revoked_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_grant ON mcp_tokens(grant_id) WHERE grant_id != '';
+CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    redirect_uris TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    redirect_uri TEXT NOT NULL,
+    scopes TEXT NOT NULL DEFAULT '',
+    code_challenge TEXT NOT NULL,
+    resource TEXT NOT NULL DEFAULT '',
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME,
+    -- The grant the code was traded for, revoked if the code comes again.
+    grant_id TEXT NOT NULL DEFAULT '',
+    mailboxes TEXT NOT NULL DEFAULT '',
+    auth_version INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
+    id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scopes TEXT NOT NULL DEFAULT '',
+    -- The mailboxes the user let it reach, one key a line; '' for all.
+    mailboxes TEXT NOT NULL DEFAULT '',
+    auth_version INTEGER NOT NULL,
+    refresh_hash TEXT NOT NULL UNIQUE,
+    refresh_expires_at DATETIME NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at DATETIME,
+    revoked_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_user ON mcp_oauth_grants(user_id, created_at);
+-- Refresh tokens a grant has replaced. One presented again was copied, so
+-- the grant ends (RFC 9700 section 4.14.2).
+CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
+    refresh_hash TEXT PRIMARY KEY,
+    grant_id TEXT NOT NULL REFERENCES mcp_oauth_grants(id) ON DELETE CASCADE,
+    spent_at DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
+
+INSERT OR REPLACE INTO schema_version (version) VALUES (165);

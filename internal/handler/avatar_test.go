@@ -335,6 +335,7 @@ func TestHandleAvatarSendersUsesProviderContactAvatarsFromAllWebmailUsers(t *tes
 		       ('mail-user-b', 'contact-b', 'email', 'sender-b@example.com')`); err != nil {
 		t.Fatalf("seed admin and webmail contacts: %v", err)
 	}
+	giveAdministratorsRoles(t, db.Write())
 	for _, email := range []string{"sender-a@example.com", "sender-b@example.com"} {
 		if err := db.SaveSenderAvatarMissing(ctx, avatarresolver.GravatarHash(email), email, "none", time.Now().Add(time.Hour), "missing", "missing"); err != nil {
 			t.Fatalf("SaveSenderAvatarMissing(%q) error = %v", email, err)

@@ -2,9 +2,15 @@ package handler
 
 import (
 	"context"
+	"regexp"
+	"strconv"
 
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
+
+// passwordTooShortText is auth.PasswordTooShortError's message, with the
+// minimum the person's policies set.
+var passwordTooShortText = regexp.MustCompile(`^password must contain at least (\d+) characters$`)
 
 // authText shows a message from the auth package in the page's language.
 // The auth package writes its validation messages and reasons in English,
@@ -12,6 +18,10 @@ import (
 // here, where a page shows them. A message this doesn't know is shown as it
 // came.
 func authText(ctx context.Context, message string) string {
+	if found := passwordTooShortText.FindStringSubmatch(message); found != nil {
+		minimum, _ := strconv.Atoi(found[1])
+		return i18n.T(ctx, "auth.field.password_short", "count", i18n.Number(ctx, minimum))
+	}
 	switch message {
 	case "That username is already used by another Gofer user.":
 		return i18n.T(ctx, "auth.field.username_taken")
@@ -50,8 +60,6 @@ func authText(ctx context.Context, message string) string {
 		return i18n.T(ctx, "auth.field.username_syntax")
 	case "password contains invalid characters":
 		return i18n.T(ctx, "auth.field.password_invalid")
-	case "password must contain at least 15 characters":
-		return i18n.T(ctx, "auth.field.password_short")
 	case "password must contain no more than 256 characters":
 		return i18n.T(ctx, "auth.field.password_long")
 	case "password is commonly used, compromised, or too closely related to the account":

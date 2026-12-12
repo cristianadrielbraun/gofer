@@ -96,7 +96,7 @@ func TestAddAccountPostCreateStepUsesICloudContacts(t *testing.T) {
 
 func TestAddAccountDialogsOfferICloud(t *testing.T) {
 	var chooser bytes.Buffer
-	if err := ChooseAccountTypeDialog().Render(context.Background(), &chooser); err != nil {
+	if err := ChooseAccountTypeDialog(AccountAdding{}).Render(context.Background(), &chooser); err != nil {
 		t.Fatalf("ChooseAccountTypeDialog.Render() error = %v", err)
 	}
 	if !strings.Contains(chooser.String(), `["openAddAccountWizard","icloud"]`) {

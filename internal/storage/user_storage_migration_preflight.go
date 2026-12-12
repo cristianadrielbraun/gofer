@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 156
+	return version >= 105 && version <= 165
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -475,7 +475,10 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	if version < 155 && table.Name == "calendar_sources" {
 		missing = append(missing, "chosen_color")
 	}
-	if version < 156 && table.Name == "message_mutations" {
+	if version < 163 && table.Name == "folders" {
+		missing = append(missing, "shared_mailbox", "shared_role")
+	}
+	if version < 165 && table.Name == "message_mutations" {
 		missing = append(missing, "target_flag_color", "target_flag_copy")
 	}
 	for _, name := range missing {
@@ -582,6 +585,24 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			}
 			if (name == "message_provider_keywords" || name == "retired_keyword_labels") && version < 154 {
 				continue // Added empty by migrateV153ToV154.
+			}
+			if (name == "policies" || name == "policy_values" || name == "policy_assignments") && version < 156 {
+				continue // Added by migrateV155ToV156.
+			}
+			if name == "user_health" && version < 158 {
+				continue // Added empty by migrateV157ToV158.
+			}
+			if (name == "admin_role_assignments" || name == "admin_role_scope_groups") && version < 159 {
+				continue // Added by migrateV158ToV159; the copy gives administrators their role.
+			}
+			if (name == "service_accounts" || name == "api_tokens") && version < 162 {
+				continue // Added empty by migrateV161ToV162.
+			}
+			if (name == "shared_mailboxes" || name == "shared_mailbox_identities") && version < 163 {
+				continue // Added empty by migrateV162ToV163.
+			}
+			if strings.HasPrefix(name, "mcp_") && version < 164 {
+				continue // Added empty by migrateV163ToV164.
 			}
 			return migrationSourceError(name, "required shared table is missing")
 		}

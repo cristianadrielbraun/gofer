@@ -43,6 +43,7 @@ func newOwnedAdminDiagnosticFixture(t *testing.T) *ownedAdminDiagnosticFixture {
 	if _, err := f.system.Write().Exec(`INSERT INTO users(id,username,username_normalized,user_type,is_admin) VALUES('administrator','administrator','administrator','management',1),('unused','unused','unused','webmail',0)`); err != nil {
 		t.Fatal(err)
 	}
+	giveAdministratorsRoles(t, f.system.Write())
 	for _, owner := range []string{"alice", "bob"} {
 		if err := f.h.withUserDB(t.Context(), owner, func(db *storage.DB) error {
 			if _, err := db.SaveContact(t.Context(), owner, models.Contact{ID: "same-contact", Name: owner, Email: owner + "@test.invalid"}); err != nil {
@@ -74,11 +75,7 @@ func newOwnedAdminDiagnosticFixture(t *testing.T) *ownedAdminDiagnosticFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// New installs its database's DAV server check for the whole package;
-	// put the previous one back so later tests don't check against this
-	// fixture's closed database.
-	previousPolicy := davServerPolicy.Load()
-	t.Cleanup(func() { davServerPolicy.Store(previousPolicy) })
+	keepDAVServerPolicy(t)
 	f.admin = New(f.system, nil, mail.NewSyncOrchestrator(f.system, nil, nil, nil), f.h.blobStore, f.manager, "")
 	f.admin.ownedMailbox = f.h
 	mux := http.NewServeMux()

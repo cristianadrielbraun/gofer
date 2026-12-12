@@ -17,6 +17,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -120,6 +121,33 @@ func (f *jmapContactsTestServer) start(t *testing.T) (*httptest.Server, string, 
 	host, portText, _ := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
 	port, _ := strconv.Atoi(portText)
 	return server, host, port
+}
+
+// Saving contact sync keeps the books of a shared account whose address
+// books couldn't be read: those ticked in the form, and those saved before,
+// which the form couldn't list. Books the server doesn't list in an account
+// it could read are still dropped.
+func TestJMAPChosenAddressBooksKeepAFailingSharedAccount(t *testing.T) {
+	form := url.Values{
+		"addressbook_url":  {"book-home", "a2:book-team", "book-gone"},
+		"addressbook_name": {"Home", "Team", "Gone"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if err := req.ParseForm(); err != nil {
+		t.Fatal(err)
+	}
+	available := []jmap.AddressBook{{ID: "book-home", Name: "Personal"}}
+	saved := models.ContactSyncConfig{Provider: "jmap", AddressBooks: []models.ContactAddressBook{
+		{URL: "book-home", Name: "Personal"}, {URL: "a2:book-desk", Name: "Front desk"}, {URL: "book-old", Name: "Old"},
+	}}
+	var got []string
+	for _, book := range jmapChosenAddressBooks(req, available, []string{"a2:"}, saved) {
+		got = append(got, book.URL+"="+book.Name)
+	}
+	if want := []string{"book-home=Personal", "a2:book-team=Team", "a2:book-desk=Front desk"}; !slices.Equal(got, want) {
+		t.Fatalf("chosen = %v, want %v", got, want)
+	}
 }
 
 func (f *jmapContactsTestServer) handler() http.Handler {

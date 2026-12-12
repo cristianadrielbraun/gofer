@@ -77,8 +77,13 @@ func TestMicrosoftAccountOAuthURLForcesConsentForContacts(t *testing.T) {
 			t.Fatalf("scope = %q, want Graph scope %q", values.Get("scope"), scope)
 		}
 	}
-	if strings.Contains(values.Get("scope"), "outlook.office.com/IMAP") || strings.Contains(values.Get("scope"), "outlook.office.com/SMTP") {
-		t.Fatalf("scope = %q, must not request Outlook IMAP/SMTP scopes", values.Get("scope"))
+	// IMAP is only for watching folders in real time; mail is still sent
+	// through Graph.
+	if !strings.Contains(values.Get("scope"), microsoftIMAPScope) {
+		t.Fatalf("scope = %q, want the IMAP scope for real-time folders", values.Get("scope"))
+	}
+	if strings.Contains(values.Get("scope"), "outlook.office.com/SMTP") {
+		t.Fatalf("scope = %q, must not request the Outlook SMTP scope", values.Get("scope"))
 	}
 }
 

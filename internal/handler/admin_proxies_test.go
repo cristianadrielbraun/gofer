@@ -80,10 +80,13 @@ func TestPersonalOwnerManagesOutboundProxies(t *testing.T) {
 		t.Fatalf("add = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	proxies, err := handler.accountStore.ListOutboundProxies(t.Context())
-	if err != nil || len(proxies) != 1 || !proxies[0].IsDefault || proxies[0].Type != "socks5" {
+	if err != nil || len(proxies) != 1 || proxies[0].Type != "socks5" {
 		t.Fatalf("proxies = %+v, %v", proxies, err)
 	}
 	id := proxies[0].ID
+	if def, err := handler.accountStore.DefaultOutboundProxyID(t.Context(), ""); err != nil || def != id {
+		t.Fatalf("default proxy = %q, %v; want the one added as the default", def, err)
+	}
 
 	page = do(http.MethodGet, rec.Header().Get("Location"), nil)
 	body := page.Body.String()

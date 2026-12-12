@@ -17,7 +17,7 @@ func (db *DB) PublishSentBody(ctx context.Context, id int64, accountID, messageI
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE messages SET body_text_path=?,body_html_path=?,raw_path=?,has_attachments=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND internet_message_id=? AND EXISTS(SELECT 1 FROM message_folder_state s JOIN folders f ON f.id=s.folder_id WHERE s.message_id=messages.id AND f.role='sent')`, textPath, htmlPath, p.RawPath, len(p.Attachments) > 0, id, accountID, messageID)
+	result, err := tx.ExecContext(ctx, `UPDATE messages SET body_text_path=?,body_html_path=?,raw_path=?,has_attachments=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND internet_message_id=? AND EXISTS(SELECT 1 FROM message_folder_state s JOIN folders f ON f.id=s.folder_id WHERE s.message_id=messages.id AND `+effectiveFolderRoleSQL("f")+`='sent')`, textPath, htmlPath, p.RawPath, len(p.Attachments) > 0, id, accountID, messageID)
 	if err != nil {
 		return err
 	}

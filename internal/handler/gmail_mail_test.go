@@ -9,6 +9,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -450,5 +453,122 @@ func TestGmailRefusedBatchFallsBackToSingleChanges(t *testing.T) {
 	var pending int
 	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM message_mutations WHERE status != 'applied'`).Scan(&pending); err != nil || pending != 0 {
 		t.Fatalf("changes not applied = %d, %v", pending, err)
+	}
+}
+
+// Gmail puts a reply in the original's conversation only when the request
+// names its thread, so replies sent and saved through Gmail name it.
+func TestGmailRepliesNameTheOriginalThread(t *testing.T) {
+	ctx := context.Background()
+	h, db := newGmailAPITestHandler(t, ctx)
+	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+		{ID: "acc_inbox", AccountID: "acc", RemoteID: "INBOX", ProviderRemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true},
+		{ID: "acc_drafts", AccountID: "acc", RemoteID: "[Gmail]/Drafts", ProviderRemoteID: "DRAFT", Name: "Drafts", Role: "drafts", Selectable: true},
+	}); err != nil {
+		t.Fatalf("UpsertFolders() error = %v", err)
+	}
+	if _, err := db.UpsertProviderSyncMessages(ctx, []storage.ProviderSyncMessage{{
+		AccountID: "acc", FolderID: "acc_inbox", ProviderMessageID: "gmail-lunch", ProviderThreadID: "thread-lunch",
+		InternetMessageID: "<lunch@example.com>", Subject: "Lunch on Friday?", FromEmail: "alex@example.com",
+		DateSent: time.Now(), DateReceived: time.Now(),
+	}}); err != nil {
+		t.Fatalf("UpsertProviderSyncMessages() error = %v", err)
+	}
+
+	var mu sync.Mutex
+	var threads []string
+	refuseThreads := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			// Saving the draft again first deletes its earlier copy.
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var payload struct {
+			ThreadID string `json:"threadId"`
+			Message  struct {
+				ThreadID string `json:"threadId"`
+			} `json:"message"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode payload: %v", err)
+		}
+		thread := payload.ThreadID
+		if r.URL.Path == "/users/me/drafts" {
+			thread = payload.Message.ThreadID
+		}
+		mu.Lock()
+		threads = append(threads, thread)
+		refuse := refuseThreads && thread != ""
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if refuse {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":404,"message":"Requested entity was not found."}}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "gmail-new", "message": map[string]string{"id": "gmail-new"}})
+	}))
+	defer server.Close()
+	previousBase := gmailAPIBaseURL
+	gmailAPIBaseURL = server.URL
+	t.Cleanup(func() { gmailAPIBaseURL = previousBase })
+
+	to, _ := message.ParseAddressList("alex@example.com")
+	reply := &message.OutgoingMessage{
+		FromEmail: "user@example.com", To: to, Subject: "Re: Lunch on Friday?", TextBody: "Count me in.",
+		InReplyTo: "<lunch@example.com>", References: "<lunch@example.com>", MessageID: "<reply@example.com>", Date: time.Now(),
+	}
+	fresh := &message.OutgoingMessage{
+		FromEmail: "user@example.com", To: to, Subject: "Plans", TextBody: "Free on Saturday?", MessageID: "<fresh@example.com>", Date: time.Now(),
+	}
+	cfg := &models.AccountConfig{AccountID: "acc", Provider: providers.ProviderGmail}
+	send := func(msg *message.OutgoingMessage) {
+		t.Helper()
+		raw, err := message.BuildMIMEMessageForGraph(msg)
+		if err != nil {
+			t.Fatalf("build MIME: %v", err)
+		}
+		if _, _, err := h.sendGmailAPIRaw(ctx, cfg, raw); err != nil {
+			t.Fatalf("sendGmailAPIRaw() error = %v", err)
+		}
+	}
+	saveDraft := func(msg *message.OutgoingMessage) {
+		t.Helper()
+		draft := *msg
+		draft.MessageID = "<draft-" + strings.Trim(msg.MessageID, "<>") + ">"
+		localID, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: "acc", FolderID: "acc_drafts", InternetMessageID: draft.MessageID, Subject: draft.Subject, FromEmail: draft.FromEmail, Date: draft.Date})
+		if err != nil {
+			t.Fatalf("SaveDraftMessage() error = %v", err)
+		}
+		if err := h.saveGmailAPIDraft(ctx, "acc", localID, &draft); err != nil {
+			t.Fatalf("saveGmailAPIDraft() error = %v", err)
+		}
+	}
+	sent := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := threads
+		threads = nil
+		return got
+	}
+
+	send(reply)
+	saveDraft(reply)
+	send(fresh)
+	saveDraft(fresh)
+	if got, want := sent(), []string{"thread-lunch", "thread-lunch", "", ""}; !slices.Equal(got, want) {
+		t.Fatalf("threads named = %q, want %q", got, want)
+	}
+
+	// The original's thread can be gone from Gmail. The reply still goes out,
+	// asked again without the thread.
+	mu.Lock()
+	refuseThreads = true
+	mu.Unlock()
+	send(reply)
+	saveDraft(reply)
+	if got, want := sent(), []string{"thread-lunch", "", "thread-lunch", ""}; !slices.Equal(got, want) {
+		t.Fatalf("threads named after Gmail refused the thread = %q, want %q", got, want)
 	}
 }

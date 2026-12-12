@@ -96,7 +96,8 @@ func (h *Handler) accountServerNotes(ctx context.Context, protocol, host string,
 	// A name that doesn't resolve yet gets no note: the person may still be
 	// typing it, and the connection test reports it if it stays unknown.
 	if private, err := netguard.IsPrivateHost(ctx, host); err == nil && private {
-		allowed, err := h.db.IsPrivateTargetAllowed(ctx, protocol, host, port)
+		exceptions, err := h.serverExceptions(ctx)
+		allowed := err == nil && exceptions.PrivateTarget(protocol, host, port)
 		switch {
 		case err != nil:
 			log.Printf("account server check: private target exception for %s %s: %v", protocol, endpoint, err)
@@ -107,7 +108,8 @@ func (h *Handler) accountServerNotes(ctx context.Context, protocol, host string,
 		}
 	}
 	if tlsMode == "plaintext" {
-		allowed, err := h.db.IsPlaintextTransportAllowed(ctx, protocol, host, port)
+		exceptions, err := h.serverExceptions(ctx)
+		allowed := err == nil && exceptions.PlaintextTransport(protocol, host, port)
 		switch {
 		case err != nil:
 			log.Printf("account server check: plaintext exception for %s %s: %v", protocol, endpoint, err)

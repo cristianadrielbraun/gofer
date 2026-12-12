@@ -36,8 +36,12 @@ type Config struct {
 	// OutlookWebhooksSkipAllowedCIDRs lets Microsoft's servers reach
 	// OutlookWebhookPath even when GOFER_ALLOWED_CIDRS doesn't list them.
 	OutlookWebhooksSkipAllowedCIDRs bool
-	allowedCIDRs                    []netip.Prefix
-	trustedProxyCIDRs               []netip.Prefix
+	// outlookWebhookURL is GOFER_OUTLOOK_WEBHOOK_URL, the public address
+	// Microsoft posts to when it isn't GOFER_BASE_URL, or empty.
+	outlookWebhookURL    string
+	outlookWebhookOrigin requestOrigin
+	allowedCIDRs         []netip.Prefix
+	trustedProxyCIDRs    []netip.Prefix
 
 	baseOrigin     requestOrigin
 	listenLoopback bool
@@ -70,6 +74,9 @@ func LoadConfig() (*Config, error) {
 	}
 	cfg.OutlookWebhooksSkipAllowedCIDRs, err = parseOptionalBool("GOFER_OUTLOOK_WEBHOOKS_SKIP_ALLOWED_CIDRS")
 	if err != nil {
+		return nil, err
+	}
+	if err := cfg.setOutlookWebhookURL(os.Getenv("GOFER_OUTLOOK_WEBHOOK_URL")); err != nil {
 		return nil, err
 	}
 	cfg.allowedCIDRs, err = parseCIDRs("GOFER_ALLOWED_CIDRS", os.Getenv("GOFER_ALLOWED_CIDRS"))

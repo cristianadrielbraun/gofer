@@ -1971,13 +1971,207 @@ function applySignatureSource(form) {
   return sanitized
 }
 
-// setSignatureEditorMode shows the rendered editor or the HTML source. It
+// The Markdown tab writes the signature as text. Its own images, kept in
+// the signature as data: addresses, show there as short references,
+// ![logo](image-1), kept aside in form._signatureImages with their size and
+// put back when the Markdown is turned into HTML or saved. An image with a
+// size is kept in the Markdown as an <img> tag, as Markdown's own images
+// have none and a signature's logo is most often shown smaller than it is.
+
+// signatureImageName is a short reference for an image, the same one for
+// the same image and size.
+function signatureImageName(form, image) {
+  var images = form._signatureImages || (form._signatureImages = {})
+  for (var name in images) {
+    if (images[name].src === image.src && images[name].width === image.width && images[name].height === image.height) return name
+  }
+  var next = "image-" + (Object.keys(images).length + 1)
+  images[next] = image
+  return next
+}
+
+function _signatureImageAttribute(tag, name) {
+  var match = new RegExp("\\s" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i").exec(tag)
+  if (!match) return ""
+  var value = match[1] != null ? match[1] : match[2] != null ? match[2] : match[3]
+  var decoder = document.createElement("textarea")
+  decoder.innerHTML = value
+  return decoder.value
+}
+
+// signatureImageMarkdown writes an image in Markdown: as Markdown's own
+// image, or with a size as an <img> tag. alt is Markdown already.
+function signatureImageMarkdown(alt, src, width, height) {
+  if (!width && !height) return "![" + alt + "](" + _composeMarkdownURL(src) + ")"
+  var attrs = ' src="' + _escapeComposeHTML(src) + '" alt="' + _escapeComposeHTML(alt.replace(/\\(.)/g, "$1")) + '"'
+  if (width) attrs += ' width="' + _escapeComposeHTML(width) + '"'
+  if (height) attrs += ' height="' + _escapeComposeHTML(height) + '"'
+  return "<img" + attrs + ">"
+}
+
+// signatureMarkdownShort writes a signature's full Markdown with its images
+// as short references.
+function signatureMarkdownShort(form, markdown) {
+  form._signatureImages = {}
+  return String(markdown || "")
+    .replace(/!\[((?:\\.|[^\]\\])*)\]\((data:image\/[^)\s]+)\)/g, function (match, alt, src) {
+      // The address as written before _composeMarkdownURL wrote it.
+      src = src.replace(/%20/g, " ").replace(/%28/g, "(").replace(/%29/g, ")")
+      return "![" + alt + "](" + signatureImageName(form, { src: src, width: "", height: "" }) + ")"
+    })
+    .replace(/<img\b[^>]*>/gi, function (tag) {
+      var src = _signatureImageAttribute(tag, "src")
+      if (!/^data:image\//i.test(src)) return tag
+      var name = signatureImageName(form, { src: src, width: _signatureImageAttribute(tag, "width"), height: _signatureImageAttribute(tag, "height") })
+      return "![" + _composeMarkdownText(_signatureImageAttribute(tag, "alt")) + "](" + name + ")"
+    })
+}
+
+// signatureMarkdownFull puts the images back in for their short references.
+function signatureMarkdownFull(form, text) {
+  var images = form._signatureImages || {}
+  return String(text || "").replace(/!\[((?:\\.|[^\]\\])*)\]\((image-\d+)\)/g, function (match, alt, name) {
+    var image = images[name]
+    return image ? signatureImageMarkdown(alt, image.src, image.width, image.height) : match
+  })
+}
+
+// signatureMarkdownFromHTML writes a signature's HTML as its full Markdown,
+// its images with their sizes.
+function signatureMarkdownFromHTML(html) {
+  var template = document.createElement("template")
+  template.innerHTML = html || ""
+  var sizes = {}
+  template.content.querySelectorAll("img").forEach(function (img) {
+    var width = img.getAttribute("width") || (/^\s*(\d+)px\s*$/.exec(img.style.width || "") || [])[1] || ""
+    var height = img.getAttribute("height") || (/^\s*(\d+)px\s*$/.exec(img.style.height || "") || [])[1] || ""
+    sizes[img.getAttribute("src") || img.getAttribute("data-remote-src") || ""] = { width: width, height: height }
+  })
+  var sized = function (alt, src) {
+    var size = sizes[src] || {}
+    return signatureImageMarkdown(alt, src, size.width, size.height)
+  }
+  return _composeHTMLMarkdown(html)
+    // The converter writes a data: image by the Content-ID compose sends it
+    // under; a signature keeps the image itself.
+    .replace(/!\[((?:\\.|[^\]\\])*)\]\(cid:([^)\s]+)\)/g, function (match, alt, cid) {
+      var image = _composeMarkdownPendingImages[cid]
+      return image ? sized(alt, image.src) : match
+    })
+    .replace(/!\[((?:\\.|[^\]\\])*)\]\((https?:[^)\s]+)\)/g, function (match, alt, src) {
+      return sized(alt, src.replace(/%20/g, " ").replace(/%28/g, "(").replace(/%29/g, ")"))
+    })
+}
+
+// signatureLosesMarkdownFormatting says whether Markdown would drop part of
+// a signature's look: colors, text sizes, alignment, indents. Its images
+// stay, with their sizes.
+function signatureLosesMarkdownFormatting(html) {
+  var template = document.createElement("template")
+  template.innerHTML = html || ""
+  var kept = /^(TABLE|TBODY|THEAD|TFOOT|TR|TD|TH|IMG)$/
+  var styled = Array.prototype.some.call(template.content.querySelectorAll("[style],[align]"), function (el) {
+    var checklist = el.tagName === "LI" && !el.hasAttribute("align") && /^\s*list-style-type\s*:\s*none\s*;?\s*$/i.test(el.getAttribute("style") || "")
+    return !kept.test(el.tagName) && !checklist
+  })
+  return styled || !!template.content.querySelector("font,mark,sub,sup")
+}
+
+function signatureEditorMode(form) {
+  var markdown = form.querySelector("[data-signature-markdown]")
+  var source = form.querySelector("[data-signature-source]")
+  if (markdown && !markdown.classList.contains("hidden")) return "markdown"
+  if (source && !source.classList.contains("hidden")) return "source"
+  return "visual"
+}
+
+// showSignatureMarkdown shows the Markdown tab with a signature's full
+// Markdown.
+function showSignatureMarkdown(form, markdown, noFocus) {
+  var box = form.querySelector("[data-signature-markdown]")
+  if (!box) return
+  box.value = signatureMarkdownShort(form, markdown)
+  form.querySelector("[data-signature-editor]").classList.add("hidden")
+  form.querySelector("[data-signature-source]").classList.add("hidden")
+  box.classList.remove("hidden")
+  setSignatureModeButtonState(form, "markdown")
+  if (!noFocus) box.focus()
+}
+
+// addSignatureMarkdownImages puts images pasted or dropped in the Markdown
+// tab in the signature, each as a line naming it, where the caret is. It
+// says whether there were images to put in.
+function addSignatureMarkdownImages(box, files) {
+  var form = box.closest("[data-signature-form]")
+  var images = Array.prototype.filter.call(files || [], function (file) { return /^image\/(png|jpe?g|gif|webp|bmp|svg\+xml)$/i.test(file.type) })
+  if (!form || !images.length) return false
+  images.forEach(function (file) {
+    var reader = new FileReader()
+    reader.onload = function () {
+      var name = signatureImageName(form, { src: String(reader.result || ""), width: "", height: "" })
+      box.focus()
+      // Typed in, so undo takes it back and the signature saves.
+      document.execCommand("insertText", false, "![" + _composeMarkdownText(file.name.replace(/\.[^.]*$/, "")) + "](" + name + ")")
+    }
+    reader.readAsDataURL(file)
+  })
+  return true
+}
+
+// hideSignatureMarkdown leaves the Markdown tab without turning its text
+// into HTML, for another signature taking its place.
+function hideSignatureMarkdown(form) {
+  var box = form && form.querySelector("[data-signature-markdown]")
+  if (!box) return
+  box.value = ""
+  box.classList.add("hidden")
+  form._signatureImages = {}
+}
+
+// setSignatureEditorMode shows the rendered editor, the HTML source or the
+// Markdown. Leaving Markdown, the server turns it into the HTML it is saved
+// as; going to it from a signature with colors or sizes asks first. It
 // moves focus to the one shown unless noFocus is set.
 function setSignatureEditorMode(form, mode, noFocus) {
   var editor = form && form.querySelector("[data-signature-editor]")
   var source = form && form.querySelector("[data-signature-source]")
   var html = form && form.querySelector("[data-signature-html]")
+  var markdown = form && form.querySelector("[data-signature-markdown]")
   if (!editor || !source) return
+  var from = signatureEditorMode(form)
+  if (form._signatureSwitching || (from === "markdown" && mode === "markdown")) return
+  if (from === "markdown") {
+    form._signatureSwitching = true
+    _renderComposeMarkdown(signatureMarkdownFull(form, markdown.value)).then(function (rendered) {
+      var clean = sanitizeSignatureHTML(rendered)
+      editor.innerHTML = clean
+      source.value = clean
+      if (html) html.value = clean
+      hideSignatureMarkdown(form)
+      setSignatureEditorMode(form, mode, noFocus)
+    }).catch(_showComposeMarkdownError).then(function () {
+      form._signatureSwitching = false
+    })
+    return
+  }
+  if (mode === "markdown") {
+    if (!markdown) return
+    var current = from === "source" ? sanitizeSignatureHTML(source.value || "") : editor.innerHTML
+    var go = function () { showSignatureMarkdown(form, signatureMarkdownFromHTML(current), noFocus) }
+    if (!signatureLosesMarkdownFormatting(current)) {
+      go()
+      return
+    }
+    window.goferConfirm({
+      title: goferT("js.compose.markdown.title"),
+      message: goferT("js.settings.signature.markdown_message"),
+      confirmLabel: goferT("js.compose.markdown.confirm"),
+      cancelLabel: goferT("js.compose.markdown.cancel"),
+    }).then(function (ok) {
+      if (ok) go()
+    })
+    return
+  }
   if (mode === "source") {
     syncSignatureEditor(editor)
     source.value = (html && html.value) || editor.innerHTML || ""
@@ -1997,6 +2191,7 @@ function setSignatureEditorMode(form, mode, noFocus) {
 function resetSignatureEditorMode(form, noFocus) {
   var source = form && form.querySelector("[data-signature-source]")
   if (source) source.value = ""
+  hideSignatureMarkdown(form)
   setSignatureEditorMode(form, "visual", noFocus)
 }
 
@@ -2114,7 +2309,10 @@ function setupAccountSignaturesManager(manager) {
     if (editor) editor.innerHTML = nextHTML
     if (field("[data-signature-html]")) field("[data-signature-html]").value = nextHTML
     if (field("[data-signature-source]")) field("[data-signature-source]").value = nextHTML
+    hideSignatureMarkdown(form)
     setSignatureEditorMode(form, "visual", !focus)
+    // A signature written in Markdown opens in Markdown.
+    if (row.hasAttribute("data-signature-row-markdown")) showSignatureMarkdown(form, row.getAttribute("data-signature-row-markdown"), !focus)
     markCurrentSignature()
   }
 
@@ -2132,19 +2330,25 @@ function setupAccountSignaturesManager(manager) {
 
   // What the editor holds right now. HTML typed in the source view is
   // cleaned for sending without being written back, so the cursor stays put.
+  // In Markdown, it is the Markdown, which the server makes the HTML of.
   function signaturePayload() {
     var source = field("[data-signature-source]")
+    var markdown = field("[data-signature-markdown]")
+    var name = field("[data-signature-name]")
+    if (markdown && !markdown.classList.contains("hidden")) {
+      return { draft: draft, name: name ? name.value : "", html: "", markdown: signatureMarkdownFull(form, markdown.value).trim() }
+    }
     var html = ""
     if (source && !source.classList.contains("hidden")) html = sanitizeSignatureHTML(source.value || "")
     else if (editor) {
       syncSignatureEditor(editor)
       html = editor.innerHTML || ""
     }
-    var name = field("[data-signature-name]")
     return { draft: draft, name: name ? name.value : "", html: html }
   }
 
   function signatureIsComplete(payload) {
+    if (payload.markdown != null) return payload.name.trim() !== "" && payload.markdown !== ""
     var text = payload.html.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim()
     return payload.name.trim() !== "" && (text !== "" || /<img\b/i.test(payload.html))
   }
@@ -2165,7 +2369,12 @@ function setupAccountSignaturesManager(manager) {
     var params = new URLSearchParams()
     params.set("id", target.id)
     params.set("name", payload.name)
-    params.set("html_body", payload.html)
+    if (payload.markdown != null) {
+      params.set("format", "markdown")
+      params.set("text_body", payload.markdown)
+    } else {
+      params.set("html_body", payload.html)
+    }
     return postForm("/api/signatures", params, goferT("js.settings.signature.save_failed")).then(function (saved) {
       saved = saved || {}
       var added = !target.id
@@ -2180,6 +2389,8 @@ function setupAccountSignaturesManager(manager) {
       if (row) {
         row.setAttribute("data-signature-row-name", target.name)
         row.setAttribute("data-signature-row-html", saved.html_body != null ? saved.html_body : payload.html)
+        if (saved.format === "markdown") row.setAttribute("data-signature-row-markdown", saved.text_body || "")
+        else row.removeAttribute("data-signature-row-markdown")
       }
       showStatus(goferT("js.settings.status.saved"), true, "success")
       if (added || renamed) return refreshRegions()
@@ -2343,6 +2554,17 @@ function setupAccountSignaturesManager(manager) {
     // Leaving the editor (for the Close button, another tab or anywhere
     // else) saves without waiting.
     form.addEventListener("focusout", function () { flushSignatureSave() })
+    // An image pasted or dropped in the Markdown tab joins the signature,
+    // as in the rendered editor.
+    var markdownBox = field("[data-signature-markdown]")
+    if (markdownBox) {
+      markdownBox.addEventListener("paste", function (e) {
+        if (addSignatureMarkdownImages(markdownBox, e.clipboardData && e.clipboardData.files)) e.preventDefault()
+      })
+      markdownBox.addEventListener("drop", function (e) {
+        if (addSignatureMarkdownImages(markdownBox, e.dataTransfer && e.dataTransfer.files)) e.preventDefault()
+      })
+    }
 
     var openRow = manager.querySelector("[data-signature-row]")
     if (openRow) loadSignatureRow(openRow, false)
@@ -2416,7 +2638,7 @@ function setupModePickers() {
         var isActive = btn === activeButton
         btn.className = modeButtonClasses(isActive)
         btn.setAttribute("aria-pressed", isActive ? "true" : "false")
-        btn.disabled = custom || (btn.dataset.mode === "dark" && express)
+        btn.disabled = picker.hasAttribute("data-mode-locked") || custom || (btn.dataset.mode === "dark" && express)
       })
       var customNote = picker.querySelector("[data-mode-custom-note]")
       if (customNote) customNote.classList.toggle("hidden", !custom)
@@ -2721,6 +2943,14 @@ document.addEventListener("htmx:afterSettle", function (e) {
   }
 })
 
+// Opens an account's shared mailboxes dialog once it has been loaded. Its
+// list swaps itself after each change, so the dialog stays open.
+document.addEventListener("htmx:afterSettle", function (e) {
+  if (e.target && e.target.querySelector && e.target.querySelector("#shared-mailboxes-dialog") && window.tui && window.tui.dialog) {
+    setTimeout(function () { window.tui.dialog.open("shared-mailboxes-dialog") }, 20)
+  }
+})
+
 // Opens an account's folders dialog once it has been loaded. Its list loads
 // again after each change made from it, or from the sidebar while it's open.
 document.addEventListener("htmx:afterSettle", function (e) {
@@ -2841,9 +3071,29 @@ document.addEventListener("htmx:afterSettle", function (e) {
 // swaps only its panel, so it stays open.
 document.addEventListener("htmx:afterSettle", function (e) {
   if (e.target && e.target.querySelector && e.target.querySelector("#folder-roles-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("folder-roles-dialog") }, 20)
+    setTimeout(function () {
+      window.tui.dialog.open("folder-roles-dialog")
+      focusFolderRolesMailbox(e.target)
+    }, 20)
   }
 })
+
+// focusFolderRolesMailbox brings the shared mailbox the folder roles dialog
+// was opened for into view, as from its row in the shared mailboxes dialog,
+// and moves focus to its first role.
+function focusFolderRolesMailbox(root) {
+  var panel = root.querySelector("[data-folder-roles-focus]")
+  if (!panel) return
+  var mailbox = panel.getAttribute("data-folder-roles-focus")
+  var section = null
+  panel.querySelectorAll("[data-folder-roles-mailbox]").forEach(function (candidate) {
+    if (!section && candidate.getAttribute("data-folder-roles-mailbox") === mailbox) section = candidate
+  })
+  if (!section) return
+  section.scrollIntoView({ block: "start" })
+  var first = section.querySelector("button, [tabindex]")
+  if (first) first.focus({ preventScroll: true })
+}
 
 // The Mail operations list reloads when the person's background mail work
 // changes: app.js passes on the server's mail-operations-changed event as
@@ -2961,15 +3211,20 @@ function reopenMailOperations(list, attribute, ids) {
 }
 
 // /settings/accounts?folder_roles=<account> opens that account's folder roles,
-// as a delete refused for want of a Trash folder offers.
+// as a delete refused for want of a Trash folder offers; with
+// folder_roles_mailbox, at that shared mailbox's roles.
 goferOnContent("#edit-account-container", function () {
   var params = new URLSearchParams(window.location.search)
   var accountID = params.get("folder_roles")
   if (!accountID || !window.htmx) return
+  var mailbox = params.get("folder_roles_mailbox") || ""
   params.delete("folder_roles")
+  params.delete("folder_roles_mailbox")
   var query = params.toString()
   history.replaceState(history.state, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash)
-  htmx.ajax("GET", "/api/accounts/" + encodeURIComponent(accountID) + "/folder-roles/manage", { target: "#edit-account-container", swap: "innerHTML" })
+  var url = "/api/accounts/" + encodeURIComponent(accountID) + "/folder-roles/manage"
+  if (mailbox) url += "?mailbox=" + encodeURIComponent(mailbox)
+  htmx.ajax("GET", url, { target: "#edit-account-container", swap: "innerHTML" })
 })
 
 // /settings/accounts?edit=<account> opens that account's settings, as the
@@ -3028,3 +3283,15 @@ function showAboutUpdateCheckFailure(e) {
 }
 document.addEventListener("htmx:responseError", showAboutUpdateCheckFailure)
 document.addEventListener("htmx:sendError", showAboutUpdateCheckFailure)
+
+// AI access comes back from each change as a new panel, with the dialog
+// that makes a token open again when it needs fixing, or the new token's
+// dialog. templui opens dialogs rendered open only at page load, so they're
+// opened here once the panel is in place.
+document.body.addEventListener("htmx:afterSettle", function () {
+  if (!window.tui || !window.tui.dialog) return
+  document.querySelectorAll("#mcp-settings-panel [data-tui-dialog]").forEach(function (root) {
+    var content = root.querySelector("[data-tui-dialog-content]")
+    if (content && content.getAttribute("data-tui-dialog-initial-open") === "true" && !content.open) window.tui.dialog.open(root)
+  })
+})

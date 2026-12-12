@@ -163,6 +163,18 @@ var serverTextPatterns = []struct {
 	{regexp.MustCompile(`^“(.+)”, inside this folder, is one of the account's own folders, so this folder can't be (deleted|moved)\.$`), func(ctx context.Context, m []string) string {
 		return i18n.T(ctx, "server.pattern.own_child_"+m[2], "name", m[1])
 	}},
+	{regexp.MustCompile(`^“(.+)” is one of the shared mailbox's own folders, so it can't be (renamed|deleted|moved)\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_own_folder_"+m[2], "name", m[1])
+	}},
+	{regexp.MustCompile(`^“(.+)”, inside this folder, is one of the shared mailbox's own folders, so this folder can't be (deleted|moved)\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_own_child_"+m[2], "name", m[1])
+	}},
+	{regexp.MustCompile(`^This shared mailbox has no Trash folder to put “(.+)” in\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_no_trash_for", "name", m[1])
+	}},
+	{regexp.MustCompile(`^Gofer can't tell where “(.+)” goes back to in its shared mailbox\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_folder_no_way_back", "name", m[1])
+	}},
 	{regexp.MustCompile(`^“(.+)” is already in Trash\.$`), func(ctx context.Context, m []string) string {
 		return i18n.T(ctx, "server.pattern.folder_in_trash", "name", m[1])
 	}},
@@ -189,6 +201,12 @@ var serverTextPatterns = []struct {
 	}},
 	{regexp.MustCompile(`^Your Gofer administrator doesn't allow (.+) mailboxes\.$`), func(ctx context.Context, m []string) string {
 		return i18n.T(ctx, "server.pattern.allowlist_provider", "provider", m[1])
+	}},
+	{regexp.MustCompile(`^Your Gofer administrator doesn't allow (IMAP|Gmail|Outlook|JMAP) accounts\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.account_type", "type", m[1])
+	}},
+	{regexp.MustCompile(`^You already have the most accounts your Gofer administrator allows \((\d+)\)\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.account_limit", "count", i18n.Number(ctx, atoi(m[1])))
 	}},
 	{regexp.MustCompile(`^"(.*)" is not an email address(\.?)$`), func(ctx context.Context, m []string) string {
 		return i18n.T(ctx, "server.pattern.not_an_address"+map[string]string{"": "", ".": "_sentence"}[m[2]], "address", m[1])
@@ -311,6 +329,7 @@ var serverTextPrefixes = []struct{ english, key string }{
 
 // serverTextKeys maps each English text serverText knows to its message.
 var serverTextKeys = map[string]string{
+	"Your Gofer administrator doesn't allow accounts with only calendars or contacts.":                        "server.account_type_dav",
 	"The provider requires consent again.":                                                                    "server.text.the_provider_requires_consent_again_2",
 	"The provider authorization is no longer valid.":                                                          "server.text.the_provider_authorization_is_no_longer_valid_2",
 	"The OAuth client configuration was rejected by the provider.":                                            "server.text.the_oauth_client_configuration_was_rejected_by_the_2",
@@ -965,7 +984,7 @@ var serverTextKeys = map[string]string{
 	"Processing guest reply…":                                                                                                                 "server.msg.processing_guest_reply",
 	"Queued Calendar replies require this account's SMTP credentials.":                                                                        "server.text.queued_calendar_replies_require_this_account_s_smtp",
 	"Range exceptions cannot be changed in Gofer yet.":                                                                                        "server.text.range_exceptions_cannot_be_changed_in_gofer_yet",
-	"Real-time notifications are unavailable; periodic polling is active.":                                                                    "server.msg.real_time_notifications_are_unavailable_periodic_polling",
+	"IMAP IDLE is unavailable; periodic polling is active.":                                                                                   "server.msg.real_time_notifications_are_unavailable_periodic_polling",
 	"Reconnect this Google account to grant Calendar write access.":                                                                           "server.text.reconnect_this_google_account_to_grant_calendar_write",
 	"Reconnect this Outlook account to grant Calendar write access.":                                                                          "server.text.reconnect_this_outlook_account_to_grant_calendar_write",
 	"Reconnect this account from Accounts to grant Calendar write access.":                                                                    "server.msg.reconnect_this_account_from_accounts_to_grant",
@@ -1100,10 +1119,12 @@ var serverTextKeys = map[string]string{
 	"This Meet link has already been used. Toggle Google Meet off and on to generate a new one.":                         "server.text.this_meet_link_has_already_been_used_toggle",
 	"This Outlook calendar is unavailable.":                                                                              "server.text.this_outlook_calendar_is_unavailable",
 	"This Teams draft is no longer available. Toggle Teams off and on to prepare another link.":                          "server.text.this_teams_draft_is_no_longer_available_toggle",
+	"That shared mailbox is turned off, so mail can't be sent from it. Turn it on, or choose another address.":           "server.text.shared_mailbox_off_cannot_send",
 	"This account can't send from that address. Choose another way to send it, or another address.":                      "server.text.this_account_can_t_send_from_that_address",
 	"This account can't write to its calendar. Check it in Accounts.":                                                    "server.text.this_account_can_t_write_to_its_calendar",
 	"This account doesn't sync calendars. Set up its calendars in Accounts first.":                                       "server.text.this_account_doesn_t_sync_calendars_set_up",
 	"This account has no Archive folder.":                                                                                "server.error.this_account_has_no_archive_folder",
+	"This shared mailbox has no Drafts folder.":                                                                          "server.text.this_shared_mailbox_has_no_drafts_folder",
 	"This account has no Drafts folder.":                                                                                 "server.text.this_account_has_no_drafts_folder",
 	"This account has no Spam folder.":                                                                                   "server.text.this_account_has_no_spam_folder",
 	"This account has no Trash folder.":                                                                                  "server.error.this_account_has_no_trash_folder",

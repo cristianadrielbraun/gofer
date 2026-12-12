@@ -10,7 +10,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
-func migrateV155ToV156(db *sql.DB) error {
+func migrateV164ToV165(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -20,7 +20,7 @@ func migrateV155ToV156(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 156 {
+	if version >= 165 {
 		return nil
 	}
 	exists, err := tableExistsTx(tx, "message_mutations")
@@ -43,7 +43,7 @@ func migrateV155ToV156(db *sql.DB) error {
 			}
 		}
 	}
-	if err := markSchemaVersion(tx, 156); err != nil {
+	if err := markSchemaVersion(tx, 165); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -47,6 +47,9 @@ type folderInfo struct {
 	// TrashName names the Trash a delete moves the folder to, or is "" when
 	// a delete is for good.
 	TrashName string `json:"trash_name"`
+	// Shared says the folder is in a shared mailbox, so deleting it for
+	// good deletes it for everyone who uses the mailbox.
+	Shared bool `json:"shared"`
 }
 
 // folderChange is a folder change's answer: the folder made or renamed.
@@ -171,12 +174,14 @@ func (h *Handler) handleFolderInfo(w http.ResponseWriter, r *http.Request) {
 	info := folderInfo{
 		ID: folder.ID, Name: folder.Name, Provider: provider,
 		Messages: folder.Messages, Subfolders: len(folder.Descendants),
-		IDs: folderAndDescendantIDs(folder), Fixed: folder.Role != "custom", InTrash: folder.InTrash,
+		IDs: folderAndDescendantIDs(folder), Fixed: folder.HasRole(), InTrash: folder.InTrash,
+		Shared: folder.SharedMailbox != "",
 	}
 	if !folder.InTrash && provider != providers.ProviderGmail {
 		err := h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
-			trash, err := db.TrashFolder(ctx, owner, folder.AccountID)
-			if errors.Is(err, storage.ErrFolderNotManaged) {
+			trash, err := db.TrashFolder(ctx, owner, folder.AccountID, folder.ID)
+			var missing *storage.SharedFolderMissingError
+			if errors.Is(err, storage.ErrFolderNotManaged) || errors.As(err, &missing) {
 				return nil
 			}
 			info.TrashName = trash.Name
@@ -395,8 +400,8 @@ func (h *Handler) handleRenameFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) renameFolder(ctx context.Context, owner string, folder storage.ManagedFolder, provider, typed string) (folderChange, error) {
-	if folder.Role != "custom" {
-		return folderChange{}, folderRefusal("“" + folder.Name + "” is one of the account's own folders, so it can't be renamed.")
+	if folder.HasRole() {
+		return folderChange{}, ownFolderRefusal(folder, "", "renamed")
 	}
 	name, err := cleanFolderName(provider, typed)
 	if err != nil {
@@ -517,19 +522,39 @@ type folderTrashRefusal string
 
 func (r folderTrashRefusal) Error() string { return string(r) }
 
+// checkFolderChangeable refuses to change one of the account's own folders,
+// such as its Inbox or Trash, or a folder with one inside, and the same for
+// a shared mailbox's own folders.
 func checkFolderChangeable(folder storage.ManagedFolder, action string) error {
-	if folder.Role != "custom" {
-		return folderRefusal("“" + folder.Name + "” is one of the account's own folders, so it can't be " + action + ".")
+	if folder.HasRole() {
+		return ownFolderRefusal(folder, "", action)
 	}
 	for _, child := range folder.Descendants {
-		if child.Role != "custom" {
-			return folderRefusal("“" + child.Name + "”, inside this folder, is one of the account's own folders, so this folder can't be " + action + ".")
+		if child.HasRole() {
+			return ownFolderRefusal(child, child.Name, action)
 		}
 	}
 	return nil
 }
 
-// trashFolder moves a folder into its account's Trash.
+// ownFolderRefusal says folder is one of its account's or its shared
+// mailbox's own folders, so it can't be renamed, deleted or moved. With
+// inside set, it is a folder inside the one asked about, named inside.
+func ownFolderRefusal(folder storage.ManagedFolder, inside, action string) folderRefusal {
+	owner := "the account's"
+	if folder.SharedMailbox != "" {
+		owner = "the shared mailbox's"
+	}
+	if inside != "" {
+		return folderRefusal("“" + inside + "”, inside this folder, is one of " + owner + " own folders, so this folder can't be " + action + ".")
+	}
+	return folderRefusal("“" + folder.Name + "” is one of " + owner + " own folders, so it can't be " + action + ".")
+}
+
+// trashFolder moves a folder into its account's Trash, or a shared
+// mailbox's folder into that mailbox's own Trash. It never moves a folder
+// out of its shared mailbox: with no Trash there, the page offers to delete
+// it for good instead.
 func (h *Handler) trashFolder(ctx context.Context, owner string, folder storage.ManagedFolder, provider string) error {
 	if err := checkFolderChangeable(folder, "deleted"); err != nil {
 		return err
@@ -543,9 +568,13 @@ func (h *Handler) trashFolder(ctx context.Context, owner string, folder storage.
 	var trash storage.ManagedFolder
 	err := h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
 		var err error
-		trash, err = db.TrashFolder(ctx, owner, folder.AccountID)
+		trash, err = db.TrashFolder(ctx, owner, folder.AccountID, folder.ID)
 		return err
 	})
+	var missing *storage.SharedFolderMissingError
+	if errors.As(err, &missing) {
+		return folderTrashRefusal("This shared mailbox has no Trash folder to put “" + folder.Name + "” in.")
+	}
 	if errors.Is(err, storage.ErrFolderNotManaged) {
 		return folderTrashRefusal("This account has no Trash folder to put “" + folder.Name + "” in.")
 	}
@@ -561,7 +590,7 @@ func (h *Handler) trashFolder(ctx context.Context, owner string, folder storage.
 }
 
 // handleRestoreFolder moves a folder out of Trash, to the top of its
-// account.
+// account, or a shared mailbox's folder to the top of that mailbox.
 func (h *Handler) handleRestoreFolder(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	owner := h.userID(ctx)
@@ -571,8 +600,12 @@ func (h *Handler) handleRestoreFolder(w http.ResponseWriter, r *http.Request) {
 			err = folderRefusal("“" + folder.Name + "” isn't in Trash.")
 		}
 	}
+	var target *storage.ManagedFolder
+	if err == nil && folder.SharedMailbox != "" {
+		target, err = h.sharedMailboxTop(ctx, owner, folder, provider)
+	}
 	if err == nil {
-		err = h.moveFolder(ctx, owner, folder, provider, nil)
+		err = h.moveFolder(ctx, owner, folder, provider, target)
 	}
 	if err != nil {
 		writeFolderError(w, r, "move the folder out of Trash", err)
@@ -580,6 +613,41 @@ func (h *Handler) handleRestoreFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	h.folderMailboxesChanged(ctx, owner, folder.AccountID)
 	writeFolderJSON(w, folderChange{ID: folder.ID})
+}
+
+// sharedMailboxTop is where a folder of a shared mailbox goes when it
+// leaves that mailbox's Trash: the folder its Trash is in, which is the
+// mailbox's own top folder, or nil for the top of a JMAP shared account.
+// The account's own top level is never used, since that would take the
+// folder out of the shared mailbox.
+func (h *Handler) sharedMailboxTop(ctx context.Context, owner string, folder storage.ManagedFolder, provider string) (*storage.ManagedFolder, error) {
+	var top *storage.ManagedFolder
+	err := h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
+		trash, err := db.TrashFolder(ctx, owner, folder.AccountID, folder.ID)
+		if err != nil {
+			return err
+		}
+		if trash.ParentID == "" {
+			return nil
+		}
+		parent, err := db.ManagedFolderForUser(ctx, owner, trash.ParentID)
+		if err != nil {
+			return err
+		}
+		top = &parent
+		return nil
+	})
+	var missing *storage.SharedFolderMissingError
+	if errors.As(err, &missing) || errors.Is(err, storage.ErrFolderNotManaged) {
+		return nil, folderRefusal("Gofer can't tell where “" + folder.Name + "” goes back to in its shared mailbox.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if top == nil && provider != providers.ProviderJMAP {
+		return nil, folderRefusal("Gofer can't tell where “" + folder.Name + "” goes back to in its shared mailbox.")
+	}
+	return top, nil
 }
 
 // handleFolderMoveDialog renders the dialog that picks where a folder moves

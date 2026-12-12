@@ -17,7 +17,7 @@ import (
 )
 
 // outlookPushSettings describes an Outlook account's choice between
-// Microsoft's change notifications and scheduled checks for the sync page.
+// Microsoft's change notifications and IMAP IDLE for the sync page.
 func (h *Handler) outlookPushSettings(ctx context.Context, accountID string) *models.OutlookPushSettings {
 	enabled, err := h.db.ProviderPushEnabled(ctx, accountID)
 	if err != nil {
@@ -61,7 +61,7 @@ func (h *Handler) outlookPushSettings(ctx context.Context, accountID string) *mo
 
 // handleOutlookPushSetting records an Outlook account's choice and applies
 // it right away: a new choice of notifications subscribes the account, and
-// scheduled checks delete its subscription.
+// IMAP IDLE deletes its subscription and watches its folders instead.
 func (h *Handler) handleOutlookPushSetting(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	if err := r.ParseForm(); err != nil {
@@ -91,7 +91,7 @@ func (h *Handler) handleOutlookPushSetting(w http.ResponseWriter, r *http.Reques
 			log.Printf("outlook push account=%s: queue sync: %v", id, err)
 		}
 	} else if h.syncer != nil {
-		h.syncer.OutlookPushChanged()
+		h.syncer.OutlookPushChanged(id)
 	}
 	h.renderOutlookPush(w, r, owner, id, false, nil, nil)
 }
@@ -159,9 +159,9 @@ func (h *Handler) withOutlookAccount(ctx context.Context, owner, id string, fn f
 	return fn(h.db)
 }
 
-// renderOutlookPush answers with the account's control, and the result of
-// Check now when checked is set: checkErr for the mailbox, and services for
-// the calendar and contacts it checked.
+// renderOutlookPush answers with the webhook option's state, and the result
+// of Check now when checked is set: checkErr for the mailbox, and services
+// for the calendar and contacts it checked.
 func (h *Handler) renderOutlookPush(w http.ResponseWriter, r *http.Request, owner, id string, checked bool, checkErr error, services map[mail.OutlookPushService]error) {
 	var settings *models.OutlookPushSettings
 	err := h.withOutlookAccount(r.Context(), owner, id, func(db *storage.DB) error {
@@ -188,7 +188,7 @@ func (h *Handler) renderOutlookPush(w http.ResponseWriter, r *http.Request, owne
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := views.OutlookPushControl(*settings).Render(r.Context(), w); err != nil {
+	if err := views.OutlookPushWebhooks(*settings).Render(r.Context(), w); err != nil {
 		log.Printf("render outlook push control: %v", err)
 	}
 }

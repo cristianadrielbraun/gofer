@@ -91,11 +91,13 @@ templ Layout(accounts []models.Account, activeFolder string, emails []models.Ema
 			@AppNavigationTemplates(uiSettings)
 			@AppNavigationDialogs()
 			<script src={ assetver.URL("/assets/js/htmx.min.js") }></script>
+			<script src={ assetver.URL("/assets/js/activity.js") }></script>
 			<script src={ assetver.URL("/assets/js/folder-picker.js") }></script>
 			<script src={ assetver.URL("/assets/js/mail-search.js") }></script>
 			<script src={ assetver.URL("/assets/js/virtual-scroll.js") }></script>
 			<script src={ assetver.URL("/assets/js/app.js") }></script>
 			<script src={ assetver.URL("/assets/js/settings.js") }></script>
+			<script src={ assetver.URL("/assets/js/mcp-mailboxes.js") }></script>
 			<script src={ assetver.URL("/assets/js/settings-page.js") }></script>
 			<script src={ assetver.URL("/assets/js/ui-settings.js") }></script>
 			<script src={ assetver.URL("/assets/js/resize.js") }></script>
@@ -207,11 +209,13 @@ templ SettingsRuntime(accounts []models.Account) {
 	@ComposeDialog(accounts)
 	@AppNavigationDialogs()
 	<script src={ assetver.URL("/assets/js/htmx.min.js") }></script>
+	<script src={ assetver.URL("/assets/js/activity.js") }></script>
 	<script src={ assetver.URL("/assets/js/folder-picker.js") }></script>
 	<script src={ assetver.URL("/assets/js/mail-search.js") }></script>
 	<script src={ assetver.URL("/assets/js/virtual-scroll.js") }></script>
 	<script src={ assetver.URL("/assets/js/app.js") }></script>
 	<script src={ assetver.URL("/assets/js/settings.js") }></script>
+	<script src={ assetver.URL("/assets/js/mcp-mailboxes.js") }></script>
 	<script src={ assetver.URL("/assets/js/settings-page.js") }></script>
 	<script src={ assetver.URL("/assets/js/ui-settings.js") }></script>
 	<script src={ assetver.URL("/assets/js/resize.js") }></script>
@@ -311,11 +315,13 @@ templ ContactsLayout(accounts []models.Account, contacts []models.Contact, selec
 			@AppNavigationTemplates(uiSettings)
 			@AppNavigationDialogs()
 			<script src={ assetver.URL("/assets/js/htmx.min.js") }></script>
+			<script src={ assetver.URL("/assets/js/activity.js") }></script>
 			<script src={ assetver.URL("/assets/js/folder-picker.js") }></script>
 			<script src={ assetver.URL("/assets/js/mail-search.js") }></script>
 			<script src={ assetver.URL("/assets/js/virtual-scroll.js") }></script>
 			<script src={ assetver.URL("/assets/js/app.js") }></script>
 			<script src={ assetver.URL("/assets/js/settings.js") }></script>
+			<script src={ assetver.URL("/assets/js/mcp-mailboxes.js") }></script>
 			<script src={ assetver.URL("/assets/js/settings-page.js") }></script>
 			<script src={ assetver.URL("/assets/js/ui-settings.js") }></script>
 			<script src={ assetver.URL("/assets/js/resize.js") }></script>

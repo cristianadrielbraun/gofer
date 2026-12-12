@@ -29,29 +29,8 @@ func startScriptedIMAPServer(t *testing.T, caps string) (*models.AccountConfig, 
 			return
 		}
 		defer conn.Close()
-		reader := bufio.NewReader(conn)
 		_, _ = io.WriteString(conn, "* OK ready\r\n")
-		for {
-			line, err := reader.ReadString('\n')
-			if err != nil {
-				return
-			}
-			_, _ = recorder.write([]byte(line))
-			tag, command, _ := strings.Cut(line, " ")
-			reply := tag + " OK done\r\n"
-			switch name, _, _ := strings.Cut(strings.TrimSpace(command), " "); strings.ToUpper(name) {
-			case "CAPABILITY":
-				reply = "* CAPABILITY " + caps + "\r\n" + reply
-			case "ID":
-				reply = "* ID NIL\r\n" + reply
-			case "STATUS":
-				// With the space before the paren that 139.com sends.
-				reply = "* STATUS \"INBOX\" (MESSAGES 11 UIDNEXT 12 UIDVALIDITY 1 UNSEEN 7 )\r\n" + reply
-			}
-			if _, err := io.WriteString(conn, reply); err != nil {
-				return
-			}
-		}
+		serveScriptedIMAP(conn, caps, recorder)
 	}()
 	host, portString, _ := net.SplitHostPort(listener.Addr().String())
 	port, _ := strconv.Atoi(portString)
@@ -60,6 +39,33 @@ func startScriptedIMAPServer(t *testing.T, caps string) (*models.AccountConfig, 
 		IMAPTLSMode: "plaintext", IMAPAllowPlaintext: true,
 		AuthMethod: "plain", Username: "user@example.com",
 	}, recorder
+}
+
+// serveScriptedIMAP answers commands on conn, after the greeting, until it
+// closes: CAPABILITY with caps, and any other command with OK.
+func serveScriptedIMAP(conn io.ReadWriter, caps string, recorder *commandRecorder) {
+	reader := bufio.NewReader(conn)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return
+		}
+		_, _ = recorder.write([]byte(line))
+		tag, command, _ := strings.Cut(line, " ")
+		reply := tag + " OK done\r\n"
+		switch name, _, _ := strings.Cut(strings.TrimSpace(command), " "); strings.ToUpper(name) {
+		case "CAPABILITY":
+			reply = "* CAPABILITY " + caps + "\r\n" + reply
+		case "ID":
+			reply = "* ID NIL\r\n" + reply
+		case "STATUS":
+			// With the space before the paren that 139.com sends.
+			reply = "* STATUS \"INBOX\" (MESSAGES 11 UIDNEXT 12 UIDVALIDITY 1 UNSEEN 7 )\r\n" + reply
+		}
+		if _, err := io.WriteString(conn, reply); err != nil {
+			return
+		}
+	}
 }
 
 func TestClientUsesLOGINWhenServerOffersNoAuthPlain(t *testing.T) {

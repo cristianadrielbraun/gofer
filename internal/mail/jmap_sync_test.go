@@ -73,6 +73,13 @@ type fakeJMAPServer struct {
 	mailboxLog       []fakeMailboxChange
 	fullMailboxGets  int
 	noMailboxChanges bool
+	// sharedAccount, when set, lists one more mail account in the session,
+	// shared with the login under this name (id "a2"). The fake answers
+	// every account with the same mailboxes and emails.
+	sharedAccount string
+	// sharedNoSubmission keeps the login from sending from the shared
+	// account.
+	sharedNoSubmission bool
 }
 
 // emailIndex finds an email; the caller holds f.mu.
@@ -164,9 +171,17 @@ func newFakeJMAPServer(t *testing.T) *fakeJMAPServer {
 			if f.contactsAccount != "" {
 				contacts = fmt.Sprintf(`, "urn:ietf:params:jmap:contacts": %q`, f.contactsAccount)
 			}
+			shared := ""
+			if f.sharedAccount != "" {
+				submission := `, "urn:ietf:params:jmap:submission": {}`
+				if f.sharedNoSubmission {
+					submission = ""
+				}
+				shared = fmt.Sprintf(`, "a2": {"name": %q, "isPersonal": false, "accountCapabilities": {"urn:ietf:params:jmap:mail": {}`+submission+`}}`, f.sharedAccount)
+			}
 			f.mu.Unlock()
 			fmt.Fprintf(w, `{"capabilities": {"urn:ietf:params:jmap:core": {"maxCallsInRequest": 16, "maxObjectsInGet": %d}, "urn:ietf:params:jmap:mail": {}},
-				"accounts": {"a1": {"name": "robin@example.test"}}, "primaryAccounts": {"urn:ietf:params:jmap:mail": "a1"`+contacts+`},
+				"accounts": {"a1": {"name": "robin@example.test", "isPersonal": true, "accountCapabilities": {"urn:ietf:params:jmap:mail": {}}}`+shared+`}, "primaryAccounts": {"urn:ietf:params:jmap:mail": "a1"`+contacts+`},
 				"username": "robin@example.test", "apiUrl": "/jmap/", "state": "s1", %s
 				"downloadUrl": "/jmap/download/{accountId}/{blobId}/{name}?accept={type}"}`, max, events)
 		case "/jmap/events":
@@ -768,6 +783,29 @@ func TestSyncResumesInterruptedJMAPImport(t *testing.T) {
 	}
 	if got := jmapCursor(t, f, jmapImportScope); got != "" {
 		t.Fatalf("finished import left progress %q", got)
+	}
+}
+
+func TestSyncRestartsJMAPImportWhenCheckpointHasNoReceivedDate(t *testing.T) {
+	f, server := jmapImportFixture(t)
+	// The first page was stored, but its last email had no usable date.
+	const cursor = `{"state":"es-before","anchor":"e2","receivedAt":"0001-01-01T00:00:00Z"}`
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.SaveLabelSyncCursor(t.Context(), f.ids["alice"], storage.LabelProviderJMAP, jmapImportScope, cursor)
+	})
+	server.emailState = "es-later"
+
+	if err := f.worker.Sync(t.Context(), "alice", f.ids["alice"]); err != nil {
+		t.Fatalf("resumed Sync() error = %v", err)
+	}
+	if got := storedJMAPIDs(t, f); got != "e1,e2,e3,e4,e5" {
+		t.Fatalf("stored %s, want every email", got)
+	}
+	if len(server.queryLog) == 0 || server.queryLog[0].anchor != "" || server.queryLog[0].after != nil {
+		t.Fatalf("expected the import to restart without a date filter: %+v", server.queryLog)
+	}
+	if got := jmapCursor(t, f, jmapEmailScope); got != "es-before" {
+		t.Fatalf("email cursor = %q, want the state read before the first attempt", got)
 	}
 }
 

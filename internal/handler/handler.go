@@ -12,10 +12,12 @@ import (
 	"github.com/a-h/templ"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	avatarresolver "github.com/cristianadrielbraun/gofer/internal/avatar"
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/googlefonts"
+	"github.com/cristianadrielbraun/gofer/internal/httpguard"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	mail "github.com/cristianadrielbraun/gofer/internal/mail"
 	mailautodiscover "github.com/cristianadrielbraun/gofer/internal/mail/autodiscover"
@@ -26,6 +28,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providerquota"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -56,33 +59,41 @@ import (
 )
 
 type Handler struct {
-	db                         *storage.DB
-	userStorage                *storage.AccountRouting
-	settingsRouting            *storage.AccountRouting // users' own settings stores, for the base handler (see withSettingsDB)
-	ownedMailbox               *Handler
-	userIMAP                   *mail.UserIMAP
-	userCredentials            *mailauth.UserCredentials
-	userMutationState          *userMessageMutationState
-	userIdleStatuses           map[string]map[string]mail.IDLEFolderRuntimeStatus
-	userAccounts               *config.UserAccountStore
-	signatureGuard             func(*sql.Tx) error
-	userAccountHooks           UserAccountHooks
-	userStorageContext         context.Context
-	userDeletions              map[string]*userAccountDeletionJob
-	userBackfillQueue          chan userContactBackfillJob
-	userBackfills              map[string]struct{}
-	userBackfillDone           chan struct{}
-	userBackfillContext        context.Context
-	userBackfillCancel         context.CancelFunc
-	userThreadingMu            sync.Mutex
-	regroupMu                  sync.Mutex
-	regroups                   map[string]regroupProgress
-	userThreadingWorker        *userThreadingWorker
-	accountStore               *config.AccountStore
-	syncer                     *mail.SyncOrchestrator
-	blobStore                  *store.BlobStore
-	auth                       *auth.Manager
-	mailboxAuth                *mailauth.Service
+	db                  *storage.DB
+	userStorage         *storage.AccountRouting
+	settingsRouting     *storage.AccountRouting // users' own settings stores, for the base handler (see withSettingsDB)
+	ownedMailbox        *Handler
+	userIMAP            *mail.UserIMAP
+	userCredentials     *mailauth.UserCredentials
+	userMutationState   *userMessageMutationState
+	userIdleStatuses    map[string]map[string]mail.IDLEFolderRuntimeStatus
+	userAccounts        *config.UserAccountStore
+	signatureGuard      func(*sql.Tx) error
+	userAccountHooks    UserAccountHooks
+	userStorageContext  context.Context
+	userDeletions       map[string]*userAccountDeletionJob
+	userBackfillQueue   chan userContactBackfillJob
+	userBackfills       map[string]struct{}
+	userBackfillDone    chan struct{}
+	userBackfillContext context.Context
+	userBackfillCancel  context.CancelFunc
+	userThreadingMu     sync.Mutex
+	regroupMu           sync.Mutex
+	regroups            map[string]regroupProgress
+	userThreadingWorker *userThreadingWorker
+	accountStore        *config.AccountStore
+	syncer              *mail.SyncOrchestrator
+	blobStore           *store.BlobStore
+	auth                *auth.Manager
+	mailboxAuth         *mailauth.Service
+	// network is how Gofer is reached, for the console's Network page.
+	network *httpguard.Config
+	// configuration is the environment as Gofer read it at start, for
+	// System → Configuration.
+	configuration []models.ConfigSetting
+	// storageLocation is where Gofer keeps its data, for the System health
+	// page.
+	storageLocation            StorageLocation
 	avatar                     *avatarresolver.Resolver
 	avatarProviders            map[string]bool
 	bodyClientMu               sync.Mutex
@@ -109,8 +120,11 @@ type Handler struct {
 	avatarBackfillState        models.AvatarBackfillState
 	avatarBackfillCancel       context.CancelFunc
 	avatarBackfillRunID        int64
+	avatarBackfillJobID        string
 	contactBackfillMu          sync.RWMutex
 	contactBackfillState       models.ContactBackfillState
+	contactBackfillJobID       string
+	jobs                       *adminJobs // the Jobs page's list, shared with the handlers for people's own data
 	contactSyncMu              sync.Mutex
 	contactSyncRunning         map[string]struct{}
 	contactPushSyncs           map[string]bool // accounts pulling after a push; true: pull again (contact_push.go)
@@ -157,8 +171,20 @@ type Handler struct {
 	mailTransfers             *mailJobManager[*mailTransferJob]
 	authEventRetentionWake    chan struct{}
 	authEventRetentionWorkers sync.WaitGroup
-	smtpProfileMu             sync.RWMutex
-	smtpProfile               smtpDeliveryProfileState
+	// mailRefusals is the last check of which mailboxes the allowed mail
+	// lists refuse, and mailRefusalWorkers the worker that repeats it.
+	mailRefusals       mailRefusalState
+	mailRefusalWorkers sync.WaitGroup
+	smtpProfileMu      sync.RWMutex
+	smtpProfile        smtpDeliveryProfileState
+
+	// health is the health collector's state, and healthWorkers the
+	// collector.
+	health        healthState
+	healthWorkers sync.WaitGroup
+	// healthMark, on the handler of people's own stores, marks a person to
+	// refresh on the handler whose collector keeps the rows.
+	healthMark func(owner string)
 
 	// calendarListRead is when each account's calendar list was last read
 	// in the background.
@@ -211,6 +237,7 @@ func New(db *storage.DB, accountStore *config.AccountStore, syncer *mail.SyncOrc
 		outgoingRandom:         rand.Float64,
 		messageMutationWake:    make(chan struct{}, 1),
 		mailRuleRuns:           newMailRuleRuns(),
+		jobs:                   newAdminJobs(adminJobsPublisher(syncer)),
 		authEventRetentionWake: make(chan struct{}, 1),
 		sentCopyIMAPFactory: func(ctx context.Context, cfg *models.AccountConfig, password string) (sentCopyIMAPClient, error) {
 			return imap.DefaultPool.Get(ctx, cfg, password)
@@ -231,7 +258,7 @@ func New(db *storage.DB, accountStore *config.AccountStore, syncer *mail.SyncOrc
 	setDAVPrivateTargetPolicy(privateTargetAllowed(db))
 	setDAVServerPolicy(davServerAllowed(db))
 	setDAVPlaintextPolicy(func(ctx context.Context, host string, port int) bool {
-		allowed, err := db.IsPlaintextTransportAllowed(ctx, "http", host, port)
+		allowed, err := policy.PlaintextTransportAllowed(ctx, db, mailAllowlistOwner(ctx), "http", host, port)
 		if err != nil {
 			log.Printf("check HTTP plaintext exception for %s:%d: %v", host, port, err)
 		}
@@ -292,6 +319,33 @@ func (h *Handler) mailCredentials() *mailauth.Service {
 // it before registering routes.
 func (h *Handler) SetTestPushSender(send func(ctx context.Context, userID, endpoint string) error) {
 	h.testPush = send
+}
+
+// SetNetworkConfig gives the console the address and network settings
+// Gofer started with, for its Network page.
+func (h *Handler) SetNetworkConfig(config *httpguard.Config) {
+	h.network = config
+}
+
+// SetConfiguration gives the console every environment setting with the
+// value Gofer started with, for System → Configuration.
+func (h *Handler) SetConfiguration(settings []models.ConfigSetting) {
+	h.configuration = settings
+}
+
+// StorageLocation is where Gofer keeps its data: the system database,
+// the folder of people's own databases ("" when everyone shares the system
+// database), and the folder of message files.
+type StorageLocation struct {
+	SystemDatabase  string
+	PeopleDatabases string
+	MessageFiles    string
+}
+
+// SetStorageLocation tells the console where Gofer keeps its data, for its
+// System health page.
+func (h *Handler) SetStorageLocation(location StorageLocation) {
+	h.storageLocation = location
 }
 
 func (h *Handler) StartAccountDeletionCleanup(ctx context.Context) {
@@ -584,6 +638,15 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/accounts/{id}/identities", h.handleSaveAccountIdentity)
 	mux.HandleFunc("DELETE /api/accounts/{id}/identities/{identity}", h.handleDeleteAccountIdentity)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/{identity}/move", h.handleMoveAccountIdentity)
+	mux.HandleFunc("POST /api/accounts/{id}/identities/{identity}/shared", h.handleSetSharedIdentityActive)
+	mux.HandleFunc("GET /api/accounts/{id}/shared-mailboxes", h.handleSharedMailboxesPanel)
+	mux.HandleFunc("GET /api/accounts/{id}/shared-mailboxes/manage", h.handleManageSharedMailboxes)
+	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/discover", h.handleDiscoverSharedMailboxes)
+	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/enabled", h.handleSetSharedMailboxEnabled)
+	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/name", h.handleSetSharedMailboxName)
+	h.registerMCPRoutes(mux)
+	h.registerMCPSettingsRoutes(mux)
+	h.registerMCPOAuthRoutes(mux)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/refresh", h.handleRefreshAccountIdentities)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/smtp-test", h.handleTestIdentitySMTP)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/sender-name", h.handleSaveAccountSenderName)
@@ -707,6 +770,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /compose/schedule", h.handleComposeSchedule)
 	mux.HandleFunc("POST /compose/draft", h.handleComposeDraft)
 	mux.HandleFunc("POST /compose/draft/discard", h.handleDiscardComposeDraft)
+	mux.HandleFunc("POST /compose/markdown", h.handleComposeMarkdown)
 	mux.HandleFunc("GET /api/drafts/{id}", h.handleGetDraft)
 	mux.HandleFunc("DELETE /api/drafts/{id}", h.handleDeleteDraft)
 	mux.HandleFunc("POST /api/messages/read", h.handleMarkMessagesRead)
@@ -2340,22 +2404,34 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMes
 	h.db.UpdateMessageThreadHeadersInternal(ctx, msgID, accountID, parsed.InReplyTo, parsed.References, parsed.Subject)
 }
 
-func (h *Handler) ensureBodyFetched(ctx context.Context, msgID int64, accountID string) {
+// ensureBodyFetched downloads and saves a message's body unless it is
+// saved already. The error says why it couldn't be, such as a
+// *message.TooLargeError; callers that show the body another way may
+// ignore it.
+func (h *Handler) ensureBodyFetched(ctx context.Context, msgID int64, accountID string) error {
 	if h.db.IsBodyFetchedInternal(ctx, msgID) {
-		return
+		return nil
 	}
-	h.fetchAndStoreBody(ctx, msgID, accountID)
+	return h.fetchAndStoreBody(ctx, msgID, accountID)
 }
 
-func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID string) {
+// errBodyNotFetched: another download of the same body, which this one
+// waited for, didn't save it.
+var errBodyNotFetched = errors.New("the message body could not be downloaded")
+
+func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID string) error {
 	h.bodyFetchMu.Lock()
 	if done, ok := h.bodyFetches[msgID]; ok {
 		h.bodyFetchMu.Unlock()
 		select {
 		case <-done:
 		case <-ctx.Done():
+			return ctx.Err()
 		}
-		return
+		if !h.db.IsBodyFetchedInternal(ctx, msgID) {
+			return errBodyNotFetched
+		}
+		return nil
 	}
 	done := make(chan struct{})
 	h.bodyFetches[msgID] = done
@@ -2369,13 +2445,17 @@ func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID 
 	}()
 
 	if h.db.IsBodyFetchedInternal(ctx, msgID) {
-		return
+		return nil
 	}
 	parsed, err := h.fetchParsedBody(ctx, msgID, accountID)
-	if err != nil || parsed == nil {
-		return
+	if err != nil {
+		return err
+	}
+	if parsed == nil {
+		return errBodyNotFetched
 	}
 	h.storeParsedBody(ctx, parsed, msgID, accountID)
+	return nil
 }
 
 func (h *Handler) persistParsedBodyAsync(msgID int64, accountID string, parsed *message.ParsedMessage) {
@@ -3119,37 +3199,22 @@ func (h *Handler) handleDiscoverAccount(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, r, http.StatusForbidden, err.Error())
 		return
 	}
+	exceptions, err := h.serverExceptions(ctx)
+	if err != nil {
+		log.Printf("mail autodiscovery: %v", err)
+		writeJSONError(w, r, http.StatusServiceUnavailable, "Gofer could not check the allowed mail servers.")
+		return
+	}
 	var allowServer func(string) bool
 	if allowlist.ServersLimited() {
 		allowServer = allowlist.AllowsServer
 	}
 	candidates, err := mailautodiscover.Discover(ctx, email, mailautodiscover.Options{
-		ProbeHeuristics: true,
-		AllowServer:     allowServer,
-		AllowHTTPDiscovery: func(domain string) bool {
-			allowed, err := h.db.IsHTTPDiscoveryAllowed(ctx, domain)
-			if err != nil {
-				log.Printf("mail autodiscovery: check HTTP exception for %s: %v", domain, err)
-				return false
-			}
-			return allowed
-		},
-		AllowPlaintextTransport: func(protocol, host string, port int) bool {
-			allowed, err := h.db.IsPlaintextTransportAllowed(ctx, protocol, host, port)
-			if err != nil {
-				log.Printf("mail autodiscovery: check plaintext exception for %s %s:%d: %v", protocol, host, port, err)
-				return false
-			}
-			return allowed
-		},
-		AllowPrivateTarget: func(protocol, host string, port int) bool {
-			allowed, err := h.db.IsPrivateTargetAllowed(ctx, protocol, host, port)
-			if err != nil {
-				log.Printf("mail autodiscovery: check private target exception for %s %s:%d: %v", protocol, host, port, err)
-				return false
-			}
-			return allowed
-		},
+		ProbeHeuristics:         true,
+		AllowServer:             allowServer,
+		AllowHTTPDiscovery:      exceptions.HTTPDiscovery,
+		AllowPlaintextTransport: exceptions.PlaintextTransport,
+		AllowPrivateTarget:      exceptions.PrivateTarget,
 	})
 	if err != nil {
 		writeJSONError(w, r, http.StatusBadRequest, err.Error())
@@ -3184,6 +3249,15 @@ func (h *Handler) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(proxyCtx)
+	if err := h.checkNewAccount(r.Context(), req.Provider); err != nil {
+		w.Header().Set("Content-Type", "text/html")
+		message := fmt.Sprintf("Failed to create account: %v", err)
+		if storage.IsMailAllowlistError(err) || config.IsAccountLimitError(err) {
+			message = err.Error()
+		}
+		views.AccountFormError(serverText(r.Context(), message)).Render(r.Context(), w)
+		return
+	}
 
 	if req.Provider == providers.ProviderJMAP {
 		if err := h.prepareJMAPAccount(r, &req); err != nil {
@@ -3214,6 +3288,8 @@ func (h *Handler) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		message := fmt.Sprintf("Failed to create account: %v", err)
 		if errors.Is(err, config.ErrMailboxExists) {
 			message = "This mailbox is already connected to Gofer."
+		} else if storage.IsMailAllowlistError(err) || config.IsAccountLimitError(err) {
+			message = err.Error()
 		}
 		views.AccountFormError(serverText(r.Context(), message)).Render(r.Context(), w)
 		return
@@ -3258,7 +3334,12 @@ func (h *Handler) handleGetEditAccount(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/html")
 	if data.Provider == providers.ProviderDAV {
-		_ = views.DAVAccountDialog(davAccountDialogData(*data)).Render(r.Context(), w)
+		// Its "Add email" is there when the person may have IMAP or JMAP.
+		adding := views.AccountAdding{}
+		if list, err := h.mailAllowlist(r.Context()); err == nil {
+			adding.Types = list.Types
+		}
+		_ = views.WithAccountAdding(views.DAVAccountDialog(davAccountDialogData(*data)), adding).Render(r.Context(), w)
 		return
 	}
 	views.EditAccountDialog(*data).Render(r.Context(), w)
@@ -3457,6 +3538,7 @@ func (h *Handler) handleAccountSignatures(w http.ResponseWriter, r *http.Request
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_signatures"), http.StatusInternalServerError)
 		return
 	}
+	withSignatureFormats(signatures)
 	mode := r.URL.Query().Get("mode")
 	var defaultSignature *models.Signature
 	if sig, ok, err := h.db.GetComposeSignature(ctx, userID, accountID, mode); err == nil && ok {
@@ -3479,6 +3561,9 @@ func (h *Handler) handleAccountSignatures(w http.ResponseWriter, r *http.Request
 				defaultSignature = &sig
 			}
 		}
+	}
+	if defaultSignature != nil {
+		defaultSignature.Format = signatureFormat(*defaultSignature)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
@@ -3515,7 +3600,7 @@ func (h *Handler) handleManageAccountSignatures(w http.ResponseWriter, r *http.R
 		return
 	}
 	w.Header().Set("Content-Type", "text/html")
-	views.AccountSignaturesDialog(models.AccountSignatureData{Account: *account, Signatures: signatures, Settings: settings}).Render(ctx, w)
+	views.AccountSignaturesDialog(models.AccountSignatureData{Account: *account, Signatures: withSignatureFormats(signatures), Settings: settings}).Render(ctx, w)
 }
 
 func (h *Handler) handleManageSignaturesSettings(w http.ResponseWriter, r *http.Request) {
@@ -3536,14 +3621,27 @@ func (h *Handler) handleSaveSignature(w http.ResponseWriter, r *http.Request) {
 	}
 	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
 	textBody := strings.TrimSpace(r.FormValue("text_body"))
-	if htmlBody == "" && textBody != "" {
-		htmlBody = plainTextToSignatureHTML(textBody)
-	}
-	if htmlBody != "" {
-		htmlBody = string(message.SanitizeHTML([]byte(htmlBody)))
-	}
-	if textBody == "" {
-		textBody = signatureHTMLToText(htmlBody)
+	if r.FormValue("format") == "markdown" {
+		// Written in Markdown: the text is the Markdown, and the HTML the
+		// one it makes, so the signature works in every format.
+		var err error
+		if htmlBody, err = signatureMarkdownHTML(textBody); err != nil {
+			log.Printf("signature: %v", err)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": i18n.T(r.Context(), "compose.markdown.render_failed")})
+			return
+		}
+	} else {
+		if htmlBody == "" && textBody != "" {
+			htmlBody = plainTextToSignatureHTML(textBody)
+		}
+		if htmlBody != "" {
+			htmlBody = string(message.SanitizeHTML([]byte(htmlBody)))
+		}
+		if textBody == "" {
+			textBody = signatureHTMLToText(htmlBody)
+		}
 	}
 	sig, err := h.db.SaveSignatureGuarded(r.Context(), h.userID(r.Context()), models.Signature{
 		ID:       strings.TrimSpace(r.FormValue("id")),
@@ -3561,8 +3659,41 @@ func (h *Handler) handleSaveSignature(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"error": serverText(r.Context(), err.Error())})
 		return
 	}
+	sig.Format = signatureFormat(sig)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(sig)
+}
+
+// signatureMarkdownHTML is the HTML a signature written in Markdown is
+// saved with: the HTML a message's Markdown makes, cleaned as any
+// signature's HTML is.
+func signatureMarkdownHTML(text string) (string, error) {
+	html, err := composeMarkdownHTML(text)
+	if err != nil || html == "" {
+		return "", err
+	}
+	return string(message.SanitizeHTML([]byte(html))), nil
+}
+
+// signatureFormat is "markdown" for a signature written in Markdown, whose
+// HTML is the one its text makes, and "" for any other.
+func signatureFormat(sig models.Signature) string {
+	if strings.TrimSpace(sig.HTMLBody) == "" || strings.TrimSpace(sig.TextBody) == "" {
+		return ""
+	}
+	if want, err := signatureMarkdownHTML(sig.TextBody); err != nil || strings.TrimSpace(want) != strings.TrimSpace(sig.HTMLBody) {
+		return ""
+	}
+	return "markdown"
+}
+
+// withSignatureFormats says of each signature whether it was written in
+// Markdown, for the signature editor and compose.
+func withSignatureFormats(signatures []models.Signature) []models.Signature {
+	for i := range signatures {
+		signatures[i].Format = signatureFormat(signatures[i])
+	}
+	return signatures
 }
 
 func (h *Handler) handleDeleteSignature(w http.ResponseWriter, r *http.Request) {
@@ -3818,8 +3949,10 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		displayAccounts = accounts
 	}
 	syncSettings := h.buildSyncSettings(ctx, accounts)
+	h.applySyncMinimum(ctx, h.userID(ctx), &syncSettings)
 	uiSettings := h.db.GetUISettings(ctx, h.userID(ctx))
 	signatureData := h.buildAccountSignatureData(ctx, accounts)
+	ctx = views.ContextWithAccountAdding(ctx, h.accountAdding(ctx, h.userID(ctx), displayAccounts))
 
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("Content-Type", "text/html")
@@ -3861,8 +3994,15 @@ func (h *Handler) handleSettingsTab(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	syncSettings := h.buildSyncSettings(ctx, accounts)
+	h.applySyncMinimum(ctx, h.userID(ctx), &syncSettings)
 	uiSettings := h.db.GetUISettings(ctx, h.userID(ctx))
 	signatureData := h.buildAccountSignatureData(ctx, accounts)
+	switch tab {
+	case "accounts":
+		ctx = views.ContextWithAccountAdding(ctx, h.accountAdding(ctx, h.userID(ctx), displayAccounts))
+	case "export-import":
+		ctx = views.ContextWithDataTransfersOff(ctx, h.dataTransfersOff(ctx, h.userID(ctx)))
+	}
 
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("Content-Type", "text/html")
@@ -3900,10 +4040,20 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
 		return
 	}
+	// Verifying here may lead back to the page that sent the user to do it.
+	returnTo := ""
+	if !managementSurface {
+		returnTo = securityVerificationReturnTo(r.FormValue("return_to"))
+	}
+	if access.StepUpFresh && returnTo != "" && r.Method == http.MethodGet {
+		http.Redirect(w, r, returnTo, http.StatusSeeOther)
+		return
+	}
 	if !access.StepUpFresh {
 		data := views.PasswordSecurityVerificationData{
 			HasTOTP:    access.HasTOTP,
 			HasPasskey: access.HasPasskey,
+			ReturnTo:   returnTo,
 			CSRFTokens: map[string]string{},
 		}
 		if access.HasTOTP {
@@ -4024,13 +4174,18 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		OIDCLoginAvailable:      !managementSurface && h.auth.HasOIDCLogin(),
 		OIDCLoginName:           h.auth.OIDCLoginName(),
 	}
+	if data.PasswordMinimum, err = h.auth.PasswordMinimumLength(ctx, user.ID); err != nil {
+		log.Printf("read the password minimum for security settings: %v", err)
+		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
+		return
+	}
 	data.MailSecurity, err = h.ownerMailSecurityData(r)
 	if err != nil {
 		log.Printf("load personal mail security exceptions: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
 		return
 	}
-	if data.OwnProxies, err = h.ownProxiesData(r); err != nil {
+	if data.OwnProxies, data.UnusedOwnProxies, err = h.ownProxiesData(r); err != nil {
 		log.Printf("load own proxies: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
 		return
@@ -4045,6 +4200,7 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 			break
 		}
 	}
+	data.SignOutEndsAIAccess = h.mcpEnabled()
 	for _, path := range []string{
 		passwordChangePath, securityStepUpPath, securityTOTPStartPath, securityTOTPConfirmPath,
 		securityTOTPDisablePath, securityPasskeyTOTPPath, securityRecoveryStartPath, securityRecoveryCompletePath,
@@ -4153,6 +4309,9 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		case r.URL.Query().Get("challenge_expired") == "1":
 			data.Message = i18n.T(r.Context(), "server.msg.that_security_change_expired_or_was_replaced")
 			data.MessageIsError = true
+		case r.URL.Query().Get("method_not_allowed") == "1":
+			data.Message = i18n.T(r.Context(), "auth.setup.method_not_allowed")
+			data.MessageIsError = true
 		}
 	}
 
@@ -4190,6 +4349,7 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 func (h *Handler) buildAccountSignatureData(ctx context.Context, accounts []models.Account) []models.AccountSignatureData {
 	userID := h.userID(ctx)
 	signatures, _ := h.db.ListSignatures(ctx, userID)
+	withSignatureFormats(signatures)
 	data := make([]models.AccountSignatureData, 0, len(accounts))
 	for _, account := range accounts {
 		if account.Provider == providers.ProviderLocal {
@@ -4238,7 +4398,9 @@ func (h *Handler) buildSyncSettings(ctx context.Context, accounts []models.Accou
 		status.Initials = account.Initials
 
 		var ranks map[string]int
-		if account.Provider == providers.ProviderIMAP {
+		// Outlook's IMAP IDLE folders are watched over IMAP too, with the same
+		// limit on how many the server allows.
+		if account.Provider == providers.ProviderIMAP || account.Provider == providers.ProviderOutlook {
 			ranks, _ = h.db.IdleFolderRanks(ctx, h.userID(ctx), account.ID)
 			limit := &models.IdleLimitStatus{IdleConnectionLimit: models.IdleConnectionLimit{Limit: imap.IdleMailboxStart()}}
 			if learned, found, err := h.db.GetIdleConnectionLimit(ctx, account.ID); err == nil && found {
@@ -4288,6 +4450,11 @@ func (h *Handler) buildSyncSettings(ctx context.Context, accounts []models.Accou
 		status.Folders = folderStatuses
 		if account.Provider == providers.ProviderOutlook {
 			status.OutlookPush = h.outlookPushSettings(ctx, account.ID)
+			for _, runtime := range idleRuntime {
+				if runtime.ReasonCode == "sign_in_required" {
+					status.OutlookPush.SignInRequired = true
+				}
+			}
 		}
 
 		accountStatuses = append(accountStatuses, status)
@@ -4371,6 +4538,9 @@ func (h *Handler) handleSaveSyncSettings(w http.ResponseWriter, r *http.Request)
 	n, err := strconv.Atoi(val)
 	if err != nil || n < 1 {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_interval"), http.StatusBadRequest)
+		return
+	}
+	if h.syncIntervalRefused(w, r, n) {
 		return
 	}
 
@@ -4597,10 +4767,40 @@ type pushSubscriptionDeleteRequest struct {
 
 func (h *Handler) handlePushVAPIDPublicKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	// Someone whose policies don't allow Web Push gets no key, so their
+	// browser doesn't sign up with its push service at all.
+	if allowed, err := policy.WebPushForUser(r.Context(), h.mailAllowlistDB(), h.userID(r.Context())); err != nil || !allowed {
+		if err != nil {
+			log.Printf("check Web Push: %v", err)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"public_key": "", "not_allowed": err == nil})
+		return
+	}
 	json.NewEncoder(w).Encode(map[string]string{"public_key": h.vapidPublicKey})
 }
 
+// webPushRefused answers a request to set up or test Web Push when the
+// person's policies don't allow it, or can't be read, and reports whether
+// it answered.
+func (h *Handler) webPushRefused(w http.ResponseWriter, r *http.Request) bool {
+	ctx := r.Context()
+	allowed, err := policy.WebPushForUser(ctx, h.mailAllowlistDB(), h.userID(ctx))
+	switch {
+	case err != nil:
+		log.Printf("check Web Push: %v", err)
+		http.Error(w, i18n.T(ctx, "server.error.settings_unavailable"), http.StatusServiceUnavailable)
+	case !allowed:
+		http.Error(w, i18n.T(ctx, "server.error.web_push_not_allowed"), http.StatusForbidden)
+	default:
+		return false
+	}
+	return true
+}
+
 func (h *Handler) handleSavePushSubscription(w http.ResponseWriter, r *http.Request) {
+	if h.webPushRefused(w, r) {
+		return
+	}
 	var req pushSubscriptionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_json"), http.StatusBadRequest)
@@ -4656,6 +4856,9 @@ func (h *Handler) handleTestPush(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.testPush == nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.web_push_is_not_set_up_for"), http.StatusConflict)
+		return
+	}
+	if h.webPushRefused(w, r) {
 		return
 	}
 	if err := h.testPush(r.Context(), h.userID(r.Context()), req.Endpoint); err != nil {
@@ -5152,6 +5355,7 @@ func newRemoteResourceDownloader(allowPrivate netguard.PrivatePolicy, pick ...fu
 		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 			return nil, fmt.Errorf("remote resource has unsupported scheme %q", req.URL.Scheme)
 		}
+		req.URL.RawQuery = encodeQueryLikeBrowser(req.URL.RawQuery)
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
@@ -5166,6 +5370,29 @@ func newRemoteResourceDownloader(allowPrivate netguard.PrivatePolicy, pick ...fu
 		}
 		return data, err
 	}
+}
+
+// encodeQueryLikeBrowser percent-encodes the characters of a query that a
+// browser encodes before sending it: spaces, quotes, angle brackets and
+// anything outside ASCII. Mail often has image addresses with a space in
+// them, which browsers load fine, but Go sends a query as written and servers
+// refuse the request. What is already percent-encoded, and "+", stay as they
+// are.
+func encodeQueryLikeBrowser(query string) string {
+	const hexDigits = "0123456789ABCDEF"
+	var encoded strings.Builder
+	for i := 0; i < len(query); i++ {
+		c := query[i]
+		switch {
+		case c <= ' ', c >= 0x7f, c == '"', c == '\'', c == '<', c == '>':
+			encoded.WriteByte('%')
+			encoded.WriteByte(hexDigits[c>>4])
+			encoded.WriteByte(hexDigits[c&0x0f])
+		default:
+			encoded.WriteByte(c)
+		}
+	}
+	return encoded.String()
 }
 
 // errEmptyRemoteResource is a remote resource that came back empty.
@@ -5188,10 +5415,12 @@ func logUnsavedRemoteImage(messageID int64, remoteURL string, err error) {
 	log.Printf("remote content: message %d: image from %s not saved: %v", messageID, server, err)
 }
 
-// privateTargetAllowed reads the administrator's private-target exceptions.
+// privateTargetAllowed reads the private-server exceptions of the person a
+// connection is for (mailAllowlistOwner), or the Default policy's for work
+// that belongs to nobody.
 func privateTargetAllowed(db *storage.DB) netguard.PrivatePolicy {
 	return func(ctx context.Context, protocol, host string, port int) bool {
-		allowed, err := db.IsPrivateTargetAllowed(ctx, protocol, host, port)
+		allowed, err := policy.PrivateTargetAllowed(ctx, db, mailAllowlistOwner(ctx), protocol, host, port)
 		if err != nil {
 			log.Printf("check private target exception for %s %s:%d: %v", protocol, host, port, err)
 			return false
@@ -5656,8 +5885,10 @@ type composeRequestError struct {
 	status  int
 	message string
 	// noDraftsAccount is the account whose missing Drafts folder refused
-	// the draft, which the page offers to choose.
+	// the draft, which the page offers to choose; noSharedDrafts is set when
+	// the folder missing is a shared mailbox's.
 	noDraftsAccount string
+	noSharedDrafts  *storage.SharedFolderMissingError
 }
 
 // noDraftsFolderError refuses a draft of an account without a Drafts folder.
@@ -5665,8 +5896,21 @@ func noDraftsFolderError(accountID string) *composeRequestError {
 	return &composeRequestError{status: http.StatusBadRequest, message: "This account has no Drafts folder.", noDraftsAccount: accountID}
 }
 
+// draftsFolderError refuses a draft whose Drafts folder lookup failed: for
+// want of a Drafts folder in the shared mailbox it is from, or else for a
+// reason the page can't help with.
+func draftsFolderError(accountID string, err error) *composeRequestError {
+	var shared *storage.SharedFolderMissingError
+	if errors.As(err, &shared) {
+		return &composeRequestError{status: http.StatusBadRequest, message: "This shared mailbox has no Drafts folder.", noDraftsAccount: accountID, noSharedDrafts: shared}
+	}
+	return &composeRequestError{status: http.StatusInternalServerError, message: "failed to load drafts folder"}
+}
+
 func writeComposeRequestError(w http.ResponseWriter, r *http.Request, err *composeRequestError) {
-	if err.noDraftsAccount != "" {
+	if err.noSharedDrafts != nil {
+		missingFolder(w, err.noDraftsAccount, "drafts", "", err.noSharedDrafts)
+	} else if err.noDraftsAccount != "" {
 		noteMissingFolder(w, err.noDraftsAccount, "drafts")
 	}
 	writeComposeJSONError(w, r, err.status, err.message)
@@ -5710,12 +5954,14 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		return composeDraftSaveResult{}, &composeRequestError{status: status, message: text}
 	}
 
-	draftFolderID, draftFolderRemoteName, err := h.db.GetFolderIDByRole(ctx, accountID, "drafts")
+	// A draft from a shared mailbox's address is kept in that mailbox's
+	// Drafts, where its other members see it.
+	draftFolderID, draftFolderRemoteName, err := h.db.DraftsFolderFor(ctx, accountID, sender.Email)
 	if err == nil && draftFolderID == "" {
 		return composeDraftSaveResult{}, noDraftsFolderError(accountID)
 	}
 	if err != nil {
-		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to load drafts folder"}
+		return composeDraftSaveResult{}, draftsFolderError(accountID, err)
 	}
 
 	draftID := strings.TrimSpace(r.FormValue("draft_id"))
@@ -5723,12 +5969,10 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		draftID = message.NewMessageID()
 	}
 	body := r.FormValue("body")
-	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
-	if composePlainText(r) {
-		htmlBody = ""
-	}
-	if htmlBody != "" {
-		htmlBody = string(message.SanitizeOutgoingHTML([]byte(htmlBody)))
+	htmlBody, err := composeDraftHTML(r, body)
+	if err != nil {
+		log.Printf("compose: %v", err)
+		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: i18n.T(ctx, "compose.markdown.render_failed")}
 	}
 	subject := r.FormValue("subject")
 	snippet := sentSnippet(body, subject)
@@ -5743,6 +5987,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 	toAddrs := message.ParseDraftAddressList(r.FormValue("to"))
 	ccAddrs := message.ParseDraftAddressList(r.FormValue("cc"))
 	bccAddrs := message.ParseDraftAddressList(r.FormValue("bcc"))
+	previousDraft, _ := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
 	msgID, err := h.db.SaveDraftMessage(ctx, storage.DraftMessageInput{
 		AccountID:         accountID,
 		FolderID:          draftFolderID,
@@ -5761,6 +6006,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 	if err != nil {
 		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save draft"}
 	}
+	draftMoved := h.moveDraftOutOfOldFolder(ctx, account, draftID, msgID, previousDraft, draftFolderID)
 
 	var textPath, htmlPath string
 	if body != "" {
@@ -5810,7 +6056,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 	default:
 		draftInfo, _ := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
 		var remoteUID, uidValidity uint32
-		if draftInfo != nil {
+		if draftInfo != nil && !draftMoved {
 			remoteUID, uidValidity = draftInfo.RemoteUID, draftInfo.UIDValidity
 		}
 		if err := h.queueIMAPDraftUpsert(ctx, accountID, msgID, draftID, draftFolderID, draftFolderRemoteName, remoteUID, uidValidity, providerDraft); err != nil {
@@ -5883,10 +6129,84 @@ func draftRecipients(addrs []*netmail.Address) []storage.Recipient {
 	return recipients
 }
 
-// composePlainText says whether the message was written in plain text mode,
-// which sends and saves the text alone, with no HTML part.
-func composePlainText(r *http.Request) bool {
-	return r.FormValue("compose_format") == "plain"
+// composeMarkdownMaxBytes bounds the text the Markdown preview takes: far
+// more than any message, so it only turns away what isn't one.
+const composeMarkdownMaxBytes = 4 << 20
+
+// handleComposeMarkdown gives the HTML that Markdown in the form's "body"
+// makes when sent, for compose's preview and for switching a message to rich
+// text. It reads and keeps nothing, so it works the same for every account.
+func (h *Handler) handleComposeMarkdown(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, composeMarkdownMaxBytes)
+	if err := r.ParseForm(); err != nil {
+		writeComposeJSONError(w, r, http.StatusBadRequest, "invalid form data")
+		return
+	}
+	rendered, err := message.RenderMarkdown(r.PostFormValue("body"))
+	if err != nil {
+		log.Printf("compose preview: %v", err)
+		writeComposeJSONError(w, r, http.StatusInternalServerError, i18n.T(r.Context(), "compose.markdown.render_failed"))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"html": rendered})
+}
+
+// composeTextOnly says whether the message was written as text, in plain
+// text or Markdown mode. Plain text is sent and saved as the text alone;
+// Markdown together with the HTML it makes (composeMarkdown).
+func composeTextOnly(r *http.Request) bool {
+	format := r.FormValue("compose_format")
+	return format == "plain" || format == "markdown"
+}
+
+// composeMarkdown says whether the message was written in Markdown mode,
+// whose text is sent together with the HTML it makes.
+func composeMarkdown(r *http.Request) bool {
+	return r.FormValue("compose_format") == "markdown"
+}
+
+// composeMarkdownHTML is the HTML Markdown text is sent with, cleaned as
+// the rich editor's is; "" for empty text.
+func composeMarkdownHTML(text string) (string, error) {
+	rendered, err := message.RenderMarkdown(text)
+	if err != nil || rendered == "" {
+		return "", err
+	}
+	return string(message.SanitizeOutgoingHTML([]byte(rendered))), nil
+}
+
+// composeDraftHTML is the HTML part a draft keeps: the editor's in HTML
+// mode, none in plain text, and in Markdown the HTML its text makes. A
+// Markdown draft is so the whole message wherever it is sent or read from:
+// a scheduled send, the check that a sent draft is unchanged, another mail
+// program. composeDraftFormat tells it apart when it is opened again.
+func composeDraftHTML(r *http.Request, body string) (string, error) {
+	if composeMarkdown(r) {
+		return composeMarkdownHTML(body)
+	}
+	html := strings.TrimSpace(r.FormValue("html_body"))
+	if composeTextOnly(r) || html == "" {
+		return "", nil
+	}
+	return string(message.SanitizeOutgoingHTML([]byte(html))), nil
+}
+
+// composeDraftFormat is "markdown" for a draft whose HTML part is the one
+// its text makes as Markdown, which was written in Markdown, and "" for any
+// other, which compose opens in HTML or plain text by whether it has HTML.
+// The <html><body> a message is sent in doesn't count. A draft whose HTML a
+// mail server changed opens in HTML, with nothing lost.
+func composeDraftFormat(text, html string) string {
+	html = strings.TrimSpace(html)
+	html = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(html, "<html><body>"), "</body></html>"))
+	if html == "" || strings.TrimSpace(text) == "" {
+		return ""
+	}
+	if want, err := composeMarkdownHTML(text); err != nil || strings.TrimSpace(want) != html {
+		return ""
+	}
+	return "markdown"
 }
 
 func validateComposeMessageSize(attachments []message.OutgoingAttachment, body, htmlBody string) error {
@@ -6117,7 +6437,8 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			identities = nil
 		}
-		if identity, ok := replyIdentity(account, identities, email); ok {
+		folderMailbox, _ := h.db.FolderSharedMailbox(r.Context(), email.FolderID)
+		if identity, ok := replyIdentity(account, identities, email, folderMailbox); ok {
 			identityID = identity.ID
 		}
 		ownEmails = ownAddresses(account, identities)
@@ -6228,10 +6549,12 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 		"subject":       email.Subject,
 		"body":          email.TextBody,
 		"html_body":     email.HTMLBody,
-		"in_reply_to":   email.InReplyTo,
-		"references":    email.References,
-		"attachments":   attachments,
-		"inline_images": inlineImages,
+		// A draft written in Markdown opens in Markdown again.
+		"compose_format": composeDraftFormat(email.TextBody, email.HTMLBody),
+		"in_reply_to":    email.InReplyTo,
+		"references":     email.References,
+		"attachments":    attachments,
+		"inline_images":  inlineImages,
 	})
 }
 
@@ -6325,14 +6648,23 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 		writeComposeJSONError(w, r, http.StatusNotFound, err.Error())
 		return
 	}
-	if err := validateComposeMessageSize(attachments, r.FormValue("body"), r.FormValue("html_body")); err != nil {
+	body := r.FormValue("body")
+	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
+	if composeMarkdown(r) {
+		// Markdown mode sends the text as written, with the HTML it makes.
+		htmlBody, err = message.RenderMarkdown(body)
+		if err != nil {
+			log.Printf("compose: %v", err)
+			writeComposeJSONError(w, r, http.StatusInternalServerError, i18n.T(ctx, "compose.markdown.render_failed"))
+			return
+		}
+	}
+	if err := validateComposeMessageSize(attachments, body, htmlBody); err != nil {
 		writeComposeJSONError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	body := r.FormValue("body")
-	htmlBody := strings.TrimSpace(r.FormValue("html_body"))
-	if composePlainText(r) {
+	if composeTextOnly(r) && !composeMarkdown(r) {
 		// Plain text mode sends the text alone, with no HTML part.
 		htmlBody = ""
 	} else if htmlBody != "" {
@@ -6518,11 +6850,8 @@ func (h *Handler) saveSentMessage(ctx context.Context, accountID string, msg *me
 	h.saveSentMessageSnapshot(ctx, accountID, msg, raw)
 }
 
-func (h *Handler) saveSentMessageRecord(ctx context.Context, accountID string, msg *message.OutgoingMessage) {
-	sentFolderID, _, err := h.db.GetFolderIDByRole(ctx, accountID, "sent")
-	if err != nil || sentFolderID == "" {
-		return
-	}
+// saveSentMessageRecordIn records a sent message in sentFolderID.
+func (h *Handler) saveSentMessageRecordIn(ctx context.Context, accountID, sentFolderID string, msg *message.OutgoingMessage) {
 
 	toRecipients := make([]storage.Recipient, 0, len(msg.To))
 	for _, addr := range msg.To {
@@ -7013,9 +7342,8 @@ func (h *Handler) handleArchiveMessages(w http.ResponseWriter, r *http.Request) 
 		if currentInfo.FolderRole == "archive" || currentInfo.FolderRole == "trash" {
 			continue
 		}
-		archiveFolderID, _, err := h.db.GetFolderIDByRole(ctx, currentInfo.AccountID, "archive")
-		if err == nil && archiveFolderID == "" {
-			noteMissingFolder(w, currentInfo.AccountID, "archive")
+		archiveFolderID, _, err := h.db.FolderIDByRoleNear(ctx, currentInfo.AccountID, currentInfo.FolderID, "archive")
+		if missingFolder(w, currentInfo.AccountID, "archive", archiveFolderID, err) {
 			noArchive++
 			continue
 		}
@@ -7064,7 +7392,7 @@ func (h *Handler) handleUnarchiveMessages(w http.ResponseWriter, r *http.Request
 			continue
 		}
 		accountID := archived[0].AccountID
-		inboxFolderID, _, err := h.db.GetFolderIDByRole(ctx, accountID, "inbox")
+		inboxFolderID, _, err := h.db.FolderIDByRoleNear(ctx, accountID, archived[0].FolderID, "inbox")
 		if err != nil || inboxFolderID == "" {
 			continue
 		}
@@ -7121,11 +7449,9 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		} else {
-			trashFolderID, _, err := h.db.GetFolderIDByRole(ctx, currentInfo.AccountID, "trash")
+			trashFolderID, _, err := h.db.FolderIDByRoleNear(ctx, currentInfo.AccountID, currentInfo.FolderID, "trash")
 			if err != nil || trashFolderID == "" {
-				if err == nil {
-					noteMissingFolder(w, currentInfo.AccountID, "trash")
-				}
+				missingFolder(w, currentInfo.AccountID, "trash", trashFolderID, err)
 				noTrash++
 				continue
 			}
@@ -7385,12 +7711,10 @@ func (h *Handler) handleArchiveThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	archiveFolderID, _, err := h.db.GetFolderIDByRole(ctx, info.AccountID, "archive")
+	archiveFolderID, _, err := h.db.FolderIDByRoleNear(ctx, info.AccountID, info.FolderID, "archive")
 	if err != nil || archiveFolderID == "" {
-		if err == nil {
-			noteMissingFolder(w, info.AccountID, "archive")
-		}
-		http.Error(w, i18n.T(r.Context(), "server.error.this_account_has_no_archive_folder"), http.StatusBadRequest)
+		missingFolder(w, info.AccountID, "archive", archiveFolderID, err)
+		http.Error(w, missingFolderText(r.Context(), err, "server.error.this_account_has_no_archive_folder"), http.StatusBadRequest)
 		return
 	}
 	if archiveFolderID == info.FolderID {
@@ -7431,12 +7755,10 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		trashFolderID, _, err := h.db.GetFolderIDByRole(ctx, currentInfo.AccountID, "trash")
+		trashFolderID, _, err := h.db.FolderIDByRoleNear(ctx, currentInfo.AccountID, currentInfo.FolderID, "trash")
 		if err != nil || trashFolderID == "" {
-			if err == nil {
-				noteMissingFolder(w, currentInfo.AccountID, "trash")
-			}
-			http.Error(w, i18n.T(r.Context(), "server.error.this_account_has_no_trash_folder"), http.StatusBadRequest)
+			missingFolder(w, currentInfo.AccountID, "trash", trashFolderID, err)
+			http.Error(w, missingFolderText(r.Context(), err, "server.error.this_account_has_no_trash_folder"), http.StatusBadRequest)
 			return
 		}
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
@@ -7473,12 +7795,10 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		h.signalMessageMutationWorker()
 	} else {
-		trashFolderID, _, err := h.db.GetFolderIDByRole(ctx, info.AccountID, "trash")
+		trashFolderID, _, err := h.db.FolderIDByRoleNear(ctx, info.AccountID, info.FolderID, "trash")
 		if err != nil || trashFolderID == "" {
-			if err == nil {
-				noteMissingFolder(w, info.AccountID, "trash")
-			}
-			http.Error(w, i18n.T(r.Context(), "server.error.this_account_has_no_trash_folder"), http.StatusBadRequest)
+			missingFolder(w, info.AccountID, "trash", trashFolderID, err)
+			http.Error(w, missingFolderText(r.Context(), err, "server.error.this_account_has_no_trash_folder"), http.StatusBadRequest)
 			return
 		}
 
@@ -7691,11 +8011,22 @@ func (h *Handler) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, auth.ErrFederatedIdentityConflict) {
 				reason = auth.FederatedLoginFailureIdentityConflict
 			}
+			if errors.Is(err, auth.ErrSignInMethodNotAllowed) {
+				reason = auth.FederatedLoginFailureMethodNotAllowed
+			}
 			log.Printf("Google identity link rejected: reason=%s", reason)
+			if errors.Is(err, auth.ErrSignInMethodNotAllowed) {
+				http.Redirect(w, r, securityMethodNotAllowedPath, http.StatusSeeOther)
+				return
+			}
 			http.Redirect(w, r, "/settings/security?google_link_failed=1", http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, "/settings/security?google_linked=1", http.StatusSeeOther)
+		return
+	}
+	if purpose == auth.ChallengePurposeFederatedEnrollment && h.auth.EnrollmentChallengeIsReset(r.Context(), preAuthToken) {
+		h.completeProviderCredentialReset(w, r, googleResetProvider, preAuthToken, code)
 		return
 	}
 	if purpose == auth.ChallengePurposeFederatedEnrollment {
@@ -7709,6 +8040,10 @@ func (h *Handler) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 				reason = auth.FederatedLoginFailureIdentityConflict
 			}
 			log.Printf("Google invitation enrollment rejected: reason=%s", reason)
+			if reason == auth.FederatedLoginFailureMethodNotAllowed {
+				http.Redirect(w, r, invitationEnrollmentPath+"?error="+loginErrorMethodNotAllowed, http.StatusSeeOther)
+				return
+			}
 			http.Redirect(w, r, invitationEnrollmentPath+"?google_failed=1", http.StatusSeeOther)
 			return
 		}
@@ -7742,7 +8077,7 @@ func (h *Handler) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
 	if err != nil {
 		log.Printf("Google application login rejected: reason=%s", auth.FederatedLoginReason(err))
-		http.Redirect(w, r, "/login?error=auth_failed", http.StatusSeeOther)
+		http.Redirect(w, r, federatedLoginFailedPath(err), http.StatusSeeOther)
 		return
 	}
 
@@ -7779,12 +8114,17 @@ func (h *Handler) rejectGoogleCallback(
 	token, reason string,
 	terminate bool,
 ) {
+	resetting := purpose == auth.ChallengePurposeFederatedEnrollment && h.auth.EnrollmentChallengeIsReset(r.Context(), token)
 	if terminate && token != "" {
 		if err := h.auth.TerminateGoogleAuthorizationChallenge(r.Context(), token); err != nil && !errors.Is(err, auth.ErrPreAuthChallengeInvalid) {
 			reason = "challenge_termination_failed"
 		}
 	}
 	auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
+	if resetting {
+		rejectProviderCredentialReset(w, r, googleResetProvider, reason)
+		return
+	}
 	if purpose == auth.ChallengePurposeFederatedLink {
 		log.Printf("Google identity link rejected: reason=%s", reason)
 		http.Redirect(w, r, "/settings/security?google_link_failed=1", http.StatusSeeOther)
@@ -7863,6 +8203,9 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		"flow_action":   accountOAuthFlowAction(r.FormValue("flow_action")),
 		"return_to":     accountOAuthReturnPath(r.FormValue("return_to")),
 	}
+	if formData["flow_action"] == "reconnect" {
+		formData["account_id"] = strings.TrimSpace(r.FormValue("account_id"))
+	}
 	addProxyChoiceToFlow(r, formData)
 
 	user := auth.GetCurrentUser(r.Context())
@@ -7933,11 +8276,13 @@ func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	requestedEmail := strings.TrimSpace(strings.ToLower(formData["email_address"]))
-	googleEmail := strings.TrimSpace(strings.ToLower(info.Email))
-	if requestedEmail != "" && googleEmail != "" && requestedEmail != googleEmail {
-		log.Printf("gmail callback: requested email %q does not match authorized google account %q", formData["email_address"], info.Email)
-		http.Redirect(w, r, "/settings/accounts?error=oauth_email_mismatch", http.StatusSeeOther)
+	if code, err := h.oauthSignInMismatch(r.Context(), flow.UserID, formData, providers.ProviderGmail, info.Sub, info.Email); err != nil {
+		log.Printf("gmail callback: check account sign-in: %v", err)
+		http.Redirect(w, r, "/settings/accounts?error=create_failed", http.StatusSeeOther)
+		return
+	} else if code != "" {
+		log.Printf("gmail callback: %s: requested %q, authorized google account %q", code, formData["email_address"], info.Email)
+		http.Redirect(w, r, "/settings/accounts?error="+code, http.StatusSeeOther)
 		return
 	}
 	displayName := strings.TrimSpace(formData["display_name"])
@@ -8028,11 +8373,12 @@ func (h *Handler) finishMicrosoftAccount(ctx context.Context, flow *mailauth.Acc
 	}
 
 	outlookEmail := info.EmailAddress()
-	requestedEmail := strings.TrimSpace(strings.ToLower(formData["email_address"]))
-	authorizedEmail := strings.TrimSpace(strings.ToLower(outlookEmail))
-	if requestedEmail != "" && authorizedEmail != "" && requestedEmail != authorizedEmail {
-		log.Printf("microsoft callback: requested email %q does not match authorized microsoft account %q", formData["email_address"], outlookEmail)
-		return "/settings/accounts?error=oauth_email_mismatch"
+	if code, err := h.oauthSignInMismatch(ctx, flow.UserID, formData, providers.ProviderOutlook, info.ProviderAccountID(), outlookEmail); err != nil {
+		log.Printf("microsoft callback: check account sign-in: %v", err)
+		return "/settings/accounts?error=create_failed"
+	} else if code != "" {
+		log.Printf("microsoft callback: %s: requested %q, authorized microsoft account %q", code, formData["email_address"], outlookEmail)
+		return "/settings/accounts?error=" + code
 	}
 	displayName := strings.TrimSpace(formData["display_name"])
 	if displayName == "" {
@@ -8088,6 +8434,37 @@ func accountOAuthReturnPath(path string) string {
 		return ""
 	}
 	return path
+}
+
+// oauthSignInMismatch checks a finished Google or Microsoft sign-in against
+// what the flow asked for and returns the error code to show, or "" when it
+// may go on. Signing an account in again is bound to that account: the
+// sign-in must be to its Google or Microsoft account, and then a new address
+// is that account's new address, as after its primary address changed. A
+// flow that adds an account, or one for an account saved before Gofer kept
+// that account ID, must sign in to the address asked for.
+func (h *Handler) oauthSignInMismatch(ctx context.Context, userID string, formData map[string]string, provider, subject, email string) (string, error) {
+	if id := strings.TrimSpace(formData["account_id"]); id != "" && accountOAuthFlowAction(formData["flow_action"]) == "reconnect" {
+		stored, found, err := h.accountStore.OAuthAccountSubject(ctx, userID, id, provider)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "oauth_identity_mismatch", nil
+		}
+		if stored != "" {
+			if stored != strings.TrimSpace(subject) {
+				return "oauth_identity_mismatch", nil
+			}
+			return "", nil
+		}
+	}
+	requested := strings.TrimSpace(strings.ToLower(formData["email_address"]))
+	authorized := strings.TrimSpace(strings.ToLower(email))
+	if requested != "" && authorized != "" && requested != authorized {
+		return "oauth_email_mismatch", nil
+	}
+	return "", nil
 }
 
 func accountOAuthFlowAction(action string) string {
@@ -8253,4 +8630,38 @@ func (h *Handler) cleanupDeletingUser(ctx context.Context, userID, actorSessionI
 		return fmt.Errorf("complete user deletion: %w", err)
 	}
 	return nil
+}
+
+// requireAdminPermission lets a console request through when the
+// administrator's role includes permission, with the role in its context
+// for the pages to offer only what it allows. Anyone else gets a refusal,
+// noted for the audit log. Without accounts there are no roles to check.
+func (h *Handler) requireAdminPermission(permission authz.Permission, next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		if h.auth == nil || !h.auth.IsEnabled() {
+			next(w, r)
+			return
+		}
+		user, session := auth.GetCurrentUser(ctx), auth.GetCurrentSession(ctx)
+		if user == nil {
+			http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
+			return
+		}
+		sessionID := ""
+		if session != nil {
+			sessionID = session.ID
+		}
+		grant, err := h.auth.CheckAdministratorPermission(ctx, user.ID, sessionID, permission)
+		switch {
+		case errors.Is(err, authz.ErrForbidden):
+			http.Error(w, i18n.T(ctx, "admin.error.permission_required"), http.StatusForbidden)
+			return
+		case err != nil:
+			log.Printf("admin permission %s: %v", permission, err)
+			http.Error(w, i18n.T(ctx, "admin.error.permission_check_failed"), http.StatusInternalServerError)
+			return
+		}
+		next(w, r.WithContext(views.WithAdminGrant(ctx, grant)))
+	})
 }

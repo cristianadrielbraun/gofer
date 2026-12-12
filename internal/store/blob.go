@@ -26,6 +26,15 @@ func NewBlobStore(basePath string) *BlobStore {
 	return &BlobStore{basePath: basePath, activity: &userFileActivities{owners: make(map[string]*userFileActivity)}}
 }
 
+// AccountDir is the folder that holds the files of the account with
+// accountID, or "" for an ID that can't name one.
+func (s *BlobStore) AccountDir(accountID string) string {
+	if accountID == "" || accountID == "." || accountID == ".." || strings.ContainsAny(accountID, `/\`) {
+		return ""
+	}
+	return filepath.Join(s.basePath, accountID)
+}
+
 func (s *BlobStore) msgDir(accountID string, localID int64) string {
 	return filepath.Join(s.basePath, accountID, "messages", fmt.Sprintf("%d", localID), s.messageVersion)
 }

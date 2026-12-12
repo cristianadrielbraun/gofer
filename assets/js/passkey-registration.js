@@ -79,67 +79,100 @@
     }
   };
 
+  // register makes a passkey in the browser: start asks the server for the
+  // options, the browser makes the passkey, and finish saves it, answering
+  // with where to go next. Status shows how it's going, and control is
+  // disabled meanwhile.
+  const register = async ({ startPath, finishPath, startCsrf, finishCsrf, body, status, control, fallbackRedirect }) => {
+    if (!window.PublicKeyCredential || !navigator.credentials?.create) {
+      status.textContent = goferT("js.settings.passkey.unsupported");
+      return;
+    }
+    control.disabled = true;
+    status.textContent = goferT("js.settings.passkey.waiting");
+    try {
+      const startHeaders = { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" };
+      if (startCsrf) startHeaders["X-CSRF-Token"] = startCsrf;
+      const start = await fetch(startPath, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: startHeaders,
+        body,
+      });
+      if (!start.ok) {
+        throw new Error(await readError(start, goferT("js.settings.passkey.start_failed")));
+      }
+      const options = parseCreationOptions(await start.json());
+      const credential = await navigator.credentials.create(options);
+      if (!credential) {
+        throw new Error(goferT("js.settings.passkey.none_created"));
+      }
+      status.textContent = goferT("js.settings.passkey.saving");
+      const finishHeaders = { "Content-Type": "application/json" };
+      if (finishCsrf) finishHeaders["X-CSRF-Token"] = finishCsrf;
+      const finish = await fetch(finishPath, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: finishHeaders,
+        body: JSON.stringify(serializeCredential(credential)),
+      });
+      if (!finish.ok) {
+        throw new Error(await readError(finish, goferT("js.settings.passkey.save_failed")));
+      }
+      const result = await finish.json();
+      window.location.assign(result.redirect || fallbackRedirect);
+    } catch (error) {
+      if (error?.name === "NotAllowedError") {
+        status.textContent = goferT("js.settings.passkey.cancelled");
+      } else {
+        status.textContent = error?.message || goferT("js.settings.passkey.add_failed");
+      }
+      control.disabled = false;
+    }
+  };
+
   const bindRegistrationForm = (form) => {
     if (form.dataset.passkeyBound === "true") return;
     form.dataset.passkeyBound = "true";
-    const status = form.querySelector("[data-passkey-status]");
-    const submit = form.querySelector("button[type='submit']");
-
-    form.addEventListener("submit", async (event) => {
+    form.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (!window.PublicKeyCredential || !navigator.credentials?.create) {
-        status.textContent = goferT("js.settings.passkey.unsupported");
-        return;
-      }
-      submit.disabled = true;
-      status.textContent = goferT("js.settings.passkey.waiting");
-      try {
-        const body = new URLSearchParams(new FormData(form));
-        const start = await fetch(form.dataset.startPath, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-            "X-CSRF-Token": form.dataset.startCsrf,
-          },
-          body,
-        });
-        if (!start.ok) {
-          throw new Error(await readError(start, goferT("js.settings.passkey.start_failed")));
-        }
-        const options = parseCreationOptions(await start.json());
-        const credential = await navigator.credentials.create(options);
-        if (!credential) {
-          throw new Error(goferT("js.settings.passkey.none_created"));
-        }
-        status.textContent = goferT("js.settings.passkey.saving");
-        const finish = await fetch(form.dataset.finishPath, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: {
-            "Content-Type": "application/json",
-            "X-CSRF-Token": form.dataset.finishCsrf,
-          },
-          body: JSON.stringify(serializeCredential(credential)),
-        });
-        if (!finish.ok) {
-          throw new Error(await readError(finish, goferT("js.settings.passkey.save_failed")));
-        }
-        const result = await finish.json();
-        window.location.assign(result.redirect || "/settings/security?passkey_added=1");
-      } catch (error) {
-        if (error?.name === "NotAllowedError") {
-          status.textContent = goferT("js.settings.passkey.cancelled");
-        } else {
-          status.textContent = error?.message || goferT("js.settings.passkey.add_failed");
-        }
-        submit.disabled = false;
-      }
+      register({
+        startPath: form.dataset.startPath,
+        finishPath: form.dataset.finishPath,
+        startCsrf: form.dataset.startCsrf,
+        finishCsrf: form.dataset.finishCsrf,
+        body: new URLSearchParams(new FormData(form)),
+        status: form.querySelector("[data-passkey-status]"),
+        control: form.querySelector("button[type='submit']"),
+        fallbackRedirect: "/settings/security?passkey_added=1",
+      });
+    });
+  };
+
+  // The reset page's "Add a passkey instead" button makes one with the reset
+  // token typed in its form, in place of a signed-in session. It sends only
+  // the token, not the password fields beside it.
+  const bindResetButton = (button) => {
+    if (button.dataset.passkeyBound === "true") return;
+    button.dataset.passkeyBound = "true";
+    button.addEventListener("click", () => {
+      const form = button.form;
+      const token = form?.elements.namedItem("token");
+      if (!token || !token.reportValidity()) return;
+      register({
+        startPath: button.dataset.startPath,
+        finishPath: button.dataset.finishPath,
+        body: new URLSearchParams({ token: token.value }),
+        status: form.querySelector("[data-passkey-status]"),
+        control: button,
+        fallbackRedirect: "/login",
+      });
     });
   };
 
   const bind = (root = document) => {
     root.querySelectorAll("[data-passkey-registration]").forEach(bindRegistrationForm);
+    root.querySelectorAll("[data-passkey-reset]").forEach(bindResetButton);
   };
 
   if (document.readyState === "loading") {

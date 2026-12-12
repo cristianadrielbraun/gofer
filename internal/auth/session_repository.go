@@ -7,18 +7,48 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 )
 
 var ErrSessionNotActive = errors.New("session is not active")
 
 const (
-	sessionAbsoluteLifetime      = 30 * 24 * time.Hour
-	sessionIdleLifetime          = 30 * 24 * time.Hour
 	sessionLastUsedWriteInterval = 5 * time.Minute
 	sessionRevokedRetention      = 30 * 24 * time.Hour
 	sessionCleanupBatchSize      = 500
 	securitySessionListLimit     = 50
 )
+
+// sessionExpiry is when a session userID starts at now ends: after the
+// idle timeout their policies give them without use, and after their
+// session lifetime in all (policy.SessionLengths), read with q.
+func sessionExpiry(ctx context.Context, q policy.Querier, userID string, now time.Time) (idle, absolute time.Time, err error) {
+	idleFor, lifetime, err := policy.SessionLengths(ctx, q, userID)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	absolute = now.Add(lifetime)
+	return earliest(now.Add(idleFor), absolute), absolute, nil
+}
+
+// sessionIdleExpiry is when a session of userID's, used at now, ends
+// without more use: after the idle timeout their policies give them now,
+// and no later than the session's absolute end.
+func sessionIdleExpiry(ctx context.Context, q policy.Querier, userID string, now, absolute time.Time) (time.Time, error) {
+	idleFor, _, err := policy.SessionLengths(ctx, q, userID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return earliest(now.Add(idleFor), absolute), nil
+}
+
+func earliest(a, b time.Time) time.Time {
+	if a.After(b) {
+		return b
+	}
+	return a
+}
 
 const sessionSelect = `SELECT id, user_id, auth_version, authentication_method,
 	assurance_level, user_agent, authenticated_at, last_used_at,
@@ -68,10 +98,9 @@ func (m *Manager) CreateAuthenticatedSession(ctx context.Context, userID, userAg
 		return nil, fmt.Errorf("generate session token: %w", err)
 	}
 	now := m.clock.Now().UTC()
-	idleExpiresAt := now.Add(sessionIdleLifetime)
-	absoluteExpiresAt := now.Add(sessionAbsoluteLifetime)
-	if idleExpiresAt.After(absoluteExpiresAt) {
-		idleExpiresAt = absoluteExpiresAt
+	idleExpiresAt, absoluteExpiresAt, err := sessionExpiry(ctx, m.db.Read(), userID, now)
+	if err != nil {
+		return nil, err
 	}
 	var authVersion int64
 	err = m.runSecurityTransition(ctx, SecurityTransitionLoginCompletion, func(tx *sql.Tx) error {
@@ -110,7 +139,22 @@ func (m *Manager) CreateAuthenticatedSession(ctx context.Context, userID, userAg
 	}, nil
 }
 
+// GetSessionByToken is the signed-in session token belongs to, or nil when
+// it has ended or the token names none. It counts as use: the session's
+// idle time starts again (touchSession).
 func (m *Manager) GetSessionByToken(ctx context.Context, token string) (*Session, error) {
+	return m.sessionByToken(ctx, token, true)
+}
+
+// PeekSessionByToken is GetSessionByToken for a request the person didn't
+// make themselves, such as an open page refreshing after a live update: it
+// doesn't count as use, so a page left open doesn't keep the session from
+// ending when it's idle.
+func (m *Manager) PeekSessionByToken(ctx context.Context, token string) (*Session, error) {
+	return m.sessionByToken(ctx, token, false)
+}
+
+func (m *Manager) sessionByToken(ctx context.Context, token string, use bool) (*Session, error) {
 	if strings.TrimSpace(token) == "" {
 		return nil, nil
 	}
@@ -135,6 +179,9 @@ func (m *Manager) GetSessionByToken(ctx context.Context, token string) (*Session
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !use {
+		return session, nil
 	}
 	if err := m.touchSession(ctx, session, now); err != nil {
 		return nil, err
@@ -175,12 +222,19 @@ func (m *Manager) SessionActive(ctx context.Context, sessionID, userID string) (
 }
 
 func (m *Manager) touchSession(ctx context.Context, session *Session, now time.Time) error {
-	if session.LastUsedAt.After(now.Add(-sessionLastUsedWriteInterval)) {
+	// A session's use is written every few minutes, and more often when it
+	// may stay idle only a short time, so it ends no more than a tenth of
+	// that time before it says.
+	interval := sessionLastUsedWriteInterval
+	if idle := session.IdleExpiresAt.Sub(session.LastUsedAt) / 10; idle < interval {
+		interval = idle
+	}
+	if session.LastUsedAt.After(now.Add(-interval)) {
 		return nil
 	}
-	idleExpiresAt := now.Add(sessionIdleLifetime)
-	if idleExpiresAt.After(session.AbsoluteExpiresAt) {
-		idleExpiresAt = session.AbsoluteExpiresAt
+	idleExpiresAt, err := sessionIdleExpiry(ctx, m.db.Read(), session.UserID, now, session.AbsoluteExpiresAt)
+	if err != nil {
+		return err
 	}
 	result, err := m.db.Write().ExecContext(ctx, `
 		UPDATE sessions
@@ -511,9 +565,9 @@ func (m *Manager) RotateSession(ctx context.Context, currentToken, userAgent str
 		if changed != 1 {
 			return ErrSessionNotActive
 		}
-		idleExpiresAt := now.Add(sessionIdleLifetime)
-		if idleExpiresAt.After(current.AbsoluteExpiresAt) {
-			idleExpiresAt = current.AbsoluteExpiresAt
+		idleExpiresAt, err := sessionIdleExpiry(ctx, tx, current.UserID, now, current.AbsoluteExpiresAt)
+		if err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 		INSERT INTO sessions (

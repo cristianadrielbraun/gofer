@@ -12,16 +12,18 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/audit"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 // adminUsersCSVHeader names the export's columns. They hold what the Users
 // page shows, in the words the page's own values use, so a spreadsheet can
 // filter on them; times are UTC, in RFC 3339.
 var adminUsersCSVHeader = []string{
-	"username", "user_id", "status", "deleting", "role",
+	"username", "user_id", "status", "deleting",
 	"two_factor", "two_factor_rule", "two_factor_set_up",
 	"has_password", "password_change_required", "password_reset_requested_at",
 	"invitation", "invitation_expires_at", "created_at", "last_sign_in_at",
+	"mail_accounts", "mail_accounts_not_syncing", "mail_accounts_refused", "mail_not_sent", "storage_bytes", "mail_checked_at",
 }
 
 // handleExportAdminUsers downloads everyone the Users list's search and
@@ -44,7 +46,7 @@ func (h *Handler) handleExportAdminUsers(w http.ResponseWriter, r *http.Request)
 	people, err := h.auth.ExportAdministratorUsers(ctx, user.ID, session.ID, auth.AdministratorUserQuery{
 		Search: query.Search, Status: auth.UserStatus(query.Status),
 		Attention: auth.AdministratorUserAttention(query.Attention), Sort: auth.AdministratorUserSort(query.Sort),
-		Group: query.Group,
+		Group: query.Group, Webmail: true,
 	})
 	switch {
 	case err == nil:
@@ -82,12 +84,12 @@ func (h *Handler) handleExportAdminUsers(w http.ResponseWriter, r *http.Request)
 		if person.Status != auth.UserStatusPending {
 			invitation = ""
 		}
-		if err := out.Write([]string{
-			audit.CSVSafe(person.Username), person.ID, string(person.Status), strconv.FormatBool(person.DeletionPending), view.Role,
+		if err := out.Write(append([]string{
+			audit.CSVSafe(person.Username), person.ID, string(person.Status), strconv.FormatBool(person.DeletionPending),
 			view.MFALabel, view.MFADetail, strconv.FormatBool(person.HasSecondFactor),
 			strconv.FormatBool(person.HasPassword), strconv.FormatBool(person.PasswordChangeRequired), adminUsersCSVTime(person.PasswordResetRequestedAt),
 			invitation, adminUsersCSVTime(person.InvitationExpiresAt), adminUsersCSVTime(&person.CreatedAt), adminUsersCSVTime(person.LastLoginAt),
-		}); err != nil {
+		}, adminUsersCSVMail(view.Mail)...)); err != nil {
 			break
 		}
 	}
@@ -113,4 +115,18 @@ func adminUsersAddParameter(path, parameter string) string {
 		return path + "&" + parameter
 	}
 	return path + "?" + parameter
+}
+
+// adminUsersCSVMail is someone's mail columns: empty for people with no
+// mail in Gofer or not checked yet, and the size empty until it's measured.
+func adminUsersCSVMail(mail *views.AdminUserMail) []string {
+	if mail == nil || mail.CheckedAt == nil {
+		return []string{"", "", "", "", "", ""}
+	}
+	storage := ""
+	if mail.StorageAt != nil {
+		storage = strconv.FormatInt(mail.StorageBytes, 10)
+	}
+	return []string{strconv.Itoa(mail.Accounts), strconv.Itoa(mail.Failing), strconv.Itoa(mail.Refused), strconv.Itoa(mail.NotSent),
+		storage, adminUsersCSVTime(mail.CheckedAt)}
 }

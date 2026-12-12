@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
@@ -82,6 +83,12 @@ func (s *userMailDeliveryScope) cacheProviderSent(ctx context.Context, send stor
 		var err error
 		providerID, err = db.UserProviderSendReceipt(ctx, send.ID, s.id)
 		if err != nil {
+			return err
+		}
+		if s.cfg.Provider == providers.ProviderJMAP {
+			// A JMAP message is kept in the Sent of the account it went out
+			// through: a shared mailbox's or the login's own.
+			folder, err = jmapSentFolder(ctx, db, s.id, send.EnvelopeFrom, providerID)
 			return err
 		}
 		folder, _, err = db.GetFolderIDByRole(ctx, s.id, "sent")

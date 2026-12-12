@@ -22,6 +22,10 @@ func (h *Handler) renderAdminPage(w http.ResponseWriter, r *http.Request, status
 	if flash := h.takeAdminFlash(w, r); len(page.Toasts) == 0 {
 		page.Toasts = flash
 	}
+	// A page at its own address has nothing to put back.
+	if page.DialogReturn == r.URL.RequestURI() {
+		page.DialogReturn = ""
+	}
 	var output bytes.Buffer
 	var err error
 	if r.Header.Get("HX-Request") == "true" {
