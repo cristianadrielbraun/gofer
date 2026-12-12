@@ -1,5 +1,5 @@
-// The sidebar's menu offers Hide from sidebar on folders without a role and
-// on any tag, and hiding or showing posts to the folder's or tag's
+// The sidebar's menu offers Hide from sidebar on folders without a role,
+// in their account or their shared mailbox, and on any tag, and hiding or showing posts to the folder's or tag's
 // visibility and says where to show it again. A unified tag's switch in
 // Settings → Sync turns back when saving fails.
 const assert = require('node:assert/strict')
@@ -52,6 +52,14 @@ for (const provider of ['imap', 'outlook', 'jmap', 'local']) {
   assert.deepEqual(shown({ ...folder, provider }), ['hide-folder', 'rename-folder'], provider)
 }
 assert.deepEqual(shown({ ...folder, provider: 'imap', role: 'inbox', folderID: 'inbox' }), [], 'Inbox')
+// A shared mailbox's folders all have the role "custom"; their role in the
+// mailbox says which are its own Inbox, Sent or Trash, kept as they are.
+for (const sharedRole of ['inbox', 'sent', 'trash']) {
+  assert.deepEqual(shown({ ...folder, provider: 'imap', sharedRole }), [], 'shared ' + sharedRole)
+}
+for (const sharedRole of ['', 'custom']) {
+  assert.deepEqual(shown({ ...folder, provider: 'jmap', sharedRole }), ['hide-folder', 'rename-folder'], 'shared folder ' + JSON.stringify(sharedRole))
+}
 const tag = { kind: 'tag', tag: true, accountID: 'mail', labelID: 'receipts', folderID: 'receipts', name: 'Receipts' }
 assert.deepEqual(shown({ ...tag, provider: 'gmail' }), ['hide-tag', 'rename-label'], 'Gmail label')
 assert.deepEqual(shown({ ...tag, provider: 'imap' }), ['hide-tag'], 'IMAP keyword')

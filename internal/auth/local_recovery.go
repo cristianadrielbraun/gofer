@@ -60,6 +60,11 @@ func (m *Manager) recoverUserLocally(ctx context.Context, userID string, lifetim
 		if (status != UserStatusActive && status != UserStatusDisabled) || deletionPending != 0 {
 			return ErrLocalRecoveryTargetInvalid
 		}
+		if service, err := isServiceAccount(ctx, tx, userID); err != nil {
+			return err
+		} else if service {
+			return ErrServiceAccountSignIn
+		}
 
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE users

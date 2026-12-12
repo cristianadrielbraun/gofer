@@ -138,7 +138,8 @@ func (h *Handler) StartMailTransfers(ctx context.Context) {
 		return
 	}
 	h.mailTransfers = newMailJobManager(ctx, "mail transfer", mailJobDirectory(h.db, "mail-transfers"),
-		func() *mailTransferJob { return &mailTransferJob{} }, h.runMailTransfer)
+		func() *mailTransferJob { return &mailTransferJob{} }, h.runMailTransfer,
+		func(job *mailTransferJob) { h.jobs.mailJobChanged(models.AdminJobMailTransfer, job.mailJobInfo) })
 	h.startMailRuleTransfers(ctx)
 }
 

@@ -1,0 +1,134 @@
+package views
+
+import (
+	"time"
+
+	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/copybutton"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
+	"github.com/cristianadrielbraun/gofer/components/radio"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+)
+
+// The dialogs of service accounts in the admin console and of AI access in
+// Settings, which both make, show and revoke tokens.
+
+// formDialog is a dialog with its title and what it does at the top and a
+// form as its children, open from the start when open is set.
+templ formDialog(id, title, description string, open bool) {
+	@dialog.Dialog(dialog.Props{ID: id, Open: open}) {
+		@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-lg"}) {
+			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
+				@dialog.Title() {
+					{ title }
+				}
+				@dialog.Description() {
+					{ description }
+				}
+			}
+			{ children... }
+		}
+	}
+}
+
+// formDialogFooter closes a formDialog's form: Cancel, and the button that
+// sends it, red when what it does can't be undone.
+templ formDialogFooter(id, submit string, destructive bool) {
+	@dataDialogFooter() {
+		@dialog.Close(dialog.CloseProps{For: id}) {
+			@button.Button(button.Props{Variant: button.VariantOutline}) {
+				{ i18n.T(ctx, "common.cancel") }
+			}
+		}
+		if destructive {
+			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
+				{ submit }
+			}
+		} else {
+			@button.Button(button.Props{Type: button.TypeSubmit}) {
+				{ submit }
+			}
+		}
+	}
+}
+
+// tokenLifetimeChoices asks how long a new token lasts, as the form field
+// "lifetime", with chosen picked.
+templ tokenLifetimeChoices(idPrefix, chosen string) {
+	<fieldset class="space-y-3">
+		<legend class="mb-2 block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.service_account.token_lifetime") }</legend>
+		for _, lifetime := range AdminServiceAccountTokenLifetimes {
+			<label class="flex items-start gap-3 text-sm">
+				@radio.Radio(radio.Props{ID: idPrefix + "-lifetime-" + lifetime, Name: "lifetime", Value: lifetime, Checked: lifetime == chosen, Class: "mt-0.5 shrink-0"})
+				<span>
+					<span class="font-medium text-foreground">{ i18n.T(ctx, "admin.service_account.lifetime."+lifetime) }</span>
+					if lifetime == "never" {
+						<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.service_account.lifetime.never_help") }</span>
+					}
+				</span>
+			</label>
+		}
+	</fieldset>
+}
+
+// createdToken is a token just made, for tokenCreatedDialog.
+type createdToken struct {
+	// Prefix names the dialog ("<prefix>-created-dialog") and marks the
+	// token's field (data-<prefix>-created-token).
+	Prefix    string
+	Name      string
+	Token     string
+	ExpiresAt *time.Time
+	// Note says where to keep it and what it allows.
+	Note string
+}
+
+// tokenCreatedDialog shows a new token, once: it can't be shown again.
+templ tokenCreatedDialog(created createdToken) {
+	{{ id := created.Prefix + "-created-dialog" }}
+	{{ field := created.Prefix + "-created-token" }}
+	@dialog.Dialog(dialog.Props{ID: id, Open: true, DisableClickAway: true, DisableESC: true}) {
+		@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-xl"}) {
+			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
+				@dialog.Title() {
+					{ i18n.T(ctx, "admin.service_account.created_title", "token", created.Name) }
+				}
+				@dialog.Description() {
+					{ i18n.T(ctx, "admin.service_account.created_detail") }
+				}
+			}
+			@dataDialogScroll("space-y-4 pb-4") {
+				<div class="space-y-2">
+					<div class="flex items-center justify-between gap-3">
+						<label for={ field } class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.service_account.col.token") }</label>
+						<div class="flex items-center gap-1 text-xs text-muted-foreground">
+							<span data-copy-tooltip-text>{ i18n.T(ctx, "admin.service_account.copy") }</span>
+							@copybutton.CopyButton(copybutton.Props{
+								TargetID: field,
+								Attrs:    templ.Attributes{"aria-label": i18n.T(ctx, "admin.service_account.copy_label")},
+							})
+						</div>
+					</div>
+					<textarea id={ field } readonly rows="2" class="w-full resize-none break-all rounded-md border border-border bg-background px-3 py-2 font-mono text-xs leading-relaxed text-foreground outline-none" { templ.Attributes{"data-" + field: ""}... }>{ created.Token }</textarea>
+					<p class="text-xs text-muted-foreground">
+						if created.ExpiresAt != nil {
+							{ i18n.T(ctx, "admin.service_account.created_expires", "date", adminDateTimeZone(ctx, *created.ExpiresAt)) }
+						} else {
+							{ i18n.T(ctx, "admin.service_account.never_expires") }
+						}
+					</p>
+				</div>
+				<div class={ "rounded-md border px-3 py-2.5 text-xs leading-relaxed " + adminToneClass(adminToneWarning) }>
+					{ created.Note }
+				</div>
+			}
+			@dataDialogFooter() {
+				@dialog.Close(dialog.CloseProps{For: id}) {
+					@button.Button() {
+						{ i18n.T(ctx, "admin.service_account.created_done") }
+					}
+				}
+			}
+		}
+	}
+}

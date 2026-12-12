@@ -1,0 +1,3231 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gofer admin API",
+    "version": "1",
+    "description": "Manage a Gofer server from scripts. Every request signs in with a service account's token, made on the admin console's Service accounts page, and acts with that service account's role: it sees and changes only what the role and its groups allow, and Activity records each change under the service account's name.\n\nChanges take a JSON body when they take anything. Each token may make 600 requests a minute; past that, the answer is 429 with Retry-After. Every answer carries an X-Request-ID header, the one the request sent when it sent one; refusals repeat it in their body, and Gofer's log uses it.\n\nSome changes to groups carry their policies to people, and can take things from them: a way to sign in, other settings, or sign-in without two-step. Such a change answers 409 with what it would do in details, and goes through when it's sent again with its code in accept, as the console asks before making it."
+  },
+  "servers": [
+    {
+      "url": "/api/admin/v1"
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/users": {
+      "get": {
+        "operationId": "listUsers",
+        "summary": "List the people who use Gofer for mail",
+        "description": "People the service account's role lets it see, by username, a page at a time. Administrators aren't on this list.",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Keep the people whose username holds this.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "active",
+                "disabled"
+              ]
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "description": "Keep the people in the group with this ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of people.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "matching"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/User"
+                      }
+                    },
+                    "matching": {
+                      "type": "integer",
+                      "description": "How many people match, over every page."
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "Where the next page starts; missing on the last page."
+                    }
+                  }
+                },
+                "example": {
+                  "data": [
+                    {
+                      "id": "u-7f3a",
+                      "username": "alex.rowe",
+                      "status": "active",
+                      "kind": "user",
+                      "created_at": "2026-11-02T09:15:00Z",
+                      "last_sign_in_at": "2026-12-08T17:42:10Z",
+                      "cant_sign_in": false,
+                      "deleting": false,
+                      "password": {
+                        "set": true,
+                        "change_required": false,
+                        "reset_requested_at": null
+                      },
+                      "two_step": {
+                        "required": true,
+                        "passkey_counts": false,
+                        "set_up": true
+                      },
+                      "invitation": null
+                    }
+                  ],
+                  "matching": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter isn't right; fields says which.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "inviteUser",
+        "summary": "Invite someone to use Gofer for mail",
+        "description": "Creates a pending person and the invitation they join with. Give them the link; they choose how to sign in when they use it.",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "The invited person, and their invitation.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The person's address in this API."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "invitation"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/UserDetail"
+                    },
+                    "invitation": {
+                      "$ref": "#/components/schemas/Link"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "username": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "group": {
+                    "type": "string",
+                    "description": "The ID of a group to put them in. A service account limited to some groups must name one of them."
+                  }
+                }
+              },
+              "example": {
+                "username": "blake.hart",
+                "name": "Blake Hart",
+                "group": "g-crew"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}": {
+      "get": {
+        "operationId": "getUser",
+        "summary": "One person, with how they sign in",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/UserDetail"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "id": "u-7f3a",
+                    "username": "alex.rowe",
+                    "status": "active",
+                    "kind": "user",
+                    "created_at": "2026-11-02T09:15:00Z",
+                    "last_sign_in_at": "2026-12-08T17:42:10Z",
+                    "cant_sign_in": false,
+                    "deleting": false,
+                    "password": {
+                      "set": true,
+                      "change_required": false,
+                      "reset_requested_at": null
+                    },
+                    "two_step": {
+                      "required": true,
+                      "passkey_counts": false,
+                      "set_up": true
+                    },
+                    "invitation": null,
+                    "disabled_at": null,
+                    "passkeys": 1,
+                    "authenticator_app": true,
+                    "recovery_codes_left": 8,
+                    "linked_accounts": [
+                      {
+                        "provider": "google",
+                        "email": "alex@example.com",
+                        "linked_at": "2026-11-02T09:20:00Z",
+                        "last_used_at": "2026-12-01T08:00:00Z"
+                      }
+                    ],
+                    "sessions": 2
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteUser",
+        "summary": "Delete a disabled person",
+        "description": "Deletes the person and their mail and data from Gofer, for good. They must be disabled first. Removing their data carries on after the answer.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "required": true,
+            "description": "The person's username, to say you mean it.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The deletion is under way: started, resumed (it had stopped part-way), or queued behind another.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deletion"
+                  ],
+                  "properties": {
+                    "deletion": {
+                      "type": "string",
+                      "enum": [
+                        "started",
+                        "resumed",
+                        "queued"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "confirm isn't the person's username (confirmation).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "503": {
+            "description": "Gofer can't start a deletion right now; nothing changed. Try again after Retry-After.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/users/{id}/disable": {
+      "post": {
+        "operationId": "disableUser",
+        "summary": "Disable someone",
+        "description": "Signs them out and stops their mail. They can't sign in until they're enabled again.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "503": {
+            "description": "The change was saved, but Gofer couldn't finish applying it (follow_up_failed). Send the same request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}/enable": {
+      "post": {
+        "operationId": "enableUser",
+        "summary": "Enable someone again",
+        "description": "Lets a disabled person sign in again and starts their mail.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "503": {
+            "description": "The change was saved, but Gofer couldn't finish applying it (follow_up_failed). Send the same request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}/sign-out": {
+      "post": {
+        "operationId": "signOutUser",
+        "summary": "Sign someone out everywhere",
+        "description": "Ends every session they have. They can sign in again straight away.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person now; changed is false when they had no sessions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}/reset-token": {
+      "post": {
+        "operationId": "issueResetToken",
+        "summary": "Give someone a way back in",
+        "description": "Issues a one-time reset link for someone who uses Gofer for mail. It changes nothing until they use it.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The reset link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "reset"
+                  ],
+                  "properties": {
+                    "reset": {
+                      "$ref": "#/components/schemas/Link"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}/require-password-change": {
+      "post": {
+        "operationId": "requirePasswordChange",
+        "summary": "Make someone choose a new password",
+        "description": "Signs them out, and they choose a new password the next time they sign in.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}/two-step": {
+      "put": {
+        "operationId": "setTwoStep",
+        "summary": "Require two-step sign-in of someone, or stop requiring it",
+        "description": "Their groups' policies may still require it when this doesn't.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "409": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "required"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "passkey_counts": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "A passkey on its own meets the requirement; otherwise it takes an authenticator app."
+                  }
+                }
+              },
+              "example": {
+                "required": true,
+                "passkey_counts": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups": {
+      "get": {
+        "operationId": "listGroups",
+        "summary": "List groups",
+        "description": "The groups the service account's role reaches, by name, a page at a time.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of groups.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "matching"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Group"
+                      }
+                    },
+                    "matching": {
+                      "type": "integer"
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createGroup",
+        "summary": "Create a group",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "name": "Field team",
+                "description": "Everyone who works on site"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The group.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Group"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/groups/{id}": {
+      "get": {
+        "operationId": "getGroup",
+        "summary": "One group, with who is in it",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/groupId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GroupDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateGroup",
+        "summary": "Rename a group or change its description",
+        "description": "What the body leaves out stays as it is.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/groupId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The group now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Group"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "409": {
+            "description": "The group changed since it was read (stale).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteGroup",
+        "summary": "Delete a group",
+        "description": "Its people stay; they leave the group, and its policies stop applying to them.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/groupId"
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "accept",
+            "in": "query",
+            "description": "Comma-separated: what the change may do to people (sign_in_methods, policy_impact).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sign_out",
+            "in": "query",
+            "description": "With accept, end the sessions that started with a way to sign in the change takes.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deleted"
+                  ],
+                  "properties": {
+                    "deleted": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "name",
+                        "members"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "members": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "409": {
+            "$ref": "#/components/responses/Confirm"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/groups/{id}/members": {
+      "post": {
+        "operationId": "addGroupMembers",
+        "summary": "Put people in a group",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/groupId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_ids"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "user_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1
+                  },
+                  "accept": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "two_step",
+                        "sign_in_methods",
+                        "policy_impact"
+                      ]
+                    },
+                    "description": "What the change may do to people, from a refusal's code."
+                  },
+                  "sign_out": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "With accept, end the sessions that no longer meet what's required of their people."
+                  }
+                }
+              },
+              "example": {
+                "user_ids": [
+                  "u-7f3a",
+                  "u-91c2"
+                ],
+                "accept": [
+                  "two_step"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done, for up to 200 people. changed lists who was added; people already in aren't.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "changed"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Group"
+                    },
+                    "changed": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PersonRef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "For more than 200 people: a background job, on the Jobs page. It can't accept sign_in_methods or policy_impact for them all (two-step sign-in is accepted); a change that needs them answers 409 before it starts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "job"
+                  ],
+                  "properties": {
+                    "job": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "people"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "people": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "409": {
+            "description": "Someone named can't be in a group (unavailable), the change would take something from people and needs accept (two_step, sign_in_methods, policy_impact; details says what), or a background change is already running (job_running).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/groups/{id}/members/remove": {
+      "post": {
+        "operationId": "removeGroupMembers",
+        "summary": "Take people out of a group",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/groupId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_ids"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "user_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1
+                  },
+                  "accept": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "two_step",
+                        "sign_in_methods",
+                        "policy_impact"
+                      ]
+                    },
+                    "description": "What the change may do to people, from a refusal's code."
+                  },
+                  "sign_out": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "With accept, end the sessions that no longer meet what's required of their people."
+                  }
+                }
+              },
+              "example": {
+                "user_ids": [
+                  "u-7f3a",
+                  "u-91c2"
+                ],
+                "accept": [
+                  "two_step"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done, for up to 200 people. changed lists who was removed; people already out aren't.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "changed"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Group"
+                    },
+                    "changed": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PersonRef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "For more than 200 people: a background job, on the Jobs page. It can't accept sign_in_methods or policy_impact for them all (two-step sign-in is accepted); a change that needs them answers 409 before it starts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "job"
+                  ],
+                  "properties": {
+                    "job": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "people"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "people": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "409": {
+            "description": "Someone named can't be in a group (unavailable), the change would take something from people and needs accept (two_step, sign_in_methods, policy_impact; details says what), or a background change is already running (job_running).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/policies": {
+      "get": {
+        "operationId": "listPolicies",
+        "summary": "List policies",
+        "description": "Every policy in order, the Default policy last, a page at a time. Policies can only be changed in the console.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of policies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "matching"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Policy"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    },
+                    "matching": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/policies/{id}": {
+      "get": {
+        "operationId": "getPolicy",
+        "summary": "One policy, with its settings and who it's assigned to",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/policyId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PolicyDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/activity": {
+      "get": {
+        "operationId": "listActivity",
+        "summary": "List Activity",
+        "description": "The Activity log, newest first, a page at a time. A role limited to some groups sees only the changes to their people and groups.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/cursor"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "user",
+                "group",
+                "service_account",
+                "policy",
+                "invitation",
+                "security",
+                "instance",
+                "audit",
+                "access"
+              ]
+            },
+            "description": "Only actions about one kind of thing."
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only one action, such as user.disabled. Not with kind."
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only changes made by the administrator or service account with this ID."
+          },
+          {
+            "name": "target_kind",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only changes to one kind of thing, such as user."
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only changes to the thing with this ID."
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "success",
+                "denied"
+              ]
+            },
+            "description": "Only changes made, or only attempts refused."
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Only what happened at or after this time."
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Only what happened before this time."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of Activity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Event"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "System health",
+        "description": "Totals from people's last health checks, background mail work, mail servers holding Gofer back, storage and version. It reads what Gofer already has; it opens no one's data.",
+        "responses": {
+          "200": {
+            "description": "How the server is doing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Health"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/jobs": {
+      "get": {
+        "operationId": "listJobs",
+        "summary": "List jobs",
+        "description": "What the Jobs page shows, newest first, a page at a time. Finished jobs stay for a day. A job that starts between two pages pushes one into the next, so a job can come back twice, but none is missed.",
+        "responses": {
+          "200": {
+            "description": "A page of jobs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "matching"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Job"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    },
+                    "matching": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/cursor"
+          }
+        ]
+      }
+    },
+    "/jobs/{id}": {
+      "get": {
+        "operationId": "getJob",
+        "summary": "One job",
+        "description": "Any service account can read the changes to many people it started itself, with what they did once they're done. Other jobs need a role that sees the Jobs page.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/jobId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Job"
+                    },
+                    "result": {
+                      "$ref": "#/components/schemas/JobResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A service account's token: gofer_at_ followed by 64 hexadecimal characters."
+      }
+    },
+    "parameters": {
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "description": "How many to return, from 1 to 200.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        }
+      },
+      "cursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "next_cursor from the previous page.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "groupId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "policyId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "The policy's ID."
+      },
+      "jobId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "The job's ID."
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "No token, or one that's wrong, expired, revoked, or belongs to a disabled service account.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The service account's role doesn't allow this.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Too many requests; wait as long as Retry-After says.",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Seconds to wait."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Nobody with this ID, or nobody the service account can see.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "The body or a parameter isn't right; fields says which.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "The person can't take this change as they are now (unavailable), or it would leave no Super administrator (last_administrator), needs an authenticator app first (needs_authenticator), or affects more than this person and must be made in the console (sign_in_methods, policy_impact).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Confirm": {
+        "description": "The change would take something from people (two_step, sign_in_methods or policy_impact); details says what. Send it again accepting it to go ahead. Also stale: the group changed since it was read.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "unauthorized",
+                  "forbidden",
+                  "not_found",
+                  "method_not_allowed",
+                  "rate_limited",
+                  "invalid",
+                  "confirmation",
+                  "unavailable",
+                  "last_administrator",
+                  "needs_authenticator",
+                  "sign_in_methods",
+                  "policy_impact",
+                  "follow_up_failed",
+                  "try_later",
+                  "stale",
+                  "job_running",
+                  "two_step",
+                  "internal"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "What went wrong, in the language of Accept-Language."
+              },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "What's wrong with each parameter or field."
+              },
+              "request_id": {
+                "type": "string"
+              },
+              "details": {
+                "description": "More about some refusals: for two_step, sign_in_methods and policy_impact, what the change would do (ConfirmationDetails).",
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ConfirmationDetails"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "example": {
+          "error": {
+            "code": "invalid",
+            "message": "Some of what was sent isn't right. The fields say what.",
+            "fields": {
+              "limit": "Use a whole number from 1 to 200."
+            },
+            "request_id": "6f1c2a9e0b7d4e3f8a5b1c2d"
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "status",
+          "kind",
+          "created_at",
+          "last_sign_in_at",
+          "cant_sign_in",
+          "deleting",
+          "password",
+          "two_step",
+          "invitation"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "disabled"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "user",
+              "administrator"
+            ],
+            "description": "\"user\" for someone who uses Gofer for mail."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_sign_in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "cant_sign_in": {
+            "type": "boolean",
+            "description": "Their policies leave out every way they have to sign in."
+          },
+          "deleting": {
+            "type": "boolean",
+            "description": "Their account is being deleted."
+          },
+          "password": {
+            "type": "object",
+            "required": [
+              "set",
+              "change_required",
+              "reset_requested_at"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "set": {
+                "type": "boolean"
+              },
+              "change_required": {
+                "type": "boolean"
+              },
+              "reset_requested_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          },
+          "two_step": {
+            "type": "object",
+            "required": [
+              "required",
+              "passkey_counts",
+              "set_up"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "required": {
+                "type": "boolean"
+              },
+              "passkey_counts": {
+                "type": "boolean",
+                "description": "A passkey on its own meets the requirement."
+              },
+              "set_up": {
+                "type": "boolean"
+              }
+            }
+          },
+          "invitation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "state",
+                  "expires_at"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "expired",
+                      "revoked"
+                    ]
+                  },
+                  "expires_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "UserDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "status",
+          "kind",
+          "created_at",
+          "last_sign_in_at",
+          "cant_sign_in",
+          "deleting",
+          "password",
+          "two_step",
+          "invitation",
+          "disabled_at",
+          "passkeys",
+          "authenticator_app",
+          "recovery_codes_left",
+          "linked_accounts",
+          "sessions"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "disabled"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "user",
+              "administrator"
+            ],
+            "description": "\"user\" for someone who uses Gofer for mail."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_sign_in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "cant_sign_in": {
+            "type": "boolean",
+            "description": "Their policies leave out every way they have to sign in."
+          },
+          "deleting": {
+            "type": "boolean",
+            "description": "Their account is being deleted."
+          },
+          "password": {
+            "type": "object",
+            "required": [
+              "set",
+              "change_required",
+              "reset_requested_at"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "set": {
+                "type": "boolean"
+              },
+              "change_required": {
+                "type": "boolean"
+              },
+              "reset_requested_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          },
+          "two_step": {
+            "type": "object",
+            "required": [
+              "required",
+              "passkey_counts",
+              "set_up"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "required": {
+                "type": "boolean"
+              },
+              "passkey_counts": {
+                "type": "boolean",
+                "description": "A passkey on its own meets the requirement."
+              },
+              "set_up": {
+                "type": "boolean"
+              }
+            }
+          },
+          "invitation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "state",
+                  "expires_at"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "expired",
+                      "revoked"
+                    ]
+                  },
+                  "expires_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                }
+              }
+            ]
+          },
+          "disabled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "passkeys": {
+            "type": "integer"
+          },
+          "authenticator_app": {
+            "type": "boolean"
+          },
+          "recovery_codes_left": {
+            "type": "integer"
+          },
+          "linked_accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkedAccount"
+            }
+          },
+          "sessions": {
+            "type": "integer",
+            "description": "Sessions that still sign them in."
+          }
+        }
+      },
+      "LinkedAccount": {
+        "type": "object",
+        "required": [
+          "provider",
+          "email",
+          "linked_at",
+          "last_used_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "linked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "Link": {
+        "type": "object",
+        "required": [
+          "url",
+          "token",
+          "expires_at"
+        ],
+        "additionalProperties": false,
+        "description": "A one-time link: the person opens url and enters token. It's shown only in this answer.",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Changed": {
+        "type": "object",
+        "required": [
+          "data",
+          "changed"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/UserDetail"
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "False when the person already was this way."
+          },
+          "sessions_ended": {
+            "type": "integer",
+            "description": "How many of their sessions the change ended."
+          }
+        }
+      },
+      "Group": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "members",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "members": {
+            "type": "integer",
+            "description": "How many people are in it."
+          },
+          "version": {
+            "type": "integer",
+            "description": "Goes up with each rename or new description. Changes send the version they were made from."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GroupMember": {
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "name",
+          "status",
+          "added_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "disabled"
+            ]
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GroupDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "members",
+          "version",
+          "created_at",
+          "updated_at",
+          "people"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "members": {
+            "type": "integer",
+            "description": "How many people are in it."
+          },
+          "version": {
+            "type": "integer",
+            "description": "Goes up with each rename or new description. Changes send the version they were made from."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupMember"
+            }
+          }
+        }
+      },
+      "PersonRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "username"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "ConfirmationDetails": {
+        "description": "What a change waiting to be accepted would do. Which fields come depends on the error's code.",
+        "type": "object",
+        "properties": {
+          "people": {
+            "type": "integer",
+            "description": "two_step: how many people it newly requires two-step sign-in of. sign_in_methods: how many lose a way to sign in they use."
+          },
+          "without_app": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonRef"
+            },
+            "description": "two_step: the first few of them without an authenticator app."
+          },
+          "without_app_total": {
+            "type": "integer"
+          },
+          "left_without_sign_in": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonRef"
+            },
+            "description": "sign_in_methods: the first few left with no way to sign in."
+          },
+          "left_without_sign_in_total": {
+            "type": "integer"
+          },
+          "sessions_to_end": {
+            "type": "integer",
+            "description": "How many sessions sign_out would end."
+          },
+          "losses": {
+            "type": "array",
+            "description": "policy_impact: what it takes, by setting.",
+            "items": {
+              "type": "object",
+              "required": [
+                "setting",
+                "what",
+                "count",
+                "people",
+                "examples"
+              ],
+              "properties": {
+                "setting": {
+                  "type": "string"
+                },
+                "what": {
+                  "type": "string",
+                  "description": "What is lost, such as mailboxes_stop."
+                },
+                "count": {
+                  "type": "integer"
+                },
+                "people": {
+                  "type": "integer"
+                },
+                "examples": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "user_id",
+                      "username"
+                    ],
+                    "properties": {
+                      "user_id": {
+                        "type": "string"
+                      },
+                      "username": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Policy": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "default",
+          "priority",
+          "version",
+          "created_at",
+          "updated_at",
+          "settings",
+          "security",
+          "groups",
+          "people"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean",
+            "description": "The Default policy, which everyone has; it comes last."
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Where it comes in order: a policy earlier in order wins over a later one."
+          },
+          "version": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys of the settings it sets."
+          },
+          "security": {
+            "type": "boolean",
+            "description": "It sets a sign-in or mail security setting."
+          },
+          "groups": {
+            "type": "integer",
+            "description": "Groups it's assigned to."
+          },
+          "people": {
+            "type": "integer",
+            "description": "People it's assigned to directly."
+          }
+        }
+      },
+      "PolicyValue": {
+        "type": "object",
+        "required": [
+          "key",
+          "value",
+          "locked",
+          "enforced",
+          "updated_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "description": "The setting's value, as JSON."
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "People can't change it for themselves."
+          },
+          "enforced": {
+            "type": "boolean",
+            "description": "No other policy can change it (the Default policy only)."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PolicyAssignment": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "assigned_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "group",
+              "user"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "assigned_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PolicyDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "default",
+          "priority",
+          "version",
+          "created_at",
+          "updated_at",
+          "values",
+          "assignments"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyValue"
+            }
+          },
+          "assignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyAssignment"
+            }
+          }
+        }
+      },
+      "Event": {
+        "type": "object",
+        "required": [
+          "id",
+          "occurred_at",
+          "action",
+          "outcome",
+          "actor",
+          "target",
+          "changes",
+          "metadata",
+          "user_agent",
+          "correlation_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "action": {
+            "type": "string",
+            "description": "What happened, such as user.disabled."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "success",
+              "denied"
+            ],
+            "description": "denied is an attempt that was refused."
+          },
+          "actor": {
+            "type": "object",
+            "required": [
+              "kind",
+              "id",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "admin",
+                  "token",
+                  "operator",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "token_id": {
+                "type": "string",
+                "description": "The API token a service account made the change with."
+              }
+            }
+          },
+          "target": {
+            "type": "object",
+            "required": [
+              "kind",
+              "id",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string",
+                "description": "Its name when it happened."
+              }
+            }
+          },
+          "changes": {
+            "type": "object",
+            "description": "Each field the change set, with its value before and after.",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "from": {},
+                "to": {}
+              }
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Anything else the change noted, such as how many sessions it ended."
+          },
+          "user_agent": {
+            "type": "string"
+          },
+          "correlation_id": {
+            "type": "string",
+            "description": "Shared by the records of one larger change, such as a change to many people."
+          }
+        }
+      },
+      "ServerLoad": {
+        "type": "object",
+        "required": [
+          "host",
+          "busy",
+          "waiting"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "busy": {
+            "type": "integer"
+          },
+          "waiting": {
+            "type": "integer"
+          }
+        }
+      },
+      "Health": {
+        "description": "What the System health page shows, without where Gofer keeps its files.",
+        "type": "object",
+        "required": [
+          "read_at",
+          "people",
+          "mail",
+          "storage",
+          "version",
+          "capacity",
+          "mail_servers_cooling_down",
+          "gmail_paused"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "read_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "people": {
+            "type": "object",
+            "required": [
+              "total",
+              "not_checked",
+              "check_failing",
+              "oldest_check_at"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "not_checked": {
+                "type": "integer",
+                "description": "People without a health check yet."
+              },
+              "check_failing": {
+                "type": "integer",
+                "description": "People whose data couldn't be read the last time."
+              },
+              "oldest_check_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          },
+          "mail": {
+            "type": "object",
+            "required": [
+              "accounts",
+              "accounts_failing",
+              "people_failing",
+              "refused_mailboxes",
+              "outgoing_pending",
+              "outgoing_failed",
+              "people_outgoing_failing",
+              "operations_pending",
+              "operations_failed",
+              "people_operations_failing",
+              "contact_sync_errors",
+              "people_contacts_failing"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "accounts": {
+                "type": "integer"
+              },
+              "accounts_failing": {
+                "type": "integer"
+              },
+              "people_failing": {
+                "type": "integer"
+              },
+              "refused_mailboxes": {
+                "type": "integer"
+              },
+              "outgoing_pending": {
+                "type": "integer"
+              },
+              "outgoing_failed": {
+                "type": "integer"
+              },
+              "people_outgoing_failing": {
+                "type": "integer"
+              },
+              "operations_pending": {
+                "type": "integer"
+              },
+              "operations_failed": {
+                "type": "integer"
+              },
+              "people_operations_failing": {
+                "type": "integer"
+              },
+              "contact_sync_errors": {
+                "type": "integer"
+              },
+              "people_contacts_failing": {
+                "type": "integer"
+              }
+            }
+          },
+          "storage": {
+            "type": "object",
+            "required": [
+              "system_database_bytes",
+              "people_database_bytes",
+              "message_file_bytes",
+              "measured_at",
+              "schema_version"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "system_database_bytes": {
+                "type": "integer"
+              },
+              "people_database_bytes": {
+                "type": "integer"
+              },
+              "message_file_bytes": {
+                "type": "integer"
+              },
+              "measured_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "schema_version": {
+                "type": "integer"
+              }
+            }
+          },
+          "version": {
+            "type": "object",
+            "required": [
+              "version",
+              "commit",
+              "go_version"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "version": {
+                "type": "string",
+                "description": "The release; empty for a build from source."
+              },
+              "commit": {
+                "type": "string"
+              },
+              "go_version": {
+                "type": "string"
+              }
+            }
+          },
+          "capacity": {
+            "description": "Background mail work against its limits; null when Gofer doesn't keep people's mail in sync itself.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "workers",
+                  "workers_busy",
+                  "waiting",
+                  "per_server_limit",
+                  "sync_servers",
+                  "idle_held",
+                  "idle_limit",
+                  "idle_servers"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "workers": {
+                    "type": "integer"
+                  },
+                  "workers_busy": {
+                    "type": "integer"
+                  },
+                  "waiting": {
+                    "type": "integer"
+                  },
+                  "per_server_limit": {
+                    "type": "integer"
+                  },
+                  "sync_servers": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ServerLoad"
+                    }
+                  },
+                  "idle_held": {
+                    "type": "integer"
+                  },
+                  "idle_limit": {
+                    "type": "integer"
+                  },
+                  "idle_servers": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ServerLoad"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mail_servers_cooling_down": {
+            "type": "array",
+            "description": "Mail servers that refused too many sign-ins, which Gofer waits for.",
+            "items": {
+              "type": "object",
+              "required": [
+                "host",
+                "mailboxes",
+                "until"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "mailboxes": {
+                  "type": "integer"
+                },
+                "until": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "gmail_paused": {
+            "description": "Gmail mailboxes paused for going over Google's limits.",
+            "type": "object",
+            "required": [
+              "mailboxes",
+              "until"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "mailboxes": {
+                "type": "integer"
+              },
+              "until": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          }
+        }
+      },
+      "Job": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "state",
+          "done",
+          "total",
+          "started_at",
+          "finished_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "description": "For a change to many people, the change, such as add-to-group."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "stopping",
+              "paused",
+              "done",
+              "failed",
+              "stopped"
+            ]
+          },
+          "done": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "for_user_id": {
+            "type": "string"
+          },
+          "for_username": {
+            "type": "string"
+          },
+          "started_by": {
+            "type": "string",
+            "description": "The username of who started it."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "JobResult": {
+        "description": "What a finished change to many people did.",
+        "type": "object",
+        "required": [
+          "changed",
+          "left_out"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "type": "integer"
+          },
+          "left_out": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "reason"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "Why, such as unchanged."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

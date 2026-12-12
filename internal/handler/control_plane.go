@@ -84,6 +84,7 @@ func (h *Handler) RegisterAuthenticationRoutes(mux *http.ServeMux) {
 func (h *Handler) registerAdministrationRoutes(mux *http.ServeMux) {
 	mux.Handle("GET "+auth.ManagementAccountPath, h.managementAccountOnly(http.HandlerFunc(h.handleManagementAccountSecurity)))
 	mux.Handle("GET /admin/account/security", h.managementAccountOnly(redirectAdminPage(auth.ManagementAccountPath)))
+	h.registerAdminAPIRoutes(mux)
 	h.registerConsoleRoutes(func(pattern string, permission authz.Permission, handler http.HandlerFunc) {
 		mux.Handle(pattern, h.consoleMovedToSettings(h.adminOnly(withAuditClient(h.recordDeniedAttempts(h.requireAdminPermission(permission, handler))))))
 	})
@@ -152,15 +153,23 @@ func (h *Handler) registerConsoleRoutes(adminRoute adminRouteFunc) {
 		adminRoute("GET "+adminUsersBulkPath(action), action.Permission(), h.handleAdminUsersBulkDialog(action))
 		adminRoute("POST "+adminUsersBulkPath(action), action.Permission(), h.handleAdminUsersBulk(action))
 	}
+	// An administrator's own changes to many people that run in the
+	// background; only they see and stop them here.
+	adminRoute("GET "+views.AdminUsersBulkJobsPath, authz.UsersRead, h.handleAdminUsersBulkJobs)
+	adminRoute("POST "+views.AdminUsersBulkJobsPath+"/{id}/stop", authz.UsersRead, h.handleStopAdminUsersBulkJob)
 	adminRoute("GET /admin/security", authz.SecurityRead, h.handleAdminSecurity)
 	adminRoute("GET "+views.AdminSecurityOverviewPath, authz.SecurityRead, h.handleAdminSecurityOverview)
 	adminRoute("GET "+views.AdminSignInPath, authz.SecurityRead, h.handleAdminSignIn)
 	adminRoute("GET "+views.AdminNetworkPath, authz.SecurityRead, h.handleAdminNetwork)
 	adminRoute("GET "+views.AdminSystemHealthPath, authz.DiagnosticsRead, h.handleAdminSystemHealth)
+	adminRoute("GET "+views.AdminConfigurationPath, authz.DiagnosticsRead, h.handleAdminConfiguration)
+	adminRoute("GET "+views.AdminJobsPath, authz.DiagnosticsRead, h.handleAdminJobs)
+	adminRoute("POST "+views.AdminJobsPath+"/{id}/stop", authz.DiagnosticsOperate, h.handleStopAdminJob)
 	adminRoute("POST "+views.AdminSystemHealthUpdateCheckPath, authz.DiagnosticsRead, h.handleAdminSystemHealthUpdateCheck)
 	adminRoute("POST /admin/security/proxies", authz.SecurityChange, h.handleSaveOutboundProxy)
 	adminRoute("POST /admin/security/proxies/{id}/delete", authz.SecurityChange, h.handleDeleteOutboundProxy)
 	h.registerAdminGroupRoutes(adminRoute)
+	h.registerAdminServiceAccountRoutes(adminRoute)
 	h.registerAdminPolicyRoutes(adminRoute)
 	h.registerAdminPolicyPageRoutes(adminRoute)
 	adminRoute("GET /api/admin/events", authz.DiagnosticsRead, h.handleSSE)

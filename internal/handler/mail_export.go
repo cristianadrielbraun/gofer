@@ -116,7 +116,8 @@ func (h *Handler) StartMailExports(ctx context.Context) {
 		return
 	}
 	h.mailExports = newMailJobManager(ctx, "mail export", mailJobDirectory(h.db, "mail-exports"),
-		func() *mailExportJob { return &mailExportJob{} }, h.runMailExport)
+		func() *mailExportJob { return &mailExportJob{} }, h.runMailExport,
+		func(job *mailExportJob) { h.jobs.mailJobChanged(models.AdminJobMailExport, job.mailJobInfo) })
 }
 
 // mailExportArchiveNames gives each folder a file name in the ZIP that is

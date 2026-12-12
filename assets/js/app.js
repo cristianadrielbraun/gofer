@@ -4414,11 +4414,12 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       if (link && body.contains(link)) {
         var role = String(link.dataset.folderRole || "").toLowerCase()
+        var sharedRole = String(link.dataset.folderSharedRole || "").toLowerCase()
         var path = (link.getAttribute("hx-get") || "").split("?")[0].replace(/^\/folder\//, "")
         var name = link.querySelector(".flex-1")
         var folderAccount = link.dataset.mailDropAccount || ""
         // Unified folders belong to no single account.
-        return { kind: "folder", folderID: decodeURIComponent(path), accountID: folderAccount, provider: sidebarAccountProvider(folderAccount), role: role, virtual: link.hasAttribute("data-folder-appearance-virtual"), inTrash: sidebarFolderInTrash(link), name: name ? name.textContent.trim() : goferT("js.mail.this_folder") }
+        return { kind: "folder", folderID: decodeURIComponent(path), accountID: folderAccount, provider: sidebarAccountProvider(folderAccount), role: role, sharedRole: sharedRole, virtual: link.hasAttribute("data-folder-appearance-virtual"), inTrash: sidebarFolderInTrash(link), name: name ? name.textContent.trim() : goferT("js.mail.this_folder") }
       }
       var toggle = el.closest("[data-sidebar-account-toggle]")
       var accountID = toggle && toggle.getAttribute("data-sidebar-account-toggle")
@@ -4429,13 +4430,14 @@ document.addEventListener("DOMContentLoaded", function () {
       return null
     }
 
-    // Whether a folder's link is inside the Trash folder's subfolders.
+    // Whether a folder's link is inside the subfolders of a Trash folder,
+    // the account's or a shared mailbox's.
     function sidebarFolderInTrash(link) {
       var children = link.closest("[data-sidebar-folder-children]")
       while (children) {
         var group = children.parentElement
         var row = group && group.querySelector(":scope > a[data-sidebar-folder-row]")
-        if (row && String(row.dataset.folderRole || "").toLowerCase() === "trash") return true
+        if (row && (String(row.dataset.folderRole || "").toLowerCase() === "trash" || String(row.dataset.folderSharedRole || "").toLowerCase() === "trash")) return true
         children = group && group.parentElement ? group.parentElement.closest("[data-sidebar-folder-children]") : null
       }
       return false
@@ -4449,11 +4451,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Shows the items for the target; false when none apply.
     function fillSidebarContextMenu(root, target) {
+      // A folder without a role, in its account and, in a shared mailbox,
+      // in that mailbox: only those can be renamed, deleted or hidden.
+      var plain = target.role === "custom" && (!target.sharedRole || target.sharedRole === "custom")
       var shown = {
         // Starred is a view across folders, not a folder the server can mark.
         "mark-read": target.kind === "folder" && target.role !== "starred" && target.role !== "scheduled" && !/^starred(-|$)/.test(target.folderID),
-        "empty-trash": target.kind === "folder" && target.role === "trash",
-        "spam-to-trash": target.kind === "folder" && target.role === "spam",
+        "empty-trash": target.kind === "folder" && (target.role === "trash" || target.sharedRole === "trash"),
+        "spam-to-trash": target.kind === "folder" && (target.role === "spam" || target.role === "junk" || target.sharedRole === "junk"),
         // A paused account has no sync button to press.
         "sync-account": target.kind === "account" && !!sidebarAccountSyncButton(target.accountID),
         "mailbox-size": target.kind !== "tag" && !!target.accountID,
@@ -4468,16 +4473,16 @@ document.addEventListener("DOMContentLoaded", function () {
         // Only folders without a role can be hidden, so Inbox and the other
         // special folders always show. Hidden ones aren't in the sidebar to
         // show again: the Folders dialog does that.
-        "hide-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom",
+        "hide-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
         // Any tag can be hidden, of an account or of all accounts, as any
         // can be given a color. The account's Folders dialog shows an
         // account's again, and Settings → Sync the unified ones.
         "hide-tag": target.kind === "tag" && !!target.labelID,
-        "rename-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom",
-        "delete-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom",
-        "restore-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom" && target.inTrash,
+        "rename-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
+        "delete-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
+        "restore-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain && target.inTrash,
         // Only Local folders move for now: they change nothing on a server.
-        "move-folder": target.kind === "folder" && !!target.accountID && target.provider === "local" && target.role === "custom",
+        "move-folder": target.kind === "folder" && !!target.accountID && target.provider === "local" && plain,
         "rename-label": target.kind === "tag" && target.provider === "gmail",
         "delete-label": target.kind === "tag" && target.provider === "gmail",
       }
@@ -4684,7 +4689,7 @@ document.addEventListener("DOMContentLoaded", function () {
             return sendFolderDelete(target, info, gone >= 0, false)
           })
         }
-        var why = info.in_trash ? "js.folders.delete_in_trash" : "js.folders.delete_no_trash"
+        var why = (info.in_trash ? "js.folders.delete_in_trash" : "js.folders.delete_no_trash") + (info.shared ? "_shared" : "")
         return confirmPermanentFolderDelete(target, info, goferT(why, { inside: inside }), gone >= 0)
       }).catch(function (err) {
         console.warn(err)
@@ -5242,7 +5247,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!all || !folderID || mailSelectionBusy) return
       window.goferConfirm({
         title: all.title,
-        message: all.message,
+        message: mailDeleteAllMessage(kind, folderID),
         destructive: all.destructive,
         confirmLabel: all.confirm,
       }).then(function (accepted) {
@@ -5250,9 +5255,12 @@ document.addEventListener("DOMContentLoaded", function () {
         mailSelectionBusy = true
         syncMailSelectionControls()
         // The server takes the whole folder in one request, however large.
+        var missingTrash = null
         return fetch("/api/folders/" + encodeURIComponent(folderID) + "/empty", { method: "POST", headers: { Accept: "application/json" } })
           .then(function (response) {
             if (!response.ok) throw new Error("delete all in " + kind + ": " + response.status)
+            // A shared mailbox's Spam stays where it is without its Trash.
+            missingTrash = missingFolderFromResponse(response)
             return response.json()
           })
           .then(function (data) {
@@ -5277,7 +5285,9 @@ document.addEventListener("DOMContentLoaded", function () {
               showGoferToast({ id: "mail-delete-all-folders-done", title: goferT("js.folders.deleted_in_trash", { folders: folderCount(data.folders_deleted, "js.folders.count.folders") }), variant: "success", icon: "success", position: "bottom-right", duration: 3000, dismissible: true })
               return
             }
+            if (missingTrash && missingTrash.shared) showMissingFolderToast(missingTrash, all.failed)
             if (!data || !data.removed) {
+              if (missingTrash && missingTrash.shared) return
               var note = data && data.no_trash ? all.noTrash : all.alreadyEmpty
               showGoferToast({ id: "mail-delete-all-empty", title: note, variant: "info", icon: "info", position: "bottom-right", duration: 4000, dismissible: true })
               return
@@ -12127,7 +12137,7 @@ function showComposeSendResult(data) {
   if (data.status === "sent" && data.missing_folder === "sent" && data.account_id) {
     hideSendStatus()
     _outgoingMissingSentNoticed[data.send_id] = true
-    showMissingSentFolderToast(data.account_id)
+    showMissingSentFolderToast(data.account_id, data.missing_folder_shared ? (data.missing_folder_mailbox || true) : "")
     handleComposeSendResult("sent", data)
   } else if (data.status === "sent") {
     showSendStatus("sent", goferT("js.compose.sent"))
@@ -12215,8 +12225,16 @@ function noticeMissingSentFolder(summary) {
   showMissingSentFolderToast(summary.account_id)
 }
 
-function showMissingSentFolderToast(accountID) {
-  showMissingFolderToast({ account: accountID, role: "sent" }, goferT("js.compose.sent_not_saved"), {
+// showMissingSentFolderToast says the copy wasn't kept for want of the
+// account's Sent folder, or with shared set, of the shared mailbox's it was
+// sent as: its address where one of its folders can be chosen, else true.
+function showMissingSentFolderToast(accountID, shared) {
+  var missing = { account: accountID, role: "sent" }
+  if (shared) {
+    missing.shared = true
+    if (typeof shared === "string") missing.mailbox = shared
+  }
+  showMissingFolderToast(missing, goferT("js.compose.sent_not_saved"), {
     description: goferT("js.compose.sent_not_saved_help"),
     variant: "warning", icon: "warning",
   })
@@ -26673,10 +26691,19 @@ function showMailActionSkippedToast(action, totals) {
 }
 
 // missingFolderFromResponse reads which account, and which of its folder
-// roles, held a mail action back: the server names them as "<account> <role>".
+// roles, held a mail action back: the server names them as "<account> <role>",
+// or "<account> <role> shared" when the mail is in a shared mailbox without
+// that folder, followed by the mailbox's address when a folder there can be
+// chosen for the role.
 function missingFolderFromResponse(response) {
   var value = response && response.headers ? response.headers.get("X-Gofer-Missing-Folder") || "" : ""
-  var parts = value.split(" ")
+  return parseMissingFolder(value)
+}
+
+function parseMissingFolder(value) {
+  var parts = String(value || "").split(" ")
+  if (parts.length === 4 && parts[0] && parts[1] && parts[2] === "shared" && parts[3]) return { account: parts[0], role: parts[1], shared: true, mailbox: parts[3] }
+  if (parts.length === 3 && parts[0] && parts[1] && parts[2] === "shared") return { account: parts[0], role: parts[1], shared: true }
   return parts.length === 2 && parts[0] && parts[1] ? { account: parts[0], role: parts[1] } : null
 }
 
@@ -26685,12 +26712,32 @@ var MISSING_FOLDER_ROLES = { sent: true, drafts: true, trash: true, junk: true, 
 // showMissingFolderToast says an account has no folder for a role and offers
 // to choose one. extra adds to the toast, such as a way around it.
 function showMissingFolderToast(missing, title, extra) {
+  // The unified Spam's id names the role Gofer calls junk. Any other role
+  // without a sentence of its own is not named: its id means nothing to
+  // people.
+  if (missing.role === "spam") missing.role = "junk"
   var known = MISSING_FOLDER_ROLES[missing.role]
+  if (missing.shared) {
+    // None of the account's own folders is used instead. Where the server
+    // names the mailbox, one of its folders can be chosen for the role.
+    var sharedToast = {
+      id: "mail-missing-folder", title: title,
+      description: known ? goferT("js.mail.missing_folder.shared_" + missing.role) : goferT("js.mail.missing_folder.shared_other"),
+      variant: "error", icon: "error", position: "bottom-right", duration: 10000, dismissible: true,
+    }
+    if (missing.mailbox) {
+      sharedToast.actionLabel = known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other")
+      sharedToast.onClick = function () { openFolderRolesSettings(missing.account, missing.mailbox) }
+    }
+    for (var sharedKey in extra || {}) if (sharedKey !== "description") sharedToast[sharedKey] = extra[sharedKey]
+    showGoferToast(sharedToast)
+    return
+  }
   var toast = {
     id: "mail-missing-folder", title: title,
-    description: known ? goferT("js.mail.missing_folder." + missing.role) : goferT("js.mail.missing_folder.other", { role: missing.role }),
+    description: known ? goferT("js.mail.missing_folder." + missing.role) : goferT("js.mail.missing_folder.other"),
     variant: "error", icon: "error", position: "bottom-right", duration: 10000, dismissible: true,
-    actionLabel: known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other", { role: missing.role }),
+    actionLabel: known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other"),
     onClick: function () { openFolderRolesSettings(missing.account) },
   }
   for (var key in extra || {}) toast[key] = extra[key]
@@ -26698,9 +26745,15 @@ function showMissingFolderToast(missing, title, extra) {
 }
 
 // openFolderRolesSettings goes to the accounts settings, with the folder roles
-// of accountID open.
-function openFolderRolesSettings(accountID) {
-  window.location.href = "/settings/accounts?folder_roles=" + encodeURIComponent(accountID)
+// of accountID open, at the shared mailbox's when mailbox is given.
+function openFolderRolesSettings(accountID, mailbox) {
+  window.location.href = folderRolesSettingsURL(accountID, mailbox)
+}
+
+function folderRolesSettingsURL(accountID, mailbox) {
+  var url = "/settings/accounts?folder_roles=" + encodeURIComponent(accountID)
+  if (mailbox) url += "&folder_roles_mailbox=" + encodeURIComponent(mailbox)
+  return url
 }
 
 function deleteMessage(emailId) {
@@ -26995,6 +27048,8 @@ var MAIL_DELETE_ALL = {
     label: goferT("js.mail.delete_all.trash.tooltip"),
     title: goferT("js.mail.delete_all.trash.title"),
     message: goferT("js.mail.delete_all.trash.message"),
+    messageShared: goferT("js.mail.delete_all.trash.message_shared"),
+    messageWithShared: goferT("js.mail.delete_all.trash.message_with_shared"),
     destructive: true,
     confirm: goferT("js.mail.delete_all.trash.confirm"),
     failed: goferT("js.mail.delete_all.trash.failed"),
@@ -27029,30 +27084,45 @@ var mailPermanentDeleteClasses = [
   "dark:hover:text-red-200"
 ]
 
+// mailFolderRoles gives a sidebar folder's role and, for a shared mailbox's
+// folder, its role in that mailbox; null for a folder not in the sidebar.
+function mailFolderRoles(folderID) {
+  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
+  for (var i = 0; i < links.length; i++) {
+    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
+    return { role: String(links[i].dataset.folderRole || "").toLowerCase(), shared: String(links[i].dataset.folderSharedRole || "").toLowerCase() }
+  }
+  return null
+}
+
 function mailFolderIsTrash(folderID) {
   folderID = String(folderID || "").trim()
   if (!folderID) return false
   if (folderID.toLowerCase() === "trash") return true
-  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
-  for (var i = 0; i < links.length; i++) {
-    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
-    return String(links[i].dataset.folderRole || "").toLowerCase() === "trash"
-  }
-  return false
+  var roles = mailFolderRoles(folderID)
+  return !!roles && (roles.role === "trash" || roles.shared === "trash")
 }
 
 function mailFolderIsSpam(folderID) {
   folderID = String(folderID || "").trim()
   if (!folderID) return false
   if (folderID.toLowerCase() === "spam") return true
-  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
-  for (var i = 0; i < links.length; i++) {
-    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
-    // IMAP servers call their spam folder junk.
-    var role = String(links[i].dataset.folderRole || "").toLowerCase()
-    return role === "spam" || role === "junk"
-  }
-  return false
+  // IMAP servers call their spam folder junk.
+  var roles = mailFolderRoles(folderID)
+  return !!roles && (roles.role === "spam" || roles.role === "junk" || roles.shared === "spam" || roles.shared === "junk")
+}
+
+// mailDeleteAllMessage is what emptying a Trash says it will do: a shared
+// mailbox's Trash, alone or with the unified Trash when the user chose so,
+// is emptied for everyone who uses the mailbox.
+function mailDeleteAllMessage(kind, folderID) {
+  var all = MAIL_DELETE_ALL[kind]
+  if (kind !== "trash") return all.message
+  var roles = mailFolderRoles(folderID)
+  if (roles && roles.shared === "trash") return all.messageShared
+  var setting = function (key) { return !!(window.GoferSettings && GoferSettings.get(key) === "true") }
+  if (folderID === "trash" && setting("shared_mailboxes_in_unified") && setting("shared_mailboxes_empty_with_unified")) return all.messageWithShared
+  return all.message
 }
 
 function mailFolderIsArchive(folderID) {
@@ -27095,7 +27165,46 @@ function sidebarUnreadCount(badge) {
   return isNaN(n) ? 0 : n
 }
 
+// SHARED_UNCOUNTED_ROLES are the folders whose unread mail a shared
+// mailbox's entry leaves out, where unread mail is not news.
+var SHARED_UNCOUNTED_ROLES = { sent: true, drafts: true, junk: true, trash: true }
+
+// syncSharedMailboxUnread keeps each shared mailbox's count, and the folded
+// shared mailboxes' total, in step with its folders' badges as they change.
+function syncSharedMailboxUnread(root) {
+  var groups = root.querySelectorAll("[data-sidebar-shared-mailboxes]")
+  for (var g = 0; g < groups.length; g++) {
+    var total = 0
+    var mailboxes = groups[g].querySelectorAll("[data-sidebar-shared-mailbox]")
+    for (var m = 0; m < mailboxes.length; m++) {
+      var holder = mailboxes[m].querySelector("[data-sidebar-shared-unread-mailbox]")
+      var children = mailboxes[m].querySelector("[data-sidebar-folder-children]")
+      if (!holder || !children) continue
+      var n = 0
+      var badges = children.querySelectorAll("[data-folder-unread]")
+      for (var b = 0; b < badges.length; b++) {
+        var link = badges[b].closest("[data-folder-shared-role]")
+        if (link && SHARED_UNCOUNTED_ROLES[link.getAttribute("data-folder-shared-role")]) continue
+        n += sidebarUnreadCount(badges[b])
+      }
+      // Open, the mailbox's folders show their own counts: its total shows
+      // only while they are folded away, as the account's does.
+      setSharedUnreadBadge(holder, n, n > 0 && mailboxes[m].getAttribute("data-sidebar-folder-collapsed") === "true")
+      total += n
+    }
+    var all = groups[g].querySelector("[data-sidebar-shared-unread-total]")
+    if (all) setSharedUnreadBadge(all, total, total > 0 && groups[g].getAttribute("data-sidebar-folder-collapsed") === "true")
+  }
+}
+
+function setSharedUnreadBadge(holder, n, shown) {
+  var badge = holder.querySelector("[data-sidebar-shared-unread]")
+  if (badge && badge.textContent !== String(n)) badge.textContent = String(n)
+  if (holder.hidden !== !shown) holder.hidden = !shown
+}
+
 function syncSidebarUnreadRollups(root) {
+  syncSharedMailboxUnread(root || document)
   var rollups = (root || document).querySelectorAll("[data-folder-unread-rollup]")
   for (var i = 0; i < rollups.length; i++) {
     var rollup = rollups[i]

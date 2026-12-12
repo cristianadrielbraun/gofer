@@ -20,6 +20,7 @@ var outboundClientExceptions = map[string]string{
 	"translation/google_web.go":  "translation the reader asks for, not mail",
 	"server/health.go":           "health check against Gofer itself",
 	"mail/jmap/session.go":       "fallback for a client without HTTP; accounts always set it",
+	"adminclient/client.go":      "the operator's command line, to their own Gofer, often on this computer or a private network",
 }
 
 // A new HTTP client in mail code that leaves out netguard would connect

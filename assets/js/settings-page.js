@@ -1326,8 +1326,23 @@
     if (phones) phones.disabled = !enabled;
   }
 
+  // A field used only for one choice of a setting shows while it is chosen,
+  // as the custom prefix box does for the shared mailboxes' prefix.
+  function showFieldsForSetting(root, key, value) {
+    root.querySelectorAll('[data-shown-for-setting="' + key + '"]').forEach(function(field) {
+      field.hidden = field.getAttribute('data-shown-for-value') !== value;
+    });
+  }
+
   document.addEventListener('change', function(e) {
     var toggle = e.target.closest('[data-ui-setting-switch]');
+    // A select or text box saved under its key as it changes.
+    var input = e.target.closest('[data-ui-setting-input]');
+    if (input && typeof GoferSettings !== 'undefined') {
+      var inputKey = input.getAttribute('data-ui-setting-input');
+      GoferSettings.set(inputKey, input.value.trim());
+      showFieldsForSetting(document, inputKey, input.value);
+    }
     if (!toggle || typeof GoferSettings === 'undefined') return;
     var key = toggle.getAttribute('data-ui-setting-switch');
     var checked = toggle.checked;
@@ -1997,6 +2012,18 @@ goferOnContent('#add-account-dialog', function() {
   _wizStep = 0;
   _wizardFooterTimers = {};
   addAccountTest = newAddAccountTest();
+});
+// The shared mailboxes panel asks again while a search for them runs, only
+// as long as its dialog is open: closed, the panel stays in the page and
+// would otherwise keep asking.
+function sharedMailboxesPanelShown(panel) {
+  var dialog = panel.closest('dialog');
+  return !!(dialog && dialog.open);
+}
+document.body.addEventListener('htmx:beforeRequest', function(event) {
+  var panel = event.detail && event.detail.elt;
+  if (!panel || !panel.hasAttribute || !panel.hasAttribute('data-shared-mailboxes-panel')) return;
+  if (!sharedMailboxesPanelShown(panel)) event.preventDefault();
 });
 document.body.addEventListener('htmx:beforeRequest', function(event) {
   if (!event.target || event.target.id !== 'account-form') return;

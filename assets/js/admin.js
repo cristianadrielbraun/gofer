@@ -128,6 +128,21 @@
       if (content && content.getAttribute("data-tui-dialog-initial-open") === "true") window.tui.dialog.open(root)
     })
   })
+
+  // A dialog opened at an address of its own leaves that address in the
+  // bar, so a reload would open it again. Once it closes, the page behind
+  // it gets its own address back, without loading it again. "close" doesn't
+  // bubble, so it's caught on its way down.
+  document.addEventListener("close", function (event) {
+    if (!event.target || event.target.tagName !== "DIALOG") return
+    var main = document.querySelector("[data-admin-dialog-return]")
+    if (!main) return
+    var address = main.getAttribute("data-admin-dialog-return")
+    main.removeAttribute("data-admin-dialog-return")
+    if (!address || address.charAt(0) !== "/" || address.charAt(1) === "/") return
+    if (window.location.pathname + window.location.search === address) return
+    window.history.replaceState(window.history.state, "", address)
+  }, true)
 })();
 
 (function () {
@@ -234,7 +249,6 @@
     if (count) count.textContent = goferTn("js.admin.users.selected", all ? parseInt(bar.getAttribute("data-matching"), 10) || checked : checked)
     show(bar.querySelector("[data-admin-users-bulk-select-matching]"), whole && !all)
     show(bar.querySelector("[data-admin-users-bulk-all-note]"), all)
-    show(bar.querySelector("[data-admin-users-bulk-limit-note]"), whole)
     bar.querySelectorAll("[data-admin-users-bulk-all] input").forEach(function (input) { input.disabled = !all })
   }
 
@@ -319,8 +333,8 @@ document.addEventListener('change', function(event) {
   if (only) only.checked = true
 })
 
-// A policy setting changed in its row, with a switch or a dropdown, is sent
-// as soon as it changes. A change with consequences opens the setting's
+// A policy setting changed in its row, with a switch, a dropdown or text,
+// is sent as soon as it changes, text when its field is left. A change with consequences opens the setting's
 // dialog instead, to say what it will do before it's made.
 document.addEventListener('change', function(event) {
   var control = event.target
@@ -334,15 +348,46 @@ document.addEventListener('change', function(event) {
     if (hidden) hidden.value = value
   } else if (control.matches('[data-admin-policy-select]')) {
     value = control.value
+  } else if (control.matches('[data-admin-policy-text]')) {
+    // Text is sent when the field is left, with what it says then.
+    value = control.value.trim()
   } else {
     return
   }
   // Picking the choice it already has changes nothing.
   if (value === form.getAttribute('data-admin-policy-current')) return
-  var confirm = (form.getAttribute('data-admin-policy-confirm') || '').split(' ')
+  // Splitting no list gives one empty value, which emptied text would match.
+  var confirm = (form.getAttribute('data-admin-policy-confirm') || '').split(' ').filter(Boolean)
   if (confirm.indexOf(value) >= 0) {
     window.location.assign(form.getAttribute('data-admin-policy-confirm-path') + '?value=' + encodeURIComponent(value))
     return
   }
   form.requestSubmit()
 })
+
+// The Jobs page follows its jobs: a change to any of them fetches the lists
+// again, at most once a second, and not while a Stop dialog is open, which
+// would close it; that waits until the dialog has closed.
+function followAdminJobs() {
+  var root = document.querySelector('[data-admin-jobs]')
+  if (!root || !window.EventSource || !window.htmx) return
+  var timer = null
+  function refresh() {
+    timer = null
+    if (root.querySelector('[data-tui-dialog-open="true"]')) {
+      timer = setTimeout(refresh, 1000)
+      return
+    }
+    window.htmx.ajax('GET', root.getAttribute('data-admin-jobs-list-path'), { target: root.querySelector('[data-admin-jobs-list]'), swap: 'outerHTML' })
+  }
+  var source = new EventSource('/api/admin/events')
+  source.addEventListener('admin-job', function () {
+    if (!timer) timer = setTimeout(refresh, 1000)
+  })
+  window.addEventListener('pagehide', function () { source.close() })
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', followAdminJobs)
+} else {
+  followAdminJobs()
+}

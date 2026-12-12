@@ -264,9 +264,10 @@ func (h *Handler) renderAdminPolicies(w http.ResponseWriter, r *http.Request, ex
 	}
 	data.Verifying = stepUp && verification.Open
 	h.renderAdminPage(w, r, adminStatus(extras.status), views.AdminShellPage{
-		Section: views.AdminSectionPolicies,
-		Content: views.AdminPoliciesPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionPolicies,
+		Content:      views.AdminPoliciesPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminPoliciesPath,
 	})
 }
 
@@ -604,9 +605,10 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 	}
 	data.Verifying = stepUp && verification.Open
 	h.renderAdminPage(w, r, adminStatus(extras.status), views.AdminShellPage{
-		Section: views.AdminSectionPolicies,
-		Content: views.AdminNamedPolicyPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionPolicies,
+		Content:      views.AdminNamedPolicyPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminPolicyPath(found.ID, data.Tab),
 	})
 }
 

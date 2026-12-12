@@ -117,6 +117,10 @@ func (l MailOperationsList) Total() int {
 // Sent folder; the failure offers to choose one.
 const NoSentFolderError = "This account has no Sent folder."
 
+// NoSharedSentFolderError is why a sent copy failed when the shared mailbox
+// it was sent as has no Sent folder; the account's own isn't used instead.
+const NoSharedSentFolderError = "This shared mailbox has no Sent folder."
+
 type MailOperationsStatus struct {
 	Operations     []MailOperationSummary `json:"operations"`
 	Total          int                    `json:"total"`

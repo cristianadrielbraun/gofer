@@ -85,7 +85,7 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 			keys = append(keys, setting.Key)
 		}
 	}
-	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.password_min_length auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods data.mail_export data.mail_import data.profile_transfer mail.account_types mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.default_proxy mail.discovery_over_http mail.max_accounts mail.min_sync_interval mail.own_proxies mail.private_servers mail.proxies mail.unencrypted_servers prefs.date_format prefs.group_conversations prefs.language prefs.theme prefs.theme_style prefs.time_format prefs.week_start privacy.calendar_subscriptions privacy.translation_providers privacy.web_push" {
+	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.password_min_length auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods branding.server_name branding.sign_in_message branding.support_link data.mail_export data.mail_import data.profile_transfer mail.account_types mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.default_proxy mail.discovery_over_http mail.max_accounts mail.min_sync_interval mail.own_proxies mail.private_servers mail.proxies mail.unencrypted_servers prefs.date_format prefs.group_conversations prefs.language prefs.theme prefs.theme_style prefs.time_format prefs.week_start privacy.calendar_subscriptions privacy.translation_providers privacy.web_push" {
 		t.Fatalf("declared settings = %s", got)
 	}
 	empty := resolve(resolveInput{policies: []Policy{unsavedDefault()}, settings: Settings()})

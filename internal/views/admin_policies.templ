@@ -8,8 +8,10 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/radio"
 	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	"github.com/cristianadrielbraun/gofer/components/textarea"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
@@ -33,6 +35,9 @@ const (
 	AdminPolicyTabAppearance     = "appearance"
 	AdminPolicyTabRegional       = "regional"
 	AdminPolicyTabExportImport   = "export-import"
+	// AdminPolicyTabBranding holds what people see before they sign in and
+	// where they find help.
+	AdminPolicyTabBranding = "sign-in-page"
 )
 
 // The settings' dialogs, by what they change.
@@ -45,6 +50,9 @@ const (
 	// AdminPolicyRowChoice picks one of a setting's choices in its row, with
 	// a switch or a dropdown. It has no dialog.
 	AdminPolicyRowChoice = "choice"
+	// AdminPolicyRowText writes a setting's text in its row. It has no
+	// dialog.
+	AdminPolicyRowText = "text"
 )
 
 // adminPolicySettingDialogID is the dialog that changes one setting.
@@ -162,6 +170,10 @@ const (
 	AdminPolicyControlSwitch = "switch"
 	// AdminPolicyControlSelect picks one of a setting's choices.
 	AdminPolicyControlSelect = "select"
+	// AdminPolicyControlText and AdminPolicyControlTextArea write a line
+	// or a few lines of text, sent when the field is left.
+	AdminPolicyControlText     = "text"
+	AdminPolicyControlTextArea = "textarea"
 )
 
 // AdminPolicyControl changes a setting in its row, as soon as it's changed:
@@ -181,6 +193,10 @@ type AdminPolicyControl struct {
 	ConfirmPath   string
 	// Locked keeps a preference locked when it's changed in the row.
 	Locked bool
+	// MaxLength caps a text control, in characters; Placeholder is what an
+	// empty one says.
+	MaxLength   int
+	Placeholder string
 }
 
 // value is the control's current value as it's sent.
@@ -330,6 +346,8 @@ templ adminPolicySections(label string, sections []AdminPolicyTab, current strin
 templ adminPolicySectionIcon(section string) {
 	if section == "activity" {
 		@icon.History(icon.Props{Class: "size-4"})
+	} else if section == "branding" {
+		@icon.LogIn(icon.Props{Class: "size-4"})
 	} else {
 		@SettingsSidebarItemIcon(section)
 	}
@@ -391,6 +409,8 @@ templ adminPolicySettingRow(setting AdminPolicySetting) {
 						@adminPolicySwitch(setting)
 					case AdminPolicyControlSelect:
 						@adminPolicySelect(setting)
+					case AdminPolicyControlText, AdminPolicyControlTextArea:
+						@adminPolicyText(setting)
 					default:
 						<span class="min-w-0 flex-1 text-sm font-medium text-foreground sm:mr-1.5 sm:flex-none sm:text-right" data-admin-policy-value>{ setting.Value }</span>
 						if setting.EditPath != "" {
@@ -546,6 +566,31 @@ templ adminPolicySwitch(setting AdminPolicySetting) {
 					"data-admin-policy-switch": "",
 				},
 			})
+		</div>
+	}
+}
+
+// adminPolicyText writes a setting's text in its row. It's sent when the
+// field is left with something changed; an empty field takes the setting
+// back to none.
+templ adminPolicyText(setting AdminPolicySetting) {
+	@adminPolicyInlineForm(setting) {
+		{{ attrs := templ.Attributes{"aria-labelledby": "admin-policy-label-" + adminPolicyFieldID(setting.Key), "data-admin-policy-text": ""} }}
+		if setting.Control.MaxLength > 0 {
+			{{ attrs["maxlength"] = strconv.Itoa(setting.Control.MaxLength) }}
+		}
+		<div class="w-full sm:w-80">
+			if setting.Control.Kind == AdminPolicyControlTextArea {
+				@textarea.Textarea(textarea.Props{
+					ID: "admin-policy-" + adminPolicyFieldID(setting.Key), Name: "value", Value: setting.Control.Current,
+					Placeholder: setting.Control.Placeholder, Rows: 3, AutoResize: true, Class: "bg-background", Attributes: attrs,
+				})
+			} else {
+				@input.Input(input.Props{
+					ID: "admin-policy-" + adminPolicyFieldID(setting.Key), Name: "value", Value: setting.Control.Current,
+					Placeholder: setting.Control.Placeholder, Class: "bg-background", Attributes: attrs,
+				})
+			}
 		</div>
 	}
 }

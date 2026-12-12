@@ -121,9 +121,10 @@ func (h *Handler) renderAdminGroups(w http.ResponseWriter, r *http.Request, extr
 	}
 	data.Verifying = stepUp && verification.Open
 	h.renderAdminPage(w, r, adminStatus(extras.status), views.AdminShellPage{
-		Section: views.AdminSectionGroups,
-		Content: views.AdminGroupsPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionGroups,
+		Content:      views.AdminGroupsPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminGroupsPath,
 	})
 }
 
@@ -304,9 +305,10 @@ func (h *Handler) renderAdminGroupPage(w http.ResponseWriter, r *http.Request, t
 	}
 	data.Verifying = stepUp && verification.Open
 	h.renderAdminPage(w, r, adminStatus(extras.status), views.AdminShellPage{
-		Section: views.AdminSectionGroups,
-		Content: views.AdminGroupPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionGroups,
+		Content:      views.AdminGroupPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminGroupPath(group.ID, tab),
 	})
 }
 

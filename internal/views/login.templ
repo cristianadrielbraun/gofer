@@ -59,8 +59,9 @@ templ LoginPage(data LoginPageData) {
 				<div class="w-full max-w-sm">
 					<div class="text-center mb-10">
 						<img src={ assetver.URL("/assets/logo.svg") } alt="Gofer" class="h-12 w-auto mx-auto"/>
-						<p class="text-muted-foreground mt-2 text-sm">{ i18n.T(ctx, "signin.tagline") }</p>
+						@publicPageTagline()
 					</div>
+					@signInMessage()
 					if data.ErrorMessage != "" {
 						<div id="login-error" role="alert" aria-live="polite" class="bg-destructive/10 border border-destructive/20 text-destructive rounded-lg px-4 py-3 text-sm mb-6">
 							{ data.ErrorMessage }
@@ -192,6 +193,7 @@ templ LoginPage(data LoginPageData) {
 						<a href="/account/enroll" class="font-semibold text-primary hover:underline hover:underline-offset-2">{ i18n.T(ctx, "signin.invitation_link") }</a>
 						</p>
 					}
+					@publicPageHelp()
 				</div>
 			</div>
 			<script src={ assetver.URL("/assets/js/passkey-authentication.js") }></script>
