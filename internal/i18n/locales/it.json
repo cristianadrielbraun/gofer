@@ -7599,6 +7599,8 @@
   "settings.local_folders.export": "Esportali",
   "settings.local_folders.more_actions": "Altre azioni per {name}",
   "settings.local_folders.stored": "Questi messaggi sono memorizzati solo su questo server Gofer.",
+  "settings.mail_access.grant": "Concedi l'accesso alla posta",
+  "settings.mail_access.outlook_needed": "Microsoft chiede il tuo permesso prima che Gofer possa inviare la tua posta.",
   "settings.mailto.confirm": "Il browser ti chiederà di confermare.",
   "settings.mailto.description_after": " dai siti web in un nuovo messaggio di Gofer.",
   "settings.mailto.description_before": "Apri i link ",

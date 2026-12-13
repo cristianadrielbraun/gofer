@@ -2132,6 +2132,9 @@ templ SettingsAccountCard(account models.Account) {
 								<span>{ accountReconnectPendingMessage(ctx, account) }</span>
 							</p>
 						}
+						if account.NeedsMailAccess && !account.IsDeleting {
+							@outlookMailAccessNote()
+						}
 					</div>
 				</div>
 				<div class="flex shrink-0 items-center justify-end gap-2" data-account-actions>
@@ -2143,6 +2146,9 @@ templ SettingsAccountCard(account models.Account) {
 					} else {
 						if account.ReconnectPending {
 							@AccountReconnectButton(account)
+						}
+						if account.NeedsMailAccess {
+							@OutlookMailAccessButton(account)
 						}
 						if accountHasNoMail(account) {
 							@AccountAddMailButton(account.ID, account.Name, accountReconnectButtonClass)

@@ -88,6 +88,10 @@ func (h *Handler) handleUserSyncSettingsView(w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return nil, err
 		}
+		if tab == "accounts" {
+			// Grants are in the central database, which only h reaches.
+			h.markOutlookMailAccess(ctx, userID, display)
+		}
 		settings := local.db.GetUISettings(ctx, userID)
 		syncSettings := local.buildSyncSettings(ctx, accounts)
 		// The policies are in the central database, which only h reaches.

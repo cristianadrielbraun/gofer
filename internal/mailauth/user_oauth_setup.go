@@ -152,14 +152,20 @@ func (s *UserCredentials) UsesMicrosoftDeviceCode() bool {
 	return s != nil && s.codec.UsesMicrosoftDeviceCode()
 }
 
-func (s *UserCredentials) StartMicrosoftDeviceSignIn(ctx context.Context, state, owner, session string) (*MicrosoftDeviceSignIn, error) {
+// StartMicrosoftDeviceSignIn asks Microsoft for a user code. sendOverSMTP
+// also asks to allow sending over SMTP (MicrosoftReconnectAsksSMTP).
+func (s *UserCredentials) StartMicrosoftDeviceSignIn(ctx context.Context, state, owner, session string, sendOverSMTP bool) (*MicrosoftDeviceSignIn, error) {
 	if err := s.routing.ValidateUser(ctx, owner); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(session) == "" {
 		return nil, errors.New("authenticated session required")
 	}
-	return s.codec.StartMicrosoftDeviceSignIn(ctx, state, owner, session)
+	scopes := microsoftDeviceSignInScopes()
+	if sendOverSMTP {
+		scopes = microsoftSMTPDeviceSignInScopes()
+	}
+	return s.codec.startMicrosoftDeviceSignIn(ctx, scopes, state, owner, session)
 }
 
 func (s *UserCredentials) MicrosoftDeviceSignIn(ctx context.Context, state, owner, session string) (*MicrosoftDeviceSignIn, error) {

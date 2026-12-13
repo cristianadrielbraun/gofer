@@ -61,6 +61,12 @@ func (m *Service) UsesMicrosoftDeviceCode() bool {
 // StartMicrosoftDeviceSignIn asks Microsoft for a user code and keeps the
 // device code under the account OAuth flow state that will consume it.
 func (m *Service) StartMicrosoftDeviceSignIn(ctx context.Context, state, userID, sessionToken string) (*MicrosoftDeviceSignIn, error) {
+	return m.startMicrosoftDeviceSignIn(ctx, microsoftDeviceSignInScopes(), state, userID, sessionToken)
+}
+
+// startMicrosoftDeviceSignIn is StartMicrosoftDeviceSignIn asking to allow
+// scopes.
+func (m *Service) startMicrosoftDeviceSignIn(ctx context.Context, scopes []string, state, userID, sessionToken string) (*MicrosoftDeviceSignIn, error) {
 	if !m.UsesMicrosoftDeviceCode() {
 		return nil, errors.New("microsoft device sign-in is not configured")
 	}
@@ -70,7 +76,7 @@ func (m *Service) StartMicrosoftDeviceSignIn(ctx context.Context, state, userID,
 	cfg := m.config.MicrosoftClient
 	// Through the proxy of the account being connected, which ctx carries.
 	proxy := netguard.ProxyFrom(ctx)
-	response, err := (&oauth2.Config{ClientID: cfg.ClientID, Scopes: microsoftDeviceSignInScopes(), Endpoint: cfg.Endpoint}).DeviceAuth(withOAuthProxy(ctx, proxy))
+	response, err := (&oauth2.Config{ClientID: cfg.ClientID, Scopes: scopes, Endpoint: cfg.Endpoint}).DeviceAuth(withOAuthProxy(ctx, proxy))
 	if err != nil {
 		return nil, fmt.Errorf("start microsoft device sign-in: %w", err)
 	}
