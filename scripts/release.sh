@@ -110,13 +110,22 @@ else
   git worktree add --quiet --detach "$build" "$VERSION"
   (cd "$build" && VERSION="$VERSION" ./scripts/release-build.sh)
 
-  if gh release view "$VERSION" --repo "$REPO" >/dev/null 2>&1; then
-    step "Uploading the archives to the existing $VERSION release"
-    gh release upload "$VERSION" "$build"/dist/* --repo "$REPO" --clobber
-  else
+  if ! gh release view "$VERSION" --repo "$REPO" >/dev/null 2>&1; then
     step "Creating the draft $VERSION release"
-    gh release create "$VERSION" "$build"/dist/* --repo "$REPO" --draft --verify-tag --title "$VERSION" --notes-file "$NOTES"
+    gh release create "$VERSION" --repo "$REPO" --draft --verify-tag --title "$VERSION" --notes-file "$NOTES"
   fi
+  # checksums.txt goes up last, because the check above takes it to mean
+  # every archive is there. Uploads to GitHub sometimes stall and time out,
+  # so each file gets a few tries before the script gives up.
+  step "Uploading the archives to the $VERSION release"
+  for file in $(ls "$build"/dist/* | grep -v '/checksums\.txt$') "$build/dist/checksums.txt"; do
+    echo "$(basename "$file")"
+    for try in 1 2 3; do
+      gh release upload "$VERSION" "$file" --repo "$REPO" --clobber && break
+      [[ "$try" == 3 ]] && fail "could not upload $(basename "$file"); run the same command again"
+      sleep 10
+    done
+  done
 fi
 
 # 5. The chart defaults to the appVersion image, so it waits for the image.
