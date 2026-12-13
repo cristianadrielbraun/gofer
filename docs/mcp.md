@@ -65,7 +65,8 @@ Each tool needs a scope, chosen when you allow a client or make a token:
 Every tool does what the same action in Gofer does, with the same checks, and
 only on your own mail. Deleting for good, emptying Trash or Spam, deleting a
 folder or tag and removing an account need `confirm: true`, so a client asks
-you first. Each call is logged with the token's name.
+you first. Each call is logged with the token's name. A client is shown only
+the tools its token's scopes allow.
 
 `add_account` finds a new address's IMAP and SMTP servers when none are given,
 checks that it can sign in before adding it, and can turn on its contacts and

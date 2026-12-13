@@ -247,13 +247,14 @@ func New(db *storage.DB, accountStore *config.AccountStore, syncer *mail.SyncOrc
 			return imap.NewClient(ctx, cfg, password)
 		},
 		messageFileKey: newMessageFileKey(),
-		// Provider avatar addresses come from provider responses; they never
-		// need a private address.
-		providerAvatarHTTPClient: &http.Client{Timeout: 15 * time.Second, Transport: netguard.NewHTTPTransport(nil)},
+		// Provider avatar addresses come from provider responses, so they
+		// reach a private address only when the person's policies approve it.
+		providerAvatarHTTPClient: &http.Client{Timeout: 15 * time.Second, Transport: netguard.NewHTTPTransport(privateTargetAllowed(db))},
 	}
 	// Avatars, calendar subscriptions and remote images in mail belong to no
 	// account, so they go through the default proxy.
 	h.avatar.SetProxySource(h.sharedDefaultProxy)
+	h.avatar.SetPrivatePolicy(sharedPrivateTargetAllowed(db))
 	h.remoteResourceDownloader = newRemoteResourceDownloader(privateTargetAllowed(db), h.readerDefaultProxy)
 	h.providerAvatarHTTPClient.Transport = netguard.ProxySourceTransport(h.providerAvatarHTTPClient.Transport, h.sharedDefaultProxy)
 	setDAVPrivateTargetPolicy(privateTargetAllowed(db))
@@ -1025,8 +1026,80 @@ func (h *Handler) handleMoveDialog(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		return views.MailMoveDialog(email, accounts), nil
+		// The button that opened the dialog says whether it moves the
+		// conversation: a thread message's own menu moves just that message.
+		scope := views.MailThreadScope{Thread: email.ThreadCount > 1}
+		if asked := r.URL.Query().Get("thread"); asked != "" {
+			scope.Thread = scope.Thread && asked == "1"
+		}
+		if scope.Thread {
+			scope, err = h.moveThreadScope(ctx, emailID, folderID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return views.MailMoveDialog(email, accounts, scope), nil
 	})
+}
+
+// moveThreadScope counts what moving an email's conversation out of folderID
+// takes, as handleMoveMessages picks it: the conversation's emails in that
+// folder, while the ones elsewhere, such as replies in Sent, stay.
+func (h *Handler) moveThreadScope(ctx context.Context, emailID, folderID string) (views.MailThreadScope, error) {
+	_, info, err := h.getMessageInfoForFolder(ctx, emailID, folderID)
+	if err != nil {
+		return views.MailThreadScope{Thread: true}, err
+	}
+	if strings.TrimSpace(info.ThreadID) == "" {
+		return views.MailThreadScope{Thread: true}, nil
+	}
+	moving, err := h.db.GetThreadMutationInfosForFolderForUser(ctx, info.AccountID, info.ThreadID, info.FolderID, h.userID(ctx))
+	if err != nil {
+		return views.MailThreadScope{Thread: true}, fmt.Errorf("get moving thread emails: %w", err)
+	}
+	return h.threadScope(ctx, info.AccountID, info.ThreadID, moving)
+}
+
+// threadScope counts the emails of a conversation that a move or archive
+// takes, moving, and the ones of it it leaves, by folder. Call it before the
+// change, while the emails are still where they were.
+func (h *Handler) threadScope(ctx context.Context, accountID, threadID string, moving []storage.ThreadMessageMutationInfo) (views.MailThreadScope, error) {
+	scope := views.MailThreadScope{Thread: true}
+	moved := map[int64]bool{}
+	for _, m := range moving {
+		if !moved[m.MessageID] {
+			moved[m.MessageID] = true
+			scope.Moving++
+			if scope.FolderID == "" {
+				scope.FolderID = m.FolderID
+			}
+		}
+	}
+	if strings.TrimSpace(threadID) == "" {
+		return scope, nil
+	}
+	all, err := h.db.GetThreadMutationInfosForUser(ctx, accountID, threadID, h.userID(ctx))
+	if err != nil {
+		return scope, fmt.Errorf("get thread emails: %w", err)
+	}
+	// An email filed in several folders, like a Gmail message with labels,
+	// counts once, in the first of them.
+	counted := map[int64]bool{}
+	index := map[string]int{}
+	for _, m := range all {
+		if moved[m.MessageID] || counted[m.MessageID] {
+			continue
+		}
+		counted[m.MessageID] = true
+		i, ok := index[m.FolderID]
+		if !ok {
+			i = len(scope.Staying)
+			index[m.FolderID] = i
+			scope.Staying = append(scope.Staying, views.MailThreadStay{FolderID: m.FolderID})
+		}
+		scope.Staying[i].Count++
+	}
+	return scope, nil
 }
 
 // handleLabelsDialog lists the labels of the emails' accounts for the Labels
@@ -5460,6 +5533,21 @@ func privateTargetAllowed(db *storage.DB) netguard.PrivatePolicy {
 	}
 }
 
+// sharedPrivateTargetAllowed reads the Default policy's private-server
+// exceptions, for work done once for everyone, such as sender pictures: a
+// picture is looked up once and shown to everyone whose mail has it, so one
+// person's policies can't decide where it comes from.
+func sharedPrivateTargetAllowed(db *storage.DB) netguard.PrivatePolicy {
+	return func(ctx context.Context, protocol, host string, port int) bool {
+		allowed, err := policy.PrivateTargetAllowed(ctx, db, "", protocol, host, port)
+		if err != nil {
+			log.Printf("check private target exception for %s %s:%d: %v", protocol, host, port, err)
+			return false
+		}
+		return allowed
+	}
+}
+
 func validRemoteAssetFilename(filename string) bool {
 	filename = strings.TrimSpace(filename)
 	if filename == "" || filepath.Base(filename) != filename || strings.ContainsAny(filename, `/\`) {
@@ -7753,6 +7841,21 @@ func (h *Handler) handleArchiveThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The page says how many emails went and which of the conversation's
+	// stayed, such as replies in Sent; counted before they move.
+	scope, err := h.threadScope(ctx, info.AccountID, info.ThreadID, infos)
+	if err != nil {
+		log.Printf("archive thread: %v", err)
+	}
+	staying := ""
+	if len(scope.Staying) > 0 {
+		if accounts, err := h.db.GetAccounts(ctx, h.userID(ctx)); err != nil {
+			log.Printf("archive thread: name folders: %v", err)
+		} else {
+			staying = views.MailThreadStayingText(r.Context(), scope, accounts)
+		}
+	}
+
 	ctx = storage.WithUserMailAction(ctx, storage.MailActionArchive)
 	if err := h.queueMessageMoves(ctx, infos, archiveFolderID); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
@@ -7763,7 +7866,7 @@ func (h *Handler) handleArchiveThread(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"status": "archived"})
+	json.NewEncoder(w).Encode(map[string]any{"status": "archived", "count": scope.Moving, "staying": staying})
 }
 
 func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {

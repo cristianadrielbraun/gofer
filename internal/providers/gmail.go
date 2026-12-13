@@ -18,17 +18,33 @@ const (
 	ProviderLocal = "local"
 )
 
+// Gmail's IMAP and SMTP servers, which every Gmail account uses.
+const (
+	GmailIMAPHost = "imap.gmail.com"
+	GmailIMAPPort = 993
+	GmailSMTPHost = "smtp.gmail.com"
+	GmailSMTPPort = 465
+)
+
+// GmailServer reports whether host and port are Gmail's IMAP or SMTP
+// server. Gofer names those itself, so like the Gmail API they need no
+// approval when a resolver on the Gofer server answers with a reserved
+// address for them.
+func GmailServer(host string, port int) bool {
+	return (host == GmailIMAPHost && port == GmailIMAPPort) || (host == GmailSMTPHost && port == GmailSMTPPort)
+}
+
 func GmailAccountRequest(email, displayName, providerAccountID string) *models.CreateAccountRequest {
 	return &models.CreateAccountRequest{
 		Provider:          ProviderGmail,
 		ProviderAccountID: providerAccountID,
 		EmailAddress:      email,
 		DisplayName:       displayName,
-		IMAPHost:          "imap.gmail.com",
-		IMAPPort:          993,
+		IMAPHost:          GmailIMAPHost,
+		IMAPPort:          GmailIMAPPort,
 		IMAPTLSMode:       "tls",
-		SMTPHost:          "smtp.gmail.com",
-		SMTPPort:          465,
+		SMTPHost:          GmailSMTPHost,
+		SMTPPort:          GmailSMTPPort,
 		SMTPTLSMode:       "tls",
 		Username:          email,
 		AuthMethod:        "oauth2",

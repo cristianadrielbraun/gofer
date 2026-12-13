@@ -3,6 +3,7 @@ package models
 import (
 	"html/template"
 	"strings"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 )
@@ -194,6 +195,7 @@ type Email struct {
 	Date              string
 	DateWithTime      string
 	DateFull          string
+	ReceivedAt        time.Time // in the user's time zone; zero when unknown
 	IsRead            bool
 	IsStarred         bool
 	FlagColor         keywords.FlagColor
@@ -504,6 +506,7 @@ type ThreadItem struct {
 	From              Contact
 	To                []Contact
 	CC                []Contact
+	BCC               []Contact
 	Subject           string
 	Preview           string
 	TextBody          string

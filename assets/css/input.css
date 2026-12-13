@@ -5562,19 +5562,14 @@ body:has(> #app-shell) {
     margin-right: auto;
   }
 
-  #mail-view[data-mail-reader] .mail-view-actions :has(> [data-mail-action="spam"]),
-  #mail-view[data-mail-reader] .mail-view-meta > :not(.mail-view-date):not(:last-child),
-  #mail-view[data-mail-reader] .mail-view-date {
+  /* The flag, tags and date show under the subject and sender instead. */
+  #mail-view[data-mail-reader] .mail-view-meta {
     display: none;
   }
 
-  #mail-view[data-mail-reader] .mail-view-meta {
-    width: auto;
-    flex: none;
-  }
-
+  /* Back and seven actions share the width, so narrow phones shrink them. */
   #mail-view[data-mail-reader] .mail-view-toolbar button {
-    width: 2.75rem;
+    width: min(2.75rem, calc((100vw - 0.5rem) / 8));
     height: 2.75rem;
   }
 

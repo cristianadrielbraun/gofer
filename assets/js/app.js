@@ -11705,7 +11705,8 @@ document.addEventListener("DOMContentLoaded", function () {
     "shield-alert": '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
     star: '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
     mail: '<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>',
-    "ellipsis-vertical": '<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>',
+    "folder-input": '<path d="M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1"/><path d="M2 13h10"/><path d="m9 16 3-3-3-3"/>',
+    tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
     reply: '<path d="M20 18v-2a4 4 0 0 0-4-4H4"/><path d="m9 17-5-5 5-5"/>',
     "reply-all": '<path d="m12 17-5-5 5-5"/><path d="M22 18v-2a4 4 0 0 0-4-4H7"/><path d="m7 17-5-5 5-5"/>',
     forward: '<path d="m15 17 5-5-5-5"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/>',
@@ -11775,13 +11776,14 @@ document.addEventListener("DOMContentLoaded", function () {
           '<button type="button" class="mobile-back-button h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-ink/5" data-on-click=\'["closeMobileMailView"]\' aria-label="' + goferT("js.mail.view.back") + '">' + mailViewSkeletonIcon("arrow-left", "size-5") + '</button>' +
           mailViewSkeletonToolbarButton("archive") +
           mailViewSkeletonToolbarButton("trash-2") +
+          mailViewSkeletonToolbarButton("folder-input") +
           '<div>' + mailViewSkeletonToolbarButton("shield-alert").replace('<button ', '<button data-mail-action="spam" ') + '</div>' +
           mailViewSkeletonToolbarButton("star", "size-4") +
+          mailViewSkeletonToolbarButton("tag") +
           mailViewSkeletonToolbarButton("mail") +
         '</div>' +
         '<div class="mail-view-meta flex items-center gap-2">' +
           (time ? '<span class="mail-view-date text-xs text-muted-foreground tabular-nums">' + time + '</span>' : '<span class="mail-view-date h-3 w-32 rounded bg-ink/5 animate-pulse"></span>') +
-          mailViewSkeletonToolbarButton("ellipsis-vertical") +
         '</div>' +
       '</div>'
     var threadCount = mailViewTriggerThreadCount(trigger)
@@ -26975,7 +26977,11 @@ function placeArchiveUnavailable(panel, anchor) {
   panel.style.top = Math.round(top) + "px"
 }
 
-function archiveThread(emailId, button) {
+// archiveThread archives the reader's email, with its conversation's emails
+// in the same folder. thread says it has a conversation, for the wording of
+// a failure. Once done, a toast counts what went and names what stayed,
+// such as replies in Sent; when the server refuses, the email stays open.
+function archiveThread(emailId, button, thread) {
   var account = button && button.dataset ? button.dataset.mailArchiveAccount : ""
   var withoutArchive = mailAccountsWithoutArchive([account])
   if (withoutArchive.length) {
@@ -26983,23 +26989,50 @@ function archiveThread(emailId, button) {
     return
   }
   if (window.GoferMailSearch && window.GoferMailSearch.scope()) return runScopedMailAction(emailId, "archive", true)
+  var failed = function (reason) {
+    showGoferToast({ title: thread ? goferT("js.mail.archive.thread_failed") : goferT("js.mail.archive.failed"), description: reason || goferT("js.common.please_try_again"), variant: "error", icon: "error", duration: 8000 })
+  }
   fetch("/api/messages/" + emailId + "/thread/archive", { method: "POST" })
     .then(function (response) {
-      var missing = missingFolderFromResponse(response)
-      if (missing) showMissingFolderToast(missing, goferT("js.mail.archive.failed"))
-      var mailView = document.getElementById("mail-view")
-      if (mailView) setMailViewEmpty()
-      var container = document.getElementById("mail-list-scroll")
-      if (container && container._virtualMailList) {
-        var vml = container._virtualMailList
-        if (vml.selectedEmailId === emailId) vml.selectedEmailId = null
-        vml.reset()
-        vml.hydrateFromDOM()
-        vml.switchFolder(vml.folderID)
+      if (!response.ok) {
+        var missing = missingFolderFromResponse(response)
+        if (missing) {
+          showMissingFolderToast(missing, goferT("js.mail.archive.failed"))
+          return
+        }
+        return response.text().then(function (text) { failed(String(text || "").trim()) })
       }
-      refreshSidebarUnread()
+      return response.json().catch(function () { return {} }).then(function (result) {
+        showMailArchivedToast(result)
+        archivedFromReader(emailId)
+      })
     })
-    .catch(function () {})
+    .catch(function () { failed("") })
+}
+
+// showMailArchivedToast counts the emails an archive took and says which of
+// the conversation's stayed where they are, as the server put it.
+function showMailArchivedToast(result) {
+  var count = result && result.count > 0 ? Number(result.count) : 1
+  var toast = { id: "mail-archived", title: goferTn("js.mail.archived", count), variant: "success", icon: "success", position: "bottom-right", duration: 4000, dismissible: true }
+  if (result && result.staying) toast.description = String(result.staying)
+  showGoferToast(toast)
+}
+
+// archivedFromReader clears the reader and refreshes the list once the
+// email it showed is archived.
+function archivedFromReader(emailId) {
+  var mailView = document.getElementById("mail-view")
+  if (mailView) setMailViewEmpty()
+  var container = document.getElementById("mail-list-scroll")
+  if (container && container._virtualMailList) {
+    var vml = container._virtualMailList
+    if (vml.selectedEmailId === emailId) vml.selectedEmailId = null
+    vml.reset()
+    vml.hydrateFromDOM()
+    vml.switchFolder(vml.folderID)
+  }
+  refreshSidebarUnread()
 }
 
 function deleteThread(emailId) {
@@ -27367,9 +27400,13 @@ function markSpamState(emailId, notSpam, thread) {
 // only what changed, one label at a time.
 var _labelsDialog = null
 
-function openMessageLabels(emailId, thread) {
-  var reader = document.querySelector("[data-mail-view-folder]")
-  var folderID = reader ? reader.getAttribute("data-mail-view-folder") : ""
+// A message in a thread can sit in another folder than the one being read,
+// so its menu passes that folder along.
+function openMessageLabels(emailId, thread, folderID) {
+  if (!folderID) {
+    var reader = document.querySelector("[data-mail-view-folder]")
+    folderID = reader ? reader.getAttribute("data-mail-view-folder") : ""
+  }
   openLabelsDialog([{ id: String(emailId), thread: !!thread, folder_id: folderID }], function () { refreshAfterLabelMutation(emailId) })
 }
 
@@ -27623,13 +27660,15 @@ function refreshAfterLabelMutation(emailId) {
   if (window.htmx) htmx.ajax("GET", mailViewRequestURL(emailId), { target: "#mail-view", swap: "innerHTML" })
 }
 
-function moveMessage(emailId, folderId, thread) {
+// count, when known, is how many emails the move takes: for a conversation,
+// those in the folder it's moved out of, as the Move dialog says.
+function moveMessage(emailId, folderId, thread, count) {
   closeMoveDialog()
   var targets = [{ id: String(emailId), thread: !!thread }]
   // The source names which copy moves: mail sent to oneself is in Sent and the
   // Inbox, and only the one being looked at should move.
   moveMessagesOutOfFolder(emailId, "/api/messages/move", { targets: targets, folder_id: folderId, source_folder_id: mailActionCurrentFolderID() }, {
-    moved: function () { showMailMovedToast(targets, folderId) },
+    moved: function () { showMailMovedToast(targets, folderId, count) },
     failed: function (reason) {
       showGoferToast({ title: thread ? goferT("js.mail.move.thread_failed") : goferT("js.mail.move.email_failed"), description: reason, variant: "error", icon: "error", duration: 8000 })
     },
@@ -27637,10 +27676,12 @@ function moveMessage(emailId, folderId, thread) {
 }
 
 // showMailMovedToast says where emails moved within their account went.
-function showMailMovedToast(targets, folderID) {
+// emails, when given, counts them, so a conversation's move says how many
+// of its emails went rather than "the conversation".
+function showMailMovedToast(targets, folderID, emails) {
   var link = document.querySelector('[data-mail-drop-folder="' + CSS.escape(folderID) + '"] .flex-1.truncate')
   var folder = link && link.textContent.trim() ? link.textContent.trim() : ""
-  var count = mailToAccountCount(targets)
+  var count = emails > 0 ? emails : mailToAccountCount(targets)
   var key = count > 0 ? "js.mail.moved.emails" : "js.mail.moved.threads"
   var n = count > 0 ? Number(count) : targets.length
   var title = folder ? goferTn(key + "_to", n, { folder: folder }) : goferTn(key, n)
@@ -27691,6 +27732,8 @@ function openMoveDialog(emailId, thread, selection) {
   var params = new URLSearchParams()
   var folderID = mailActionCurrentFolderID()
   if (folderID) params.set("folder_id", folderID)
+  // Without it the dialog moves the whole conversation of a message in one.
+  if (typeof thread === "boolean") params.set("thread", thread ? "1" : "0")
   var query = params.toString()
   moveDialogURL = "/email/" + encodeURIComponent(emailId) + "/move" + (query ? "?" + query : "")
   fetch(moveDialogURL)
@@ -27815,7 +27858,9 @@ function confirmMoveDialog(emailId, thread) {
     selection.move(selected.getAttribute("data-mail-move-folder"))
     return
   }
-  moveMessage(emailId, selected.getAttribute("data-mail-move-folder"), thread)
+  var confirm = document.querySelector("#mail-move-dialog [data-mail-move-confirm]")
+  var count = confirm ? parseInt(confirm.getAttribute("data-mail-move-count"), 10) || 0 : 0
+  moveMessage(emailId, selected.getAttribute("data-mail-move-folder"), thread, count)
 }
 
 // loadFolderRulesCount shows in badge how many rules move mail into a

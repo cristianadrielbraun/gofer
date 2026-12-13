@@ -5981,12 +5981,13 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		}
 		toMap, _ := db.batchGetRecipients(ctx, msgIDs, "to")
 		ccMap, _ := db.batchGetRecipients(ctx, msgIDs, "cc")
+		bccMap, _ := db.batchGetRecipients(ctx, msgIDs, "bcc")
 		for i, item := range items {
 			id, err := strconv.ParseInt(item.ID, 10, 64)
 			if err != nil {
 				continue
 			}
-			items[i].To, items[i].CC = toMap[id], ccMap[id]
+			items[i].To, items[i].CC, items[i].BCC = toMap[id], ccMap[id], bccMap[id]
 			items[i].Attachments, _ = db.GetAttachmentsInternal(ctx, id)
 		}
 	}
@@ -6106,6 +6107,7 @@ func (db *DB) getEmailByID(ctx context.Context, id, userID string) (*models.Emai
 	if dateReceived.Valid {
 		email.Date = formatRelativeDate(ctx, dateReceived.Time, now, loc)
 		email.DateWithTime = formatRelativeDateWithTime(ctx, dateReceived.Time, now, loc)
+		email.ReceivedAt = dateReceived.Time.In(loc)
 		email.DateFull = formatFullDateTime(ctx, dateReceived.Time, loc)
 	}
 
@@ -6567,6 +6569,7 @@ func (db *DB) scanEmailRows(ctx context.Context, rows *sql.Rows) ([]models.Email
 		if dateReceived.Valid {
 			r.email.Date = formatRelativeDate(ctx, dateReceived.Time, now, loc)
 			r.email.DateWithTime = formatRelativeDateWithTime(ctx, dateReceived.Time, now, loc)
+			r.email.ReceivedAt = dateReceived.Time.In(loc)
 		}
 		items = append(items, r)
 	}
@@ -6974,6 +6977,7 @@ func (db *DB) SearchMessages(ctx context.Context, userID string, query string, l
 		if dateReceived.Valid {
 			r.email.Date = formatRelativeDate(ctx, dateReceived.Time, now, loc)
 			r.email.DateWithTime = formatRelativeDateWithTime(ctx, dateReceived.Time, now, loc)
+			r.email.ReceivedAt = dateReceived.Time.In(loc)
 		}
 		items = append(items, r)
 	}

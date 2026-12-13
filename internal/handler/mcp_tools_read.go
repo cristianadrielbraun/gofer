@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -58,7 +59,7 @@ type mcpMessageSummary struct {
 	AccountID      string       `json:"account_id"`
 	FolderID       string       `json:"folder_id,omitempty"`
 	Location       string       `json:"location,omitempty"`
-	Date           string       `json:"date"`
+	Date           string       `json:"date" jsonschema:"when it arrived, RFC 3339 with the user's offset"`
 	From           mcpAddress   `json:"from"`
 	To             []mcpAddress `json:"to,omitempty"`
 	Subject        string       `json:"subject"`
@@ -88,9 +89,11 @@ func mcpAddresses(contacts []models.Contact) []mcpAddress {
 }
 
 func mcpSummary(e models.Email) mcpMessageSummary {
-	date := e.DateFull
-	if date == "" {
-		date = e.DateWithTime
+	// A client sorts and compares dates, so it gets the moment itself, not the
+	// words the web app shows for it ("2:46 PM").
+	date := ""
+	if !e.ReceivedAt.IsZero() {
+		date = e.ReceivedAt.Format(time.RFC3339)
 	}
 	s := mcpMessageSummary{
 		ID: e.ID, AccountID: e.AccountID, FolderID: e.FolderID, Location: e.SearchLocation, Date: date,

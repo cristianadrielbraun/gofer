@@ -910,6 +910,9 @@ func (h *Handler) reuseStoredDomainIconAvatarGuarded(ctx context.Context, hash, 
 	if err != nil || rec == nil {
 		return avatarresolver.Image{}, "", false, err
 	}
+	if len(h.storedAvatarData(rec)) == 0 {
+		return avatarresolver.Image{}, "", false, nil
+	}
 	if err := validate(); err != nil {
 		return avatarresolver.Image{}, "", false, err
 	}
@@ -1185,27 +1188,24 @@ func (h *Handler) handleAdminAvatarImage(w http.ResponseWriter, r *http.Request)
 	h.serveAvatarImage(w, r, rec)
 }
 
+// storedAvatarData returns the picture of a saved avatar, nothing if its file
+// is empty or can't be read.
+func (h *Handler) storedAvatarData(rec *storage.SenderAvatarRecord) []byte {
+	if rec.StoragePath != "" && h.blobStore != nil {
+		if data, err := h.blobStore.ReadAvatar(rec.StoragePath); err == nil {
+			return data
+		}
+	}
+	return rec.ImageData
+}
+
 func (h *Handler) serveAvatarImage(w http.ResponseWriter, r *http.Request, rec *storage.SenderAvatarRecord) {
 	if rec == nil || rec.Status != "found" || (rec.ExpiresAtValid && time.Now().After(rec.ExpiresAt)) {
 		http.NotFound(w, r)
 		return
 	}
 
-	data := rec.ImageData
-	if rec.StoragePath != "" {
-		if h.blobStore == nil {
-			http.NotFound(w, r)
-			return
-		}
-		fileData, err := h.blobStore.ReadAvatar(rec.StoragePath)
-		if err != nil && len(data) == 0 {
-			http.NotFound(w, r)
-			return
-		}
-		if err == nil {
-			data = fileData
-		}
-	}
+	data := h.storedAvatarData(rec)
 	if len(data) == 0 {
 		http.NotFound(w, r)
 		return
@@ -1280,7 +1280,7 @@ func (h *Handler) handleProviderAvatarImage(w http.ResponseWriter, r *http.Reque
 	req.Header.Set("Accept", "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.8")
 	client := h.providerAvatarHTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second, Transport: netguard.ProxySourceTransport(netguard.NewHTTPTransport(nil), h.sharedDefaultProxy)}
+		client = &http.Client{Timeout: 15 * time.Second, Transport: netguard.ProxySourceTransport(netguard.NewHTTPTransport(privateTargetAllowed(h.db)), h.sharedDefaultProxy)}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

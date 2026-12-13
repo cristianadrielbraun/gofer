@@ -666,7 +666,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "subscribe_calendar", Title: "Subscribe to a calendar", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true)},
+	mcp.AddTool(server, &mcp.Tool{Name: "subscribe_calendar", Title: "Subscribe to a calendar", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)},
 		Description: "Subscribe to a calendar by its .ics link; it is read-only and refreshed on its own."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSubscribeIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, _, err := h.mcpBegin(ctx, req, MCPScopeSettings)
@@ -681,7 +681,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			return nil, result(out), err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "sync_contacts_and_calendars", Title: "Sync contacts and calendars now", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), IdempotentHint: true},
+	mcp.AddTool(server, &mcp.Tool{Name: "sync_contacts_and_calendars", Title: "Sync contacts and calendars now", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), IdempotentHint: true, DestructiveHint: boolPtr(false)},
 		Description: "Fetch an account's contacts now, and every calendar."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSyncContactsIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
