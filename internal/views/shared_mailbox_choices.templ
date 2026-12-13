@@ -6,7 +6,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"net/url"
 	"strconv"
@@ -196,11 +196,11 @@ templ SharedMailboxesPanel(data SharedMailboxesPanelData) {
 						>
 							<input type="hidden" name="email" value={ mailbox.Email }/>
 							@switchcomp.Switch(switchcomp.Props{
-								ID:         sharedMailboxRowID(id, i, "enabled"),
-								Name:       "enabled",
-								Value:      "true",
-								Checked:    mailbox.Enabled,
-								Attributes: templ.Attributes{"data-shared-mailbox-enabled": strconv.FormatBool(mailbox.Enabled), "aria-labelledby": nameID},
+								ID:             sharedMailboxRowID(id, i, "enabled"),
+								Name:           "enabled",
+								Value:          "true",
+								DefaultChecked: mailbox.Enabled,
+								Attributes:     templ.Attributes{"data-shared-mailbox-enabled": strconv.FormatBool(mailbox.Enabled), "aria-labelledby": nameID},
 							})
 						</form>
 					</li>

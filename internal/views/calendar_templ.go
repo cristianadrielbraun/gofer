@@ -14,9 +14,9 @@ import "github.com/cristianadrielbraun/gofer/internal/i18n"
 import (
 	"github.com/cristianadrielbraun/gofer/components"
 	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/collapsible"
 	"github.com/cristianadrielbraun/gofer/components/legacy/datepicker"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
@@ -1235,8 +1235,8 @@ func calendarSourceRow(account models.Account, source models.AccountCalendarSour
 			return templ_7745c5c3_Err
 		}
 		templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{
-			ID:      "calendar-visible-" + source.ID,
-			Checked: !source.IsHidden, Disabled: loading,
+			ID:             "calendar-visible-" + source.ID,
+			DefaultChecked: !source.IsHidden, Disabled: loading,
 			Class: "size-3.5 border-sidebar-border checked:border-sidebar-primary checked:bg-sidebar-primary",
 			Attributes: templ.Attributes{
 				"data-calendar-visibility":    source.ID,

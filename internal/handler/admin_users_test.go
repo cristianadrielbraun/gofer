@@ -419,7 +419,7 @@ func TestAdministratorCanRequireAndClearIndividualUserMFA(t *testing.T) {
 
 	clearPage := adminUserActionDialog(t, stack, sessionCookie, path)
 	if !strings.Contains(clearPage, "Remove requirement") || !strings.Contains(clearPage, `name="required" value="false"`) ||
-		!regexp.MustCompile(`name="passkey" value="true"[^>]*checked`).MatchString(clearPage) {
+		!regexp.MustCompile(`checked name="passkey" value="true"`).MatchString(clearPage) {
 		t.Fatalf("clear individual MFA dialog = %q", clearPage)
 	}
 	clearForm := url.Values{

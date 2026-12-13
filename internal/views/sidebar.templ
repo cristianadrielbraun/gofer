@@ -19,7 +19,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
-	"github.com/cristianadrielbraun/gofer/components/legacy/radio"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 )
 
@@ -1620,30 +1620,32 @@ templ ContactsBookStopDialog() {
 				<form class="space-y-3" data-contacts-book-stop-form>
 					<p class="text-sm text-muted-foreground" data-contacts-book-stop-living></p>
 					<fieldset class="space-y-2" data-contacts-book-stop-choice>
-						<div class="rounded-lg border border-border has-[:checked]:border-primary/50 has-[:checked]:bg-primary/[0.04]">
-							<label class="flex cursor-pointer items-start gap-3 p-3">
-								@radio.Radio(radio.Props{Name: "release", Value: "remove", Checked: true, Class: "mt-0.5 shrink-0"})
+						@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-2"}) {
+							<div class="rounded-lg border border-border has-[:checked]:border-primary/50 has-[:checked]:bg-primary/[0.04]">
+								<label class="flex cursor-pointer items-start gap-3 p-3">
+									@radiogroup.Item(radiogroup.ItemProps{Name: "release", Value: "remove", Checked: true, Class: "mt-0.5 shrink-0"})
+									<span class="space-y-0.5">
+										<span class="block text-sm font-medium">{ i18n.T(ctx, "contacts.book_stop.remove") }</span>
+										<span class="block text-xs text-muted-foreground">{ i18n.T(ctx, "contacts.book_stop.remove_detail") }</span>
+									</span>
+								</label>
+								// Contacts that also live in other places need a new main
+								// location before Gofer can remove the book's.
+								<div class="flex items-center gap-2 border-t border-border/70 px-3 py-2 pl-10" data-contacts-book-stop-movers hidden>
+									<span class="min-w-0 flex-1 text-xs" data-contacts-book-stop-movers-text></span>
+									<button type="button" class="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-background px-2.5 text-xs font-semibold hover:bg-accent" data-contacts-book-stop-sort-open>
+										{ i18n.T(ctx, "contacts.book_stop.choose") }
+									</button>
+								</div>
+							</div>
+							<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 has-[:checked]:border-primary/50 has-[:checked]:bg-primary/[0.04]">
+								@radiogroup.Item(radiogroup.ItemProps{Name: "release", Value: "keep", Class: "mt-0.5 shrink-0"})
 								<span class="space-y-0.5">
-									<span class="block text-sm font-medium">{ i18n.T(ctx, "contacts.book_stop.remove") }</span>
-									<span class="block text-xs text-muted-foreground">{ i18n.T(ctx, "contacts.book_stop.remove_detail") }</span>
+									<span class="block text-sm font-medium">{ i18n.T(ctx, "contacts.book_stop.keep") }</span>
+									<span class="block text-xs text-muted-foreground">{ i18n.T(ctx, "contacts.book_stop.keep_detail") }</span>
 								</span>
 							</label>
-							// Contacts that also live in other places need a new main
-							// location before Gofer can remove the book's.
-							<div class="flex items-center gap-2 border-t border-border/70 px-3 py-2 pl-10" data-contacts-book-stop-movers hidden>
-								<span class="min-w-0 flex-1 text-xs" data-contacts-book-stop-movers-text></span>
-								<button type="button" class="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-background px-2.5 text-xs font-semibold hover:bg-accent" data-contacts-book-stop-sort-open>
-									{ i18n.T(ctx, "contacts.book_stop.choose") }
-								</button>
-							</div>
-						</div>
-						<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 has-[:checked]:border-primary/50 has-[:checked]:bg-primary/[0.04]">
-							@radio.Radio(radio.Props{Name: "release", Value: "keep", Class: "mt-0.5 shrink-0"})
-							<span class="space-y-0.5">
-								<span class="block text-sm font-medium">{ i18n.T(ctx, "contacts.book_stop.keep") }</span>
-								<span class="block text-xs text-muted-foreground">{ i18n.T(ctx, "contacts.book_stop.keep_detail") }</span>
-							</span>
-						</label>
+						}
 					</fieldset>
 					<p class="text-xs text-muted-foreground" data-contacts-book-stop-copies hidden></p>
 					<p class="rounded-md border border-amber-500/30 bg-amber-500/[0.08] px-3 py-2 text-xs text-amber-800 dark:text-amber-200" data-contacts-book-stop-last hidden>{ i18n.T(ctx, "contacts.book_stop.last") }</p>

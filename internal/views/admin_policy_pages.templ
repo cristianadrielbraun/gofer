@@ -7,8 +7,9 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
+	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
@@ -545,8 +546,10 @@ templ adminNamedPolicySettingDialog(d AdminNamedPolicySettingDialog, verifying b
 				// chooses "Only these" (admin.js).
 				<fieldset class="group space-y-2" data-admin-policy-only>
 					<legend class="sr-only">{ d.Title }</legend>
-					@adminPolicyChoice("admin-policy-value-unset", "", i18n.T(ctx, "admin.policies.not_set"), i18n.T(ctx, "admin.policies.not_set_detail"), d.Current == "")
-					@adminPolicyChoice("admin-policy-value-set", "set", d.OnlyLabel, d.OnlyDetail, d.Current != "")
+					@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-2"}) {
+						@adminPolicyChoice("admin-policy-value-unset", "", i18n.T(ctx, "admin.policies.not_set"), i18n.T(ctx, "admin.policies.not_set_detail"), d.Current == "")
+						@adminPolicyChoice("admin-policy-value-set", "set", d.OnlyLabel, d.OnlyDetail, d.Current != "")
+					}
 					<div class="pl-7 transition-opacity group-has-[#admin-policy-value-unset:checked]:opacity-50">
 						@adminPolicyOptionList(d.Options, d.OptionsError, d.OptionsNote)
 					</div>

@@ -15,7 +15,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"net/url"
 	"strconv"
@@ -728,11 +728,11 @@ func SharedMailboxesPanel(data SharedMailboxesPanelData) templ.Component {
 					return templ_7745c5c3_Err
 				}
 				templ_7745c5c3_Err = switchcomp.Switch(switchcomp.Props{
-					ID:         sharedMailboxRowID(id, i, "enabled"),
-					Name:       "enabled",
-					Value:      "true",
-					Checked:    mailbox.Enabled,
-					Attributes: templ.Attributes{"data-shared-mailbox-enabled": strconv.FormatBool(mailbox.Enabled), "aria-labelledby": nameID},
+					ID:             sharedMailboxRowID(id, i, "enabled"),
+					Name:           "enabled",
+					Value:          "true",
+					DefaultChecked: mailbox.Enabled,
+					Attributes:     templ.Attributes{"data-shared-mailbox-enabled": strconv.FormatBool(mailbox.Enabled), "aria-labelledby": nameID},
 				}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err

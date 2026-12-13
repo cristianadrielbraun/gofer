@@ -16,7 +16,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
@@ -136,10 +136,10 @@ func SettingsLocalFoldersCard(account models.Account) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		templ_7745c5c3_Err = switchcomp.Switch(switchcomp.Props{
-			Name:       "shown",
-			Value:      "true",
-			Checked:    !account.Hidden,
-			Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.local_folders.enable", "name", account.Name)},
+			Name:           "shown",
+			Value:          "true",
+			DefaultChecked: !account.Hidden,
+			Attributes:     templ.Attributes{"aria-label": i18n.T(ctx, "settings.local_folders.enable", "name", account.Name)},
 		}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err

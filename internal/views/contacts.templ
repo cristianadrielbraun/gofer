@@ -10,16 +10,16 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
+	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
 	"github.com/cristianadrielbraun/gofer/components/progress"
-	"github.com/cristianadrielbraun/gofer/components/legacy/radio"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
@@ -1814,7 +1814,7 @@ templ ContactsListPane(contacts []models.Contact, selected *models.Contact, filt
 								if !filters.Trash {
 									<div class="flex items-center justify-between gap-3 pt-1">
 										<label for="contacts-filter-unresolved" class="text-[11px] font-medium text-muted-foreground">{ i18n.T(ctx, "contacts.filters.unresolved") }</label>
-										@switchcomp.Switch(switchcomp.Props{ID: "contacts-filter-unresolved", Name: "unresolved", Value: "1", Checked: filters.Unresolved, Attributes: templ.Attributes{"data-contact-filter-unresolved": ""}})
+										@switchcomp.Switch(switchcomp.Props{ID: "contacts-filter-unresolved", Name: "unresolved", Value: "1", DefaultChecked: filters.Unresolved, Attributes: templ.Attributes{"data-contact-filter-unresolved": ""}})
 									</div>
 								}
 							</form>
@@ -1915,11 +1915,11 @@ templ ContactsListPane(contacts []models.Contact, selected *models.Contact, filt
 						<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
 							<span>{ i18n.T(ctx, "mail.sort.order") }</span>
 							// The mail list's own order switch.
-							<div class="mail-sort-order grid h-8 grid-cols-2 gap-0.5 rounded-lg border border-border bg-background p-0.5" role="radiogroup" aria-label={ i18n.T(ctx, "mail.sort.order") }>
+							@radiogroup.RadioGroup(radiogroup.Props{Class: "mail-sort-order grid h-8 grid-cols-2 gap-0.5 rounded-lg border border-border bg-background p-0.5", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "mail.sort.order")}}) {
 								<div class="mail-sort-order-indicator rounded-md border border-border bg-card shadow-sm" aria-hidden="true"></div>
 								@mailSortOrderOption("desc", i18n.T(ctx, "mail.sort.descending"), filters.SortOrder != "asc")
 								@mailSortOrderOption("asc", i18n.T(ctx, "mail.sort.ascending"), filters.SortOrder == "asc")
-							</div>
+							}
 						</div>
 						<button type="submit" class="inline-flex h-8 w-full items-center justify-center rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90">{ i18n.T(ctx, "mail.sort.apply") }</button>
 					</form>
@@ -2774,10 +2774,10 @@ templ ContactsImportDialog(accounts []models.Account) {
 				<p class="text-xs text-muted-foreground" aria-live="polite" data-contacts-import-checking hidden>{ i18n.T(ctx, "contacts.import.checking") }</p>
 				<div class="space-y-3 rounded-lg border border-border bg-muted/40 p-3" data-contacts-import-existing hidden>
 					<p class="text-sm text-foreground" aria-live="polite" data-contacts-import-existing-summary></p>
-					<div class="space-y-2" role="radiogroup" aria-label={ i18n.T(ctx, "contacts.import.existing_label") }>
+					@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-2", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "contacts.import.existing_label")}}) {
 						<label class="flex items-start gap-2.5 text-sm text-foreground">
 							<span class="mt-0.5 flex shrink-0">
-								@radio.Radio(radio.Props{Name: "existing", Value: "skip", Checked: true})
+								@radiogroup.Item(radiogroup.ItemProps{Name: "existing", Value: "skip", Checked: true})
 							</span>
 							<span>
 								<span class="font-medium">{ i18n.T(ctx, "contacts.import.existing_skip") }</span>
@@ -2786,14 +2786,14 @@ templ ContactsImportDialog(accounts []models.Account) {
 						</label>
 						<label class="flex items-start gap-2.5 text-sm text-foreground">
 							<span class="mt-0.5 flex shrink-0">
-								@radio.Radio(radio.Props{Name: "existing", Value: "update"})
+								@radiogroup.Item(radiogroup.ItemProps{Name: "existing", Value: "update"})
 							</span>
 							<span>
 								<span class="font-medium">{ i18n.T(ctx, "contacts.import.existing_update") }</span>
 								<span class="block text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "contacts.import.existing_update_detail") }</span>
 							</span>
 						</label>
-					</div>
+					}
 				</div>
 				// Gofer Sync replicates the contacts to more places; picking them
 				// only makes sense with it on, so the switch shows them.
@@ -2990,20 +2990,20 @@ templ ContactResolverDialog(contacts []models.Contact, newHomes map[string]Conta
 									}
 									<p class="mt-1 text-xs text-amber-800 dark:text-amber-200">{ i18n.T(ctx, "contacts.unresolved.notice_title", "places", places) }</p>
 								</div>
-								<div class="mt-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-x-5" role="radiogroup" aria-label={ contactDisplay(contact) }>
+								@radiogroup.RadioGroup(radiogroup.Props{Class: "mt-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-x-5", Attributes: templ.Attributes{"aria-label": contactDisplay(contact)}}) {
 									<label class="flex items-center gap-2 text-sm text-foreground">
-										@radio.Radio(radio.Props{Name: "resolve-" + contact.ID, Value: "keep"})
+										@radiogroup.Item(radiogroup.ItemProps{Name: "resolve-" + contact.ID, Value: "keep"})
 										<span>{ i18n.T(ctx, "contacts.unresolved.keep") }</span>
 									</label>
 									<label class="flex items-center gap-2 text-sm text-foreground">
-										@radio.Radio(radio.Props{Name: "resolve-" + contact.ID, Value: "delete"})
+										@radiogroup.Item(radiogroup.ItemProps{Name: "resolve-" + contact.ID, Value: "delete"})
 										<span>{ i18n.T(ctx, "contacts.unresolved.delete_everywhere") }</span>
 									</label>
 									<label class="flex items-center gap-2 text-sm text-muted-foreground">
-										@radio.Radio(radio.Props{Name: "resolve-" + contact.ID, Value: "later", Checked: true})
+										@radiogroup.Item(radiogroup.ItemProps{Name: "resolve-" + contact.ID, Value: "later", Checked: true})
 										<span>{ i18n.T(ctx, "contacts.unresolved.later") }</span>
 									</label>
-								</div>
+								}
 								// Its home deleted it: kept, it needs another one. Shown
 								// while Keep is chosen, opening and closing smoothly; its
 								// gap above is padding so it closes with it.
@@ -3887,10 +3887,10 @@ templ ContactEditSyncPanel(contact *models.Contact, profile *models.ContactProfi
 					{ contactProfileSyncLabel(ctx, profile) }
 				</span>
 				@switchcomp.Switch(switchcomp.Props{
-					ID: contactSyncEnabledID(contact),
-					Name: "sync_enabled",
-					Checked: contactProfileSyncEnabled(profile),
-					Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "contacts.sync.enable"), "data-contact-sync-enabled": ""},
+					ID:             contactSyncEnabledID(contact),
+					Name:           "sync_enabled",
+					DefaultChecked: contactProfileSyncEnabled(profile),
+					Attributes:     templ.Attributes{"aria-label": i18n.T(ctx, "contacts.sync.enable"), "data-contact-sync-enabled": ""},
 				})
 			</div>
 		</div>
@@ -3992,10 +3992,10 @@ templ ContactLegacySourcePanel(contact *models.Contact, accounts []models.Accoun
 					{ contactSyncLabel(ctx, contact) }
 				</span>
 				@switchcomp.Switch(switchcomp.Props{
-					ID: contactSyncEnabledID(contact),
-					Name: "sync_enabled",
-					Checked: contact != nil && contact.GoferSyncEnabled,
-					Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "contacts.sync.enable"), "data-contact-sync-enabled": ""},
+					ID:             contactSyncEnabledID(contact),
+					Name:           "sync_enabled",
+					DefaultChecked: contact != nil && contact.GoferSyncEnabled,
+					Attributes:     templ.Attributes{"aria-label": i18n.T(ctx, "contacts.sync.enable"), "data-contact-sync-enabled": ""},
 				})
 			</div>
 		</div>
@@ -4204,10 +4204,10 @@ templ ContactSyncSetupLocation(contactID string, location models.ContactSyncSetu
 					if location.Error != "" {
 						<div class="border-b border-amber-500/15 bg-amber-500/[0.07] px-4 py-2 text-xs text-amber-800 dark:text-amber-200">{ location.Error }</div>
 					}
-					<div class="divide-y divide-ink/10">
+					@radiogroup.RadioGroup(radiogroup.Props{Class: "divide-y divide-ink/10"}) {
 						for index, candidate := range location.Candidates {
 							<label class="grid cursor-pointer gap-3 px-4 py-3 transition-colors hover:bg-ink/[0.025] has-[:checked]:bg-primary/[0.045] sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center">
-								@radio.Radio(radio.Props{Name: "candidate_" + location.AccountID, Value: candidate.Key, Checked: contactSyncSetupCandidateChecked(location.Candidates, index)})
+								@radiogroup.Item(radiogroup.ItemProps{Name: "candidate_" + location.AccountID, Value: candidate.Key, Checked: contactSyncSetupCandidateChecked(location.Candidates, index)})
 								<div class="min-w-0">
 									<div class="truncate text-sm font-semibold text-ink">{ contactReadOnlyValue(ctx, candidate.Name) }</div>
 									<div class="truncate text-xs text-muted-foreground">{ contactReadOnlyValue(ctx, candidate.Email) }</div>
@@ -4224,7 +4224,7 @@ templ ContactSyncSetupLocation(contactID string, location models.ContactSyncSetu
 							</label>
 						}
 						<label class="flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-ink/[0.025] has-[:checked]:bg-primary/[0.045]">
-							@radio.Radio(radio.Props{Name: "candidate_" + location.AccountID, Value: "none", Checked: !contactSyncSetupHasRecommendedCandidate(location.Candidates)})
+							@radiogroup.Item(radiogroup.ItemProps{Name: "candidate_" + location.AccountID, Value: "none", Checked: !contactSyncSetupHasRecommendedCandidate(location.Candidates)})
 							<div class="min-w-0">
 								if len(location.Candidates) == 0 {
 									<div class="text-sm font-semibold text-ink/70">{ i18n.T(ctx, "contacts.setup.create_new") }</div>
@@ -4234,7 +4234,7 @@ templ ContactSyncSetupLocation(contactID string, location models.ContactSyncSetu
 								}
 							</div>
 						</label>
-					</div>
+					}
 	</div>
 }
 
@@ -4257,12 +4257,12 @@ templ ContactSyncSetupResolve(setup models.ContactSyncSetup) {
 								<div class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ contactSyncSetupChoosePrimary(ctx, kind) }</div>
 								<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{ contactSyncSetupConflictHelp(ctx, kind) }</p>
 							</div>
-							<div class="divide-y divide-ink/10">
+							@radiogroup.RadioGroup(radiogroup.Props{Class: "divide-y divide-ink/10"}) {
 								for index, group := range groups {
 									{{ inputID := fmt.Sprintf("contact-sync-primary-%s-%d", kind, index) }}
 									{{ locationLabels := contactSyncSetupLocationLabels(ctx, group.Sources, setup.Locations) }}
 									<div class="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 px-4 py-3 transition-colors hover:bg-ink/[0.025] has-[:checked]:bg-primary/[0.045]">
-										@radio.Radio(radio.Props{ID: inputID, Name: "preferred_" + kind, Value: group.Field.ID, Checked: contactResolverValueGroupChecked(groups, index), Class: "mt-0.5"})
+										@radiogroup.Item(radiogroup.ItemProps{ID: inputID, Name: "preferred_" + kind, Value: group.Field.ID, Checked: contactResolverValueGroupChecked(groups, index), Class: "mt-0.5"})
 										<div class="min-w-0">
 											<label for={ inputID } class="block cursor-pointer break-all text-sm font-semibold leading-relaxed text-ink">{ group.Field.Value }</label>
 											<div class="mt-1.5 flex flex-wrap items-center gap-2">
@@ -4276,7 +4276,7 @@ templ ContactSyncSetupResolve(setup models.ContactSyncSetup) {
 										</div>
 									</div>
 								}
-							</div>
+							}
 						</div>
 					}
 				</div>

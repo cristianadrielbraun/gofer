@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
+	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/collapsible"
 	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
@@ -26,9 +26,9 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
-	"github.com/cristianadrielbraun/gofer/components/legacy/radio"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tabs"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 )
@@ -90,7 +90,7 @@ templ SettingsSectionHeader(section string) {
 // settingsSwitchBox holds a switch with a short label beside it. It looks
 // active while the switch is on and fades while it is off.
 templ settingsSwitchBox(label string) {
-	<div class="flex items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2 text-foreground shadow-xs transition-colors has-[input[role=switch]:not(:checked)]:border-border/60 has-[input[role=switch]:not(:checked)]:bg-background/40 has-[input[role=switch]:not(:checked)]:text-muted-foreground has-[input[role=switch]:not(:checked)]:shadow-none">
+	<div class="flex items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2 text-foreground shadow-xs transition-colors has-[[data-slot=switch][data-unchecked]]:border-border/60 has-[[data-slot=switch][data-unchecked]]:bg-background/40 has-[[data-slot=switch][data-unchecked]]:text-muted-foreground has-[[data-slot=switch][data-unchecked]]:shadow-none">
 		<span class="text-xs font-medium">{ label }</span>
 		{ children... }
 	</div>
@@ -171,10 +171,10 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 				<div class="w-full sm:w-44 shrink-0 space-y-3" data-compose-autosave-controls>
 					@settingsSwitchBox(i18n.T(ctx, "settings.compose.autosave.enable")) {
 						@switchcomp.Switch(switchcomp.Props{
-							ID:      "compose-autosave-enabled",
-							Name:    "compose_autosave_enabled",
-							Checked: uiSettingGet(uiSettings, "compose_autosave_enabled", "true") != "false",
-							Attributes: templ.Attributes{"aria-labelledby": "compose-autosave-enabled-label", "data-compose-autosave-setting": "enabled"},
+							ID:             "compose-autosave-enabled",
+							Name:           "compose_autosave_enabled",
+							DefaultChecked: uiSettingGet(uiSettings, "compose_autosave_enabled", "true") != "false",
+							Attributes:     templ.Attributes{"aria-labelledby": "compose-autosave-enabled-label", "data-compose-autosave-setting": "enabled"},
 						})
 					}
 					<div data-compose-autosave-dependent>
@@ -276,10 +276,10 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 				<div class="w-full sm:w-44 shrink-0">
 					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
 						@switchcomp.Switch(switchcomp.Props{
-							ID:         "mail-card-actions-on-hover",
-							Name:       "mail_card_actions_on_hover",
-							Checked:    uiSettingGet(uiSettings, "mail_card_actions_on_hover", "true") != "false",
-							Attributes: templ.Attributes{"aria-labelledby": "mail-card-actions-on-hover-label", "data-ui-setting-switch": "mail_card_actions_on_hover"},
+							ID:             "mail-card-actions-on-hover",
+							Name:           "mail_card_actions_on_hover",
+							DefaultChecked: uiSettingGet(uiSettings, "mail_card_actions_on_hover", "true") != "false",
+							Attributes:     templ.Attributes{"aria-labelledby": "mail-card-actions-on-hover-label", "data-ui-setting-switch": "mail_card_actions_on_hover"},
 						})
 					}
 				</div>
@@ -315,10 +315,10 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 				<div class="w-full sm:w-44 shrink-0">
 					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
 						@switchcomp.Switch(switchcomp.Props{
-							ID:       "group-conversations",
-							Name:     "group_conversations",
-							Checked:  GroupConversations(uiSettings),
-							Disabled: PreferenceLocked(ctx, "group_conversations"),
+							ID:             "group-conversations",
+							Name:           "group_conversations",
+							DefaultChecked: GroupConversations(uiSettings),
+							Disabled:       PreferenceLocked(ctx, "group_conversations"),
 							Attributes: preferenceControlAttributes(ctx, "group_conversations", "group-conversations-locked",
 								templ.Attributes{"aria-labelledby": "group-conversations-label", "data-group-conversations-setting": ""}),
 						})
@@ -352,10 +352,10 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 				<div class="w-full sm:w-44 shrink-0">
 					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
 						@switchcomp.Switch(switchcomp.Props{
-							ID:      "subject-threading",
-							Name:    "subject_threading",
-							Checked: SubjectThreadingEnabled(uiSettings),
-							Attributes: templ.Attributes{"aria-labelledby": "subject-threading-label", "data-subject-threading-setting": ""},
+							ID:             "subject-threading",
+							Name:           "subject_threading",
+							DefaultChecked: SubjectThreadingEnabled(uiSettings),
+							Attributes:     templ.Attributes{"aria-labelledby": "subject-threading-label", "data-subject-threading-setting": ""},
 						})
 					}
 				</div>
@@ -378,11 +378,11 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 				<div class="w-full sm:w-44 shrink-0">
 					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
 						@switchcomp.Switch(switchcomp.Props{
-							ID:         "subject-threading-late-replies",
-							Name:       "subject_threading_late_replies",
-							Checked:    SubjectThreadingLateReplies(uiSettings),
-							Disabled:   !SubjectThreadingEnabled(uiSettings),
-							Attributes: templ.Attributes{"aria-labelledby": "subject-threading-late-replies-label", "data-subject-threading-late-replies-setting": ""},
+							ID:             "subject-threading-late-replies",
+							Name:           "subject_threading_late_replies",
+							DefaultChecked: SubjectThreadingLateReplies(uiSettings),
+							Disabled:       !SubjectThreadingEnabled(uiSettings),
+							Attributes:     templ.Attributes{"aria-labelledby": "subject-threading-late-replies-label", "data-subject-threading-late-replies-setting": ""},
 						})
 					}
 				</div>
@@ -432,11 +432,11 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 				<div class="w-full sm:w-44 shrink-0">
 					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
 						@switchcomp.Switch(switchcomp.Props{
-							ID:      "translation-button-enabled",
-							Name:    "translation_button_enabled",
-							Checked:  translationOn,
-							Disabled: translationOff,
-							Attributes: translationSwitchAttributes(translationOff),
+							ID:             "translation-button-enabled",
+							Name:           "translation_button_enabled",
+							DefaultChecked: translationOn,
+							Disabled:       translationOff,
+							Attributes:     translationSwitchAttributes(translationOff),
 						})
 					}
 				</div>
@@ -550,113 +550,115 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 						@preferenceLockedNote("theme", "theme-mode-locked")
 					</div>
 				</div>
-				<div class="grid grid-cols-2 sm:grid-cols-3 gap-4 max-w-2xl" data-theme-picker>
-					<div class="group/theme relative flex" data-theme-card="classic">
-					<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-						@radio.Radio(radio.Props{Name: "theme_style", Value: "classic", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "classic", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
-						<div data-theme="classic" data-theme-preview class={ "overflow-hidden h-36 mb-2 flex", templ.KV("dark", uiSettingGet(uiSettings, "theme", "dark") == "dark") } style="background:var(--background); border-radius:12px">
-							<div class="w-1/4 p-2 flex flex-col gap-1.5" style="background:var(--sidebar)">
-								<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.5; border-radius:10px"></div>
-								<div style="height:3px; width:90%; background:var(--sidebar-foreground); opacity:0.3; border-radius:10px"></div>
-								<div style="height:3px; width:50%; background:var(--primary); opacity:0.7; border-radius:10px"></div>
-								<div style="height:3px; width:80%; background:var(--sidebar-foreground); opacity:0.3; border-radius:10px"></div>
-								<div style="height:3px; width:60%; background:var(--sidebar-foreground); opacity:0.3; border-radius:10px"></div>
-							</div>
-							<div class="flex-1 p-2 flex flex-col gap-1.5" style="background:var(--background)">
-								<div style="height:3px; width:60%; background:var(--foreground); opacity:0.3; border-radius:10px; margin-bottom:2px"></div>
-								<div class="flex-1 p-2 flex flex-col" style="background:var(--card); border:1px solid var(--border); border-radius:12px">
-									<div style="height:2px; width:75%; background:var(--foreground); opacity:0.4; border-radius:10px; margin-bottom:3px"></div>
-									<div style="height:2px; width:50%; background:var(--muted-foreground); opacity:0.3; border-radius:10px; margin-bottom:3px"></div>
-									<div style="height:2px; width:85%; background:var(--foreground); opacity:0.2; border-radius:10px; margin-bottom:3px"></div>
-									<div style="height:2px; width:60%; background:var(--foreground); opacity:0.15; border-radius:10px; margin-bottom:3px"></div>
-									<div style="height:2px; width:90%; background:var(--foreground); opacity:0.1; border-radius:10px; margin-bottom:3px"></div>
-									<div style="height:2px; width:40%; background:var(--foreground); opacity:0.15; border-radius:10px; margin-bottom:3px"></div>
-									<div style="height:2px; width:70%; background:var(--foreground); opacity:0.1; border-radius:10px; margin-bottom:3px"></div>
-									<div style="flex:1; width:100%; background:var(--secondary); border-radius:6px; margin-bottom:3px"></div>
-									<div style="display:inline-flex; gap:4px; margin-top:auto">
-										<div style="height:10px; width:28px; background:var(--primary); border-radius:8px"></div>
-										<div style="height:10px; width:28px; background:var(--card); border:1px solid var(--border); border-radius:8px"></div>
+				@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-6"}) {
+					<div class="grid grid-cols-2 sm:grid-cols-3 gap-4 max-w-2xl" data-theme-picker>
+						<div class="group/theme relative flex" data-theme-card="classic">
+						<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
+							@radiogroup.Item(radiogroup.ItemProps{Name: "theme_style", Value: "classic", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "classic", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
+							<div data-theme="classic" data-theme-preview class={ "overflow-hidden h-36 mb-2 flex", templ.KV("dark", uiSettingGet(uiSettings, "theme", "dark") == "dark") } style="background:var(--background); border-radius:12px">
+								<div class="w-1/4 p-2 flex flex-col gap-1.5" style="background:var(--sidebar)">
+									<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.5; border-radius:10px"></div>
+									<div style="height:3px; width:90%; background:var(--sidebar-foreground); opacity:0.3; border-radius:10px"></div>
+									<div style="height:3px; width:50%; background:var(--primary); opacity:0.7; border-radius:10px"></div>
+									<div style="height:3px; width:80%; background:var(--sidebar-foreground); opacity:0.3; border-radius:10px"></div>
+									<div style="height:3px; width:60%; background:var(--sidebar-foreground); opacity:0.3; border-radius:10px"></div>
+								</div>
+								<div class="flex-1 p-2 flex flex-col gap-1.5" style="background:var(--background)">
+									<div style="height:3px; width:60%; background:var(--foreground); opacity:0.3; border-radius:10px; margin-bottom:2px"></div>
+									<div class="flex-1 p-2 flex flex-col" style="background:var(--card); border:1px solid var(--border); border-radius:12px">
+										<div style="height:2px; width:75%; background:var(--foreground); opacity:0.4; border-radius:10px; margin-bottom:3px"></div>
+										<div style="height:2px; width:50%; background:var(--muted-foreground); opacity:0.3; border-radius:10px; margin-bottom:3px"></div>
+										<div style="height:2px; width:85%; background:var(--foreground); opacity:0.2; border-radius:10px; margin-bottom:3px"></div>
+										<div style="height:2px; width:60%; background:var(--foreground); opacity:0.15; border-radius:10px; margin-bottom:3px"></div>
+										<div style="height:2px; width:90%; background:var(--foreground); opacity:0.1; border-radius:10px; margin-bottom:3px"></div>
+										<div style="height:2px; width:40%; background:var(--foreground); opacity:0.15; border-radius:10px; margin-bottom:3px"></div>
+										<div style="height:2px; width:70%; background:var(--foreground); opacity:0.1; border-radius:10px; margin-bottom:3px"></div>
+										<div style="flex:1; width:100%; background:var(--secondary); border-radius:6px; margin-bottom:3px"></div>
+										<div style="display:inline-flex; gap:4px; margin-top:auto">
+											<div style="height:10px; width:28px; background:var(--primary); border-radius:8px"></div>
+											<div style="height:10px; width:28px; background:var(--card); border:1px solid var(--border); border-radius:8px"></div>
+										</div>
 									</div>
 								</div>
 							</div>
+							<span class="text-sm font-medium text-foreground leading-tight">{ i18n.T(ctx, "settings.appearance.classic") }</span>
+							<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.appearance.classic_description") }</span>
+						</label>
+						@ThemeColorsCardActions(uiSettings, "classic")
 						</div>
-						<span class="text-sm font-medium text-foreground leading-tight">{ i18n.T(ctx, "settings.appearance.classic") }</span>
-						<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.appearance.classic_description") }</span>
-					</label>
-					@ThemeColorsCardActions(uiSettings, "classic")
-					</div>
 
-					<div class="group/theme relative flex" data-theme-card="minimal">
-					<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-						@radio.Radio(radio.Props{Name: "theme_style", Value: "minimal", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "minimal", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
-						<div data-theme="minimal" data-theme-preview class={ "overflow-hidden h-36 mb-2 flex", templ.KV("dark", uiSettingGet(uiSettings, "theme", "dark") == "dark") } style="background:var(--background); border-radius:0">
-							<div class="w-1/4 p-2 flex flex-col gap-1.5" style="background:var(--sidebar); border-right:1px solid var(--sidebar-border)">
-								<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.4; border-radius:0"></div>
-								<div style="height:3px; width:90%; background:var(--sidebar-foreground); opacity:0.25; border-radius:0"></div>
-								<div style="height:3px; width:50%; background:var(--primary); opacity:0.7; border-radius:0"></div>
-								<div style="height:3px; width:80%; background:var(--sidebar-foreground); opacity:0.25; border-radius:0"></div>
-								<div style="height:3px; width:60%; background:var(--sidebar-foreground); opacity:0.25; border-radius:0"></div>
-							</div>
-							<div class="flex-1 p-2 flex flex-col gap-1.5" style="background:var(--background)">
-								<div style="height:3px; width:60%; background:var(--foreground); opacity:0.2; border-radius:0; margin-bottom:2px"></div>
-								<div class="flex-1 p-2 flex flex-col" style="background:var(--card); border:1px solid var(--border); border-radius:0">
-									<div style="height:2px; width:75%; background:var(--foreground); opacity:0.3; border-radius:0; margin-bottom:3px"></div>
-									<div style="height:2px; width:50%; background:var(--muted-foreground); opacity:0.2; border-radius:0; margin-bottom:3px"></div>
-									<div style="height:2px; width:85%; background:var(--foreground); opacity:0.12; border-radius:0; margin-bottom:3px"></div>
-									<div style="height:2px; width:60%; background:var(--foreground); opacity:0.08; border-radius:0; margin-bottom:3px"></div>
-									<div style="height:2px; width:90%; background:var(--foreground); opacity:0.05; border-radius:0; margin-bottom:3px"></div>
-									<div style="height:2px; width:40%; background:var(--foreground); opacity:0.08; border-radius:0; margin-bottom:3px"></div>
-									<div style="height:2px; width:70%; background:var(--foreground); opacity:0.05; border-radius:0; margin-bottom:3px"></div>
-									<div style="flex:1; width:100%; background:var(--secondary); border-radius:0; margin-bottom:3px"></div>
-									<div style="display:inline-flex; gap:4px; margin-top:auto">
-										<div style="height:10px; width:28px; background:var(--primary); border-radius:0"></div>
-										<div style="height:10px; width:28px; background:var(--card); border:1px solid var(--border); border-radius:0"></div>
+						<div class="group/theme relative flex" data-theme-card="minimal">
+						<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
+							@radiogroup.Item(radiogroup.ItemProps{Name: "theme_style", Value: "minimal", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "minimal", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
+							<div data-theme="minimal" data-theme-preview class={ "overflow-hidden h-36 mb-2 flex", templ.KV("dark", uiSettingGet(uiSettings, "theme", "dark") == "dark") } style="background:var(--background); border-radius:0">
+								<div class="w-1/4 p-2 flex flex-col gap-1.5" style="background:var(--sidebar); border-right:1px solid var(--sidebar-border)">
+									<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.4; border-radius:0"></div>
+									<div style="height:3px; width:90%; background:var(--sidebar-foreground); opacity:0.25; border-radius:0"></div>
+									<div style="height:3px; width:50%; background:var(--primary); opacity:0.7; border-radius:0"></div>
+									<div style="height:3px; width:80%; background:var(--sidebar-foreground); opacity:0.25; border-radius:0"></div>
+									<div style="height:3px; width:60%; background:var(--sidebar-foreground); opacity:0.25; border-radius:0"></div>
+								</div>
+								<div class="flex-1 p-2 flex flex-col gap-1.5" style="background:var(--background)">
+									<div style="height:3px; width:60%; background:var(--foreground); opacity:0.2; border-radius:0; margin-bottom:2px"></div>
+									<div class="flex-1 p-2 flex flex-col" style="background:var(--card); border:1px solid var(--border); border-radius:0">
+										<div style="height:2px; width:75%; background:var(--foreground); opacity:0.3; border-radius:0; margin-bottom:3px"></div>
+										<div style="height:2px; width:50%; background:var(--muted-foreground); opacity:0.2; border-radius:0; margin-bottom:3px"></div>
+										<div style="height:2px; width:85%; background:var(--foreground); opacity:0.12; border-radius:0; margin-bottom:3px"></div>
+										<div style="height:2px; width:60%; background:var(--foreground); opacity:0.08; border-radius:0; margin-bottom:3px"></div>
+										<div style="height:2px; width:90%; background:var(--foreground); opacity:0.05; border-radius:0; margin-bottom:3px"></div>
+										<div style="height:2px; width:40%; background:var(--foreground); opacity:0.08; border-radius:0; margin-bottom:3px"></div>
+										<div style="height:2px; width:70%; background:var(--foreground); opacity:0.05; border-radius:0; margin-bottom:3px"></div>
+										<div style="flex:1; width:100%; background:var(--secondary); border-radius:0; margin-bottom:3px"></div>
+										<div style="display:inline-flex; gap:4px; margin-top:auto">
+											<div style="height:10px; width:28px; background:var(--primary); border-radius:0"></div>
+											<div style="height:10px; width:28px; background:var(--card); border:1px solid var(--border); border-radius:0"></div>
+										</div>
 									</div>
 								</div>
 							</div>
+							<span class="text-sm font-medium text-foreground leading-tight">{ i18n.T(ctx, "settings.appearance.minimal") }</span>
+							<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.appearance.minimal_description") }</span>
+						</label>
+						@ThemeColorsCardActions(uiSettings, "minimal")
 						</div>
-						<span class="text-sm font-medium text-foreground leading-tight">{ i18n.T(ctx, "settings.appearance.minimal") }</span>
-						<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.appearance.minimal_description") }</span>
-					</label>
-					@ThemeColorsCardActions(uiSettings, "minimal")
-					</div>
 
-					<label class="relative flex flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-						@radio.Radio(radio.Props{Name: "theme_style", Value: "express", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "express", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
-						<div data-theme="express" data-theme-preview class="overflow-hidden h-36 mb-2 flex flex-col" style="background:var(--xp-face); border-radius:0; box-shadow:var(--xp-bevel-out); padding:3px">
-							<div style="height:8px; background:var(--xp-title); margin-bottom:3px"></div>
-							<div class="flex gap-1 px-1 mb-1">
-								<div style="height:9px; width:16px; background:var(--xp-face); box-shadow:var(--xp-bevel-out)"></div>
-								<div style="height:9px; width:16px; background:var(--xp-face); box-shadow:var(--xp-bevel-out)"></div>
-								<div style="height:9px; width:16px; background:var(--xp-face); box-shadow:var(--xp-bevel-out)"></div>
-							</div>
-							<div class="flex flex-1 gap-1 min-h-0">
-								<div class="w-1/4 p-1.5 flex flex-col gap-1.5" style="background:var(--sidebar); box-shadow:var(--xp-bevel-in)">
-									<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.5"></div>
-									<div style="height:5px; width:90%; background:var(--xp-select)"></div>
-									<div style="height:3px; width:60%; background:var(--sidebar-foreground); opacity:0.5"></div>
-									<div style="height:3px; width:80%; background:var(--sidebar-foreground); opacity:0.5"></div>
+						<label class="relative flex flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
+							@radiogroup.Item(radiogroup.ItemProps{Name: "theme_style", Value: "express", Checked: uiSettingGet(uiSettings, "theme_style", "classic") == "express", Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{})})
+							<div data-theme="express" data-theme-preview class="overflow-hidden h-36 mb-2 flex flex-col" style="background:var(--xp-face); border-radius:0; box-shadow:var(--xp-bevel-out); padding:3px">
+								<div style="height:8px; background:var(--xp-title); margin-bottom:3px"></div>
+								<div class="flex gap-1 px-1 mb-1">
+									<div style="height:9px; width:16px; background:var(--xp-face); box-shadow:var(--xp-bevel-out)"></div>
+									<div style="height:9px; width:16px; background:var(--xp-face); box-shadow:var(--xp-bevel-out)"></div>
+									<div style="height:9px; width:16px; background:var(--xp-face); box-shadow:var(--xp-bevel-out)"></div>
 								</div>
-								<div class="flex-1 flex flex-col gap-1 min-w-0">
-									<div class="p-1.5 flex flex-col gap-1" style="background:var(--card); box-shadow:var(--xp-bevel-in); height:45%">
-										<div style="height:2px; width:80%; background:var(--foreground); opacity:0.5"></div>
-										<div style="height:5px; width:100%; background:var(--xp-select)"></div>
-										<div style="height:2px; width:70%; background:var(--foreground); opacity:0.5"></div>
-										<div style="height:2px; width:85%; background:var(--foreground); opacity:0.5"></div>
+								<div class="flex flex-1 gap-1 min-h-0">
+									<div class="w-1/4 p-1.5 flex flex-col gap-1.5" style="background:var(--sidebar); box-shadow:var(--xp-bevel-in)">
+										<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.5"></div>
+										<div style="height:5px; width:90%; background:var(--xp-select)"></div>
+										<div style="height:3px; width:60%; background:var(--sidebar-foreground); opacity:0.5"></div>
+										<div style="height:3px; width:80%; background:var(--sidebar-foreground); opacity:0.5"></div>
 									</div>
-									<div class="flex-1 p-1.5 flex flex-col gap-1" style="background:var(--paper); box-shadow:var(--xp-bevel-in)">
-										<div style="height:2px; width:60%; background:var(--foreground); opacity:0.4"></div>
-										<div style="height:2px; width:90%; background:var(--foreground); opacity:0.25"></div>
-										<div style="height:2px; width:75%; background:var(--foreground); opacity:0.25"></div>
+									<div class="flex-1 flex flex-col gap-1 min-w-0">
+										<div class="p-1.5 flex flex-col gap-1" style="background:var(--card); box-shadow:var(--xp-bevel-in); height:45%">
+											<div style="height:2px; width:80%; background:var(--foreground); opacity:0.5"></div>
+											<div style="height:5px; width:100%; background:var(--xp-select)"></div>
+											<div style="height:2px; width:70%; background:var(--foreground); opacity:0.5"></div>
+											<div style="height:2px; width:85%; background:var(--foreground); opacity:0.5"></div>
+										</div>
+										<div class="flex-1 p-1.5 flex flex-col gap-1" style="background:var(--paper); box-shadow:var(--xp-bevel-in)">
+											<div style="height:2px; width:60%; background:var(--foreground); opacity:0.4"></div>
+											<div style="height:2px; width:90%; background:var(--foreground); opacity:0.25"></div>
+											<div style="height:2px; width:75%; background:var(--foreground); opacity:0.25"></div>
+										</div>
 									</div>
 								</div>
 							</div>
-						</div>
-						<span class="text-sm font-medium text-foreground leading-tight">{ i18n.T(ctx, "settings.appearance.express") }</span>
-						<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.appearance.express_description") }</span>
-					</label>
-				</div>
-				@customThemesSection(uiSettings)
+							<span class="text-sm font-medium text-foreground leading-tight">{ i18n.T(ctx, "settings.appearance.express") }</span>
+							<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.appearance.express_description") }</span>
+						</label>
+					</div>
+					@customThemesSection(uiSettings)
+				}
 				@ThemeColorsDialog()
 				@ThemeColorsDiscardDialog()
 				@CustomThemeDialog()
@@ -817,11 +819,11 @@ templ settingsSubSwitch(id, setting, title string, checked, disabled bool, rowAt
 			</p>
 		</div>
 		@switchcomp.Switch(switchcomp.Props{
-			ID:         id,
-			Name:       setting,
-			Checked:    checked,
-			Disabled:   disabled,
-			Attributes: templ.Attributes{"aria-labelledby": id + "-label", "data-ui-setting-switch": setting},
+			ID:             id,
+			Name:           setting,
+			DefaultChecked: checked,
+			Disabled:       disabled,
+			Attributes:     templ.Attributes{"aria-labelledby": id + "-label", "data-ui-setting-switch": setting},
 		})
 	</div>
 }
@@ -1061,10 +1063,10 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 					<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.advanced.prefetch_description") }</p>
 				</div>
 				@switchcomp.Switch(switchcomp.Props{
-					ID:      "prefetch-on-hover",
-					Name:    "prefetch_on_hover",
-					Checked: uiSettingGet(uiSettings, "prefetch_on_hover", "true") != "false",
-					Attributes: templ.Attributes{"aria-labelledby": "prefetch-on-hover-label", "data-ui-setting-switch": "prefetch_on_hover"},
+					ID:             "prefetch-on-hover",
+					Name:           "prefetch_on_hover",
+					DefaultChecked: uiSettingGet(uiSettings, "prefetch_on_hover", "true") != "false",
+					Attributes:     templ.Attributes{"aria-labelledby": "prefetch-on-hover-label", "data-ui-setting-switch": "prefetch_on_hover"},
 				})
 			</div>
 			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
@@ -1082,10 +1084,10 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 				<div class="w-full sm:w-44 shrink-0 space-y-3">
 					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enable")) {
 						@switchcomp.Switch(switchcomp.Props{
-							ID:      "desktop-notifications",
-							Name:    "desktop_notifications",
-							Checked: uiSettingGet(uiSettings, "desktop_notifications", "false") == "true",
-							Attributes: templ.Attributes{"aria-labelledby": "desktop-notifications-label", "data-ui-setting-switch": "desktop_notifications", "data-desktop-notifications-switch": ""},
+							ID:             "desktop-notifications",
+							Name:           "desktop_notifications",
+							DefaultChecked: uiSettingGet(uiSettings, "desktop_notifications", "false") == "true",
+							Attributes:     templ.Attributes{"aria-labelledby": "desktop-notifications-label", "data-ui-setting-switch": "desktop_notifications", "data-desktop-notifications-switch": ""},
 						})
 					}
 					<div>
@@ -1243,10 +1245,10 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 						<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.contacts.auto_create_description") }</p>
 					</div>
 					@switchcomp.Switch(switchcomp.Props{
-						ID:      "contacts-auto-create-observed",
-						Name:    "contacts_auto_create_observed",
-						Checked: uiSettingGet(uiSettings, "contacts_auto_create_observed", "true") != "false",
-						Attributes: templ.Attributes{"aria-labelledby": "contacts-auto-create-observed-label", "data-ui-setting-switch": "contacts_auto_create_observed", "data-contact-autocreate-switch": ""},
+						ID:             "contacts-auto-create-observed",
+						Name:           "contacts_auto_create_observed",
+						DefaultChecked: uiSettingGet(uiSettings, "contacts_auto_create_observed", "true") != "false",
+						Attributes:     templ.Attributes{"aria-labelledby": "contacts-auto-create-observed-label", "data-ui-setting-switch": "contacts_auto_create_observed", "data-contact-autocreate-switch": ""},
 					})
 				</div>
 				<fieldset
@@ -1269,10 +1271,10 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 									<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.contacts.senders_description") }</p>
 								</div>
 								@switchcomp.Switch(switchcomp.Props{
-									ID:      "contacts-observed-senders",
-									Name:    "contacts_observed_senders",
-									Checked: uiSettingCSVHas(uiSettings, "contacts_observed_sources", "senders,recipients", "senders"),
-									Attributes: templ.Attributes{"aria-labelledby": "contacts-observed-senders-label", "data-contact-source-switch": "senders"},
+									ID:             "contacts-observed-senders",
+									Name:           "contacts_observed_senders",
+									DefaultChecked: uiSettingCSVHas(uiSettings, "contacts_observed_sources", "senders,recipients", "senders"),
+									Attributes:     templ.Attributes{"aria-labelledby": "contacts-observed-senders-label", "data-contact-source-switch": "senders"},
 								})
 							</div>
 							<div class="flex items-start justify-between gap-6">
@@ -1281,10 +1283,10 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 									<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.contacts.recipients_description") }</p>
 								</div>
 								@switchcomp.Switch(switchcomp.Props{
-									ID:      "contacts-observed-recipients",
-									Name:    "contacts_observed_recipients",
-									Checked: uiSettingCSVHas(uiSettings, "contacts_observed_sources", "senders,recipients", "recipients"),
-									Attributes: templ.Attributes{"aria-labelledby": "contacts-observed-recipients-label", "data-contact-source-switch": "recipients"},
+									ID:             "contacts-observed-recipients",
+									Name:           "contacts_observed_recipients",
+									DefaultChecked: uiSettingCSVHas(uiSettings, "contacts_observed_sources", "senders,recipients", "recipients"),
+									Attributes:     templ.Attributes{"aria-labelledby": "contacts-observed-recipients-label", "data-contact-source-switch": "recipients"},
 								})
 							</div>
 						</div>
@@ -1295,10 +1297,10 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 							<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.contacts.no_recreate_description") }</p>
 						</div>
 						@switchcomp.Switch(switchcomp.Props{
-							ID:      "contacts-prevent-recreate-deleted",
-							Name:    "contacts_prevent_recreate_deleted",
-							Checked: uiSettingGet(uiSettings, "contacts_prevent_recreate_deleted", "true") != "false",
-							Attributes: templ.Attributes{"aria-labelledby": "contacts-prevent-recreate-deleted-label", "data-ui-setting-switch": "contacts_prevent_recreate_deleted"},
+							ID:             "contacts-prevent-recreate-deleted",
+							Name:           "contacts_prevent_recreate_deleted",
+							DefaultChecked: uiSettingGet(uiSettings, "contacts_prevent_recreate_deleted", "true") != "false",
+							Attributes:     templ.Attributes{"aria-labelledby": "contacts-prevent-recreate-deleted-label", "data-ui-setting-switch": "contacts_prevent_recreate_deleted"},
 						})
 					</div>
 					<div class="flex items-start justify-between gap-6 border-t border-border/60 pt-5">
@@ -1725,10 +1727,10 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 						<div class="w-full sm:w-44 shrink-0">
 							@settingsSwitchBox(i18n.T(ctx, "settings.switch.enable")) {
 								@switchcomp.Switch(switchcomp.Props{
-									ID:      "unified-folders-enabled",
-									Name:    "unified_folders_enabled",
-									Checked: uiSettingGet(uiSettings, "unified_folders_enabled", "true") != "false",
-									Attributes: templ.Attributes{"aria-labelledby": "unified-folders-enabled-label", "data-unified-folders-setting": "enabled"},
+									ID:             "unified-folders-enabled",
+									Name:           "unified_folders_enabled",
+									DefaultChecked: uiSettingGet(uiSettings, "unified_folders_enabled", "true") != "false",
+									Attributes:     templ.Attributes{"aria-labelledby": "unified-folders-enabled-label", "data-unified-folders-setting": "enabled"},
 								})
 							}
 						</div>
@@ -1774,10 +1776,10 @@ templ UnifiedFolderSettingRow(folder unifiedFolderOption, accounts []models.Acco
 		@VirtualFolderAppearanceButton(folder.ID, folder.Name)
 		@UnifiedFolderAccountPopover(folder, accounts, uiSettings, masterEnabled)
 		@switchcomp.Switch(switchcomp.Props{
-			ID:       "unified-folder-" + folder.ID,
-			Name:     key,
-			Checked:  enabled,
-			Disabled: !masterEnabled,
+			ID:             "unified-folder-" + folder.ID,
+			Name:           key,
+			DefaultChecked: enabled,
+			Disabled:       !masterEnabled,
 			Attributes: templ.Attributes{
 				"data-unified-folder-switch": folder.ID,
 				"aria-labelledby":            "unified-folder-" + folder.ID + "-label",
@@ -1851,8 +1853,8 @@ templ UnifiedTagSettings(tags []models.Label, uiSettings map[string]string) {
 					}) {
 						@TagAppearanceButton(tag)
 						@switchcomp.Switch(switchcomp.Props{
-							Checked:  !tag.Hidden,
-							Disabled: !masterEnabled,
+							DefaultChecked: !tag.Hidden,
+							Disabled:       !masterEnabled,
 							Attributes: templ.Attributes{
 								"aria-label":                  i18n.T(ctx, "settings.unified.tag_in_sidebar", "name", tag.Name),
 								"data-unified-tag-switch":     "",
@@ -1909,10 +1911,10 @@ templ UnifiedFolderAccountRow(folder unifiedFolderOption, account models.Account
 			</div>
 		</div>
 		@switchcomp.Switch(switchcomp.Props{
-			ID:       "unified-folder-" + folder.ID + "-account-" + account.AccountID,
-			Name:     key,
-			Checked:  enabled,
-			Disabled: !masterEnabled,
+			ID:             "unified-folder-" + folder.ID + "-account-" + account.AccountID,
+			Name:           key,
+			DefaultChecked: enabled,
+			Disabled:       !masterEnabled,
 			Attributes: templ.Attributes{
 				"data-unified-folder-account-switch": folder.ID,
 				"data-unified-folder-account-id":     account.AccountID,
@@ -3074,7 +3076,7 @@ templ customThemesSection(uiSettings map[string]string) {
 templ CustomThemeCard(theme themebuilder.Saved, selected bool, full bool) {
 	<div id={ customThemeCardID(theme.ID) } class="group/theme relative flex" data-theme-card="custom" data-custom-theme-id={ theme.ID }>
 		<label class="relative flex flex-1 flex-col rounded-lg border-2 p-3 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled:not(:checked)]:opacity-50 transition-all duration-200 text-left hover:shadow-md group border-border has-[:checked]:border-primary has-[:checked]:ring-2 has-[:checked]:ring-primary/20">
-			@radio.Radio(radio.Props{Name: "theme_style", Value: "custom", Checked: selected, Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{"data-custom-theme-id": theme.ID})})
+			@radiogroup.Item(radiogroup.ItemProps{Name: "theme_style", Value: "custom", Checked: selected, Class: "absolute right-2.5 bottom-2.5 z-10", Disabled: PreferenceLocked(ctx, "theme_style"), Attributes: preferenceControlAttributes(ctx, "theme_style", "theme-style-locked", templ.Attributes{"data-custom-theme-id": theme.ID})})
 			<div data-theme="custom" data-theme-preview class={ "overflow-hidden h-36 mb-2 flex", customThemeModeClass(theme) } style="background:var(--background); border-radius:var(--radius)">
 				<div class="w-1/4 p-2 flex flex-col gap-1.5" style="background:var(--sidebar); border-right:1px solid var(--sidebar-border)">
 					<div style="height:3px; width:70%; background:var(--sidebar-foreground); opacity:0.5; border-radius:var(--radius)"></div>
@@ -3537,18 +3539,18 @@ templ customThemePreviewReader(email models.Email) {
 templ customThemeBase() {
 	<fieldset class="space-y-2 border-b border-border pb-5" data-custom-theme-choice="mode">
 		<legend class="mb-2 text-sm font-semibold text-foreground">{ i18n.T(ctx, "settings.theme.base") }</legend>
-		<div class="relative grid grid-cols-2 gap-0.5 rounded-lg border border-border bg-background p-0.5">
+		@radiogroup.RadioGroup(radiogroup.Props{Class: "relative grid grid-cols-2 gap-0.5 rounded-lg border border-border bg-background p-0.5"}) {
 			<div class="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-6px)/2)] rounded-[calc(var(--radius)-2px)] border border-border bg-card shadow-[var(--shadow-card)] transition-transform duration-[220ms] ease-in-out" data-custom-theme-base-indicator></div>
 			@customThemeBaseOption("light", i18n.T(ctx, "settings.appearance.mode.light"))
 			@customThemeBaseOption("dark", i18n.T(ctx, "settings.appearance.mode.dark"))
-		</div>
+		}
 		<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.theme.base_hint") }</p>
 	</fieldset>
 }
 
 templ customThemeBaseOption(value string, label string) {
 	<label data-custom-theme-base-option class="relative z-10 inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground transition-colors duration-200 hover:text-foreground has-[:checked]:text-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
-		@radio.Radio(radio.Props{Name: "custom_theme_mode", Value: value, Class: "absolute inset-0 size-full cursor-pointer opacity-0", Attributes: templ.Attributes{"data-custom-theme-field": "mode"}})
+		@radiogroup.Item(radiogroup.ItemProps{Name: "custom_theme_mode", Value: value, Class: "absolute inset-0 size-full cursor-pointer opacity-0", Attributes: templ.Attributes{"data-custom-theme-field": "mode"}})
 		if value == "dark" {
 			@icon.Moon(icon.Props{Class: "size-3.5"})
 		} else {
@@ -3591,14 +3593,14 @@ templ customThemeChoice(legend string, info string, field string, options []cust
 }
 
 templ customThemeRadios(field string, options []customThemeOption) {
-	<div class="flex flex-wrap gap-x-5 gap-y-2">
+	@radiogroup.RadioGroup(radiogroup.Props{Class: "flex flex-wrap gap-x-5 gap-y-2"}) {
 		for _, option := range options {
 			<label class="flex items-center gap-2 text-sm">
-				@radio.Radio(radio.Props{Name: "custom_theme_" + field, Value: option.Value, Attributes: templ.Attributes{"data-custom-theme-field": field}})
+				@radiogroup.Item(radiogroup.ItemProps{Name: "custom_theme_" + field, Value: option.Value, Attributes: templ.Attributes{"data-custom-theme-field": field}})
 				{ option.Label }
 			</label>
 		}
-	</div>
+	}
 }
 
 templ CustomThemeDeleteDialog() {
@@ -4428,9 +4430,9 @@ templ AddAccountDialog() {
 							<hr class="my-4 border-border"/>
 							<label class="flex items-center gap-2 cursor-pointer mb-4">
 								@checkbox.Checkbox(checkbox.Props{
-									ID:         "smtp-same-auth",
-									Checked:    true,
-									Attributes: templ.Attributes{"data-on-change": onAction("toggleSmtpAuth", actionChecked)},
+									ID:             "smtp-same-auth",
+									DefaultChecked: true,
+									Attributes:     templ.Attributes{"data-on-change": onAction("toggleSmtpAuth", actionChecked)},
 								})
 								<span class="text-sm">{ i18n.T(ctx, "settings.wizard.same_login") }</span>
 							</label>
@@ -4712,12 +4714,12 @@ templ AccountWizardSectionSwitch(goFn string, accountID string, service string, 
 			{{ changeAction = "saveWizardEmailService" }}
 		}
 		@switchcomp.Switch(switchcomp.Props{
-			ID:         fmt.Sprintf("account-wizard-%s-%s", accountID, service),
-			Name:       "enabled",
-			Value:      "true",
-			Checked:    enabled,
-			Disabled:   disabled,
-			Attributes: mergeTemplAttrs(attrs, templ.Attributes{"data-wizard-service-switch": service, "data-wizard-service-initial-enabled": strconv.FormatBool(enabled), "data-on-change": onAction(changeAction, actionElement)}),
+			ID:             fmt.Sprintf("account-wizard-%s-%s", accountID, service),
+			Name:           "enabled",
+			Value:          "true",
+			DefaultChecked: enabled,
+			Disabled:       disabled,
+			Attributes:     mergeTemplAttrs(attrs, templ.Attributes{"data-wizard-service-switch": service, "data-wizard-service-initial-enabled": strconv.FormatBool(enabled), "data-on-change": onAction(changeAction, actionElement)}),
 		})
 	</form>
 }
@@ -5168,9 +5170,9 @@ templ EditAccountDialog(data models.EditAccountData) {
 							<hr class="my-4 border-border"/>
 							<label class="flex items-center gap-2 cursor-pointer mb-4">
 								@checkbox.Checkbox(checkbox.Props{
-									ID:         "edit-smtp-same-auth",
-									Checked:    data.SameSmtpAuth,
-									Attributes: templ.Attributes{"data-on-change": onAction("editToggleSmtpAuth", actionChecked)},
+									ID:             "edit-smtp-same-auth",
+									DefaultChecked: data.SameSmtpAuth,
+									Attributes:     templ.Attributes{"data-on-change": onAction("editToggleSmtpAuth", actionChecked)},
 								})
 								<span class="text-sm">{ i18n.T(ctx, "settings.wizard.same_login") }</span>
 							</label>
@@ -5450,10 +5452,10 @@ templ ContactSyncSettings(data models.EditAccountData) {
 					</div>
 					<label class="sm:col-span-2 flex items-center gap-2 cursor-pointer">
 						@checkbox.Checkbox(checkbox.Props{
-							Name:       "use_account_credentials",
-							Value:      "1",
-							Checked:    sameCardDAVAuth,
-							Attributes: templ.Attributes{"data-on-change": onAction("toggleCardDAVAuth", actionElement)},
+							Name:           "use_account_credentials",
+							Value:          "1",
+							DefaultChecked: sameCardDAVAuth,
+							Attributes:     templ.Attributes{"data-on-change": onAction("toggleCardDAVAuth", actionElement)},
 						})
 						<span class="text-sm">{ i18n.T(ctx, "settings.contact_sync.same_credentials") }</span>
 					</label>
@@ -5473,11 +5475,11 @@ templ ContactSyncSettings(data models.EditAccountData) {
 						<div class="sm:col-span-2 rounded-lg border border-border bg-background/45 p-3" data-carddav-addressbook-section>
 							<div class="text-xs font-semibold text-foreground">{ i18n.T(ctx, "settings.contact_sync.selected_books") }</div>
 							<p class="mt-1 text-[11px] leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.contact_sync.selected_books_hint") }</p>
-							<div class="mt-3 space-y-2">
+							@radiogroup.RadioGroup(radiogroup.Props{Class: "mt-3 space-y-2"}) {
 								for i, book := range data.ContactSync.AddressBooks {
 									<label class="flex w-full items-start gap-3 rounded-md border border-primary bg-primary/10 px-3 py-2 text-xs">
 										<span class="mt-0.5 inline-flex">
-											@checkbox.Checkbox(checkbox.Props{Name: "addressbook_url", Value: book.URL, Checked: true})
+											@checkbox.Checkbox(checkbox.Props{Name: "addressbook_url", Value: book.URL, DefaultChecked: true})
 										</span>
 										<input type="hidden" name="addressbook_id" value={ book.ID }/>
 										<input type="hidden" name="addressbook_name" value={ book.Name }/>
@@ -5488,9 +5490,9 @@ templ ContactSyncSettings(data models.EditAccountData) {
 											}
 											<label class="mt-2 inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
 												if book.Default || (!contactSyncHasDefaultBook(data.ContactSync.AddressBooks) && i == 0) {
-													@radio.Radio(radio.Props{Name: "default_addressbook_url", Value: book.URL, Checked: true})
+													@radiogroup.Item(radiogroup.ItemProps{Name: "default_addressbook_url", Value: book.URL, Checked: true})
 												} else {
-													@radio.Radio(radio.Props{Name: "default_addressbook_url", Value: book.URL})
+													@radiogroup.Item(radiogroup.ItemProps{Name: "default_addressbook_url", Value: book.URL})
 												}
 												{ i18n.T(ctx, "settings.contact_sync.default_book") }
 											</label>
@@ -5500,7 +5502,7 @@ templ ContactSyncSettings(data models.EditAccountData) {
 										}
 									</label>
 								}
-							</div>
+							}
 							if contactSyncCanCreate(data) {
 								@CardDAVCreateAddressBook(data.AccountID, fmt.Sprintf("account-contact-sync-fields-%s", data.AccountID), fmt.Sprintf("account-contact-sync-status-%s", data.AccountID), false)
 							}
@@ -5606,16 +5608,16 @@ templ JMAPContactProtocolChoice(accountID string, fieldsID string, statusID stri
 	<input type="hidden" name="provider" value={ contactProtocol(useJMAP) } data-contact-protocol-field/>
 	<div class="sm:col-span-2 space-y-2">
 		<label class="text-xs font-medium text-muted-foreground block">{ i18n.T(ctx, "settings.contact_sync.over") }</label>
-		<div class="flex flex-wrap gap-4">
+		@radiogroup.RadioGroup(radiogroup.Props{Class: "flex flex-wrap gap-4"}) {
 			<label class="inline-flex items-center gap-2 text-sm cursor-pointer">
-				@radio.Radio(radio.Props{Name: "contact_protocol", Value: providers.ProviderJMAP, Checked: useJMAP, Attributes: templ.Attributes{"data-on-change": onAction("chooseContactProtocol", actionElement)}})
+				@radiogroup.Item(radiogroup.ItemProps{Name: "contact_protocol", Value: providers.ProviderJMAP, Checked: useJMAP, Attributes: templ.Attributes{"data-on-change": onAction("chooseContactProtocol", actionElement)}})
 				JMAP
 			</label>
 			<label class="inline-flex items-center gap-2 text-sm cursor-pointer">
-				@radio.Radio(radio.Props{Name: "contact_protocol", Value: providers.ProviderCardDAV, Checked: !useJMAP, Attributes: templ.Attributes{"data-on-change": onAction("chooseContactProtocol", actionElement)}})
+				@radiogroup.Item(radiogroup.ItemProps{Name: "contact_protocol", Value: providers.ProviderCardDAV, Checked: !useJMAP, Attributes: templ.Attributes{"data-on-change": onAction("chooseContactProtocol", actionElement)}})
 				CardDAV
 			</label>
-		</div>
+		}
 	</div>
 	<div class={ "sm:col-span-2 space-y-3", templ.KV("hidden", !useJMAP) } data-contact-protocol="jmap">
 		<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.contact_sync.jmap_note") }</p>
@@ -5658,16 +5660,16 @@ templ JMAPCalendarProtocolChoice(useJMAP bool) {
 	<input type="hidden" name="calendar_protocol" value={ calendarProtocol(useJMAP) } data-calendar-protocol-field/>
 	<div class="sm:col-span-2 space-y-2">
 		<label class="text-xs font-medium text-muted-foreground block">{ i18n.T(ctx, "settings.calendar_sync.over") }</label>
-		<div class="flex flex-wrap gap-4">
+		@radiogroup.RadioGroup(radiogroup.Props{Class: "flex flex-wrap gap-4"}) {
 			<label class="inline-flex items-center gap-2 text-sm cursor-pointer">
-				@radio.Radio(radio.Props{Name: "calendar_protocol_choice", Value: providers.ProviderJMAP, Checked: useJMAP, Attributes: templ.Attributes{"data-on-change": onAction("chooseCalendarProtocol", actionElement)}})
+				@radiogroup.Item(radiogroup.ItemProps{Name: "calendar_protocol_choice", Value: providers.ProviderJMAP, Checked: useJMAP, Attributes: templ.Attributes{"data-on-change": onAction("chooseCalendarProtocol", actionElement)}})
 				JMAP
 			</label>
 			<label class="inline-flex items-center gap-2 text-sm cursor-pointer">
-				@radio.Radio(radio.Props{Name: "calendar_protocol_choice", Value: "caldav", Checked: !useJMAP, Attributes: templ.Attributes{"data-on-change": onAction("chooseCalendarProtocol", actionElement)}})
+				@radiogroup.Item(radiogroup.ItemProps{Name: "calendar_protocol_choice", Value: "caldav", Checked: !useJMAP, Attributes: templ.Attributes{"data-on-change": onAction("chooseCalendarProtocol", actionElement)}})
 				CalDAV
 			</label>
-		</div>
+		}
 	</div>
 	<p class={ "sm:col-span-2 text-xs leading-relaxed text-muted-foreground", templ.KV("hidden", !useJMAP) } data-calendar-protocol="jmap">{ i18n.T(ctx, "settings.calendar_sync.jmap_note") }</p>
 }
@@ -5802,10 +5804,10 @@ templ CalendarSyncSettingsPanel(data models.EditAccountData, message string, isE
 					</div>
 					<label class="sm:col-span-2 flex cursor-pointer items-center gap-2">
 						@checkbox.Checkbox(checkbox.Props{
-							Name:       "use_account_credentials",
-							Value:      "1",
-							Checked:    data.CalendarSync.CalDAVUseAccountCredentials,
-							Attributes: templ.Attributes{"data-on-change": onAction("toggleCalendarAuth", actionElement)},
+							Name:           "use_account_credentials",
+							Value:          "1",
+							DefaultChecked: data.CalendarSync.CalDAVUseAccountCredentials,
+							Attributes:     templ.Attributes{"data-on-change": onAction("toggleCalendarAuth", actionElement)},
 						})
 						<span class="text-sm">{ i18n.T(ctx, "settings.contact_sync.same_credentials") }</span>
 					</label>
@@ -5872,10 +5874,10 @@ templ CalendarSyncSettingsPanel(data models.EditAccountData, message string, isE
 							<label class="flex w-full cursor-pointer items-start gap-3 rounded-md border border-border bg-background/35 px-3 py-2 text-xs transition-colors hover:bg-accent/50 has-[:checked]:border-primary/40 has-[:checked]:bg-primary/[0.06]">
 								<span class="mt-0.5 inline-flex shrink-0">
 									@checkbox.Checkbox(checkbox.Props{
-										ID:      fmt.Sprintf("calendar-source-%s", source.ID),
-										Name:    "source_id",
-										Value:   source.ID,
-										Checked: source.IsSelected,
+										ID:             fmt.Sprintf("calendar-source-%s", source.ID),
+										Name:           "source_id",
+										Value:          source.ID,
+										DefaultChecked: source.IsSelected,
 										Attributes: templ.Attributes{
 											"data-calendar-source-checkbox": "",
 										},
@@ -6180,10 +6182,10 @@ templ AddAccountPostCreateStep(data models.EditAccountData) {
 						</div>
 						<label class="flex items-center gap-2 cursor-pointer sm:col-span-2">
 							@checkbox.Checkbox(checkbox.Props{
-								Name:       "use_account_credentials",
-								Value:      "1",
-								Checked:    true,
-								Attributes: templ.Attributes{"data-on-change": onAction("toggleCardDAVAuth", actionElement)},
+								Name:           "use_account_credentials",
+								Value:          "1",
+								DefaultChecked: true,
+								Attributes:     templ.Attributes{"data-on-change": onAction("toggleCardDAVAuth", actionElement)},
 							})
 							<span class="text-sm">{ i18n.T(ctx, "settings.contact_sync.same_credentials") }</span>
 						</label>
@@ -6335,55 +6337,57 @@ templ OutlookPushControl(account models.AccountSyncStatus, interval int) {
 	{{ usesPush := push.Enabled && push.Available }}
 	<fieldset id={ id } class="min-w-0 space-y-1" data-outlook-push={ push.AccountID }>
 		<legend class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "settings.outlook_push.legend") }</legend>
-		<div class="outlook-push-option">
-			<div class="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1" data-outlook-push-choice data-sync-autosave-ignore>
-				@radio.Radio(radio.Props{
-					ID:         id + "-notifications",
-					Name:       id,
-					Value:      "true",
-					Checked:    usesPush,
-					Disabled:   !push.Available,
-					Class:      "shrink-0",
-					Attributes: outlookPushChoiceAttributes(push.AccountID, true),
-				})
-				<label for={ id + "-notifications" } class={ "text-sm font-medium", templ.KV("cursor-not-allowed opacity-60", !push.Available) }>{ i18n.T(ctx, "settings.outlook_push.webhooks") }</label>
-				@outlookPushInfo(id+"-notifications-info", i18n.T(ctx, "settings.outlook_push.webhooks")) {
-					if !push.Available {
-						@outlookPushUnavailableText(push.Managed)
+		@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-1"}) {
+			<div class="outlook-push-option">
+				<div class="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1" data-outlook-push-choice data-sync-autosave-ignore>
+					@radiogroup.Item(radiogroup.ItemProps{
+						ID:         id + "-notifications",
+						Name:       id,
+						Value:      "true",
+						Checked:    usesPush,
+						Disabled:   !push.Available,
+						Class:      "shrink-0",
+						Attributes: outlookPushChoiceAttributes(push.AccountID, true),
+					})
+					<label for={ id + "-notifications" } class={ "text-sm font-medium", templ.KV("cursor-not-allowed opacity-60", !push.Available) }>{ i18n.T(ctx, "settings.outlook_push.webhooks") }</label>
+					@outlookPushInfo(id+"-notifications-info", i18n.T(ctx, "settings.outlook_push.webhooks")) {
+						if !push.Available {
+							@outlookPushUnavailableText(push.Managed)
+						}
+						<p>{ i18n.T(ctx, "settings.outlook_push.webhooks_description") }</p>
 					}
-					<p>{ i18n.T(ctx, "settings.outlook_push.webhooks_description") }</p>
-				}
-			</div>
-			<div class="outlook-push-reveal">
-				<div>
-					@OutlookPushWebhooks(push)
 				</div>
-			</div>
-		</div>
-		<div class="outlook-push-option">
-			<div class="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1" data-outlook-push-choice data-sync-autosave-ignore>
-				@radio.Radio(radio.Props{
-					ID:         id + "-idle",
-					Name:       id,
-					Value:      "false",
-					Checked:    !usesPush,
-					Class:      "shrink-0",
-					Attributes: outlookPushChoiceAttributes(push.AccountID, false),
-				})
-				<label for={ id + "-idle" } class="text-sm font-medium">{ i18n.T(ctx, "settings.outlook_push.idle") }</label>
-				@outlookPushInfo(id+"-idle-info", i18n.T(ctx, "settings.outlook_push.idle")) {
-					<p>{ i18n.T(ctx, "settings.outlook_push.idle_description") }</p>
-				}
-			</div>
-			<div class="outlook-push-reveal">
-				<div>
-					<div class="space-y-3 sm:pl-[1.625rem]">
-						@outlookSignInNote(account)
-						@syncFolderZones(account, interval)
+				<div class="outlook-push-reveal">
+					<div>
+						@OutlookPushWebhooks(push)
 					</div>
 				</div>
 			</div>
-		</div>
+			<div class="outlook-push-option">
+				<div class="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1" data-outlook-push-choice data-sync-autosave-ignore>
+					@radiogroup.Item(radiogroup.ItemProps{
+						ID:         id + "-idle",
+						Name:       id,
+						Value:      "false",
+						Checked:    !usesPush,
+						Class:      "shrink-0",
+						Attributes: outlookPushChoiceAttributes(push.AccountID, false),
+					})
+					<label for={ id + "-idle" } class="text-sm font-medium">{ i18n.T(ctx, "settings.outlook_push.idle") }</label>
+					@outlookPushInfo(id+"-idle-info", i18n.T(ctx, "settings.outlook_push.idle")) {
+						<p>{ i18n.T(ctx, "settings.outlook_push.idle_description") }</p>
+					}
+				</div>
+				<div class="outlook-push-reveal">
+					<div>
+						<div class="space-y-3 sm:pl-[1.625rem]">
+							@outlookSignInNote(account)
+							@syncFolderZones(account, interval)
+						</div>
+					</div>
+				</div>
+			</div>
+		}
 	</fieldset>
 }
 
@@ -7507,10 +7511,10 @@ templ mailCalendarSidebarSetting(uiSettings map[string]string) {
 			<div class="w-full sm:w-44 shrink-0">
 				@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
 					@switchcomp.Switch(switchcomp.Props{
-						ID:         "mail-calendar-sidebar-enabled",
-						Name:       "mail_calendar_sidebar_enabled",
-						Checked:    enabled,
-						Attributes: templ.Attributes{"aria-labelledby": "mail-calendar-sidebar-enabled-label", "data-ui-setting-switch": "mail_calendar_sidebar_enabled"},
+						ID:             "mail-calendar-sidebar-enabled",
+						Name:           "mail_calendar_sidebar_enabled",
+						DefaultChecked: enabled,
+						Attributes:     templ.Attributes{"aria-labelledby": "mail-calendar-sidebar-enabled-label", "data-ui-setting-switch": "mail_calendar_sidebar_enabled"},
 					})
 				}
 			</div>

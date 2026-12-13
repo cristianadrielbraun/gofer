@@ -826,14 +826,14 @@ func TestCalendarSyncSettingsOfferJMAPToJMAPAccounts(t *testing.T) {
 		return out.String()
 	}
 	fresh := render(models.EditAccountData{AccountID: "a1", Provider: "jmap", EmailAddress: "lena@example.test"})
-	for _, want := range []string{`name="calendar_protocol" value="jmap"`, "Sync calendars over", `value="jmap" checked`, `data-calendar-protocol="caldav"`, "Calendars come from the same JMAP server"} {
+	for _, want := range []string{`name="calendar_protocol" value="jmap"`, "Sync calendars over", `checked name="calendar_protocol_choice" value="jmap"`, `data-calendar-protocol="caldav"`, "Calendars come from the same JMAP server"} {
 		if !strings.Contains(fresh, want) {
 			t.Errorf("new JMAP account form missing %q", want)
 		}
 	}
 	onCalDAV := render(models.EditAccountData{AccountID: "a1", Provider: "jmap", EmailAddress: "lena@example.test",
 		CalendarSync: models.CalendarSyncConfig{Protocol: "caldav", CalDAVBaseURL: "https://dav.example.test/", SourceCount: 1, Sources: []models.CalendarSource{{ID: "s1", Name: "Home"}}}})
-	if !strings.Contains(onCalDAV, `name="calendar_protocol" value="caldav"`) || !strings.Contains(onCalDAV, `value="caldav" checked`) {
+	if !strings.Contains(onCalDAV, `name="calendar_protocol" value="caldav"`) || !strings.Contains(onCalDAV, `checked name="calendar_protocol_choice" value="caldav"`) {
 		t.Errorf("JMAP account on CalDAV doesn't start on CalDAV")
 	}
 	imap := render(models.EditAccountData{AccountID: "a2", Provider: "imap", EmailAddress: "sam@example.test"})

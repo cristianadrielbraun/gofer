@@ -2218,6 +2218,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }, { passive: true })
 
     document.addEventListener("click", function (e) {
+      // A click on a drawn checkbox comes again as a click on its hidden
+      // input (components/checkbox): this listener captures both, so it
+      // acts on the input's, the one a native checkbox had.
+      if (e.target.closest && e.target.closest('[data-slot="checkbox"], [data-slot="switch"], [data-slot="radio-group-item"]')) return
       var rowLink = e.target.closest && e.target.closest(".mail-list-item[data-email-id] > a")
       if (rowLink && Date.now() < suppressMailRowClickUntil) {
         // The click that ends a long press must not also open the message.

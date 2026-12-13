@@ -4,7 +4,7 @@ import (
 	"context"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 )
@@ -63,10 +63,10 @@ templ sharedMailboxSwitch(key string, checked bool, titleKey string, description
 			<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, descriptionKey) }</p>
 		</div>
 		@switchcomp.Switch(switchcomp.Props{
-			ID:         key,
-			Name:       key,
-			Checked:    checked,
-			Attributes: templ.Attributes{"aria-labelledby": key + "-label", "data-ui-setting-switch": key},
+			ID:             key,
+			Name:           key,
+			DefaultChecked: checked,
+			Attributes:     templ.Attributes{"aria-labelledby": key + "-label", "data-ui-setting-switch": key},
 		})
 	</div>
 }

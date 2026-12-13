@@ -9,7 +9,7 @@ package views
 import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
-import "github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
+import "github.com/cristianadrielbraun/gofer/components/checkbox"
 
 // AdminPolicyOption is one option of a setting chosen with checkboxes, such
 // as a way to sign in, and whether the policy allows it.
@@ -60,7 +60,7 @@ func adminPolicyOptionList(options []AdminPolicyOption, problem, note string) te
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{ID: "admin-policy-option-" + option.Value, Name: "option", Value: option.Value, Checked: option.Checked, Class: "shrink-0"}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{ID: "admin-policy-option-" + option.Value, Name: "option", Value: option.Value, DefaultChecked: option.Checked, Class: "shrink-0"}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

@@ -602,8 +602,10 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 /* Radio buttons are the classic sunken circle: a white well inside two
    rings that are dark on the top left and light on the bottom right, with a
    dark dot when chosen. A round border splits its colors diagonally, which
-   draws each ring's two halves. */
-[data-theme="express"] input[type="radio"] {
+   draws each ring's two halves. Each rule covers a native radio and the one
+   the radio component draws, whose hidden input is left alone. */
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]),
+[data-theme="express"] span[data-slot="radio-group-item"] {
   width: 12px;
   height: 12px;
   border: 1px solid;
@@ -613,7 +615,8 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: none;
 }
 
-[data-theme="express"] input[type="radio"]::after {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"])::after,
+[data-theme="express"] span[data-slot="radio-group-item"]::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -622,31 +625,37 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   border-radius: 50%;
 }
 
-[data-theme="express"] input[type="radio"]:checked {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]):checked,
+[data-theme="express"] span[data-slot="radio-group-item"][data-checked] {
   background: var(--card);
   border-color: var(--xp-mid) var(--xp-light) var(--xp-light) var(--xp-mid);
 }
 
-[data-theme="express"] input[type="radio"]::before {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"])::before,
+[data-theme="express"] span[data-slot="radio-group-item"]::before {
   z-index: 1;
   width: 4px;
   height: 4px;
   background: transparent;
 }
 
-[data-theme="express"] input[type="radio"]:checked::before {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]):checked::before,
+[data-theme="express"] span[data-slot="radio-group-item"][data-checked]::before {
   background: var(--foreground);
 }
 
-[data-theme="express"] input[type="radio"]:disabled {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]):disabled,
+[data-theme="express"] span[data-slot="radio-group-item"][data-disabled] {
   background: var(--xp-face);
 }
 
-[data-theme="express"] input[type="radio"]:disabled:checked::before {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]):disabled:checked::before,
+[data-theme="express"] span[data-slot="radio-group-item"][data-disabled][data-checked]::before {
   background: var(--xp-mid);
 }
 
-[data-theme="express"] input[type="radio"]:focus-visible {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]):focus-visible,
+[data-theme="express"] span[data-slot="radio-group-item"]:focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   --tw-ring-offset-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
@@ -657,8 +666,11 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
    that are dark on the top left and light on the bottom right, and a bold
    check in the text colour. A partly checked box greys its check on a
    silver well. The component's own tick and dash icons step aside. Hidden
-   inputs, such as the one behind a switch, are left alone. */
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]) {
+   inputs, such as the one behind a switch or a drawn check box, are left
+   alone. Each rule covers a native check box and the drawn one, the drawn
+   one's selector as specific as the native one's, so the same rules win. */
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]),
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only) {
   appearance: none;
   position: relative;
   flex-shrink: 0;
@@ -674,12 +686,14 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: inset 1px 1px 0 var(--xp-dark), inset -1px -1px 0 var(--xp-face);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):is(:checked, :indeterminate) {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):is(:checked, :indeterminate),
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):is([data-checked], [data-indeterminate]) {
   border-color: var(--xp-mid) var(--xp-light) var(--xp-light) var(--xp-mid);
   background: var(--card);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"])::after {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"])::after,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)::after {
   content: "";
   position: absolute;
   top: 1px;
@@ -692,34 +706,41 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   visibility: hidden;
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):is(:checked, :indeterminate)::after {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):is(:checked, :indeterminate)::after,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):is([data-checked], [data-indeterminate])::after {
   visibility: visible;
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):indeterminate {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):indeterminate,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-indeterminate] {
   background: var(--xp-face);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):indeterminate::after {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):indeterminate::after,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-indeterminate]::after {
   background: color-mix(in srgb, var(--foreground) 50%, transparent);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):disabled {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):disabled,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-disabled] {
   background: var(--xp-face);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):disabled::after {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):disabled::after,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-disabled]::after {
   background: var(--xp-mid);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):focus-visible {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):focus-visible,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   --tw-ring-offset-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
   outline-offset: 1px;
 }
 
-[data-theme="express"] input[type="checkbox"].peer:not(.hidden, .sr-only) ~ div.pointer-events-none {
+[data-theme="express"] input[type="checkbox"].peer:not(.hidden, .sr-only) ~ div.pointer-events-none,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only) > [data-slot="checkbox-indicator"] {
   display: none;
 }
 
@@ -800,12 +821,12 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: none;
 }
 
-[data-theme="express"] label:has(input[role="switch"]) > div,
-[data-theme="express"] label:has(input[role="switch"]) > div::after {
+[data-theme="express"] [data-slot="switch"],
+[data-theme="express"] [data-slot="switch-thumb"] {
   border-radius: 0;
 }
 
-[data-theme="express"] label:has(input[role="switch"]) > div::after {
+[data-theme="express"] [data-slot="switch-thumb"] {
   box-shadow: var(--xp-bevel-out);
 }
 

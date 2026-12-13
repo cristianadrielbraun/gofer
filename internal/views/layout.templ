@@ -12,7 +12,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
-	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/calendar"
 	"github.com/cristianadrielbraun/gofer/components/legacy/collapsible"
 	"github.com/cristianadrielbraun/gofer/components/legacy/datepicker"
@@ -48,7 +47,6 @@ templ Layout(accounts []models.Account, activeFolder string, emails []models.Ema
 			@ThemeColorsStyle(uiSettings)
 			@dialog.Script()
 			@dropdown.Script()
-			@checkbox.Script()
 			@calendar.Script()
 			@datepicker.Script()
 			@timepicker.Script()
@@ -188,7 +186,6 @@ templ SettingsLayout(accounts []models.Account, syncSettings models.SyncSettings
 templ SettingsComponentScripts() {
 	@dialog.Script()
 	@dropdown.Script()
-	@checkbox.Script()
 	@calendar.Script()
 	@datepicker.Script()
 	@timepicker.Script()
@@ -285,7 +282,6 @@ templ ContactsLayout(accounts []models.Account, contacts []models.Contact, selec
 			@ThemeColorsStyle(uiSettings)
 			@dialog.Script()
 			@dropdown.Script()
-			@checkbox.Script()
 			@calendar.Script()
 			@datepicker.Script()
 			@timepicker.Script()

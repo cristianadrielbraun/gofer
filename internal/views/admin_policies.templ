@@ -9,10 +9,10 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/legacy/radio"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/components/textarea"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
@@ -559,10 +559,10 @@ templ adminPolicySwitch(setting AdminPolicySetting) {
 		<div class="flex items-center gap-3 sm:justify-end">
 			<span class="text-sm font-medium text-foreground" data-admin-policy-value>{ setting.Value }</span>
 			@switchcomp.Switch(switchcomp.Props{
-				ID:      "admin-policy-" + adminPolicyFieldID(setting.Key),
-				Checked: setting.Control.On,
+				ID:             "admin-policy-" + adminPolicyFieldID(setting.Key),
+				DefaultChecked: setting.Control.On,
 				Attributes: templ.Attributes{
-					"aria-labelledby":         "admin-policy-label-" + adminPolicyFieldID(setting.Key),
+					"aria-labelledby":          "admin-policy-label-" + adminPolicyFieldID(setting.Key),
 					"data-admin-policy-switch": "",
 				},
 			})
@@ -717,8 +717,10 @@ templ adminPolicyTwoFactor(data AdminSignInData) {
 templ adminPolicyOwnProxies(d AdminPolicySettingDialog) {
 	<fieldset class="space-y-2" data-admin-policy-own-proxies>
 		<legend class="sr-only">{ d.Title }</legend>
-		@adminPolicyChoice("admin-policy-own-proxies-on", "true", i18n.T(ctx, "admin.policies.own_proxies.on"), i18n.T(ctx, "admin.proxies.policy_on_detail"), d.OwnProxiesAllowed)
-		@adminPolicyChoice("admin-policy-own-proxies-off", "false", i18n.T(ctx, "admin.policies.own_proxies.off"), i18n.T(ctx, "admin.proxies.policy_off_detail"), !d.OwnProxiesAllowed)
+		@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-2"}) {
+			@adminPolicyChoice("admin-policy-own-proxies-on", "true", i18n.T(ctx, "admin.policies.own_proxies.on"), i18n.T(ctx, "admin.proxies.policy_on_detail"), d.OwnProxiesAllowed)
+			@adminPolicyChoice("admin-policy-own-proxies-off", "false", i18n.T(ctx, "admin.policies.own_proxies.off"), i18n.T(ctx, "admin.proxies.policy_off_detail"), !d.OwnProxiesAllowed)
+		}
 	</fieldset>
 	<p class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground" data-admin-policy-own-proxies-count>
 		if d.OwnProxies == 0 {
@@ -731,7 +733,7 @@ templ adminPolicyOwnProxies(d AdminPolicySettingDialog) {
 
 templ adminPolicyChoice(id, value, title, detail string, checked bool) {
 	<label for={ id } class="flex cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2.5 hover:bg-accent/35">
-		@radio.Radio(radio.Props{ID: id, Name: "value", Value: value, Checked: checked, Class: "mt-0.5 shrink-0"})
+		@radiogroup.Item(radiogroup.ItemProps{ID: id, Name: "value", Value: value, Checked: checked, Class: "mt-0.5 shrink-0"})
 		<span class="min-w-0 text-sm">
 			<span class="block font-semibold text-foreground">{ title }</span>
 			if detail != "" {

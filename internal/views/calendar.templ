@@ -6,7 +6,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
+	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/collapsible"
 	"github.com/cristianadrielbraun/gofer/components/legacy/datepicker"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
@@ -224,8 +224,8 @@ templ calendarSourceRow(account models.Account, source models.AccountCalendarSou
 	<label class="group flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md py-1.5 pl-7 pr-2.5 text-[12px] text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sidebar-ring" data-calendar-source-row>
 		<span class="inline-flex shrink-0">
 			@checkbox.Checkbox(checkbox.Props{
-				ID:      "calendar-visible-" + source.ID,
-				Checked: !source.IsHidden, Disabled: loading,
+				ID:             "calendar-visible-" + source.ID,
+				DefaultChecked: !source.IsHidden, Disabled: loading,
 				Class: "size-3.5 border-sidebar-border checked:border-sidebar-primary checked:bg-sidebar-primary",
 				Attributes: templ.Attributes{
 					"data-calendar-visibility":    source.ID,

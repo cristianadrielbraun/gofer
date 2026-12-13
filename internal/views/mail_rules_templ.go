@@ -23,16 +23,16 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/badge"
 	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tagsinput"
 	"github.com/cristianadrielbraun/gofer/components/progress"
 	"github.com/cristianadrielbraun/gofer/components/skeleton"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 )
 
 // SettingsRulesTab loads the rules once the tab shows.
@@ -2662,9 +2662,9 @@ func mailRuleRow(data models.MailRulesData, rule models.MailRule) templ.Componen
 			return templ_7745c5c3_Err
 		}
 		templ_7745c5c3_Err = switchcomp.Switch(switchcomp.Props{
-			Name:    "enabled",
-			Value:   "true",
-			Checked: rule.Enabled,
+			Name:           "enabled",
+			Value:          "true",
+			DefaultChecked: rule.Enabled,
 			Attributes: templ.Attributes{
 				"aria-label":             i18n.T(ctx, "rules.is_active", "name", rule.Name),
 				"hx-post":                mailRulePath("/" + rule.ID + "/enabled"),
@@ -3484,7 +3484,7 @@ func mailRuleForm(data models.MailRulesData, rule models.MailRule) templ.Compone
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{Name: "stop_processing", Value: "true", Checked: rule.StopProcessing, Class: "mt-0.5"}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{Name: "stop_processing", Value: "true", DefaultChecked: rule.StopProcessing, Class: "mt-0.5"}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -3518,7 +3518,7 @@ func mailRuleForm(data models.MailRulesData, rule models.MailRule) templ.Compone
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{Name: "enabled", Value: "true", Checked: rule.Enabled, Class: "mt-0.5"}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{Name: "enabled", Value: "true", DefaultChecked: rule.Enabled, Class: "mt-0.5"}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -3979,7 +3979,7 @@ func mailRuleTagChangeForm(data models.MailRulesData) templ.Component {
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{Name: "tags", Value: present.Tag, Checked: slices.Contains(change.Tags, present.Tag)}).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{Name: "tags", Value: present.Tag, DefaultChecked: slices.Contains(change.Tags, present.Tag)}).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -6532,7 +6532,7 @@ func MailRuleActivityDialog(data models.MailRuleActivityData, now time.Time) tem
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{Name: "failed", Value: "1", Checked: data.FailedOnly}).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{Name: "failed", Value: "1", DefaultChecked: data.FailedOnly}).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

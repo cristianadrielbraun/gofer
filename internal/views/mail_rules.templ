@@ -14,7 +14,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/badge"
 	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
+	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
 	"github.com/cristianadrielbraun/gofer/components/icon"
@@ -22,7 +22,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/progress"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/components/skeleton"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tagsinput"
 )
 
@@ -533,9 +533,9 @@ templ mailRuleRow(data models.MailRulesData, rule models.MailRule) {
 			</div>
 			<div class="flex shrink-0 items-center gap-1">
 				@switchcomp.Switch(switchcomp.Props{
-					Name:    "enabled",
-					Value:   "true",
-					Checked: rule.Enabled,
+					Name:           "enabled",
+					Value:          "true",
+					DefaultChecked: rule.Enabled,
 					Attributes: templ.Attributes{
 						"aria-label":             i18n.T(ctx, "rules.is_active", "name", rule.Name),
 						"hx-post":                mailRulePath("/" + rule.ID + "/enabled"),
@@ -682,14 +682,14 @@ templ mailRuleForm(data models.MailRulesData, rule models.MailRule) {
 				</fieldset>
 				<div class="space-y-2 border-t border-border/60 pt-4">
 					<label class="flex items-start gap-2 text-sm">
-						@checkbox.Checkbox(checkbox.Props{Name: "stop_processing", Value: "true", Checked: rule.StopProcessing, Class: "mt-0.5"})
+						@checkbox.Checkbox(checkbox.Props{Name: "stop_processing", Value: "true", DefaultChecked: rule.StopProcessing, Class: "mt-0.5"})
 						<span>
 							{ i18n.T(ctx, "rules.stop_here") }
 							<span class="block text-xs text-muted-foreground">{ i18n.T(ctx, "rules.stop_here_note") }</span>
 						</span>
 					</label>
 					<label class="flex items-start gap-2 text-sm">
-						@checkbox.Checkbox(checkbox.Props{Name: "enabled", Value: "true", Checked: rule.Enabled, Class: "mt-0.5"})
+						@checkbox.Checkbox(checkbox.Props{Name: "enabled", Value: "true", DefaultChecked: rule.Enabled, Class: "mt-0.5"})
 						<span>
 							{ i18n.T(ctx, "rules.active") }
 							<span class="block text-xs text-muted-foreground">{ i18n.T(ctx, "rules.active_note") }</span>
@@ -744,7 +744,7 @@ templ mailRuleTagChangeForm(data models.MailRulesData) {
 					<legend class="sr-only">{ i18n.T(ctx, "rules.categories") }</legend>
 					for _, present := range change.Present {
 						<label class="flex items-center gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-accent">
-							@checkbox.Checkbox(checkbox.Props{Name: "tags", Value: present.Tag, Checked: slices.Contains(change.Tags, present.Tag)})
+							@checkbox.Checkbox(checkbox.Props{Name: "tags", Value: present.Tag, DefaultChecked: slices.Contains(change.Tags, present.Tag)})
 							<span class="min-w-0 flex-1 truncate">{ present.Tag }</span>
 							<span class="shrink-0 text-xs text-muted-foreground">{ mailRuleCountOf(ctx, "rules.categories.on_rules", present.Rules) }</span>
 						</label>
@@ -1160,7 +1160,7 @@ templ MailRuleActivityDialog(data models.MailRuleActivityData, now time.Time) {
 							}
 						</div>
 						<label class="flex items-center gap-2 text-sm">
-							@checkbox.Checkbox(checkbox.Props{Name: "failed", Value: "1", Checked: data.FailedOnly})
+							@checkbox.Checkbox(checkbox.Props{Name: "failed", Value: "1", DefaultChecked: data.FailedOnly})
 							{ i18n.T(ctx, "rules.activity.failed_only") }
 						</label>
 					</form>

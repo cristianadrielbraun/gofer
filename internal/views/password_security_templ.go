@@ -20,8 +20,8 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/utils"
 )
@@ -2280,11 +2280,11 @@ func PasswordSecuritySettings(data PasswordSecurityData) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			templ_7745c5c3_Err = switchcomp.Switch(switchcomp.Props{
-				ID:       "passkey-totp-required",
-				Name:     "required",
-				Value:    "1",
-				Checked:  data.PasskeyTOTPRequired,
-				Disabled: !data.StepUpFresh || !data.HasTOTP || data.PasskeyTOTPLocked,
+				ID:             "passkey-totp-required",
+				Name:           "required",
+				Value:          "1",
+				DefaultChecked: data.PasskeyTOTPRequired,
+				Disabled:       !data.StepUpFresh || !data.HasTOTP || data.PasskeyTOTPLocked,
 				Attributes: templ.Attributes{
 					"aria-labelledby":          "passkey-totp-label",
 					"data-passkey-totp-switch": "",

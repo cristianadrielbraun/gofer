@@ -1387,15 +1387,15 @@ html[data-corners="square"] .account-color-swatch {
   border-radius: 0;
 }
 
-html[data-corners="square"] input[role="switch"] + div {
+html[data-corners="square"] [data-slot="switch"] {
   border-radius: 0;
 }
 
-html[data-corners="square"] input[role="switch"] + div::after {
+html[data-corners="square"] [data-slot="switch-thumb"] {
   border-radius: 0;
 }
 
-input[role="switch"] + .gofer-switch-track::after {
+[data-slot="switch-thumb"] {
   position: absolute;
   left: 0;
   top: 50%;
@@ -2365,7 +2365,7 @@ html #mail-list .thread-sub-item > .mail-row-check ~ a {
   height: 1.25rem;
 }
 
-.mail-list-item:not(.mail-list-table-row) .mail-row-check-input ~ div svg {
+.mail-list-item:not(.mail-list-table-row) .mail-row-check-input svg {
   width: 1rem;
   height: 1rem;
 }
@@ -2413,7 +2413,7 @@ html #mail-list .thread-sub-item > .mail-row-check ~ a {
 
 /* Unchecked, the box is filled with the card color; checked, it keeps the
    checkbox's own fill. */
-.mail-row-check-input:not(:checked, :indeterminate) {
+.mail-row-check-input:not([data-checked], [data-indeterminate]) {
   background: var(--color-card);
 }
 
@@ -5372,7 +5372,7 @@ html[data-mail-calendar-over] .mail-calendar-grip {
   box-shadow: none;
 }
 
-.avatar-live-switch::after {
+.avatar-live-switch > [data-slot="switch-thumb"] {
   transform: translateY(-50%) scaleX(-1);
 }
 
@@ -7416,56 +7416,56 @@ body:has(> #app-shell) {
 
   /* A setting with a switch: the name and the switch share the first line and the
      description runs the full width below them. */
-  #settings-content .flex.items-start:has(> label > input[role="switch"]) {
+  #settings-content .flex.items-start:has(> label > [data-slot="switch"]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0 1rem;
     align-items: center;
   }
 
-  #settings-content .flex.items-start:has(> label > input[role="switch"]) > .min-w-0 {
+  #settings-content .flex.items-start:has(> label > [data-slot="switch"]) > .min-w-0 {
     display: contents;
   }
 
-  #settings-content .flex.items-start:has(> label > input[role="switch"]) > .min-w-0 > :not(:first-child) {
+  #settings-content .flex.items-start:has(> label > [data-slot="switch"]) > .min-w-0 > :not(:first-child) {
     grid-column: 1 / -1;
   }
 
-  #settings-content .flex.items-start:has(> label > input[role="switch"]) > label {
+  #settings-content .flex.items-start:has(> label > [data-slot="switch"]) > label {
     grid-column: 2;
     grid-row: 1;
   }
 
   /* A setting whose only control is a boxed "Enable" switch: the switch moves up
      beside the name, like any other switch. */
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0 1rem;
     align-items: center;
   }
 
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) > .min-w-0 {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) > .min-w-0 {
     display: contents;
   }
 
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) > .min-w-0 > :not(:first-child) {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) > .min-w-0 > :not(:first-child) {
     grid-column: 1 / -1;
   }
 
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) > .w-full {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) > .w-full {
     grid-column: 2;
     grid-row: 1;
     width: auto;
   }
 
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) > .w-full > .flex {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) > .w-full > .flex {
     padding: 0;
     border: 0;
     background: transparent;
   }
 
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) > .w-full > .flex > span {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) > .w-full > .flex > span {
     display: none;
   }
 
@@ -7505,7 +7505,7 @@ body:has(> #app-shell) {
   }
 
   /* A setting with a button: the button goes under the description. */
-  #settings-content .flex.items-start.justify-between.gap-6:not(:has(> label > input[role="switch"])) {
+  #settings-content .flex.items-start.justify-between.gap-6:not(:has(> label > [data-slot="switch"])) {
     flex-direction: column;
     gap: 0.75rem;
   }
@@ -7996,11 +7996,11 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
   }
 
   /* A larger touch area around the small switch. */
-  .account-wizard-shell .account-wizard-section-heading > form label:has(> input[role=switch]) {
+  .account-wizard-shell .account-wizard-section-heading > form label:has(> [data-slot="switch"]) {
     position: relative;
   }
 
-  .account-wizard-shell .account-wizard-section-heading > form label:has(> input[role=switch])::after {
+  .account-wizard-shell .account-wizard-section-heading > form label:has(> [data-slot="switch"])::after {
     content: "";
     position: absolute;
     inset: -0.5rem -0.5rem -0.25rem;

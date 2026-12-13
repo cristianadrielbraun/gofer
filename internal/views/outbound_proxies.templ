@@ -12,7 +12,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -567,9 +567,9 @@ templ AccountProxySidebarRow(data models.AccountProxyData) {
 									@icon.Settings(icon.Props{Class: "size-3.5"})
 								</button>
 								@switchcomp.Switch(switchcomp.Props{
-									ID:         "account-proxy-switch-" + data.AccountID,
-									Checked:    on,
-									Attributes: templ.Attributes{"data-account-proxy-switch": "", "aria-label": i18n.T(ctx, "account_proxy.switch")},
+									ID:             "account-proxy-switch-" + data.AccountID,
+									DefaultChecked: on,
+									Attributes:     templ.Attributes{"data-account-proxy-switch": "", "aria-label": i18n.T(ctx, "account_proxy.switch")},
 								})
 							</span>
 						</span>

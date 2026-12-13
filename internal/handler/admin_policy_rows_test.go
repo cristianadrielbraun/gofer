@@ -84,7 +84,7 @@ func TestDefaultPolicyRowsChangeSettingsInPlace(t *testing.T) {
 	// turned to.
 	for value, radio := range map[string]string{"false": "admin-policy-own-proxies-off", "true": "admin-policy-own-proxies-on"} {
 		dialog := getSecuritySettingsPath(t, stack, views.AdminPolicySettingPath(policy.OwnProxies.Key)+"?value="+value, sessionCookie).Body.String()
-		if !regexp.MustCompile(`id="` + radio + `" name="value" value="` + value + `" checked`).MatchString(dialog) {
+		if !regexp.MustCompile(`checked id="` + radio + `" name="value" value="` + value + `"`).MatchString(dialog) {
 			t.Fatalf("?value=%s doesn't have %s chosen: %q", value, radio, dialog)
 		}
 	}

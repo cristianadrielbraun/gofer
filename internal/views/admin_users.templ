@@ -7,14 +7,14 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
+	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/pagination"
-	"github.com/cristianadrielbraun/gofer/components/legacy/radio"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
@@ -872,20 +872,22 @@ templ adminUserMFAPolicyDialog(user AdminUserData, csrfToken string, providerSig
 				}
 				<fieldset class="space-y-3 px-1 py-2" data-admin-mfa-choice>
 					<legend class="sr-only">{ i18n.T(ctx, "admin.mfa.choice") }</legend>
-					<label class="flex items-start gap-3 text-sm">
-						@radio.Radio(radio.Props{Name: "passkey", Value: "true", Checked: passkeyCounts, Class: "mt-0.5 shrink-0"})
-						<span>
-							<span class="font-medium text-foreground">{ i18n.T(ctx, "admin.mfa.option_passkey") }</span>
-							<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.mfa.option_passkey_help") }</span>
-						</span>
-					</label>
-					<label class="flex items-start gap-3 text-sm">
-						@radio.Radio(radio.Props{Name: "passkey", Value: "false", Checked: !passkeyCounts, Class: "mt-0.5 shrink-0"})
-						<span>
-							<span class="font-medium text-foreground">{ i18n.T(ctx, "admin.mfa.option_totp") }</span>
-							<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.mfa.option_totp_help") }</span>
-						</span>
-					</label>
+					@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-3"}) {
+						<label class="flex items-start gap-3 text-sm">
+							@radiogroup.Item(radiogroup.ItemProps{Name: "passkey", Value: "true", Checked: passkeyCounts, Class: "mt-0.5 shrink-0"})
+							<span>
+								<span class="font-medium text-foreground">{ i18n.T(ctx, "admin.mfa.option_passkey") }</span>
+								<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.mfa.option_passkey_help") }</span>
+							</span>
+						</label>
+						<label class="flex items-start gap-3 text-sm">
+							@radiogroup.Item(radiogroup.ItemProps{Name: "passkey", Value: "false", Checked: !passkeyCounts, Class: "mt-0.5 shrink-0"})
+							<span>
+								<span class="font-medium text-foreground">{ i18n.T(ctx, "admin.mfa.option_totp") }</span>
+								<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.mfa.option_totp_help") }</span>
+							</span>
+						</label>
+					}
 				</fieldset>
 				@adminMFAPreview(adminMFAPreviewProps{
 					Title: i18n.T(ctx, "admin.mfa.preview_title"), AloneWhen: "true", CodeWhen: "false",

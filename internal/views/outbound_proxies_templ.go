@@ -21,8 +21,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -3243,9 +3243,9 @@ func AccountProxySidebarRow(data models.AccountProxyData) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			templ_7745c5c3_Err = switchcomp.Switch(switchcomp.Props{
-				ID:         "account-proxy-switch-" + data.AccountID,
-				Checked:    on,
-				Attributes: templ.Attributes{"data-account-proxy-switch": "", "aria-label": i18n.T(ctx, "account_proxy.switch")},
+				ID:             "account-proxy-switch-" + data.AccountID,
+				DefaultChecked: on,
+				Attributes:     templ.Attributes{"data-account-proxy-switch": "", "aria-label": i18n.T(ctx, "account_proxy.switch")},
 			}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

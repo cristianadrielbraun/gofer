@@ -13,7 +13,7 @@ import (
 	"context"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 )
@@ -315,10 +315,10 @@ func sharedMailboxSwitch(key string, checked bool, titleKey string, descriptionK
 			return templ_7745c5c3_Err
 		}
 		templ_7745c5c3_Err = switchcomp.Switch(switchcomp.Props{
-			ID:         key,
-			Name:       key,
-			Checked:    checked,
-			Attributes: templ.Attributes{"aria-labelledby": key + "-label", "data-ui-setting-switch": key},
+			ID:             key,
+			Name:           key,
+			DefaultChecked: checked,
+			Attributes:     templ.Attributes{"aria-labelledby": key + "-label", "data-ui-setting-switch": key},
 		}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err

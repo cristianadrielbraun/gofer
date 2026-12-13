@@ -11,7 +11,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/legacy/radio"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 )
@@ -478,16 +478,16 @@ templ accountIdentitySendThrough(data models.AccountIdentitiesData) {
 	{{ own := identityUsesOwnSMTP(data) }}
 	<fieldset class="space-y-2" data-identity-send-through>
 		<legend class="mb-1.5 text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "identities.send_through") }</legend>
-		<div class="flex flex-wrap gap-x-5 gap-y-2">
+		@radiogroup.RadioGroup(radiogroup.Props{Class: "flex flex-wrap gap-x-5 gap-y-2"}) {
 			<label class={ "flex items-center gap-2 text-sm", templ.KV("opacity-50", !data.AccountSendsAnyAddress) }>
-				@radio.Radio(radio.Props{Name: "send_through", Value: "account", Checked: !own, Disabled: !data.AccountSendsAnyAddress, Attributes: templ.Attributes{"data-on-change": onAction("toggleIdentitySMTP", actionElement)}})
+				@radiogroup.Item(radiogroup.ItemProps{Name: "send_through", Value: "account", Checked: !own, Disabled: !data.AccountSendsAnyAddress, Attributes: templ.Attributes{"data-on-change": onAction("toggleIdentitySMTP", actionElement)}})
 				{ i18n.T(ctx, "identities.account_server") }
 			</label>
 			<label class="flex items-center gap-2 text-sm">
-				@radio.Radio(radio.Props{Name: "send_through", Value: "smtp", Checked: own, Attributes: templ.Attributes{"data-on-change": onAction("toggleIdentitySMTP", actionElement)}})
+				@radiogroup.Item(radiogroup.ItemProps{Name: "send_through", Value: "smtp", Checked: own, Attributes: templ.Attributes{"data-on-change": onAction("toggleIdentitySMTP", actionElement)}})
 				{ i18n.T(ctx, "identities.other_smtp") }
 			</label>
-		</div>
+		}
 		if !data.AccountSendsAnyAddress && data.Account.Provider == "jmap" {
 			<p class="text-xs text-muted-foreground" data-identity-send-through-jmap>{ i18n.T(ctx, "identities.jmap_send_through") }</p>
 		} else if !data.AccountSendsAnyAddress {

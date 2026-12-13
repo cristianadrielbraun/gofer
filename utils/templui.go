@@ -4,6 +4,7 @@ package utils
 import (
 	"context"
 	"io"
+	"strings"
 
 	"github.com/a-h/templ"
 
@@ -74,4 +75,27 @@ func ComponentScript(component string) templ.Component {
 
 		return nil
 	})
+}
+
+// SplitControlAttributes splits attrs into the ones for the control people
+// reach and the others. Gofer's checkbox, switch and radio draw a span that
+// people reach, with the role, beside a hidden native input that holds the
+// value: aria-* attributes, tabindex and title belong on the span, and data
+// hooks and htmx attributes on the input. Either result is nil when it
+// would be empty.
+func SplitControlAttributes(attrs templ.Attributes) (control, input templ.Attributes) {
+	for key, value := range attrs {
+		if strings.HasPrefix(key, "aria-") || key == "tabindex" || key == "title" {
+			if control == nil {
+				control = templ.Attributes{}
+			}
+			control[key] = value
+			continue
+		}
+		if input == nil {
+			input = templ.Attributes{}
+		}
+		input[key] = value
+	}
+	return control, input
 }

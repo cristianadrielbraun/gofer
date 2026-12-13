@@ -337,11 +337,11 @@
 /* === SQUARE CORNERS === */
 /* Controls that are round whatever the radius. */
 
-[data-corners="square"] label:has(input[role="switch"]) > div {
+[data-corners="square"] [data-slot="switch"] {
   border-radius: 0;
 }
 
-[data-corners="square"] label:has(input[role="switch"]) > div::after {
+[data-corners="square"] [data-slot="switch-thumb"] {
   border-radius: 0;
   height: 0.9rem;
   width: 0.9rem;
@@ -349,17 +349,17 @@
   box-shadow: none;
 }
 
-[data-corners="square"] label:has(input[role="switch"]:checked) > div::after {
+[data-corners="square"] [data-slot="switch-thumb"][data-checked] {
   translate: 1.0625rem 0;
 }
 
-[data-corners="square"] label:has(input[data-mail-filter-input][role="switch"]) > div::after {
+[data-corners="square"] [data-slot="switch"]:has(+ input[data-mail-filter-input]) > [data-slot="switch-thumb"] {
   height: 0.75rem;
   width: 0.75rem;
   margin-left: 0;
 }
 
-[data-corners="square"] label:has(input[data-mail-filter-input][role="switch"]:checked) > div::after {
+[data-corners="square"] [data-slot="switch"]:has(+ input[data-mail-filter-input]) > [data-slot="switch-thumb"][data-checked] {
   translate: 1rem 0;
 }
 

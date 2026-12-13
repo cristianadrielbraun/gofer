@@ -13,7 +13,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/badge"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/collapsible"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
@@ -432,11 +432,11 @@ func accountIdentitySharedSwitch(data models.AccountIdentitiesData, identity mod
 				return templ_7745c5c3_Err
 			}
 			templ_7745c5c3_Err = switchcomp.Switch(switchcomp.Props{
-				ID:         "account-identity-shared-" + identity.ID,
-				Name:       "active",
-				Value:      "true",
-				Checked:    identity.SharedState != "disabled",
-				Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "identities.shared.offer_label", "name", identitySeenName(identity)), "data-account-identity-shared-toggle": ""},
+				ID:             "account-identity-shared-" + identity.ID,
+				Name:           "active",
+				Value:          "true",
+				DefaultChecked: identity.SharedState != "disabled",
+				Attributes:     templ.Attributes{"aria-label": i18n.T(ctx, "identities.shared.offer_label", "name", identitySeenName(identity)), "data-account-identity-shared-toggle": ""},
 			}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

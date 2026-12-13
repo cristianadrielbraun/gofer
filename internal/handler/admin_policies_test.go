@@ -130,7 +130,7 @@ func TestPoliciesPageAllowsPeoplesOwnProxies(t *testing.T) {
 		t.Fatalf("Security tab = %q", page)
 	}
 	dialog := getSecuritySettingsPath(t, stack, ownProxiesSettingPath, sessionCookie).Body.String()
-	if !strings.Contains(dialog, "Nobody has saved a proxy of their own.") || !strings.Contains(dialog, `name="value" value="false" checked`) {
+	if !strings.Contains(dialog, "Nobody has saved a proxy of their own.") || !strings.Contains(dialog, `checked id="admin-policy-own-proxies-off" name="value" value="false"`) {
 		t.Fatalf("own proxies dialog = %q", dialog)
 	}
 	csrf := csrfProofFromForm(t, dialog, ownProxiesSettingPath)

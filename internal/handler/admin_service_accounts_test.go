@@ -65,7 +65,7 @@ func TestServiceAccountPagesManageAnAccountAndItsTokens(t *testing.T) {
 	tokenAction := views.AdminServiceAccountPath(accountID, views.AdminServiceAccountDialogToken)
 	dialog := getSecuritySettingsPath(t, stack, tokenAction, sessionCookie)
 	body = dialog.Body.String()
-	if dialog.Code != http.StatusOK || !strings.Contains(body, "New token for hr-sync") || !strings.Contains(body, `value="90" checked`) ||
+	if dialog.Code != http.StatusOK || !strings.Contains(body, "New token for hr-sync") || !regexp.MustCompile(`<input[^>]* checked [^>]*name="lifetime" value="90"`).MatchString(body) ||
 		!strings.Contains(body, `data-admin-dialog-return="`+views.AdminServiceAccountPath(accountID)+`"`) {
 		t.Fatalf("New token dialog = %d %q", dialog.Code, body)
 	}
@@ -74,7 +74,7 @@ func TestServiceAccountPagesManageAnAccountAndItsTokens(t *testing.T) {
 		t.Fatalf("token with an unknown lifetime = %d", odd.Code)
 	}
 	if unnamed := postSecuritySettings(t, stack, tokenAction, url.Values{"name": {" "}, "lifetime": {"30"}, auth.CSRFFormFieldName: {tokenCSRF}}, sessionCookie); unnamed.Code != http.StatusBadRequest ||
-		!strings.Contains(unnamed.Body.String(), "Give the token a name.") || !strings.Contains(unnamed.Body.String(), `value="30" checked`) {
+		!strings.Contains(unnamed.Body.String(), "Give the token a name.") || !regexp.MustCompile(`<input[^>]* checked [^>]*name="lifetime" value="30"`).MatchString(unnamed.Body.String()) {
 		t.Fatalf("token without a name = %d %q", unnamed.Code, unnamed.Body.String())
 	}
 	// Making a token redirects, so a reload of what follows can't make
@@ -176,7 +176,7 @@ func TestServiceAccountPagesManageAnAccountAndItsTokens(t *testing.T) {
 
 	roleAction := views.AdminServiceAccountPath(accountID, views.AdminServiceAccountDialogRole)
 	body = getSecuritySettingsPath(t, stack, roleAction, sessionCookie).Body.String()
-	if strings.Contains(body, `value="super_admin"`) || !strings.Contains(body, `value="help_desk" checked`) {
+	if strings.Contains(body, `value="super_admin"`) || !regexp.MustCompile(`<input[^>]* checked [^>]*name="admin_role" value="help_desk"`).MatchString(body) {
 		t.Fatalf("Change role dialog = %q", body)
 	}
 	roleCSRF := csrfProofFromForm(t, body, roleAction)

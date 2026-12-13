@@ -21,8 +21,8 @@ import (
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
@@ -7121,7 +7121,7 @@ func mailFlagColorDialogRow(color keywords.FlagColor, state string) templ.Compon
 			return templ_7745c5c3_Err
 		}
 		templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{
-			Checked: state == MailLabelOnAll,
+			DefaultChecked: state == MailLabelOnAll,
 			Attributes: templ.Attributes{
 				"data-mail-labels-check": "",
 				"data-initial":           state,
@@ -7296,7 +7296,7 @@ func mailLabelsDialogRow(name string, state string) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{
-			Checked: state == MailLabelOnAll,
+			DefaultChecked: state == MailLabelOnAll,
 			Attributes: templ.Attributes{
 				"data-mail-labels-check": "",
 				"data-initial":           state,

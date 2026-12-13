@@ -166,7 +166,7 @@
   window.goferSyncSettingDependents = syncSettingDependents;
   goferOnContent('[data-setting-depends-on]', function() { syncSettingDependents(); });
   document.addEventListener('change', function(e) {
-    if (e.target && e.target.matches && e.target.matches('input[role="switch"]')) syncSettingDependents();
+    if (e.target && e.target.matches && e.target.matches('[data-slot="switch"] + input')) syncSettingDependents();
   });
 })();
 

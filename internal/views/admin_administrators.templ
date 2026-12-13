@@ -7,7 +7,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/legacy/radio"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
@@ -214,17 +214,19 @@ func (p adminRoleFieldsProps) offered() []authz.Role {
 templ adminRoleFields(p adminRoleFieldsProps) {
 	<fieldset class="space-y-3" data-admin-role-choice>
 		<legend class="mb-2 block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.role.label") }</legend>
-		for _, role := range p.offered() {
-			<label class="flex items-start gap-3 text-sm">
-				@radio.Radio(radio.Props{
-					ID: p.ID + "-" + string(role), Name: "admin_role", Value: string(role), Checked: string(role) == p.Chosen.Role, Class: "mt-0.5 shrink-0",
-					Attributes: templ.Attributes{"data-admin-role-scopable": adminBoolText(adminRoleScopable(string(role)))},
-				})
-				<span>
-					<span class="font-medium text-foreground">{ adminRoleName(ctx, string(role)) }</span>
-					<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.role."+string(role)+"_help") }</span>
-				</span>
-			</label>
+		@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-3"}) {
+			for _, role := range p.offered() {
+				<label class="flex items-start gap-3 text-sm">
+					@radiogroup.Item(radiogroup.ItemProps{
+						ID: p.ID + "-" + string(role), Name: "admin_role", Value: string(role), Checked: string(role) == p.Chosen.Role, Class: "mt-0.5 shrink-0",
+						Attributes: templ.Attributes{"data-admin-role-scopable": adminBoolText(adminRoleScopable(string(role)))},
+					})
+					<span>
+						<span class="font-medium text-foreground">{ adminRoleName(ctx, string(role)) }</span>
+						<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.role."+string(role)+"_help") }</span>
+					</span>
+				</label>
+			}
 		}
 	</fieldset>
 	if len(p.Groups) > 0 {

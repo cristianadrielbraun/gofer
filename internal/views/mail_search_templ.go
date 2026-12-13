@@ -11,8 +11,8 @@ import templruntime "github.com/a-h/templ/runtime"
 
 import (
 	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
 	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
@@ -274,9 +274,9 @@ func MailSearchScopeMenu(accounts []models.Account, activeFolder string, filters
 						return templ_7745c5c3_Err
 					}
 					templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{
-						Class:      "pointer-events-none",
-						Checked:    scope != nil && scope.ExcludeSpamTrash,
-						Attributes: templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-mail-scope-check": ""},
+						Class:          "pointer-events-none",
+						DefaultChecked: scope != nil && scope.ExcludeSpamTrash,
+						Attributes:     templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-mail-scope-check": ""},
 					}).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
@@ -346,9 +346,9 @@ func MailSearchScopeMenu(accounts []models.Account, activeFolder string, filters
 						}
 						ctx = templ.InitializeContext(ctx)
 						templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{
-							Class:      "pointer-events-none",
-							Checked:    scope != nil && scope.IncludeLocal,
-							Attributes: templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-mail-scope-check": ""},
+							Class:          "pointer-events-none",
+							DefaultChecked: scope != nil && scope.IncludeLocal,
+							Attributes:     templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-mail-scope-check": ""},
 						}).Render(ctx, templ_7745c5c3_Buffer)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
@@ -1401,7 +1401,7 @@ func MailSearchControls(accounts []models.Account) templ.Component {
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{Checked: true, Attributes: templ.Attributes{"data-mail-scope-descendants": ""}}).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = checkbox.Checkbox(checkbox.Props{DefaultChecked: true, Attributes: templ.Attributes{"data-mail-scope-descendants": ""}}).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
