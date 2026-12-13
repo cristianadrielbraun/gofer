@@ -13,7 +13,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
 )
 
 // AccountIdentitiesDialog lists the further From addresses of one account and
@@ -311,10 +311,10 @@ templ accountIdentityDefaultButton(data models.AccountIdentitiesData, id string,
 // accountIdentityTooltip names an icon button of the identities dialog.
 templ accountIdentityTooltip(label string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			{ children... }
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true}) {
 			{ label }
 		}
 	}

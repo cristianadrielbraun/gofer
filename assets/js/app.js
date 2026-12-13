@@ -257,16 +257,26 @@ document.addEventListener("click", function (e) {
 document.addEventListener("DOMContentLoaded", syncContactHeaderOverflow)
 document.addEventListener("htmx:afterSettle", function () { syncContactHeaderOverflow() })
 
-// A tooltip that repeats a label in full (tooltip.TriggerProps.WhenCut)
-// opens only while the label is cut short: otherwise its trigger is
-// switched to "manual". This runs before the tooltip's own hover handling,
-// which opens only "hover" triggers.
-document.addEventListener("pointerover", function (event) {
+// A tooltip that repeats a label in full (tooltip.TriggerWhenCut) opens only
+// while the label is cut short: otherwise its trigger is turned off
+// (data-trigger-disabled, components/tooltip). This runs before the tooltip's
+// own hover and focus handling, on the trigger.
+function syncTooltipWhenCut(event) {
   var trigger = event.target.closest && event.target.closest("[data-tooltip-when-cut]")
   if (!trigger) return
   var cut = Array.prototype.some.call(trigger.querySelectorAll(".truncate"), function (text) { return text.scrollWidth > text.clientWidth })
-  trigger.setAttribute("data-tui-popover-type", cut ? "hover" : "manual")
-}, true)
+  trigger.toggleAttribute("data-trigger-disabled", !cut)
+}
+document.addEventListener("pointerover", syncTooltipWhenCut, true)
+document.addEventListener("focusin", syncTooltipWhenCut, true)
+
+// tooltipContentOf is the tooltip of the trigger around element
+// (components/tooltip), or null. Its content moves to <body> while it shows,
+// so it is found by the id the trigger names, never next to the trigger.
+function tooltipContentOf(element) {
+  var trigger = element && element.closest && element.closest("[data-templ-tooltip-trigger]")
+  return trigger ? document.getElementById(trigger.getAttribute("data-templ-tooltip-trigger")) : null
+}
 
 // collapseContactSection closes part of a contact form, padding and divider
 // included, and hides it once closed; the dialog follows as it shrinks.
@@ -5206,8 +5216,8 @@ document.addEventListener("DOMContentLoaded", function () {
       button.toggleAttribute("data-mail-delete-all", whole)
       if (whole) button.disabled = mailSelectionBusy
       button.setAttribute("aria-label", whole ? all.label : permanent ? goferT("js.mail.selection.delete_permanently") : goferT("js.mail.selection.delete"))
-      var root = button.closest("[data-tui-popover-root]")
-      var tooltip = root && root.querySelector("[data-mail-delete-tooltip]")
+      var content = tooltipContentOf(button)
+      var tooltip = content && content.querySelector("[data-mail-delete-tooltip]")
       if (tooltip) tooltip.textContent = whole ? all.tooltip : permanent ? goferT("js.mail.action.delete_permanently") : goferT("js.mail.action.delete")
     }
 
@@ -13649,10 +13659,8 @@ function updateSettingsAccountSyncError(data) {
     var node = nodes[i]
     if (node.getAttribute("data-settings-account-sync-error") !== accountID) continue
     if (status !== "error") {
-      var popoverRoot = node.querySelector("[data-tui-popover-root]")
-      if (popoverRoot && popoverRoot.id && window.tui && window.tui.popover) {
-        window.tui.popover.close(popoverRoot.id)
-      }
+      var tip = node.querySelector("[data-templ-tooltip-trigger]")
+      if (tip && window.templ && window.templ.tooltip) window.templ.tooltip.close(tip)
       node.hidden = true
       continue
     }
@@ -26851,8 +26859,8 @@ function markArchiveUnavailable(control, unavailable) {
   if (unavailable) control.setAttribute("aria-disabled", "true")
   else control.removeAttribute("aria-disabled")
   // Its tooltip says so too, and says what it did again once it can.
-  var root = control.closest("[data-tui-popover-root]")
-  var tooltip = root && root.querySelector("[data-mail-archive-tooltip]")
+  var content = tooltipContentOf(control)
+  var tooltip = content && content.querySelector("[data-mail-archive-tooltip]")
   if (!tooltip) return
   var cannot = goferT("js.mail.archive.cannot")
   if (unavailable && tooltip.textContent !== cannot) {
@@ -26886,8 +26894,7 @@ function showArchiveUnavailable(anchor, missing, archiveRest) {
   closeArchiveUnavailable()
   if (!missing || !missing.length) return
   // The button's tooltip would sit under the popover.
-  var tooltipRoot = anchor && anchor.closest && anchor.closest("[data-tui-popover-root]")
-  if (tooltipRoot && window.tui && window.tui.popover) window.tui.popover.closeElement(tooltipRoot)
+  if (anchor && window.templ && window.templ.tooltip) window.templ.tooltip.close(anchor)
   var panel = document.createElement("div")
   panel.id = "archive-unavailable"
   panel.className = "archive-unavailable"

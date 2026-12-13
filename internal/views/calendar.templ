@@ -19,7 +19,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/slider"
 	"github.com/cristianadrielbraun/gofer/components/legacy/timepicker"
 	"github.com/cristianadrielbraun/gofer/components/legacy/toast"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"strconv"
 	"time"
@@ -188,7 +188,7 @@ templ CalendarSidebarContent(accounts []models.Account, loading bool) {
 					</div>
 					if CalendarSubscriptionsAllowed(ctx) {
 						@tooltip.Tooltip() {
-							@tooltip.Trigger() {
+							<span class="contents" { tooltip.Trigger(ctx)... }>
 								@button.Button(button.Props{
 									Variant:  button.VariantGhost,
 									Size:     button.SizeIcon,
@@ -201,8 +201,8 @@ templ CalendarSidebarContent(accounts []models.Account, loading bool) {
 								}) {
 									@icon.Plus(icon.Props{Class: "size-3.5"})
 								}
-							}
-							@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionRight, ShowArrow: true}) {
+							</span>
+							@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight, ShowArrow: true}) {
 								{ i18n.T(ctx, "calendar.subscription.add") }
 							}
 						}
@@ -703,7 +703,7 @@ templ CalendarOtherSources(account models.Account, loading bool) {
 						<span class="size-2 shrink-0 rounded-full opacity-60" style={ calendarEventColorStyle(CalendarEvent{SourceColor: source.Color}) }></span>
 						<span class="min-w-0 flex-1 truncate opacity-70" title={ calendarSourceDisplayName(ctx, source) }>{ calendarSourceDisplayName(ctx, source) }</span>
 						@tooltip.Tooltip() {
-							@tooltip.Trigger() {
+							<span class="contents" { tooltip.Trigger(ctx)... }>
 								@button.Button(button.Props{
 									Variant:  button.VariantGhost,
 									Size:     button.SizeIcon,
@@ -718,8 +718,8 @@ templ CalendarOtherSources(account models.Account, loading bool) {
 										@icon.Plus(icon.Props{Class: "size-3.5"})
 									</span>
 								}
-							}
-							@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionRight, ShowArrow: true}) {
+							</span>
+							@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight, ShowArrow: true}) {
 								{ i18n.T(ctx, "calendar.source.sync_this") }
 							}
 						}

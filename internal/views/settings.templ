@@ -30,7 +30,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tabs"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
 )
 
 templ SettingsPage(accounts []models.Account, syncSettings models.SyncSettings, activeTab string, uiSettings map[string]string, signatureData []models.AccountSignatureData) {
@@ -523,7 +523,7 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 								{ i18n.T(ctx, "settings.appearance.mode.light") }
 							</button>
 							@tooltip.Tooltip() {
-								@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex"}) {
+								<span class="inline-flex" { tooltip.Trigger(ctx)... }>
 									<button
 										type="button"
 										data-mode="dark"
@@ -540,8 +540,8 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 										<svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
 										{ i18n.T(ctx, "settings.appearance.mode.dark") }
 									</button>
-								}
-								@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom, Attributes: templ.Attributes{"data-mode-dark-tip": ""}}) {
+								</span>
+								@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, Attributes: templ.Attributes{"data-mode-dark-tip": ""}}) {
 									{ i18n.T(ctx, "settings.appearance.express_no_dark") }
 								}
 							}
@@ -2033,10 +2033,10 @@ templ syncFolderPill(f models.FolderSyncStatus, interval int, accountID string) 
 			if syncFolderNeedsFullName(ctx, f) {
 				// The full path, for a name shortened or too long for the pill.
 				@tooltip.Tooltip() {
-					@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex min-w-0"}) {
+					<span class="inline-flex min-w-0" { tooltip.Trigger(ctx)... }>
 						@syncFolderPillToggle(f)
-					}
-					@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "max-w-96 break-all px-3 py-1.5 text-xs leading-relaxed"}) {
+					</span>
+					@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "max-w-96 break-all px-3 py-1.5 text-xs leading-relaxed"}) {
 						{ syncFolderDisplayName(f) }
 					}
 				}
@@ -2051,12 +2051,12 @@ templ syncFolderPill(f models.FolderSyncStatus, interval int, accountID string) 
 				}
 			>
 				@tooltip.Tooltip() {
-					@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex"}) {
+					<span class="inline-flex" { tooltip.Trigger(ctx)... }>
 						<span class="inline-flex text-amber-700 dark:text-amber-300" aria-label={ i18n.T(ctx, "settings.sync.idle_fallback_label") }>
 							@icon.TriangleAlert(icon.Props{Class: "size-3"})
 						</span>
-					}
-					@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "max-w-72 px-3 py-1.5 text-center text-xs leading-relaxed"}) {
+					</span>
+					@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "max-w-72 px-3 py-1.5 text-center text-xs leading-relaxed"}) {
 						<span data-idle-fallback-tooltip-text>{ idleFallbackTooltip(ctx, f) }</span>
 					}
 				}
@@ -2399,7 +2399,7 @@ func swapOOB(oob bool) templ.Attributes {
 
 templ settingsAccountMissingFolderRolesAlert(account models.Account) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex shrink-0"}) {
+		<span class="inline-flex shrink-0" { tooltip.Trigger(ctx)... }>
 			<button
 				type="button"
 				class="inline-flex size-6 items-center justify-center rounded-md text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
@@ -2411,8 +2411,8 @@ templ settingsAccountMissingFolderRolesAlert(account models.Account) {
 			>
 				@icon.CircleAlert(icon.Props{Class: "size-4"})
 			</button>
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "max-w-72 px-3 py-1.5 text-center text-xs leading-relaxed"}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "max-w-72 px-3 py-1.5 text-center text-xs leading-relaxed"}) {
 			{ missingFolderRolesText(ctx, account.MissingFolderRoles) }
 		}
 	}
@@ -2895,12 +2895,12 @@ templ ThemeColorsCardActions(uiSettings map[string]string, style string) {
 		@ThemeColorsEditButton(style)
 		<span class={ templ.KV("hidden", !themeColorsChanged(uiSettings, style)) } data-theme-colors-discard-wrap={ style }>
 			@tooltip.Tooltip() {
-				@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex"}) {
+				<span class="inline-flex" { tooltip.Trigger(ctx)... }>
 					<button type="button" class="inline-flex size-7 items-center justify-center rounded-md border border-border bg-background/90 text-destructive shadow-sm transition-colors hover:bg-destructive/10" data-theme-colors-discard={ style } aria-label={ i18n.T(ctx, "settings.theme.discard_label", "style", themeStyleName(ctx, style)) }>
 						@icon.Trash2(icon.Props{Class: "size-3.5"})
 					</button>
-				}
-				@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom}) {
+				</span>
+				@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom}) {
 					{ i18n.T(ctx, "settings.theme.discard") }
 				}
 			}
@@ -2983,12 +2983,12 @@ templ ThemeColorsDialog() {
 templ ThemeColorsEditButton(style string) {
 	<span class="hidden group-has-[:checked]/theme:inline-flex">
 		@tooltip.Tooltip() {
-			@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex"}) {
+			<span class="inline-flex" { tooltip.Trigger(ctx)... }>
 				<button type="button" class="inline-flex size-7 items-center justify-center rounded-md border border-border bg-background/90 text-muted-foreground shadow-sm transition-colors hover:bg-accent hover:text-foreground" data-theme-colors-edit={ style } aria-label={ i18n.T(ctx, "settings.theme.edit_label", "style", themeStyleName(ctx, style)) }>
 					@icon.Pencil(icon.Props{Class: "size-3.5"})
 				</button>
-			}
-			@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom}) {
+			</span>
+			@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom}) {
 				{ i18n.T(ctx, "settings.theme.edit_colors") }
 			}
 		}
@@ -3113,12 +3113,12 @@ templ CustomThemeCard(theme themebuilder.Saved, selected bool, full bool) {
 		<div class="absolute right-2 top-2 z-20 flex gap-1">
 			@customThemeEditMenu(theme.ID, full)
 			@tooltip.Tooltip() {
-				@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex"}) {
+				<span class="inline-flex" { tooltip.Trigger(ctx)... }>
 					<button type="button" class="inline-flex size-7 items-center justify-center rounded-md border border-border bg-background/90 text-destructive shadow-sm transition-colors hover:bg-destructive/10" data-custom-theme-delete={ theme.ID } data-custom-theme-delete-name={ theme.Name } aria-label={ i18n.T(ctx, "settings.theme.delete_label", "theme", theme.Name) }>
 						@icon.Trash2(icon.Props{Class: "size-3.5"})
 					</button>
-				}
-				@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom}) {
+				</span>
+				@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom}) {
 					{ i18n.T(ctx, "settings.theme.delete") }
 				}
 			}
@@ -3228,7 +3228,7 @@ templ customThemeSecondarySwatches() {
 	<div class="flex flex-wrap gap-2">
 		for _, suggestion := range secondarySuggestions {
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					<button
 						type="button"
 						class="account-color-swatch size-7 rounded-full transition-transform hover:scale-110 focus-visible:outline-none"
@@ -3239,8 +3239,8 @@ templ customThemeSecondarySwatches() {
 						aria-label={ secondarySuggestionName(ctx, suggestion.Name) }
 						aria-pressed="false"
 					></button>
-				}
-				@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true}) {
+				</span>
+				@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true}) {
 					{ secondarySuggestionName(ctx, suggestion.Name) }
 				}
 			}
@@ -3263,7 +3263,7 @@ templ customThemeLogoSwatches() {
 
 templ customThemeLogoSwatch(color string, name string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			<button
 				type="button"
 				class="account-color-swatch size-7 rounded-full transition-transform hover:scale-110 focus-visible:outline-none"
@@ -3275,8 +3275,8 @@ templ customThemeLogoSwatch(color string, name string) {
 				aria-label={ name }
 				aria-pressed="false"
 			></button>
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true}) {
 			{ name }
 		}
 	}
@@ -3577,12 +3577,12 @@ templ customThemeChoice(legend string, info string, field string, options []cust
 			{ legend }
 			if info != "" {
 				@tooltip.Tooltip() {
-					@tooltip.Trigger() {
+					<span class="contents" { tooltip.Trigger(ctx)... }>
 						<button type="button" class="inline-flex text-muted-foreground hover:text-foreground focus-visible:outline-none" aria-label={ i18n.T(ctx, "settings.theme.about_choice", "choice", legend) }>
 							@icon.Info(icon.Props{Class: "size-3.5"})
 						</button>
-					}
-					@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionRight, ShowArrow: true, Class: "max-w-64 py-2 text-xs font-normal leading-snug"}) {
+					</span>
+					@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight, ShowArrow: true, Class: "max-w-64 py-2 text-xs font-normal leading-snug"}) {
 						{ info }
 					}
 				}
@@ -3786,7 +3786,7 @@ templ SignatureLibrary(signatures []models.Signature) {
 							for _, sig := range signatures {
 								// A name too long for the list shows in full on hover.
 								@tooltip.Tooltip() {
-									@tooltip.Trigger(tooltip.TriggerProps{WhenCut: true}) {
+									<span class="contents" { tooltip.TriggerWhenCut(ctx)... }>
 										<button type="button" class="flex h-9 w-full min-w-0 shrink-0 items-center gap-2 rounded-md px-3 text-left text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground aria-[current=true]:bg-accent aria-[current=true]:font-medium aria-[current=true]:text-foreground" aria-current="false" data-signature-row={ sig.ID } data-signature-row-name={ sig.Name } data-signature-row-html={ sig.HTMLBody }
 												if sig.Format == "markdown" {
 													data-signature-row-markdown={ sig.TextBody }
@@ -3795,8 +3795,8 @@ templ SignatureLibrary(signatures []models.Signature) {
 											@icon.Signature(icon.Props{Class: "size-3.5 shrink-0"})
 											<span class="truncate">{ sig.Name }</span>
 										</button>
-									}
-									@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "pointer-events-none max-w-80 px-3 py-1.5 text-xs break-words"}) {
+									</span>
+									@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "pointer-events-none max-w-80 px-3 py-1.5 text-xs break-words"}) {
 										{ sig.Name }
 									}
 								}
@@ -6033,12 +6033,12 @@ func contactSyncHasDefaultBook(books []models.ContactAddressBook) bool {
 templ CardDAVBaseURLRequiredTooltip(hidden bool) {
 	<span data-carddav-disabled-action class={ "inline-flex", templ.KV("!hidden", hidden) }>
 		@tooltip.Tooltip() {
-			@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex"}) {
+			<span class="inline-flex" { tooltip.Trigger(ctx)... }>
 				<span class="inline-flex cursor-not-allowed" title={ i18n.T(ctx, "settings.contact_sync.base_url_first") }>
 					{ children... }
 				</span>
-			}
-			@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "max-w-56 px-3 py-1.5 text-center text-xs leading-relaxed"}) {
+			</span>
+			@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "max-w-56 px-3 py-1.5 text-center text-xs leading-relaxed"}) {
 				{ i18n.T(ctx, "settings.contact_sync.base_url_first") }
 			}
 		}

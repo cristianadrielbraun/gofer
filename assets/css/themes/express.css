@@ -484,7 +484,8 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 /* Tooltips are the classic pale yellow info tips: thin black frame, no arrow. */
-[data-theme="express"] [data-tui-popover-content]:is(.bg-foreground, .sidebar-account-error-tooltip) {
+[data-theme="express"] [data-tui-popover-content]:is(.bg-foreground, .sidebar-account-error-tooltip),
+[data-theme="express"] [data-slot="tooltip-content"] {
   padding: 2px 6px;
   border: 1px solid var(--xp-frame);
   border-radius: 0;
@@ -495,7 +496,8 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 /* Windows popups had no pointer arrows. */
-[data-theme="express"] [data-tui-popover-content] [data-tui-popover-arrow] {
+[data-theme="express"] [data-tui-popover-content] [data-tui-popover-arrow],
+[data-theme="express"] [data-slot="tooltip-content"] > [data-tooltip-arrow] {
   display: none !important;
 }
 

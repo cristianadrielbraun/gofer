@@ -13,7 +13,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/components/textarea"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -441,12 +441,12 @@ templ adminPolicySettingRow(setting AdminPolicySetting) {
 // rest of what to know about it.
 templ adminPolicyDetail(detail string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			<button type="button" class="ml-0.5 inline-flex size-4 translate-y-0.5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={ detail } data-admin-policy-detail>
 				@icon.Info(icon.Props{Class: "size-3.5"})
 			</button>
-		}
-		@tooltip.Content(tooltip.ContentProps{Class: "max-w-xs text-left leading-relaxed", Position: tooltip.PositionTop, ShowArrow: true}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Class: "max-w-xs text-left leading-relaxed", Side: tooltip.SideTop, ShowArrow: true}) {
 			{ detail }
 		}
 	}
@@ -456,10 +456,10 @@ templ adminPolicyDetail(detail string) {
 // tooltip that says what it does.
 templ adminPolicyIconAction(tip, label string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			{ children... }
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
 			{ tip }
 		}
 	}

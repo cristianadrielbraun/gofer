@@ -12,7 +12,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
 )
 
 // The folder picker is the folder list the dialogs that choose folders
@@ -97,17 +97,17 @@ templ folderPickerName(entry folderPickerEntry) {
 		@FolderAppearanceIcon(entry.Folder)
 	</span>
 	@tooltip.Tooltip() {
-		@tooltip.Trigger(tooltip.TriggerProps{WhenCut: true}) {
+		<span class="contents" { tooltip.TriggerWhenCut(ctx)... }>
 			<span class="min-w-0 flex-1 text-sm">
 				<span class="block truncate">{ i18n.FolderName(ctx, entry.Folder.Role, entry.Folder.Name) }</span>
 				if entry.Parent != "" {
 					<span class="block truncate text-[11px] text-muted-foreground">{ entry.Parent }</span>
 				}
 			</span>
-		}
+		</span>
 		// It can't be clicked: in the search picker that would tick the
 		// row's checkbox.
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
 			{ entry.Path }
 		}
 	}
@@ -315,7 +315,7 @@ templ folderFieldChoice(value string, selected, disabled, roomForButton bool, de
 // all of it fits).
 templ folderFieldShown(chosen folderFieldChosen) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger(tooltip.TriggerProps{WhenCut: true}) {
+		<span class="contents" { tooltip.TriggerWhenCut(ctx)... }>
 			<span class="flex min-w-0 flex-1 items-center gap-2">
 				<span class="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
 					@chosen.Icon
@@ -331,8 +331,8 @@ templ folderFieldShown(chosen folderFieldChosen) {
 					<span class="min-w-0 max-w-[45%] truncate text-muted-foreground">{ chosen.Note }</span>
 				}
 			</span>
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
 			{ chosen.Full() }
 		}
 	}

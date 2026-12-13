@@ -1578,33 +1578,29 @@ html[data-corners="square"] [data-slot="switch-thumb"] {
 }
 
 .sidebar-shortcuts-popover[data-tui-popover-placement^="top"] [data-tui-popover-arrow],
-.sidebar-account-error-tooltip[data-tui-popover-placement^="top"] [data-tui-popover-arrow],
 .sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="top"],
-.sidebar-account-error-tooltip [data-tui-popover-arrow][data-tui-popover-placement^="top"] {
+.sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="top"] {
   border-width: 0 !important;
   box-shadow: 1px 1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
 }
 
 .sidebar-shortcuts-popover[data-tui-popover-placement^="bottom"] [data-tui-popover-arrow],
-.sidebar-account-error-tooltip[data-tui-popover-placement^="bottom"] [data-tui-popover-arrow],
 .sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="bottom"],
-.sidebar-account-error-tooltip [data-tui-popover-arrow][data-tui-popover-placement^="bottom"] {
+.sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="bottom"] {
   border-width: 0 !important;
   box-shadow: -1px -1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
 }
 
 .sidebar-shortcuts-popover[data-tui-popover-placement^="right"] [data-tui-popover-arrow],
-.sidebar-account-error-tooltip[data-tui-popover-placement^="right"] [data-tui-popover-arrow],
 .sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="right"],
-.sidebar-account-error-tooltip [data-tui-popover-arrow][data-tui-popover-placement^="right"] {
+.sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="right"] {
   border-width: 0 !important;
   box-shadow: -1px 1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
 }
 
 .sidebar-shortcuts-popover[data-tui-popover-placement^="left"] [data-tui-popover-arrow],
-.sidebar-account-error-tooltip[data-tui-popover-placement^="left"] [data-tui-popover-arrow],
 .sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="left"],
-.sidebar-account-error-tooltip [data-tui-popover-arrow][data-tui-popover-placement^="left"] {
+.sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="left"] {
   border-width: 0 !important;
   box-shadow: 1px -1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
 }

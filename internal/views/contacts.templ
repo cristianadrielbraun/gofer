@@ -20,7 +20,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
+	legacytooltip "github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
@@ -2135,7 +2136,7 @@ templ contactListMenuItem(action, rank, label, class string) {
 
 templ contactSelectionAction(action, tip, label, class string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			@button.Button(button.Props{
 				Variant:    button.VariantGhost,
 				Size:       button.SizeIcon,
@@ -2145,8 +2146,8 @@ templ contactSelectionAction(action, tip, label, class string) {
 			}) {
 				{ children... }
 			}
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom, ShowArrow: true}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true}) {
 			{ tip }
 		}
 	}
@@ -3608,12 +3609,12 @@ templ goferSyncInfo() {
 // contactInfoTip is an info icon with text that explains what's beside it.
 templ contactInfoTip(text string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			<span class="inline-flex size-4 cursor-help items-center justify-center text-muted-foreground hover:text-ink" tabindex="0" aria-label={ text }>
 				@icon.Info(icon.Props{Class: "size-3.5"})
 			</span>
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom, ShowArrow: true, Class: "max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal text-left normal-case tracking-normal font-normal"}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal text-left normal-case tracking-normal font-normal"}) {
 			{ text }
 		}
 	}
@@ -3622,10 +3623,10 @@ templ contactInfoTip(text string) {
 // contactHeaderTooltip names an icon button in a contact's header.
 templ contactHeaderTooltip(text string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			{ children... }
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom, ShowArrow: true, Class: "max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal"}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal"}) {
 			{ text }
 		}
 	}
@@ -4561,15 +4562,15 @@ templ contactActiveFilterPill(name string, text string) {
 // A tooltip shows the whole text, which a long pill cuts short. attrs mark
 // the pill, tooltipAttrs the tooltip's text.
 templ activeFilterPill(text, label string, attrs templ.Attributes, tooltipAttrs templ.Attributes) {
-	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+	@legacytooltip.Tooltip() {
+		@legacytooltip.Trigger() {
 			<button type="button" aria-label={ label } class="mail-active-filter-pill mail-active-filter-pill-stable" { attrs... }>
 				<span class="mail-active-filter-pill-label">{ text }</span>
 				<span class="mail-active-filter-pill-remove">x</span>
 			</button>
 		}
 		// The pill row keeps its text on one line; the tooltip wraps instead.
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom, ShowArrow: true, Class: "max-w-[min(28rem,calc(100vw-2rem))] whitespace-normal break-words"}) {
+		@legacytooltip.Content(legacytooltip.ContentProps{Position: legacytooltip.PositionBottom, ShowArrow: true, Class: "max-w-[min(28rem,calc(100vw-2rem))] whitespace-normal break-words"}) {
 			<span { tooltipAttrs... }>{ text }</span>
 		}
 	}

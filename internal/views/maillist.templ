@@ -19,7 +19,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
@@ -362,7 +362,7 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 		<div class="mail-list-toolbar-spacer flex-1"></div>
 		<div class="mail-delete-action items-center" data-mail-delete-action>
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					@button.Button(button.Props{
 						Variant:  button.VariantGhost,
 						Size:     button.SizeIcon,
@@ -378,9 +378,9 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 					}) {
 						@icon.Trash2(icon.Props{Class: "size-3.5"})
 					}
-				}
+				</span>
 				@tooltip.Content(tooltip.ContentProps{
-					Position:  tooltip.PositionBottom,
+					Side:      tooltip.SideBottom,
 					ShowArrow: true,
 				}) {
 					<span data-mail-delete-tooltip>
@@ -391,7 +391,7 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 		</div>
 		<div class="items-center gap-1" data-mail-selection-actions>
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					@button.Button(button.Props{
 						Variant:    button.VariantGhost,
 						Size:       button.SizeIcon,
@@ -406,9 +406,9 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 							@icon.ArchiveRestore(icon.Props{Class: "size-3.5"})
 						</span>
 					}
-				}
+				</span>
 				@tooltip.Content(tooltip.ContentProps{
-					Position:  tooltip.PositionBottom,
+					Side:      tooltip.SideBottom,
 					ShowArrow: true,
 				}) {
 					<span data-mail-archive-tooltip>
@@ -421,7 +421,7 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 				}
 			}
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					@button.Button(button.Props{
 						Variant:    button.VariantGhost,
 						Size:       button.SizeIcon,
@@ -436,9 +436,9 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 							@icon.Mail(icon.Props{Class: "size-3.5"})
 						</span>
 					}
-				}
+				</span>
 				@tooltip.Content(tooltip.ContentProps{
-					Position:  tooltip.PositionBottom,
+					Side:      tooltip.SideBottom,
 					ShowArrow: true,
 				}) {
 					<span data-mail-read-tooltip>{ i18n.T(ctx, "mail.actions.mark_read") }</span>
@@ -446,7 +446,7 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 			}
 			<div class="mail-toolbar-collapsible" data-mail-overflow-rank="3">
 				@tooltip.Tooltip() {
-					@tooltip.Trigger() {
+					<span class="contents" { tooltip.Trigger(ctx)... }>
 						@button.Button(button.Props{
 							Variant:    button.VariantGhost,
 							Size:       button.SizeIcon,
@@ -461,9 +461,9 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 								@icon.StarOff(icon.Props{Class: "size-3.5"})
 							</span>
 						}
-					}
+					</span>
 					@tooltip.Content(tooltip.ContentProps{
-						Position:  tooltip.PositionBottom,
+						Side:      tooltip.SideBottom,
 						ShowArrow: true,
 					}) {
 						<span data-mail-star-tooltip>{ i18n.T(ctx, "shortcuts.star") }</span>
@@ -472,7 +472,7 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 			</div>
 			<div class="mail-toolbar-collapsible" data-mail-overflow-rank="2">
 				@tooltip.Tooltip() {
-					@tooltip.Trigger() {
+					<span class="contents" { tooltip.Trigger(ctx)... }>
 						@button.Button(button.Props{
 							Variant:    button.VariantGhost,
 							Size:       button.SizeIcon,
@@ -482,9 +482,9 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 						}) {
 							@icon.Tag(icon.Props{Class: "size-3.5"})
 						}
-					}
+					</span>
 					@tooltip.Content(tooltip.ContentProps{
-						Position:  tooltip.PositionBottom,
+						Side:      tooltip.SideBottom,
 						ShowArrow: true,
 					}) {
 						{ i18n.T(ctx, "mail.actions.labels_short") }
@@ -1018,12 +1018,12 @@ type ListColumnOption struct {
 templ ListLayoutSelector(cardOpenAttribute string, list string, columns []ListColumnOption) {
 	<div data-mail-card-layout-trigger-wrapper>
 		@tooltip.Tooltip() {
-			@tooltip.Trigger() {
+			<span class="contents" { tooltip.Trigger(ctx)... }>
 				@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeIcon, Class: "h-6 w-6 rounded-md", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "mail.card_layout.customize"), cardOpenAttribute: ""}}) {
 					@icon.LayoutTemplate(icon.Props{Class: "size-3.5"})
 				}
-			}
-			@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom, ShowArrow: true}) {
+			</span>
+			@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true}) {
 				{ i18n.T(ctx, "mail.card_layout.title") }
 			}
 		}
@@ -1243,12 +1243,12 @@ templ CardLayoutDialog(props CardLayoutDialogProps) {
 						<div class="flex min-w-0 items-center gap-1.5">
 							<div class="truncate text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "mail.card_layout.available") }</div>
 							@tooltip.Tooltip() {
-								@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex shrink-0"}) {
+								<span class="inline-flex shrink-0" { tooltip.Trigger(ctx)... }>
 									<button type="button" class="mail-card-layout-help-trigger" aria-label={ i18n.T(ctx, "mail.card_layout.rules") }>
 										@icon.CircleQuestionMark(icon.Props{Class: "size-3.5"})
 									</button>
-								}
-								@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "mail-card-layout-help-tooltip"}) {
+								</span>
+								@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "mail-card-layout-help-tooltip"}) {
 									<p><strong>{ i18n.T(ctx, "mail.card_layout.text_fields") }</strong> { props.TextRule }</p>
 									<p><strong>{ i18n.T(ctx, "mail.card_layout.icon_fields") }</strong> { props.IconRule }</p>
 								}
@@ -1723,7 +1723,7 @@ func mailSpamAction(spamFolder bool) string {
 templ mailToolbarSpamButton(spamFolder bool) {
 	<div class="mail-toolbar-collapsible" data-mail-overflow-rank="1">
 		@tooltip.Tooltip() {
-			@tooltip.Trigger() {
+			<span class="contents" { tooltip.Trigger(ctx)... }>
 				@button.Button(button.Props{
 					Variant:  button.VariantGhost,
 					Size:     button.SizeIcon,
@@ -1743,9 +1743,9 @@ templ mailToolbarSpamButton(spamFolder bool) {
 						@icon.ShieldAlert(icon.Props{Class: "size-3.5"})
 					</span>
 				}
-			}
+			</span>
 			@tooltip.Content(tooltip.ContentProps{
-				Position:  tooltip.PositionBottom,
+				Side:      tooltip.SideBottom,
 				ShowArrow: true,
 			}) {
 				<span data-mail-spam-tooltip>

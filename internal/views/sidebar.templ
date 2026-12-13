@@ -20,7 +20,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
+	legacytooltip "github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 )
 
 templ Sidebar(accounts []models.Account, activeFolder string, width string, uiSettings map[string]string, scheduledCount int, filters models.EmailFilters) {
@@ -727,7 +728,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 		if activeApp == "calendar" {
 			<div class="flex items-center overflow-hidden rounded-md border border-sidebar-border/70 bg-sidebar-accent/20">
 				@tooltip.Tooltip() {
-					@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex shrink-0"}) {
+					<span class="inline-flex shrink-0" { tooltip.Trigger(ctx)... }>
 						if len(calendarConfiguredAccounts(accounts)) > 0 {
 							<button
 								type="button"
@@ -750,8 +751,8 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 								@icon.RefreshCw(icon.Props{Class: "size-4"})
 							</button>
 						}
-					}
-					@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-fit whitespace-nowrap border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tui-popover-arrow]]:!bg-sidebar"}) {
+					</span>
+					@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-fit whitespace-nowrap border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:!bg-sidebar"}) {
 						if len(calendarConfiguredAccounts(accounts)) > 0 {
 							<span>{ i18n.T(ctx, "calendar.sync.refresh_all_tip") }</span>
 						} else {
@@ -807,7 +808,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 					@SidebarMailSyncErrorSummaryTooltip(accounts)
 				}
 				@tooltip.Tooltip() {
-					@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex shrink-0"}) {
+					<span class="inline-flex shrink-0" { tooltip.Trigger(ctx)... }>
 						if activeApp == "contacts" {
 							<button
 								type="button"
@@ -835,8 +836,8 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 								@icon.RefreshCw(icon.Props{Class: "size-4"})
 							</button>
 						}
-					}
-					@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-fit whitespace-nowrap border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tui-popover-arrow]]:!bg-sidebar"}) {
+					</span>
+					@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-fit whitespace-nowrap border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:!bg-sidebar"}) {
 						if activeApp == "contacts" {
 							<span>{ i18n.T(ctx, "contacts.sync.tip") }</span>
 						} else {
@@ -948,7 +949,7 @@ func mailSyncErrorCount(accounts []models.Account) int {
 
 templ SidebarMailSyncErrorSummaryTooltip(accounts []models.Account) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex shrink-0"}) {
+		<span class="inline-flex shrink-0" { tooltip.Trigger(ctx)... }>
 			<button
 				type="button"
 				data-mail-sync-error-indicator
@@ -958,8 +959,8 @@ templ SidebarMailSyncErrorSummaryTooltip(accounts []models.Account) {
 			>
 				@icon.CircleAlert(icon.Props{Class: "size-4"})
 			</button>
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-80 border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tui-popover-arrow]]:!bg-sidebar"}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-80 border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:!bg-sidebar"}) {
 			<div class="space-y-2" data-mail-sync-error-summary>
 				for _, account := range accounts {
 					if account.EmailSyncEnabled && !account.IsDeleting && strings.TrimSpace(account.EmailSyncError) != "" {
@@ -1285,7 +1286,7 @@ templ SidebarFolderLink(folder models.Folder, activeFolder string, accountID str
 
 templ SidebarAccountSyncErrorTooltip(account models.Account, uiSettings map[string]string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex shrink-0"}) {
+		<span class="inline-flex shrink-0" { tooltip.Trigger(ctx)... }>
 			<span
 				data-account-sync-error={ account.ID }
 				data-account-sync-error-name={ account.Name }
@@ -1297,8 +1298,8 @@ templ SidebarAccountSyncErrorTooltip(account models.Account, uiSettings map[stri
 			>
 				@icon.CircleAlert(icon.Props{Class: "size-4"})
 			</span>
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionRight, ShowArrow: true, Class: "sidebar-account-error-tooltip w-72 border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tui-popover-arrow]]:!bg-sidebar"}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight, ShowArrow: true, Class: "sidebar-account-error-tooltip w-72 border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:!bg-sidebar"}) {
 			<div class="space-y-1">
 				<div class="font-semibold">{ i18n.T(ctx, "mail.sync.failed") }</div>
 				if strings.TrimSpace(account.EmailSyncErrorAt) != "" {
@@ -1565,15 +1566,15 @@ templ ContactsSidebarOtherBooks(account models.Account) {
 				</button>
 			}
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					// Shown on hover or focus, and while it looks (input.css).
 					<button type="button" class="inline-flex size-6 shrink-0 items-center justify-center rounded text-sidebar-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:opacity-100 group-hover/books:opacity-100" aria-label={ i18n.T(ctx, "contacts.other_books.discover") } data-contact-other-books-discover>
 						<span class="inline-flex" data-contact-other-books-discover-icon>
 							@icon.Radar(icon.Props{Class: "size-3.5"})
 						</span>
 					</button>
-				}
-				@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionRight, ShowArrow: true}) {
+				</span>
+				@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight, ShowArrow: true}) {
 					{ i18n.T(ctx, "contacts.other_books.discover") }
 				}
 			}
@@ -1693,14 +1694,14 @@ templ ContactsBookStopDialog() {
 						@icon.User(icon.Props{Class: "size-3.5 shrink-0 text-muted-foreground"})
 						// The other locations Gofer Sync keeps it in, and a
 						// tooltip saying so; rows without any drop the tooltip.
-						@tooltip.Tooltip() {
-							@tooltip.Trigger() {
+						@legacytooltip.Tooltip() {
+							@legacytooltip.Trigger() {
 								<span class="min-w-0 flex-1 truncate">
 									<span data-contacts-book-sort-row-name></span>
 									<span class="text-xs text-muted-foreground" data-contacts-book-sort-row-copies></span>
 								</span>
 							}
-							@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, HoverDelay: 400, Class: "max-w-72 px-3 py-1.5 text-xs", Attributes: templ.Attributes{"data-contacts-book-sort-row-tip": ""}}) {
+							@legacytooltip.Content(legacytooltip.ContentProps{Position: legacytooltip.PositionTop, ShowArrow: true, HoverDelay: 400, Class: "max-w-72 px-3 py-1.5 text-xs", Attributes: templ.Attributes{"data-contacts-book-sort-row-tip": ""}}) {
 								<span data-contacts-book-sort-row-tip-text></span>
 							}
 						}
@@ -1717,21 +1718,21 @@ templ ContactsBookStopDialog() {
 						<div class="mt-2 flex flex-wrap items-center gap-1.5">
 							// Says why it is grayed out, when some selected contact has no
 							// copy here; the hover is on the wrapper, as the button takes none.
-							@tooltip.Tooltip() {
-								@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex", Attributes: templ.Attributes{"data-contacts-book-sort-hint": ""}}) {
+							@legacytooltip.Tooltip() {
+								@legacytooltip.Trigger(legacytooltip.TriggerProps{Class: "inline-flex", Attributes: templ.Attributes{"data-contacts-book-sort-hint": ""}}) {
 									<button type="button" class="inline-flex h-7 items-center rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground transition-[background-color,opacity,color] duration-200 hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-40" data-contacts-book-sort-move><span data-contacts-book-sort-label></span></button>
 								}
-								@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "max-w-64 px-3 py-1.5 text-xs"}) {
+								@legacytooltip.Content(legacytooltip.ContentProps{Position: legacytooltip.PositionTop, ShowArrow: true, Class: "max-w-64 px-3 py-1.5 text-xs"}) {
 									<span data-contacts-book-sort-hint-text></span>
 								}
 							}
 							// Says why it is grayed out, when some selected contact has no
 							// copy here; the hover is on the wrapper, as the button takes none.
-							@tooltip.Tooltip() {
-								@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex", Attributes: templ.Attributes{"data-contacts-book-sort-hint": ""}}) {
+							@legacytooltip.Tooltip() {
+								@legacytooltip.Trigger(legacytooltip.TriggerProps{Class: "inline-flex", Attributes: templ.Attributes{"data-contacts-book-sort-hint": ""}}) {
 									<button type="button" class="inline-flex h-7 items-center rounded-md border border-border px-2.5 text-xs font-semibold transition-[background-color,opacity] duration-200 hover:bg-accent disabled:pointer-events-none disabled:opacity-40" data-contacts-book-sort-move-all><span data-contacts-book-sort-label></span></button>
 								}
-								@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "max-w-64 px-3 py-1.5 text-xs"}) {
+								@legacytooltip.Content(legacytooltip.ContentProps{Position: legacytooltip.PositionTop, ShowArrow: true, Class: "max-w-64 px-3 py-1.5 text-xs"}) {
 									<span data-contacts-book-sort-hint-text></span>
 								}
 							}

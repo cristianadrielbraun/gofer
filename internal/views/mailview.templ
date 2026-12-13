@@ -18,7 +18,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tabs"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
 
 )
 
@@ -388,12 +388,12 @@ templ MailViewThreadContent(email *models.Email, thread []models.ThreadItem) {
 templ mailViewScrollTopButton() {
 	<div class="mail-view-scroll-top" data-mail-view-scroll-top>
 		@tooltip.Tooltip() {
-			@tooltip.Trigger() {
+			<span class="contents" { tooltip.Trigger(ctx)... }>
 				<button type="button" class="mail-view-scroll-top-button" aria-label={ i18n.T(ctx, "mail.view.back_to_top") } tabindex="-1" data-mail-view-scroll-top-button>
 					@icon.ArrowUp(icon.Props{Class: "size-4"})
 				</button>
-			}
-			@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionLeft, ShowArrow: true}) {
+			</span>
+			@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideLeft, ShowArrow: true}) {
 				{ i18n.T(ctx, "mail.view.back_to_top") }
 			}
 		}
@@ -427,7 +427,7 @@ templ MailViewThreadItemSender(email *models.Email, item *models.ThreadItem) {
 templ MailViewThreadItemMiniHeader(item *models.ThreadItem) {
 	<div class="mail-view-message-actions flex items-center gap-0.5 mt-2 -ml-1 max-lg:-mr-1 max-lg:ml-0 max-lg:justify-end">
 		@tooltip.Tooltip() {
-			@tooltip.Trigger() {
+			<span class="contents" { tooltip.Trigger(ctx)... }>
 				@button.Button(button.Props{
 					Variant:    button.VariantGhost,
 					Size:       button.SizeIcon,
@@ -436,9 +436,9 @@ templ MailViewThreadItemMiniHeader(item *models.ThreadItem) {
 				}) {
 					@icon.Trash2(icon.Props{Class: "size-3.5"})
 				}
-			}
+			</span>
 			@tooltip.Content(tooltip.ContentProps{
-				Position:  tooltip.PositionBottom,
+				Side:      tooltip.SideBottom,
 				ShowArrow: true,
 			}) {
 				if mailThreadItemIsTrash(item) {
@@ -449,7 +449,7 @@ templ MailViewThreadItemMiniHeader(item *models.ThreadItem) {
 			}
 		}
 		@tooltip.Tooltip() {
-			@tooltip.Trigger() {
+			<span class="contents" { tooltip.Trigger(ctx)... }>
 				@button.Button(button.Props{
 					Variant:    button.VariantGhost,
 					Size:       button.SizeIcon,
@@ -462,16 +462,16 @@ templ MailViewThreadItemMiniHeader(item *models.ThreadItem) {
 						@icon.Star(icon.Props{Class: "size-3.5 text-icon"})
 					}
 				}
-			}
+			</span>
 			@tooltip.Content(tooltip.ContentProps{
-				Position:  tooltip.PositionBottom,
+				Side:      tooltip.SideBottom,
 				ShowArrow: true,
 			}) {
 				{ i18n.T(ctx, "shortcuts.star") }
 			}
 		}
 		@tooltip.Tooltip() {
-			@tooltip.Trigger() {
+			<span class="contents" { tooltip.Trigger(ctx)... }>
 				@button.Button(button.Props{
 					Variant:    button.VariantGhost,
 					Size:       button.SizeIcon,
@@ -484,9 +484,9 @@ templ MailViewThreadItemMiniHeader(item *models.ThreadItem) {
 						@icon.MailOpen(icon.Props{Class: "size-3.5"})
 					}
 				}
-			}
+			</span>
 			@tooltip.Content(tooltip.ContentProps{
-				Position:  tooltip.PositionBottom,
+				Side:      tooltip.SideBottom,
 				ShowArrow: true,
 			}) {
 				if item.IsRead {
@@ -661,7 +661,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 				@icon.ArrowLeft(icon.Props{Class: "size-5"})
 			</button>
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					@button.Button(button.Props{
 						Variant:    button.VariantGhost,
 						Size:       button.SizeIcon,
@@ -670,9 +670,9 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 					}) {
 						@icon.Trash2(icon.Props{Class: "size-4"})
 					}
-				}
+				</span>
 				@tooltip.Content(tooltip.ContentProps{
-					Position:  tooltip.PositionBottom,
+					Side:      tooltip.SideBottom,
 					ShowArrow: true,
 				}) {
 					if mailEmailIsTrash(email) {
@@ -683,7 +683,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 				}
 				}
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					if mailEmailIsArchived(email) {
 						@button.Button(button.Props{
 							Variant:    button.VariantGhost,
@@ -703,9 +703,9 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 							@icon.Archive(icon.Props{Class: "size-4"})
 						}
 					}
-				}
+				</span>
 				@tooltip.Content(tooltip.ContentProps{
-					Position:  tooltip.PositionBottom,
+					Side:      tooltip.SideBottom,
 					ShowArrow: true,
 				}) {
 					if mailEmailIsArchived(email) {
@@ -719,7 +719,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 				@icon.FolderInput(icon.Props{Class: "size-4"})
 			}
 				@tooltip.Tooltip() {
-					@tooltip.Trigger() {
+					<span class="contents" { tooltip.Trigger(ctx)... }>
 						if mailEmailIsSpam(email) {
 							@button.Button(button.Props{
 								Variant:    button.VariantGhost,
@@ -739,9 +739,9 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 								@icon.ShieldAlert(icon.Props{Class: "size-4"})
 							}
 						}
-				}
+					</span>
 				@tooltip.Content(tooltip.ContentProps{
-					Position:  tooltip.PositionBottom,
+					Side:      tooltip.SideBottom,
 					ShowArrow: true,
 				}) {
 					if mailEmailIsSpam(email) {
@@ -752,7 +752,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 				}
 			}
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					@button.Button(button.Props{
 						Variant:    button.VariantGhost,
 						Size:       button.SizeIcon,
@@ -765,9 +765,9 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 							@icon.Star(icon.Props{Class: "size-4 text-icon"})
 						}
 					}
-				}
+				</span>
 				@tooltip.Content(tooltip.ContentProps{
-					Position:  tooltip.PositionBottom,
+					Side:      tooltip.SideBottom,
 					ShowArrow: true,
 				}) {
 					{ threadAwareLabel(i18n.T(ctx, "shortcuts.star"), i18n.T(ctx, "mail.thread.star"), email) }
@@ -777,7 +777,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 				@icon.Tag(icon.Props{Class: "size-4"})
 			}
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					@button.Button(button.Props{
 						Variant:    button.VariantGhost,
 						Size:       button.SizeIcon,
@@ -790,9 +790,9 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 							@icon.MailOpen(icon.Props{Class: "size-4"})
 						}
 					}
-				}
+				</span>
 				@tooltip.Content(tooltip.ContentProps{
-					Position:  tooltip.PositionBottom,
+					Side:      tooltip.SideBottom,
 					ShowArrow: true,
 				}) {
 					if mailViewRead(email, thread) {
@@ -829,7 +829,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 // with its name in a tooltip.
 templ mailViewToolbarButton(action string, label string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			@button.Button(button.Props{
 				Variant:    button.VariantGhost,
 				Size:       button.SizeIcon,
@@ -838,9 +838,9 @@ templ mailViewToolbarButton(action string, label string) {
 			}) {
 				{ children... }
 			}
-		}
+		</span>
 		@tooltip.Content(tooltip.ContentProps{
-			Position:  tooltip.PositionBottom,
+			Side:      tooltip.SideBottom,
 			ShowArrow: true,
 		}) {
 			{ label }
