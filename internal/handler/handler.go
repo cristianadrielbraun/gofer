@@ -246,13 +246,14 @@ func New(db *storage.DB, accountStore *config.AccountStore, syncer *mail.SyncOrc
 			return imap.NewClient(ctx, cfg, password)
 		},
 		messageFileKey: newMessageFileKey(),
-		// Provider avatar addresses come from provider responses; they never
-		// need a private address.
-		providerAvatarHTTPClient: &http.Client{Timeout: 15 * time.Second, Transport: netguard.NewHTTPTransport(nil)},
+		// Provider avatar addresses come from provider responses, so they
+		// reach a private address only when the person's policies approve it.
+		providerAvatarHTTPClient: &http.Client{Timeout: 15 * time.Second, Transport: netguard.NewHTTPTransport(privateTargetAllowed(db))},
 	}
 	// Avatars, calendar subscriptions and remote images in mail belong to no
 	// account, so they go through the default proxy.
 	h.avatar.SetProxySource(h.sharedDefaultProxy)
+	h.avatar.SetPrivatePolicy(sharedPrivateTargetAllowed(db))
 	h.remoteResourceDownloader = newRemoteResourceDownloader(privateTargetAllowed(db), h.readerDefaultProxy)
 	h.providerAvatarHTTPClient.Transport = netguard.ProxySourceTransport(h.providerAvatarHTTPClient.Transport, h.sharedDefaultProxy)
 	setDAVPrivateTargetPolicy(privateTargetAllowed(db))
@@ -5493,6 +5494,21 @@ func logUnsavedRemoteImage(messageID int64, remoteURL string, err error) {
 func privateTargetAllowed(db *storage.DB) netguard.PrivatePolicy {
 	return func(ctx context.Context, protocol, host string, port int) bool {
 		allowed, err := policy.PrivateTargetAllowed(ctx, db, mailAllowlistOwner(ctx), protocol, host, port)
+		if err != nil {
+			log.Printf("check private target exception for %s %s:%d: %v", protocol, host, port, err)
+			return false
+		}
+		return allowed
+	}
+}
+
+// sharedPrivateTargetAllowed reads the Default policy's private-server
+// exceptions, for work done once for everyone, such as sender pictures: a
+// picture is looked up once and shown to everyone whose mail has it, so one
+// person's policies can't decide where it comes from.
+func sharedPrivateTargetAllowed(db *storage.DB) netguard.PrivatePolicy {
+	return func(ctx context.Context, protocol, host string, port int) bool {
+		allowed, err := policy.PrivateTargetAllowed(ctx, db, "", protocol, host, port)
 		if err != nil {
 			log.Printf("check private target exception for %s %s:%d: %v", protocol, host, port, err)
 			return false

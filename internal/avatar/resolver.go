@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,7 @@ type Resolver struct {
 	client       *http.Client
 	lookupTXT    func(context.Context, string) ([]string, error)
 	lookupIPAddr func(context.Context, string) ([]net.IPAddr, error)
+	allowPrivate netguard.PrivatePolicy
 	mu           sync.Mutex
 	cache        map[string]cacheEntry
 	inFlight     map[string]*inFlightLookup
@@ -66,15 +68,28 @@ type inFlightLookup struct {
 }
 
 func NewResolver() *Resolver {
-	return &Resolver{
-		// Avatar addresses come from senders' domains, so they never need a
-		// private address; netguard also checks every redirect as it connects.
-		client:       &http.Client{Timeout: 4 * time.Second, Transport: netguard.NewHTTPTransport(nil)},
+	r := &Resolver{
 		lookupTXT:    net.DefaultResolver.LookupTXT,
 		lookupIPAddr: net.DefaultResolver.LookupIPAddr,
 		cache:        make(map[string]cacheEntry),
 		inFlight:     make(map[string]*inFlightLookup),
 	}
+	// Avatar addresses come from senders' domains, so they reach a private
+	// address only when SetPrivatePolicy approves it; netguard also checks
+	// every redirect as it connects.
+	r.client = &http.Client{Timeout: 4 * time.Second, Transport: netguard.NewHTTPTransport(r.privateTargetAllowed)}
+	return r
+}
+
+// SetPrivatePolicy lets avatar requests reach the servers on a private
+// address that policy approves. Set it before the first lookup. Without it,
+// no private address is reached.
+func (r *Resolver) SetPrivatePolicy(policy netguard.PrivatePolicy) {
+	r.allowPrivate = policy
+}
+
+func (r *Resolver) privateTargetAllowed(ctx context.Context, protocol, host string, port int) bool {
+	return r.allowPrivate != nil && r.allowPrivate(ctx, protocol, host, port)
 }
 
 // SetProxySource sends avatar requests through the proxy pick returns, the
@@ -728,6 +743,15 @@ func (r *Resolver) validateRemoteAvatarURL(ctx context.Context, rawURL string) e
 	}
 	if len(ips) == 0 {
 		return fmt.Errorf("avatar url host has no addresses")
+	}
+	port := 443
+	if u.Port() != "" {
+		if port, err = strconv.Atoi(u.Port()); err != nil {
+			return fmt.Errorf("avatar url port: %w", err)
+		}
+	}
+	if r.privateTargetAllowed(ctx, u.Scheme, u.Hostname(), port) {
+		return nil
 	}
 	for _, ip := range ips {
 		if isPrivateIP(ip.IP) {
