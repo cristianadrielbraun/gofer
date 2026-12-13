@@ -15422,13 +15422,13 @@ function initializeCalendarWeekScroll() {
   })
   var zoomSlider = calendar.querySelector("[data-calendar-week-zoom-slider]")
   if (zoomSlider) {
-    // A slider that hasn't started yet reads its hidden input when it does.
-    var zoomInput = zoomSlider.querySelector("[data-input]")
-    if (zoomInput) zoomInput.value = String(_calendarWeekZoomLevel)
-    zoomSlider.dispatchEvent(new CustomEvent("tui-slider:set", { detail: { value: _calendarWeekZoomLevel } }))
+    // A slider that hasn't started yet (components/slider) draws the value
+    // its input holds when it does. Setting it from here fires no slider-change.
+    var zoomInput = zoomSlider.querySelector('[data-slot="slider-thumb"] > input')
+    if (zoomInput) zoomInput.setAttribute("aria-valuenow", String(_calendarWeekZoomLevel))
+    if (window.templ && window.templ.slider) window.templ.slider.setValues(zoomSlider, [_calendarWeekZoomLevel])
     zoomSlider.toggleAttribute("data-calendar-week-zoom-fit", _calendarWeekZoom === 0)
-    var thumb = zoomSlider.querySelector("[data-thumb]")
-    if (thumb && status) thumb.setAttribute("aria-valuetext", status.textContent)
+    if (zoomInput && status) zoomInput.setAttribute("aria-valuetext", status.textContent)
   }
 }
 
@@ -15705,16 +15705,21 @@ document.addEventListener("click", function (event) {
   setCalendarWeekZoom(Math.max(1, Math.min(CALENDAR_WEEK_ZOOM_LEVELS, level)))
 })
 // Dragging the zoom slider, clicking its track or using the arrow keys on it.
-document.addEventListener("input", function (event) {
+document.addEventListener("slider-change", function (event) {
   var slider = event.target.closest && event.target.closest("[data-calendar-week-zoom-slider]")
   if (!slider) return
   finishCalendarNavigationTransition()
-  setCalendarWeekZoom(Math.max(1, Math.min(CALENDAR_WEEK_ZOOM_LEVELS, Number(event.target.value) || 1)))
+  setCalendarWeekZoom(Math.max(1, Math.min(CALENDAR_WEEK_ZOOM_LEVELS, Number(event.detail && event.detail.values[0]) || 1)))
 })
-// While Fit is on, grabbing the slider's thumb where it is leaves Fit for that level.
-document.addEventListener("pointerdown", function (event) {
-  var thumb = event.target.closest && event.target.closest("[data-calendar-week-zoom-slider] [data-thumb]")
-  if (!thumb || _calendarWeekZoom !== 0) return
+// While Fit is on, grabbing the slider's thumb where it is, or its track at the
+// level it shows, leaves Fit for that level: the slider only reports a level
+// that changes. On window, so it runs after the slider's own pointerdown on
+// document: leaving Fit can move the toolbar, and the slider must measure the
+// track where it was pressed.
+window.addEventListener("pointerdown", function (event) {
+  var slider = event.target.closest && event.target.closest("[data-calendar-week-zoom-slider]")
+  var track = slider && slider.querySelector('[data-slot="slider-track"]')
+  if (!track || !track.parentElement.contains(event.target) || event.button !== 0 || _calendarWeekZoom !== 0) return
   finishCalendarNavigationTransition()
   setCalendarWeekZoom(_calendarWeekZoomLevel)
 })

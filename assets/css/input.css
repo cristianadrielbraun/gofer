@@ -8210,24 +8210,24 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
    the slider is greyed out: Fit is none of its levels, and the thumb only marks
    where - and + will go on from. Solid greys, not transparency, so the thumb
    doesn't show the fill through it. */
-[data-calendar-week-zoom-slider] [data-thumb] {
+[data-calendar-week-zoom-slider] [data-slot="slider-thumb"] {
   transition: left 200ms cubic-bezier(0.32, 0.72, 0.24, 1), background-color 150ms ease-out;
 }
 
-[data-calendar-week-zoom-slider] [data-fill] {
-  transition: right 200ms cubic-bezier(0.32, 0.72, 0.24, 1), background-color 150ms ease-out;
+[data-calendar-week-zoom-slider] [data-slot="slider-range"] {
+  transition: width 200ms cubic-bezier(0.32, 0.72, 0.24, 1), background-color 150ms ease-out;
 }
 
-[data-calendar-week-zoom-slider][data-calendar-week-zoom-fit] [data-fill] {
+[data-calendar-week-zoom-slider][data-calendar-week-zoom-fit] [data-slot="slider-range"] {
   background-color: color-mix(in oklab, var(--muted-foreground) 35%, var(--secondary));
 }
 
-[data-calendar-week-zoom-slider][data-calendar-week-zoom-fit] [data-thumb] {
+[data-calendar-week-zoom-slider][data-calendar-week-zoom-fit] [data-slot="slider-thumb"] {
   background-color: color-mix(in oklab, var(--muted-foreground) 70%, var(--secondary));
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-calendar-week-zoom-slider] :is([data-thumb], [data-fill]) {
+  [data-calendar-week-zoom-slider] :is([data-slot="slider-thumb"], [data-slot="slider-range"]) {
     transition: none;
   }
 }
