@@ -705,6 +705,7 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 				@paneLayoutSettingRow("contacts_pane_layout", i18n.T(ctx, "settings.panes.contacts"), i18n.T(ctx, "settings.panes.contacts_description"), PaneLayout(uiSettings, "contacts"))
 				@paneLayoutSettingRow("calendar_pane_layout", i18n.T(ctx, "settings.panes.calendar"), i18n.T(ctx, "settings.panes.calendar_description"), PaneLayout(uiSettings, "calendar"))
 				@mailCalendarSidebarSetting(uiSettings)
+				@hideScrollbarsSetting(uiSettings)
 			</div>
 		</div>
 }
@@ -7514,5 +7515,28 @@ templ mailCalendarSidebarSetting(uiSettings map[string]string) {
 		@settingsSubSwitch("mail-calendar-sidebar-phones", "mail_calendar_sidebar_phones", i18n.T(ctx, "settings.panes.mail_calendar_sidebar_phones_title"), uiSettingGet(uiSettings, "mail_calendar_sidebar_phones", "false") == "true", !enabled, templ.Attributes{"data-mail-calendar-sidebar-phones-row": ""}) {
 			{ i18n.T(ctx, "settings.panes.mail_calendar_sidebar_phones_description") }
 		}
+	</div>
+}
+
+templ hideScrollbarsSetting(uiSettings map[string]string) {
+	<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+		<div class="min-w-0">
+			<h4 id="hide-scrollbars-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.panes.hide_scrollbars_title") }</h4>
+			<p id="hide-scrollbars-description" class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.panes.hide_scrollbars_description") }</p>
+		</div>
+		<div class="w-full sm:w-44 shrink-0">
+			@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
+				@switchcomp.Switch(switchcomp.Props{
+					ID: "hide-scrollbars",
+					Name: "hide_scrollbars",
+					Checked: uiSettingGet(uiSettings, "hide_scrollbars", "false") == "true",
+					Attributes: templ.Attributes{
+						"aria-labelledby": "hide-scrollbars-label",
+						"aria-describedby": "hide-scrollbars-description",
+						"data-ui-setting-switch": "hide_scrollbars",
+					},
+				})
+			}
+		</div>
 	</div>
 }

@@ -1006,6 +1006,9 @@ var GoferSettings;
       applyThemeStyle(value);
       if (typeof applyEmailBodyTheme === "function") applyEmailBodyTheme();
     }
+    if (key === "hide_scrollbars") {
+      document.documentElement.toggleAttribute("data-hide-scrollbars", value === "true");
+    }
     // Another Custom theme, or a changed one, has its own mode and look.
     if ((key === "custom_themes" || key === "custom_theme_active") && _cache.theme_style === "custom") {
       applyThemeStyle("custom");

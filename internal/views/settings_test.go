@@ -1387,6 +1387,45 @@ func TestSettingsAccountCardCanBeReordered(t *testing.T) {
 	}
 }
 
+func TestAppearanceHideScrollbarsSwitchFollowsSavedPreference(t *testing.T) {
+	for _, tc := range []struct {
+		style string
+		mode  string
+		saved string
+	}{
+		{"classic", "light", ""},
+		{"classic", "dark", "true"},
+		{"minimal", "light", "true"},
+		{"minimal", "dark", "false"},
+		{"express", "light", "true"},
+	} {
+		t.Run(tc.style+"/"+tc.mode, func(t *testing.T) {
+			settings := map[string]string{"theme_style": tc.style, "theme": tc.mode}
+			if tc.saved != "" {
+				settings["hide_scrollbars"] = tc.saved
+			}
+			var out bytes.Buffer
+			if err := SettingsLayout(nil, models.SyncSettings{}, "appearance", settings, nil).Render(t.Context(), &out); err != nil {
+				t.Fatalf("render Appearance settings: %v", err)
+			}
+			html := out.String()
+			opening, _, _ := strings.Cut(html, "<head>")
+			enabled := tc.saved == "true"
+			if got := strings.Contains(opening, "data-hide-scrollbars"); got != enabled {
+				t.Errorf("page scrollbar flag = %v, want %v", got, enabled)
+			}
+
+			input := regexp.MustCompile(`<input[^>]*id="hide-scrollbars"[^>]*>`).FindString(html)
+			if !strings.Contains(input, `role="switch"`) || !strings.Contains(input, `data-ui-setting-switch="hide_scrollbars"`) {
+				t.Fatalf("missing Hide scrollbars switch, got %q", input)
+			}
+			if got := strings.Contains(input, " checked"); got != enabled {
+				t.Errorf("Hide scrollbars switch checked = %v, want %v", got, enabled)
+			}
+		})
+	}
+}
+
 // The Appearance page offers how message bodies look, showing the saved
 // choice and following the theme until one is made.
 func TestSettingsAppearanceShowsTheMessageStyle(t *testing.T) {
