@@ -130,3 +130,22 @@ func TestMCPToolsListShowsOnlyTheTokensTools(t *testing.T) {
 		}
 	}
 }
+
+// get_send_status can cancel a waiting send, so it must not be marked
+// read-only: some clients call read-only tools without asking first.
+func TestMCPSendStatusIsNotReadOnly(t *testing.T) {
+	_, db, srv := mcpTestServer(t)
+	_, secret, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "owner", Scopes: MCPScopes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range mcpListedTools(t, mcpConnect(t, srv, secret)) {
+		if tool.Name == "get_send_status" {
+			if tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
+				t.Fatal("get_send_status is marked read-only, but it can cancel a send")
+			}
+			return
+		}
+	}
+	t.Fatal("get_send_status is not listed")
+}
