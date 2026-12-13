@@ -114,3 +114,18 @@ func TestCompareVersions(t *testing.T) {
 		}
 	}
 }
+
+// GitHub's address is named by Gofer, so a resolver on the Gofer server that
+// answers with a reserved address for it doesn't stop the check. The test
+// server's loopback address stands in for that answer.
+func TestCheckReachesGitHubOnAReservedAddress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(releasesJSON))
+	}))
+	t.Cleanup(srv.Close)
+	c := New()
+	c.apiURL = srv.URL
+	if r, err := c.Check(context.Background(), buildinfo.Info{Version: "v0.9.1"}); err != nil || !r.Available {
+		t.Fatalf("Check() = %+v, %v, want v0.10.0 found", r, err)
+	}
+}

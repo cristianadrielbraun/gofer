@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -774,6 +775,36 @@ func TestJMAPAccountConfigReadsExceptionsForTheSessionServer(t *testing.T) {
 	}
 	if cfg, err = store.GetConfig(ctx, account.ID); err != nil || !cfg.JMAPAllowPlaintext || !cfg.JMAPAllowPrivate {
 		t.Fatalf("with exceptions: plaintext %v private %v err %v", cfg.JMAPAllowPlaintext, cfg.JMAPAllowPrivate, err)
+	}
+}
+
+// Gmail's servers are named by Gofer, so they need no exception when a
+// resolver on the Gofer server answers with a reserved address for them. The
+// same host typed into an IMAP account still does.
+func TestGmailAccountConfigApprovesGmailsOwnServers(t *testing.T) {
+	ctx := context.Background()
+	db, store := newAccountStoreTestStore(t)
+	seedAccountStoreTestUser(t, ctx, db)
+
+	gmail, err := store.CreateAccount(ctx, "default", providers.GmailAccountRequest("lena@example.com", "Lena", "google-subject-1"))
+	if err != nil {
+		t.Fatalf("CreateAccount(gmail) error = %v", err)
+	}
+	cfg, err := store.GetConfig(ctx, gmail.ID)
+	if err != nil || !cfg.IMAPAllowPrivate || !cfg.SMTPAllowPrivate {
+		t.Fatalf("Gmail account: IMAP private %v SMTP private %v err %v, want both approved", cfg.IMAPAllowPrivate, cfg.SMTPAllowPrivate, err)
+	}
+
+	typed, err := store.CreateAccount(ctx, "default", &models.CreateAccountRequest{
+		Provider: "imap", EmailAddress: "robin@example.com", Username: "robin@example.com", Password: "secret",
+		IMAPHost: providers.GmailIMAPHost, IMAPPort: providers.GmailIMAPPort, IMAPTLSMode: "tls",
+		SMTPHost: providers.GmailSMTPHost, SMTPPort: providers.GmailSMTPPort, SMTPTLSMode: "tls",
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount(imap) error = %v", err)
+	}
+	if cfg, err = store.GetConfig(ctx, typed.ID); err != nil || cfg.IMAPAllowPrivate || cfg.SMTPAllowPrivate {
+		t.Fatalf("IMAP account: IMAP private %v SMTP private %v err %v, want neither approved", cfg.IMAPAllowPrivate, cfg.SMTPAllowPrivate, err)
 	}
 }
 

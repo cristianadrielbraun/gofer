@@ -105,6 +105,11 @@ func TestOutlookWatchesSelectedFoldersOverIMAPWithoutWebhooks(t *testing.T) {
 		if cfg.IMAPHost != "outlook.office365.com" || cfg.IMAPPort != 993 || cfg.IMAPTLSMode != "tls" || cfg.Username != "alex@example.com" || cfg.AuthMethod != "oauth2" {
 			t.Fatalf("watch connects with %+v, want Microsoft's IMAP server as alex@example.com over OAuth", cfg)
 		}
+		// Gofer names that server itself, as it does Graph, so a resolver
+		// that answers with a reserved address doesn't stop the watch.
+		if !cfg.IMAPAllowPrivate || cfg.IMAPAllowPlaintext {
+			t.Fatalf("watch connects with private %v plaintext %v, want private approved and no plaintext", cfg.IMAPAllowPrivate, cfg.IMAPAllowPlaintext)
+		}
 	}
 	notifies[0]()
 	select {

@@ -150,6 +150,10 @@ func (s *AccountStore) getConfig(ctx context.Context, accountID string, checkAll
 		if err != nil {
 			return nil, fmt.Errorf("account %s: check SMTP private target exception: %w", accountID, err)
 		}
+		if cfg.Provider == providers.ProviderGmail {
+			cfg.IMAPAllowPrivate = cfg.IMAPAllowPrivate || providers.GmailServer(cfg.IMAPHost, cfg.IMAPPort)
+			cfg.SMTPAllowPrivate = cfg.SMTPAllowPrivate || providers.GmailServer(cfg.SMTPHost, cfg.SMTPPort)
+		}
 	}
 	if accountProviderUsesJMAP(cfg.Provider) {
 		if err := s.applyJMAPTransportPolicy(ctx, &cfg, owner.String); err != nil {
