@@ -10,7 +10,7 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG BUILDARCH
 ARG TAILWIND_VERSION=v4.2.4
-ARG TEMPL_VERSION=v0.3.1001
+ARG TEMPL_VERSION=v0.3.1100
 ARG ESBUILD_VERSION=v0.28.2
 # The release version and commit shown in Settings > About. The build has no
 # git checkout, so the commit has to be passed in, e.g.
