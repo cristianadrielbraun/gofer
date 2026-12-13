@@ -144,6 +144,30 @@ func TestSidebarAllMailLink(t *testing.T) {
 	}
 }
 
+func TestSidebarAllMailWithoutUnifiedArchive(t *testing.T) {
+	accounts := []models.Account{{
+		ID:               "acc",
+		EmailSyncEnabled: true,
+		Folders: []models.Folder{
+			{ID: "acc-archive", Role: "archive", Name: "Archive"},
+			{ID: "acc-spam", Role: "spam", Name: "Spam"},
+		},
+		Labels: []models.Label{{ID: "projects", Name: "Projects"}},
+	}}
+	settings := map[string]string{"unified_folder_archive_enabled": "false"}
+	var buf bytes.Buffer
+	if err := SidebarUnifiedSection(accounts, "", settings, models.EmailFilters{}).Render(t.Context(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	html := buf.String()
+	spam := strings.Index(html, `hx-get="/folder/spam"`)
+	all := strings.Index(html, "data-sidebar-all-mail")
+	tags := strings.Index(html, "data-sidebar-tag-group")
+	if spam < 0 || all <= spam || tags <= all || strings.Contains(html, `hx-get="/folder/archive"`) {
+		t.Fatalf("All should follow visible unified folders and precede Tags when Archive is hidden: %s", html)
+	}
+}
+
 func TestSidebarAllMailWithOnlyHiddenLocalFolders(t *testing.T) {
 	accounts := []models.Account{{
 		ID:               "local",

@@ -13,7 +13,11 @@ const controller = {searchScope: {kind: 'all'}, indexById: new Map(), cache: new
 const location = {origin: 'http://localhost', pathname: '/mail/search', search: '?search_from=projects&q=invoice'}
 const history = {state: {folder: 'search'}, pushState(state, _, url) { this.state = state; urls.push(url) },
   replaceState(state, _, url) { this.state = state; urls.push(url) }}
-const document = {getElementById(id) { return id === 'mail-list-scroll' ? {_virtualMailList: controller} : null },
+const heading = {textContent: ''}
+const document = {getElementById(id) {
+  if (id === 'mail-folder-name') return heading
+  return id === 'mail-list-scroll' ? {_virtualMailList: controller} : null
+},
   querySelector() { return null }, addEventListener() {}}
 const window = {location, addEventListener(name, listener) { (events[name] ||= []).push(listener) }}
 const swaps = []
@@ -40,10 +44,8 @@ const allMail = {kind: 'all', include_local: true, exclude_spam_trash: true, all
 const allMailAddress = search.scopeURL('/mail/search?q=invoice&tag=Projects', allMail)
 assert.equal(new URL(allMailAddress, location.origin).searchParams.get('all_mail'), '1')
 assert.equal(search.isAllMailAddress(allMailAddress), true)
-assert.equal(search.heading(allMail), 'js.mail.all_mail')
 const advanced = {...allMail, all_mail: false}
 assert.ok(!search.isAllMailAddress(search.scopeURL(allMailAddress, advanced)))
-assert.equal(search.heading(advanced), 'js.mail.search_results')
 assert.ok(!search.isAllMailAddress(search.scopeURL(allMailAddress, {...allMail, exclude_spam_trash: false})))
 assert.ok(!search.isAllMailAddress(search.scopeURL(allMailAddress, null)))
 
@@ -60,6 +62,12 @@ assert.equal(search.payload({targets: request.targets, search_scope: folders}).s
 assert.equal(search.payload({targets: request.targets, search_scope: null}).search_scope, null, 'ordinary queued action must not adopt a later search scope')
 
 const list = Object.create(window.VirtualMailList.prototype)
+list.container = {dataset: {tableColumnsPlace: ''}}
+for (const [scope, expected] of [[allMail, 'js.mail.all_mail'], [advanced, 'js.mail.search_results']]) {
+  list.searchScope = scope
+  list.updateHeader()
+  assert.equal(heading.textContent, expected)
+}
 list.filters = list.emptyFilters()
 list.filters.query = 'invoice'
 list.filters.flagColor = 'blue'
@@ -87,6 +95,10 @@ assert.equal(url.searchParams.get('search_from'), 'projects')
 assert.deepEqual(url.searchParams.getAll('scope_folder_id'), folders.folder_ids)
 list.replaceUrl()
 assert.equal(new URL(urls.at(-1), 'http://localhost').searchParams.get('selected'), '12')
+list.searchScope = allMail
+list.pushUrl()
+assert.equal(search.isAllMailAddress(urls.at(-1)), true, 'selecting a message keeps the All mail history address')
+assert.equal(new URL(list.withFilterParams('/mail/folder/search/items'), location.origin).searchParams.get('all_mail'), '1')
 list.searchScope = null
 list.folderID = 'inbox'
 assert.equal(new URL(list.withFilterParams('/mail/folder/inbox/items'), 'http://localhost').pathname, '/mail/folder/inbox/items')

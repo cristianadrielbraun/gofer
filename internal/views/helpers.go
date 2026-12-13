@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/rand"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -648,6 +649,29 @@ func unifiedFolders(accounts []models.Account, settings map[string]string) []mod
 	}
 	sortByOrderSetting(folders, settings, func(f models.Folder) string { return models.VirtualFolderOrderKey(f.ID) })
 	return folders
+}
+
+// unifiedSidebarFolders returns the folders and where to place All among them.
+func unifiedSidebarFolders(accounts []models.Account, settings map[string]string) ([]models.Folder, int) {
+	folders := unifiedFolders(accounts, settings)
+	if !slices.ContainsFunc(accounts, func(account models.Account) bool {
+		return account.EmailSyncEnabled && !account.IsDeleting
+	}) {
+		return folders, -1
+	}
+	for i, folder := range folders {
+		if folder.ID == "archive" {
+			return folders, i + 1
+		}
+	}
+	return folders, len(folders)
+}
+
+func withSidebarAllMail(row templ.Component, showAll bool, activeFolder string, filters models.EmailFilters) templ.Component {
+	if showAll {
+		return templ.Join(sidebarAllMailLink(activeFolder == "search" && isAllMailSearch(filters.SearchScope)), row)
+	}
+	return row
 }
 
 // sortByOrderSetting puts the items the user put in order first, by their

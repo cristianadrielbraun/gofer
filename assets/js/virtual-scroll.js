@@ -3096,9 +3096,8 @@ class VirtualMailList {
     if (window.GoferMailSearch) window.GoferMailSearch.sync()
     this.syncTableColumnsPlace()
     var nameEl = document.getElementById("mail-folder-name")
-    // Search results are named so, a tag's among them, as the server does.
     if (nameEl && this.searchScope) {
-      nameEl.textContent = goferT("js.mail.search_results")
+      nameEl.textContent = window.GoferMailSearch.heading(this.searchScope)
     } else if (nameEl) {
       var link = null
       var tag = this.sidebarTag || this.emptySidebarTag()

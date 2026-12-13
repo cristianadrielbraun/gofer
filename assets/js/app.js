@@ -10355,9 +10355,8 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     virtualContactsList = null
     if (!isOnSettings && !isOnContacts && !mailListDetached && window.GoferMailSearch) {
-      // The list becomes the tag's search results in place, as a typed
-      // search changes its rows, rather than the mail pane being replaced;
-      // it moves to the address once they are in.
+      // Fetch the search rows in place and move to the new address once
+      // they are ready, in the same way as a typed search.
       if (window.GoferMailSearch.enter(virtualMailList, address)) return
       history.pushState({ folder: "search", email: null }, "", address)
       var leaving = virtualMailList
@@ -13412,10 +13411,8 @@ function syncSidebarSearchLinks(address) {
   var allMail = aside.querySelector("a[data-sidebar-all-mail]")
   var allMailActive = onSearch && window.GoferMailSearch && window.GoferMailSearch.isAllMailAddress(at.href)
   var active = allMailActive ? allMail : null
-  if (allMail) {
-    if (allMailActive) allMail.setAttribute("aria-current", "page")
-    else allMail.removeAttribute("aria-current")
-  }
+  if (active) active.setAttribute("aria-current", "page")
+  else if (allMail) allMail.removeAttribute("aria-current")
   for (var i = 0; i < links.length && onSearch && !allMailActive; i++) {
     if (links[i] === allMail) continue
     var params
