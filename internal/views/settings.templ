@@ -704,8 +704,7 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 				}
 				@paneLayoutSettingRow("contacts_pane_layout", i18n.T(ctx, "settings.panes.contacts"), i18n.T(ctx, "settings.panes.contacts_description"), PaneLayout(uiSettings, "contacts"))
 				@paneLayoutSettingRow("calendar_pane_layout", i18n.T(ctx, "settings.panes.calendar"), i18n.T(ctx, "settings.panes.calendar_description"), PaneLayout(uiSettings, "calendar"))
-				@mailCalendarSidebarSetting(uiSettings)
-				@hideScrollbarsSetting(uiSettings)
+				@mailPaneAppearanceSettings(uiSettings)
 			</div>
 		</div>
 }
@@ -7518,7 +7517,8 @@ templ mailCalendarSidebarSetting(uiSettings map[string]string) {
 	</div>
 }
 
-templ hideScrollbarsSetting(uiSettings map[string]string) {
+templ mailPaneAppearanceSettings(uiSettings map[string]string) {
+	@mailCalendarSidebarSetting(uiSettings)
 	<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 		<div class="min-w-0">
 			<h4 id="hide-scrollbars-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.panes.hide_scrollbars_title") }</h4>
