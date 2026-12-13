@@ -477,7 +477,7 @@ func TestUserProviderGmailRepliesNameTheOriginalThread(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if result := p.Send(ctx, sendMIME); result.Error != nil {
+		if result := p.Send(ctx, msg.FromEmail, []string{"alex@mail.test", "hidden@mail.test"}, sendMIME); result.Error != nil {
 			return fmt.Errorf("send %s: %w", msg.Subject, result.Error)
 		}
 		draftMIME, err := message.BuildMIMEMessageForIMAPDraft(msg, "first")

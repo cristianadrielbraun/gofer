@@ -10,6 +10,11 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 )
 
+// ErrMicrosoftSMTPNotGranted is the answer for an Outlook account whose grant
+// does not allow sending over SMTP, such as one whose person has not allowed
+// it yet. Its mail goes through Graph instead.
+var ErrMicrosoftSMTPNotGranted = errors.New("this Outlook account's sign-in does not allow sending over SMTP")
+
 // microsoftSMTPDeviceSignInScopes are what a device code sign-in asks to
 // allow when the person allows sending over SMTP: the usual ones and SMTP
 // sending, under Graph's name for the same reason as IMAP.
