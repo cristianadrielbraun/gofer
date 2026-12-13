@@ -158,11 +158,7 @@ func (h *Handler) startAvatarWarmupWorkers(parent context.Context) {
 		}
 		h.avatarWorkerContext, h.avatarWorkerCancel = context.WithCancel(parent)
 		ctx := h.avatarWorkerContext
-		h.avatarWorkers.Add(avatarWarmupWorkers + 1)
-		go func() {
-			defer h.avatarWorkers.Done()
-			h.forgetEmptyAvatars(ctx)
-		}()
+		h.avatarWorkers.Add(avatarWarmupWorkers)
 		for i := 0; i < avatarWarmupWorkers; i++ {
 			go func() {
 				defer h.avatarWorkers.Done()
