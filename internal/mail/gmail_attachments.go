@@ -94,7 +94,8 @@ func gmailAPIPartHasAttachment(part gmailAPIPart) bool {
 // correctAttachmentFlags goes once through the mail an account has stored and
 // sets has_attachments to what opening the message shows. First come the
 // messages whose files are stored. Then, for Gmail, those Gmail lists as having
-// attachments, newest first; each sync continues where the last one stopped.
+// attachments, one page of that list a sync; each sync continues where the
+// last one stopped.
 func (o *SyncOrchestrator) correctAttachmentFlags(ctx context.Context, accountID string, gmail bool) {
 	if gmail && sizeLookupsPaused(accountID) {
 		return
@@ -130,23 +131,32 @@ func (o *SyncOrchestrator) correctStoredAttachmentFlags(ctx context.Context, acc
 
 // checkGmailAttachments reads the parts of some messages Gmail lists as having
 // attachments. The list alone isn't enough: it has the messages whose only
-// file is an image inside the body too.
+// file is an image inside the body too. A sync reads one page of the list, so
+// its cost doesn't grow with the mailbox. The cursor is that page's token and,
+// within the page, the position of the last message read.
 func (o *SyncOrchestrator) checkGmailAttachments(ctx context.Context, accountID, cursor string) error {
+	pageToken, position, _ := strings.Cut(cursor, "|")
 	token, err := o.tokenProvider.GetOAuthTokenForAccount(ctx, accountID)
 	if err != nil {
 		return err
 	}
-	listed, err := listGmailAPIMessagesWithAttachments(ctx, token)
+	listed, next, err := listGmailAPIAttachmentPage(ctx, token, pageToken)
 	if err != nil {
+		// A page Gmail no longer knows starts the list again. What was found
+		// with a file keeps its flag, so only the rest is read again.
+		if status, _ := providerAPIStatus(err); status == http.StatusBadRequest && pageToken != "" {
+			log.Printf("gmail attachments account=%s: list page refused, starting the list again: %v", accountID, err)
+			return o.gmailRepository().SaveAttachmentCheck(ctx, accountID, nil, "")
+		}
 		return err
 	}
-	candidates, err := o.gmailRepository().ListAttachmentCandidates(ctx, accountID, listed, cursor, gmailAttachmentChecksPerSync)
+	candidates, err := o.gmailRepository().ListAttachmentCandidates(ctx, accountID, listed, position, gmailAttachmentChecksPerSync)
 	if err != nil {
 		return err
 	}
 	readCtx, cancel := context.WithTimeout(ctx, gmailAttachmentCheckTime)
 	defer cancel()
-	finished := len(candidates) < gmailAttachmentChecksPerSync
+	pageDone := len(candidates) < gmailAttachmentChecksPerSync
 	var withAttachment []string
 	var checkErr error
 	for i, candidate := range candidates {
@@ -156,13 +166,13 @@ func (o *SyncOrchestrator) checkGmailAttachments(ctx context.Context, accountID,
 		}
 		// A message that takes the whole time by itself counts as failed.
 		if err != nil && readCtx.Err() != nil && i > 0 {
-			finished = false
+			pageDone = false
 			break
 		}
 		if err != nil && !providerMessageNotFound(err) {
 			passOver, countErr := o.countAttachmentCheckFailure(ctx, accountID, candidate.ProviderMessageID, err)
 			if !passOver {
-				finished = false
+				pageDone = false
 				checkErr = errors.Join(err, countErr)
 				break
 			}
@@ -170,12 +180,25 @@ func (o *SyncOrchestrator) checkGmailAttachments(ctx context.Context, accountID,
 		} else if err == nil && gmailAPIPartHasAttachment(msg.Payload) {
 			withAttachment = append(withAttachment, candidate.ProviderMessageID)
 		}
-		cursor = candidate.Position
+		position = candidate.Position
 	}
-	if finished {
+	cursor = gmailAttachmentCursor(pageToken, position)
+	switch {
+	case pageDone && next == "":
 		cursor = attachmentFlagsCorrected
+	case pageDone:
+		cursor = gmailAttachmentCursor(next, "")
 	}
 	return errors.Join(checkErr, o.gmailRepository().SaveAttachmentCheck(ctx, accountID, withAttachment, cursor))
+}
+
+// gmailAttachmentCursor is where the Gmail check goes on from: a page of the
+// list and the position in it. The start of the first page is empty.
+func gmailAttachmentCursor(pageToken, position string) string {
+	if pageToken == "" && position == "" {
+		return ""
+	}
+	return pageToken + "|" + position
 }
 
 // countAttachmentCheckFailure counts the syncs in a row that failed at one
@@ -202,22 +225,20 @@ func (o *SyncOrchestrator) countAttachmentCheckFailure(ctx context.Context, acco
 	return err == nil && tries >= gmailAttachmentCheckTries, err
 }
 
-func listGmailAPIMessagesWithAttachments(ctx context.Context, token string) ([]string, error) {
+// listGmailAPIAttachmentPage lists one page of the messages Gmail finds with
+// has:attachment, newest first, and the token of the next page, empty after
+// the last one.
+func listGmailAPIAttachmentPage(ctx context.Context, token, pageToken string) ([]string, string, error) {
 	values := url.Values{}
 	values.Set("q", "has:attachment")
 	values.Set("maxResults", strconv.Itoa(gmailAPIMessagePageSize))
 	values.Set("includeSpamTrash", "true")
-	var ids []string
-	for {
-		var page gmailAPIMessageListResponse
-		if err := providerJSON(ctx, http.MethodGet, gmailAPIBaseURL+"/users/me/messages?"+values.Encode(), token, nil, nil, &page); err != nil {
-			return nil, err
-		}
-		ids = append(ids, gmailAPIMessageRefIDs(page.Messages)...)
-		next := strings.TrimSpace(page.NextPageToken)
-		if next == "" {
-			return ids, nil
-		}
-		values.Set("pageToken", next)
+	if pageToken != "" {
+		values.Set("pageToken", pageToken)
 	}
+	var page gmailAPIMessageListResponse
+	if err := providerJSON(ctx, http.MethodGet, gmailAPIBaseURL+"/users/me/messages?"+values.Encode(), token, nil, nil, &page); err != nil {
+		return nil, "", err
+	}
+	return gmailAPIMessageRefIDs(page.Messages), strings.TrimSpace(page.NextPageToken), nil
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -118,18 +119,21 @@ func TestGmailPartsSayWhatOpeningTheMessageShows(t *testing.T) {
 // attachmentTestMailbox answers the Gmail API for mail that has a file, a body
 // image only, or nothing.
 type attachmentTestMailbox struct {
-	t       *testing.T
-	parts   map[string]string // message ID -> "file", "image" or ""
-	listed  []string          // what has:attachment finds
-	history map[string]any
+	t      *testing.T
+	parts  map[string]string // message ID -> "file", "image" or ""
+	listed []string          // what has:attachment finds
+	// pageSize splits listed into pages of that many, all in one page if 0.
+	pageSize int
+	history  map[string]any
 
-	mu       sync.Mutex
-	fail     map[string]int
-	dropped  bool          // the connection is closed instead of a message
-	delay    time.Duration // before a message is given
-	slow     string        // the one message to delay, all if empty
-	requests []string      // message ID and format
-	listings int
+	mu         sync.Mutex
+	fail       map[string]int
+	dropped    bool          // the connection is closed instead of a message
+	delay      time.Duration // before a message is given
+	slow       string        // the one message to delay, all if empty
+	requests   []string      // message ID and format
+	listings   int
+	pageTokens []string // the page each listing asked for
 }
 
 func (m *attachmentTestMailbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -144,14 +148,21 @@ func (m *attachmentTestMailbox) ServeHTTP(w http.ResponseWriter, r *http.Request
 		answer(map[string]any{"historyId": "600", "history": []map[string]any{m.history}})
 	case r.URL.Path == "/users/me/messages" && query.Get("q") == "has:attachment":
 		m.listings++
-		// Two pages, to see both are read.
-		half := len(m.listed) / 2
-		page, next := m.listed[:half], "rest"
-		if query.Get("pageToken") == "rest" {
-			page, next = m.listed[half:], ""
+		m.pageTokens = append(m.pageTokens, query.Get("pageToken"))
+		start := 0
+		if token := query.Get("pageToken"); token != "" {
+			var err error
+			if start, err = strconv.Atoi(token); err != nil || start <= 0 || start >= len(m.listed) {
+				http.Error(w, `{"error":{"code":400,"message":"Invalid pageToken"}}`, http.StatusBadRequest)
+				return
+			}
+		}
+		end, next := len(m.listed), ""
+		if m.pageSize > 0 && start+m.pageSize < len(m.listed) {
+			end, next = start+m.pageSize, strconv.Itoa(start+m.pageSize)
 		}
 		refs := []map[string]string{}
-		for _, id := range page {
+		for _, id := range m.listed[start:end] {
 			refs = append(refs, map[string]string{"id": id})
 		}
 		answer(map[string]any{"messages": refs, "nextPageToken": next})
@@ -289,7 +300,7 @@ func TestGmailStoredMailIsCorrectedAcrossRestarts(t *testing.T) {
 	}
 	// Nothing is asked while the refusal lasts.
 	correct()
-	if len(mailbox.requests) != 3 || mailbox.listings != 2 {
+	if len(mailbox.requests) != 3 || mailbox.listings != 1 {
 		t.Fatalf("requests = %v, %d listings, want none during the pause", mailbox.requests, mailbox.listings)
 	}
 
@@ -313,6 +324,55 @@ func TestGmailStoredMailIsCorrectedAcrossRestarts(t *testing.T) {
 	correct()
 	if len(mailbox.requests) != 0 || mailbox.listings != 0 {
 		t.Fatalf("a finished correction asked Gmail again: %v, %d listings", mailbox.requests, mailbox.listings)
+	}
+}
+
+// Each turn reads one page of Gmail's list, so a turn costs the same however
+// many messages the mailbox has, and the next turn goes on with the next page.
+func TestGmailCorrectionReadsOnePageOfTheListATurn(t *testing.T) {
+	db := newLabelSyncTestDB(t)
+	ids := []string{"a", "b", "c", "d", "e"}
+	seedUncheckedGmailMail(t, db, "acc", ids...)
+	mailbox := &attachmentTestMailbox{parts: map[string]string{"a": "file", "b": "file", "d": "file", "e": "file"}, listed: ids, pageSize: 2}
+	startAttachmentTestMailbox(t, mailbox)
+	for turn := 1; attachmentCheckCursor(t, db, "acc") != attachmentFlagsCorrected; turn++ {
+		if turn > 2*len(ids) {
+			t.Fatalf("not finished after %d turns", turn)
+		}
+		NewSyncOrchestrator(db, nil, nil, labelSyncTestTokens{}).correctAttachmentFlags(t.Context(), "acc", true)
+		if mailbox.listings != turn {
+			t.Fatalf("turn %d listed %d times in all, want one page a turn", turn, mailbox.listings)
+		}
+	}
+	if want := []string{"", "2", "4"}; !slices.Equal(mailbox.pageTokens, want) {
+		t.Fatalf("pages asked = %q, want %q", mailbox.pageTokens, want)
+	}
+	if got := flaggedWithAttachments(t, db, "acc"); !slices.Equal(got, []string{"a", "b", "d", "e"}) {
+		t.Fatalf("flagged = %v, want the messages with a file", got)
+	}
+}
+
+// A page Gmail no longer knows starts the list again instead of stopping
+// the correction for good.
+func TestGmailCorrectionStartsTheListAgainWhenAPageIsGone(t *testing.T) {
+	db := newLabelSyncTestDB(t)
+	seedUncheckedGmailMail(t, db, "acc", "first", "second")
+	mailbox := &attachmentTestMailbox{parts: map[string]string{"first": "file", "second": "file"}, listed: []string{"first", "second"}}
+	startAttachmentTestMailbox(t, mailbox)
+	if err := db.SaveLabelSyncCursor(t.Context(), "acc", storage.AttachmentFlagProvider, "messages", "9|"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		NewSyncOrchestrator(db, nil, nil, labelSyncTestTokens{}).correctAttachmentFlags(t.Context(), "acc", true)
+	}
+	if want := []string{"9", ""}; !slices.Equal(mailbox.pageTokens, want) {
+		t.Fatalf("pages asked = %q, want %q", mailbox.pageTokens, want)
+	}
+	if got := flaggedWithAttachments(t, db, "acc"); !slices.Equal(got, []string{"first", "second"}) {
+		t.Fatalf("flagged = %v, want both", got)
+	}
+	if cursor := attachmentCheckCursor(t, db, "acc"); cursor != attachmentFlagsCorrected {
+		t.Fatalf("cursor = %q, want the correction finished", cursor)
 	}
 }
 
