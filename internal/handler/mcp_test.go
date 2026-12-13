@@ -213,6 +213,10 @@ func TestMCPReadToolsSeeOnlyTheTokensUser(t *testing.T) {
 	if len(page.Messages) != 1 || page.Messages[0].Subject != "Hello there" {
 		t.Fatalf("messages = %+v", page)
 	}
+	// A client compares dates, so it gets a timestamp, not the web app's words.
+	if _, err := time.Parse(time.RFC3339, page.Messages[0].Date); err != nil {
+		t.Fatalf("date %q is not RFC 3339: %v", page.Messages[0].Date, err)
+	}
 	if other, r := mcpCall[mcpMessagePage](t, session, "list_messages", map[string]any{"folder_id": "attacker-inbox"}); !r.IsError && len(other.Messages) != 0 {
 		t.Fatalf("listed another user's messages: %+v", other)
 	}

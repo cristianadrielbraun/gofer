@@ -31,6 +31,12 @@ const (
 // MCPScopes are every scope, in the order Settings lists them.
 var MCPScopes = []string{MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeAccounts, MCPScopeSettings}
 
+// mcpScopeReachesEveryMailbox says whether a scope's tools reach past single
+// mailboxes, so a token limited to some mailboxes is refused them.
+func mcpScopeReachesEveryMailbox(scope string) bool {
+	return scope == MCPScopeAccounts || scope == MCPScopeSettings
+}
+
 // validMCPScopes keeps the known scopes of scopes, each once, in order.
 func validMCPScopes(scopes []string) []string {
 	var out []string
@@ -131,7 +137,7 @@ func (h *Handler) mcpBegin(ctx context.Context, req *mcp.CallToolRequest, scope 
 	}
 	mailboxes, _ := info.Extra["mailboxes"].([]string)
 	policy := mcpPolicyFrom(mailboxes)
-	if policy.Limited() && (scope == MCPScopeAccounts || scope == MCPScopeSettings) {
+	if policy.Limited() && mcpScopeReachesEveryMailbox(scope) {
 		return ctx, "", errMCPLimitedToken
 	}
 	ctx = withMCPPolicy(ctx, policy)
@@ -159,6 +165,7 @@ func (h *Handler) newMCPServer() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "gofer", Title: "Gofer", Version: buildinfo.Get().String()}, &mcp.ServerOptions{
 		Instructions: mcpInstructions,
 	})
+	server.AddReceivingMiddleware(mcpListOnlyAllowedTools)
 	h.addMCPReadTools(server)
 	h.addMCPMailWriteTools(server)
 	h.addMCPAccountTools(server)
