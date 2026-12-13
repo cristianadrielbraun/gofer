@@ -26,14 +26,12 @@ func showsAttachments(rows []AttachmentRow) bool {
 
 // CorrectStoredAttachmentFlags sets has_attachments from the stored attachments
 // of up to limit messages with an id above after. It returns the last id it
-// looked at, 0 when there are no more.
+// looked at, 0 when there are no more. It reads on the read connections and
+// takes the writer only for the messages whose flag changes, so a sign-in or
+// any other write isn't kept waiting while it reads (#201). A flag changed in
+// the meantime, by opening the message, is left as it is.
 func (db *DB) CorrectStoredAttachmentFlags(ctx context.Context, accountID string, after int64, limit int) (int64, error) {
-	tx, err := db.Write().BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `
+	rows, err := db.Read().QueryContext(ctx, `
 		SELECT m.id, COALESCE(m.has_attachments, 0), a.filename, a.content_type, a.inline
 		FROM (
 			SELECT DISTINCT stored.message_id AS id, messages.has_attachments
@@ -45,7 +43,6 @@ func (db *DB) CorrectStoredAttachmentFlags(ctx context.Context, accountID string
 	if err != nil {
 		return 0, fmt.Errorf("list stored attachments: %w", err)
 	}
-	defer rows.Close()
 	var last int64
 	flags := map[int64]bool{}
 	files := map[int64][]AttachmentRow{}
@@ -53,20 +50,33 @@ func (db *DB) CorrectStoredAttachmentFlags(ctx context.Context, accountID string
 		var flag bool
 		var a AttachmentRow
 		if err := rows.Scan(&last, &flag, &a.Filename, &a.ContentType, &a.Inline); err != nil {
+			rows.Close()
 			return 0, err
 		}
 		flags[last] = flag
 		files[last] = append(files[last], a)
 	}
-	if err := rows.Err(); err != nil {
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
 		return 0, err
 	}
+	changed := map[int64]bool{}
 	for id, flag := range flags {
-		shown := showsAttachments(files[id])
-		if shown == flag {
-			continue
+		if shown := showsAttachments(files[id]); shown != flag {
+			changed[id] = shown
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, shown, id); err != nil {
+	}
+	if len(changed) == 0 {
+		return last, nil
+	}
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	for id, shown := range changed {
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ? AND COALESCE(has_attachments, 0) = ?`, shown, id, !shown); err != nil {
 			return 0, fmt.Errorf("correct has_attachments: %w", err)
 		}
 	}

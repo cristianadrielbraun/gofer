@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"testing"
@@ -277,5 +278,29 @@ func TestListAndFilterFollowACorrectedFlag(t *testing.T) {
 		if got := list(models.EmailFilters{ByMessage: byMessage}); len(got) != 2 || !got["Note file"] || got["Note plain"] {
 			t.Fatalf("list = %v (by message %v)", got, byMessage)
 		}
+	}
+}
+
+// The correction reads on the read connections, so it doesn't wait for the
+// writer, or hold it, when every flag is already right (#201).
+func TestStoredAttachmentFlagCorrectionDoesNotNeedTheWriterToRead(t *testing.T) {
+	db, local := seedGmailMessages(t, "m1", "m2")
+	openGmailMessage(t, db, local["m1"], "m1", testAttachedFile)
+	openGmailMessage(t, db, local["m2"], "m2", testBodyImage)
+
+	// Another write is under way the whole time.
+	tx, err := db.Write().BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE accounts SET display_name = 'Alex' WHERE id = 'acc'`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	last, err := db.CorrectStoredAttachmentFlags(ctx, "acc", 0, 10)
+	if err != nil || last != local["m2"] {
+		t.Fatalf("checking correct flags = %d, %v, want to reach message %d without the writer", last, err, local["m2"])
 	}
 }
