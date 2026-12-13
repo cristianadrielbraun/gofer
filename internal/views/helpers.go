@@ -918,22 +918,21 @@ func customThemeCSS(settings map[string]string) string {
 	return theme.CSS()
 }
 
-// themeLookAttributes are the page's look: data-depth="flat" for the flat
-// look and data-corners="square" for square controls. Minimal has both, a
-// Custom theme what it was built with, and Classic and Express neither.
+// themeLookAttributes are the page's visual preferences, including the
+// theme's depth and corners and the visibility of pane scrollbars.
 func themeLookAttributes(settings map[string]string) templ.Attributes {
+	attrs := templ.Attributes{"data-hide-scrollbars": settings["hide_scrollbars"] == "true"}
 	switch themeStyle(settings) {
 	case "minimal":
-		return templ.Attributes{"data-depth": "flat", "data-corners": "square"}
+		attrs["data-depth"] = "flat"
+		attrs["data-corners"] = "square"
 	case themebuilder.StyleName:
 		theme, _ := themebuilder.FromSettings(settings)
-		attrs := templ.Attributes{}
 		for name, value := range theme.LookAttributes() {
 			attrs[name] = value
 		}
-		return attrs
 	}
-	return templ.Attributes{}
+	return attrs
 }
 
 // customThemeOption is one choice in the theme builder.

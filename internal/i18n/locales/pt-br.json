@@ -7784,6 +7784,8 @@
   "settings.panes.contacts": "Contatos",
   "settings.panes.contacts_description": "A lista de contatos e os detalhes do contato.",
   "settings.panes.description": "Escolha se cada lista e o painel de detalhes ficam lado a lado ou empilhados. Em telas pequenas, sempre aparece um painel por vez.",
+  "settings.panes.hide_scrollbars_description": "Oculte as barras de rolagem na barra lateral, na lista de mensagens e no painel de leitura.",
+  "settings.panes.hide_scrollbars_title": "Ocultar barras de rolagem",
   "settings.panes.list": "Sem painel de leitura",
   "settings.panes.mail": "E-mail",
   "settings.panes.mail_calendar_sidebar_description": "Mostra um calendário mensal e a agenda do dia ao lado das mensagens.",

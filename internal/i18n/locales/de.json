@@ -7739,6 +7739,8 @@
   "settings.panes.contacts": "Kontakte",
   "settings.panes.contacts_description": "Kontaktliste und Kontaktdetails.",
   "settings.panes.description": "Lege fest, ob Liste und Detailbereich nebeneinander oder untereinander angeordnet werden. Auf kleinen Bildschirmen wird immer nur ein Bereich gleichzeitig angezeigt.",
+  "settings.panes.hide_scrollbars_description": "Blende die Bildlaufleisten in der Seitenleiste, der Nachrichtenliste und im Lesebereich aus.",
+  "settings.panes.hide_scrollbars_title": "Bildlaufleisten ausblenden",
   "settings.panes.list": "Kein Lesebereich",
   "settings.panes.mail": "E-Mail",
   "settings.panes.mail_calendar_sidebar_description": "Zeigt einen Monatskalender und die Termine des Tages neben deinen E-Mails.",

@@ -7783,6 +7783,8 @@
   "settings.panes.contacts": "Contatti",
   "settings.panes.contacts_description": "L'elenco dei contatti e i dettagli del contatto.",
   "settings.panes.description": "Scegli se ogni elenco e il suo riquadro dei dettagli sono affiancati o impilati. Sugli schermi piccoli viene sempre mostrato un solo riquadro alla volta.",
+  "settings.panes.hide_scrollbars_description": "Nascondi le barre di scorrimento nella barra laterale, nell’elenco dei messaggi e nel riquadro di lettura.",
+  "settings.panes.hide_scrollbars_title": "Nascondi le barre di scorrimento",
   "settings.panes.list": "Nessun riquadro di lettura",
   "settings.panes.mail": "Email",
   "settings.panes.mail_calendar_sidebar_description": "Mostra un calendario mensile e l'agenda del giorno accanto alla tua posta.",

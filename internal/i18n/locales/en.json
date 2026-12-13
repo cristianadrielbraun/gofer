@@ -7784,6 +7784,8 @@
   "settings.panes.contacts": "Contacts",
   "settings.panes.contacts_description": "The contact list and the contact details.",
   "settings.panes.description": "Choose whether each list and its detail pane sit beside each other or stack vertically. Small screens always show one pane at a time.",
+  "settings.panes.hide_scrollbars_description": "Hide the scrollbars in the sidebar, message list, and reading pane.",
+  "settings.panes.hide_scrollbars_title": "Hide scrollbars",
   "settings.panes.list": "No reading pane",
   "settings.panes.mail": "Email",
   "settings.panes.mail_calendar_sidebar_description": "Show a monthly calendar and daily agenda alongside your email.",
