@@ -373,7 +373,7 @@ templ RecoveryRepairMFAPage(data RecoveryRepairMFAData) {
 					}
 					<div class="rounded-xl border border-border bg-card p-6">
 						<div class="flex justify-center rounded-lg bg-white p-4">
-							<img src={ data.QRCodeDataURL } alt={ i18n.T(ctx, "signin.repair.qr_alt") } class="h-56 w-56"/>
+							<img src={ imageSrc(data.QRCodeDataURL) } alt={ i18n.T(ctx, "signin.repair.qr_alt") } class="h-56 w-56"/>
 						</div>
 						<div class="mt-5">
 							<p class="text-sm font-medium">{ i18n.T(ctx, "security.totp.manual_key") }</p>
@@ -431,7 +431,7 @@ templ MFAEnrollmentPage(data MFAEnrollmentData) {
 					}
 					<div class="rounded-xl border border-border bg-card p-6">
 						<div class="flex justify-center rounded-lg bg-white p-4">
-							<img src={ data.QRCodeDataURL } alt={ i18n.T(ctx, "signin.enroll.qr_alt") } class="h-56 w-56"/>
+							<img src={ imageSrc(data.QRCodeDataURL) } alt={ i18n.T(ctx, "signin.enroll.qr_alt") } class="h-56 w-56"/>
 						</div>
 						<div class="mt-5">
 							<p class="text-sm font-medium">{ i18n.T(ctx, "security.totp.manual_key") }</p>

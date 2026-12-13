@@ -40,7 +40,7 @@ templ MailViewAvatar(contact models.Contact, messageID string, class string, fal
 				data-contact-avatar-preview-trigger
 				data-contact-avatar-preview-dialog={ dialogID }
 				data-contact-avatar-preview-alt={ i18n.T(ctx, "contacts.avatar.alt", "name", contactDisplay(contact)) }
-				data-contact-avatar-preview-src={ contactAvatarRenderURL(contactAvatarPreviewURL(contact.AvatarURL)) }
+				data-contact-avatar-preview-src={ imageSrc(contactAvatarRenderURL(contactAvatarPreviewURL(contact.AvatarURL))) }
 			>
 				@ContactAvatar(contact, class, fallbackClass)
 				<span class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-ink/0 text-white opacity-0 transition group-hover:bg-ink/25 group-hover:opacity-100 group-focus-visible:bg-ink/25 group-focus-visible:opacity-100">

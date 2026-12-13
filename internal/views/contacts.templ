@@ -3236,7 +3236,7 @@ templ ContactEditorCoreFields(contact *models.Contact, accounts []models.Account
 							}
 						</span>
 						if hasAvatar {
-							<img src={ contactAvatarRenderURL(contact.AvatarURL) } alt={ i18n.T(ctx, "contacts.avatar.contact_alt") } class="absolute inset-0 size-full object-cover" data-avatar-image/>
+							<img src={ imageSrc(contactAvatarRenderURL(contact.AvatarURL)) } alt={ i18n.T(ctx, "contacts.avatar.contact_alt") } class="absolute inset-0 size-full object-cover" data-avatar-image/>
 						}
 						<span class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-ink/0 text-white opacity-0 transition group-hover:bg-ink/30 group-hover:opacity-100 group-focus-visible:bg-ink/30 group-focus-visible:opacity-100">
 							@icon.ImagePlus(icon.Props{Class: "size-4 drop-shadow"})
@@ -3921,12 +3921,12 @@ templ ContactHeaderAvatar(contact models.Contact) {
 				data-contact-avatar-preview-trigger
 				data-contact-avatar-preview-dialog={ dialogID }
 				data-contact-avatar-preview-alt={ i18n.T(ctx, "contacts.avatar.alt", "name", contactDisplay(contact)) }
-				data-contact-avatar-preview-src={ contactAvatarRenderURL(contactAvatarPreviewURL(contact.AvatarURL)) }
+				data-contact-avatar-preview-src={ imageSrc(contactAvatarRenderURL(contactAvatarPreviewURL(contact.AvatarURL))) }
 			>
 				<span class="relative block size-14 overflow-hidden rounded-full text-base font-bold shadow-[0_8px_22px_rgba(0,0,0,0.16)] ring-1 ring-ink/0 transition group-hover:ring-ink/20 group-focus-visible:ring-ink/25" data-contact-avatar data-avatar-hash={ contact.AvatarHash } data-avatar-email={ contact.Email }>
 					<span class={ contactAvatarFallbackClass(contact, "bg-gradient-to-b from-amber-700/70 to-amber-900/70 text-amber-100") } data-avatar-fallback>{ contact.Initials }</span>
 					<img
-						src={ contactAvatarRenderURL(contact.AvatarURL) }
+						src={ imageSrc(contactAvatarRenderURL(contact.AvatarURL)) }
 						alt={ contactDisplay(contact) }
 						decoding="async"
 						data-avatar-image

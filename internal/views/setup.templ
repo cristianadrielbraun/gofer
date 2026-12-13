@@ -347,7 +347,7 @@ templ SetupMFAPage(data SetupMFAData) {
 						<div class="rounded-xl border border-border bg-card p-6">
 							<div class="grid gap-6 sm:grid-cols-[auto_1fr] sm:items-center">
 								<div class="rounded-lg bg-white p-3">
-									<img src={ data.QRCodeDataURL } alt={ i18n.T(ctx, "setup.mfa.qr_alt") } width="192" height="192" class="h-48 w-48"/>
+									<img src={ imageSrc(data.QRCodeDataURL) } alt={ i18n.T(ctx, "setup.mfa.qr_alt") } width="192" height="192" class="h-48 w-48"/>
 								</div>
 								<div class="space-y-3">
 									<div>

@@ -1671,3 +1671,25 @@ func TestMailCalendarSidebarPhonesSwitchFollowsMainSwitch(t *testing.T) {
 		t.Fatal("the small-screen switch should save mail_calendar_sidebar_phones")
 	}
 }
+
+// On phones the service badges sit in a line of text, so the space between
+// them is part of the layout and must stay.
+func TestSettingsAccountCardSpacesServiceBadges(t *testing.T) {
+	account := models.Account{ID: "acc-spaces", Name: "Alex", Email: "alex@example.com", Provider: "imap", EmailSyncEnabled: true}
+	var out bytes.Buffer
+	if err := SettingsAccountCard(account).Render(context.Background(), &out); err != nil {
+		t.Fatalf("SettingsAccountCard.Render() error = %v", err)
+	}
+	page := out.String()
+	for _, service := range []string{"Contacts", "Calendar"} {
+		marker := `<div title="`
+		at := strings.Index(page, `aria-label="`+service+` `)
+		if at == -1 {
+			t.Fatalf("no %s badge: %s", service, page)
+		}
+		start := strings.LastIndex(page[:at], marker)
+		if start < 1 || page[start-1] != ' ' {
+			t.Errorf("no space before the %s badge: %q", service, page[max(0, start-40):start+len(marker)])
+		}
+	}
+}

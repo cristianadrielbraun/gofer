@@ -2178,8 +2178,12 @@ templ SettingsAccountCard(account models.Account) {
 						} else if account.DAVService == davServiceCalendar {
 							@AccountServiceIndicator(account, "calendar", i18n.T(ctx, "settings.account.service.calendar"), accountCalendarSyncStatusDescription(ctx, account), account.CalendarSyncEnabled)
 						} else {
+							// On phones the badges sit in a line of text, where the
+							// spaces between them are part of the layout.
 							@AccountServiceIndicator(account, "email", i18n.T(ctx, "settings.account.service.email"), i18n.T(ctx, "settings.account.service.email_description"), account.EmailSyncEnabled)
+							{ " " }
 							@AccountServiceIndicator(account, "contacts", i18n.T(ctx, "settings.account.service.contacts"), accountContactSyncStatusDescription(ctx, account), account.ContactSyncEnabled)
+							{ " " }
 							@AccountServiceIndicator(account, "calendar", i18n.T(ctx, "settings.account.service.calendar"), accountCalendarSyncStatusDescription(ctx, account), account.CalendarSyncEnabled)
 						}
 					</div>

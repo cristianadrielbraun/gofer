@@ -346,3 +346,17 @@ func TestContactAvatarRenderURLProxiesGoogleProviderPhotos(t *testing.T) {
 		}
 	}
 }
+
+// Photos that came inside a vCard are stored as data: addresses, and the
+// avatar has to show them, not a blocked address.
+func TestContactAvatarShowsInlinePhotos(t *testing.T) {
+	photo := "data:image/png;base64,cGhvdG8="
+	contact := models.Contact{ID: "contact-1", Name: "Alex Rivera", Email: "alex@example.com", AvatarURL: photo}
+	var out bytes.Buffer
+	if err := ContactAvatar(contact, "size-10", "").Render(context.Background(), &out); err != nil {
+		t.Fatalf("ContactAvatar.Render() error = %v", err)
+	}
+	if want := `src="` + photo + `"`; !strings.Contains(out.String(), want) {
+		t.Fatalf("avatar lacks %s: %s", want, out.String())
+	}
+}
