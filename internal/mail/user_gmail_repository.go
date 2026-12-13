@@ -15,10 +15,12 @@ type gmailSyncRepository interface {
 	imapSyncRepository
 	AddMessageLabel(ctx context.Context, messageID int64, accountID string, label storage.LabelInput) (models.Label, error)
 	CompleteGmailMessageFetch(ctx context.Context, accountID, providerMessageID string) error
+	CorrectStoredAttachmentFlags(ctx context.Context, accountID string, after int64, limit int) (int64, error)
 	EnqueueGmailMessageFetch(ctx context.Context, accountID, providerMessageID, historyID string, fetchErr error) error
 	GetLabelSyncState(ctx context.Context, accountID, providerType, scope string) (storage.LabelSyncState, error)
 	GetMessageMutationInfoForFolder(ctx context.Context, messageID int64, folderID string) (*storage.MessageMutationInfo, error)
 	GetMessageMutationInfoInternal(ctx context.Context, messageID int64) (*storage.MessageMutationInfo, error)
+	ListAttachmentCandidates(ctx context.Context, accountID string, providerMessageIDs []string, after string, limit int) ([]storage.AttachmentCandidate, error)
 	ListDueGmailMessageFetches(ctx context.Context, accountID string, limit int) ([]storage.GmailMessageFetchQueueEntry, error)
 	ListDueLabelMutations(ctx context.Context, accountID, providerType string, limit int) ([]storage.LabelMutationQueueEntry, error)
 	MarkGmailMessageFetchError(ctx context.Context, entry storage.GmailMessageFetchQueueEntry, fetchErr error) error
@@ -31,6 +33,7 @@ type gmailSyncRepository interface {
 	RefreshAccountFolderThreadState(ctx context.Context, accountID string) error
 	RefreshFolderThreadState(ctx context.Context, folderID string) error
 	RemoveMessageLabelForProvider(ctx context.Context, messageID int64, accountID, providerType, providerID, labelName string) error
+	SaveAttachmentCheck(ctx context.Context, accountID string, withAttachment []string, cursor string) error
 	SaveLabelSyncCursor(ctx context.Context, accountID, providerType, scope, cursor string) error
 	SetMessageProviderMessageID(ctx context.Context, messageID int64, providerMessageID string) error
 	UpsertExistingProviderFolderStates(ctx context.Context, accountID, folderID string, providerMessageIDs []string) (map[string]int64, error)
@@ -79,6 +82,16 @@ func (r *userIMAPScope) CompleteGmailMessageFetch(ctx context.Context, accountID
 	return r.call(ctx, func(db *storage.DB) error { return db.CompleteGmailMessageFetch(ctx, accountID, providerMessageID) })
 }
 
+func (r *userIMAPScope) CorrectStoredAttachmentFlags(ctx context.Context, accountID string, after int64, limit int) (int64, error) {
+	var result int64
+	err := r.call(ctx, func(db *storage.DB) error {
+		var err error
+		result, err = db.CorrectStoredAttachmentFlags(ctx, accountID, after, limit)
+		return err
+	})
+	return result, err
+}
+
 func (r *userIMAPScope) EnqueueGmailMessageFetch(ctx context.Context, accountID, providerMessageID, historyID string, fetchErr error) error {
 	return r.call(ctx, func(db *storage.DB) error {
 		return db.EnqueueGmailMessageFetch(ctx, accountID, providerMessageID, historyID, fetchErr)
@@ -110,6 +123,16 @@ func (r *userIMAPScope) GetMessageMutationInfoInternal(ctx context.Context, mess
 	err := r.call(ctx, func(db *storage.DB) error {
 		var err error
 		result, err = db.GetMessageMutationInfoInternal(ctx, messageID)
+		return err
+	})
+	return result, err
+}
+
+func (r *userIMAPScope) ListAttachmentCandidates(ctx context.Context, accountID string, providerMessageIDs []string, after string, limit int) ([]storage.AttachmentCandidate, error) {
+	var result []storage.AttachmentCandidate
+	err := r.call(ctx, func(db *storage.DB) error {
+		var err error
+		result, err = db.ListAttachmentCandidates(ctx, accountID, providerMessageIDs, after, limit)
 		return err
 	})
 	return result, err
@@ -186,6 +209,12 @@ func (r *userIMAPScope) RefreshFolderThreadState(ctx context.Context, folderID s
 func (r *userIMAPScope) RemoveMessageLabelForProvider(ctx context.Context, messageID int64, accountID, providerType, providerID, labelName string) error {
 	return r.call(ctx, func(db *storage.DB) error {
 		return db.RemoveMessageLabelForProvider(ctx, messageID, accountID, providerType, providerID, labelName)
+	})
+}
+
+func (r *userIMAPScope) SaveAttachmentCheck(ctx context.Context, accountID string, withAttachment []string, cursor string) error {
+	return r.call(ctx, func(db *storage.DB) error {
+		return db.SaveAttachmentCheck(ctx, accountID, withAttachment, cursor)
 	})
 }
 

@@ -100,6 +100,7 @@ type Handler struct {
 	bodyClients                map[string]*imap.Client
 	bodyFetchMu                sync.Mutex
 	bodyFetches                map[int64]chan struct{}
+	bodySaves                  sync.Map // message ID -> chan struct{}, closed once a body shown before it was stored is
 	accountDeleteMu            sync.Mutex
 	userDeleteMu               sync.Mutex
 	userRemovalMu              sync.Mutex
@@ -521,6 +522,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /", h.handleIndex)
 	mux.HandleFunc("GET /email/{id}", h.handleEmailPartial)
+	mux.HandleFunc("GET /email/{id}/attachments", h.handleEmailAttachments)
 	mux.HandleFunc("GET /email/{id}/move", h.handleMoveDialog)
 	mux.HandleFunc("GET /email/{id}/source", h.handleMessageSourceDialog)
 	mux.HandleFunc("POST /mail/labels-dialog", h.handleLabelsDialog)
@@ -969,6 +971,29 @@ func (h *Handler) handleEmailPartial(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		return views.MailViewContent(email, thread), nil
+	})
+}
+
+// handleEmailAttachments lists a message's files for a view drawn before its
+// body, and with it the files, was fetched.
+func (h *Handler) handleEmailAttachments(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	// The body is shown while its files are still being stored.
+	if saved, ok := h.bodySaves.Load(r.PathValue("id")); ok {
+		select {
+		case <-saved.(chan struct{}):
+		case <-ctx.Done():
+		}
+	}
+	h.renderMailboxView(w, r, &ctx, func(h *Handler) (templ.Component, error) {
+		email, err := h.db.GetEmailByIDForUser(ctx, r.PathValue("id"), h.userID(ctx))
+		if err != nil {
+			return nil, err
+		}
+		if email == nil {
+			return nil, sql.ErrNoRows
+		}
+		return views.MailViewAttachmentList(email.Attachments), nil
 	})
 }
 
@@ -2532,7 +2557,13 @@ func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID 
 }
 
 func (h *Handler) persistParsedBodyAsync(msgID int64, accountID string, parsed *message.ParsedMessage) {
-	go h.persistParsedBody(context.Background(), msgID, accountID, parsed)
+	id, saved := strconv.FormatInt(msgID, 10), make(chan struct{})
+	h.bodySaves.Store(id, saved)
+	go func() {
+		defer close(saved)
+		defer h.bodySaves.CompareAndDelete(id, saved)
+		h.persistParsedBody(context.Background(), msgID, accountID, parsed)
+	}()
 }
 
 func (h *Handler) persistParsedBody(ctx context.Context, msgID int64, accountID string, parsed *message.ParsedMessage) {

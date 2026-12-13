@@ -10414,23 +10414,26 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function setupEmailSelectionTracking() {
     document.body.addEventListener("htmx:beforeRequest", function (evt) {
-      if (
-        evt.detail.pathInfo &&
-        evt.detail.pathInfo.requestPath &&
-          evt.detail.pathInfo.requestPath.match(/^\/email\/[^/?]+(?:\?.*)?$/)
-      ) {
-        showMailViewLoading(evt.detail.elt)
-        selectOpeningEmail(evt)
-      }
+      var emailId = openingEmailId(evt)
+      if (!emailId) return
+      showMailViewLoading(evt.detail.elt)
+      selectOpeningEmail(emailId, evt.detail.elt)
     })
+
+    // The message a request opens, empty for one about a part of it, such as
+    // its attachments.
+    function openingEmailId(evt) {
+      var path = evt.detail.pathInfo && evt.detail.pathInfo.requestPath
+      var match = path && path.match(/^\/email\/([^/?]+)(?:\?.*)?$/)
+      return match ? match[1] : ""
+    }
 
     // The list marks the message as soon as it starts loading, together with
     // the reader's loading sheet. Marking it once the reader arrived left the
     // previous message marked for as long as a long conversation took.
-    function selectOpeningEmail(evt) {
+    function selectOpeningEmail(emailId, trigger) {
       if (!virtualMailList) return
-      var emailId = evt.detail.pathInfo.requestPath.replace("/email/", "").split("?")[0]
-      var inThread = !!(evt.detail.elt && evt.detail.elt.closest && evt.detail.elt.closest(".thread-sub-item"))
+      var inThread = !!(trigger && trigger.closest && trigger.closest(".thread-sub-item"))
       if (preserveMailListSelectionFor === emailId) {
         preserveMailListSelectionFor = null
         virtualMailList.syncSelectionClasses(virtualMailList.itemsContainer)
@@ -10444,16 +10447,10 @@ document.addEventListener("DOMContentLoaded", function () {
       }
     }
 
-	document.body.addEventListener("htmx:afterRequest", function (evt) {
-	  if (
-		evt.detail.pathInfo &&
-		evt.detail.pathInfo.requestPath &&
-		evt.detail.pathInfo.requestPath.startsWith("/email/")
-	  ) {
-		var emailId = evt.detail.pathInfo.requestPath.replace("/email/", "").split("?")[0]
-		scheduleAutoMarkRead(emailId, evt.detail.elt)
-	  }
-	})
+    document.body.addEventListener("htmx:afterRequest", function (evt) {
+      var emailId = openingEmailId(evt)
+      if (emailId) scheduleAutoMarkRead(emailId, evt.detail.elt)
+    })
   }
 
   function setupMailListViewToggle() {
@@ -28569,7 +28566,7 @@ window.addEventListener("message", function (e) {
     var reportedWidth = Number(e.data.width)
     iframe._bodyMeasuredWidth = isFinite(reportedWidth) && e.data.width !== undefined ? Math.round(reportedWidth) : iframe.clientWidth
     iframe.style.height = Math.ceil(height) + "px"
-    iframe.dispatchEvent(new CustomEvent("gofer:body-measured"))
+    iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
     iframe.classList.remove("opacity-0")
     var loader = document.querySelector('[data-email-body-loading="' + emailId + '"]')
     if (loader) loader.remove()

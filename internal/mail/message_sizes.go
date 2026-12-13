@@ -16,10 +16,10 @@ import (
 )
 
 // Messages synced before sizes were stored have none, so each sync looks up a
-// limited number of them, newest first. Gmail charges 5 quota units per lookup
+// limited number of them, newest first. Gmail charges 20 quota units per lookup
 // against a limit of 6,000 units a minute per mailbox, shared with syncing and
-// reading mail, so size lookups stay at a fifth of it. Outlook allows 10,000
-// requests per 10 minutes per mailbox.
+// reading mail, so size lookups stay under it. Outlook allows 10,000 requests
+// per 10 minutes per mailbox.
 const (
 	imapSizeBackfillPerFolder  = 5000
 	gmailSizeBackfillPerSync   = 240

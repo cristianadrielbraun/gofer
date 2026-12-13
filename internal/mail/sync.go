@@ -2403,6 +2403,7 @@ func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, in
 	defer func() {
 		if err == nil {
 			o.syncProviderIdentities(ctx, accountID, cfg)
+			o.correctAttachmentFlags(ctx, accountID, o.shouldUseGmailAPIMail(cfg))
 		}
 	}()
 	if cfg.Provider == providers.ProviderJMAP {
