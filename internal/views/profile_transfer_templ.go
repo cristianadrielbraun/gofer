@@ -14,9 +14,9 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"strconv"
 
-	"github.com/cristianadrielbraun/gofer/components/checkbox"
-	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/radio"
+	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
+	"github.com/cristianadrielbraun/gofer/components/legacy/icon"
+	"github.com/cristianadrielbraun/gofer/components/legacy/radio"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 )

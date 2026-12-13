@@ -5,8 +5,8 @@ import (
 	"net/url"
 
 	"github.com/a-h/templ"
-	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/toast"
+	"github.com/cristianadrielbraun/gofer/components/legacy/icon"
+	"github.com/cristianadrielbraun/gofer/components/legacy/toast"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"

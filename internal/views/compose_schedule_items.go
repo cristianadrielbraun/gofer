@@ -3,7 +3,7 @@ package views
 import (
 	"fmt"
 
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 )
 
 // scheduleTimeItems lists the two-digit values from 0 up to (not including)

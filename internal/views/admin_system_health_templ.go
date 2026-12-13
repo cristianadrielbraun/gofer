@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cristianadrielbraun/gofer/components/progress"
+	"github.com/cristianadrielbraun/gofer/components/legacy/progress"
 	"github.com/cristianadrielbraun/gofer/internal/buildinfo"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/storage"

@@ -9,7 +9,7 @@ package views
 import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
-import "github.com/cristianadrielbraun/gofer/components/checkbox"
+import "github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
 
 // AdminPolicyOption is one option of a setting chosen with checkboxes, such
 // as a way to sign in, and whether the policy allows it.

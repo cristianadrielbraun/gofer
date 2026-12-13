@@ -17,10 +17,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cristianadrielbraun/gofer/components/dialog"
-	"github.com/cristianadrielbraun/gofer/components/icon"
-	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
-	"github.com/cristianadrielbraun/gofer/components/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/legacy/icon"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
+	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/utils"
 )

@@ -1,5 +1,5 @@
 {
-  "componentsDir": "components",
+  "componentsDir": "components/legacy",
   "utilsDir": "utils",
   "moduleName": "github.com/cristianadrielbraun/gofer",
   "jsDir": "assets/js",

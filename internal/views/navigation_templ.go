@@ -13,7 +13,7 @@ import "github.com/cristianadrielbraun/gofer/internal/i18n"
 
 import "github.com/cristianadrielbraun/gofer/internal/models"
 import "github.com/cristianadrielbraun/gofer/internal/assetver"
-import "github.com/cristianadrielbraun/gofer/components/progress"
+import "github.com/cristianadrielbraun/gofer/components/legacy/progress"
 
 func AppNavigationScripts() templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {

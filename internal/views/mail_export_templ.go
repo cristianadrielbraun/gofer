@@ -15,8 +15,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"strings"
 
-	"github.com/cristianadrielbraun/gofer/components/checkbox"
-	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
+	"github.com/cristianadrielbraun/gofer/components/legacy/icon"
 )
 
 type MailExportAccount struct {
