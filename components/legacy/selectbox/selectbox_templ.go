@@ -14,8 +14,8 @@ import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
 import (
-	"github.com/cristianadrielbraun/gofer/components/legacy/button"
-	"github.com/cristianadrielbraun/gofer/components/legacy/icon"
+	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"

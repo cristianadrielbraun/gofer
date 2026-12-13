@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/badge"
 	"github.com/cristianadrielbraun/gofer/components/legacy/calendar"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
-	"github.com/cristianadrielbraun/gofer/components/legacy/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"

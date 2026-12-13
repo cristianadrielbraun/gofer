@@ -13,7 +13,7 @@ import (
 	"context"
 	"github.com/cristianadrielbraun/gofer/components"
 
-	"github.com/cristianadrielbraun/gofer/components/legacy/button"
+	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
@@ -460,7 +460,7 @@ func InvitationEnrollmentPage(data InvitationEnrollmentData) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var22), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var22), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -506,7 +506,7 @@ func InvitationEnrollmentPage(data InvitationEnrollmentData) templ.Component {
 				return nil
 			})
 			templ_7745c5c3_Err = button.Button(button.Props{
-				Type: button.TypeSubmit, Variant: button.VariantOutline, FullWidth: true,
+				Type: button.TypeSubmit, Variant: button.VariantOutline, Class: "w-full",
 				Attributes: templ.Attributes{"formaction": "/account/enroll/google", "formnovalidate": true},
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var25), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
@@ -570,7 +570,7 @@ func InvitationEnrollmentPage(data InvitationEnrollmentData) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = button.Button(button.Props{Href: invitationEnrollmentBack(data), Variant: button.VariantOutline, FullWidth: true}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var29), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = button.Button(button.Props{Href: invitationEnrollmentBack(data), Variant: button.VariantOutline, Class: "w-full"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var29), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -992,7 +992,7 @@ func CredentialRedemptionPage(data CredentialRedemptionData) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var52), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var52), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1039,7 +1039,7 @@ func CredentialRedemptionPage(data CredentialRedemptionData) templ.Component {
 					return nil
 				})
 				templ_7745c5c3_Err = button.Button(button.Props{
-					Type: button.TypeButton, Variant: button.VariantOutline, FullWidth: true,
+					Type: button.TypeButton, Variant: button.VariantOutline, Class: "w-full",
 					Attributes: templ.Attributes{
 						"data-passkey-reset": true, "data-start-path": data.PasskeyStartPath, "data-finish-path": data.PasskeyFinishPath,
 					},
@@ -1078,7 +1078,7 @@ func CredentialRedemptionPage(data CredentialRedemptionData) templ.Component {
 						return nil
 					})
 					templ_7745c5c3_Err = button.Button(button.Props{
-						Type: button.TypeSubmit, Variant: button.VariantOutline, FullWidth: true,
+						Type: button.TypeSubmit, Variant: button.VariantOutline, Class: "w-full",
 						Attributes: templ.Attributes{"formaction": provider.Path, "formnovalidate": true, "data-redeem-provider": provider.Path},
 					}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var57), templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
@@ -1167,7 +1167,7 @@ func CredentialRedemptionPage(data CredentialRedemptionData) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = button.Button(button.Props{Href: credentialRedemptionBack(data), Variant: button.VariantOutline, FullWidth: true}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var62), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = button.Button(button.Props{Href: credentialRedemptionBack(data), Variant: button.VariantOutline, Class: "w-full"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var62), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1486,7 +1486,7 @@ func passwordTokenCompletePage(title, message, signIn, signInLabel string) templ
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = button.Button(button.Props{Href: signIn, FullWidth: true}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var76), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = button.Button(button.Props{Href: signIn, Class: "w-full"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var76), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

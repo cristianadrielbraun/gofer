@@ -13,8 +13,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"strconv"
 
+	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/badge"
-	"github.com/cristianadrielbraun/gofer/components/legacy/icon"
 )
 
 func CalendarEventResponseIndicator(event CalendarEvent, compact bool) templ.Component {

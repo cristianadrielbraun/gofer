@@ -15,8 +15,8 @@ import templruntime "github.com/a-h/templ/runtime"
 
 import "context"
 import "github.com/cristianadrielbraun/gofer/utils"
-import "github.com/cristianadrielbraun/gofer/components/legacy/icon"
-import "github.com/cristianadrielbraun/gofer/components/legacy/button"
+import "github.com/cristianadrielbraun/gofer/components/icon"
+import "github.com/cristianadrielbraun/gofer/components/button"
 import "github.com/cristianadrielbraun/gofer/components/legacy/sheet"
 import "github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 

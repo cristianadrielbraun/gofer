@@ -16,9 +16,9 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"strings"
 
+	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/badge"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	"github.com/cristianadrielbraun/gofer/components/legacy/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/radio"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"

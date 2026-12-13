@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cristianadrielbraun/gofer/components/legacy/button"
+	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
-	"github.com/cristianadrielbraun/gofer/components/legacy/icon"
+	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
@@ -66,7 +66,7 @@ templ MicrosoftDeviceSignInPage(data MicrosoftDeviceSignInData) {
 						</li>
 						<li class="space-y-2">
 							<p class="text-sm font-semibold">{ i18n.T(ctx, "signin.device.step_paste") }</p>
-							@button.Button(button.Props{Href: data.VerificationURI, Target: "_blank", FullWidth: true, Attributes: templ.Attributes{"rel": "noopener noreferrer", "data-device-signin-open": true}}) {
+							@button.Button(button.Props{Href: data.VerificationURI, Target: "_blank", Class: "w-full", Attributes: templ.Attributes{"rel": "noopener noreferrer", "data-device-signin-open": true}}) {
 								{ i18n.T(ctx, "signin.device.open") }
 								@icon.ExternalLink(icon.Props{Class: "size-4"})
 							}
@@ -77,7 +77,7 @@ templ MicrosoftDeviceSignInPage(data MicrosoftDeviceSignInData) {
 						@icon.LoaderCircle(icon.Props{Class: "size-4 animate-spin"})
 						<span data-status-text>{ i18n.T(ctx, "signin.device.waiting") }</span>
 					</p>
-					@button.Button(button.Props{Href: "/settings/accounts", Variant: button.VariantOutline, FullWidth: true}) {
+					@button.Button(button.Props{Href: "/settings/accounts", Variant: button.VariantOutline, Class: "w-full"}) {
 						{ i18n.T(ctx, "common.cancel") }
 					}
 				</div>

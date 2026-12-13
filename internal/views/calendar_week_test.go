@@ -176,8 +176,14 @@ func TestCalendarViewMenuLooksLikeAButtonAndLinksEveryView(t *testing.T) {
 			}
 		}
 		// Styled like the Today button beside it, not like a form field.
-		trigger := menu[strings.Index(menu, `class="select-trigger`):]
-		classes := strings.Fields(trigger[len(`class="`) : strings.Index(trigger[len(`class="`):], `"`)+len(`class="`)])
+		// The trigger's class attribute is the one holding select-trigger,
+		// wherever the button puts it among its own classes.
+		trigger := strings.Index(menu, `select-trigger`)
+		if trigger < 0 {
+			t.Fatalf("%s view menu has no select-trigger", view)
+		}
+		open := strings.LastIndex(menu[:trigger], `class="`) + len(`class="`)
+		classes := strings.Fields(menu[open : open+strings.Index(menu[open:], `"`)])
 		for _, want := range append([]string{"h-8", "font-semibold", "text-foreground", "shadow-xs"}, strings.Fields(raisedButtonClass)...) {
 			if !slices.Contains(classes, want) {
 				t.Errorf("%s view menu trigger lacks %s", view, want)
