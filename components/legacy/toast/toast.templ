@@ -72,7 +72,7 @@ templ Toast(props ...Props) {
 			// Base styles
 			"z-50 fixed pointer-events-auto p-4 w-full md:max-w-[420px]",
 			// Animation
-			"animate-in fade-in slide-in-from-bottom-4 duration-300",
+			"duration-300",
 			// Position-based styles using data attributes
 			"data-[position=top-right]:top-0 data-[position=top-right]:right-0",
 			"data-[position=top-left]:top-0 data-[position=top-left]:left-0",
@@ -80,9 +80,6 @@ templ Toast(props ...Props) {
 			"data-[position=bottom-right]:bottom-0 data-[position=bottom-right]:right-0",
 			"data-[position=bottom-left]:bottom-0 data-[position=bottom-left]:left-0",
 			"data-[position=bottom-center]:bottom-0 data-[position=bottom-center]:left-1/2 data-[position=bottom-center]:-translate-x-1/2",
-			// Slide direction based on position
-			"data-[position*=top]:slide-in-from-top-4",
-			"data-[position*=bottom]:slide-in-from-bottom-4",
 			p.Class,
 		) }
 		{ p.Attributes... }

@@ -1,6 +1,7 @@
 package views
 
 import (
+	"github.com/cristianadrielbraun/gofer/components"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"github.com/cristianadrielbraun/gofer/internal/googlefonts"
@@ -64,6 +65,7 @@ templ Layout(accounts []models.Account, activeFolder string, emails []models.Ema
 			@SettingsComponentScripts()
 			@AppSidebarResponsiveStyle()
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk" data-ui-settings={ uiSettingsJSON(uiSettings) } data-initial-email-id={ initialEmailID }>
 			<div id="app-shell" class="app-shell flex h-screen overflow-hidden">
@@ -163,6 +165,7 @@ templ SettingsLayout(accounts []models.Account, syncSettings models.SyncSettings
 			@SettingsComponentScripts()
 			@AppSidebarResponsiveStyle()
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk" data-ui-settings={ uiSettingsJSON(uiSettings) }>
 			<div id="app-shell" class="app-shell flex h-screen overflow-hidden">
@@ -302,6 +305,7 @@ templ ContactsLayout(accounts []models.Account, contacts []models.Contact, selec
 			@SettingsComponentScripts()
 			@AppSidebarResponsiveStyle()
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 			<body class="bg-background text-foreground antialiased surface-desk" data-ui-settings={ uiSettingsJSON(uiSettings) }>
 				@ContactsShell(accounts, contacts, selected, selectedProfile, showNew, syncQueued, filters, totalCount, uiSettings)

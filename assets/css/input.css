@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./shadcn-templ.css";
 @import "./themes/classic.css";
 @import "./themes/minimal.css";
 @import "./themes/express.css";

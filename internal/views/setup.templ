@@ -1,6 +1,7 @@
 package views
 
 import (
+	"github.com/cristianadrielbraun/gofer/components"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"fmt"
 
@@ -98,6 +99,7 @@ templ SetupTokenPage(data SetupTokenData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -246,6 +248,7 @@ templ SetupPasswordPage(data SetupPasswordData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -318,6 +321,7 @@ templ SetupMFAPage(data SetupMFAData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -403,6 +407,7 @@ templ SetupRecoveryPage(data SetupRecoveryData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -479,6 +484,7 @@ templ SetupReviewPage(data SetupReviewData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()

@@ -1,0 +1,10 @@
+/* shadcn-templ v2's CSS. components.json points `shadcn-templ add` here, so
+   the tool never rewrites input.css. input.css imports this file first:
+   Gofer's own theme comes after it and sets the colors, radii and fonts, so
+   v2's default theme variables are not kept here. */
+@import "./tw-animate.css";
+@import "./shadcn-tailwind.css";
+
+/* The class merge helper's comments are full of example class names. They
+   aren't used anywhere, so they stay out of the stylesheet. */
+@source not "../../utils/shadcn-templ.go";
