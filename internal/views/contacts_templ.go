@@ -20,16 +20,16 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
-	"github.com/cristianadrielbraun/gofer/components/legacy/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
-	"github.com/cristianadrielbraun/gofer/components/legacy/progress"
 	"github.com/cristianadrielbraun/gofer/components/legacy/radio"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/progress"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 

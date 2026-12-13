@@ -18,8 +18,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
-	"github.com/cristianadrielbraun/gofer/components/legacy/progress"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
+	"github.com/cristianadrielbraun/gofer/components/progress"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )

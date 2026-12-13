@@ -21,18 +21,18 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mailrules"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 
+	"github.com/cristianadrielbraun/gofer/components/badge"
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/legacy/badge"
+	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
-	"github.com/cristianadrielbraun/gofer/components/legacy/input"
-	"github.com/cristianadrielbraun/gofer/components/legacy/progress"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
-	"github.com/cristianadrielbraun/gofer/components/legacy/skeleton"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tagsinput"
+	"github.com/cristianadrielbraun/gofer/components/progress"
+	"github.com/cristianadrielbraun/gofer/components/skeleton"
 )
 
 // SettingsRulesTab loads the rules once the tab shows.

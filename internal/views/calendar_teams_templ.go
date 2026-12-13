@@ -12,7 +12,7 @@ import templruntime "github.com/a-h/templ/runtime"
 import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/legacy/label"
+	"github.com/cristianadrielbraun/gofer/components/label"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/legacy/switch"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"strconv"

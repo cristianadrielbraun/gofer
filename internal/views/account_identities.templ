@@ -7,10 +7,10 @@ import (
 	"strings"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 
-	"github.com/cristianadrielbraun/gofer/components/legacy/badge"
+	"github.com/cristianadrielbraun/gofer/components/badge"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/legacy/input"
+	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/radio"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
@@ -403,15 +403,15 @@ templ accountIdentityForm(data models.AccountIdentitiesData) {
 		<div class="grid gap-3 sm:grid-cols-2">
 			<div>
 				<label class="mb-1.5 block text-xs font-medium text-muted-foreground" for="account-identity-name">{ i18n.T(ctx, "contacts.field.name") }</label>
-				@input.Input(input.Props{ID: "account-identity-name", Name: "name", Type: input.TypeText, Value: editing.Name, Placeholder: data.Account.FromName(), Readonly: fromProvider})
+				@input.Input(input.Props{ID: "account-identity-name", Name: "name", Type: input.TypeText, Value: editing.Name, Placeholder: data.Account.FromName(), ReadOnly: fromProvider})
 			</div>
 			<div>
 				<label class="mb-1.5 block text-xs font-medium text-muted-foreground" for="account-identity-email">{ i18n.T(ctx, "identities.email") }</label>
-				@input.Input(input.Props{ID: "account-identity-email", Name: "email", Type: input.TypeEmail, Value: editing.Email, Placeholder: "sales@example.com", Required: true, Readonly: fromProvider})
+				@input.Input(input.Props{ID: "account-identity-email", Name: "email", Type: input.TypeEmail, Value: editing.Email, Placeholder: "sales@example.com", Required: true, ReadOnly: fromProvider})
 			</div>
 			<div>
 				<label class="mb-1.5 block text-xs font-medium text-muted-foreground" for="account-identity-reply-to">{ i18n.T(ctx, "identities.reply_to") } <span class="font-normal">{ i18n.T(ctx, "identities.optional") }</span></label>
-				@input.Input(input.Props{ID: "account-identity-reply-to", Name: "reply_to", Type: input.TypeText, Value: editing.ReplyTo, Placeholder: i18n.T(ctx, "identities.reply_to_placeholder"), Readonly: fromProvider})
+				@input.Input(input.Props{ID: "account-identity-reply-to", Name: "reply_to", Type: input.TypeText, Value: editing.ReplyTo, Placeholder: i18n.T(ctx, "identities.reply_to_placeholder"), ReadOnly: fromProvider})
 			</div>
 			<div>
 				<label class="mb-1.5 block text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "identities.signature") }</label>

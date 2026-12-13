@@ -18837,7 +18837,7 @@ document.addEventListener("submit", function (event) {
     var percent = total ? Math.round(done / total * 100) : 0
     if (progressBar) {
       progressBar.setAttribute("aria-valuenow", String(percent))
-      var indicator = progressBar.querySelector("[data-tui-progress-indicator]")
+      var indicator = progressBar.querySelector('[data-slot="progress-indicator"]')
       if (indicator) indicator.style.width = percent + "%"
     }
   }
@@ -19109,7 +19109,7 @@ document.addEventListener("submit", function (event) {
     var percent = total ? Math.round(done / total * 100) : 0
     if (progressBar) {
       progressBar.setAttribute("aria-valuenow", String(percent))
-      var indicator = progressBar.querySelector("[data-tui-progress-indicator]")
+      var indicator = progressBar.querySelector('[data-slot="progress-indicator"]')
       if (indicator) indicator.style.width = percent + "%"
     }
   }

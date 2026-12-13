@@ -1,5 +1,3 @@
-// templui component textarea - version: v1.10.0 installed by templui v1.10.0
-// 📚 Documentation: https://templui.io/docs/components/textarea
 package textarea
 
 import (
@@ -16,12 +14,21 @@ type Props struct {
 	Form        string
 	Placeholder string
 	Rows        int
-	AutoResize  bool
 	Disabled    bool
-	Readonly    bool
-	HasError    bool
+	ReadOnly    bool
+	// Gofer: HasError marks the field invalid (aria-invalid) and draws its
+	// border in the destructive color.
+	HasError bool
+	// Gofer: AutoResize grows the field with its text (textarea.js) instead
+	// of scrolling inside it.
+	AutoResize bool
 }
 
+// Textarea renders v2's textarea.
+//
+// Gofer: the classes are templUI's, which Gofer's styles were built on;
+// base-vega's have less padding, no tinted background in light mode and grow
+// with field-sizing, which not every browser Gofer supports has.
 templ Textarea(props ...Props) {
 	{{ var p Props }}
 	if len(props) > 0 {
@@ -32,7 +39,9 @@ templ Textarea(props ...Props) {
 	}
 	<textarea
 		id={ p.ID }
-		data-tui-textarea
+		if _, hasSlot := p.Attributes["data-slot"]; !hasSlot {
+			data-slot="textarea"
+		}
 		if p.Name != "" {
 			name={ p.Name }
 		}
@@ -46,42 +55,27 @@ templ Textarea(props ...Props) {
 			rows={ strconv.Itoa(p.Rows) }
 		}
 		disabled?={ p.Disabled }
-		readonly?={ p.Readonly }
+		readonly?={ p.ReadOnly }
 		if p.HasError {
 			aria-invalid="true"
 		}
 		if p.AutoResize {
-			data-tui-textarea-auto-resize="true"
+			data-textarea-auto-resize
 		}
 		class={
-			utils.TwMerge(
-				// Base styles
+			utils.CN(
 				"flex w-full min-w-0 rounded-md border border-input bg-input/30 px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none md:text-sm",
 				"min-h-[80px]",
-				// Selection styles
 				"selection:bg-primary selection:text-primary-foreground",
-				// Placeholder
 				"placeholder:text-muted-foreground",
-				// Focus styles
 				"focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]",
-				// Disabled styles
 				"disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
-				// Error/Invalid styles
 				"aria-invalid:ring-destructive/20 aria-invalid:border-destructive dark:aria-invalid:ring-destructive/40",
-				utils.If(p.HasError, "border-destructive ring-destructive/20 dark:ring-destructive/40"),
-				// Add overflow-hidden only if auto-resizing to prevent scrollbar flicker
-				utils.If(p.AutoResize, "overflow-hidden resize-none"),
+				utils.IfElse(p.HasError, "border-destructive ring-destructive/20 dark:ring-destructive/40", ""),
+				utils.IfElse(p.AutoResize, "overflow-hidden resize-none", ""),
 				p.Class,
 			),
 		}
 		{ p.Attributes... }
 	>{ p.Value }</textarea>
-}
-
-var scriptOnce = templ.NewOnceHandle()
-
-templ Script() {
-	@scriptOnce.Once() {
-		@utils.ComponentScript("textarea")
-	}
 }

@@ -1770,7 +1770,7 @@ function showMailRuleRun(run, drawn) {
     var max = run.state === "running" ? run.matches : run.total
     bar.setAttribute("aria-valuemax", String(Math.max(max, 1)))
     bar.setAttribute("aria-valuenow", String(value))
-    var indicator = bar.querySelector("[data-tui-progress-indicator]")
+    var indicator = bar.querySelector('[data-slot="progress-indicator"]')
     if (indicator) indicator.style.width = (max > 0 ? Math.min(100, value * 100 / max) : 0) + "%"
   }
   view.querySelectorAll("[data-mail-rule-run-field]").forEach(function (field) {

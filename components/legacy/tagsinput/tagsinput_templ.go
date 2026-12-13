@@ -16,8 +16,8 @@ import templruntime "github.com/a-h/templ/runtime"
 import (
 	"strings"
 
-	"github.com/cristianadrielbraun/gofer/components/legacy/badge"
-	"github.com/cristianadrielbraun/gofer/components/legacy/input"
+	"github.com/cristianadrielbraun/gofer/components/badge"
+	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
 	"github.com/cristianadrielbraun/gofer/utils"
 )
@@ -308,7 +308,7 @@ func TagsInput(props ...Props) templ.Component {
 						Type:        input.TypeText,
 						Placeholder: p.Placeholder,
 						Disabled:    p.Disabled,
-						Readonly:    p.Readonly,
+						ReadOnly:    p.Readonly,
 						Attributes: utils.MergeAttributes(
 							templ.Attributes{"data-tui-tagsinput-text-input": ""},
 							p.Attributes,
@@ -405,7 +405,7 @@ func TagsInput(props ...Props) templ.Component {
 				Type:        input.TypeText,
 				Placeholder: p.Placeholder,
 				Disabled:    p.Disabled,
-				Readonly:    p.Readonly,
+				ReadOnly:    p.Readonly,
 				Attributes: utils.MergeAttributes(
 					templ.Attributes{"data-tui-tagsinput-text-input": ""},
 					p.Attributes,

@@ -7,7 +7,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/legacy/input"
+	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"slices"
 )
@@ -35,7 +35,7 @@ templ MCPSettingsPanel(data MCPSettingsData) {
 				<label for="mcp-endpoint" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.endpoint") }</label>
 				<div class="flex items-center gap-2">
 					<div class="min-w-0 flex-1">
-						@input.Input(input.Props{ID: "mcp-endpoint", Readonly: true, Value: data.Endpoint, Class: "font-mono text-xs"})
+						@input.Input(input.Props{ID: "mcp-endpoint", ReadOnly: true, Value: data.Endpoint, Class: "font-mono text-xs"})
 					</div>
 					@copybutton.CopyButton(copybutton.Props{TargetID: "mcp-endpoint", Attrs: templ.Attributes{"aria-label": i18n.T(ctx, "settings.mcp.copy_endpoint")}})
 				</div>

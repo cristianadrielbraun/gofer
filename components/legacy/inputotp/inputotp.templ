@@ -3,7 +3,6 @@
 package inputotp
 
 import (
-	"github.com/cristianadrielbraun/gofer/components/legacy/input"
 	"github.com/cristianadrielbraun/gofer/utils"
 	"strconv"
 )
@@ -179,7 +178,6 @@ var scriptOnce = templ.NewOnceHandle()
 
 templ Script() {
 	@scriptOnce.Once() {
-		@input.Script()
 		@utils.ComponentScript("inputotp")
 	}
 }
