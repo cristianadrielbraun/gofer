@@ -5982,13 +5982,14 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		toMap, _ := db.batchGetRecipients(ctx, msgIDs, "to")
 		ccMap, _ := db.batchGetRecipients(ctx, msgIDs, "cc")
 		bccMap, _ := db.batchGetRecipients(ctx, msgIDs, "bcc")
+		attachmentMap, _ := db.batchGetAttachments(ctx, msgIDs)
 		for i, item := range items {
 			id, err := strconv.ParseInt(item.ID, 10, 64)
 			if err != nil {
 				continue
 			}
 			items[i].To, items[i].CC, items[i].BCC = toMap[id], ccMap[id], bccMap[id]
-			items[i].Attachments, _ = db.GetAttachmentsInternal(ctx, id)
+			items[i].Attachments = attachmentMap[id]
 		}
 	}
 
@@ -6881,6 +6882,38 @@ func (db *DB) GetMessageLabels(ctx context.Context, msgIDs []int64) (map[int64][
 		return map[int64][]models.Label{}, nil
 	}
 	return db.batchGetLabels(ctx, msgIDs)
+}
+
+// batchGetAttachments returns the stored files of each message in msgIDs, in
+// one query, so a long conversation doesn't ask once per message. A message
+// with no stored files has no entry.
+func (db *DB) batchGetAttachments(ctx context.Context, msgIDs []int64) (map[int64][]models.Attachment, error) {
+	placeholders := make([]string, len(msgIDs))
+	args := make([]any, len(msgIDs))
+	for i, id := range msgIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	rows, err := db.Read().QueryContext(ctx, fmt.Sprintf(
+		`SELECT message_id, id, filename, content_type, size_bytes, content_id, inline, storage_path
+		 FROM attachments WHERE message_id IN (%s)
+		 ORDER BY message_id, id`, strings.Join(placeholders, ",")), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[int64][]models.Attachment)
+	for rows.Next() {
+		var msgID int64
+		var a models.Attachment
+		var inline int
+		if err := rows.Scan(&msgID, &a.ID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.ContentID, &inline, &a.StoragePath); err != nil {
+			return nil, err
+		}
+		a.Inline = inline == 1
+		result[msgID] = append(result[msgID], a)
+	}
+	return result, rows.Err()
 }
 
 func (db *DB) batchGetLabels(ctx context.Context, msgIDs []int64) (map[int64][]models.Label, error) {
