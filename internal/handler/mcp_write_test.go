@@ -279,9 +279,10 @@ func TestMCPSendAtKeepsTheInstantInTheUsersZone(t *testing.T) {
 	if isErr || out["status"] != "scheduled" {
 		t.Fatalf("send later: %+v %s", out, text)
 	}
-	var sendID string
-	if err := db.Read().QueryRowContext(t.Context(), `SELECT id FROM outgoing_sends WHERE draft_id = ?`, out["draft_id"]).Scan(&sendID); err != nil {
-		t.Fatalf("the scheduled send of draft %v: %v", out["draft_id"], err)
+	sendID, _ := out["send_id"].(string)
+	status, isErr, text := call("get_send_status", map[string]any{"send_id": sendID})
+	if result, _ := status["result"].(map[string]any); isErr || result["status"] != "pending" || result["is_scheduled"] != true {
+		t.Fatalf("status of the scheduled send %q: %+v %s", sendID, status, text)
 	}
 	send, err := db.GetOutgoingSend(t.Context(), sendID)
 	if err != nil {
@@ -531,12 +532,7 @@ func TestMCPSaveDraftRefusesAQueuedDraft(t *testing.T) {
 	if isErr || out["status"] != "scheduled" {
 		t.Fatalf("send later: %+v %s", out, text)
 	}
-	// A scheduled send names its draft, not its send.
-	var sendID string
-	if err := db.Read().QueryRowContext(t.Context(), `SELECT id FROM outgoing_sends WHERE draft_id = ?`, out["draft_id"]).Scan(&sendID); err != nil {
-		t.Fatalf("the scheduled send of draft %v: %v", out["draft_id"], err)
-	}
-	out["send_id"] = sendID
+	sendID, _ := out["send_id"].(string)
 	send, err := db.GetOutgoingSend(t.Context(), sendID)
 	if err != nil || send.DraftID == "" {
 		t.Fatalf("scheduled send = %+v, %v", send, err)
