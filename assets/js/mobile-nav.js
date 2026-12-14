@@ -249,9 +249,10 @@
   // events before the click, so those are cancelled too, and the sheet closes when
   // the finger lifts. Taps inside any open popover (the sheet, or a picker opened
   // from it) pass through.
-  // A templUI menu, or a v2 popover or menu whose popup is the sheet.
+  // A templUI menu. A v2 popover, menu or select opens in the phone sheet, a
+  // drawer that covers the page and handles those taps itself.
   function openSheet() {
-    return document.querySelector('.mobile-sheet[data-tui-popover-open="true"], :is([data-popover-positioner], [data-dropdown-menu-positioner])[data-open] > .mobile-sheet')
+    return document.querySelector('.mobile-sheet[data-tui-popover-open="true"]')
   }
   function outsideOpenSheet(event) {
     if (desktop.matches) return null
@@ -262,11 +263,7 @@
     return sheet
   }
   function closeSheet(sheet) {
-    if (sheet.matches('[data-slot="popover-content"]')) {
-      if (window.templ && window.templ.popover) window.templ.popover.close(sheet)
-    } else if (sheet.matches('[data-slot="dropdown-menu-content"]')) {
-      if (window.templ && window.templ.dropdownmenu) window.templ.dropdownmenu.close(sheet)
-    } else if (window.tui && window.tui.popover) window.tui.popover.closeElement(sheet)
+    if (window.tui && window.tui.popover) window.tui.popover.closeElement(sheet)
   }
   var swallowingTap = false
   function guardSheetTap(event) {

@@ -908,10 +908,11 @@ document.addEventListener("DOMContentLoaded", function () {
       var target = e.target
       // A row's checkbox, focused once clicked, is the list's own.
       if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true'], [contenteditable='plaintext-only']") && !target.closest("[data-mail-row-check]")) return
-      // Leave open dialogs, menus and an unsaved contact editor to handle Escape.
+      // Leave open dialogs, menus, the phone sheet and an unsaved contact editor
+      // to handle Escape.
       // The contact page always holds its Edit dialog's form, closed; only the
       // new-contact editor, which fills the page, keeps Escape for itself.
-      if (document.querySelector("dialog[open], [data-tui-popover-open='true'], [data-popover-positioner][data-open], [data-dropdown-menu-positioner][data-open], #contacts-detail [data-contact-editor-form]:not([data-contact-edit-form])")) return
+      if (document.querySelector("dialog[open], [data-tui-popover-open='true'], [data-popover-positioner][data-open], [data-dropdown-menu-positioner][data-open], [data-slot='drawer-portal']:not([hidden]), #contacts-detail [data-contact-editor-form]:not([data-contact-edit-form])")) return
       e.preventDefault()
       if (typeof window.clearContactSelection === "function") window.clearContactSelection()
       if (list.selectedContactId) closeMobileContactView()
@@ -29833,7 +29834,8 @@ document.addEventListener("cancel", function (event) {
   event.preventDefault()
   event.stopImmediatePropagation()
   dialog.querySelectorAll(":popover-open").forEach(function (content) {
-    if (content.matches("[data-popover-positioner]") && window.templ && window.templ.popover) window.templ.popover.close(content)
+    if (content.matches('[data-slot="drawer-portal"]') && window.templ && window.templ.phoneSheet) window.templ.phoneSheet.close()
+    else if (content.matches("[data-popover-positioner]") && window.templ && window.templ.popover) window.templ.popover.close(content)
     else if (content.matches("[data-dropdown-menu-positioner]") && window.templ && window.templ.dropdownmenu) window.templ.dropdownmenu.close(content)
     else if (window.tui && window.tui.popover && window.tui.popover.closeElement) window.tui.popover.closeElement(content)
     else if (content.hidePopover) content.hidePopover()

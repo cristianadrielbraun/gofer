@@ -365,10 +365,31 @@
       clearTimeout(leave);
       leave = setTimeout(() => requestOpenChange(content, false), 200);
     };
+    // A touch screen has no hover: a tap on the trigger opens and closes it,
+    // as templUI's did.
+    let pressType = "";
+    const onDown = (event) => {
+      pressType = event.pointerType;
+    };
+    const onClick = (event) => {
+      const type = pressType;
+      pressType = "";
+      if (!type || type === "mouse" || !triggers.some((trigger) => trigger.contains(event.target))) return;
+      clearTimeout(enter);
+      clearTimeout(leave);
+      content._templAnchor = triggers.find((item) => item.contains(event.target));
+      content._templProgrammaticOpen = true;
+      content._templOpenMethod = type;
+      requestOpenChange(content, !isOpen(content));
+    };
     const parts = [...triggers, popup];
     parts.forEach((part) => {
       part.addEventListener("pointerover", onOver);
       part.addEventListener("pointerout", onOut);
+    });
+    triggers.forEach((trigger) => {
+      trigger.addEventListener("pointerdown", onDown);
+      trigger.addEventListener("click", onClick);
     });
     return () => {
       clearTimeout(enter);
@@ -376,6 +397,10 @@
       parts.forEach((part) => {
         part.removeEventListener("pointerover", onOver);
         part.removeEventListener("pointerout", onOut);
+      });
+      triggers.forEach((trigger) => {
+        trigger.removeEventListener("pointerdown", onDown);
+        trigger.removeEventListener("click", onClick);
       });
     };
   }
@@ -418,8 +443,12 @@
     // Gofer: anchor places it at another element than its trigger, such as
     // where a menu was asked for; it moves there when already open.
     open(target, anchor = null) {
+      // Gofer: on phones a mobile-sheet popover opens in the phone sheet
+      // (drawer/phone_sheet.js), which the API asks about first.
+      const sheet = window.templ.phoneSheet;
+      if (sheet?.holds(target)) return;
       const content = resolve(target);
-      if (!content) return;
+      if (!content || sheet?.take(content)) return;
       if (isOpen(content)) {
         if (anchor && anchor !== content._templAnchor) {
           content._templAnchor = anchor;
@@ -432,16 +461,29 @@
       content._templAnchor = anchor;
       open(target);
     },
-    close,
-    closeAll,
-    closeNearest,
-    toggle,
+    close(target, details) {
+      if (window.templ.phoneSheet?.holds(target)) window.templ.phoneSheet.close();
+      else close(target, details);
+    },
+    closeAll() {
+      window.templ.phoneSheet?.close();
+      closeAll();
+    },
+    closeNearest(element) {
+      if (window.templ.phoneSheet?.holds(element)) window.templ.phoneSheet.close();
+      else closeNearest(element);
+    },
+    toggle(target, interactionType) {
+      if (window.templ.phoneSheet?.holds(target)) window.templ.phoneSheet.close();
+      else toggle(target, interactionType);
+    },
     // Gofer: places an open popover again, after its anchor moved.
     update(target) {
       const content = resolve(target);
       if (content && isOpen(content)) startAutoPositioning(content);
     },
     isOpen: (c) => {
+      if (window.templ.phoneSheet?.holds(c)) return true;
       c = resolve(c);
       return !!c && isOpen(c);
     },

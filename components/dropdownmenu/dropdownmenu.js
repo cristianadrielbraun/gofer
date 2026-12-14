@@ -24,20 +24,28 @@
 
   // Gofer: what app.js opens and closes menus with, as it did with
   // window.tui.popover.
+  // On phones a mobile-sheet menu opens in the phone sheet
+  // (drawer/phone_sheet.js), which these ask about first.
   window.templ.dropdownmenu = {
     open(target) {
+      if (window.templ.phoneSheet?.holds(target)) return;
       const content = resolve(target);
       if (content) root.requestOpenChange(content, true, { reason: "imperative-action" });
     },
     close(target) {
+      if (window.templ.phoneSheet?.holds(target)) {
+        window.templ.phoneSheet.close();
+        return;
+      }
       const content = resolve(target);
       if (content) root.requestOpenChange(content, false, { reason: "imperative-action" });
     },
     closeAll() {
+      window.templ.phoneSheet?.close();
       menu.allPositioners().forEach((content) => root.requestOpenChange(content, false, { reason: "imperative-action" }));
     },
     isOpen(target) {
-      return menu.isOpen(resolve(target));
+      return !!window.templ.phoneSheet?.holds(target) || menu.isOpen(resolve(target));
     },
   };
 

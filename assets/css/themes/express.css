@@ -990,6 +990,12 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: var(--xp-bevel-out), 2px 2px 0 rgba(0,0,0,0.25);
 }
 
+/* On phones a menu opens in the phone sheet, which is then the panel. */
+[data-theme="express"] [data-slot="drawer-popup"]:has([data-phone-sheet-body] > * :is([data-slot="dropdown-menu-item"], [data-mail-account-sync-button], [data-contact-account-sync-button], [data-calendar-account-sync-button])) {
+  --drawer-bleed-background: var(--xp-face);
+  background: var(--xp-face);
+}
+
 [data-theme="express"] [data-tui-popover-content]:has([data-slot="dropdown-menu-item"]) [data-tui-popover-arrow],
 [data-theme="express"] [data-tui-popover-content]:has([data-mail-account-sync-button]) [data-tui-popover-arrow],
 [data-theme="express"] [data-tui-popover-content]:has([data-contact-account-sync-button]) [data-tui-popover-arrow],

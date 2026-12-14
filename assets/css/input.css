@@ -2413,6 +2413,21 @@ html #mail-list .thread-sub-item > .mail-row-check ~ a {
   background: var(--color-card);
 }
 
+/* The phone sheet's portal shows in the top layer (drawer/phone_sheet.js),
+   as a box of no size: the overlay and the sheet inside it place themselves
+   on the screen. */
+[data-slot="drawer-portal"][popover] {
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+}
+
 /* The mail filters dim the page behind them while open. */
 [data-popover-positioner]:has(> .mail-filters-sheet)::backdrop {
   background-color: rgb(0 0 0 / 0);
@@ -5705,7 +5720,7 @@ body:has(> #app-shell) {
     height: 2.75rem;
   }
 
-  /* Menus marked mobile-sheet open as a sheet along the bottom edge. The sheet keeps
+  /* templUI menus marked mobile-sheet open as a sheet along the bottom edge. The sheet keeps
      its place for the whole time it is shown, so it can slide down while the popover
      script waits to hide it, and the page behind dims with it. */
   .mobile-sheet:popover-open {
@@ -5752,36 +5767,24 @@ body:has(> #app-shell) {
     display: none;
   }
 
-  /* The same for a v2 popover or menu, whose popup sits in a positioner the
-     top layer shows: the positioner spans the bottom edge, and the popup slides up in
-     it and dims the page, as the sheet above does. The popup's transitions
-     are what its close waits for; v2 marks the popup data-starting-style on
-     the frame it opens. */
-  :is([data-popover-positioner], [data-dropdown-menu-positioner]):popover-open:has(> .mobile-sheet) {
-    top: auto !important;
-    bottom: 0 !important;
-    left: 0 !important;
-    width: 100%;
-    transform: none !important;
-  }
-
-  :is([data-popover-positioner], [data-dropdown-menu-positioner]) > .mobile-sheet {
-    width: 100%;
-    max-width: none;
-    max-height: 75dvh;
+  /* A v2 popover, menu or select opens in the phone sheet instead
+     (drawer/phone_sheet.js). The sheet is the frame, so the popup drops its
+     own size, border and shadow, and keeps the padding the sheets had. */
+  [data-phone-sheet-body] > .mobile-sheet {
+    position: static !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
     padding: 0.5rem 0.5rem calc(0.5rem + env(safe-area-inset-bottom));
-    border-bottom: 0;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    opacity: 1;
-    transform: translateY(100%);
-    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0);
-    transition: transform 0.15s ease-in, box-shadow 0.15s ease-in;
-  }
-
-  :is([data-popover-positioner], [data-dropdown-menu-positioner])[data-open] > .mobile-sheet:not([data-starting-style]) {
-    transform: none;
-    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.35);
-    transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.24s ease-out;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    overflow: visible !important;
   }
 
   .mobile-sheet.select-content:popover-open {
@@ -5959,7 +5962,7 @@ body:has(> #app-shell) {
   }
 
   .mobile-sheet.mail-filters-sheet:popover-open,
-  :is([data-popover-positioner], [data-dropdown-menu-positioner]) > .mobile-sheet.mail-filters-sheet {
+  [data-phone-sheet-body] > .mobile-sheet.mail-filters-sheet {
     max-height: 90dvh;
     padding: 0 0 env(safe-area-inset-bottom);
   }
