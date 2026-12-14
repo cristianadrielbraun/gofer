@@ -744,17 +744,7 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 		if err != nil {
 			return out, errors.New("send_at is an RFC 3339 time, such as 2026-12-01T09:00:00+08:00")
 		}
-		// The schedule form reads its wall time in the user's own zone when their
-		// settings name one, so the instant is written in that zone.
-		loc, err := h.scheduleLocation(ctx, userID, "UTC")
-		if err != nil {
-			return out, err
-		}
-		at = at.In(loc)
-		form.Set("schedule_timezone", loc.String())
-		form.Set("schedule_date", at.Format("2006-01-02"))
-		form.Set("schedule_hour", strconv.Itoa(at.Hour()))
-		form.Set("schedule_minute", strconv.Itoa(at.Minute()))
+		form.Set("schedule_at", at.UTC().Format(time.RFC3339))
 		handler, path = h.handleComposeSchedule, "/compose/schedule"
 	}
 	resp, err := h.mcpInvoke(ctx, handler, mcpRequest{Path: path, Form: form})

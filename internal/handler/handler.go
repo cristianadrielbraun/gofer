@@ -6841,12 +6841,7 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 	}
 
 	userID := h.userID(r.Context())
-	loc, err := h.scheduleLocation(r.Context(), userID, r.FormValue("schedule_timezone"))
-	if err != nil {
-		writeComposeJSONError(w, r, http.StatusBadRequest, err.Error())
-		return
-	}
-	scheduledFor, err := parseScheduledSendWallTime(r.FormValue("schedule_date"), r.FormValue("schedule_hour"), r.FormValue("schedule_minute"), loc)
+	scheduledFor, err := h.scheduledSendTime(r, userID)
 	if err != nil {
 		writeComposeJSONError(w, r, http.StatusBadRequest, err.Error())
 		return
@@ -6914,6 +6909,24 @@ func (h *Handler) scheduleLocation(ctx context.Context, userID, submittedTimezon
 		return nil, fmt.Errorf("Use a valid timezone.")
 	}
 	return loc, nil
+}
+
+// scheduledSendTime is when a scheduled send goes out: schedule_at, an
+// RFC 3339 instant that needs no zone, or the form's date, hour and minute
+// read in the user's zone.
+func (h *Handler) scheduledSendTime(r *http.Request, userID string) (time.Time, error) {
+	if value := strings.TrimSpace(r.FormValue("schedule_at")); value != "" {
+		at, err := time.Parse(time.RFC3339, value)
+		if err != nil || at.Second() != 0 || at.Nanosecond() != 0 || at.Minute()%5 != 0 {
+			return time.Time{}, fmt.Errorf("Use a valid schedule time.")
+		}
+		return at.UTC(), nil
+	}
+	loc, err := h.scheduleLocation(r.Context(), userID, r.FormValue("schedule_timezone"))
+	if err != nil {
+		return time.Time{}, err
+	}
+	return parseScheduledSendWallTime(r.FormValue("schedule_date"), r.FormValue("schedule_hour"), r.FormValue("schedule_minute"), loc)
 }
 
 func parseScheduledSendWallTime(dateValue, hourValue, minuteValue string, loc *time.Location) (time.Time, error) {
