@@ -27215,8 +27215,8 @@ function syncMailArchiveActionState() {
   var inboxIcon = button.querySelector("[data-mail-unarchive-icon]")
   if (archiveIcon) archiveIcon.classList.toggle("hidden", unarchive)
   if (inboxIcon) inboxIcon.classList.toggle("hidden", !unarchive)
-  var root = button.closest("[data-tui-popover-root]")
-  var tooltip = root && root.querySelector("[data-mail-archive-tooltip]")
+  var tip = tooltipContentOf(button)
+  var tooltip = tip && tip.querySelector("[data-mail-archive-tooltip]")
   if (tooltip) tooltip.textContent = unarchive ? goferT("js.mail.action.move_to_inbox") : goferT("js.mail.action.archive")
 }
 
@@ -27337,8 +27337,8 @@ function syncMailDeleteActionState(folderID) {
   // Trash and Spam keep Delete in the toolbar to act on the whole folder.
   button.dataset.mailDeleteAllFolder = permanent ? "trash" : mailFolderIsSpam(folderID) ? "spam" : ""
   button.setAttribute("aria-label", permanent ? goferT("js.mail.selection.delete_permanently") : goferT("js.mail.selection.delete"))
-  var root = button.closest("[data-tui-popover-root]")
-  var tooltip = root && root.querySelector("[data-mail-delete-tooltip]")
+  var tip = tooltipContentOf(button)
+  var tooltip = tip && tip.querySelector("[data-mail-delete-tooltip]")
   if (tooltip) tooltip.textContent = permanent ? goferT("js.mail.action.delete_permanently") : goferT("js.mail.action.delete")
   // Entering Trash or Spam with nothing selected turns Delete into a whole-folder action.
   if (typeof window.syncMailDeleteAllAction === "function") window.syncMailDeleteAllAction()
@@ -27359,8 +27359,8 @@ function syncMailSpamActionState(folderID) {
     if (!highlight) continue
     highlight.split(/\s+/).forEach(function (name) { if (name) toggle.classList.toggle(name, spam) })
     toggle.setAttribute("aria-label", spam ? goferT("js.mail.selection.not_spam") : goferT("js.mail.selection.spam"))
-    var root = toggle.closest("[data-tui-popover-root]")
-    var tooltip = root && root.querySelector("[data-mail-spam-tooltip]")
+    var tip = tooltipContentOf(toggle)
+    var tooltip = tip && tip.querySelector("[data-mail-spam-tooltip]")
     if (tooltip) tooltip.textContent = spam ? goferT("js.mail.action.not_spam") : goferT("js.mail.action.report_spam")
   }
 }
@@ -31433,7 +31433,7 @@ document.addEventListener("dragstart", function (event) {
   if (!row) return
   var dialog = row.closest("#contacts-book-stop-dialog")
   var state = contactBookStopState(dialog)
-  if (window.tui && window.tui.popover) window.tui.popover.closeElement(row.querySelector("[data-tui-popover-root]"))
+  if (window.templ && window.templ.tooltip) window.templ.tooltip.close(row.querySelector("[data-templ-tooltip-trigger]"))
   if (!state.selected.has(row.dataset.id)) {
     state.selected.clear()
     state.selected.add(row.dataset.id)
