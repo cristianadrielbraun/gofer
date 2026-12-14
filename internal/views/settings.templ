@@ -28,6 +28,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/popover"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/tabs"
@@ -110,16 +111,16 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.compose.new_description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0" data-compose-view-picker>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "default_new_compose_view", Class: "bg-background", DisableClear: true}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.compose.view.dialog")}) {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "default_new_compose_view", DefaultValue: uiSettingGet(uiSettings, "default_new_compose_view", uiSettingGet(uiSettings, "default_compose_view", "dialog"))}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.compose.view.dialog")}) {
 								{ composeViewOptionLabel(ctx, uiSettingGet(uiSettings, "default_new_compose_view", uiSettingGet(uiSettings, "default_compose_view", "dialog"))) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "dialog", Selected: uiSettingGet(uiSettings, "default_new_compose_view", uiSettingGet(uiSettings, "default_compose_view", "dialog")) == "dialog"}) { { i18n.T(ctx, "settings.compose.view.dialog") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "pane", Selected: uiSettingGet(uiSettings, "default_new_compose_view", uiSettingGet(uiSettings, "default_compose_view", "dialog")) == "pane"}) { { i18n.T(ctx, "settings.compose.view.pane") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "full", Selected: uiSettingGet(uiSettings, "default_new_compose_view", uiSettingGet(uiSettings, "default_compose_view", "dialog")) == "full"}) { { i18n.T(ctx, "settings.compose.view.full") } }
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "dialog"}) { { i18n.T(ctx, "settings.compose.view.dialog") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "pane"}) { { i18n.T(ctx, "settings.compose.view.pane") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "full"}) { { i18n.T(ctx, "settings.compose.view.full") } }
 						}
 					}
 				</div>
@@ -130,16 +131,16 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.compose.reply_description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0" data-compose-view-picker>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "default_reply_compose_view", Class: "bg-background", DisableClear: true}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.compose.view.dialog")}) {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "default_reply_compose_view", DefaultValue: uiSettingGet(uiSettings, "default_reply_compose_view", uiSettingGet(uiSettings, "default_compose_view", "dialog"))}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.compose.view.dialog")}) {
 								{ composeViewOptionLabel(ctx, uiSettingGet(uiSettings, "default_reply_compose_view", uiSettingGet(uiSettings, "default_compose_view", "dialog"))) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "dialog", Selected: uiSettingGet(uiSettings, "default_reply_compose_view", uiSettingGet(uiSettings, "default_compose_view", "dialog")) == "dialog"}) { { i18n.T(ctx, "settings.compose.view.dialog") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "pane", Selected: uiSettingGet(uiSettings, "default_reply_compose_view", uiSettingGet(uiSettings, "default_compose_view", "dialog")) == "pane"}) { { i18n.T(ctx, "settings.compose.view.pane") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "full", Selected: uiSettingGet(uiSettings, "default_reply_compose_view", uiSettingGet(uiSettings, "default_compose_view", "dialog")) == "full"}) { { i18n.T(ctx, "settings.compose.view.full") } }
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "dialog"}) { { i18n.T(ctx, "settings.compose.view.dialog") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "pane"}) { { i18n.T(ctx, "settings.compose.view.pane") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "full"}) { { i18n.T(ctx, "settings.compose.view.full") } }
 						}
 					}
 				</div>
@@ -150,16 +151,16 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.compose.format_description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0">
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "compose_format", Class: "bg-background", DisableClear: true}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.compose.format.html")}) {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "compose_format", DefaultValue: composeFormatSetting(uiSettings)}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.compose.format.html")}) {
 								{ composeFormatOptionLabel(ctx, composeFormatSetting(uiSettings)) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "html", Selected: composeFormatSetting(uiSettings) == "html"}) { { i18n.T(ctx, "settings.compose.format.html") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "plain", Selected: composeFormatSetting(uiSettings) == "plain"}) { { i18n.T(ctx, "settings.compose.format.plain") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "markdown", Selected: composeFormatSetting(uiSettings) == "markdown"}) { { i18n.T(ctx, "settings.compose.format.markdown") } }
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "html"}) { { i18n.T(ctx, "settings.compose.format.html") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "plain"}) { { i18n.T(ctx, "settings.compose.format.plain") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "markdown"}) { { i18n.T(ctx, "settings.compose.format.markdown") } }
 						}
 					}
 				</div>
@@ -206,18 +207,18 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 						</div>
 					</div>
 					<div data-compose-autosave-dependent>
-						@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "compose_autosave_debounce", Class: "bg-background", DisableClear: true, Disabled: uiSettingGet(uiSettings, "compose_autosave_enabled", "true") == "false"}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.N(ctx, "settings.compose.autosave.seconds", 5)}) {
+						@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "compose_autosave_debounce", DefaultValue: uiSettingGet(uiSettings, "compose_autosave_debounce", "5"), Disabled: uiSettingGet(uiSettings, "compose_autosave_enabled", "true") == "false"}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+								@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.N(ctx, "settings.compose.autosave.seconds", 5)}) {
 									{ autosaveDebounceLabel(ctx, uiSettingGet(uiSettings, "compose_autosave_debounce", "5")) }
 								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-								@selectbox.Item(selectbox.ItemProps{Value: "1", Selected: uiSettingGet(uiSettings, "compose_autosave_debounce", "5") == "1"}) { { i18n.N(ctx, "settings.compose.autosave.seconds", 1) } }
-								@selectbox.Item(selectbox.ItemProps{Value: "3", Selected: uiSettingGet(uiSettings, "compose_autosave_debounce", "5") == "3"}) { { i18n.N(ctx, "settings.compose.autosave.seconds", 3) } }
-								@selectbox.Item(selectbox.ItemProps{Value: "5", Selected: uiSettingGet(uiSettings, "compose_autosave_debounce", "5") == "5"}) { { i18n.N(ctx, "settings.compose.autosave.seconds", 5) } }
-								@selectbox.Item(selectbox.ItemProps{Value: "10", Selected: uiSettingGet(uiSettings, "compose_autosave_debounce", "5") == "10"}) { { i18n.N(ctx, "settings.compose.autosave.seconds", 10) } }
-								@selectbox.Item(selectbox.ItemProps{Value: "15", Selected: uiSettingGet(uiSettings, "compose_autosave_debounce", "5") == "15"}) { { i18n.N(ctx, "settings.compose.autosave.seconds", 15) } }
+							@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: "1"}) { { i18n.N(ctx, "settings.compose.autosave.seconds", 1) } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "3"}) { { i18n.N(ctx, "settings.compose.autosave.seconds", 3) } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "5"}) { { i18n.N(ctx, "settings.compose.autosave.seconds", 5) } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "10"}) { { i18n.N(ctx, "settings.compose.autosave.seconds", 10) } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "15"}) { { i18n.N(ctx, "settings.compose.autosave.seconds", 15) } }
 							}
 						}
 					</div>
@@ -236,15 +237,15 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.navigation.description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0" data-mail-list-navigation-picker>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "mail_list_navigation", Class: "bg-background", DisableClear: true}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.list.navigation.infinite")}) {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "mail_list_navigation", DefaultValue: utils.IfElse(uiSettingGet(uiSettings, "mail_list_navigation", "infinite") == "pagination", "pagination", "infinite")}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.list.navigation.infinite")}) {
 								{ listNavigationLabel(ctx, uiSettingGet(uiSettings, "mail_list_navigation", "infinite")) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "infinite", Selected: uiSettingGet(uiSettings, "mail_list_navigation", "infinite") != "pagination"}) { { i18n.T(ctx, "settings.list.navigation.infinite") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "pagination", Selected: uiSettingGet(uiSettings, "mail_list_navigation", "infinite") == "pagination"}) { { i18n.T(ctx, "settings.list.navigation.pagination") } }
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "infinite"}) { { i18n.T(ctx, "settings.list.navigation.infinite") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "pagination"}) { { i18n.T(ctx, "settings.list.navigation.pagination") } }
 						}
 					}
 				</div>
@@ -255,16 +256,16 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.sender.description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0" data-sender-display-picker>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "sender_display", Class: "bg-background", DisableClear: true}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.list.sender.name")}) {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "sender_display", DefaultValue: uiSettingGet(uiSettings, "sender_display", "name")}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.list.sender.name")}) {
 								{ senderDisplayLabel(ctx, uiSettingGet(uiSettings, "sender_display", "name")) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "name", Selected: uiSettingGet(uiSettings, "sender_display", "name") == "name"}) { { i18n.T(ctx, "settings.list.sender.name") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "email", Selected: uiSettingGet(uiSettings, "sender_display", "name") == "email"}) { { i18n.T(ctx, "settings.list.sender.email") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "both", Selected: uiSettingGet(uiSettings, "sender_display", "name") == "both"}) { { i18n.T(ctx, "settings.list.sender.both") } }
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "name"}) { { i18n.T(ctx, "settings.list.sender.name") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "email"}) { { i18n.T(ctx, "settings.list.sender.email") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "both"}) { { i18n.T(ctx, "settings.list.sender.both") } }
 						}
 					}
 				</div>
@@ -291,18 +292,18 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.mark_read.description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0" data-auto-mark-read-picker>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "auto_mark_read_after", Class: "bg-background", DisableClear: true}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.list.mark_read.immediately")}) {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "auto_mark_read_after", DefaultValue: uiSettingGet(uiSettings, "auto_mark_read_after", "0")}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.list.mark_read.immediately")}) {
 								{ autoMarkReadLabel(ctx, uiSettingGet(uiSettings, "auto_mark_read_after", "0")) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "0", Selected: uiSettingGet(uiSettings, "auto_mark_read_after", "0") == "0"}) { { i18n.T(ctx, "settings.list.mark_read.immediately") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "2", Selected: uiSettingGet(uiSettings, "auto_mark_read_after", "0") == "2"}) { { i18n.N(ctx, "settings.list.mark_read.after", 2) } }
-							@selectbox.Item(selectbox.ItemProps{Value: "5", Selected: uiSettingGet(uiSettings, "auto_mark_read_after", "0") == "5"}) { { i18n.N(ctx, "settings.list.mark_read.after", 5) } }
-							@selectbox.Item(selectbox.ItemProps{Value: "10", Selected: uiSettingGet(uiSettings, "auto_mark_read_after", "0") == "10"}) { { i18n.N(ctx, "settings.list.mark_read.after", 10) } }
-							@selectbox.Item(selectbox.ItemProps{Value: "never", Selected: uiSettingGet(uiSettings, "auto_mark_read_after", "0") == "never"}) { { i18n.T(ctx, "settings.list.mark_read.never") } }
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "0"}) { { i18n.T(ctx, "settings.list.mark_read.immediately") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "2"}) { { i18n.N(ctx, "settings.list.mark_read.after", 2) } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "5"}) { { i18n.N(ctx, "settings.list.mark_read.after", 5) } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "10"}) { { i18n.N(ctx, "settings.list.mark_read.after", 10) } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "never"}) { { i18n.T(ctx, "settings.list.mark_read.never") } }
 						}
 					}
 				</div>
@@ -332,15 +333,15 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.thread_order.description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0" data-thread-order-picker>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "thread_order", Class: "bg-background", DisableClear: true, Disabled: !GroupConversations(uiSettings)}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.list.thread_order.newest")}) {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "thread_order", DefaultValue: utils.IfElse(ThreadNewestFirst(uiSettings), "newest", "oldest"), Disabled: !GroupConversations(uiSettings)}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.list.thread_order.newest")}) {
 								{ threadOrderLabel(ctx, uiSettingGet(uiSettings, "thread_order", "newest")) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "newest", Selected: ThreadNewestFirst(uiSettings)}) { { i18n.T(ctx, "settings.list.thread_order.newest") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "oldest", Selected: !ThreadNewestFirst(uiSettings)}) { { i18n.T(ctx, "settings.list.thread_order.oldest") } }
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "newest"}) { { i18n.T(ctx, "settings.list.thread_order.newest") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "oldest"}) { { i18n.T(ctx, "settings.list.thread_order.oldest") } }
 						}
 					}
 				</div>
@@ -448,14 +449,14 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.translation.service_description") }</p>
 				</div>
 				<div class="w-full sm:w-64 shrink-0" data-translation-provider-picker>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "translation_provider", Class: "bg-background", DisableClear: true, Disabled: !translationOn}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.translation.google_basic")}) {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "translation_provider", DefaultValue: translationProviderSettingValue(uiSettingGet(uiSettings, "translation_provider", "google_web_basic")), Disabled: !translationOn}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.translation.google_basic")}) {
 								{ translationProviderLabel(ctx, uiSettingGet(uiSettings, "translation_provider", "google_web_basic")) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "google_web_basic", Selected: translationProviderSettingValue(uiSettingGet(uiSettings, "translation_provider", "google_web_basic")) == "google_web_basic", Class: "items-start py-2 pr-8"}) {
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "google_web_basic", Label: i18n.T(ctx, "settings.translation.google_basic"), Class: "items-start py-2 pr-8"}) {
 								<span class="flex min-w-0 flex-col whitespace-normal">
 									<span class="font-medium leading-tight">{ i18n.T(ctx, "settings.translation.google_basic") }</span>
 									<span class="mt-0.5 text-[11px] leading-snug text-muted-foreground group-hover:text-accent-foreground/75">{ i18n.T(ctx, "settings.translation.google_basic_description") }</span>
@@ -681,17 +682,17 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 						<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.messages.style.description") }</p>
 					</div>
 					<div class="w-full sm:w-44 shrink-0" data-email-body-style-picker>
-						@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "email_body_style", Class: "bg-background", DisableClear: true}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.messages.style.theme")}) {
+						@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "email_body_style", DefaultValue: bodyStyle}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+								@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.messages.style.theme")}) {
 									{ bodyStyleLabel(ctx, bodyStyle) }
 								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-								@selectbox.Item(selectbox.ItemProps{Value: "theme", Selected: bodyStyle == "theme"}) { { i18n.T(ctx, "settings.messages.style.theme") } }
-								@selectbox.Item(selectbox.ItemProps{Value: "dark", Selected: bodyStyle == "dark"}) { { i18n.T(ctx, "mail.body_style.dark") } }
-								@selectbox.Item(selectbox.ItemProps{Value: "light", Selected: bodyStyle == "light"}) { { i18n.T(ctx, "mail.body_style.light") } }
-								@selectbox.Item(selectbox.ItemProps{Value: "original", Selected: bodyStyle == "original"}) { { i18n.T(ctx, "mail.body_style.original") } }
+							@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: "theme"}) { { i18n.T(ctx, "settings.messages.style.theme") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "dark"}) { { i18n.T(ctx, "mail.body_style.dark") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "light"}) { { i18n.T(ctx, "mail.body_style.light") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "original"}) { { i18n.T(ctx, "mail.body_style.original") } }
 							}
 						}
 					</div>
@@ -785,15 +786,15 @@ templ textWeightSettingRow(role textweight.Role, step int, disabled bool) {
 			<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.appearance.weights."+role.Name+"_description") }</p>
 		</div>
 		<div class="w-full shrink-0 sm:w-44">
-			@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-				@selectbox.Trigger(selectbox.TriggerProps{Name: role.Setting(), Class: "bg-background", DisableClear: true, Required: true, Disabled: disabled, Attributes: templ.Attributes{"data-text-weight-setting": role.Setting(), "value": strconv.Itoa(step)}}) {
-					@selectbox.Value(selectbox.ValueProps{Placeholder: textWeightStepLabel(ctx, 0)}) {
+			@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: role.Setting(), DefaultValue: strconv.Itoa(step), Disabled: disabled, InputAttributes: templ.Attributes{"data-text-weight-setting": role.Setting()}}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+					@selectcomp.Value(selectcomp.ValueProps{Placeholder: textWeightStepLabel(ctx, 0)}) {
 						{ textWeightStepLabel(ctx, step) }
 					}
 				}
-				@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
 					for _, option := range textweight.Steps {
-						@selectbox.Item(selectbox.ItemProps{Value: strconv.Itoa(option), Selected: option == step}) { { textWeightStepLabel(ctx, option) } }
+						@selectcomp.Item(selectcomp.ItemProps{Value: strconv.Itoa(option)}) { { textWeightStepLabel(ctx, option) } }
 					}
 				}
 			}
@@ -837,17 +838,17 @@ templ paneLayoutSettingRow(name string, title string, description string, layout
 			<p class="text-xs text-muted-foreground mt-1">{ description }</p>
 		</div>
 		<div class="w-full sm:w-44 shrink-0" data-pane-layout-picker>
-			@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-				@selectbox.Trigger(selectbox.TriggerProps{Name: name, Class: "bg-background", DisableClear: true}) {
-					@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.panes.side")}) {
+			@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: name, DefaultValue: layout}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+					@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.panes.side")}) {
 						{ paneLayoutLabel(ctx, layout) }
 					}
 				}
-				@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-					@selectbox.Item(selectbox.ItemProps{Value: "side", Selected: layout == "side"}) { { i18n.T(ctx, "settings.panes.side") } }
-					@selectbox.Item(selectbox.ItemProps{Value: "stacked", Selected: layout == "stacked"}) { { i18n.T(ctx, "settings.panes.stacked") } }
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: "side"}) { { i18n.T(ctx, "settings.panes.side") } }
+					@selectcomp.Item(selectcomp.ItemProps{Value: "stacked"}) { { i18n.T(ctx, "settings.panes.stacked") } }
 					if name == "mail_pane_layout" {
-						@selectbox.Item(selectbox.ItemProps{Value: "list", Selected: layout == "list"}) { { i18n.T(ctx, "settings.panes.list") } }
+						@selectcomp.Item(selectcomp.ItemProps{Value: "list"}) { { i18n.T(ctx, "settings.panes.list") } }
 					}
 				}
 			}
@@ -871,18 +872,18 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 					@preferenceLockedNote(i18n.SettingKey, "language-locked")
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-language-picker>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.SettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.SettingKey), DescribedBy: preferenceNoteID(ctx, i18n.SettingKey, "language-locked"), Attributes: templ.Attributes{"data-language-input": ""}}) {
-							@selectbox.Value() {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: i18n.SettingKey, DefaultValue: languageSettingValue(uiSettingGet(uiSettings, i18n.SettingKey, "auto")), Disabled: PreferenceLocked(ctx, i18n.SettingKey), InputAttributes: templ.Attributes{"data-language-input": ""}}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", DescribedBy: preferenceNoteID(ctx, i18n.SettingKey, "language-locked")}) {
+							@selectcomp.Value() {
 								{ languageSettingLabel(ctx, uiSettingGet(uiSettings, i18n.SettingKey, "auto")) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "auto", Selected: languageSettingValue(uiSettingGet(uiSettings, i18n.SettingKey, "auto")) == "auto"}) {
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "auto"}) {
 								{ i18n.T(ctx, "settings.regional.language.auto") }
 							}
 							for _, locale := range i18n.Locales() {
-								@selectbox.Item(selectbox.ItemProps{Value: string(locale), Selected: languageSettingValue(uiSettingGet(uiSettings, i18n.SettingKey, "auto")) == string(locale), Attributes: templ.Attributes{"lang": string(locale)}}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: string(locale), Attributes: templ.Attributes{"lang": string(locale)}}) {
 									{ i18n.NativeName(locale) }
 								}
 							}
@@ -897,15 +898,15 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 					@preferenceLockedNote(i18n.DateFormatSettingKey, "date-format-locked")
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-date-format-picker>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.DateFormatSettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.DateFormatSettingKey), DescribedBy: preferenceNoteID(ctx, i18n.DateFormatSettingKey, "date-format-locked"), Attributes: templ.Attributes{"data-date-format-input": ""}}) {
-							@selectbox.Value() {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: i18n.DateFormatSettingKey, DefaultValue: dateFormatSetting(uiSettings), Disabled: PreferenceLocked(ctx, i18n.DateFormatSettingKey), InputAttributes: templ.Attributes{"data-date-format-input": ""}}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", DescribedBy: preferenceNoteID(ctx, i18n.DateFormatSettingKey, "date-format-locked")}) {
+							@selectcomp.Value() {
 								{ dateFormatLabel(ctx, dateFormatSetting(uiSettings)) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
 							for _, format := range i18n.DateFormats() {
-								@selectbox.Item(selectbox.ItemProps{Value: format.ID, Selected: format.ID == dateFormatSetting(uiSettings)}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: format.ID}) {
 									{ dateFormatLabel(ctx, format.ID) }
 								}
 							}
@@ -920,15 +921,15 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 					@preferenceLockedNote(i18n.TimeFormatSettingKey, "time-format-locked")
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-time-format-picker>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.TimeFormatSettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.TimeFormatSettingKey), DescribedBy: preferenceNoteID(ctx, i18n.TimeFormatSettingKey, "time-format-locked"), Attributes: templ.Attributes{"data-time-format-input": ""}}) {
-							@selectbox.Value() {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: i18n.TimeFormatSettingKey, DefaultValue: timeFormatSetting(uiSettings), Disabled: PreferenceLocked(ctx, i18n.TimeFormatSettingKey), InputAttributes: templ.Attributes{"data-time-format-input": ""}}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", DescribedBy: preferenceNoteID(ctx, i18n.TimeFormatSettingKey, "time-format-locked")}) {
+							@selectcomp.Value() {
 								{ timeFormatLabel(ctx, timeFormatSetting(uiSettings)) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
 							for _, format := range i18n.TimeFormats() {
-								@selectbox.Item(selectbox.ItemProps{Value: format, Selected: format == timeFormatSetting(uiSettings)}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: format}) {
 									{ timeFormatLabel(ctx, format) }
 								}
 							}
@@ -944,15 +945,15 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-week-start-picker>
 					{{ weekStart := i18n.ParseWeekStart(uiSettingGet(uiSettings, i18n.WeekStartSettingKey, "")) }}
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: i18n.WeekStartSettingKey, Class: "bg-background", DisableClear: true, Required: true, Disabled: PreferenceLocked(ctx, i18n.WeekStartSettingKey), DescribedBy: preferenceNoteID(ctx, i18n.WeekStartSettingKey, "week-start-locked"), Attributes: templ.Attributes{"data-week-start-input": ""}}) {
-							@selectbox.Value() {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: i18n.WeekStartSettingKey, DefaultValue: i18n.WeekStartSetting(weekStart), Disabled: PreferenceLocked(ctx, i18n.WeekStartSettingKey), InputAttributes: templ.Attributes{"data-week-start-input": ""}}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", DescribedBy: preferenceNoteID(ctx, i18n.WeekStartSettingKey, "week-start-locked")}) {
+							@selectcomp.Value() {
 								{ weekStartLabel(ctx, weekStart) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
 							for _, day := range i18n.WeekStarts() {
-								@selectbox.Item(selectbox.ItemProps{Value: i18n.WeekStartSetting(day), Selected: day == weekStart}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: i18n.WeekStartSetting(day)}) {
 									{ weekStartLabel(ctx, day) }
 								}
 							}
@@ -1092,21 +1093,21 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 						})
 					}
 					<div>
-						@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "notification_mode", Class: "bg-background", DisableClear: true}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.notifications.mode.auto")}) {
+						@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "notification_mode", DefaultValue: uiSettingGet(uiSettings, "notification_mode", "auto")}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+								@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.notifications.mode.auto")}) {
 									{ notificationModeLabel(ctx, uiSettingGet(uiSettings, "notification_mode", "auto")) }
 								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-								@selectbox.Item(selectbox.ItemProps{Value: "auto", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "auto"}) { { i18n.T(ctx, "settings.notifications.mode.auto") } }
+							@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: "auto"}) { { i18n.T(ctx, "settings.notifications.mode.auto") } }
 								// Web Push stays listed while it's someone's choice, so the
 								// choice shows, with the note saying why it doesn't work.
 								if WebPushAllowed(ctx) || uiSettingGet(uiSettings, "notification_mode", "auto") == "web_push" {
-									@selectbox.Item(selectbox.ItemProps{Value: "web_push", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "web_push"}) { { i18n.T(ctx, "settings.notifications.mode.web_push") } }
+									@selectcomp.Item(selectcomp.ItemProps{Value: "web_push"}) { { i18n.T(ctx, "settings.notifications.mode.web_push") } }
 								}
-								@selectbox.Item(selectbox.ItemProps{Value: "browser_tab", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "browser_tab"}) { { i18n.T(ctx, "settings.notifications.mode.browser_tab") } }
-								@selectbox.Item(selectbox.ItemProps{Value: "off", Selected: uiSettingGet(uiSettings, "notification_mode", "auto") == "off"}) { { i18n.T(ctx, "settings.notifications.mode.off") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "browser_tab"}) { { i18n.T(ctx, "settings.notifications.mode.browser_tab") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "off"}) { { i18n.T(ctx, "settings.notifications.mode.off") } }
 							}
 						}
 					</div>
@@ -1125,46 +1126,46 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 				<div class="grid gap-4 sm:grid-cols-3">
 					<div class="min-w-0 space-y-2">
 						<span id="notification_title-label" class="text-xs font-medium text-foreground">{ i18n.T(ctx, "settings.notifications.title_field") }</span>
-						@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "notification_title", Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"aria-labelledby": "notification_title-label"}}) {
-								@selectbox.Value(selectbox.ValueProps{}) {
+						@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "notification_title", DefaultValue: uiSettingGet(uiSettings, "notification_title", "auto")}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-labelledby": "notification_title-label"}}) {
+								@selectcomp.Value() {
 									{ notificationAppearanceLabel(ctx, "title", uiSettingGet(uiSettings, "notification_title", "auto")) }
 								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-								@selectbox.Item(selectbox.ItemProps{Value: "auto", Selected: uiSettingGet(uiSettings, "notification_title", "auto") == "auto"}) { { i18n.T(ctx, "settings.notifications.title.auto") } }
-								@selectbox.Item(selectbox.ItemProps{Value: "sender", Selected: uiSettingGet(uiSettings, "notification_title", "auto") == "sender"}) { { i18n.T(ctx, "settings.notifications.title.sender") } }
-								@selectbox.Item(selectbox.ItemProps{Value: "gofer", Selected: uiSettingGet(uiSettings, "notification_title", "auto") == "gofer"}) { Gofer }
-								@selectbox.Item(selectbox.ItemProps{Value: "count", Selected: uiSettingGet(uiSettings, "notification_title", "auto") == "count"}) { { i18n.T(ctx, "settings.notifications.title.count") } }
+							@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: "auto"}) { { i18n.T(ctx, "settings.notifications.title.auto") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "sender"}) { { i18n.T(ctx, "settings.notifications.title.sender") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "gofer"}) { Gofer }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "count"}) { { i18n.T(ctx, "settings.notifications.title.count") } }
 							}
 						}
 					</div>
 					<div class="min-w-0 space-y-2">
 						<span id="notification_content-label" class="text-xs font-medium text-foreground">{ i18n.T(ctx, "settings.notifications.content_field") }</span>
-						@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "notification_content", Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"aria-labelledby": "notification_content-label"}}) {
-								@selectbox.Value(selectbox.ValueProps{}) {
+						@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "notification_content", DefaultValue: uiSettingGet(uiSettings, "notification_content", "subject")}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-labelledby": "notification_content-label"}}) {
+								@selectcomp.Value() {
 									{ notificationAppearanceLabel(ctx, "content", uiSettingGet(uiSettings, "notification_content", "subject")) }
 								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-								@selectbox.Item(selectbox.ItemProps{Value: "subject", Selected: uiSettingGet(uiSettings, "notification_content", "subject") == "subject"}) { { i18n.T(ctx, "settings.notifications.content.subject") } }
-								@selectbox.Item(selectbox.ItemProps{Value: "preview", Selected: uiSettingGet(uiSettings, "notification_content", "subject") == "preview"}) { { i18n.T(ctx, "settings.notifications.content.preview") } }
-								@selectbox.Item(selectbox.ItemProps{Value: "hidden", Selected: uiSettingGet(uiSettings, "notification_content", "subject") == "hidden"}) { { i18n.T(ctx, "settings.notifications.content.hidden") } }
+							@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: "subject"}) { { i18n.T(ctx, "settings.notifications.content.subject") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "preview"}) { { i18n.T(ctx, "settings.notifications.content.preview") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "hidden"}) { { i18n.T(ctx, "settings.notifications.content.hidden") } }
 							}
 						}
 					</div>
 					<div class="min-w-0 space-y-2">
 						<span id="notification_icon-label" class="text-xs font-medium text-foreground">{ i18n.T(ctx, "settings.notifications.icon_field") }</span>
-						@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "notification_icon", Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"aria-labelledby": "notification_icon-label"}}) {
-								@selectbox.Value(selectbox.ValueProps{}) {
+						@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "notification_icon", DefaultValue: uiSettingGet(uiSettings, "notification_icon", "avatar")}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-labelledby": "notification_icon-label"}}) {
+								@selectcomp.Value() {
 									{ notificationAppearanceLabel(ctx, "icon", uiSettingGet(uiSettings, "notification_icon", "avatar")) }
 								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-								@selectbox.Item(selectbox.ItemProps{Value: "avatar", Selected: uiSettingGet(uiSettings, "notification_icon", "avatar") == "avatar"}) { { i18n.T(ctx, "settings.notifications.icon.avatar") } }
-								@selectbox.Item(selectbox.ItemProps{Value: "gofer", Selected: uiSettingGet(uiSettings, "notification_icon", "avatar") == "gofer"}) { { i18n.T(ctx, "settings.notifications.icon.gofer") } }
+							@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: "avatar"}) { { i18n.T(ctx, "settings.notifications.icon.avatar") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "gofer"}) { { i18n.T(ctx, "settings.notifications.icon.gofer") } }
 							}
 						}
 					</div>
@@ -1191,16 +1192,16 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 					<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.title_unread.description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0">
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "title_unread_count", Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"aria-labelledby": "title_unread_count-label"}}) {
-							@selectbox.Value(selectbox.ValueProps{}) {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "title_unread_count", DefaultValue: uiSettingGet(uiSettings, "title_unread_count", "inboxes")}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-labelledby": "title_unread_count-label"}}) {
+							@selectcomp.Value() {
 								{ titleUnreadCountLabel(ctx, uiSettingGet(uiSettings, "title_unread_count", "inboxes")) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "inboxes", Selected: uiSettingGet(uiSettings, "title_unread_count", "inboxes") == "inboxes"}) { { i18n.T(ctx, "settings.title_unread.inboxes") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "all", Selected: uiSettingGet(uiSettings, "title_unread_count", "inboxes") == "all"}) { { i18n.T(ctx, "settings.title_unread.all") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "off", Selected: uiSettingGet(uiSettings, "title_unread_count", "inboxes") == "off"}) { { i18n.T(ctx, "settings.title_unread.off") } }
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "inboxes"}) { { i18n.T(ctx, "settings.title_unread.inboxes") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "all"}) { { i18n.T(ctx, "settings.title_unread.all") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "off"}) { { i18n.T(ctx, "settings.title_unread.off") } }
 						}
 					}
 				</div>
@@ -1614,18 +1615,18 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 							}
 						</div>
 						<div class="w-full sm:w-40 shrink-0">
-							@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-								@selectbox.Trigger(selectbox.TriggerProps{Name: "sync_interval_minutes", Class: "bg-background", DisableClear: true}) {
-									@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.N(ctx, "settings.sync.minutes", 5)}) {
-										{ i18n.T(ctx, "settings.sync.minutes_short", "minutes", settings.SyncIntervalMinutes) }
+							@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "sync_interval_minutes", DefaultValue: strconv.Itoa(settings.SyncIntervalMinutes)}) {
+								@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
+									@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.N(ctx, "settings.sync.minutes", 5)}) {
+										{ i18n.N(ctx, "settings.sync.minutes", settings.SyncIntervalMinutes) }
 									}
 								}
-								@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-									@selectbox.Item(selectbox.ItemProps{Value: "1", Selected: settings.SyncIntervalMinutes == 1, Disabled: 1 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 1) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "5", Selected: settings.SyncIntervalMinutes == 5, Disabled: 5 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 5) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "10", Selected: settings.SyncIntervalMinutes == 10, Disabled: 10 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 10) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "15", Selected: settings.SyncIntervalMinutes == 15, Disabled: 15 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 15) } }
-									@selectbox.Item(selectbox.ItemProps{Value: "30", Selected: settings.SyncIntervalMinutes == 30, Disabled: 30 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 30) } }
+								@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+									@selectcomp.Item(selectcomp.ItemProps{Value: "1", Disabled: 1 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 1) } }
+									@selectcomp.Item(selectcomp.ItemProps{Value: "5", Disabled: 5 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 5) } }
+									@selectcomp.Item(selectcomp.ItemProps{Value: "10", Disabled: 10 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 10) } }
+									@selectcomp.Item(selectcomp.ItemProps{Value: "15", Disabled: 15 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 15) } }
+									@selectcomp.Item(selectcomp.ItemProps{Value: "30", Disabled: 30 < settings.MinSyncIntervalMinutes}) { { i18n.N(ctx, "settings.sync.minutes", 30) } }
 								}
 								}
 								<span id="sync-save-status" class="sr-only" aria-live="polite"></span>
@@ -3853,18 +3854,18 @@ templ signatureAccountsTab(accounts []models.AccountSignatureData, selectedAccou
 				<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.signatures.account_hint") }</p>
 			</div>
 			<div class="w-full min-w-0 sm:w-[28rem] shrink-0">
-				@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-					@selectbox.Trigger(selectbox.TriggerProps{Name: "signature_account_id", Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"data-signature-account-select": "", "aria-label": i18n.T(ctx, "settings.signatures.account")}}) {
+				@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "signature_account_id", DefaultValue: first.Account.ID, InputAttributes: templ.Attributes{"data-signature-account-select": ""}}) {
+					@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.signatures.account")}}) {
 						<span class="flex min-w-0 flex-1 items-center gap-2">
 							<span class="account-color-marker size-3.5 shrink-0" style={ accountColorStyle(first.Account.Color) } data-signature-account-marker data-account-marker={ first.Account.ID }></span>
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.signatures.choose_account"), Class: "min-w-0 truncate text-left"}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.signatures.choose_account"), Class: "min-w-0 truncate text-left"}) {
 								{ first.Account.Name } &lt;{ first.Account.Email }&gt;
 							}
 						</span>
 					}
-					@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+					@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
 						for _, data := range accounts {
-							@selectbox.Item(selectbox.ItemProps{Value: data.Account.ID, Selected: data.Account.ID == first.Account.ID}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: data.Account.ID}) {
 								<span class="inline-flex min-w-0 items-center gap-2">
 									<span class="account-color-marker size-3.5 shrink-0" style={ accountColorStyle(data.Account.Color) } data-signature-account-marker-source data-account-marker={ data.Account.ID }></span>
 									<span class="min-w-0 truncate">{ data.Account.Name } &lt;{ data.Account.Email }&gt;</span>
@@ -3908,24 +3909,24 @@ templ AccountSignatureAssignmentRow(kind string, label string, description strin
 			<p class="text-xs text-muted-foreground mt-1">{ description }</p>
 		</div>
 		<div class="w-full min-w-0 sm:w-96 shrink-0 space-y-2">
-			@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-				@selectbox.Trigger(selectbox.TriggerProps{Name: kind + "_signature_id", Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"aria-label": label, "data-signature-assignment-select": ""}}) {
-					@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.signatures.none"), Class: "min-w-0 truncate"}) {
+			@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: kind + "_signature_id", DefaultValue: selectedID, InputAttributes: templ.Attributes{"data-signature-assignment-select": ""}}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-label": label}}) {
+					@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.signatures.none"), Class: "min-w-0 truncate data-placeholder:text-inherit"}) {
 						{ signatureLabel(ctx, signatures, selectedID) }
 					}
 				}
-				@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-					@selectbox.Item(selectbox.ItemProps{Value: "", Selected: selectedID == ""}) { { i18n.T(ctx, "settings.signatures.none") } }
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: ""}) { { i18n.T(ctx, "settings.signatures.none") } }
 					for _, sig := range signatures {
-						@selectbox.Item(selectbox.ItemProps{Value: sig.ID, Selected: selectedID == sig.ID}) { { sig.Name } }
+						@selectcomp.Item(selectcomp.ItemProps{Value: sig.ID}) { { sig.Name } }
 					}
 				}
 			}
 			if kind != "new" {
 				<div class={ templ.KV("hidden", selectedID == "") } data-signature-placement>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: kind + "_placement", Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.signatures.place")}}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "settings.signatures.before")}) {
+					@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: kind + "_placement", DefaultValue: utils.IfElse(placement == "after", "after", "before")}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.signatures.place")}}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "settings.signatures.before")}) {
 								if placement == "after" {
 									{ i18n.T(ctx, "settings.signatures.after") }
 								} else {
@@ -3933,9 +3934,9 @@ templ AccountSignatureAssignmentRow(kind string, label string, description strin
 								}
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "before", Selected: placement != "after"}) { { i18n.T(ctx, "settings.signatures.before") } }
-							@selectbox.Item(selectbox.ItemProps{Value: "after", Selected: placement == "after"}) { { i18n.T(ctx, "settings.signatures.after") } }
+						@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "before"}) { { i18n.T(ctx, "settings.signatures.before") } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: "after"}) { { i18n.T(ctx, "settings.signatures.after") } }
 						}
 					}
 				</div>
@@ -4311,14 +4312,14 @@ templ AddAccountDialog() {
 							<span>{ i18n.T(ctx, "settings.wizard.encryption") }</span>
 							@UnencryptedTransportWarning("add-imap-unencrypted-warning", false)
 						</label>
-						@selectbox.SelectBox() {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "imap_tls_mode", DisableClear: true, Attributes: templ.Attributes{"data-on-change": onAction("toggleUnencryptedTransportWarning", actionElement)}}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: "TLS"}) { TLS }
+						@selectcomp.Select(selectcomp.Props{Name: "imap_tls_mode", DefaultValue: "tls", InputAttributes: templ.Attributes{"data-on-change": onAction("toggleUnencryptedTransportWarning", actionElement)}}) {
+							@selectcomp.Trigger() {
+								@selectcomp.Value(selectcomp.ValueProps{Placeholder: "TLS"}) { TLS }
 							}
-									@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-										@selectbox.Item(selectbox.ItemProps{Value: "tls", Selected: true}) { TLS }
-										@selectbox.Item(selectbox.ItemProps{Value: "starttls"}) { STARTTLS }
-										@selectbox.Item(selectbox.ItemProps{Value: "plaintext"}) { { i18n.T(ctx, "settings.wizard.unencrypted") } }
+									@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+										@selectcomp.Item(selectcomp.ItemProps{Value: "tls"}) { TLS }
+										@selectcomp.Item(selectcomp.ItemProps{Value: "starttls"}) { STARTTLS }
+										@selectcomp.Item(selectcomp.ItemProps{Value: "plaintext"}) { { i18n.T(ctx, "settings.wizard.unencrypted") } }
 							}
 						}
 					</div>
@@ -4353,13 +4354,13 @@ templ AddAccountDialog() {
 								</div>
 								<div data-add-mode="generic" class="col-span-2">
 									<label class="text-xs font-medium text-muted-foreground mb-1.5 block">{ i18n.T(ctx, "settings.wizard.method") }</label>
-									@selectbox.SelectBox() {
-										@selectbox.Trigger(selectbox.TriggerProps{Name: "auth_method"}) {
-											@selectbox.Value(selectbox.ValueProps{Placeholder: "PLAIN"}) { PLAIN }
+									@selectcomp.Select(selectcomp.Props{Name: "auth_method", DefaultValue: "plain"}) {
+										@selectcomp.Trigger() {
+											@selectcomp.Value(selectcomp.ValueProps{Placeholder: "PLAIN"}) { PLAIN }
 										}
-										@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-											@selectbox.Item(selectbox.ItemProps{Value: "plain", Selected: true}) { PLAIN }
-											@selectbox.Item(selectbox.ItemProps{Value: "oauth2"}) { OAuth2 }
+										@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+											@selectcomp.Item(selectcomp.ItemProps{Value: "plain"}) { PLAIN }
+											@selectcomp.Item(selectcomp.ItemProps{Value: "oauth2"}) { OAuth2 }
 										}
 									}
 								</div>
@@ -4412,14 +4413,14 @@ templ AddAccountDialog() {
 							<span>{ i18n.T(ctx, "settings.wizard.encryption") }</span>
 							@UnencryptedTransportWarning("add-smtp-unencrypted-warning", false)
 						</label>
-						@selectbox.SelectBox() {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "smtp_tls_mode", DisableClear: true, Attributes: templ.Attributes{"data-on-change": onAction("toggleUnencryptedTransportWarning", actionElement)}}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: "TLS"}) { TLS }
+						@selectcomp.Select(selectcomp.Props{Name: "smtp_tls_mode", DefaultValue: "tls", InputAttributes: templ.Attributes{"data-on-change": onAction("toggleUnencryptedTransportWarning", actionElement)}}) {
+							@selectcomp.Trigger() {
+								@selectcomp.Value(selectcomp.ValueProps{Placeholder: "TLS"}) { TLS }
 							}
-									@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-										@selectbox.Item(selectbox.ItemProps{Value: "tls", Selected: true}) { TLS }
-										@selectbox.Item(selectbox.ItemProps{Value: "starttls"}) { STARTTLS }
-										@selectbox.Item(selectbox.ItemProps{Value: "plaintext"}) { { i18n.T(ctx, "settings.wizard.unencrypted") } }
+									@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+										@selectcomp.Item(selectcomp.ItemProps{Value: "tls"}) { TLS }
+										@selectcomp.Item(selectcomp.ItemProps{Value: "starttls"}) { STARTTLS }
+										@selectcomp.Item(selectcomp.ItemProps{Value: "plaintext"}) { { i18n.T(ctx, "settings.wizard.unencrypted") } }
 							}
 						}
 					</div>
@@ -5056,14 +5057,22 @@ templ EditAccountDialog(data models.EditAccountData) {
 												<span>{ i18n.T(ctx, "settings.wizard.encryption") }</span>
 												@UnencryptedTransportWarning("edit-imap-unencrypted-warning", data.IMAPTLSMode == "plaintext")
 											</label>
-											@selectbox.SelectBox() {
-												@selectbox.Trigger(selectbox.TriggerProps{Name: "imap_tls_mode", DisableClear: true, Attributes: templ.Attributes{"data-on-change": onAction("toggleUnencryptedTransportWarning", actionElement)}}) {
-												@selectbox.Value(selectbox.ValueProps{Placeholder: "TLS"}) { TLS }
+											@selectcomp.Select(selectcomp.Props{Name: "imap_tls_mode", DefaultValue: data.IMAPTLSMode, InputAttributes: templ.Attributes{"data-on-change": onAction("toggleUnencryptedTransportWarning", actionElement)}}) {
+												@selectcomp.Trigger() {
+												@selectcomp.Value(selectcomp.ValueProps{Placeholder: "TLS"}) {
+													if data.IMAPTLSMode == "starttls" {
+														STARTTLS
+													} else if data.IMAPTLSMode == "plaintext" {
+														{ i18n.T(ctx, "settings.wizard.unencrypted") }
+													} else {
+														TLS
+													}
+												}
 											}
-										@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-											@selectbox.Item(selectbox.ItemProps{Value: "tls", Selected: data.IMAPTLSMode == "tls"}) { TLS }
-											@selectbox.Item(selectbox.ItemProps{Value: "starttls", Selected: data.IMAPTLSMode == "starttls"}) { STARTTLS }
-											@selectbox.Item(selectbox.ItemProps{Value: "plaintext", Selected: data.IMAPTLSMode == "plaintext"}) { { i18n.T(ctx, "settings.wizard.unencrypted") } }
+										@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+											@selectcomp.Item(selectcomp.ItemProps{Value: "tls"}) { TLS }
+											@selectcomp.Item(selectcomp.ItemProps{Value: "starttls"}) { STARTTLS }
+											@selectcomp.Item(selectcomp.ItemProps{Value: "plaintext"}) { { i18n.T(ctx, "settings.wizard.unencrypted") } }
 										}
 									}
 										</div>
@@ -5094,13 +5103,19 @@ templ EditAccountDialog(data models.EditAccountData) {
 									</div>
 									<div class="col-span-2">
 										<label class="text-xs font-medium text-muted-foreground mb-1.5 block">{ i18n.T(ctx, "settings.wizard.method") }</label>
-										@selectbox.SelectBox() {
-											@selectbox.Trigger(selectbox.TriggerProps{Name: "auth_method"}) {
-												@selectbox.Value(selectbox.ValueProps{Placeholder: "PLAIN"}) { PLAIN }
+										@selectcomp.Select(selectcomp.Props{Name: "auth_method", DefaultValue: data.AuthMethod}) {
+											@selectcomp.Trigger() {
+												@selectcomp.Value(selectcomp.ValueProps{Placeholder: "PLAIN"}) {
+													if data.AuthMethod == "oauth2" {
+														OAuth2
+													} else {
+														PLAIN
+													}
+												}
 											}
-											@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-												@selectbox.Item(selectbox.ItemProps{Value: "plain", Selected: data.AuthMethod == "plain"}) { PLAIN }
-												@selectbox.Item(selectbox.ItemProps{Value: "oauth2", Selected: data.AuthMethod == "oauth2"}) { OAuth2 }
+											@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+												@selectcomp.Item(selectcomp.ItemProps{Value: "plain"}) { PLAIN }
+												@selectcomp.Item(selectcomp.ItemProps{Value: "oauth2"}) { OAuth2 }
 											}
 										}
 									</div>
@@ -5152,14 +5167,22 @@ templ EditAccountDialog(data models.EditAccountData) {
 										<span>{ i18n.T(ctx, "settings.wizard.encryption") }</span>
 										@UnencryptedTransportWarning("edit-smtp-unencrypted-warning", data.SMTPTLSMode == "plaintext")
 									</label>
-									@selectbox.SelectBox() {
-										@selectbox.Trigger(selectbox.TriggerProps{Name: "smtp_tls_mode", DisableClear: true, Attributes: templ.Attributes{"data-on-change": onAction("toggleUnencryptedTransportWarning", actionElement)}}) {
-											@selectbox.Value(selectbox.ValueProps{Placeholder: "TLS"}) { TLS }
+									@selectcomp.Select(selectcomp.Props{Name: "smtp_tls_mode", DefaultValue: data.SMTPTLSMode, InputAttributes: templ.Attributes{"data-on-change": onAction("toggleUnencryptedTransportWarning", actionElement)}}) {
+										@selectcomp.Trigger() {
+											@selectcomp.Value(selectcomp.ValueProps{Placeholder: "TLS"}) {
+												if data.SMTPTLSMode == "starttls" {
+													STARTTLS
+												} else if data.SMTPTLSMode == "plaintext" {
+													{ i18n.T(ctx, "settings.wizard.unencrypted") }
+												} else {
+													TLS
+												}
+											}
 										}
-									@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-										@selectbox.Item(selectbox.ItemProps{Value: "tls", Selected: data.SMTPTLSMode == "tls"}) { TLS }
-										@selectbox.Item(selectbox.ItemProps{Value: "starttls", Selected: data.SMTPTLSMode == "starttls"}) { STARTTLS }
-										@selectbox.Item(selectbox.ItemProps{Value: "plaintext", Selected: data.SMTPTLSMode == "plaintext"}) { { i18n.T(ctx, "settings.wizard.unencrypted") } }
+									@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+										@selectcomp.Item(selectcomp.ItemProps{Value: "tls"}) { TLS }
+										@selectcomp.Item(selectcomp.ItemProps{Value: "starttls"}) { STARTTLS }
+										@selectcomp.Item(selectcomp.ItemProps{Value: "plaintext"}) { { i18n.T(ctx, "settings.wizard.unencrypted") } }
 									}
 								}
 							</div>

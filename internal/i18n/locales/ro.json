@@ -7882,7 +7882,6 @@
   "settings.sync.idle_limit.start": "Serverele de e-mail limitează câte dosare dintr-un cont poate urmări Gofer în timp real. Pentru acest cont, Gofer începe cu {count} și mai încearcă un dosar după o zi fără conexiuni refuzate.",
   "settings.sync.minutes.one": "{count} minut",
   "settings.sync.minutes.other": "{count} min.",
-  "settings.sync.minutes_short": "{minutes} min",
   "settings.sync.minimum_note": "Administratorul tău nu permite verificarea mai des decât o dată la {interval}.",
   "settings.sync.mode_description_imap": "Dosarele IMAP pot folosi notificări în timp real sau verificări periodice. Gmail, Outlook și JMAP sincronizează întregul cont.",
   "settings.sync.mode_description_whole": "Aceste conturi sincronizează întreaga căsuță de e-mail. Dosarele individuale nu necesită un mod separat de sincronizare.",

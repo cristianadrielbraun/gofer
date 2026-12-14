@@ -283,7 +283,15 @@
   color: var(--foreground);
 }
 
-[data-theme="minimal"]:not(.dark) .settings-select .select-content {
+[data-theme="minimal"]:not(.dark) .settings-select .select-content,
+[data-theme="minimal"]:not(.dark) .settings-select-menu {
+  background: var(--background);
+}
+
+/* On phones a settings list opens in the phone sheet, which is then the
+   panel. */
+[data-theme="minimal"]:not(.dark) [data-slot="drawer-popup"]:has([data-phone-sheet-body] > .settings-select-menu) {
+  --drawer-bleed-background: var(--background);
   background: var(--background);
 }
 
@@ -312,7 +320,10 @@
 
 [data-theme="minimal"]:not(.dark) .settings-select .select-item:hover,
 [data-theme="minimal"]:not(.dark) .settings-select .select-item:focus-visible,
-[data-theme="minimal"]:not(.dark) .settings-select .select-item[data-tui-selectbox-selected="true"] {
+[data-theme="minimal"]:not(.dark) .settings-select .select-item[data-tui-selectbox-selected="true"],
+[data-theme="minimal"]:not(.dark) .settings-select-menu .select-item:hover,
+[data-theme="minimal"]:not(.dark) .settings-select-menu .select-item:focus-visible,
+[data-theme="minimal"]:not(.dark) .settings-select-menu .select-item[data-selected] {
   background: var(--secondary);
   color: var(--foreground);
 }

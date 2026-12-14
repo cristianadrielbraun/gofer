@@ -7927,7 +7927,6 @@
   "settings.sync.idle_limit.start": "Mail servers limit how many folders of one account Gofer may watch with IMAP IDLE. Gofer starts this account at {count} and tries one more after a day without a refused connection.",
   "settings.sync.minutes.one": "{count} minute",
   "settings.sync.minutes.other": "{count} minutes",
-  "settings.sync.minutes_short": "{minutes} min",
   "settings.sync.minimum_note": "Your administrator doesn't allow checking more often than every {interval}.",
   "settings.sync.mode_description_imap": "Folders under IMAP IDLE get new mail as it arrives, and the others are checked at the sync interval. JMAP accounts sync as a whole.",
   "settings.sync.mode_description_whole": "These accounts sync the whole mailbox. Individual folders do not need a separate sync mode.",

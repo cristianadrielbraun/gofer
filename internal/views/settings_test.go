@@ -330,7 +330,7 @@ func TestSettingsSyncTabRendersFolderRemotePaths(t *testing.T) {
 		// A deep folder shows its top folder and own name, and its tooltip
 		// the whole path.
 		">Trash/…/Three</span>",
-		"data-tui-popover-trigger",
+		`data-slot="tooltip-trigger"`,
 		"Trash/Two/Nested/Three",
 		`data-folder-id="acc_sent"`,
 		">Sent</span>",
@@ -1401,10 +1401,13 @@ func TestSettingsAppearanceShowsTheMessageStyle(t *testing.T) {
 		}
 		html := out.String()
 		picker := html[strings.Index(html, "data-email-body-style-picker"):]
-		for _, want := range []string{`name="email_body_style"`, tt.label, `data-tui-selectbox-value="` + tt.selected + `" data-tui-selectbox-selected="true"`} {
+		for _, want := range []string{`name="email_body_style"`, tt.label} {
 			if !strings.Contains(picker, want) {
 				t.Fatalf("saved %q: message style picker lacks %q:\n%.1500s", tt.saved, want, picker)
 			}
+		}
+		if !selectedItem(picker, tt.selected) {
+			t.Fatalf("saved %q: %q isn't the selected style:\n%.1500s", tt.saved, tt.selected, picker)
 		}
 	}
 }

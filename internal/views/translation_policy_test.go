@@ -60,7 +60,7 @@ func TestTranslationSettingsSayWhenTranslatingIsNotAllowed(t *testing.T) {
 	if toggle == "" || strings.Contains(toggle, " checked") || !strings.Contains(toggle, " disabled") || !strings.Contains(toggle, `aria-describedby="translation-not-allowed"`) {
 		t.Fatalf("the switch = %q", toggle)
 	}
-	if strings.Count(html, `name="translation_provider"`) != 1 || !regexp.MustCompile(`<button[^>]*disabled[^>]*>[^<]*<input[^>]*name="translation_provider"`).MatchString(html) {
+	if strings.Count(html, `name="translation_provider"`) != 1 || !regexp.MustCompile(`<button[^>]*data-slot="select-trigger"[^>]* disabled[^>]*>(?:[^<]|<[^i]|<i[^n])*<input[^>]*name="translation_provider"[^>]* disabled`).MatchString(html) {
 		t.Fatalf("the service choice isn't turned off: %q", html)
 	}
 

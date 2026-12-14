@@ -7927,7 +7927,6 @@
   "settings.sync.idle_limit.start": "Os servidores de e-mail limitam quantas pastas de uma conta o Gofer pode acompanhar com IMAP IDLE. O Gofer começa esta conta com {count} e tenta mais uma depois de um dia sem conexões recusadas.",
   "settings.sync.minutes.one": "{count} minuto",
   "settings.sync.minutes.other": "{count} minutos",
-  "settings.sync.minutes_short": "{minutes} min",
   "settings.sync.minimum_note": "Seu administrador não permite verificar com mais frequência do que a cada {interval}.",
   "settings.sync.mode_description_imap": "As pastas em IMAP IDLE recebem e-mails novos assim que chegam, e as outras são verificadas no intervalo de sincronização. Contas JMAP sincronizam por inteiro.",
   "settings.sync.mode_description_whole": "Estas contas sincronizam a caixa de correio inteira. As pastas não precisam de um modo de sincronização próprio.",

@@ -2449,11 +2449,15 @@ function setupAccountSignaturesManager(manager) {
     var settingsForms = manager.querySelectorAll("[data-account-signature-settings]")
     if (!accountSelect) return
     var selected = accountSelect.value || (settingsForms[0] && settingsForms[0].getAttribute("data-account-id")) || ""
+    // The items are found through the list's id: on phones the list is in
+    // the phone sheet while it is open.
     var accountSelectRoot = accountSelect.closest ? accountSelect.closest(".select-container") : null
-    var accountItems = accountSelectRoot ? accountSelectRoot.querySelectorAll("[data-tui-selectbox-value]") : []
+    var accountTrigger = accountSelectRoot && accountSelectRoot.querySelector('[data-slot="select-trigger"]')
+    var accountList = accountTrigger && document.getElementById(accountTrigger.getAttribute("data-templ-controls"))
+    var accountItems = accountList ? accountList.querySelectorAll('[data-slot="select-item"]') : []
     var selectedItem = null
     for (var itemIndex = 0; itemIndex < accountItems.length; itemIndex++) {
-      if (accountItems[itemIndex].getAttribute("data-tui-selectbox-value") === selected) {
+      if (accountItems[itemIndex].getAttribute("data-templ-value") === selected) {
         selectedItem = accountItems[itemIndex]
         break
       }

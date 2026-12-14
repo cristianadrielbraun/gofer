@@ -7882,7 +7882,6 @@
   "settings.sync.idle_limit.start": "Mailserver begrenzen, wie viele Ordner eines Kontos Gofer mit IMAP IDLE überwachen darf. Gofer startet dieses Konto mit {count} und versucht nach einem Tag ohne abgelehnte Verbindung, einen weiteren Ordner hinzuzufügen.",
   "settings.sync.minutes.one": "{count} Minute",
   "settings.sync.minutes.other": "{count} Minuten",
-  "settings.sync.minutes_short": "{minutes} Min.",
   "settings.sync.minimum_note": "Dein Administrator erlaubt keine häufigere Prüfung als alle {interval}.",
   "settings.sync.mode_description_imap": "Ordner unter IMAP IDLE erhalten neue E-Mails sofort, die anderen werden im Synchronisierungsintervall geprüft. JMAP-Konten werden als Ganzes synchronisiert.",
   "settings.sync.mode_description_whole": "Diese Konten synchronisieren das gesamte Postfach. Einzelne Ordner benötigen keinen separaten Synchronisierungsmodus.",

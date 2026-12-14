@@ -53,12 +53,18 @@ func TestRegionalTabOffersDateAndTimeFormats(t *testing.T) {
 	}
 }
 
-// selectedItem reports whether the menu item with value id is marked selected.
+// selectedItem reports whether the menu item with value id is marked
+// selected, in a templUI selectbox or a v2 select.
 func selectedItem(html, id string) bool {
-	for _, part := range strings.Split(html, "data-tui-selectbox-value=\""+id+"\"")[1:] {
-		end := strings.Index(part, ">")
-		if end > 0 && strings.Contains(part[:end], `data-tui-selectbox-selected="true"`) {
-			return true
+	for _, item := range []struct{ value, selected string }{
+		{`data-tui-selectbox-value="` + id + `"`, `data-tui-selectbox-selected="true"`},
+		{`data-templ-value="` + id + `"`, `aria-selected="true"`},
+	} {
+		for _, part := range strings.Split(html, item.value)[1:] {
+			end := strings.Index(part, ">")
+			if end > 0 && strings.Contains(part[:end], item.selected) {
+				return true
+			}
 		}
 	}
 	return false

@@ -7927,7 +7927,6 @@
   "settings.sync.idle_limit.start": "邮件服务器会限制 Gofer 能通过 IMAP IDLE 监控的同一账户文件夹数量。Gofer 先为此账户使用 {count} 个，在一天内没有连接被拒绝后再尝试多加一个。",
   "settings.sync.minutes.one": "{count} 分钟",
   "settings.sync.minutes.other": "{count} 分钟",
-  "settings.sync.minutes_short": "{minutes} 分钟",
   "settings.sync.minimum_note": "管理员不允许检查得比每 {interval} 更频繁。",
   "settings.sync.mode_description_imap": "“IMAP IDLE”中的文件夹会在新邮件到达时立即收到，其他文件夹按同步间隔检查。JMAP 账户会整体同步。",
   "settings.sync.mode_description_whole": "这些账户会同步整个邮箱。单个文件夹不需要单独设置同步模式。",
