@@ -79,7 +79,7 @@ const window = {
   addEventListener() {},
   setTimeout(callback) { timers.set(++timerID, callback); return timerID },
   clearTimeout(id) { timers.delete(id) },
-  tui: {popover: {close(id) { closed.push(id) }}},
+  templ: {popover: {close(id) { closed.push(id) }, isOpen() { return false }}},
 }
 const context = vm.createContext({document, window, URLSearchParams, virtualMailList: null,
   setTimeout: window.setTimeout, clearTimeout: window.clearTimeout})

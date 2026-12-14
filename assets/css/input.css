@@ -1574,6 +1574,7 @@ html[data-corners="square"] [data-slot="switch-thumb"] {
 
 .sidebar-shortcuts-popover[data-tui-popover-placement^="top"] [data-tui-popover-arrow],
 .sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="top"],
+.sidebar-shortcuts-popover > [data-popover-arrow][data-side="top"],
 .sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="top"] {
   border-width: 0 !important;
   box-shadow: 1px 1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
@@ -1581,6 +1582,7 @@ html[data-corners="square"] [data-slot="switch-thumb"] {
 
 .sidebar-shortcuts-popover[data-tui-popover-placement^="bottom"] [data-tui-popover-arrow],
 .sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="bottom"],
+.sidebar-shortcuts-popover > [data-popover-arrow][data-side="bottom"],
 .sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="bottom"] {
   border-width: 0 !important;
   box-shadow: -1px -1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
@@ -1588,6 +1590,7 @@ html[data-corners="square"] [data-slot="switch-thumb"] {
 
 .sidebar-shortcuts-popover[data-tui-popover-placement^="right"] [data-tui-popover-arrow],
 .sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="right"],
+.sidebar-shortcuts-popover > [data-popover-arrow][data-side="right"],
 .sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="right"] {
   border-width: 0 !important;
   box-shadow: -1px 1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
@@ -1595,6 +1598,7 @@ html[data-corners="square"] [data-slot="switch-thumb"] {
 
 .sidebar-shortcuts-popover[data-tui-popover-placement^="left"] [data-tui-popover-arrow],
 .sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="left"],
+.sidebar-shortcuts-popover > [data-popover-arrow][data-side="left"],
 .sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="left"] {
   border-width: 0 !important;
   box-shadow: 1px -1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
@@ -1907,7 +1911,7 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
    Classic's and Minimal's accent is almost the menu background (about 1.1:1).
    Express keeps its own blue accent, which already shows, and a Custom theme
    its accent made from the secondary color. */
-:root:not([data-theme="express"], [data-theme="custom"]) [data-tui-popover-content] {
+:root:not([data-theme="express"], [data-theme="custom"]) :is([data-tui-popover-content], [data-slot="popover-content"]) {
   --accent: color-mix(in oklab, var(--popover-foreground) 14%, var(--popover));
 }
 
@@ -1924,7 +1928,8 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
 
 /* A small gap between menu items, so a hovered item's highlight never touches
    the selected item's. */
-[data-tui-popover-content] :is(.select-item, [data-tui-dropdown-item], [data-tui-dropdown-submenu-trigger]):not(:first-child) {
+[data-tui-popover-content] :is(.select-item, [data-tui-dropdown-item], [data-tui-dropdown-submenu-trigger]):not(:first-child),
+[data-slot="popover-content"] :is(.select-item, [data-tui-dropdown-item], [data-tui-dropdown-submenu-trigger]):not(:first-child) {
   margin-top: 0.25rem;
 }
 
@@ -2406,6 +2411,16 @@ html #mail-list .thread-sub-item > .mail-row-check ~ a {
    checkbox's own fill. */
 .mail-row-check-input:not([data-checked], [data-indeterminate]) {
   background: var(--color-card);
+}
+
+/* The mail filters dim the page behind them while open. */
+[data-popover-positioner]:has(> .mail-filters-sheet)::backdrop {
+  background-color: rgb(0 0 0 / 0);
+  transition: background-color 150ms;
+}
+
+[data-popover-positioner][data-open]:has(> .mail-filters-sheet)::backdrop {
+  background-color: rgb(0 0 0 / 0.25);
 }
 
 /* The select-all checkbox and its menu arrow read as one control: hovering the
@@ -5733,8 +5748,40 @@ body:has(> #app-shell) {
     white-space: nowrap;
   }
 
-  .mobile-sheet [data-tui-popover-arrow] {
+  .mobile-sheet :is([data-tui-popover-arrow], [data-popover-arrow]) {
     display: none;
+  }
+
+  /* The same for a v2 popover, whose popup sits in a positioner the top layer
+     shows: the positioner spans the bottom edge, and the popup slides up in
+     it and dims the page, as the sheet above does. The popup's transitions
+     are what its close waits for; v2 marks the popup data-starting-style on
+     the frame it opens. */
+  [data-popover-positioner]:popover-open:has(> .mobile-sheet) {
+    top: auto !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    width: 100%;
+    transform: none !important;
+  }
+
+  [data-popover-positioner] > .mobile-sheet {
+    width: 100%;
+    max-width: none;
+    max-height: 75dvh;
+    padding: 0.5rem 0.5rem calc(0.5rem + env(safe-area-inset-bottom));
+    border-bottom: 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    opacity: 1;
+    transform: translateY(100%);
+    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0);
+    transition: transform 0.15s ease-in, box-shadow 0.15s ease-in;
+  }
+
+  [data-popover-positioner][data-open] > .mobile-sheet:not([data-starting-style]) {
+    transform: none;
+    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.35);
+    transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.24s ease-out;
   }
 
   .mobile-sheet.select-content:popover-open {
@@ -5911,7 +5958,8 @@ body:has(> #app-shell) {
     height: min(34rem, 85dvh);
   }
 
-  .mobile-sheet.mail-filters-sheet:popover-open {
+  .mobile-sheet.mail-filters-sheet:popover-open,
+  [data-popover-positioner] > .mobile-sheet.mail-filters-sheet {
     max-height: 90dvh;
     padding: 0 0 env(safe-area-inset-bottom);
   }

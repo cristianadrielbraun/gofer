@@ -25,7 +25,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
+	"github.com/cristianadrielbraun/gofer/components/popover"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
@@ -1644,26 +1644,25 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 								}
 							</div>
 							if syncSettingsHasConfigurableFolderModes(settings) {
-								@popover.Root(popover.RootProps{ID: "sync-real-time-note", Class: "shrink-0"}) {
-									@popover.Trigger() {
-										<button
-											type="button"
+								<div class="contents shrink-0">
+									@popover.Popover(popover.Props{ID: "sync-real-time-note"}) {
+										<button { popover.Trigger(ctx)... }
 											class="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-md"
 											aria-label={ i18n.T(ctx, "settings.sync.realtime_note_label") }
 										>
 											@icon.TriangleAlert(icon.Props{Class: "size-3"})
 											{ i18n.T(ctx, "settings.sync.realtime_note") }
 										</button>
+										@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignEnd, ShowArrow: true, Class: "mobile-sheet w-80"}) {
+											<div class="flex items-start gap-2.5 p-3">
+												@icon.TriangleAlert(icon.Props{Class: "size-3.5 text-muted-foreground mt-0.5 shrink-0"})
+												<p class="text-xs text-muted-foreground leading-relaxed">
+													{ i18n.T(ctx, "settings.sync.realtime_note_text") }
+												</p>
+											</div>
+										}
 									}
-									@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomEnd, ShowArrow: true, Class: "mobile-sheet w-80"}) {
-										<div class="flex items-start gap-2.5 p-3">
-											@icon.TriangleAlert(icon.Props{Class: "size-3.5 text-muted-foreground mt-0.5 shrink-0"})
-											<p class="text-xs text-muted-foreground leading-relaxed">
-												{ i18n.T(ctx, "settings.sync.realtime_note_text") }
-											</p>
-										</div>
-									}
-								}
+								</div>
 							}
 						</div>
 						<div id="idle-folders-inputs"></div>
@@ -1873,10 +1872,9 @@ templ UnifiedTagSettings(tags []models.Label, uiSettings map[string]string) {
 
 templ UnifiedFolderAccountPopover(folder unifiedFolderOption, accounts []models.AccountSyncStatus, uiSettings map[string]string, masterEnabled bool) {
 	if len(accounts) > 0 {
-		@popover.Root(popover.RootProps{ID: fmt.Sprintf("unified-folder-%s-accounts", folder.ID), Class: "shrink-0"}) {
-			@popover.Trigger() {
-				<button
-					type="button"
+		<div class="contents shrink-0">
+			@popover.Popover(popover.Props{ID: fmt.Sprintf("unified-folder-%s-accounts", folder.ID)}) {
+				<button { popover.Trigger(ctx)... }
 					class="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40"
 					aria-label={ i18n.T(ctx, "settings.unified.choose_accounts", "folder", folder.Name) }
 					disabled?={ !masterEnabled }
@@ -1884,16 +1882,16 @@ templ UnifiedFolderAccountPopover(folder unifiedFolderOption, accounts []models.
 				>
 					@icon.Settings(icon.Props{Class: "size-3.5"})
 				</button>
+				@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignEnd, SideOffset: 8, ShowArrow: true, Class: "mobile-sheet w-72 p-2"}) {
+					<div class="border-b border-border/60 px-2 pb-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">{ i18n.T(ctx, "settings.accounts.title") }</div>
+					<div class="max-h-72 overflow-y-auto pt-1">
+						for _, account := range accounts {
+							@UnifiedFolderAccountRow(folder, account, uiSettings, masterEnabled)
+						}
+					</div>
+				}
 			}
-			@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomEnd, Offset: 8, ShowArrow: true, Class: "mobile-sheet w-72 p-2"}) {
-				<div class="border-b border-border/60 px-2 pb-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">{ i18n.T(ctx, "settings.accounts.title") }</div>
-				<div class="max-h-72 overflow-y-auto pt-1">
-					for _, account := range accounts {
-						@UnifiedFolderAccountRow(folder, account, uiSettings, masterEnabled)
-					}
-				</div>
-			}
-		}
+		</div>
 	}
 }
 
@@ -2335,34 +2333,33 @@ templ SettingsAccountSyncErrorPopover(account models.Account, syncError string, 
 		class="inline-flex shrink-0"
 		aria-live="polite"
 	>
-		@popover.Root(popover.RootProps{ID: fmt.Sprintf("account-sync-error-%s", account.ID), Class: "shrink-0"}) {
-			@popover.Trigger() {
-				<button
-					type="button"
+		<div class="contents shrink-0">
+			@popover.Popover(popover.Props{ID: fmt.Sprintf("account-sync-error-%s", account.ID)}) {
+				<button { popover.Trigger(ctx)... }
 					class="inline-flex size-6 items-center justify-center rounded-md text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
 					aria-label={ i18n.T(ctx, "settings.account.sync_error_label", "account", account.Name) }
 				>
 					@icon.CircleAlert(icon.Props{Class: "size-4"})
 				</button>
-			}
-			@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomStart, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
-				<div class="flex items-start gap-2.5">
-					@icon.CircleAlert(icon.Props{Class: "mt-0.5 size-4 shrink-0 text-destructive"})
-					<div class="min-w-0 flex-1">
-						<p class="text-sm font-semibold text-popover-foreground">{ i18n.T(ctx, "mail.sync.failed") }</p>
-						<p
-							data-settings-account-sync-error-at-wrapper
-							hidden?={ syncErrorAt == "" }
-							class="mt-0.5 text-[11px] text-muted-foreground"
-						>
-							{ i18n.T(ctx, "mail.sync.last_failure_label") }
-							<span data-account-sync-error-at={ syncErrorAt }>{ formatAccountSyncErrorAt(ctx, syncErrorAt, nil) }</span>
-						</p>
-						<p class="mt-2 break-words text-xs leading-relaxed text-muted-foreground" data-settings-account-sync-error-message>{ syncError }</p>
+				@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignStart, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
+					<div class="flex items-start gap-2.5">
+						@icon.CircleAlert(icon.Props{Class: "mt-0.5 size-4 shrink-0 text-destructive"})
+						<div class="min-w-0 flex-1">
+							<p class="text-sm font-semibold text-popover-foreground">{ i18n.T(ctx, "mail.sync.failed") }</p>
+							<p
+								data-settings-account-sync-error-at-wrapper
+								hidden?={ syncErrorAt == "" }
+								class="mt-0.5 text-[11px] text-muted-foreground"
+							>
+								{ i18n.T(ctx, "mail.sync.last_failure_label") }
+								<span data-account-sync-error-at={ syncErrorAt }>{ formatAccountSyncErrorAt(ctx, syncErrorAt, nil) }</span>
+							</p>
+							<p class="mt-2 break-words text-xs leading-relaxed text-muted-foreground" data-settings-account-sync-error-message>{ syncError }</p>
+						</div>
 					</div>
-				</div>
+				}
 			}
-		}
+		</div>
 	</span>
 }
 
@@ -2864,28 +2861,27 @@ templ AccountProviderIcon(provider string, class string) {
 }
 
 templ AccountColorPopover(account models.Account) {
-	@popover.Root(popover.RootProps{ID: fmt.Sprintf("account-color-%s", account.ID), Class: "shrink-0"}) {
-		@popover.Trigger() {
-			<button
-				type="button"
+	<div class="contents shrink-0">
+		@popover.Popover(popover.Props{ID: fmt.Sprintf("account-color-%s", account.ID)}) {
+			<button { popover.Trigger(ctx)... }
 				class="account-color-marker size-5 shrink-0 cursor-pointer ring-2 ring-transparent ring-offset-2 ring-offset-background transition-[box-shadow,filter] hover:brightness-110 hover:ring-border focus-visible:outline-none focus-visible:ring-ring"
 				style={ accountColorStyle(account.Color) }
 				data-account-marker={ account.ID }
 				aria-label={ i18n.T(ctx, "settings.account.color_label", "account", account.Name) }
 			></button>
+			@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignStart, ShowArrow: true, Class: "mobile-sheet w-[16.5rem]"}) {
+				@colorPicker(colorPickerProps{
+					Title:             i18n.T(ctx, "settings.account.marker_color"),
+					Name:              account.Name,
+					Color:             account.Color,
+					CustomID:          fmt.Sprintf("account-color-custom-%s", account.ID),
+					Attributes:        templ.Attributes{"data-account-color-picker": "", "data-account-id": account.ID},
+					PreviewClass:      "account-color-marker",
+					PreviewAttributes: templ.Attributes{"data-account-marker": account.ID},
+				})
+				}
 		}
-		@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomStart, ShowArrow: true, Class: "mobile-sheet w-[16.5rem]"}) {
-			@colorPicker(colorPickerProps{
-				Title:             i18n.T(ctx, "settings.account.marker_color"),
-				Name:              account.Name,
-				Color:             account.Color,
-				CustomID:          fmt.Sprintf("account-color-custom-%s", account.ID),
-				Attributes:        templ.Attributes{"data-account-color-picker": "", "data-account-id": account.ID},
-				PreviewClass:      "account-color-marker",
-				PreviewAttributes: templ.Attributes{"data-account-marker": account.ID},
-			})
-			}
-		}
+	</div>
 }
 
 // ThemeColorsCardActions sit on a style's card: a pencil to change its colors
@@ -4913,9 +4909,9 @@ templ ICloudAppPasswordNotice(message string) {
 
 templ UnencryptedTransportWarning(id string, active bool) {
 	<span class="relative inline-flex size-4 shrink-0 align-middle">
-		@popover.Root(popover.RootProps{ID: id, Class: "contents"}) {
-			@popover.Trigger(popover.TriggerProps{TriggerType: popover.TriggerTypeHover}) {
-				<button
+		<div class="contents">
+			@popover.Popover(popover.Props{ID: id}) {
+				<button { popover.HoverTrigger(ctx)... }
 					type="button"
 					data-unencrypted-transport-warning
 					class={ "size-4 items-center justify-center rounded-sm text-amber-700 transition-colors hover:bg-amber-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-300", templ.KV("hidden", !active), templ.KV("inline-flex", active) }
@@ -4923,14 +4919,14 @@ templ UnencryptedTransportWarning(id string, active bool) {
 				>
 					@icon.TriangleAlert(icon.Props{Class: "size-3.5"})
 				</button>
+				@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignStart, SideOffset: 8, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
+					<div class="flex items-start gap-2.5">
+						@icon.TriangleAlert(icon.Props{Class: "mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300"})
+						<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.wizard.unencrypted_warning") }</p>
+					</div>
+				}
 			}
-			@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomStart, Offset: 8, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
-				<div class="flex items-start gap-2.5">
-					@icon.TriangleAlert(icon.Props{Class: "mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300"})
-					<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.wizard.unencrypted_warning") }</p>
-				</div>
-			}
-		}
+		</div>
 	</span>
 }
 
@@ -6435,22 +6431,21 @@ templ OutlookPushWebhooks(push models.OutlookPushSettings) {
 // full.
 templ outlookPushInfo(id, option string) {
 	<span class="inline-flex" data-outlook-push-folded>
-		@popover.Root(popover.RootProps{ID: id, Class: "shrink-0"}) {
-			@popover.Trigger() {
-				<button
-					type="button"
+		<div class="contents shrink-0">
+			@popover.Popover(popover.Props{ID: id}) {
+				<button { popover.Trigger(ctx)... }
 					class="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					aria-label={ i18n.T(ctx, "settings.outlook_push.about", "option", option) }
 				>
 					@icon.Info(icon.Props{Class: "size-3.5"})
 				</button>
+				@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignStart, SideOffset: 8, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
+					<div class="space-y-2 text-xs leading-relaxed text-muted-foreground">
+						{ children... }
+					</div>
+				}
 			}
-			@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomStart, Offset: 8, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
-				<div class="space-y-2 text-xs leading-relaxed text-muted-foreground">
-					{ children... }
-				</div>
-			}
-		}
+		</div>
 	</span>
 }
 
@@ -6499,25 +6494,24 @@ templ outlookPushStatus(id string, push models.OutlookPushSettings) {
 				@icon.CircleAlert(icon.Props{Class: "size-3.5 shrink-0"})
 				{ i18n.T(ctx, "settings.outlook_push.not_working") }
 			</span>
-			@popover.Root(popover.RootProps{ID: id + "-failure", Class: "shrink-0"}) {
-				@popover.Trigger() {
-					<button
-						type="button"
+			<div class="contents shrink-0">
+				@popover.Popover(popover.Props{ID: id + "-failure"}) {
+					<button { popover.Trigger(ctx)... }
 						class="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						aria-label={ i18n.T(ctx, "settings.outlook_push.why") }
 					>
 						@icon.Info(icon.Props{Class: "size-3.5"})
 					</button>
+					@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignStart, SideOffset: 8, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
+						<div class="space-y-2 text-xs leading-relaxed text-muted-foreground">
+							for _, failure := range outlookPushFailures(ctx, push) {
+								<p class="text-foreground">{ failure }</p>
+							}
+							<p>{ i18n.T(ctx, "settings.outlook_push.reach_note") }</p>
+						</div>
+					}
 				}
-				@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomStart, Offset: 8, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
-					<div class="space-y-2 text-xs leading-relaxed text-muted-foreground">
-						for _, failure := range outlookPushFailures(ctx, push) {
-							<p class="text-foreground">{ failure }</p>
-						}
-						<p>{ i18n.T(ctx, "settings.outlook_push.reach_note") }</p>
-					</div>
-				}
-			}
+			</div>
 		} else {
 			<span class="inline-flex items-center gap-1 text-muted-foreground" title={ i18n.T(ctx, "settings.outlook_push.starting_title") }>
 				@icon.Clock(icon.Props{Class: "size-3.5 shrink-0"})
@@ -6542,20 +6536,19 @@ templ outlookPushServiceState(id, label, state, failure string) {
 					@icon.CircleAlert(icon.Props{Class: "size-3.5 shrink-0"})
 					{ label }
 				</span>
-				@popover.Root(popover.RootProps{ID: id + "-failure", Class: "shrink-0"}) {
-					@popover.Trigger() {
-						<button
-							type="button"
+				<div class="contents shrink-0">
+					@popover.Popover(popover.Props{ID: id + "-failure"}) {
+						<button { popover.Trigger(ctx)... }
 							class="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							aria-label={ i18n.T(ctx, "settings.outlook_push.why_service", "service", label) }
 						>
 							@icon.Info(icon.Props{Class: "size-3.5"})
 						</button>
+						@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignStart, SideOffset: 8, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
+							<p class="text-xs leading-relaxed text-foreground">{ i18n.T(ctx, "settings.outlook_push.microsoft_says", "reason", failure) }</p>
+						}
 					}
-					@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomStart, Offset: 8, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
-						<p class="text-xs leading-relaxed text-foreground">{ i18n.T(ctx, "settings.outlook_push.microsoft_says", "reason", failure) }</p>
-					}
-				}
+				</div>
 			case "starting":
 				<span class="inline-flex items-center gap-1 text-muted-foreground" title={ i18n.T(ctx, "settings.outlook_push.starting_title") }>
 					@icon.Clock(icon.Props{Class: "size-3.5 shrink-0"})

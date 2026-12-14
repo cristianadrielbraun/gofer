@@ -288,6 +288,41 @@ window.goferOpenCollapsibleAtOnce = openCollapsibleAtOnce
 // tooltipContentOf is the tooltip of the trigger around element
 // (components/tooltip), or null. Its content moves to <body> while it shows,
 // so it is found by the id the trigger names, never next to the trigger.
+// Gofer's own popovers are v2's, window.templ.popover; templUI's dropdowns,
+// selects and pickers keep window.tui.popover until they move too. A v2
+// popover's id is its popup's, inside the positioner the top layer shows.
+function popoverPositioner(popup) {
+  var positioner = popup && popup.parentElement
+  return positioner && positioner.matches("[data-popover-positioner]") ? positioner : null
+}
+
+function popoverShown(popup) {
+  var positioner = popoverPositioner(popup)
+  return !!(positioner && positioner.matches(":popover-open"))
+}
+
+// setPopoverPlacement changes where a v2 popover opens, for a menu that opens
+// upward low on the page.
+function setPopoverPlacement(popup, side, align) {
+  var positioner = popoverPositioner(popup)
+  if (!positioner) return
+  positioner.setAttribute("data-templ-side", side)
+  positioner.setAttribute("data-templ-align", align || "center")
+}
+
+// closePopoverAround closes the popover or menu el sits in: the nearer of a
+// v2 popover and a templUI one (a templUI menu inside a v2 popover).
+function closePopoverAround(el) {
+  if (!el || !el.closest) return
+  var popup = el.closest('[data-slot="popover-content"]')
+  var legacy = el.closest("[data-tui-popover-content]")
+  if (legacy && (!popup || popup.contains(legacy))) {
+    if (window.tui && window.tui.popover) window.tui.popover.closeElement(legacy)
+    return
+  }
+  if (popup && window.templ && window.templ.popover) window.templ.popover.close(popup)
+}
+
 function tooltipContentOf(element) {
   var trigger = element && element.closest && element.closest("[data-templ-tooltip-trigger]")
   return trigger ? document.getElementById(trigger.getAttribute("data-templ-tooltip-trigger")) : null
@@ -862,7 +897,7 @@ document.addEventListener("DOMContentLoaded", function () {
       // Leave open dialogs, menus and an unsaved contact editor to handle Escape.
       // The contact page always holds its Edit dialog's form, closed; only the
       // new-contact editor, which fills the page, keeps Escape for itself.
-      if (document.querySelector("dialog[open], [data-tui-popover-open='true'], #contacts-detail [data-contact-editor-form]:not([data-contact-edit-form])")) return
+      if (document.querySelector("dialog[open], [data-tui-popover-open='true'], [data-popover-positioner][data-open], #contacts-detail [data-contact-editor-form]:not([data-contact-edit-form])")) return
       e.preventDefault()
       if (typeof window.clearContactSelection === "function") window.clearContactSelection()
       if (list.selectedContactId) closeMobileContactView()
@@ -3044,7 +3079,7 @@ document.addEventListener("DOMContentLoaded", function () {
         if (mobileMailList.matches || !e.target.closest) return
         var row = e.target.closest("#mail-list-scroll .mail-list-item[data-email-id]")
         var root = document.getElementById("mail-context-menu")
-        if (!root || !window.tui || !window.tui.popover) return
+        if (!root || !window.templ || !window.templ.popover) return
         if (!row) {
           // A right-click elsewhere isn't a click, which is what closes popovers.
           if (!e.target.closest("#mail-context-menu")) closeMailContextMenu()
@@ -3062,20 +3097,20 @@ document.addEventListener("DOMContentLoaded", function () {
         fillMailContextMenu(root, row)
         closeMailContextMenu()
         placePointPopover(root, e.clientX, e.clientY)
-        window.tui.popover.open("mail-context-menu")
+        window.templ.popover.open("mail-context-menu")
       })
 
       // A press outside closes it. Popovers close on a click reaching the
       // document, which the sidebar's folder links stop on their way down.
       document.addEventListener("pointerdown", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("mail-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("mail-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#mail-context-menu")) return
         closeMailContextMenu()
       }, true)
 
       // Scrolling moves the messages from under the menu, so it closes.
       document.addEventListener("scroll", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("mail-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("mail-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#mail-context-menu")) return
         closeMailContextMenu()
       }, true)
@@ -3092,9 +3127,8 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function closeMailContextMenu() {
-      if (!window.tui || !window.tui.popover) return
-      window.tui.popover.close("mail-context-more")
-      window.tui.popover.close("mail-context-menu")
+      if (window.tui && window.tui.popover) window.tui.popover.close("mail-context-more")
+      if (window.templ && window.templ.popover) window.templ.popover.close("mail-context-menu")
     }
 
     function fillMailContextMenu(root, row) {
@@ -3337,34 +3371,34 @@ document.addEventListener("DOMContentLoaded", function () {
       document.addEventListener("contextmenu", function (e) {
         if (!e.target.closest) return
         var root = document.getElementById("sidebar-context-menu")
-        if (!root || !window.tui || !window.tui.popover) return
+        if (!root || !window.templ || !window.templ.popover) return
         var target = mobileMailList.matches ? null : sidebarContextTarget(e.target)
         if (!target || !fillSidebarContextMenu(root, target)) {
-          if (!e.target.closest("#sidebar-context-menu")) window.tui.popover.close("sidebar-context-menu")
+          if (!e.target.closest("#sidebar-context-menu")) window.templ.popover.close("sidebar-context-menu")
           return
         }
         e.preventDefault()
-        window.tui.popover.close("sidebar-context-menu")
+        window.templ.popover.close("sidebar-context-menu")
         // How many rules move mail into the folder loads now, only when its
         // Rules item shows.
         var rules = root.querySelector('[data-sidebar-context-action="folder-rules"]')
         if (rules && !rules.hidden) loadFolderRulesCount(rules.querySelector("[data-folder-rules-count]"), target.folderID)
         placePointPopover(root, e.clientX, e.clientY)
-        window.tui.popover.open("sidebar-context-menu")
+        window.templ.popover.open("sidebar-context-menu")
         // Sizes load while the menu is open, so the dialog opens filled.
         if (target.accountID && window.goferPrefetchMailboxSize) window.goferPrefetchMailboxSize(target.accountID)
       })
 
       document.addEventListener("pointerdown", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("sidebar-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("sidebar-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#sidebar-context-menu")) return
-        window.tui.popover.close("sidebar-context-menu")
+        window.templ.popover.close("sidebar-context-menu")
       }, true)
 
       document.addEventListener("scroll", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("sidebar-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("sidebar-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#sidebar-context-menu")) return
-        window.tui.popover.close("sidebar-context-menu")
+        window.templ.popover.close("sidebar-context-menu")
       }, true)
 
       document.addEventListener("click", function (e) {
@@ -4128,13 +4162,13 @@ document.addEventListener("DOMContentLoaded", function () {
       document.body._goferContactsContextMenuBound = true
 
       function close() {
-        if (window.tui && window.tui.popover) window.tui.popover.close("contacts-context-menu")
+        if (window.templ && window.templ.popover) window.templ.popover.close("contacts-context-menu")
       }
 
       document.addEventListener("contextmenu", function (e) {
         if (!e.target.closest) return
         var root = document.getElementById("contacts-context-menu")
-        if (!root || !window.tui || !window.tui.popover) return
+        if (!root || !window.templ || !window.templ.popover) return
         var row = mobileMailList.matches ? null : e.target.closest("#contacts-list-scroll .mail-list-item[data-contact-id]")
         if (!row) {
           if (!e.target.closest("#contacts-context-menu")) close()
@@ -4169,18 +4203,18 @@ document.addEventListener("DOMContentLoaded", function () {
 
         close()
         placePointPopover(root, e.clientX, e.clientY)
-        window.tui.popover.open("contacts-context-menu")
+        window.templ.popover.open("contacts-context-menu")
       })
 
       // A press outside closes it, as the mail menus do.
       document.addEventListener("pointerdown", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("contacts-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("contacts-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#contacts-context-menu")) return
         close()
       }, true)
 
       document.addEventListener("scroll", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("contacts-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("contacts-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#contacts-context-menu")) return
         close()
       }, true)
@@ -6694,14 +6728,14 @@ document.addEventListener("DOMContentLoaded", function () {
     // The shortcuts are listed in the sidebar's "?" popover; the key opens
     // the same popover.
     function toggleShortcutHelp() {
-      var root = document.getElementById("sidebar-shortcuts")
-      if (!root || !window.tui || !window.tui.popover || !root.getClientRects().length) return
-      window.tui.popover.toggle("sidebar-shortcuts")
+      var trigger = document.querySelector('[data-templ-controls="sidebar-shortcuts"]')
+      if (!trigger || !window.templ || !window.templ.popover || !trigger.getClientRects().length) return
+      window.templ.popover.toggle("sidebar-shortcuts")
     }
 
     function closeShortcutHelp() {
-      if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("sidebar-shortcuts")) return false
-      window.tui.popover.close("sidebar-shortcuts")
+      if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("sidebar-shortcuts")) return false
+      window.templ.popover.close("sidebar-shortcuts")
       return true
     }
   }
@@ -7883,7 +7917,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var filtersClose = e.target && e.target.closest && e.target.closest("[data-mail-filters-close]")
       if (filtersClose) {
         e.preventDefault()
-        if (window.tui && window.tui.popover) window.tui.popover.close("mail-filters-popover")
+        if (window.templ && window.templ.popover) window.templ.popover.close("mail-filters-popover")
         return
       }
 
@@ -7932,7 +7966,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!form) return
       e.preventDefault()
       applyCurrentFilters()
-      if (window.tui && window.tui.popover) window.tui.popover.close("mail-filters-popover")
+      if (window.templ && window.templ.popover) window.templ.popover.close("mail-filters-popover")
     })
 
     document.addEventListener("click", function (e) {
@@ -7950,7 +7984,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var command = e.target.closest && e.target.closest("[data-mail-search-command]")
       if (!command) return
       var search = document.querySelector("[data-mail-search-input]")
-      if (window.tui && window.tui.popover) window.tui.popover.close("mail-search-help")
+      if (window.templ && window.templ.popover) window.templ.popover.close("mail-search-help")
       if (!search) return
       var text = command.getAttribute("data-mail-search-command")
       var before = search.value.replace(/\s+$/, "")
@@ -7974,8 +8008,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function searchSuggestOpen() {
-      var content = document.querySelector("[data-mail-search-suggest-content]")
-      return !!(content && content.getAttribute("data-tui-popover-open") === "true")
+      return !!(window.templ && window.templ.popover && window.templ.popover.isOpen("mail-search-suggest"))
     }
 
     function closeSearchSuggest() {
@@ -7984,7 +8017,7 @@ document.addEventListener("DOMContentLoaded", function () {
         input.setAttribute("aria-expanded", "false")
         input.removeAttribute("aria-activedescendant")
       }
-      if (searchSuggestOpen() && window.tui && window.tui.popover) window.tui.popover.close("mail-search-suggest")
+      if (searchSuggestOpen()) window.templ.popover.close("mail-search-suggest")
     }
 
     // The word the cursor is in, and where it starts and ends.
@@ -8057,11 +8090,11 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       input.setAttribute("aria-expanded", "true")
       list.scrollTop = 0
-      if (!searchSuggestOpen() && window.tui && window.tui.popover) {
+      if (!searchSuggestOpen() && window.templ && window.templ.popover) {
         var content = document.querySelector("[data-mail-search-suggest-content]")
         var wrap = input.closest(".mail-list-search-input-wrap")
         if (content && wrap) content.style.minWidth = Math.min(wrap.offsetWidth, 448) + "px"
-        window.tui.popover.open("mail-search-suggest")
+        window.templ.popover.open("mail-search-suggest")
       }
     }
 
@@ -16256,7 +16289,7 @@ document.body.addEventListener("htmx:beforeRequest", function (event) {
   var calendar = document.getElementById("calendar-main")
   _calendarCreateDialogRequest.goferCalendarCreatePeriod = calendar ? calendar.dataset.calendarPeriod : ""
   _calendarCreateDialogRequest.goferCalendarEdit = trigger.hasAttribute("data-calendar-edit-trigger")
-  if (_calendarCreateDialogRequest.goferCalendarEdit && window.tui && window.tui.popover) window.tui.popover.closeElement(trigger)
+  if (_calendarCreateDialogRequest.goferCalendarEdit) closePopoverAround(trigger)
   var details = _calendarCreateDialogRequest.goferCalendarEdit && document.getElementById("calendar-event-details-dialog")
   _calendarCreateDialogRequest.goferCalendarEditDialog = details && details.querySelector("[data-tui-dialog-content]")
   trigger.setAttribute("aria-busy", "true")
@@ -17092,9 +17125,9 @@ function updateCalendarCreateForm(form) {
     var trigger = node.querySelector("[data-tui-timepicker]")
     if (trigger) trigger.disabled = locked || allDay
   })
-  if (locked || allDay) form.querySelectorAll("[data-tui-popover-content]").forEach(function (content) {
+  if (locked || allDay) form.querySelectorAll('[data-tui-popover-content], [data-slot="popover-content"]').forEach(function (content) {
     if (!locked && !content.closest("[data-calendar-create-time], [data-calendar-create-timezone]")) return
-    if (content.matches(":popover-open") && window.tui && window.tui.popover) window.tui.popover.closeElement(content)
+    if (content.matches(":popover-open") || popoverShown(content)) closePopoverAround(content)
   })
   form.querySelector("[data-calendar-create-timezone]").hidden = allDay
   updateCalendarRecurrenceForm(form, locked)
@@ -17321,20 +17354,20 @@ function initializeCalendarCreateForm() {
 }
 
 function updateCalendarGuestDropdown(form) {
-  if (!form || !window.tui || !window.tui.popover) return
+  if (!form || !window.templ || !window.templ.popover) return
   var input = form.querySelector('[name="guests"]')
   var root = form.querySelector("#calendar-guests-dropdown")
   var list = form.querySelector("#calendar-guest-suggestions")
   if (!input || !root || !list) return
-  var content = root.querySelector("[data-calendar-guests-dropdown-content]")
+  var content = root
   if (input.disabled || !list.querySelector("[data-calendar-guest-value]") || (document.activeElement !== input && !content.contains(document.activeElement))) {
-    window.tui.popover.close(root.id)
+    window.templ.popover.close(root)
     input.setAttribute("aria-expanded", "false")
     input.removeAttribute("aria-activedescendant")
     return
   }
   content.style.width = input.getBoundingClientRect().width + "px"
-  window.tui.popover.open(root.id)
+  window.templ.popover.open(root)
   input.setAttribute("aria-expanded", "true")
 }
 
@@ -17349,7 +17382,7 @@ function syncCalendarGuestDropdownState(content, event) {
 
 function handleCalendarGuestKeydown(event, input) {
   var form = input.closest("[data-calendar-create-form]")
-  var api = window.tui && window.tui.popover
+  var api = window.templ && window.templ.popover
   if (!form || !api || input.disabled) return
   var list = form.querySelector("#calendar-guest-suggestions")
   if (event.key === "Escape" || event.key === "Tab") {
@@ -17727,8 +17760,7 @@ document.addEventListener("submit", function (event) {
       form._calendarForwardBusy = false
       submit.disabled = false
       form.reset()
-      var root = form.closest("[data-tui-popover-root]")
-      if (root && window.tui && window.tui.popover) window.tui.popover.closeElement(root)
+      closePopoverAround(form)
       showGoferToast({title: goferT("js.calendar.forward.done"), description: result.data.delivery === "email" ? goferT("js.calendar.forward.from_account") : goferT("js.calendar.forward.by_microsoft"), variant: "success", icon: "success", duration: 3500})
     })
     .catch(function () { fail(goferT("js.calendar.forward.offline")) })
@@ -17736,26 +17768,24 @@ document.addEventListener("submit", function (event) {
 
 document.addEventListener("click", function (event) {
   var cancel = event.target.closest && event.target.closest("[data-calendar-forward-cancel]")
-  if (!cancel || !window.tui || !window.tui.popover) return
-  var root = cancel.closest("[data-tui-popover-root]")
-  window.tui.popover.closeElement(root)
-  var trigger = root && root.querySelector("[data-calendar-forward-trigger]")
+  if (!cancel) return
+  closePopoverAround(cancel)
+  var trigger = document.querySelector("[data-calendar-forward-trigger]")
   if (trigger) trigger.focus()
 })
 
 document.addEventListener("click", function (event) {
   var cancel = event.target.closest && event.target.closest("[data-calendar-delete-cancel]")
-  if (!cancel || !window.tui || !window.tui.popover) return
-  var root = cancel.closest("[data-tui-popover-root]")
-  window.tui.popover.closeElement(root)
-  var trigger = root && root.querySelector("[data-calendar-delete-trigger]")
+  if (!cancel) return
+  closePopoverAround(cancel)
+  var trigger = document.querySelector("[data-calendar-delete-trigger]")
   if (trigger) trigger.focus()
 })
 
 document.body.addEventListener("htmx:beforeRequest", function (event) {
   var form = event.detail && event.detail.elt
   if (form && form.matches("[data-calendar-delete-load]")) {
-    form = form.closest("[data-tui-popover-root]").querySelector("[data-calendar-delete-form]")
+    form = document.querySelector("#calendar-event-delete-confirmation [data-calendar-delete-form]")
     if (!form || form._calendarDeleteBusy || form._calendarDeleteBlocked) { event.preventDefault(); return }
     event.detail.xhr.goferCalendarDeleteLoader = form
     form._calendarDeleteLoader = event.detail.xhr
@@ -17810,7 +17840,7 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
       if (form.dataset.calendarDeleteOccurrence === "true" && result.scope !== "occurrence") throw new Error("Unconfirmed occurrence deletion")
       form._calendarDeleteBlocked = true
       if (form.isConnected && window.tui) {
-        if (window.tui.popover) window.tui.popover.closeElement(form)
+        closePopoverAround(form)
         if (window.tui.dialog) window.tui.dialog.close(form.closest("[data-tui-dialog]"))
       }
       showGoferToast({title: form.dataset.calendarDeleteSeries === "true" ? goferT("js.calendar.delete.series_done") : goferT("js.calendar.delete.done"), description: form.dataset.calendarDeleteSeries === "true" ? goferT("js.calendar.delete.series_done_detail") : form.dataset.calendarDeleteOccurrence === "true" ? goferT("js.calendar.delete.occurrence_done") : goferT("js.calendar.delete.removed"), variant: "success", icon: "success", duration: 4500})
@@ -17830,8 +17860,8 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
 var _calendarContext = null
 
 function calendarContextClose() {
-  if (!window.tui || !window.tui.popover) return
-  ;["calendar-context-respond", "calendar-context-edit", "calendar-context-delete", "calendar-context-menu"].forEach(function (id) { window.tui.popover.close(id) })
+  if (window.tui && window.tui.popover) ["calendar-context-respond", "calendar-context-edit", "calendar-context-delete"].forEach(function (id) { window.tui.popover.close(id) })
+  if (window.templ && window.templ.popover) window.templ.popover.close("calendar-context-menu")
 }
 
 function calendarContextEventID(trigger) {
@@ -17878,7 +17908,7 @@ var CALENDAR_CONTEXT_LOADING_DELAY = 400
 // Changes what the menu shows, growing or shrinking it smoothly to its new
 // size and fading in what appears, instead of jumping.
 function animateCalendarContextChange(root, change) {
-  var content = root.querySelector(":scope > [data-tui-popover-content]")
+  var content = root
   if (!content) {
     change()
     return
@@ -17891,7 +17921,7 @@ function animateCalendarContextChange(root, change) {
   var before = content.offsetHeight
   if (content._calendarContextResize) content._calendarContextResize.cancel()
   change()
-  if (!content.animate || !content.matches(":popover-open") || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
+  if (!content.animate || !popoverShown(content) || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
   var after = content.offsetHeight
   if (Math.abs(after - before) > 1) {
     content.style.overflow = "hidden"
@@ -17912,7 +17942,7 @@ function animateCalendarContextChange(root, change) {
 
 document.addEventListener("contextmenu", function (event) {
   var root = document.getElementById("calendar-context-menu")
-  if (!root || !window.tui || !window.tui.popover || !event.target.closest) return
+  if (!root || !window.templ || !window.templ.popover || !event.target.closest) return
   var trigger = event.target.closest("#calendar-main [data-calendar-event-trigger]")
   var eventID = trigger && !window.matchMedia("(max-width: 1023.98px)").matches && !(_calendarDrag && _calendarDrag.started) ? calendarContextEventID(trigger) : ""
   if (!eventID) {
@@ -17931,12 +17961,11 @@ document.addEventListener("contextmenu", function (event) {
   calendarContextClose()
   // Low in the calendar, the menu opens upward from the start, so it grows
   // up as its items arrive instead of opening down and then flipping.
-  var content = root.querySelector(":scope > [data-tui-popover-content]")
   var area = document.getElementById("calendar-main")
   var bounds = area ? area.getBoundingClientRect() : {top: 0, height: window.innerHeight}
-  if (content) content.setAttribute("data-tui-popover-placement", event.clientY > bounds.top + bounds.height * 2 / 3 ? "top-start" : "bottom-start")
+  setPopoverPlacement(root, event.clientY > bounds.top + bounds.height * 2 / 3 ? "top" : "bottom", "start")
   placePointPopover(root, event.clientX, event.clientY)
-  window.tui.popover.open("calendar-context-menu")
+  window.templ.popover.open("calendar-context-menu")
   // A quick answer just grows the menu; a slow one first says it's loading.
   var slow = setTimeout(function () {
     if (_calendarContext !== context || !loading) return
@@ -17961,13 +17990,13 @@ document.addEventListener("contextmenu", function (event) {
 })
 
 document.addEventListener("pointerdown", function (event) {
-  if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("calendar-context-menu")) return
+  if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("calendar-context-menu")) return
   if (event.target && event.target.closest && event.target.closest("#calendar-context-menu")) return
   calendarContextClose()
 }, true)
 
 document.addEventListener("scroll", function (event) {
-  if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("calendar-context-menu")) return
+  if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("calendar-context-menu")) return
   if (event.target && event.target.closest && event.target.closest("#calendar-context-menu")) return
   calendarContextClose()
 }, true)
@@ -18598,12 +18627,12 @@ document.addEventListener("click", function (event) {
   event.preventDefault()
   var id = item.getAttribute("data-calendar-source-color")
   var found = calendarColorElements(id)
-  if (!found.picker || !found.dot || !window.tui || !window.tui.popover) return
+  if (!found.picker || !found.dot || !window.templ || !window.templ.popover) return
   calendarColorTarget = { id: id, data: Object.assign({}, item.dataset) }
   paintCalendarColorPicker(found.picker, calendarColorTarget.data)
   setColorPickerStatus(found.picker, "")
   // After this click is over, which closes the menu and anything else open.
-  setTimeout(function () { window.tui.popover.open("calendar-color-popover", found.dot) }, 0)
+  setTimeout(function () { window.templ.popover.open("calendar-color-popover", found.dot) }, 0)
 })
 
 document.addEventListener("click", function (event) {
@@ -18622,7 +18651,7 @@ document.addEventListener("click", function (event) {
   }
   if (event.target.closest("[data-calendar-color-allow-access]") && calendarColorTarget) {
     event.preventDefault()
-    if (window.tui && window.tui.popover) window.tui.popover.close("calendar-color-popover")
+    if (window.templ && window.templ.popover) window.templ.popover.close("calendar-color-popover")
     offerFullCalendarAccess(calendarColorTarget.data, "color")
   }
 })
@@ -19368,8 +19397,7 @@ function handleCalendarSyncStart(event) {
   _calendarSyncRequest = event.detail.xhr
   var button = event.detail.elt
   _calendarSyncRequest.goferCalendarSyncAccount = button && button.getAttribute("data-calendar-account-sync-button") || ""
-  var menu = button && button.closest("[data-tui-popover-content]")
-  if (menu && window.tui && window.tui.popover) window.tui.popover.closeElement(menu)
+  closePopoverAround(button)
   var calendar = document.getElementById("calendar-main")
   _calendarSyncRequest.goferCalendarSyncPeriod = calendar ? calendar.dataset.calendarPeriod : ""
   _setCalendarSyncBusy(true)
@@ -21786,7 +21814,7 @@ function _setComposeMarkdownPreviewPressed(form, pressed) {
 // own keys.
 function toolbarArrowButtons(toolbar) {
   return Array.prototype.filter.call(toolbar.querySelectorAll("button"), function (button) {
-    return !button.closest("[data-tui-popover-content]")
+    return !button.closest('[data-tui-popover-content], [data-slot="popover-content"]')
   })
 }
 
@@ -23965,7 +23993,7 @@ document.addEventListener("click", function (event) {
   var root = trigger && trigger.closest("[data-tui-popover-root]")
   var content = root && root.querySelector(":scope > [data-tui-popover-content]")
   if (!content || content.getAttribute("data-tui-popover-exclusive") === "true" || !window.tui || !window.tui.popover) return
-  var host = root.parentElement && root.parentElement.closest("[data-tui-popover-content]")
+  var host = root.parentElement && root.parentElement.closest('[data-tui-popover-content], [data-slot="popover-content"]')
   if (!host) return
   host.querySelectorAll("[data-tui-popover-root]").forEach(function (other) {
     if (other === root || other.contains(root)) return
@@ -23975,7 +24003,7 @@ document.addEventListener("click", function (event) {
 }, true)
 
 function placePointPopover(root, x, y) {
-  var anchor = root && root.querySelector("[data-point-popover-anchor]")
+  var anchor = root && (root.querySelector("[data-point-popover-anchor]") || (root.id && document.querySelector('[data-point-popover-anchor][data-templ-controls="' + CSS.escape(root.id) + '"]')))
   if (!anchor) return
   anchor.style.left = Math.round(x) + "px"
   anchor.style.top = Math.round(y) + "px"
@@ -23984,6 +24012,8 @@ function placePointPopover(root, x, y) {
   var placed = anchor.getBoundingClientRect()
   anchor.style.left = Math.round(2 * x - placed.left) + "px"
   anchor.style.top = Math.round(2 * y - placed.top) + "px"
+  var id = anchor.getAttribute("data-templ-controls")
+  if (id && window.templ && window.templ.popover) window.templ.popover.update(id)
 }
 
 // Images dropped on a compose form ask, in a popover in the middle of the
@@ -23997,8 +24027,8 @@ function _showComposeImageDropChoice(form, images, event) {
     return
   }
   var root = form.querySelector("[data-compose-drop-choice]")
-  var content = root && root.querySelector("[data-tui-popover-content]")
-  if (!content || !window.tui || !window.tui.popover) {
+  var content = root && root.querySelector('[data-slot="popover-content"]')
+  if (!content || !window.templ || !window.templ.popover) {
     uploadComposeAttachments(images, form)
     return
   }
@@ -24035,9 +24065,10 @@ function _showComposeImageDropChoice(form, images, event) {
   content.addEventListener("click", choose)
   document.addEventListener("pointerdown", outside, true)
   document.addEventListener("keydown", escape, true)
-  window.tui.popover.open(root.id)
+  window.templ.popover.open(content)
   requestAnimationFrame(function () {
-    var offset = parseInt(content.getAttribute("data-tui-popover-offset"), 10) || 0
+    var positioner = popoverPositioner(content)
+    var offset = parseInt(positioner && positioner.getAttribute("data-templ-side-offset"), 10) || 0
     placePointPopover(root, centerX, centerY - content.offsetHeight / 2 - offset)
   })
   _composeDropChoice = {
@@ -24046,7 +24077,7 @@ function _showComposeImageDropChoice(form, images, event) {
       content.removeEventListener("click", choose)
       document.removeEventListener("pointerdown", outside, true)
       document.removeEventListener("keydown", escape, true)
-      window.tui.popover.close(root.id)
+      window.templ.popover.close(content)
     },
   }
 }
@@ -25285,17 +25316,17 @@ function chooseComposeDialogCloseAction(form) {
 function chooseComposeCloseAction(form, anchor, popoverId) {
   if (!form || !_composeHasDraftContent(form)) return Promise.resolve("discard")
   var root = popoverId ? document.getElementById(popoverId) : null
-  if (anchor && root && !root.contains(anchor)) root = null
-  if (root && root.id && window.tui && window.tui.popover) {
+  if (anchor && root && !anchor.closest('[data-templ-controls="' + CSS.escape(popoverId) + '"]')) root = null
+  if (root && root.id && window.templ && window.templ.popover) {
     return new Promise(function (resolve) {
       var settled = false
-      var content = root.querySelector("[data-tui-popover-content]")
+      var content = root
       function finish(action) {
         if (settled) return
         settled = true
         root.removeEventListener("click", onClick)
         if (content) content.removeEventListener("toggle", onToggle)
-        window.tui.popover.close(root.id)
+        window.templ.popover.close(root.id)
         resolve(action)
       }
       function onClick(event) {
@@ -25307,7 +25338,7 @@ function chooseComposeCloseAction(form, anchor, popoverId) {
       }
       root.addEventListener("click", onClick)
       if (content) content.addEventListener("toggle", onToggle)
-      window.tui.popover.open(root.id)
+      window.templ.popover.open(root.id)
     })
   }
   return new Promise(function (resolve) {
@@ -25467,7 +25498,7 @@ function sendCompose(fromPane) {
 function prepareComposeSchedule(button, fromPane) {
   var form = document.getElementById(fromPane ? "compose-pane-form" : "compose-form")
   if (!form) return false
-  var root = button && button.closest ? button.closest("[data-tui-popover-root]") : null
+  var root = button && button.getAttribute ? document.getElementById(button.getAttribute("data-templ-controls") || "") : null
   var panel = root && root.querySelector("[data-compose-schedule-panel]")
   if (!panel) return true
   var dateInput = panel.querySelector("[data-tui-calendar-hidden-input]")
@@ -25496,9 +25527,8 @@ document.addEventListener("click", function (event) {
 })
 
 function closeComposeSchedulePopover(el) {
-  var content = el && el.closest && el.closest("[data-tui-popover-content]")
-  if (content && content.hidePopover) content.hidePopover()
-  if (content) content.setAttribute("data-tui-popover-open", "false")
+  var content = el && el.closest && el.closest('[data-slot="popover-content"]')
+  if (content && window.templ && window.templ.popover) window.templ.popover.close(content)
 }
 
 function pad2(n) {
@@ -29789,7 +29819,8 @@ document.addEventListener("cancel", function (event) {
   event.preventDefault()
   event.stopImmediatePropagation()
   dialog.querySelectorAll(":popover-open").forEach(function (content) {
-    if (window.tui && window.tui.popover && window.tui.popover.closeElement) window.tui.popover.closeElement(content)
+    if (content.matches("[data-popover-positioner]") && window.templ && window.templ.popover) window.templ.popover.close(content)
+    else if (window.tui && window.tui.popover && window.tui.popover.closeElement) window.tui.popover.closeElement(content)
     else if (content.hidePopover) content.hidePopover()
   })
 }, true)
@@ -30411,8 +30442,8 @@ function undoCalendarMove(back, at) {
 function confirmCalendarMove(point, guests, move, cancel) {
   var root = document.getElementById("calendar-move-confirm")
   if (root && root._calendarCancel) root._calendarCancel()
-  var content = root && root.querySelector("[data-tui-popover-content]")
-  if (!content || !window.tui || !window.tui.popover) {
+  var content = root
+  if (!content || !window.templ || !window.templ.popover) {
     cancel()
     return
   }
@@ -30442,7 +30473,7 @@ function confirmCalendarMove(point, guests, move, cancel) {
     cancelButton.onclick = null
     document.removeEventListener("pointerdown", outside, true)
     document.removeEventListener("keydown", escape, true)
-    window.tui.popover.close("calendar-move-confirm")
+    window.templ.popover.close("calendar-move-confirm")
     if (moving) move()
     else cancel()
   }
@@ -30464,7 +30495,7 @@ function confirmCalendarMove(point, guests, move, cancel) {
   confirmButton.onclick = function () { close(true) }
   document.addEventListener("pointerdown", outside, true)
   document.addEventListener("keydown", escape, true)
-  window.tui.popover.open("calendar-move-confirm")
+  window.templ.popover.open("calendar-move-confirm")
   setTimeout(function () { confirmButton.focus() }, 0)
 }
 
@@ -30723,7 +30754,7 @@ function contactsSidebarHasBooks(provider) {
 
 function openContactsSidebarMenu(target, x, y, button) {
   var root = document.getElementById(CONTACTS_SIDEBAR_MENU)
-  if (!root || !window.tui || !window.tui.popover) return false
+  if (!root || !window.templ || !window.templ.popover) return false
   var place = target.kind === "local" || target.kind === "account" || target.kind === "book"
   var shown = {
     "new-here": target.kind === "all" || place,
@@ -30740,13 +30771,12 @@ function openContactsSidebarMenu(target, x, y, button) {
   var title = root.querySelector("[data-sidebar-context-title]")
   if (title) title.textContent = target.name
   root._contactsSidebarTarget = target
-  window.tui.popover.close(CONTACTS_SIDEBAR_MENU)
+  window.templ.popover.close(CONTACTS_SIDEBAR_MENU)
   // From the ⋯ it opens to the left of it, under it; from a right-click,
   // to the right of the pointer.
-  var content = root.querySelector("[data-tui-popover-content]")
-  if (content) content.setAttribute("data-tui-popover-placement", button ? "bottom-end" : "bottom-start")
+  setPopoverPlacement(root, "bottom", button ? "end" : "start")
   placePointPopover(root, x, y)
-  window.tui.popover.open(CONTACTS_SIDEBAR_MENU)
+  window.templ.popover.open(CONTACTS_SIDEBAR_MENU)
   var opened = root._contactsSidebarButton
   if (opened) opened.setAttribute("aria-expanded", "false")
   root._contactsSidebarButton = button || null
@@ -30756,8 +30786,8 @@ function openContactsSidebarMenu(target, x, y, button) {
 
 function closeContactsSidebarMenu() {
   var root = document.getElementById(CONTACTS_SIDEBAR_MENU)
-  if (!root || !window.tui || !window.tui.popover || !window.tui.popover.isOpen(CONTACTS_SIDEBAR_MENU)) return
-  window.tui.popover.close(CONTACTS_SIDEBAR_MENU)
+  if (!root || !window.templ || !window.templ.popover || !window.templ.popover.isOpen(CONTACTS_SIDEBAR_MENU)) return
+  window.templ.popover.close(CONTACTS_SIDEBAR_MENU)
   if (root._contactsSidebarButton) root._contactsSidebarButton.setAttribute("aria-expanded", "false")
   root._contactsSidebarButton = null
 }

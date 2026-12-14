@@ -38,7 +38,7 @@ const form = {
   }, querySelectorAll(selector) {
     if (selector === 'input, select, textarea') return inputs
     if (selector === '[data-calendar-create-time]') return times
-    if (selector === '[data-tui-popover-content]') return []
+    if (selector.includes('popover-content')) return []
     return pickerTriggers
   },
 }
@@ -54,6 +54,7 @@ const context = vm.createContext({initializeCalendarDialogResize(){},
   showGoferToast(data) { toasts.push(data) }, scheduleCalendarCacheRefresh() { refreshes++ },
 })
 loadI18n(context)
+vm.runInContext(['popoverPositioner', 'popoverShown', 'closePopoverAround'].map(helper).join('\n'), context)
 vm.runInContext('var _calendarSelectedDay = {period: "week:2026-09-28", date: "2026-10-03"}, _calendarCreateRange = null;\n' +
   ['configureCalendarCreateDialog', 'adjustCalendarCreateAllDayRange', 'updateCalendarRecurrenceForm', 'updateCalendarTeamsForm', 'calendarTeamsReplacing', 'updateCalendarCreateForm', 'initializeCalendarCreateForm', 'validateCalendarCreatePickers', 'setCalendarCreateError', 'syncCalendarDescription', 'submitCalendarCreate'].map(helper).join('\n'), context)
 vm.runInContext(source.slice(source.indexOf('document.addEventListener("submit",', source.indexOf('function submitCalendarCreate(')), source.indexOf('function updateCalendarResponseForm(')), context)
@@ -111,6 +112,7 @@ function testDialogLifecycle() {
     setTimeout(callback) { timers.push(callback) },
   })
   loadI18n(runtime)
+  vm.runInContext(['popoverPositioner', 'popoverShown', 'closePopoverAround'].map(helper).join('\n'), runtime)
   vm.runInContext(source.slice(source.indexOf('var _calendarCreateDialogRequest = null'), source.indexOf('function adjustCalendarCreateAllDayRange(')), runtime)
   function fire(type, detail) { for (const handler of handlers[type] || []) handler({detail}) }
   function begin(editing = true) {

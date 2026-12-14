@@ -213,8 +213,8 @@ func TestSettingsAccountCardShowsCurrentMailSyncError(t *testing.T) {
 		`data-settings-account-sync-error="acc-error"`,
 		"Mail sync failed",
 		`aria-label="Show mail sync error for Work account"`,
-		`data-tui-popover-type="click"`,
-		`data-tui-popover-placement="bottom-start"`,
+		`data-slot="popover-trigger"`,
+		`data-templ-side="bottom" data-templ-align="start"`,
 		`data-settings-account-sync-error-message`,
 		"authentication failed",
 		`data-account-sync-error-at="2026-07-16T08:30:00Z"`,
@@ -230,7 +230,7 @@ func TestSettingsAccountCardShowsCurrentMailSyncError(t *testing.T) {
 	if start == -1 {
 		t.Fatalf("account card sync error markup not found: %s", html)
 	}
-	end := strings.Index(html[start:], `data-tui-popover-root`)
+	end := strings.Index(html[start:], `data-slot="popover-trigger"`)
 	if end == -1 {
 		t.Fatalf("account card sync error popover not found: %s", html)
 	}
@@ -258,7 +258,7 @@ func TestSettingsAccountCardHidesMailSyncErrorWithoutCurrentIssue(t *testing.T) 
 	if start == -1 {
 		t.Fatalf("account card sync error live region not found: %s", html)
 	}
-	end := strings.Index(html[start:], `data-tui-popover-root`)
+	end := strings.Index(html[start:], `data-slot="popover-trigger"`)
 	if end == -1 {
 		t.Fatalf("account card sync error popover region not found: %s", html)
 	}

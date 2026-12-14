@@ -256,7 +256,7 @@ func TestCalendarEventDeleteConfirmationUsesTemplUIAndHTMX(t *testing.T) {
 			continue
 		}
 		for _, want := range []string{
-			`data-tui-popover-root`, `data-tui-popover-trigger`, `data-tui-popover-content`,
+			`data-slot="popover-trigger"`, `data-slot="popover-content"`, `data-popover-positioner`,
 			`role="dialog"`, `aria-labelledby="calendar-event-delete-title"`,
 			`hx-delete="/api/calendar/events/event%2Fwith%20space%3F%23"`, `hx-params="version"`, `hx-swap="none"`, `hx-sync="this:drop"`,
 			`name="version"`, `data-calendar-delete-cancel`, `data-calendar-delete-submit`, `data-calendar-delete-error`, `data-calendar-delete-spinner`,
@@ -288,7 +288,7 @@ func TestCalendarEventSeriesDeleteConfirmationIsScopedAndInitiallyDisabled(t *te
 			t.Fatal(err)
 		}
 		markup := output.String()
-		for _, want := range []string{`Delete series`, `Delete the entire series?`, `all occurrences, including past and future events`, `hx-params="version,scope,series_id"`, `name="scope" value="series"`, `data-calendar-delete-load`, `/delete-series-confirmation`, `hx-target="#calendar-event-delete-confirmation-body"`, `data-tui-popover-root`} {
+		for _, want := range []string{`Delete series`, `Delete the entire series?`, `all occurrences, including past and future events`, `hx-params="version,scope,series_id"`, `name="scope" value="series"`, `data-calendar-delete-load`, `/delete-series-confirmation`, `hx-target="#calendar-event-delete-confirmation-body"`, `data-slot="popover-content"`} {
 			if !strings.Contains(markup, want) {
 				t.Errorf("series confirmation missing %q", want)
 			}
