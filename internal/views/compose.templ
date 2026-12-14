@@ -15,7 +15,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
-	legacytooltip "github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
@@ -295,7 +294,7 @@ templ composeFormatMenu() {
 	@composeMenuTooltip(i18n.T(ctx, "compose.format.menu")) {
 		@dropdown.Dropdown() {
 			@dropdown.Trigger() {
-				<button type="button" class="flex items-center gap-1.5 h-7 px-2 rounded text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed" data-compose-format-toggle>
+				<button type="button" { tooltip.Trigger(ctx)... } class="flex items-center gap-1.5 h-7 px-2 rounded text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed" data-compose-format-toggle>
 					<span class="contents" data-compose-format-label="html">
 						@icon.Type(icon.Props{Class: "size-3.5"})
 						<span>{ i18n.T(ctx, "compose.format.html") }</span>
@@ -367,16 +366,15 @@ templ composeTooltipContent(label string) {
 	}
 }
 
-// composeMenuTooltip puts a tooltip around a toolbar menu. The menu sits
-// inside the tooltip's trigger, so a click reaches the menu's own trigger;
-// CSS hides the tooltip while the menu is open.
+// composeMenuTooltip gives a toolbar menu a tooltip: the menu's button
+// carries tooltip.Trigger, so the menu itself is no part of the trigger.
+// Pressing the button puts the tooltip away, and it stays away while the
+// menu is open (app.js).
 templ composeMenuTooltip(label string) {
-	@legacytooltip.Tooltip(legacytooltip.Props{Class: "compose-menu-tooltip"}) {
-		// A box of its own, not "contents": the menu inside has no box
-		// either, so the tooltip would have nothing to point at.
-		@legacytooltip.Trigger(legacytooltip.TriggerProps{Class: "flex shrink-0"}) {
+	@tooltip.Tooltip() {
+		<span class="flex shrink-0">
 			{ children... }
-		}
+		</span>
 		@composeTooltipContent(label)
 	}
 }
@@ -406,7 +404,7 @@ templ composeLinkLabels() {
 
 // composeMenuButton is the trigger of a toolbar menu: an icon and a chevron.
 templ composeMenuButton(label string, ic templ.Component, attrs templ.Attributes) {
-	<button type="button" class="flex items-center justify-center gap-0.5 h-7 px-1 shrink-0 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" aria-label={ label } { attrs... }>
+	<button type="button" { tooltip.Trigger(ctx)... } class="flex items-center justify-center gap-0.5 h-7 px-1 shrink-0 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" aria-label={ label } { attrs... }>
 		@ic
 		@icon.ChevronDown(icon.Props{Class: "size-3"})
 	</button>
@@ -428,7 +426,7 @@ templ composeAlignMenu() {
 	@composeMenuTooltip(i18n.T(ctx, "compose.format.align")) {
 		@dropdown.Dropdown() {
 			@dropdown.Trigger() {
-				<button type="button" class="flex items-center justify-center gap-0.5 h-7 px-1 shrink-0 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" aria-label={ i18n.T(ctx, "compose.format.align") } data-compose-align-trigger>
+				<button type="button" { tooltip.Trigger(ctx)... } class="flex items-center justify-center gap-0.5 h-7 px-1 shrink-0 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" aria-label={ i18n.T(ctx, "compose.format.align") } data-compose-align-trigger>
 					<span class="contents" data-compose-align-icon="left">
 						@icon.TextAlignStart(icon.Props{Class: "size-3.5"})
 					</span>
@@ -559,7 +557,7 @@ templ composeOverflowMenu() {
 		@composeMenuTooltip(i18n.T(ctx, "common.more_actions")) {
 			@dropdown.Dropdown() {
 				@dropdown.Trigger() {
-					<button type="button" class="flex items-center justify-center size-7 shrink-0 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" aria-label={ i18n.T(ctx, "common.more_actions") } data-compose-overflow-trigger>
+					<button type="button" { tooltip.Trigger(ctx)... } class="flex items-center justify-center size-7 shrink-0 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" aria-label={ i18n.T(ctx, "common.more_actions") } data-compose-overflow-trigger>
 						@icon.Ellipsis(icon.Props{Class: "size-3.5"})
 					</button>
 				}

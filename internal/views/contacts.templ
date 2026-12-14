@@ -21,7 +21,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
-	legacytooltip "github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
@@ -4562,18 +4561,22 @@ templ contactActiveFilterPill(name string, text string) {
 // A tooltip shows the whole text, which a long pill cuts short. attrs mark
 // the pill, tooltipAttrs the tooltip's text.
 templ activeFilterPill(text, label string, attrs templ.Attributes, tooltipAttrs templ.Attributes) {
-	@legacytooltip.Tooltip() {
-		@legacytooltip.Trigger() {
-			<button type="button" aria-label={ label } class="mail-active-filter-pill mail-active-filter-pill-stable" { attrs... }>
-				<span class="mail-active-filter-pill-label">{ text }</span>
-				<span class="mail-active-filter-pill-remove">x</span>
-			</button>
+	// One element around the pill and its tooltip: app.js copies a pill
+	// from a template by its first element.
+	<div class="contents">
+		@tooltip.Tooltip() {
+			<span class="contents" { tooltip.Trigger(ctx)... }>
+				<button type="button" aria-label={ label } class="mail-active-filter-pill mail-active-filter-pill-stable" { attrs... }>
+					<span class="mail-active-filter-pill-label">{ text }</span>
+					<span class="mail-active-filter-pill-remove">x</span>
+				</button>
+			</span>
+			// The pill row keeps its text on one line; the tooltip wraps instead.
+			@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "max-w-[min(28rem,calc(100vw-2rem))] whitespace-normal break-words"}) {
+				<span { tooltipAttrs... }>{ text }</span>
+			}
 		}
-		// The pill row keeps its text on one line; the tooltip wraps instead.
-		@legacytooltip.Content(legacytooltip.ContentProps{Position: legacytooltip.PositionBottom, ShowArrow: true, Class: "max-w-[min(28rem,calc(100vw-2rem))] whitespace-normal break-words"}) {
-			<span { tooltipAttrs... }>{ text }</span>
-		}
-	}
+	</div>
 }
 
 // The filter pills name every value of their filter.

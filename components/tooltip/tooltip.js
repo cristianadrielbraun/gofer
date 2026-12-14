@@ -143,6 +143,13 @@
     if (trigger.hasAttribute("data-trigger-disabled")) return;
     const content = contentFor(trigger);
     if (!content) return;
+    // Gofer: opening again while a close is still finishing cancels that
+    // close, whose end would otherwise hide the tooltip just opened (the
+    // open's own transition starts only once it is positioned).
+    if (content._templEnding) {
+      window.templ.transition.reset(statusOf(content), false);
+      content._templEnding = false;
+    }
     content._templOpen = true;
     content._templOpenEventType = details.event?.type ?? null;
     content._templEnding = false;
@@ -297,14 +304,22 @@
 
   // ----- Gofer's API ---------------------------------------------------------
 
-  // For page scripts: closes the tooltip of a trigger, or of the trigger
-  // around an element, as when a popover opens from it.
+  // For page scripts: opens or closes the tooltip of a trigger, or of the
+  // trigger around an element (close: as when a popover opens from it; open:
+  // a tooltip that was open over content a script just rebuilt).
   function triggerOf(element) {
     return element?.closest?.("[data-templ-tooltip-trigger]") ?? null;
   }
 
   window.templ = window.templ || {};
   window.templ.tooltip = {
+    // Opens once the current event is done: called from a press on the
+    // trigger, the trigger's own press handling (which closes) still has to
+    // run.
+    open(element) {
+      const trigger = triggerOf(element);
+      if (trigger) setTimeout(() => requestOpenChange(trigger, true, {}), 0);
+    },
     close(element) {
       const trigger = triggerOf(element);
       if (trigger) requestOpenChange(trigger, false, { reason: "none" });

@@ -1174,11 +1174,6 @@
   flex-shrink: 0;
 }
 
-/* A toolbar menu's tooltip hides while the menu is open. */
-.compose-menu-tooltip:has([data-tui-popover-trigger] [data-tui-popover-content][data-tui-popover-open="true"]) > [data-tui-popover-content] {
-  display: none;
-}
-
 /* The format menu's button names the current format, and its menu checks
    it. A form not yet set up is in HTML. */
 [data-compose-format-label] {

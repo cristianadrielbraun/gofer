@@ -21,7 +21,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/popover"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
-	legacytooltip "github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
 )
 
 templ Sidebar(accounts []models.Account, activeFolder string, width string, uiSettings map[string]string, scheduledCount int, filters models.EmailFilters) {
@@ -1694,14 +1693,14 @@ templ ContactsBookStopDialog() {
 						@icon.User(icon.Props{Class: "size-3.5 shrink-0 text-muted-foreground"})
 						// The other locations Gofer Sync keeps it in, and a
 						// tooltip saying so; rows without any drop the tooltip.
-						@legacytooltip.Tooltip() {
-							@legacytooltip.Trigger() {
+						@tooltip.Tooltip() {
+							<span class="contents" { tooltip.Trigger(ctx)... }>
 								<span class="min-w-0 flex-1 truncate">
 									<span data-contacts-book-sort-row-name></span>
 									<span class="text-xs text-muted-foreground" data-contacts-book-sort-row-copies></span>
 								</span>
-							}
-							@legacytooltip.Content(legacytooltip.ContentProps{Position: legacytooltip.PositionTop, ShowArrow: true, HoverDelay: 400, Class: "max-w-72 px-3 py-1.5 text-xs", Attributes: templ.Attributes{"data-contacts-book-sort-row-tip": ""}}) {
+							</span>
+							@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, HoverDelay: 400, Class: "max-w-72 px-3 py-1.5 text-xs", Attributes: templ.Attributes{"data-contacts-book-sort-row-tip": ""}}) {
 								<span data-contacts-book-sort-row-tip-text></span>
 							}
 						}
@@ -1718,21 +1717,21 @@ templ ContactsBookStopDialog() {
 						<div class="mt-2 flex flex-wrap items-center gap-1.5">
 							// Says why it is grayed out, when some selected contact has no
 							// copy here; the hover is on the wrapper, as the button takes none.
-							@legacytooltip.Tooltip() {
-								@legacytooltip.Trigger(legacytooltip.TriggerProps{Class: "inline-flex", Attributes: templ.Attributes{"data-contacts-book-sort-hint": ""}}) {
+							@tooltip.Tooltip() {
+								<span class="inline-flex" data-contacts-book-sort-hint { tooltip.Trigger(ctx)... }>
 									<button type="button" class="inline-flex h-7 items-center rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground transition-[background-color,opacity,color] duration-200 hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-40" data-contacts-book-sort-move><span data-contacts-book-sort-label></span></button>
-								}
-								@legacytooltip.Content(legacytooltip.ContentProps{Position: legacytooltip.PositionTop, ShowArrow: true, Class: "max-w-64 px-3 py-1.5 text-xs"}) {
+								</span>
+								@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "max-w-64 px-3 py-1.5 text-xs"}) {
 									<span data-contacts-book-sort-hint-text></span>
 								}
 							}
 							// Says why it is grayed out, when some selected contact has no
 							// copy here; the hover is on the wrapper, as the button takes none.
-							@legacytooltip.Tooltip() {
-								@legacytooltip.Trigger(legacytooltip.TriggerProps{Class: "inline-flex", Attributes: templ.Attributes{"data-contacts-book-sort-hint": ""}}) {
+							@tooltip.Tooltip() {
+								<span class="inline-flex" data-contacts-book-sort-hint { tooltip.Trigger(ctx)... }>
 									<button type="button" class="inline-flex h-7 items-center rounded-md border border-border px-2.5 text-xs font-semibold transition-[background-color,opacity] duration-200 hover:bg-accent disabled:pointer-events-none disabled:opacity-40" data-contacts-book-sort-move-all><span data-contacts-book-sort-label></span></button>
-								}
-								@legacytooltip.Content(legacytooltip.ContentProps{Position: legacytooltip.PositionTop, ShowArrow: true, Class: "max-w-64 px-3 py-1.5 text-xs"}) {
+								</span>
+								@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "max-w-64 px-3 py-1.5 text-xs"}) {
 									<span data-contacts-book-sort-hint-text></span>
 								}
 							}

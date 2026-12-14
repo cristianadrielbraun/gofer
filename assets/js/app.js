@@ -278,6 +278,23 @@ function tooltipContentOf(element) {
   return trigger ? document.getElementById(trigger.getAttribute("data-templ-tooltip-trigger")) : null
 }
 
+// renewTooltipIds gives the tooltips in a copy of a template ids of their
+// own, before it goes into the page: a trigger names its text by id, so
+// every copy would otherwise point at the first copy's text.
+var renewedTooltipCount = 0
+function renewTooltipIds(root) {
+  var triggers = Array.prototype.slice.call(root.querySelectorAll("[data-templ-tooltip-trigger]"))
+  if (root.matches && root.matches("[data-templ-tooltip-trigger]")) triggers.unshift(root)
+  triggers.forEach(function (trigger) {
+    var old = trigger.getAttribute("data-templ-tooltip-trigger")
+    var content = old && root.querySelector("#" + CSS.escape(old))
+    if (!content) return
+    var id = "gofer-tooltip-" + (++renewedTooltipCount)
+    content.id = id
+    trigger.setAttribute("data-templ-tooltip-trigger", id)
+  })
+}
+
 // collapseContactSection closes part of a contact form, padding and divider
 // included, and hides it once closed; the dialog follows as it shrinks.
 function collapseContactSection(section, done) {
@@ -14106,9 +14123,10 @@ function renderMailSyncProgressDialog() {
     }
     html += '</div></section>'
   }
-  var openTip = accountsEl.querySelector('[data-mail-sync-error-tip] > [data-tui-popover-content][data-tui-popover-open="true"]')
+  var openTip = accountsEl.querySelector("[data-mail-sync-error-tip] [data-templ-tooltip-trigger][data-popup-open]")
+  openTip = openTip && openTip.closest("[data-mail-sync-error-tip]")
   accountsEl.innerHTML = html
-  _mailSyncAttachErrorTooltips(dialog, accountsEl, openTip ? openTip.parentElement.id : "")
+  _mailSyncAttachErrorTooltips(dialog, accountsEl, openTip ? openTip.id : "")
 }
 
 // Each account's error, cut to one line, gets a tooltip with the full text,
@@ -14116,18 +14134,19 @@ function renderMailSyncProgressDialog() {
 // so a tooltip open at the time opens again over the new card.
 function _mailSyncAttachErrorTooltips(dialog, accountsEl, reopenID) {
   var template = dialog.querySelector("template[data-mail-sync-error-template]")
-  var source = template && template.content.querySelector("[data-tui-popover-root]")
+  var source = template && template.content.querySelector("[data-mail-sync-error-tip]")
   if (!source) return
   accountsEl.querySelectorAll("[data-mail-sync-error]").forEach(function (slot) {
     var text = slot.getAttribute("data-mail-sync-error")
     var tip = source.cloneNode(true)
     tip.id = "mail-sync-error-" + slot.getAttribute("data-mail-sync-error-account").replace(/[^A-Za-z0-9_-]/g, "_")
-    tip.setAttribute("data-mail-sync-error-tip", "")
     tip.querySelector("[data-mail-sync-error-text]").textContent = text
     tip.querySelector("[data-mail-sync-error-full]").textContent = text
+    renewTooltipIds(tip)
     slot.replaceWith(tip)
   })
-  if (reopenID && document.getElementById(reopenID) && window.tui && window.tui.popover) window.tui.popover.open(reopenID)
+  var reopen = reopenID && document.getElementById(reopenID)
+  if (reopen && window.templ && window.templ.tooltip) window.templ.tooltip.open(reopen.querySelector("[data-templ-tooltip-trigger]"))
 }
 
 var _mailSyncScopedBusyAccountID = ""
@@ -24473,45 +24492,16 @@ function composeInsertTable(el, rows, cols) {
   updateComposeToolbar(editor)
 }
 
-// A toolbar menu sits inside its tooltip's trigger, and popover.js only
-// answers the trigger nearest the pointer, the menu's, so the menus'
-// tooltips (compose.templ composeMenuTooltip) are opened here.
-var composeMenuTooltipTimer = null
-var composeMenuTooltipCount = 0
-
-function _composeMenuTooltipAt(target, related) {
-  var trigger = target && target.closest ? target.closest("[data-tui-popover-trigger]") : null
-  var tip = trigger && trigger.closest(".compose-menu-tooltip")
-  // The menu's own items are inside the tooltip too, but aren't its button.
-  if (!tip || trigger.parentElement.closest("[data-tui-popover-content]") !== tip.parentElement.closest("[data-tui-popover-content]")) return null
-  if (trigger.closest(".compose-menu-tooltip") !== tip || (related && trigger.contains(related))) return null
-  if (!tip.id) tip.id = "compose-menu-tooltip-" + (++composeMenuTooltipCount)
-  return tip
-}
-
-document.addEventListener("pointerover", function (event) {
-  if (event.pointerType !== "mouse" || !window.tui || !window.tui.popover) return
-  var tip = _composeMenuTooltipAt(event.target, event.relatedTarget)
-  if (!tip) return
-  clearTimeout(composeMenuTooltipTimer)
-  composeMenuTooltipTimer = setTimeout(function () { window.tui.popover.open(tip.id) }, 100)
+// A menu button's tooltip (compose.templ composeMenuTooltip) stays shut
+// while its menu is open: pressing the button puts it away, and the pointer
+// coming back over the button must not bring it over the menu.
+document.addEventListener("tooltip-open-change", function (event) {
+  if (!event.detail || !event.detail.open || !event.target.id) return
+  var trigger = document.querySelector('[data-templ-tooltip-trigger="' + CSS.escape(event.target.id) + '"]')
+  var root = trigger && trigger.closest("[data-tui-popover-trigger]") && trigger.closest("[data-tui-popover-root]")
+  var menu = root && root.querySelector(":scope > [data-tui-popover-content]")
+  if (menu && menu.matches(":popover-open")) event.preventDefault()
 })
-
-document.addEventListener("pointerout", function (event) {
-  if (event.pointerType !== "mouse" || !window.tui || !window.tui.popover) return
-  var tip = _composeMenuTooltipAt(event.target, event.relatedTarget)
-  if (!tip) return
-  clearTimeout(composeMenuTooltipTimer)
-  window.tui.popover.close(tip.id)
-})
-
-// Opening the menu puts its tooltip away.
-document.addEventListener("pointerdown", function (event) {
-  var tip = _composeMenuTooltipAt(event.target, null)
-  if (!tip || !window.tui || !window.tui.popover) return
-  clearTimeout(composeMenuTooltipTimer)
-  window.tui.popover.close(tip.id)
-}, true)
 
 // The size grid marks the rows and columns up to the square pointed at.
 function _markComposeTableGrid(square) {
@@ -27965,6 +27955,7 @@ function syncFilterPills(strip, template, pills, attrs) {
     if (label) label.textContent = pill.text
     var tip = node.querySelector("[" + attrs.tooltip + "]")
     if (tip) tip.textContent = pill.text
+    renewTooltipIds(node)
     visible.appendChild(node)
   })
   strip.replaceChildren(visible)
@@ -31170,6 +31161,7 @@ function buildContactBookPlaces(dialog) {
   state.cards = new Map()
   contactBookPlaces(state).forEach(function (place) {
     var card = template.content.firstElementChild.cloneNode(true)
+    renewTooltipIds(card)
     card.dataset.place = place
     card.querySelector("[data-contacts-book-sort-place-name]").textContent = contactPlaceLabel(place)
     card.querySelector("[data-contacts-book-sort-place-local-note]").hidden = place !== "local"
@@ -31184,6 +31176,7 @@ function buildContactBookPlaces(dialog) {
 function contactBookRow(dialog, mover, place) {
   var template = dialog.querySelector("template[data-contacts-book-sort-row-template]")
   var row = template.content.firstElementChild.cloneNode(true)
+  renewTooltipIds(row)
   row.dataset.id = mover.id
   if (place) row.dataset.place = place
   row.querySelector("[data-contacts-book-sort-row-name]").textContent = mover.name || goferT("js.contacts.no_name")
@@ -31278,11 +31271,11 @@ function renderContactBookSort(dialog, animate) {
 // it can't take the contacts, or, with no text, none at all.
 function setContactBookHint(button, text) {
   var trigger = button.closest("[data-contacts-book-sort-hint]")
-  if (!trigger) return
-  var root = trigger.closest("[data-tui-popover-root]")
-  root.querySelector("[data-contacts-book-sort-hint-text]").textContent = text
-  trigger.setAttribute("data-tui-popover-type", text ? "hover" : "manual")
-  if (!text && window.tui && window.tui.popover) window.tui.popover.closeElement(root)
+  var content = tooltipContentOf(trigger)
+  if (!content) return
+  content.querySelector("[data-contacts-book-sort-hint-text]").textContent = text
+  trigger.toggleAttribute("data-trigger-disabled", !text)
+  if (!text && window.templ && window.templ.tooltip) window.templ.tooltip.close(trigger)
 }
 
 function renderContactBookPlaces(dialog, animate) {

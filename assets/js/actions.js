@@ -161,7 +161,7 @@
     "updateComposeToolbar",
     "uploadComposeAttachments",
     "uploadComposeInlineImages",
-    "window.tui.popover.open",
+    "window.templ.tooltip.open",
     "wizardGo",
     "wizardServiceNext",
     "wolfEmptyPaneClick",

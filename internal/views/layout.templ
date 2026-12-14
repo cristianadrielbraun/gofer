@@ -20,7 +20,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tabs"
 	"github.com/cristianadrielbraun/gofer/components/legacy/tagsinput"
-	legacytooltip "github.com/cristianadrielbraun/gofer/components/legacy/tooltip"
+	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/components/legacy/toast"
 )
 
@@ -51,7 +51,6 @@ templ Layout(accounts []models.Account, activeFolder string, emails []models.Ema
 			@timepicker.Script()
 			@selectbox.Script()
 			@tabs.Script()
-			@legacytooltip.Script()
 			@popover.Script()
 			@copybutton.Script()
 			@toast.Script()
@@ -130,14 +129,16 @@ templ MailSyncProgressDialog() {
 			// An account's error, cut to one line, with the full text in a
 			// tooltip. app.js fills a copy for each account that failed.
 			<template data-mail-sync-error-template>
-				@legacytooltip.Tooltip() {
-					@legacytooltip.Trigger() {
-						<div class="mt-1 truncate text-xs text-destructive" data-mail-sync-error-text></div>
+				<div class="contents" data-mail-sync-error-tip>
+					@tooltip.Tooltip() {
+						<span class="contents" { tooltip.Trigger(ctx)... }>
+							<div class="mt-1 truncate text-xs text-destructive" data-mail-sync-error-text></div>
+						</span>
+						@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "max-w-80 whitespace-normal break-words px-3 py-2 text-left text-xs leading-relaxed"}) {
+							<span data-mail-sync-error-full></span>
+						}
 					}
-					@legacytooltip.Content(legacytooltip.ContentProps{Position: legacytooltip.PositionTop, ShowArrow: true, Class: "max-w-80 whitespace-normal break-words px-3 py-2 text-left text-xs leading-relaxed"}) {
-						<span data-mail-sync-error-full></span>
-					}
-				}
+				</div>
 			</template>
 		}
 	}
@@ -190,7 +191,6 @@ templ SettingsComponentScripts() {
 	@timepicker.Script()
 	@selectbox.Script()
 	@tabs.Script()
-	@legacytooltip.Script()
 	@popover.Script()
 	@copybutton.Script()
 	@toast.Script()
@@ -285,7 +285,6 @@ templ ContactsLayout(accounts []models.Account, contacts []models.Contact, selec
 			@timepicker.Script()
 			@selectbox.Script()
 			@tabs.Script()
-			@legacytooltip.Script()
 			@popover.Script()
 			@copybutton.Script()
 			@toast.Script()
