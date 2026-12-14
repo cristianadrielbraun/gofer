@@ -12,7 +12,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/popover"
@@ -1687,139 +1688,139 @@ templ ContactsListPane(contacts []models.Contact, selected *models.Contact, filt
 				</form>
 				// Beside the search, as the mail list's Filters.
 				<div class="mail-list-search-actions">
-					@dropdown.Dropdown() {
-						@dropdown.Trigger() {
-							@button.Button(button.Props{Variant: button.VariantOutline, Class: mailListFilterButtonClass, Attributes: templ.Attributes{"data-contact-filter-trigger": "", "data-active": fmt.Sprintf("%t", contactFiltersActive(filters)), "aria-label": i18n.T(ctx, "contacts.filters.label")}}) {
+					<div class="contents">
+						@dropdownmenu.DropdownMenu() {
+							@button.Button(button.Props{Variant: button.VariantOutline, Class: mailListFilterButtonClass, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"data-contact-filter-trigger": "", "data-active": fmt.Sprintf("%t", contactFiltersActive(filters)), "aria-label": i18n.T(ctx, "contacts.filters.label")})}) {
 								<span class="mail-list-filter-label">{ i18n.T(ctx, "mail.filters.title") }</span>
 								@icon.SlidersHorizontal(icon.Props{Class: "size-3.5"})
 								if count := contactFiltersActiveCount(filters); count > 0 {
 									<span class="min-w-4 rounded-md bg-primary px-1 text-center text-[10px] leading-4 text-primary-foreground" data-contact-filter-count>{ fmt.Sprint(count) }</span>
 								}
 							}
-						}
-						@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "mobile-sheet w-[26rem] max-w-[calc(100vw-2rem)] max-h-none normal-case tracking-normal p-3"}) {
-							<form action="/contacts" method="get" class="space-y-3" data-contact-filter-form>
-								if filters.Trash {
-									<input type="hidden" name="trash" value="1"/>
-								}
-								<input type="hidden" name="q" value={ filters.Query }/>
-								<input type="hidden" name="view" value={ contactViewMode(filters.View) }/>
-								<input type="hidden" name="sort_by" value={ filters.SortBy }/>
-								<input type="hidden" name="sort_order" value={ filters.SortOrder }/>
-								<div class="flex items-center justify-end gap-2">
-									<a href={ contactsURL(models.ContactFilters{Trash: filters.Trash, Query: filters.Query, View: filters.View, SortBy: filters.SortBy, SortOrder: filters.SortOrder}, "") } class="text-[11px] font-medium text-muted-foreground hover:text-foreground" data-contact-filter-clear>{ i18n.T(ctx, "common.clear") }</a>
-								</div>
-								<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-									<span>{ i18n.T(ctx, "contacts.stored_in") }</span>
-									@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-										@selectbox.Trigger(selectbox.TriggerProps{Name: "stored_in", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
-											@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.anywhere"), Multiple: true, Class: "text-left"})
-										}
-										@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-											@selectbox.Item(selectbox.ItemProps{Value: "local", Selected: models.ContactFilterHas(filters.StoredIn, "local")}) {
-												{ i18n.T(ctx, "contacts.origin.local") }
-											}
-											for _, account := range accounts {
-												if !account.IsDeleting && accountContactSyncCapable(account) {
-													@selectbox.Item(selectbox.ItemProps{Value: contactSaveTargetValue(account), Selected: models.ContactFilterHas(filters.StoredIn, contactSaveTargetValue(account))}) {
-														{ accountContactSaveLabel(account) }
-													}
-													for _, book := range account.ContactAddressBooks {
-														@selectbox.Item(selectbox.ItemProps{Value: contactBookTargetValue(book), Selected: models.ContactFilterHas(filters.StoredIn, contactBookTargetValue(book))}) {
-															{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
-														}
-													}
-												}
-											}
-										}
+							@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-[26rem] max-w-[calc(100vw-2rem)] max-h-none normal-case tracking-normal p-3"}) {
+								<form action="/contacts" method="get" class="space-y-3" data-contact-filter-form>
+									if filters.Trash {
+										<input type="hidden" name="trash" value="1"/>
 									}
-								</div>
-								<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-									<span>{ i18n.T(ctx, "contacts.filters.origin") }</span>
-									@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-										@selectbox.Trigger(selectbox.TriggerProps{Name: "source", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
-											@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.any_origin"), Multiple: true, Class: "text-left"})
-										}
-										@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-											@selectbox.Item(selectbox.ItemProps{Value: "manual", Selected: models.ContactFilterHas(filters.Source, "manual")}) {
-												{ i18n.T(ctx, "contacts.origin.manual") }
-											}
-											@selectbox.Item(selectbox.ItemProps{Value: "observed", Selected: models.ContactFilterHas(filters.Source, "observed")}) {
-												{ i18n.T(ctx, "contacts.origin.observed") }
-											}
-											@selectbox.Item(selectbox.ItemProps{Value: models.ContactOriginImported, Selected: models.ContactFilterHas(filters.Source, models.ContactOriginImported)}) {
-												{ i18n.T(ctx, "contacts.origin.imported_file") }
-											}
-											@selectbox.Item(selectbox.ItemProps{Value: "synced", Selected: models.ContactFilterHas(filters.Source, "synced")}) {
-												{ contactOriginFilterLabel(ctx, "synced", accounts) }
-											}
-											for _, account := range accounts {
-												if !account.IsDeleting && accountContactSyncCapable(account) {
-													@selectbox.Item(selectbox.ItemProps{Value: "synced:" + account.ID, Selected: models.ContactFilterHas(filters.Source, "synced:"+account.ID)}) {
-														{ contactOriginFilterLabel(ctx, "synced:"+account.ID, accounts) }
-													}
-													for _, book := range account.ContactAddressBooks {
-														@selectbox.Item(selectbox.ItemProps{Value: "book:" + book.ID, Selected: models.ContactFilterHas(filters.Source, "book:"+book.ID)}) {
-															{ contactOriginFilterLabel(ctx, "book:"+book.ID, accounts) }
-														}
-													}
-												}
-											}
-										}
-									}
-								</div>
-								<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-									<span>{ i18n.T(ctx, "contacts.sync.locations") }</span>
-									@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-										@selectbox.Trigger(selectbox.TriggerProps{Name: "save_target", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
-											@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.any_location"), Multiple: true, Class: "text-left"})
-										}
-										@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-											@selectbox.Item(selectbox.ItemProps{Value: "local", Selected: models.ContactFilterHas(filters.SaveTarget, "local")}) {
-												{ i18n.T(ctx, "contacts.origin.local") }
-											}
-											for _, account := range accounts {
-												if !account.IsDeleting && accountContactSyncCapable(account) {
-													@selectbox.Item(selectbox.ItemProps{Value: contactSaveTargetValue(account), Selected: models.ContactFilterHas(filters.SaveTarget, contactSaveTargetValue(account))}) {
-														{ accountContactSaveLabel(account) }
-													}
-													for _, book := range account.ContactAddressBooks {
-														@selectbox.Item(selectbox.ItemProps{Value: contactBookTargetValue(book), Selected: models.ContactFilterHas(filters.SaveTarget, contactBookTargetValue(book))}) {
-															{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
-														}
-													}
-												}
-											}
-										}
-									}
-								</div>
-								<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-									<span>{ i18n.T(ctx, "contacts.filters.activity") }</span>
-									@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-										@selectbox.Trigger(selectbox.TriggerProps{Name: "activity", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
-											@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.any_activity"), Multiple: true, Class: "text-left"})
-										}
-										@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-											@selectbox.Item(selectbox.ItemProps{Value: "seen", Selected: models.ContactFilterHas(filters.Activity, "seen")}) {
-												{ i18n.T(ctx, "contacts.filters.seen") }
-											}
-											@selectbox.Item(selectbox.ItemProps{Value: "none", Selected: models.ContactFilterHas(filters.Activity, "none")}) {
-												{ i18n.T(ctx, "contacts.filters.no_messages") }
-											}
-										}
-									}
-								</div>
-								// Contacts to resolve are left out of the list; this shows them
-								// in it instead. The Trash has none.
-								if !filters.Trash {
-									<div class="flex items-center justify-between gap-3 pt-1">
-										<label for="contacts-filter-unresolved" class="text-[11px] font-medium text-muted-foreground">{ i18n.T(ctx, "contacts.filters.unresolved") }</label>
-										@switchcomp.Switch(switchcomp.Props{ID: "contacts-filter-unresolved", Name: "unresolved", Value: "1", DefaultChecked: filters.Unresolved, Attributes: templ.Attributes{"data-contact-filter-unresolved": ""}})
+									<input type="hidden" name="q" value={ filters.Query }/>
+									<input type="hidden" name="view" value={ contactViewMode(filters.View) }/>
+									<input type="hidden" name="sort_by" value={ filters.SortBy }/>
+									<input type="hidden" name="sort_order" value={ filters.SortOrder }/>
+									<div class="flex items-center justify-end gap-2">
+										<a href={ contactsURL(models.ContactFilters{Trash: filters.Trash, Query: filters.Query, View: filters.View, SortBy: filters.SortBy, SortOrder: filters.SortOrder}, "") } class="text-[11px] font-medium text-muted-foreground hover:text-foreground" data-contact-filter-clear>{ i18n.T(ctx, "common.clear") }</a>
 									</div>
-								}
-							</form>
+									<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
+										<span>{ i18n.T(ctx, "contacts.stored_in") }</span>
+										@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
+											@selectbox.Trigger(selectbox.TriggerProps{Name: "stored_in", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
+												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.anywhere"), Multiple: true, Class: "text-left"})
+											}
+											@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
+												@selectbox.Item(selectbox.ItemProps{Value: "local", Selected: models.ContactFilterHas(filters.StoredIn, "local")}) {
+													{ i18n.T(ctx, "contacts.origin.local") }
+												}
+												for _, account := range accounts {
+													if !account.IsDeleting && accountContactSyncCapable(account) {
+														@selectbox.Item(selectbox.ItemProps{Value: contactSaveTargetValue(account), Selected: models.ContactFilterHas(filters.StoredIn, contactSaveTargetValue(account))}) {
+															{ accountContactSaveLabel(account) }
+														}
+														for _, book := range account.ContactAddressBooks {
+															@selectbox.Item(selectbox.ItemProps{Value: contactBookTargetValue(book), Selected: models.ContactFilterHas(filters.StoredIn, contactBookTargetValue(book))}) {
+																{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
+															}
+														}
+													}
+												}
+											}
+										}
+									</div>
+									<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
+										<span>{ i18n.T(ctx, "contacts.filters.origin") }</span>
+										@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
+											@selectbox.Trigger(selectbox.TriggerProps{Name: "source", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
+												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.any_origin"), Multiple: true, Class: "text-left"})
+											}
+											@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
+												@selectbox.Item(selectbox.ItemProps{Value: "manual", Selected: models.ContactFilterHas(filters.Source, "manual")}) {
+													{ i18n.T(ctx, "contacts.origin.manual") }
+												}
+												@selectbox.Item(selectbox.ItemProps{Value: "observed", Selected: models.ContactFilterHas(filters.Source, "observed")}) {
+													{ i18n.T(ctx, "contacts.origin.observed") }
+												}
+												@selectbox.Item(selectbox.ItemProps{Value: models.ContactOriginImported, Selected: models.ContactFilterHas(filters.Source, models.ContactOriginImported)}) {
+													{ i18n.T(ctx, "contacts.origin.imported_file") }
+												}
+												@selectbox.Item(selectbox.ItemProps{Value: "synced", Selected: models.ContactFilterHas(filters.Source, "synced")}) {
+													{ contactOriginFilterLabel(ctx, "synced", accounts) }
+												}
+												for _, account := range accounts {
+													if !account.IsDeleting && accountContactSyncCapable(account) {
+														@selectbox.Item(selectbox.ItemProps{Value: "synced:" + account.ID, Selected: models.ContactFilterHas(filters.Source, "synced:"+account.ID)}) {
+															{ contactOriginFilterLabel(ctx, "synced:"+account.ID, accounts) }
+														}
+														for _, book := range account.ContactAddressBooks {
+															@selectbox.Item(selectbox.ItemProps{Value: "book:" + book.ID, Selected: models.ContactFilterHas(filters.Source, "book:"+book.ID)}) {
+																{ contactOriginFilterLabel(ctx, "book:"+book.ID, accounts) }
+															}
+														}
+													}
+												}
+											}
+										}
+									</div>
+									<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
+										<span>{ i18n.T(ctx, "contacts.sync.locations") }</span>
+										@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
+											@selectbox.Trigger(selectbox.TriggerProps{Name: "save_target", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
+												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.any_location"), Multiple: true, Class: "text-left"})
+											}
+											@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
+												@selectbox.Item(selectbox.ItemProps{Value: "local", Selected: models.ContactFilterHas(filters.SaveTarget, "local")}) {
+													{ i18n.T(ctx, "contacts.origin.local") }
+												}
+												for _, account := range accounts {
+													if !account.IsDeleting && accountContactSyncCapable(account) {
+														@selectbox.Item(selectbox.ItemProps{Value: contactSaveTargetValue(account), Selected: models.ContactFilterHas(filters.SaveTarget, contactSaveTargetValue(account))}) {
+															{ accountContactSaveLabel(account) }
+														}
+														for _, book := range account.ContactAddressBooks {
+															@selectbox.Item(selectbox.ItemProps{Value: contactBookTargetValue(book), Selected: models.ContactFilterHas(filters.SaveTarget, contactBookTargetValue(book))}) {
+																{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
+															}
+														}
+													}
+												}
+											}
+										}
+									</div>
+									<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
+										<span>{ i18n.T(ctx, "contacts.filters.activity") }</span>
+										@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
+											@selectbox.Trigger(selectbox.TriggerProps{Name: "activity", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
+												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.any_activity"), Multiple: true, Class: "text-left"})
+											}
+											@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
+												@selectbox.Item(selectbox.ItemProps{Value: "seen", Selected: models.ContactFilterHas(filters.Activity, "seen")}) {
+													{ i18n.T(ctx, "contacts.filters.seen") }
+												}
+												@selectbox.Item(selectbox.ItemProps{Value: "none", Selected: models.ContactFilterHas(filters.Activity, "none")}) {
+													{ i18n.T(ctx, "contacts.filters.no_messages") }
+												}
+											}
+										}
+									</div>
+									// Contacts to resolve are left out of the list; this shows them
+									// in it instead. The Trash has none.
+									if !filters.Trash {
+										<div class="flex items-center justify-between gap-3 pt-1">
+											<label for="contacts-filter-unresolved" class="text-[11px] font-medium text-muted-foreground">{ i18n.T(ctx, "contacts.filters.unresolved") }</label>
+											@switchcomp.Switch(switchcomp.Props{ID: "contacts-filter-unresolved", Name: "unresolved", Value: "1", DefaultChecked: filters.Unresolved, Attributes: templ.Attributes{"data-contact-filter-unresolved": ""}})
+										</div>
+									}
+								</form>
+							}
 						}
-					}
+					</div>
 				</div>
 			</div>
 			// Under the search, as the mail list's active filter strip. It stays in
@@ -1891,40 +1892,40 @@ templ ContactsListPane(contacts []models.Contact, selected *models.Contact, filt
 			<div class="mx-0.5 h-4 w-px bg-border" data-contact-list-view-divider aria-hidden="true"></div>
 			@ContactListLayoutSelector()
 			</div>
-			@dropdown.Dropdown() {
-				@dropdown.Trigger() {
-					<button type="button" data-contact-sort-trigger class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={ i18n.T(ctx, "contacts.sort.label") }>
+			<div class="contents">
+				@dropdownmenu.DropdownMenu() {
+					<button { dropdownmenu.Trigger(ctx)... } data-contact-sort-trigger class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={ i18n.T(ctx, "contacts.sort.label") }>
 						@icon.ArrowUpDown(icon.Props{Class: "size-3.5"})
 						<span class="mail-toolbar-collapsible" style="--collapse-gap: 0.375rem" data-contact-sort-label>{ contactSortLabel(ctx, filters) }</span>
 					</button>
-				}
-				@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "mobile-sheet w-64 normal-case tracking-normal p-3"}) {
-					<form class="space-y-3" data-contact-sort-form>
-						<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-							<span>{ i18n.T(ctx, "mail.sort.order_by") }</span>
-							@selectbox.SelectBox() {
-								@selectbox.Trigger(selectbox.TriggerProps{Name: "sort_by", Class: "h-8 bg-background text-xs", DisableClear: true}) { @selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.sort.updated")}) }
-								@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-									@selectbox.Item(selectbox.ItemProps{Value: "updated", Selected: filters.SortBy == "" || filters.SortBy == "updated"}) { { i18n.T(ctx, "contacts.sort.updated") } }
-									@selectbox.Item(selectbox.ItemProps{Value: "created", Selected: filters.SortBy == "created"}) { { i18n.T(ctx, "contacts.sort.created") } }
-									@selectbox.Item(selectbox.ItemProps{Value: "name", Selected: filters.SortBy == "name"}) { { i18n.T(ctx, "contacts.sort.name") } }
-									@selectbox.Item(selectbox.ItemProps{Value: "last_interaction", Selected: filters.SortBy == "last_interaction"}) { { i18n.T(ctx, "contacts.sort.last_interaction") } }
+					@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-64 normal-case tracking-normal p-3"}) {
+						<form class="space-y-3" data-contact-sort-form>
+							<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
+								<span>{ i18n.T(ctx, "mail.sort.order_by") }</span>
+								@selectbox.SelectBox() {
+									@selectbox.Trigger(selectbox.TriggerProps{Name: "sort_by", Class: "h-8 bg-background text-xs", DisableClear: true}) { @selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.sort.updated")}) }
+									@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
+										@selectbox.Item(selectbox.ItemProps{Value: "updated", Selected: filters.SortBy == "" || filters.SortBy == "updated"}) { { i18n.T(ctx, "contacts.sort.updated") } }
+										@selectbox.Item(selectbox.ItemProps{Value: "created", Selected: filters.SortBy == "created"}) { { i18n.T(ctx, "contacts.sort.created") } }
+										@selectbox.Item(selectbox.ItemProps{Value: "name", Selected: filters.SortBy == "name"}) { { i18n.T(ctx, "contacts.sort.name") } }
+										@selectbox.Item(selectbox.ItemProps{Value: "last_interaction", Selected: filters.SortBy == "last_interaction"}) { { i18n.T(ctx, "contacts.sort.last_interaction") } }
+									}
 								}
-							}
-						</div>
-						<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-							<span>{ i18n.T(ctx, "mail.sort.order") }</span>
-							// The mail list's own order switch.
-							@radiogroup.RadioGroup(radiogroup.Props{Class: "mail-sort-order grid h-8 grid-cols-2 gap-0.5 rounded-lg border border-border bg-background p-0.5", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "mail.sort.order")}}) {
-								<div class="mail-sort-order-indicator rounded-md border border-border bg-card shadow-sm" aria-hidden="true"></div>
-								@mailSortOrderOption("desc", i18n.T(ctx, "mail.sort.descending"), filters.SortOrder != "asc")
-								@mailSortOrderOption("asc", i18n.T(ctx, "mail.sort.ascending"), filters.SortOrder == "asc")
-							}
-						</div>
-						<button type="submit" class="inline-flex h-8 w-full items-center justify-center rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90">{ i18n.T(ctx, "mail.sort.apply") }</button>
-					</form>
+							</div>
+							<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
+								<span>{ i18n.T(ctx, "mail.sort.order") }</span>
+								// The mail list's own order switch.
+								@radiogroup.RadioGroup(radiogroup.Props{Class: "mail-sort-order grid h-8 grid-cols-2 gap-0.5 rounded-lg border border-border bg-background p-0.5", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "mail.sort.order")}}) {
+									<div class="mail-sort-order-indicator rounded-md border border-border bg-card shadow-sm" aria-hidden="true"></div>
+									@mailSortOrderOption("desc", i18n.T(ctx, "mail.sort.descending"), filters.SortOrder != "asc")
+									@mailSortOrderOption("asc", i18n.T(ctx, "mail.sort.ascending"), filters.SortOrder == "asc")
+								}
+							</div>
+							<button type="submit" class="inline-flex h-8 w-full items-center justify-center rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90">{ i18n.T(ctx, "mail.sort.apply") }</button>
+						</form>
+					}
 				}
-			}
+			</div>
 			<div class="contacts-list-toolbar-spacer flex-1"></div>
 			@ContactsSelectionActions(filters.Trash)
 		</div>
@@ -2011,30 +2012,30 @@ templ ContactsSelectAllControl() {
 			Class:      "mail-select-all-toggle",
 			Attributes: templ.Attributes{"data-contact-select-all-toggle": "", "aria-label": i18n.T(ctx, "contacts.select.all")},
 		})
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
 				@button.Button(button.Props{
 					Variant:    button.VariantGhost,
 					Size:       button.SizeIcon,
 					Class:      "h-7 w-5 text-muted-foreground hover:bg-transparent dark:hover:bg-transparent",
-					Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "contacts.select.label")},
+					Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": i18n.T(ctx, "contacts.select.label")}),
 				}) {
 					@icon.ChevronDown(icon.Props{Class: "size-3.5"})
 				}
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Class: "mobile-sheet mail-select-all-menu w-44"}) {
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "text-xs", Attributes: templ.Attributes{"data-contact-select": "all"}}) {
+						{ i18n.T(ctx, "mail.select.all") }
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "text-xs", Attributes: templ.Attributes{"data-contact-select": "none"}}) {
+						{ i18n.T(ctx, "mail.select.none") }
+					}
+					@dropdownmenu.Separator()
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "text-xs", Attributes: templ.Attributes{"data-contact-select": "invert"}}) {
+						{ i18n.T(ctx, "mail.select.invert") }
+					}
+				}
 			}
-			@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomStart, Class: "mobile-sheet mail-select-all-menu w-44"}) {
-				@dropdown.Item(dropdown.ItemProps{Class: "text-xs", Attributes: templ.Attributes{"data-contact-select": "all"}}) {
-					{ i18n.T(ctx, "mail.select.all") }
-				}
-				@dropdown.Item(dropdown.ItemProps{Class: "text-xs", Attributes: templ.Attributes{"data-contact-select": "none"}}) {
-					{ i18n.T(ctx, "mail.select.none") }
-				}
-				@dropdown.Separator()
-				@dropdown.Item(dropdown.ItemProps{Class: "text-xs", Attributes: templ.Attributes{"data-contact-select": "invert"}}) {
-					{ i18n.T(ctx, "mail.select.invert") }
-				}
-			}
-		}
+		</div>
 	</div>
 }
 
@@ -2088,35 +2089,35 @@ templ ContactsSelectionActions(trash bool) {
 			}
 		</div>
 		<div class="mail-toolbar-collapsible" data-mail-collapsed data-contact-list-menu>
-			@dropdown.Dropdown() {
-				@dropdown.Trigger() {
+			<div class="contents">
+				@dropdownmenu.DropdownMenu() {
 					@button.Button(button.Props{
 						Variant:    button.VariantGhost,
 						Size:       button.SizeIcon,
 						Class:      "h-7 w-7",
-						Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "common.more_actions")},
+						Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": i18n.T(ctx, "common.more_actions")}),
 					}) {
 						@icon.EllipsisVertical(icon.Props{Class: "size-3.5"})
 					}
+					@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "mobile-sheet w-48 normal-case tracking-normal", Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd}) {
+						@contactListMenuItem("compose", "4", i18n.T(ctx, "contacts.selection.compose"), "") {
+							@icon.Mail(icon.Props{Class: "size-4"})
+						}
+						@contactListMenuItem("move", "3", i18n.T(ctx, "contacts.action.move"), "") {
+							@icon.FolderInput(icon.Props{Class: "size-4"})
+						}
+						@contactListMenuItem("duplicate", "2", i18n.T(ctx, "contacts.action.duplicate"), "") {
+							@icon.CopyPlus(icon.Props{Class: "size-4"})
+						}
+						@contactListMenuItem("export", "1", i18n.T(ctx, "contacts.action.export_many"), "") {
+							@icon.Download(icon.Props{Class: "size-4"})
+						}
+						@contactListMenuItem("delete", "5", i18n.T(ctx, "contacts.action.trash"), "text-destructive "+menuDestructiveClass) {
+							@icon.Trash2(icon.Props{Class: "size-4"})
+						}
+					}
 				}
-				@dropdown.Content(dropdown.ContentProps{Class: "mobile-sheet w-48 normal-case tracking-normal", Placement: dropdown.PlacementBottomEnd}) {
-					@contactListMenuItem("compose", "4", i18n.T(ctx, "contacts.selection.compose"), "") {
-						@icon.Mail(icon.Props{Class: "size-4"})
-					}
-					@contactListMenuItem("move", "3", i18n.T(ctx, "contacts.action.move"), "") {
-						@icon.FolderInput(icon.Props{Class: "size-4"})
-					}
-					@contactListMenuItem("duplicate", "2", i18n.T(ctx, "contacts.action.duplicate"), "") {
-						@icon.CopyPlus(icon.Props{Class: "size-4"})
-					}
-					@contactListMenuItem("export", "1", i18n.T(ctx, "contacts.action.export_many"), "") {
-						@icon.Download(icon.Props{Class: "size-4"})
-					}
-					@contactListMenuItem("delete", "5", i18n.T(ctx, "contacts.action.trash"), "text-destructive "+menuDestructiveClass) {
-						@icon.Trash2(icon.Props{Class: "size-4"})
-					}
-				}
-			}
+			</div>
 		</div>
 	</div>
 	}
@@ -2125,7 +2126,7 @@ templ ContactsSelectionActions(trash bool) {
 // contactListMenuItem is a selection action folded into the list's ⋮ menu;
 // it carries the action's name, so the same click handler runs it.
 templ contactListMenuItem(action, rank, label, class string) {
-	@dropdown.Item(dropdown.ItemProps{Class: class, Attributes: templ.Attributes{"data-contact-selection-action": action, "data-contact-list-rank": rank, "data-contact-list-menu-item": ""}}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Class: class, Attributes: templ.Attributes{"data-contact-selection-action": action, "data-contact-list-rank": rank, "data-contact-list-menu-item": ""}}) {
 		<span class="flex items-center gap-2">
 			{ children... }
 			{ label }
@@ -2195,7 +2196,7 @@ templ ContactsContextMenu(trash bool) {
 				Class:      "z-50 w-52 rounded-md border border-border bg-popover p-1 shadow-md focus:outline-none",
 				Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "contacts.actions")},
 			}) {
-				@dropdown.Label(dropdown.LabelProps{Class: "truncate text-xs font-medium text-muted-foreground", Attributes: templ.Attributes{"data-contacts-context-title": ""}})
+				@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "truncate text-xs font-medium text-muted-foreground", Attributes: templ.Attributes{"data-contacts-context-title": ""}})
 				if trash {
 					@contactsContextItem("restore", i18n.T(ctx, "contacts.action.restore"), "") {
 						@icon.Undo2(icon.Props{Class: "size-4"})
@@ -2203,7 +2204,7 @@ templ ContactsContextMenu(trash bool) {
 					@contactsContextItem("restore-to", i18n.T(ctx, "contacts.action.restore_to"), "") {
 						@icon.Redo2(icon.Props{Class: "size-4"})
 					}
-					@dropdown.Separator()
+					@dropdownmenu.Separator()
 					@contactsContextItem("delete-forever", i18n.T(ctx, "contacts.action.delete_forever_menu"), "text-destructive "+menuDestructiveClass) {
 						@icon.Trash2(icon.Props{Class: "size-4"})
 					}
@@ -2218,7 +2219,7 @@ templ ContactsContextMenu(trash bool) {
 					@contactsContextItem("messages", i18n.T(ctx, "contacts.action.messages"), "") {
 						@icon.Mail(icon.Props{Class: "size-4"})
 					}
-					@dropdown.Separator()
+					@dropdownmenu.Separator()
 				</div>
 				@contactsContextItem("edit", i18n.T(ctx, "contacts.action.edit_menu"), "") {
 					@icon.Pencil(icon.Props{Class: "size-4"})
@@ -2227,7 +2228,7 @@ templ ContactsContextMenu(trash bool) {
 					@icon.Download(icon.Props{Class: "size-4"})
 				}
 				<div data-contacts-context-group="delete">
-					@dropdown.Separator()
+					@dropdownmenu.Separator()
 					@contactsContextItem("delete", i18n.T(ctx, "contacts.action.trash"), "text-destructive "+menuDestructiveClass) {
 						@icon.Trash2(icon.Props{Class: "size-4"})
 					}
@@ -2239,7 +2240,7 @@ templ ContactsContextMenu(trash bool) {
 }
 
 templ contactsContextItem(action string, label string, class string) {
-	@dropdown.Item(dropdown.ItemProps{Class: class, Attributes: templ.Attributes{"role": "menuitem", "data-contacts-context-action": action}}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Class: class, Attributes: templ.Attributes{"role": "menuitem", "data-contacts-context-action": action}}) {
 		<span class="flex items-center gap-2">
 			{ children... }
 			{ label }
@@ -3406,21 +3407,21 @@ templ ContactEditorHeader(contact *models.Contact, profile *models.ContactProfil
 							@icon.Undo2(icon.Props{Class: "size-3.5"})
 							{ i18n.T(ctx, "contacts.action.restore") }
 						</button>
-						@dropdown.Dropdown() {
-							@dropdown.Trigger() {
-								<button type="button" class="inline-flex h-9 w-8 items-center justify-center rounded-l-none rounded-r-md border border-l-0 border-ink/10 bg-ink/[0.025] text-muted-foreground transition-colors hover:bg-ink/[0.06] hover:text-ink" aria-label={ i18n.T(ctx, "contacts.actions") }>
+						<div class="contents">
+							@dropdownmenu.DropdownMenu() {
+								<button { dropdownmenu.Trigger(ctx)... } class="inline-flex h-9 w-8 items-center justify-center rounded-l-none rounded-r-md border border-l-0 border-ink/10 bg-ink/[0.025] text-muted-foreground transition-colors hover:bg-ink/[0.06] hover:text-ink" aria-label={ i18n.T(ctx, "contacts.actions") }>
 									@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 								</button>
-							}
-							@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "w-44 normal-case tracking-normal"}) {
-								@dropdown.Item(dropdown.ItemProps{Attributes: templ.Attributes{"data-contact-restore-to": contact.ID, "data-contact-name": contact.Name}}) {
-									<span class="flex items-center gap-2">
-										@icon.Redo2(icon.Props{Class: "size-4 text-muted-foreground"})
-										{ i18n.T(ctx, "contacts.action.restore_to") }
-									</span>
+								@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "w-44 normal-case tracking-normal"}) {
+									@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-contact-restore-to": contact.ID, "data-contact-name": contact.Name}}) {
+										<span class="flex items-center gap-2">
+											@icon.Redo2(icon.Props{Class: "size-4 text-muted-foreground"})
+											{ i18n.T(ctx, "contacts.action.restore_to") }
+										</span>
+									}
 								}
 							}
-						}
+						</div>
 					</div>
 					@contactHeaderTooltip(i18n.T(ctx, "contacts.action.export")) {
 						<a href={ fmt.Sprintf("/api/contacts/%s/export", contact.ID) } class="size-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-ink hover:bg-ink/5 transition-colors" aria-label={ i18n.T(ctx, "contacts.action.export") }>
@@ -3499,47 +3500,47 @@ templ ContactEditorHeader(contact *models.Contact, profile *models.ContactProfil
 // beside it; app.js shows each one as its button folds away.
 templ contactHeaderOverflowMenu(contact models.Contact) {
 	<div class="mail-toolbar-collapsible" data-mail-collapsed data-contact-overflow-menu>
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
-				<button type="button" class="size-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-ink hover:bg-ink/5 transition-colors" aria-label={ i18n.T(ctx, "common.more_actions") }>
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				<button { dropdownmenu.Trigger(ctx)... } class="size-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-ink hover:bg-ink/5 transition-colors" aria-label={ i18n.T(ctx, "common.more_actions") }>
 					@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 				</button>
-			}
-			@dropdown.Content(dropdown.ContentProps{Class: "mobile-sheet w-48 normal-case tracking-normal", Placement: dropdown.PlacementBottomEnd}) {
-				if strings.TrimSpace(contact.Email) != "" {
-					@dropdown.Item(dropdown.ItemProps{Href: "mailto:" + contact.Email, Attributes: templ.Attributes{"data-contact-overflow-rank": "4", "data-contact-overflow-menu-item": ""}}) {
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "mobile-sheet w-48 normal-case tracking-normal", Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd}) {
+					if strings.TrimSpace(contact.Email) != "" {
+						@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "mailto:" + contact.Email, Attributes: templ.Attributes{"data-contact-overflow-rank": "4", "data-contact-overflow-menu-item": ""}}) {
+							<span class="flex items-center gap-2">
+								@icon.Mail(icon.Props{Class: "size-4"})
+								{ i18n.T(ctx, "contacts.action.email") }
+							</span>
+						}
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Disabled: contactMoveBlocked(ctx, contact) != "", Attributes: templ.Attributes{"data-contact-overflow-rank": "3", "data-contact-overflow-menu-item": "", "data-contact-open-dialog": contactPlaceDialogID(contact, true), "title": contactMoveBlocked(ctx, contact)}}) {
 						<span class="flex items-center gap-2">
-							@icon.Mail(icon.Props{Class: "size-4"})
-							{ i18n.T(ctx, "contacts.action.email") }
+							@icon.FolderInput(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "contacts.action.move") }
+						</span>
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Disabled: contactUnresolvedBlocked(ctx, contact) != "", Attributes: templ.Attributes{"data-contact-overflow-rank": "2", "data-contact-overflow-menu-item": "", "data-contact-open-dialog": contactPlaceDialogID(contact, false), "title": contactUnresolvedBlocked(ctx, contact)}}) {
+						<span class="flex items-center gap-2">
+							@icon.CopyPlus(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "contacts.action.duplicate") }
+						</span>
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Href: fmt.Sprintf("/api/contacts/%s/export", contact.ID), Attributes: templ.Attributes{"data-contact-overflow-rank": "1", "data-contact-overflow-menu-item": ""}}) {
+						<span class="flex items-center gap-2">
+							@icon.Download(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "contacts.action.export") }
+						</span>
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "text-destructive " + menuDestructiveClass, Attributes: templ.Attributes{"data-contact-overflow-rank": "5", "data-contact-overflow-menu-item": "", "data-contact-submit-form": "delete-contact-" + contact.ID}}) {
+						<span class="flex items-center gap-2">
+							@icon.Trash2(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "contacts.action.trash") }
 						</span>
 					}
 				}
-				@dropdown.Item(dropdown.ItemProps{Disabled: contactMoveBlocked(ctx, contact) != "", Attributes: templ.Attributes{"data-contact-overflow-rank": "3", "data-contact-overflow-menu-item": "", "data-contact-open-dialog": contactPlaceDialogID(contact, true), "title": contactMoveBlocked(ctx, contact)}}) {
-					<span class="flex items-center gap-2">
-						@icon.FolderInput(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "contacts.action.move") }
-					</span>
-				}
-				@dropdown.Item(dropdown.ItemProps{Disabled: contactUnresolvedBlocked(ctx, contact) != "", Attributes: templ.Attributes{"data-contact-overflow-rank": "2", "data-contact-overflow-menu-item": "", "data-contact-open-dialog": contactPlaceDialogID(contact, false), "title": contactUnresolvedBlocked(ctx, contact)}}) {
-					<span class="flex items-center gap-2">
-						@icon.CopyPlus(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "contacts.action.duplicate") }
-					</span>
-				}
-				@dropdown.Item(dropdown.ItemProps{Href: fmt.Sprintf("/api/contacts/%s/export", contact.ID), Attributes: templ.Attributes{"data-contact-overflow-rank": "1", "data-contact-overflow-menu-item": ""}}) {
-					<span class="flex items-center gap-2">
-						@icon.Download(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "contacts.action.export") }
-					</span>
-				}
-				@dropdown.Item(dropdown.ItemProps{Class: "text-destructive " + menuDestructiveClass, Attributes: templ.Attributes{"data-contact-overflow-rank": "5", "data-contact-overflow-menu-item": "", "data-contact-submit-form": "delete-contact-" + contact.ID}}) {
-					<span class="flex items-center gap-2">
-						@icon.Trash2(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "contacts.action.trash") }
-					</span>
-				}
 			}
-		}
+		</div>
 	</div>
 }
 

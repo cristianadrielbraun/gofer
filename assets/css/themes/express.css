@@ -305,7 +305,7 @@
 /* Window title bar: dialogs and popovers get the navy gradient strip. */
 [data-theme="express"] dialog[data-tui-dialog-content],
 [data-theme="express"] [data-tui-popover-content],
-[data-theme="express"] [data-slot="popover-content"] {
+[data-theme="express"] :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) {
   border: none;
   background-color: var(--background);
   box-shadow: var(--xp-bevel-out), 2px 2px 0 rgba(0,0,0,0.25);
@@ -480,7 +480,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   outline-offset: -3px;
 }
 
-[data-theme="express"] :is([data-tui-popover-content], [data-slot="popover-content"]) {
+[data-theme="express"] :is([data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) {
   background-color: var(--popover);
 }
 
@@ -876,11 +876,13 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] [data-tui-popover-trigger][data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) .select-trigger [data-tui-selectbox-chevron],
+[data-theme="express"] .select-trigger[data-popup-open] [data-tui-selectbox-chevron],
 [data-theme="express"] .select-trigger:active [data-tui-selectbox-chevron] {
   box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-mid);
 }
 
 [data-theme="express"] [data-tui-popover-trigger][data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) .select-trigger [data-tui-selectbox-chevron]::after,
+[data-theme="express"] .select-trigger[data-popup-open] [data-tui-selectbox-chevron]::after,
 [data-theme="express"] .select-trigger:active [data-tui-selectbox-chevron]::after {
   translate: 1px 1px;
 }
@@ -915,11 +917,13 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] [data-tui-popover-trigger][data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) button.select-trigger:has(> svg[data-lucide="chevron-down"]) > svg[data-lucide="chevron-down"],
+[data-theme="express"] button.select-trigger[data-popup-open]:has(> svg[data-lucide="chevron-down"]) > svg[data-lucide="chevron-down"],
 [data-theme="express"] button.select-trigger:has(> svg[data-lucide="chevron-down"]):active > svg[data-lucide="chevron-down"] {
   box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-mid);
 }
 
 [data-theme="express"] [data-tui-popover-trigger][data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) button.select-trigger:has(> svg[data-lucide="chevron-down"])::after,
+[data-theme="express"] button.select-trigger[data-popup-open]:has(> svg[data-lucide="chevron-down"])::after,
 [data-theme="express"] button.select-trigger:has(> svg[data-lucide="chevron-down"]):active::after {
   translate: 1px 1px;
 }
@@ -951,7 +955,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 /* The highlight follows the mouse; the chosen item only keeps it while the
    pointer is elsewhere. */
 [data-theme="express"] .select-item,
-[data-theme="express"] [data-tui-dropdown-item] {
+[data-theme="express"] [data-slot="dropdown-menu-item"] {
   border-radius: 0;
   font-weight: 400;
   transition: none;
@@ -960,8 +964,8 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 [data-theme="express"] .select-item:hover,
 [data-theme="express"] .select-item:focus-visible,
 [data-theme="express"] .select-item[data-tui-selectbox-selected="true"],
-[data-theme="express"] [data-tui-dropdown-item]:hover,
-[data-theme="express"] [data-tui-dropdown-item]:focus-visible {
+[data-theme="express"] [data-slot="dropdown-menu-item"]:hover,
+[data-theme="express"] [data-slot="dropdown-menu-item"]:focus-visible {
   background: var(--xp-select);
   color: var(--xp-select-foreground);
 }
@@ -977,7 +981,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 
 /* Menus: a silver raised panel; the item under the pointer turns navy with
    white text, and groups are split by an etched line. */
-[data-theme="express"] :is([data-tui-popover-content], [data-slot="popover-content"]):is(:has([data-tui-dropdown-item]), :has([data-mail-account-sync-button]), :has([data-contact-account-sync-button]), :has([data-calendar-account-sync-button])) {
+[data-theme="express"] :is([data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]):is(:has([data-slot="dropdown-menu-item"]), :has([data-mail-account-sync-button]), :has([data-contact-account-sync-button]), :has([data-calendar-account-sync-button])) {
   padding: 3px;
   border: none;
   border-radius: 0;
@@ -986,14 +990,14 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: var(--xp-bevel-out), 2px 2px 0 rgba(0,0,0,0.25);
 }
 
-[data-theme="express"] [data-tui-popover-content]:has([data-tui-dropdown-item]) [data-tui-popover-arrow],
+[data-theme="express"] [data-tui-popover-content]:has([data-slot="dropdown-menu-item"]) [data-tui-popover-arrow],
 [data-theme="express"] [data-tui-popover-content]:has([data-mail-account-sync-button]) [data-tui-popover-arrow],
 [data-theme="express"] [data-tui-popover-content]:has([data-contact-account-sync-button]) [data-tui-popover-arrow],
 [data-theme="express"] [data-tui-popover-content]:has([data-calendar-account-sync-button]) [data-tui-popover-arrow] {
   display: none;
 }
 
-[data-theme="express"] [data-tui-dropdown-item],
+[data-theme="express"] [data-slot="dropdown-menu-item"],
 [data-theme="express"] :is([data-mail-account-sync-button], [data-contact-account-sync-button], [data-calendar-account-sync-button]) {
   border: none;
   border-radius: 0;
@@ -1009,11 +1013,11 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 /* Inside a highlighted item, dimmed and coloured text turns white too. */
-[data-theme="express"] :is([data-tui-dropdown-item], [data-mail-account-sync-button], [data-contact-account-sync-button], [data-calendar-account-sync-button]):is(:hover, :focus-visible) * {
+[data-theme="express"] :is([data-slot="dropdown-menu-item"], [data-mail-account-sync-button], [data-contact-account-sync-button], [data-calendar-account-sync-button]):is(:hover, :focus-visible) * {
   color: inherit;
 }
 
-[data-theme="express"] :is([data-tui-popover-content], [data-slot="popover-content"]) [role="separator"] {
+[data-theme="express"] :is([data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) [role="separator"] {
   height: 0;
   margin: 3px 1px;
   border-top: 1px solid var(--xp-mid);
@@ -1942,7 +1946,8 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 [data-theme="express"] :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"])[data-syncing="true"],
 [data-theme="express"] :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"])[aria-busy="true"],
 [data-theme="express"] [data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) > :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"]),
-[data-theme="express"] :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"])[data-tui-popover-open="true"] {
+[data-theme="express"] :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"])[data-tui-popover-open="true"],
+[data-theme="express"] :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"])[data-popup-open][aria-expanded="true"] {
   background: color-mix(in srgb, var(--xp-face), var(--xp-light));
   color: var(--sidebar-foreground);
   box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-light);
@@ -1978,7 +1983,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 
 [data-theme="express"] :is([data-mail-filter-button], [data-mail-scope-trigger], [data-mail-search-help]):active,
 [data-theme="express"] [data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) > :is([data-mail-filter-button], [data-mail-scope-trigger], [data-mail-search-help]),
-[data-theme="express"] :is([data-mail-filter-button], [data-mail-search-help])[data-popup-open] {
+[data-theme="express"] :is([data-mail-filter-button], [data-mail-scope-trigger], [data-mail-search-help])[data-popup-open] {
   box-shadow: var(--xp-bevel-pressed);
 }
 
@@ -2673,7 +2678,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 }
 
 /* Toolbar buttons are flat until hovered, then raise; pressed, they sink. */
-[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *, [data-slot="popover-content"] *) {
+[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *, [data-slot="popover-content"] *, [data-slot="dropdown-menu-content"] *, [data-slot="dropdown-menu-sub-content"] *) {
   border-color: transparent;
   border-radius: 0;
   background: transparent;
@@ -2682,17 +2687,18 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   transition: none;
 }
 
-[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *, [data-slot="popover-content"] *):hover {
+[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *, [data-slot="popover-content"] *, [data-slot="dropdown-menu-content"] *, [data-slot="dropdown-menu-sub-content"] *):hover {
   background: transparent;
   box-shadow: inset -1px -1px 0 var(--xp-mid), inset 1px 1px 0 var(--xp-light);
 }
 
-[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *, [data-slot="popover-content"] *):active,
-[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) [data-tui-popover-trigger][data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *, [data-slot="popover-content"] *) {
+[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *, [data-slot="popover-content"] *, [data-slot="dropdown-menu-content"] *, [data-slot="dropdown-menu-sub-content"] *):active,
+[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) [data-tui-popover-trigger][data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *, [data-slot="popover-content"] *, [data-slot="dropdown-menu-content"] *, [data-slot="dropdown-menu-sub-content"] *),
+[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button[data-popup-open]:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *, [data-slot="popover-content"] *, [data-slot="dropdown-menu-content"] *, [data-slot="dropdown-menu-sub-content"] *) {
   box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-light);
 }
 
-[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *, [data-slot="popover-content"] *):active > * {
+[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *, [data-slot="popover-content"] *, [data-slot="dropdown-menu-content"] *, [data-slot="dropdown-menu-sub-content"] *):active > * {
   translate: 1px 1px;
 }
 

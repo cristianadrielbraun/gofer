@@ -22,7 +22,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/collapsible"
 	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/popover"
@@ -179,30 +180,30 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 					<div data-compose-autosave-dependent>
 						<input type="hidden" name="compose_autosave_conditions" value={ uiSettingGet(uiSettings, "compose_autosave_conditions", "chars,attachment") } data-compose-autosave-conditions-value/>
-						@dropdown.Dropdown() {
-							@dropdown.Trigger() {
-								@button.Button(button.Props{Variant: button.VariantOutline, Class: "settings-select select-trigger w-full h-9 justify-between bg-background", Disabled: uiSettingGet(uiSettings, "compose_autosave_enabled", "true") == "false", Attributes: templ.Attributes{"data-compose-autosave-conditions-button": ""}}) {
+						<div class="contents">
+							@dropdownmenu.DropdownMenu() {
+								@button.Button(button.Props{Variant: button.VariantOutline, Class: "settings-select select-trigger w-full h-9 justify-between bg-background", Disabled: uiSettingGet(uiSettings, "compose_autosave_enabled", "true") == "false", Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"data-compose-autosave-conditions-button": ""})}) {
 									<span data-compose-autosave-conditions-label>{ autosaveConditionsLabel(ctx, uiSettings) }</span>
 									@icon.ChevronDown(icon.Props{Class: "size-4 text-muted-foreground"})
 								}
-							}
-							@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "mobile-sheet w-64 normal-case tracking-normal", Attributes: templ.Attributes{"data-compose-autosave-conditions-menu": ""}}) {
-								@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) { { i18n.T(ctx, "settings.compose.autosave.when") } }
-								<div class="flex items-center gap-2 rounded-sm px-2 py-0.5 text-sm transition-colors duration-150 hover:bg-accent hover:text-accent-foreground" data-compose-autosave-condition-item="chars">
-									<span class={ "w-4 shrink-0 text-primary", templ.KV("opacity-0", !uiSettingCSVHas(uiSettings, "compose_autosave_conditions", "chars,attachment", "chars")) } data-compose-autosave-condition-check="chars">@icon.Check(icon.Props{Class: "size-4"})</span>
-									<span class="flex-1 text-left">{ i18n.T(ctx, "settings.compose.autosave.min_chars") }</span>
-									<input type="text" inputmode="numeric" pattern="[0-9]*" value={ uiSettingGet(uiSettings, "compose_autosave_min_chars", "30") } class="h-7 w-14 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/25 disabled:opacity-50" data-compose-autosave-min-chars disabled?={ uiSettingGet(uiSettings, "compose_autosave_enabled", "true") == "false" || !uiSettingCSVHas(uiSettings, "compose_autosave_conditions", "chars,attachment", "chars") }/>
-								</div>
-								@dropdown.Item(dropdown.ItemProps{PreventClose: true, Class: "gap-2 transition-colors duration-150", Attributes: templ.Attributes{"data-compose-autosave-condition-item": "attachment"}}) {
-									<span class={ "w-4 shrink-0 text-primary", templ.KV("opacity-0", !uiSettingCSVHas(uiSettings, "compose_autosave_conditions", "chars,attachment", "attachment")) } data-compose-autosave-condition-check="attachment">@icon.Check(icon.Props{Class: "size-4"})</span>
-									<span class="flex-1 text-left">{ i18n.T(ctx, "settings.compose.autosave.has_attachment") }</span>
+								@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-64 normal-case tracking-normal", Attributes: templ.Attributes{"data-compose-autosave-conditions-menu": ""}}) {
+									@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-xs text-muted-foreground"}) { { i18n.T(ctx, "settings.compose.autosave.when") } }
+									<div class="flex items-center gap-2 rounded-sm px-2 py-0.5 text-sm transition-colors duration-150 hover:bg-accent hover:text-accent-foreground" data-compose-autosave-condition-item="chars">
+										<span class={ "w-4 shrink-0 text-primary", templ.KV("opacity-0", !uiSettingCSVHas(uiSettings, "compose_autosave_conditions", "chars,attachment", "chars")) } data-compose-autosave-condition-check="chars">@icon.Check(icon.Props{Class: "size-4"})</span>
+										<span class="flex-1 text-left">{ i18n.T(ctx, "settings.compose.autosave.min_chars") }</span>
+										<input type="text" inputmode="numeric" pattern="[0-9]*" value={ uiSettingGet(uiSettings, "compose_autosave_min_chars", "30") } class="h-7 w-14 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/25 disabled:opacity-50" data-compose-autosave-min-chars disabled?={ uiSettingGet(uiSettings, "compose_autosave_enabled", "true") == "false" || !uiSettingCSVHas(uiSettings, "compose_autosave_conditions", "chars,attachment", "chars") }/>
+									</div>
+									@dropdownmenu.Item(dropdownmenu.ItemProps{CloseOnClick: utils.Ptr(false), Class: "gap-2 transition-colors duration-150", Attributes: templ.Attributes{"data-compose-autosave-condition-item": "attachment"}}) {
+										<span class={ "w-4 shrink-0 text-primary", templ.KV("opacity-0", !uiSettingCSVHas(uiSettings, "compose_autosave_conditions", "chars,attachment", "attachment")) } data-compose-autosave-condition-check="attachment">@icon.Check(icon.Props{Class: "size-4"})</span>
+										<span class="flex-1 text-left">{ i18n.T(ctx, "settings.compose.autosave.has_attachment") }</span>
+									}
+									@dropdownmenu.Item(dropdownmenu.ItemProps{CloseOnClick: utils.Ptr(false), Class: "gap-2 transition-colors duration-150", Attributes: templ.Attributes{"data-compose-autosave-condition-item": "to"}}) {
+										<span class={ "w-4 shrink-0 text-primary", templ.KV("opacity-0", !uiSettingCSVHas(uiSettings, "compose_autosave_conditions", "chars,attachment", "to")) } data-compose-autosave-condition-check="to">@icon.Check(icon.Props{Class: "size-4"})</span>
+										<span class="flex-1 text-left">{ i18n.T(ctx, "settings.compose.autosave.has_recipient") }</span>
+									}
 								}
-								@dropdown.Item(dropdown.ItemProps{PreventClose: true, Class: "gap-2 transition-colors duration-150", Attributes: templ.Attributes{"data-compose-autosave-condition-item": "to"}}) {
-									<span class={ "w-4 shrink-0 text-primary", templ.KV("opacity-0", !uiSettingCSVHas(uiSettings, "compose_autosave_conditions", "chars,attachment", "to")) } data-compose-autosave-condition-check="to">@icon.Check(icon.Props{Class: "size-4"})</span>
-									<span class="flex-1 text-left">{ i18n.T(ctx, "settings.compose.autosave.has_recipient") }</span>
-								}
 							}
-						}
+						</div>
 					</div>
 					<div data-compose-autosave-dependent>
 						@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
@@ -1420,7 +1421,7 @@ templ GmailReauthForm(account models.Account) {
 		<input type="hidden" name="smtp_tls_mode" value="tls"/>
 		<input type="hidden" name="auth_method" value="oauth2"/>
 		<input type="hidden" name="username" value={ account.Email }/>
-		@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "submit", "data-account-secondary-action": "reconnect"}}) {
+		@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "submit", "data-account-secondary-action": "reconnect"}}) {
 			@icon.RefreshCw(icon.Props{Class: "size-3.5"})
 			{ i18n.T(ctx, "settings.account.reconnect") }
 		}
@@ -1430,7 +1431,7 @@ templ GmailReauthForm(account models.Account) {
 templ OutlookReauthForm(account models.Account) {
 	<form method="POST" action="/api/accounts/oauth2/authorize" class="contents">
 		@outlookReauthFields(account.ID, account.Email, account.Name)
-		@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "submit", "data-account-secondary-action": "reconnect"}}) {
+		@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "submit", "data-account-secondary-action": "reconnect"}}) {
 			@icon.RefreshCw(icon.Props{Class: "size-3.5"})
 			{ i18n.T(ctx, "settings.account.reconnect") }
 		}
@@ -2564,7 +2565,7 @@ templ OrderHandle(attribute, label string) {
 // SettingsAccountMoveItem moves the account's card one place up or down.
 // The page turns it off for the first or last account.
 templ SettingsAccountMoveItem(direction string) {
-	@dropdown.Item(dropdown.ItemProps{
+	@dropdownmenu.Item(dropdownmenu.ItemProps{
 		Class: "justify-start gap-2 disabled:pointer-events-none disabled:opacity-50",
 		Attributes: templ.Attributes{
 			"type":              "button",
@@ -2582,142 +2583,142 @@ templ SettingsAccountMoveItem(direction string) {
 }
 
 templ SettingsAccountActionsMenu(account models.Account) {
-	@dropdown.Dropdown(dropdown.Props{ID: fmt.Sprintf("account-actions-menu-%s", account.ID)}) {
-		@dropdown.Trigger() {
+	<div class="contents">
+		@dropdownmenu.DropdownMenu(dropdownmenu.Props{ID: fmt.Sprintf("account-actions-menu-%s", account.ID)}) {
 			@button.Button(button.Props{
 				Variant: button.VariantOutline,
 				Size:    button.SizeIcon,
 				Class:   "account-action-btn size-[30px] text-muted-foreground hover:text-foreground shadow-none",
-				Attributes: templ.Attributes{
+				Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{
 					"aria-label": i18n.T(ctx, "settings.account.more_actions", "account", account.Name),
-				},
+				}),
 			}) {
 				@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 			}
-		}
-		@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "mobile-sheet w-48 normal-case tracking-normal", Attributes: templ.Attributes{"data-account-actions-menu": account.ID}}) {
-			@dropdown.Label(dropdown.LabelProps{Class: "text-[10px] uppercase tracking-wider text-muted-foreground"}) {
-				{ i18n.T(ctx, "settings.account.actions") }
-			}
-			if !accountHasNoMail(account) {
-				@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("test-account-%s", account.ID)}) {
-					{{ testDialogID := fmt.Sprintf("test-account-%s", account.ID) }}
-					@dropdown.Item(dropdown.ItemProps{
-						ID:    fmt.Sprintf("test-btn-%s", account.ID),
-						Class: "justify-start gap-2",
-						Attributes: templ.Attributes{
-							"type":                         "button",
-							"data-account-id":              account.ID,
-							"data-account-primary-action":  "test",
-							"data-account-test-dialog-open": "",
-							"data-account-test-dialog":      testDialogID,
-							"hx-post":                      fmt.Sprintf("/api/accounts/%s/test", account.ID),
-							"hx-swap":                      "none",
-							"data-on-htmx-before-request":         onAction("handleAccountTestStart", actionEvent),
-							"data-on-htmx-after-request":          onAction("handleAccountTestResult", actionEvent),
-						},
-					}) {
-						@icon.Wifi(icon.Props{Class: "size-3.5"})
-						{ i18n.T(ctx, "settings.account.test") }
-					}
+			@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-48 normal-case tracking-normal", Attributes: templ.Attributes{"data-account-actions-menu": account.ID}}) {
+				@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-[10px] uppercase tracking-wider text-muted-foreground"}) {
+					{ i18n.T(ctx, "settings.account.actions") }
 				}
-				@dropdown.Item(dropdown.ItemProps{
-					Class: "justify-start gap-2",
-					Attributes: templ.Attributes{
-						"type":      "button",
-						"hx-get":    fmt.Sprintf("/api/accounts/%s/identities/manage", account.ID),
-						"hx-target": "#edit-account-container",
-						"hx-swap":   "innerHTML",
-					},
-				}) {
-					@icon.AtSign(icon.Props{Class: "size-3.5"})
-					{ i18n.T(ctx, "settings.account.identities") }
-				}
-				@dropdown.Item(dropdown.ItemProps{
-					Class: "justify-start gap-2",
-					Attributes: templ.Attributes{
-						"type":      "button",
-						"hx-get":    fmt.Sprintf("/api/accounts/%s/folders/manage", account.ID),
-						"hx-target": "#edit-account-container",
-						"hx-swap":   "innerHTML",
-					},
-				}) {
-					if account.Provider == "gmail" {
-						@icon.Tags(icon.Props{Class: "size-3.5"})
-					} else {
-						@icon.Folders(icon.Props{Class: "size-3.5"})
-					}
-					{ foldersDialogName(ctx, account, len(account.Labels) > 0) }
-				}
-			}
-			if accountOpensSharedMailboxes(account) {
-				@dropdown.Item(dropdown.ItemProps{
-					Class: "justify-start gap-2",
-					Attributes: templ.Attributes{
-						"type":                        "button",
-						"hx-get":                      fmt.Sprintf("/api/accounts/%s/shared-mailboxes/manage", account.ID),
-						"hx-target":                   "#edit-account-container",
-						"hx-swap":                     "innerHTML",
-						"data-account-shared-mailboxes": account.ID,
-					},
-				}) {
-					@icon.Users(icon.Props{Class: "size-3.5"})
-					{ i18n.T(ctx, "settings.account.shared_mailboxes") }
-				}
-			}
-			if account.Provider == "imap" {
-				@dropdown.Item(dropdown.ItemProps{
-					Class: "justify-start gap-2",
-					Attributes: templ.Attributes{
-						"type":      "button",
-						"hx-get":    fmt.Sprintf("/api/accounts/%s/folder-roles/manage", account.ID),
-						"hx-target": "#edit-account-container",
-						"hx-swap":   "innerHTML",
-					},
-				}) {
-					@icon.FolderCog(icon.Props{Class: "size-3.5"})
-					{ i18n.T(ctx, "settings.account.folder_roles") }
-					@FolderRolesMenuAlert(account, false)
-				}
-			}
-			if account.Provider == "gmail" {
-				@GmailReauthForm(account)
-				if account.EmailSyncEnabled {
-					@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("repair-account-%s", account.ID)}) {
-						@dropdown.Item(dropdown.ItemProps{
+				if !accountHasNoMail(account) {
+					@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("test-account-%s", account.ID)}) {
+						{{ testDialogID := fmt.Sprintf("test-account-%s", account.ID) }}
+						@dropdownmenu.Item(dropdownmenu.ItemProps{
+							ID:    fmt.Sprintf("test-btn-%s", account.ID),
 							Class: "justify-start gap-2",
 							Attributes: templ.Attributes{
-								"type":                          "button",
-								"data-account-secondary-action": "repair",
-								"data-mail-account-sync-button": account.ID,
+								"type":                         "button",
+								"data-account-id":              account.ID,
+								"data-account-primary-action":  "test",
+								"data-account-test-dialog-open": "",
+								"data-account-test-dialog":      testDialogID,
+								"hx-post":                      fmt.Sprintf("/api/accounts/%s/test", account.ID),
+								"hx-swap":                      "none",
+								"data-on-htmx-before-request":         onAction("handleAccountTestStart", actionEvent),
+								"data-on-htmx-after-request":          onAction("handleAccountTestResult", actionEvent),
 							},
 						}) {
-							@icon.Wrench(icon.Props{Class: "size-3.5"})
-							{ i18n.T(ctx, "settings.account.repair") }
+							@icon.Wifi(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "settings.account.test") }
 						}
 					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{
+						Class: "justify-start gap-2",
+						Attributes: templ.Attributes{
+							"type":      "button",
+							"hx-get":    fmt.Sprintf("/api/accounts/%s/identities/manage", account.ID),
+							"hx-target": "#edit-account-container",
+							"hx-swap":   "innerHTML",
+						},
+					}) {
+						@icon.AtSign(icon.Props{Class: "size-3.5"})
+						{ i18n.T(ctx, "settings.account.identities") }
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{
+						Class: "justify-start gap-2",
+						Attributes: templ.Attributes{
+							"type":      "button",
+							"hx-get":    fmt.Sprintf("/api/accounts/%s/folders/manage", account.ID),
+							"hx-target": "#edit-account-container",
+							"hx-swap":   "innerHTML",
+						},
+					}) {
+						if account.Provider == "gmail" {
+							@icon.Tags(icon.Props{Class: "size-3.5"})
+						} else {
+							@icon.Folders(icon.Props{Class: "size-3.5"})
+						}
+						{ foldersDialogName(ctx, account, len(account.Labels) > 0) }
+					}
 				}
-			} else if account.Provider == "outlook" {
-				@OutlookReauthForm(account)
-			}
-			@dropdown.Separator()
-			@SettingsAccountMoveItem("up")
-			@SettingsAccountMoveItem("down")
-			@dropdown.Separator()
-			@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-account-%s", account.ID)}) {
-				@dropdown.Item(dropdown.ItemProps{
-					Class: "justify-start gap-2 text-destructive hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive",
-					Attributes: templ.Attributes{
-						"type":                          "button",
-						"data-account-secondary-action": "delete",
-					},
-				}) {
-					@icon.Trash2(icon.Props{Class: "size-3.5"})
-					{ i18n.T(ctx, "settings.account.delete") }
+				if accountOpensSharedMailboxes(account) {
+					@dropdownmenu.Item(dropdownmenu.ItemProps{
+						Class: "justify-start gap-2",
+						Attributes: templ.Attributes{
+							"type":                        "button",
+							"hx-get":                      fmt.Sprintf("/api/accounts/%s/shared-mailboxes/manage", account.ID),
+							"hx-target":                   "#edit-account-container",
+							"hx-swap":                     "innerHTML",
+							"data-account-shared-mailboxes": account.ID,
+						},
+					}) {
+						@icon.Users(icon.Props{Class: "size-3.5"})
+						{ i18n.T(ctx, "settings.account.shared_mailboxes") }
+					}
+				}
+				if account.Provider == "imap" {
+					@dropdownmenu.Item(dropdownmenu.ItemProps{
+						Class: "justify-start gap-2",
+						Attributes: templ.Attributes{
+							"type":      "button",
+							"hx-get":    fmt.Sprintf("/api/accounts/%s/folder-roles/manage", account.ID),
+							"hx-target": "#edit-account-container",
+							"hx-swap":   "innerHTML",
+						},
+					}) {
+						@icon.FolderCog(icon.Props{Class: "size-3.5"})
+						{ i18n.T(ctx, "settings.account.folder_roles") }
+						@FolderRolesMenuAlert(account, false)
+					}
+				}
+				if account.Provider == "gmail" {
+					@GmailReauthForm(account)
+					if account.EmailSyncEnabled {
+						@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("repair-account-%s", account.ID)}) {
+							@dropdownmenu.Item(dropdownmenu.ItemProps{
+								Class: "justify-start gap-2",
+								Attributes: templ.Attributes{
+									"type":                          "button",
+									"data-account-secondary-action": "repair",
+									"data-mail-account-sync-button": account.ID,
+								},
+							}) {
+								@icon.Wrench(icon.Props{Class: "size-3.5"})
+								{ i18n.T(ctx, "settings.account.repair") }
+							}
+						}
+					}
+				} else if account.Provider == "outlook" {
+					@OutlookReauthForm(account)
+				}
+				@dropdownmenu.Separator()
+				@SettingsAccountMoveItem("up")
+				@SettingsAccountMoveItem("down")
+				@dropdownmenu.Separator()
+				@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-account-%s", account.ID)}) {
+					@dropdownmenu.Item(dropdownmenu.ItemProps{
+						Class: "justify-start gap-2 text-destructive hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive",
+						Attributes: templ.Attributes{
+							"type":                          "button",
+							"data-account-secondary-action": "delete",
+						},
+					}) {
+						@icon.Trash2(icon.Props{Class: "size-3.5"})
+						{ i18n.T(ctx, "settings.account.delete") }
+					}
 				}
 			}
 		}
-	}
+	</div>
 }
 	templ AccountServiceIndicator(account models.Account, service string, label string, description string, enabled bool) {
 		<div
@@ -2998,40 +2999,40 @@ templ ThemeColorsEditButton(style string) {
 // full says there are as many themes as Gofer keeps.
 templ customThemeEditMenu(id string, full bool) {
 	<span class="hidden group-has-[:checked]/theme:inline-flex">
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
-				<button type="button" class="inline-flex size-7 items-center justify-center rounded-md border border-border bg-background/90 text-muted-foreground shadow-sm transition-colors hover:bg-accent hover:text-foreground" aria-label={ i18n.T(ctx, "settings.theme.edit_custom") }>
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				<button { dropdownmenu.Trigger(ctx)... } class="inline-flex size-7 items-center justify-center rounded-md border border-border bg-background/90 text-muted-foreground shadow-sm transition-colors hover:bg-accent hover:text-foreground" aria-label={ i18n.T(ctx, "settings.theme.edit_custom") }>
 					@icon.Pencil(icon.Props{Class: "size-3.5"})
 				</button>
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Class: "w-60"}) {
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "items-start justify-start gap-2.5", Attributes: templ.Attributes{"data-custom-theme-edit": id}}) {
+						@icon.WandSparkles(icon.Props{Class: "mt-0.5 size-4 shrink-0"})
+						<span class="flex flex-col gap-0.5 text-left">
+							<span>{ i18n.T(ctx, "settings.theme.builder") }</span>
+							<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.theme.builder_hint") }</span>
+						</span>
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "items-start justify-start gap-2.5", Attributes: templ.Attributes{"data-theme-colors-edit": "custom"}}) {
+						@icon.Palette(icon.Props{Class: "mt-0.5 size-4 shrink-0"})
+						<span class="flex flex-col gap-0.5 text-left">
+							<span>{ i18n.T(ctx, "settings.theme.edit_each") }</span>
+							<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.theme.edit_each_hint") }</span>
+						</span>
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "items-start justify-start gap-2.5", Disabled: full, Attributes: templ.Attributes{"data-custom-theme-duplicate": id}}) {
+						@icon.Copy(icon.Props{Class: "mt-0.5 size-4 shrink-0"})
+						<span class="flex flex-col gap-0.5 text-left">
+							<span>{ i18n.T(ctx, "settings.theme.duplicate") }</span>
+							if full {
+								<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.theme.duplicate_full") }</span>
+							} else {
+								<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.theme.duplicate_hint") }</span>
+							}
+						</span>
+					}
+				}
 			}
-			@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomStart, Class: "w-60"}) {
-				@dropdown.Item(dropdown.ItemProps{Class: "items-start justify-start gap-2.5", Attributes: templ.Attributes{"data-custom-theme-edit": id}}) {
-					@icon.WandSparkles(icon.Props{Class: "mt-0.5 size-4 shrink-0"})
-					<span class="flex flex-col gap-0.5 text-left">
-						<span>{ i18n.T(ctx, "settings.theme.builder") }</span>
-						<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.theme.builder_hint") }</span>
-					</span>
-				}
-				@dropdown.Item(dropdown.ItemProps{Class: "items-start justify-start gap-2.5", Attributes: templ.Attributes{"data-theme-colors-edit": "custom"}}) {
-					@icon.Palette(icon.Props{Class: "mt-0.5 size-4 shrink-0"})
-					<span class="flex flex-col gap-0.5 text-left">
-						<span>{ i18n.T(ctx, "settings.theme.edit_each") }</span>
-						<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.theme.edit_each_hint") }</span>
-					</span>
-				}
-				@dropdown.Item(dropdown.ItemProps{Class: "items-start justify-start gap-2.5", Disabled: full, Attributes: templ.Attributes{"data-custom-theme-duplicate": id}}) {
-					@icon.Copy(icon.Props{Class: "mt-0.5 size-4 shrink-0"})
-					<span class="flex flex-col gap-0.5 text-left">
-						<span>{ i18n.T(ctx, "settings.theme.duplicate") }</span>
-						if full {
-							<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.theme.duplicate_full") }</span>
-						} else {
-							<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.theme.duplicate_hint") }</span>
-						}
-					</span>
-				}
-			}
-		}
+		</div>
 	</span>
 }
 

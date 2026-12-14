@@ -114,11 +114,11 @@
     var within = before && !!(window.mailFiltersActive && window.mailFiltersActive())
     // The scope menu stays open while choosing, so it opens again over the
     // new list, which replaces it.
-    var menuOpen = !!document.querySelector("#mail-search-scope-menu [data-tui-popover-content]:popover-open")
+    var menuOpen = !!(window.templ && window.templ.dropdownmenu && window.templ.dropdownmenu.isOpen("mail-search-scope-menu"))
     if (selected ? enter(controller, url, { move: within }) : leave(controller, url, { move: within })) return Promise.resolve()
     history.pushState({ folder: selected ? "search" : origin, email: null }, "", url)
     return replaceList(controller, request, { move: within }).then(function () {
-      if (menuOpen && window.tui && window.tui.popover) window.tui.popover.open("mail-search-scope-menu")
+      if (menuOpen && window.templ.dropdownmenu) window.templ.dropdownmenu.open("mail-search-scope-menu")
     }).catch(function () {
       controller.cancelTransitionClear()
       if (window.location.pathname + window.location.search === url) history.replaceState(previousState, "", previous)

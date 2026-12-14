@@ -9,7 +9,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
@@ -117,15 +117,15 @@ templ SettingsAddAccountButton(adding AccountAdding) {
 		case !adding.AllowsMail():
 			// Only accounts with calendars or contacts are allowed, so the
 			// button opens their menu.
-			@dropdown.Dropdown() {
-				@dropdown.Trigger() {
-					@button.Button(button.Props{Size: button.SizeSm, Class: "btn-skeuo shrink-0"}) {
+			<div class="contents">
+				@dropdownmenu.DropdownMenu() {
+					@button.Button(button.Props{Attributes: dropdownmenu.Trigger(ctx), Size: button.SizeSm, Class: "btn-skeuo shrink-0"}) {
 						@icon.Plus(icon.Props{Class: "size-4"})
 						{ i18n.T(ctx, "dav.add_account") }
 					}
+					@settingsAddDAVAccountItems()
 				}
-				@settingsAddDAVAccountItems()
-			}
+			</div>
 		default:
 			<div class="inline-flex shrink-0 items-stretch rounded-md shadow-sm">
 				@dialog.Trigger(dialog.TriggerProps{For: "choose-account-type-dialog"}) {
@@ -138,14 +138,14 @@ templ SettingsAddAccountButton(adding AccountAdding) {
 					}
 				}
 				if adding.Allows(providers.ProviderDAV) {
-					@dropdown.Dropdown() {
-						@dropdown.Trigger() {
-							<button type="button" class="btn-skeuo inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-l-none rounded-r-md border-l border-primary-foreground/25 text-primary-foreground" aria-label={ i18n.T(ctx, "dav.more_ways") }>
+					<div class="contents">
+						@dropdownmenu.DropdownMenu() {
+							<button { dropdownmenu.Trigger(ctx)... } class="btn-skeuo inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-l-none rounded-r-md border-l border-primary-foreground/25 text-primary-foreground" aria-label={ i18n.T(ctx, "dav.more_ways") }>
 								@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 							</button>
+							@settingsAddDAVAccountItems()
 						}
-						@settingsAddDAVAccountItems()
-					}
+					</div>
 				}
 			</div>
 	}
@@ -163,12 +163,12 @@ func settingsAddAccountClass(split bool) string {
 // settingsAddDAVAccountItems add an account with only calendars, or only
 // contacts.
 templ settingsAddDAVAccountItems() {
-	@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "w-48 normal-case tracking-normal"}) {
-		@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-on-click": onAction("openDAVAccountDialog", davServiceCalendar)}}) {
+	@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "w-48 normal-case tracking-normal"}) {
+		@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-on-click": onAction("openDAVAccountDialog", davServiceCalendar)}}) {
 			@icon.CalendarDays(icon.Props{Class: "size-4 text-muted-foreground"})
 			{ i18n.T(ctx, "dav.calendar_only") }
 		}
-		@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-on-click": onAction("openDAVAccountDialog", davServiceContacts)}}) {
+		@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-on-click": onAction("openDAVAccountDialog", davServiceContacts)}}) {
 			@icon.BookUser(icon.Props{Class: "size-4 text-muted-foreground"})
 			{ i18n.T(ctx, "dav.contacts_only") }
 		}

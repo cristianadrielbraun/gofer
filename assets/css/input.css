@@ -123,7 +123,7 @@
   }
   /* Controls: buttons and labels, except in the sidebar and the lists,
      whose rows are made of them; menus, options and tabs anywhere. */
-  html:not([data-theme="express"]) :is(:is(button, [role="button"], label, .btn-skeuo):not([data-calendar-event-trigger], :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, [data-calendar-event-trigger]) *), [data-tui-dropdown-item], .select-item, [data-slot="tabs-trigger"]) {
+  html:not([data-theme="express"]) :is(:is(button, [role="button"], label, .btn-skeuo):not([data-calendar-event-trigger], :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, [data-calendar-event-trigger]) *), [data-slot="dropdown-menu-item"], .select-item, [data-slot="tabs-trigger"]) {
     --weight-shift: var(--weight-controls, 0);
   }
   /* What people write keeps its weight: compose shows it as it will be
@@ -132,7 +132,7 @@
   :is([data-compose-pane], .calendar-rich-description) {
     --weight-shift: 0;
   }
-  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-content, [style*="--font-serif"], .compose-titlebar-text, .compose-subject-input, button, [role="button"], label, .btn-skeuo, [data-tui-dropdown-item], .select-item, [data-slot="tabs-trigger"], [data-compose-pane], .calendar-rich-description) {
+  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-content, [style*="--font-serif"], .compose-titlebar-text, .compose-subject-input, button, [role="button"], label, .btn-skeuo, [data-slot="dropdown-menu-item"], .select-item, [data-slot="tabs-trigger"], [data-compose-pane], .calendar-rich-description) {
     --font-weight-light: calc(300 + var(--weight-shift, 0));
     --font-weight-normal: calc(400 + var(--weight-shift, 0));
     --font-weight-medium: calc(500 + var(--weight-shift, 0));
@@ -1052,7 +1052,7 @@
 /* The squares of the table and color grids sit in rows, without the gap
    menus put between items (that rule is in the menus' section, so this one
    needs to be the stronger). */
-[data-tui-popover-content] :is([data-compose-table-grid], [data-compose-color-grid]) [data-tui-dropdown-item]:not(:first-child) {
+:is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) :is([data-compose-table-grid], [data-compose-color-grid]) [data-slot="dropdown-menu-item"]:not(:first-child) {
   margin-top: 0;
 }
 
@@ -1911,7 +1911,7 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
    Classic's and Minimal's accent is almost the menu background (about 1.1:1).
    Express keeps its own blue accent, which already shows, and a Custom theme
    its accent made from the secondary color. */
-:root:not([data-theme="express"], [data-theme="custom"]) :is([data-tui-popover-content], [data-slot="popover-content"]) {
+:root:not([data-theme="express"], [data-theme="custom"]) :is([data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) {
   --accent: color-mix(in oklab, var(--popover-foreground) 14%, var(--popover));
 }
 
@@ -1928,14 +1928,14 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
 
 /* A small gap between menu items, so a hovered item's highlight never touches
    the selected item's. */
-[data-tui-popover-content] :is(.select-item, [data-tui-dropdown-item], [data-tui-dropdown-submenu-trigger]):not(:first-child),
-[data-slot="popover-content"] :is(.select-item, [data-tui-dropdown-item], [data-tui-dropdown-submenu-trigger]):not(:first-child) {
+[data-tui-popover-content] :is(.select-item, [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"]):not(:first-child),
+:is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) :is(.select-item, [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"]):not(:first-child) {
   margin-top: 0.25rem;
 }
 
 /* The list's message menu hides its reply items for some messages; the item
    after them is then the first one shown. */
-#mail-context-menu [data-mail-context-group][hidden] + [data-tui-dropdown-item] {
+#mail-context-menu [data-mail-context-group][hidden] + [data-slot="dropdown-menu-item"] {
   margin-top: 0;
 }
 
@@ -2425,8 +2425,8 @@ html #mail-list .thread-sub-item > .mail-row-check ~ a {
 
 /* The select-all checkbox and its menu arrow read as one control: hovering the
    arrow, or its menu being open, highlights both. */
-.mail-select-all:has([data-tui-popover-trigger] button:hover),
-.mail-select-all:has([data-tui-popover-trigger][data-tui-popover-open="true"]) {
+.mail-select-all:has(button[aria-haspopup="menu"]:hover),
+.mail-select-all:has(button[aria-haspopup="menu"][data-popup-open]) {
   background: var(--color-accent);
 }
 
@@ -5742,7 +5742,7 @@ body:has(> #app-shell) {
     }
   }
 
-  .mobile-sheet [data-tui-dropdown-item],
+  .mobile-sheet [data-slot="dropdown-menu-item"],
   .mobile-sheet .select-item {
     min-height: 2.75rem;
     white-space: nowrap;
@@ -5752,12 +5752,12 @@ body:has(> #app-shell) {
     display: none;
   }
 
-  /* The same for a v2 popover, whose popup sits in a positioner the top layer
-     shows: the positioner spans the bottom edge, and the popup slides up in
+  /* The same for a v2 popover or menu, whose popup sits in a positioner the
+     top layer shows: the positioner spans the bottom edge, and the popup slides up in
      it and dims the page, as the sheet above does. The popup's transitions
      are what its close waits for; v2 marks the popup data-starting-style on
      the frame it opens. */
-  [data-popover-positioner]:popover-open:has(> .mobile-sheet) {
+  :is([data-popover-positioner], [data-dropdown-menu-positioner]):popover-open:has(> .mobile-sheet) {
     top: auto !important;
     bottom: 0 !important;
     left: 0 !important;
@@ -5765,7 +5765,7 @@ body:has(> #app-shell) {
     transform: none !important;
   }
 
-  [data-popover-positioner] > .mobile-sheet {
+  :is([data-popover-positioner], [data-dropdown-menu-positioner]) > .mobile-sheet {
     width: 100%;
     max-width: none;
     max-height: 75dvh;
@@ -5778,7 +5778,7 @@ body:has(> #app-shell) {
     transition: transform 0.15s ease-in, box-shadow 0.15s ease-in;
   }
 
-  [data-popover-positioner][data-open] > .mobile-sheet:not([data-starting-style]) {
+  :is([data-popover-positioner], [data-dropdown-menu-positioner])[data-open] > .mobile-sheet:not([data-starting-style]) {
     transform: none;
     box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.35);
     transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.24s ease-out;
@@ -5959,7 +5959,7 @@ body:has(> #app-shell) {
   }
 
   .mobile-sheet.mail-filters-sheet:popover-open,
-  [data-popover-positioner] > .mobile-sheet.mail-filters-sheet {
+  :is([data-popover-positioner], [data-dropdown-menu-positioner]) > .mobile-sheet.mail-filters-sheet {
     max-height: 90dvh;
     padding: 0 0 env(safe-area-inset-bottom);
   }
@@ -6036,7 +6036,7 @@ body:has(> #app-shell) {
     height: 1.25rem;
   }
 
-  #mail-list[data-mail-selecting] .mail-select-all [data-tui-popover-trigger] > button {
+  #mail-list[data-mail-selecting] .mail-select-all button[aria-haspopup="menu"] {
     width: 1.5rem;
   }
 
@@ -7391,7 +7391,7 @@ body:has(> #app-shell) {
     display: none;
   }
 
-  .compose-dialog-content [data-compose-toolbar] button:not([data-tui-dropdown-item]) {
+  .compose-dialog-content [data-compose-toolbar] button:not([data-slot="dropdown-menu-item"]) {
     width: 2.75rem;
     height: 2.75rem;
     flex: none;
@@ -7403,7 +7403,7 @@ body:has(> #app-shell) {
     padding-inline: 0.75rem;
   }
 
-  .compose-dialog-content [data-compose-toolbar] button:not([data-tui-dropdown-item]) svg {
+  .compose-dialog-content [data-compose-toolbar] button:not([data-slot="dropdown-menu-item"]) svg {
     width: 1.25rem;
     height: 1.25rem;
   }

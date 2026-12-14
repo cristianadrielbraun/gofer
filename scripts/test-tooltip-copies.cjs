@@ -58,16 +58,20 @@ assert.notEqual(self.children[0].id, 'tip-from-server')
 
 // The menu guard: a tooltip asked to open over its open menu is refused.
 let listener
-const menu = {open: false, matches: (selector) => selector === ':popover-open' && menu.open}
-const root = {querySelector: (selector) => (selector === ':scope > [data-tui-popover-content]' ? menu : null)}
-const button = {closest: (selector) => (selector === '[data-tui-popover-trigger]' ? {} : selector === '[data-tui-popover-root]' ? root : null)}
+// The button is the tooltip's trigger and the menu's: it names the menu's
+// popup in data-templ-controls.
+const menu = {open: false, matches: (selector) => selector === '[data-slot="dropdown-menu-content"]'}
+const button = {getAttribute: (name) => (name === 'data-templ-controls' ? 'menu-popup' : null)}
 const guard = {
   CSS: context.CSS,
   document: {
     addEventListener(name, fn) { assert.equal(name, 'tooltip-open-change'); listener = fn },
     querySelector: (selector) => (selector === '[data-templ-tooltip-trigger="menu-tip"]' ? button : null),
+    getElementById: (id) => (id === 'menu-popup' ? menu : null),
   },
 }
+guard.window = {templ: {dropdownmenu: {isOpen: (target) => target === menu && menu.open}}}
+vm.runInNewContext(slice('// menuPopupFor returns the v2 menu', '\n}\n'), guard)
 vm.runInNewContext(slice("// A menu button's tooltip (compose.templ composeMenuTooltip)", '\n})\n'), guard)
 const ask = (open) => {
   let refused = false

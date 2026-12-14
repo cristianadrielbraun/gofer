@@ -7,7 +7,8 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/progress"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
@@ -256,25 +257,25 @@ templ adminUsersBulkBar(data AdminUsersData) {
 		}
 		<button type="button" class="text-sm text-muted-foreground hover:text-foreground hover:underline" data-admin-users-bulk-clear>{ i18n.T(ctx, "admin.users.bulk.clear") }</button>
 		<div class="ml-auto">
-			@dropdown.Dropdown() {
-				@dropdown.Trigger() {
-					@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{"data-admin-users-bulk-menu": ""}}) {
+			<div class="contents">
+				@dropdownmenu.DropdownMenu() {
+					@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"data-admin-users-bulk-menu": ""})}) {
 						{ i18n.T(ctx, "admin.users.bulk.change") }
 						@icon.ChevronDown(icon.Props{Class: "size-4"})
 					}
-				}
-				@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "w-max min-w-48 whitespace-nowrap"}) {
-					for _, action := range data.BulkActions {
-						{{ actionIcon := adminUsersBulkActionIcon(action) }}
-						@dropdown.Item(dropdown.ItemProps{Class: adminUserMenuItemClass(false), Attributes: adminUsersBulkActionAttributes(action)}) {
-							<span class="inline-flex text-muted-foreground" aria-hidden="true">
-								@actionIcon(icon.Props{Class: "size-4"})
-							</span>
-							{ i18n.T(ctx, "admin.users.bulk.action."+action) }
+					@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "w-max min-w-48 whitespace-nowrap"}) {
+						for _, action := range data.BulkActions {
+							{{ actionIcon := adminUsersBulkActionIcon(action) }}
+							@dropdownmenu.Item(dropdownmenu.ItemProps{Class: adminUserMenuItemClass(false), Attributes: adminUsersBulkActionAttributes(action)}) {
+								<span class="inline-flex text-muted-foreground" aria-hidden="true">
+									@actionIcon(icon.Props{Class: "size-4"})
+								</span>
+								{ i18n.T(ctx, "admin.users.bulk.action."+action) }
+							}
 						}
 					}
 				}
-			}
+			</div>
 		</div>
 		<input type="hidden" name="list" value={ data.Query.Path(max(data.Query.Page, 1)) }/>
 		// Everyone the list matches: sent only once they're selected.

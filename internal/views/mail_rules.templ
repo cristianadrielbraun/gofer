@@ -16,7 +16,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/progress"
@@ -259,103 +260,103 @@ templ mailRulesList(data models.MailRulesData) {
 // choosing. Accounts show only with more than one to choose from.
 templ mailRulesFiltersMenu(data models.MailRulesData) {
 	{{ active := mailRulesActiveFilterCount(ctx, data) }}
-	@dropdown.Dropdown(dropdown.Props{ID: "mail-rules-filters-menu"}) {
-		@dropdown.Trigger() {
-			@button.Button(button.Props{Variant: button.VariantOutline, Class: mailListFilterButtonClass, Attributes: templ.Attributes{"data-mail-rules-filters-trigger": "", "data-active": fmt.Sprintf("%t", active > 0), "aria-label": i18n.T(ctx, "rules.filters.label")}}) {
+	<div class="contents">
+		@dropdownmenu.DropdownMenu(dropdownmenu.Props{ID: "mail-rules-filters-menu"}) {
+			@button.Button(button.Props{Variant: button.VariantOutline, Class: mailListFilterButtonClass, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"data-mail-rules-filters-trigger": "", "data-active": fmt.Sprintf("%t", active > 0), "aria-label": i18n.T(ctx, "rules.filters.label")})}) {
 				<span class="mail-list-filter-label">{ i18n.T(ctx, "mail.filters.title") }</span>
 				@icon.SlidersHorizontal(icon.Props{Class: "size-3.5"})
 				// Kept, hidden, with no filter on, for settings.js to count them.
 				<span class="min-w-4 rounded-md bg-primary px-1 text-center text-[10px] leading-4 text-primary-foreground" hidden?={ active == 0 } data-mail-rules-filter-count>{ strconv.Itoa(active) }</span>
 			}
-		}
-		@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "mobile-sheet w-[22rem] max-w-[calc(100vw-2rem)] max-h-none normal-case tracking-normal p-3"}) {
-			<div class="relative space-y-3" data-mail-rules-filter-form>
-				// Always there, as in the contacts list's menu, so the fields don't
-				// move as filters come and go; with none on, there's nothing to
-				// clear. It sits in the corner, on the first field's label line,
-				// rather than on a line of its own.
-				<button type="button" class="absolute right-0 top-0 text-[11px] font-medium text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-40" disabled?={ active == 0 } data-mail-rules-filters-clear>{ i18n.T(ctx, "common.clear") }</button>
-				<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-					<span>{ i18n.T(ctx, "rules.categories") }</span>
-					if len(data.Tags) == 0 {
-						<p class="text-xs font-normal">{ i18n.T(ctx, "rules.filters.no_categories") }</p>
-					} else {
-						@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "filter_tag", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "rules.filters.selected_count"), Attributes: templ.Attributes{"data-mail-rules-filter-tags": ""}}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "rules.filters.any_category"), Multiple: true, Class: "text-left"})
-							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: len(data.Tags) < 8, DisableExclusive: true, Class: "mobile-sheet"}) {
-								for _, tag := range data.Tags {
-									@selectbox.Item(selectbox.ItemProps{Value: tag, Selected: slices.Contains(data.TagFilter, tag)}) {
-										{ tag }
-									}
-								}
-							}
-						}
-					}
-				</div>
-				if accounts := mailRulesFilterAccounts(data.Accounts); len(accounts) > 1 {
+			@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-[22rem] max-w-[calc(100vw-2rem)] max-h-none normal-case tracking-normal p-3"}) {
+				<div class="relative space-y-3" data-mail-rules-filter-form>
+					// Always there, as in the contacts list's menu, so the fields don't
+					// move as filters come and go; with none on, there's nothing to
+					// clear. It sits in the corner, on the first field's label line,
+					// rather than on a line of its own.
+					<button type="button" class="absolute right-0 top-0 text-[11px] font-medium text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-40" disabled?={ active == 0 } data-mail-rules-filters-clear>{ i18n.T(ctx, "common.clear") }</button>
 					<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-						<span>{ i18n.T(ctx, "rules.filters.accounts") }</span>
-						@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "filter_account", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "rules.filters.selected_count"), Attributes: templ.Attributes{"data-mail-rules-filter-accounts": ""}}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "rules.filters.any_account"), Multiple: true, Class: "text-left"})
-							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: len(accounts) < 8, DisableExclusive: true, Class: "mobile-sheet"}) {
-								for _, account := range accounts {
-									@selectbox.Item(selectbox.ItemProps{Value: account.ID, Selected: slices.Contains(data.AccountFilter, account.ID)}) {
-										// The account's marker, as the Signatures dialog's list
-										// shows it; the field's pills take only the name.
-										<span class="inline-flex min-w-0 items-center gap-2">
-											<span class="account-color-marker size-3 shrink-0" style={ accountColorStyle(account.Color) } data-account-marker={ account.ID }></span>
-											<span class="min-w-0 truncate">{ mailRuleAccountTitle(account) }</span>
-										</span>
+						<span>{ i18n.T(ctx, "rules.categories") }</span>
+						if len(data.Tags) == 0 {
+							<p class="text-xs font-normal">{ i18n.T(ctx, "rules.filters.no_categories") }</p>
+						} else {
+							@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
+								@selectbox.Trigger(selectbox.TriggerProps{Name: "filter_tag", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "rules.filters.selected_count"), Attributes: templ.Attributes{"data-mail-rules-filter-tags": ""}}) {
+									@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "rules.filters.any_category"), Multiple: true, Class: "text-left"})
+								}
+								@selectbox.Content(selectbox.ContentProps{NoSearch: len(data.Tags) < 8, DisableExclusive: true, Class: "mobile-sheet"}) {
+									for _, tag := range data.Tags {
+										@selectbox.Item(selectbox.ItemProps{Value: tag, Selected: slices.Contains(data.TagFilter, tag)}) {
+											{ tag }
+										}
 									}
 								}
 							}
 						}
 					</div>
-				}
-				<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-					<span>{ i18n.T(ctx, "rules.filters.actions") }</span>
-					@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "filter_action", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "rules.filters.selected_count"), Attributes: templ.Attributes{"data-mail-rules-filter-actions": ""}}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "rules.filters.any_action"), Multiple: true, Class: "text-left"})
-						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true, Class: "mobile-sheet"}) {
-							for _, kind := range mailRuleActionKinds {
-								@selectbox.Item(selectbox.ItemProps{Value: kind, Selected: slices.Contains(data.ActionFilter, kind)}) {
-									{ mailRuleActionLabel(ctx, kind) }
+					if accounts := mailRulesFilterAccounts(data.Accounts); len(accounts) > 1 {
+						<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
+							<span>{ i18n.T(ctx, "rules.filters.accounts") }</span>
+							@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
+								@selectbox.Trigger(selectbox.TriggerProps{Name: "filter_account", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "rules.filters.selected_count"), Attributes: templ.Attributes{"data-mail-rules-filter-accounts": ""}}) {
+									@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "rules.filters.any_account"), Multiple: true, Class: "text-left"})
+								}
+								@selectbox.Content(selectbox.ContentProps{NoSearch: len(accounts) < 8, DisableExclusive: true, Class: "mobile-sheet"}) {
+									for _, account := range accounts {
+										@selectbox.Item(selectbox.ItemProps{Value: account.ID, Selected: slices.Contains(data.AccountFilter, account.ID)}) {
+											// The account's marker, as the Signatures dialog's list
+											// shows it; the field's pills take only the name.
+											<span class="inline-flex min-w-0 items-center gap-2">
+												<span class="account-color-marker size-3 shrink-0" style={ accountColorStyle(account.Color) } data-account-marker={ account.ID }></span>
+												<span class="min-w-0 truncate">{ mailRuleAccountTitle(account) }</span>
+											</span>
+										}
+									}
+								}
+							}
+						</div>
+					}
+					<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
+						<span>{ i18n.T(ctx, "rules.filters.actions") }</span>
+						@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
+							@selectbox.Trigger(selectbox.TriggerProps{Name: "filter_action", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "rules.filters.selected_count"), Attributes: templ.Attributes{"data-mail-rules-filter-actions": ""}}) {
+								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "rules.filters.any_action"), Multiple: true, Class: "text-left"})
+							}
+							@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true, Class: "mobile-sheet"}) {
+								for _, kind := range mailRuleActionKinds {
+									@selectbox.Item(selectbox.ItemProps{Value: kind, Selected: slices.Contains(data.ActionFilter, kind)}) {
+										{ mailRuleActionLabel(ctx, kind) }
+									}
 								}
 							}
 						}
-					}
-				</div>
-				<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-					<span>{ i18n.T(ctx, "rules.filters.status") }</span>
-					@selectbox.SelectBox() {
-						// Stays open on a pick, as the other lists do, and keeps one
-						// choice: picking the one chosen again leaves it chosen.
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "filter_status", Class: "h-8 bg-background text-xs", DisableClear: true, Required: true, KeepOpen: true, Attributes: templ.Attributes{"data-mail-rules-filter-status": ""}}) {
-							@selectbox.Value(selectbox.ValueProps{Class: "text-left"})
+					</div>
+					<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
+						<span>{ i18n.T(ctx, "rules.filters.status") }</span>
+						@selectbox.SelectBox() {
+							// Stays open on a pick, as the other lists do, and keeps one
+							// choice: picking the one chosen again leaves it chosen.
+							@selectbox.Trigger(selectbox.TriggerProps{Name: "filter_status", Class: "h-8 bg-background text-xs", DisableClear: true, Required: true, KeepOpen: true, Attributes: templ.Attributes{"data-mail-rules-filter-status": ""}}) {
+								@selectbox.Value(selectbox.ValueProps{Class: "text-left"})
+							}
+							// Not exclusive: opening it would close the Filters menu it is in.
+							@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true, Class: "mobile-sheet"}) {
+								@selectbox.Item(selectbox.ItemProps{Value: "any", Selected: data.StatusFilter == ""}) {
+									{ i18n.T(ctx, "rules.filters.status_any") }
+								}
+								@selectbox.Item(selectbox.ItemProps{Value: "on", Selected: data.StatusFilter == "on"}) {
+									{ i18n.T(ctx, "rules.filters.status_on") }
+								}
+								@selectbox.Item(selectbox.ItemProps{Value: "off", Selected: data.StatusFilter == "off"}) {
+									{ i18n.T(ctx, "rules.filters.status_off") }
+								}
+							}
 						}
-						// Not exclusive: opening it would close the Filters menu it is in.
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true, Class: "mobile-sheet"}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "any", Selected: data.StatusFilter == ""}) {
-								{ i18n.T(ctx, "rules.filters.status_any") }
-							}
-							@selectbox.Item(selectbox.ItemProps{Value: "on", Selected: data.StatusFilter == "on"}) {
-								{ i18n.T(ctx, "rules.filters.status_on") }
-							}
-							@selectbox.Item(selectbox.ItemProps{Value: "off", Selected: data.StatusFilter == "off"}) {
-								{ i18n.T(ctx, "rules.filters.status_off") }
-							}
-						}
-					}
+					</div>
 				</div>
-			</div>
+			}
 		}
-	}
+	</div>
 }
 
 // mailRulesActiveFilters are the list's filters that are on, as pills under
@@ -410,57 +411,57 @@ templ mailRulesSelection() {
 		</label>
 		<div class="ml-auto flex items-center gap-4">
 			<button type="button" class="text-sm text-muted-foreground hover:text-foreground hover:underline" data-mail-rules-selection-clear>{ i18n.T(ctx, "rules.bulk.clear") }</button>
-			@dropdown.Dropdown() {
-				@dropdown.Trigger() {
-					@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm}) {
+			<div class="contents">
+				@dropdownmenu.DropdownMenu() {
+					@button.Button(button.Props{Attributes: dropdownmenu.Trigger(ctx), Variant: button.VariantOutline, Size: button.SizeSm}) {
 						{ i18n.T(ctx, "rules.bulk.change") }
 						@icon.ChevronDown(icon.Props{Class: "size-4"})
 					}
+					@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-48 normal-case tracking-normal"}) {
+						@mailRulesSelectionItem("on", false) {
+							@icon.ToggleRight(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "rules.bulk.turn_on") }
+						}
+						@mailRulesSelectionItem("off", false) {
+							@icon.ToggleLeft(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "rules.bulk.turn_off") }
+						}
+						@mailRulesSelectionItem("up", false) {
+							@icon.ArrowUp(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "rules.bulk.move_up") }
+						}
+						@mailRulesSelectionItem("down", false) {
+							@icon.ArrowDown(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "rules.bulk.move_down") }
+						}
+						@dropdownmenu.Separator()
+						@mailRulesSelectionItem("tags-add", false) {
+							@icon.BookmarkPlus(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "rules.bulk.tags_add") }
+						}
+						@mailRulesSelectionItem("tags-remove", false) {
+							@icon.BookmarkMinus(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "rules.bulk.tags_remove") }
+						}
+						@dropdownmenu.Separator()
+						@mailRulesSelectionItem("export", false) {
+							@icon.Download(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "rules.bulk.export") }
+						}
+						@dropdownmenu.Separator()
+						@mailRulesSelectionItem("delete", true) {
+							@icon.Trash2(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "rules.bulk.delete") }
+						}
+					}
 				}
-				@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "mobile-sheet w-48 normal-case tracking-normal"}) {
-					@mailRulesSelectionItem("on", false) {
-						@icon.ToggleRight(icon.Props{Class: "size-3.5"})
-						{ i18n.T(ctx, "rules.bulk.turn_on") }
-					}
-					@mailRulesSelectionItem("off", false) {
-						@icon.ToggleLeft(icon.Props{Class: "size-3.5"})
-						{ i18n.T(ctx, "rules.bulk.turn_off") }
-					}
-					@mailRulesSelectionItem("up", false) {
-						@icon.ArrowUp(icon.Props{Class: "size-3.5"})
-						{ i18n.T(ctx, "rules.bulk.move_up") }
-					}
-					@mailRulesSelectionItem("down", false) {
-						@icon.ArrowDown(icon.Props{Class: "size-3.5"})
-						{ i18n.T(ctx, "rules.bulk.move_down") }
-					}
-					@dropdown.Separator()
-					@mailRulesSelectionItem("tags-add", false) {
-						@icon.BookmarkPlus(icon.Props{Class: "size-3.5"})
-						{ i18n.T(ctx, "rules.bulk.tags_add") }
-					}
-					@mailRulesSelectionItem("tags-remove", false) {
-						@icon.BookmarkMinus(icon.Props{Class: "size-3.5"})
-						{ i18n.T(ctx, "rules.bulk.tags_remove") }
-					}
-					@dropdown.Separator()
-					@mailRulesSelectionItem("export", false) {
-						@icon.Download(icon.Props{Class: "size-3.5"})
-						{ i18n.T(ctx, "rules.bulk.export") }
-					}
-					@dropdown.Separator()
-					@mailRulesSelectionItem("delete", true) {
-						@icon.Trash2(icon.Props{Class: "size-3.5"})
-						{ i18n.T(ctx, "rules.bulk.delete") }
-					}
-				}
-			}
+			</div>
 		</div>
 	</div>
 }
 
 templ mailRulesSelectionItem(action string, destructive bool) {
-	@dropdown.Item(dropdown.ItemProps{
+	@dropdownmenu.Item(dropdownmenu.ItemProps{
 		Class:      mailRulesSelectionItemClass(destructive),
 		Attributes: templ.Attributes{"type": "button", "data-mail-rules-selection-action": action},
 	}) {

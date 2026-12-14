@@ -11,7 +11,6 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
 	"github.com/cristianadrielbraun/gofer/components/legacy/calendar"
 	"github.com/cristianadrielbraun/gofer/components/legacy/datepicker"
 	"github.com/cristianadrielbraun/gofer/components/legacy/timepicker"
@@ -43,7 +42,6 @@ templ Layout(accounts []models.Account, activeFolder string, emails []models.Ema
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			@ThemeColorsStyle(uiSettings)
 			@dialog.Script()
-			@dropdown.Script()
 			@calendar.Script()
 			@datepicker.Script()
 			@timepicker.Script()
@@ -181,7 +179,6 @@ templ SettingsLayout(accounts []models.Account, syncSettings models.SyncSettings
 
 templ SettingsComponentScripts() {
 	@dialog.Script()
-	@dropdown.Script()
 	@calendar.Script()
 	@datepicker.Script()
 	@timepicker.Script()
@@ -273,7 +270,6 @@ templ ContactsLayout(accounts []models.Account, contacts []models.Contact, selec
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			@ThemeColorsStyle(uiSettings)
 			@dialog.Script()
-			@dropdown.Script()
 			@calendar.Script()
 			@datepicker.Script()
 			@timepicker.Script()

@@ -28,7 +28,7 @@ func TestReaderToolbarHasNoMessageMenu(t *testing.T) {
 			t.Fatalf("MailViewHeader.Render() error = %v", err)
 		}
 		got := out.String()
-		for _, unwanted := range []string{"lucide-ellipsis-vertical", "data-tui-dropdown", "printEmail", "continueEditingDraft", ">Reply<", ">Forward<"} {
+		for _, unwanted := range []string{"lucide-ellipsis-vertical", `data-slot="dropdown-menu-content"`, "printEmail", "continueEditingDraft", ">Reply<", ">Forward<"} {
 			if strings.Contains(got, unwanted) {
 				t.Fatalf("toolbar of %s still has %q: %s", tc.email.ID, unwanted, got)
 			}

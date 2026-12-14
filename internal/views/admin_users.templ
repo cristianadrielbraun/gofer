@@ -10,7 +10,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/pagination"
@@ -719,37 +720,37 @@ func adminGroupNames(groups []AdminGroupRef) string {
 // adminUserActionsMenu is the ⋮ menu of what the administrator can do to
 // user, each entry leading to its action's dialog.
 templ adminUserActionsMenu(user AdminUserData, entries []adminUserMenuEntry) {
-	@dropdown.Dropdown() {
-		@dropdown.Trigger() {
+	<div class="contents">
+		@dropdownmenu.DropdownMenu() {
 			@button.Button(button.Props{
 				Variant:    button.VariantGhost,
 				Size:       button.SizeIcon,
-				Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.users.actions_for", "user", adminUserUsername(ctx, user.Username))},
+				Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": i18n.T(ctx, "admin.users.actions_for", "user", adminUserUsername(ctx, user.Username))}),
 			}) {
 				@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 			}
-		}
-		@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "w-max min-w-48 whitespace-nowrap"}) {
-			for index, entry := range entries {
-				if entry.Destructive && index > 0 {
-					@dropdown.Separator()
-				}
-				if entry.Disabled {
-					@dropdown.Item(dropdown.ItemProps{Disabled: true, Class: adminUserMenuItemClass(entry.Destructive)}) {
-						@adminUserMenuItemLabel(entry)
+			@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "w-max min-w-48 whitespace-nowrap"}) {
+				for index, entry := range entries {
+					if entry.Destructive && index > 0 {
+						@dropdownmenu.Separator()
 					}
-				} else {
-					@dropdown.Item(dropdown.ItemProps{
-						Href:       entry.Path,
-						Class:      adminUserMenuItemClass(entry.Destructive),
-						Attributes: adminUserMenuItemAttributes(entry.Path),
-					}) {
-						@adminUserMenuItemLabel(entry)
+					if entry.Disabled {
+						@dropdownmenu.Item(dropdownmenu.ItemProps{Disabled: true, Class: adminUserMenuItemClass(entry.Destructive)}) {
+							@adminUserMenuItemLabel(entry)
+						}
+					} else {
+						@dropdownmenu.Item(dropdownmenu.ItemProps{
+							Href:       entry.Path,
+							Class:      adminUserMenuItemClass(entry.Destructive),
+							Attributes: adminUserMenuItemAttributes(entry.Path),
+						}) {
+							@adminUserMenuItemLabel(entry)
+						}
 					}
 				}
 			}
 		}
-	}
+	</div>
 }
 
 templ adminUserMenuItemLabel(entry adminUserMenuEntry) {

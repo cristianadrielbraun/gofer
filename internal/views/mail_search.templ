@@ -5,7 +5,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/popover"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
@@ -17,91 +18,91 @@ templ MailSearchScopeMenu(accounts []models.Account, activeFolder string, filter
 	{{ scope := filters.SearchScope }}
 	<div class="mail-search-scope flex shrink-0" data-mail-search-controls data-current-folder={ activeFolder }>
 		// Choosing in the menu leaves it open; a click outside or Escape closes it.
-		@dropdown.Dropdown(dropdown.Props{ID: "mail-search-scope-menu"}) {
-			@dropdown.Trigger() {
+		<div class="contents">
+			@dropdownmenu.DropdownMenu(dropdownmenu.Props{ID: "mail-search-scope-menu"}) {
 				// The search bar's left part, in the card color and slightly raised
 				// over the sunken field.
-				<button type="button" class="mail-search-scope-trigger relative flex h-full items-center gap-1.5 rounded-l-lg border-r border-border/60 bg-card pl-2.5 pr-2 text-xs font-semibold text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.35),1px_0_3px_rgba(0,0,0,0.08)] hover:bg-accent focus-visible:bg-accent focus-visible:outline-none" aria-label={ i18n.T(ctx, "mail.search.scope.label", "scope", mailSearchScopeLabel(ctx, accounts, scope)) } data-mail-scope-trigger>
+				<button { dropdownmenu.Trigger(ctx)... } class="mail-search-scope-trigger relative flex h-full items-center gap-1.5 rounded-l-lg border-r border-border/60 bg-card pl-2.5 pr-2 text-xs font-semibold text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.35),1px_0_3px_rgba(0,0,0,0.08)] hover:bg-accent focus-visible:bg-accent focus-visible:outline-none" aria-label={ i18n.T(ctx, "mail.search.scope.label", "scope", mailSearchScopeLabel(ctx, accounts, scope)) } data-mail-scope-trigger>
 					@mailSearchScopeIcon(scope)
 					<span class="mail-search-scope-label max-w-[9rem] truncate">{ mailSearchScopeLabel(ctx, accounts, scope) }</span>
 					@icon.ChevronDown(icon.Props{Class: "size-3.5 shrink-0 text-muted-foreground"})
 				</button>
-			}
-			@dropdown.Content(dropdown.ContentProps{Class: "mobile-sheet w-64 max-h-none overflow-visible", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "mail.search.scope.menu")}}) {
-				// The scope choices scroll on their own, so the footer below them
-				// always shows.
-				<div class="max-h-[min(24rem,70dvh)] overflow-y-auto overflow-x-hidden">
-				@mailSearchScopeItem("current", i18n.T(ctx, "mail.search.scope.current"), scope == nil)
-				@mailSearchScopeItem("all", i18n.T(ctx, "mail.search.scope.all"), scope != nil && scope.Kind == models.MailSearchAll)
-				@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"data-mail-scope-option": "folders"}}) {
-					@icon.FolderTree(icon.Props{Class: "size-4 shrink-0 text-muted-foreground"})
-					<span class="min-w-0 flex-1 truncate" data-mail-scope-folders-label>
-						if scope != nil && scope.Kind == models.MailSearchFolders {
-							{ i18n.T(ctx, "mail.search.scope.edit_folders", "folders", mailSearchFolderSelectionLabel(ctx, scope)) }
-						} else {
-							{ i18n.T(ctx, "mail.search.scope.choose_folders") }
-						}
-					</span>
-				}
-				if len(accounts) > 0 {
-					@dropdown.Label(dropdown.LabelProps{Class: "px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"}) {
-						{ i18n.T(ctx, "settings.section.accounts.title") }
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "mobile-sheet w-64 max-h-none overflow-visible", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "mail.search.scope.menu")}}) {
+					// The scope choices scroll on their own, so the footer below them
+					// always shows.
+					<div class="max-h-[min(24rem,70dvh)] overflow-y-auto overflow-x-hidden">
+					@mailSearchScopeItem("current", i18n.T(ctx, "mail.search.scope.current"), scope == nil)
+					@mailSearchScopeItem("all", i18n.T(ctx, "mail.search.scope.all"), scope != nil && scope.Kind == models.MailSearchAll)
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"data-mail-scope-option": "folders"}}) {
+						@icon.FolderTree(icon.Props{Class: "size-4 shrink-0 text-muted-foreground"})
+						<span class="min-w-0 flex-1 truncate" data-mail-scope-folders-label>
+							if scope != nil && scope.Kind == models.MailSearchFolders {
+								{ i18n.T(ctx, "mail.search.scope.edit_folders", "folders", mailSearchFolderSelectionLabel(ctx, scope)) }
+							} else {
+								{ i18n.T(ctx, "mail.search.scope.choose_folders") }
+							}
+						</span>
 					}
-					for _, account := range accounts {
-						if !account.Hidden {
-							@mailSearchScopeItem("account:"+account.ID, accountTitle(account), scope != nil && scope.Kind == models.MailSearchAccount && scope.AccountID == account.ID)
+					if len(accounts) > 0 {
+						@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"}) {
+							{ i18n.T(ctx, "settings.section.accounts.title") }
 						}
-					}
-				}
-				</div>
-				// The footer: choices that refine any scope, held below the
-				// scrolling ones so they needn't be scrolled to.
-				@dropdown.Separator()
-				// Spam and Trash only matter when the search reaches past one folder.
-				@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2 transition-opacity duration-200 ease-out aria-disabled:pointer-events-none aria-disabled:opacity-50 motion-reduce:transition-none", PreventClose: true, Attributes: templ.Attributes{"role": "menuitemcheckbox", "aria-checked": mailSearchBool(scope != nil && scope.ExcludeSpamTrash), "aria-disabled": mailSearchBool(scope == nil), "data-mail-scope-exclude": ""}}) {
-					// The item takes the click; mail-search.js keeps the box checked.
-					@checkbox.Checkbox(checkbox.Props{
-						Class:          "pointer-events-none",
-						DefaultChecked: scope != nil && scope.ExcludeSpamTrash,
-						Attributes:     templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-mail-scope-check": ""},
-					})
-					{ i18n.T(ctx, "mail.search.scope.exclude") }
-				}
-				if disabledLocalFolders(accounts) {
-					// Disabled Local folders stay out of every search unless asked for.
-					// The choice only applies to All accounts, so it shows only then.
-					// It folds open and shut, the menu growing and shrinking with it.
-					{{ localShown := scope != nil && scope.Kind == models.MailSearchAll }}
-					<div class="grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-200 ease-out data-[shown=false]:grid-rows-[0fr] data-[shown=false]:opacity-0 motion-reduce:transition-none" data-shown={ mailSearchBool(localShown) } inert?={ !localShown } data-mail-scope-include-local-row>
-					<div class="min-h-0 overflow-hidden">
-					@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", PreventClose: true, Attributes: templ.Attributes{"role": "menuitemcheckbox", "aria-checked": mailSearchBool(scope != nil && scope.IncludeLocal), "data-mail-scope-include-local": ""}}) {
-						@checkbox.Checkbox(checkbox.Props{
-							Class:          "pointer-events-none",
-							DefaultChecked: scope != nil && scope.IncludeLocal,
-							Attributes:     templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-mail-scope-check": ""},
-						})
-						<span class="min-w-0 flex-1">{ i18n.T(ctx, "mail.search.scope.include_local") }</span>
-						@tooltip.Tooltip() {
-							<span class="inline-flex" { tooltip.Trigger(ctx)... }>
-								<span class="flex size-5 shrink-0 items-center justify-center text-muted-foreground" aria-label={ i18n.T(ctx, "mail.search.scope.local_about") }>
-									@icon.Info(icon.Props{Class: "size-3.5"})
-								</span>
-							</span>
-							@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideLeft, ShowArrow: true, Class: "max-w-56 px-3 py-1.5 text-xs"}) {
-								{ i18n.T(ctx, "mail.search.scope.local_help") }
+						for _, account := range accounts {
+							if !account.Hidden {
+								@mailSearchScopeItem("account:"+account.ID, accountTitle(account), scope != nil && scope.Kind == models.MailSearchAccount && scope.AccountID == account.ID)
 							}
 						}
 					}
 					</div>
-					</div>
+					// The footer: choices that refine any scope, held below the
+					// scrolling ones so they needn't be scrolled to.
+					@dropdownmenu.Separator()
+					// Spam and Trash only matter when the search reaches past one folder.
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2 transition-opacity duration-200 ease-out aria-disabled:pointer-events-none aria-disabled:opacity-50 motion-reduce:transition-none", CloseOnClick: utils.Ptr(false), Attributes: templ.Attributes{"role": "menuitemcheckbox", "aria-checked": mailSearchBool(scope != nil && scope.ExcludeSpamTrash), "aria-disabled": mailSearchBool(scope == nil), "data-mail-scope-exclude": ""}}) {
+						// The item takes the click; mail-search.js keeps the box checked.
+						@checkbox.Checkbox(checkbox.Props{
+							Class:          "pointer-events-none",
+							DefaultChecked: scope != nil && scope.ExcludeSpamTrash,
+							Attributes:     templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-mail-scope-check": ""},
+						})
+						{ i18n.T(ctx, "mail.search.scope.exclude") }
+					}
+					if disabledLocalFolders(accounts) {
+						// Disabled Local folders stay out of every search unless asked for.
+						// The choice only applies to All accounts, so it shows only then.
+						// It folds open and shut, the menu growing and shrinking with it.
+						{{ localShown := scope != nil && scope.Kind == models.MailSearchAll }}
+						<div class="grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-200 ease-out data-[shown=false]:grid-rows-[0fr] data-[shown=false]:opacity-0 motion-reduce:transition-none" data-shown={ mailSearchBool(localShown) } inert?={ !localShown } data-mail-scope-include-local-row>
+						<div class="min-h-0 overflow-hidden">
+						@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", CloseOnClick: utils.Ptr(false), Attributes: templ.Attributes{"role": "menuitemcheckbox", "aria-checked": mailSearchBool(scope != nil && scope.IncludeLocal), "data-mail-scope-include-local": ""}}) {
+							@checkbox.Checkbox(checkbox.Props{
+								Class:          "pointer-events-none",
+								DefaultChecked: scope != nil && scope.IncludeLocal,
+								Attributes:     templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-mail-scope-check": ""},
+							})
+							<span class="min-w-0 flex-1">{ i18n.T(ctx, "mail.search.scope.include_local") }</span>
+							@tooltip.Tooltip() {
+								<span class="inline-flex" { tooltip.Trigger(ctx)... }>
+									<span class="flex size-5 shrink-0 items-center justify-center text-muted-foreground" aria-label={ i18n.T(ctx, "mail.search.scope.local_about") }>
+										@icon.Info(icon.Props{Class: "size-3.5"})
+									</span>
+								</span>
+								@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideLeft, ShowArrow: true, Class: "max-w-56 px-3 py-1.5 text-xs"}) {
+									{ i18n.T(ctx, "mail.search.scope.local_help") }
+								}
+							}
+						}
+						</div>
+						</div>
+					}
 				}
 			}
-		}
+		</div>
 	</div>
 }
 
 templ mailSearchScopeItem(value string, label string, checked bool) {
-	@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", PreventClose: true, Attributes: templ.Attributes{"role": "menuitemradio", "aria-checked": mailSearchBool(checked), "data-mail-scope-option": value}}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", CloseOnClick: utils.Ptr(false), Attributes: templ.Attributes{"role": "menuitemradio", "aria-checked": mailSearchBool(checked), "data-mail-scope-option": value}}) {
 		<span class="flex size-4 shrink-0 items-center justify-center">
 			<span class={ mailSearchShown("flex", checked) } data-mail-scope-check>
 				@icon.Check(icon.Props{Class: "size-3.5"})

@@ -310,17 +310,31 @@ function setPopoverPlacement(popup, side, align) {
   positioner.setAttribute("data-templ-align", align || "center")
 }
 
-// closePopoverAround closes the popover or menu el sits in: the nearer of a
-// v2 popover and a templUI one (a templUI menu inside a v2 popover).
+// menuPopupFor returns the v2 menu (components/dropdownmenu) a menu button
+// opens, or null.
+function menuPopupFor(trigger) {
+  var id = trigger && trigger.getAttribute && trigger.getAttribute("data-templ-controls")
+  var popup = id && document.getElementById(id)
+  return popup && popup.matches('[data-slot="dropdown-menu-content"]') ? popup : null
+}
+
+// closePopoverAround closes the popover or menu el sits in, the nearest one:
+// a v2 menu, a v2 popover or a templUI one (a templUI select inside a v2
+// popover).
 function closePopoverAround(el) {
   if (!el || !el.closest) return
+  var menu = el.closest('[data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]')
   var popup = el.closest('[data-slot="popover-content"]')
   var legacy = el.closest("[data-tui-popover-content]")
-  if (legacy && (!popup || popup.contains(legacy))) {
-    if (window.tui && window.tui.popover) window.tui.popover.closeElement(legacy)
-    return
+  var nearest = [menu, popup, legacy].filter(Boolean).sort(function (a, b) { return a.contains(b) ? 1 : b.contains(a) ? -1 : 0 })[0]
+  if (!nearest) return
+  if (nearest === menu) {
+    if (window.templ && window.templ.dropdownmenu) window.templ.dropdownmenu.close(menu)
+  } else if (nearest === popup) {
+    if (window.templ && window.templ.popover) window.templ.popover.close(popup)
+  } else if (window.tui && window.tui.popover) {
+    window.tui.popover.closeElement(legacy)
   }
-  if (popup && window.templ && window.templ.popover) window.templ.popover.close(popup)
 }
 
 function tooltipContentOf(element) {
@@ -897,7 +911,7 @@ document.addEventListener("DOMContentLoaded", function () {
       // Leave open dialogs, menus and an unsaved contact editor to handle Escape.
       // The contact page always holds its Edit dialog's form, closed; only the
       // new-contact editor, which fills the page, keeps Escape for itself.
-      if (document.querySelector("dialog[open], [data-tui-popover-open='true'], [data-popover-positioner][data-open], #contacts-detail [data-contact-editor-form]:not([data-contact-edit-form])")) return
+      if (document.querySelector("dialog[open], [data-tui-popover-open='true'], [data-popover-positioner][data-open], [data-dropdown-menu-positioner][data-open], #contacts-detail [data-contact-editor-form]:not([data-contact-edit-form])")) return
       e.preventDefault()
       if (typeof window.clearContactSelection === "function") window.clearContactSelection()
       if (list.selectedContactId) closeMobileContactView()
@@ -1878,9 +1892,8 @@ document.addEventListener("DOMContentLoaded", function () {
     // message's menu, the first time it is about to open (see
     // translationLanguageItems in mailview.templ).
     function fillTranslationLanguageMenu(trigger) {
-      var root = trigger.closest("[data-tui-popover-root]")
-      var menu = root && root.querySelector(":scope > [data-translation-language-menu]")
-      if (!menu || menu.querySelector("[data-translation-language]")) return
+      var menu = menuPopupFor(trigger)
+      if (!menu || !menu.matches("[data-translation-language-menu]") || menu.querySelector("[data-translation-language]")) return
       var source = document.querySelector("template[data-translation-language-items]")
       if (!source) return
       var emailId = menu.getAttribute("data-translation-language-menu")
@@ -3127,8 +3140,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function closeMailContextMenu() {
-      if (window.tui && window.tui.popover) window.tui.popover.close("mail-context-more")
-      if (window.templ && window.templ.popover) window.templ.popover.close("mail-context-menu")
+      if (window.templ && window.templ.popover) {
+        window.templ.popover.close("mail-context-more")
+        window.templ.popover.close("mail-context-menu")
+      }
     }
 
     function fillMailContextMenu(root, row) {
@@ -11569,8 +11584,8 @@ document.addEventListener("DOMContentLoaded", function () {
     document.body.addEventListener("click", function (e) {
       var button = e.target.closest("[data-mail-list-display-menu-button]")
       if (button) {
-        var root = button.closest("[data-tui-popover-root]")
-        var menu = root && root.querySelector("[data-mail-list-display-menu]")
+        var popup = menuPopupFor(button)
+        var menu = popup && (popup.matches("[data-mail-list-display-menu]") ? popup : popup.querySelector("[data-mail-list-display-menu]"))
         if (menu) syncDisplayMenu(menu)
         return
       }
@@ -17860,8 +17875,9 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
 var _calendarContext = null
 
 function calendarContextClose() {
-  if (window.tui && window.tui.popover) ["calendar-context-respond", "calendar-context-edit", "calendar-context-delete"].forEach(function (id) { window.tui.popover.close(id) })
-  if (window.templ && window.templ.popover) window.templ.popover.close("calendar-context-menu")
+  if (!window.templ || !window.templ.popover) return
+  ;["calendar-context-respond", "calendar-context-edit", "calendar-context-delete"].forEach(function (id) { window.templ.popover.close(id) })
+  window.templ.popover.close("calendar-context-menu")
 }
 
 function calendarContextEventID(trigger) {
@@ -21814,7 +21830,7 @@ function _setComposeMarkdownPreviewPressed(form, pressed) {
 // own keys.
 function toolbarArrowButtons(toolbar) {
   return Array.prototype.filter.call(toolbar.querySelectorAll("button"), function (button) {
-    return !button.closest('[data-tui-popover-content], [data-slot="popover-content"]')
+    return !button.closest('[data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]')
   })
 }
 
@@ -24535,9 +24551,8 @@ function composeInsertTable(el, rows, cols) {
 document.addEventListener("tooltip-open-change", function (event) {
   if (!event.detail || !event.detail.open || !event.target.id) return
   var trigger = document.querySelector('[data-templ-tooltip-trigger="' + CSS.escape(event.target.id) + '"]')
-  var root = trigger && trigger.closest("[data-tui-popover-trigger]") && trigger.closest("[data-tui-popover-root]")
-  var menu = root && root.querySelector(":scope > [data-tui-popover-content]")
-  if (menu && menu.matches(":popover-open")) event.preventDefault()
+  var menu = menuPopupFor(trigger)
+  if (menu && window.templ.dropdownmenu && window.templ.dropdownmenu.isOpen(menu)) event.preventDefault()
 })
 
 // The size grid marks the rows and columns up to the square pointed at.
@@ -27940,11 +27955,10 @@ function loadFolderRulesCount(badge, folderID) {
 // whether it opened is read once that click is done.
 document.addEventListener("click", function (e) {
   var trigger = e.target && e.target.closest && e.target.closest("[data-folder-actions-trigger]")
-  var root = trigger && trigger.closest("[data-tui-popover-root]")
-  if (!root) return
+  var content = menuPopupFor(trigger)
+  if (!content) return
   setTimeout(function () {
-    var content = Array.prototype.find.call(root.children, function (child) { return child.matches("[data-tui-popover-content]") })
-    var badge = content && content.matches(":popover-open") && content.querySelector("[data-folder-rules-count]")
+    var badge = window.templ.dropdownmenu && window.templ.dropdownmenu.isOpen(content) && content.querySelector("[data-folder-rules-count]")
     var item = badge && badge.closest("[data-folder-id]")
     if (item) loadFolderRulesCount(badge, item.getAttribute("data-folder-id"))
   }, 0)
@@ -29820,6 +29834,7 @@ document.addEventListener("cancel", function (event) {
   event.stopImmediatePropagation()
   dialog.querySelectorAll(":popover-open").forEach(function (content) {
     if (content.matches("[data-popover-positioner]") && window.templ && window.templ.popover) window.templ.popover.close(content)
+    else if (content.matches("[data-dropdown-menu-positioner]") && window.templ && window.templ.dropdownmenu) window.templ.dropdownmenu.close(content)
     else if (window.tui && window.tui.popover && window.tui.popover.closeElement) window.tui.popover.closeElement(content)
     else if (content.hidePopover) content.hidePopover()
   })

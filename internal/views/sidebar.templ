@@ -15,7 +15,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/collapsible"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/popover"
@@ -65,7 +65,7 @@ templ SidebarContextMenu() {
 				Class:      "z-50 " + fitMenuWidth + " rounded-md border border-border bg-popover p-1 shadow-md focus:outline-none",
 				Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "mail.folder_menu.label")},
 			}) {
-				@dropdown.Label(dropdown.LabelProps{Class: sidebarContextTitleClass, Attributes: templ.Attributes{"data-sidebar-context-title": ""}})
+				@dropdownmenu.Label(dropdownmenu.LabelProps{Class: sidebarContextTitleClass, Attributes: templ.Attributes{"data-sidebar-context-title": ""}})
 				@sidebarContextItem("mark-read", i18n.T(ctx, "mail.folder_menu.mark_read"), "") {
 					@icon.CheckCheck(icon.Props{Class: "size-4"})
 				}
@@ -135,7 +135,7 @@ const fitMenuWidth = "w-max min-w-52 max-w-[min(22rem,calc(100vw-1rem))]"
 const sidebarContextTitleClass = "w-0 min-w-full truncate text-xs font-medium text-muted-foreground"
 
 templ sidebarContextItem(action string, label string, class string) {
-	@dropdown.Item(dropdown.ItemProps{Class: class, Attributes: templ.Attributes{"role": "menuitem", "data-sidebar-context-action": action}}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Class: class, Attributes: templ.Attributes{"role": "menuitem", "data-sidebar-context-action": action}}) {
 		@sidebarContextItemText(label) {
 			{ children... }
 		}
@@ -154,7 +154,7 @@ templ sidebarContextItemText(label string) {
 // sidebarContextRulesItem opens the rules that move mail into the folder,
 // with how many there are beside it.
 templ sidebarContextRulesItem() {
-	@dropdown.Item(dropdown.ItemProps{Class: "gap-3", Attributes: templ.Attributes{"role": "menuitem", "data-sidebar-context-action": "folder-rules"}}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "gap-3", Attributes: templ.Attributes{"role": "menuitem", "data-sidebar-context-action": "folder-rules"}}) {
 		@sidebarContextItemText(i18n.T(ctx, "mail.folder_menu.rules")) {
 			@icon.ListFilter(icon.Props{Class: "size-4"})
 		}
@@ -186,25 +186,25 @@ templ ContactsSidebarBody(accounts []models.Account, activeFolder string, uiSett
 						{ i18n.T(ctx, "contacts.new") }
 					</button>
 				}
-				@dropdown.Dropdown() {
-					@dropdown.Trigger() {
-						<button type="button" class="btn-skeuo inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-l-none rounded-r-lg border-l border-sidebar-border/70 text-sidebar-primary-foreground" aria-label={ i18n.T(ctx, "contacts.actions") }>
+				<div class="contents">
+					@dropdownmenu.DropdownMenu() {
+						<button { dropdownmenu.Trigger(ctx)... } class="btn-skeuo inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-l-none rounded-r-lg border-l border-sidebar-border/70 text-sidebar-primary-foreground" aria-label={ i18n.T(ctx, "contacts.actions") }>
 							@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 						</button>
-					}
-					@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "w-44 normal-case tracking-normal"}) {
-						@dialog.Trigger(dialog.TriggerProps{For: "contacts-import-dialog"}) {
-							<button type="button" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground">
-								@icon.Upload(icon.Props{Class: "size-4 text-muted-foreground"})
-								{ i18n.T(ctx, "contacts.import_vcard") }
-							</button>
+						@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "w-44 normal-case tracking-normal"}) {
+							@dialog.Trigger(dialog.TriggerProps{For: "contacts-import-dialog"}) {
+								<button type="button" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground">
+									@icon.Upload(icon.Props{Class: "size-4 text-muted-foreground"})
+									{ i18n.T(ctx, "contacts.import_vcard") }
+								</button>
+							}
+							<a href="/api/contacts/export" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground">
+								@icon.Download(icon.Props{Class: "size-4 text-muted-foreground"})
+								{ i18n.T(ctx, "contacts.export_all") }
+							</a>
 						}
-						<a href="/api/contacts/export" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground">
-							@icon.Download(icon.Props{Class: "size-4 text-muted-foreground"})
-							{ i18n.T(ctx, "contacts.export_all") }
-						</a>
 					}
-				}
+				</div>
 			</div>
 		</div>
 		<hr class="divider-etched mx-4"/>
@@ -1451,25 +1451,25 @@ templ MobileTopBar() {
 				@icon.CalendarDays(icon.Props{Class: "size-5"})
 			</button>
 			<div class="mobile-topbar-contacts-more">
-				@dropdown.Dropdown() {
-					@dropdown.Trigger() {
-						<button type="button" class="mobile-topbar-button" aria-label={ i18n.T(ctx, "contacts.actions") }>
+				<div class="contents">
+					@dropdownmenu.DropdownMenu() {
+						<button { dropdownmenu.Trigger(ctx)... } class="mobile-topbar-button" aria-label={ i18n.T(ctx, "contacts.actions") }>
 							@icon.EllipsisVertical(icon.Props{Class: "size-5"})
 						</button>
-					}
-					@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "mobile-sheet w-44 normal-case tracking-normal"}) {
-						@dialog.Trigger(dialog.TriggerProps{For: "contacts-import-dialog"}) {
-							<button type="button" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground">
-								@icon.Upload(icon.Props{Class: "size-4 text-muted-foreground"})
-								{ i18n.T(ctx, "contacts.import_vcard") }
-							</button>
+						@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-44 normal-case tracking-normal"}) {
+							@dialog.Trigger(dialog.TriggerProps{For: "contacts-import-dialog"}) {
+								<button type="button" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground">
+									@icon.Upload(icon.Props{Class: "size-4 text-muted-foreground"})
+									{ i18n.T(ctx, "contacts.import_vcard") }
+								</button>
+							}
+							<a href="/api/contacts/export" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground">
+								@icon.Download(icon.Props{Class: "size-4 text-muted-foreground"})
+								{ i18n.T(ctx, "contacts.export_all") }
+							</a>
 						}
-						<a href="/api/contacts/export" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground">
-							@icon.Download(icon.Props{Class: "size-4 text-muted-foreground"})
-							{ i18n.T(ctx, "contacts.export_all") }
-						</a>
 					}
-				}
+				</div>
 			</div>
 		</div>
 	</header>
@@ -1516,7 +1516,7 @@ templ ContactsSidebarContextMenu() {
 				Class:      "z-50 " + fitMenuWidth + " rounded-md border border-border bg-popover p-1 shadow-md focus:outline-none",
 				Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "contacts.sidebar_menu.label")},
 			}) {
-				@dropdown.Label(dropdown.LabelProps{Class: sidebarContextTitleClass, Attributes: templ.Attributes{"data-sidebar-context-title": ""}})
+				@dropdownmenu.Label(dropdownmenu.LabelProps{Class: sidebarContextTitleClass, Attributes: templ.Attributes{"data-sidebar-context-title": ""}})
 				@sidebarContextItem("new-here", i18n.T(ctx, "contacts.sidebar_menu.new_here"), "") {
 					@icon.UserPlus(icon.Props{Class: "size-4"})
 				}

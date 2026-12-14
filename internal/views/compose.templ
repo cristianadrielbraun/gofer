@@ -11,7 +11,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/popover"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
@@ -72,17 +72,17 @@ templ ComposeDialog(accounts []models.Account) {
 				<div class="compose-dialog-fields space-y-1">
 					<div class="compose-from-row flex items-center gap-2" data-compose-from-row>
 						<label class="text-xs text-muted-foreground font-medium w-8 shrink-0">{ i18n.T(ctx, "mail.filters.from") }</label>
-						@dropdown.Dropdown() {
-							@dropdown.Trigger() {
-								<button type="button" id="compose-from-trigger" class="compose-from-trigger flex items-center gap-1 text-sm text-foreground transition-colors px-1.5 py-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background">
+						<div class="contents">
+							@dropdownmenu.DropdownMenu() {
+								<button { dropdownmenu.Trigger(ctx)... } id="compose-from-trigger" class="compose-from-trigger flex items-center gap-1 text-sm text-foreground transition-colors px-1.5 py-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background">
 									<span id="compose-from-display">{ composeDefaultFrom(accounts) }</span>
 									@icon.ChevronDown(icon.Props{Class: "size-3 text-muted-foreground"})
 								</button>
+								@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "compose-from-menu max-h-[60vh] normal-case tracking-normal"}) {
+									@composeFromMenuItems(accounts, "dialog")
+								}
 							}
-							@dropdown.Content(dropdown.ContentProps{Class: "compose-from-menu max-h-[60vh] normal-case tracking-normal"}) {
-								@composeFromMenuItems(accounts, "dialog")
-							}
-						}
+						</div>
 					</div>
 					@composeOneTimeFromRow(accounts, "dialog")
 					<div class="compose-to-row">
@@ -187,27 +187,27 @@ templ ComposeMobileBar() {
 		<button type="button" class="compose-mobile-bar-button" data-on-click='["triggerComposeAttachmentUpload","$this"]' aria-label={ i18n.T(ctx, "compose.attach") }>
 			@icon.Paperclip(icon.Props{Class: "size-5"})
 		</button>
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
-				<button type="button" class="compose-mobile-bar-button" aria-label={ i18n.T(ctx, "compose.more") }>
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				<button { dropdownmenu.Trigger(ctx)... } class="compose-mobile-bar-button" aria-label={ i18n.T(ctx, "compose.more") }>
 					@icon.EllipsisVertical(icon.Props{Class: "size-5"})
 				</button>
-			}
-			@dropdown.Content(dropdown.ContentProps{Class: "mobile-sheet"}) {
-				@dropdown.Item(dropdown.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("saveComposeDraft", false, false)}}) {
-					<span class="flex items-center gap-2">
-						@icon.Save(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "compose.save_draft") }
-					</span>
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "mobile-sheet"}) {
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("saveComposeDraft", false, false)}}) {
+						<span class="flex items-center gap-2">
+							@icon.Save(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "compose.save_draft") }
+						</span>
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-compose-mobile-send-later": ""}}) {
+						<span class="flex items-center gap-2">
+							@icon.CalendarClock(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "compose.send_later") }
+						</span>
+					}
 				}
-				@dropdown.Item(dropdown.ItemProps{Attributes: templ.Attributes{"data-compose-mobile-send-later": ""}}) {
-					<span class="flex items-center gap-2">
-						@icon.CalendarClock(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "compose.send_later") }
-					</span>
-				}
 			}
-		}
+		</div>
 		<button type="button" class="compose-mobile-bar-send" data-on-click='["sendCompose"]' aria-label={ i18n.T(ctx, "compose.send") } data-compose-mobile-send>
 			@icon.Send(icon.Props{Class: "size-5"})
 		</button>
@@ -292,9 +292,9 @@ templ ComposeToolbar() {
 // text or Markdown. Its button names the current one (see input.css).
 templ composeFormatMenu() {
 	@composeMenuTooltip(i18n.T(ctx, "compose.format.menu")) {
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
-				<button type="button" { tooltip.Trigger(ctx)... } class="flex items-center gap-1.5 h-7 px-2 rounded text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed" data-compose-format-toggle>
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				<button { dropdownmenu.Trigger(ctx)... } { tooltip.Trigger(ctx)... } class="flex items-center gap-1.5 h-7 px-2 rounded text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed" data-compose-format-toggle>
 					<span class="contents" data-compose-format-label="html">
 						@icon.Type(icon.Props{Class: "size-3.5"})
 						<span>{ i18n.T(ctx, "compose.format.html") }</span>
@@ -309,20 +309,20 @@ templ composeFormatMenu() {
 					</span>
 					@icon.ChevronDown(icon.Props{Class: "size-3"})
 				</button>
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "min-w-40 normal-case tracking-normal", Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd}) {
+					@composeFormatItem("html", i18n.T(ctx, "compose.format.html"), icon.Type(icon.Props{Class: "size-4"}))
+					@composeFormatItem("plain", i18n.T(ctx, "compose.format.plain"), icon.RemoveFormatting(icon.Props{Class: "size-4"}))
+					@composeFormatItem("markdown", i18n.T(ctx, "compose.format.markdown"), icon.Hash(icon.Props{Class: "size-4"}))
+				}
 			}
-			@dropdown.Content(dropdown.ContentProps{Class: "min-w-40 normal-case tracking-normal", Placement: dropdown.PlacementBottomEnd}) {
-				@composeFormatItem("html", i18n.T(ctx, "compose.format.html"), icon.Type(icon.Props{Class: "size-4"}))
-				@composeFormatItem("plain", i18n.T(ctx, "compose.format.plain"), icon.RemoveFormatting(icon.Props{Class: "size-4"}))
-				@composeFormatItem("markdown", i18n.T(ctx, "compose.format.markdown"), icon.Hash(icon.Props{Class: "size-4"}))
-			}
-		}
+		</div>
 	}
 }
 
 // composeFormatItem is a choice in the format menu; the current one has a
 // check mark.
 templ composeFormatItem(format, label string, ic templ.Component) {
-	@dropdown.Item(dropdown.ItemProps{Attributes: templ.Attributes{"data-compose-format-choice": format, "data-on-click": `["setComposeFormat","$this","` + format + `"]`}}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-compose-format-choice": format, "data-on-click": `["setComposeFormat","$this","` + format + `"]`}}) {
 		<span class="flex items-center gap-2">
 			@ic
 			{ label }
@@ -412,7 +412,7 @@ templ composeMenuButton(label string, ic templ.Component, attrs templ.Attributes
 
 // composeMenuItem is an item in a toolbar menu, its icon beside its label.
 templ composeMenuItem(label string, ic templ.Component, attrs templ.Attributes) {
-	@dropdown.Item(dropdown.ItemProps{Attributes: attrs}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: attrs}) {
 		<span class="flex items-center gap-2">
 			@ic
 			{ label }
@@ -424,9 +424,9 @@ templ composeMenuItem(label string, ic templ.Component, attrs templ.Attributes) 
 // current one.
 templ composeAlignMenu() {
 	@composeMenuTooltip(i18n.T(ctx, "compose.format.align")) {
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
-				<button type="button" { tooltip.Trigger(ctx)... } class="flex items-center justify-center gap-0.5 h-7 px-1 shrink-0 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" aria-label={ i18n.T(ctx, "compose.format.align") } data-compose-align-trigger>
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				<button { dropdownmenu.Trigger(ctx)... } { tooltip.Trigger(ctx)... } class="flex items-center justify-center gap-0.5 h-7 px-1 shrink-0 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" aria-label={ i18n.T(ctx, "compose.format.align") } data-compose-align-trigger>
 					<span class="contents" data-compose-align-icon="left">
 						@icon.TextAlignStart(icon.Props{Class: "size-3.5"})
 					</span>
@@ -438,11 +438,11 @@ templ composeAlignMenu() {
 					</span>
 					@icon.ChevronDown(icon.Props{Class: "size-3"})
 				</button>
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "min-w-36 normal-case tracking-normal"}) {
+					@composeAlignItems()
+				}
 			}
-			@dropdown.Content(dropdown.ContentProps{Class: "min-w-36 normal-case tracking-normal"}) {
-				@composeAlignItems()
-			}
-		}
+		</div>
 	}
 }
 
@@ -456,21 +456,21 @@ templ composeAlignItems() {
 // shown in its own size.
 templ composeSizeMenu() {
 	@composeMenuTooltip(i18n.T(ctx, "compose.size.menu")) {
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
-				@composeMenuButton(i18n.T(ctx, "compose.size.menu"), icon.ALargeSmall(icon.Props{Class: "size-3.5"}), nil)
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				@composeMenuButton(i18n.T(ctx, "compose.size.menu"), icon.ALargeSmall(icon.Props{Class: "size-3.5"}), dropdownmenu.Trigger(ctx))
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "min-w-40 normal-case tracking-normal"}) {
+					@composeSizeItems()
+				}
 			}
-			@dropdown.Content(dropdown.ContentProps{Class: "min-w-40 normal-case tracking-normal"}) {
-				@composeSizeItems()
-			}
-		}
+		</div>
 	}
 }
 
 templ composeSizeItems() {
 	@composeSizeItem("h2", i18n.T(ctx, "compose.size.heading"), "text-lg font-semibold")
 	@composeSizeItem("h3", i18n.T(ctx, "compose.size.subheading"), "text-base font-semibold")
-	@dropdown.Separator()
+	@dropdownmenu.Separator()
 	// Markdown has headings, but no text sizes; Normal makes text again.
 	<div data-compose-html-only>
 		@composeSizeItem("huge", i18n.T(ctx, "compose.size.huge"), "text-xl")
@@ -483,7 +483,7 @@ templ composeSizeItems() {
 }
 
 templ composeSizeItem(size, label, class string) {
-	@dropdown.Item(dropdown.ItemProps{Attributes: templ.Attributes{"data-on-click": `["composeSetTextSize","$this","` + size + `"]`}}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": `["composeSetTextSize","$this","` + size + `"]`}}) {
 		<span class={ class }>{ label }</span>
 	}
 }
@@ -491,18 +491,18 @@ templ composeSizeItem(size, label, class string) {
 // composeColorMenu sets the selection's text or highlight color.
 templ composeColorMenu(command, label, noneLabel string, colors []composeColor) {
 	@composeMenuTooltip(label) {
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
 				if command == "foreColor" {
-					@composeMenuButton(label, icon.Baseline(icon.Props{Class: "size-3.5"}), nil)
+					@composeMenuButton(label, icon.Baseline(icon.Props{Class: "size-3.5"}), dropdownmenu.Trigger(ctx))
 				} else {
-					@composeMenuButton(label, icon.Highlighter(icon.Props{Class: "size-3.5"}), nil)
+					@composeMenuButton(label, icon.Highlighter(icon.Props{Class: "size-3.5"}), dropdownmenu.Trigger(ctx))
+				}
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "min-w-0 normal-case tracking-normal"}) {
+					@composeColorGrid(command, noneLabel, colors)
 				}
 			}
-			@dropdown.Content(dropdown.ContentProps{Class: "min-w-0 normal-case tracking-normal"}) {
-				@composeColorGrid(command, noneLabel, colors)
-			}
-		}
+		</div>
 	}
 }
 
@@ -510,11 +510,11 @@ templ composeColorMenu(command, label, noneLabel string, colors []composeColor) 
 // color off.
 templ composeColorGrid(command, noneLabel string, colors []composeColor) {
 	<div class="grid grid-cols-5 gap-1" data-compose-color-grid>
-		@dropdown.Item(dropdown.ItemProps{Class: "size-8 p-0 justify-center", Attributes: templ.Attributes{"aria-label": noneLabel, "title": noneLabel, "data-on-click": `["composeSetColor","$this","` + command + `",""]`}}) {
+		@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "size-8 p-0 justify-center", Attributes: templ.Attributes{"aria-label": noneLabel, "title": noneLabel, "data-on-click": `["composeSetColor","$this","` + command + `",""]`}}) {
 			@icon.Ban(icon.Props{Class: "size-4 text-muted-foreground"})
 		}
 		for _, c := range colors {
-			@dropdown.Item(dropdown.ItemProps{Class: "size-8 p-0 justify-center", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "compose.color."+c.Name), "title": i18n.T(ctx, "compose.color."+c.Name), "data-on-click": `["composeSetColor","$this","` + command + `","` + c.Value + `"]`}}) {
+			@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "size-8 p-0 justify-center", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "compose.color."+c.Name), "title": i18n.T(ctx, "compose.color."+c.Name), "data-on-click": `["composeSetColor","$this","` + command + `","` + c.Value + `"]`}}) {
 				<span class="size-5 rounded-sm border border-border" style={ "background-color: " + c.Value }></span>
 			}
 		}
@@ -524,14 +524,14 @@ templ composeColorGrid(command, noneLabel string, colors []composeColor) {
 // composeTableMenu inserts a table of the size picked in its grid.
 templ composeTableMenu() {
 	@composeMenuTooltip(i18n.T(ctx, "compose.format.table")) {
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
-				@composeMenuButton(i18n.T(ctx, "compose.format.table"), icon.Table(icon.Props{Class: "size-3.5"}), nil)
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				@composeMenuButton(i18n.T(ctx, "compose.format.table"), icon.Table(icon.Props{Class: "size-3.5"}), dropdownmenu.Trigger(ctx))
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "min-w-0 normal-case tracking-normal"}) {
+					@composeTableGrid()
+				}
 			}
-			@dropdown.Content(dropdown.ContentProps{Class: "min-w-0 normal-case tracking-normal"}) {
-				@composeTableGrid()
-			}
-		}
+		</div>
 	}
 }
 
@@ -542,7 +542,7 @@ templ composeTableGrid() {
 		<div class="grid grid-cols-8 w-max overflow-hidden rounded-md border border-border [&>*:nth-child(8n)]:border-r-0 [&>*:nth-child(n+57)]:border-b-0">
 			for r := 1; r <= 8; r++ {
 				for c := 1; c <= 8; c++ {
-					@dropdown.Item(dropdown.ItemProps{Class: "size-5 p-0 rounded-none border-r border-b border-border", Attributes: templ.Attributes{"data-compose-table-cell": fmt.Sprintf("%d,%d", r, c), "aria-label": fmt.Sprintf("%d × %d", r, c), "data-on-click": fmt.Sprintf(`["composeInsertTable","$this",%d,%d]`, r, c)}})
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "size-5 p-0 rounded-none border-r border-b border-border", Attributes: templ.Attributes{"data-compose-table-cell": fmt.Sprintf("%d,%d", r, c), "aria-label": fmt.Sprintf("%d × %d", r, c), "data-on-click": fmt.Sprintf(`["composeInsertTable","$this",%d,%d]`, r, c)}})
 				}
 			}
 		</div>
@@ -555,81 +555,81 @@ templ composeTableGrid() {
 templ composeOverflowMenu() {
 	<div class="mail-toolbar-collapsible" data-mail-collapsed data-compose-overflow-menu>
 		@composeMenuTooltip(i18n.T(ctx, "common.more_actions")) {
-			@dropdown.Dropdown() {
-				@dropdown.Trigger() {
-					<button type="button" { tooltip.Trigger(ctx)... } class="flex items-center justify-center size-7 shrink-0 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" aria-label={ i18n.T(ctx, "common.more_actions") } data-compose-overflow-trigger>
+			<div class="contents">
+				@dropdownmenu.DropdownMenu() {
+					<button { dropdownmenu.Trigger(ctx)... } { tooltip.Trigger(ctx)... } class="flex items-center justify-center size-7 shrink-0 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" aria-label={ i18n.T(ctx, "common.more_actions") } data-compose-overflow-trigger>
 						@icon.Ellipsis(icon.Props{Class: "size-3.5"})
 					</button>
-				}
-				@dropdown.Content(dropdown.ContentProps{Class: "w-56 max-h-[60vh] normal-case tracking-normal", Placement: dropdown.PlacementBottomEnd}) {
-					@composeOverflowSection("1", composeAllFormats) {
-						@composeMenuItem(i18n.T(ctx, "compose.format.undo"), icon.Undo2(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","undo"]`})
-						@composeMenuItem(i18n.T(ctx, "compose.format.redo"), icon.Redo2(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","redo"]`})
-					}
-					@composeOverflowSection("8", composeMarkdownToo) {
-						@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) {
-							{ i18n.T(ctx, "compose.size.menu") }
+					@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "w-56 max-h-[60vh] normal-case tracking-normal", Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd}) {
+						@composeOverflowSection("1", composeAllFormats) {
+							@composeMenuItem(i18n.T(ctx, "compose.format.undo"), icon.Undo2(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","undo"]`})
+							@composeMenuItem(i18n.T(ctx, "compose.format.redo"), icon.Redo2(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","redo"]`})
 						}
-						@composeSizeItems()
-					}
-					@composeOverflowSection("7", composeHTMLOnly) {
-						@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) {
-							{ i18n.T(ctx, "compose.color.text") }
+						@composeOverflowSection("8", composeMarkdownToo) {
+							@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-xs text-muted-foreground"}) {
+								{ i18n.T(ctx, "compose.size.menu") }
+							}
+							@composeSizeItems()
 						}
-						<div class="px-1 pb-1">
-							@composeColorGrid("foreColor", i18n.T(ctx, "compose.color.default"), composeTextColors)
-						</div>
-					}
-					@composeOverflowSection("6", composeHTMLOnly) {
-						@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) {
-							{ i18n.T(ctx, "compose.color.highlight") }
+						@composeOverflowSection("7", composeHTMLOnly) {
+							@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-xs text-muted-foreground"}) {
+								{ i18n.T(ctx, "compose.color.text") }
+							}
+							<div class="px-1 pb-1">
+								@composeColorGrid("foreColor", i18n.T(ctx, "compose.color.default"), composeTextColors)
+							</div>
 						}
-						<div class="px-1 pb-1">
-							@composeColorGrid("hiliteColor", i18n.T(ctx, "compose.color.no_highlight"), composeHighlightColors)
-						</div>
-					}
-					@composeOverflowSection("3", composeMarkdownToo) {
-						@composeMenuItem(i18n.T(ctx, "compose.format.clear"), icon.RemoveFormatting(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","removeFormat"]`})
-					}
-					@composeOverflowSection("11", composeMarkdownToo) {
-						@dropdown.Sub() {
-							@dropdown.SubTrigger() {
+						@composeOverflowSection("6", composeHTMLOnly) {
+							@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-xs text-muted-foreground"}) {
+								{ i18n.T(ctx, "compose.color.highlight") }
+							}
+							<div class="px-1 pb-1">
+								@composeColorGrid("hiliteColor", i18n.T(ctx, "compose.color.no_highlight"), composeHighlightColors)
+							</div>
+						}
+						@composeOverflowSection("3", composeMarkdownToo) {
+							@composeMenuItem(i18n.T(ctx, "compose.format.clear"), icon.RemoveFormatting(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","removeFormat"]`})
+						}
+						@composeOverflowSection("11", composeMarkdownToo) {
+							@dropdownmenu.Sub() {
+								@dropdownmenu.SubTrigger() {
+									<span class="flex items-center gap-2">
+										@icon.Table(icon.Props{Class: "size-4"})
+										{ i18n.T(ctx, "compose.format.table") }
+									</span>
+								}
+								@dropdownmenu.SubContent(dropdownmenu.SubContentProps{Class: "min-w-0 normal-case tracking-normal"}) {
+									@composeTableGrid()
+								}
+							}
+						}
+						@composeOverflowSection("4", composeMarkdownToo) {
+							@composeMenuItem(i18n.T(ctx, "compose.format.outdent"), icon.ListIndentDecrease(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","outdent"]`})
+							@composeMenuItem(i18n.T(ctx, "compose.format.indent"), icon.ListIndentIncrease(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","indent"]`})
+						}
+						@composeOverflowSection("5", composeHTMLOnly) {
+							@composeAlignItems()
+						}
+						@composeOverflowSection("9", composeMarkdownToo) {
+							@composeMenuItem(i18n.T(ctx, "compose.format.image"), icon.Image(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["triggerComposeInlineImageUpload","$this"]`})
+							@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": `["composeCreateLink","$this"]`}}) {
 								<span class="flex items-center gap-2">
-									@icon.Table(icon.Props{Class: "size-4"})
-									{ i18n.T(ctx, "compose.format.table") }
+									@icon.Link(icon.Props{Class: "size-4"})
+									@composeLinkLabels()
 								</span>
 							}
-							@dropdown.SubContent(dropdown.SubContentProps{Class: "min-w-0 normal-case tracking-normal"}) {
-								@composeTableGrid()
-							}
 						}
-					}
-					@composeOverflowSection("4", composeMarkdownToo) {
-						@composeMenuItem(i18n.T(ctx, "compose.format.outdent"), icon.ListIndentDecrease(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","outdent"]`})
-						@composeMenuItem(i18n.T(ctx, "compose.format.indent"), icon.ListIndentIncrease(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","indent"]`})
-					}
-					@composeOverflowSection("5", composeHTMLOnly) {
-						@composeAlignItems()
-					}
-					@composeOverflowSection("9", composeMarkdownToo) {
-						@composeMenuItem(i18n.T(ctx, "compose.format.image"), icon.Image(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["triggerComposeInlineImageUpload","$this"]`})
-						@dropdown.Item(dropdown.ItemProps{Attributes: templ.Attributes{"data-on-click": `["composeCreateLink","$this"]`}}) {
-							<span class="flex items-center gap-2">
-								@icon.Link(icon.Props{Class: "size-4"})
-								@composeLinkLabels()
-							</span>
+						@composeOverflowSection("10", composeAllFormats) {
+							@composeMenuItem(i18n.T(ctx, "compose.format.signature"), icon.Signature(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["showComposeSignaturePicker","$this"]`})
 						}
-					}
-					@composeOverflowSection("10", composeAllFormats) {
-						@composeMenuItem(i18n.T(ctx, "compose.format.signature"), icon.Signature(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["showComposeSignaturePicker","$this"]`})
-					}
-					@composeOverflowSection("2", composeMarkdownToo) {
-						@composeMenuItem(i18n.T(ctx, "compose.format.quote"), icon.Quote(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","formatBlock","blockquote"]`})
-						@composeMenuItem(i18n.T(ctx, "compose.format.code"), icon.Code(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","formatBlock","pre"]`})
-						@composeMenuItem(i18n.T(ctx, "compose.format.hr"), icon.Minus(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","insertHorizontalRule"]`})
+						@composeOverflowSection("2", composeMarkdownToo) {
+							@composeMenuItem(i18n.T(ctx, "compose.format.quote"), icon.Quote(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","formatBlock","blockquote"]`})
+							@composeMenuItem(i18n.T(ctx, "compose.format.code"), icon.Code(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","formatBlock","pre"]`})
+							@composeMenuItem(i18n.T(ctx, "compose.format.hr"), icon.Minus(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","insertHorizontalRule"]`})
+						}
 					}
 				}
-			}
+			</div>
 		}
 	</div>
 }
@@ -782,14 +782,14 @@ templ ComposeField(label string, name string, placeholder string) {
 templ composeFromMenuItems(accounts []models.Account, scope string) {
 	for i, acc := range accounts {
 		if i > 0 {
-			@dropdown.Separator()
+			@dropdownmenu.Separator()
 		}
-		@dropdown.Group(dropdown.GroupProps{Attributes: templ.Attributes{"data-compose-from-account": acc.ID}}) {
-			@dropdown.Label(dropdown.LabelProps{Class: "flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-muted-foreground"}) {
+		@dropdownmenu.Group(dropdownmenu.GroupProps{Attributes: templ.Attributes{"data-compose-from-account": acc.ID}}) {
+			@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-muted-foreground"}) {
 				<div class="account-color-marker size-2 shrink-0" style={ accountColorStyle(acc.Color) } data-account-marker={ acc.ID }></div>
 				<span class="truncate">{ contactSidebarAccountName(acc) }</span>
 			}
-			@dropdown.Item(dropdown.ItemProps{
+			@dropdownmenu.Item(dropdownmenu.ItemProps{
 				Class: "compose-from-item select-item group relative justify-start gap-2 py-1 pr-3 text-[13px] font-normal outline-none transition-colors duration-150",
 				Attributes: templ.Attributes{
 					"data-compose-account-item":     "",
@@ -810,7 +810,7 @@ templ composeFromMenuItems(accounts []models.Account, scope string) {
 			for _, identity := range acc.Identities {
 				// A shared mailbox's identity put aside is not offered.
 				if identity.Usable() {
-					@dropdown.Item(dropdown.ItemProps{
+					@dropdownmenu.Item(dropdownmenu.ItemProps{
 						Class: "compose-from-item select-item group relative justify-start py-1 pr-3 text-[13px] font-normal outline-none transition-colors duration-150",
 						Attributes: templ.Attributes{
 							"data-compose-account-item":     "",
@@ -830,8 +830,8 @@ templ composeFromMenuItems(accounts []models.Account, scope string) {
 		}
 	}
 	if composeHasOneTimeFrom(ctx, accounts) {
-		@dropdown.Separator()
-		@dropdown.Item(dropdown.ItemProps{
+		@dropdownmenu.Separator()
+		@dropdownmenu.Item(dropdownmenu.ItemProps{
 			Class: "compose-from-item select-item group relative justify-start gap-2 py-1 pr-3 text-[13px] font-normal outline-none transition-colors duration-150",
 			Attributes: templ.Attributes{
 				"data-compose-one-time-item":    "",
@@ -997,17 +997,17 @@ templ ComposePane(accounts []models.Account) {
 					<div class="space-y-1">
 						<div class="flex items-center gap-2" data-compose-from-row>
 							<label class="text-xs text-muted-foreground font-medium w-8 shrink-0">{ i18n.T(ctx, "mail.filters.from") }</label>
-							@dropdown.Dropdown() {
-								@dropdown.Trigger() {
-									<button type="button" id="compose-pane-from-trigger" class="compose-from-trigger flex items-center gap-1 text-sm text-foreground transition-colors px-1.5 py-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background">
+							<div class="contents">
+								@dropdownmenu.DropdownMenu() {
+									<button { dropdownmenu.Trigger(ctx)... } id="compose-pane-from-trigger" class="compose-from-trigger flex items-center gap-1 text-sm text-foreground transition-colors px-1.5 py-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background">
 										<span id="compose-pane-from-display">{ composeDefaultFrom(accounts) }</span>
 										@icon.ChevronDown(icon.Props{Class: "size-3 text-muted-foreground"})
 									</button>
+									@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "compose-from-menu max-h-[60vh] normal-case tracking-normal"}) {
+										@composeFromMenuItems(accounts, "pane")
+									}
 								}
-								@dropdown.Content(dropdown.ContentProps{Class: "compose-from-menu max-h-[60vh] normal-case tracking-normal"}) {
-									@composeFromMenuItems(accounts, "pane")
-								}
-							}
+							</div>
 						</div>
 						@composeOneTimeFromRow(accounts, "pane")
 						@ComposeField(i18n.T(ctx, "mail.field.to"), "to", "recipient@example.com")
