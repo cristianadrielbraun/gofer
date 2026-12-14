@@ -8,7 +8,9 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/inputgroup"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/utils"
 )
 
@@ -144,6 +146,13 @@ type Props struct {
 	ReadOnly      bool
 	Required      bool
 	Form          string
+	// Gofer: Class and Attributes go on a div around the combobox, drawn
+	// only when one is given (a settings row's hook classes, for one).
+	Class      string
+	Attributes templ.Attributes
+	// Gofer: InputAttributes go on the input that holds the value, for the
+	// page's scripts to find it.
+	InputAttributes templ.Attributes
 }
 
 func initialValue(p Props) string {
@@ -272,6 +281,21 @@ templ Combobox(props ...Props) {
 	}
 	{{ s := ctxState{id: p.ID, name: p.Name, value: initialValue(p), values: initialValues(p), valueControlled: p.Value != nil || p.Values != nil, open: p.Open, defaultOpen: p.DefaultOpen, multiple: p.Multiple, autoHighlight: p.AutoHighlight, disabled: p.Disabled, readOnly: p.ReadOnly, required: p.Required, form: p.Form, items: p.Items} }}
 	{{ ctx = context.WithValue(ctx, stateKey, s) }}
+	if p.Class != "" || p.Attributes != nil {
+		<div data-slot="combobox" class={ utils.CN("relative w-full", p.Class) } { p.Attributes... }>
+			@root(s, p.InputAttributes) {
+				{ children... }
+			}
+		</div>
+	} else {
+		@root(s, p.InputAttributes) {
+			{ children... }
+		}
+	}
+}
+
+// root is the combobox's children and the inputs that hold its value.
+templ root(s ctxState, inputAttributes templ.Attributes) {
 	{ children... }
 	// A multiple selection carries Base UI's name in data-templ-name: it
 	// submits one input per value.
@@ -302,6 +326,7 @@ templ Combobox(props ...Props) {
 		}
 		tabindex="-1"
 		aria-hidden="true"
+		{ inputAttributes... }
 	/>
 	if s.multiple && s.name != "" {
 		for _, v := range s.values {
@@ -339,6 +364,91 @@ func Trigger(ctx context.Context) templ.Attributes {
 		"aria-expanded":              "false",
 		"data-placeholder":           !s.hasSelectedValue(),
 	}
+}
+
+// SelectTriggerProps is a SelectTrigger's.
+type SelectTriggerProps struct {
+	ID          string
+	Class       string
+	Attributes  templ.Attributes
+	DescribedBy string
+}
+
+// SelectTrigger (Gofer) is a combobox's trigger drawn as a select's, for a
+// combobox with its Search in the popup: the children are the label of the
+// chosen item, which the script keeps up to date, then the chevron.
+templ SelectTrigger(props ...SelectTriggerProps) {
+	{{ var p SelectTriggerProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	{{ s := state(ctx) }}
+	if p.ID == "" {
+		{{ p.ID = s.id + "-trigger" }}
+	}
+	{{ attrs := Trigger(ctx) }}
+	if s.disabled {
+		// useButton: a disabled trigger leaves the tab order.
+		{{ attrs["tabindex"] = "-1" }}
+	}
+	<button
+		id={ p.ID }
+		{ attrs... }
+		if p.DescribedBy != "" {
+			aria-describedby={ p.DescribedBy }
+		}
+		disabled?={ s.disabled }
+		data-disabled?={ s.disabled }
+		class={ utils.CN(selectcomp.TriggerClasses, p.Class) }
+		{ p.Attributes... }
+	>
+		<span data-slot="combobox-value" class={ selectcomp.ValueClasses }>
+			{ children... }
+		</span>
+		@icon.ChevronDown(icon.Props{Class: "ml-1 text-muted-foreground size-4 pointer-events-none", Attributes: templ.Attributes{"aria-hidden": "true"}})
+	</button>
+}
+
+// SearchProps is a Search's.
+type SearchProps struct {
+	ID          string
+	Class       string
+	Attributes  templ.Attributes
+	Placeholder string
+}
+
+// Search (Gofer) is the search box at the top of the popup, drawn as
+// templUI's selectbox drew it: typing in it filters the items.
+templ Search(props ...SearchProps) {
+	{{ var p SearchProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	{{ s := state(ctx) }}
+	<div class="sticky top-0 bg-popover p-1" data-templ-combobox-anchor={ s.id }>
+		<div class="relative">
+			<span class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground z-10 pointer-events-none">
+				@icon.Search(icon.Props{Class: "size-4"})
+			</span>
+			@input.Input(input.Props{
+				ID:          p.ID,
+				Type:        input.TypeSearch,
+				Class:       utils.CN("pl-8", p.Class),
+				Placeholder: p.Placeholder,
+				Attributes: utils.MergeAttributes(templ.Attributes{
+					"role":                "combobox",
+					"data-templ-controls": s.id,
+					"aria-expanded":       "false",
+					"aria-haspopup":       "listbox",
+					"aria-autocomplete":   "list",
+					"autocomplete":        "off",
+					"spellcheck":          "false",
+					"autocorrect":         "off",
+					"autocapitalize":      "none",
+				}, p.Attributes),
+			})
+		</div>
+	</div>
 }
 
 // Value is ComboboxValue, which renders no element: the selected chips in
@@ -470,7 +580,8 @@ templ Content(props ...ContentProps) {
 		{{ p.Align = AlignStart }}
 	}
 	if p.SideOffset == 0 {
-		{{ p.SideOffset = 6 }}
+		// Gofer: 4 px below its trigger, as templUI's selectbox opened.
+		{{ p.SideOffset = 4 }}
 	}
 	{{ s := state(ctx) }}
 	// Hidden until the script portals it to <body> on open, so the SSRd
@@ -499,8 +610,9 @@ templ Content(props ...ContentProps) {
 			data-templ-auto-highlight?={ s.autoHighlight }
 			data-closed
 			hidden
+			popover="manual"
 			role="presentation"
-			class="isolate z-50"
+			class={ selectcomp.PositionerClasses }
 			{ utils.DirectionAttributes(ctx)... }
 		>
 			// ComboboxPopup: role dialog when the input sits inside it, the
@@ -514,12 +626,10 @@ templ Content(props ...ContentProps) {
 				role="presentation"
 				class={
 					utils.CN(
-						// 1:1 base/ui/combobox.tsx ComboboxContent, the look comes from
-						// (animations key on Base UI's data-open/data-closed
-						// attributes); the JS sets Base UI's positioner variables.
-						"bg-popover text-popover-foreground data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 ring-foreground/10 *:data-[slot=input-group]:bg-input/30 *:data-[slot=input-group]:border-input/30 overflow-hidden rounded-md shadow-md ring-1 duration-100 *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:shadow-none data-[side=inline-start]:slide-in-from-right-2 data-[side=inline-end]:slide-in-from-left-2 group/combobox-content relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) data-[chips=true]:min-w-(--anchor-width)",
-						// The popup stays mounted after animate-out until it unmounts.
-						"data-closed:fill-mode-forwards",
+						// Gofer: templUI's selectbox menu, as a select's (see
+						// components/select).
+						selectcomp.ContentClasses,
+						"group/combobox-content",
 						p.Class,
 					),
 				}
@@ -548,7 +658,7 @@ templ List(props ...ListProps) {
 			aria-multiselectable="true"
 		}
 		data-base-ui-focusable
-		class={ utils.CN("no-scrollbar max-h-[min(calc(--spacing(72)---spacing(9)),calc(var(--available-height)---spacing(9)))] scroll-py-1 p-1 data-empty:p-0 overflow-y-auto overscroll-contain", p.Class) }
+		class={ utils.CN(selectcomp.ListClasses, "overscroll-contain", p.Class) }
 		{ p.Attributes... }
 	>
 		{ children... }
@@ -577,13 +687,14 @@ templ Group(props ...GroupProps) {
 	if len(props) > 0 {
 		{{ p = props[0] }}
 	}
+	// Gofer: templUI's selectbox group, padded.
 	<div
 		if p.ID != "" {
 			id={ p.ID }
 		}
 		role="group"
 		data-slot="combobox-group"
-		class={ utils.CN("", p.Class) }
+		class={ utils.CN("p-1", p.Class) }
 		{ p.Attributes... }
 	>
 		{ children... }
@@ -637,20 +748,24 @@ templ Item(props ...ItemProps) {
 		}
 		class={
 			utils.CN(
-				// 1:1 base/ui/combobox.tsx ComboboxItem, the look comes from
-				// (the highlight keys on the data-highlighted
-				// attribute our JS sets).
-				"data-highlighted:bg-accent data-highlighted:text-accent-foreground not-data-[variant=destructive]:data-highlighted:**:text-accent-foreground gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm [&_svg:not([class*='size-'])]:size-4 relative flex w-full cursor-default items-center outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+				// Gofer: templUI's selectbox item, as a select's (see
+				// components/select); the highlight follows the keys and
+				// the pointer.
+				selectcomp.ItemClasses,
+				"data-highlighted:bg-accent data-highlighted:text-accent-foreground",
 				p.Class,
 			),
 		}
 		{ p.Attributes... }
 	>
-		{ children... }
+		// Gofer: templUI's item text, cut short.
+		<span class="truncate select-item-text">
+			{ children... }
+		</span>
 		// ComboboxItemIndicator: mounted while the item is selected, the script
 		// toggles [hidden] for the unmount.
-		<span class="pointer-events-none absolute right-2 flex size-4 items-center justify-center" aria-hidden="true" data-selected hidden?={ !selected }>
-			@icon.Check(icon.Props{Class: "pointer-events-none"})
+		<span class="select-check pointer-events-none absolute right-2 flex h-3.5 w-3.5 items-center justify-center" aria-hidden="true" data-selected hidden?={ !selected }>
+			@icon.Check(icon.Props{Class: "size-4 pointer-events-none"})
 		</span>
 	</div>
 }

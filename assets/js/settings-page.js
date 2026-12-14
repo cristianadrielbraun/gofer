@@ -231,21 +231,43 @@
   // Appearance is drawn again when themes change.
   var loading = null;
 
-  function fill(picker) {
-    var group = picker.querySelector('[data-font-options]');
-    if (!group) return;
+  function load() {
     if (!loading) {
       loading = fetch('/api/fonts/google', { credentials: 'same-origin' })
         .then(function(res) { return res.ok ? res.json() : Promise.reject(res.status); })
         .catch(function() { loading = null; return []; });
     }
-    loading.then(function(families) {
-      if (!families.length) return;
-      var builtIn = group.querySelector('[data-tui-selectbox-value="default"] .select-item-text');
+    return loading;
+  }
+
+  // A picker's list, also while the phone sheet shows it, away from the
+  // picker.
+  function listOf(picker) {
+    var trigger = picker.querySelector('[data-slot="combobox-trigger"]');
+    return trigger && document.getElementById(trigger.getAttribute('data-templ-controls') + '-list');
+  }
+
+  // The library's fonts become items the first time a picker opens: there
+  // are well over a thousand.
+  function fill(picker) {
+    var list = listOf(picker);
+    if (!list || list._fontsFilled) return;
+    load().then(function(families) {
+      if (!families.length || list._fontsFilled || !window.templ || !window.templ.combobox) return;
+      list._fontsFilled = true;
+      var builtIn = list.querySelector('[data-templ-value="default"] .select-item-text');
+      var input = picker.querySelector('input[data-font-setting]');
+      var chosen = input ? input.value : '';
       var entries = [['default', builtIn ? builtIn.textContent.trim() : 'default']];
-      families.forEach(function(family) { entries.push([family.family, family.family]); });
-      // selectbox.js builds the items when the menu is first opened.
-      group.setAttribute('data-tui-selectbox-lazy-items', JSON.stringify(entries));
+      var listed = false;
+      families.forEach(function(family) {
+        entries.push([family.family, family.family]);
+        if (family.family === chosen) listed = true;
+      });
+      // A chosen font the library no longer has stays at the end.
+      if (chosen && chosen !== 'default' && !listed) entries.push([chosen, chosen]);
+      window.templ.combobox.setItems(list, entries);
+      watch(picker);
     });
   }
 
@@ -275,7 +297,7 @@
   }) : null;
 
   function preview(item) {
-    var name = item.getAttribute('data-tui-selectbox-value');
+    var name = item.getAttribute('data-templ-value');
     var text = item.querySelector('.select-item-text');
     if (!name || !text) return;
     if (name === 'default') {
@@ -297,21 +319,23 @@
 
   function watch(picker) {
     if (!observer) return;
-    picker.querySelectorAll('[data-font-options] .select-item').forEach(function(item) {
+    var list = listOf(picker);
+    if (!list) return;
+    list.querySelectorAll('[data-slot="combobox-item"]').forEach(function(item) {
       if (item._fontPreviewWatched) return;
       item._fontPreviewWatched = true;
       observer.observe(item);
     });
   }
 
-  goferOnContent('[data-font-picker]', fill);
-  // selectbox.js adds the library's items as the menu opens, so they are
-  // watched right after.
-  ['pointerdown', 'keydown', 'focusin'].forEach(function(type) {
-    document.addEventListener(type, function(e) {
-      var trigger = e.target.closest && e.target.closest('[data-font-picker] button.select-trigger');
-      if (trigger) setTimeout(function() { watch(trigger.closest('[data-font-picker]')); }, 0);
-    });
+  goferOnContent('[data-font-picker]', function() { load(); });
+  // A picker asked to open gets the library's fonts, and its names are
+  // drawn in their fonts as they come into view.
+  document.addEventListener('combobox-open-change', function(e) {
+    var picker = e.detail && e.detail.open && e.target.closest && e.target.closest('[data-font-picker]');
+    if (!picker) return;
+    fill(picker);
+    watch(picker);
   });
   document.addEventListener('change', function(e) {
     var input = e.target.closest && e.target.closest('input[data-font-setting]');
@@ -1258,42 +1282,31 @@
     }
     return ['UTC', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Europe/Bucharest', 'Asia/Dubai', 'Asia/Kolkata', 'Asia/Tokyo', 'Australia/Sydney'];
   }
+  // The picker arrives with one item; it gets every time zone, and shows
+  // the browser's while the setting is "local", without saving it.
   function populateTimezonePicker() {
     var root = document.querySelector('[data-timezone-picker]');
-    if (!root) return;
-    var content = root.querySelector('[data-timezone-options]');
-    var group = content && content.querySelector('[role="group"]');
-    var input = root.querySelector('[data-timezone-input]');
-    if (!content || !group || !input) return;
+    var trigger = root && root.querySelector('[data-slot="combobox-trigger"]');
+    if (!trigger) return;
+    if (!window.templ || !window.templ.combobox) {
+      // The components' script is deferred, and this can run before it
+      // does. A deferred script runs before DOMContentLoaded, so that is
+      // still to come.
+      document.addEventListener('DOMContentLoaded', populateTimezonePicker, { once: true });
+      return;
+    }
     var current = root.getAttribute('data-current-timezone') || '';
     if (typeof GoferSettings !== 'undefined') current = GoferSettings.get('timezone') || current;
     if (!current || current === 'local') current = browserTimezone();
     var options = timezoneOptions();
-    group.innerHTML = '';
     if (options.indexOf(current) === -1) options = [current].concat(options);
-    for (var i = 0; i < options.length; i++) {
-      var item = document.createElement('div');
-      item.setAttribute('role', 'option');
-      item.setAttribute('tabindex', '0');
-      item.setAttribute('data-tui-selectbox-value', options[i]);
-      item.setAttribute('data-tui-selectbox-selected', options[i] === current ? 'true' : 'false');
-      item.setAttribute('data-tui-selectbox-disabled', 'false');
-      item.className = 'select-item group relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 px-2 text-sm font-light outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground data-[tui-selectbox-selected=true]:bg-accent data-[tui-selectbox-selected=true]:text-accent-foreground';
-      var text = document.createElement('span');
-      text.className = 'truncate select-item-text';
-      text.textContent = timezoneLabel(options[i]);
-      item.appendChild(text);
-      group.appendChild(item);
-    }
-    input.value = current;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    window.templ.combobox.setItems(trigger, options.map(function(zone) { return [zone, timezoneLabel(zone)]; }));
+    window.templ.combobox.showValue(trigger, current);
   }
   goferOnContent('[data-timezone-picker]', function() { populateTimezonePicker(); });
   document.addEventListener('change', function(e) {
     var timezone = e.target.closest('[data-timezone-input]');
     if (timezone && typeof GoferSettings !== 'undefined') {
-      var valueEl = timezone.closest('.select-trigger') && timezone.closest('.select-trigger').querySelector('.select-value');
-      if (valueEl) valueEl.textContent = timezoneLabel(timezone.value);
       GoferSettings.set('timezone', timezone.value);
     }
     var language = e.target.closest('[data-language-input]');

@@ -1,8 +1,9 @@
 (function () {
   'use strict';
 
-  // Gofer: v2's select (components/select) carries the same class names for
-  // the theme files; its parts have a select-* data-slot and are left to it.
+  // Gofer: v2's select and combobox (components/select, components/combobox)
+  // carry the same class names for the theme files; their parts have a
+  // select-* or combobox-* data-slot and are left to them.
 
   /**
    * Reactive Binding for hidden inputs
@@ -56,11 +57,11 @@
   }
 
   function getContainer(element) {
-    return element?.closest('.select-container:not([data-slot^="select"])') || null;
+    return element?.closest('.select-container:not([data-slot^="select"], [data-slot^="combobox"])') || null;
   }
 
   function getTriggerFromContainer(container) {
-    return container?.querySelector('button.select-trigger:not([data-slot^="select"])') || null;
+    return container?.querySelector('button.select-trigger:not([data-slot^="select"], [data-slot^="combobox"])') || null;
   }
 
   function getContentFromContainer(container) {
@@ -85,12 +86,12 @@
       // keep the entries already there
     }
     group.removeAttribute('data-tui-selectbox-lazy-items');
-    const sample = group.querySelector('.select-item:not([data-slot^="select"])');
+    const sample = group.querySelector('.select-item:not([data-slot^="select"], [data-slot^="combobox"])');
     if (!Array.isArray(entries) || !sample) return;
 
     const sampleValue = sample.getAttribute('data-tui-selectbox-value');
     const existing = new Map();
-    group.querySelectorAll('.select-item:not([data-slot^="select"])').forEach(item => {
+    group.querySelectorAll('.select-item:not([data-slot^="select"], [data-slot^="combobox"])').forEach(item => {
       existing.set(item.getAttribute('data-tui-selectbox-value'), item);
     });
     const items = entries.map(([value, label]) => {
@@ -114,7 +115,7 @@
 
   ['pointerdown', 'keydown', 'focusin'].forEach(type => {
     document.addEventListener(type, (e) => {
-      const trigger = e.target.closest?.('button.select-trigger:not([data-slot^="select"])');
+      const trigger = e.target.closest?.('button.select-trigger:not([data-slot^="select"], [data-slot^="combobox"])');
       if (trigger) fillLazyItems(getContentFromTrigger(trigger));
     }, true);
   });
@@ -156,10 +157,10 @@
     
     const isMultiple = trigger.getAttribute('data-tui-selectbox-multiple') === 'true';
     const values = hiddenInput.value ? (isMultiple ? hiddenInput.value.split(',') : [hiddenInput.value]) : [];
-    const present = new Set(Array.from(content.querySelectorAll('.select-item:not([data-slot^="select"])'), item => item.getAttribute('data-tui-selectbox-value')));
+    const present = new Set(Array.from(content.querySelectorAll('.select-item:not([data-slot^="select"], [data-slot^="combobox"])'), item => item.getAttribute('data-tui-selectbox-value')));
     if (values.some(value => !present.has(value))) fillLazyItems(content);
     
-    content.querySelectorAll('.select-item:not([data-slot^="select"])').forEach(item => {
+    content.querySelectorAll('.select-item:not([data-slot^="select"], [data-slot^="combobox"])').forEach(item => {
       const itemValue = item.getAttribute('data-tui-selectbox-value') || '';
       const shouldBeSelected = values.includes(itemValue);
       const isSelected = item.getAttribute('data-tui-selectbox-selected') === 'true';
@@ -198,11 +199,11 @@
     const showPills = trigger.getAttribute('data-tui-selectbox-show-pills') === 'true';
     const placeholder = valueEl.getAttribute('data-tui-selectbox-placeholder') || (window.goferT ? window.goferT('js.selectbox.placeholder') : 'Select...');
     
-    let selectedItems = content.querySelectorAll('.select-item:not([data-slot^="select"])[data-tui-selectbox-selected="true"]');
+    let selectedItems = content.querySelectorAll('.select-item:not([data-slot^="select"], [data-slot^="combobox"])[data-tui-selectbox-selected="true"]');
 
     // Required single-selects retain a value during initialization and reset.
     if (!isMultiple && trigger.getAttribute('data-tui-selectbox-required') === 'true' && selectedItems.length === 0) {
-      const items = Array.from(content.querySelectorAll('.select-item:not([data-slot^="select"])')).filter(
+      const items = Array.from(content.querySelectorAll('.select-item:not([data-slot^="select"], [data-slot^="combobox"])')).filter(
         item => item.getAttribute('data-tui-selectbox-disabled') !== 'true'
       );
       const initialValue = hiddenInput?.value || hiddenInput?.defaultValue;
@@ -322,7 +323,7 @@
     const content = searchInput.closest('[data-tui-selectbox-content]');
     if (!content) return;
     
-    content.querySelectorAll('.select-item:not([data-slot^="select"])').forEach(item => {
+    content.querySelectorAll('.select-item:not([data-slot^="select"], [data-slot^="combobox"])').forEach(item => {
       const text = normalizeSearchValue(item.querySelector('.select-item-text')?.textContent);
       const value = normalizeSearchValue(item.getAttribute('data-tui-selectbox-value'));
       const visible = !searchTerm || fuzzyMatch(searchTerm, text) || fuzzyMatch(searchTerm, value);
@@ -344,7 +345,7 @@
     
     if (!isMultiple) {
       // Single selection - deselect all others
-      content.querySelectorAll('.select-item:not([data-slot^="select"])').forEach(el => {
+      content.querySelectorAll('.select-item:not([data-slot^="select"], [data-slot^="combobox"])').forEach(el => {
         el.setAttribute('data-tui-selectbox-selected', 'false');
       });
     }
@@ -371,8 +372,8 @@
   
   // Initialize display values for existing selectboxes
   function initializeDisplayValues() {
-    document.querySelectorAll('.select-container:not([data-slot^="select"])').forEach(container => {
-      const trigger = container.querySelector('button.select-trigger:not([data-slot^="select"])');
+    document.querySelectorAll('.select-container:not([data-slot^="select"], [data-slot^="combobox"])').forEach(container => {
+      const trigger = container.querySelector('button.select-trigger:not([data-slot^="select"], [data-slot^="combobox"])');
       if (trigger) {
         updateDisplayValue(trigger);
       }
@@ -385,7 +386,7 @@
     if (!clearTrigger) return;
     e.preventDefault();
     e.stopPropagation();
-    const trigger = clearTrigger.closest('button.select-trigger:not([data-slot^="select"])');
+    const trigger = clearTrigger.closest('button.select-trigger:not([data-slot^="select"], [data-slot^="combobox"])');
     if (trigger) {
       // The clear icon may disappear before click fires; suppress that next click.
       trigger.setAttribute('data-tui-selectbox-suppress-click', 'true');
@@ -396,7 +397,7 @@
   // Block follow-up click event after clear so trigger/popover handlers don't run.
   document.addEventListener('click', (e) => {
     const clearTrigger = e.target.closest('[data-tui-selectbox-clear-trigger]');
-    const trigger = e.target.closest('button.select-trigger:not([data-slot^="select"])');
+    const trigger = e.target.closest('button.select-trigger:not([data-slot^="select"], [data-slot^="combobox"])');
 
     if (clearTrigger) {
       e.preventDefault();
@@ -417,15 +418,15 @@
     if (e.target.matches('[data-tui-selectbox-pill-remove]')) {
       e.stopPropagation();
       const value = e.target.getAttribute('data-tui-selectbox-value');
-      const trigger = e.target.closest('button.select-trigger:not([data-slot^="select"])');
+      const trigger = e.target.closest('button.select-trigger:not([data-slot^="select"], [data-slot^="combobox"])');
       const content = trigger ? getContentFromTrigger(trigger) : null;
-      const item = content?.querySelector(`.select-item:not([data-slot^="select"])[data-tui-selectbox-value="${value}"]`);
+      const item = content?.querySelector(`.select-item:not([data-slot^="select"], [data-slot^="combobox"])[data-tui-selectbox-value="${value}"]`);
       if (item) toggleItem(item);
       return;
     }
     
     // Handle item clicks
-    const item = e.target.closest('.select-item:not([data-slot^="select"])');
+    const item = e.target.closest('.select-item:not([data-slot^="select"], [data-slot^="combobox"])');
     if (item) {
       e.preventDefault();
       toggleItem(item);
@@ -433,7 +434,7 @@
     }
     
     // Focus search when trigger clicked
-    const trigger = e.target.closest('button.select-trigger:not([data-slot^="select"])');
+    const trigger = e.target.closest('button.select-trigger:not([data-slot^="select"], [data-slot^="combobox"])');
     if (trigger) {
       const content = getContentFromTrigger(trigger);
       syncContentWidth(trigger);
@@ -444,7 +445,7 @@
         });
       } else {
         requestAnimationFrame(() => {
-          const firstItem = content?.querySelector('.select-item:not([data-slot^="select"])');
+          const firstItem = content?.querySelector('.select-item:not([data-slot^="select"], [data-slot^="combobox"])');
           if (firstItem) firstItem.focus();
         });
       }
@@ -461,7 +462,7 @@
     
     // Handle hidden input value changes (for reactive frameworks)
     if (e.target.matches('[data-tui-selectbox-hidden-input]')) {
-      const trigger = e.target.closest('.select-trigger:not([data-slot^="select"])');
+      const trigger = e.target.closest('.select-trigger:not([data-slot^="select"], [data-slot^="combobox"])');
       if (trigger) {
         syncSelectionsFromValue(trigger);
         updateDisplayValue(trigger);
@@ -474,7 +475,7 @@
     const activeElement = document.activeElement;
     
     // Handle typing on trigger to open and search
-    if (activeElement?.matches('button.select-trigger:not([data-slot^="select"])')) {
+    if (activeElement?.matches('button.select-trigger:not([data-slot^="select"], [data-slot^="combobox"])')) {
       if (e.key.length === 1 || e.key === 'Backspace') {
         e.preventDefault();
         const content = getContentFromTrigger(activeElement);
@@ -492,16 +493,16 @@
     
     // Handle arrow navigation in content
     const content = activeElement?.closest('[data-tui-selectbox-content]');
-    if (content?.querySelector('.select-item:not([data-slot^="select"])')) {
+    if (content?.querySelector('.select-item:not([data-slot^="select"], [data-slot^="combobox"])')) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         
-        const visibleItems = Array.from(content.querySelectorAll('.select-item:not([data-slot^="select"])'))
+        const visibleItems = Array.from(content.querySelectorAll('.select-item:not([data-slot^="select"], [data-slot^="combobox"])'))
           .filter(item => item.style.display !== 'none');
         
         if (visibleItems.length === 0) return;
         
-        const currentFocused = content.querySelector('.select-item:not([data-slot^="select"]):focus');
+        const currentFocused = content.querySelector('.select-item:not([data-slot^="select"], [data-slot^="combobox"]):focus');
         let nextIndex = 0;
         
         if (currentFocused) {
@@ -512,12 +513,12 @@
         }
         
         visibleItems[nextIndex].focus();
-      } else if (e.key === 'Enter' && activeElement?.matches('.select-item:not([data-slot^="select"])')) {
+      } else if (e.key === 'Enter' && activeElement?.matches('.select-item:not([data-slot^="select"], [data-slot^="combobox"])')) {
         e.preventDefault();
         toggleItem(activeElement);
       } else if (e.key === 'Escape') {
         const searchInput = content.querySelector('[data-tui-selectbox-search]');
-        if (activeElement?.matches('.select-item:not([data-slot^="select"])')) {
+        if (activeElement?.matches('.select-item:not([data-slot^="select"], [data-slot^="combobox"])')) {
           searchInput?.focus();
         } else if (activeElement === searchInput) {
           const trigger = getTriggerFromContainer(getContainer(content));
@@ -534,13 +535,13 @@
   document.addEventListener('reset', (e) => {
     if (!e.target.matches('form')) return;
     
-    e.target.querySelectorAll('.select-container:not([data-slot^="select"])').forEach(wrapper => {
-      const trigger = wrapper.querySelector('button.select-trigger:not([data-slot^="select"])');
+    e.target.querySelectorAll('.select-container:not([data-slot^="select"], [data-slot^="combobox"])').forEach(wrapper => {
+      const trigger = wrapper.querySelector('button.select-trigger:not([data-slot^="select"], [data-slot^="combobox"])');
       const content = trigger ? getContentFromTrigger(trigger) : null;
       
       if (content) {
         // Clear selections
-        content.querySelectorAll('.select-item:not([data-slot^="select"])').forEach(item => {
+        content.querySelectorAll('.select-item:not([data-slot^="select"], [data-slot^="combobox"])').forEach(item => {
           item.setAttribute('data-tui-selectbox-selected', 'false');
         });
         
@@ -558,8 +559,8 @@
   
   // Initialize selectboxes on DOM ready and handle dynamic content
   function initializeSelectBoxes() {
-    document.querySelectorAll('.select-container:not([data-slot^="select"])').forEach(container => {
-      const trigger = container.querySelector('button.select-trigger:not([data-slot^="select"])');
+    document.querySelectorAll('.select-container:not([data-slot^="select"], [data-slot^="combobox"])').forEach(container => {
+      const trigger = container.querySelector('button.select-trigger:not([data-slot^="select"], [data-slot^="combobox"])');
       if (trigger && !trigger.hasAttribute('data-initialized')) {
         trigger.setAttribute('data-initialized', 'true');
         

@@ -14,25 +14,46 @@
   // ComboboxTrigger of the popup pattern has that role too).
   const INPUT = 'input[role="combobox"]';
 
+  // Gofer: at phone width the popup can be in the phone sheet
+  // (drawer/phone_sheet.js), away from its positioner. The sheet tells which
+  // positioner a popup it shows belongs to, and the other way round.
+  function sheetPopupOf(positioner) {
+    return window.templ.phoneSheet?.popupOf?.(positioner) || null;
+  }
+
   function isPositioner(el) {
     // The popup is the positioner's slotted child, next to the focus guards.
-    return !!el?.querySelector?.(":scope > " + POPUP);
+    return !!el?.querySelector?.(":scope > " + POPUP) || !!sheetPopupOf(el);
+  }
+
+  // The positioner of a popup, also while the phone sheet shows it (the
+  // sheet's body is then the popup's parent, and no positioner).
+  function positionerOfPopup(popup) {
+    if (!popup) return null;
+    const inSheet = window.templ.phoneSheet?.positionerOf?.(popup);
+    if (inSheet) return inSheet;
+    const parent = popup.parentElement;
+    return parent?.querySelector(":scope > " + POPUP) === popup ? parent : null;
   }
 
   function allContents() {
-    return [...document.querySelectorAll(POPUP)].map((p) => p.parentElement).filter(isPositioner);
+    return [...document.querySelectorAll(POPUP)].map(positionerOfPopup).filter(Boolean);
   }
 
   function positionerOf(target) {
-    const popup = target && target.closest && target.closest(POPUP);
-    return popup && isPositioner(popup.parentElement) ? popup.parentElement : null;
+    return positionerOfPopup(target && target.closest && target.closest(POPUP));
   }
 
   // The positioner from its popup's id. The id is the popup's, like Base
   // UI's, which data-templ-controls and data-templ-combobox-anchor name.
   function byId(id) {
     const el = id ? document.getElementById(id) : null;
-    return el?.matches(POPUP) && isPositioner(el.parentElement) ? el.parentElement : null;
+    return el?.matches(POPUP) ? positionerOfPopup(el) : null;
+  }
+
+  // Whether el is in the combobox's popup, wherever the popup is.
+  function inPopup(content, el) {
+    return !!el && !!popupFor(content)?.contains(el);
   }
 
   function idOf(content) {
@@ -62,7 +83,7 @@
   // but never anchors the position).
   function anchorFor(content) {
     return [...document.querySelectorAll('[data-templ-combobox-anchor="' + idOf(content) + '"]')].find(
-      (a) => !content.contains(a),
+      (a) => !content.contains(a) && !inPopup(content, a),
     );
   }
 
@@ -91,7 +112,7 @@
     const anchor = anchorFor(content);
     return (
       (anchor && anchor.querySelector(INPUT)) ||
-      content.querySelector(INPUT)
+      popupFor(content)?.querySelector(INPUT)
     );
   }
 
@@ -117,8 +138,7 @@
 
   // The input inside the popup (the trigger pattern) makes the popup a dialog.
   function inputInsidePopup(content) {
-    const input = inputFor(content);
-    return !!input && content.contains(input);
+    return inPopup(content, inputFor(content));
   }
 
   // The input and every trigger of this combobox (ComboboxInput and
@@ -146,11 +166,11 @@
   }
 
   function popupFor(content) {
-    return content.querySelector(":scope > " + POPUP);
+    return content.querySelector(":scope > " + POPUP) || sheetPopupOf(content);
   }
 
   function listFor(content) {
-    return content.querySelector('[data-slot="combobox-list"]');
+    return popupFor(content)?.querySelector('[data-slot="combobox-list"]') || null;
   }
 
   // ComboboxItemIndicator mounts while its item is selected.
@@ -163,7 +183,7 @@
   }
 
   function itemsOf(content) {
-    return [...content.querySelectorAll(ITEM)];
+    return [...(popupFor(content)?.querySelectorAll(ITEM) || [])];
   }
 
   function labelOf(item) {
@@ -199,11 +219,20 @@
     return content.parentElement;
   }
 
-  // ComboboxPortal mounts with the popup.
+  // ComboboxPortal mounts with the popup. Gofer: in place, as templUI's
+  // selectbox was (see select.js): its positioner shows in the top layer.
   function portal(content) {
     const node = portalNodeOf(content);
-    window.templ.portal.render(node);
     node.hidden = false;
+    if (node.parentElement?.matches("[data-templ-portal]")) node.parentElement.hidden = false;
+  }
+
+  function showInTopLayer(content) {
+    if (content.hasAttribute("popover") && !content.matches(":popover-open")) content.showPopover();
+  }
+
+  function hideFromTopLayer(content) {
+    if (content.matches(":popover-open")) content.hidePopover();
   }
 
   // ComboboxInternalDismissButton: a visually hidden button for screen
@@ -229,7 +258,7 @@
     }
     const input = inputFor(content);
     const popup = popupFor(content);
-    const inputInsidePopup = !!input && content.contains(input);
+    const inputInsidePopup = inPopup(content, input);
     const modal = !inputInsidePopup;
     const trigger = triggersFor(content)[0] || null;
     if (modal) {
@@ -277,6 +306,11 @@
       alignOffset: parseFloat(content.getAttribute("data-templ-align-offset")) || 0,
       collisionAvoidance: { fallbackAxisSide: "none" },
       lazyFlip: true,
+      // Gofer: placed in the top layer, against the viewport, kept 10 px
+      // from its edges as templUI's selectbox was.
+      positionMethod: "fixed",
+      collisionPadding: 10,
+      arrowPadding: 0,
     });
     content._templPositionCleanup = positioning.cleanup;
     return positioning.positioned;
@@ -298,7 +332,7 @@
       item.hidden = !match;
       if (match) visible += 1;
     });
-    content.querySelectorAll('[data-slot="combobox-group"]').forEach((group) => {
+    popupFor(content).querySelectorAll('[data-slot="combobox-group"]').forEach((group) => {
       group.hidden = !group.querySelector(ITEM + ":not([hidden])");
     });
     const popup = popupFor(content);
@@ -318,7 +352,7 @@
   // ----- highlight ----------------------------------------------------------
 
   function highlightedItem(content) {
-    return content.querySelector(ITEM + "[data-highlighted]");
+    return popupFor(content)?.querySelector(ITEM + "[data-highlighted]") || null;
   }
 
   function setHighlight(content, item) {
@@ -398,6 +432,7 @@
       onOpenChange: (open) => requestOpenChange(content, open),
     });
     content.hidden = false;
+    showInTopLayer(content);
     startFocusManager(content);
 
     // With autoHighlight the first item is highlighted, the list navigation
@@ -426,6 +461,7 @@
       stopAutoPositioning(content);
       stopFocusManager(content);
       setHighlight(content, null);
+      hideFromTopLayer(content);
       content.hidden = true;
       portalNodeOf(content).hidden = true;
       [inputFor(content), ...triggersFor(content)].forEach((t) => t?.removeAttribute("data-popup-side"));
@@ -435,7 +471,7 @@
     if (input) {
       // Revert the typed text: an in-popup input is a pure search box, an
       // anchor input shows the selected label.
-      setInputValue(input, isMultiple(content) || content.contains(input) ? "" : displayValue(content));
+      setInputValue(input, isMultiple(content) || inPopup(content, input) ? "" : displayValue(content));
     }
   }
 
@@ -447,6 +483,13 @@
     detail: { open: nextOpen },
   });
   const accepted = (anchor || content).dispatchEvent(change);
+  // Gofer: the phone sheet took the popup; its search starts empty there,
+  // as it does on open.
+  if (!accepted && nextOpen && window.templ.phoneSheet?.holds(content)) {
+    const input = inputFor(content);
+    if (inPopup(content, input)) setInputValue(input, "");
+    applyFilter(content, "");
+  }
   if (!accepted || content.hasAttribute("data-templ-open")) return false;
   if (nextOpen) open(content);
   else close(content);
@@ -566,6 +609,13 @@
     triggersFor(content).forEach((trigger) => {
       trigger.toggleAttribute("data-placeholder", !selected);
       if (!trigger.matches('[data-slot="combobox-trigger"]') || !selected) return;
+      // Gofer: a trigger drawn as a select's (SelectTrigger) shows the label
+      // in its value span, next to its chevron.
+      const span = trigger.querySelector('[data-slot="combobox-value"]');
+      if (span) {
+        span.textContent = displayValue(content);
+        return;
+      }
       [...trigger.childNodes].forEach((n) => n.nodeType === Node.TEXT_NODE && n.remove());
       trigger.prepend(document.createTextNode(displayValue(content)));
     });
@@ -609,7 +659,7 @@
     return;
   }
     itemsOf(content).forEach((i) => setItemSelected(i, i === item));
-    if (input) setInputValue(input, content.contains(input) ? "" : labelOf(item));
+    if (input) setInputValue(input, inPopup(content, input) ? "" : labelOf(item));
     afterSelectionChange(content);
   requestOpenChange(content, false);
   }
@@ -651,22 +701,77 @@
       // The server renders the label of an items entry; without items the
       // input shows the selected item's text.
       const input = inputFor(content);
-      if (input && content.contains(input)) setInputValue(input, "");
-      if (!input || input.value !== "" || content.contains(input)) return;
+      if (inPopup(content, input)) setInputValue(input, "");
+      if (!input || input.value !== "" || inPopup(content, input)) return;
       const label = displayValue(content);
       if (label) setInputValue(input, label);
     },
     destroy(popup) {
-      const content = popup.parentElement;
+      const content = positionerOfPopup(popup) || popup.parentElement;
       if (!isPositioner(content)) return;
       content._templNav?.cleanup();
       content._templNav = null;
       stopAutoPositioning(content);
       content._templDismiss?.();
       stopFocusManager(content);
-      window.templ.portal.remove(portalNodeOf(content));
+      // Gofer: nothing was moved to <body>, so nothing to remove there.
     },
   });
+
+  // ----- Gofer: the page's API -----------------------------------------------
+
+  // The combobox of a trigger or anything else in it.
+  function comboboxOf(el) {
+    return (el && (contentFor(el) || positionerOf(el))) || null;
+  }
+
+  // Makes the items entries, [[value, label], ...], in that order, for a
+  // list the page gets later (a library of fonts, the time zones): new items
+  // are copies of the first, an item that is there already stays with the
+  // entry's label, and items for no entry go. The item whose value the
+  // combobox has is the chosen one, and the trigger shows its label.
+  function setItems(el, entries) {
+    const content = comboboxOf(el);
+    const sample = content && itemsOf(content)[0];
+    if (!sample || !Array.isArray(entries)) return;
+    const value = rootInputFor(content)?.value ?? "";
+    const existing = new Map(itemsOf(content).map((i) => [i.getAttribute("data-templ-value") || "", i]));
+    const parent = sample.parentElement;
+    const items = document.createDocumentFragment();
+    entries.forEach(([itemValue, label]) => {
+      let item = existing.get(itemValue);
+      existing.delete(itemValue);
+      if (!item) {
+        item = sample.cloneNode(true);
+        item.setAttribute("data-templ-value", itemValue);
+        item.id = idOf(content) + "-option-" + itemValue.trim().split(/\s+/).join("-");
+        item.removeAttribute("data-highlighted");
+        item.removeAttribute("data-disabled");
+        item.removeAttribute("aria-disabled");
+        item.hidden = false;
+      }
+      item.removeAttribute("data-templ-label");
+      const text = item.querySelector(".select-item-text") || item.firstElementChild;
+      if (text) text.textContent = label;
+      setItemSelected(item, itemValue === value);
+      items.append(item);
+    });
+    existing.forEach((item) => item.remove());
+    parent.append(items);
+    syncValueDisplay(content);
+  }
+
+  // Shows value as the chosen one, without a change: for a page that works
+  // out the value itself, such as the browser's time zone.
+  function showValue(el, value) {
+    const content = comboboxOf(el);
+    if (!content) return;
+    itemsOf(content).forEach((i) => setItemSelected(i, (i.getAttribute("data-templ-value") || "") === value));
+    syncHiddenInputs(content, [value]);
+    syncValueDisplay(content);
+  }
+
+  window.templ.combobox = { setItems, showValue };
 
   // ----- events -------------------------------------------------------------
 
@@ -675,7 +780,9 @@
   // on <body> when the popup ends up under the released pointer is harmless.
   function toggleTrigger(trigger, interactionType = null) {
     const content = contentFor(trigger);
-    if (!content) return;
+    // Gofer: a page can turn the trigger off by itself (Express turns off
+    // the font pickers).
+    if (!content || trigger.disabled) return;
     content._templOpenMethod = interactionType;
     if (content.hasAttribute("data-open")) {
     requestOpenChange(content, false);
@@ -685,7 +792,7 @@
     requestOpenChange(content, true);
       // The trigger moves focus to an input in the anchor; an input in the
       // popup is the focus manager's initial focus.
-      if (input && !content.contains(input)) requestAnimationFrame(() => input.focus());
+      if (input && !inPopup(content, input)) requestAnimationFrame(() => input.focus());
     }
   }
 
@@ -767,7 +874,7 @@
     e.target.setAttribute("value", e.target.value);
     const content = contentFor(e.target);
     if (!isPositioner(content)) return;
-  if (!content.hasAttribute("data-open")) requestOpenChange(content, true);
+  if (!content.hasAttribute("data-open") && !window.templ.phoneSheet?.holds(content)) requestOpenChange(content, true);
     applyFilter(content, e.target.value);
   });
 

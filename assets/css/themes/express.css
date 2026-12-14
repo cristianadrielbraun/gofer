@@ -305,7 +305,7 @@
 /* Window title bar: dialogs and popovers get the navy gradient strip. */
 [data-theme="express"] dialog[data-tui-dialog-content],
 [data-theme="express"] [data-tui-popover-content],
-[data-theme="express"] :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"]) {
+[data-theme="express"] :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) {
   border: none;
   background-color: var(--background);
   box-shadow: var(--xp-bevel-out), 2px 2px 0 rgba(0,0,0,0.25);
@@ -480,7 +480,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   outline-offset: -3px;
 }
 
-[data-theme="express"] :is([data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"]) {
+[data-theme="express"] :is([data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) {
   background-color: var(--popover);
 }
 
@@ -942,7 +942,8 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 
 /* Open: a white list in a plain black frame. */
 [data-theme="express"] [data-tui-popover-content].select-content,
-[data-theme="express"] [data-slot="select-content"].select-content {
+[data-theme="express"] [data-slot="select-content"].select-content,
+[data-theme="express"] [data-slot="combobox-content"].select-content {
   padding: 0;
   border: 1px solid var(--xp-frame);
   background: var(--card);
@@ -950,7 +951,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 /* On phones a list opens in the phone sheet, which is then the white list. */
-[data-theme="express"] [data-slot="drawer-popup"]:has([data-phone-sheet-body] > [data-slot="select-content"]) {
+[data-theme="express"] [data-slot="drawer-popup"]:has([data-phone-sheet-body] > :is([data-slot="select-content"], [data-slot="combobox-content"])) {
   --drawer-bleed-background: var(--card);
   background: var(--card);
 }
@@ -970,8 +971,9 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 
 [data-theme="express"] .select-item:hover,
 [data-theme="express"] .select-item:focus-visible,
+[data-theme="express"] .select-item[data-highlighted],
 [data-theme="express"] .select-item[data-tui-selectbox-selected="true"],
-[data-theme="express"] .select-item[data-slot="select-item"][data-selected],
+[data-theme="express"] .select-item[data-selected],
 [data-theme="express"] [data-slot="dropdown-menu-item"]:hover,
 [data-theme="express"] [data-slot="dropdown-menu-item"]:focus-visible {
   background: var(--xp-select);
@@ -979,7 +981,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] .select-content:hover .select-item[data-tui-selectbox-selected="true"]:not(:hover),
-[data-theme="express"] .select-content:hover .select-item[data-slot="select-item"][data-selected]:not(:hover) {
+[data-theme="express"] .select-content:hover .select-item[data-selected]:not(:hover, [data-highlighted]) {
   background: transparent;
   color: var(--popover-foreground);
 }
@@ -1032,7 +1034,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   color: inherit;
 }
 
-[data-theme="express"] :is([data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"]) [role="separator"] {
+[data-theme="express"] :is([data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) [role="separator"] {
   height: 0;
   margin: 3px 1px;
   border-top: 1px solid var(--xp-mid);

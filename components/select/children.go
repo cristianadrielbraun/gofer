@@ -26,3 +26,14 @@ func hasChildren(children templ.Component) bool {
 	}
 	return got.Pointer() != none.Pointer()
 }
+
+// The classes of a select's parts, for a combobox drawn as a select
+// (components/combobox, Gofer's SelectTrigger and the parts it opens).
+const (
+	TriggerClasses    = triggerClasses
+	ValueClasses      = valueClasses
+	PositionerClasses = positionerClasses
+	ContentClasses    = contentClasses
+	ListClasses       = listClasses
+	ItemClasses       = itemClasses
+)

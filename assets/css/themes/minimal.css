@@ -300,7 +300,8 @@
   background: var(--background);
 }
 
-[data-theme="minimal"]:not(.dark) .settings-select .select-content > .sticky {
+[data-theme="minimal"]:not(.dark) .settings-select .select-content > .sticky,
+[data-theme="minimal"]:not(.dark) .settings-select-menu > .sticky {
   background: var(--background);
 }
 
@@ -323,6 +324,7 @@
 [data-theme="minimal"]:not(.dark) .settings-select .select-item[data-tui-selectbox-selected="true"],
 [data-theme="minimal"]:not(.dark) .settings-select-menu .select-item:hover,
 [data-theme="minimal"]:not(.dark) .settings-select-menu .select-item:focus-visible,
+[data-theme="minimal"]:not(.dark) .settings-select-menu .select-item[data-highlighted],
 [data-theme="minimal"]:not(.dark) .settings-select-menu .select-item[data-selected] {
   background: var(--secondary);
   color: var(--foreground);

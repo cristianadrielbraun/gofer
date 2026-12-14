@@ -1911,7 +1911,7 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
    Classic's and Minimal's accent is almost the menu background (about 1.1:1).
    Express keeps its own blue accent, which already shows, and a Custom theme
    its accent made from the secondary color. */
-:root:not([data-theme="express"], [data-theme="custom"]) :is([data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"]) {
+:root:not([data-theme="express"], [data-theme="custom"]) :is([data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) {
   --accent: color-mix(in oklab, var(--popover-foreground) 14%, var(--popover));
 }
 
@@ -1929,7 +1929,7 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
 /* A small gap between menu items, so a hovered item's highlight never touches
    the selected item's. */
 [data-tui-popover-content] :is(.select-item, [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"]):not(:first-child),
-:is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"]) :is(.select-item, [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"]):not(:first-child) {
+:is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) :is(.select-item, [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"]):not(:first-child) {
   margin-top: 0.25rem;
 }
 

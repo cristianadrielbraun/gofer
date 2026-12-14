@@ -1,4 +1,4 @@
-// Gofer: at phone width, a popover, menu or select whose popup has the
+// Gofer: at phone width, a popover, menu, select or combobox whose popup has the
 // mobile-sheet class opens in the phone sheet (drawer.PhoneSheet) instead of
 // next to its trigger. The popup itself moves into the sheet, and back into
 // its positioner once the sheet has closed, so its items and the page's
@@ -10,7 +10,7 @@
 
   const SHEET = "phone-sheet";
   const phone = window.matchMedia("(max-width: 1023.98px)");
-  const POPUPS = '[data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"]';
+  const POPUPS = '[data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"], [data-slot="combobox-content"]';
 
   // What the sheet shows: the popup, the comment that keeps its place in the
   // positioner, and the trigger it was opened from.
@@ -37,7 +37,34 @@
     pressed = el?.closest?.('button, a, [role="button"], [role="combobox"], [tabindex]') || null;
     pressedAt = Date.now();
   }
-  document.addEventListener("pointerdown", (e) => remember(e.target), true);
+  // Whether a press is going on: a select or combobox opens as the press
+  // starts.
+  let pressing = false;
+  document.addEventListener("pointerdown", (e) => {
+    remember(e.target);
+    pressing = true;
+  }, true);
+  ["pointerup", "pointercancel"].forEach((type) => {
+    document.addEventListener(type, () => { pressing = false; }, true);
+  });
+
+  // The click that ends the press that opened the sheet lands on the
+  // trigger, outside the sheet, and the sheet's backdrop would take it for
+  // a press outside and close the sheet at once. Pressing outside closes
+  // the sheet again once that click has been handled.
+  const NO_PRESS_DISMISSAL = "data-templ-disable-pointer-dismissal";
+  function ignoreThisPress(sheet) {
+    const viewport = sheet.parentElement;
+    if (!pressing || !viewport || viewport.hasAttribute(NO_PRESS_DISMISSAL)) return;
+    viewport.setAttribute(NO_PRESS_DISMISSAL, "true");
+    const done = () => {
+      document.removeEventListener("pointerup", done, true);
+      document.removeEventListener("pointercancel", done, true);
+      setTimeout(() => viewport.removeAttribute(NO_PRESS_DISMISSAL), 0);
+    };
+    document.addEventListener("pointerup", done, true);
+    document.addEventListener("pointercancel", done, true);
+  }
   document.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown" || e.key === "ArrowUp") remember(document.activeElement);
   }, true);
@@ -106,6 +133,8 @@
     // and over popovers opened before it.
     const dialog = positioner.closest("dialog[open]");
     window.templ.drawer.open(SHEET, dialog?.matches(":modal") ? dialog : undefined);
+    // After the open, which reads the attribute for focus leaving the sheet.
+    ignoreThisPress(sheet);
     const portal = portalOf(sheet);
     if (portal && !portal.hasAttribute("popover")) portal.setAttribute("popover", "manual");
     if (portal && !portal.matches(":popover-open")) portal.showPopover?.();
@@ -129,9 +158,18 @@
     return target === shown.positioner || (target instanceof Node && shown.popup.contains(target));
   }
 
-  ["popover-open-change", "dropdownmenu-open-change", "select-open-change"].forEach((type) => {
+  // The positioner an open-change event is about: its target, but for a
+  // combobox, which asks on its trigger (the anchor that names its popup).
+  function positionerFor(target) {
+    const id = target?.getAttribute?.("data-templ-combobox-anchor");
+    if (!id) return target;
+    const popup = document.getElementById(id);
+    return positionerOf(popup) || popup?.parentElement || null;
+  }
+
+  ["popover-open-change", "dropdownmenu-open-change", "select-open-change", "combobox-open-change"].forEach((type) => {
     document.addEventListener(type, (e) => {
-      if (e.detail?.open && take(e.target)) e.preventDefault();
+      if (e.detail?.open && take(positionerFor(e.target))) e.preventDefault();
     }, true);
   });
 
@@ -145,9 +183,11 @@
 
   // Pressing an item does what it does on a wider screen: a select takes
   // its value, and the item closes the sheet unless it keeps its menu open.
+  // A combobox's item is chosen by combobox.js, which finds the combobox
+  // through positionerOf.
   document.addEventListener("click", (e) => {
     if (!shown || !(e.target instanceof Element) || !shown.popup.contains(e.target)) return;
-    const item = e.target.closest('[data-slot="dropdown-menu-item"], [data-slot="select-item"]');
+    const item = e.target.closest('[data-slot="dropdown-menu-item"], [data-slot="select-item"], [data-slot="combobox-item"]');
     if (!item || item.hasAttribute("data-disabled") || item.getAttribute("aria-disabled") === "true") return;
     if (item.matches('[data-slot="select-item"]')) {
       const trigger = shown.trigger;
@@ -219,6 +259,15 @@
     if (!phone.matches) close();
   });
 
+  // The positioner of a popup the sheet shows, and the popup of a positioner
+  // whose popup it shows, for the components that look for one in the other.
+  function positionerOf(popup) {
+    return shown && popup === shown.popup ? shown.positioner : null;
+  }
+  function popupOf(positioner) {
+    return shown && positioner === shown.positioner ? shown.popup : null;
+  }
+
   window.templ = window.templ || {};
-  window.templ.phoneSheet = { take, close, holds, isOpen: () => !!shown };
+  window.templ.phoneSheet = { take, close, holds, positionerOf, popupOf, isOpen: () => !!shown };
 })();

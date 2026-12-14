@@ -28,6 +28,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/popover"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
+	"github.com/cristianadrielbraun/gofer/components/combobox"
 	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
@@ -472,15 +473,16 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.translation.target_description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0" data-translation-language-picker>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "translation_target_language", Class: "bg-background", DisableClear: true, Disabled: !translationOn}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.LanguageName(ctx, "en")}) {
-								{ translationLanguageSettingLabel(ctx, uiSettingGet(uiSettings, "translation_target_language", "en")) }
-							}
+					@combobox.Combobox(combobox.Props{Name: "translation_target_language", DefaultValue: uiSettingGet(uiSettings, "translation_target_language", "en"), Disabled: !translationOn, Class: "settings-select"}) {
+						@combobox.SelectTrigger(combobox.SelectTriggerProps{Class: "bg-background"}) {
+							{ translationLanguageSettingLabel(ctx, uiSettingGet(uiSettings, "translation_target_language", "en")) }
 						}
-						@selectbox.Content(selectbox.ContentProps{SearchPlaceholder: i18n.T(ctx, "settings.translation.search_languages"), Class: "mobile-sheet"}) {
-							for _, language := range translationLanguageOptions(ctx) {
-								@selectbox.Item(selectbox.ItemProps{Value: language.Value, Selected: uiSettingGet(uiSettings, "translation_target_language", "en") == language.Value}) { { language.Label } }
+						@combobox.Content(combobox.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+							@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "settings.translation.search_languages")})
+							@combobox.List() {
+								for _, language := range translationLanguageOptions(ctx) {
+									@combobox.Item(combobox.ItemProps{Value: language.Value}) { { language.Label } }
+								}
 							}
 						}
 					}
@@ -740,21 +742,22 @@ templ fontSettingRow(setting, title, description, builtIn, value string, disable
 			<p class="text-xs text-muted-foreground mt-1">{ description }</p>
 		</div>
 		<div class="w-full shrink-0 sm:w-64" data-font-picker>
-			@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-				@selectbox.Trigger(selectbox.TriggerProps{Name: setting, Class: "bg-background", DisableClear: true, Required: true, Disabled: disabled, Attributes: templ.Attributes{"data-font-setting": setting, "value": fontPickerValue(value)}}) {
-					@selectbox.Value(selectbox.ValueProps{Placeholder: defaultLabel}) {
-						if value == "" {
-							{ defaultLabel }
-						} else {
-							{ value }
-						}
+			@combobox.Combobox(combobox.Props{Name: setting, DefaultValue: fontPickerValue(value), Disabled: disabled, Class: "settings-select", InputAttributes: templ.Attributes{"data-font-setting": setting}}) {
+				@combobox.SelectTrigger(combobox.SelectTriggerProps{Class: "bg-background"}) {
+					if value == "" {
+						{ defaultLabel }
+					} else {
+						{ value }
 					}
 				}
-				@selectbox.Content(selectbox.ContentProps{SearchPlaceholder: i18n.T(ctx, "settings.appearance.fonts.search"), Class: "mobile-sheet", ListClass: "max-h-[min(900px,60vh)]"}) {
-					@selectbox.Group(selectbox.GroupProps{Attributes: templ.Attributes{"data-font-options": "", "data-font-builtin": builtIn}}) {
-						@selectbox.Item(selectbox.ItemProps{Value: "default", Selected: value == ""}) { { defaultLabel } }
-						if value != "" {
-							@selectbox.Item(selectbox.ItemProps{Value: value, Selected: true}) { { value } }
+				@combobox.Content(combobox.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+					@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "settings.appearance.fonts.search")})
+					@combobox.List(combobox.ListProps{Class: "max-h-[min(900px,60vh)]", Attributes: templ.Attributes{"data-font-options": "", "data-font-builtin": builtIn}}) {
+						@combobox.Group() {
+							@combobox.Item(combobox.ItemProps{Value: "default"}) { { defaultLabel } }
+							if value != "" {
+								@combobox.Item(combobox.ItemProps{Value: value}) { { value } }
+							}
 						}
 					}
 				}
@@ -967,16 +970,19 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.timezone.description") }</p>
 				</div>
 				<div class="w-full shrink-0 sm:w-64" data-timezone-picker data-current-timezone={ uiSettingGet(uiSettings, "timezone", "local") }>
-					@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "timezone", Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"data-timezone-input": ""}}) {
-							@selectbox.Value() {
-								{ uiSettingGet(uiSettings, "timezone", i18n.T(ctx, "settings.regional.timezone.detecting")) }
-							}
+					// settings-page.js lists the time zones, and works out the
+					// browser's when the setting is "local".
+					@combobox.Combobox(combobox.Props{Name: "timezone", DefaultValue: uiSettingGet(uiSettings, "timezone", "local"), Class: "settings-select", InputAttributes: templ.Attributes{"data-timezone-input": ""}}) {
+						@combobox.SelectTrigger(combobox.SelectTriggerProps{Class: "bg-background"}) {
+							{ uiSettingGet(uiSettings, "timezone", i18n.T(ctx, "settings.regional.timezone.detecting")) }
 						}
-						@selectbox.Content(selectbox.ContentProps{SearchPlaceholder: i18n.T(ctx, "settings.regional.timezone.search"), Class: "mobile-sheet w-72", Attributes: templ.Attributes{"data-timezone-options": ""}}) {
-							@selectbox.Group() {
-								@selectbox.Item(selectbox.ItemProps{Value: uiSettingGet(uiSettings, "timezone", "local"), Disabled: true}) {
-									{ i18n.T(ctx, "settings.regional.timezone.loading") }
+						@combobox.Content(combobox.ContentProps{Class: "mobile-sheet settings-select-menu", Attributes: templ.Attributes{"data-timezone-options": ""}}) {
+							@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "settings.regional.timezone.search")})
+							@combobox.List() {
+								@combobox.Group() {
+									@combobox.Item(combobox.ItemProps{Value: uiSettingGet(uiSettings, "timezone", "local")}) {
+										{ i18n.T(ctx, "settings.regional.timezone.loading") }
+									}
 								}
 							}
 						}

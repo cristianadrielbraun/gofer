@@ -85,6 +85,7 @@ class Element extends Node {
   }
   get children() { return this.childNodes.filter((n) => n instanceof Element) }
   get firstElementChild() { return this.children[0] || null }
+  get parentElement() { return this.parentNode instanceof Element ? this.parentNode : null }
   get textContent() { return this.text + this.children.map((c) => c.textContent).join('') }
   getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null }
   hasAttribute(name) { return this.attrs.has(name) }
@@ -169,6 +170,12 @@ function setup({ phone = true } = {}) {
   const selectPopup = el('div', { id: 'format-select', 'data-slot': 'select-content', class: 'mobile-sheet' }, plain)
   const selectPositioner = el('div', { hidden: '' }, selectPopup)
 
+  // A combobox asks to open on its trigger, the anchor that names its popup.
+  const comboTrigger = el('button', { 'data-slot': 'combobox-trigger', 'data-templ-combobox-anchor': 'zone-combo', 'data-templ-controls': 'zone-combo', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' })
+  const berlin = el('div', { 'data-slot': 'combobox-item', 'data-templ-value': 'Europe/Berlin' })
+  const comboPopup = el('div', { id: 'zone-combo', 'data-slot': 'combobox-content', class: 'mobile-sheet' }, berlin)
+  const comboPositioner = el('div', { hidden: '' }, comboPopup)
+
   const plainPopup = el('div', { id: 'plain-menu', 'data-slot': 'dropdown-menu-content', class: 'w-44' })
   const plainPositioner = el('div', { 'data-dropdown-menu-positioner': '' }, plainPopup)
 
@@ -182,7 +189,7 @@ function setup({ phone = true } = {}) {
   const compose = el('dialog', { open: '' }, composeTrigger, composePositioner)
   compose.modal = true
 
-  const body = el('body', {}, menuTrigger, menuPositioner, selectTrigger, selectPositioner, plainPositioner, otherButton, dialogField, compose, portal)
+  const body = el('body', {}, menuTrigger, menuPositioner, selectTrigger, selectPositioner, comboTrigger, comboPositioner, plainPositioner, otherButton, dialogField, compose, portal)
   const documentElement = el('html', {}, body)
   const document = {
     documentElement,
@@ -191,6 +198,7 @@ function setup({ phone = true } = {}) {
     readyState: 'complete',
     listeners: [],
     addEventListener(type, fn) { this.listeners.push({ type, fn }) },
+    removeEventListener(type, fn) { this.listeners = this.listeners.filter((l) => l.type !== type || l.fn !== fn) },
     getElementById: (id) => documentElement.descendants().find((e) => e.id === id) || null,
     querySelector: (selector) => documentElement.querySelector(selector),
     createComment: () => new Comment(),
@@ -237,6 +245,7 @@ function setup({ phone = true } = {}) {
     document, calls, media, sheet, sheetBody, portal, flush, runTimers, finishClose, click, askOpen,
     menuTrigger, menuPopup, menuPositioner, newest, keepOpen,
     selectTrigger, selectPopup, selectPositioner, plain,
+    comboTrigger, comboPopup, comboPositioner, berlin,
     plainPopup, plainPositioner, otherButton, dialogField,
     compose, composePositioner, composePopup, body,
   }
@@ -418,4 +427,45 @@ test('the sheet leaves a dialog that goes away under it', () => {
   t.finishClose()
   t.askOpen(t.menuPositioner, 'dropdownmenu-open-change')
   same(t.menuPopup.parentNode, t.sheetBody)
+})
+
+test('a press that opens a select keeps the sheet open through its click', () => {
+  const t = setup()
+  const viewport = t.sheet.parentNode
+  const dismissal = 'data-templ-disable-pointer-dismissal'
+  // A select opens as the press starts; the click that ends the press lands
+  // on its trigger, outside the sheet.
+  t.selectTrigger.dispatchEvent(new CustomEvent('pointerdown', {}))
+  t.askOpen(t.selectPositioner, 'select-open-change')
+  assert.equal(viewport.getAttribute(dismissal), 'true', 'that click is no press outside')
+  t.selectTrigger.dispatchEvent(new CustomEvent('pointerup', {}))
+  t.click(t.selectTrigger)
+  assert.equal(viewport.getAttribute(dismissal), 'true', 'until the click was handled')
+  t.runTimers()
+  assert.ok(!viewport.hasAttribute(dismissal), 'a press outside closes the sheet again')
+
+  // A popup that opens on a click, after the press, leaves it as it is.
+  const u = setup()
+  u.menuTrigger.dispatchEvent(new CustomEvent('pointerdown', {}))
+  u.menuTrigger.dispatchEvent(new CustomEvent('pointerup', {}))
+  u.askOpen(u.menuPositioner, 'dropdownmenu-open-change')
+  assert.ok(!u.sheet.parentNode.hasAttribute(dismissal))
+})
+
+test('a combobox opens in the sheet, and its item closes it', () => {
+  const t = setup()
+  const accepted = t.askOpen(t.comboTrigger, 'combobox-open-change')
+  assert.equal(accepted, false)
+  same(t.comboPopup.parentNode, t.sheetBody)
+  same(t.api.positionerOf(t.comboPopup), t.comboPositioner, 'combobox.js finds its positioner from the popup')
+  same(t.api.popupOf(t.comboPositioner), t.comboPopup)
+  assert.equal(t.comboTrigger.getAttribute('aria-expanded'), 'true')
+  // combobox.js takes the value; the sheet closes after it.
+  t.click(t.berlin)
+  assert.deepEqual(t.calls, ['drawer.open phone-sheet'])
+  t.runTimers()
+  assert.deepEqual(t.calls, ['drawer.open phone-sheet', 'drawer.close phone-sheet'])
+  t.finishClose()
+  same(t.comboPopup.parentNode, t.comboPositioner)
+  same(t.api.positionerOf(t.comboPopup), null)
 })
