@@ -327,8 +327,11 @@
   function applyFilter(content, query) {
     const q = query.trim().toLowerCase();
     let visible = 0;
+    // Gofer: a list the page fills from a search on the server shows what
+    // it was given.
+    const filtering = !popupFor(content).hasAttribute("data-templ-no-filter");
     itemsOf(content).forEach((item) => {
-      const match = q === "" || labelOf(item).toLowerCase().includes(q);
+      const match = !filtering || q === "" || labelOf(item).toLowerCase().includes(q);
       item.hidden = !match;
       if (match) visible += 1;
     });
@@ -608,10 +611,16 @@
     const selected = selectedItems(content).length > 0;
     triggersFor(content).forEach((trigger) => {
       trigger.toggleAttribute("data-placeholder", !selected);
-      if (!trigger.matches('[data-slot="combobox-trigger"]') || !selected) return;
       // Gofer: a trigger drawn as a select's (SelectTrigger) shows the label
-      // in its value span, next to its chevron.
-      const span = trigger.querySelector('[data-slot="combobox-value"]');
+      // in its value span, next to its chevron, and its placeholder once
+      // the choice is taken away.
+      const span = trigger.matches('[data-slot="combobox-trigger"]') && trigger.querySelector('[data-slot="combobox-value"]');
+      if (span) span.toggleAttribute("data-placeholder", !selected);
+      if (span && !selected && span.hasAttribute("data-templ-placeholder")) {
+        span.textContent = span.getAttribute("data-templ-placeholder");
+        return;
+      }
+      if (!trigger.matches('[data-slot="combobox-trigger"]') || !selected) return;
       if (span) {
         span.textContent = displayValue(content);
         return;
@@ -720,9 +729,11 @@
 
   // ----- Gofer: the page's API -----------------------------------------------
 
-  // The combobox of a trigger or anything else in it.
+  // The combobox of a trigger or anything else in it, or of its hidden
+  // input, which the page's scripts know it by.
   function comboboxOf(el) {
-    return (el && (contentFor(el) || positionerOf(el))) || null;
+    if (!el) return null;
+    return contentFor(el) || positionerOf(el) || allContents().find((c) => rootInputFor(c) === el) || null;
   }
 
   // Makes the items entries, [[value, label], ...], in that order, for a
@@ -762,12 +773,19 @@
   }
 
   // Shows value as the chosen one, without a change: for a page that works
-  // out the value itself, such as the browser's time zone.
+  // out the value itself, such as the browser's time zone. A multiple
+  // choice takes the values in their order, as chips.
   function showValue(el, value) {
     const content = comboboxOf(el);
     if (!content) return;
-    itemsOf(content).forEach((i) => setItemSelected(i, (i.getAttribute("data-templ-value") || "") === value));
-    syncHiddenInputs(content, [value]);
+    const values = Array.isArray(value) ? value : [value];
+    itemsOf(content).forEach((i) => setItemSelected(i, values.includes(i.getAttribute("data-templ-value") || "")));
+    const anchor = anchorFor(content);
+    if (anchor && isMultiple(content)) {
+      syncChips(content, anchor, values);
+      toggleClear(content, anchor);
+    }
+    syncHiddenInputs(content, values);
     syncValueDisplay(content);
   }
 

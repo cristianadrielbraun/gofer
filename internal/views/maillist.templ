@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,7 +19,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/popover"
 	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
-	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
+	"github.com/cristianadrielbraun/gofer/components/combobox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -257,6 +259,63 @@ templ mailListDate(short string, withTime string) {
 	}
 }
 
+// mailSortChoices are what the mail list can be sorted by, in the Sort
+// menu's order. Each one's label is the message "mail.sort.<value>".
+var mailSortChoices = []string{"date", "sender", "subject", "size", "unread", "starred", "attachments"}
+
+// mailSortValue is what the list is sorted by, its date by default.
+func mailSortValue(filters models.EmailFilters) string {
+	if slices.Contains(mailSortChoices, filters.SortBy) {
+		return filters.SortBy
+	}
+	return "date"
+}
+
+// mailFilterSelect is one of the advanced filters' dropdowns. Its first
+// choice, any, has no value; the filters fill in the others (app.js).
+templ mailFilterSelect(id, name, anyLabel string, choices []selectChoice) {
+	@selectcomp.Select(selectcomp.Props{Name: name, InputAttributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
+		@selectcomp.Trigger(selectcomp.TriggerProps{ID: id, Class: "h-8"}) {
+			@selectcomp.Value(selectcomp.ValueProps{Placeholder: anyLabel})
+		}
+		@selectcomp.Content() {
+			@selectcomp.Item(selectcomp.ItemProps{Value: ""}) {
+				{ anyLabel }
+			}
+			for _, choice := range choices {
+				@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
+					{ choice.Label }
+				}
+			}
+		}
+	}
+}
+
+// mailFilterAccountChoices are the accounts the advanced filters offer.
+func mailFilterAccountChoices(accounts []models.Account) []selectChoice {
+	choices := make([]selectChoice, 0, len(accounts))
+	for _, account := range accounts {
+		choices = append(choices, selectChoice{Value: account.ID, Label: accountTitle(account)})
+	}
+	return choices
+}
+
+// mailFilterAttachmentChoices are the kinds of attachment the advanced
+// filters offer, ending with an extension of one's own.
+func mailFilterAttachmentChoices(ctx context.Context) []selectChoice {
+	return []selectChoice{
+		{Value: "pdf", Label: "PDF"},
+		{Value: "image", Label: i18n.T(ctx, "mail.filters.type.images")},
+		{Value: "document", Label: i18n.T(ctx, "mail.filters.type.documents")},
+		{Value: "spreadsheet", Label: i18n.T(ctx, "mail.filters.type.spreadsheets")},
+		{Value: "presentation", Label: i18n.T(ctx, "mail.filters.type.presentations")},
+		{Value: "archive", Label: i18n.T(ctx, "mail.filters.type.archives")},
+		{Value: "audio", Label: i18n.T(ctx, "mail.filters.type.audio")},
+		{Value: "video", Label: i18n.T(ctx, "mail.filters.type.video")},
+		{Value: "custom", Label: i18n.T(ctx, "mail.filters.custom_extension")},
+	}
+}
+
 func mailSortLabel(ctx context.Context, filters models.EmailFilters) string {
 	switch filters.SortBy {
 	case "sender", "subject", "size", "unread", "starred", "attachments":
@@ -319,32 +378,19 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-64 normal-case tracking-normal p-3"}) {
 					<form class="space-y-3" data-mail-sort-form>
 						<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-							<span>{ i18n.T(ctx, "mail.sort.order_by") }</span>
-							@selectbox.SelectBox() {
-								@selectbox.Trigger(selectbox.TriggerProps{Name: "sort_by", Class: "h-8 bg-background text-xs", DisableClear: true}) {
-									@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "mail.sort.date")})
+							<label for="mail-sort-by">{ i18n.T(ctx, "mail.sort.order_by") }</label>
+							{{ sortBy := mailSortValue(filters) }}
+							@selectcomp.Select(selectcomp.Props{Name: "sort_by", DefaultValue: sortBy}) {
+								@selectcomp.Trigger(selectcomp.TriggerProps{ID: "mail-sort-by", Class: "h-8 bg-background text-xs"}) {
+									@selectcomp.Value() {
+										{ mailSortLabel(ctx, filters) }
+									}
 								}
-								@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-									@selectbox.Item(selectbox.ItemProps{Value: "date", Selected: filters.SortBy == "" || filters.SortBy == "date"}) {
-										{ i18n.T(ctx, "mail.sort.date") }
-									}
-									@selectbox.Item(selectbox.ItemProps{Value: "sender", Selected: filters.SortBy == "sender"}) {
-										{ i18n.T(ctx, "mail.sort.sender") }
-									}
-									@selectbox.Item(selectbox.ItemProps{Value: "subject", Selected: filters.SortBy == "subject"}) {
-										{ i18n.T(ctx, "mail.sort.subject") }
-									}
-									@selectbox.Item(selectbox.ItemProps{Value: "size", Selected: filters.SortBy == "size"}) {
-										{ i18n.T(ctx, "mail.sort.size") }
-									}
-									@selectbox.Item(selectbox.ItemProps{Value: "unread", Selected: filters.SortBy == "unread"}) {
-										{ i18n.T(ctx, "mail.sort.unread") }
-									}
-									@selectbox.Item(selectbox.ItemProps{Value: "starred", Selected: filters.SortBy == "starred"}) {
-										{ i18n.T(ctx, "mail.sort.starred") }
-									}
-									@selectbox.Item(selectbox.ItemProps{Value: "attachments", Selected: filters.SortBy == "attachments"}) {
-										{ i18n.T(ctx, "mail.sort.attachments") }
+								@selectcomp.Content() {
+									for _, choice := range mailSortChoices {
+										@selectcomp.Item(selectcomp.ItemProps{Value: choice}) {
+											{ i18n.T(ctx, "mail.sort."+choice) }
+										}
 									}
 								}
 							}
@@ -666,36 +712,32 @@ templ MailFiltersPopover(accounts []models.Account, conversations bool) {
 										<p class="mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.people_help") }</p>
 									</div>
 									<div class="grid gap-3">
-										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-											{ i18n.T(ctx, "mail.filters.contact") }
-											@selectbox.SelectBox(selectbox.Props{Attributes: templ.Attributes{"data-mail-contact-filter-select": ""}}) {
-												@selectbox.Trigger(selectbox.TriggerProps{Name: "participant", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
-													@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "mail.filters.contact_placeholder")})
+										<div class="text-xs text-muted-foreground">
+											<label class="block font-medium" for="mail-contact-filter">{ i18n.T(ctx, "mail.filters.contact") }</label>
+											// The list shows what a search of the contacts finds (app.js).
+											@combobox.Combobox(combobox.Props{Name: "participant", Attributes: templ.Attributes{"data-mail-contact-filter-select": ""}, InputAttributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
+												@combobox.SelectTrigger(combobox.SelectTriggerProps{ID: "mail-contact-filter", Class: "h-8", Placeholder: i18n.T(ctx, "mail.filters.contact_placeholder")}) {
+													{ i18n.T(ctx, "mail.filters.contact_placeholder") }
 												}
-												@selectbox.Content(selectbox.ContentProps{SearchPlaceholder: i18n.T(ctx, "mail.filters.contact_search"), DisableExclusive: true, Attributes: templ.Attributes{"data-mail-contact-filter-content": ""}}) {
-													<div data-mail-contact-filter-options>
+												@combobox.Content(combobox.ContentProps{NoFilter: true, Attributes: templ.Attributes{"data-mail-contact-filter-content": ""}}) {
+													@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "mail.filters.contact_search"), Attributes: templ.Attributes{"data-mail-contact-filter-search": ""}})
+													@combobox.List(combobox.ListProps{Attributes: templ.Attributes{"data-mail-contact-filter-options": ""}}) {
 														<p class="px-2 py-3 text-center text-xs text-muted-foreground" data-mail-contact-filter-status>{ i18n.T(ctx, "mail.filters.contact_min") }</p>
-													</div>
+													}
+													<template data-mail-contact-filter-item>
+														@combobox.Item(combobox.ItemProps{ID: "mail-contact-filter-option"}) {
+															{ "" }
+														}
+													</template>
 												}
 											}
-											<p class="text-[11px] font-normal text-muted-foreground">{ i18n.T(ctx, "mail.filters.contact_help") }</p>
-										</label>
+											<p class="mt-1.5 text-[11px] font-normal text-muted-foreground">{ i18n.T(ctx, "mail.filters.contact_help") }</p>
+										</div>
 										if len(accounts) > 0 {
-											<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-												{ i18n.T(ctx, "mail.filters.account") }
-												@selectbox.SelectBox() {
-													@selectbox.Trigger(selectbox.TriggerProps{Name: "account_id", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
-														@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "mail.filters.any_account")})
-													}
-													@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-														for _, account := range accounts {
-															@selectbox.Item(selectbox.ItemProps{Value: account.ID}) {
-																{ accountTitle(account) }
-															}
-														}
-													}
-												}
-											</label>
+											<div class="text-xs text-muted-foreground">
+												<label class="block font-medium" for="mail-filter-account">{ i18n.T(ctx, "mail.filters.account") }</label>
+												@mailFilterSelect("mail-filter-account", "account_id", i18n.T(ctx, "mail.filters.any_account"), mailFilterAccountChoices(accounts))
+											</div>
 										}
 										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
 											{ i18n.T(ctx, "mail.filters.from") }
@@ -709,25 +751,14 @@ templ MailFiltersPopover(accounts []models.Account, conversations bool) {
 											{ i18n.T(ctx, "mail.filters.recipients") }
 											@input.Input(input.Props{Name: "to", Placeholder: i18n.T(ctx, "mail.filters.name_or_email"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
 										</label>
-										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-											{ i18n.T(ctx, "mail.filters.recipient_type") }
-											@selectbox.SelectBox() {
-												@selectbox.Trigger(selectbox.TriggerProps{Name: "recipient_type", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
-													@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "mail.filters.any_type")})
-												}
-												@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-													@selectbox.Item(selectbox.ItemProps{Value: "to"}) {
-														{ i18n.T(ctx, "mail.field.to") }
-													}
-													@selectbox.Item(selectbox.ItemProps{Value: "cc"}) {
-														CC
-													}
-													@selectbox.Item(selectbox.ItemProps{Value: "bcc"}) {
-														BCC
-													}
-												}
-											}
-										</label>
+										<div class="text-xs text-muted-foreground">
+											<label class="block font-medium" for="mail-filter-recipient-type">{ i18n.T(ctx, "mail.filters.recipient_type") }</label>
+											@mailFilterSelect("mail-filter-recipient-type", "recipient_type", i18n.T(ctx, "mail.filters.any_type"), []selectChoice{
+												{Value: "to", Label: i18n.T(ctx, "mail.field.to")},
+												{Value: "cc", Label: "CC"},
+												{Value: "bcc", Label: "BCC"},
+											})
+										</div>
 										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
 											{ i18n.T(ctx, "mail.filters.recipient_domain") }
 											@input.Input(input.Props{Name: "recipient_domain", Placeholder: "example.com", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
@@ -755,7 +786,7 @@ templ MailFiltersPopover(accounts []models.Account, conversations bool) {
 										if hasFlagColorAccounts(accounts) {
 											<div class="space-y-1.5 text-xs font-medium text-muted-foreground">
 												<p>{ i18n.T(ctx, "mail.flag_color.title") }</p>
-												@MailFlagColorSelect("flag_color", "", templ.Attributes{"data-mail-advanced-filter-input": ""})
+												@MailFlagColorSelect("flag_color", "", i18n.T(ctx, "mail.filters.any_flag_color"), templ.Attributes{"data-mail-advanced-filter-input": ""})
 											</div>
 										}
 									</div>
@@ -770,43 +801,10 @@ templ MailFiltersPopover(accounts []models.Account, conversations bool) {
 											{ i18n.T(ctx, "mail.filters.attachment_name") }
 											@input.Input(input.Props{Name: "attachment", Placeholder: "receipt.pdf", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
 										</label>
-										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-											{ i18n.T(ctx, "mail.filters.attachment_type") }
-											@selectbox.SelectBox() {
-												@selectbox.Trigger(selectbox.TriggerProps{Name: "attachment_type", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
-													@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "mail.filters.any_type")})
-												}
-												@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-													@selectbox.Item(selectbox.ItemProps{Value: "pdf"}) {
-														PDF
-													}
-													@selectbox.Item(selectbox.ItemProps{Value: "image"}) {
-														{ i18n.T(ctx, "mail.filters.type.images") }
-													}
-													@selectbox.Item(selectbox.ItemProps{Value: "document"}) {
-														{ i18n.T(ctx, "mail.filters.type.documents") }
-													}
-													@selectbox.Item(selectbox.ItemProps{Value: "spreadsheet"}) {
-														{ i18n.T(ctx, "mail.filters.type.spreadsheets") }
-													}
-													@selectbox.Item(selectbox.ItemProps{Value: "presentation"}) {
-														{ i18n.T(ctx, "mail.filters.type.presentations") }
-													}
-													@selectbox.Item(selectbox.ItemProps{Value: "archive"}) {
-														{ i18n.T(ctx, "mail.filters.type.archives") }
-													}
-													@selectbox.Item(selectbox.ItemProps{Value: "audio"}) {
-														{ i18n.T(ctx, "mail.filters.type.audio") }
-													}
-													@selectbox.Item(selectbox.ItemProps{Value: "video"}) {
-														{ i18n.T(ctx, "mail.filters.type.video") }
-													}
-													@selectbox.Item(selectbox.ItemProps{Value: "custom"}) {
-														{ i18n.T(ctx, "mail.filters.custom_extension") }
-													}
-												}
-											}
-										</label>
+										<div class="text-xs text-muted-foreground">
+											<label class="block font-medium" for="mail-filter-attachment-type">{ i18n.T(ctx, "mail.filters.attachment_type") }</label>
+											@mailFilterSelect("mail-filter-attachment-type", "attachment_type", i18n.T(ctx, "mail.filters.any_type"), mailFilterAttachmentChoices(ctx))
+										</div>
 										<label data-mail-attachment-extension-field class="hidden space-y-1.5 text-xs font-medium text-muted-foreground">
 											{ i18n.T(ctx, "mail.filters.custom_extension") }
 											@input.Input(input.Props{Name: "attachment_extension", Placeholder: i18n.T(ctx, "mail.filters.extension_placeholder"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": "", "maxlength": "16", "pattern": "\\.?[A-Za-z0-9]+", "title": i18n.T(ctx, "mail.filters.extension_title")}})

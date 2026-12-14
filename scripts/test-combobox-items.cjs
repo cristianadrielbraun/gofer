@@ -197,3 +197,24 @@ test('the items are found in the phone sheet', () => {
   assert.deepEqual(summary(t), ['UTC=UTC (UTC+0)*', 'Europe/Berlin=Europe/Berlin (UTC+1)', 'Asia/Tokyo=Asia/Tokyo (UTC+9)'])
   assert.equal(t.label.textContent, 'UTC (UTC+0)')
 })
+
+test('showValue finds the combobox from its input, which page scripts know it by', () => {
+  const t = setup()
+  t.api.setItems(t.trigger, zones)
+  t.api.showValue(t.input, 'Europe/Berlin')
+  assert.equal(t.input.value, 'Europe/Berlin')
+  assert.equal(t.label.textContent, 'Europe/Berlin (UTC+1)')
+})
+
+test('a value taken away shows the trigger\'s placeholder again', () => {
+  const t = setup()
+  t.label.setAttribute('data-templ-placeholder', 'Search contacts')
+  t.api.setItems(t.trigger, zones)
+  t.api.showValue(t.trigger, 'UTC')
+  assert.ok(!t.label.hasAttribute('data-placeholder'))
+  t.api.showValue(t.trigger, '')
+  assert.equal(t.input.value, '')
+  assert.equal(t.label.textContent, 'Search contacts')
+  assert.ok(t.label.hasAttribute('data-placeholder'), 'drawn as a placeholder')
+  assert.deepEqual(summary(t).filter((s) => s.endsWith('*')), [])
+})

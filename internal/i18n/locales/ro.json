@@ -5003,6 +5003,7 @@
   "mail.filters.any_account": "Orice cont",
   "mail.filters.any_date": "Orice dată",
   "mail.filters.any_size": "Orice dimensiune",
+  "mail.filters.any_flag_color": "Orice culoare a stegulețului",
   "mail.filters.any_type": "Orice tip",
   "mail.filters.applied": "Filtre aplicate",
   "mail.filters.attachment_name": "Numele fișierului atașat",

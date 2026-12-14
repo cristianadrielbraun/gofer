@@ -231,19 +231,12 @@ templ adminRoleFields(p adminRoleFieldsProps) {
 	if len(p.Groups) > 0 {
 		<div class="space-y-1.5" data-admin-role-groups hidden?={ !adminRoleScopable(p.Chosen.Role) }>
 			<label for={ p.ID + "-groups" } class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.role.groups") }</label>
-			// The chosen groups are chips, and typing filters the list.
-			// "Everyone" shows while there are none.
+			// "Everyone" shows while no group is chosen.
 			@combobox.Combobox(combobox.Props{Name: "role_groups", Multiple: true, DefaultValues: adminRoleGroupIDs(p.Chosen), Items: adminRoleGroupItems(p.Groups, p.Chosen)}) {
-				@combobox.Chips(combobox.ChipsProps{Class: "min-h-10 bg-background px-3"}) {
-					@combobox.Value()
-					@combobox.ChipsInput(combobox.ChipsInputProps{
-						ID: p.ID + "-groups", Placeholder: i18n.T(ctx, "admin.role.everyone"),
-						Class:      "bg-transparent placeholder:text-muted-foreground [[data-slot=combobox-chips]:has([data-slot=combobox-chip])_&]:placeholder:text-transparent",
-						Attributes: templ.Attributes{"aria-describedby": p.ID + "-groups-help"},
-					})
-					// The chevron of a dropdown, as the other fields have.
-					@icon.ChevronDown(icon.Props{Class: "pointer-events-none ml-auto size-4 shrink-0 text-muted-foreground"})
-				}
+				@combobox.ChipsField(combobox.ChipsFieldProps{
+					ID: p.ID + "-groups", Placeholder: i18n.T(ctx, "admin.role.everyone"),
+					InputAttributes: templ.Attributes{"aria-describedby": p.ID + "-groups-help"},
+				})
 				@combobox.Content() {
 					@combobox.List() {
 						for _, group := range p.Groups {

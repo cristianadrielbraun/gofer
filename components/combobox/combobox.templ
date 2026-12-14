@@ -195,6 +195,9 @@ type ContentProps struct {
 	SideOffset int
 	// AlignOffset shifts the content along the aligned edge, in px.
 	AlignOffset int
+	// Gofer: NoFilter keeps every item in view as the search changes, for
+	// a list the page fills with what a search on the server found.
+	NoFilter bool
 }
 
 // ValueProps is ComboboxValue's: it renders no element of its own.
@@ -372,6 +375,9 @@ type SelectTriggerProps struct {
 	Class       string
 	Attributes  templ.Attributes
 	DescribedBy string
+	// Placeholder shows when the choice is taken away, with no item
+	// chosen; the children show at first.
+	Placeholder string
 }
 
 // SelectTrigger (Gofer) is a combobox's trigger drawn as a select's, for a
@@ -402,7 +408,14 @@ templ SelectTrigger(props ...SelectTriggerProps) {
 		class={ utils.CN(selectcomp.TriggerClasses, p.Class) }
 		{ p.Attributes... }
 	>
-		<span data-slot="combobox-value" class={ selectcomp.ValueClasses }>
+		<span
+			data-slot="combobox-value"
+			if p.Placeholder != "" {
+				data-templ-placeholder={ p.Placeholder }
+			}
+			data-placeholder?={ !s.hasSelectedValue() }
+			class={ selectcomp.ValueClasses }
+		>
 			{ children... }
 		</span>
 		@icon.ChevronDown(icon.Props{Class: "ml-1 text-muted-foreground size-4 pointer-events-none", Attributes: templ.Attributes{"aria-hidden": "true"}})
@@ -621,6 +634,7 @@ templ Content(props ...ContentProps) {
 				id={ s.id }
 				data-slot="combobox-content"
 				data-chips={ utils.IfElse(s.multiple, "true", "false") }
+				data-templ-no-filter?={ p.NoFilter }
 				data-closed
 				tabindex="-1"
 				role="presentation"
@@ -885,4 +899,38 @@ templ Chip(props ...ChipProps) {
 			}
 		}
 	</div>
+}
+
+// ChipsFieldProps is a ChipsField's.
+type ChipsFieldProps struct {
+	// ID is the filter input's, for a label's for.
+	ID         string
+	Class      string
+	InputClass string
+	// Placeholder shows while nothing is chosen.
+	Placeholder string
+	// InputAttributes go on the filter input, such as aria-describedby.
+	InputAttributes templ.Attributes
+}
+
+// ChipsField (Gofer) is a multiple choice drawn as a field: the chosen
+// items are chips, typing after them filters the list, the placeholder
+// shows while there are none, and the chevron of a dropdown ends it, as
+// the other fields have.
+templ ChipsField(props ...ChipsFieldProps) {
+	{{ var p ChipsFieldProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	@Chips(ChipsProps{Class: utils.CN("min-h-10 bg-background px-3", p.Class)}) {
+		@Value()
+		@ChipsInput(ChipsInputProps{
+			ID:          p.ID,
+			Placeholder: p.Placeholder,
+			// The text of a select's trigger.
+			Class:       utils.CN("bg-transparent text-base md:text-sm font-medium placeholder:text-muted-foreground [[data-slot=combobox-chips]:has([data-slot=combobox-chip])_&]:placeholder:text-transparent", p.InputClass),
+			Attributes:  p.InputAttributes,
+		})
+		@icon.ChevronDown(icon.Props{Class: "pointer-events-none ml-auto size-4 shrink-0 text-muted-foreground"})
+	}
 }

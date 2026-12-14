@@ -16,7 +16,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/tabs"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
 
@@ -1518,20 +1519,37 @@ templ mailFlagColorDialogRow(color keywords.FlagColor, state string) {
 	</label>
 }
 
-// MailFlagColorSelect uses stable keys for filters and rule forms.
-templ MailFlagColorSelect(name, value string, attrs templ.Attributes) {
-	@selectbox.SelectBox() {
-		@selectbox.Trigger(selectbox.TriggerProps{Name: name, Class: "h-8", Attributes: mergeTemplAttrs(attrs, templ.Attributes{"aria-label": i18n.T(ctx, "mail.flag_color.title")})}) {
-			@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "mail.flag_color.title")})
+// MailFlagColorSelect uses stable keys for filters and rule forms. With
+// anyLabel, its first choice is no color, for a filter.
+templ MailFlagColorSelect(name, value, anyLabel string, inputAttributes templ.Attributes) {
+	@selectcomp.Select(selectcomp.Props{Name: name, DefaultValue: value, Items: mailFlagColorItems(ctx), InputAttributes: inputAttributes}) {
+		@selectcomp.Trigger(selectcomp.TriggerProps{Class: "h-8", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "mail.flag_color.title")}}) {
+			@selectcomp.Value(selectcomp.ValueProps{Placeholder: utils.IfElse(anyLabel != "", anyLabel, i18n.T(ctx, "mail.flag_color.title"))})
 		}
-		@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
+		@selectcomp.Content() {
+			if anyLabel != "" {
+				@selectcomp.Item(selectcomp.ItemProps{Value: ""}) {
+					{ anyLabel }
+				}
+			}
 			for _, color := range keywords.FlagColors() {
-				@selectbox.Item(selectbox.ItemProps{Value: color.Key(), Selected: value == color.Key()}) {
+				@selectcomp.Item(selectcomp.ItemProps{Value: color.Key()}) {
 					@MailFlagColorBadge(color)
 				}
 			}
 		}
 	}
+}
+
+// mailFlagColorItems name the flag colors for a select's field, which
+// shows a color's name.
+func mailFlagColorItems(ctx context.Context) []selectcomp.ItemData {
+	colors := keywords.FlagColors()
+	items := make([]selectcomp.ItemData, 0, len(colors))
+	for _, color := range colors {
+		items = append(items, selectcomp.ItemData{Value: color.Key(), Label: i18n.T(ctx, "mail.flag_color."+color.Key())})
+	}
+	return items
 }
 
 templ mailLabelsDialogRow(name string, state string) {

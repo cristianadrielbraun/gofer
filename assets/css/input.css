@@ -122,8 +122,9 @@
     --weight-shift: var(--weight-headings, 0);
   }
   /* Controls: buttons and labels, except in the sidebar and the lists,
-     whose rows are made of them; menus, options and tabs anywhere. */
-  html:not([data-theme="express"]) :is(:is(button, [role="button"], label, .btn-skeuo):not([data-calendar-event-trigger], :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, [data-calendar-event-trigger]) *), [data-slot="dropdown-menu-item"], .select-item, [data-slot="tabs-trigger"]) {
+     whose rows are made of them; menus, options, tabs and chips fields
+     anywhere. */
+  html:not([data-theme="express"]) :is(:is(button, [role="button"], label, .btn-skeuo):not([data-calendar-event-trigger], :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, [data-calendar-event-trigger]) *), [data-slot="dropdown-menu-item"], .select-item, [data-slot="tabs-trigger"], [data-slot="combobox-chips"]) {
     --weight-shift: var(--weight-controls, 0);
   }
   /* What people write keeps its weight: compose shows it as it will be
@@ -132,7 +133,7 @@
   :is([data-compose-pane], .calendar-rich-description) {
     --weight-shift: 0;
   }
-  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-content, [style*="--font-serif"], .compose-titlebar-text, .compose-subject-input, button, [role="button"], label, .btn-skeuo, [data-slot="dropdown-menu-item"], .select-item, [data-slot="tabs-trigger"], [data-compose-pane], .calendar-rich-description) {
+  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-content, [style*="--font-serif"], .compose-titlebar-text, .compose-subject-input, button, [role="button"], label, .btn-skeuo, [data-slot="dropdown-menu-item"], .select-item, [data-slot="tabs-trigger"], [data-slot="combobox-chips"], [data-compose-pane], .calendar-rich-description) {
     --font-weight-light: calc(300 + var(--weight-shift, 0));
     --font-weight-normal: calc(400 + var(--weight-shift, 0));
     --font-weight-medium: calc(500 + var(--weight-shift, 0));

@@ -16,6 +16,9 @@ function node(attributes = {}) {
     getAttribute(name) { return attributes[name] ?? null },
     setAttribute(name, value) { attributes[name] = value },
     removeAttribute(name) { delete attributes[name] },
+    // None of these fields sits in a select or combobox.
+    closest() { return null },
+    dispatchEvent() {},
     classList: {
       toggle(name, active) { if (active) classes.add(name); else classes.delete(name) },
       contains(name) { return classes.has(name) },

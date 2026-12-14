@@ -6763,6 +6763,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var committedParticipant = ""
     var contactFilterSearchTimer = null
     var contactFilterSearchSequence = 0
+    var contactFilterOptionCount = 0
     var activePillOverflowFrame = null
     var activePillAnimationDelay = 190
 
@@ -6934,7 +6935,9 @@ document.addEventListener("DOMContentLoaded", function () {
     function displayValueForAdvanced(name, value) {
       if (name === "flag_color") return goferT("js.mail.flag_color." + value)
       if (name === "account_id") {
-        var item = document.querySelector('[data-tui-selectbox-value="' + value + '"]')
+        var accountInput = document.querySelector('[data-mail-advanced-filter-form] input[name="account_id"]')
+        var accountSelect = accountInput && accountInput.closest('[data-slot="select"]')
+        var item = accountSelect && accountSelect.querySelector('[data-slot="select-item"][data-templ-value="' + CSS.escape(value) + '"]')
         return item ? item.textContent.trim() : value
       }
       return value
@@ -7333,17 +7336,11 @@ document.addEventListener("DOMContentLoaded", function () {
       for (var k = 0; k < calendars.length; k++) {
         calendars[k].removeAttribute("data-tui-calendar-selected-date")
       }
-      var selectHidden = form.querySelectorAll("[data-tui-selectbox-hidden-input]")
-      for (var s = 0; s < selectHidden.length; s++) {
-        selectHidden[s].value = ""
-        var selectRoot = selectHidden[s].closest(".select-container")
-        if (selectRoot) {
-          var valueEl = selectRoot.querySelector("[data-tui-selectbox-placeholder]")
-          if (valueEl) valueEl.textContent = valueEl.getAttribute("data-tui-selectbox-placeholder") || ""
-          var selectedItems = selectRoot.querySelectorAll("[data-tui-selectbox-selected='true']")
-          for (var si = 0; si < selectedItems.length; si++) selectedItems[si].setAttribute("data-tui-selectbox-selected", "false")
-        }
-      }
+      // The dropdowns show their emptied inputs, the contact field its
+      // placeholder.
+      var selectInputs = form.querySelectorAll('[data-slot="select"] > input[name]')
+      for (var s = 0; s < selectInputs.length; s++) selectInputs[s].dispatchEvent(new Event("input", { bubbles: true }))
+      setContactFilterValue("")
       var tristates = form.querySelectorAll("[data-mail-tristate]")
       for (var t = 0; t < tristates.length; t++) setFilterTriState(tristates[t].getAttribute("data-mail-tristate"), "")
       syncAttachmentExtensionField()
@@ -7418,13 +7415,8 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       var dateDisplay = form.querySelector('[data-mail-date-display="' + name + '"]')
       if (dateDisplay) dateDisplay.textContent = filterDateText("")
-      var selectRoot = input && input.closest(".select-container")
-      if (selectRoot) {
-        var valueEl = selectRoot.querySelector("[data-tui-selectbox-placeholder]")
-        if (valueEl) valueEl.textContent = valueEl.getAttribute("data-tui-selectbox-placeholder") || ""
-        var selectedItems = selectRoot.querySelectorAll("[data-tui-selectbox-selected='true']")
-        for (var i = 0; i < selectedItems.length; i++) selectedItems[i].setAttribute("data-tui-selectbox-selected", "false")
-      }
+      // A dropdown shows its emptied input.
+      if (input && input.closest('[data-slot="select"]')) input.dispatchEvent(new Event("input", { bubbles: true }))
       if (name === "attachment_type") {
         var extension = form.querySelector('input[name="attachment_extension"]')
         if (extension) extension.value = ""
@@ -7506,24 +7498,20 @@ document.addEventListener("DOMContentLoaded", function () {
       return document.querySelector("[data-mail-contact-filter-select]")
     }
 
+    // contactFilterOption is an item of the contact list, a copy of the
+    // one the page keeps for it, chosen when its address is the filter.
     function contactFilterOption(email, label, selected) {
-      var item = document.createElement("div")
-      item.className = "select-item group relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm font-light outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground data-[tui-selectbox-selected=true]:bg-accent data-[tui-selectbox-selected=true]:text-accent-foreground"
-      item.setAttribute("role", "option")
-      item.setAttribute("tabindex", "0")
-      item.setAttribute("data-tui-selectbox-value", email)
-      item.setAttribute("data-tui-selectbox-selected", selected ? "true" : "false")
-      item.setAttribute("data-tui-selectbox-disabled", "false")
-
-      var text = document.createElement("span")
-      text.className = "select-item-text min-w-0 truncate pr-6"
-      text.textContent = label || email
-      item.appendChild(text)
-
-      var check = document.createElement("span")
-      check.className = "select-check absolute right-2 flex h-3.5 w-3.5 items-center justify-center text-xs opacity-0 group-data-[tui-selectbox-selected=true]:opacity-100"
-      check.textContent = "✓"
-      item.appendChild(check)
+      var root = contactFilterSelect()
+      var template = root && root.querySelector("template[data-mail-contact-filter-item]")
+      var item = template.content.firstElementChild.cloneNode(true)
+      item.id = "mail-contact-filter-option-" + (++contactFilterOptionCount)
+      item.setAttribute("data-templ-value", email)
+      item.setAttribute("aria-selected", selected ? "true" : "false")
+      if (selected) item.setAttribute("data-selected", "true")
+      else item.removeAttribute("data-selected")
+      var check = item.querySelector("[data-selected]:not([data-slot])")
+      if (check) check.hidden = !selected
+      item.querySelector(".select-item-text").textContent = label || email
       return item
     }
 
@@ -7583,15 +7571,15 @@ document.addEventListener("DOMContentLoaded", function () {
       options.innerHTML = ""
       if (value) options.appendChild(contactFilterOption(value, value, true))
       else contactFilterStatus(options, goferT("js.contacts.picker.type_more"))
-      input.value = value
+      if (window.templ && window.templ.combobox) window.templ.combobox.showValue(input, value)
+      else input.value = value
       input.dispatchEvent(new Event("input", { bubbles: true }))
       return true
     }
 
     function scheduleContactFilterSearch(searchInput) {
       var query = String(searchInput && searchInput.value || "").trim()
-      var root = searchInput && searchInput.closest("[data-mail-contact-filter-select]")
-      var options = root && root.querySelector("[data-mail-contact-filter-options]")
+      var options = contactFilterSelect() && contactFilterSelect().querySelector("[data-mail-contact-filter-options]")
       if (!options) return
       if (contactFilterSearchTimer) window.clearTimeout(contactFilterSearchTimer)
       var sequence = ++contactFilterSearchSequence
@@ -7623,6 +7611,8 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!input) return false
       if (input.type === "checkbox") input.checked = value === true || value === "1" || value === "true"
       else input.value = value
+      // A dropdown shows the value it is given.
+      if (input.closest('[data-slot="select"]')) input.dispatchEvent(new Event("input", { bubbles: true }))
       var dateDisplay = form.querySelector('[data-mail-date-display="' + name + '"]')
       if (dateDisplay) dateDisplay.textContent = filterDateText(value)
       return true
@@ -7690,7 +7680,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var partial = []
       select.querySelectorAll(".select-item").forEach(function (item) {
         var text = ((item.querySelector(".select-item-text") || item).textContent || "").trim().toLowerCase()
-        var id = item.getAttribute("data-tui-selectbox-value") || ""
+        var id = item.getAttribute("data-templ-value") || ""
         if (!id) return
         if (text === wanted || id === value) exact = id
         else if (text.indexOf(wanted) !== -1) partial.push(id)
@@ -8054,7 +8044,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var values = []
       if (!select) return values
       select.querySelectorAll(".select-item").forEach(function (item) {
-        if (!item.getAttribute("data-tui-selectbox-value")) return
+        if (!item.getAttribute("data-templ-value")) return
         var text = ((item.querySelector(".select-item-text") || item).textContent || "").trim()
         if (text && !/\s/.test(text)) values.push(text)
       })
@@ -8213,7 +8203,7 @@ document.addEventListener("DOMContentLoaded", function () {
       // The search field filters only on Enter (commitSearchInput), so
       // search text and commands can take as long as they need.
       if (e.target && e.target.matches && e.target.matches("[data-mail-search-input]")) return
-      if (e.target && e.target.matches && e.target.matches("[data-tui-selectbox-search]") && e.target.closest("[data-mail-contact-filter-select]")) {
+      if (e.target && e.target.matches && e.target.matches("[data-mail-contact-filter-search]")) {
         scheduleContactFilterSearch(e.target)
       }
       if (!e.target || !e.target.closest || !e.target.closest("[data-mail-advanced-filter-form]")) return
@@ -19625,17 +19615,22 @@ function _composeOneTimeForm(el) {
 }
 
 function _composeOneTimeRouteItems(row) {
-  return row ? row.querySelectorAll("[data-compose-send-via] .select-item") : []
+  return row ? row.querySelectorAll('[data-compose-send-via] [data-slot="select-item"]') : []
 }
 
 function _composeOneTimeRouteUsable(item) {
-  return !!item && item.dataset.tuiSelectboxDisabled !== "true"
+  return !!item && !item.hasAttribute("data-disabled")
 }
 
+// _selectedComposeOneTimeRoute is the usable route the Send via input
+// holds, or null.
 function _selectedComposeOneTimeRoute(row) {
+  var input = row ? row.querySelector("input[data-compose-send-via-input]") : null
+  var value = input ? input.value : ""
+  if (!value) return null
   var items = _composeOneTimeRouteItems(row)
   for (var i = 0; i < items.length; i++) {
-    if (items[i].dataset.tuiSelectboxSelected === "true" && _composeOneTimeRouteUsable(items[i])) return items[i]
+    if (items[i].getAttribute("data-templ-value") === value && _composeOneTimeRouteUsable(items[i])) return items[i]
   }
   return null
 }
@@ -19722,10 +19717,10 @@ function setComposeOneTimeRoute(form, accountId, identityId) {
   for (var k = 0; !pick && k < items.length; k++) {
     if (_composeOneTimeRouteUsable(items[k])) pick = items[k]
   }
-  for (var m = 0; m < items.length; m++) items[m].dataset.tuiSelectboxSelected = items[m] === pick ? "true" : "false"
-  var hidden = row.querySelector("[data-compose-send-via] [data-tui-selectbox-hidden-input]")
+  // The select shows the route its input is given.
+  var hidden = row.querySelector("input[data-compose-send-via-input]")
   if (hidden) {
-    hidden.value = pick ? pick.dataset.tuiSelectboxValue : ""
+    hidden.value = pick ? pick.getAttribute("data-templ-value") : ""
     hidden.dispatchEvent(new Event("input", { bubbles: true }))
   }
   _applyComposeOneTimeRoute(form, pick)
@@ -19852,7 +19847,7 @@ function validateComposeOneTimeFrom(form) {
 
 document.addEventListener("change", function (event) {
   var hidden = event.target
-  if (!hidden || !hidden.matches || !hidden.matches("[data-compose-send-via] [data-tui-selectbox-hidden-input]")) return
+  if (!hidden || !hidden.matches || !hidden.matches("input[data-compose-send-via-input]")) return
   var form = _composeOneTimeForm(hidden)
   if (!form) return
   _applyComposeOneTimeRoute(form, _selectedComposeOneTimeRoute(composeOneTimeRow(form)))
@@ -25523,8 +25518,15 @@ function prepareComposeSchedule(button, fromPane) {
   var date = new Date(Date.now() + 60 * 60 * 1000)
   date = new Date(Math.ceil(date.getTime() / (5 * 60 * 1000)) * 5 * 60 * 1000)
   var zoned = datePartsInTimezone(date, timezone)
-  if (timeInputs.hour && !timeInputs.hour.value) timeInputs.hour.value = pad2(zoned.hour)
-  if (timeInputs.minute && !timeInputs.minute.value) timeInputs.minute.value = pad2(zoned.minute)
+  // The dropdowns show the time once told.
+  if (timeInputs.hour && !timeInputs.hour.value) {
+    timeInputs.hour.value = pad2(zoned.hour)
+    timeInputs.hour.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+  if (timeInputs.minute && !timeInputs.minute.value) {
+    timeInputs.minute.value = pad2(zoned.minute)
+    timeInputs.minute.dispatchEvent(new Event("input", { bubbles: true }))
+  }
   updateComposeScheduleTimezone(panel)
   if (dateInput && !dateInput.value) {
     var desiredDate = formatDateFromParts(zoned)
@@ -25705,8 +25707,8 @@ function disableComposeSchedulePastDates(panel) {
 
 function getComposeScheduleTimeInputs(panel) {
   return {
-    hour: panel && panel.querySelector('[data-compose-schedule-hour] input[type="hidden"]'),
-    minute: panel && panel.querySelector('[data-compose-schedule-minute] input[type="hidden"]')
+    hour: panel && panel.querySelector('input[data-compose-schedule-hour]'),
+    minute: panel && panel.querySelector('input[data-compose-schedule-minute]')
   }
 }
 

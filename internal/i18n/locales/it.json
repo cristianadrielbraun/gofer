@@ -5013,6 +5013,7 @@
   "mail.filters.any_account": "Qualsiasi account",
   "mail.filters.any_date": "Qualsiasi data",
   "mail.filters.any_size": "Qualsiasi dimensione",
+  "mail.filters.any_flag_color": "Qualsiasi colore del contrassegno",
   "mail.filters.any_type": "Qualsiasi tipo",
   "mail.filters.applied": "Filtri applicati",
   "mail.filters.attachment_name": "Nome file dell'allegato",

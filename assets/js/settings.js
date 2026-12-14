@@ -1282,7 +1282,8 @@ function mailRulePassesFilters(row, state) {
 // count follow, and the Filters menu stays open. The list keeps them in its
 // data-filter-* attributes, which requests send (htmx:configRequest above),
 // so a list the server draws again for anything else keeps them. Each
-// filter's field in the menu is a selectbox whose hidden input holds it.
+// filter's field in the menu has a hidden input that holds it, its values
+// joined by commas.
 var mailRulesFilterFields = {
   folder: { attribute: "data-filter-folder" },
   tags: { attribute: "data-filter-tags", input: "data-mail-rules-filter-tags", list: true },
@@ -1313,8 +1314,13 @@ function setMailRulesFilters(changes) {
       if (!input) return
       var next = field.list ? value.join(",") : value || (name === "status" ? "any" : "")
       if (input.value === next) return
+      // A list's chips show the values; the status select shows what its
+      // input holds once told.
+      if (field.list && window.templ && window.templ.combobox) {
+        window.templ.combobox.showValue(input, value)
+        return
+      }
       input.value = next
-      // The selectbox shows what its input holds once told.
       input.dispatchEvent(new Event("input", { bubbles: true }))
     })
   } finally {
@@ -1325,7 +1331,7 @@ function setMailRulesFilters(changes) {
 }
 
 // A pick in the Filters menu applies at once.
-document.addEventListener("input", function (e) {
+document.addEventListener("change", function (e) {
   var input = e.target
   if (settingMailRulesFilters || !input || !input.closest || !input.closest("[data-mail-rules-filter-form]")) return
   var changes = {}
@@ -1383,11 +1389,11 @@ function syncMailRulesFilterUI(panel) {
 // does, in the field's order; a value it doesn't list stays as it is.
 function mailRulesFilterNames(filters, attribute, values) {
   var input = filters.querySelector("[" + attribute + "]")
-  var container = input && input.closest(".select-container")
+  var field = input && input.parentElement
   var names = []
   var named = []
-  Array.prototype.forEach.call(container ? container.querySelectorAll("[data-tui-selectbox-value]") : [], function (item) {
-    var value = item.getAttribute("data-tui-selectbox-value")
+  Array.prototype.forEach.call(field ? field.querySelectorAll('[data-slot="combobox-item"], [data-slot="select-item"]') : [], function (item) {
+    var value = item.getAttribute("data-templ-value") || ""
     if (values.indexOf(value) < 0 || named.indexOf(value) >= 0) return
     var text = item.querySelector(".select-item-text") || item
     names.push(text.textContent.trim())
@@ -1839,35 +1845,42 @@ document.addEventListener("click", function (e) {
   })
 })
 
+// mailRuleAccountsChoice is what a rule's accounts field keeps of values,
+// its choices in the order they were made: All accounts alone when it was
+// the last one made or none is left, else the accounts without it.
+function mailRuleAccountsChoice(values) {
+  if (!values.length || values[values.length - 1] === "all") return ["all"]
+  return values.filter(function (v) { return v !== "all" })
+}
+
 // A rule's form is shown again when a choice that others depend on changes,
 // such as the account its folders come from.
 function setupMailRuleForm() {
   if (setupMailRuleForm.ready) return
   setupMailRuleForm.ready = true
   // "All accounts" stands alone: choosing it clears the accounts chosen,
-  // choosing an account clears it, and choosing none goes back to it.
+  // choosing an account clears it, and choosing none goes back to it. The
+  // input holds the choices in the order they were made.
   document.addEventListener("change", function (e) {
     var input = e.target
     if (!input.matches || !input.matches("[data-mail-rule-accounts]")) return
-    var values = input.value.split(",").filter(Boolean)
-    var before = (input._mailRuleAccounts != null ? input._mailRuleAccounts : input.getAttribute("value") || "").split(",")
-    var next = values
-    if (!values.length || (values.indexOf("all") >= 0 && before.indexOf("all") < 0)) next = ["all"]
-    else if (values.indexOf("all") >= 0 && values.length > 1) next = values.filter(function (v) { return v !== "all" })
-    input._mailRuleAccounts = next.join(",")
-    if (input.value !== input._mailRuleAccounts) input.value = input._mailRuleAccounts
     input._mailRuleAccountsChanged = true
+    var values = input.value.split(",").filter(Boolean)
+    var next = mailRuleAccountsChoice(values)
+    if (next.join(",") !== values.join(",") && window.templ && window.templ.combobox) window.templ.combobox.showValue(input, next)
   })
   // The accounts a rule is for decide the folders its conditions can test,
   // so the form is drawn again once the accounts list closes after a
   // change. Drawing it at each pick would close the list while choosing.
-  document.addEventListener("toggle", function (e) {
-    if (e.newState !== "closed" || !e.target.matches || !e.target.matches("[data-tui-selectbox-content]") || !window.htmx) return
-    var input = document.querySelector("[data-mail-rule-form-body] [data-mail-rule-accounts]")
+  document.addEventListener("combobox-open-change", function (e) {
+    if (e.detail.open || !window.htmx) return
+    var body = e.target.closest && e.target.closest("[data-mail-rule-form-body]")
+    var input = body && body.querySelector("[data-mail-rule-accounts]")
     if (!input || !input._mailRuleAccountsChanged) return
     input._mailRuleAccountsChanged = false
-    window.htmx.trigger(input.closest("[data-mail-rule-form-body]"), "mail-rule-rerender")
-  }, true)
+    // Once the list has closed.
+    setTimeout(function () { window.htmx.trigger(body, "mail-rule-rerender") })
+  })
   document.addEventListener("change", function (e) {
     var input = e.target
     if (!input.matches || !input.matches("[data-mail-rule-rerender]") || !window.htmx) return

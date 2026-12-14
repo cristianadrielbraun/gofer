@@ -427,14 +427,18 @@ func mailRuleFromForm(r *http.Request) (models.MailRule, []bool) {
 		}
 		rule.Conditions = append(rule.Conditions, condition)
 	}
+	// The accounts field sends one value per choice; a value may also list
+	// several, separated by commas.
 	rule.AccountsChosen = true
-	for _, id := range strings.Split(r.FormValue("account_ids"), ",") {
-		switch id = strings.TrimSpace(id); id {
-		case "":
-		case "all":
-			rule.AccountsChosen = false
-		default:
-			rule.AccountIDs = append(rule.AccountIDs, id)
+	for _, value := range r.PostForm["account_ids"] {
+		for _, id := range strings.Split(value, ",") {
+			switch id = strings.TrimSpace(id); id {
+			case "":
+			case "all":
+				rule.AccountsChosen = false
+			default:
+				rule.AccountIDs = append(rule.AccountIDs, id)
+			}
 		}
 	}
 	kinds, actionFolders, labels, forGood := r.PostForm["act_kind"], r.PostForm["act_folder"], r.PostForm["act_label"], r.PostForm["act_for_good"]

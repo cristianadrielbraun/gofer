@@ -83,8 +83,18 @@
       updateState(getRoot(dialog), false);
     });
 
+    // Gofer: a click goes to the closest element holding both where it was
+    // pressed and where it was let go. A press on a control that opens the
+    // phone sheet in the dialog ends in the sheet, so that click lands on
+    // the dialog itself. Only a click pressed on the backdrop closes it.
+    dialog.addEventListener("pointerdown", (event) => {
+      dialog._tuiDialogPressedOutside = event.target === dialog;
+    });
+
     dialog.addEventListener("click", (event) => {
-      if (event.target !== dialog) return;
+      const pressedOutside = dialog._tuiDialogPressedOutside !== false;
+      delete dialog._tuiDialogPressedOutside;
+      if (event.target !== dialog || !pressedOutside) return;
 
       const root = getRoot(dialog);
       if (root?.hasAttribute("data-tui-dialog-disable-click-away")) {

@@ -10,7 +10,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
-	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 )
 
 type MailTransferFolder struct {
@@ -81,31 +81,30 @@ templ MailTransferPanel(data MailTransferPanelData) {
 templ mailTransferAccountSelect(name, label string, accounts []MailImportAccount, selected string) {
 	<div class="flex min-w-0 flex-1 flex-col gap-1.5">
 		<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ label }</span>
-		@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-			@selectbox.Trigger(selectbox.TriggerProps{
-				Name:         name,
-				Class:        "h-8 bg-background text-xs",
-				DisableClear: true,
-				Required:     true,
-				Attributes: templ.Attributes{
-					"value":                      selected,
-					"aria-label":                 label,
-					"hx-get":                     "/api/mail/transfers/new",
-					"hx-trigger":                 "change",
-					"hx-target":                  "#mail-transfer-form",
-					"hx-swap":                    "innerHTML",
-					"hx-include":                 "closest form",
-					"data-mail-transfer-account": name,
-				},
-			}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "transfer.choose_account")})
+		{{ shown := i18n.T(ctx, "transfer.choose_account") }}
+		for _, account := range accounts {
+			if account.ID == selected {
+				{{ shown = mailTransferAccountLabel(account) }}
 			}
-			@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-				@selectbox.Group() {
-					for _, account := range accounts {
-						@selectbox.Item(selectbox.ItemProps{Value: account.ID, Selected: account.ID == selected, Disabled: account.Problem != ""}) {
-							{ mailTransferAccountLabel(account) }
-						}
+		}
+		// A choice draws the form again, for the other account's choices.
+		@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: name, DefaultValue: selected, InputAttributes: templ.Attributes{
+			"hx-get":                     "/api/mail/transfers/new",
+			"hx-trigger":                 "change",
+			"hx-target":                  "#mail-transfer-form",
+			"hx-swap":                    "innerHTML",
+			"hx-include":                 "closest form",
+			"data-mail-transfer-account": name,
+		}}) {
+			@selectcomp.Trigger(selectcomp.TriggerProps{Class: "h-8 bg-background text-xs", Attributes: templ.Attributes{"aria-label": label}}) {
+				@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "transfer.choose_account")}) {
+					{ shown }
+				}
+			}
+			@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+				for _, account := range accounts {
+					@selectcomp.Item(selectcomp.ItemProps{Value: account.ID, Disabled: account.Problem != ""}) {
+						{ mailTransferAccountLabel(account) }
 					}
 				}
 			}

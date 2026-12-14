@@ -5014,6 +5014,7 @@
   "mail.filters.any_account": "Any account",
   "mail.filters.any_date": "Any date",
   "mail.filters.any_size": "Any size",
+  "mail.filters.any_flag_color": "Any flag color",
   "mail.filters.any_type": "Any type",
   "mail.filters.applied": "Applied filters",
   "mail.filters.attachment_name": "Attachment filename",

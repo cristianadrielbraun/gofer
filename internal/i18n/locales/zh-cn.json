@@ -5014,6 +5014,7 @@
   "mail.filters.any_account": "任意账户",
   "mail.filters.any_date": "任意日期",
   "mail.filters.any_size": "任意大小",
+  "mail.filters.any_flag_color": "任意旗标颜色",
   "mail.filters.any_type": "任意类型",
   "mail.filters.applied": "已应用的筛选条件",
   "mail.filters.attachment_name": "附件文件名",

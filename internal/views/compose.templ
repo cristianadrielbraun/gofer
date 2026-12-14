@@ -13,7 +13,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/popover"
-	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
@@ -720,31 +720,9 @@ templ ComposeSchedulePopover(fromPane bool, buttonClass string) {
 					<label class="mt-3 block text-xs font-medium text-muted-foreground" for={ "compose-" + suffix + "schedule-hour" }>{ i18n.T(ctx, "compose.schedule.time") }</label>
 					<div class="mt-1 flex items-center gap-2">
 						<div class="flex shrink-0 items-center gap-1.5">
-							@selectbox.SelectBox(selectbox.Props{ID: "compose-" + suffix + "schedule-hour", Class: "w-[4.25rem]", Attributes: templ.Attributes{"data-compose-schedule-hour": ""}}) {
-								@selectbox.Trigger(selectbox.TriggerProps{DisableClear: true, Class: "h-9 px-2 font-mono text-sm tabular-nums"}) {
-									@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "compose.schedule.hh"), Class: "font-mono text-sm tabular-nums"})
-								}
-								@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true, Class: "[&>div>div]:max-h-52"}) {
-									@selectbox.Group(selectbox.GroupProps{Attributes: selectbox.LazyItems(scheduleTimeItems(24, 1))}) {
-										@selectbox.Item(selectbox.ItemProps{Value: "00", Class: "font-mono text-sm tabular-nums"}) {
-											00
-										}
-									}
-								}
-							}
+							@composeScheduleTimeSelect("compose-"+suffix+"schedule-hour", i18n.T(ctx, "compose.schedule.hh"), templ.Attributes{"data-compose-schedule-hour": ""}, scheduleTimeItems(24, 1))
 							<span class="text-sm font-semibold text-muted-foreground">:</span>
-							@selectbox.SelectBox(selectbox.Props{ID: "compose-" + suffix + "schedule-minute", Class: "w-[4.25rem]", Attributes: templ.Attributes{"data-compose-schedule-minute": ""}}) {
-								@selectbox.Trigger(selectbox.TriggerProps{DisableClear: true, Class: "h-9 px-2 font-mono text-sm tabular-nums"}) {
-									@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "compose.schedule.mm"), Class: "font-mono text-sm tabular-nums"})
-								}
-								@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true, Class: "[&>div>div]:max-h-52"}) {
-									@selectbox.Group(selectbox.GroupProps{Attributes: selectbox.LazyItems(scheduleTimeItems(60, 5))}) {
-										@selectbox.Item(selectbox.ItemProps{Value: "00", Class: "font-mono text-sm tabular-nums"}) {
-											00
-										}
-									}
-								}
-							}
+							@composeScheduleTimeSelect("compose-"+suffix+"schedule-minute", i18n.T(ctx, "compose.schedule.mm"), templ.Attributes{"data-compose-schedule-minute": ""}, scheduleTimeItems(60, 5))
 						</div>
 						<div class="flex h-9 min-w-0 flex-1 items-center justify-end text-xs font-medium text-muted-foreground" title={ i18n.T(ctx, "compose.schedule.timezone") }>
 							<span class="truncate" data-compose-schedule-timezone>UTC</span>
@@ -873,19 +851,20 @@ templ composeOneTimeFromRow(accounts []models.Account, scope string) {
 					})
 					<div class="flex min-w-0 items-center gap-2 sm:col-span-2">
 						<span class="shrink-0 text-xs text-muted-foreground">{ i18n.T(ctx, "compose.from.send_via") }</span>
-						@selectbox.SelectBox(selectbox.Props{Class: "min-w-0 flex-1", Attributes: templ.Attributes{"data-compose-send-via": ""}}) {
-							@selectbox.Trigger(selectbox.TriggerProps{Class: "h-8 text-[13px]", DisableClear: true, Required: true}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "compose.from.choose_server"), Class: "truncate"})
+						// app.js picks a route when the row opens.
+						@selectcomp.Select(selectcomp.Props{Class: "min-w-0 flex-1", Attributes: templ.Attributes{"data-compose-send-via": ""}, InputAttributes: templ.Attributes{"data-compose-send-via-input": ""}}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{Class: "h-8 text-[13px]"}) {
+								@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "compose.from.choose_server"), Class: "truncate"})
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+							@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
 								for i, acc := range accounts {
-									@selectbox.Group() {
-										@selectbox.Label(selectbox.LabelProps{Class: "flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-muted-foreground"}) {
+									@selectcomp.Group() {
+										@selectcomp.Label(selectcomp.LabelProps{Class: "flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-muted-foreground"}) {
 											<div class="account-color-marker size-2 shrink-0" style={ accountColorStyle(acc.Color) }></div>
 											<span class="truncate">{ contactSidebarAccountName(acc) }</span>
 										}
 										for _, route := range composeFromRoutes(ctx, acc) {
-											@selectbox.Item(selectbox.ItemProps{
+											@selectcomp.Item(selectcomp.ItemProps{
 												Value:    route.Key,
 												Disabled: route.Reason != "",
 												Class:    "text-[13px]",
@@ -1071,4 +1050,21 @@ templ ComposePane(accounts []models.Account) {
 			</div>
 		</div>
 	</div>
+}
+
+// composeScheduleTimeSelect is the hour or the minute of a scheduled send,
+// which the panel fills in when it opens (app.js).
+templ composeScheduleTimeSelect(id, placeholder string, inputAttributes templ.Attributes, values []string) {
+	@selectcomp.Select(selectcomp.Props{Class: "w-[4.25rem]", InputAttributes: inputAttributes}) {
+		@selectcomp.Trigger(selectcomp.TriggerProps{ID: id, Class: "h-9 px-2 font-mono text-sm tabular-nums"}) {
+			@selectcomp.Value(selectcomp.ValueProps{Placeholder: placeholder, Class: "font-mono text-sm tabular-nums"})
+		}
+		@selectcomp.Content(selectcomp.ContentProps{ListClass: "max-h-52"}) {
+			for _, value := range values {
+				@selectcomp.Item(selectcomp.ItemProps{Value: value, Class: "font-mono text-sm tabular-nums"}) {
+					{ value }
+				}
+			}
+		}
+	}
 }

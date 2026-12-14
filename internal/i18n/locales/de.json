@@ -5003,6 +5003,7 @@
   "mail.filters.any_account": "Beliebiges Konto",
   "mail.filters.any_date": "Beliebiges Datum",
   "mail.filters.any_size": "Beliebige Größe",
+  "mail.filters.any_flag_color": "Beliebige Markierungsfarbe",
   "mail.filters.any_type": "Beliebiger Typ",
   "mail.filters.applied": "Angewendete Filter",
   "mail.filters.attachment_name": "Dateiname des Anhangs",
