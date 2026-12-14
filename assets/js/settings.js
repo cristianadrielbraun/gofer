@@ -2897,9 +2897,9 @@ document.body.addEventListener("htmx:afterSettle", function (e) {
 })
 
 document.addEventListener("click", function (e) {
-  var trigger = e.target.closest('[data-tui-tabs-trigger]')
+  var trigger = e.target.closest('[data-slot="tabs-trigger"]')
   if (!trigger) return
-  var value = trigger.getAttribute('data-tui-tabs-value')
+  var value = trigger.getAttribute('data-templ-value')
   if (value === 'appearance') {
     requestAnimationFrame(function () {
       if (typeof refreshModePickers === 'function') refreshModePickers(false)
@@ -3177,12 +3177,11 @@ goferOnContent("#mail-operations-content", function (content) {
 // The collapsible has toggled by the time this runs.
 function loadOpenedMailOperationGroup(event) {
   if (event.type === "keydown" && event.key !== "Enter" && event.key !== " ") return
-  var trigger = event.target && event.target.closest ? event.target.closest('[data-tui-collapsible="trigger"]') : null
-  var button = trigger ? trigger.querySelector("[data-mail-operation-group-load]") : null
+  var button = event.target && event.target.closest ? event.target.closest('[data-slot="collapsible-trigger"][data-mail-operation-group-load]') : null
   if (!button) return
   setTimeout(function () {
-    var root = trigger.closest("[data-mail-operation-group]")
-    if (!root || root.getAttribute("data-tui-collapsible-state") !== "open") return
+    var root = button.closest("[data-mail-operation-group]")
+    if (!root || !root.hasAttribute("data-open")) return
     if (button.getAttribute("data-mail-operation-group-load") === "done") return
     button.setAttribute("data-mail-operation-group-load", "done")
     if (window.htmx) htmx.trigger(button, "mail-operation-group-open")
@@ -3193,7 +3192,7 @@ document.addEventListener("keydown", loadOpenedMailOperationGroup)
 
 function openMailOperationIDs(list, attribute) {
   var ids = []
-  list.querySelectorAll("[" + attribute + '][data-tui-collapsible-state="open"]').forEach(function (root) {
+  list.querySelectorAll("[" + attribute + "][data-open]").forEach(function (root) {
     ids.push(root.getAttribute(attribute))
   })
   return ids
@@ -3202,11 +3201,7 @@ function openMailOperationIDs(list, attribute) {
 function reopenMailOperations(list, attribute, ids) {
   list.querySelectorAll("[" + attribute + "]").forEach(function (root) {
     if (ids.indexOf(root.getAttribute(attribute)) < 0) return
-    root.setAttribute("data-tui-collapsible-state", "open")
-    var trigger = root.querySelector('[data-tui-collapsible="trigger"]')
-    if (trigger) trigger.setAttribute("aria-expanded", "true")
-    var content = root.querySelector('[data-tui-collapsible="content"]')
-    if (content) content.classList.add("tui-collapsible-open")
+    if (window.goferOpenCollapsibleAtOnce) window.goferOpenCollapsibleAtOnce(root)
   })
 }
 

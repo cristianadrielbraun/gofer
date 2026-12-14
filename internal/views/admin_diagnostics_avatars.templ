@@ -7,7 +7,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tabs"
+	"github.com/cristianadrielbraun/gofer/components/tabs"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -35,22 +35,22 @@ templ AdminPage(status models.AvatarStatus, activeTab string) {
 		Title: i18n.T(ctx, "admin.nav.avatars"), Description: i18n.T(ctx, "admin.avatars.description"),
 		Scope: status.Scope, ScopePath: AdminAvatarsPath + activeTab, Actions: adminAvatarDiagnosticsActions(status),
 	}) {
-		@tabs.Tabs(tabs.Props{ID: "avatar-admin-tabs", Attributes: adminDiagnosticsRootAttributes(status.Scope, "data-avatar-admin", adminAvatarTabsPath(status.Scope))}) {
+		@tabs.Tabs(tabs.Props{DefaultValue: activeTab, ID: "avatar-admin-tabs", Attributes: adminDiagnosticsRootAttributes(status.Scope, "data-avatar-admin", adminAvatarTabsPath(status.Scope))}) {
 			@tabs.List(tabs.ListProps{Class: adminTabsListClass}) {
-				@tabs.Trigger(tabs.TriggerProps{Value: "overview", IsActive: activeTab == "overview", Class: adminTabsTriggerClass}) {
+				@tabs.Trigger(tabs.TriggerProps{Value: "overview", Class: adminTabsTriggerClass}) {
 					{ i18n.T(ctx, "admin.tab.overview") }
 				}
-				@tabs.Trigger(tabs.TriggerProps{Value: "senders", IsActive: activeTab == "senders", Class: adminTabsTriggerClass}) {
+				@tabs.Trigger(tabs.TriggerProps{Value: "senders", Class: adminTabsTriggerClass}) {
 					{ i18n.T(ctx, "admin.avatars.tab.senders") }
 				}
-				@tabs.Trigger(tabs.TriggerProps{Value: "providers", IsActive: activeTab == "providers", Class: adminTabsTriggerClass}) {
+				@tabs.Trigger(tabs.TriggerProps{Value: "providers", Class: adminTabsTriggerClass}) {
 					{ i18n.T(ctx, "admin.avatars.tab.providers") }
 				}
-				@tabs.Trigger(tabs.TriggerProps{Value: "events", IsActive: activeTab == "events", Class: adminTabsTriggerClass}) {
+				@tabs.Trigger(tabs.TriggerProps{Value: "events", Class: adminTabsTriggerClass}) {
 					{ i18n.T(ctx, "admin.tab.events") }
 				}
 			}
-			@tabs.Content(tabs.ContentProps{Value: "overview", IsActive: activeTab == "overview", Attributes: templ.Attributes{"data-avatar-tab-panel": "overview"}}) {
+			@tabs.Content(tabs.ContentProps{Value: "overview", Attributes: templ.Attributes{"data-avatar-tab-panel": "overview"}}) {
 				@adminSection(adminSectionProps{ID: "admin-avatars-backfill", Title: i18n.T(ctx, "admin.avatars.run_title"), Aside: adminAvatarBackfillState(status.Backfill)}) {
 					<div class="p-4">
 						<p class="text-sm text-muted-foreground" data-avatar-run-description>{ adminAvatarRunDescription(ctx, status.Backfill) }</p>
@@ -94,7 +94,7 @@ templ AdminPage(status models.AvatarStatus, activeTab string) {
 					}
 				</div>
 			}
-			@tabs.Content(tabs.ContentProps{Value: "senders", IsActive: activeTab == "senders", Attributes: templ.Attributes{"data-avatar-tab-panel": "senders"}}) {
+			@tabs.Content(tabs.ContentProps{Value: "senders", Attributes: templ.Attributes{"data-avatar-tab-panel": "senders"}}) {
 				@adminSection(adminSectionProps{ID: "admin-avatars-senders", Title: i18n.T(ctx, "admin.avatars.tab.senders"), Aside: AdminTableUpdateControls()}) {
 				<div class="p-4" data-avatar-explorer>
 					<p class="mb-4 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.avatars.senders_detail") }</p>
@@ -183,7 +183,7 @@ templ AdminPage(status models.AvatarStatus, activeTab string) {
 				</div>
 				}
 			}
-			@tabs.Content(tabs.ContentProps{Value: "providers", IsActive: activeTab == "providers", Attributes: templ.Attributes{"data-avatar-tab-panel": "providers"}}) {
+			@tabs.Content(tabs.ContentProps{Value: "providers", Attributes: templ.Attributes{"data-avatar-tab-panel": "providers"}}) {
 				@adminSection(adminSectionProps{ID: "admin-avatars-sources", Title: i18n.T(ctx, "admin.avatars.source_mix")}) {
 					<div class="grid gap-5 p-4 lg:grid-cols-[1.1fr_0.9fr] lg:items-start">
 						<div>
@@ -213,7 +213,7 @@ templ AdminPage(status models.AvatarStatus, activeTab string) {
 					}
 				</div>
 			}
-			@tabs.Content(tabs.ContentProps{Value: "events", IsActive: activeTab == "events", Attributes: templ.Attributes{"data-avatar-tab-panel": "events"}}) {
+			@tabs.Content(tabs.ContentProps{Value: "events", Attributes: templ.Attributes{"data-avatar-tab-panel": "events"}}) {
 				@adminSection(adminSectionProps{ID: "admin-avatars-events", Title: i18n.T(ctx, "admin.tab.events"), Aside: AdminTableUpdateControls()}) {
 				<div class="p-4">
 					<p class="mb-4 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.avatars.events_detail") }</p>

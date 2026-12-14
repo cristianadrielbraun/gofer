@@ -104,7 +104,7 @@ func TestSharedSenderCheckKeepsTheServersReplyApart(t *testing.T) {
 		}
 		html := out.String()
 		reply := strings.Index(html, "553 Not allowed")
-		content := strings.Index(html, `data-tui-collapsible="content"`)
+		content := strings.Index(html, `data-slot="collapsible-content"`)
 		if !strings.Contains(html, sentence) || !strings.Contains(html, "Server&#39;s reply") || reply < 0 || content < 0 || reply < content || strings.Count(html, "553 Not allowed") != 1 {
 			t.Errorf("%s:\n%s", check, html)
 		}

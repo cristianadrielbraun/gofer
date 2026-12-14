@@ -250,7 +250,7 @@
 /* === TABS === */
 
 /* Silver tabs on a highlight line; the selected one stands taller and covers it. */
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-list] {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-slot="tabs-list"] {
   width: 100%;
   height: auto;
   justify-content: flex-start;
@@ -264,11 +264,11 @@
 
 /* The tabs script slides its own highlight box and clears each tab's
    background and shadow inline; the bevelled tabs replace both. */
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-indicator] {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-tabs-indicator] {
   display: none !important;
 }
 
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-trigger] {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-slot="tabs-trigger"] {
   flex: none;
   height: 1.75rem;
   margin-bottom: 1px;
@@ -280,17 +280,17 @@
   box-shadow: inset 1px 1px 0 var(--xp-light), inset -1px 0 0 var(--xp-dark), inset -2px 0 0 var(--xp-mid) !important;
 }
 
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-trigger][data-tui-tabs-state="active"] {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-slot="tabs-trigger"][data-active] {
   z-index: 2 !important;
   height: calc(1.75rem + 3px);
   margin: 0 -2px -1px;
 }
 
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-trigger]:first-of-type[data-tui-tabs-state="active"] {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-slot="tabs-trigger"]:first-of-type[data-active] {
   margin-left: 0;
 }
 
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-trigger]:focus-visible {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-slot="tabs-trigger"]:focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
   outline-offset: -4px;
@@ -2464,11 +2464,11 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 
 /* The message's Dark/Light/Original switch works the same way. The tabs
    script sets each tab's background and shadow inline, so these override it. */
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-indicator] {
+[data-theme="express"] [data-email-body-style-toggle] [data-tabs-indicator] {
   display: none !important;
 }
 
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-list] {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-list"] {
   gap: 2px;
   padding: 0;
   border-radius: 0;
@@ -2476,7 +2476,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   box-shadow: none;
 }
 
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger] {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"] {
   border: none;
   border-radius: 0;
   background: transparent !important;
@@ -2486,22 +2486,22 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   transition: none;
 }
 
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger]:hover {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"]:hover {
   box-shadow: inset -1px -1px 0 var(--xp-mid), inset 1px 1px 0 var(--xp-light) !important;
 }
 
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger][data-tui-tabs-state="active"],
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger]:active {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"][data-active],
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"]:active {
   background: color-mix(in srgb, var(--xp-face), var(--xp-light)) !important;
   box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-light) !important;
 }
 
 /* The labels are bare text, so the press shifts the padding rather than the children. */
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger]:is([data-tui-tabs-state="active"], :active) {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"]:is([data-active], :active) {
   padding: 1px 5px 0 7px;
 }
 
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger]:focus-visible {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"]:focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
   outline-offset: -3px;

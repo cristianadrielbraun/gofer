@@ -19,7 +19,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
-	"github.com/cristianadrielbraun/gofer/components/legacy/collapsible"
+	"github.com/cristianadrielbraun/gofer/components/collapsible"
 	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
@@ -29,7 +29,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tabs"
+	"github.com/cristianadrielbraun/gofer/components/tabs"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
 )
 
@@ -1588,9 +1588,9 @@ templ SettingsAccountsTab(accounts []models.Account) {
 // in their own tab. unifiedTags are the tags of all accounts
 // (unifiedSidebarLabels).
 templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string, unifiedTags []models.Label) {
-	@tabs.Tabs(tabs.Props{ID: "email-sync-folder-tabs", Class: "mt-6 gap-5", Attributes: templ.Attributes{"data-tui-tabs-local": "", "data-tui-tabs-animate-content": "", "aria-label": i18n.T(ctx, "settings.sync.tabs_label")}}) {
+	@tabs.Tabs(tabs.Props{DefaultValue: "sync", ID: "email-sync-folder-tabs", Class: "mt-6 gap-5", Attributes: templ.Attributes{"data-tabs-animate-content": "", "aria-label": i18n.T(ctx, "settings.sync.tabs_label")}}) {
 		@tabs.List(tabs.ListProps{Class: "bg-card"}) {
-			@tabs.Trigger(tabs.TriggerProps{Value: "sync", IsActive: true, Class: "px-3 text-xs"}) {
+			@tabs.Trigger(tabs.TriggerProps{Value: "sync", Class: "px-3 text-xs"}) {
 				@icon.RefreshCw(icon.Props{Class: "size-3.5"})
 				{ i18n.T(ctx, "settings.sync.tab_sync") }
 			}
@@ -1599,7 +1599,7 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 				{ i18n.T(ctx, "settings.unified.title") }
 			}
 		}
-		@tabs.Content(tabs.ContentProps{Value: "sync", IsActive: true}) {
+		@tabs.Content(tabs.ContentProps{Value: "sync"}) {
 			<form id="sync-settings-form" action="/api/settings/sync" method="POST" class="space-y-4">
 				<div class="settings-card bg-card rounded-lg border p-6">
 					<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -3726,13 +3726,13 @@ templ SignatureManagerTabs(accounts []models.AccountSignatureData, selectedAccou
 			<div class="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{ i18n.T(ctx, "settings.signatures.no_accounts") }</div>
 		}
 	} else {
-		@tabs.Tabs(tabs.Props{Class: "min-h-0 min-w-0 flex-1 gap-0", Attributes: templ.Attributes{"data-tui-tabs-local": "", "aria-label": i18n.T(ctx, "settings.signatures.tabs_label")}}) {
+		@tabs.Tabs(tabs.Props{DefaultValue: "signatures", Class: "min-h-0 min-w-0 flex-1 gap-0", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.signatures.tabs_label")}}) {
 			<div class="shrink-0 px-6 pb-4" data-signature-tabs>
 				// The dialog is the card color, which is also muted in some
 				// themes, so the bar takes the next step, as other bars stand a
 				// step off the page.
 				@tabs.List(tabs.ListProps{Class: "bg-secondary"}) {
-					@tabs.Trigger(tabs.TriggerProps{Value: "signatures", IsActive: true, Class: "px-3 text-xs"}) {
+					@tabs.Trigger(tabs.TriggerProps{Value: "signatures", Class: "px-3 text-xs"}) {
 						@icon.Signature(icon.Props{Class: "size-3.5"})
 						{ i18n.T(ctx, "settings.signatures.tab_signatures") }
 					}
@@ -3744,7 +3744,7 @@ templ SignatureManagerTabs(accounts []models.AccountSignatureData, selectedAccou
 			</div>
 			@dataDialogScroll("pb-4") {
 				<div class="grid min-w-0 grid-cols-[minmax(0,1fr)]" data-signature-tab-panels>
-					@tabs.Content(tabs.ContentProps{Value: "signatures", IsActive: true, Class: "col-start-1 row-start-1 min-w-0"}) {
+					@tabs.Content(tabs.ContentProps{Value: "signatures", Class: "col-start-1 row-start-1 min-w-0"}) {
 						@SignatureLibrary(accounts[0].Signatures)
 					}
 					@tabs.Content(tabs.ContentProps{Value: "accounts", Class: "col-start-1 row-start-1 min-w-0"}) {
@@ -7174,12 +7174,12 @@ templ SettingsOperationsTab() {
 // ones that were open after it reloads itself (see settings.js).
 templ mailOperationDetailsSection(operation models.MailOperationSummary) {
 	@collapsible.Collapsible(collapsible.Props{Class: "mt-2", Attributes: templ.Attributes{"data-mail-operation-details": operation.ID}}) {
-		@collapsible.Trigger(collapsible.TriggerProps{Class: "group inline-flex cursor-pointer"}) {
-			<button type="button" class="inline-flex items-center gap-1 rounded-sm text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground">
+		<div class="group inline-flex cursor-pointer">
+			<button { collapsible.Trigger(ctx)... } class="group inline-flex items-center gap-1 rounded-sm text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground">
 				@icon.ChevronRight(icon.Props{Class: "size-3.5 transition-transform group-aria-expanded:rotate-90"})
 				{ i18n.T(ctx, "settings.operations.details") }
 			</button>
-		}
+		</div>
 		@collapsible.Content() {
 			<div class="pt-2">
 				<div class="rounded-md border border-border/60 bg-muted/30 p-3">
@@ -7351,11 +7351,10 @@ templ mailOperationGroupRow(group models.MailOperationGroup) {
 				}
 			</div>
 		}
-		@collapsible.Collapsible(collapsible.Props{Class: "mt-2", Open: group.ChangesLoaded, Attributes: templ.Attributes{"data-mail-operation-group": group.ActionID}}) {
-			@collapsible.Trigger(collapsible.TriggerProps{Class: "group inline-flex cursor-pointer"}) {
-				<button
-					type="button"
-					class="inline-flex items-center gap-1 rounded-sm text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+		@collapsible.Collapsible(collapsible.Props{Class: "mt-2", DefaultOpen: group.ChangesLoaded, Attributes: templ.Attributes{"data-mail-operation-group": group.ActionID}}) {
+			<div class="group inline-flex cursor-pointer">
+				<button { collapsible.Trigger(ctx)... }
+					class="group inline-flex items-center gap-1 rounded-sm text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
 					if !group.ChangesLoaded {
 						data-mail-operation-group-load
 						hx-get={ "/settings/operations/actions/" + url.PathEscape(group.ActionID) }
@@ -7367,7 +7366,7 @@ templ mailOperationGroupRow(group models.MailOperationGroup) {
 					@icon.ChevronRight(icon.Props{Class: "size-3.5 transition-transform group-aria-expanded:rotate-90"})
 					{ i18n.N(ctx, "settings.operations.group.messages", mailOperationGroupCount(group)) }
 				</button>
-			}
+			</div>
 			@collapsible.Content() {
 				<div id={ "mail-operation-group-changes-" + group.ActionID } class="pt-2" data-mail-operation-group-changes>
 					if group.ChangesLoaded {

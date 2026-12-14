@@ -445,8 +445,8 @@
 	}
 
 	function activeAvatarTab() {
-		var activeTrigger = qs('[data-tui-tabs-trigger][data-tui-tabs-state="active"]', root)
-		if (activeTrigger) return activeTrigger.getAttribute("data-tui-tabs-value") || "overview"
+		var activeTrigger = qs('[data-slot="tabs-trigger"][data-active]', root)
+		if (activeTrigger) return activeTrigger.getAttribute("data-templ-value") || "overview"
 		var suffix = window.location.pathname.replace(/^\/admin\/avatars\/?/, "").replace(/\/$/, "")
 		return suffix || "overview"
 	}
@@ -502,10 +502,10 @@
 		}
 
     root.addEventListener("click", function (event) {
-      var trigger = event.target.closest("[data-tui-tabs-trigger]")
+      var trigger = event.target.closest('[data-slot="tabs-trigger"]')
       if (!trigger || !root.contains(trigger)) return
       setTimeout(function () {
-        renderTab(trigger.getAttribute("data-tui-tabs-value"))
+        renderTab(trigger.getAttribute("data-templ-value"))
       }, 260)
     })
 

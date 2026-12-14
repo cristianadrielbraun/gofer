@@ -270,6 +270,21 @@ function syncTooltipWhenCut(event) {
 document.addEventListener("pointerover", syncTooltipWhenCut, true)
 document.addEventListener("focusin", syncTooltipWhenCut, true)
 
+// openCollapsibleAtOnce opens a collapsible (its data-slot="collapsible"
+// root) without its slide, as when a refresh brings back one that was open.
+function openCollapsibleAtOnce(root) {
+  if (!window.templ || !window.templ.collapsible) return
+  var panel = Array.prototype.find.call(root.querySelectorAll('[data-slot="collapsible-content"]'), function (el) {
+    return el.closest('[data-slot="collapsible"]') === root
+  })
+  if (panel) panel.style.transition = "none"
+  window.templ.collapsible.setOpen(root, true)
+  if (!panel) return
+  void panel.offsetHeight
+  panel.style.transition = ""
+}
+window.goferOpenCollapsibleAtOnce = openCollapsibleAtOnce
+
 // tooltipContentOf is the tooltip of the trigger around element
 // (components/tooltip), or null. Its content moves to <body> while it shows,
 // so it is found by the id the trigger names, never next to the trigger.
@@ -18243,7 +18258,7 @@ function refreshCalendarSidebar() {
   _calendarSidebarKept = {
     replaced: body,
     scroll: nav ? nav.scrollTop : 0,
-    open: Array.from(body.querySelectorAll('[data-calendar-other-sources][data-tui-collapsible-state="open"]')).map(function (root) { return root.dataset.calendarOtherSources }),
+    open: Array.from(body.querySelectorAll("[data-calendar-other-sources][data-open]")).map(function (root) { return root.dataset.calendarOtherSources }),
   }
   window.htmx.ajax("GET", window.location.pathname + window.location.search, { target: body, select: "#sidebar-app-body", swap: "outerHTML" }).then(updateCalendarSyncPresentation)
 }
@@ -18256,17 +18271,8 @@ document.body.addEventListener("htmx:afterSwap", function () {
   _calendarSidebarKept = null
   kept.open.forEach(function (accountID) {
     var root = body.querySelector('[data-calendar-other-sources="' + CSS.escape(accountID) + '"]')
-    if (!root) return
-    root.setAttribute("data-tui-collapsible-state", "open")
-    var trigger = root.querySelector('[data-tui-collapsible="trigger"]')
-    if (trigger) trigger.setAttribute("aria-expanded", "true")
-    var content = root.querySelector('[data-tui-collapsible="content"]')
-    if (!content) return
     // Already open, without playing the opening again.
-    content.style.transition = "none"
-    content.classList.add("tui-collapsible-open")
-    void content.offsetHeight
-    content.style.transition = ""
+    if (root) openCollapsibleAtOnce(root)
   })
   var nav = body.querySelector("nav")
   if (nav) nav.scrollTop = kept.scroll
@@ -29010,10 +29016,7 @@ function updateEmailBodyModeToggle(emailId, mode, label) {
   var toggles = document.querySelectorAll('[data-email-body-style-toggle="' + emailId + '"]')
   for (var i = 0; i < toggles.length; i++) {
     var toggle = toggles[i]
-    var tabsId = toggle.getAttribute("data-tui-tabs-id")
-    if (tabsId && window.tui && window.tui.tabs && typeof window.tui.tabs.setActive === "function") {
-      window.tui.tabs.setActive(tabsId, mode, true)
-    }
+    if (window.templ && window.templ.tabs) window.templ.tabs.setActive(toggle, mode, true)
     if (!label) continue
     var activeButton = toggle.querySelector('[data-email-body-mode-button="' + mode + '"]')
     if (activeButton) activeButton.setAttribute("aria-label", label)
@@ -30906,7 +30909,7 @@ function saveContactAccountBooks(accountID, info, books) {
 function openContactOtherBooks(accountID, refresh) {
   var section = document.querySelector('[data-contact-other-books="' + CSS.escape(accountID) + '"]')
   if (!section) return
-  if (section.getAttribute("data-tui-collapsible-state") !== "open") {
+  if (!section.hasAttribute("data-open")) {
     var trigger = section.querySelector("[data-contact-other-books-toggle]")
     if (trigger) trigger.click()
   }
@@ -30990,7 +30993,7 @@ document.addEventListener("click", function (event) {
   }
   // collapsible.js has opened or closed it by now; opened, it fills in.
   window.setTimeout(function () {
-    if (section.getAttribute("data-tui-collapsible-state") === "open" && section.dataset.contactOtherBooksState === "idle") discoverContactOtherBooks(section, accountID)
+    if (section.hasAttribute("data-open") && section.dataset.contactOtherBooksState === "idle") discoverContactOtherBooks(section, accountID)
   }, 0)
 })
 

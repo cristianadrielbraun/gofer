@@ -125,7 +125,7 @@ func TestMailOperationGroupsSayWhatTheActionDid(t *testing.T) {
 		t.Fatalf("a group with nothing wrong offers Undo or Retry:\n%s", empty)
 	}
 	// A closed group loads its messages when first opened.
-	if !strings.Contains(empty, `hx-get="/settings/operations/actions/a-empty"`) || !strings.Contains(empty, `data-tui-collapsible-state="closed"`) {
+	if !strings.Contains(empty, `hx-get="/settings/operations/actions/a-empty"`) || !strings.Contains(empty, `data-slot="collapsible" data-closed`) {
 		t.Fatalf("closed group can't load its messages:\n%s", empty)
 	}
 	// Groups that need attention come first.
@@ -153,7 +153,7 @@ func TestOpenMailOperationGroupListsItsMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := out.String()
-	if !strings.Contains(html, `data-tui-collapsible-state="open"`) || strings.Contains(html, `hx-get="/settings/operations/actions/`) {
+	if !strings.Contains(html, `data-slot="collapsible" data-open`) || strings.Contains(html, `hx-get="/settings/operations/actions/`) {
 		t.Fatalf("an open group should come back open with its messages, without loading them again")
 	}
 	for _, want := range []string{"Lunch on Friday?", "sam@example.com", "A message Gofer no longer has",

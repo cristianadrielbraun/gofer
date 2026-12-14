@@ -13,7 +13,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 
-	"github.com/cristianadrielbraun/gofer/components/legacy/collapsible"
+	"github.com/cristianadrielbraun/gofer/components/collapsible"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dropdown"
 	"github.com/cristianadrielbraun/gofer/components/icon"
@@ -1557,13 +1557,13 @@ templ ContactsSidebarOtherBooks(account models.Account) {
 	// Folded away and opened as the calendar's Other calendars are.
 	@collapsible.Collapsible(collapsible.Props{Class: "mt-0.5", Attributes: templ.Attributes{"data-contact-other-books": account.ID, "data-contact-other-books-state": "idle"}}) {
 		<div class="group/books flex items-center gap-1 pl-7 pr-1">
-			@collapsible.Trigger(collapsible.TriggerProps{Class: "group min-w-0 flex-1", Attributes: templ.Attributes{"data-contact-other-books-toggle": ""}}) {
-				<button type="button" class="flex min-h-7 w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-[11px] text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring">
+			<div class="group min-w-0 flex-1">
+				<button { collapsible.Trigger(ctx)... } data-contact-other-books-toggle class="group flex min-h-7 w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-[11px] text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring">
 					@icon.ChevronRight(icon.Props{Class: "size-3 shrink-0 transition-transform group-aria-expanded:rotate-90"})
 					<span class="min-w-0 flex-1 truncate">{ i18n.T(ctx, "contacts.other_books.title") }</span>
 					<span class="inline-flex shrink-0 tabular-nums" data-contact-other-books-count></span>
 				</button>
-			}
+			</div>
 			@tooltip.Tooltip() {
 				<span class="contents" { tooltip.Trigger(ctx)... }>
 					// Shown on hover or focus, and while it looks (input.css).

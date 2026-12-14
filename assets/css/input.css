@@ -123,7 +123,7 @@
   }
   /* Controls: buttons and labels, except in the sidebar and the lists,
      whose rows are made of them; menus, options and tabs anywhere. */
-  html:not([data-theme="express"]) :is(:is(button, [role="button"], label, .btn-skeuo):not([data-calendar-event-trigger], :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, [data-calendar-event-trigger]) *), [data-tui-dropdown-item], .select-item, [data-tui-tabs-trigger]) {
+  html:not([data-theme="express"]) :is(:is(button, [role="button"], label, .btn-skeuo):not([data-calendar-event-trigger], :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, [data-calendar-event-trigger]) *), [data-tui-dropdown-item], .select-item, [data-slot="tabs-trigger"]) {
     --weight-shift: var(--weight-controls, 0);
   }
   /* What people write keeps its weight: compose shows it as it will be
@@ -132,7 +132,7 @@
   :is([data-compose-pane], .calendar-rich-description) {
     --weight-shift: 0;
   }
-  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-content, [style*="--font-serif"], .compose-titlebar-text, .compose-subject-input, button, [role="button"], label, .btn-skeuo, [data-tui-dropdown-item], .select-item, [data-tui-tabs-trigger], [data-compose-pane], .calendar-rich-description) {
+  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-content, [style*="--font-serif"], .compose-titlebar-text, .compose-subject-input, button, [role="button"], label, .btn-skeuo, [data-tui-dropdown-item], .select-item, [data-slot="tabs-trigger"], [data-compose-pane], .calendar-rich-description) {
     --font-weight-light: calc(300 + var(--weight-shift, 0));
     --font-weight-normal: calc(400 + var(--weight-shift, 0));
     --font-weight-medium: calc(500 + var(--weight-shift, 0));
@@ -7502,25 +7502,25 @@ body:has(> #app-shell) {
   }
 
   /* Email sync: the tabs fill the width, and folder pills are tall enough to tap. */
-  #settings-content [data-tui-tabs-list] {
+  #settings-content [data-slot="tabs-list"] {
     display: flex;
     width: 100%;
     height: 2.5rem;
   }
 
-  #settings-content [data-tui-tabs-trigger] {
+  #settings-content [data-slot="tabs-trigger"] {
     flex: 1 1 0;
     min-width: 0;
   }
 
   /* Diagnostics: longer tab names stay whole, and the tabs scroll. */
-  #settings-content [data-owner-diagnostics] [data-tui-tabs-list] {
+  #settings-content [data-owner-diagnostics] [data-slot="tabs-list"] {
     width: auto;
     max-width: 100%;
     overflow-x: auto;
   }
 
-  #settings-content [data-owner-diagnostics] [data-tui-tabs-trigger] {
+  #settings-content [data-owner-diagnostics] [data-slot="tabs-trigger"] {
     min-width: fit-content;
   }
 
@@ -8088,18 +8088,18 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
    the dialog is as tall as the taller tab and keeps its size when the tabs
    switch. */
 
-.signatures-dialog [data-signature-tab-panels] > [data-tui-tabs-content] {
+.signatures-dialog [data-signature-tab-panels] > [data-slot="tabs-content"] {
   display: block;
 }
 
-.signatures-dialog [data-signature-tab-panels] > [data-tui-tabs-content][data-tui-tabs-state="inactive"] {
+.signatures-dialog [data-signature-tab-panels] > [data-slot="tabs-content"][data-hidden] {
   visibility: hidden;
 }
 
 /* Hiding is a change of visibility, which controls with transition-all (the
    button component, among others) would animate: the closed tab's buttons
    lingered on screen after switching. Nothing animates while hidden. */
-.signatures-dialog [data-signature-tab-panels] > [data-tui-tabs-content][data-tui-tabs-state="inactive"] * {
+.signatures-dialog [data-signature-tab-panels] > [data-slot="tabs-content"][data-hidden] * {
   transition: none !important;
 }
 
@@ -8998,11 +8998,11 @@ aside [data-sidebar-account-toggle][data-mail-drop-active] {
    highlight the tabs script slides behind the active tab are mixed from the
    card and text colors: a step apart in every theme, light or dark. Express
    draws its own tabs. */
-:root:not([data-theme="express"]) #mail-source-dialog [data-tui-tabs-list] {
+:root:not([data-theme="express"]) #mail-source-dialog [data-slot="tabs-list"] {
   background: color-mix(in srgb, var(--card) 93%, var(--foreground));
   border: 1px solid var(--border);
 }
-:root:not([data-theme="express"]) #mail-source-dialog [data-tui-tabs-indicator] {
+:root:not([data-theme="express"]) #mail-source-dialog [data-tabs-indicator] {
   background: color-mix(in srgb, var(--card) 80%, var(--foreground)) !important;
 }
 
@@ -9198,7 +9198,7 @@ aside [data-sidebar-account-toggle][data-mail-drop-active] {
    chosen look here: the page's background and a small shadow in light mode,
    the input color at 30% with its border in dark mode. Express draws its
    own tabs. */
-html:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-indicator] {
+html:not([data-theme="express"]) [data-management-shell] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-tabs-indicator] {
   /* Link tabs don't slide between choices, so neither does this. */
   transition: none !important;
   /* A link tab is 1px shorter than its list's inside, and centered in it. */
@@ -9209,7 +9209,7 @@ html:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:not([da
   box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1) !important;
 }
 
-html.dark:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-indicator] {
+html.dark:not([data-theme="express"]) [data-management-shell] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-tabs-indicator] {
   background: color-mix(in oklab, var(--input) 30%, transparent) !important;
   border-color: var(--input) !important;
 }

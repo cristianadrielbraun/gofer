@@ -30,7 +30,7 @@ func TestOwnerDiagnosticsUseTheOwnersAddresses(t *testing.T) {
 		`id="settings-content"`, "max-w-6xl", "Diagnostics",
 		`action="/settings/diagnostics/avatars/recheck"`, `action="/settings/diagnostics/avatars/cancel"`,
 		`href="/api/diagnostics/avatars/status"`, `data-diagnostics-api="/api/diagnostics"`, `data-diagnostics-events="app"`,
-		`data-tui-tabs-path="/settings/diagnostics/avatars/"`, `href="/settings/operations"`,
+		`data-tabs-path="/settings/diagnostics/avatars/"`, `href="/settings/operations"`,
 		`hx-get="/settings/diagnostics/contacts"`, `hx-target="#settings-content"`,
 	)
 	if tab := openingTag(avatars, `href="/settings/diagnostics/avatars/"`); !strings.Contains(tab, `aria-current="page"`) {
@@ -44,7 +44,7 @@ func TestOwnerDiagnosticsUseTheOwnersAddresses(t *testing.T) {
 	contacts := renderDiagnostics(t, func(out *bytes.Buffer) error {
 		return OwnerDiagnosticsPartial("contacts", AdminContactsPage(AdminContactsData{Status: models.ContactAdminStatus{Scope: owner}})).Render(ctx, out)
 	})
-	requireAdminUsersHTML(t, "owner contacts", contacts, `action="/settings/diagnostics/contacts/backfill"`, "data-tui-tabs-local", `data-diagnostics-events="app"`)
+	requireAdminUsersHTML(t, "owner contacts", contacts, `action="/settings/diagnostics/contacts/backfill"`, `data-slot="tabs"`, `data-diagnostics-events="app"`)
 	labels := renderDiagnostics(t, func(out *bytes.Buffer) error {
 		return OwnerDiagnosticsPartial("labels", AdminLabelsPage(models.LabelAdminStatus{Scope: owner})).Render(ctx, out)
 	})
@@ -60,6 +60,6 @@ func TestOwnerDiagnosticsUseTheOwnersAddresses(t *testing.T) {
 	})
 	requireAdminUsersHTML(t, "console avatar checks", console,
 		"data-admin-webmail-scope-form", `action="/admin/avatar-backfill/recheck"`, `data-diagnostics-api="/api/admin"`,
-		`data-diagnostics-events="/api/admin/events"`, `data-tui-tabs-path="/admin/system/diagnostics/avatars/"`,
+		`data-diagnostics-events="/api/admin/events"`, `data-tabs-path="/admin/system/diagnostics/avatars/"`,
 	)
 }
