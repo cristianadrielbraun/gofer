@@ -1388,7 +1388,6 @@
   "admin.role.everyone": "Todos",
   "admin.role.groups": "Limitar a grupos",
   "admin.role.groups_help": "Déjalo vacío para cubrir a todos. Con grupos, solo ve y cambia a las personas de esos grupos.",
-  "admin.role.groups_selected": "{n} grupos",
   "admin.role.help_desk": "Soporte",
   "admin.role.help_desk_help": "Restablece inicios de sesión, cierra sesiones y desactiva y activa cuentas.",
   "admin.role.in_groups": "Personas de {groups}",

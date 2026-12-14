@@ -1388,7 +1388,6 @@
   "admin.role.everyone": "Alle",
   "admin.role.groups": "Auf Gruppen beschränken",
   "admin.role.groups_help": "Leer lassen, um alle abzudecken. Mit Gruppen sieht und ändert die Person nur deren Mitglieder.",
-  "admin.role.groups_selected": "{n} Gruppen",
   "admin.role.help_desk": "Helpdesk",
   "admin.role.help_desk_help": "Setzt Anmeldungen zurück, meldet Personen ab und deaktiviert und aktiviert Konten.",
   "admin.role.in_groups": "Personen in {groups}",

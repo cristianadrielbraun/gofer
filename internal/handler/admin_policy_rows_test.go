@@ -103,7 +103,7 @@ func TestNamedPolicyRowsChangeSettingsInPlace(t *testing.T) {
 		return getSecuritySettingsPath(t, stack, views.AdminPolicyPath("p-office", views.AdminPolicyTabExportImport), sessionCookie).Body.String()
 	}
 	row := policyRow(t, page(), key)
-	for _, want := range []string{`data-admin-policy-select`, `data-admin-policy-current=""`, `data-tui-selectbox-value="" data-tui-selectbox-selected="true"`, ">Allowed<", ">Not allowed<"} {
+	for _, want := range []string{`data-admin-policy-select`, `data-admin-policy-current=""`, `data-templ-value="" data-selected aria-selected="true"`, ">Allowed<", ">Not allowed<"} {
 		if !strings.Contains(row, want) {
 			t.Fatalf("the row lacks %s: %q", want, row)
 		}

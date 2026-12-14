@@ -2576,7 +2576,7 @@ func Chip(props ...ChipProps) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var88 = []any{utils.CN(
-				"bg-muted text-foreground flex h-[calc(--spacing(5.5))] w-fit items-center justify-center gap-1 rounded-sm px-1.5 text-xs font-medium whitespace-nowrap has-data-[slot=combobox-chip-remove]:pr-0 has-disabled:pointer-events-none has-disabled:cursor-not-allowed has-disabled:opacity-50",
+				"bg-primary text-primary-foreground flex h-[calc(--spacing(5.5))] w-fit items-center justify-center gap-1 rounded-md px-2 text-xs whitespace-nowrap has-data-[slot=combobox-chip-remove]:pr-0.5 has-disabled:pointer-events-none has-disabled:cursor-not-allowed has-disabled:opacity-50",
 				p.Class,
 			),
 			}
@@ -2641,7 +2641,7 @@ func Chip(props ...ChipProps) templ.Component {
 			templ_7745c5c3_Err = button.Button(button.Props{
 				Variant: button.VariantGhost,
 				Size:    button.SizeIconXs,
-				Class:   "-ml-1 opacity-50 hover:opacity-100",
+				Class:   "-ml-0.5 size-4 rounded-sm text-inherit hover:bg-transparent hover:text-destructive dark:hover:bg-transparent [&_svg:not([class*='size-'])]:size-3",
 				Attributes: templ.Attributes{
 					"data-slot":     "combobox-chip-remove",
 					"tabindex":      "-1",

@@ -1388,7 +1388,6 @@
   "admin.role.everyone": "Toată lumea",
   "admin.role.groups": "Limitează la grupuri",
   "admin.role.groups_help": "Lasă gol pentru toată lumea. Cu grupuri, vede și modifică doar persoanele din ele.",
-  "admin.role.groups_selected": "Grupuri: {n}",
   "admin.role.help_desk": "Asistență",
   "admin.role.help_desk_help": "Resetează autentificări, deconectează persoane și dezactivează și activează conturi.",
   "admin.role.in_groups": "Persoanele din {groups}",

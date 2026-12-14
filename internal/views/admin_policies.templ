@@ -10,7 +10,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
-	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/textarea"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
@@ -602,15 +602,13 @@ templ adminPolicySelect(setting AdminPolicySetting) {
 		// maximum that leaves room for the description. On phones it takes
 		// the row's width.
 		<div class="w-full sm:w-auto sm:min-w-40 sm:max-w-80">
-			@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-				@selectbox.Trigger(selectbox.TriggerProps{
-					Name: "value", Class: "bg-background", DisableClear: true, Required: true,
-					Attributes: templ.Attributes{"value": setting.Control.Current, "data-admin-policy-select": ""},
-				}) {
+			// "Not set" is a choice with no value, shown like the others.
+			@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "value", DefaultValue: setting.Control.Current, InputAttributes: templ.Attributes{"data-admin-policy-select": ""}}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
 					// Every choice's name sits unseen in the same cell as the
 					// value shown, so the cell takes the longest one's width.
 					<span class="grid min-w-0 flex-1 grid-cols-[minmax(0,max-content)] overflow-hidden text-left">
-						@selectbox.Value(selectbox.ValueProps{Class: "col-start-1 row-start-1", Attributes: templ.Attributes{"data-admin-policy-value": ""}}) {
+						@selectcomp.Value(selectcomp.ValueProps{Class: "col-start-1 row-start-1 data-placeholder:text-inherit", Attributes: templ.Attributes{"data-admin-policy-value": ""}}) {
 							{ setting.Control.label() }
 						}
 						for _, choice := range setting.Control.Choices {
@@ -618,9 +616,9 @@ templ adminPolicySelect(setting AdminPolicySetting) {
 						}
 					</span>
 				}
-				@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
 					for _, choice := range setting.Control.Choices {
-						@selectbox.Item(selectbox.ItemProps{Value: choice.Value, Selected: choice.Value == setting.Control.Current}) {
+						@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
 							{ choice.Label }
 						}
 					}

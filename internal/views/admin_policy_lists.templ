@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/combobox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -258,14 +258,19 @@ templ adminPolicyProxyList(d AdminPolicyListDialog) {
 			<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
 			<input type="hidden" name="op" value="add"/>
 			<div class="min-w-0 sm:flex-1">
-				@selectbox.SelectBox() {
-					@selectbox.Trigger(selectbox.TriggerProps{Name: "value", Class: "w-full", Required: true, DisableClear: true, Attributes: templ.Attributes{"aria-label": d.AddLabel}}) {
-						@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.policies.proxies.choose")})
+				// The first proxy is chosen until another is, as a choice is
+				// needed to add one.
+				@combobox.Combobox(combobox.Props{Name: "value", DefaultValue: d.ProxyChoices[0].ID}) {
+					@combobox.SelectTrigger(combobox.SelectTriggerProps{Class: "w-full", Attributes: templ.Attributes{"aria-label": d.AddLabel}}) {
+						{ d.ProxyChoices[0].Name }
 					}
-					@selectbox.Content(selectbox.ContentProps{Class: "mobile-sheet"}) {
-						for _, proxy := range d.ProxyChoices {
-							@selectbox.Item(selectbox.ItemProps{Value: proxy.ID}) {
-								{ proxy.Name }
+					@combobox.Content(combobox.ContentProps{Class: "mobile-sheet"}) {
+						@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "components.search")})
+						@combobox.List() {
+							for _, proxy := range d.ProxyChoices {
+								@combobox.Item(combobox.ItemProps{Value: proxy.ID}) {
+									{ proxy.Name }
+								}
 							}
 						}
 					}

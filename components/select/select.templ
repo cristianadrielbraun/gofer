@@ -19,7 +19,9 @@ const (
 	// The positioner shows in the top layer where it stands
 	// (popover="manual"), so the browser's popover look is reset.
 	positionerClasses = "isolate z-50 m-0 inset-auto overflow-visible border-0 bg-transparent p-0 text-inherit outline-none"
-	contentClasses    = "select-content p-1 z-50 overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md text-sm w-(--anchor-width) max-w-[min(24rem,calc(100vw-2rem))] outline-none transition-opacity duration-150 ease-out motion-reduce:transition-none data-closed:opacity-0 data-open:opacity-100"
+	// The list is as wide as its field: up to 24rem, or more for a wider
+	// field, as the minimum width wins over the maximum.
+	contentClasses = "select-content p-1 z-50 overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md text-sm w-(--anchor-width) min-w-(--anchor-width) max-w-[min(24rem,calc(100vw-2rem))] outline-none transition-opacity duration-150 ease-out motion-reduce:transition-none data-closed:opacity-0 data-open:opacity-100"
 	listClasses       = "max-h-[300px] overflow-y-auto"
 	itemClasses       = "select-item group relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 px-2 text-sm font-light outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground data-[selected]:bg-accent data-[selected]:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
 )

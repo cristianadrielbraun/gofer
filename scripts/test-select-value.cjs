@@ -2,7 +2,8 @@
 // the chosen item's text, as templUI's selectbox did, not its value; and a
 // script that fills in the select's input and fires input on it (the account
 // form does, with a found server's settings) has the select show that value
-// without a change of its own.
+// without a change of its own. setItems replaces the items with a list the
+// page gets later (the avatars page's providers), keeping the value shown.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -20,6 +21,7 @@ class Text {
     if (this.parentNode) this.parentNode.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1)
     this.parentNode = null
   }
+  cloneNode() { return new Text(this.textContent) }
 }
 
 class Element {
@@ -36,6 +38,11 @@ class Element {
   get firstElementChild() { return this.children[0] || null }
   get parentElement() { return this.parentNode instanceof Element ? this.parentNode : null }
   get textContent() { return this.childNodes.map((n) => n.textContent).join('') }
+  set textContent(t) {
+    this.childNodes.forEach((n) => { n.parentNode = null })
+    this.childNodes = []
+    this.append(new Text(t))
+  }
   get previousElementSibling() {
     const sibs = this.parentNode.children
     return sibs[sibs.indexOf(this) - 1] || null
@@ -49,7 +56,13 @@ class Element {
   removeAttribute(n) { delete this.attrs[n] }
   hasAttribute(n) { return n in this.attrs }
   toggleAttribute(n, on) { if (on) this.attrs[n] = ''; else delete this.attrs[n] }
-  append(...nodes) { nodes.forEach((n) => { n.parentNode = this; this.childNodes.push(n) }) }
+  append(...nodes) { nodes.forEach((n) => { if (n.parentNode) n.remove(); n.parentNode = this; this.childNodes.push(n) }) }
+  appendChild(node) { this.append(node); return node }
+  cloneNode() {
+    const copy = new Element(this.tagName.toLowerCase(), this.attrs)
+    this.childNodes.forEach((c) => copy.append(c.cloneNode(true)))
+    return copy
+  }
   prepend(...nodes) { nodes.forEach((n) => { n.parentNode = this }); this.childNodes.unshift(...nodes) }
   remove() { Text.prototype.remove.call(this) }
   matches(selector) { return selector.split(',').some((s) => matchesOne(this, s.trim())) }
@@ -112,7 +125,7 @@ function setup() {
   }
   vm.runInNewContext(source, { window, document, Element, Event, CustomEvent, setTimeout, clearTimeout })
   const fire = (type, target) => (listeners[type] || []).forEach((fn) => fn({ type, target, isTrusted: false }))
-  return { window, trigger, value, input, html, plain, fire }
+  return { window, trigger, value, input, html, plain, popup, fire }
 }
 
 const shown = (t) => t.value.textContent.trim()
@@ -140,4 +153,29 @@ test('a script that fills in the input has the select show it', () => {
   assert.ok(t.plain.hasAttribute('data-selected'), 'the item is the chosen one')
   assert.ok(!t.html.hasAttribute('data-selected'))
   assert.deepEqual(events, [], 'no change of its own: the script fires what it needs')
+})
+
+// The items of the select, in order: value=text, * for the chosen one.
+const items = (t) => t.popup.querySelectorAll('[data-slot="select-item"]').map((i) =>
+  i.getAttribute('data-templ-value') + '=' + i.firstElementChild.textContent + (i.hasAttribute('data-selected') ? '*' : ''))
+
+test('setItems makes the items the entries, keeping the value', () => {
+  const t = setup()
+  t.window.templ.select.setItems(t.trigger, [['markdown', 'Markdown'], ['html', 'Rich text'], ['plain', 'Plain text']])
+  assert.deepEqual(items(t), ['markdown=Markdown', 'html=Rich text*', 'plain=Plain text'])
+  assert.equal(t.popup.querySelectorAll('[data-slot="select-item"]')[1], t.html, 'an item that stays keeps its element')
+  assert.equal(shown(t), 'Rich text', 'the value shows its new label')
+  assert.deepEqual(events, [], 'no change: the value is the same')
+})
+
+test('setItems drops items with no entry and shows the value the page set', () => {
+  const t = setup()
+  t.input.value = 'markdown'
+  t.window.templ.select.setItems(t.trigger, [['markdown', 'Markdown'], ['plain', 'Plain text']])
+  assert.deepEqual(items(t), ['markdown=Markdown*', 'plain=Plain text'])
+  assert.equal(shown(t), 'Markdown')
+  assert.deepEqual(events, [])
+  t.window.templ.select.setValue(t.trigger, 'plain')
+  assert.equal(shown(t), 'Plain text', 'a new item can be chosen')
+  assert.deepEqual(items(t), ['markdown=Markdown', 'plain=Plain text*'])
 })

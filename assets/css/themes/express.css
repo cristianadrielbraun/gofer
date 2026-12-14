@@ -932,6 +932,60 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   border-top-color: var(--xp-mid);
 }
 
+/* A multiple choice is a chips field: the same sunken field and arrow
+   button, with the filter as plain text among the chips. */
+[data-theme="express"] [data-slot="combobox-chips"] {
+  position: relative;
+  padding-right: 1.5rem;
+  background: var(--card);
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: var(--xp-bevel-in);
+}
+
+[data-theme="express"] [data-slot="combobox-chips"] > [data-slot="combobox-chip-input"],
+[data-theme="express"] [data-slot="combobox-chips"] > [data-slot="combobox-chip-input"]:focus-visible {
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+
+[data-theme="express"] [data-slot="combobox-chips"] > svg[data-lucide="chevron-down"] {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  bottom: 2px;
+  width: 1.125rem;
+  height: calc(100% - 4px);
+  margin: 0;
+  background: var(--xp-face);
+  box-shadow: var(--xp-bevel-out);
+}
+
+[data-theme="express"] [data-slot="combobox-chips"] > svg[data-lucide="chevron-down"] > * {
+  visibility: hidden;
+}
+
+[data-theme="express"] [data-slot="combobox-chips"]:has(> svg[data-lucide="chevron-down"])::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: calc(2px + 0.5625rem - 4px);
+  margin-top: -2px;
+  border-top: 4px solid var(--foreground);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  pointer-events: none;
+}
+
+[data-theme="express"] [data-slot="combobox-chips"]:has(> [aria-expanded="true"]) > svg[data-lucide="chevron-down"] {
+  box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-mid);
+}
+
+[data-theme="express"] [data-slot="combobox-chips"]:has(> [aria-expanded="true"])::after {
+  translate: 1px 1px;
+}
+
 /* Focused, the chosen value is highlighted like selected text. */
 [data-theme="express"] .select-trigger:focus-visible .select-value {
   background: var(--xp-select);

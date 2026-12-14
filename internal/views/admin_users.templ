@@ -16,7 +16,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/legacy/pagination"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
-	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
@@ -1234,13 +1234,22 @@ templ adminUserInvitationGroupField(form AdminUserInvitationFormData) {
 	{{ fieldError := adminUserInvitationFieldError(form, "group") }}
 	<div class="space-y-1.5" data-admin-invitation-group>
 		<label for="admin-invitation-group" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.group") }</label>
-		@selectbox.SelectBox() {
-			@selectbox.Trigger(selectbox.TriggerProps{ID: "admin-invitation-group", Name: "group", Class: "h-10 bg-background", DisableClear: true, Required: true, HasError: fieldError != "", DescribedBy: "admin-invitation-group-help"}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.invite.group_choose")})
+		// The group asked for is chosen, else the first one.
+		{{ chosen := form.Groups[0] }}
+		for _, group := range form.Groups {
+			if group.ID == form.Group {
+				{{ chosen = group }}
 			}
-			@selectbox.Content(selectbox.ContentProps{Class: "mobile-sheet"}) {
+		}
+		@selectcomp.Select(selectcomp.Props{Name: "group", DefaultValue: chosen.ID}) {
+			@selectcomp.Trigger(selectcomp.TriggerProps{ID: "admin-invitation-group", Class: "h-10 bg-background", HasError: fieldError != "", DescribedBy: "admin-invitation-group-help"}) {
+				@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "admin.invite.group_choose")}) {
+					{ chosen.Name }
+				}
+			}
+			@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
 				for _, group := range form.Groups {
-					@selectbox.Item(selectbox.ItemProps{Value: group.ID, Selected: group.ID == form.Group || len(form.Groups) == 1}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: group.ID}) {
 						{ group.Name }
 					}
 				}
@@ -1563,17 +1572,27 @@ templ adminUsersFilters(query AdminUsersQuery, groups []AdminGroupRef) {
 	</form>
 }
 
-// adminUsersChoice is one of the list's choices, as a templui selectbox
-// whose first choice is the default.
+// adminUsersChoice is one of the list's choices, as a dropdown whose
+// first choice is the default.
 templ adminUsersChoice(name, label, value string, choices []adminUsersChoiceOption) {
 	<div class="min-w-0 lg:w-48" data-admin-users-choice={ name }>
-		@selectbox.SelectBox() {
-			@selectbox.Trigger(selectbox.TriggerProps{Name: name, Class: "bg-background", DisableClear: true, Attributes: templ.Attributes{"aria-label": label}}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: choices[0].Label})
+		// The first choice, the default, has no value, and shows like the
+		// others.
+		{{ shown := choices[0].Label }}
+		for _, choice := range choices {
+			if choice.Value == value {
+				{{ shown = choice.Label }}
 			}
-			@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+		}
+		@selectcomp.Select(selectcomp.Props{Name: name, DefaultValue: value}) {
+			@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-label": label}}) {
+				@selectcomp.Value(selectcomp.ValueProps{Placeholder: choices[0].Label, Class: "data-placeholder:text-inherit"}) {
+					{ shown }
+				}
+			}
+			@selectcomp.Content() {
 				for _, choice := range choices {
-					@selectbox.Item(selectbox.ItemProps{Value: choice.Value, Selected: choice.Value == value}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
 						{ choice.Label }
 					}
 				}

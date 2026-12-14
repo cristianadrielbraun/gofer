@@ -1388,7 +1388,6 @@
   "admin.role.everyone": "所有人",
   "admin.role.groups": "限定到群组",
   "admin.role.groups_help": "留空表示覆盖所有人。选择群组后，只能查看和更改这些群组中的人员。",
-  "admin.role.groups_selected": "{n} 个群组",
   "admin.role.help_desk": "服务台",
   "admin.role.help_desk_help": "重置登录、让人员退出登录，以及停用和启用账户。",
   "admin.role.in_groups": "{groups} 中的人员",

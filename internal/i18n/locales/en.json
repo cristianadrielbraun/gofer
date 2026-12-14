@@ -1388,7 +1388,6 @@
   "admin.role.everyone": "Everyone",
   "admin.role.groups": "Limit to groups",
   "admin.role.groups_help": "Leave empty to cover everyone. With groups, they see and change only the people in them.",
-  "admin.role.groups_selected": "{n} groups",
   "admin.role.help_desk": "Help desk",
   "admin.role.help_desk_help": "Resets sign-ins, signs people out, and turns accounts off and on.",
   "admin.role.in_groups": "People in {groups}",

@@ -1089,5 +1089,33 @@
       if (trigger.hasAttribute("data-templ-value")) trigger.setAttribute("data-templ-value", value);
       commitValue(trigger, content, value);
     },
+    // Gofer: setItems makes the items the entries, [value, label] pairs in
+    // order, as the combobox's does: an item that stays keeps its element,
+    // a new one is a copy of the first item, and an item with no entry
+    // goes. The value shown follows the hidden input, with no change event.
+    setItems(trigger, entries) {
+      const content = contentFor(trigger);
+      const first = content && content.querySelector(ITEM);
+      if (!first) return;
+      const list = first.parentElement;
+      const existing = new Map(itemsIn(content).map((item) => [item.getAttribute("data-templ-value") || "", item]));
+      const kept = new Set();
+      entries.forEach(([value, label]) => {
+        let item = existing.get(value);
+        if (!item) {
+          item = first.cloneNode(true);
+          item.setAttribute("data-templ-value", value);
+          ["data-highlighted", "data-disabled", "aria-disabled"].forEach((name) => item.removeAttribute(name));
+          item.tabIndex = -1;
+        }
+        item.removeAttribute("data-templ-label");
+        itemTextOf(item).textContent = label;
+        list.appendChild(item);
+        kept.add(item);
+      });
+      existing.forEach((item) => kept.has(item) || item.remove());
+      const input = inputFor(trigger);
+      showValue(trigger, content, input ? input.value : "");
+    },
   };
 })();
