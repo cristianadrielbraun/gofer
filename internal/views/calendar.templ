@@ -16,7 +16,7 @@ import (
 	legacypopover "github.com/cristianadrielbraun/gofer/components/legacy/popover"
 	"github.com/cristianadrielbraun/gofer/components/popover"
 	"github.com/cristianadrielbraun/gofer/components/progress"
-	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/slider"
 	"github.com/cristianadrielbraun/gofer/components/legacy/timepicker"
 	"github.com/cristianadrielbraun/gofer/components/legacy/toast"
@@ -44,7 +44,6 @@ templ CalendarLayout(accounts []models.Account, month CalendarMonthData, uiSetti
 			@datepicker.Script()
 			@timepicker.Script()
 			@toast.Script()
-			@selectbox.Script()
 			@SettingsComponentScripts()
 			@AppSidebarResponsiveStyle()
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
@@ -356,19 +355,26 @@ templ CalendarImportDialog(accounts []models.Account) {
 						<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "calendar.import.file_help") }</p>
 					</div>
 					<div class="space-y-1.5">
-						<label class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.import.into") }</label>
-						@selectbox.SelectBox() {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "target", Class: "h-10 bg-background", Required: true, DisableClear: true, Attributes: templ.Attributes{"data-calendar-import-target": ""}}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.choose_calendar"), Class: "text-left"})
+						<label for="calendar-import-target" class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.import.into") }</label>
+						{{ target := calendarImportTarget(calendars, targets) }}
+						@selectcomp.Select(selectcomp.Props{Name: "target", DefaultValue: target, InputAttributes: templ.Attributes{"data-calendar-import-target": ""}}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{ID: "calendar-import-target", Class: "h-10 bg-background"}) {
+								if label := calendarTransferLabel(append(calendars, targets...), target); label != "" {
+									@selectcomp.Value(selectcomp.ValueProps{Class: "text-left"}) {
+										{ label }
+									}
+								} else {
+									@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "calendar.choose_calendar"), Class: "text-left"})
+								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
-								for i, choice := range calendars {
-									@selectbox.Item(selectbox.ItemProps{Value: choice.Value, Selected: i == 0}) {
+							@selectcomp.Content() {
+								for _, choice := range calendars {
+									@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
 										{ choice.Label }
 									}
 								}
-								for i, choice := range targets {
-									@selectbox.Item(selectbox.ItemProps{Value: choice.Value, Disabled: choice.Disabled, Selected: len(calendars) == 0 && i == calendarTransferFirstTarget(targets)}) {
+								for _, choice := range targets {
+									@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value, Disabled: choice.Disabled}) {
 										{ choice.Label }
 									}
 								}
@@ -425,14 +431,20 @@ templ CalendarExportDialog(accounts []models.Account) {
 			} else {
 				<form class="space-y-4" data-calendar-export-form>
 					<div class="space-y-1.5">
-						<label class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.calendar") }</label>
-						@selectbox.SelectBox() {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "source", Class: "h-10 bg-background", Required: true, DisableClear: true}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.choose_calendar"), Class: "text-left"})
+						<label for="calendar-export-source" class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.calendar") }</label>
+						@selectcomp.Select(selectcomp.Props{Name: "source", DefaultValue: calendarExportSource(calendars)}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{ID: "calendar-export-source", Class: "h-10 bg-background"}) {
+								if len(calendars) > 0 {
+									@selectcomp.Value(selectcomp.ValueProps{Class: "text-left"}) {
+										{ calendars[0].Label }
+									}
+								} else {
+									@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "calendar.choose_calendar"), Class: "text-left"})
+								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
-								for i, choice := range calendars {
-									@selectbox.Item(selectbox.ItemProps{Value: choice.SourceID, Selected: i == 0}) {
+							@selectcomp.Content() {
+								for _, choice := range calendars {
+									@selectcomp.Item(selectcomp.ItemProps{Value: choice.SourceID}) {
 										{ choice.Label }
 									}
 								}
@@ -560,14 +572,16 @@ templ CalendarSubscriptionDialog() {
 						</div>
 					</div>
 					<div class="space-y-1.5">
-						<span class="block text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "calendar.subscription.refresh") }</span>
-						@selectbox.SelectBox() {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "refresh_minutes", Class: "h-10 bg-background", Required: true, DisableClear: true, Attributes: templ.Attributes{"value": strconv.Itoa(calendarSubscriptionDefaultRefresh()), "data-calendar-subscription-refresh": strconv.Itoa(calendarSubscriptionDefaultRefresh())}}) {
-								@selectbox.Value(selectbox.ValueProps{Class: "text-left"})
+						<label for="calendar-subscription-refresh" class="block text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "calendar.subscription.refresh") }</label>
+						@selectcomp.Select(selectcomp.Props{Name: "refresh_minutes", DefaultValue: strconv.Itoa(calendarSubscriptionDefaultRefresh()), InputAttributes: templ.Attributes{"data-calendar-subscription-refresh": strconv.Itoa(calendarSubscriptionDefaultRefresh())}}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{ID: "calendar-subscription-refresh", Class: "h-10 bg-background"}) {
+								@selectcomp.Value(selectcomp.ValueProps{Class: "text-left"}) {
+									{ calendarSubscriptionRefreshLabel(ctx, calendarSubscriptionDefaultRefresh()) }
+								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+							@selectcomp.Content() {
 								for _, minutes := range calendarSubscriptionRefreshChoices() {
-									@selectbox.Item(selectbox.ItemProps{Value: strconv.Itoa(minutes), Selected: minutes == calendarSubscriptionDefaultRefresh()}) {
+									@selectcomp.Item(selectcomp.ItemProps{Value: strconv.Itoa(minutes)}) {
 										{ calendarSubscriptionRefreshLabel(ctx, minutes) }
 									}
 								}
@@ -800,15 +814,15 @@ templ CalendarMainContent(month CalendarMonthData) {
 				// The view menu looks like the buttons beside it. Picking a view clicks
 				// its link, so moving to it works like any other calendar link.
 				<div class="shrink-0" data-calendar-view-nav>
-					@selectbox.SelectBox() {
-						@selectbox.Trigger(selectbox.TriggerProps{Class: calendarViewTriggerClass, DisableClear: true, Required: true, Attributes: templ.Attributes{"value": month.View, "aria-label": i18n.T(ctx, "calendar.view.label"), "data-calendar-view-select": ""}}) {
-							@selectbox.Value(selectbox.ValueProps{Class: "text-foreground"}) {
+					@selectcomp.Select(selectcomp.Props{ID: "calendar-view-select", DefaultValue: month.View, InputAttributes: templ.Attributes{"data-calendar-view-select": ""}}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: calendarViewTriggerClass, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "calendar.view.label")}}) {
+							@selectcomp.Value(selectcomp.ValueProps{Class: "text-foreground"}) {
 								{ i18n.T(ctx, "calendar.view."+month.View) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, FitItems: true, Placement: legacypopover.PlacementBottomEnd, Class: "mobile-sheet"}) {
+						@selectcomp.Content(selectcomp.ContentProps{FitItems: true, Align: selectcomp.AlignEnd, Class: "mobile-sheet"}) {
 							for _, view := range calendarViews {
-								@selectbox.Item(selectbox.ItemProps{Value: view, Selected: view == month.View, Attributes: templ.Attributes{"data-calendar-view-phone": strconv.FormatBool(calendarViewOnPhones(view))}}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: view, Attributes: templ.Attributes{"data-calendar-view-phone": strconv.FormatBool(calendarViewOnPhones(view))}}) {
 									{ i18n.T(ctx, "calendar.view."+view) }
 								}
 							}

@@ -220,9 +220,9 @@ func mailRuleActionItems(ctx context.Context) []combobox.ItemData {
 	return items
 }
 
-// mailRulesFilterChipsClass makes the list's filter fields as compact as
-// the Filters menu's other controls.
-const mailRulesFilterChipsClass = "min-h-8 py-1 text-xs"
+// filterChipsClass makes a Filters menu's chips fields, the rules' and
+// the contacts', as compact as the menu's other controls.
+const filterChipsClass = "min-h-8 py-1 text-xs"
 
 // mailRulesStatusFilterValue is the status filter's choice: "any" when the
 // list shows rules turned on and off.
@@ -734,6 +734,17 @@ func mailRuleTargetIn(target *models.MailRuleFolderTarget, account models.MailRu
 type selectChoice struct {
 	Value string
 	Label string
+	// Disabled shows the choice but doesn't offer it.
+	Disabled bool
+}
+
+// pairChoices makes choices of [value, label] pairs.
+func pairChoices(pairs [][2]string) []selectChoice {
+	choices := make([]selectChoice, len(pairs))
+	for i, pair := range pairs {
+		choices[i] = selectChoice{Value: pair[0], Label: pair[1]}
+	}
+	return choices
 }
 
 // selectChoiceLabel names the choice with value, or is empty when the

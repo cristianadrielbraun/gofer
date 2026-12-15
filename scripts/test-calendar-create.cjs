@@ -11,7 +11,14 @@ function helper(name) {
 }
 const inputs = ['source_id', 'request_id', 'summary', 'start_date', 'end_date', 'start_time', 'end_time', 'timezone', 'all_day', 'version', 'description', 'location'].map(name => ({name, value: name, disabled: false, required: false, checked: false}))
 const sourceInput = inputs[0]
-const sourceChoice = {dataset: {tuiSelectboxValue: sourceInput.value, tuiSelectboxDisabled: 'false', calendarSourceWritable: 'true', calendarSourceAuthorized: 'true'}}
+// A calendar in the source select as v2 draws it: its value, and
+// data-disabled when it can't be chosen.
+const sourceChoice = {
+  attrs: {'data-templ-value': sourceInput.value},
+  dataset: {calendarSourceWritable: 'true', calendarSourceAuthorized: 'true'},
+  getAttribute(name) { return name in this.attrs ? this.attrs[name] : null },
+  hasAttribute(name) { return name in this.attrs },
+}
 const sourceTrigger = {disabled: false}
 const choices = [sourceChoice]
 const sourceSelect = {querySelectorAll() { return choices }, querySelector() { return sourceTrigger }}
@@ -296,18 +303,18 @@ async function main() {
   assert.equal(submit.disabled, true, 'A read-only OAuth grant must not be writable')
   assert.match(access.textContent, /Reconnect.*Accounts/)
   sourceChoice.dataset.calendarSourceAuthorized = 'true'
-  sourceChoice.dataset.tuiSelectboxDisabled = 'true'
+  sourceChoice.attrs['data-disabled'] = ''
   context.updateCalendarCreateForm(form)
-  assert.equal(submit.disabled, true, 'Read-only templUI items must not enable creation')
-  sourceChoice.dataset.tuiSelectboxDisabled = 'false'
+  assert.equal(submit.disabled, true, 'Read-only items must not enable creation')
+  delete sourceChoice.attrs['data-disabled']
   sourceInput.value = ''
   context.updateCalendarCreateForm(form)
-  assert.equal(submit.disabled, true, 'An empty templUI selection must not enable creation')
+  assert.equal(submit.disabled, true, 'An empty selection must not enable creation')
   choices.length = 0
   context.updateCalendarCreateForm(form)
   assert.equal(sourceTrigger.disabled, true, 'A selector without configured calendars must remain disabled')
   choices.push(sourceChoice)
-  sourceInput.value = sourceChoice.dataset.tuiSelectboxValue
+  sourceInput.value = sourceChoice.getAttribute('data-templ-value')
   inputs.find(input => input.name === 'all_day').checked = true
   context.updateCalendarCreateForm(form)
   assert.ok(times.every(node => node.hidden && node.querySelector('input').disabled && node.querySelector('[data-tui-timepicker]').disabled))
@@ -365,7 +372,7 @@ async function main() {
   assert.equal(label.textContent, 'Creating…')
   assert.equal(spinner.hidden, false)
   assert.ok(inputs.every(input => input.disabled))
-  assert.equal(sourceTrigger.disabled, true, 'The templUI trigger must be locked while saving')
+  assert.equal(sourceTrigger.disabled, true, 'The source trigger must be locked while saving')
   assert.ok(pickerTriggers.every(trigger => trigger.disabled), 'Date, time, and timezone triggers must be locked while saving')
   const stablePayload = requests[0].options.body
   assert.equal(requests[0].url, '/api/calendar/events')

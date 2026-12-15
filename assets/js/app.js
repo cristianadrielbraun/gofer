@@ -359,6 +359,34 @@ function renewTooltipIds(root) {
   })
 }
 
+// renewCopyIds gives every id in a copy of a template a new one, and points
+// the copy's references at it (for, aria-*, a select's trigger and list),
+// before it goes into the page: v2's selects find their parts by id, so
+// every copy would otherwise open the first copy's list.
+var renewedCopyCount = 0
+function renewCopyIds(root) {
+  var nodes = [root].concat(Array.prototype.slice.call(root.querySelectorAll("*")))
+  var ids = {}
+  var suffix = "-copy" + (++renewedCopyCount)
+  nodes.forEach(function (node) {
+    if (node.id) ids[node.id] = node.id + suffix
+  })
+  nodes.forEach(function (node) {
+    if (node.id && ids[node.id]) node.id = ids[node.id]
+    Array.prototype.slice.call(node.attributes).forEach(function (attribute) {
+      if (attribute.name === "id") return
+      var tokens = attribute.value.split(" ")
+      var changed = false
+      tokens = tokens.map(function (token) {
+        if (!Object.prototype.hasOwnProperty.call(ids, token)) return token
+        changed = true
+        return ids[token]
+      })
+      if (changed) node.setAttribute(attribute.name, tokens.join(" "))
+    })
+  })
+}
+
 // collapseContactSection closes part of a contact form, padding and divider
 // included, and hides it once closed; the dialog follows as it shrinks.
 function collapseContactSection(section, done) {
@@ -666,18 +694,28 @@ document.addEventListener("DOMContentLoaded", function () {
       return {
         trash: !!(scroll && scroll.dataset.trash === "1"),
         query: search ? search.value || "" : "",
-        source: form && form.querySelector('[name="source"]') ? form.querySelector('[name="source"]').value || "" : "",
-        storedIn: form && form.querySelector('[name="stored_in"]') ? form.querySelector('[name="stored_in"]').value || "" : "",
-        saveTarget: form && form.querySelector('[name="save_target"]') ? form.querySelector('[name="save_target"]').value || "" : "",
-        activity: form && form.querySelector('[name="activity"]') ? form.querySelector('[name="activity"]').value || "" : "",
+        source: (contactFilterInput(form, "source") || {}).value || "",
+        storedIn: (contactFilterInput(form, "stored_in") || {}).value || "",
+        saveTarget: (contactFilterInput(form, "save_target") || {}).value || "",
+        activity: (contactFilterInput(form, "activity") || {}).value || "",
         unresolved: !!(form && form.querySelector('[name="unresolved"]') && form.querySelector('[name="unresolved"]').checked),
         sortBy: sortForm && sortForm.querySelector('[name="sort_by"]') ? sortForm.querySelector('[name="sort_by"]').value || "updated" : "updated",
         sortOrder: (sortForm && sortForm.querySelector('[name="sort_order"]:checked') || {}).value || "desc",
       }
     }
 
-    // Set while the sidebar fills the filter form, which applies them itself.
-    var settingContactFilters = false
+    // The input of a filter field in the form: a combobox's, which holds its
+    // values separated by commas.
+    function contactFilterInput(form, name) {
+      return form ? form.querySelector('input[data-contact-filter="' + name + '"]') : null
+    }
+
+    // Shows values (a comma list) in a filter field, without a change.
+    function showContactFilter(form, name, values) {
+      var input = contactFilterInput(form, name)
+      if (!input || !window.templ || !window.templ.combobox) return
+      window.templ.combobox.showValue(input, String(values || "").split(",").filter(Boolean))
+    }
 
     function syncFilterUI(filters) {
       var count = (filters.source ? 1 : 0) + (filters.storedIn ? 1 : 0) + (filters.saveTarget ? 1 : 0) + (filters.activity ? 1 : 0) + (filters.unresolved ? 1 : 0)
@@ -709,14 +747,13 @@ document.addEventListener("DOMContentLoaded", function () {
       // A filter can hold several values, separated by commas, and its pill
       // names all of them.
       function label(name, values) {
-        var input = document.querySelector('[data-contact-filter-form] input[name="' + name + '"]')
-        var container = input && input.closest(".select-container")
-        var items = container ? container.querySelectorAll("[data-tui-selectbox-value]") : []
+        var input = contactFilterInput(document.querySelector("[data-contact-filter-form]"), name)
+        var items = input && input.parentElement ? input.parentElement.querySelectorAll('[data-slot="combobox-item"]') : []
         return String(values || "").split(",").filter(Boolean).map(function (value) {
           for (var i = 0; i < items.length; i++) {
-            if (items[i].getAttribute("data-tui-selectbox-value") !== value) continue
-            var text = items[i].querySelector(".select-item-text")
-            if (text) return text.textContent.trim()
+            if (items[i].getAttribute("data-templ-value") !== value) continue
+            var text = items[i].querySelector(".select-item-text") || items[i]
+            return text.textContent.trim().replace(/\s+/g, " ")
           }
           return value
         }).join(", ")
@@ -766,16 +803,12 @@ document.addEventListener("DOMContentLoaded", function () {
         var filters = Object.assign({}, list.filters)
         filters[field] = field === "unresolved" ? false : ""
         var form = document.querySelector("[data-contact-filter-form]")
-        var input = form && form.querySelector('input[name="' + remove.getAttribute("data-contact-active-filter-remove") + '"]')
-        if (input) {
-          settingContactFilters = true
-          try {
-            if (input.type === "checkbox") input.checked = false
-            else input.value = ""
-            input.dispatchEvent(new Event("input", { bubbles: true }))
-          } finally {
-            settingContactFilters = false
-          }
+        var name = remove.getAttribute("data-contact-active-filter-remove")
+        if (name === "unresolved") {
+          var unresolved = form && form.querySelector('input[name="unresolved"]')
+          if (unresolved) unresolved.checked = false
+        } else {
+          showContactFilter(form, name, "")
         }
         syncFilterUI(filters)
         setContactsSidebarActive(sidebarTargetFor(filters))
@@ -867,20 +900,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var storedIn = target.indexOf("stored_in:") === 0 ? target.slice(10) : ""
       var values = { source: "", stored_in: storedIn, save_target: "", activity: "" }
       var form = document.querySelector("[data-contact-filter-form]")
-      if (form) {
-        // Setting a select's value also moves its selection and the text shown.
-        settingContactFilters = true
-        try {
-          Object.keys(values).forEach(function (name) {
-            var input = form.querySelector('input[name="' + name + '"]')
-            if (!input) return
-            input.value = values[name]
-            input.dispatchEvent(new Event("input", { bubbles: true }))
-          })
-        } finally {
-          settingContactFilters = false
-        }
-      }
+      if (form) Object.keys(values).forEach(function (name) { showContactFilter(form, name, values[name]) })
       // The filters come from the chosen item, not read back from the form: a
       // select without a matching entry would drop its value and the pill and
       // list would disagree with the sidebar.
@@ -937,14 +957,9 @@ document.addEventListener("DOMContentLoaded", function () {
         if (search) search.value = ""
         var form = document.querySelector("[data-contact-filter-form]")
         if (form) {
-          var inputs = form.querySelectorAll('input[name="source"], input[name="stored_in"], input[name="save_target"], input[name="activity"]')
-          for (var ci = 0; ci < inputs.length; ci++) inputs[ci].value = ""
+          ;["source", "stored_in", "save_target", "activity"].forEach(function (name) { showContactFilter(form, name, "") })
           var unresolvedInput = form.querySelector('input[name="unresolved"]')
           if (unresolvedInput) unresolvedInput.checked = false
-          var selectedItems = form.querySelectorAll("[data-tui-selectbox-selected='true']")
-          for (var si = 0; si < selectedItems.length; si++) selectedItems[si].setAttribute("data-tui-selectbox-selected", "false")
-          var placeholders = form.querySelectorAll("[data-tui-selectbox-placeholder]")
-          for (var pi = 0; pi < placeholders.length; pi++) placeholders[pi].textContent = placeholders[pi].getAttribute("data-tui-selectbox-placeholder") || ""
         }
         applyFilters()
         return
@@ -959,6 +974,7 @@ document.addEventListener("DOMContentLoaded", function () {
         var template = form && form.querySelector('template[data-contact-value-template="' + valueName + '"]')
         if (list && template && template.content) {
           var node = template.content.firstElementChild.cloneNode(true)
+          renewCopyIds(node)
           list.appendChild(node)
           animateContactRowHeight(node, true)
           var input = node.querySelector("input")
@@ -1557,13 +1573,13 @@ document.addEventListener("DOMContentLoaded", function () {
       var field = form.querySelector("[data-contact-sync-targets]")
       var initial = field ? (field.getAttribute("data-contact-sync-initial") || "") : ""
       if (!initial) return []
-      var input = form.querySelector('input[name="save_targets"]')
+      var input = contactPlacesInput(form, "save_targets")
       var current = (input ? input.value : "").split(",").map(function (value) { return value.trim() })
       var labels = []
       initial.split(",").forEach(function (place) {
         place = place.trim()
         if (!place || current.indexOf(place) !== -1) return
-        var item = field.querySelector('[data-tui-selectbox-value="' + CSS.escape(place) + '"]') || document.querySelector('[data-tui-selectbox-value="' + CSS.escape(place) + '"]')
+        var item = field.querySelector('[data-slot="combobox-item"][data-templ-value="' + CSS.escape(place) + '"]') || document.querySelector('[data-slot="combobox-item"][data-templ-value="' + CSS.escape(place) + '"]')
         labels.push(item ? item.textContent.replace(/\s+/g, " ").trim() : place)
       })
       return labels
@@ -1768,7 +1784,7 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         return
       }
-      if (!e.target || !e.target.closest("[data-contact-filter-form]") || settingContactFilters) return
+      if (!e.target || !e.target.closest("[data-contact-filter-form]")) return
       applyFilters()
     })
 
@@ -14702,7 +14718,10 @@ function setCalendarViewSwitch(view) {
   })
   // The menu redraws its label when its value is set.
   var select = group.querySelector("[data-calendar-view-select]")
-  if (select && select.value !== view) select.value = view
+  if (select && select.value !== view) {
+    select.value = view
+    select.dispatchEvent(new Event("input", { bubbles: true }))
+  }
 }
 
 // Picking a view in the menu follows that view's link, so it loads like any
@@ -17096,9 +17115,9 @@ function updateCalendarCreateForm(form) {
   var editing = !!form.dataset.calendarEventId
   var source = form.querySelector('[name="source_id"]')
   var sourceSelect = form.querySelector("[data-calendar-create-source-select]")
-  var choices = sourceSelect ? Array.from(sourceSelect.querySelectorAll("[data-tui-selectbox-value]")) : []
-  var selected = source && choices.find(function (choice) { return choice.dataset.tuiSelectboxValue === source.value })
-  var writable = selected && selected.dataset.tuiSelectboxDisabled !== "true" && selected.dataset.calendarSourceWritable === "true"
+  var choices = sourceSelect ? Array.from(sourceSelect.querySelectorAll('[data-slot="select-item"]')) : []
+  var selected = source && choices.find(function (choice) { return choice.getAttribute("data-templ-value") === source.value })
+  var writable = selected && !selected.hasAttribute("data-disabled") && selected.dataset.calendarSourceWritable === "true"
   var allowed = writable && selected.dataset.calendarSourceAuthorized === "true"
   var busy = !!form._calendarCreateBusy
   var uncertain = !!form._calendarCreateUncertain
@@ -17119,10 +17138,10 @@ function updateCalendarCreateForm(form) {
   form.querySelectorAll("input, select, textarea").forEach(function (input) { input.disabled = locked })
   updateCalendarTeamsForm(form, selected, locked)
   var sourceTrigger = sourceSelect && sourceSelect.querySelector(".select-trigger")
-  form.querySelectorAll(".select-trigger, [data-tui-datepicker], [data-tui-timepicker]").forEach(function (trigger) {
+  form.querySelectorAll('.select-trigger, [data-slot="combobox-trigger"], [data-tui-datepicker], [data-tui-timepicker]').forEach(function (trigger) {
     trigger.disabled = locked
   })
-  // The disabled templUI button still owns an enabled hidden source_id input.
+  // Only the source's trigger is disabled: its input still sends source_id.
   if (sourceTrigger) sourceTrigger.disabled = editing || locked || choices.length === 0
   form.querySelectorAll("[data-calendar-create-time]").forEach(function (node) {
     node.hidden = allDay
@@ -17332,21 +17351,16 @@ function initializeCalendarDialogResize(form) {
 function initializeCalendarCreateForm() {
   var form = document.querySelector("[data-calendar-create-form]")
   if (!form) return
-  var list = form.querySelector("#calendar-create-timezones")
-  var template = form.querySelector("[data-calendar-create-timezone-option]")
-  if (list && template && !list.dataset.calendarTimezonesInitialized) {
-    list.dataset.calendarTimezonesInitialized = "true"
-    var existing = Array.from(list.querySelectorAll("[data-tui-selectbox-value]")).map(function (item) { return item.dataset.tuiSelectboxValue })
-    var zones = ["UTC"].concat(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [])
-    var fragment = document.createDocumentFragment()
-    zones.forEach(function (zone) {
-      if (existing.indexOf(zone) !== -1) return
-      var option = template.content.firstElementChild.cloneNode(true)
-      option.dataset.tuiSelectboxValue = zone
-      option.querySelector(".select-item-text").textContent = zone
-      fragment.appendChild(option)
+  // The event's time zone comes first, then UTC and the browser's others.
+  var zoneSelect = form.querySelector("[data-calendar-create-timezone-select]")
+  var zoneInput = form.querySelector('input[name="timezone"]')
+  if (zoneSelect && zoneInput && !zoneSelect.dataset.calendarTimezonesInitialized && window.templ && window.templ.combobox) {
+    zoneSelect.dataset.calendarTimezonesInitialized = "true"
+    var zones = zoneInput.value ? [zoneInput.value] : []
+    ;["UTC"].concat(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []).forEach(function (zone) {
+      if (zones.indexOf(zone) === -1) zones.push(zone)
     })
-    list.appendChild(fragment)
+    window.templ.combobox.setItems(zoneInput, zones.map(function (zone) { return [zone, zone] }))
   }
   if (!form._calendarTeamsCloseBound) {
     var dialog = form.closest("dialog")
@@ -17563,7 +17577,7 @@ document.addEventListener("change", function (event) {
 })
 
 document.addEventListener("input", function (event) {
-  if (!event.target || !event.target.matches("[data-tui-datepicker-hidden-input], [data-tui-timepicker-hidden-input], [data-tui-selectbox-hidden-input], [data-calendar-repeat-number]")) return
+  if (!event.target || !event.target.matches("[data-tui-datepicker-hidden-input], [data-tui-timepicker-hidden-input], [data-calendar-repeat-number]")) return
   var form = event.target.closest("[data-calendar-create-form]")
   if (!form || form._calendarCreateBusy || form._calendarCreateUncertain || form._calendarCreateConflict) return
   setCalendarCreateError(form, "")
@@ -18730,6 +18744,8 @@ document.addEventListener("click", function (event) {
     var sourceID = button.dataset.calendarImportOpen
     var target = form.querySelector("input[name='target']")
     if (sourceID && target) target.value = "source:" + sourceID
+    // The select shows the target its input was reset or set to.
+    if (target) target.dispatchEvent(new Event("input", { bubbles: true }))
     updateCalendarImportNameField(form)
   }
   if (window.tui && window.tui.dialog) window.tui.dialog.open("calendar-import-dialog")
@@ -18764,7 +18780,10 @@ function openCalendarSubscriptionDialog(data) {
   form.querySelector("[data-calendar-subscription-url]").value = data.url || ""
   form.querySelector("[data-calendar-subscription-name]").value = data.name || ""
   var refresh = form.querySelector("input[name='refresh_minutes']")
-  if (refresh) refresh.value = data.minutes && data.minutes !== "0" ? data.minutes : refresh.dataset.calendarSubscriptionRefresh || "60"
+  if (refresh) {
+    refresh.value = data.minutes && data.minutes !== "0" ? data.minutes : refresh.dataset.calendarSubscriptionRefresh || "60"
+    refresh.dispatchEvent(new Event("input", { bubbles: true }))
+  }
   setCalendarSubscriptionColor(form, data.color || "")
   document.querySelectorAll("#calendar-subscription-dialog [data-calendar-subscription-mode]").forEach(function (part) {
     part.hidden = part.dataset.calendarSubscriptionMode !== (editing ? "edit" : "add")
@@ -19013,8 +19032,14 @@ function contactsImportResetChoice(form) {
 }
 
 function contactsImportValue(form, name) {
-  var input = form.querySelector("input[name='" + name + "']")
+  var input = contactPlacesInput(form, name) || form.querySelector("input[name='" + name + "']")
   return input ? input.value || "" : ""
+}
+
+// The input of a field of several places (Gofer Sync's): a combobox's,
+// which holds them separated by commas.
+function contactPlacesInput(form, name) {
+  return form ? form.querySelector('input[data-contact-places="' + name + '"]') : null
 }
 
 // The places the import uses, as the server reads them.
@@ -19079,16 +19104,16 @@ function contactsImportExcludeStore(form) {
 // named name, and takes it out of the selection: the import's, and the new
 // contact form's.
 function excludeContactHomeFromSyncPlaces(form, store, name) {
-  var input = form.querySelector("input[name='" + name + "']")
-  var container = input && input.closest(".select-container")
-  if (!container) return
-  container.querySelectorAll(".select-item[data-tui-selectbox-value]").forEach(function (item) {
-    item.style.display = item.getAttribute("data-tui-selectbox-value") === store ? "none" : ""
+  var input = contactPlacesInput(form, name)
+  if (!input || !input.parentElement) return
+  // Hidden by style: the list's own filter shows and hides items by hidden.
+  input.parentElement.querySelectorAll('[data-slot="combobox-item"]').forEach(function (item) {
+    item.style.display = item.getAttribute("data-templ-value") === store ? "none" : ""
   })
   var chosen = input.value ? input.value.split(",") : []
   if (chosen.indexOf(store) < 0) return
-  input.value = chosen.filter(function (value) { return value !== store }).join(",")
-  input.dispatchEvent(new Event("input", { bubbles: true }))
+  if (window.templ && window.templ.combobox) window.templ.combobox.showValue(input, chosen.filter(function (value) { return value !== store }))
+  if (form.matches && form.matches("[data-contact-editor-form]")) syncContactSaveLabel(form)
 }
 
 document.addEventListener("change", function (event) {
@@ -19117,8 +19142,8 @@ document.addEventListener("submit", function (event) {
     showGoferToast({ title: failed, description: goferT("js.contacts.place.no_place"), variant: "error", icon: "error", position: "bottom-right", duration: 5000, dismissible: true })
     return
   }
-  var item = form.querySelector('.select-item[data-tui-selectbox-value="' + CSS.escape(place) + '"] .select-item-text')
-  var placeName = item ? item.textContent.trim() : place
+  var item = form.querySelector('[data-slot="select-item"][data-templ-value="' + CSS.escape(place) + '"]')
+  var placeName = item ? (item.querySelector(".select-item-text") || item).textContent.trim() : place
   var submit = form.querySelector("[data-contact-place-submit]")
   var label = form.querySelector("[data-contact-place-submit-label]")
   var labelText = label ? label.textContent : ""
@@ -30865,6 +30890,8 @@ function runContactsSidebarAction(action, target) {
 function chooseContactPlace(input, place) {
   if (!input || !place) return
   input.value = place
+  // The select shows the place; the page's listeners hear the change.
+  input.dispatchEvent(new Event("input", { bubbles: true }))
   input.dispatchEvent(new Event("change", { bubbles: true }))
 }
 
@@ -31580,7 +31607,7 @@ function contactSaveOpensSyncSetup(form) {
   if (!toggle || !toggle.checked) return false
   if (form.dataset.contactSyncWas !== "true") return true
   var was = (form.dataset.contactSyncWasPlaces || "").split(",")
-  var input = form.querySelector('input[name="save_targets"]')
+  var input = contactPlacesInput(form, "save_targets")
   return (input ? input.value.split(",") : []).some(function (place) {
     place = place.trim()
     return place && place !== "local" && was.indexOf(place) === -1

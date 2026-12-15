@@ -664,15 +664,28 @@ type calendarTransferChoice struct {
 	Disabled               bool
 }
 
-// calendarTransferFirstTarget is the first new calendar the import can
-// make, -1 when there is none.
-func calendarTransferFirstTarget(targets []calendarTransferChoice) int {
-	for i, target := range targets {
+// calendarImportTarget is what the import dialog offers first: the first
+// calendar, else the first new calendar it can make, else nothing.
+func calendarImportTarget(calendars, targets []calendarTransferChoice) string {
+	if len(calendars) > 0 {
+		return calendars[0].Value
+	}
+	for _, target := range targets {
 		if !target.Disabled {
-			return i
+			return target.Value
 		}
 	}
-	return -1
+	return ""
+}
+
+// calendarTransferLabel names the choice with value, or is empty.
+func calendarTransferLabel(choices []calendarTransferChoice, value string) string {
+	for _, choice := range choices {
+		if choice.Value == value {
+			return choice.Label
+		}
+	}
+	return ""
 }
 
 // calendarSubscriptions are the synced subscriptions to calendar feeds,
@@ -721,4 +734,13 @@ func calendarSubscriptionRefreshLabel(ctx context.Context, minutes int) string {
 	default:
 		return i18n.N(ctx, "calendar.subscription.every_hours", minutes/60, "count", i18n.Number(ctx, minutes/60))
 	}
+}
+
+// calendarExportSource is the calendar the export dialog offers first, or
+// empty when there is none.
+func calendarExportSource(calendars []calendarTransferChoice) string {
+	if len(calendars) == 0 {
+		return ""
+	}
+	return calendars[0].SourceID
 }

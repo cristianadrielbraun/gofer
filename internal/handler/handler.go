@@ -1446,7 +1446,8 @@ func (h *Handler) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := h.userID(ctx)
-	contact, err := contactFromForm(r, h.contactSaveTargets(ctx, r.FormValue("save_targets")))
+	// The places come one per field, or several in one separated by commas.
+	contact, err := contactFromForm(r, h.contactSaveTargets(ctx, strings.Join(r.Form["save_targets"], ",")))
 	if err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusBadRequest)
 		return

@@ -1073,7 +1073,7 @@ func mailRulesFiltersMenu(data models.MailRulesData) templ.Component {
 							}()
 						}
 						ctx = templ.InitializeContext(ctx)
-						templ_7745c5c3_Err = combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-tags", Placeholder: i18n.T(ctx, "rules.filters.any_category"), Class: mailRulesFilterChipsClass}).Render(ctx, templ_7745c5c3_Buffer)
+						templ_7745c5c3_Err = combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-tags", Placeholder: i18n.T(ctx, "rules.filters.any_category"), Class: filterChipsClass}).Render(ctx, templ_7745c5c3_Buffer)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -1183,7 +1183,7 @@ func mailRulesFiltersMenu(data models.MailRulesData) templ.Component {
 							}()
 						}
 						ctx = templ.InitializeContext(ctx)
-						templ_7745c5c3_Err = combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-accounts", Placeholder: i18n.T(ctx, "rules.filters.any_account"), Class: mailRulesFilterChipsClass}).Render(ctx, templ_7745c5c3_Buffer)
+						templ_7745c5c3_Err = combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-accounts", Placeholder: i18n.T(ctx, "rules.filters.any_account"), Class: filterChipsClass}).Render(ctx, templ_7745c5c3_Buffer)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -1326,7 +1326,7 @@ func mailRulesFiltersMenu(data models.MailRulesData) templ.Component {
 						}()
 					}
 					ctx = templ.InitializeContext(ctx)
-					templ_7745c5c3_Err = combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-actions", Placeholder: i18n.T(ctx, "rules.filters.any_action"), Class: mailRulesFilterChipsClass}).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-actions", Placeholder: i18n.T(ctx, "rules.filters.any_action"), Class: filterChipsClass}).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

@@ -10,7 +10,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/label"
 	"github.com/cristianadrielbraun/gofer/components/popover"
-	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
+	"github.com/cristianadrielbraun/gofer/components/combobox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/legacy/timepicker"
 	"strconv"
 )
@@ -72,23 +73,24 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 								@label.Label(label.Props{For: "calendar-create-source", Class: "sr-only"}) {
 									{ i18n.T(ctx, "calendar.calendar") }
 								}
-								@selectbox.SelectBox(selectbox.Props{Attributes: templ.Attributes{"data-calendar-create-source-select": ""}}) {
-									@selectbox.Trigger(selectbox.TriggerProps{ID: "calendar-create-source", Name: "source_id", DisableClear: true, Required: true, Disabled: editing || len(data.Sources) == 0, Attributes: templ.Attributes{"value": data.SourceID}}) {
+								// The source can't change while editing, but its input still
+								// sends it: the trigger is disabled, not the select.
+								@selectcomp.Select(selectcomp.Props{Name: "source_id", Required: true, DefaultValue: data.SourceID, Attributes: templ.Attributes{"data-calendar-create-source-select": ""}}) {
+									@selectcomp.Trigger(selectcomp.TriggerProps{ID: "calendar-create-source", Attributes: templ.Attributes{"disabled": editing || len(data.Sources) == 0}}) {
 										if len(data.Sources) == 0 {
-											@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.create.no_calendars")})
+											@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "calendar.create.no_calendars")})
+										} else if label := calendarCreateSourceLabel(ctx, data.Sources, data.SourceID); label != "" {
+											@selectcomp.Value() {
+												{ label }
+											}
 										} else {
-											@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.choose_calendar")})
+											@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "calendar.choose_calendar")})
 										}
 									}
-									@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-										@selectbox.Group() {
-											for _, source := range data.Sources {
-												@selectbox.Item(selectbox.ItemProps{Value: source.ID, Selected: source.ID == data.SourceID, Disabled: !source.Writable, Class: "pr-7", Attributes: templ.Attributes{"data-calendar-source-writable": strconv.FormatBool(source.Writable), "data-calendar-source-authorized": strconv.FormatBool(source.Authorized), "data-calendar-source-provider": source.Provider}}) {
-													{ source.Name } · { source.AccountName }
-													if !source.Writable {
-														{ i18n.T(ctx, "calendar.create.read_only_suffix") }
-													}
-												}
+									@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+										for _, source := range data.Sources {
+											@selectcomp.Item(selectcomp.ItemProps{Value: source.ID, Disabled: !source.Writable, Class: "pr-7", Attributes: templ.Attributes{"data-calendar-source-writable": strconv.FormatBool(source.Writable), "data-calendar-source-authorized": strconv.FormatBool(source.Authorized), "data-calendar-source-provider": source.Provider}}) {
+												{ calendarCreateSourceLabel(ctx, []CalendarCreateSource{source}, source.ID) }
 											}
 										}
 									}
@@ -110,18 +112,23 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 										@label.Label(label.Props{For: "calendar-create-timezone", Class: "sr-only"}) {
 											{ i18n.T(ctx, "calendar.create.time_zone") }
 										}
-										@selectbox.SelectBox(selectbox.Props{Attributes: templ.Attributes{"data-calendar-create-timezone-select": ""}}) {
-											@selectbox.Trigger(selectbox.TriggerProps{ID: "calendar-create-timezone", Name: "timezone", DisableClear: true, Attributes: templ.Attributes{"value": data.TimeZone}}) {
-												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.create.choose_time_zone")})
+										// app.js lists the browser's time zones.
+										@combobox.Combobox(combobox.Props{Name: "timezone", DefaultValue: data.TimeZone, Attributes: templ.Attributes{"data-calendar-create-timezone-select": ""}}) {
+											@combobox.SelectTrigger(combobox.SelectTriggerProps{ID: "calendar-create-timezone", Placeholder: i18n.T(ctx, "calendar.create.choose_time_zone")}) {
+												if data.TimeZone != "" {
+													{ data.TimeZone }
+												} else {
+													{ i18n.T(ctx, "calendar.create.choose_time_zone") }
+												}
 											}
-											@selectbox.Content(selectbox.ContentProps{SearchPlaceholder: i18n.T(ctx, "calendar.create.search_time_zones"), Class: "mobile-sheet"}) {
-												@selectbox.Group(selectbox.GroupProps{ID: "calendar-create-timezones"}) {
-													@selectbox.Item(selectbox.ItemProps{Value: data.TimeZone, Selected: data.TimeZone != ""}) {
-														{ data.TimeZone }
+											@combobox.Content(combobox.ContentProps{Class: "mobile-sheet"}) {
+												@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "calendar.create.search_time_zones")})
+												@combobox.List() {
+													@combobox.Group() {
+														@combobox.Item(combobox.ItemProps{Value: data.TimeZone}) {
+															{ data.TimeZone }
+														}
 													}
-													<template data-calendar-create-timezone-option>
-														@selectbox.Item()
-													</template>
 												}
 											}
 										}
@@ -140,61 +147,21 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 							@label.Label(label.Props{For: "calendar-create-reminder", Class: "sr-only"}) {
 								{ i18n.T(ctx, "calendar.create.reminder") }
 							}
-							@selectbox.SelectBox() {
-								@selectbox.Trigger(selectbox.TriggerProps{ID: "calendar-create-reminder", Name: "reminder", DisableClear: true, Attributes: templ.Attributes{"value": reminder}}) {
-									@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.create.reminder")})
-								}
-								@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-									@selectbox.Group() {
-										for _, choice := range choices {
-											@selectbox.Item(selectbox.ItemProps{Value: choice[0], Selected: choice[0] == reminder}) {
-												{ choice[1] }
-											}
-										}
-									}
-								}
-							}
+							@calendarSelect("calendar-create-reminder", "reminder", reminder, pairChoices(choices))
 						}
 						@calendarDialogRow(icon.CalendarCheck(icon.Props{Class: "size-4"}), "pt-2.5") {
 							{{ showAs, showAsChoices := calendarShowAsChoices(ctx, data) }}
 							@label.Label(label.Props{For: "calendar-create-show-as", Class: "sr-only"}) {
 								{ i18n.T(ctx, "calendar.create.show_as") }
 							}
-							@selectbox.SelectBox() {
-								@selectbox.Trigger(selectbox.TriggerProps{ID: "calendar-create-show-as", Name: "show_as", DisableClear: true, Attributes: templ.Attributes{"value": showAs}}) {
-									@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.create.show_as")})
-								}
-								@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-									@selectbox.Group() {
-										for _, choice := range showAsChoices {
-											@selectbox.Item(selectbox.ItemProps{Value: choice[0], Selected: choice[0] == showAs}) {
-												{ choice[1] }
-											}
-										}
-									}
-								}
-							}
+							@calendarSelect("calendar-create-show-as", "show_as", showAs, pairChoices(showAsChoices))
 						}
 						@calendarDialogRow(icon.Lock(icon.Props{Class: "size-4"}), "pt-2.5") {
 							{{ private := calendarPrivateValue(data) }}
 							@label.Label(label.Props{For: "calendar-create-private", Class: "sr-only"}) {
 								{ i18n.T(ctx, "calendar.create.visibility") }
 							}
-							@selectbox.SelectBox() {
-								@selectbox.Trigger(selectbox.TriggerProps{ID: "calendar-create-private", Name: "private", DisableClear: true, Attributes: templ.Attributes{"value": private}}) {
-									@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.create.visibility")})
-								}
-								@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-									@selectbox.Group() {
-										@selectbox.Item(selectbox.ItemProps{Value: "false", Selected: private == "false"}) {
-											{ i18n.T(ctx, "calendar.create.default_visibility") }
-										}
-										@selectbox.Item(selectbox.ItemProps{Value: "true", Selected: private == "true"}) {
-											{ i18n.T(ctx, "calendar.private") }
-										}
-									}
-								}
-							}
+							@calendarSelect("calendar-create-private", "private", private, []selectChoice{{Value: "false", Label: i18n.T(ctx, "calendar.create.default_visibility")}, {Value: "true", Label: i18n.T(ctx, "calendar.private")}})
 						}
 						@calendarDialogRow(icon.MapPin(icon.Props{Class: "size-4"}), "pt-2.5") {
 							@label.Label(label.Props{For: "calendar-create-location", Class: "sr-only"}) {
@@ -309,4 +276,22 @@ templ calendarDialogNotice() {
 			{ children... }
 		</span>
 	</p>
+}
+
+// calendarSelect is one of the event dialog's dropdowns.
+templ calendarSelect(id, name, value string, choices []selectChoice) {
+	@selectcomp.Select(selectcomp.Props{Name: name, DefaultValue: value}) {
+		@selectcomp.Trigger(selectcomp.TriggerProps{ID: id}) {
+			@selectcomp.Value() {
+				{ selectChoiceLabel(choices, value) }
+			}
+		}
+		@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+			for _, choice := range choices {
+				@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value, Disabled: choice.Disabled}) {
+					{ choice.Label }
+				}
+			}
+		}
+	}
 }

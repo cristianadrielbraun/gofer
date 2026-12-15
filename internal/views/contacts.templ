@@ -19,7 +19,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/popover"
 	"github.com/cristianadrielbraun/gofer/components/progress"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
-	"github.com/cristianadrielbraun/gofer/components/legacy/selectbox"
+	"github.com/cristianadrielbraun/gofer/components/combobox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -880,6 +881,30 @@ func contactInitialSyncPlaces(contact *models.Contact) string {
 // contactSaveTargetSelected says whether target is among a contact's Gofer
 // Sync places. Its home never is: the contact is there already, and a new
 // contact starts with none.
+// contactSaveTargetValues are the Gofer Sync places chosen for a saved
+// contact, its home left out. A new contact has none.
+func contactSaveTargetValues(contact *models.Contact) []string {
+	var values []string
+	if contact == nil {
+		return values
+	}
+	for _, target := range contact.SaveTargets {
+		if contactSaveTargetSelected(contact, target) {
+			values = append(values, target)
+		}
+	}
+	return values
+}
+
+// contactSyncTargetsID names a contact's Gofer Sync places field: one per
+// contact, and one for a new contact.
+func contactSyncTargetsID(contact *models.Contact) string {
+	if contact == nil || strings.TrimSpace(contact.ID) == "" {
+		return "contact-sync-targets-new"
+	}
+	return "contact-sync-targets-" + contact.ID
+}
+
 func contactSaveTargetSelected(contact *models.Contact, target string) bool {
 	if contact == nil || strings.TrimSpace(contact.ID) == "" || target == contactHome(contact) {
 		return false
@@ -1077,6 +1102,26 @@ func contactFilterValues(filters models.ContactFilters) url.Values {
 		values.Set("sort_order", "asc")
 	}
 	return values
+}
+
+// contactSortChoices are what the contacts list can be sorted by.
+func contactSortChoices(ctx context.Context) []selectChoice {
+	return []selectChoice{
+		{Value: "updated", Label: i18n.T(ctx, "contacts.sort.updated")},
+		{Value: "created", Label: i18n.T(ctx, "contacts.sort.created")},
+		{Value: "name", Label: i18n.T(ctx, "contacts.sort.name")},
+		{Value: "last_interaction", Label: i18n.T(ctx, "contacts.sort.last_interaction")},
+	}
+}
+
+// contactSortValue is the sort the list uses: updated unless another is
+// chosen.
+func contactSortValue(filters models.ContactFilters) string {
+	switch filters.SortBy {
+	case "created", "name", "last_interaction":
+		return filters.SortBy
+	}
+	return "updated"
 }
 
 func contactSortLabel(ctx context.Context, filters models.ContactFilters) string {
@@ -1710,23 +1755,23 @@ templ ContactsListPane(contacts []models.Contact, selected *models.Contact, filt
 										<a href={ contactsURL(models.ContactFilters{Trash: filters.Trash, Query: filters.Query, View: filters.View, SortBy: filters.SortBy, SortOrder: filters.SortOrder}, "") } class="text-[11px] font-medium text-muted-foreground hover:text-foreground" data-contact-filter-clear>{ i18n.T(ctx, "common.clear") }</a>
 									</div>
 									<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-										<span>{ i18n.T(ctx, "contacts.stored_in") }</span>
-										@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-											@selectbox.Trigger(selectbox.TriggerProps{Name: "stored_in", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
-												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.anywhere"), Multiple: true, Class: "text-left"})
-											}
-											@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-												@selectbox.Item(selectbox.ItemProps{Value: "local", Selected: models.ContactFilterHas(filters.StoredIn, "local")}) {
-													{ i18n.T(ctx, "contacts.origin.local") }
-												}
-												for _, account := range accounts {
-													if !account.IsDeleting && accountContactSyncCapable(account) {
-														@selectbox.Item(selectbox.ItemProps{Value: contactSaveTargetValue(account), Selected: models.ContactFilterHas(filters.StoredIn, contactSaveTargetValue(account))}) {
-															{ accountContactSaveLabel(account) }
-														}
-														for _, book := range account.ContactAddressBooks {
-															@selectbox.Item(selectbox.ItemProps{Value: contactBookTargetValue(book), Selected: models.ContactFilterHas(filters.StoredIn, contactBookTargetValue(book))}) {
-																{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
+										<label for="contacts-filter-stored-in">{ i18n.T(ctx, "contacts.stored_in") }</label>
+										@combobox.Combobox(combobox.Props{Name: "stored_in", Multiple: true, DefaultValues: models.ContactFilterValues(filters.StoredIn), InputAttributes: templ.Attributes{"data-contact-filter": "stored_in"}}) {
+											@combobox.ChipsField(combobox.ChipsFieldProps{ID: "contacts-filter-stored-in", Placeholder: i18n.T(ctx, "contacts.filters.anywhere"), Class: filterChipsClass})
+											@combobox.Content() {
+												@combobox.List() {
+													@combobox.Item(combobox.ItemProps{Value: "local"}) {
+														{ i18n.T(ctx, "contacts.origin.local") }
+													}
+													for _, account := range accounts {
+														if !account.IsDeleting && accountContactSyncCapable(account) {
+															@combobox.Item(combobox.ItemProps{Value: contactSaveTargetValue(account)}) {
+																{ accountContactSaveLabel(account) }
+															}
+															for _, book := range account.ContactAddressBooks {
+																@combobox.Item(combobox.ItemProps{Value: contactBookTargetValue(book)}) {
+																	{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
+																}
 															}
 														}
 													}
@@ -1735,32 +1780,32 @@ templ ContactsListPane(contacts []models.Contact, selected *models.Contact, filt
 										}
 									</div>
 									<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-										<span>{ i18n.T(ctx, "contacts.filters.origin") }</span>
-										@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-											@selectbox.Trigger(selectbox.TriggerProps{Name: "source", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
-												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.any_origin"), Multiple: true, Class: "text-left"})
-											}
-											@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-												@selectbox.Item(selectbox.ItemProps{Value: "manual", Selected: models.ContactFilterHas(filters.Source, "manual")}) {
-													{ i18n.T(ctx, "contacts.origin.manual") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "observed", Selected: models.ContactFilterHas(filters.Source, "observed")}) {
-													{ i18n.T(ctx, "contacts.origin.observed") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: models.ContactOriginImported, Selected: models.ContactFilterHas(filters.Source, models.ContactOriginImported)}) {
-													{ i18n.T(ctx, "contacts.origin.imported_file") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "synced", Selected: models.ContactFilterHas(filters.Source, "synced")}) {
-													{ contactOriginFilterLabel(ctx, "synced", accounts) }
-												}
-												for _, account := range accounts {
-													if !account.IsDeleting && accountContactSyncCapable(account) {
-														@selectbox.Item(selectbox.ItemProps{Value: "synced:" + account.ID, Selected: models.ContactFilterHas(filters.Source, "synced:"+account.ID)}) {
-															{ contactOriginFilterLabel(ctx, "synced:"+account.ID, accounts) }
-														}
-														for _, book := range account.ContactAddressBooks {
-															@selectbox.Item(selectbox.ItemProps{Value: "book:" + book.ID, Selected: models.ContactFilterHas(filters.Source, "book:"+book.ID)}) {
-																{ contactOriginFilterLabel(ctx, "book:"+book.ID, accounts) }
+										<label for="contacts-filter-source">{ i18n.T(ctx, "contacts.filters.origin") }</label>
+										@combobox.Combobox(combobox.Props{Name: "source", Multiple: true, DefaultValues: models.ContactFilterValues(filters.Source), InputAttributes: templ.Attributes{"data-contact-filter": "source"}}) {
+											@combobox.ChipsField(combobox.ChipsFieldProps{ID: "contacts-filter-source", Placeholder: i18n.T(ctx, "contacts.filters.any_origin"), Class: filterChipsClass})
+											@combobox.Content() {
+												@combobox.List() {
+													@combobox.Item(combobox.ItemProps{Value: "manual"}) {
+														{ i18n.T(ctx, "contacts.origin.manual") }
+													}
+													@combobox.Item(combobox.ItemProps{Value: "observed"}) {
+														{ i18n.T(ctx, "contacts.origin.observed") }
+													}
+													@combobox.Item(combobox.ItemProps{Value: models.ContactOriginImported}) {
+														{ i18n.T(ctx, "contacts.origin.imported_file") }
+													}
+													@combobox.Item(combobox.ItemProps{Value: "synced"}) {
+														{ contactOriginFilterLabel(ctx, "synced", accounts) }
+													}
+													for _, account := range accounts {
+														if !account.IsDeleting && accountContactSyncCapable(account) {
+															@combobox.Item(combobox.ItemProps{Value: "synced:" + account.ID}) {
+																{ contactOriginFilterLabel(ctx, "synced:"+account.ID, accounts) }
+															}
+															for _, book := range account.ContactAddressBooks {
+																@combobox.Item(combobox.ItemProps{Value: "book:" + book.ID}) {
+																	{ contactOriginFilterLabel(ctx, "book:"+book.ID, accounts) }
+																}
 															}
 														}
 													}
@@ -1769,23 +1814,23 @@ templ ContactsListPane(contacts []models.Contact, selected *models.Contact, filt
 										}
 									</div>
 									<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-										<span>{ i18n.T(ctx, "contacts.sync.locations") }</span>
-										@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-											@selectbox.Trigger(selectbox.TriggerProps{Name: "save_target", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
-												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.any_location"), Multiple: true, Class: "text-left"})
-											}
-											@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-												@selectbox.Item(selectbox.ItemProps{Value: "local", Selected: models.ContactFilterHas(filters.SaveTarget, "local")}) {
-													{ i18n.T(ctx, "contacts.origin.local") }
-												}
-												for _, account := range accounts {
-													if !account.IsDeleting && accountContactSyncCapable(account) {
-														@selectbox.Item(selectbox.ItemProps{Value: contactSaveTargetValue(account), Selected: models.ContactFilterHas(filters.SaveTarget, contactSaveTargetValue(account))}) {
-															{ accountContactSaveLabel(account) }
-														}
-														for _, book := range account.ContactAddressBooks {
-															@selectbox.Item(selectbox.ItemProps{Value: contactBookTargetValue(book), Selected: models.ContactFilterHas(filters.SaveTarget, contactBookTargetValue(book))}) {
-																{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
+										<label for="contacts-filter-save-target">{ i18n.T(ctx, "contacts.sync.locations") }</label>
+										@combobox.Combobox(combobox.Props{Name: "save_target", Multiple: true, DefaultValues: models.ContactFilterValues(filters.SaveTarget), InputAttributes: templ.Attributes{"data-contact-filter": "save_target"}}) {
+											@combobox.ChipsField(combobox.ChipsFieldProps{ID: "contacts-filter-save-target", Placeholder: i18n.T(ctx, "contacts.filters.any_location"), Class: filterChipsClass})
+											@combobox.Content() {
+												@combobox.List() {
+													@combobox.Item(combobox.ItemProps{Value: "local"}) {
+														{ i18n.T(ctx, "contacts.origin.local") }
+													}
+													for _, account := range accounts {
+														if !account.IsDeleting && accountContactSyncCapable(account) {
+															@combobox.Item(combobox.ItemProps{Value: contactSaveTargetValue(account)}) {
+																{ accountContactSaveLabel(account) }
+															}
+															for _, book := range account.ContactAddressBooks {
+																@combobox.Item(combobox.ItemProps{Value: contactBookTargetValue(book)}) {
+																	{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
+																}
 															}
 														}
 													}
@@ -1794,17 +1839,17 @@ templ ContactsListPane(contacts []models.Contact, selected *models.Contact, filt
 										}
 									</div>
 									<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-										<span>{ i18n.T(ctx, "contacts.filters.activity") }</span>
-										@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-											@selectbox.Trigger(selectbox.TriggerProps{Name: "activity", Class: "h-8 bg-background text-xs", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.filters.selected_count")}) {
-												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.filters.any_activity"), Multiple: true, Class: "text-left"})
-											}
-											@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-												@selectbox.Item(selectbox.ItemProps{Value: "seen", Selected: models.ContactFilterHas(filters.Activity, "seen")}) {
-													{ i18n.T(ctx, "contacts.filters.seen") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "none", Selected: models.ContactFilterHas(filters.Activity, "none")}) {
-													{ i18n.T(ctx, "contacts.filters.no_messages") }
+										<label for="contacts-filter-activity">{ i18n.T(ctx, "contacts.filters.activity") }</label>
+										@combobox.Combobox(combobox.Props{Name: "activity", Multiple: true, DefaultValues: models.ContactFilterValues(filters.Activity), InputAttributes: templ.Attributes{"data-contact-filter": "activity"}}) {
+											@combobox.ChipsField(combobox.ChipsFieldProps{ID: "contacts-filter-activity", Placeholder: i18n.T(ctx, "contacts.filters.any_activity"), Class: filterChipsClass})
+											@combobox.Content() {
+												@combobox.List() {
+													@combobox.Item(combobox.ItemProps{Value: "seen"}) {
+														{ i18n.T(ctx, "contacts.filters.seen") }
+													}
+													@combobox.Item(combobox.ItemProps{Value: "none"}) {
+														{ i18n.T(ctx, "contacts.filters.no_messages") }
+													}
 												}
 											}
 										}
@@ -1901,14 +1946,20 @@ templ ContactsListPane(contacts []models.Contact, selected *models.Contact, filt
 					@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-64 normal-case tracking-normal p-3"}) {
 						<form class="space-y-3" data-contact-sort-form>
 							<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-								<span>{ i18n.T(ctx, "mail.sort.order_by") }</span>
-								@selectbox.SelectBox() {
-									@selectbox.Trigger(selectbox.TriggerProps{Name: "sort_by", Class: "h-8 bg-background text-xs", DisableClear: true}) { @selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.sort.updated")}) }
-									@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-										@selectbox.Item(selectbox.ItemProps{Value: "updated", Selected: filters.SortBy == "" || filters.SortBy == "updated"}) { { i18n.T(ctx, "contacts.sort.updated") } }
-										@selectbox.Item(selectbox.ItemProps{Value: "created", Selected: filters.SortBy == "created"}) { { i18n.T(ctx, "contacts.sort.created") } }
-										@selectbox.Item(selectbox.ItemProps{Value: "name", Selected: filters.SortBy == "name"}) { { i18n.T(ctx, "contacts.sort.name") } }
-										@selectbox.Item(selectbox.ItemProps{Value: "last_interaction", Selected: filters.SortBy == "last_interaction"}) { { i18n.T(ctx, "contacts.sort.last_interaction") } }
+								<label for="contacts-sort-by">{ i18n.T(ctx, "mail.sort.order_by") }</label>
+								{{ sortBy := contactSortValue(filters) }}
+								@selectcomp.Select(selectcomp.Props{Name: "sort_by", DefaultValue: sortBy}) {
+									@selectcomp.Trigger(selectcomp.TriggerProps{ID: "contacts-sort-by", Class: "h-8 bg-background text-xs"}) {
+										@selectcomp.Value() {
+											{ selectChoiceLabel(contactSortChoices(ctx), sortBy) }
+										}
+									}
+									@selectcomp.Content() {
+										for _, choice := range contactSortChoices(ctx) {
+											@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
+												{ choice.Label }
+											}
+										}
 									}
 								}
 							</div>
@@ -2719,19 +2770,42 @@ templ ContactsItemsFragment(contacts []models.Contact, selected *models.Contact,
 	</div>
 }
 
-// contactImportPlaceItems are the accounts and address books an import can
-// store contacts in or sync them with.
-templ contactImportPlaceItems(accounts []models.Account) {
+// contactPlaceChoices are the accounts and address books a contact can
+// be put in, besides Gofer Local: an account without address books, or
+// each of its books.
+func contactPlaceChoices(ctx context.Context, accounts []models.Account) []selectChoice {
+	var choices []selectChoice
 	for _, account := range accounts {
-		if !account.IsDeleting && accountContactSyncCapable(account) {
-			if len(account.ContactAddressBooks) == 0 {
-				@selectbox.Item(selectbox.ItemProps{Value: contactSaveTargetValue(account)}) {
-					{ accountContactSaveLabel(account) }
-				}
+		if account.IsDeleting || !accountContactSyncCapable(account) {
+			continue
+		}
+		if len(account.ContactAddressBooks) == 0 {
+			choices = append(choices, selectChoice{Value: contactSaveTargetValue(account), Label: accountContactSaveLabel(account)})
+		}
+		for _, book := range account.ContactAddressBooks {
+			choices = append(choices, selectChoice{Value: contactBookTargetValue(book), Label: accountContactOriginLabel(ctx, account) + " / " + contactAddressBookDisplayName(ctx, book)})
+		}
+	}
+	return choices
+}
+
+// contactLocalChoice is Gofer Local, as the import names it.
+func contactLocalChoice(ctx context.Context) selectChoice {
+	return selectChoice{Value: "local", Label: i18n.T(ctx, "contacts.import.gofer_local")}
+}
+
+// contactPlaceSelect picks one of choices, Gofer Local ("local") at first.
+templ contactPlaceSelect(id, name, triggerClass string, inputAttributes templ.Attributes, choices []selectChoice) {
+	@selectcomp.Select(selectcomp.Props{Name: name, DefaultValue: "local", InputAttributes: inputAttributes}) {
+		@selectcomp.Trigger(selectcomp.TriggerProps{ID: id, Class: triggerClass}) {
+			@selectcomp.Value(selectcomp.ValueProps{Class: "text-left"}) {
+				{ selectChoiceLabel(choices, "local") }
 			}
-			for _, book := range account.ContactAddressBooks {
-				@selectbox.Item(selectbox.ItemProps{Value: contactBookTargetValue(book)}) {
-					{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
+		}
+		@selectcomp.Content() {
+			for _, choice := range choices {
+				@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
+					{ choice.Label }
 				}
 			}
 		}
@@ -2756,18 +2830,8 @@ templ ContactsImportDialog(accounts []models.Account) {
 					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "contacts.import.supports") }</p>
 				</div>
 				<div class="space-y-1.5">
-					<label class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.import.store_in") }</label>
-					@selectbox.SelectBox() {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "store_in", Class: "h-10 bg-background", Required: true, DisableClear: true, Attributes: templ.Attributes{"data-contacts-import-store": ""}}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.import.gofer_local"), Class: "text-left"})
-						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "local", Selected: true}) {
-								{ i18n.T(ctx, "contacts.import.gofer_local") }
-							}
-							@contactImportPlaceItems(accounts)
-						}
-					}
+					<label for="contacts-import-store" class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.import.store_in") }</label>
+					@contactPlaceSelect("contacts-import-store", "store_in", "h-10 bg-background", templ.Attributes{"data-contacts-import-store": ""}, append([]selectChoice{contactLocalChoice(ctx)}, contactPlaceChoices(ctx, accounts)...))
 					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "contacts.import.store_in_help") }</p>
 				</div>
 				// Once a file is chosen, Gofer counts its contacts already in the
@@ -2810,16 +2874,17 @@ templ ContactsImportDialog(accounts []models.Account) {
 						@switchcomp.Switch(switchcomp.Props{ID: "contacts-import-gofer-sync", Name: "gofer_sync", Value: "1", Attributes: templ.Attributes{"data-contacts-import-sync": ""}})
 					</div>
 					<div class="space-y-1.5" data-contacts-import-sync-places hidden>
-						<label class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.import.sync_with") }</label>
-						@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "sync_with", Class: "h-10 bg-background", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.import.accounts_selected")}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.import.sync_with_none"), Multiple: true, Class: "text-left"})
-							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
-								@selectbox.Item(selectbox.ItemProps{Value: "local"}) {
-									{ i18n.T(ctx, "contacts.import.gofer_local") }
+						<label for="contacts-import-sync-with" class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.import.sync_with") }</label>
+						@combobox.Combobox(combobox.Props{Name: "sync_with", Multiple: true, InputAttributes: templ.Attributes{"data-contact-places": "sync_with"}}) {
+							@combobox.ChipsField(combobox.ChipsFieldProps{ID: "contacts-import-sync-with", Placeholder: i18n.T(ctx, "contacts.import.sync_with_none")})
+							@combobox.Content() {
+								@combobox.List() {
+									for _, choice := range append([]selectChoice{contactLocalChoice(ctx)}, contactPlaceChoices(ctx, accounts)...) {
+										@combobox.Item(combobox.ItemProps{Value: choice.Value}) {
+											{ choice.Label }
+										}
+									}
 								}
-								@contactImportPlaceItems(accounts)
 							}
 						}
 					</div>
@@ -3011,14 +3076,20 @@ templ ContactResolverDialog(contacts []models.Contact, newHomes map[string]Conta
 								if newHome, ok := newHomes[contact.ID]; ok {
 									{{ names := contactPlaceNames(ctx, newHome.Places, accounts) }}
 									<div class="space-y-1 pt-2.5" hidden data-contacts-resolver-home>
-										<span class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.unresolved.new_home") }</span>
-										@selectbox.SelectBox() {
-											@selectbox.Trigger(selectbox.TriggerProps{Name: "home:" + contact.ID, Class: "h-9 bg-background text-sm", DisableClear: true}) {
-												@selectbox.Value(selectbox.ValueProps{Class: "text-left"})
+										<label for={ "contacts-resolver-home-" + contact.ID } class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.unresolved.new_home") }</label>
+										@selectcomp.Select(selectcomp.Props{Name: "home:" + contact.ID, DefaultValue: newHome.Default}) {
+											@selectcomp.Trigger(selectcomp.TriggerProps{ID: "contacts-resolver-home-" + contact.ID, Class: "h-9 bg-background text-sm"}) {
+												@selectcomp.Value(selectcomp.ValueProps{Class: "text-left"}) {
+													for i, place := range newHome.Places {
+														if place == newHome.Default {
+															{ names[i] }
+														}
+													}
+												}
 											}
-											@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+											@selectcomp.Content() {
 												for i, place := range newHome.Places {
-													@selectbox.Item(selectbox.ItemProps{Value: place, Selected: place == newHome.Default}) {
+													@selectcomp.Item(selectcomp.ItemProps{Value: place}) {
 														{ names[i] }
 													}
 												}
@@ -3657,27 +3728,27 @@ templ ContactPlaceDialog(contact models.Contact, accounts []models.Account, move
 			}
 			<form class="space-y-4" data-contact-place-form data-contact-id={ contact.ID } data-contact-place-action={ contactPlaceAction(move) } data-contact-place-dialog={ dialogID }>
 				<div class="space-y-1.5">
-					<label class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.place.to") }</label>
-					@selectbox.SelectBox() {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "place", Class: "h-10 bg-background", DisableClear: true}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.place.choose"), Class: "text-left"})
+					<label for={ dialogID + "-place" } class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.place.to") }</label>
+					@selectcomp.Select(selectcomp.Props{Name: "place"}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{ID: dialogID + "-place", Class: "h-10 bg-background"}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "contacts.place.choose"), Class: "text-left"})
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+						@selectcomp.Content() {
 							if home != "local" {
-								@selectbox.Item(selectbox.ItemProps{Value: "local"}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: "local"}) {
 									{ i18n.T(ctx, "contacts.origin.local") }
 								}
 							}
 							for _, account := range accounts {
 								if !account.IsDeleting && accountContactSyncCapable(account) {
 									if len(account.ContactAddressBooks) == 0 && home != contactSaveTargetValue(account) {
-										@selectbox.Item(selectbox.ItemProps{Value: contactSaveTargetValue(account)}) {
+										@selectcomp.Item(selectcomp.ItemProps{Value: contactSaveTargetValue(account)}) {
 											{ accountContactSaveLabel(account) }
 										}
 									}
 									for _, book := range account.ContactAddressBooks {
 										if home != contactBookTargetValue(book) {
-											@selectbox.Item(selectbox.ItemProps{Value: contactBookTargetValue(book)}) {
+											@selectcomp.Item(selectcomp.ItemProps{Value: contactBookTargetValue(book)}) {
 												{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
 											}
 										}
@@ -3721,23 +3792,23 @@ templ ContactRestorePlaceDialog(accounts []models.Account) {
 			}
 			<form class="space-y-4" data-contacts-restore-place-form>
 				<div>
-					@selectbox.SelectBox() {
-						@selectbox.Trigger(selectbox.TriggerProps{Name: "place", Class: "h-10 bg-background", DisableClear: true}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.place.choose"), Class: "text-left"})
+					@selectcomp.Select(selectcomp.Props{Name: "place"}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{ID: "contacts-restore-place", Class: "h-10 bg-background"}) {
+							@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "contacts.place.choose"), Class: "text-left"})
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
-							@selectbox.Item(selectbox.ItemProps{Value: "local"}) {
+						@selectcomp.Content() {
+							@selectcomp.Item(selectcomp.ItemProps{Value: "local"}) {
 								{ i18n.T(ctx, "contacts.origin.local") }
 							}
 							for _, account := range accounts {
 								if !account.IsDeleting && accountContactSyncCapable(account) {
 									if len(account.ContactAddressBooks) == 0 {
-										@selectbox.Item(selectbox.ItemProps{Value: contactSaveTargetValue(account)}) {
+										@selectcomp.Item(selectcomp.ItemProps{Value: contactSaveTargetValue(account)}) {
 											{ accountContactSaveLabel(account) }
 										}
 									}
 									for _, book := range account.ContactAddressBooks {
-										@selectbox.Item(selectbox.ItemProps{Value: contactBookTargetValue(book)}) {
+										@selectcomp.Item(selectcomp.ItemProps{Value: contactBookTargetValue(book)}) {
 											{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
 										}
 									}
@@ -3767,20 +3838,10 @@ templ contactNewHomePicker(accounts []models.Account) {
 	<div class="w-80 max-w-[55vw]">
 		<div class="mb-1 flex items-center gap-1.5">
 			@icon.MapPin(icon.Props{Class: "size-3.5 text-muted-foreground"})
-			<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.stored_in") }</span>
+			<label for="contact-new-stored-in" class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.stored_in") }</label>
 			@contactInfoTip(i18n.T(ctx, "contacts.stored_in_help"))
 		</div>
-		@selectbox.SelectBox() {
-			@selectbox.Trigger(selectbox.TriggerProps{Name: "stored_in", Class: "h-8 border-ink/10 bg-ink/[0.04] text-[13px] text-ink", Required: true, DisableClear: true, Attributes: templ.Attributes{"data-contact-stored-in": ""}}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.origin.local"), Class: "text-left"})
-			}
-			@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
-				@selectbox.Item(selectbox.ItemProps{Value: "local", Selected: true}) {
-					{ i18n.T(ctx, "contacts.origin.local") }
-				}
-				@contactImportPlaceItems(accounts)
-			}
-		}
+		@contactPlaceSelect("contact-new-stored-in", "stored_in", "h-8 border-ink/10 bg-ink/[0.04] text-[13px] text-ink", templ.Attributes{"data-contact-stored-in": ""}, append([]selectChoice{{Value: "local", Label: i18n.T(ctx, "contacts.origin.local")}}, contactPlaceChoices(ctx, accounts)...))
 	</div>
 }
 
@@ -4060,33 +4121,35 @@ templ ContactSyncStatusNotice(contact models.Contact) {
 }
 
 templ ContactSyncTargetsSelect(contact *models.Contact, accounts []models.Account, syncEnabled bool) {
+	// The contact's editor and its edit dialog can both be on the page.
+	{{ fieldID := contactSyncTargetsID(contact) + "-" + utils.RandomID() }}
 	<div class={ contactSyncTargetsClass(syncEnabled) } data-contact-sync-targets data-contact-sync-initial={ contactInitialSyncPlaces(contact) } aria-disabled={ fmt.Sprintf("%t", !syncEnabled) }>
-		<label class="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.sync.locations") }</label>
-		@selectbox.SelectBox(selectbox.Props{Multiple: true}) {
-			@selectbox.Trigger(selectbox.TriggerProps{Name: "save_targets", Class: "min-h-8 h-auto border-ink/10 bg-ink/[0.04] py-1 text-[13px] text-ink", Multiple: true, ShowPills: true, DisableClear: true, SelectedCountText: i18n.T(ctx, "contacts.sync.locations_selected")}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "contacts.sync.no_locations"), Multiple: true, Class: "text-left"})
-			}
-			@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
-				// The contact already lives in its home: Gofer Sync copies it to
-				// the other places.
-				// A new contact starts out in Gofer Local, so its form hides Local
-				// until another place is chosen for it.
-				if !contactHomeIs(contact, "local") {
-					@selectbox.Item(selectbox.ItemProps{Value: "local", Selected: contactSaveTargetSelected(contact, "local"), Attributes: contactNewHomeItemAttributes(contact)}) {
-						{ i18n.T(ctx, "contacts.origin.local") }
-					}
-				}
-				for _, account := range accounts {
-					if !account.IsDeleting && accountContactSyncCapable(account) {
-						if len(account.ContactAddressBooks) == 0 && !contactHomeIs(contact, contactSaveTargetValue(account)) {
-							@selectbox.Item(selectbox.ItemProps{Value: contactSaveTargetValue(account), Selected: contactSaveTargetSelected(contact, contactSaveTargetValue(account))}) {
-								{ accountContactSaveLabel(account) }
-							}
+		<label for={ fieldID } class="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "contacts.sync.locations") }</label>
+		@combobox.Combobox(combobox.Props{Name: "save_targets", Multiple: true, DefaultValues: contactSaveTargetValues(contact), InputAttributes: templ.Attributes{"data-contact-places": "save_targets"}}) {
+			@combobox.ChipsField(combobox.ChipsFieldProps{ID: fieldID, Placeholder: i18n.T(ctx, "contacts.sync.no_locations"), Class: "min-h-8 border-ink/10 bg-ink/[0.04] py-1 text-[13px] text-ink"})
+			@combobox.Content() {
+				@combobox.List() {
+					// The contact already lives in its home: Gofer Sync copies it to
+					// the other places.
+					// A new contact starts out in Gofer Local, so its form hides Local
+					// until another place is chosen for it.
+					if !contactHomeIs(contact, "local") {
+						@combobox.Item(combobox.ItemProps{Value: "local", Attributes: contactNewHomeItemAttributes(contact)}) {
+							{ i18n.T(ctx, "contacts.origin.local") }
 						}
-						for _, book := range account.ContactAddressBooks {
-							if !contactHomeIs(contact, contactBookTargetValue(book)) {
-								@selectbox.Item(selectbox.ItemProps{Value: contactBookTargetValue(book), Selected: contactSaveTargetSelected(contact, contactBookTargetValue(book))}) {
-									{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
+					}
+					for _, account := range accounts {
+						if !account.IsDeleting && accountContactSyncCapable(account) {
+							if len(account.ContactAddressBooks) == 0 && !contactHomeIs(contact, contactSaveTargetValue(account)) {
+								@combobox.Item(combobox.ItemProps{Value: contactSaveTargetValue(account)}) {
+									{ accountContactSaveLabel(account) }
+								}
+							}
+							for _, book := range account.ContactAddressBooks {
+								if !contactHomeIs(contact, contactBookTargetValue(book)) {
+									@combobox.Item(combobox.ItemProps{Value: contactBookTargetValue(book)}) {
+										{ accountContactOriginLabel(ctx, account) } / { contactAddressBookDisplayName(ctx, book) }
+									}
 								}
 							}
 						}
@@ -4327,13 +4390,15 @@ templ ContactSyncQueuedNotice() {
 
 templ ContactLabelSelect(name string, value string, options []string, ariaLabel string) {
 	<div class="w-36 shrink-0" aria-label={ ariaLabel }>
-		@selectbox.SelectBox() {
-			@selectbox.Trigger(selectbox.TriggerProps{Name: name, Class: "h-8 border-ink/10 bg-ink/[0.04] px-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground", DisableClear: true}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: contactLabelName(ctx, value), Class: "text-xs font-medium uppercase tracking-wide text-muted-foreground"})
+		@selectcomp.Select(selectcomp.Props{Name: name, DefaultValue: value}) {
+			@selectcomp.Trigger(selectcomp.TriggerProps{Class: "h-8 border-ink/10 bg-ink/[0.04] px-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground", Attributes: templ.Attributes{"aria-label": ariaLabel}}) {
+				@selectcomp.Value(selectcomp.ValueProps{Class: "text-xs font-medium uppercase tracking-wide text-muted-foreground"}) {
+					{ contactLabelName(ctx, value) }
+				}
 			}
-			@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "min-w-36"}) {
+			@selectcomp.Content(selectcomp.ContentProps{Class: "min-w-36"}) {
 				for _, option := range options {
-					@selectbox.Item(selectbox.ItemProps{Value: option, Selected: option == value, Class: "text-xs uppercase tracking-wide"}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: option, Class: "text-xs uppercase tracking-wide"}) {
 						{ contactLabelName(ctx, option) }
 					}
 				}

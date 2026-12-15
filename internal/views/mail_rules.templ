@@ -284,7 +284,7 @@ templ mailRulesFiltersMenu(data models.MailRulesData) {
 							<p class="text-xs font-normal">{ i18n.T(ctx, "rules.filters.no_categories") }</p>
 						} else {
 							@combobox.Combobox(combobox.Props{Name: "filter_tag", Multiple: true, DefaultValues: data.TagFilter, InputAttributes: templ.Attributes{"data-mail-rules-filter-tags": ""}}) {
-								@combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-tags", Placeholder: i18n.T(ctx, "rules.filters.any_category"), Class: mailRulesFilterChipsClass})
+								@combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-tags", Placeholder: i18n.T(ctx, "rules.filters.any_category"), Class: filterChipsClass})
 								@combobox.Content() {
 									@combobox.List() {
 										for _, tag := range data.Tags {
@@ -301,7 +301,7 @@ templ mailRulesFiltersMenu(data models.MailRulesData) {
 						<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
 							<label for="mail-rules-filter-accounts">{ i18n.T(ctx, "rules.filters.accounts") }</label>
 							@combobox.Combobox(combobox.Props{Name: "filter_account", Multiple: true, DefaultValues: data.AccountFilter, Items: mailRuleAccountItems(accounts), InputAttributes: templ.Attributes{"data-mail-rules-filter-accounts": ""}}) {
-								@combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-accounts", Placeholder: i18n.T(ctx, "rules.filters.any_account"), Class: mailRulesFilterChipsClass})
+								@combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-accounts", Placeholder: i18n.T(ctx, "rules.filters.any_account"), Class: filterChipsClass})
 								@combobox.Content() {
 									@combobox.List() {
 										for _, account := range accounts {
@@ -322,7 +322,7 @@ templ mailRulesFiltersMenu(data models.MailRulesData) {
 					<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
 						<label for="mail-rules-filter-actions">{ i18n.T(ctx, "rules.filters.actions") }</label>
 						@combobox.Combobox(combobox.Props{Name: "filter_action", Multiple: true, DefaultValues: data.ActionFilter, Items: mailRuleActionItems(ctx), InputAttributes: templ.Attributes{"data-mail-rules-filter-actions": ""}}) {
-							@combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-actions", Placeholder: i18n.T(ctx, "rules.filters.any_action"), Class: mailRulesFilterChipsClass})
+							@combobox.ChipsField(combobox.ChipsFieldProps{ID: "mail-rules-filter-actions", Placeholder: i18n.T(ctx, "rules.filters.any_action"), Class: filterChipsClass})
 							@combobox.Content() {
 								@combobox.List() {
 									for _, kind := range mailRuleActionKinds {
