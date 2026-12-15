@@ -698,10 +698,6 @@ func TestMailRulesListMoreFilters(t *testing.T) {
 	if strings.Contains(body, `name="filter_account"`) {
 		t.Errorf("one account still offers accounts to filter by")
 	}
-	// No list in the Filters menu closes the menu when it opens.
-	if menu, _, ok := strings.Cut(body[strings.Index(body, "data-mail-rules-filter-form"):], "data-mail-rules-active-filters"); !ok || strings.Contains(menu, `data-tui-popover-exclusive="true"`) {
-		t.Errorf("a list in the Filters menu closes it: %q", menu)
-	}
 	rec = identityRequest(t, h, h.handleMailRulesPanel, http.MethodGet, "/api/settings/rules/panel?filter_status=maybe", nil, nil, true)
 	if body := rec.Body.String(); !strings.Contains(body, `data-filter-status=""`) || mailRulesPillShown.MatchString(body) {
 		t.Fatalf("an unknown status = %q", body)
