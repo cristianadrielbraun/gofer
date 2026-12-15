@@ -7801,6 +7801,8 @@
   "settings.panes.contacts": "联系人",
   "settings.panes.contacts_description": "联系人列表和联系人详情。",
   "settings.panes.description": "选择每个列表与其详情窗格是左右并排还是上下堆叠。小屏幕上始终一次只显示一个窗格。",
+  "settings.panes.hide_scrollbars_description": "在整个 Gofer 中隐藏滚动条。仍可使用鼠标滚轮、触控板或触摸来滚动。",
+  "settings.panes.hide_scrollbars_title": "隐藏滚动条",
   "settings.panes.list": "无阅读窗格",
   "settings.panes.mail": "邮件",
   "settings.panes.mail_calendar_sidebar_description": "在邮件旁显示月历和当天的日程。",

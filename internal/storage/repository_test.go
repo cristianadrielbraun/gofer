@@ -16,6 +16,30 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
+func TestHideScrollbarsPreferenceDefaultsOffAndPersists(t *testing.T) {
+	db := newContactsTestDB(t)
+	ctx := t.Context()
+
+	if err := db.SetUISettings(ctx, "default", map[string]string{"theme_style": "minimal"}); err != nil {
+		t.Fatalf("set existing preferences: %v", err)
+	}
+	if got := db.GetUISettings(ctx, "default")["hide_scrollbars"]; got != "false" {
+		t.Fatalf("default hide_scrollbars = %q, want false", got)
+	}
+	for _, want := range []string{"true", "false"} {
+		if err := db.MergeUISettings(ctx, "default", map[string]string{"hide_scrollbars": want}); err != nil {
+			t.Fatalf("save hide_scrollbars: %v", err)
+		}
+		settings := db.GetUISettings(ctx, "default")
+		if got := settings["hide_scrollbars"]; got != want {
+			t.Errorf("saved hide_scrollbars = %q, want %q", got, want)
+		}
+		if got := settings["theme_style"]; got != "minimal" {
+			t.Errorf("saved theme_style = %q, want minimal", got)
+		}
+	}
+}
+
 func TestGetFoldersForAccountSkipsNonSelectableFolders(t *testing.T) {
 	ctx := context.Background()
 	db := newContactsTestDB(t)

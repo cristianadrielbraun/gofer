@@ -7801,6 +7801,8 @@
   "settings.panes.contacts": "Contactos",
   "settings.panes.contacts_description": "La lista de contactos y los datos del contacto.",
   "settings.panes.description": "Elige si cada lista y su panel de detalle van uno al lado del otro o apilados. En pantallas pequeñas siempre se ve un panel a la vez.",
+  "settings.panes.hide_scrollbars_description": "Oculta las barras de desplazamiento en todo Gofer. Puedes seguir desplazándote con la rueda del ratón, el trackpad o la pantalla táctil.",
+  "settings.panes.hide_scrollbars_title": "Ocultar barras de desplazamiento",
   "settings.panes.list": "Sin panel de lectura",
   "settings.panes.mail": "Correo",
   "settings.panes.mail_calendar_sidebar_description": "Muestra un calendario mensual y la agenda del día junto a tus correos.",

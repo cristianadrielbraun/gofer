@@ -146,8 +146,8 @@
   :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-dialog, [data-compose-pane], .calendar-rich-description) {
     font-weight: var(--font-weight-normal);
   }
-  /* Scrollbars are always shown, and their thumb widens when hovered or
-     dragged. Themes and panes recolor them through these variables. */
+  /* By default, the scrollbar thumb widens when hovered or dragged.
+     Themes and panes recolor scrollbars through these variables. */
   :root {
     --scrollbar-thumb: var(--color-muted-foreground);
     --scrollbar-thumb-hover: color-mix(in srgb, var(--color-muted-foreground) 70%, var(--color-foreground));
@@ -184,6 +184,15 @@
   }
   html[data-corners="square"] *::-webkit-scrollbar-thumb {
     border-radius: 0;
+  }
+  /* Hide scrollbars, in Appearance, takes them away everywhere; scrolling
+     still works. The standard property covers Firefox and Chrome, the
+     ::-webkit-scrollbar rule Safari. */
+  html[data-hide-scrollbars] * {
+    scrollbar-width: none;
+  }
+  html[data-hide-scrollbars] *::-webkit-scrollbar {
+    display: none;
   }
   /* The sidebar can be much darker or lighter than the panes, so its thumb
      comes from its own text color, which is always readable on it. */
