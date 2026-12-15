@@ -124,7 +124,7 @@ The big one is Gmail without your own OAuth app. I'd also like first-run setup t
 
 ## the stack
 
-- [templ](https://templ.guide/) for Go-based views, with [templUI](https://templui.io/) components and [Lucide](https://lucide.dev/) icons
+- [templ](https://templ.guide/) for Go-based views, with [shadcn-templ](https://github.com/axadrn/shadcn-templ) components and [Lucide](https://lucide.dev/) icons
 - [HTMX](https://htmx.org/) for server-driven interactions
 - [Tailwind CSS](https://tailwindcss.com/) for styling
 - [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite) for storage
