@@ -27821,7 +27821,13 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
       if (completeRemoval) return response.json()
     })
     .then(function (result) {
-      if (completeRemoval && !result.updated) return completeRemoval(false)
+      if (completeRemoval && !result.updated) {
+        // The server moved nothing, so the email is back in the list and
+        // the person hears that the move didn't happen.
+        completeRemoval(false)
+        if (report) report.failed(goferT("js.common.please_try_again"))
+        return
+      }
       finishOptimisticMailRemoval(vml, completeRemoval)
       if (report) report.moved()
     })

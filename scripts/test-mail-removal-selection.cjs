@@ -344,6 +344,16 @@ test('Move does not wait for a dialog that has already gone', async () => {
   expectSelection('C')
 })
 
+test('a move the server did nothing with says so', async () => {
+  const state = startAction('move')
+  const toasts = []
+  state.context.showGoferToast = toast => toasts.push(toast.title)
+  state.list.keepRow = true
+  await state.respond('noop')
+  state.expectSelection('B')
+  assert.deepEqual(toasts, ['js.mail.move.email_failed'])
+})
+
 test('a folder switch supersedes a pending removal', async () => {
   for (const action of ['move', 'reader', 'archive']) {
     const {list, respond, context} = startAction(action)
