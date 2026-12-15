@@ -68,7 +68,7 @@ templ adminDocument(uiSettings map[string]string, title string, style string, se
 			</div>
 			@AppQuestionDialogs()
 			@drawer.PhoneSheet()
-			@toast.Toaster()
+			@toast.Toaster(toast.ToasterProps{Expand: true})
 			@scripts
 		</body>
 	</html>

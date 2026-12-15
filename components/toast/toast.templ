@@ -24,6 +24,10 @@ type ToasterProps struct {
 	Timeout int
 	// Limit of toasts shown at once. Defaults to 3 (Base UI).
 	Limit int
+	// Gofer: Expand keeps the toasts spread out one above the other, each
+	// readable, instead of piled behind the newest until they're pointed at
+	// (Sonner's expand). Pointing at them still pauses their timers.
+	Expand bool
 }
 
 // Props are the toastManager.add options of a toast requested server side.
@@ -69,6 +73,9 @@ templ Toaster(props ...ToasterProps) {
 			aria-label={ i18n.T(ctx, "common.notifications") }
 			data-templ-timeout={ strconv.Itoa(p.Timeout) }
 			data-templ-limit={ strconv.Itoa(p.Limit) }
+			if p.Expand {
+				data-templ-expand="true"
+			}
 			class="pointer-events-none fixed top-auto right-4 bottom-4 left-auto z-50 m-0 h-0 w-[calc(100vw-4rem)] overflow-visible border-0 bg-transparent p-0 text-popover-foreground outline-none md:w-[648px]"
 		></div>
 		<template data-templ-toast-list>

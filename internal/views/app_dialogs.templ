@@ -21,7 +21,7 @@ templ AppDialogs() {
 	@FolderAppearanceDialog()
 	@AppQuestionDialogs()
 	@drawer.PhoneSheet()
-	@toast.Toaster()
+	@toast.Toaster(toast.ToasterProps{Expand: true})
 }
 
 // AppQuestionDialogs are the dialogs the app asks questions with instead of

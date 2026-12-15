@@ -67,3 +67,23 @@ func TestToastTimeout(t *testing.T) {
 		}
 	}
 }
+
+// Expand tells toast.js to keep the toasts spread out; without it the
+// viewport has no such attribute and the toasts pile up like v2's.
+func TestToasterExpand(t *testing.T) {
+	for _, tc := range []struct {
+		props ToasterProps
+		want  bool
+	}{
+		{ToasterProps{}, false},
+		{ToasterProps{Expand: true}, true},
+	} {
+		var out strings.Builder
+		if err := Toaster(tc.props).Render(context.Background(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), `data-templ-expand="true"`); got != tc.want {
+			t.Errorf("Expand %v: data-templ-expand present = %v", tc.props.Expand, got)
+		}
+	}
+}

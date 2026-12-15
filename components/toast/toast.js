@@ -129,7 +129,8 @@
     toastOffsetY: (state, id) => state.toastMetadata.get(id)?.offsetY ?? 0,
     toastVisibleIndex: (state, id) => state.toastMetadata.get(id)?.visibleIndex ?? -1,
     isEmpty: (state) => state.toasts.length === 0,
-    expanded: (state) => state.hovering || state.focused,
+    // Gofer: a toaster with Expand shows its toasts spread out all the time.
+    expanded: (state) => state.expand || state.hovering || state.focused,
     expandedOrOutOfFocus: (state) => state.hovering || state.focused || !state.isWindowFocused,
   };
 
@@ -992,6 +993,7 @@
       {
         timeout: parseInt(viewport.getAttribute("data-templ-timeout"), 10) || 5000,
         limit: parseInt(viewport.getAttribute("data-templ-limit"), 10) || 3,
+        expand: viewport.getAttribute("data-templ-expand") === "true",
         viewport,
         toasts: [],
         hovering: false,

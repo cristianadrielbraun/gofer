@@ -7,7 +7,8 @@
 // be closed is not closed with Escape or a swipe; the time bar stops while
 // the timers are paused; the viewport goes back on top of the top layer
 // for a new toast; and a toast the server asks for with a negative timeout
-// stays until it's closed.
+// stays until it's closed. Gofer's toaster (Expand) keeps the toasts
+// spread out without the pointer over them.
 //
 // The parts are the ones components/toast/toast.templ renders, which
 // TestToasterRendersTheParts in components/toast checks.
@@ -192,7 +193,7 @@ const h = (tag, attrs, ...children) => new Element(tag, attrs, ...children)
 const slot = (name, attrs = {}, ...children) => h('div', { 'data-slot': name, ...attrs }, ...children)
 
 // The Toaster as components/toast/toast.templ renders it.
-const viewport = slot('toast-viewport', { popover: 'manual', 'data-templ-timeout': '5000', 'data-templ-limit': '3' })
+const viewport = slot('toast-viewport', { popover: 'manual', 'data-templ-timeout': '5000', 'data-templ-limit': '3', 'data-templ-expand': 'true' })
 const icon = (type) => h('template', { 'data-templ-toast-icon': type }, h('svg', { 'data-toast-icon': type === 'loading' ? 'spinner' : type }))
 const portal = h('div', { 'data-base-ui-portal': '', 'data-slot': 'toast-portal' },
   viewport,
@@ -291,6 +292,15 @@ async function main() {
   await settle()
   assert.equal(part(second, 'toast-close'), null, 'a toast is not dismissible unless asked')
   assert.equal(part(second, 'toast-actions'), null, 'no actions, no row')
+
+  // Gofer's toaster keeps its toasts spread out, each readable, without
+  // the pointer over them, and their timers keep running.
+  for (const el of [moved, second]) {
+    assert.ok(el.hasAttribute('data-expanded'), 'spread out without hovering')
+    assert.ok(part(el, 'toast-content').hasAttribute('data-expanded'), 'its text shows')
+  }
+  assert.ok(viewport.hasAttribute('data-expanded'))
+  assert.ok(!viewport.hasAttribute('data-timers-paused'), 'spread out is not paused')
 
   // The time bars stop while the pointer is over the toasts.
   dispatch(viewport, 'mouseenter')

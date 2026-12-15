@@ -330,7 +330,7 @@ func adminDocument(uiSettings map[string]string, title string, style string, sec
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = toast.Toaster().Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = toast.Toaster(toast.ToasterProps{Expand: true}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
