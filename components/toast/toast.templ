@@ -1,0 +1,163 @@
+package toast
+
+import (
+	"strconv"
+
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+)
+
+// Type is the toast type ToastIcon renders an icon for.
+type Type string
+
+const (
+	TypeSuccess Type = "success"
+	TypeInfo    Type = "info"
+	TypeWarning Type = "warning"
+	TypeError   Type = "error"
+	TypeLoading Type = "loading"
+)
+
+// ToasterProps are the Toast.Provider props shadcn's Toaster passes on.
+type ToasterProps struct {
+	// Timeout in ms before a toast closes. Defaults to 5000 (Base UI).
+	Timeout int
+	// Limit of toasts shown at once. Defaults to 3 (Base UI).
+	Limit int
+}
+
+// Props are the toastManager.add options of a toast requested server side.
+type Props struct {
+	Title       string
+	Description string
+	Type        Type
+	// Timeout in ms overrides the toaster timeout for this toast.
+	// Gofer: a negative timeout keeps the toast until it's closed.
+	Timeout int
+}
+
+// Toaster is shadcn's Toaster: Toast.Provider with Toast.Portal and
+// Toast.Viewport, mounted once in the layout. The provider props live on the
+// viewport, ToastList and ToastIcon are templates toast.js renders a toast
+// from, since the toasts only exist in the toast manager.
+//
+// Gofer: the viewport is a manual popover that toast.js shows in the top
+// layer, so toasts stay above dialogs, menus and sheets like Gofer's toasts
+// always did. It sits where they sat, 1rem from the bottom right corner, and
+// each toast is as wide as its text up to the viewport's width. The labels
+// are translated, and the icons are Gofer's.
+templ Toaster(props ...ToasterProps) {
+	{{ var p ToasterProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	if p.Timeout == 0 {
+		{{ p.Timeout = 5000 }}
+	}
+	if p.Limit == 0 {
+		{{ p.Limit = 3 }}
+	}
+	<div data-base-ui-portal data-slot="toast-portal">
+		<div
+			data-slot="toast-viewport"
+			popover="manual"
+			tabindex="-1"
+			role="region"
+			aria-live="polite"
+			aria-atomic="false"
+			aria-relevant="additions text"
+			aria-label={ i18n.T(ctx, "common.notifications") }
+			data-templ-timeout={ strconv.Itoa(p.Timeout) }
+			data-templ-limit={ strconv.Itoa(p.Limit) }
+			class="pointer-events-none fixed top-auto right-4 bottom-4 left-auto z-50 m-0 h-0 w-[calc(100vw-4rem)] overflow-visible border-0 bg-transparent p-0 text-popover-foreground outline-none md:w-[648px]"
+		></div>
+		<template data-templ-toast-list>
+			@toastListItem()
+		</template>
+		@toastIcon(TypeSuccess) {
+			@icon.CircleCheck(icon.Props{Class: "gofer-toast-icon-success mr-3 size-[22px] shrink-0 stroke-[2.5]", Attributes: templ.Attributes{"data-toast-icon": "success", "aria-hidden": "true"}})
+		}
+		@toastIcon(TypeInfo) {
+			@icon.Info(icon.Props{Class: "mr-3 size-[22px] shrink-0 stroke-[2.5] text-muted-foreground", Attributes: templ.Attributes{"data-toast-icon": "info", "aria-hidden": "true"}})
+		}
+		@toastIcon(TypeWarning) {
+			@icon.TriangleAlert(icon.Props{Class: "mr-3 size-[22px] shrink-0 stroke-[2.5] text-muted-foreground", Attributes: templ.Attributes{"data-toast-icon": "warning", "aria-hidden": "true"}})
+		}
+		@toastIcon(TypeError) {
+			@icon.CircleX(icon.Props{Class: "mr-3 size-[22px] shrink-0 stroke-[2.5] text-destructive", Attributes: templ.Attributes{"data-toast-icon": "error", "aria-hidden": "true"}})
+		}
+		@toastIcon(TypeLoading) {
+			// Gofer's spinner, a faint ring with a turning arc; Lucide has none.
+			<svg data-toast-icon="spinner" aria-hidden="true" class="mr-3 size-[22px] shrink-0 animate-spin text-muted-foreground" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity="0.25"></circle><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path></svg>
+		}
+	</div>
+}
+
+// toastListItem is one toast of ToastList: Toast, ToastContent, ToastTitle,
+// ToastDescription, ToastAction and ToastClose with shadcn's classes. toast.js
+// mounts the title, description and action only when the toast has them.
+//
+// Gofer: the toast is Gofer's card (gofer-toast-card in input.css and the
+// themes) instead of shadcn's, as wide as its text. The content holds
+// Gofer's parts too: the bar that shows the time left, a progress bar and a
+// row of actions, each mounted only when the toast has it. The close button
+// is Gofer's small "x".
+templ toastListItem() {
+	<div
+		data-slot="toast"
+		class="gofer-toast-card group/toast pointer-events-auto absolute right-0 bottom-0 z-[calc(1000-var(--toast-index))] w-fit max-w-full origin-bottom will-change-transform outline-none select-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [--gap:0.75rem] [--height:var(--toast-frontmost-height,var(--toast-height))] [--offset-y:calc(var(--toast-offset-y)*-1+calc(var(--toast-index)*var(--gap)*-1)+var(--toast-swipe-movement-y))] [--peek:0.75rem] [--scale:calc(max(0,1-(var(--toast-index)*0.1)))] [--shrink:calc(1-var(--scale))] h-(--height) [transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)-(var(--toast-index)*var(--peek))-(var(--shrink)*var(--height))))_scale(var(--scale))] [transition:transform_500ms_cubic-bezier(0.22,1,0.36,1),opacity_500ms,height_150ms] after:absolute after:top-full after:left-0 after:h-[calc(var(--gap)+1px)] after:w-full after:content-[''] data-expanded:h-(--toast-height) data-expanded:[transform:translateX(var(--toast-swipe-movement-x))_translateY(var(--offset-y))] data-limited:opacity-0 data-starting-style:[transform:translateY(150%)] [&[data-ending-style]:not([data-limited]):not([data-swipe-direction])]:[transform:translateY(150%)] data-ending-style:data-[swipe-direction=down]:[transform:translateY(calc(var(--toast-swipe-movement-y)+150%))] data-ending-style:data-[swipe-direction=left]:[transform:translateX(calc(var(--toast-swipe-movement-x)-150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=right]:[transform:translateX(calc(var(--toast-swipe-movement-x)+150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=up]:[transform:translateY(calc(var(--toast-swipe-movement-y)-150%))] data-expanded:data-ending-style:data-[swipe-direction=down]:[transform:translateY(calc(var(--toast-swipe-movement-y)+150%))] data-expanded:data-ending-style:data-[swipe-direction=left]:[transform:translateX(calc(var(--toast-swipe-movement-x)-150%))_translateY(var(--offset-y))] data-expanded:data-ending-style:data-[swipe-direction=right]:[transform:translateX(calc(var(--toast-swipe-movement-x)+150%))_translateY(var(--offset-y))] data-expanded:data-ending-style:data-[swipe-direction=up]:[transform:translateY(calc(var(--toast-swipe-movement-y)-150%))]"
+	>
+		<div
+			data-slot="toast-content"
+			class="gofer-toast-content transition-opacity duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] data-behind:opacity-0 data-expanded:opacity-100"
+		>
+			<div data-slot="toast-countdown" class="gofer-toast-progress-wrap"><div class="gofer-toast-progress"></div></div>
+			<span class="min-w-0 flex-1">
+				<p data-slot="toast-title" class="truncate text-sm font-semibold"></p>
+				<p data-slot="toast-description" class="mt-1 text-sm opacity-90"></p>
+				<div data-slot="toast-progress" class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+					<div data-slot="toast-progress-bar" class="h-full rounded-full bg-primary transition-all"></div>
+				</div>
+				<div data-slot="toast-actions" class="mt-2 flex items-center gap-3 text-xs font-semibold">
+					<span data-slot="toast-action-label" class="underline underline-offset-2"></span>
+					<button type="button" data-slot="toast-action" class="text-xs font-semibold underline underline-offset-2 opacity-80 hover:opacity-100 disabled:opacity-50"></button>
+				</div>
+			</span>
+			<button type="button" data-slot="toast-close" class="gofer-toast-dismiss" aria-label={ i18n.T(ctx, "common.close") }>x</button>
+		</div>
+	</div>
+}
+
+// toastIcon is ToastIcon for one type.
+//
+// Gofer: the icon is the svg itself, without shadcn's wrapper, like
+// Gofer's toasts had it.
+templ toastIcon(t Type) {
+	<template data-templ-toast-icon={ string(t) }>
+		{ children... }
+	</template>
+}
+
+// Toast requests a toast server side (e.g. swapped in via htmx): toast.js
+// turns the marker into toastManager.add with these options.
+templ Toast(props ...Props) {
+	{{ var p Props }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<div
+		data-templ-toast
+		if p.Type != "" {
+			data-templ-type={ string(p.Type) }
+		}
+		if p.Timeout != 0 {
+			data-templ-timeout={ strconv.Itoa(p.Timeout) }
+		}
+		if p.Title != "" {
+			data-templ-title={ p.Title }
+		}
+		if p.Description != "" {
+			data-templ-description={ p.Description }
+		}
+	></div>
+}

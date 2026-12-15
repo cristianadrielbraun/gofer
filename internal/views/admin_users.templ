@@ -8,13 +8,13 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
-	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
+	"github.com/cristianadrielbraun/gofer/components/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/legacy/pagination"
+	"github.com/cristianadrielbraun/gofer/components/pagination"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
@@ -1393,7 +1393,7 @@ templ AdminUserInvitationResultDialog(data *AdminUserInvitationData) {
 				<div class="flex items-center justify-between gap-3">
 					<label for="admin-user-invitation-details" class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.details") }</label>
 					<div class="flex items-center gap-1 text-xs text-muted-foreground">
-						<span data-copy-tooltip-text>{ i18n.T(ctx, "admin.token.copy_details") }</span>
+						<span data-templ-copy-tooltip-text>{ i18n.T(ctx, "admin.token.copy_details") }</span>
 						@copybutton.CopyButton(copybutton.Props{
 							TargetID: "admin-user-invitation-details",
 							Attrs:    templ.Attributes{"aria-label": i18n.T(ctx, "admin.invite.copy_label")},
@@ -1438,7 +1438,7 @@ templ AdminUserCredentialResetResultDialog(data *AdminUserCredentialResetData) {
 				<div class="flex items-center justify-between gap-3">
 					<label for="admin-user-credential-reset-details" class="text-sm font-semibold text-foreground">{ adminResetText(ctx, data.Administrator, "details") }</label>
 					<div class="flex items-center gap-1 text-xs text-muted-foreground">
-						<span data-copy-tooltip-text>{ i18n.T(ctx, "admin.token.copy_details") }</span>
+						<span data-templ-copy-tooltip-text>{ i18n.T(ctx, "admin.token.copy_details") }</span>
 						@copybutton.CopyButton(copybutton.Props{
 							TargetID: "admin-user-credential-reset-details",
 							Attrs:    templ.Attributes{"aria-label": adminResetText(ctx, data.Administrator, "copy_label")},
@@ -1596,10 +1596,10 @@ templ adminUsersPaging(data AdminUsersData) {
 			@pagination.Pagination(pagination.Props{Class: "mx-0 w-auto justify-end", Label: i18n.T(ctx, "admin.users.pages")}) {
 				@pagination.Content() {
 					@pagination.Item() {
-						@pagination.Previous(pagination.PreviousProps{Href: data.PreviousPath, Disabled: data.PreviousPath == "", Label: i18n.T(ctx, "admin.users.previous"), Attributes: adminUsersPageLink(data.PreviousPath)})
+						@pagination.Previous(pagination.PreviousProps{Href: data.PreviousPath, Disabled: data.PreviousPath == "", Text: i18n.T(ctx, "admin.users.previous"), Attributes: adminUsersPageLink(data.PreviousPath)})
 					}
 					@pagination.Item() {
-						@pagination.Next(pagination.NextProps{Href: data.NextPath, Disabled: data.NextPath == "", Label: i18n.T(ctx, "admin.users.next"), Attributes: adminUsersPageLink(data.NextPath)})
+						@pagination.Next(pagination.NextProps{Href: data.NextPath, Disabled: data.NextPath == "", Text: i18n.T(ctx, "admin.users.next"), Attributes: adminUsersPageLink(data.NextPath)})
 					}
 				}
 			}

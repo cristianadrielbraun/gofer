@@ -8,17 +8,20 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/label"
 	"github.com/cristianadrielbraun/gofer/components/popover"
+	"github.com/cristianadrielbraun/gofer/components/toast"
 	"github.com/cristianadrielbraun/gofer/utils"
 )
 
 // AppDialogs are the dialogs every webmail page shares: the questions, and
 // the mailbox size and folder appearance dialogs, so any page can open them.
-// The phone sheet is where the page's menus open on phones.
+// The phone sheet is where the page's menus open on phones, and the toaster
+// shows the page's toasts (showGoferToast in app.js).
 templ AppDialogs() {
 	@MailboxSizeDialog()
 	@FolderAppearanceDialog()
 	@AppQuestionDialogs()
 	@drawer.PhoneSheet()
+	@toast.Toaster()
 }
 
 // AppQuestionDialogs are the dialogs the app asks questions with instead of

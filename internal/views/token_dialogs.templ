@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
+	"github.com/cristianadrielbraun/gofer/components/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
@@ -102,7 +102,7 @@ templ tokenCreatedDialog(created createdToken) {
 					<div class="flex items-center justify-between gap-3">
 						<label for={ field } class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.service_account.col.token") }</label>
 						<div class="flex items-center gap-1 text-xs text-muted-foreground">
-							<span data-copy-tooltip-text>{ i18n.T(ctx, "admin.service_account.copy") }</span>
+							<span data-templ-copy-tooltip-text>{ i18n.T(ctx, "admin.service_account.copy") }</span>
 							@copybutton.CopyButton(copybutton.Props{
 								TargetID: field,
 								Attrs:    templ.Attributes{"aria-label": i18n.T(ctx, "admin.service_account.copy_label")},

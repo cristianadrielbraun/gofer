@@ -1,36 +1,37 @@
+// shadcn-templ v2's copy button script, copied from the module (the CLI
+// doesn't offer it). Gofer: "Copied!" goes through goferT.
 (function () {
   "use strict";
 
   // Copy button click delegation
   document.addEventListener("click", (e) => {
-    const copyButton = e.target.closest("[data-copy-button]");
+    const copyButton = e.target.closest("[data-templ-copy-button]");
     if (!copyButton) return;
 
-    const targetId = copyButton.dataset.targetId;
-    if (!targetId) {
-      console.error("CopyButton: No target-id specified");
-      return;
-    }
+    // Smart detection: the button's own value first, then value for
+    // inputs/textareas, textContent for everything else.
+    let textToCopy = copyButton.dataset.templValue;
+    if (textToCopy === undefined) {
+      const targetId = copyButton.dataset.templTargetId;
+      if (!targetId) {
+        console.error("CopyButton: No target-id specified");
+        return;
+      }
 
-    const targetElement = document.getElementById(targetId);
-    if (!targetElement) {
-      console.error(`CopyButton: Element with id '${targetId}' not found`);
-      return;
-    }
+      const targetElement = document.getElementById(targetId);
+      if (!targetElement) {
+        console.error(`CopyButton: Element with id '${targetId}' not found`);
+        return;
+      }
 
-    // Smart detection: use value for inputs/textareas, textContent for everything else
-    let textToCopy = "";
-    if (targetElement.value !== undefined) {
-      textToCopy = targetElement.value;
-    } else {
-      textToCopy = targetElement.textContent || "";
+      textToCopy = targetElement.value !== undefined ? targetElement.value : targetElement.textContent || "";
     }
 
     // Get icon elements
     const iconClipboard = copyButton.querySelector(
-      "[data-copy-icon-clipboard]",
+      "[data-templ-copy-icon-clipboard]",
     );
-    const iconCheck = copyButton.querySelector("[data-copy-icon-check]");
+    const iconCheck = copyButton.querySelector("[data-templ-copy-icon-check]");
 
     if (!iconClipboard || !iconCheck) return;
 
@@ -42,9 +43,10 @@
       const tooltipText = copyButton
         .closest(".inline-block")
         ?.parentElement?.parentElement?.querySelector(
-          "[data-copy-tooltip-text]",
+          "[data-templ-copy-tooltip-text]",
         );
       const originalText = tooltipText?.textContent;
+      // Gofer: the text in the page's language.
       if (tooltipText) {
         tooltipText.textContent = window.goferT ? window.goferT("js.common.copied") : "Copied!";
       }

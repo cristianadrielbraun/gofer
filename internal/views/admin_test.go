@@ -807,3 +807,36 @@ func TestAdminUsersQueryAddresses(t *testing.T) {
 		t.Fatalf("action from the whole list = %q", got)
 	}
 }
+
+// TestAdminUsersPagesMoveTheListInPlace checks the list's Previous and Next:
+// a page that exists is a link htmx follows into the list, the first page's
+// Previous can't be used, the words show at every width and are the
+// buttons' names, and the navigation is named in the page's language.
+func TestAdminUsersPagesMoveTheListInPlace(t *testing.T) {
+	html := renderAdminUsersTestPage(t, AdminUsersData{
+		Total: 60, Matching: 60, From: 1, To: 50, NextPath: "/admin/users?page=2",
+		Users: []AdminUserData{{ID: "alex-id", Username: "alex", Status: "active", Role: "User"}},
+	})
+	nav := regexp.MustCompile(`(?s)<nav [^>]*data-slot="pagination".*?</nav>`).FindString(html)
+	if nav == "" {
+		t.Fatalf("no page navigation: %s", html)
+	}
+	next := regexp.MustCompile(`<a href="/admin/users\?page=2"[^>]*>`).FindString(nav)
+	for _, want := range []string{`hx-get="/admin/users?page=2"`, `hx-target="#admin-users-results"`, `hx-select="#admin-users-results"`, `hx-swap="outerHTML"`, `hx-push-url="true"`, `data-admin-users-page-link`} {
+		if !strings.Contains(next, want) {
+			t.Errorf("Next link %q lacks %s", next, want)
+		}
+	}
+	previous := regexp.MustCompile(`<button [^>]*>`).FindString(nav)
+	if !disabledAttribute.MatchString(previous) || strings.Contains(previous, "hx-get") {
+		t.Errorf("the first page's Previous can still be used: %s", previous)
+	}
+	for _, want := range []string{`aria-label="Pages"`, `<span>Previous</span>`, `<span>Next</span>`} {
+		if !strings.Contains(nav, want) {
+			t.Errorf("page navigation lacks %s: %s", want, nav)
+		}
+	}
+	if strings.Contains(nav, "Go to") || strings.Contains(nav, `aria-label="pagination"`) {
+		t.Errorf("page navigation has English labels over the words people see: %s", nav)
+	}
+}

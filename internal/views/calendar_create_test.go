@@ -207,12 +207,9 @@ func TestCalendarEditReusesFormWithServerPrefill(t *testing.T) {
 }
 
 func TestCalendarCreatePickerAssetsLoadOnDirectEntry(t *testing.T) {
-	var page, settings bytes.Buffer
+	var page bytes.Buffer
 	month := NewCalendarMonthData(time.Date(2026, time.October, 2, 12, 0, 0, 0, time.UTC), time.Monday)
 	if err := CalendarLayout(nil, month, nil).Render(t.Context(), &page); err != nil {
-		t.Fatal(err)
-	}
-	if err := SettingsComponentScripts().Render(t.Context(), &settings); err != nil {
 		t.Fatal(err)
 	}
 	// The date picker's scripts (components/calendar and datepicker) come
@@ -220,11 +217,9 @@ func TestCalendarCreatePickerAssetsLoadOnDirectEntry(t *testing.T) {
 	if !strings.Contains(page.String(), "/assets/js/shadcn-templ-") {
 		t.Error("Missing the component bundle with the date picker")
 	}
-	for _, html := range []string{page.String(), settings.String()} {
-		for _, asset := range []string{"datepicker.min.js", "calendar.min.js", "selectbox.min.js"} {
-			if strings.Contains(html, asset) {
-				t.Errorf("Still loads templUI's %s", asset)
-			}
+	for _, asset := range []string{"datepicker.min.js", "calendar.min.js", "selectbox.min.js"} {
+		if strings.Contains(page.String(), asset) {
+			t.Errorf("Still loads templUI's %s", asset)
 		}
 	}
 }

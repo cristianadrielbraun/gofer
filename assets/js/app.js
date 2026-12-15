@@ -12903,195 +12903,86 @@ function _composeToastConfig(status) {
   return { title: goferT("js.compose.toast.failed"), variant: "error", icon: "error" }
 }
 
-function _goferToastIcon(icon) {
-  if (icon === "success") return '<svg data-toast-icon="success" class="gofer-toast-icon-success size-[22px] mr-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>'
-  if (icon === "warning") return '<svg data-toast-icon="warning" class="size-[22px] text-muted-foreground mr-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>'
-  if (icon === "error") return '<svg data-toast-icon="error" class="size-[22px] text-destructive mr-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>'
-  if (icon === "spinner") return '<svg data-toast-icon="spinner" class="size-[22px] text-muted-foreground mr-3 flex-shrink-0 animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity="0.25"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>'
-  return '<svg data-toast-icon="info" class="size-[22px] text-muted-foreground mr-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>'
-}
+// Toasts are v2's toast (components/toast): the page's Toaster draws them
+// from its templates, and these functions keep the options Gofer's pages
+// use. A toast with the id of one that's showing changes that one.
+// duration is how long it shows in ms, until it's closed when 0 (the
+// default). variant colors its time bar, icon picks its icon ("info" by
+// default), and dismissible gives it a close button. width is the room it
+// takes, its 1rem from the window's edge included. progress (0 to 100)
+// shows a bar updateGoferToast moves. onClick makes the toast a button and
+// actionLabel says what it does; secondaryActionLabel (onSecondaryAction,
+// secondaryActionDisabled) and actions ({ label, onClick }) are buttons of
+// their own. It returns the toast's element, or null without a Toaster.
+var _goferToastCount = 0
 
-function dismissGoferToast(toast) {
-  if (!toast || !toast.isConnected) return
-  if (toast._goferToastDismissing) return
-  toast._goferToastDismissing = true
-  if (toast._goferToastTimer) clearTimeout(toast._goferToastTimer)
-  toast.style.transition = "opacity 300ms, transform 300ms"
-  toast.style.opacity = "0"
-  toast.style.transform = "translateY(1rem)"
-  setTimeout(function () {
-    if (!toast.isConnected) return
-    if (toast.matches && toast.matches(":popover-open") && toast.hidePopover) {
-      try { toast.hidePopover() } catch (_) {}
-    }
-    toast.remove()
-  }, 300)
-}
-
-function removeGoferToastNow(toast) {
-  if (!toast || !toast.isConnected) return
-  if (toast._goferToastTimer) clearTimeout(toast._goferToastTimer)
-  if (toast.matches && toast.matches(":popover-open") && toast.hidePopover) {
-    try { toast.hidePopover() } catch (_) {}
-  }
-  toast.remove()
+function _goferToastType(icon) {
+  if (icon === "success" || icon === "warning" || icon === "error") return icon
+  if (icon === "spinner") return "loading"
+  return "info"
 }
 
 function showGoferToast(opts) {
   opts = opts || {}
+  var manager = window.templ && window.templ.toast
   // Small screens show mail sync status in the top bar rather than as a toast.
   if (opts.id === "mail-sync-toast" && window.GoferMobileNav && window.GoferMobileNav.showSyncStatus(opts)) {
-    var shown = document.getElementById(opts.id)
-    if (shown) removeGoferToastNow(shown)
+    if (manager) manager.close(opts.id)
     return null
   }
-  var id = opts.id || "gofer-toast-" + Date.now()
-  var existing = document.getElementById(id)
-  while (existing) {
-    removeGoferToastNow(existing)
-    existing = document.getElementById(id)
+  if (!manager) return null
+  var id = opts.id || "gofer-toast-" + (++_goferToastCount)
+  var actions = []
+  if (opts.actionLabel) actions.push({ label: opts.actionLabel, kind: "label" })
+  if (opts.secondaryActionLabel) {
+    actions.push({ label: opts.secondaryActionLabel, onClick: opts.onSecondaryAction, disabled: !!opts.secondaryActionDisabled })
   }
-  var duration = Number(opts.duration || 0)
-  var actionHTML = ""
-  if (opts.actionLabel || opts.secondaryActionLabel) {
-    actionHTML = '<div class="mt-2 flex items-center gap-3 text-xs font-semibold">'
-    if (opts.actionLabel) actionHTML += '<span class="underline underline-offset-2">' + _escapeComposeHTML(opts.actionLabel) + '</span>'
-    if (opts.secondaryActionLabel) actionHTML += '<button type="button" class="text-xs font-semibold underline underline-offset-2 opacity-80 hover:opacity-100 disabled:opacity-50" data-gofer-toast-secondary' + (opts.secondaryActionDisabled ? ' disabled aria-disabled="true"' : '') + '>' + _escapeComposeHTML(opts.secondaryActionLabel) + '</button>'
-    actionHTML += '</div>'
-  }
-  // actions are buttons of their own, each with its handler.
-  var actions = opts.actions || []
-  if (actions.length) {
-    actionHTML += '<div class="mt-2 flex items-center gap-3 text-xs font-semibold">'
-    for (var a = 0; a < actions.length; a++) {
-      actionHTML += '<button type="button" class="text-xs font-semibold underline underline-offset-2 opacity-80 hover:opacity-100 disabled:opacity-50" data-gofer-toast-action="' + a + '">' + _escapeComposeHTML(actions[a].label) + '</button>'
-    }
-    actionHTML += '</div>'
-  }
-  // progress, from 0 to 100, shows a bar under the text that
-  // updateGoferToast moves.
-  var progressHTML = ""
-  if (typeof opts.progress === "number") {
-    progressHTML = '<div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary"><div class="h-full rounded-full bg-primary transition-all" data-gofer-toast-bar style="width: ' + Math.max(0, Math.min(100, opts.progress)) + '%"></div></div>'
-  }
-  var toast = document.createElement("div")
-  toast.id = id
-  toast.setAttribute("popover", "manual")
-  toast.dataset.tuiToast = ""
-  toast.dataset.tuiToastDuration = String(duration)
-  toast.dataset.position = opts.position || "bottom-right"
-  toast.dataset.variant = opts.variant || "default"
-  toast.className = "z-50 fixed m-0 border-0 bg-transparent overflow-visible pointer-events-auto p-4 w-fit max-w-[calc(100vw-2rem)] md:max-w-[680px] duration-300 data-[position=top-right]:top-0 data-[position=top-right]:right-0 data-[position=top-left]:top-0 data-[position=top-left]:left-0 data-[position=top-center]:top-0 data-[position=top-center]:left-1/2 data-[position=top-center]:-translate-x-1/2 data-[position=bottom-right]:bottom-0 data-[position=bottom-right]:right-0 data-[position=bottom-left]:bottom-0 data-[position=bottom-left]:left-0 data-[position=bottom-center]:bottom-0 data-[position=bottom-center]:left-1/2 data-[position=bottom-center]:-translate-x-1/2"
-  if (opts.width) toast.style.width = opts.width
-  positionGoferToast(toast, toast.dataset.position)
-  toast.innerHTML =
-    '<div class="gofer-toast-card" data-variant="' + _escapeComposeHTML(opts.variant || "default") + '">' +
-      (duration > 0 ? '<div class="gofer-toast-progress-wrap"><div class="toast-progress gofer-toast-progress" data-variant="' + _escapeComposeHTML(opts.variant || "default") + '"></div></div>' : '') +
-      _goferToastIcon(opts.icon || "info") +
-      '<span class="flex-1 min-w-0">' +
-        (opts.title ? '<p class="text-sm font-semibold truncate" data-gofer-toast-title>' + _escapeComposeHTML(opts.title) + '</p>' : '') +
-        (opts.description ? '<p class="text-sm opacity-90 mt-1" data-gofer-toast-description>' + _escapeComposeHTML(opts.description) + '</p>' : '') +
-        progressHTML +
-        actionHTML +
-      '</span>' +
-      (opts.dismissible ? '<button type="button" class="gofer-toast-dismiss" aria-label="' + _escapeComposeHTML(goferT("js.common.close")) + '" data-tui-toast-dismiss>x</button>' : '') +
-    '</div>'
-  var dismiss = toast.querySelector("[data-tui-toast-dismiss]")
-  if (dismiss) dismiss.addEventListener("click", function () { dismissGoferToast(toast) })
-  var secondary = toast.querySelector("[data-gofer-toast-secondary]")
-  if (secondary && !opts.secondaryActionDisabled && typeof opts.onSecondaryAction === "function") {
-    secondary.addEventListener("click", function (e) {
-      e.preventDefault()
-      e.stopPropagation()
-      opts.onSecondaryAction(e)
-    })
-  }
-  toast.querySelectorAll("[data-gofer-toast-action]").forEach(function (button) {
-    var action = actions[Number(button.getAttribute("data-gofer-toast-action"))]
-    button.addEventListener("click", function (e) {
-      e.preventDefault()
-      e.stopPropagation()
-      if (action && typeof action.onClick === "function") action.onClick(e)
-    })
+  ;(opts.actions || []).forEach(function (action) {
+    actions.push({ label: action.label, onClick: action.onClick })
   })
-  if (typeof opts.onClick === "function") {
-    var card = toast.querySelector(".gofer-toast-card")
-    if (card) {
-      card.setAttribute("role", "button")
-      card.setAttribute("tabindex", "0")
-      card.style.cursor = "pointer"
-      card.addEventListener("click", function (e) {
-        if (e.target && e.target.closest && e.target.closest("[data-tui-toast-dismiss]")) return
-        if (e.target && e.target.closest && e.target.closest("[data-gofer-toast-secondary]")) return
-        opts.onClick(e)
-      })
-      card.addEventListener("keydown", function (e) {
-        if (e.key !== "Enter" && e.key !== " ") return
-        if (e.target && e.target.closest && e.target.closest("[data-gofer-toast-secondary]")) return
-        e.preventDefault()
-        opts.onClick(e)
-      })
-    }
+  var duration = Number(opts.duration || 0)
+  var data = {
+    variant: opts.variant || "default",
+    dismissible: !!opts.dismissible,
+    width: opts.width ? "calc(" + opts.width + " - 2rem)" : "",
+    progress: typeof opts.progress === "number" ? opts.progress : undefined,
+    actions: actions,
+    onClick: typeof opts.onClick === "function" ? opts.onClick : undefined,
   }
-  document.body.appendChild(toast)
-  if (toast.showPopover) {
-    try { toast.showPopover() } catch (_) {}
-  }
-  if (duration > 0) {
-    var progress = toast.querySelector(".gofer-toast-progress")
-    if (progress) {
-      progress.style.width = "100%"
-      progress.offsetWidth
-      progress.style.transition = "width " + duration + "ms linear"
-      progress.style.width = "0px"
-    }
-    toast._goferToastTimer = setTimeout(function () { dismissGoferToast(toast) }, duration)
-  }
+  manager.add({
+    id: id,
+    title: opts.title || "",
+    description: opts.description || "",
+    type: _goferToastType(opts.icon),
+    timeout: duration > 0 ? duration : 0,
+    data: data,
+  })
+  manager.flush()
+  var toast = document.getElementById(id)
+  if (toast) toast._goferToastData = data
   return toast
+}
+
+// dismissGoferToast closes a toast, given its element or its id. A toast
+// that's gone already is left alone.
+function dismissGoferToast(toast) {
+  var id = typeof toast === "string" ? toast : toast && toast.id
+  if (!id || !window.templ || !window.templ.toast) return
+  window.templ.toast.close(id)
 }
 
 // updateGoferToast changes the text and bar of a toast that is showing,
 // without showing it again.
 function updateGoferToast(toast, opts) {
-  if (!toast || !toast.isConnected) return
-  var title = toast.querySelector("[data-gofer-toast-title]")
-  if (title && opts.title !== undefined) title.textContent = opts.title
-  var description = toast.querySelector("[data-gofer-toast-description]")
-  if (description && opts.description !== undefined) description.textContent = opts.description
-  var bar = toast.querySelector("[data-gofer-toast-bar]")
-  if (bar && typeof opts.progress === "number") bar.style.width = Math.max(0, Math.min(100, opts.progress)) + "%"
-}
-
-function positionGoferToast(toast, position) {
-  toast.style.position = "fixed"
-  toast.style.inset = "auto"
-  toast.style.top = "auto"
-  toast.style.right = "auto"
-  toast.style.bottom = "auto"
-  toast.style.left = "auto"
-  toast.style.transform = ""
-
-  if (position === "top-left") {
-    toast.style.top = "0"
-    toast.style.left = "0"
-  } else if (position === "top-right") {
-    toast.style.top = "0"
-    toast.style.right = "0"
-  } else if (position === "bottom-left") {
-    toast.style.bottom = "0"
-    toast.style.left = "0"
-  } else if (position === "bottom-right") {
-    toast.style.bottom = "0"
-    toast.style.right = "0"
-  } else if (position === "bottom-center") {
-    toast.style.bottom = "0"
-    toast.style.left = "50%"
-    toast.style.transform = "translateX(-50%)"
-  } else {
-    toast.style.top = "0"
-    toast.style.left = "50%"
-    toast.style.transform = "translateX(-50%)"
+  if (!toast || !toast.isConnected || !window.templ || !window.templ.toast) return
+  var updates = {}
+  if (opts.title !== undefined) updates.title = opts.title
+  if (opts.description !== undefined) updates.description = opts.description
+  if (typeof opts.progress === "number") {
+    updates.data = Object.assign({}, toast._goferToastData, { progress: opts.progress })
+    toast._goferToastData = updates.data
   }
+  window.templ.toast.update(toast.id, updates)
 }
 
 var _mailSyncRunID = ""
@@ -28266,7 +28157,7 @@ function followMailTransfer(entry, resumed) {
 
   function showToast() {
     if (entry.hidden || onMailTransfersPage()) {
-      if (toast) removeGoferToastNow(toast)
+      if (toast) dismissGoferToast(toast)
       toast = null
       return
     }
@@ -28311,7 +28202,7 @@ function followMailTransfer(entry, resumed) {
   function finish() {
     delete mailTransfersFollowed[entry.key]
     storeMailTransfer(entry, true)
-    if (toast) removeGoferToastNow(toast)
+    if (toast) dismissGoferToast(toast)
     toast = null
   }
 
@@ -30348,8 +30239,7 @@ function saveCalendarMove(action, fields, undo, back) {
         showGoferToast({title: goferT("js.calendar.move.undone"), description: description, variant: "success", icon: "success", duration: 3500})
       } else {
         var toast = showGoferToast({title: goferT("js.calendar.move.moved"), description: description, variant: "success", icon: "success", duration: 10000, secondaryActionLabel: goferT("js.calendar.undo"), onSecondaryAction: function () {
-          var card = toast && toast.querySelector(".gofer-toast-card")
-          var at = card ? card.getBoundingClientRect() : null
+          var at = toast ? toast.getBoundingClientRect() : null
           if (toast) dismissGoferToast(toast)
           undoCalendarMove(back, at)
         }})

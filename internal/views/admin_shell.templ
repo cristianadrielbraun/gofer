@@ -4,7 +4,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components"
 	"github.com/cristianadrielbraun/gofer/components/drawer"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/legacy/toast"
+	"github.com/cristianadrielbraun/gofer/components/toast"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
@@ -52,7 +52,6 @@ templ adminDocument(uiSettings map[string]string, title string, style string, se
 			<link rel="icon" type="image/svg+xml" href={ assetver.URL("/assets/logo.svg") }/>
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			@I18nScripts()
-			@SettingsComponentScripts()
 			// Questions before a change (data-confirm, goferConfirm) and the
 			// app's small shared behaviors.
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
@@ -69,6 +68,7 @@ templ adminDocument(uiSettings map[string]string, title string, style string, se
 			</div>
 			@AppQuestionDialogs()
 			@drawer.PhoneSheet()
+			@toast.Toaster()
 			@scripts
 		</body>
 	</html>

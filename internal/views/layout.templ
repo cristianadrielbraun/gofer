@@ -9,10 +9,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/themecolors"
 	"github.com/cristianadrielbraun/gofer/internal/textweight"
 
-	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
-	"github.com/cristianadrielbraun/gofer/components/legacy/toast"
 )
 
 templ AppIcon() {
@@ -35,9 +33,6 @@ templ Layout(accounts []models.Account, activeFolder string, emails []models.Ema
 			@SavedPanelSizeStyle()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			@ThemeColorsStyle(uiSettings)
-			@copybutton.Script()
-			@toast.Script()
-			@SettingsComponentScripts()
 			@AppSidebarResponsiveStyle()
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
 			@components.Scripts()
@@ -139,7 +134,6 @@ templ SettingsLayout(accounts []models.Account, syncSettings models.SyncSettings
 			@SavedPanelSizeStyle()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			@ThemeColorsStyle(uiSettings)
-			@SettingsComponentScripts()
 			@AppSidebarResponsiveStyle()
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
 			@components.Scripts()
@@ -163,11 +157,6 @@ templ SettingsLayout(accounts []models.Account, syncSettings models.SyncSettings
 			@AppDialogs()
 		</body>
 	</html>
-}
-
-templ SettingsComponentScripts() {
-	@copybutton.Script()
-	@toast.Script()
 }
 
 templ SettingsRuntime(accounts []models.Account) {
@@ -250,9 +239,6 @@ templ ContactsLayout(accounts []models.Account, contacts []models.Contact, selec
 			@SavedPanelSizeStyle()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			@ThemeColorsStyle(uiSettings)
-			@copybutton.Script()
-			@toast.Script()
-			@SettingsComponentScripts()
 			@AppSidebarResponsiveStyle()
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
 			@components.Scripts()
