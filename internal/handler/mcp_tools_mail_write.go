@@ -83,7 +83,7 @@ type mcpComposeIn struct {
 
 type mcpSendIn struct {
 	mcpComposeIn
-	SendAt string `json:"send_at,omitempty" jsonschema:"send later, at this RFC 3339 time, instead of now"`
+	SendAt string `json:"send_at,omitempty" jsonschema:"send later, at this RFC 3339 time, instead of now; Gofer schedules on five-minute steps, so the minutes are a multiple of 5 and the seconds 0"`
 }
 
 type mcpReplyIn struct {
@@ -744,11 +744,7 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 		if err != nil {
 			return out, errors.New("send_at is an RFC 3339 time, such as 2026-12-01T09:00:00+08:00")
 		}
-		at = at.UTC()
-		form.Set("schedule_timezone", "UTC")
-		form.Set("schedule_date", at.Format("2006-01-02"))
-		form.Set("schedule_hour", strconv.Itoa(at.Hour()))
-		form.Set("schedule_minute", strconv.Itoa(at.Minute()))
+		form.Set("schedule_at", at.UTC().Format(time.RFC3339))
 		handler, path = h.handleComposeSchedule, "/compose/schedule"
 	}
 	resp, err := h.mcpInvoke(ctx, handler, mcpRequest{Path: path, Form: form})

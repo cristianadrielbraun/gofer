@@ -262,3 +262,33 @@ func TestMCPSyncContactsAndCalendarsReportsFailures(t *testing.T) {
 		t.Fatalf("calendar sync that failed: %v %s", isErr, text)
 	}
 }
+
+// send_at is an instant: a user whose settings name a time zone gets the send
+// at that instant, not at the same wall-clock time in their zone.
+func TestMCPSendAtKeepsTheInstantInTheUsersZone(t *testing.T) {
+	h, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	if err := h.db.SetUISettings(t.Context(), "owner", map[string]string{"timezone": "Europe/Berlin"}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(2 * time.Hour).UTC().Truncate(5 * time.Minute)
+	out, isErr, text := call("send_message", map[string]any{"to": []string{"alex@example.net"}, "subject": "Lunch on Friday?", "body": "Shall we?", "send_at": at.Format(time.RFC3339)})
+	if isErr || out["status"] != "scheduled" {
+		t.Fatalf("send later: %+v %s", out, text)
+	}
+	var sendID string
+	if err := db.Read().QueryRowContext(t.Context(), `SELECT id FROM outgoing_sends WHERE draft_id = ?`, out["draft_id"]).Scan(&sendID); err != nil {
+		t.Fatalf("the scheduled send of draft %v: %v", out["draft_id"], err)
+	}
+	send, err := db.GetOutgoingSend(t.Context(), sendID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !send.SendAfter.Equal(at) {
+		t.Fatalf("scheduled for %s, asked for %s", send.SendAfter.UTC(), at)
+	}
+	// The schedule runs on five-minute steps.
+	offStep := at.Add(3 * time.Minute).Format(time.RFC3339)
+	if _, isErr, text := call("send_message", map[string]any{"to": []string{"alex@example.net"}, "subject": "Lunch on Friday?", "body": "Shall we?", "send_at": offStep}); !isErr || !strings.Contains(text, "valid schedule time") {
+		t.Fatalf("send at %s: %v %s", offStep, isErr, text)
+	}
+}
