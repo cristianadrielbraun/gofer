@@ -23,7 +23,10 @@ templ CalendarTeamsOption(data CalendarTeamsData) {
 	// field so turning it off submits false. Teams cannot be turned off.
 	{{ removable := data.State == "existing" && data.Provider == "gmail" }}
 	{{ replaceable := data.State == "existing" && data.Provider == "outlook" && data.Replaceable }}
-	if data.State == "existing" || data.State == "other-online" {
+	// A switch that can't be used carries no field name: the form must not
+	// look as if it offered a meeting, and scripts find the meeting switch
+	// by its name.
+	if data.State == "existing" || data.State == "other-online" || !available {
 		{{ name = "" }}
 	}
 	@calendarDialogRow(icon.Video(icon.Props{Class: "size-4"}), "pt-0.5") {
