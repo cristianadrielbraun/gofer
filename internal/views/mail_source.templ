@@ -28,16 +28,16 @@ templ MailSourceDialog(emailID string, report message.SourceReport, source strin
 						{ i18n.T(ctx, "mail.source.description") }
 					}
 				}
-				@tabs.Tabs(tabs.Props{Class: "min-h-0 flex-1"}) {
+				@tabs.Tabs(tabs.Props{DefaultValue: "overview", Class: "min-h-0 flex-1"}) {
 					@tabs.List(tabs.ListProps{Class: "self-start"}) {
-						@tabs.Trigger(tabs.TriggerProps{Value: "overview", IsActive: true}) {
+						@tabs.Trigger(tabs.TriggerProps{Value: "overview"}) {
 							{ i18n.T(ctx, "mail.source.overview") }
 						}
 						@tabs.Trigger(tabs.TriggerProps{Value: "headers"}) {
 							{ i18n.T(ctx, "mail.source.headers", "count", len(report.Headers)) }
 						}
 					}
-					@tabs.Content(tabs.ContentProps{Value: "overview", IsActive: true, Class: "flex min-h-0 flex-col gap-4 overflow-y-auto pr-1"}) {
+					@tabs.Content(tabs.ContentProps{Value: "overview", Class: "flex min-h-0 flex-col gap-4 overflow-y-auto pr-1"}) {
 						@mailSourceSummary(report)
 						<section class="flex min-h-[24rem] flex-1 flex-col gap-2">
 							<h3 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.source.source") }</h3>
@@ -71,10 +71,8 @@ templ MailSourceDialog(emailID string, report message.SourceReport, source strin
 						@icon.ExternalLink(icon.Props{Class: "size-3.5"})
 						{ i18n.T(ctx, "mail.source.raw") }
 					}
-					@dialog.Close() {
-						@button.Button(button.Props{Class: "h-8 px-3 text-xs"}) {
-							{ i18n.T(ctx, "common.close") }
-						}
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Class: "h-8 px-3 text-xs"}) {
+						{ i18n.T(ctx, "common.close") }
 					}
 				}
 			</div>

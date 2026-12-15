@@ -16,6 +16,10 @@ function node(attributes = {}) {
     getAttribute(name) { return attributes[name] ?? null },
     setAttribute(name, value) { attributes[name] = value },
     removeAttribute(name) { delete attributes[name] },
+    // None of these fields sits in a select or combobox.
+    closest() { return null },
+    matches() { return false },
+    dispatchEvent() {},
     classList: {
       toggle(name, active) { if (active) classes.add(name); else classes.delete(name) },
       contains(name) { return classes.has(name) },
@@ -44,6 +48,13 @@ const inputNames = ['participant', 'account_id', 'after_date', 'before_date', 'f
   'recipient_type', 'recipient_domain', 'subject', 'body', 'attachment', 'attachment_type',
   'attachment_extension', 'min_size_mb', 'max_size_mb', 'tag']
 const inputs = Object.fromEntries(inputNames.map(name => [name, node()]))
+// The date filters are calendars' fields (components/calendar): an input
+// event on one has its calendar show the date it is given.
+const calendarInputs = []
+for (const name of ['after_date', 'before_date']) {
+  inputs[name].matches = selector => selector === '[data-templ-calendar-input]'
+  inputs[name].dispatchEvent = event => calendarInputs.push([name, event.type, inputs[name].value])
+}
 const form = {
   closest(selector) { return selector === '[data-mail-advanced-filter-form]' ? form : null },
   querySelector(selector) {
@@ -79,9 +90,10 @@ const window = {
   addEventListener() {},
   setTimeout(callback) { timers.set(++timerID, callback); return timerID },
   clearTimeout(id) { timers.delete(id) },
-  tui: {popover: {close(id) { closed.push(id) }}},
+  templ: {popover: {close(id) { closed.push(id) }, isOpen() { return false }}},
 }
 const context = vm.createContext({document, window, URLSearchParams, virtualMailList: null,
+  Event: class { constructor(type) { this.type = type } },
   setTimeout: window.setTimeout, clearTimeout: window.clearTimeout})
 loadI18n(context)
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/virtual-scroll.js'), 'utf8'), context)
@@ -172,6 +184,9 @@ assert.equal(inputs.subject.value, '')
 const cleared = submit().query
 for (const [, , , param] of cases) assert.equal(cleared.has(param), false, 'Clear all resets every status')
 
+calendarInputs.length = 0
+window.syncMailFilterControls({afterDate: '2026-11-02'})
+assert.deepEqual(calendarInputs, [['after_date', 'input', '2026-11-02'], ['before_date', 'input', '']], 'The date filters\' calendars show the dates they are given')
 window.syncMailFilterControls({unread: true, attachments: true, hasTags: true, noThreads: true})
 fire('click', button('data-mail-filter-button'))
 count(4)

@@ -1,0 +1,12 @@
+package components
+
+import "github.com/cristianadrielbraun/gofer/internal/assetver"
+
+// Scripts renders the one script tag that loads the component JS bundle.
+// Render it once in the layout <head>. The URL comes from scripts_bundle.go.
+//
+// Gofer's copy links the bundle through assetver like every other script, so
+// browsers keep it for a year instead of checking it on each page load.
+templ Scripts() {
+	<script defer nonce={ templ.GetNonce(ctx) } src={ assetver.URL(bundleSrc) }></script>
+}

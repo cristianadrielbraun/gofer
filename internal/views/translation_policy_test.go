@@ -54,11 +54,13 @@ func TestTranslationSettingsSayWhenTranslatingIsNotAllowed(t *testing.T) {
 	if !strings.Contains(html, `data-policy-note data-translation-not-allowed`) || !strings.Contains(html, "Your administrator doesn&#39;t allow translating messages.") {
 		t.Fatalf("no note: %q", html)
 	}
-	toggle := regexp.MustCompile(`<input[^>]*id="translation-button-enabled"[^>]*>`).FindString(html)
+	// The drawn switch and its hidden input: the label is on the one, the
+	// state on the other.
+	toggle := regexp.MustCompile(`<span[^>]*data-slot="switch"[^>]*>(?:[^<]|<[^i])*?<input[^>]*id="translation-button-enabled"[^>]*>`).FindString(html)
 	if toggle == "" || strings.Contains(toggle, " checked") || !strings.Contains(toggle, " disabled") || !strings.Contains(toggle, `aria-describedby="translation-not-allowed"`) {
 		t.Fatalf("the switch = %q", toggle)
 	}
-	if strings.Count(html, `name="translation_provider"`) != 1 || !regexp.MustCompile(`<button[^>]*disabled[^>]*>[^<]*<input[^>]*name="translation_provider"`).MatchString(html) {
+	if strings.Count(html, `name="translation_provider"`) != 1 || !regexp.MustCompile(`<button[^>]*data-slot="select-trigger"[^>]* disabled[^>]*>(?:[^<]|<[^i]|<i[^n])*<input[^>]*name="translation_provider"[^>]* disabled`).MatchString(html) {
 		t.Fatalf("the service choice isn't turned off: %q", html)
 	}
 

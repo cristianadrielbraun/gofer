@@ -44,7 +44,7 @@ const requests = [], toasts = [], closes = []
 const context = vm.createContext({
   URLSearchParams, Date, Intl,
   FormData: class { constructor() { this.entries = Object.values(inputs).filter(enabled).map(input => [input.name, input.value]) } [Symbol.iterator]() { return this.entries[Symbol.iterator]() } },
-  window: {tui: {dialog: {close(id) { closes.push(id) }}}},
+  window: {templ: {dialog: {close(id) { closes.push(id) }}}},
   fetch(url, options) { return new Promise((resolve, reject) => requests.push({url, options, resolve, reject})) },
   adjustCalendarCreateAllDayRange() {}, setCalendarCreateError(_form, value) { message = value },
   showGoferToast(value) { toasts.push(value) }, scheduleCalendarCacheRefresh() { refreshes++ },

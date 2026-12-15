@@ -137,13 +137,13 @@ templ MailExportForm(data MailExportFormData) {
 			} else {
 				<div class="space-y-2">
 					<label class="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-						@checkbox.Checkbox(checkbox.Props{Group: "mail-export-folders", GroupParent: true, Checked: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "transfer.all_folders")}})
+						@checkbox.Checkbox(checkbox.Props{Group: "mail-export-folders", GroupParent: true, DefaultChecked: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "transfer.all_folders")}})
 						{ i18n.T(ctx, "mail.move.folders") }
 					</label>
 					<div class="max-h-72 space-y-1 overflow-y-auto rounded-md border border-border/60 bg-background p-2">
 						for _, folder := range data.Folders {
 							<label class="flex items-center gap-2.5 rounded px-1.5 py-1 text-sm text-foreground hover:bg-accent/50" data-mail-export-folder={ folder.Path }>
-								@checkbox.Checkbox(checkbox.Props{Name: "folder", Value: folder.ID, Group: "mail-export-folders", Checked: mailExportFolderChecked(folder)})
+								@checkbox.Checkbox(checkbox.Props{Name: "folder", Value: folder.ID, Group: "mail-export-folders", DefaultChecked: mailExportFolderChecked(folder)})
 								<span class="min-w-0 flex-1 truncate">{ folder.Path }</span>
 								<span class="shrink-0 text-xs tabular-nums text-muted-foreground">{ mailExportCount(ctx, folder.Messages) }</span>
 							</label>
@@ -152,7 +152,7 @@ templ MailExportForm(data MailExportFormData) {
 					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "transfer.export.spam_trash") }</p>
 				</div>
 				<label class="flex items-start gap-2.5 text-sm text-foreground">
-					@checkbox.Checkbox(checkbox.Props{ID: "mail-export-saved-only", Name: "saved_only", Value: "1", Checked: data.Account.Pending, Disabled: data.Account.Pending})
+					@checkbox.Checkbox(checkbox.Props{ID: "mail-export-saved-only", Name: "saved_only", Value: "1", DefaultChecked: data.Account.Pending, Disabled: data.Account.Pending})
 					<span>
 						<span class="font-medium">{ i18n.T(ctx, "transfer.export.saved_only") }</span>
 						<span class="block text-xs text-muted-foreground mt-0.5">{ i18n.T(ctx, "transfer.export.saved_only_detail") }</span>

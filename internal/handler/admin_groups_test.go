@@ -104,7 +104,7 @@ func TestGroupPagesCreateFillAndDeleteAGroup(t *testing.T) {
 	confirm := getSecuritySettingsPath(t, stack, views.AdminGroupPath(groupID, "delete"), sessionCookie)
 	body = confirm.Body.String()
 	deleteAction := views.AdminGroupPath(groupID, "delete")
-	if !strings.Contains(body, "1 person will be taken out of it.") || !strings.Contains(body, `data-tui-dialog-open="true"`) ||
+	if !strings.Contains(body, "1 person will be taken out of it.") || !strings.Contains(body, `data-templ-default-open`) ||
 		!strings.Contains(body, `data-admin-dialog-return="`+views.AdminGroupPath(groupID, views.AdminGroupTabSettings)+`"`) {
 		t.Fatalf("delete confirmation = %q", body)
 	}

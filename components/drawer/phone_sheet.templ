@@ -1,0 +1,16 @@
+package drawer
+
+// PhoneSheetID is the id of the drawer PhoneSheet renders.
+const PhoneSheetID = "phone-sheet"
+
+// PhoneSheet is Gofer's one drawer for phones, rendered once per page. At
+// phone width a popover, menu or select whose popup has the mobile-sheet
+// class opens in it instead of next to its trigger: phone_sheet.js moves the
+// popup into the sheet and back once the sheet has closed.
+templ PhoneSheet() {
+	@Drawer(Props{ID: PhoneSheetID, ShowSwipeHandle: true}) {
+		@Content() {
+			<div data-phone-sheet-body class="min-h-0 flex-1 overflow-y-auto overscroll-contain"></div>
+		}
+	}
+}

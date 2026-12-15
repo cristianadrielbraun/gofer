@@ -28,7 +28,7 @@ import (
 // widest folder needs, between 28rem and 42rem for deeply nested ones, and
 // at most 80% of the window's height. A search keeps the width it had
 // (folder-picker.js), so the dialog doesn't jump while typing.
-const folderPickerContentClass = "sm:w-fit sm:min-w-[28rem] sm:max-w-2xl max-h-[80dvh] [&>[data-tui-dialog-panel]]:flex [&>[data-tui-dialog-panel]]:max-h-[80dvh] [&>[data-tui-dialog-panel]]:min-h-0 [&>[data-tui-dialog-panel]]:flex-col [&>[data-tui-dialog-panel]]:gap-0 [&>[data-tui-dialog-panel]]:p-0"
+const folderPickerContentClass = "sm:w-fit sm:min-w-[28rem] sm:max-w-2xl max-h-[80dvh] [&>[data-slot=dialog-panel]]:flex [&>[data-slot=dialog-panel]]:max-h-[80dvh] [&>[data-slot=dialog-panel]]:min-h-0 [&>[data-slot=dialog-panel]]:flex-col [&>[data-slot=dialog-panel]]:gap-0 [&>[data-slot=dialog-panel]]:p-0"
 
 // folderPickerDescriptionClass lets a dialog's description wrap to the
 // width the folders give it rather than widen the dialog itself.
@@ -97,17 +97,17 @@ templ folderPickerName(entry folderPickerEntry) {
 		@FolderAppearanceIcon(entry.Folder)
 	</span>
 	@tooltip.Tooltip() {
-		@tooltip.Trigger(tooltip.TriggerProps{WhenCut: true}) {
+		<span class="contents" { tooltip.TriggerWhenCut(ctx)... }>
 			<span class="min-w-0 flex-1 text-sm">
 				<span class="block truncate">{ i18n.FolderName(ctx, entry.Folder.Role, entry.Folder.Name) }</span>
 				if entry.Parent != "" {
 					<span class="block truncate text-[11px] text-muted-foreground">{ entry.Parent }</span>
 				}
 			</span>
-		}
+		</span>
 		// It can't be clicked: in the search picker that would tick the
 		// row's checkbox.
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
 			{ entry.Path }
 		}
 	}
@@ -270,10 +270,8 @@ templ folderFieldView(f folderField) {
 					}
 				}
 				@dialog.Footer(dialog.FooterProps{Class: "shrink-0 px-6 py-4"}) {
-					@dialog.Close() {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 				}
 			}
@@ -315,7 +313,7 @@ templ folderFieldChoice(value string, selected, disabled, roomForButton bool, de
 // all of it fits).
 templ folderFieldShown(chosen folderFieldChosen) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger(tooltip.TriggerProps{WhenCut: true}) {
+		<span class="contents" { tooltip.TriggerWhenCut(ctx)... }>
 			<span class="flex min-w-0 flex-1 items-center gap-2">
 				<span class="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
 					@chosen.Icon
@@ -331,8 +329,8 @@ templ folderFieldShown(chosen folderFieldChosen) {
 					<span class="min-w-0 max-w-[45%] truncate text-muted-foreground">{ chosen.Note }</span>
 				}
 			</span>
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
 			{ chosen.Full() }
 		}
 	}

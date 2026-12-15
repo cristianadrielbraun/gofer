@@ -1,0 +1,21 @@
+{
+  "$schema": "https://shadcn-templ.com/schema/components.json",
+  "style": "base-vega",
+  "tailwind": {
+    "css": "assets/css/shadcn-templ.css",
+    "baseColor": "neutral",
+    "cssVariables": true
+  },
+  "scripts": {
+    "dir": "assets/js",
+    "path": "/assets/js"
+  },
+  "rtl": false,
+  "iconLibrary": "lucide",
+  "menuColor": "default",
+  "menuAccent": "subtle",
+  "aliases": {
+    "components": "github.com/cristianadrielbraun/gofer/components",
+    "utils": "github.com/cristianadrielbraun/gofer/utils"
+  }
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/textarea"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/utils"
 )
 
 // AdminGroupsPath lists the groups of people.
@@ -252,17 +253,15 @@ templ AdminGroupsPage(data AdminGroupsData, verification ...AdminSecurityVerific
 
 templ adminGroupsHeaderActions() {
 	if AdminCan(ctx, authz.GroupsManage) {
-		@dialog.Trigger(dialog.TriggerProps{For: adminGroupCreateDialogID}) {
-			@button.Button(button.Props{Attributes: templ.Attributes{"data-admin-group-create": ""}}) {
-				@icon.Plus(icon.Props{Class: "size-4"})
-				{ i18n.T(ctx, "admin.groups.create") }
-			}
+		@button.Button(button.Props{Attributes: utils.MergeAttributes(dialog.TriggerFor(adminGroupCreateDialogID), templ.Attributes{"data-admin-group-create": ""})}) {
+			@icon.Plus(icon.Props{Class: "size-4"})
+			{ i18n.T(ctx, "admin.groups.create") }
 		}
 	}
 }
 
 templ adminGroupCreateDialog(data AdminGroupsData) {
-	@dialog.Dialog(dialog.Props{ID: adminGroupCreateDialogID, Open: data.CreateOpen && !data.Verifying}) {
+	@dialog.Dialog(dialog.Props{ID: adminGroupCreateDialogID, DefaultOpen: data.CreateOpen && !data.Verifying}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg"}) {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -276,10 +275,8 @@ templ adminGroupCreateDialog(data AdminGroupsData) {
 				<input type="hidden" name="_csrf" value={ data.CSRFToken }/>
 				@adminGroupFields("admin-group-create", data.Form)
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: adminGroupCreateDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(adminGroupCreateDialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit}) {
 						{ i18n.T(ctx, "admin.groups.create_submit") }
@@ -464,7 +461,7 @@ templ adminGroupMembersActions(data AdminGroupPageData) {
 // adminGroupAddDialog finds people by username and adds the ones chosen.
 // The search reloads the dialog's list in place.
 templ adminGroupAddDialog(data AdminGroupPageData) {
-	@dialog.Dialog(dialog.Props{ID: adminGroupAddDialogID, Open: data.AddOpen && !data.Verifying}) {
+	@dialog.Dialog(dialog.Props{ID: adminGroupAddDialogID, DefaultOpen: data.AddOpen && !data.Verifying}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg max-h-[calc(100vh-2rem)]"}) {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -525,10 +522,8 @@ templ adminGroupAddDialog(data AdminGroupPageData) {
 					}
 				</div>
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: adminGroupAddDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(adminGroupAddDialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit}) {
 						{ i18n.T(ctx, "admin.group.add_submit") }
@@ -601,7 +596,7 @@ templ adminGroupWhen(at time.Time, by string) {
 // adminGroupDeleteDialog says who deleting the group takes out of it
 // before it does.
 templ adminGroupDeleteDialog(data AdminGroupPageData) {
-	@dialog.Dialog(dialog.Props{ID: adminGroupDeleteDialogID, Open: data.DeleteOpen && !data.Verifying}) {
+	@dialog.Dialog(dialog.Props{ID: adminGroupDeleteDialogID, DefaultOpen: data.DeleteOpen && !data.Verifying}) {
 		@dialog.Content() {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -634,10 +629,8 @@ templ adminGroupDeleteDialog(data AdminGroupPageData) {
 				<input type="hidden" name="_csrf" value={ data.CSRF.Delete }/>
 				<input type="hidden" name="version" value={ strconv.FormatInt(data.Version, 10) }/>
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: adminGroupDeleteDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(adminGroupDeleteDialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
 						{ i18n.T(ctx, "admin.group.delete_submit") }

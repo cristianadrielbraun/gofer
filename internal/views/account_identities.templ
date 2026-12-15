@@ -11,8 +11,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/radio"
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
 )
 
@@ -311,10 +311,10 @@ templ accountIdentityDefaultButton(data models.AccountIdentitiesData, id string,
 // accountIdentityTooltip names an icon button of the identities dialog.
 templ accountIdentityTooltip(label string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			{ children... }
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true}) {
 			{ label }
 		}
 	}
@@ -403,26 +403,39 @@ templ accountIdentityForm(data models.AccountIdentitiesData) {
 		<div class="grid gap-3 sm:grid-cols-2">
 			<div>
 				<label class="mb-1.5 block text-xs font-medium text-muted-foreground" for="account-identity-name">{ i18n.T(ctx, "contacts.field.name") }</label>
-				@input.Input(input.Props{ID: "account-identity-name", Name: "name", Type: input.TypeText, Value: editing.Name, Placeholder: data.Account.FromName(), Readonly: fromProvider})
+				@input.Input(input.Props{ID: "account-identity-name", Name: "name", Type: input.TypeText, Value: editing.Name, Placeholder: data.Account.FromName(), ReadOnly: fromProvider})
 			</div>
 			<div>
 				<label class="mb-1.5 block text-xs font-medium text-muted-foreground" for="account-identity-email">{ i18n.T(ctx, "identities.email") }</label>
-				@input.Input(input.Props{ID: "account-identity-email", Name: "email", Type: input.TypeEmail, Value: editing.Email, Placeholder: "sales@example.com", Required: true, Readonly: fromProvider})
+				@input.Input(input.Props{ID: "account-identity-email", Name: "email", Type: input.TypeEmail, Value: editing.Email, Placeholder: "sales@example.com", Required: true, ReadOnly: fromProvider})
 			</div>
 			<div>
 				<label class="mb-1.5 block text-xs font-medium text-muted-foreground" for="account-identity-reply-to">{ i18n.T(ctx, "identities.reply_to") } <span class="font-normal">{ i18n.T(ctx, "identities.optional") }</span></label>
-				@input.Input(input.Props{ID: "account-identity-reply-to", Name: "reply_to", Type: input.TypeText, Value: editing.ReplyTo, Placeholder: i18n.T(ctx, "identities.reply_to_placeholder"), Readonly: fromProvider})
+				@input.Input(input.Props{ID: "account-identity-reply-to", Name: "reply_to", Type: input.TypeText, Value: editing.ReplyTo, Placeholder: i18n.T(ctx, "identities.reply_to_placeholder"), ReadOnly: fromProvider})
 			</div>
 			<div>
-				<label class="mb-1.5 block text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "identities.signature") }</label>
-				@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-					@selectbox.Trigger(selectbox.TriggerProps{Name: "signature_id", Class: "bg-background", DisableClear: true}) {
-						@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "identities.use_account_signature")})
+				<label class="mb-1.5 block text-xs font-medium text-muted-foreground" for="account-identity-signature">{ i18n.T(ctx, "identities.signature") }</label>
+				// The account's signature has no value, and shows like the others.
+				{{ signature := i18n.T(ctx, "identities.use_account_signature") }}
+				for _, sig := range data.Signatures {
+					if sig.ID == editing.SignatureID {
+						{{ signature = sig.Name }}
 					}
-					@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-						@selectbox.Item(selectbox.ItemProps{Value: "", Selected: editing.SignatureID == ""}) { { i18n.T(ctx, "identities.use_account_signature") } }
+				}
+				@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "signature_id", DefaultValue: editing.SignatureID}) {
+					@selectcomp.Trigger(selectcomp.TriggerProps{ID: "account-identity-signature", Class: "bg-background"}) {
+						@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "identities.use_account_signature"), Class: "data-placeholder:text-inherit"}) {
+							{ signature }
+						}
+					}
+					@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+						@selectcomp.Item(selectcomp.ItemProps{Value: ""}) {
+							{ i18n.T(ctx, "identities.use_account_signature") }
+						}
 						for _, sig := range data.Signatures {
-							@selectbox.Item(selectbox.ItemProps{Value: sig.ID, Selected: sig.ID == editing.SignatureID}) { { sig.Name } }
+							@selectcomp.Item(selectcomp.ItemProps{Value: sig.ID}) {
+								{ sig.Name }
+							}
 						}
 					}
 				}
@@ -464,6 +477,15 @@ func identitySMTPPortValue(identity models.Identity) string {
 	return fmt.Sprint(identity.SMTPPort)
 }
 
+// identityTLSChoices are the ways an identity's own server can be reached.
+func identityTLSChoices(ctx context.Context) []selectChoice {
+	return []selectChoice{
+		{Value: "tls", Label: "TLS"},
+		{Value: "starttls", Label: "STARTTLS"},
+		{Value: "plaintext", Label: i18n.T(ctx, "identities.unencrypted")},
+	}
+}
+
 func identitySMTPTLSMode(identity models.Identity) string {
 	if identity.SMTPTLSMode == "" {
 		return "tls"
@@ -478,16 +500,16 @@ templ accountIdentitySendThrough(data models.AccountIdentitiesData) {
 	{{ own := identityUsesOwnSMTP(data) }}
 	<fieldset class="space-y-2" data-identity-send-through>
 		<legend class="mb-1.5 text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "identities.send_through") }</legend>
-		<div class="flex flex-wrap gap-x-5 gap-y-2">
+		@radiogroup.RadioGroup(radiogroup.Props{Class: "flex flex-wrap gap-x-5 gap-y-2"}) {
 			<label class={ "flex items-center gap-2 text-sm", templ.KV("opacity-50", !data.AccountSendsAnyAddress) }>
-				@radio.Radio(radio.Props{Name: "send_through", Value: "account", Checked: !own, Disabled: !data.AccountSendsAnyAddress, Attributes: templ.Attributes{"data-on-change": onAction("toggleIdentitySMTP", actionElement)}})
+				@radiogroup.Item(radiogroup.ItemProps{Name: "send_through", Value: "account", Checked: !own, Disabled: !data.AccountSendsAnyAddress, Attributes: templ.Attributes{"data-on-change": onAction("toggleIdentitySMTP", actionElement)}})
 				{ i18n.T(ctx, "identities.account_server") }
 			</label>
 			<label class="flex items-center gap-2 text-sm">
-				@radio.Radio(radio.Props{Name: "send_through", Value: "smtp", Checked: own, Attributes: templ.Attributes{"data-on-change": onAction("toggleIdentitySMTP", actionElement)}})
+				@radiogroup.Item(radiogroup.ItemProps{Name: "send_through", Value: "smtp", Checked: own, Attributes: templ.Attributes{"data-on-change": onAction("toggleIdentitySMTP", actionElement)}})
 				{ i18n.T(ctx, "identities.other_smtp") }
 			</label>
-		</div>
+		}
 		if !data.AccountSendsAnyAddress && data.Account.Provider == "jmap" {
 			<p class="text-xs text-muted-foreground" data-identity-send-through-jmap>{ i18n.T(ctx, "identities.jmap_send_through") }</p>
 		} else if !data.AccountSendsAnyAddress {
@@ -508,14 +530,20 @@ templ accountIdentitySendThrough(data models.AccountIdentitiesData) {
 					<span>{ i18n.T(ctx, "identities.encryption") }</span>
 					@UnencryptedTransportWarning("identity-smtp-unencrypted-warning", identitySMTPTLSMode(editing) == "plaintext")
 				</label>
-				@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-					@selectbox.Trigger(selectbox.TriggerProps{Name: "smtp_tls_mode", Class: "bg-background", DisableClear: true, Attributes: templ.Attributes{"data-on-change": onAction("toggleUnencryptedTransportWarning", actionElement)}}) {
-						@selectbox.Value(selectbox.ValueProps{Placeholder: "TLS"})
+				{{ tlsMode := identitySMTPTLSMode(editing) }}
+				{{ tlsChoices := identityTLSChoices(ctx) }}
+				@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "smtp_tls_mode", DefaultValue: tlsMode, InputAttributes: templ.Attributes{"data-on-change": onAction("toggleUnencryptedTransportWarning", actionElement)}}) {
+					@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "identities.encryption")}}) {
+						@selectcomp.Value() {
+							{ selectChoiceLabel(tlsChoices, tlsMode) }
+						}
 					}
-					@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-						@selectbox.Item(selectbox.ItemProps{Value: "tls", Selected: identitySMTPTLSMode(editing) == "tls"}) { TLS }
-						@selectbox.Item(selectbox.ItemProps{Value: "starttls", Selected: identitySMTPTLSMode(editing) == "starttls"}) { STARTTLS }
-						@selectbox.Item(selectbox.ItemProps{Value: "plaintext", Selected: identitySMTPTLSMode(editing) == "plaintext"}) { { i18n.T(ctx, "identities.unencrypted") } }
+					@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+						for _, choice := range tlsChoices {
+							@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
+								{ choice.Label }
+							}
+						}
 					}
 				}
 			</div>

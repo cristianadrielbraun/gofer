@@ -9,6 +9,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"slices"
 )
 
@@ -35,7 +36,7 @@ templ MCPSettingsPanel(data MCPSettingsData) {
 				<label for="mcp-endpoint" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.endpoint") }</label>
 				<div class="flex items-center gap-2">
 					<div class="min-w-0 flex-1">
-						@input.Input(input.Props{ID: "mcp-endpoint", Readonly: true, Value: data.Endpoint, Class: "font-mono text-xs"})
+						@input.Input(input.Props{ID: "mcp-endpoint", ReadOnly: true, Value: data.Endpoint, Class: "font-mono text-xs"})
 					</div>
 					@copybutton.CopyButton(copybutton.Props{TargetID: "mcp-endpoint", Attrs: templ.Attributes{"aria-label": i18n.T(ctx, "settings.mcp.copy_endpoint")}})
 				</div>
@@ -89,11 +90,9 @@ templ MCPSettingsPanel(data MCPSettingsData) {
 								{ i18n.T(ctx, "security.verify.title") }
 							}
 						} else {
-							@dialog.Trigger(dialog.TriggerProps{For: mcpCreateDialogID}) {
-								@button.Button(button.Props{Size: button.SizeSm, Attributes: templ.Attributes{"data-mcp-create-open": ""}}) {
-									@icon.KeyRound(icon.Props{Class: "size-4"})
-									{ i18n.T(ctx, "settings.mcp.create") }
-								}
+							@button.Button(button.Props{Size: button.SizeSm, Attributes: utils.MergeAttributes(dialog.TriggerFor(mcpCreateDialogID), templ.Attributes{"data-mcp-create-open": ""})}) {
+								@icon.KeyRound(icon.Props{Class: "size-4"})
+								{ i18n.T(ctx, "settings.mcp.create") }
 							}
 						}
 					</div>
@@ -169,7 +168,7 @@ templ mcpCreateDialog(data MCPSettingsData) {
 					<legend class="mb-2 block text-sm font-semibold text-foreground">{ i18n.T(ctx, "settings.mcp.scopes") }</legend>
 					for _, scope := range data.Scopes {
 						<label class="flex cursor-pointer items-start gap-2 text-sm">
-							@checkbox.Checkbox(checkbox.Props{Name: "scope", Value: scope, Checked: data.Form.Scope(scope), Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-scope": scope}})
+							@checkbox.Checkbox(checkbox.Props{Name: "scope", Value: scope, DefaultChecked: data.Form.Scope(scope), Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-scope": scope}})
 							<span class="min-w-0">
 								<span class="font-medium text-foreground">{ mcpScopeLabel(ctx, scope) }</span>
 								<span class="block text-xs text-muted-foreground">{ mcpScopeDescription(ctx, scope) }</span>
@@ -190,10 +189,8 @@ templ mcpCreateDialog(data MCPSettingsData) {
 // mcpRevokeButton opens the dialog that revokes a token or signs an app
 // out; ariaLabel names which one.
 templ mcpRevokeButton(dialogID, label, ariaLabel, marker string) {
-	@dialog.Trigger(dialog.TriggerProps{For: dialogID}) {
-		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{marker: "", "aria-label": ariaLabel}}) {
-			{ label }
-		}
+	@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: utils.MergeAttributes(dialog.TriggerFor(dialogID), templ.Attributes{marker: "", "aria-label": ariaLabel})}) {
+		{ label }
 	}
 }
 
@@ -218,7 +215,7 @@ templ mcpMailboxChooser(choices []MCPMailboxChoice, idPrefix string, chosen []st
 		<legend class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.mailboxes") }</legend>
 		<input type="hidden" name="mailbox_choice" value="1"/>
 		<label class="flex cursor-pointer items-start gap-2 text-sm">
-			@checkbox.Checkbox(checkbox.Props{Name: "mailbox_all", Value: "1", Checked: chosen == nil, Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-mailbox-all": ""}})
+			@checkbox.Checkbox(checkbox.Props{Name: "mailbox_all", Value: "1", DefaultChecked: chosen == nil, Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-mailbox-all": ""}})
 			<span class="min-w-0">
 				<span class="font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.mailboxes_all") }</span>
 				<span class="block text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.mailboxes_all_description") }</span>
@@ -227,7 +224,7 @@ templ mcpMailboxChooser(choices []MCPMailboxChoice, idPrefix string, chosen []st
 		<div class="ml-6 space-y-1.5 transition-opacity group-has-[[data-mcp-mailbox-all]:checked]/mailboxes:opacity-50" data-mcp-mailbox-list>
 			for i, choice := range choices {
 				<label class="flex cursor-pointer items-start gap-2 text-sm has-[:disabled]:cursor-not-allowed" for={ idPrefix + "-mailbox-" + fmt.Sprint(i) }>
-					@checkbox.Checkbox(checkbox.Props{ID: idPrefix + "-mailbox-" + fmt.Sprint(i), Name: "mailbox", Value: choice.Key, Checked: slices.Contains(chosen, choice.Key), Disabled: chosen == nil, Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-mailbox": choice.Key}})
+					@checkbox.Checkbox(checkbox.Props{ID: idPrefix + "-mailbox-" + fmt.Sprint(i), Name: "mailbox", Value: choice.Key, DefaultChecked: slices.Contains(chosen, choice.Key), Disabled: chosen == nil, Class: "mt-0.5", Attributes: templ.Attributes{"data-mcp-mailbox": choice.Key}})
 					<span class="min-w-0">
 						<span class="text-foreground">{ choice.Label }</span>
 						<span class="block text-xs text-muted-foreground">

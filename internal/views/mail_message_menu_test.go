@@ -28,7 +28,7 @@ func TestReaderToolbarHasNoMessageMenu(t *testing.T) {
 			t.Fatalf("MailViewHeader.Render() error = %v", err)
 		}
 		got := out.String()
-		for _, unwanted := range []string{"lucide-ellipsis-vertical", "data-tui-dropdown", "printEmail", "continueEditingDraft", ">Reply<", ">Forward<"} {
+		for _, unwanted := range []string{"lucide-ellipsis-vertical", `data-slot="dropdown-menu-content"`, "printEmail", "continueEditingDraft", ">Reply<", ">Forward<"} {
 			if strings.Contains(got, unwanted) {
 				t.Fatalf("toolbar of %s still has %q: %s", tc.email.ID, unwanted, got)
 			}
@@ -97,6 +97,96 @@ func TestEachThreadMessageHasItsOwnMenu(t *testing.T) {
 	if strings.Count(out.String(), "data-mail-message-menu") != 2 {
 		t.Fatalf("want one menu per message: %s", out.String())
 	}
+}
+
+// A long conversation repeats each message's menu and its three action
+// tooltips. Their content waits in a template next to its trigger, so the
+// page doesn't set up hundreds of menus and tooltips while it opens; only the
+// triggers are in the page.
+func TestThreadMessageMenusAndTooltipsWaitInTemplates(t *testing.T) {
+	email := &models.Email{ID: "902", FolderID: "acc-inbox", Subject: "Lunch on Friday?", ThreadCount: 2}
+	thread := []models.ThreadItem{
+		{ID: "901", FolderID: "acc-sent", Subject: "Lunch on Friday?", From: models.Contact{Name: "Alex Rivera", Email: "alex@example.com"}},
+		{ID: "902", FolderID: "acc-inbox", Subject: "Re: Lunch on Friday?", From: models.Contact{Name: "Sam Lee", Email: "sam@example.com"}},
+	}
+	var out bytes.Buffer
+	if err := MailViewThreadContent(email, thread).Render(context.Background(), &out); err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	doc, err := html.Parse(strings.NewReader(out.String()))
+	if err != nil {
+		t.Fatalf("html.Parse() error = %v", err)
+	}
+	attr := func(n *html.Node, key string) (string, bool) {
+		for _, a := range n.Attr {
+			if a.Key == key {
+				return a.Val, true
+			}
+		}
+		return "", false
+	}
+	// waiting says whether n sits in a lazy template inside a lazy scope.
+	waiting := func(n *html.Node) bool {
+		for p := n.Parent; p != nil; p = p.Parent {
+			if _, lazy := attr(p, "data-lazy-content"); lazy && p.Data == "template" {
+				for q := p.Parent; q != nil; q = q.Parent {
+					if _, scope := attr(q, "data-lazy-scope"); scope {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	inActions := func(n *html.Node) bool {
+		for p := n.Parent; p != nil; p = p.Parent {
+			if class, _ := attr(p, "class"); strings.Contains(class, "mail-view-message-actions") {
+				return true
+			}
+		}
+		return false
+	}
+	menus, tooltips := 0, 0
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			slot, _ := attr(n, "data-slot")
+			if slot == "dropdown-menu-content" && strings.Contains(nodeText(n), "Move") {
+				menus++
+				if !waiting(n) {
+					t.Errorf("a message's menu is in the page before it's reached")
+				}
+			}
+			if slot == "tooltip-content" && inActions(n) {
+				tooltips++
+				if !waiting(n) {
+					t.Errorf("a message action's tooltip is in the page before it's reached: %s", nodeText(n))
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	if menus != 2 || tooltips != 6 {
+		t.Fatalf("got %d menus and %d action tooltips, want 2 and 6", menus, tooltips)
+	}
+}
+
+func nodeText(n *html.Node) string {
+	var b strings.Builder
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.TextNode {
+			b.WriteString(n.Data)
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(n)
+	return b.String()
 }
 
 // To, Cc and Bcc each get a row that shows the first recipient, name and

@@ -90,7 +90,7 @@ const context = vm.createContext({
       return {'[data-calendar-color-dot]': [dot], '[data-calendar-source-color]': [item], '[data-calendar-source-id]': [card, dayDot, other]}[selector] || []
     },
   },
-  window: {tui: {popover: {open(id, anchor) { popovers.push(['open', id, anchor]) }, close(id) { popovers.push(['close', id]) }}}},
+  window: {templ: {popover: {open(id, anchor) { popovers.push(['open', id, anchor]) }, close(id) { popovers.push(['close', id]) }}}},
   setTimeout(callback) { timers.push(callback); return timers.length },
   fetch(url, options) { requests.push({url, options}); return Promise.resolve(answer()) },
   scheduleCalendarCacheRefresh() { refreshes++ },

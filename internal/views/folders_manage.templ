@@ -9,7 +9,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
-	"github.com/cristianadrielbraun/gofer/components/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 )
 
@@ -129,7 +129,7 @@ templ tagOrderList(account models.Account, labels []models.Label) {
 							@icon.Pencil(icon.Props{Class: "size-3.5"})
 							{ i18n.T(ctx, "mail.folder_menu.rename_label") }
 						}
-						@dropdown.Separator()
+						@dropdownmenu.Separator()
 						@folderActionsItem("delete-label", account.ID, label.ID, label.Name, true, nil) {
 							@icon.Trash2(icon.Props{Class: "size-3.5"})
 							{ i18n.T(ctx, "mail.folder_menu.delete_label") }
@@ -286,7 +286,7 @@ templ foldersPanelRow(account models.Account, folder models.Folder, depth int, i
 					}
 				}
 				if actions.Rename {
-					@dropdown.Separator()
+					@dropdownmenu.Separator()
 				}
 				if actions.Restore {
 					@folderActionsItem("restore-folder", accountID, folder.ID, folder.Name, false, nil) {
@@ -307,7 +307,7 @@ templ foldersPanelRow(account models.Account, folder models.Folder, depth int, i
 					}
 				}
 				if actions.Delete {
-					@dropdown.Separator()
+					@dropdownmenu.Separator()
 					@folderActionsItem("delete-folder", accountID, folder.ID, folder.Name, true, nil) {
 						@icon.FolderX(icon.Props{Class: "size-3.5"})
 						{ i18n.T(ctx, "mail.folder_menu.delete_folder") }
@@ -358,28 +358,27 @@ templ folderVisibilityItem(kind, accountID, id, name string, hidden bool, attrs 
 // hover is a shade over the row's own hover color, so it shows on a row
 // under the pointer, and stays while its menu is open.
 templ folderActionsMenu(id, name string) {
-	@dropdown.Dropdown(dropdown.Props{ID: "folder-actions-menu-" + id}) {
-		@dropdown.Trigger() {
-			<button
-				type="button"
-				class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground in-data-[tui-popover-open=true]:bg-foreground/10 in-data-[tui-popover-open=true]:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+	<div class="contents">
+		@dropdownmenu.DropdownMenu(dropdownmenu.Props{ID: "folder-actions-menu-" + id}) {
+			<button { dropdownmenu.Trigger(ctx)... }
+				class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground data-popup-open:bg-foreground/10 data-popup-open:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				title={ i18n.T(ctx, "settings.folders.more_actions", "name", name) }
 				aria-label={ i18n.T(ctx, "settings.folders.more_actions", "name", name) }
 				data-folder-actions-trigger
 			>
 				@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 			</button>
+			@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet " + fitMenuWidth + " normal-case tracking-normal"}) {
+				{ children... }
+			}
 		}
-		@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "mobile-sheet " + fitMenuWidth + " normal-case tracking-normal"}) {
-			{ children... }
-		}
-	}
+	</div>
 }
 
 // folderActionsItem runs one of the sidebar's folder actions on a folder or
 // label (manageFolderAction, app.js), named with the sidebar menu's words.
 templ folderActionsItem(action, accountID, id, name string, destructive bool, attrs templ.Attributes) {
-	@dropdown.Item(dropdown.ItemProps{
+	@dropdownmenu.Item(dropdownmenu.ItemProps{
 		Class:      folderActionsItemClass(destructive),
 		Attributes: folderActionsItemAttributes(action, accountID, id, name, attrs),
 	}) {

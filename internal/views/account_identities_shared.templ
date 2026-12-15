@@ -56,12 +56,12 @@ templ accountIdentitySharedStatus(data models.AccountIdentitiesData, identity mo
 templ sharedSenderReply(reply string) {
 	if reply != "" {
 		@collapsible.Collapsible() {
-			@collapsible.Trigger(collapsible.TriggerProps{Class: "group cursor-pointer"}) {
-				<button type="button" class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+			<div class="group cursor-pointer">
+				<button { collapsible.Trigger(ctx)... } class="group inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
 					@icon.ChevronRight(icon.Props{Class: "size-3 transition-transform group-aria-expanded:rotate-90"})
 					{ i18n.T(ctx, "identities.shared.server_reply") }
 				</button>
-			}
+			</div>
 			@collapsible.Content() {
 				<p class="pt-1 text-xs break-words text-muted-foreground" data-account-identity-sender-reply>{ reply }</p>
 			}
@@ -82,11 +82,11 @@ templ accountIdentitySharedSwitch(data models.AccountIdentitiesData, identity mo
 			hx-swap="outerHTML"
 		>
 			@switchcomp.Switch(switchcomp.Props{
-				ID:         "account-identity-shared-" + identity.ID,
-				Name:       "active",
-				Value:      "true",
-				Checked:    identity.SharedState != "disabled",
-				Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "identities.shared.offer_label", "name", identitySeenName(identity)), "data-account-identity-shared-toggle": ""},
+				ID:             "account-identity-shared-" + identity.ID,
+				Name:           "active",
+				Value:          "true",
+				DefaultChecked: identity.SharedState != "disabled",
+				Attributes:     templ.Attributes{"aria-label": i18n.T(ctx, "identities.shared.offer_label", "name", identitySeenName(identity)), "data-account-identity-shared-toggle": ""},
 			})
 		</form>
 	}

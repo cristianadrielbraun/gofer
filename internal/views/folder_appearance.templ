@@ -99,9 +99,7 @@ templ FolderAppearancePanel(folder models.Folder, accountID string) {
 		<p class="text-sm text-destructive" data-folder-appearance-error role="alert" hidden></p>
 		@dialog.Footer(dialog.FooterProps{Class: "flex-wrap"}) {
 			@button.Button(button.Props{Type: "button", Variant: button.VariantGhost, Attributes: templ.Attributes{"data-folder-appearance-reset": ""}}) { { i18n.T(ctx, "appearance.reset") } }
-			@dialog.Close() {
-				@button.Button(button.Props{Type: "button", Variant: button.VariantOutline}) { { i18n.T(ctx, "common.cancel") } }
-			}
+			@button.Button(button.Props{Variant: button.VariantOutline, Attributes: dialog.CloseFor("folder-appearance-dialog")}) { { i18n.T(ctx, "common.cancel") } }
 			@button.Button(button.Props{Type: "submit", Attributes: templ.Attributes{"data-folder-appearance-save": ""}}) { { i18n.T(ctx, "common.save") } }
 		}
 	</form>

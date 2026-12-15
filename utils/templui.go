@@ -3,10 +3,8 @@ package utils
 
 import (
 	"context"
-	"crypto/rand"
-	"fmt"
 	"io"
-	"time"
+	"strings"
 
 	"github.com/a-h/templ"
 
@@ -29,50 +27,8 @@ func If[T any](condition bool, value T) T {
 	return empty
 }
 
-// IfElse returns trueValue if condition is true, otherwise falseValue.
-// Example: true, "bg-red-500", "bg-gray-300" → "bg-red-500"
-func IfElse[T any](condition bool, trueValue T, falseValue T) T {
-	if condition {
-		return trueValue
-	}
-	return falseValue
-}
-
-// MergeAttributes combines multiple Attributes into one.
-// Example: MergeAttributes(attr1, attr2) → combined attributes
-func MergeAttributes(attrs ...templ.Attributes) templ.Attributes {
-	merged := templ.Attributes{}
-	for _, attr := range attrs {
-		for k, v := range attr {
-			merged[k] = v
-		}
-	}
-	return merged
-}
-
-// RandomID generates a random ID string.
-// Example: RandomID() → "id-1a2b3c"
-func RandomID() string {
-	return fmt.Sprintf("id-%s", rand.Text())
-}
-
-// ScriptVersion is a timestamp generated at app start for cache busting.
-// Used in component script tags to append ?v=<timestamp> to script URLs.
-var ScriptVersion = fmt.Sprintf("%d", time.Now().Unix())
-
-// ScriptURL generates cache-busted script URLs.
-// Override this to use custom cache busting (CDN, content hashing, etc.)
-//
-// Example override in your app:
-//
-//	func init() {
-//	    utils.ScriptURL = func(path string) string {
-//	        return myAssetManifest.GetURL(path)
-//	    }
-//	}
-var ScriptURL = func(path string) string {
-	return path + "?v=" + ScriptVersion
-}
+// IfElse, MergeAttributes, RandomID, ScriptVersion and ScriptURL are in
+// shadcn-templ.go, which has the same code; both libraries ship them.
 
 // componentScriptBasePath is the base public path for component JavaScript files.
 // In the import workflow this stays "/templui/js". The CLI rewrites it to the user's local jsPublicPath.
@@ -119,4 +75,27 @@ func ComponentScript(component string) templ.Component {
 
 		return nil
 	})
+}
+
+// SplitControlAttributes splits attrs into the ones for the control people
+// reach and the others. Gofer's checkbox, switch and radio draw a span that
+// people reach, with the role, beside a hidden native input that holds the
+// value: aria-* attributes, tabindex and title belong on the span, and data
+// hooks and htmx attributes on the input. Either result is nil when it
+// would be empty.
+func SplitControlAttributes(attrs templ.Attributes) (control, input templ.Attributes) {
+	for key, value := range attrs {
+		if strings.HasPrefix(key, "aria-") || key == "tabindex" || key == "title" {
+			if control == nil {
+				control = templ.Attributes{}
+			}
+			control[key] = value
+			continue
+		}
+		if input == nil {
+			input = templ.Attributes{}
+		}
+		input[key] = value
+	}
+	return control, input
 }

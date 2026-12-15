@@ -19,8 +19,8 @@ func TestMailFiltersPopoverRendersWithCompactSidebarSections(t *testing.T) {
 	html := out.String()
 	for _, want := range []string{
 		`id="mail-filters-popover"`,
-		`data-tui-popover-content`,
-		`data-tui-popover-placement="bottom-end"`,
+		`data-slot="popover-content"`,
+		`data-templ-side="bottom" data-templ-align="end"`,
 		`data-mail-filter-button`,
 		`>Filters</span>`,
 		`data-mail-filter-panel-button="calendar"`,
@@ -35,7 +35,6 @@ func TestMailFiltersPopoverRendersWithCompactSidebarSections(t *testing.T) {
 		`grid-rows-[auto_minmax(0,1fr)]`,
 		`sm:grid-rows-[minmax(0,1fr)]`,
 		`overflow-y-auto overscroll-contain`,
-		`data-[tui-popover-open=true]:[&amp;::backdrop]:bg-black/25`,
 		`data-mail-filter-panel-box`,
 		`data-mail-filters-close`,
 		"People and accounts",

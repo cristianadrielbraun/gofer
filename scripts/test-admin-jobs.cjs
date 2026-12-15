@@ -18,13 +18,20 @@ const list = { name: 'list' }
 const root = {
   getAttribute(name) { assert.equal(name, 'data-admin-jobs-list-path'); return '/admin/system/jobs?list=1' },
   querySelector(selector) {
-    if (selector === '[data-tui-dialog-open="true"]') return dialogOpen ? {} : null
     assert.equal(selector, '[data-admin-jobs-list]')
     return list
   },
 }
 vm.runInNewContext(source.slice(start), {
-  document: { readyState: 'complete', querySelector(selector) { assert.equal(selector, '[data-admin-jobs]'); return root } },
+  // An open Stop dialog has moved to the end of the page, out of the list.
+  document: {
+    readyState: 'complete',
+    querySelector(selector) {
+      if (selector === '[data-admin-job-stop-dialog][data-open]') return dialogOpen ? {} : null
+      assert.equal(selector, '[data-admin-jobs]')
+      return root
+    },
+  },
   window: {
     EventSource: true,
     htmx: { ajax(method, url, options) { fetched.push([method, url, options.target, options.swap]) } },

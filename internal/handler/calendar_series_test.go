@@ -65,13 +65,13 @@ func TestCalendarSeriesEditorLoadsMasterAndRepeatSettings(t *testing.T) {
 		frequency := "daily"
 		if allDay {
 			frequency = "weekly"
-			for _, want := range []string{`name="end_date" value="2024-10-03"`, `name="repeat_end" data-tui-selectbox-hidden-input value="count"`, `name="repeat_count" value="9"`} {
+			for _, want := range []string{`name="end_date" value="2024-10-03"`, `name="repeat_end" value="count"`, `name="repeat_count" value="9"`} {
 				if !strings.Contains(html, want) {
 					t.Errorf("all-day prefill missing %q", want)
 				}
 			}
 		}
-		if !strings.Contains(html, `name="repeat_frequency" data-tui-selectbox-hidden-input value="`+frequency+`"`) || strings.Contains(html, `data-calendar-repeat-options hidden`) {
+		if !strings.Contains(html, `name="repeat_frequency" value="`+frequency+`"`) || strings.Contains(html, `data-calendar-repeat-options hidden`) {
 			t.Fatal("repeat settings were not prefilled and visible")
 		}
 		r.URL.RawQuery = ""

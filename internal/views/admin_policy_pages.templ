@@ -9,10 +9,12 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/utils"
 )
 
 // A named policy's page has a tab for each category of the settings it can
@@ -251,11 +253,9 @@ templ adminPoliciesHeaderActions() {
 			{ i18n.T(ctx, "admin.policies.lookup") }
 		}
 		if AdminCan(ctx, authz.PoliciesManage) {
-			@dialog.Trigger(dialog.TriggerProps{For: adminPolicyCreateDialogID}) {
-				@button.Button(button.Props{Attributes: templ.Attributes{"data-admin-policy-create": ""}}) {
-					@icon.Plus(icon.Props{Class: "size-4"})
-					{ i18n.T(ctx, "admin.policies.create") }
-				}
+			@button.Button(button.Props{Attributes: utils.MergeAttributes(dialog.TriggerFor(adminPolicyCreateDialogID), templ.Attributes{"data-admin-policy-create": ""})}) {
+				@icon.Plus(icon.Props{Class: "size-4"})
+				{ i18n.T(ctx, "admin.policies.create") }
 			}
 		}
 	</div>
@@ -264,7 +264,7 @@ templ adminPoliciesHeaderActions() {
 // adminPolicyLookupDialog finds someone by username and leads to their
 // settings: each value, and which policy it comes from.
 templ adminPolicyLookupDialog(data AdminPoliciesData) {
-	@dialog.Dialog(dialog.Props{ID: adminPolicyLookupDialogID, Open: data.LookupOpen}) {
+	@dialog.Dialog(dialog.Props{ID: adminPolicyLookupDialogID, DefaultOpen: data.LookupOpen}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg max-h-[calc(100vh-2rem)]"}) {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -326,10 +326,8 @@ templ adminPolicyLookupDialog(data AdminPoliciesData) {
 				}
 			</div>
 			@dialog.Footer() {
-				@dialog.Close(dialog.CloseProps{For: adminPolicyLookupDialogID}) {
-					@button.Button(button.Props{Variant: button.VariantOutline}) {
-						{ i18n.T(ctx, "common.close") }
-					}
+				@button.Button(button.Props{Attributes: dialog.CloseFor(adminPolicyLookupDialogID), Variant: button.VariantOutline}) {
+					{ i18n.T(ctx, "common.close") }
 				}
 			}
 		}
@@ -406,7 +404,7 @@ func adminPolicyWho(ctx context.Context, groups, people int) string {
 }
 
 templ adminPolicyCreateDialog(data AdminPoliciesData) {
-	@dialog.Dialog(dialog.Props{ID: adminPolicyCreateDialogID, Open: data.CreateOpen && !data.Verifying}) {
+	@dialog.Dialog(dialog.Props{ID: adminPolicyCreateDialogID, DefaultOpen: data.CreateOpen && !data.Verifying}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg"}) {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -420,10 +418,8 @@ templ adminPolicyCreateDialog(data AdminPoliciesData) {
 				<input type="hidden" name="_csrf" value={ data.CreateCSRF }/>
 				@adminNameFields("admin-policy-create", data.Form, i18n.T(ctx, "admin.policies.description_help"))
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: adminPolicyCreateDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(adminPolicyCreateDialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit}) {
 						{ i18n.T(ctx, "admin.policies.create_submit") }
@@ -524,7 +520,7 @@ func adminNamedPolicyTabLabel(data AdminNamedPolicyData) string {
 // adminNamedPolicySettingDialog sets a setting on the policy, or leaves it
 // to the policies after it and the Default policy.
 templ adminNamedPolicySettingDialog(d AdminNamedPolicySettingDialog, verifying bool) {
-	@dialog.Dialog(dialog.Props{ID: adminPolicySettingDialogID, Open: !verifying}) {
+	@dialog.Dialog(dialog.Props{ID: adminPolicySettingDialogID, DefaultOpen: !verifying}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto"}) {
 			// The header takes focus when the dialog opens, so no choice shows
 			// a focus ring before anyone has used the keyboard; Tab moves on
@@ -545,17 +541,17 @@ templ adminNamedPolicySettingDialog(d AdminNamedPolicySettingDialog, verifying b
 				// chooses "Only these" (admin.js).
 				<fieldset class="group space-y-2" data-admin-policy-only>
 					<legend class="sr-only">{ d.Title }</legend>
-					@adminPolicyChoice("admin-policy-value-unset", "", i18n.T(ctx, "admin.policies.not_set"), i18n.T(ctx, "admin.policies.not_set_detail"), d.Current == "")
-					@adminPolicyChoice("admin-policy-value-set", "set", d.OnlyLabel, d.OnlyDetail, d.Current != "")
+					@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-2"}) {
+						@adminPolicyChoice("admin-policy-value-unset", "", i18n.T(ctx, "admin.policies.not_set"), i18n.T(ctx, "admin.policies.not_set_detail"), d.Current == "")
+						@adminPolicyChoice("admin-policy-value-set", "set", d.OnlyLabel, d.OnlyDetail, d.Current != "")
+					}
 					<div class="pl-7 transition-opacity group-has-[#admin-policy-value-unset:checked]:opacity-50">
 						@adminPolicyOptionList(d.Options, d.OptionsError, d.OptionsNote)
 					</div>
 				</fieldset>
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: adminPolicySettingDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(adminPolicySettingDialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit}) {
 						{ i18n.T(ctx, "common.save") }
@@ -658,7 +654,7 @@ templ adminPolicyAssignedActions(data AdminNamedPolicyData) {
 // adminPolicyAssignDialog finds groups by name and people by username, and
 // assigns the policy to the ones chosen.
 templ adminPolicyAssignDialog(data AdminNamedPolicyData) {
-	@dialog.Dialog(dialog.Props{ID: adminPolicyAssignDialogID, Open: data.AssignOpen && !data.Verifying}) {
+	@dialog.Dialog(dialog.Props{ID: adminPolicyAssignDialogID, DefaultOpen: data.AssignOpen && !data.Verifying}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg max-h-[calc(100vh-2rem)]"}) {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -728,10 +724,8 @@ templ adminPolicyAssignDialog(data AdminNamedPolicyData) {
 					}
 				</div>
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: adminPolicyAssignDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(adminPolicyAssignDialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit}) {
 						{ i18n.T(ctx, "admin.policies.assign_submit") }
@@ -780,7 +774,7 @@ templ adminPolicyDetailsTab(data AdminNamedPolicyData) {
 				}
 			</div>
 		}
-		@dialog.Dialog(dialog.Props{ID: adminPolicyDeleteDialogID, Open: data.DeleteOpen && !data.Verifying}) {
+		@dialog.Dialog(dialog.Props{ID: adminPolicyDeleteDialogID, DefaultOpen: data.DeleteOpen && !data.Verifying}) {
 			@dialog.Content() {
 				@dialog.Header() {
 					@dialog.Title() {
@@ -801,10 +795,8 @@ templ adminPolicyDetailsTab(data AdminNamedPolicyData) {
 					<input type="hidden" name="_csrf" value={ data.CSRF.Delete }/>
 					<input type="hidden" name="version" value={ strconv.FormatInt(data.Version, 10) }/>
 					@dialog.Footer() {
-						@dialog.Close(dialog.CloseProps{For: adminPolicyDeleteDialogID}) {
-							@button.Button(button.Props{Variant: button.VariantOutline}) {
-								{ i18n.T(ctx, "common.cancel") }
-							}
+						@button.Button(button.Props{Attributes: dialog.CloseFor(adminPolicyDeleteDialogID), Variant: button.VariantOutline}) {
+							{ i18n.T(ctx, "common.cancel") }
 						}
 						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
 							{ i18n.T(ctx, "admin.policies.delete") }

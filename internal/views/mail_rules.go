@@ -13,6 +13,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/cristianadrielbraun/gofer/components/combobox"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mailrules"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -178,13 +179,69 @@ func mailRuleWatchable(account models.MailRuleAccount) bool {
 	return account.Provider != "local"
 }
 
-// mailRuleAccountsValue is the account picker's value: "all", or the IDs
-// of the accounts chosen.
-func mailRuleAccountsValue(rule models.MailRule) string {
+// mailRuleAccountValues are the choices of a rule's accounts field: "all",
+// or the accounts it is for.
+func mailRuleAccountValues(rule models.MailRule) []string {
 	if !rule.AccountsChosen {
-		return "all"
+		return []string{"all"}
 	}
-	return strings.Join(rule.AccountIDs, ",")
+	return rule.AccountIDs
+}
+
+// mailRuleFormAccountItems name the choices of a rule's accounts field for
+// its chips: All accounts, then each account mail arrives in.
+func mailRuleFormAccountItems(ctx context.Context, accounts []models.MailRuleAccount) []combobox.ItemData {
+	items := []combobox.ItemData{{Value: "all", Label: i18n.T(ctx, "rules.accounts.all")}}
+	for _, account := range accounts {
+		if mailRuleWatchable(account) {
+			items = append(items, combobox.ItemData{Value: account.ID, Label: mailRuleAccountTitle(account)})
+		}
+	}
+	return items
+}
+
+// mailRuleAccountItems name the accounts of the list's account filter for
+// its chips.
+func mailRuleAccountItems(accounts []models.MailRuleAccount) []combobox.ItemData {
+	items := make([]combobox.ItemData, 0, len(accounts))
+	for _, account := range accounts {
+		items = append(items, combobox.ItemData{Value: account.ID, Label: mailRuleAccountTitle(account)})
+	}
+	return items
+}
+
+// mailRuleActionItems name the kinds of action of the list's action filter
+// for its chips.
+func mailRuleActionItems(ctx context.Context) []combobox.ItemData {
+	items := make([]combobox.ItemData, 0, len(mailRuleActionKinds))
+	for _, kind := range mailRuleActionKinds {
+		items = append(items, combobox.ItemData{Value: kind, Label: mailRuleActionLabel(ctx, kind)})
+	}
+	return items
+}
+
+// filterChipsClass makes a Filters menu's chips fields, the rules' and
+// the contacts', as compact as the menu's other controls.
+const filterChipsClass = "min-h-8 py-1 text-xs"
+
+// mailRulesStatusFilterValue is the status filter's choice: "any" when the
+// list shows rules turned on and off.
+func mailRulesStatusFilterValue(status string) string {
+	if status == "" {
+		return "any"
+	}
+	return status
+}
+
+// mailRulesStatusFilterLabel names a status filter choice.
+func mailRulesStatusFilterLabel(ctx context.Context, status string) string {
+	switch status {
+	case "on":
+		return i18n.T(ctx, "rules.filters.status_on")
+	case "off":
+		return i18n.T(ctx, "rules.filters.status_off")
+	}
+	return i18n.T(ctx, "rules.filters.status_any")
 }
 
 func mailRuleFolderChoiceName(folder models.MailRuleFolderChoice) string {
@@ -256,10 +313,23 @@ func mailRulesFolderFilterName(ctx context.Context, folderID string, accounts []
 	return ""
 }
 
-// mailRuleCategoryRemoveLabel names a category's remove button in a
-// categories field, {tag} standing for the category (tagsinput).
-func mailRuleCategoryRemoveLabel(ctx context.Context) string {
-	return i18n.T(ctx, "rules.categories.remove_one", "category", "{tag}")
+// mailRuleCategoryAddLabel is a categories field's item for a category
+// that isn't there yet, {value} standing for the typed text (combobox.Create).
+func mailRuleCategoryAddLabel(ctx context.Context) string {
+	return i18n.T(ctx, "rules.categories.add_one", "category", "{value}")
+}
+
+// mailRuleCategoryChoices is what a categories field lists: every category
+// the rules have, then the field's own that aren't among them, so each
+// chosen one has its item.
+func mailRuleCategoryChoices(all, chosen []string) []string {
+	choices := append([]string(nil), all...)
+	for _, tag := range chosen {
+		if !slices.Contains(choices, tag) {
+			choices = append(choices, tag)
+		}
+	}
+	return choices
 }
 
 // mailRuleAccountsList is the accounts a rule runs on, as its row carries
@@ -670,4 +740,75 @@ func mailRuleTargetIn(target *models.MailRuleFolderTarget, account models.MailRu
 		}
 	}
 	return false
+}
+
+// selectChoice is one choice of a dropdown whose choices are worked out
+// before it is drawn, such as a rule's.
+type selectChoice struct {
+	Value string
+	Label string
+	// Disabled shows the choice but doesn't offer it.
+	Disabled bool
+}
+
+// pairChoices makes choices of [value, label] pairs.
+func pairChoices(pairs [][2]string) []selectChoice {
+	choices := make([]selectChoice, len(pairs))
+	for i, pair := range pairs {
+		choices[i] = selectChoice{Value: pair[0], Label: pair[1]}
+	}
+	return choices
+}
+
+// selectChoiceLabel names the choice with value, or is empty when the
+// dropdown doesn't offer it.
+func selectChoiceLabel(choices []selectChoice, value string) string {
+	for _, choice := range choices {
+		if choice.Value == value {
+			return choice.Label
+		}
+	}
+	return ""
+}
+
+// mailRuleFieldChoices are the parts of a message a condition can test.
+// Flag colors are offered when an account of the rule keeps them, or when
+// the condition tests them already.
+func mailRuleFieldChoices(ctx context.Context, rule models.MailRule, condition models.MailRuleCondition, accounts []models.MailRuleAccount) []selectChoice {
+	var choices []selectChoice
+	for _, field := range mailRuleFields {
+		if field != models.MailRuleFieldFlagColor || field == condition.Field || mailRuleOffersFlagColors(rule, accounts) {
+			choices = append(choices, selectChoice{Value: field, Label: mailRuleFieldLabel(ctx, field)})
+		}
+	}
+	return choices
+}
+
+// mailRuleOperatorChoices are the ways a condition can compare: is or
+// isn't for a folder or a flag color, the text operators otherwise.
+func mailRuleOperatorChoices(ctx context.Context, condition models.MailRuleCondition) []selectChoice {
+	if condition.Field == models.MailRuleFieldFolder || condition.Field == models.MailRuleFieldFlagColor {
+		return []selectChoice{
+			{Value: models.MailRuleOpIs, Label: i18n.T(ctx, "rules.op.is")},
+			{Value: models.MailRuleOpIsNot, Label: i18n.T(ctx, "rules.op.is_not")},
+		}
+	}
+	choices := make([]selectChoice, 0, len(MailRuleTextOperators))
+	for _, operator := range MailRuleTextOperators {
+		choices = append(choices, selectChoice{Value: operator, Label: mailRuleOperatorLabel(ctx, operator)})
+	}
+	return choices
+}
+
+// mailRuleActionChoices are the kinds an action row can be: those the
+// rule's other actions leave open, flag colors only when an account of the
+// rule keeps them, and always the row's own.
+func mailRuleActionChoices(ctx context.Context, data models.MailRulesData, rule models.MailRule, index int, action models.MailRuleAction) []selectChoice {
+	var choices []selectChoice
+	for _, kind := range mailRuleActionKinds {
+		if MailRuleActionOffered(rule.Actions, index, kind) && (kind == action.Kind || kind != models.MailRuleActionSetFlagColor && kind != models.MailRuleActionRemoveFlagColor || mailRuleOffersFlagColors(rule, data.Accounts)) {
+			choices = append(choices, selectChoice{Value: kind, Label: mailRuleActionLabel(ctx, kind)})
+		}
+	}
+	return choices
 }

@@ -445,8 +445,8 @@
 	}
 
 	function activeAvatarTab() {
-		var activeTrigger = qs('[data-tui-tabs-trigger][data-tui-tabs-state="active"]', root)
-		if (activeTrigger) return activeTrigger.getAttribute("data-tui-tabs-value") || "overview"
+		var activeTrigger = qs('[data-slot="tabs-trigger"][data-active]', root)
+		if (activeTrigger) return activeTrigger.getAttribute("data-templ-value") || "overview"
 		var suffix = window.location.pathname.replace(/^\/admin\/avatars\/?/, "").replace(/\/$/, "")
 		return suffix || "overview"
 	}
@@ -502,10 +502,10 @@
 		}
 
     root.addEventListener("click", function (event) {
-      var trigger = event.target.closest("[data-tui-tabs-trigger]")
+      var trigger = event.target.closest('[data-slot="tabs-trigger"]')
       if (!trigger || !root.contains(trigger)) return
       setTimeout(function () {
-        renderTab(trigger.getAttribute("data-tui-tabs-value"))
+        renderTab(trigger.getAttribute("data-templ-value"))
       }, 260)
     })
 
@@ -639,33 +639,16 @@
       }
     }
 
-    selectboxItemHTML(value, label, selected) {
-      return '<div class="select-item group relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 px-2 text-sm font-light outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground data-[tui-selectbox-selected=true]:bg-accent data-[tui-selectbox-selected=true]:text-accent-foreground" role="option" data-tui-selectbox-value="' + escapeHTML(value) + '" data-tui-selectbox-selected="' + (selected ? 'true' : 'false') + '" data-tui-selectbox-disabled="false" tabindex="0"><span class="truncate select-item-text">' + escapeHTML(label) + '</span><span class="select-check absolute right-2 flex h-3.5 w-3.5 items-center justify-center opacity-0 group-data-[tui-selectbox-selected=true]:opacity-100">✓</span></div>'
-    }
-
+    // The provider filters list the providers with columns: the value is
+    // kept when its provider is still listed, else it goes back to all.
     updateProviderSelect(input, current) {
       var selected = this.providerColumns.indexOf(current) >= 0 ? current : "all"
-      if (input.tagName === "SELECT") {
-        input.innerHTML = '<option value="all">' + escapeHTML(goferT("js.admin.avatars.all_providers")) + '</option>' + this.providerColumns.map(function (provider) {
-          return '<option value="' + escapeHTML(provider) + '">' + escapeHTML(this.providerLabel(provider)) + '</option>'
-        }, this).join('')
-        input.value = selected
-        return
-      }
       input.value = selected
-      var trigger = input.closest(".select-trigger")
-      var container = input.closest(".select-container")
-      var valueNode = trigger && trigger.querySelector(".select-value")
-      if (valueNode) {
-        valueNode.textContent = selected === "all" ? goferT("js.admin.avatars.all_providers") : this.providerLabel(selected)
-        valueNode.classList.remove("text-muted-foreground")
-      }
-      var content = container && container.querySelector("[data-tui-selectbox-content]")
-      var list = content && content.querySelector(".select-item") && content.querySelector(".select-item").parentElement
-      if (!list) return
-      list.innerHTML = this.selectboxItemHTML("all", goferT("js.admin.avatars.all_providers"), selected === "all") + this.providerColumns.map(function (provider) {
-        return this.selectboxItemHTML(provider, this.providerLabel(provider), selected === provider)
-      }, this).join("")
+      var trigger = input.parentElement && input.parentElement.querySelector('[data-slot="select-trigger"]')
+      if (!trigger || !window.templ || !window.templ.select) return
+      window.templ.select.setItems(trigger, [["all", goferT("js.admin.avatars.all_providers")]].concat(this.providerColumns.map(function (provider) {
+        return [provider, this.providerLabel(provider)]
+      }, this)))
     }
 
     render() {

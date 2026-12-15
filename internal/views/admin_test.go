@@ -140,7 +140,7 @@ func renderAdminUserTestDialog(t *testing.T, action AdminUserAction, user AdminU
 		t.Fatalf("AdminUserActionDialog(%s).Render() error = %v", action, err)
 	}
 	html := out.String()
-	if !strings.Contains(html, `data-tui-dialog-initial-open="true"`) {
+	if !strings.Contains(html, `data-templ-default-open`) {
 		t.Fatalf("%s dialog does not open when it arrives: %s", action, html)
 	}
 	return html
@@ -287,7 +287,7 @@ func TestAdminUsersPageAsksForVerificationWhenAChangeIsSent(t *testing.T) {
 	html := out.String()
 	requireAdminUsersHTML(t, "stale users page", html,
 		`hx-get="/admin/users/active-user/status"`, `id="admin-security-verification-dialog"`,
-		`data-tui-dialog-open="false"`, `action="/settings/security/step-up"`,
+		`id="admin-security-verification-dialog" role="dialog" tabindex="-1" data-base-ui-focusable data-slot="dialog-content" data-templ-modal="false"`, `action="/settings/security/step-up"`,
 		// Fetched dialogs don't bring a second verification to this page.
 		`hx-headers="{&#34;Gofer-Verification-On-Page&#34;:&#34;true&#34;}"`,
 		`action="/admin/users/invitations" class="flex min-h-0 flex-1 flex-col" data-step-up`,
@@ -327,7 +327,7 @@ func TestAdminUsersPageOpensTheDialogItWasAskedFor(t *testing.T) {
 	if slot < 0 || dialog < slot {
 		t.Fatalf("asked-for dialog is not in the dialog slot: %s", page)
 	}
-	requireAdminUsersHTML(t, "page with dialog", page, `data-tui-dialog-initial-open="true"`, strings.Repeat("s", 64), `action="/admin/users/active-user/status"`)
+	requireAdminUsersHTML(t, "page with dialog", page, `data-templ-default-open`, strings.Repeat("s", 64), `action="/admin/users/active-user/status"`)
 }
 
 func TestAdminUsersPageRendersProtectedCredentialResetActionAndOneTimeResult(t *testing.T) {
@@ -437,12 +437,12 @@ func TestAdminUsersPageRendersProtectedInvitationFormAndOneTimeResult(t *testing
 	}
 	html := out.String()
 	for _, want := range []string{
-		`data-tui-dialog-target="admin-user-invitation-dialog"`, "Invite user",
+		`data-templ-controls="admin-user-invitation-dialog"`, "Invite user",
 		`action="/admin/users/invitations"`, `name="_csrf"`, strings.Repeat("a", 64),
 		`name="name"`, `name="username"`, `aria-invalid="true"`,
 		`&lt;Admin &amp; helper&gt;`, `Username &lt;already&gt; exists`,
 		"does not create, connect, or authorize a mailbox", "Invitation created",
-		`data-tui-dialog-disable-click-away="true"`, `data-tui-dialog-disable-esc="true"`,
+		`data-templ-disable-pointer-dismissal="true"`, `data-templ-disable-escape-dismissal="true"`,
 		"Gofer stores only a hash of the token", "https://gofer.example/account/enroll",
 		"Copy invitation details", "deliberately not placed in the URL",
 		`private-token&lt;/textarea&gt;&lt;script&gt;alert(&#34;token&#34;)&lt;/script&gt;`,
@@ -476,10 +476,10 @@ func TestAdminUsersPageKeepsTheInvitationOpenToAStaleSession(t *testing.T) {
 	}
 	html := out.String()
 	for _, want := range []string{
-		`data-admin-security-verification`, `data-tui-dialog-show-modal="false"`, `id="admin-security-totp-code"`,
+		`data-admin-security-verification`, `data-templ-modal="false"`, `id="admin-security-totp-code"`,
 		`autocomplete="one-time-code"`, `aria-label="Authenticator app code"`,
 		`action="/settings/security/step-up"`, `name="return_to" value="/admin/users"`,
-		`data-tui-dialog-target="admin-user-invitation-dialog"`, `data-step-up`,
+		`data-templ-controls="admin-user-invitation-dialog"`, `data-step-up`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("stale administrator invitation view missing %q: %s", want, html)
@@ -805,5 +805,38 @@ func TestAdminUsersQueryAddresses(t *testing.T) {
 	}
 	if got := adminUserActionFromList("/admin/users/sample/status", "/admin/users"); got != "/admin/users/sample/status" {
 		t.Fatalf("action from the whole list = %q", got)
+	}
+}
+
+// TestAdminUsersPagesMoveTheListInPlace checks the list's Previous and Next:
+// a page that exists is a link htmx follows into the list, the first page's
+// Previous can't be used, the words show at every width and are the
+// buttons' names, and the navigation is named in the page's language.
+func TestAdminUsersPagesMoveTheListInPlace(t *testing.T) {
+	html := renderAdminUsersTestPage(t, AdminUsersData{
+		Total: 60, Matching: 60, From: 1, To: 50, NextPath: "/admin/users?page=2",
+		Users: []AdminUserData{{ID: "alex-id", Username: "alex", Status: "active", Role: "User"}},
+	})
+	nav := regexp.MustCompile(`(?s)<nav [^>]*data-slot="pagination".*?</nav>`).FindString(html)
+	if nav == "" {
+		t.Fatalf("no page navigation: %s", html)
+	}
+	next := regexp.MustCompile(`<a href="/admin/users\?page=2"[^>]*>`).FindString(nav)
+	for _, want := range []string{`hx-get="/admin/users?page=2"`, `hx-target="#admin-users-results"`, `hx-select="#admin-users-results"`, `hx-swap="outerHTML"`, `hx-push-url="true"`, `data-admin-users-page-link`} {
+		if !strings.Contains(next, want) {
+			t.Errorf("Next link %q lacks %s", next, want)
+		}
+	}
+	previous := regexp.MustCompile(`<button [^>]*>`).FindString(nav)
+	if !disabledAttribute.MatchString(previous) || strings.Contains(previous, "hx-get") {
+		t.Errorf("the first page's Previous can still be used: %s", previous)
+	}
+	for _, want := range []string{`aria-label="Pages"`, `<span>Previous</span>`, `<span>Next</span>`} {
+		if !strings.Contains(nav, want) {
+			t.Errorf("page navigation lacks %s: %s", want, nav)
+		}
+	}
+	if strings.Contains(nav, "Go to") || strings.Contains(nav, `aria-label="pagination"`) {
+		t.Errorf("page navigation has English labels over the words people see: %s", nav)
 	}
 }

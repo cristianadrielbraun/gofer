@@ -6,7 +6,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
-	"github.com/cristianadrielbraun/gofer/components/radio"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -16,7 +16,7 @@ import (
 // formDialog is a dialog with its title and what it does at the top and a
 // form as its children, open from the start when open is set.
 templ formDialog(id, title, description string, open bool) {
-	@dialog.Dialog(dialog.Props{ID: id, Open: open}) {
+	@dialog.Dialog(dialog.Props{ID: id, DefaultOpen: open}) {
 		@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-lg"}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
 				@dialog.Title() {
@@ -35,10 +35,8 @@ templ formDialog(id, title, description string, open bool) {
 // sends it, red when what it does can't be undone.
 templ formDialogFooter(id, submit string, destructive bool) {
 	@dataDialogFooter() {
-		@dialog.Close(dialog.CloseProps{For: id}) {
-			@button.Button(button.Props{Variant: button.VariantOutline}) {
-				{ i18n.T(ctx, "common.cancel") }
-			}
+		@button.Button(button.Props{Attributes: dialog.CloseFor(id), Variant: button.VariantOutline}) {
+			{ i18n.T(ctx, "common.cancel") }
 		}
 		if destructive {
 			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
@@ -57,16 +55,18 @@ templ formDialogFooter(id, submit string, destructive bool) {
 templ tokenLifetimeChoices(idPrefix, chosen string) {
 	<fieldset class="space-y-3">
 		<legend class="mb-2 block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.service_account.token_lifetime") }</legend>
-		for _, lifetime := range AdminServiceAccountTokenLifetimes {
-			<label class="flex items-start gap-3 text-sm">
-				@radio.Radio(radio.Props{ID: idPrefix + "-lifetime-" + lifetime, Name: "lifetime", Value: lifetime, Checked: lifetime == chosen, Class: "mt-0.5 shrink-0"})
-				<span>
-					<span class="font-medium text-foreground">{ i18n.T(ctx, "admin.service_account.lifetime."+lifetime) }</span>
-					if lifetime == "never" {
-						<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.service_account.lifetime.never_help") }</span>
-					}
-				</span>
-			</label>
+		@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-3"}) {
+			for _, lifetime := range AdminServiceAccountTokenLifetimes {
+				<label class="flex items-start gap-3 text-sm">
+					@radiogroup.Item(radiogroup.ItemProps{ID: idPrefix + "-lifetime-" + lifetime, Name: "lifetime", Value: lifetime, Checked: lifetime == chosen, Class: "mt-0.5 shrink-0"})
+					<span>
+						<span class="font-medium text-foreground">{ i18n.T(ctx, "admin.service_account.lifetime."+lifetime) }</span>
+						if lifetime == "never" {
+							<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.service_account.lifetime.never_help") }</span>
+						}
+					</span>
+				</label>
+			}
 		}
 	</fieldset>
 }
@@ -87,7 +87,7 @@ type createdToken struct {
 templ tokenCreatedDialog(created createdToken) {
 	{{ id := created.Prefix + "-created-dialog" }}
 	{{ field := created.Prefix + "-created-token" }}
-	@dialog.Dialog(dialog.Props{ID: id, Open: true, DisableClickAway: true, DisableESC: true}) {
+	@dialog.Dialog(dialog.Props{ID: id, DefaultOpen: true, DisablePointerDismissal: true, DisableEscapeDismissal: true}) {
 		@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-xl"}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
 				@dialog.Title() {
@@ -102,7 +102,7 @@ templ tokenCreatedDialog(created createdToken) {
 					<div class="flex items-center justify-between gap-3">
 						<label for={ field } class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.service_account.col.token") }</label>
 						<div class="flex items-center gap-1 text-xs text-muted-foreground">
-							<span data-copy-tooltip-text>{ i18n.T(ctx, "admin.service_account.copy") }</span>
+							<span data-templ-copy-tooltip-text>{ i18n.T(ctx, "admin.service_account.copy") }</span>
 							@copybutton.CopyButton(copybutton.Props{
 								TargetID: field,
 								Attrs:    templ.Attributes{"aria-label": i18n.T(ctx, "admin.service_account.copy_label")},
@@ -123,10 +123,8 @@ templ tokenCreatedDialog(created createdToken) {
 				</div>
 			}
 			@dataDialogFooter() {
-				@dialog.Close(dialog.CloseProps{For: id}) {
-					@button.Button() {
-						{ i18n.T(ctx, "admin.service_account.created_done") }
-					}
+				@button.Button(button.Props{Attributes: dialog.CloseFor(id)}) {
+					{ i18n.T(ctx, "admin.service_account.created_done") }
 				}
 			}
 		}

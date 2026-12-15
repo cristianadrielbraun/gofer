@@ -208,12 +208,12 @@ func TestAdminAuditActivityOffersExportAndRetention(t *testing.T) {
 	requireAdminUsersHTML(t, "administration tab", html,
 		`href="/admin/activity/administration/export?format=csv&amp;kind=security"`, "Export CSV",
 		`href="/admin/activity/administration/export?format=jsonl&amp;kind=security"`, "Export JSON Lines",
-		`data-tui-dialog-target="admin-audit-retention-dialog"`, `data-admin-audit-retention`,
+		`data-templ-controls="admin-audit-retention-dialog"`, `data-admin-audit-retention`,
 		`action="/admin/activity/administration/retention"`, strings.Repeat("r", 64),
 		`id="admin-audit-retention-days"`, `min="90"`, `max="3650"`, `value="730"`,
 		"Administrative changes are kept for 730 days.",
 	)
-	if !strings.Contains(html, `id="admin-audit-retention-dialog" data-tui-dialog data-tui-dialog-open="true"`) {
+	if !strings.Contains(html, `id="admin-audit-retention-dialog" role="dialog" tabindex="-1" data-base-ui-focusable data-slot="dialog-content" data-templ-default-open`) {
 		t.Fatal("a refused retention didn't reopen its dialog")
 	}
 	locked := renderAdminAuditActivity(t, AdminAuditActivityData{ManagedMode: true, StepUpRequired: true})

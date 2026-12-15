@@ -315,7 +315,7 @@ func TestMCPSettingsTokenDialogs(t *testing.T) {
 		return rec.Body.String()
 	}
 	mailbox := mcpOwnMailboxKey("victim-account")
-	opened := regexp.MustCompile(`id="mcp-create-dialog"[^>]*>\s*<dialog[^>]*data-tui-dialog-initial-open="true"`)
+	opened := regexp.MustCompile(`id="mcp-create-dialog"[^>]*data-templ-default-open`)
 
 	// No name: the dialog opens again, keeping the lifetime, what it may do
 	// and the one mailbox ticked, instead of falling back to all of them.

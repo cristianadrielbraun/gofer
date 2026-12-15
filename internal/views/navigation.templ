@@ -4,11 +4,9 @@ import "github.com/cristianadrielbraun/gofer/internal/i18n"
 
 import "github.com/cristianadrielbraun/gofer/internal/models"
 import "github.com/cristianadrielbraun/gofer/internal/assetver"
-import "github.com/cristianadrielbraun/gofer/components/progress"
 
 templ AppNavigationScripts() {
 	<template id="compose-account-data"></template>
-	@progress.Script()
 	<script src={ assetver.URL("/assets/js/notification-avatar.js") }></script>
 	@MailCardLayoutScript()
 	<script src={ assetver.URL("/assets/js/passkey-registration.js") }></script>

@@ -90,10 +90,8 @@ templ SharedMailboxesDialog(data SharedMailboxesPanelData) {
 				@icon.RefreshCw(icon.Props{Class: "size-3.5"})
 				{ i18n.T(ctx, "settings.shared_mailboxes.search_again") }
 			}
-			@dialog.Close(dialog.CloseProps{For: sharedMailboxesDialogID}) {
-				@button.Button(button.Props{}) {
-					{ i18n.T(ctx, "common.done") }
-				}
+			@button.Button(button.Props{Attributes: dialog.CloseFor(sharedMailboxesDialogID)}) {
+				{ i18n.T(ctx, "common.done") }
 			}
 		}
 	}
@@ -196,11 +194,11 @@ templ SharedMailboxesPanel(data SharedMailboxesPanelData) {
 						>
 							<input type="hidden" name="email" value={ mailbox.Email }/>
 							@switchcomp.Switch(switchcomp.Props{
-								ID:         sharedMailboxRowID(id, i, "enabled"),
-								Name:       "enabled",
-								Value:      "true",
-								Checked:    mailbox.Enabled,
-								Attributes: templ.Attributes{"data-shared-mailbox-enabled": strconv.FormatBool(mailbox.Enabled), "aria-labelledby": nameID},
+								ID:             sharedMailboxRowID(id, i, "enabled"),
+								Name:           "enabled",
+								Value:          "true",
+								DefaultChecked: mailbox.Enabled,
+								Attributes:     templ.Attributes{"data-shared-mailbox-enabled": strconv.FormatBool(mailbox.Enabled), "aria-labelledby": nameID},
 							})
 						</form>
 					</li>

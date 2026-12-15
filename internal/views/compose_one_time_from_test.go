@@ -43,9 +43,9 @@ func TestComposeOneTimeFromRoutes(t *testing.T) {
 		"Custom From…",
 		`name="from_email"`,
 		`name="send_via"`,
-		`data-tui-selectbox-value="account:mail" data-tui-selectbox-selected="false" data-tui-selectbox-disabled="true"`,
-		`data-tui-selectbox-value="identity:shop"`,
-		`data-tui-selectbox-value="account:home"`,
+		`data-templ-value="account:mail" aria-selected="false" data-disabled aria-disabled="true"`,
+		`data-templ-value="identity:shop"`,
+		`data-templ-value="account:home"`,
 		`data-from-domains="example.net"`,
 	} {
 		if !strings.Contains(html, want) {

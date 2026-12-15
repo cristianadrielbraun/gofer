@@ -16,17 +16,23 @@ tasks:
     cmds:
       - tailwindcss -i ./assets/css/input.css -o ./assets/css/output.css --watch
 
+  scripts:
+    desc: Rebuild the shadcn-templ component script bundle when a component script changes
+    cmds:
+      - go tool shadcn-templ bundle --watch
+
   dev:
     desc: Start development server with hot reload
     cmds:
-      - task --parallel tailwind templ
+      - task --parallel tailwind templ scripts
 
   generate:
-    desc: Generate templ views and compiled CSS
+    desc: Generate templ views, compiled CSS and the component script bundle
     cmds:
+      - go tool shadcn-templ bundle
       - templ generate --ignore-pattern='(^|/)dist(/|$)'
       - tailwindcss -i ./assets/css/input.css -o ./assets/css/output.css --minify
-      - go run github.com/evanw/esbuild/cmd/esbuild@v0.28.2 $(ls assets/js/*.js | grep -v -e '\.min\.js$' -e '/sw\.js$') --minify --outdir=assets/min/js --log-level=warning
+      - go run github.com/evanw/esbuild/cmd/esbuild@v0.28.2 $(ls assets/js/*.js | grep -v -e '\.min\.js$' -e '/sw\.js$' -e '/shadcn-templ-') --minify --outdir=assets/min/js --log-level=warning
 
   build:
     desc: Build for production

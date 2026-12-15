@@ -7,7 +7,7 @@ const vm = require('node:vm')
 // in the bar, so a reload doesn't open the dialog again.
 const source = fs.readFileSync(path.join(__dirname, '../assets/js/admin.js'), 'utf8')
 const start = source.indexOf('  // A dialog opened at an address of its own')
-const end = source.indexOf('\n  }, true)', start) + 11
+const end = source.indexOf('\n  })', start) + 5
 assert(start > 0 && end > start, 'Missing the dialog address hook')
 
 function page(location, returnAddress) {
@@ -20,10 +20,7 @@ function page(location, returnAddress) {
   }
   const context = {
     document: {
-      addEventListener(name, callback, capture) {
-        assert.equal(capture, true, 'close is caught on its way down')
-        listeners[name] = callback
-      },
+      addEventListener(name, callback) { listeners[name] = callback },
       querySelector(selector) {
         assert.equal(selector, '[data-admin-dialog-return]')
         return attribute === null ? null : main
@@ -35,12 +32,11 @@ function page(location, returnAddress) {
     },
   }
   vm.runInNewContext(source.slice(start, end), context)
-  return { close: (tagName = 'DIALOG') => listeners.close({ target: { tagName } }), replaced }
+  // v2's dialogs fire dialog-close once they have closed.
+  return { close: () => listeners['dialog-close']({ target: {} }), replaced }
 }
 
 let tab = page('/admin/service-accounts/sa-1/delete', '/admin/service-accounts/sa-1')
-tab.close('DIV')
-assert.deepEqual(tab.replaced, [], 'Only a dialog closing counts')
 tab.close()
 assert.deepEqual(tab.replaced, [[{ kept: true }, '/admin/service-accounts/sa-1']], 'The page gets its address back')
 tab.close()

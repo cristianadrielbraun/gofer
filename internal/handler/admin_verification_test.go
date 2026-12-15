@@ -229,8 +229,8 @@ func TestAdminPasswordResetResumesConfirmationAfterVerification(t *testing.T) {
 			// asks for verification when sent.
 			page := get(action.path, false)
 			if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `name="return_to" value="`+action.path+`"`) ||
-				!strings.Contains(page.Body.String(), `id="`+action.dialog+`resume-target" data-tui-dialog data-tui-dialog-open="true"`) ||
-				strings.Contains(page.Body.String(), `id="admin-security-verification-dialog" data-tui-dialog data-tui-dialog-open="true"`) {
+				!strings.Contains(page.Body.String(), `id="`+action.dialog+`resume-target" role="dialog" tabindex="-1" data-base-ui-focusable data-slot="dialog-content" data-templ-default-open`) ||
+				strings.Contains(page.Body.String(), `id="admin-security-verification-dialog" role="dialog" tabindex="-1" data-base-ui-focusable data-slot="dialog-content" data-templ-default-open`) {
 				t.Fatalf("stale action address = %d %s", page.Code, page.Body.String())
 			}
 			stalePost := postSecuritySettings(t, stack, action.path, url.Values{auth.CSRFFormFieldName: {proof}}, cookie)
@@ -254,7 +254,7 @@ func TestAdminPasswordResetResumesConfirmationAfterVerification(t *testing.T) {
 				t.Fatal("reset dialog missing after verification")
 			}
 			end := strings.Index(html[start:], ">")
-			if !strings.Contains(html[start:start+end], `data-tui-dialog-open="true"`) {
+			if !strings.Contains(html[start:start+end], `data-templ-default-open`) {
 				t.Fatal("reset confirmation did not reopen")
 			}
 			var tokens int

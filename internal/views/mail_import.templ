@@ -10,7 +10,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/radio"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 )
 
 type MailImportAccount struct {
@@ -124,26 +124,28 @@ templ MailImportReview(data MailImportReviewData) {
 			}
 			<div class="space-y-2">
 				<p class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "transfer.import.into_account") }</p>
-				for _, account := range data.Accounts {
-					<label class={ "flex items-center gap-3 rounded-lg border border-border/60 bg-background/40 p-3", templ.KV("opacity-60", account.Problem != "") } data-mail-import-account={ account.Email }>
-						@radio.Radio(radio.Props{
-							Name:     "account",
-							Value:    account.ID,
-							Checked:  account.ID == data.AccountID,
-							Disabled: account.Problem != "",
-							Attributes: templ.Attributes{
-								"hx-get":     "/api/mail/imports/" + data.ID + "/review",
-								"hx-target":  "#mail-import-dialog-body",
-								"hx-swap":    "innerHTML",
-								"hx-trigger": "change",
-								"hx-include": "this",
-							},
-						})
-						@mailExportAccountSummary(account.MailExportAccount)
-						if account.Problem != "" {
-							<span class="shrink-0 text-xs text-muted-foreground">{ account.Problem }</span>
-						}
-					</label>
+				@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-2"}) {
+					for _, account := range data.Accounts {
+						<label class={ "flex items-center gap-3 rounded-lg border border-border/60 bg-background/40 p-3", templ.KV("opacity-60", account.Problem != "") } data-mail-import-account={ account.Email }>
+							@radiogroup.Item(radiogroup.ItemProps{
+								Name:     "account",
+								Value:    account.ID,
+								Checked:  account.ID == data.AccountID,
+								Disabled: account.Problem != "",
+								Attributes: templ.Attributes{
+									"hx-get":     "/api/mail/imports/" + data.ID + "/review",
+									"hx-target":  "#mail-import-dialog-body",
+									"hx-swap":    "innerHTML",
+									"hx-trigger": "change",
+									"hx-include": "this",
+								},
+							})
+							@mailExportAccountSummary(account.MailExportAccount)
+							if account.Problem != "" {
+								<span class="shrink-0 text-xs text-muted-foreground">{ account.Problem }</span>
+							}
+						</label>
+					}
 				}
 			</div>
 			if data.AccountID != "" {
@@ -239,9 +241,7 @@ templ mailImportJobRow(job MailImportJob) {
 				switch job.State {
 					case "review":
 						if !job.NotAllowed {
-							@dialog.Trigger(dialog.TriggerProps{For: "mail-import-dialog"}) {
-								<button type="button" class={ profilePrimaryButtonClass } hx-get={ "/api/mail/imports/" + job.ID + "/review" } hx-target="#mail-import-dialog-body" hx-swap="innerHTML">{ i18n.T(ctx, "transfer.review") }</button>
-							}
+							<button { dialog.TriggerFor("mail-import-dialog")... } class={ profilePrimaryButtonClass } hx-get={ "/api/mail/imports/" + job.ID + "/review" } hx-target="#mail-import-dialog-body" hx-swap="innerHTML">{ i18n.T(ctx, "transfer.review") }</button>
 						}
 						<button type="button" class={ profileButtonClass } hx-post={ "/api/mail/imports/" + job.ID + "/delete" } hx-target="#mail-import-jobs" hx-swap="outerHTML">{ i18n.T(ctx, "transfer.delete") }</button>
 					case "running":

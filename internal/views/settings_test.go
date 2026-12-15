@@ -213,8 +213,8 @@ func TestSettingsAccountCardShowsCurrentMailSyncError(t *testing.T) {
 		`data-settings-account-sync-error="acc-error"`,
 		"Mail sync failed",
 		`aria-label="Show mail sync error for Work account"`,
-		`data-tui-popover-type="click"`,
-		`data-tui-popover-placement="bottom-start"`,
+		`data-slot="popover-trigger"`,
+		`data-templ-side="bottom" data-templ-align="start"`,
 		`data-settings-account-sync-error-message`,
 		"authentication failed",
 		`data-account-sync-error-at="2026-07-16T08:30:00Z"`,
@@ -230,7 +230,7 @@ func TestSettingsAccountCardShowsCurrentMailSyncError(t *testing.T) {
 	if start == -1 {
 		t.Fatalf("account card sync error markup not found: %s", html)
 	}
-	end := strings.Index(html[start:], `data-tui-popover-root`)
+	end := strings.Index(html[start:], `data-slot="popover-trigger"`)
 	if end == -1 {
 		t.Fatalf("account card sync error popover not found: %s", html)
 	}
@@ -258,7 +258,7 @@ func TestSettingsAccountCardHidesMailSyncErrorWithoutCurrentIssue(t *testing.T) 
 	if start == -1 {
 		t.Fatalf("account card sync error live region not found: %s", html)
 	}
-	end := strings.Index(html[start:], `data-tui-popover-root`)
+	end := strings.Index(html[start:], `data-slot="popover-trigger"`)
 	if end == -1 {
 		t.Fatalf("account card sync error popover region not found: %s", html)
 	}
@@ -330,7 +330,7 @@ func TestSettingsSyncTabRendersFolderRemotePaths(t *testing.T) {
 		// A deep folder shows its top folder and own name, and its tooltip
 		// the whole path.
 		">Trash/…/Three</span>",
-		"data-tui-popover-trigger",
+		`data-slot="tooltip-trigger"`,
 		"Trash/Two/Nested/Three",
 		`data-folder-id="acc_sent"`,
 		">Sent</span>",
@@ -826,14 +826,14 @@ func TestCalendarSyncSettingsOfferJMAPToJMAPAccounts(t *testing.T) {
 		return out.String()
 	}
 	fresh := render(models.EditAccountData{AccountID: "a1", Provider: "jmap", EmailAddress: "lena@example.test"})
-	for _, want := range []string{`name="calendar_protocol" value="jmap"`, "Sync calendars over", `value="jmap" checked`, `data-calendar-protocol="caldav"`, "Calendars come from the same JMAP server"} {
+	for _, want := range []string{`name="calendar_protocol" value="jmap"`, "Sync calendars over", `checked name="calendar_protocol_choice" value="jmap"`, `data-calendar-protocol="caldav"`, "Calendars come from the same JMAP server"} {
 		if !strings.Contains(fresh, want) {
 			t.Errorf("new JMAP account form missing %q", want)
 		}
 	}
 	onCalDAV := render(models.EditAccountData{AccountID: "a1", Provider: "jmap", EmailAddress: "lena@example.test",
 		CalendarSync: models.CalendarSyncConfig{Protocol: "caldav", CalDAVBaseURL: "https://dav.example.test/", SourceCount: 1, Sources: []models.CalendarSource{{ID: "s1", Name: "Home"}}}})
-	if !strings.Contains(onCalDAV, `name="calendar_protocol" value="caldav"`) || !strings.Contains(onCalDAV, `value="caldav" checked`) {
+	if !strings.Contains(onCalDAV, `name="calendar_protocol" value="caldav"`) || !strings.Contains(onCalDAV, `checked name="calendar_protocol_choice" value="caldav"`) {
 		t.Errorf("JMAP account on CalDAV doesn't start on CalDAV")
 	}
 	imap := render(models.EditAccountData{AccountID: "a2", Provider: "imap", EmailAddress: "sam@example.test"})
@@ -1401,10 +1401,13 @@ func TestSettingsAppearanceShowsTheMessageStyle(t *testing.T) {
 		}
 		html := out.String()
 		picker := html[strings.Index(html, "data-email-body-style-picker"):]
-		for _, want := range []string{`name="email_body_style"`, tt.label, `data-tui-selectbox-value="` + tt.selected + `" data-tui-selectbox-selected="true"`} {
+		for _, want := range []string{`name="email_body_style"`, tt.label} {
 			if !strings.Contains(picker, want) {
 				t.Fatalf("saved %q: message style picker lacks %q:\n%.1500s", tt.saved, want, picker)
 			}
+		}
+		if !selectedItem(picker, tt.selected) {
+			t.Fatalf("saved %q: %q isn't the selected style:\n%.1500s", tt.saved, tt.selected, picker)
 		}
 	}
 }
@@ -1669,5 +1672,27 @@ func TestMailCalendarSidebarPhonesSwitchFollowsMainSwitch(t *testing.T) {
 	}
 	if !strings.Contains(tag, `data-ui-setting-switch="mail_calendar_sidebar_phones"`) {
 		t.Fatal("the small-screen switch should save mail_calendar_sidebar_phones")
+	}
+}
+
+// On phones the service badges sit in a line of text, so the space between
+// them is part of the layout and must stay.
+func TestSettingsAccountCardSpacesServiceBadges(t *testing.T) {
+	account := models.Account{ID: "acc-spaces", Name: "Alex", Email: "alex@example.com", Provider: "imap", EmailSyncEnabled: true}
+	var out bytes.Buffer
+	if err := SettingsAccountCard(account).Render(context.Background(), &out); err != nil {
+		t.Fatalf("SettingsAccountCard.Render() error = %v", err)
+	}
+	page := out.String()
+	for _, service := range []string{"Contacts", "Calendar"} {
+		marker := `<div title="`
+		at := strings.Index(page, `aria-label="`+service+` `)
+		if at == -1 {
+			t.Fatalf("no %s badge: %s", service, page)
+		}
+		start := strings.LastIndex(page[:at], marker)
+		if start < 1 || page[start-1] != ' ' {
+			t.Errorf("no space before the %s badge: %q", service, page[max(0, start-40):start+len(marker)])
+		}
 	}
 }

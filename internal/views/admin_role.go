@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/cristianadrielbraun/gofer/components/combobox"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
@@ -88,6 +89,21 @@ func adminRoleGroupIDs(role AdminRoleData) []string {
 		ids[i] = group.ID
 	}
 	return ids
+}
+
+// adminRoleGroupItems are the names the groups field of a role shows for
+// its chips: the groups it lists, and the role's own when one isn't listed.
+func adminRoleGroupItems(groups []AdminGroupRef, role AdminRoleData) []combobox.ItemData {
+	items := make([]combobox.ItemData, 0, len(groups)+len(role.Groups))
+	listed := map[string]bool{}
+	for _, group := range append(append([]AdminGroupRef{}, groups...), role.Groups...) {
+		if listed[group.ID] {
+			continue
+		}
+		listed[group.ID] = true
+		items = append(items, combobox.ItemData{Value: group.ID, Label: group.Name})
+	}
+	return items
 }
 
 // adminRoleGroupNames are role's groups by name, separated for reading.

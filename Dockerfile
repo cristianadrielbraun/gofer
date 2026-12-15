@@ -10,7 +10,7 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG BUILDARCH
 ARG TAILWIND_VERSION=v4.2.4
-ARG TEMPL_VERSION=v0.3.1001
+ARG TEMPL_VERSION=v0.3.1100
 ARG ESBUILD_VERSION=v0.28.2
 # The release version and commit shown in Settings > About. The build has no
 # git checkout, so the commit has to be passed in, e.g.
@@ -43,9 +43,10 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     set -eu; \
+    go tool shadcn-templ bundle; \
     go run github.com/a-h/templ/cmd/templ@${TEMPL_VERSION} generate --ignore-pattern='(^|/)dist(/|$)'; \
     tailwindcss -i ./assets/css/input.css -o ./assets/css/output.css --minify; \
-    go run github.com/evanw/esbuild/cmd/esbuild@${ESBUILD_VERSION} $(ls assets/js/*.js | grep -v -e '\.min\.js$' -e '/sw\.js$') --minify --outdir=assets/min/js --log-level=warning; \
+    go run github.com/evanw/esbuild/cmd/esbuild@${ESBUILD_VERSION} $(ls assets/js/*.js | grep -v -e '\.min\.js$' -e '/sw\.js$' -e '/shadcn-templ-') --minify --outdir=assets/min/js --log-level=warning; \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -tags embedded_assets -trimpath \
       -ldflags "-X github.com/cristianadrielbraun/gofer/internal/buildinfo.Version=${VERSION} -X github.com/cristianadrielbraun/gofer/internal/buildinfo.Commit=${COMMIT}" \
       -o /out/gofer .

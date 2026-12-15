@@ -203,8 +203,8 @@ func TestConsolePagesHideChangesTheRoleCantMake(t *testing.T) {
 		role     authz.Role
 		controls []string
 	}{
-		{"/admin/users", authz.RoleHelpDesk, []string{`data-tui-dialog-target="admin-user-invitation-dialog"`, `data-admin-users-export`, `data-admin-users-bulk-action="require-mfa"`, `data-admin-users-bulk-action="add-to-group"`}},
-		{views.AdminAdministratorsPath, authz.RoleSecurityAdmin, []string{`data-tui-dialog-target="admin-user-invitation-dialog"`}},
+		{"/admin/users", authz.RoleHelpDesk, []string{`data-templ-controls="admin-user-invitation-dialog"`, `data-admin-users-export`, `data-admin-users-bulk-action="require-mfa"`, `data-admin-users-bulk-action="add-to-group"`}},
+		{views.AdminAdministratorsPath, authz.RoleSecurityAdmin, []string{`data-templ-controls="admin-user-invitation-dialog"`}},
 		{views.AdminGroupsPath, authz.RoleHelpDesk, []string{`data-admin-group-create`}},
 		{views.AdminGroupPath("g-crew", views.AdminGroupTabMembers), authz.RoleHelpDesk, []string{`data-admin-group-add`, `data-admin-group-remove`, `admin-group-member-role-mail-user`}},
 		{views.AdminGroupPath("g-crew", views.AdminGroupTabSettings), authz.RoleHelpDesk, []string{`data-admin-group-settings`, `data-admin-group-delete`}},
