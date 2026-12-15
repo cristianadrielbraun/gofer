@@ -44,11 +44,10 @@ function setup(ids = 'ABCD') {
   }
   const handlers = []
   const document = {
-    body: {}, getElementById: id => id === 'calendar-main' ? null : {_virtualMailList: list},
+    body: {}, getElementById: id => id === 'calendar-main' ? null : id === 'mail-move-dialog' ? list.dialog || null : {_virtualMailList: list},
     addEventListener(name, fn) { if (name === 'keydown') handlers.push(fn) },
     querySelectorAll: selector => selector.includes('data-email-id') ? rows.slice().reverse() : [],
-    querySelector: selector => selector === '#mail-move-dialog dialog[open]' ? list.dialog :
-      selector.includes('[data-mail-move-folder]') && list.destination
+    querySelector: selector => selector.includes('[data-mail-move-folder]') && list.destination
       ? {getAttribute: () => list.destination} : row(selector.match(/data-email-id="([^"]+)"/)?.[1]) || null,
   }
   const context = vm.createContext({
@@ -326,14 +325,22 @@ for (const action of ['move', 'archive', 'reader', 'delete']) {
   })
 }
 
-test('Move waits for the close event, even when the dialog already returned focus', async () => {
+// The Move dialog is still closing when the move starts, and hands focus
+// back once it has gone.
+test('Move waits for dialog-close, even when the dialog already returned focus', async () => {
   const close = []
-  const dialog = {open: true, addEventListener(event, fn) { assert.equal(event, 'close'); close.push(fn) }}
+  const dialog = {closest: () => null, addEventListener(event, fn) { assert.equal(event, 'dialog-close'); close.push(fn) }}
   const {document, respond, expectSelection} = startAction('move', 'ABCD', dialog)
-  dialog.open = false
   document.activeElement = {}
   await respond()
   close.forEach(fn => fn())
+  expectSelection('C')
+})
+
+test('Move does not wait for a dialog that has already gone', async () => {
+  const dialog = {closest: selector => selector === '[hidden]' ? {} : null, addEventListener() { assert.fail('waited for a hidden dialog') }}
+  const {respond, expectSelection} = startAction('move', 'ABCD', dialog)
+  await respond()
   expectSelection('C')
 })
 

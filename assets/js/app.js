@@ -5771,8 +5771,12 @@ document.addEventListener("DOMContentLoaded", function () {
       // Separate Delete presses can advance immediately. Archive, Move and
       // search results need a fresh list to tell whether the row stayed.
       if (pending.optimistic) advance()
-      var dialog = document.querySelector("#mail-move-dialog dialog[open]")
-      if (dialog) dialog.addEventListener("close", function () {
+      // The Move dialog can still be closing. It hands focus back once its
+      // exit animation is over, and says so with dialog-close; a hidden
+      // portal means it has gone already.
+      var dialog = document.getElementById("mail-move-dialog")
+      if (dialog && dialog.closest("[hidden]")) dialog = null
+      if (dialog) dialog.addEventListener("dialog-close", function () {
         dialog = null
         active = document.activeElement
       }, { once: true })
@@ -5810,7 +5814,7 @@ document.addEventListener("DOMContentLoaded", function () {
       function settle(updated) {
         if (list.pendingRemovals.get(emailId) !== pending) return false
         if (updated && dialog && sameList()) {
-          dialog.addEventListener("close", function () { settle(true) }, { once: true })
+          dialog.addEventListener("dialog-close", function () { settle(true) }, { once: true })
           return
         }
         list.pendingRemovals.delete(emailId)
