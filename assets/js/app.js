@@ -2295,10 +2295,12 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function setupMailListActions() {
+    window.mailRemovalBlocked = mailRemovalBlocked
     window.syncMailSelectionControls = syncMailSelectionControls
     window.syncMailRowSelection = syncMailRowSelection
     window.clearMailSelection = clearMailSelection
     window.applyOptimisticMailRemove = applyOptimisticRemove
+    window.beginMailRemovalSelection = beginMailRemovalSelection
 
     var suppressMailRowClickUntil = 0
     var mobileMailList = window.matchMedia("(max-width: 1023.98px)")
@@ -5680,6 +5682,161 @@ document.addEventListener("DOMContentLoaded", function () {
       }
     }
 
+    function pendingMailRemoval(emailId) {
+      var list = currentMailListController()
+      var pending = list && list.pendingRemovals && list.pendingRemovals.get(String(emailId))
+      return pending && pending.folderID === list.folderID ? pending : null
+    }
+
+    // Never queue a second action or redirect it to a neighbor. If the
+    // folder is stale, a new attempt can retry the list request only.
+    function mailRemovalBlocked(emailId) {
+      var pending = pendingMailRemoval(emailId)
+      if (!pending) return false
+      if (pending.retry) pending.retry()
+      return true
+    }
+
+    // Capture neighbors before the request. A sync can replace the rows
+    // before the response, and the virtual list keeps them in pool order.
+    function beginMailRemovalSelection(emailId, thread, advanceNow) {
+      var list = currentMailListController()
+      if (!list) return
+      var rows = sortedRenderedMailRows(true)
+      var index = rows.findIndex(function (row) { return row.dataset.emailId === emailId })
+      // The reader can still show B after the user has selected D. Protect
+      // B against duplicate requests without taking over D's selection.
+      var follow = index >= 0 && selectedMailIds.size === 1 && selectedMailIds.has(emailId) &&
+        (thread || rows[index].dataset.hasThread !== "true")
+      var key = mailSelectAllKey(list)
+      var pending = { folderID: list.folderID, optimistic: follow && advanceNow && !list.searchScope }
+      if (!list.pendingRemovals) list.pendingRemovals = new Map()
+      list.pendingRemovals.set(emailId, pending)
+      var reader = list.selectedEmailId
+      var active = document.activeElement
+      var nextId = rows[index + 1] && rows[index + 1].dataset.emailId
+      var previousId = rows[index - 1] && rows[index - 1].dataset.emailId
+      if (follow && !nextId && list.cache) {
+        // The last rendered row need not be the last loaded one.
+        var pos = Number(rows[index].dataset.position) + 1
+        while (list.cache.has(pos) && pendingMailRemoval(list.cache.get(pos).id)) pos++
+        if (pos < list.windowStart + list.effectiveCount && list.cache.has(pos)) nextId = list.cache.get(pos).id
+      }
+
+      function sameList() {
+        return currentMailListController() === list && mailSelectAllKey(list) === key
+      }
+
+      function unchanged(id) {
+        return sameList() && (!list.selectedEmailId || list.selectedEmailId === reader) &&
+          selectedMailIds.size === (id ? 1 : 0) && selectedMailIdForKeyboard() === id
+      }
+
+      function cachedPosition(id) {
+        var pos = list.indexById && list.indexById.get(id)
+        if (pos != null && pos >= list.windowStart && pos < list.windowStart + list.effectiveCount) return pos
+      }
+
+      function advance() {
+        var row = mailRowById(nextId)
+        var pos = cachedPosition(nextId)
+        if (!row && pos !== undefined) {
+          list.scrollToOffset(list.offsetAtPosition(pos))
+          list.render()
+          row = mailRowById(nextId)
+        }
+        if (!row) row = mailRowById(previousId)
+        nextId = row ? row.dataset.emailId : null
+        if (reader && !list.selectedEmailId) setMailViewEmpty()
+        clearKeyboardMailSelection()
+        selectKeyboardMailRow(row)
+        reader = null
+        active = document.activeElement
+
+        // The phone reader can still be sliding away. Focus the list when
+        // it becomes visible, unless the user has moved on in the meantime.
+        if (row && active !== row.querySelector(":scope > a")) {
+          var tries = 0
+          requestAnimationFrame(function focusAfterClose() {
+            if (!unchanged(nextId) || (document.activeElement !== active && document.activeElement !== document.body)) return
+            var current = mailRowById(nextId)
+            var link = current && current.querySelector(":scope > a")
+            if (!link) return
+            link.focus({ preventScroll: true })
+            if (document.activeElement !== link && ++tries < 20) requestAnimationFrame(focusAfterClose)
+          })
+        }
+      }
+
+      // Separate Delete presses can advance immediately. Archive, Move and
+      // search results need a fresh list to tell whether the row stayed.
+      if (pending.optimistic) advance()
+      var dialog = document.querySelector("#mail-move-dialog dialog[open]")
+      if (dialog) dialog.addEventListener("close", function () {
+        dialog = null
+        active = document.activeElement
+      }, { once: true })
+
+      // A refused mutation can roll back immediately. Once it succeeds,
+      // only a successful refresh can tell us that a row is still present.
+      return function (updated, animate) {
+        if (!updated) return settle(false)
+        return refresh(true)
+
+        async function refresh(retry) {
+          pending.retry = null
+          if (pending.toast) removeGoferToastNow(pending.toast)
+          if (!sameList()) return settle(true)
+          try {
+            await list.refreshCurrentFolder({ afterRemoval: true, noAnimation: !animate })
+          } catch (err) {
+            if (!sameList()) return settle(true)
+            if (retry) return refresh(false)
+            // Stay protected until a later refresh or a user-initiated retry.
+            pending.retry = function () { refresh(false) }
+            pending.onRefresh = function () { settle(true) }
+            pending.toast = showGoferToast({
+              id: "mail-removal-refresh", title: goferT("js.settings.operations.refresh_failed"),
+              secondaryActionLabel: goferT("js.mail.body.retry"),
+              onSecondaryAction: function () { if (pending.retry) pending.retry() },
+              variant: "error", dismissible: true, duration: 10000,
+            })
+            return
+          }
+          settle(true)
+        }
+      }
+
+      function settle(updated) {
+        if (list.pendingRemovals.get(emailId) !== pending) return false
+        if (updated && dialog && sameList()) {
+          dialog.addEventListener("close", function () { settle(true) }, { once: true })
+          return
+        }
+        list.pendingRemovals.delete(emailId)
+        if (pending.toast) removeGoferToastNow(pending.toast)
+        if (!sameList()) return false
+        clearOptimisticRemove([emailId])
+        var original = mailRowById(emailId)
+        if (pending.optimistic) {
+          if ((updated && !original) || !unchanged(nextId)) return false
+          var current = mailRowById(nextId)
+          if (document.activeElement !== active && document.activeElement !== (current ? current.querySelector(":scope > a") : document.body)) return false
+          return selectKeyboardMailRow(original)
+        }
+        if (!updated || original || cachedPosition(emailId) !== undefined) return
+        var selected = unchanged(emailId)
+        if (follow && selected && (document.activeElement === active || document.activeElement === document.body)) {
+          advance()
+          return
+        }
+        // Arrow keys may have moved the selection while the old message
+        // was still open. Only clear what belonged to the removed row.
+        if (selected) clearMailSelection()
+        if (reader === emailId && list.selectedEmailId === emailId) clearActiveMailSelection()
+      }
+    }
+
     // anchor is where the action was asked for, for a popover about it.
     // only, when given, is what to act on instead of the selection, as
     // { id, thread } targets, and the selection then stays as it is: a
@@ -5687,6 +5844,7 @@ document.addEventListener("DOMContentLoaded", function () {
     function performMailSelectionAction(action, anchor, only) {
       if (mailSelectionBusy || (!only && selectedMailIds.size === 0)) return
       var ids = only ? only.map(function (target) { return target.id }) : Array.from(selectedMailIds)
+      if (ids.some(mailRemovalBlocked)) return
       var actionTargets = function () { return only || selectedMailTargets(ids) }
       var finish = only ? function () {} : clearMailSelection
       if (action === "archive" && !mailFolderIsArchive(currentMailListFolderID()) && archiveSelectionBlocked(ids, anchor, only)) return
@@ -5727,23 +5885,30 @@ document.addEventListener("DOMContentLoaded", function () {
         var current = virtualMailList && virtualMailList.selectedEmailId
         var starring = action === "star" || action === "unstar"
         var removesFromFolder = !starring
-        if (removesFromFolder && current && ids.indexOf(current) !== -1) setMailViewEmpty()
+        var completeRemoval = ids.length === 1 && (action === "delete" || action === "archive") &&
+          beginMailRemovalSelection(ids[0], targets[0].thread, action === "delete")
+        if (!completeRemoval && removesFromFolder && current && ids.indexOf(current) !== -1) setMailViewEmpty()
         if (removesFromFolder) applyOptimisticRemove(ids)
-        finish()
+        if (!completeRemoval) finish()
         var path = action === "unarchive" ? "/api/messages/unarchive" : action === "archive" ? "/api/messages/archive" : (action === "delete" ? "/api/messages/delete" : (action === "spam" ? "/api/messages/spam" : (action === "not-spam" ? "/api/messages/not-spam" : "/api/messages/star")))
         var extra = starring ? { state: action === "star" ? "starred" : "unstarred" } : null
         if (action === "delete") extra = { folder_id: currentMailListFolderID() }
         if (action === "spam" || action === "not-spam" || action === "unarchive") extra = { folder_id: currentMailListFolderID() }
         sendBulkMessageAction(path, targets, extra).then(function (totals) {
           showMailActionSkippedToast(action, totals)
-          // Rows the server didn't move, such as those of an account without
-          // the folder, come back once the list is fresh.
-          if (virtualMailList && typeof virtualMailList.refreshCurrentFolder === "function") {
+          if (completeRemoval) {
+            completeRemoval(!!totals.updated, true)
+            if (!totals.updated && !totals.missingFolder && !totals.kept_trash) showGoferToast({ title: goferT(action === "archive" ? "js.mail.archive.failed" : "js.mail.delete.failed"), variant: "error", duration: 5000 })
+          } else if (virtualMailList && typeof virtualMailList.refreshCurrentFolder === "function") {
             virtualMailList.refreshCurrentFolder({ noAnimation: starring }).catch(function () {}).then(function () { clearOptimisticRemove(ids) })
           } else {
             clearOptimisticRemove(ids)
           }
           refreshSidebarUnread()
+        }, function (err) {
+          if (!completeRemoval) throw err
+          completeRemoval(false)
+          showGoferToast({ title: goferT(action === "archive" ? "js.mail.archive.failed" : "js.mail.delete.failed"), variant: "error", duration: 5000 })
         })
         return
       }
@@ -6467,6 +6632,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function moveDroppedMail(ids, folderID, sourceFolderID) {
+      if (ids.some(mailRemovalBlocked)) return
       var targets = selectedMailTargets(ids)
       var current = virtualMailList && virtualMailList.selectedEmailId
       if (current && ids.indexOf(current) !== -1) setMailViewEmpty()
@@ -6593,16 +6759,10 @@ document.addEventListener("DOMContentLoaded", function () {
           if (typeof handleReply === "function") handleReply(null, "forward")
           return
         }
-        if (key === "e") {
+        if (key === "e" || key === "delete" || key === "#") {
           e.preventDefault()
-          ensureKeyboardMailSelection()
-          performMailSelectionAction("archive")
-          return
-        }
-        if (key === "delete" || key === "#") {
-          e.preventDefault()
-          ensureKeyboardMailSelection()
-          performMailSelectionAction("delete")
+          if (e.repeat || !ensureKeyboardMailSelection()) return
+          performMailSelectionAction(key === "e" ? "archive" : "delete")
           return
         }
         if (key === "s") {
@@ -6653,8 +6813,11 @@ document.addEventListener("DOMContentLoaded", function () {
       return hadActive
     }
 
-    function sortedRenderedMailRows() {
-      return renderedMailRows().sort(function (a, b) {
+    function sortedRenderedMailRows(skipPending) {
+      return renderedMailRows().filter(function (row) {
+        var pending = pendingMailRemoval(row.dataset.emailId)
+        return !row.closest("[hidden], [data-mail-list-transition-overlay]") && !(pending && (skipPending || pending.optimistic))
+      }).sort(function (a, b) {
         return (parseInt(a.dataset.position, 10) || 0) - (parseInt(b.dataset.position, 10) || 0)
       })
     }
@@ -6671,7 +6834,9 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function mailRowById(emailId) {
       if (!emailId) return null
-      return document.querySelector('#mail-list-scroll .mail-list-item[data-email-id="' + cssEscape(emailId) + '"]')
+      return renderedMailRows().find(function (row) {
+        return row.dataset.emailId === emailId && !row.closest("[hidden], [data-mail-list-transition-overlay]")
+      })
     }
 
     function selectKeyboardMailRow(row) {
@@ -26528,13 +26693,14 @@ function mailDeleteFolderQuery() {
   return folderID ? "?folder_id=" + encodeURIComponent(folderID) : ""
 }
 
-function beginOptimisticMailRemoval(emailId) {
+function beginOptimisticMailRemoval(emailId, keepReader) {
   if (typeof window.applyOptimisticMailRemove === "function") {
     window.applyOptimisticMailRemove([String(emailId)])
   }
-  if (typeof setMailViewEmpty === "function") setMailViewEmpty()
   var container = document.getElementById("mail-list-scroll")
   var vml = container && container._virtualMailList
+  if (keepReader) return vml
+  if (typeof setMailViewEmpty === "function") setMailViewEmpty()
   if (vml && String(vml.selectedEmailId || "") === String(emailId)) {
     vml.selectedEmailId = null
     if (typeof vml.syncSelectionClasses === "function") vml.syncSelectionClasses(vml.itemsContainer || vml.container)
@@ -26546,9 +26712,10 @@ function beginOptimisticMailRemoval(emailId) {
 // finishOptimisticMailRemoval brings the list and the sidebar's counts up to
 // date once the server has done what was asked. The action has worked by
 // then, so nothing here may count as it failing.
-function finishOptimisticMailRemoval(vml) {
+function finishOptimisticMailRemoval(vml, completeRemoval) {
   try {
-    if (vml && typeof vml.refreshCurrentFolder === "function") {
+    if (completeRemoval) completeRemoval(true)
+    else if (vml && typeof vml.refreshCurrentFolder === "function") {
       vml.refreshCurrentFolder({ noAnimation: true }).catch(function () {})
     }
     if (typeof window.refreshSidebarUnread === "function") window.refreshSidebarUnread()
@@ -26574,8 +26741,8 @@ function restoreOptimisticMailRemoval(emailId, vml) {
 // A failed delete puts the message back and says why. The server answers
 // in plain text, such as "This account has no Trash folder."; then it can
 // still be deleted for good at permanentURL.
-function failMailDelete(emailId, vml, err, permanentURL) {
-  restoreOptimisticMailRemoval(emailId, vml)
+function failMailDelete(emailId, vml, err, permanentURL, completeRemoval) {
+  if (!completeRemoval || completeRemoval(false)) restoreOptimisticMailRemoval(emailId, vml)
   if (err && err.missingFolder && err.missingFolder.role === "trash") {
     showMissingFolderToast(err.missingFolder, goferT("js.mail.delete.failed"), {
       secondaryActionLabel: goferT("js.mail.delete.permanently"),
@@ -26595,14 +26762,7 @@ function confirmPermanentMailDelete(emailId, permanentURL) {
     secondaryActionLabel: goferT("js.mail.delete.permanently"),
     onSecondaryAction: function () {
       dismissGoferToast(document.getElementById("mail-missing-folder"))
-      var vml = beginOptimisticMailRemoval(emailId)
-      fetch(permanentURL, { method: "DELETE" })
-        .then(function (response) {
-          if (!response.ok) return mailDeleteResponseError(response)
-          finishOptimisticMailRemoval(vml)
-          showMailDeletedToast(false, true)
-        })
-        .catch(function (err) { failMailDelete(emailId, vml, err, permanentURL) })
+      requestMailDelete(emailId, permanentURL, false, true)
     },
   })
 }
@@ -26620,6 +26780,8 @@ function confirmPermanentSearchDelete(targets) {
     secondaryActionLabel: goferT("js.mail.delete.permanently"),
     onSecondaryAction: function () {
       dismissGoferToast(document.getElementById("mail-search-permanent-delete"))
+      if (targets.some(function (target) { return window.mailRemovalBlocked(target.id) })) return
+      var completeRemoval = one && window.beginMailRemovalSelection(String(targets[0].id), targets[0].thread)
       var run = Promise.resolve()
       for (var start = 0; start < targets.length; start += 200) {
         run = run.then(function (chunk) {
@@ -26632,10 +26794,12 @@ function confirmPermanentSearchDelete(targets) {
       run.then(function () {
         var container = document.getElementById("mail-list-scroll")
         var controller = container && container._virtualMailList
+        if (completeRemoval) return finishOptimisticMailRemoval(controller, completeRemoval)
         if (controller) return controller.refreshCurrentFolder({ noAnimation: true })
       }).then(function () {
-        if (window.goferRefreshSidebarUnread) window.goferRefreshSidebarUnread()
+        if (!completeRemoval && window.goferRefreshSidebarUnread) window.goferRefreshSidebarUnread()
       }).catch(function (err) {
+        if (completeRemoval) completeRemoval(false)
         var reason = err && err.reason ? err.reason : goferT("js.common.try_again")
         showGoferToast({ id: "mail-delete-error", title: goferT("js.mail.delete.failed"), description: reason, variant: "error", icon: "error", position: "bottom-right", duration: 8000, dismissible: true })
       })
@@ -26733,16 +26897,20 @@ function folderRolesSettingsURL(accountID, mailbox) {
 
 function deleteMessage(emailId) {
   if (window.GoferMailSearch && window.GoferMailSearch.scope()) return runScopedMailAction(emailId, "delete", false)
-  var permanent = mailDeleteIsPermanent()
-  var vml = beginOptimisticMailRemoval(emailId)
-  var url = "/api/messages/" + encodeURIComponent(emailId) + mailDeleteFolderQuery()
+  requestMailDelete(emailId, "/api/messages/" + encodeURIComponent(emailId) + mailDeleteFolderQuery(), false, mailDeleteIsPermanent())
+}
+
+function requestMailDelete(emailId, url, thread, permanent) {
+  if (window.mailRemovalBlocked(emailId)) return
+  var completeRemoval = window.beginMailRemovalSelection(String(emailId), thread, true)
+  var vml = beginOptimisticMailRemoval(emailId, !!completeRemoval)
   fetch(url, { method: "DELETE" })
     .then(function (response) {
       if (!response.ok) return mailDeleteResponseError(response)
-      finishOptimisticMailRemoval(vml)
-      showMailDeletedToast(false, permanent)
+      finishOptimisticMailRemoval(vml, completeRemoval)
+      showMailDeletedToast(thread, permanent)
     })
-    .catch(function (err) { failMailDelete(emailId, vml, err, mailPermanentDeleteURL(url)) })
+    .catch(function (err) { failMailDelete(emailId, vml, err, permanent ? url : mailPermanentDeleteURL(url), completeRemoval) })
 }
 
 // Delete removes mail for good where the list's Delete button says so, as
@@ -26926,6 +27094,7 @@ function placeArchiveUnavailable(panel, anchor) {
 // a failure. Once done, a toast counts what went and names what stayed,
 // such as replies in Sent; when the server refuses, the email stays open.
 function archiveThread(emailId, button, thread) {
+  if (window.mailRemovalBlocked && window.mailRemovalBlocked(emailId)) return
   var account = button && button.dataset ? button.dataset.mailArchiveAccount : ""
   var withoutArchive = mailAccountsWithoutArchive([account])
   if (withoutArchive.length) {
@@ -26936,9 +27105,11 @@ function archiveThread(emailId, button, thread) {
   var failed = function (reason) {
     showGoferToast({ title: thread ? goferT("js.mail.archive.thread_failed") : goferT("js.mail.archive.failed"), description: reason || goferT("js.common.please_try_again"), variant: "error", icon: "error", duration: 8000 })
   }
+  var completeRemoval = window.beginMailRemovalSelection && window.beginMailRemovalSelection(String(emailId), true)
   fetch("/api/messages/" + emailId + "/thread/archive", { method: "POST" })
     .then(function (response) {
       if (!response.ok) {
+        if (completeRemoval) completeRemoval(false)
         var missing = missingFolderFromResponse(response)
         if (missing) {
           showMissingFolderToast(missing, goferT("js.mail.archive.failed"))
@@ -26948,10 +27119,13 @@ function archiveThread(emailId, button, thread) {
       }
       return response.json().catch(function () { return {} }).then(function (result) {
         showMailArchivedToast(result)
-        archivedFromReader(emailId)
+        archivedFromReader(emailId, completeRemoval)
       })
     })
-    .catch(function () { failed("") })
+    .catch(function () {
+      if (completeRemoval) completeRemoval(false)
+      failed("")
+    })
 }
 
 // showMailArchivedToast counts the emails an archive took and says which of
@@ -26965,10 +27139,11 @@ function showMailArchivedToast(result) {
 
 // archivedFromReader clears the reader and refreshes the list once the
 // email it showed is archived.
-function archivedFromReader(emailId) {
+function archivedFromReader(emailId, completeRemoval) {
+  var container = document.getElementById("mail-list-scroll")
+  if (completeRemoval) return finishOptimisticMailRemoval(container && container._virtualMailList, completeRemoval)
   var mailView = document.getElementById("mail-view")
   if (mailView) setMailViewEmpty()
-  var container = document.getElementById("mail-list-scroll")
   if (container && container._virtualMailList) {
     var vml = container._virtualMailList
     if (vml.selectedEmailId === emailId) vml.selectedEmailId = null
@@ -26981,16 +27156,7 @@ function archivedFromReader(emailId) {
 
 function deleteThread(emailId) {
   if (window.GoferMailSearch && window.GoferMailSearch.scope()) return runScopedMailAction(emailId, "delete", true)
-  var permanent = mailDeleteIsPermanent()
-  var vml = beginOptimisticMailRemoval(emailId)
-  var url = "/api/messages/" + encodeURIComponent(emailId) + "/thread" + mailDeleteFolderQuery()
-  fetch(url, { method: "DELETE" })
-    .then(function (response) {
-      if (!response.ok) return mailDeleteResponseError(response)
-      finishOptimisticMailRemoval(vml)
-      showMailDeletedToast(true, permanent)
-    })
-    .catch(function (err) { failMailDelete(emailId, vml, err, mailPermanentDeleteURL(url)) })
+  requestMailDelete(emailId, "/api/messages/" + encodeURIComponent(emailId) + "/thread" + mailDeleteFolderQuery(), true, mailDeleteIsPermanent())
 }
 
 function markSpam(emailId) {
@@ -27010,7 +27176,9 @@ function markThreadNotSpam(emailId) {
 }
 
 function runScopedMailAction(emailId, action, thread, extra) {
+  if (window.mailRemovalBlocked(emailId)) return
   var body = Object.assign({ targets: [{ id: String(emailId), thread: !!thread }] }, extra || {})
+  var completeRemoval = (action === "delete" || action === "archive") && window.beginMailRemovalSelection(String(emailId), thread)
   return fetch("/api/messages/" + action, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(mailActionPayload(body))
   }).then(function (response) {
@@ -27026,8 +27194,10 @@ function runScopedMailAction(emailId, action, thread, extra) {
     if (action === "star") syncThreadStarButtons()
     var container = document.getElementById("mail-list-scroll")
     var controller = container && container._virtualMailList
+    if (completeRemoval) return completeRemoval(!!totals.updated)
     if (controller) return controller.refreshCurrentFolder({ noAnimation: true })
   }).then(function () { if (window.goferRefreshSidebarUnread) window.goferRefreshSidebarUnread() }).catch(function () {
+    if (completeRemoval) completeRemoval(false)
     showGoferToast({ title: goferT("js.mail.scoped.failed"), variant: "error", duration: 5000 })
   })
 }
@@ -27315,6 +27485,7 @@ function mailViewRequestURL(emailID, single) {
 }
 
 function markSpamState(emailId, notSpam, thread) {
+  if (window.mailRemovalBlocked(emailId)) return
   var path = notSpam ? "/api/messages/not-spam" : "/api/messages/spam"
   fetch(path, {
     method: "POST",
@@ -27627,7 +27798,9 @@ function unarchiveThread(emailId) {
 // report, when given, hears how the move went: moved() once it's done, or
 // failed(reason) after the email is back in the list.
 function moveMessagesOutOfFolder(emailId, path, body, report) {
-  var vml = beginOptimisticMailRemoval(emailId)
+  if (window.mailRemovalBlocked(emailId)) return
+  var completeRemoval = path === "/api/messages/move" && window.beginMailRemovalSelection(String(emailId), body.targets[0].thread)
+  var vml = beginOptimisticMailRemoval(emailId, !!completeRemoval)
   fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -27641,11 +27814,16 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
           throw err
         })
       }
-      finishOptimisticMailRemoval(vml)
+      if (completeRemoval) return response.json()
+    })
+    .then(function (result) {
+      if (completeRemoval && !result.updated) return completeRemoval(false)
+      finishOptimisticMailRemoval(vml, completeRemoval)
       if (report) report.moved()
     })
     .catch(function (err) {
-      restoreOptimisticMailRemoval(emailId, vml)
+      if (completeRemoval) completeRemoval(false)
+      else restoreOptimisticMailRemoval(emailId, vml)
       if (report) report.failed(err && err.reason ? err.reason : goferT("js.common.please_try_again"))
     })
 }
@@ -27660,6 +27838,7 @@ var moveDialogSelection = null
 var moveDialogURL = ""
 
 function openMoveDialog(emailId, thread, selection) {
+  if (window.mailRemovalBlocked(emailId)) return
   moveDialogSelection = selection || null
   var params = new URLSearchParams()
   var folderID = mailActionCurrentFolderID()

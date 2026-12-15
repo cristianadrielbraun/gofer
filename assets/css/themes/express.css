@@ -2800,6 +2800,8 @@ html[data-theme="express"] #mail-list .thread-sub-item > .mail-row-check ~ a {
   transition: background-color 60ms linear, color 60ms linear, border-color 60ms linear, box-shadow 60ms linear, margin-left 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+/* Keep the focused row's white text on blue over the phone card's pale selection. */
+[data-theme="express"] #mail-list .mail-list-item[data-mail-selected] > a.mail-list-card:focus,
 [data-theme="express"] .envelope-active,
 [data-theme="express"] .mail-list-item[data-mail-selected] > a,
 [data-theme="express"] .mail-list-item > a[data-mail-selected],

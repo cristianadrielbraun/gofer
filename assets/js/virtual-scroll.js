@@ -372,7 +372,7 @@ class VirtualMailList {
 
   setCachedRow(pos, id, html, viewMode) {
     var existing = this.cache.get(pos)
-    if (existing && existing.id && existing.id !== id) this.indexById.delete(existing.id)
+    if (existing && existing.id !== id && this.indexById.get(existing.id) === pos) this.indexById.delete(existing.id)
     var item = existing && existing.id === id ? existing : { id: id, html: "" }
     item.id = id
     item.html = html
@@ -616,6 +616,16 @@ class VirtualMailList {
     }
   }
 
+  // Capture focus just before replacing the rows. A request may have been
+  // in flight while the user moved to a different message or the search box.
+  focusedMailRowId() {
+    var link = document.activeElement
+    if (link && link.matches(".mail-list-item > a[data-mail-selected]") && this.itemsContainer.contains(link)) {
+      return link.parentElement.dataset.emailId
+    }
+    return null
+  }
+
   // While scrolling, only rows coming into view change: they get their selection
   // marks and htmx here, and the toolbar and select-all controls are left alone
   // unless loaded rows were dropped. Syncing those measures the toolbar, which
@@ -685,6 +695,7 @@ class VirtualMailList {
     var height = this.totalHeight() + "px"
     if (this.itemsContainer.style.height !== height) this.itemsContainer.style.height = height
 
+    var focusedId = (options && options.focusedId) || this.focusedMailRowId()
     this._renderDepth = (this._renderDepth || 0) + 1
     var stamped
     try {
@@ -712,6 +723,10 @@ class VirtualMailList {
       if (typeof htmx !== "undefined") htmx.process(this.itemsContainer)
     }
 
+    if (focusedId) {
+      var link = this.itemsContainer.querySelector('.mail-list-item[data-email-id="' + this.cssEscape(focusedId) + '"]:not([hidden] *) > a[data-mail-selected]')
+      if (link && document.activeElement !== link) link.focus({ preventScroll: true })
+    }
     if (this.container.scrollTop !== scrollTop) {
       this.container.scrollTop = scrollTop
     }
@@ -2047,10 +2062,14 @@ class VirtualMailList {
     var scrollAnchor = options.preserveScroll ? this.captureScrollAnchor() : null
     var expandedSnapshot = options.preserveExpandedThreads ? this.captureExpandedThreads() : null
     var selected = options.preserveSelection ? this.selectedEmailId : null
+    var folderID = this.folderID
     this.setPaginationLoading(true)
     try {
       var html = await this.fetchHTML(this.itemsURLForView(targetViewMode, start, this.pageSize, { selected: selected, knownTotal: options.knownTotal !== false }))
       if (options.pendingStartedAt !== undefined) await this.waitForViewSwitchPending(options.pendingStartedAt)
+      if (this.folderID !== folderID) return
+      var focusedId = this.focusedMailRowId()
+      if (options.preserveSelection) selected = this.selectedEmailId
       this.ingestHTML(html)
       if (expandedSnapshot) this.restoreExpandedThreads(expandedSnapshot)
       if (options.preserveScroll) this.restoreScrollAnchor(scrollAnchor)
@@ -2059,7 +2078,7 @@ class VirtualMailList {
       else if (!options.keepSelection) this.selectedEmailId = null
       this.prevFirst = null
       this.prevLast = null
-      this.render()
+      this.render({ focusedId: focusedId })
       this.syncSelectionClasses(this.itemsContainer)
       if (typeof htmx !== "undefined") htmx.process(this.itemsContainer)
       if (typeof window.applyMailTableColumnSettings === "function") window.applyMailTableColumnSettings(this.container)
@@ -2296,10 +2315,15 @@ class VirtualMailList {
     if (this.refreshInFlight) {
       this.refreshQueued = true
       this.refreshQueuedOptions = this.mergeRefreshOptions(this.refreshQueuedOptions, options)
+      // A removal needs to wait for the queued refresh if the
+      // current request started before the message was removed.
+      if (!options.afterRemoval) return this.refreshInFlight
+      await this.refreshInFlight.catch(function () {})
       return this.refreshInFlight
     }
 
     var self = this
+    var folderID = this.folderID
     this.refreshInFlight = (async function () {
       if (self.navigationMode === "pagination") {
         await self.loadPage(self.pageStart, { preserveSelection: true, preserveExpandedThreads: true, loadSelected: false, preserveScroll: true, knownTotal: false, noAnimation: !!options.noAnimation, animation: { enterFrom: -12, exitTo: 12 } })
@@ -2310,12 +2334,14 @@ class VirtualMailList {
       var transition = options.noAnimation ? null : self.captureListTransition()
       // Rows fetched ahead for this same request (a list kept off screen,
       // see app.js) are applied at once, without waiting on the network.
-      var html = typeof options.html === "string" ? options.html : await self.fetchHTML(self.refreshURL())
+      var html = typeof options.html === "string" ? options.html : await self.fetchHTML(self.refreshURL(options))
+      if (self.folderID !== folderID) return
       var selected = self.selectedEmailId
       var syncState = self.syncState
       var expandedSnapshot = self.captureExpandedThreads()
-      var rebaseTopWindow = !!options.rebase || self.filterCount() > 0 || self.container.scrollTop < self.itemHeight * 2
+      var rebaseTopWindow = !!options.rebase || (!options.afterRemoval && (self.filterCount() > 0 || self.container.scrollTop < self.itemHeight * 2))
       var hardRebaseTopWindow = rebaseTopWindow && (self.windowStart !== 0 || self.frontierUp !== 0)
+      var focusedId = self.focusedMailRowId()
       if (hardRebaseTopWindow) {
         self.reset()
         self.selectedEmailId = selected
@@ -2325,7 +2351,7 @@ class VirtualMailList {
       if (expandedSnapshot) self.restoreExpandedThreads(expandedSnapshot)
       self.prevFirst = null
       self.prevLast = null
-      self.render()
+      self.render({ focusedId: focusedId })
       if (transition) self.animateListTransition(transition, { enterFrom: -12, exitTo: 12 })
       self.updateHeader()
       self.updateSyncHeader()
@@ -2334,19 +2360,31 @@ class VirtualMailList {
 
     try {
       await this.refreshInFlight
+      // A later sync can resolve a failed refresh. Prefetched rows may
+      // predate the mutation, so they cannot confirm that a message stayed.
+      if (this.pendingRemovals && this.folderID === folderID && typeof options.html !== "string") {
+        this.pendingRemovals.forEach(function (pending) {
+          if (pending.folderID === folderID && pending.retry) pending.onRefresh()
+        })
+      }
     } finally {
       this.refreshInFlight = null
       if (this.refreshQueued) {
         var queuedOptions = this.mergeRefreshOptions(options, this.refreshQueuedOptions)
         this.refreshQueued = false
         this.refreshQueuedOptions = null
-        this.refreshCurrentFolder(queuedOptions)
+        this.refreshCurrentFolder(queuedOptions).catch(function () {})
       }
     }
   }
 
-  // The request refreshCurrentFolder makes for the rows at the top.
-  refreshURL() {
+  // A removal shifts the rows where the user is working, which can be
+  // several windows below the first rows a normal refresh requests.
+  refreshURL(options) {
+    if (options && options.afterRemoval && !options.rebase && this.prevLast >= this.mailListFetchLimit()) {
+      var start = Math.max(this.windowStart, this.prevFirst - this.overscan)
+      return this.itemsURLForView(this.viewMode, start, this.chunkSize, { knownTotal: false })
+    }
     var params = "limit=" + this.mailListFetchLimit()
     if (this.selectedEmailId) {
       params += "&selected=" + encodeURIComponent(this.selectedEmailId)
@@ -2360,6 +2398,7 @@ class VirtualMailList {
     return {
       noAnimation: !!(base.noAnimation || next.noAnimation),
       rebase: !!(base.rebase || next.rebase),
+      afterRemoval: !!(base.afterRemoval || next.afterRemoval),
     }
   }
 
