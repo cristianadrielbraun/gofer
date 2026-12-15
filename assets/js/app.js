@@ -1050,8 +1050,9 @@ document.addEventListener("DOMContentLoaded", function () {
       }
 
       // A click outside a contact's edit or new contact dialog is its
-      // Cancel: it closes, asking first when something was typed. templui's
-      // own click-away is off for them, so nothing is lost by a stray click.
+      // Cancel: it closes, asking first when something was typed. The
+      // dialog's own click-away is off for them (DisablePointerDismissal),
+      // so nothing is lost by a stray click.
       // The click lands on the dialog's backdrop, beside the dialog.
       var outsideDialog = dialogOfBackdrop(e.target)
       if (outsideDialog) {
@@ -16259,8 +16260,8 @@ function calendarCreateDialogResponseCurrent(xhr) {
 }
 
 function transitionCalendarEditDialog(details, editor, from) {
-  // Lay out the editor at its final size once. Disable templUI's transition-all
-  // while measuring so neither its width nor its entrance scale is in flight.
+  // Lay out the editor at its final size once. Turn the dialog's transitions
+  // off while measuring so its entrance scale isn't in flight.
   var transition = details.style.transitionProperty
   details.style.transitionProperty = "none"
   // The open dialog becomes the editor's: its id, look and label.
@@ -16289,7 +16290,7 @@ function flipDialogResize(details, from, to, onShown) {
   var inert = panel && panel.inert
   if (panel) {
     // Hide the entire content layer, including footer buttons. Visibility is
-    // inherited and templUI's transition-all buttons can delay that change;
+    // inherited and the buttons' transition-all can delay that change;
     // parent opacity cannot be overridden or delayed by a descendant.
     panel.style.opacity = "0"
     panel.inert = true
@@ -16297,14 +16298,13 @@ function flipDialogResize(details, from, to, onShown) {
   // FLIP the empty frame from its old visual bounds to the already-laid-out
   // content. Scale stays on the compositor; width/height would reflow the
   // entire content on every frame even with visibility:hidden. Individual
-  // scale also preserves templUI's separate translate used to center the
-  // native dialog.
+  // scale also preserves the dialog's separate translate that centers it.
   var willChange = details.style.willChange
   details.style.willChange = "scale"
   var resize = details.animate([
     { scale: (from.width / to.width) + " " + (from.height / to.height) },
     { scale: "1 1" },
-  ], { duration: 220, easing: "ease" }) // Match the templUI tabs indicator cadence.
+  ], { duration: 220, easing: "ease" }) // Match the tabs indicator's cadence.
   function shown() {
     if (!onShown || !dialogShown(details) || (panel && (!panel.isConnected || panel.inert))) return
     onShown()
@@ -16485,7 +16485,8 @@ function calendarDescriptionSelection(editor) {
 }
 
 function calendarDescriptionExec(el, command, value) {
-  // templUI dropdown items may be portaled outside the form.
+  // A menu's items may sit outside the form: on phones they open in the
+  // phone sheet.
   var form = el.closest("[data-calendar-create-form]") || document.getElementById("calendar-create-form")
   var editor = form && form.querySelector("[data-calendar-rich-editor]")
   if (!editor || editor.getAttribute("contenteditable") !== "true") return
@@ -17197,13 +17198,13 @@ function initializeCalendarDialogResize(form) {
       return
     }
     // Read the current animated height when retargeting a rapid second change.
-    // Measuring CSS height avoids templUI's separate entrance/exit scale.
+    // Measuring CSS height avoids the dialog's separate entrance/exit scale.
     var active = !!state.animation
     var previousTarget = state.height
     var from = active ? height() : state.height
     if (state.animation) state.animation.cancel()
     state.animation = null
-    // Exclude height from templUI's transition-all while measuring natural
+    // Keep height out of the dialog's transitions while measuring natural
     // layout, keeping its opacity and transform transitions intact.
     if (state.transition === null) state.transition = dialog.style.transitionProperty
     dialog.style.transitionProperty = "opacity, transform, scale, translate"

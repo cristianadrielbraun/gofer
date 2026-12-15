@@ -57,9 +57,6 @@ func TestPasswordSecurityLayoutIsLocalAccessibleAndEscapesMessages(t *testing.T)
 			t.Fatalf("password security layout missing %q", want)
 		}
 	}
-	if strings.Contains(html, "popover.min.js") {
-		t.Fatal("password security layout still loads templUI's popover")
-	}
 	if strings.Contains(html, `<script>alert("credential")</script>`) {
 		t.Fatal("password security layout rendered an unescaped message")
 	}

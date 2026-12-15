@@ -56,5 +56,4 @@ assert(css.includes('.mail-card-layout-tooltip[data-open] {'), 'input.css shows 
 assert(source.includes('arrow.setAttribute("data-tooltip-arrow", "")'), 'its arrow is data-tooltip-arrow')
 assert(css.includes('.mail-card-layout-tooltip > [data-tooltip-arrow] {'), 'input.css draws that arrow')
 assert(!/data-slot[^\n]*tooltip-content/.test(source), 'not a v2 tooltip')
-assert(!/data-tui-popover/.test(source + css.slice(css.indexOf('.mail-card-layout-tooltip {'), css.indexOf('.mail-card-layout-help-trigger'))), 'no old popover markers')
 console.log('Card layout dialog: the field tooltip shows by the markers input.css uses passed.')

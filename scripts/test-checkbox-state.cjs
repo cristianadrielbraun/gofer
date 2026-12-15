@@ -193,7 +193,7 @@ documentListeners.change.unshift(() => changes++)
   assert.equal(plain.tabIndex, 0)
 }
 
-// A "select all" box and its group, as templUI's checkbox had them.
+// A "select all" box and its group (components/checkbox/checkbox-group.js).
 {
   const group = { 'data-checkbox-group': 'folders' }
   const parent = new HTMLInputElement({ ...group, 'data-checkbox-group-parent': '' })

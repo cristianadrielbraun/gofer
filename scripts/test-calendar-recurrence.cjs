@@ -174,6 +174,6 @@ async function main() {
   // Stale forms without a repeat section must still initialize safely.
   context.updateCalendarRecurrenceForm({querySelector() { return null }}, false)
   assert(source.includes('updateCalendarRecurrenceForm(form, locked)'), 'Normal initialization and form changes must wire repeat controls')
-  console.log('Calendar recurrence: templUI fields, summaries, inclusive dates, creation retries, versioned edit conversion, and series refresh feedback passed.')
+  console.log('Calendar recurrence: component fields, summaries, inclusive dates, creation retries, versioned edit conversion, and series refresh feedback passed.')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

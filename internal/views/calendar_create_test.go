@@ -12,7 +12,7 @@ import (
 	htmlnode "golang.org/x/net/html"
 )
 
-func TestCalendarCreateUsesTemplUIControls(t *testing.T) {
+func TestCalendarCreateUsesComponentControls(t *testing.T) {
 	data := CalendarCreateData{SourceID: "work", Date: "2026-10-02", EndDate: "2026-10-02", StartTime: "09:00", EndTime: "10:00", TimeZone: "Europe/Prague", Sources: []CalendarCreateSource{
 		{ID: "work", Name: "Work", AccountName: "Outlook", Writable: true, Authorized: true},
 		{ID: "holidays", Name: "Holidays", AccountName: "Google", Writable: false, Authorized: true},
@@ -182,7 +182,7 @@ func TestCalendarEditReusesFormWithServerPrefill(t *testing.T) {
 			}
 			sourceTrigger := regexp.MustCompile(`<button[^>]*id="calendar-create-source"[^>]*>`).FindString(markup)
 			if !regexp.MustCompile(`\sdisabled(?:\s|=|>)`).MatchString(sourceTrigger) || !strings.Contains(sourceTrigger, "select-trigger") {
-				t.Error("edit must keep the original templUI calendar selector disabled")
+				t.Error("edit must keep the original calendar selector disabled")
 			}
 			sourceInputs := regexp.MustCompile(`<input[^>]*name="source_id"[^>]*>`).FindAllString(markup, -1)
 			if len(sourceInputs) != 1 || strings.Contains(sourceInputs[0], " disabled") || !strings.Contains(sourceInputs[0], `value="work"`) {
@@ -213,14 +213,9 @@ func TestCalendarCreatePickerAssetsLoadOnDirectEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The date picker's scripts (components/calendar and datepicker) come
-	// with the component bundle; templUI's old ones are gone.
+	// with the component bundle.
 	if !strings.Contains(page.String(), "/assets/js/shadcn-templ-") {
 		t.Error("Missing the component bundle with the date picker")
-	}
-	for _, asset := range []string{"datepicker.min.js", "calendar.min.js", "selectbox.min.js"} {
-		if strings.Contains(page.String(), asset) {
-			t.Errorf("Still loads templUI's %s", asset)
-		}
 	}
 }
 

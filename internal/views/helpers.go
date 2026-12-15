@@ -439,8 +439,7 @@ func PanelSetting(settings map[string]string, section, key, fallback string) str
 // pickerCalendar is a calendar for one date with the month and year menus,
 // as the mail date filters and the scheduled send show it: its field id and
 // name, its cell size class, and the years its menu offers. Pressing the
-// chosen day again keeps it chosen, as templUI's calendar did. Its weeks
-// start on the user's day.
+// chosen day again keeps it chosen. Its weeks start on the user's day.
 func pickerCalendar(id, name, class string, firstYear, lastYear int) calendar.Props {
 	required := true
 	return calendar.Props{

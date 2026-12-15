@@ -14,7 +14,8 @@ import (
 const AdminActivityPath = "/admin/activity"
 
 // adminActivityTabs switches between the Activity page's two records. They
-// are pages of their own, so the tabs are links, drawn like templui's tabs.
+// are pages of their own, so the tabs are links, drawn like the tabs
+// component's.
 templ adminActivityTabs(active string) {
 	@linkTabs(i18n.T(ctx, "admin.activity.records")) {
 		@adminActivityTab(templ.URL(AdminActivityPath), i18n.T(ctx, "admin.activity.tab.security"), active == "security")
@@ -26,8 +27,8 @@ templ adminActivityTab(href templ.SafeURL, label string, active bool) {
 	@linkTab(href, label, active, templ.Attributes{"data-admin-navigation-link": "", "data-admin-navigation-label": label})
 }
 
-// linkTabs holds tabs that are pages of their own, drawn like templui's
-// tabs.
+// linkTabs holds tabs that are pages of their own, drawn like the tabs
+// component's.
 templ linkTabs(label string) {
 	<nav class="mt-6 inline-flex h-9 w-fit max-w-full items-center justify-center overflow-x-auto rounded-lg bg-muted p-[3px] text-muted-foreground" aria-label={ label }>
 		{ children... }

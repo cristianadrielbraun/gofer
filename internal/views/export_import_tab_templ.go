@@ -707,7 +707,7 @@ func dataJobList(load string) templ.Component {
 	})
 }
 
-// dataActionDialog is a templui dialog laid out like the calendar's: the
+// dataActionDialog is a dialog laid out like the calendar's: the
 // header stays at the top and the content scrolls. Content that has buttons
 // puts them in a dataDialogFooter after its dataDialogScroll, inside one
 // dataDialogFormClass form, so the footer stays at the bottom.

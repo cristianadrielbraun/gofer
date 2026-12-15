@@ -245,7 +245,7 @@ func TestCalendarEventEditAffordanceFollowsCapability(t *testing.T) {
 	}
 }
 
-func TestCalendarEventDeleteConfirmationUsesTemplUIAndHTMX(t *testing.T) {
+func TestCalendarEventDeleteConfirmationUsesDialogAndHTMX(t *testing.T) {
 	for _, allowed := range []bool{false, true} {
 		var output bytes.Buffer
 		details := CalendarEventDetails{Event: CalendarEvent{ID: "event/with space?#", Summary: "Unsafe <script>title</script>"}, CanDelete: allowed, DeleteVersion: `"v1"`}

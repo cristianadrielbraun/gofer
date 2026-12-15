@@ -1,7 +1,7 @@
 // Checks what a select shows in components/select/select.js: a choice shows
-// the chosen item's text, as templUI's selectbox did, not its value; and a
-// script that fills in the select's input and fires input on it (the account
-// form does, with a found server's settings) has the select show that value
+// the chosen item's text, not its value; and a script that fills in the
+// select's input and fires input on it (the account form does, with a found
+// server's settings) has the select show that value
 // without a change of its own. setItems replaces the items with a list the
 // page gets later (the avatars page's providers), keeping the value shown.
 const assert = require('node:assert/strict')

@@ -380,12 +380,12 @@ func adminToneClass(tone adminTone) string {
 	case adminToneNeutral:
 		return "border-border bg-muted text-muted-foreground"
 	}
-	// Plain: templui's outline badge as it is.
+	// Plain: the outline badge as it is.
 	return ""
 }
 
-// adminBadge is a state, such as a person's status, as a templui badge
-// colored by what it says.
+// adminBadge is a state, such as a person's status, as a badge colored by
+// what it says.
 func adminBadge(tone adminTone, attributes ...templ.Attributes) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
@@ -749,8 +749,9 @@ func adminFact(label string) templ.Component {
 	})
 }
 
-// The console's tabs all look like linkTabs: templui's tabs, which switch in
-// place, take these classes so the two kinds can't be told apart.
+// The console's tabs all look like linkTabs: the tabs component's tabs,
+// which switch in place, take these classes so the two kinds can't be told
+// apart.
 const (
 	adminTabsListClass    = "max-w-full justify-start overflow-x-auto"
 	adminTabsTriggerClass = "min-w-fit px-3"

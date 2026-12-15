@@ -231,8 +231,8 @@
     var box = event.target
     if (!box || !box.matches || !box.matches("[data-admin-users-select], [data-admin-users-select-page]")) return
     var root = box.closest("[data-admin-users-results]")
-    // templui's checkbox script checks the rest of the page on this same
-    // event; count once it has.
+    // The checkbox group script (components/checkbox/checkbox-group.js)
+    // checks the rest of the page on this same event; count once it has.
     setTimeout(function () { update(root) }, 0)
   })
 

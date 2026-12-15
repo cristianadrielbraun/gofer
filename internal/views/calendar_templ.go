@@ -6914,7 +6914,7 @@ func calendarAgendaEmptyGlyph() templ.Component {
 }
 
 // calendarArrowPair is the previous and next pair beside Today. The arrows
-// share one outline button's look, since templui has no button group.
+// share one outline button's look, since Gofer has no button group.
 func calendarArrowPair(previous, next templ.Attributes) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context

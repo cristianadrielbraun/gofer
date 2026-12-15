@@ -266,7 +266,7 @@ type AdminUserDialog struct {
 const adminUserDialogSlotID = "admin-user-dialog"
 
 // adminUsersSelectionGroup ties the list's checkboxes to the one that
-// selects the whole page (templui's checkbox groups).
+// selects the whole page (the checkbox component's groups).
 const adminUsersSelectionGroup = "admin-users"
 
 // AdminVerificationOnPageHeader is the header htmx sends from a page that
