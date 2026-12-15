@@ -240,8 +240,11 @@ templ Calendar(props ...Props) {
 			// Gofer: no padding or background of its own, as templUI's: the
 			// popover or box around it gives both.
 			"[--cell-radius:var(--radius-md)] [--cell-size:--spacing(8)] w-fit rdp-root group/calendar",
-			`rtl:**:[.rdp-button\_next>svg]:rotate-180`,
-			`rtl:**:[.rdp-button\_previous>svg]:rotate-180`,
+			// Gofer: rtl:[&_…] instead of v2's rtl:**:[…]. Tailwind's ** ends
+			// the selector in *, which the browser then tries on every element
+			// of the page each time styles change; this one ends in svg.
+			`rtl:[&_.rdp-button\_next>svg]:rotate-180`,
+			`rtl:[&_.rdp-button\_previous>svg]:rotate-180`,
 			p.Class,
 		) }
 		if p.Mode != "" {

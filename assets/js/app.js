@@ -332,6 +332,31 @@ function closePopoverAround(el) {
   }
 }
 
+// Menus and tooltips that every message of a conversation repeats keep
+// their content in a template (lazyContent in mailview.templ) until the
+// pointer or focus first reaches them. Built then, they're ready for the
+// mouseenter, press or key that opens them: the component scripts set a new
+// part up as soon as the event that added it is done. Only a tooltip reached
+// by keyboard focus has missed its focus event, so it's opened here.
+function buildLazyContent(scope) {
+  var templates = scope.querySelectorAll("template[data-lazy-content]")
+  for (var i = 0; i < templates.length; i++) templates[i].replaceWith(templates[i].content)
+  return templates.length > 0
+}
+
+function setupLazyContent() {
+  function reached(event) {
+    var target = event.target
+    var scope = target && target.closest && target.closest("[data-lazy-scope]")
+    if (!scope || !buildLazyContent(scope)) return
+    if (event.type === "focusin" && target.matches(":focus-visible") && window.templ && window.templ.tooltip) {
+      window.templ.tooltip.open(target)
+    }
+  }
+  document.addEventListener("pointerover", reached, true)
+  document.addEventListener("focusin", reached, true)
+}
+
 function tooltipContentOf(element) {
   var trigger = element && element.closest && element.closest("[data-templ-tooltip-trigger]")
   return trigger ? document.getElementById(trigger.getAttribute("data-templ-tooltip-trigger")) : null
@@ -617,6 +642,7 @@ document.addEventListener("DOMContentLoaded", function () {
     },
   }
   initVirtualScroll()
+  setupLazyContent()
   setupFolderClickInterception()
   setupEmailSelectionTracking()
   setupMailListViewToggle()

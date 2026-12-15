@@ -424,7 +424,7 @@ templ MailViewThreadItemSender(email *models.Email, item *models.ThreadItem) {
 
 templ MailViewThreadItemMiniHeader(item *models.ThreadItem) {
 	<div class="mail-view-message-actions flex items-center gap-0.5 mt-2 -ml-1 max-lg:-mr-1 max-lg:ml-0 max-lg:justify-end">
-		@tooltip.Tooltip() {
+		@messageActionTooltip() {
 			<span class="contents" { tooltip.Trigger(ctx)... }>
 				@button.Button(button.Props{
 					Variant:    button.VariantGhost,
@@ -435,18 +435,20 @@ templ MailViewThreadItemMiniHeader(item *models.ThreadItem) {
 					@icon.Trash2(icon.Props{Class: "size-3.5"})
 				}
 			</span>
-			@tooltip.Content(tooltip.ContentProps{
-				Side:      tooltip.SideBottom,
-				ShowArrow: true,
-			}) {
-				if mailThreadItemIsTrash(item) {
-					{ i18n.T(ctx, "mail.actions.delete_permanently") }
-				} else {
-					{ i18n.T(ctx, "shortcuts.delete") }
+			@lazyContent() {
+				@tooltip.Content(tooltip.ContentProps{
+					Side:      tooltip.SideBottom,
+					ShowArrow: true,
+				}) {
+					if mailThreadItemIsTrash(item) {
+						{ i18n.T(ctx, "mail.actions.delete_permanently") }
+					} else {
+						{ i18n.T(ctx, "shortcuts.delete") }
+					}
 				}
 			}
 		}
-		@tooltip.Tooltip() {
+		@messageActionTooltip() {
 			<span class="contents" { tooltip.Trigger(ctx)... }>
 				@button.Button(button.Props{
 					Variant:    button.VariantGhost,
@@ -461,14 +463,16 @@ templ MailViewThreadItemMiniHeader(item *models.ThreadItem) {
 					}
 				}
 			</span>
-			@tooltip.Content(tooltip.ContentProps{
-				Side:      tooltip.SideBottom,
-				ShowArrow: true,
-			}) {
-				{ i18n.T(ctx, "shortcuts.star") }
+			@lazyContent() {
+				@tooltip.Content(tooltip.ContentProps{
+					Side:      tooltip.SideBottom,
+					ShowArrow: true,
+				}) {
+					{ i18n.T(ctx, "shortcuts.star") }
+				}
 			}
 		}
-		@tooltip.Tooltip() {
+		@messageActionTooltip() {
 			<span class="contents" { tooltip.Trigger(ctx)... }>
 				@button.Button(button.Props{
 					Variant:    button.VariantGhost,
@@ -483,14 +487,16 @@ templ MailViewThreadItemMiniHeader(item *models.ThreadItem) {
 					}
 				}
 			</span>
-			@tooltip.Content(tooltip.ContentProps{
-				Side:      tooltip.SideBottom,
-				ShowArrow: true,
-			}) {
-				if item.IsRead {
-					{ i18n.T(ctx, "mail.actions.mark_unread") }
-				} else {
-					{ i18n.T(ctx, "mail.actions.mark_read") }
+			@lazyContent() {
+				@tooltip.Content(tooltip.ContentProps{
+					Side:      tooltip.SideBottom,
+					ShowArrow: true,
+				}) {
+					if item.IsRead {
+						{ i18n.T(ctx, "mail.actions.mark_unread") }
+					} else {
+						{ i18n.T(ctx, "mail.actions.mark_read") }
+					}
 				}
 			}
 		}
@@ -898,52 +904,75 @@ templ mailViewRecipientRow(key string, contacts []models.Contact) {
 // thread each message has its own, so Tags and Move act on that message,
 // never the whole thread; the mail list's menu does those for a thread.
 templ mailViewMessageMenu(emailID string, folderID string) {
-	<div class="contents">
+	<div class="contents" data-lazy-scope>
 		@dropdownmenu.DropdownMenu() {
 			<button { dropdownmenu.Trigger(ctx)... } class="shrink-0 size-7 rounded flex items-center justify-center text-icon hover:text-ink hover:bg-ink/5 transition-colors mt-0.5" aria-label={ i18n.T(ctx, "mail.actions.more_label") } data-mail-message-menu>
 				@icon.EllipsisVertical(icon.Props{Class: "size-3.5"})
 			</button>
-			@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "mobile-sheet", Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd}) {
-				@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("openMessageLabels", emailID, false, folderID)}}) {
-					<span class="flex items-center gap-2">
-						@icon.Tag(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "mail.actions.labels") }
-					</span>
-				}
-				@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("openMoveDialog", emailID, false)}}) {
-					<span class="flex items-center gap-2">
-						@icon.FolderInput(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "mail.actions.move") }
-					</span>
-				}
-				@dropdownmenu.Separator()
-				@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/api/messages/" + emailID + "/source?download=1"}) {
-					<span class="flex items-center gap-2">
-						@icon.Download(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "mail.actions.download") }
-					</span>
-				}
-				@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("openMessageSource", emailID)}}) {
-					<span class="flex items-center gap-2">
-						@icon.FileCode(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "mail.actions.source") }
-					</span>
-				}
-				@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("printEmail", emailID)}}) {
-					<span class="flex items-center gap-2">
-						@icon.Printer(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "mail.actions.print") }
-					</span>
-				}
-				@dropdownmenu.Item() {
-					<span class="flex items-center gap-2" data-refetch-email={ emailID }>
-						@icon.RefreshCw(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "mail.actions.refetch") }
-					</span>
+			@lazyContent() {
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "mobile-sheet", Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd}) {
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("openMessageLabels", emailID, false, folderID)}}) {
+						<span class="flex items-center gap-2">
+							@icon.Tag(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "mail.actions.labels") }
+						</span>
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("openMoveDialog", emailID, false)}}) {
+						<span class="flex items-center gap-2">
+							@icon.FolderInput(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "mail.actions.move") }
+						</span>
+					}
+					@dropdownmenu.Separator()
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/api/messages/" + emailID + "/source?download=1"}) {
+						<span class="flex items-center gap-2">
+							@icon.Download(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "mail.actions.download") }
+						</span>
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("openMessageSource", emailID)}}) {
+						<span class="flex items-center gap-2">
+							@icon.FileCode(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "mail.actions.source") }
+						</span>
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("printEmail", emailID)}}) {
+						<span class="flex items-center gap-2">
+							@icon.Printer(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "mail.actions.print") }
+						</span>
+					}
+					@dropdownmenu.Item() {
+						<span class="flex items-center gap-2" data-refetch-email={ emailID }>
+							@icon.RefreshCw(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "mail.actions.refetch") }
+						</span>
+					}
 				}
 			}
 		}
 	</div>
+}
+
+// lazyContent keeps a menu's or tooltip's content out of the page until the
+// pointer or focus first reaches the [data-lazy-scope] around it and its
+// trigger (setupLazyContent in app.js). A long conversation repeats a menu
+// and three tooltips on every message: kept in a template, they cost htmx
+// and the component scripts nothing while it opens.
+templ lazyContent() {
+	<template data-lazy-content>
+		{ children... }
+	</template>
+}
+
+// messageActionTooltip is the tooltip of a message's small action buttons,
+// built only once the pointer or focus reaches it (lazyContent).
+templ messageActionTooltip() {
+	<span class="contents" data-lazy-scope>
+		@tooltip.Tooltip() {
+			{ children... }
+		}
+	</span>
 }
 
 // mailViewAttachments lists a message's files. Some providers name them only
