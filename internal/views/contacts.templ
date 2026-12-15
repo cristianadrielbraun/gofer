@@ -11,7 +11,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
@@ -2045,11 +2045,9 @@ templ ContactsListPane(contacts []models.Contact, selected *models.Contact, filt
 				}
 			}
 		</div>
-		@dialog.Trigger(dialog.TriggerProps{For: contactNewDialogID}) {
-			<button type="button" class="mobile-compose-fab" aria-label={ i18n.T(ctx, "contacts.new") } data-contact-edit-trigger data-contact-edit-dialog={ contactNewDialogID }>
-				@icon.UserPlus(icon.Props{Class: "size-5"})
-			</button>
-		}
+		<button { dialog.TriggerFor(contactNewDialogID)... } class="mobile-compose-fab" aria-label={ i18n.T(ctx, "contacts.new") } data-contact-edit-trigger data-contact-edit-dialog={ contactNewDialogID }>
+			@icon.UserPlus(icon.Props{Class: "size-5"})
+		</button>
 		@ContactsContextMenu(filters.Trash)
 	</section>
 }
@@ -2897,9 +2895,7 @@ templ ContactsImportDialog(accounts []models.Account) {
 					@progress.Progress(progress.Props{Max: 100, Value: 0, Size: progress.SizeSm, Attributes: templ.Attributes{"data-contacts-import-progress-bar": "", "aria-label": i18n.T(ctx, "contacts.import.progress")}})
 				</div>
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: "contacts-import-dialog"}) {
-						<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
-					}
+					<button { dialog.CloseFor("contacts-import-dialog")... } class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
 					<button type="submit" data-contacts-import-submit class="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-70">
 						@icon.Upload(icon.Props{Class: "size-4"})
 						<span data-contacts-import-submit-label>{ i18n.T(ctx, "contacts.import.submit") }</span>
@@ -3022,7 +3018,7 @@ type ContactNewHomeChoice struct {
 
 templ ContactResolverDialog(contacts []models.Contact, newHomes map[string]ContactNewHomeChoice, accounts []models.Account) {
 	@dialog.Dialog(dialog.Props{ID: "contacts-resolver-dialog"}) {
-		@dialog.Content(dialog.ContentProps{Class: "data-dialog max-h-[calc(100dvh-2rem)] normal-case tracking-normal sm:max-w-2xl [&>[data-tui-dialog-panel]]:flex [&>[data-tui-dialog-panel]]:max-h-[calc(100dvh-2rem)] [&>[data-tui-dialog-panel]]:min-h-0 [&>[data-tui-dialog-panel]]:flex-col [&>[data-tui-dialog-panel]]:gap-0 [&>[data-tui-dialog-panel]]:p-0"}) {
+		@dialog.Content(dialog.ContentProps{Class: "data-dialog max-h-[calc(100dvh-2rem)] normal-case tracking-normal sm:max-w-2xl [&>[data-slot=dialog-panel]]:flex [&>[data-slot=dialog-panel]]:max-h-[calc(100dvh-2rem)] [&>[data-slot=dialog-panel]]:min-h-0 [&>[data-slot=dialog-panel]]:flex-col [&>[data-slot=dialog-panel]]:gap-0 [&>[data-slot=dialog-panel]]:p-0"}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
 				@dialog.Title() {
 					{ i18n.T(ctx, "contacts.unresolved.title") }
@@ -3102,9 +3098,7 @@ templ ContactResolverDialog(contacts []models.Contact, newHomes map[string]Conta
 					}
 				}
 				@dataDialogFooter() {
-					@dialog.Close(dialog.CloseProps{For: "contacts-resolver-dialog"}) {
-						<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
-					}
+					<button { dialog.CloseFor("contacts-resolver-dialog")... } class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
 					<button type="submit" disabled data-contacts-resolver-apply class="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50">
 						{ i18n.T(ctx, "contacts.unresolved.apply") }
 					</button>
@@ -3515,13 +3509,11 @@ templ ContactEditorHeader(contact *models.Contact, profile *models.ContactProfil
 						}
 					} else {
 						// An icon like the others; the tooltip goes right around the
-						// button, the dialog trigger outside it.
-						@dialog.Trigger(dialog.TriggerProps{For: editDialogID}) {
-							@contactHeaderTooltip(i18n.T(ctx, "contacts.action.edit_label")) {
-								<button type="button" class="size-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-ink hover:bg-ink/5 transition-colors" aria-label={ i18n.T(ctx, "contacts.action.edit_label") } data-contact-edit-trigger data-contact-edit-dialog={ editDialogID }>
-									@icon.Pencil(icon.Props{Class: "size-4"})
-								</button>
-							}
+						// button, which opens the dialog itself.
+						@contactHeaderTooltip(i18n.T(ctx, "contacts.action.edit_label")) {
+							<button { dialog.TriggerFor(editDialogID)... } class="size-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-ink hover:bg-ink/5 transition-colors" aria-label={ i18n.T(ctx, "contacts.action.edit_label") } data-contact-edit-trigger data-contact-edit-dialog={ editDialogID }>
+								@icon.Pencil(icon.Props{Class: "size-4"})
+							</button>
 						}
 					}
 					// As space runs out these fold into the ⋮ menu, as the mail
@@ -3662,12 +3654,10 @@ templ contactPlaceActionButton(dialogID, label string, blocked string) {
 			</button>
 		}
 	} else {
-		@dialog.Trigger(dialog.TriggerProps{For: dialogID}) {
-			@contactHeaderTooltip(label) {
-				<button type="button" class="size-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-ink hover:bg-ink/5 transition-colors" aria-label={ label }>
-					{ children... }
-				</button>
-			}
+		@contactHeaderTooltip(label) {
+			<button { dialog.TriggerFor(dialogID)... } class="size-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-ink hover:bg-ink/5 transition-colors" aria-label={ label }>
+				{ children... }
+			</button>
 		}
 	}
 }
@@ -3759,9 +3749,7 @@ templ ContactPlaceDialog(contact models.Contact, accounts []models.Account, move
 					}
 				</div>
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: dialogID}) {
-						<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
-					}
+					<button { dialog.CloseFor(dialogID)... } class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
 					<button type="submit" data-contact-place-submit class="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-70">
 						if move {
 							@icon.FolderInput(icon.Props{Class: "size-4"})
@@ -3818,9 +3806,7 @@ templ ContactRestorePlaceDialog(accounts []models.Account) {
 					}
 				</div>
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: "contacts-restore-place-dialog"}) {
-						<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
-					}
+					<button { dialog.CloseFor("contacts-restore-place-dialog")... } class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
 					<button type="submit" data-contacts-restore-place-submit class="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-70">
 						@icon.Redo2(icon.Props{Class: "size-4"})
 						{ i18n.T(ctx, "contacts.action.restore") }
@@ -3852,8 +3838,8 @@ const contactNewDialogID = "contact-new-dialog"
 // edited in: its details, where it is stored and its Gofer Sync places. It
 // opens on its own for /contacts?new=1.
 templ ContactNewDialog(accounts []models.Account, open bool) {
-	@dialog.Dialog(dialog.Props{ID: contactNewDialogID, Open: open, DisableClickAway: true, DisableESC: true}) {
-		@dialog.Content(dialog.ContentProps{HideCloseButton: true, Class: "mobile-fullscreen-dialog max-h-[calc(100vh-2rem)] sm:max-w-3xl [&_[data-tui-dialog-panel]]:gap-0 [&_[data-tui-dialog-panel]]:p-0"}) {
+	@dialog.Dialog(dialog.Props{ID: contactNewDialogID, DefaultOpen: open, DisablePointerDismissal: true, DisableEscapeDismissal: true}) {
+		@dialog.Content(dialog.ContentProps{HideCloseButton: true, Class: "mobile-fullscreen-dialog max-h-[calc(100vh-2rem)] sm:max-w-3xl [&_[data-slot=dialog-panel]]:gap-0 [&_[data-slot=dialog-panel]]:p-0"}) {
 			<form
 				id="contact-new-form"
 				action={ contactFormAction(nil) }
@@ -3894,8 +3880,8 @@ templ ContactNewDialog(accounts []models.Account, open bool) {
 
 templ ContactEditDialog(contact models.Contact, profile *models.ContactProfile, accounts []models.Account) {
 	{{ dialogID := contactEditDialogID(contact) }}
-	@dialog.Dialog(dialog.Props{ID: dialogID, DisableClickAway: true, DisableESC: true}) {
-		@dialog.Content(dialog.ContentProps{HideCloseButton: true, Class: "mobile-fullscreen-dialog max-h-[calc(100vh-2rem)] sm:max-w-3xl [&_[data-tui-dialog-panel]]:gap-0 [&_[data-tui-dialog-panel]]:p-0"}) {
+	@dialog.Dialog(dialog.Props{ID: dialogID, DisablePointerDismissal: true, DisableEscapeDismissal: true}) {
+		@dialog.Content(dialog.ContentProps{HideCloseButton: true, Class: "mobile-fullscreen-dialog max-h-[calc(100vh-2rem)] sm:max-w-3xl [&_[data-slot=dialog-panel]]:gap-0 [&_[data-slot=dialog-panel]]:p-0"}) {
 			<form
 				id={ "contact-edit-form-" + contact.ID }
 				action={ contactFormAction(&contact) }
@@ -3975,32 +3961,29 @@ templ ContactEditSyncPanel(contact *models.Contact, profile *models.ContactProfi
 templ ContactHeaderAvatar(contact models.Contact) {
 	if strings.TrimSpace(contact.AvatarURL) != "" {
 		{{ dialogID := contactAvatarPreviewDialogID(contact) }}
-		@dialog.Trigger(dialog.TriggerProps{For: dialogID, Class: "inline-flex shrink-0"}) {
-			<button
-				type="button"
-				class="group relative inline-flex size-14 shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
-				aria-label={ i18n.T(ctx, "contacts.avatar.view") }
-				data-contact-avatar-preview-trigger
-				data-contact-avatar-preview-dialog={ dialogID }
-				data-contact-avatar-preview-alt={ i18n.T(ctx, "contacts.avatar.alt", "name", contactDisplay(contact)) }
-				data-contact-avatar-preview-src={ imageSrc(contactAvatarRenderURL(contactAvatarPreviewURL(contact.AvatarURL))) }
-			>
-				<span class="relative block size-14 overflow-hidden rounded-full text-base font-bold shadow-[0_8px_22px_rgba(0,0,0,0.16)] ring-1 ring-ink/0 transition group-hover:ring-ink/20 group-focus-visible:ring-ink/25" data-contact-avatar data-avatar-hash={ contact.AvatarHash } data-avatar-email={ contact.Email }>
-					<span class={ contactAvatarFallbackClass(contact, "bg-gradient-to-b from-amber-700/70 to-amber-900/70 text-amber-100") } data-avatar-fallback>{ contact.Initials }</span>
-					<img
-						src={ imageSrc(contactAvatarRenderURL(contact.AvatarURL)) }
-						alt={ contactDisplay(contact) }
-						decoding="async"
-						data-avatar-image
-						data-avatar-source={ contact.AvatarSource }
-						class={ contactAvatarImageClass(contact) }
-					/>
-					<span class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-ink/0 text-white opacity-0 transition group-hover:bg-ink/25 group-hover:opacity-100 group-focus-visible:bg-ink/25 group-focus-visible:opacity-100">
-						@icon.Search(icon.Props{Class: "size-4 drop-shadow"})
-					</span>
+		<button { dialog.TriggerFor(dialogID)... }
+			class="group relative inline-flex size-14 shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
+			aria-label={ i18n.T(ctx, "contacts.avatar.view") }
+			data-contact-avatar-preview-trigger
+			data-contact-avatar-preview-dialog={ dialogID }
+			data-contact-avatar-preview-alt={ i18n.T(ctx, "contacts.avatar.alt", "name", contactDisplay(contact)) }
+			data-contact-avatar-preview-src={ imageSrc(contactAvatarRenderURL(contactAvatarPreviewURL(contact.AvatarURL))) }
+		>
+			<span class="relative block size-14 overflow-hidden rounded-full text-base font-bold shadow-[0_8px_22px_rgba(0,0,0,0.16)] ring-1 ring-ink/0 transition group-hover:ring-ink/20 group-focus-visible:ring-ink/25" data-contact-avatar data-avatar-hash={ contact.AvatarHash } data-avatar-email={ contact.Email }>
+				<span class={ contactAvatarFallbackClass(contact, "bg-gradient-to-b from-amber-700/70 to-amber-900/70 text-amber-100") } data-avatar-fallback>{ contact.Initials }</span>
+				<img
+					src={ imageSrc(contactAvatarRenderURL(contact.AvatarURL)) }
+					alt={ contactDisplay(contact) }
+					decoding="async"
+					data-avatar-image
+					data-avatar-source={ contact.AvatarSource }
+					class={ contactAvatarImageClass(contact) }
+				/>
+				<span class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-ink/0 text-white opacity-0 transition group-hover:bg-ink/25 group-hover:opacity-100 group-focus-visible:bg-ink/25 group-focus-visible:opacity-100">
+					@icon.Search(icon.Props{Class: "size-4 drop-shadow"})
 				</span>
-			</button>
-		}
+			</span>
+		</button>
 		@ContactAvatarPreviewDialog(contact, dialogID)
 	} else {
 		@ContactAvatar(contact, "size-14 rounded-full text-base font-bold shrink-0 shadow-[0_8px_22px_rgba(0,0,0,0.16)]", "bg-gradient-to-b from-amber-700/70 to-amber-900/70 text-amber-100")
@@ -4009,7 +3992,7 @@ templ ContactHeaderAvatar(contact models.Contact) {
 
 templ ContactAvatarPreviewDialog(contact models.Contact, dialogID string) {
 	@dialog.Dialog(dialog.Props{ID: dialogID}) {
-		@dialog.Content(dialog.ContentProps{HideCloseButton: true, Class: "aspect-square w-[min(92vw,72vh,42rem)] max-w-[min(92vw,72vh,42rem)] overflow-visible border-0 bg-transparent p-0 text-ink shadow-none sm:max-w-[min(92vw,72vh,42rem)] [&_[data-tui-dialog-panel]]:!size-full [&_[data-tui-dialog-panel]]:!gap-0 [&_[data-tui-dialog-panel]]:!p-0"}) {
+		@dialog.Content(dialog.ContentProps{HideCloseButton: true, Class: "aspect-square w-[min(92vw,72vh,42rem)] max-w-[min(92vw,72vh,42rem)] overflow-visible border-0 bg-transparent p-0 text-ink shadow-none sm:max-w-[min(92vw,72vh,42rem)] [&_[data-slot=dialog-panel]]:size-full! [&_[data-slot=dialog-panel]]:gap-0! [&_[data-slot=dialog-panel]]:p-0!"}) {
 			@dialog.Title(dialog.TitleProps{Class: "sr-only"}) {
 				{ i18n.T(ctx, "contacts.avatar.title") }
 			}
@@ -4022,11 +4005,9 @@ templ ContactAvatarPreviewDialog(contact models.Contact, dialogID string) {
 						class="block size-full object-cover"
 					/>
 				</div>
-				@dialog.Close(dialog.CloseProps{For: dialogID}) {
-					<button type="button" class="absolute right-4 top-4 z-10 flex size-9 shrink-0 items-center justify-center rounded-full bg-paper/90 text-muted-foreground shadow-sm ring-1 ring-ink/10 backdrop-blur transition-colors hover:bg-paper hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/20" aria-label={ i18n.T(ctx, "contacts.avatar.close") }>
-						@icon.X(icon.Props{Class: "size-4"})
-					</button>
-				}
+				<button { dialog.CloseFor(dialogID)... } class="absolute right-4 top-4 z-10 flex size-9 shrink-0 items-center justify-center rounded-full bg-paper/90 text-muted-foreground shadow-sm ring-1 ring-ink/10 backdrop-blur transition-colors hover:bg-paper hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/20" aria-label={ i18n.T(ctx, "contacts.avatar.close") }>
+					@icon.X(icon.Props{Class: "size-4"})
+				</button>
 			</div>
 		}
 	}
@@ -4162,8 +4143,8 @@ templ ContactSyncTargetsSelect(contact *models.Contact, accounts []models.Accoun
 }
 
 templ ContactSyncSetupDialog(setup models.ContactSyncSetup) {
-	@dialog.Dialog(dialog.Props{ID: "contact-sync-setup-dialog", Open: true, DisableClickAway: true, DisableESC: true}) {
-		@dialog.Content(dialog.ContentProps{HideCloseButton: true, Class: "max-h-[calc(100dvh-2rem)] overflow-hidden sm:max-w-4xl [&_[data-tui-dialog-panel]]:flex [&_[data-tui-dialog-panel]]:max-h-[calc(100dvh-2rem)] [&_[data-tui-dialog-panel]]:min-h-0 [&_[data-tui-dialog-panel]]:flex-col [&_[data-tui-dialog-panel]]:gap-0 [&_[data-tui-dialog-panel]]:overflow-hidden [&_[data-tui-dialog-panel]]:p-0"}) {
+	@dialog.Dialog(dialog.Props{ID: "contact-sync-setup-dialog", DefaultOpen: true, DisablePointerDismissal: true, DisableEscapeDismissal: true}) {
+		@dialog.Content(dialog.ContentProps{HideCloseButton: true, Class: "max-h-[calc(100dvh-2rem)] overflow-hidden sm:max-w-4xl [&_[data-slot=dialog-panel]]:flex [&_[data-slot=dialog-panel]]:max-h-[calc(100dvh-2rem)] [&_[data-slot=dialog-panel]]:min-h-0 [&_[data-slot=dialog-panel]]:flex-col [&_[data-slot=dialog-panel]]:gap-0 [&_[data-slot=dialog-panel]]:overflow-hidden [&_[data-slot=dialog-panel]]:p-0"}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 flex-row items-start justify-between gap-4 border-b border-ink/10 px-5 py-4 text-left sm:px-6"}) {
 				<div>
 					<div class="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">

@@ -505,7 +505,9 @@ func TestMailRuleCategories(t *testing.T) {
 	form := mailRuleForm(nil)
 	form["tags"] = []string{"#Shopping", "Receipts"}
 	rec := identityRequest(t, h, h.handleMailRuleForm, http.MethodPost, "/api/settings/rules/form", nil, form, true)
-	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, `name="tags" value="#Shopping"`) || !strings.Contains(body, `aria-label="Remove Receipts"`) {
+	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, `name="tags" value="#Shopping"`) || !strings.Contains(body, `name="tags" value="Receipts"`) ||
+		// The chosen categories are chips with items, though no rule has them yet, and a new one can be added.
+		!strings.Contains(body, `data-slot="combobox-item" data-templ-value="#Shopping" data-selected="true"`) || !strings.Contains(body, `data-templ-create="Add “{value}”"`) {
 		t.Fatalf("form drawn again = %d %q", rec.Code, body)
 	}
 	rec = identityRequest(t, h, h.handleSaveMailRule, http.MethodPost, "/api/settings/rules", nil, form, true)
@@ -532,7 +534,7 @@ func TestMailRuleCategories(t *testing.T) {
 		t.Fatalf("list = %q", body)
 	}
 	rec = identityRequest(t, h, h.handleMailRuleDialog, http.MethodGet, "/api/settings/rules/dialog?edit="+ids[2], nil, nil, true)
-	if body := rec.Body.String(); !strings.Contains(body, `data-tui-tagsinput-suggestion-value="Receipts"`) || !strings.Contains(body, `data-tui-tagsinput-suggestion-value="Shopping"`) {
+	if body := rec.Body.String(); !strings.Contains(body, `data-slot="combobox-item" data-templ-value="Receipts"`) || !strings.Contains(body, `data-slot="combobox-item" data-templ-value="Shopping"`) {
 		t.Fatalf("form suggestions = %q", rec.Body.String())
 	}
 
@@ -544,7 +546,7 @@ func TestMailRuleCategories(t *testing.T) {
 		t.Fatalf("remove dialog = %d %q", rec.Code, body)
 	}
 	rec = identityRequest(t, h, h.handleMailRuleTagDialog, http.MethodGet, "/api/settings/rules/selected/tags?rule_ids="+ids[2], nil, nil, true)
-	if body := rec.Body.String(); !strings.Contains(body, "Add categories") || !strings.Contains(body, "To the selected rule.") || !strings.Contains(body, `data-tui-tagsinput-suggestion-value="Receipts"`) {
+	if body := rec.Body.String(); !strings.Contains(body, "Add categories") || !strings.Contains(body, "To the selected rule.") || !strings.Contains(body, `data-slot="combobox-item" data-templ-value="Receipts"`) {
 		t.Fatalf("add dialog = %q", body)
 	}
 

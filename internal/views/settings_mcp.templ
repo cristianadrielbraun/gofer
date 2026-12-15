@@ -5,10 +5,11 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"slices"
 )
 
@@ -89,11 +90,9 @@ templ MCPSettingsPanel(data MCPSettingsData) {
 								{ i18n.T(ctx, "security.verify.title") }
 							}
 						} else {
-							@dialog.Trigger(dialog.TriggerProps{For: mcpCreateDialogID}) {
-								@button.Button(button.Props{Size: button.SizeSm, Attributes: templ.Attributes{"data-mcp-create-open": ""}}) {
-									@icon.KeyRound(icon.Props{Class: "size-4"})
-									{ i18n.T(ctx, "settings.mcp.create") }
-								}
+							@button.Button(button.Props{Size: button.SizeSm, Attributes: utils.MergeAttributes(dialog.TriggerFor(mcpCreateDialogID), templ.Attributes{"data-mcp-create-open": ""})}) {
+								@icon.KeyRound(icon.Props{Class: "size-4"})
+								{ i18n.T(ctx, "settings.mcp.create") }
 							}
 						}
 					</div>
@@ -190,10 +189,8 @@ templ mcpCreateDialog(data MCPSettingsData) {
 // mcpRevokeButton opens the dialog that revokes a token or signs an app
 // out; ariaLabel names which one.
 templ mcpRevokeButton(dialogID, label, ariaLabel, marker string) {
-	@dialog.Trigger(dialog.TriggerProps{For: dialogID}) {
-		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{marker: "", "aria-label": ariaLabel}}) {
-			{ label }
-		}
+	@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: utils.MergeAttributes(dialog.TriggerFor(dialogID), templ.Attributes{marker: "", "aria-label": ariaLabel})}) {
+		{ label }
 	}
 }
 

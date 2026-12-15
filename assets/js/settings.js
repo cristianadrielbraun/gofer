@@ -304,7 +304,7 @@ function setProfileConflictChoices(button, value) {
 // profile export dialog closes once its download begins.
 document.addEventListener("gofer-close-dialog", function (event) {
   var id = event.detail && event.detail.value
-  if (id && window.tui && window.tui.dialog) window.tui.dialog.close(id)
+  if (id && window.templ && window.templ.dialog) window.templ.dialog.close(id)
 })
 
 document.addEventListener("submit", function (event) {
@@ -312,7 +312,7 @@ document.addEventListener("submit", function (event) {
   if (!form) return
   var id = form.getAttribute("data-close-dialog-on-submit")
   setTimeout(function () {
-    if (window.tui && window.tui.dialog) window.tui.dialog.close(id)
+    if (window.templ && window.templ.dialog) window.templ.dialog.close(id)
   }, 100)
 })
 
@@ -1014,13 +1014,13 @@ function setupAccountOrder() {
 // Opens the rule dialog once it has been loaded. Changes made in it swap only
 // its inside; saving or running a rule shows the list again and closes it.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#mail-rule-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("mail-rule-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#mail-rule-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("mail-rule-dialog") }, 20)
   }
 })
 
 document.body.addEventListener("mail-rule-dialog-done", function () {
-  if (window.tui && window.tui.dialog && document.getElementById("mail-rule-dialog")) window.tui.dialog.close("mail-rule-dialog")
+  if (window.templ && window.templ.dialog && document.getElementById("mail-rule-dialog")) window.templ.dialog.close("mail-rule-dialog")
 })
 
 // Conditions, groups and actions added to a rule's form grow and fade in;
@@ -1657,7 +1657,7 @@ document.body.addEventListener("htmx:beforeSwap", function (e) {
   if (target.id === "mail-rule-dialog-panel") {
     var op = elt && elt.getAttribute && elt.getAttribute("data-mail-rule-row-op")
     var runView = target.querySelector("[data-mail-rule-run]")
-    var content = target.closest("[data-tui-dialog-content]")
+    var content = target.closest('[data-slot="dialog-content"]')
     mailRuleSwap = {
       panel: true,
       bounds: content ? content.getBoundingClientRect() : null,
@@ -1722,7 +1722,7 @@ document.body.addEventListener("htmx:afterSwap", function () {
   }
   // A removal has already shrunk away. Anything else that changes the
   // dialog's height eases the dialog to it; what is in it is left alone.
-  var content = panel.closest("[data-tui-dialog-content]")
+  var content = panel.closest('[data-slot="dialog-content"]')
   if (!swap.removed && content && swap.bounds) {
     // A resize still running reports its own height; stop it first, so the
     // new one measures the real height and carries on from where the
@@ -1756,8 +1756,8 @@ var mailRuleRunLatest = {}
 // was just drawn counts too, though it opens a moment later.
 function mailRuleRunView(job, drawn) {
   var view = document.querySelector('#mail-rule-dialog-panel [data-mail-rule-run="' + cssEscapeSettings(job) + '"]')
-  var dialog = view && view.closest("dialog")
-  return view && dialog && (dialog.open || drawn) ? view : null
+  var dialog = view && view.closest('[data-slot="dialog-content"]')
+  return view && dialog && (window.templ.dialog.isOpen(dialog) || drawn) ? view : null
 }
 
 function showMailRuleRun(run, drawn) {
@@ -1805,8 +1805,8 @@ document.body.addEventListener("htmx:afterSettle", function () {
 
 // The rules' activity opens once loaded. Clearing it asks first.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#mail-rule-activity-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("mail-rule-activity-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#mail-rule-activity-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("mail-rule-activity-dialog") }, 20)
   }
 })
 
@@ -2590,8 +2590,8 @@ function setupAccountSignaturesManager(manager) {
 
   syncAccountSignaturePanels()
 
-  if (manager.closest("#account-signatures-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("account-signatures-dialog") }, 20)
+  if (manager.closest("#account-signatures-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("account-signatures-dialog") }, 20)
   }
 }
 
@@ -2896,10 +2896,10 @@ document.body.addEventListener("htmx:afterSettle", function (e) {
   var signaturesTarget = e.target.matches && e.target.matches("[data-account-signatures-manager]")
   if (signaturesTarget || e.target.querySelector("[data-account-signatures-manager]")) {
     setupAccountSignaturesDialog(signaturesTarget ? e.target.parentNode || e.target : e.target)
-    if (window.__goferReopenSignaturesDialog && window.tui && window.tui.dialog) {
+    if (window.__goferReopenSignaturesDialog && window.templ && window.templ.dialog) {
       var dialogID = window.__goferReopenSignaturesDialog
       window.__goferReopenSignaturesDialog = ""
-      setTimeout(function () { window.tui.dialog.open(dialogID) }, 20)
+      setTimeout(function () { window.templ.dialog.open(dialogID) }, 20)
     }
   }
   var settingsContentTarget = e.target.id === "settings-content"
@@ -2926,16 +2926,16 @@ document.addEventListener("click", function (e) {
 
 // Opens the edit account dialog at its first step once it has been loaded.
 function setupEditAccountDialog() {
-  var dlg = document.querySelector("#edit-account-dialog dialog[data-tui-dialog-content]")
+  var dlg = document.getElementById("edit-account-dialog")
   if (!dlg) return
 
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.open("edit-account-dialog")
+  if (window.templ && window.templ.dialog) {
+    window.templ.dialog.open("edit-account-dialog")
   }
 
   requestAnimationFrame(function () {
     var track = document.getElementById("edit-wizard-track")
-    if (!track || !dlg.open) return
+    if (!track || !window.templ.dialog.isOpen(dlg)) return
 
     track.style.transform = "translateX(0)"
     if (typeof _editWizStep !== "undefined") _editWizStep = 0
@@ -2955,24 +2955,24 @@ document.addEventListener("htmx:afterSettle", function (e) {
 // Opens an account's identities dialog once it has been loaded. Changes made
 // in it swap only its panel, so it stays open.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#account-identities-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("account-identities-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#account-identities-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("account-identities-dialog") }, 20)
   }
 })
 
 // Opens an account's shared mailboxes dialog once it has been loaded. Its
 // list swaps itself after each change, so the dialog stays open.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#shared-mailboxes-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("shared-mailboxes-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#shared-mailboxes-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("shared-mailboxes-dialog") }, 20)
   }
 })
 
 // Opens an account's folders dialog once it has been loaded. Its list loads
 // again after each change made from it, or from the sidebar while it's open.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#folders-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("folders-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#folders-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("folders-dialog") }, 20)
   }
 })
 
@@ -2986,8 +2986,8 @@ document.addEventListener("gofer:folders-changed", function (e) {
 // Opens an account's proxy dialog once it has been loaded. Saving swaps only
 // its panel, so it stays open.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#account-proxy-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("account-proxy-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#account-proxy-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("account-proxy-dialog") }, 20)
   }
 })
 
@@ -3068,7 +3068,7 @@ document.addEventListener("htmx:afterSettle", function (e) {
       var panel = apply.closest("#account-proxy-panel")
       var input = panel ? panel.querySelector('input[name="proxy"]') : null
       if (activeRow && input) reloadProxyRow(activeRow, input.value)
-      if (window.tui && window.tui.dialog) window.tui.dialog.close("account-proxy-dialog")
+      if (window.templ && window.templ.dialog) window.templ.dialog.close("account-proxy-dialog")
     }
   })
 
@@ -3087,9 +3087,9 @@ document.addEventListener("htmx:afterSettle", function (e) {
 // Opens an IMAP account's folder roles dialog once it has been loaded. Saving
 // swaps only its panel, so it stays open.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#folder-roles-dialog") && window.tui && window.tui.dialog) {
+  if (e.target && e.target.querySelector && e.target.querySelector("#folder-roles-dialog") && window.templ && window.templ.dialog) {
     setTimeout(function () {
-      window.tui.dialog.open("folder-roles-dialog")
+      window.templ.dialog.open("folder-roles-dialog")
       focusFolderRolesMailbox(e.target)
     }, 20)
   }
@@ -3257,7 +3257,7 @@ document.body.addEventListener("htmx:beforeSwap", function (e) {
   var target = e.detail && e.detail.target
   var xhr = e.detail && e.detail.xhr
   if (!xhr || !target || target.id !== "account-identities-panel" || !e.detail.shouldSwap) return
-  var content = target.closest("[data-tui-dialog-content]")
+  var content = target.closest('[data-slot="dialog-content"]')
   if (content) xhr.goferIdentitiesBounds = content.getBoundingClientRect()
 })
 
@@ -3266,9 +3266,9 @@ document.body.addEventListener("htmx:afterSwap", function (e) {
   if (!xhr || !xhr.goferIdentitiesBounds || typeof flipDialogResize !== "function") return
   var from = xhr.goferIdentitiesBounds
   xhr.goferIdentitiesBounds = null
-  var content = document.querySelector("#account-identities-dialog [data-tui-dialog-content]")
+  var content = document.getElementById("account-identities-dialog")
   if (!content) return
-  // Measure the new size without templUI's transition-all in flight.
+  // Measure the new size without the dialog's own transition in flight.
   var transition = content.style.transitionProperty
   content.style.transitionProperty = "none"
   var to = content.getBoundingClientRect()
@@ -3295,15 +3295,3 @@ function showAboutUpdateCheckFailure(e) {
 }
 document.addEventListener("htmx:responseError", showAboutUpdateCheckFailure)
 document.addEventListener("htmx:sendError", showAboutUpdateCheckFailure)
-
-// AI access comes back from each change as a new panel, with the dialog
-// that makes a token open again when it needs fixing, or the new token's
-// dialog. templui opens dialogs rendered open only at page load, so they're
-// opened here once the panel is in place.
-document.body.addEventListener("htmx:afterSettle", function () {
-  if (!window.tui || !window.tui.dialog) return
-  document.querySelectorAll("#mcp-settings-panel [data-tui-dialog]").forEach(function (root) {
-    var content = root.querySelector("[data-tui-dialog-content]")
-    if (content && content.getAttribute("data-tui-dialog-initial-open") === "true" && !content.open) window.tui.dialog.open(root)
-  })
-})

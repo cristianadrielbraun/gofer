@@ -17,9 +17,9 @@ import (
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/components/badge"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"

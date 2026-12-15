@@ -5,7 +5,7 @@ import (
 	"time"
 	"strconv"
 	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/popover"
 	"github.com/cristianadrielbraun/gofer/utils"
@@ -21,7 +21,7 @@ templ CalendarEventDialog(details CalendarEventDetails, location *time.Location)
 		@dialog.Content(dialog.ContentProps{
 			HideCloseButton: true,
 			Class:           calendarDialogClass("sm:max-w-lg"),
-			Attributes:      templ.Attributes{"id": "calendar-event-details-content", "aria-labelledby": "calendar-event-details-title"},
+			Attributes:      templ.Attributes{"aria-labelledby": "calendar-event-details-title"},
 		}) {
 			<header class="flex shrink-0 items-start gap-3 px-5 pt-5 pb-4 sm:px-6">
 				<span class="mt-2 size-3 shrink-0 rounded-[3px]" style={ calendarEventColorStyle(event) } aria-hidden="true"></span>
@@ -90,7 +90,7 @@ templ CalendarEventDialog(details CalendarEventDetails, location *time.Location)
 							}
 						</div>
 					}
-					@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeIcon, Class: "size-8 text-muted-foreground", Attributes: templ.Attributes{"data-tui-dialog-close": "", "aria-label": i18n.T(ctx, "calendar.event.close"), "title": i18n.T(ctx, "common.close")}}) {
+					@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeIcon, Class: "size-8 text-muted-foreground", Attributes: utils.MergeAttributes(dialog.Close(ctx), templ.Attributes{"aria-label": i18n.T(ctx, "calendar.event.close"), "title": i18n.T(ctx, "common.close")})}) {
 						@icon.X(icon.Props{Class: "size-4"})
 					}
 				</div>
@@ -391,7 +391,7 @@ templ CalendarEventLoadingDialog() {
   @dialog.Content(dialog.ContentProps{
    HideCloseButton: true,
    Class: calendarDialogClass("sm:max-w-lg"),
-   Attributes: templ.Attributes{"id": "calendar-event-details-content", "aria-labelledby": "calendar-event-details-title", "aria-busy": "true"},
+   Attributes: templ.Attributes{"aria-labelledby": "calendar-event-details-title", "aria-busy": "true"},
   }) {
    <header class="flex shrink-0 items-start gap-3 px-5 pt-5 pb-4 sm:px-6">
     <span class="mt-2 size-3 shrink-0 rounded-[3px] bg-muted-foreground/40" aria-hidden="true"></span>
@@ -401,7 +401,7 @@ templ CalendarEventLoadingDialog() {
      }
     </div>
     <div class="-mt-1 -mr-2 shrink-0">
-     @button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeIcon, Class: "size-8 text-muted-foreground", Attributes: templ.Attributes{"data-tui-dialog-close": "", "aria-label": i18n.T(ctx, "calendar.event.close"), "title": i18n.T(ctx, "common.close")}}) {
+     @button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeIcon, Class: "size-8 text-muted-foreground", Attributes: utils.MergeAttributes(dialog.Close(ctx), templ.Attributes{"aria-label": i18n.T(ctx, "calendar.event.close"), "title": i18n.T(ctx, "common.close")})}) {
       @icon.X(icon.Props{Class: "size-4"})
      }
     </div>

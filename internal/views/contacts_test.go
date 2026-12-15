@@ -154,8 +154,12 @@ func TestExistingContactRendersFocusedEditDialog(t *testing.T) {
 	}
 	// The contact lives in Gofer Local, so Local isn't one of the places
 	// Gofer Sync could also copy it to.
-	if strings.Contains(html, `data-tui-selectbox-value="local"`) {
-		t.Fatalf("the home is offered as a sync location: %s", html)
+	syncField := html[strings.Index(html, "data-contact-sync-targets"):]
+	if end := strings.Index(syncField, `id="contact-edit-contact-1"`); end >= 0 {
+		syncField = syncField[:end]
+	}
+	if strings.Contains(syncField, `data-templ-value="local"`) {
+		t.Fatalf("the home is offered as a sync location: %s", syncField)
 	}
 	if strings.Contains(html, "Choose a JPEG, PNG, or WebP image") {
 		t.Fatalf("editor should not render the old standalone avatar section: %s", html)

@@ -313,10 +313,23 @@ func mailRulesFolderFilterName(ctx context.Context, folderID string, accounts []
 	return ""
 }
 
-// mailRuleCategoryRemoveLabel names a category's remove button in a
-// categories field, {tag} standing for the category (tagsinput).
-func mailRuleCategoryRemoveLabel(ctx context.Context) string {
-	return i18n.T(ctx, "rules.categories.remove_one", "category", "{tag}")
+// mailRuleCategoryAddLabel is a categories field's item for a category
+// that isn't there yet, {value} standing for the typed text (combobox.Create).
+func mailRuleCategoryAddLabel(ctx context.Context) string {
+	return i18n.T(ctx, "rules.categories.add_one", "category", "{value}")
+}
+
+// mailRuleCategoryChoices is what a categories field lists: every category
+// the rules have, then the field's own that aren't among them, so each
+// chosen one has its item.
+func mailRuleCategoryChoices(all, chosen []string) []string {
+	choices := append([]string(nil), all...)
+	for _, tag := range chosen {
+		if !slices.Contains(choices, tag) {
+			choices = append(choices, tag)
+		}
+	}
+	return choices
 }
 
 // mailRuleAccountsList is the accounts a rule runs on, as its row carries

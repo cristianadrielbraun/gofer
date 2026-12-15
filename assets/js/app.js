@@ -251,7 +251,7 @@ document.addEventListener("click", function (e) {
     if (form && typeof form.requestSubmit === "function") form.requestSubmit()
     return
   }
-  if (window.tui && window.tui.dialog) window.tui.dialog.open(item.getAttribute("data-contact-open-dialog"))
+  if (window.templ && window.templ.dialog) window.templ.dialog.open(item.getAttribute("data-contact-open-dialog"))
 })
 
 document.addEventListener("DOMContentLoaded", syncContactHeaderOverflow)
@@ -288,9 +288,8 @@ window.goferOpenCollapsibleAtOnce = openCollapsibleAtOnce
 // tooltipContentOf is the tooltip of the trigger around element
 // (components/tooltip), or null. Its content moves to <body> while it shows,
 // so it is found by the id the trigger names, never next to the trigger.
-// Gofer's own popovers are v2's, window.templ.popover; templUI's dropdowns,
-// selects and pickers keep window.tui.popover until they move too. A v2
-// popover's id is its popup's, inside the positioner the top layer shows.
+// Gofer's popovers are v2's, window.templ.popover. A v2 popover's id is its
+// popup's, inside the positioner the top layer shows.
 function popoverPositioner(popup) {
   var positioner = popup && popup.parentElement
   return positioner && positioner.matches("[data-popover-positioner]") ? positioner : null
@@ -319,21 +318,17 @@ function menuPopupFor(trigger) {
 }
 
 // closePopoverAround closes the popover or menu el sits in, the nearest one:
-// a v2 menu, a v2 popover or a templUI one (a templUI select inside a v2
-// popover).
+// a menu or a popover.
 function closePopoverAround(el) {
   if (!el || !el.closest) return
   var menu = el.closest('[data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]')
   var popup = el.closest('[data-slot="popover-content"]')
-  var legacy = el.closest("[data-tui-popover-content]")
-  var nearest = [menu, popup, legacy].filter(Boolean).sort(function (a, b) { return a.contains(b) ? 1 : b.contains(a) ? -1 : 0 })[0]
+  var nearest = [menu, popup].filter(Boolean).sort(function (a, b) { return a.contains(b) ? 1 : b.contains(a) ? -1 : 0 })[0]
   if (!nearest) return
   if (nearest === menu) {
     if (window.templ && window.templ.dropdownmenu) window.templ.dropdownmenu.close(menu)
-  } else if (nearest === popup) {
-    if (window.templ && window.templ.popover) window.templ.popover.close(popup)
-  } else if (window.tui && window.tui.popover) {
-    window.tui.popover.closeElement(legacy)
+  } else if (window.templ && window.templ.popover) {
+    window.templ.popover.close(popup)
   }
 }
 
@@ -932,7 +927,7 @@ document.addEventListener("DOMContentLoaded", function () {
       // to handle Escape.
       // The contact page always holds its Edit dialog's form, closed; only the
       // new-contact editor, which fills the page, keeps Escape for itself.
-      if (document.querySelector("dialog[open], [data-tui-popover-open='true'], [data-popover-positioner][data-open], [data-dropdown-menu-positioner][data-open], [data-slot='drawer-portal']:not([hidden]), #contacts-detail [data-contact-editor-form]:not([data-contact-edit-form])")) return
+      if (document.querySelector("[data-slot='dialog-content'][data-open], [data-popover-positioner][data-open], [data-dropdown-menu-positioner][data-open], [data-slot='drawer-portal']:not([hidden]), #contacts-detail [data-contact-editor-form]:not([data-contact-edit-form])")) return
       e.preventDefault()
       if (typeof window.clearContactSelection === "function") window.clearContactSelection()
       if (list.selectedContactId) closeMobileContactView()
@@ -1031,16 +1026,18 @@ document.addEventListener("DOMContentLoaded", function () {
       // A click outside a contact's edit or new contact dialog is its
       // Cancel: it closes, asking first when something was typed. templui's
       // own click-away is off for them, so nothing is lost by a stray click.
-      if (e.target && e.target.tagName === "DIALOG") {
+      // The click lands on the dialog's backdrop, beside the dialog.
+      var outsideDialog = dialogOfBackdrop(e.target)
+      if (outsideDialog) {
         // Showing the Gofer Sync setup, it closes as is: the contact was
         // saved before it, and Gofer Sync just stays off.
-        var outsideSetup = e.target.querySelector(":scope > [data-contact-sync-setup-morph]")
+        var outsideSetup = outsideDialog.querySelector(":scope > [data-contact-sync-setup-morph]")
         var setupMorph = outsideSetup && outsideSetup._morph
-        if (setupMorph && window.tui && window.tui.dialog) {
-          window.tui.dialog.close(setupMorph.editDialog.id)
+        if (setupMorph && window.templ && window.templ.dialog) {
+          window.templ.dialog.close(setupMorph.editDialog.id)
           return
         }
-        var outsideCancel = e.target.querySelector("[data-contact-edit-form] [data-contact-editor-cancel]")
+        var outsideCancel = outsideDialog.querySelector("[data-contact-edit-form] [data-contact-editor-cancel]")
         if (outsideCancel) {
           outsideCancel.click()
           return
@@ -1056,7 +1053,7 @@ document.addEventListener("DOMContentLoaded", function () {
         var hasChanges = contactEditorState(cancelForm) !== initialState
         var closeEditor = function () {
           var cancelDialogID = cancelForm.getAttribute("data-contact-edit-dialog") || ""
-          if (cancelDialogID && window.tui && window.tui.dialog) window.tui.dialog.close(cancelDialogID)
+          if (cancelDialogID && window.templ && window.templ.dialog) window.templ.dialog.close(cancelDialogID)
           // The next new contact starts from an empty dialog.
           if (hasChanges && cancelForm.hasAttribute("data-contact-new-form")) {
             window.setTimeout(replaceNewContactDialog, 220)
@@ -1093,7 +1090,7 @@ document.addEventListener("DOMContentLoaded", function () {
           unmorphContactSyncSetup(morph, true)
           return
         }
-        if (window.tui && window.tui.dialog) window.tui.dialog.close("contact-sync-setup-dialog")
+        if (window.templ && window.templ.dialog) window.templ.dialog.close("contact-sync-setup-dialog")
         window.setTimeout(function () {
           var host = document.getElementById("contact-sync-setup-host")
           if (host) host.remove()
@@ -1245,11 +1242,12 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function morphIntoContactSyncSetup(editDialog, html) {
-      var content = editDialog && editDialog.querySelector("[data-tui-dialog-content]")
-      var editPanel = content && content.querySelector(":scope > [data-tui-dialog-panel]")
-      var setup = new DOMParser().parseFromString(html, "text/html").querySelector("#contact-sync-setup-dialog [data-tui-dialog-content]")
-      var setupPanel = setup && setup.querySelector(":scope > [data-tui-dialog-panel]")
-      if (!content || !editPanel || !setupPanel || !content.open) return false
+      // A v2 dialog is one element: the edit dialog's id names it.
+      var content = editDialog && editDialog.matches('[data-slot="dialog-content"]') ? editDialog : null
+      var editPanel = content && content.querySelector(':scope > [data-slot="dialog-panel"]')
+      var setup = new DOMParser().parseFromString(html, "text/html").getElementById("contact-sync-setup-dialog")
+      var setupPanel = setup && setup.querySelector(':scope > [data-slot="dialog-panel"]')
+      if (!content || !editPanel || !setupPanel || !window.templ.dialog.isOpen(content)) return false
       var previous = contactSyncSetupMorph()
       if (previous && previous.content === content) {
         // Another step of the same setup replaces the one shown.
@@ -1275,14 +1273,13 @@ document.addEventListener("DOMContentLoaded", function () {
       wrapper._morph = morph
       editPanel.replaceWith(morph.slot)
       content.className = setup.className
-      content.setAttribute("data-tui-dialog-open", "true")
       content.appendChild(wrapper)
       var to = content.getBoundingClientRect()
       content.style.transitionProperty = transition
       morph.shown = contactSyncSetupResize(content, from, to)
       // Closed while the setup shows, it opens on the contact next time.
       morph.onClose = function () { window.setTimeout(function () { unmorphContactSyncSetup(morph, false) }, 220) }
-      content.addEventListener("close", morph.onClose, { once: true })
+      content.addEventListener("dialog-close", morph.onClose, { once: true })
       startContactSyncSetupSearch(wrapper)
       return true
     }
@@ -1304,11 +1301,10 @@ document.addEventListener("DOMContentLoaded", function () {
       content.style.transitionProperty = "none"
       morph.wrapper.remove()
       content.className = morph.className
-      content.setAttribute("data-tui-dialog-open", content.open ? "true" : "false")
       morph.slot.replaceWith(morph.editPanel)
       var to = from ? content.getBoundingClientRect() : null
       content.style.transitionProperty = transition
-      content.removeEventListener("close", morph.onClose)
+      content.removeEventListener("dialog-close", morph.onClose)
       if (from) flipDialogResize(content, from, to)
       var resize = morph.form && morph.form._calendarDialogResize
       if (resize && morph.form._calendarDialogResize === resize) resize.sync()
@@ -1317,14 +1313,14 @@ document.addEventListener("DOMContentLoaded", function () {
     function renderContactSyncSetup(html, replaceDialogID) {
       if (replaceDialogID && morphIntoContactSyncSetup(document.getElementById(replaceDialogID), html)) return
       var host = contactSyncSetupHost()
-      if (window.tui && window.tui.dialog && window.tui.dialog.isOpen("contact-sync-setup-dialog")) {
-        window.tui.dialog.close("contact-sync-setup-dialog")
+      if (window.templ && window.templ.dialog && window.templ.dialog.isOpen("contact-sync-setup-dialog")) {
+        window.templ.dialog.close("contact-sync-setup-dialog")
       }
       host.innerHTML = html
       window.requestAnimationFrame(function () {
-        if (window.tui && window.tui.dialog) {
-          if (replaceDialogID) window.tui.dialog.close(replaceDialogID)
-          window.tui.dialog.open("contact-sync-setup-dialog")
+        if (window.templ && window.templ.dialog) {
+          if (replaceDialogID) window.templ.dialog.close(replaceDialogID)
+          window.templ.dialog.open("contact-sync-setup-dialog")
         }
         startContactSyncSetupSearch(host)
       })
@@ -1436,10 +1432,10 @@ document.addEventListener("DOMContentLoaded", function () {
           return
         }
         var morph = contactSyncSetupMorph()
-        if (morph && window.tui && window.tui.dialog) {
+        if (morph && window.templ && window.templ.dialog) {
           // The contact's dialog closes; it opens on the contact next time.
-          window.tui.dialog.close(morph.editDialog.id)
-        } else if (window.tui && window.tui.dialog) window.tui.dialog.close("contact-sync-setup-dialog")
+          window.templ.dialog.close(morph.editDialog.id)
+        } else if (window.templ && window.templ.dialog) window.templ.dialog.close("contact-sync-setup-dialog")
         var host = document.getElementById("contact-sync-setup-host")
         if (host) window.setTimeout(function () { host.remove() }, 220)
         var syncQueued = !!data.contact_sync_queued
@@ -1585,9 +1581,10 @@ document.addEventListener("DOMContentLoaded", function () {
       return labels
     }
 
-    // Puts an empty new contact dialog in place of the one used.
+    // Puts an empty new contact dialog in place of the one used: the whole
+    // declaration, since the dialog itself has moved to <body> once opened.
     function replaceNewContactDialog() {
-      var current = document.getElementById("contact-new-dialog")
+      var current = dialogDeclaration(document.getElementById("contact-new-dialog"))
       if (!current) return
       fetch("/contacts?partial=new-contact", { headers: { Accept: "text/html", "HX-Request": "true" } })
         .then(function (response) { return response.ok ? response.text() : "" })
@@ -1595,7 +1592,7 @@ document.addEventListener("DOMContentLoaded", function () {
           if (!html) return
           var holder = document.createElement("div")
           holder.innerHTML = html
-          var fresh = holder.querySelector("#contact-new-dialog")
+          var fresh = dialogDeclaration(holder.querySelector("#contact-new-dialog"))
           if (fresh && current.isConnected) {
             current.replaceWith(fresh)
             if (typeof htmx !== "undefined") htmx.process(fresh)
@@ -1648,7 +1645,7 @@ document.addEventListener("DOMContentLoaded", function () {
         // A contact made in the new contact dialog opens once it's saved,
         // with the list showing it and an empty dialog for the next one.
         if (form.hasAttribute("data-contact-new-form") && data && data.contact_id && !data.contact_sync_setup_url) {
-          if (window.tui && window.tui.dialog) window.tui.dialog.close(form.getAttribute("data-contact-edit-dialog"))
+          if (window.templ && window.templ.dialog) window.templ.dialog.close(form.getAttribute("data-contact-edit-dialog"))
           var newLocation = data.location || "/contacts?contact=" + encodeURIComponent(data.contact_id)
           window.setTimeout(function () {
             if (typeof htmx === "undefined") { window.location.href = newLocation; return }
@@ -1668,9 +1665,9 @@ document.addEventListener("DOMContentLoaded", function () {
         if (data && data.refresh_detail && data.contact_id) {
           // The contact's dialog is inside its page: with the Gofer Sync
           // setup to show in it, the page is drawn again once it closes.
-          var openDialog = syncSetupURL && form.closest("dialog")
-          if (openDialog && openDialog.open) {
-            openDialog.addEventListener("close", function () { refreshContactsDetail(data.contact_id, null, false) }, { once: true })
+          var openDialog = syncSetupURL && form.closest('[data-slot="dialog-content"]')
+          if (openDialog && window.templ.dialog.isOpen(openDialog)) {
+            openDialog.addEventListener("dialog-close", function () { refreshContactsDetail(data.contact_id, null, false) }, { once: true })
           } else {
             refreshContactsDetail(data.contact_id, form, syncQueued)
           }
@@ -2495,8 +2492,8 @@ document.addEventListener("DOMContentLoaded", function () {
       var repairBtn = e.target.closest("[data-repair-account-action]")
       if (repairBtn) {
         var repairAccountId = repairBtn.getAttribute("data-account-id")
-        if (repairAccountId && window.tui && window.tui.dialog) {
-          window.tui.dialog.close("repair-account-" + repairAccountId)
+        if (repairAccountId && window.templ && window.templ.dialog) {
+          window.templ.dialog.close("repair-account-" + repairAccountId)
         }
       }
     }, true)
@@ -3894,11 +3891,11 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function openContactRestorePlace(ids, who) {
       var dialog = document.getElementById("contacts-restore-place-dialog")
-      if (!ids.length || !dialog || !window.tui || !window.tui.dialog) return
+      if (!ids.length || !dialog || !window.templ || !window.templ.dialog) return
       contactRestorePlace = { ids: ids, who: who }
       var title = dialog.querySelector("[data-contacts-restore-place-title]")
       if (title) title.textContent = ids.length === 1 && who ? goferT("js.contacts.trash.restore_to_one", { name: who }) : goferTn("js.contacts.trash.restore_to", ids.length)
-      window.tui.dialog.open("contacts-restore-place-dialog")
+      window.templ.dialog.open("contacts-restore-place-dialog")
     }
 
     document.addEventListener("submit", function (e) {
@@ -3910,7 +3907,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!place || !contactRestorePlace) return
       var pending = contactRestorePlace
       contactRestorePlace = null
-      if (window.tui && window.tui.dialog) window.tui.dialog.close("contacts-restore-place-dialog")
+      if (window.templ && window.templ.dialog) window.templ.dialog.close("contacts-restore-place-dialog")
       restoreContacts(pending.ids, pending.who, place)
     })
 
@@ -4276,10 +4273,10 @@ document.addEventListener("DOMContentLoaded", function () {
           })
           .then(function (html) {
             var host = contactResolverHost()
-            if (window.tui && window.tui.dialog && window.tui.dialog.isOpen("contacts-resolver-dialog")) window.tui.dialog.close("contacts-resolver-dialog")
+            if (window.templ && window.templ.dialog && window.templ.dialog.isOpen("contacts-resolver-dialog")) window.templ.dialog.close("contacts-resolver-dialog")
             host.innerHTML = html
             window.requestAnimationFrame(function () {
-              if (window.tui && window.tui.dialog) window.tui.dialog.open("contacts-resolver-dialog")
+              if (window.templ && window.templ.dialog) window.templ.dialog.open("contacts-resolver-dialog")
             })
           })
           .catch(function (err) {
@@ -4372,7 +4369,7 @@ document.addEventListener("DOMContentLoaded", function () {
         choices.keep.forEach(function (item) { if (item.home) homes["home:" + item.id] = item.home })
         var kept = choices.keep.length ? postContactIDs("/api/contacts/unresolved/keep", ids(choices.keep), homes) : Promise.resolve({ kept: 0 })
         kept.then(function (result) {
-          if (window.tui && window.tui.dialog) window.tui.dialog.close("contacts-resolver-dialog")
+          if (window.templ && window.templ.dialog) window.templ.dialog.close("contacts-resolver-dialog")
           var count = Number(result && result.kept) || 0
           if (count) {
             // Their sync goes on now, and its toasts take this one's place.
@@ -4486,7 +4483,7 @@ document.addEventListener("DOMContentLoaded", function () {
         return true
       }
       if (document.getElementById(dialogID)) {
-        window.tui.dialog.open(dialogID)
+        window.templ.dialog.open(dialogID)
         return
       }
       if (blocked()) return
@@ -4504,7 +4501,7 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         document.body.removeEventListener("htmx:afterSettle", settled)
         clearTimeout(giveUp)
-        window.tui.dialog.open(dialogID)
+        window.templ.dialog.open(dialogID)
       }
       var giveUp = setTimeout(function () { document.body.removeEventListener("htmx:afterSettle", settled) }, 15000)
       document.body.addEventListener("htmx:afterSettle", settled)
@@ -4867,7 +4864,7 @@ document.addEventListener("DOMContentLoaded", function () {
             document.body.appendChild(host)
           }
           host.innerHTML = html
-          if (window.tui && window.tui.dialog) window.tui.dialog.open("folder-move-dialog")
+          window.templ.dialog.open("folder-move-dialog")
         })
         .catch(function (err) {
           showGoferToast({ id: "mail-folder-move", title: goferT("js.folders.move_failed"), description: err && err.message ? err.message : goferT("js.common.try_again"), variant: "error", icon: "error", position: "bottom-right", duration: 8000, dismissible: true })
@@ -6491,8 +6488,8 @@ document.addEventListener("DOMContentLoaded", function () {
         if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || String(e.key || "").toLowerCase() !== "a") return
         if (e.defaultPrevented || !document.getElementById("mail-list-scroll") || document.getElementById("calendar-main")) return
         var target = e.target
-        if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true'], [data-compose-editor], [data-compose-pane], dialog[open]")) return
-        if (document.querySelector("dialog[open]")) return
+        if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true'], [data-compose-editor], [data-compose-pane], [data-slot='dialog-content']")) return
+        if (document.querySelector("[data-slot='dialog-content'][data-open]")) return
         e.preventDefault()
         applyMailSelectChoice("all")
       })
@@ -6602,7 +6599,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
       // A row's checkbox, focused once clicked, is the list's own.
       if (target.closest("input, textarea, select, [contenteditable='true'], [data-compose-editor], [data-compose-pane]") && !target.closest("[data-mail-row-check]")) return true
-      if (document.querySelector("dialog[open]")) return true
+      if (document.querySelector("[data-slot='dialog-content'][data-open]")) return true
       return false
     }
 
@@ -7343,14 +7340,17 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!form) return
       var inputs = form.querySelectorAll("input")
       for (var i = 0; i < inputs.length; i++) {
+        // A calendar's month and year menus keep showing its month.
+        if (inputs[i].closest('[data-slot="calendar-caption"]')) continue
         if (inputs[i].type === "checkbox") inputs[i].checked = false
         else inputs[i].value = ""
       }
       var displays = form.querySelectorAll("[data-mail-date-display]")
       for (var j = 0; j < displays.length; j++) displays[j].textContent = filterDateText("")
-      var calendars = form.querySelectorAll("[data-tui-calendar-container]")
-      for (var k = 0; k < calendars.length; k++) {
-        calendars[k].removeAttribute("data-tui-calendar-selected-date")
+      // The calendars show their emptied fields.
+      var calendarFields = form.querySelectorAll("[data-templ-calendar-input]")
+      for (var k = 0; k < calendarFields.length; k++) {
+        calendarFields[k].dispatchEvent(new Event("input", { bubbles: true }))
       }
       // The dropdowns show their emptied inputs, the contact field its
       // placeholder.
@@ -7431,8 +7431,8 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       var dateDisplay = form.querySelector('[data-mail-date-display="' + name + '"]')
       if (dateDisplay) dateDisplay.textContent = filterDateText("")
-      // A dropdown shows its emptied input.
-      if (input && input.closest('[data-slot="select"]')) input.dispatchEvent(new Event("input", { bubbles: true }))
+      // A dropdown or a calendar shows its emptied input.
+      if (input && (input.closest('[data-slot="select"]') || input.matches("[data-templ-calendar-input]"))) input.dispatchEvent(new Event("input", { bubbles: true }))
       if (name === "attachment_type") {
         var extension = form.querySelector('input[name="attachment_extension"]')
         if (extension) extension.value = ""
@@ -7627,8 +7627,8 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!input) return false
       if (input.type === "checkbox") input.checked = value === true || value === "1" || value === "true"
       else input.value = value
-      // A dropdown shows the value it is given.
-      if (input.closest('[data-slot="select"]')) input.dispatchEvent(new Event("input", { bubbles: true }))
+      // A dropdown or a calendar shows the value it is given.
+      if (input.closest('[data-slot="select"]') || input.matches("[data-templ-calendar-input]")) input.dispatchEvent(new Event("input", { bubbles: true }))
       var dateDisplay = form.querySelector('[data-mail-date-display="' + name + '"]')
       if (dateDisplay) dateDisplay.textContent = filterDateText(value)
       return true
@@ -8237,13 +8237,13 @@ document.addEventListener("DOMContentLoaded", function () {
       syncAdvancedFilterCount()
     })
 
-    document.addEventListener("calendar-date-selected", function (e) {
-      var container = e.target && e.target.closest && e.target.closest("[data-tui-calendar-container]")
-      if (!container) return
-      var hidden = container.closest("[data-tui-calendar-wrapper]") && container.closest("[data-tui-calendar-wrapper]").querySelector("[data-tui-calendar-hidden-input]")
-      if (!hidden || !hidden.name) return
-      var display = document.querySelector('[data-mail-date-display="' + hidden.name + '"]')
-      if (display) display.textContent = filterDateText(hidden.value)
+    // A date filter's button shows the day its calendar holds.
+    document.addEventListener("input", function (e) {
+      var field = e.target
+      if (!field || !field.matches || !field.matches("[data-templ-calendar-input]") || !field.name) return
+      if (!field.closest("[data-mail-advanced-filter-form]")) return
+      var display = document.querySelector('[data-mail-date-display="' + field.name + '"]')
+      if (display) display.textContent = filterDateText(field.value)
       syncAdvancedFilterCount()
     })
 
@@ -8387,8 +8387,8 @@ document.addEventListener("DOMContentLoaded", function () {
   function markAccountDeleting(accountId) {
     var card = document.getElementById("account-card-" + accountId)
     if (!card) return
-    if (window.tui && window.tui.dialog) {
-      window.tui.dialog.close("delete-account-" + accountId)
+    if (window.templ && window.templ.dialog) {
+      window.templ.dialog.close("delete-account-" + accountId)
     }
     card.dataset.accountDeleting = "true"
     var actions = card.querySelector("[data-account-actions]")
@@ -8519,7 +8519,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var accountId = decodeURIComponent(match[1])
       var button = evt.detail.elt && evt.detail.elt.closest ? evt.detail.elt.closest("[data-account-delete-submit]") : null
       if (evt.detail.xhr.status === 202) {
-        if (window.tui && window.tui.dialog) window.tui.dialog.close("delete-account-" + accountId)
+        if (window.templ && window.templ.dialog) window.templ.dialog.close("delete-account-" + accountId)
         trackAccountDeletion(accountId)
         refreshMailSidebarBody()
         return
@@ -9663,7 +9663,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (!detail || typeof htmx === "undefined") return
     var editForm = detail.querySelector("[data-contact-edit-form]")
     var editDialogID = editForm && editForm.getAttribute("data-contact-edit-dialog")
-    if (editDialogID && window.tui && window.tui.dialog && window.tui.dialog.isOpen(editDialogID)) return
+    if (editDialogID && window.templ && window.templ.dialog && window.templ.dialog.isOpen(editDialogID)) return
     htmx.ajax("GET", "/contacts?partial=detail&contact=" + encodeURIComponent(contactID), { target: "#contacts-detail", swap: "outerHTML" })
   }
 
@@ -12591,13 +12591,13 @@ function setupMailOperationActions() {
     if (!button) return
     event.preventDefault()
     var dialog = document.getElementById("mail-operation-undo-dialog")
-    if (!dialog || !window.tui || !window.tui.dialog) return
+    if (!dialog || !window.templ || !window.templ.dialog) return
     dialog.setAttribute("data-mail-operation-undo-url", button.getAttribute("data-mail-operation-undo-url") || "")
     var text = dialog.querySelector("[data-mail-operation-undo-text]")
     if (text) text.textContent = button.getAttribute("data-mail-operation-undo-text") || ""
     var confirm = dialog.querySelector("[data-mail-operation-undo-confirm]")
     if (confirm) confirm.disabled = false
-    window.tui.dialog.open("mail-operation-undo-dialog")
+    window.templ.dialog.open("mail-operation-undo-dialog")
   })
   document.addEventListener("click", function (event) {
     var confirm = event.target && event.target.closest ? event.target.closest("[data-mail-operation-undo-confirm]") : null
@@ -12616,7 +12616,7 @@ function setupMailOperationActions() {
         return data
       })
     }).then(function () {
-      if (window.tui && window.tui.dialog) window.tui.dialog.close("mail-operation-undo-dialog")
+      if (window.templ && window.templ.dialog) window.templ.dialog.close("mail-operation-undo-dialog")
       if (window.htmx && typeof window.htmx.ajax === "function") {
         window.htmx.ajax("GET", "/settings/operations/content", { target: "#mail-operations-content", swap: "outerHTML" })
       } else {
@@ -14055,24 +14055,13 @@ function openMailSyncProgressDialog() {
   var dialog = document.getElementById("mail-sync-progress-dialog")
   if (!dialog) return
   renderMailSyncProgressDialog()
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.open("mail-sync-progress-dialog")
-    return
-  }
-  var content = dialog.querySelector("[data-tui-dialog-content]")
-  if (!content || content.open) return
-  try { content.showModal() } catch (_) {}
+  if (window.templ && window.templ.dialog) window.templ.dialog.open(dialog)
 }
 
 function closeMailSyncProgressDialog() {
   var dialog = document.getElementById("mail-sync-progress-dialog")
   if (!dialog) return
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.close("mail-sync-progress-dialog")
-    return
-  }
-  var content = dialog.querySelector("[data-tui-dialog-content]")
-  if (content && content.open) content.close()
+  if (window.templ && window.templ.dialog) window.templ.dialog.close(dialog)
 }
 
 function _mailSyncModeLabel(mode) {
@@ -16163,9 +16152,36 @@ window.addEventListener("blur", function () {
 
 var _calendarEventRequest = null
 
+// dialogOf finds the dialog an element is in.
+function dialogOf(element) {
+  return element && element.closest ? element.closest('[data-slot="dialog-content"]') : null
+}
+
+// dialogDeclaration answers where a v2 dialog was declared: the element
+// that holds it until it first opens, and stands for it in the page after.
+// Removing it removes the dialog.
+function dialogDeclaration(popup) {
+  var portal = popup && popup.closest && popup.closest("[data-base-ui-portal]")
+  return portal ? portal._templPortalOwner || portal.parentElement : null
+}
+
+// dialogOfBackdrop answers the dialog whose backdrop a click landed on: the
+// overlay sits beside it.
+function dialogOfBackdrop(target) {
+  if (!target || !target.matches) return null
+  if (!target.matches('[data-slot="dialog-overlay"]') || !target.parentElement) return null
+  return target.parentElement.querySelector(':scope > [data-slot="dialog-content"]')
+}
+
+// dialogShown says a dialog is open and not closing.
+function dialogShown(dialog) {
+  if (!dialog || !dialog.isConnected) return false
+  return !!(window.templ && window.templ.dialog && window.templ.dialog.isOpen(dialog))
+}
+
 function calendarEventRequestCurrent(xhr) {
   var dialog = xhr.goferCalendarEventDialog
-  if (xhr !== _calendarEventRequest || (dialog && !(dialog.isConnected && dialog.open && !dialog.hasAttribute("data-tui-dialog-closing")))) return false
+  if (xhr !== _calendarEventRequest || (dialog && !dialogShown(dialog))) return false
   // An event opened from the calendar sidebar in Mail stays current while
   // that calendar is on screen; the Calendar page's period and calendar
   // toggles don't apply to it.
@@ -16182,20 +16198,20 @@ function clearCalendarEventLoading(xhr, removeDialog) {
   delete xhr.goferCalendarEventTimer
   var dialog = xhr.goferCalendarEventDialog
   if (removeDialog && dialog && dialog.isConnected && !xhr.goferCalendarEventSwapped) {
-    if (dialog.open) dialog.close()
+    // Taking the dialog's declaration out of the page closes and removes it.
     xhr.goferCalendarEventRoot.remove()
   }
 }
 
 function showCalendarEventPending(xhr, trigger) {
-  if (!calendarEventRequestCurrent(xhr) || !window.tui || !window.tui.dialog) return
+  if (!calendarEventRequestCurrent(xhr) || !window.templ || !window.templ.dialog) return
   var template = document.getElementById("calendar-event-loading")
   var target = document.getElementById("app-pane-dialogs")
   if (!template || !target) return
   target.replaceChildren(template.content.cloneNode(true))
-  var root = target.querySelector("#calendar-event-details-dialog")
-  var dialog = root && root.querySelector("[data-tui-dialog-content]")
-  if (!dialog) return
+  var dialog = target.querySelector("#calendar-event-details-dialog")
+  var root = dialogDeclaration(dialog)
+  if (!root) return
   var summary = trigger.querySelector("[data-calendar-event-text]") || trigger.querySelector("[data-calendar-event-summary]")
   if (summary) dialog.querySelector("#calendar-event-details-title").textContent = summary.textContent
   xhr.goferCalendarEventRoot = root
@@ -16206,12 +16222,11 @@ function showCalendarEventPending(xhr, trigger) {
     clearCalendarEventLoading(xhr, false)
     if (window.htmx) window.htmx.trigger(trigger, "htmx:abort")
   }
-  dialog.addEventListener("cancel", cancelPending)
-  dialog.addEventListener("close", cancelPending)
-  dialog.addEventListener("click", function (event) {
-    if (event.target === dialog || event.target.closest("[data-tui-dialog-close]")) cancelPending()
-  })
-  window.tui.dialog.open("calendar-event-details-dialog")
+  // Closing it by Escape, its close button or the backdrop asks first;
+  // dialog-close follows any close, once the dialog is gone.
+  dialog.addEventListener("dialog-open-change", function (event) { if (!event.detail.open) cancelPending() })
+  dialog.addEventListener("dialog-close", cancelPending)
+  window.templ.dialog.open("calendar-event-details-dialog")
 }
 
 document.body.addEventListener("htmx:beforeRequest", function (event) {
@@ -16238,11 +16253,11 @@ document.body.addEventListener("htmx:beforeSwap", function (event) {
     return
   }
   if (!event.detail.shouldSwap || event.detail.isError || !xhr.goferCalendarEventDialog) return
-  var incoming = new DOMParser().parseFromString(event.detail.serverResponse, "text/html").querySelector("#calendar-event-details-dialog [data-tui-dialog-content] > [data-tui-dialog-panel]")
+  var incoming = new DOMParser().parseFromString(event.detail.serverResponse, "text/html").querySelector('#calendar-event-details-dialog > [data-slot="dialog-panel"]')
   if (!incoming) { event.detail.shouldSwap = false; return }
-  // Keep the open modal in the top layer while its loading panel is filled.
+  // Keep the open dialog and its backdrop while its loading panel is filled.
   event.detail.target = xhr.goferCalendarEventDialog
-  event.detail.selectOverride = "#calendar-event-details-dialog [data-tui-dialog-content] > [data-tui-dialog-panel]"
+  event.detail.selectOverride = '#calendar-event-details-dialog > [data-slot="dialog-panel"]'
   event.detail.swapOverride = "innerHTML"
 })
 
@@ -16272,7 +16287,7 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
   _calendarEventRequest = null
   if (!current) { clearCalendarEventLoading(xhr, true); return }
   if (event.detail.successful && xhr.goferCalendarEventSwapped) {
-    if (!xhr.goferCalendarEventDialog && window.tui && window.tui.dialog) window.tui.dialog.open("calendar-event-details-dialog")
+    if (!xhr.goferCalendarEventDialog && window.templ && window.templ.dialog) window.templ.dialog.open("calendar-event-details-dialog")
     return
   }
   clearCalendarEventLoading(xhr, true)
@@ -16315,15 +16330,14 @@ document.body.addEventListener("htmx:beforeRequest", function (event) {
   _calendarCreateDialogRequest.goferCalendarCreatePeriod = calendar ? calendar.dataset.calendarPeriod : ""
   _calendarCreateDialogRequest.goferCalendarEdit = trigger.hasAttribute("data-calendar-edit-trigger")
   if (_calendarCreateDialogRequest.goferCalendarEdit) closePopoverAround(trigger)
-  var details = _calendarCreateDialogRequest.goferCalendarEdit && document.getElementById("calendar-event-details-dialog")
-  _calendarCreateDialogRequest.goferCalendarEditDialog = details && details.querySelector("[data-tui-dialog-content]")
+  _calendarCreateDialogRequest.goferCalendarEditDialog = (_calendarCreateDialogRequest.goferCalendarEdit && document.getElementById("calendar-event-details-dialog")) || null
   trigger.setAttribute("aria-busy", "true")
 })
 
 function calendarCreateDialogResponseCurrent(xhr) {
   var calendar = document.getElementById("calendar-main")
   var details = xhr.goferCalendarEditDialog
-  if (details && (!details.isConnected || !details.open || details.hasAttribute("data-tui-dialog-closing"))) return false
+  if (details && !dialogShown(details)) return false
   return xhr === _calendarCreateDialogRequest && calendar && !calendar.hasAttribute("data-calendar-loading") && calendar.dataset.calendarPeriod === xhr.goferCalendarCreatePeriod
 }
 
@@ -16332,9 +16346,9 @@ function transitionCalendarEditDialog(details, editor, from) {
   // while measuring so neither its width nor its entrance scale is in flight.
   var transition = details.style.transitionProperty
   details.style.transitionProperty = "none"
-  details.closest("[data-tui-dialog]").id = "calendar-create-dialog"
+  // The open dialog becomes the editor's: its id, look and label.
+  details.id = "calendar-create-dialog"
   details.className = editor.className
-  details.removeAttribute("id")
   details.setAttribute("aria-labelledby", editor.getAttribute("aria-labelledby"))
   initializeCalendarCreateForm()
   var to = details.getBoundingClientRect()
@@ -16353,7 +16367,7 @@ function flipDialogResize(details, from, to, onShown) {
   if (!from || !details.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
   if (from.width <= 0 || from.height <= 0 || to.width <= 0 || to.height <= 0) return
   if (Math.abs(from.width - to.width) < 0.5 && Math.abs(from.height - to.height) < 0.5) return
-  var panel = details.querySelector("[data-tui-dialog-panel]")
+  var panel = details.querySelector(':scope > [data-slot="dialog-panel"]')
   var opacity = panel && panel.style.opacity
   var inert = panel && panel.inert
   if (panel) {
@@ -16375,7 +16389,7 @@ function flipDialogResize(details, from, to, onShown) {
     { scale: "1 1" },
   ], { duration: 220, easing: "ease" }) // Match the templUI tabs indicator cadence.
   function shown() {
-    if (!onShown || !details.isConnected || !details.open || details.hasAttribute("data-tui-dialog-closing") || (panel && (!panel.isConnected || panel.inert))) return
+    if (!onShown || !dialogShown(details) || (panel && (!panel.isConnected || panel.inert))) return
     onShown()
   }
   function revealContent(fade) {
@@ -16383,7 +16397,7 @@ function flipDialogResize(details, from, to, onShown) {
     if (!panel) { shown(); return }
     panel.style.opacity = opacity
     panel.inert = inert
-    if (!panel.isConnected || !details.isConnected || !details.open || details.hasAttribute("data-tui-dialog-closing")) return
+    if (!panel.isConnected || !dialogShown(details)) return
     if (fade && panel.animate) {
       var reveal = panel.animate([{ opacity: 0 }, { opacity: opacity || "1" }], { duration: 160, easing: "ease" })
       reveal.onfinish = shown
@@ -16401,14 +16415,14 @@ document.body.addEventListener("htmx:beforeSwap", function (event) {
   if (!event.detail.shouldSwap || event.detail.isError) return
   var details = xhr.goferCalendarEditDialog
   if (details) {
-    var editor = new DOMParser().parseFromString(event.detail.serverResponse, "text/html").querySelector("#calendar-create-dialog [data-tui-dialog-content]")
-    if (!editor || !editor.querySelector("[data-tui-dialog-panel]")) { event.detail.shouldSwap = false; return }
-    // Swap only the panel: keep the native modal in the top layer so its backdrop
-    // never closes or replays its entrance transition during the handoff.
+    var editor = new DOMParser().parseFromString(event.detail.serverResponse, "text/html").getElementById("calendar-create-dialog")
+    if (!editor || !editor.querySelector(':scope > [data-slot="dialog-panel"]')) { event.detail.shouldSwap = false; return }
+    // Swap only the panel: keep the open dialog so its backdrop never
+    // closes or replays its entrance transition during the handoff.
     xhr.goferCalendarEditContent = editor
     xhr.goferCalendarEditBounds = details.getBoundingClientRect()
     event.detail.target = details
-    event.detail.selectOverride = "#calendar-create-dialog [data-tui-dialog-content] > [data-tui-dialog-panel]"
+    event.detail.selectOverride = '#calendar-create-dialog > [data-slot="dialog-panel"]'
     event.detail.swapOverride = "innerHTML"
   }
 })
@@ -16444,7 +16458,7 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
   if (!xhr.goferCalendarCreateSwapped) return
   if (!xhr.goferCalendarEditDialog) {
     initializeCalendarCreateForm()
-    if (window.tui && window.tui.dialog) window.tui.dialog.open("calendar-create-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.open("calendar-create-dialog")
   }
   var input = document.getElementById("calendar-create-summary")
   if (input && !xhr.goferCalendarEditAnimation) setTimeout(function () { if (input.isConnected) input.focus() }, 80)
@@ -16465,22 +16479,9 @@ function adjustCalendarCreateAllDayRange(form) {
   form._calendarCreateDateAdjusted = start.value
   try {
     end.value = start.value
-    // Keep the popup's highlighted day and viewed month in sync with the
-    // authoritative hidden input, not just the date displayed on its trigger.
-    var root = end.closest("[data-tui-datepicker-root]")
-    var calendar = root && root.querySelector("[data-tui-calendar-container]")
-    if (calendar) {
-      calendar.setAttribute("data-tui-calendar-selected-date", start.value)
-      calendar.dataset.tuiCalendarCurrentYear = String(Number(start.value.slice(0, 4)))
-      calendar.dataset.tuiCalendarCurrentMonth = String(Number(start.value.slice(5, 7)) - 1)
-      var year = calendar.querySelector("[data-tui-calendar-year-select]")
-      var month = calendar.querySelector("[data-tui-calendar-month-select]")
-      if (year) year.value = calendar.dataset.tuiCalendarCurrentYear
-      if (month) {
-        month.value = calendar.dataset.tuiCalendarCurrentMonth
-        month.dispatchEvent(new Event("change", {bubbles: true}))
-      }
-    }
+    // The end picker's button, highlighted day and month follow its field
+    // (components/calendar and datepicker), not just what its button shows.
+    end.dispatchEvent(new Event("input", {bubbles: true}))
   } finally { form._calendarCreateAdjustingDates = false }
 }
 
@@ -16735,8 +16736,8 @@ function setCalendarDescriptionExpanded(form, expanded) {
     if (fade) fade.cancel()
     // Moving a focused input back into its slot may clear focus. Restore it
     // in the same frame, before the text and controls fade back in.
-    var dialog = form.closest("dialog")
-    if (form.isConnected && dialog && dialog.open) {
+    var dialog = dialogOf(form)
+    if (form.isConnected && dialogShown(dialog)) {
       var range = richInput._composeRange
       richInput.focus({preventScroll: true})
       if (range) { richInput._composeRange = range; _restoreComposeSelection(richInput) }
@@ -17034,7 +17035,7 @@ function replaceCalendarTeamsMeeting(form) {
             scheduleCalendarCacheRefresh()
             return
           }
-          if (form.isConnected && window.tui && window.tui.dialog) window.tui.dialog.close("calendar-create-dialog")
+          if (form.isConnected && window.templ && window.templ.dialog) window.templ.dialog.close("calendar-create-dialog")
           showGoferToast({title: goferT("js.calendar.teams_replace.done"), description: goferT("js.calendar.teams_replace.done_detail"), variant: "success", icon: "success", duration: 6000})
           scheduleCalendarCacheRefresh()
         })
@@ -17138,21 +17139,22 @@ function updateCalendarCreateForm(form) {
   form.querySelectorAll("input, select, textarea").forEach(function (input) { input.disabled = locked })
   updateCalendarTeamsForm(form, selected, locked)
   var sourceTrigger = sourceSelect && sourceSelect.querySelector(".select-trigger")
-  form.querySelectorAll('.select-trigger, [data-slot="combobox-trigger"], [data-tui-datepicker], [data-tui-timepicker]').forEach(function (trigger) {
+  form.querySelectorAll('.select-trigger, [data-slot="combobox-trigger"], [data-slot="date-picker-trigger"]').forEach(function (trigger) {
     trigger.disabled = locked
   })
   // Only the source's trigger is disabled: its input still sends source_id.
   if (sourceTrigger) sourceTrigger.disabled = editing || locked || choices.length === 0
   form.querySelectorAll("[data-calendar-create-time]").forEach(function (node) {
     node.hidden = allDay
-    var input = node.querySelector("input")
+    // The time field's search box comes before the input that holds the time.
+    var input = node.querySelector("[data-time-field-input]")
     input.disabled = locked || allDay
-    var trigger = node.querySelector("[data-tui-timepicker]")
+    var trigger = node.querySelector('[data-slot="combobox-trigger"]')
     if (trigger) trigger.disabled = locked || allDay
   })
-  if (locked || allDay) form.querySelectorAll('[data-tui-popover-content], [data-slot="popover-content"]').forEach(function (content) {
+  if (locked || allDay) form.querySelectorAll('[data-slot="popover-content"]').forEach(function (content) {
     if (!locked && !content.closest("[data-calendar-create-time], [data-calendar-create-timezone]")) return
-    if (content.matches(":popover-open") || popoverShown(content)) closePopoverAround(content)
+    if (popoverShown(content)) closePopoverAround(content)
   })
   form.querySelector("[data-calendar-create-timezone]").hidden = allDay
   updateCalendarRecurrenceForm(form, locked)
@@ -17193,7 +17195,7 @@ function stopCalendarDialogResize(form) {
   if (state.panel) state.panel.style.height = state.panelHeightStyle
   if (state.body) state.body.style.scrollbarGutter = state.gutter
   if (state.transition !== null) state.dialog.style.transitionProperty = state.transition
-  state.dialog.removeEventListener("close", state.close)
+  state.dialog.removeEventListener("dialog-close", state.close)
   form.removeEventListener("input", state.interact, true)
   form.removeEventListener("change", state.interact, true)
   form.removeEventListener("click", state.interact, true)
@@ -17202,16 +17204,16 @@ function stopCalendarDialogResize(form) {
 
 function initializeCalendarDialogResize(form) {
   if (!form || form._calendarDialogResize || !form.closest || typeof MutationObserver === "undefined") return
-  var dialog = form.closest("dialog")
+  var dialog = dialogOf(form)
   if (!dialog || !dialog.animate) return
   // The calendar event dialog's body, or any dialog's marked to resize.
   var body = form.querySelector("[data-calendar-create-body], [data-dialog-resize-body]")
-  var panel = dialog.querySelector && dialog.querySelector("[data-tui-dialog-panel]")
+  var panel = dialog.querySelector && dialog.querySelector(':scope > [data-slot="dialog-panel"]')
   var gutter = body && body.style.scrollbarGutter
   // Keep field widths stable as the animated viewport gains/loses scrolling.
   if (body) body.style.scrollbarGutter = "stable"
   function height() { return parseFloat(getComputedStyle(dialog).height) || 0 }
-  var state = {dialog: dialog, body: body, panel: panel, panelHeightStyle: panel && panel.style.height, gutter: gutter, endsAt: 0, heightStyle: dialog.style.height, height: dialog.open ? height() : 0, transition: null, animation: null, frame: null, contentAnimations: new Map(), layout: new Map(), interacted: false}
+  var state = {dialog: dialog, body: body, panel: panel, panelHeightStyle: panel && panel.style.height, gutter: gutter, endsAt: 0, heightStyle: dialog.style.height, height: dialogShown(dialog) ? height() : 0, transition: null, animation: null, frame: null, contentAnimations: new Map(), layout: new Map(), interacted: false}
   form._calendarDialogResize = state
   function layout() {
     var positions = new Map()
@@ -17269,7 +17271,7 @@ function initializeCalendarDialogResize(form) {
     state.frame = null
     if (form._calendarDialogResize !== state) return
     if (!form.isConnected || !dialog.isConnected) { stopCalendarDialogResize(form); return }
-    if (!dialog.open || dialog.hasAttribute("data-tui-dialog-closing")) {
+    if (!dialogShown(dialog)) {
       if (state.animation) state.animation.cancel()
       state.animation = null
       restore()
@@ -17327,7 +17329,7 @@ function initializeCalendarDialogResize(form) {
   // After a paused change, takes the dialog and its rows as they are now.
   state.sync = function () {
     state.paused = false
-    state.height = dialog.open ? height() : 0
+    state.height = dialogShown(dialog) ? height() : 0
     state.layout = layout()
   }
   state.mutations = new MutationObserver(schedule)
@@ -17341,7 +17343,7 @@ function initializeCalendarDialogResize(form) {
   state.close = function () { stopCalendarDialogResize(form) }
   state.interact = function () { state.interacted = true }
   state.resize = schedule
-  dialog.addEventListener("close", state.close)
+  dialog.addEventListener("dialog-close", state.close)
   form.addEventListener("input", state.interact, true)
   form.addEventListener("change", state.interact, true)
   form.addEventListener("click", state.interact, true)
@@ -17363,10 +17365,10 @@ function initializeCalendarCreateForm() {
     window.templ.combobox.setItems(zoneInput, zones.map(function (zone) { return [zone, zone] }))
   }
   if (!form._calendarTeamsCloseBound) {
-    var dialog = form.closest("dialog")
+    var dialog = dialogOf(form)
     if (dialog) {
       form._calendarTeamsCloseBound = true
-      dialog.addEventListener("close", function () { abandonCalendarTeamsPreview(form) })
+      dialog.addEventListener("dialog-close", function () { abandonCalendarTeamsPreview(form) })
     }
   }
   updateCalendarCreateForm(form)
@@ -17551,7 +17553,7 @@ function submitCalendarCreate(form) {
       if (editing && (result.data.event_id !== form.dataset.calendarEventId || (form.dataset.calendarEditOccurrence === "true" && result.data.scope !== "occurrence"))) throw new Error("Event scope could not be confirmed")
       if (form._calendarTeamsPreview) form._calendarTeamsPreview.saved = true
       // Close only this form; a delayed save must not close a newer dialog.
-      if (form.isConnected && window.tui && window.tui.dialog) window.tui.dialog.close("calendar-create-dialog")
+      if (form.isConnected && window.templ && window.templ.dialog) window.templ.dialog.close("calendar-create-dialog")
       var warning = result.data.teams_unconfirmed || result.data.google_meet_unconfirmed || result.data.refresh_pending
       showGoferToast({title: editing ? (form.dataset.calendarEditSeries === "true" ? goferT("js.calendar.saved.series_updated") : goferT("js.calendar.saved.event_updated")) : result.data.series_id ? goferT("js.calendar.saved.recurring_created") : goferT("js.calendar.saved.event_created"), description: result.data.teams_unconfirmed ? goferT("js.calendar.saved.teams_unconfirmed") : result.data.google_meet_unconfirmed ? goferT("js.calendar.saved.meet_unconfirmed") : result.data.refresh_pending ? goferT("js.calendar.saved.refresh_pending") : result.data.notify_guests ? goferT("js.calendar.saved.notifying") : result.data.hidden ? goferT("js.calendar.saved.hidden") : goferT("js.calendar.saved.to_calendar"), variant: warning ? "warning" : "success", icon: warning ? "warning" : "success", duration: warning ? 10000 : 4500})
       scheduleCalendarCacheRefresh()
@@ -17577,7 +17579,7 @@ document.addEventListener("change", function (event) {
 })
 
 document.addEventListener("input", function (event) {
-  if (!event.target || !event.target.matches("[data-tui-datepicker-hidden-input], [data-tui-timepicker-hidden-input], [data-calendar-repeat-number]")) return
+  if (!event.target || !event.target.matches("[data-templ-calendar-input], [data-calendar-repeat-number]")) return
   var form = event.target.closest("[data-calendar-create-form]")
   if (!form || form._calendarCreateBusy || form._calendarCreateUncertain || form._calendarCreateConflict) return
   setCalendarCreateError(form, "")
@@ -17653,8 +17655,8 @@ document.body.addEventListener("htmx:beforeRequest", function (event) {
 document.body.addEventListener("htmx:beforeSwap", function (event) {
   var form = event.detail && event.detail.xhr && event.detail.xhr.goferCalendarResponseLoader
   if (!form) return
-  var dialog = form.closest("[data-tui-dialog-content]")
-  if (!form.isConnected || form._calendarResponseLoader !== event.detail.xhr || (dialog && (!dialog.open || dialog.hasAttribute("data-tui-dialog-closing")))) event.detail.shouldSwap = false
+  var dialog = dialogOf(form)
+  if (!form.isConnected || form._calendarResponseLoader !== event.detail.xhr || (dialog && !dialogShown(dialog))) event.detail.shouldSwap = false
 })
 
 document.body.addEventListener("htmx:afterRequest", function (event) {
@@ -17688,8 +17690,8 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
         if (result.pending !== true || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(result.delivery_id || "")) throw new Error("Unconfirmed email reply")
         updateCalendarResponseForm(form)
         var deliveryRoot = form.closest("[data-calendar-response-container]")
-        var deliveryDialog = form.closest("[data-tui-dialog]")
-        if (form.isConnected && deliveryRoot && (!deliveryDialog || (deliveryDialog.open && !deliveryDialog.hasAttribute("data-tui-dialog-closing")))) {
+        var deliveryDialog = dialogOf(form)
+        if (form.isConnected && deliveryRoot && (!deliveryDialog || dialogShown(deliveryDialog))) {
           window.htmx.ajax("GET", "/api/calendar/replies/" + result.delivery_id, { target: deliveryRoot, swap: "innerHTML" }).catch(function () {
             setCalendarResponseError(form, goferT("js.calendar.response.queued_check"))
           })
@@ -17697,8 +17699,8 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
         showGoferToast({title: goferT("js.calendar.response.queued"), description: goferT("js.calendar.response.queued_detail"), variant: "info", duration: 5000})
         return
       }
-      var responseDialog = form.closest("[data-tui-dialog]")
-      if (form.isConnected && responseDialog && window.tui && window.tui.dialog) window.tui.dialog.close(responseDialog)
+      var responseDialog = form.closest('[data-slot="dialog-content"]')
+      if (form.isConnected && responseDialog && window.templ && window.templ.dialog) window.templ.dialog.close(responseDialog)
       var mailFooter = form.closest("[data-mail-calendar-footer]")
       var pending = result.pending || result.refresh_pending
       if (mailFooter && form.isConnected) {
@@ -17743,7 +17745,7 @@ function updateCalendarDeleteForm(form) {
   form.querySelector("[data-calendar-delete-spinner]").hidden = !busy
   form.querySelectorAll("[data-calendar-delete-load]").forEach(function (button) { button.disabled = locked })
   form.querySelector("[data-calendar-delete-label]").textContent = busy ? goferT("js.calendar.delete.deleting") : form.dataset.calendarDeleteSeries === "true" ? goferT("js.calendar.delete.series") : goferT("js.calendar.delete.event")
-  var root = form.closest("[data-tui-dialog]")
+  var root = form.closest('[data-slot="dialog-content"]')
   if (root) root.querySelectorAll("[data-calendar-edit-trigger], [data-calendar-delete-trigger]").forEach(function (button) { button.disabled = locked })
 }
 
@@ -17859,9 +17861,9 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
       if (form.dataset.calendarDeleteSeries === "true" && (!result.series_id || result.series_id !== form.dataset.calendarDeleteSeriesId)) throw new Error("Unconfirmed series deletion")
       if (form.dataset.calendarDeleteOccurrence === "true" && result.scope !== "occurrence") throw new Error("Unconfirmed occurrence deletion")
       form._calendarDeleteBlocked = true
-      if (form.isConnected && window.tui) {
+      if (form.isConnected && window.templ) {
         closePopoverAround(form)
-        if (window.tui.dialog) window.tui.dialog.close(form.closest("[data-tui-dialog]"))
+        if (window.templ.dialog) window.templ.dialog.close(form.closest('[data-slot="dialog-content"]'))
       }
       showGoferToast({title: form.dataset.calendarDeleteSeries === "true" ? goferT("js.calendar.delete.series_done") : goferT("js.calendar.delete.done"), description: form.dataset.calendarDeleteSeries === "true" ? goferT("js.calendar.delete.series_done_detail") : form.dataset.calendarDeleteOccurrence === "true" ? goferT("js.calendar.delete.occurrence_done") : goferT("js.calendar.delete.removed"), variant: "success", icon: "success", duration: 4500})
       scheduleCalendarCacheRefresh()
@@ -18748,14 +18750,14 @@ document.addEventListener("click", function (event) {
     if (target) target.dispatchEvent(new Event("input", { bubbles: true }))
     updateCalendarImportNameField(form)
   }
-  if (window.tui && window.tui.dialog) window.tui.dialog.open("calendar-import-dialog")
+  if (window.templ && window.templ.dialog) window.templ.dialog.open("calendar-import-dialog")
 })
 
 document.addEventListener("click", function (event) {
   var button = event.target.closest && event.target.closest("[data-calendar-export-open]")
   if (!button) return
   event.preventDefault()
-  if (window.tui && window.tui.dialog) window.tui.dialog.open("calendar-export-dialog")
+  if (window.templ && window.templ.dialog) window.templ.dialog.open("calendar-export-dialog")
 })
 
 // Subscribe to a calendar… opens the subscription dialog empty, and a
@@ -18788,7 +18790,7 @@ function openCalendarSubscriptionDialog(data) {
   document.querySelectorAll("#calendar-subscription-dialog [data-calendar-subscription-mode]").forEach(function (part) {
     part.hidden = part.dataset.calendarSubscriptionMode !== (editing ? "edit" : "add")
   })
-  if (window.tui && window.tui.dialog) window.tui.dialog.open("calendar-subscription-dialog")
+  if (window.templ && window.templ.dialog) window.templ.dialog.open("calendar-subscription-dialog")
 }
 
 document.addEventListener("click", function (event) {
@@ -18849,7 +18851,7 @@ document.addEventListener("submit", function (event) {
     return id ? null : response.json()
   }).then(function (added) {
     done()
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("calendar-subscription-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("calendar-subscription-dialog")
     refreshCalendarSidebar()
     scheduleCalendarCacheRefresh()
     showGoferToast({ title: added ? goferT("js.calendar.subscription.added", { calendar: added.name || url }) : goferT("js.calendar.subscription.saved"), variant: "success", icon: "success", position: "bottom-right", duration: 3000, dismissible: true })
@@ -18987,7 +18989,7 @@ document.addEventListener("submit", function (event) {
     body: file,
   }).then(readImport).then(function (result) {
     done()
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("calendar-import-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("calendar-import-dialog")
     var added = result.added || 0
     var existing = result.existing || 0
     var failed = result.failed || 0
@@ -19165,7 +19167,7 @@ document.addEventListener("submit", function (event) {
   }).then(function (result) {
     done()
     var dialogID = form.getAttribute("data-contact-place-dialog")
-    if (dialogID && window.tui && window.tui.dialog) window.tui.dialog.close(dialogID)
+    if (dialogID && window.templ && window.templ.dialog) window.templ.dialog.close(dialogID)
     showGoferToast({
       title: goferT(move ? "js.contacts.place.moved" : "js.contacts.place.duplicated", { place: placeName }),
       description: result.writing ? goferT("js.contacts.place.writing") : "",
@@ -19272,7 +19274,7 @@ document.addEventListener("submit", function (event) {
     body: body,
   }).then(readImport).then(function (result) {
     finish()
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("contacts-import-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("contacts-import-dialog")
     // The places stay chosen for the next file.
     if (fileInput) fileInput.value = ""
     contactsImportResetChoice(form)
@@ -19310,7 +19312,7 @@ document.addEventListener("submit", function (event) {
   var submit = form.querySelector("[data-calendar-export-submit]")
   if (submit) submit.disabled = true
   downloadCalendarExport("/api/calendar/sources/" + encodeURIComponent(sourceID) + "/export").then(function () {
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("calendar-export-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("calendar-export-dialog")
   }).catch(function (error) {
     showGoferToast({ title: goferT("js.calendar.export.failed"), description: error && error.message ? error.message : goferT("js.common.please_try_again"), variant: "error", icon: "error", position: "bottom-right", duration: 6000, dismissible: true })
   }).then(function () {
@@ -19934,7 +19936,7 @@ function refreshComposeAccountData(reset) {
   var template = document.getElementById("compose-account-data")
   var data = template && template.content.querySelector("[data-compose-default-account]")
   if (!form || !data) return
-  if (!reset && (document.querySelector("#compose-dialog dialog[open]") || _composeHasDraftContent(form) || _composePendingUploads(form) > 0 || form.dataset.composeSending === "true")) return
+  if (!reset && ((window.templ && window.templ.dialog && window.templ.dialog.isOpen("compose-dialog")) || _composeHasDraftContent(form) || _composePendingUploads(form) > 0 || form.dataset.composeSending === "true")) return
   var menu = form.querySelector(".compose-from-menu")
   if (menu) menu.replaceChildren(data.querySelector("[data-compose-from-options]").cloneNode(true))
   var oldRow = form.querySelector("[data-compose-one-time-from]")
@@ -20233,7 +20235,7 @@ function applyDefaultComposeSignatureWhenReady(form, refresh) {
 // its items doesn't remove it before the click; a menu that is already gone
 // leaves a newer one alone.
 function _openComposeMenu(menu, anchor, close) {
-  var host = (anchor && anchor.closest && anchor.closest("dialog")) || document.body
+  var host = (anchor && anchor.closest && anchor.closest("[data-slot='dialog-content']")) || document.body
   menu.popover = "manual"
   host.appendChild(menu)
   if (menu.showPopover) {
@@ -21851,7 +21853,7 @@ function _setComposeMarkdownPreviewPressed(form, pressed) {
 // own keys.
 function toolbarArrowButtons(toolbar) {
   return Array.prototype.filter.call(toolbar.querySelectorAll("button"), function (button) {
-    return !button.closest('[data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]')
+    return !button.closest('[data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]')
   })
 }
 
@@ -23633,7 +23635,7 @@ function finishComposeSendSuccess(state) {
       _updateComposeBtn(false)
     } else {
       resetComposeForm(false)
-      if (window.tui && window.tui.dialog) window.tui.dialog.close("compose-dialog")
+      if (window.templ && window.templ.dialog) window.templ.dialog.close("compose-dialog")
       _updateComposeBtn(false)
     }
   }, 300)
@@ -23967,7 +23969,9 @@ function _composeDropFormFromEvent(event) {
   if (form) return form
   var pane = event.target.closest("[data-compose-pane]")
   if (pane) return pane.querySelector("#compose-pane-form")
-  var dialog = event.target.closest("#compose-dialog")
+  // The compose window's backdrop sits beside it, in the same portal.
+  var portal = event.target.closest('[data-slot="dialog-portal"]')
+  var dialog = event.target.closest("#compose-dialog") || (portal && portal.querySelector(":scope > #compose-dialog"))
   if (dialog) return dialog.querySelector("#compose-form")
   return null
 }
@@ -24022,23 +24026,6 @@ function _closeComposeDropChoice() {
 
 // placePointPopover moves a point popover's anchor (pointPopover in
 // app_dialogs.templ) to a spot on the screen, so its arrow points there.
-// Dropdowns inside a popup, such as the sort and filter panels' selects,
-// can't be exclusive: that would close the popup they are in. Opening one
-// closes the other dropdowns of the same popup instead, so only one shows.
-document.addEventListener("click", function (event) {
-  var trigger = event.target.closest && event.target.closest("[data-tui-popover-trigger]")
-  var root = trigger && trigger.closest("[data-tui-popover-root]")
-  var content = root && root.querySelector(":scope > [data-tui-popover-content]")
-  if (!content || content.getAttribute("data-tui-popover-exclusive") === "true" || !window.tui || !window.tui.popover) return
-  var host = root.parentElement && root.parentElement.closest('[data-tui-popover-content], [data-slot="popover-content"]')
-  if (!host) return
-  host.querySelectorAll("[data-tui-popover-root]").forEach(function (other) {
-    if (other === root || other.contains(root)) return
-    var otherContent = other.querySelector(":scope > [data-tui-popover-content]")
-    if (otherContent && otherContent.matches(":popover-open")) window.tui.popover.closeElement(other)
-  })
-}, true)
-
 function placePointPopover(root, x, y) {
   var anchor = root && (root.querySelector("[data-point-popover-anchor]") || (root.id && document.querySelector('[data-point-popover-anchor][data-templ-controls="' + CSS.escape(root.id) + '"]')))
   if (!anchor) return
@@ -24272,7 +24259,7 @@ function _composeInlineImageFlipped(img) {
 // the compose window: the compose dialog is modal, so a bar outside it would
 // sit under it and take no clicks.
 function _showComposeFloatToolbar(toolbar, target) {
-  var host = (target && target.closest("dialog")) || document.body
+  var host = (target && target.closest("[data-slot='dialog-content']")) || document.body
   if (toolbar.parentNode !== host) {
     _hideComposeFloatToolbar(toolbar)
     host.appendChild(toolbar)
@@ -25324,16 +25311,15 @@ function _deleteComposeDraft(form) {
 function chooseComposeDialogCloseAction(form) {
   if (!form || !_composeHasDraftContent(form)) return Promise.resolve("discard")
   var root = document.getElementById("compose-close-choice-dialog")
-  if (!root || !window.tui || !window.tui.dialog) return chooseComposeCloseAction(form, null, null)
+  if (!root || !window.templ || !window.templ.dialog) return chooseComposeCloseAction(form, null, null)
   return new Promise(function (resolve) {
     var settled = false
-    var content = root.querySelector("[data-tui-dialog-content]")
     function finish(action) {
       if (settled) return
       settled = true
       root.removeEventListener("click", onClick)
-      if (content) content.removeEventListener("close", onClose)
-      window.tui.dialog.close(root.id)
+      root.removeEventListener("dialog-close", onClose)
+      window.templ.dialog.close(root.id)
       resolve(action)
     }
     function onClick(event) {
@@ -25344,8 +25330,8 @@ function chooseComposeDialogCloseAction(form) {
       finish("cancel")
     }
     root.addEventListener("click", onClick)
-    if (content) content.addEventListener("close", onClose)
-    window.tui.dialog.open(root.id)
+    root.addEventListener("dialog-close", onClose)
+    window.templ.dialog.open(root.id)
   })
 }
 
@@ -25438,7 +25424,7 @@ function discardComposeDialog() {
       saveComposeDraft(false, false).then(function (saved) {
         if (!saved) return
         resetComposeForm(false, true)
-        if (window.tui && window.tui.dialog) window.tui.dialog.close("compose-dialog")
+        if (window.templ && window.templ.dialog) window.templ.dialog.close("compose-dialog")
         _updateComposeBtn(false)
       })
       return
@@ -25446,7 +25432,7 @@ function discardComposeDialog() {
     cleanupComposeStagedUploads(form)
     _deleteComposeDraft(form)
     resetComposeForm(false, true)
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("compose-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("compose-dialog")
     _updateComposeBtn(false)
   })
 }
@@ -25537,7 +25523,7 @@ function prepareComposeSchedule(button, fromPane) {
   var root = button && button.getAttribute ? document.getElementById(button.getAttribute("data-templ-controls") || "") : null
   var panel = root && root.querySelector("[data-compose-schedule-panel]")
   if (!panel) return true
-  var dateInput = panel.querySelector("[data-tui-calendar-hidden-input]")
+  var dateInput = panel.querySelector("[data-templ-calendar-input]")
   var timeInputs = getComposeScheduleTimeInputs(panel)
   var timezone = getGoferTimezone()
   var date = new Date(Date.now() + 60 * 60 * 1000)
@@ -25560,14 +25546,6 @@ function prepareComposeSchedule(button, fromPane) {
   disableComposeSchedulePastDates(panel)
   return true
 }
-
-document.addEventListener("click", function (event) {
-  var button = event.target && event.target.closest ? event.target.closest("[data-tui-calendar-prev], [data-tui-calendar-next], [data-tui-calendar-day]") : null
-  if (!button) return
-  var panel = button.closest("[data-compose-schedule-panel]")
-  if (!panel) return
-  requestAnimationFrame(function () { disableComposeSchedulePastDates(panel) })
-})
 
 function closeComposeSchedulePopover(el) {
   var content = el && el.closest && el.closest('[data-slot="popover-content"]')
@@ -25620,38 +25598,13 @@ function formatDateFromParts(parts) {
   return parts.year + "-" + pad2(parts.month) + "-" + pad2(parts.day)
 }
 
+// selectComposeScheduleDate chooses a day in the scheduled send's calendar,
+// which shows it and its month.
 function selectComposeScheduleDate(panel, dateValue) {
-  var dateInput = panel && panel.querySelector("[data-tui-calendar-hidden-input]")
-  if (dateInput) dateInput.value = dateValue
-
-  var calendar = panel && panel.querySelector("[data-tui-calendar-container]")
-  if (!calendar) return
-
-  var parts = String(dateValue || "").split("-")
-  if (parts.length !== 3) return
-  var year = parseInt(parts[0], 10)
-  var month = parseInt(parts[1], 10) - 1
-  var day = parseInt(parts[2], 10)
-  if ([year, month, day].some(function (value) { return isNaN(value) })) return
-
-  var monthSelect = calendar.querySelector("[data-tui-calendar-month-select]")
-  var yearSelect = calendar.querySelector("[data-tui-calendar-year-select]")
-  if (monthSelect && monthSelect.value !== String(month)) {
-    monthSelect.value = String(month)
-    monthSelect.dispatchEvent(new Event("change", { bubbles: true }))
-  }
-  if (yearSelect && yearSelect.value !== String(year)) {
-    yearSelect.value = String(year)
-    yearSelect.dispatchEvent(new Event("change", { bubbles: true }))
-  }
-
-  var dayButton = calendar.querySelector('[data-tui-calendar-day="' + day + '"]')
-  if (dayButton && !dayButton.disabled) {
-    dayButton.click()
-    return
-  }
-
-  calendar.setAttribute("data-tui-calendar-selected-date", dateValue)
+  var dateInput = panel && panel.querySelector("[data-templ-calendar-input]")
+  if (!dateInput) return
+  dateInput.value = dateValue
+  dateInput.dispatchEvent(new Event("input", { bubbles: true }))
 }
 
 function timezoneOffsetMillis(date, timezone) {
@@ -25705,29 +25658,13 @@ function formatGoferDateTime(date, options) {
   }
 }
 
+// disableComposeSchedulePastDates rules out the days before today in the
+// user's time zone, which the browser's own calendar can't tell.
 function disableComposeSchedulePastDates(panel) {
-  var calendar = panel && panel.querySelector("[data-tui-calendar-container]")
-  if (!calendar) return
-  var month = parseInt(calendar.dataset.tuiCalendarCurrentMonth, 10)
-  var year = parseInt(calendar.dataset.tuiCalendarCurrentYear, 10)
-  if (isNaN(month) || isNaN(year)) return
-
+  var calendar = panel && panel.querySelector('[data-slot="calendar"]')
+  if (!calendar || !window.templ || !window.templ.calendar) return
   var today = datePartsInTimezone(new Date(), getGoferTimezone())
-  var todayKey = today.year * 10000 + today.month * 100 + today.day
-  var days = calendar.querySelectorAll("[data-tui-calendar-day]")
-  for (var i = 0; i < days.length; i++) {
-    var day = parseInt(days[i].dataset.tuiCalendarDay, 10)
-    if (isNaN(day)) continue
-    var dayKey = year * 10000 + (month + 1) * 100 + day
-    var disabled = dayKey < todayKey
-    days[i].disabled = disabled
-    days[i].setAttribute("aria-disabled", disabled ? "true" : "false")
-    days[i].classList.toggle("pointer-events-none", disabled)
-    days[i].classList.toggle("text-muted-foreground/35", disabled)
-    if (disabled) {
-      days[i].classList.remove("hover:bg-accent", "hover:text-accent-foreground")
-    }
-  }
+  window.templ.calendar.setDisabled(calendar, { before: formatDateFromParts(today) })
 }
 
 function getComposeScheduleTimeInputs(panel) {
@@ -25769,7 +25706,7 @@ function scheduleCompose(fromPane, trigger) {
   }
 
   var panel = trigger && trigger.closest ? trigger.closest("[data-compose-schedule-panel]") : null
-  var dateInput = panel && panel.querySelector("[data-tui-calendar-hidden-input]")
+  var dateInput = panel && panel.querySelector("[data-templ-calendar-input]")
   var timeInputs = getComposeScheduleTimeInputs(panel)
   var dateValue = dateInput && dateInput.value
   var hourValue = timeInputs.hour && timeInputs.hour.value
@@ -25833,7 +25770,7 @@ function scheduleCompose(fromPane, trigger) {
         _updateComposeBtn(false)
       } else {
         resetComposeForm(false)
-        if (window.tui && window.tui.dialog) window.tui.dialog.close("compose-dialog")
+        if (window.templ && window.templ.dialog) window.templ.dialog.close("compose-dialog")
         _updateComposeBtn(false)
       }
     }, 250)
@@ -26232,11 +26169,15 @@ function writeComposeIntoView(vals, mode) {
 }
 
 // openComposeDialog opens the compose dialog and puts the cursor where the
-// message goes on: To while it is empty, else Subject, else the body. Opening
-// a modal dialog focuses its first button, so the cursor is set after.
+// message goes on: To while it is empty, else Subject, else the body. The
+// dialog chooses its own first focus a moment after opening (a microtask),
+// its first button, and leaves alone a cursor set inside it after that, so
+// the cursor is set then.
 function openComposeDialog(mode) {
-  if (window.tui && window.tui.dialog) window.tui.dialog.open("compose-dialog")
-  focusComposePrefill(document.getElementById("compose-form"), mode)
+  if (window.templ && window.templ.dialog) window.templ.dialog.open("compose-dialog")
+  Promise.resolve().then(function () {
+    focusComposePrefill(document.getElementById("compose-form"), mode)
+  })
 }
 
 function mailtoDecodedPath(pathname) {
@@ -27521,15 +27462,8 @@ function openLabelsDialog(targets, done) {
       host.innerHTML = html
       _labelsDialog = { targets: selection.targets, folderID: selection.folder_id, searchScope: selection.search_scope || null, done: done }
       host.querySelectorAll('[data-mail-labels-check][data-state="some"]').forEach(function (check) { check.indeterminate = true })
-      if (window.tui && window.tui.dialog) {
-        window.tui.dialog.open("mail-labels-dialog")
-      } else {
-        var content = host.querySelector("[data-tui-dialog-content]")
-        if (content && !content.open) {
-          try { content.showModal() } catch (_) {}
-        }
-      }
       var search = host.querySelector("[data-mail-labels-search]")
+      window.templ.dialog.open("mail-labels-dialog")
       if (search) setTimeout(function () { search.focus() }, 0)
     })
     .catch(function () {
@@ -27671,12 +27605,7 @@ function applyLabelsDialog() {
     if (color && next === "all") selectedColor = color
   })
   _labelsDialog = null
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.close("mail-labels-dialog")
-  } else {
-    var content = root.querySelector("[data-tui-dialog-content]")
-    if (content && content.open) content.close()
-  }
+  if (window.templ && window.templ.dialog) window.templ.dialog.close("mail-labels-dialog")
   var failures = []
   var run = Promise.resolve()
   changes.forEach(function (change) {
@@ -27835,18 +27764,11 @@ function openMoveDialog(emailId, thread, selection) {
       }
       host.innerHTML = html
       if (moveDialogSelection) {
-        var title = host.querySelector("[data-tui-dialog-title], h2")
+        var title = host.querySelector('[data-slot="dialog-title"], h2')
         var count = mailToAccountCount(moveDialogSelection.targets)
         if (title) title.textContent = count ? goferTn("js.mail.move.title", Number(count)) : goferT("js.mail.move.title_threads")
       }
-      if (window.tui && window.tui.dialog) {
-        window.tui.dialog.open("mail-move-dialog")
-        return
-      }
-      var content = host.querySelector("[data-tui-dialog-content]")
-      if (content && !content.open) {
-        try { content.showModal() } catch (_) {}
-      }
+      window.templ.dialog.open("mail-move-dialog")
     })
     .catch(function () {})
 }
@@ -27891,14 +27813,7 @@ function openMessageSource(emailId) {
         document.body.appendChild(host)
       }
       host.innerHTML = html
-      if (window.tui && window.tui.dialog) {
-        window.tui.dialog.open("mail-source-dialog")
-        return
-      }
-      var content = host.querySelector("[data-tui-dialog-content]")
-      if (content && !content.open) {
-        try { content.showModal() } catch (_) {}
-      }
+      window.templ.dialog.open("mail-source-dialog")
     })
     .catch(function (err) {
       showGoferToast({ id: "mail-source-error", title: goferT("js.mail.source.failed"), description: err.message, variant: "error", icon: "error", position: "bottom-right", duration: 8000, dismissible: true })
@@ -28094,7 +28009,7 @@ function confirmFolderMove() {
   var selected = list && list.querySelector('[data-folder-move-parent][aria-selected="true"]')
   if (!selected || !window.goferMoveMailFolder) return
   var parentID = selected.getAttribute("data-folder-move-parent") || ""
-  if (window.tui && window.tui.dialog) window.tui.dialog.close("folder-move-dialog")
+  if (window.templ && window.templ.dialog) window.templ.dialog.close("folder-move-dialog")
   window.goferMoveMailFolder(
     { folderID: list.getAttribute("data-folder-move-id"), accountID: list.getAttribute("data-folder-move-account"), name: list.getAttribute("data-folder-move-name") },
     parentID,
@@ -28133,10 +28048,9 @@ function createMoveLabel(emailId, thread) {
   var many = !!selection
   // The prompt opens once the dialog has closed: closing hands focus back
   // to the page, which would take it from the prompt.
-  var content = dialog.querySelector("[data-tui-dialog-content]")
   new Promise(function (resolve) {
-    if (!content || !content.open) return resolve()
-    content.addEventListener("close", function () { resolve() }, { once: true })
+    if (!window.templ || !window.templ.dialog || !window.templ.dialog.isOpen(dialog)) return resolve()
+    dialog.addEventListener("dialog-close", function () { resolve() }, { once: true })
     closeMoveDialog()
   }).then(function () {
     return window.goferPrompt({
@@ -28237,14 +28151,7 @@ function openMessagesToAccount(pending) {
         document.body.appendChild(host)
       }
       host.innerHTML = html
-      if (window.tui && window.tui.dialog) {
-        window.tui.dialog.open("mail-to-account-dialog")
-        return
-      }
-      var content = host.querySelector("[data-tui-dialog-content]")
-      if (content && !content.open) {
-        try { content.showModal() } catch (_) {}
-      }
+      window.templ.dialog.open("mail-to-account-dialog")
     })
     .catch(function () {
       pendingMessagesToAccount = null
@@ -28254,12 +28161,9 @@ function openMessagesToAccount(pending) {
 
 function closeMessagesToAccountDialog() {
   if (!document.getElementById("mail-to-account-dialog")) return
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.close("mail-to-account-dialog")
-    return
+  if (window.templ && window.templ.dialog) {
+    window.templ.dialog.close("mail-to-account-dialog")
   }
-  var content = document.querySelector("#mail-to-account-dialog [data-tui-dialog-content]")
-  if (content && content.open) content.close()
 }
 
 // chooseMessagesToAccountMode names the confirm button after the choice.
@@ -28536,12 +28440,9 @@ function filterMoveFolders(input) {
 
 function closeMoveDialog() {
   if (!document.getElementById("mail-move-dialog")) return
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.close("mail-move-dialog")
-    return
+  if (window.templ && window.templ.dialog) {
+    window.templ.dialog.close("mail-move-dialog")
   }
-  var content = document.querySelector("#mail-move-dialog [data-tui-dialog-content]")
-  if (content && content.open) content.close()
 }
 
 function invalidateMailListItem(emailId) {
@@ -29077,11 +28978,6 @@ function updateEmailBodySchemeButton(iframe, baseTheme, theme, bodyMode) {
   var label = goferT(mode === "original" ? "js.mail.body_style.showing_original" : (theme === "light" ? "js.mail.body_style.showing_light" : "js.mail.body_style.showing_dark"))
   btn.setAttribute("aria-label", label)
   updateEmailBodyModeToggle(emailId, mode, label)
-  var tooltipEl = btn.closest("[data-tui-popover-root]")
-  if (tooltipEl) {
-    var tipText = tooltipEl.querySelector("[data-email-scheme-tooltip]")
-    if (tipText) tipText.textContent = label
-  }
 }
 
 function updateEmailBodyModeToggle(emailId, mode, label) {
@@ -29151,7 +29047,7 @@ function refetchBody(emailId) {
   var _composeObserver = new MutationObserver(function () {
     var root = document.getElementById("compose-dialog")
     if (!root) return
-    var open = root.getAttribute("data-tui-dialog-open") === "true"
+    var open = root.hasAttribute("data-open")
     if (open) {
       _composeActive = true
       _updateComposeBtn(true)
@@ -29161,19 +29057,42 @@ function refetchBody(emailId) {
   function _observeComposeDialog() {
     var root = document.getElementById("compose-dialog")
     if (!root) return
-    _composeObserver.observe(root, { attributes: true, attributeFilter: ["data-tui-dialog-open"] })
+    _composeObserver.observe(root, { attributes: true, attributeFilter: ["data-open"] })
     // The dialog ignores clicks outside and Esc on its own; both close it the
     // way its close button does, which asks about a draft and frees the
-    // sidebar's Compose button again.
-    var content = root.querySelector("[data-tui-dialog-content]")
-    if (!content) return
-    content.addEventListener("click", function (event) {
-      if (event.target === content && content.open) discardComposeDialog()
-    })
-    content.addEventListener("cancel", function () {
-      if (content.open) discardComposeDialog()
+    // sidebar's Compose button again. Its backdrop sits beside it, in the
+    // portal it moves to the end of the page with.
+    var portal = root.parentElement
+    if (!portal) return
+    portal.addEventListener("click", function (event) {
+      var target = event.target
+      if (target && target.parentElement === portal && target !== root && target.matches('[data-slot="dialog-overlay"], [data-base-ui-inert]') && composeDialogOpen()) discardComposeDialog()
     })
   }
+
+  function composeDialogOpen() {
+    return !!(window.templ && window.templ.dialog && window.templ.dialog.isOpen("compose-dialog"))
+  }
+
+  // goferComposeEscapeAsks says whether Esc asks to close the compose
+  // window: it is open and on top, no menu or popover was open in it (Esc
+  // closes that only, see closeMenusIn), and nothing handled the key.
+  window.goferComposeEscapeAsks = function (event) {
+    if (event.key !== "Escape" || event.defaultPrevented || event.goferComposeMenuOpen || !composeDialogOpen()) return false
+    var root = document.getElementById("compose-dialog")
+    // Dialogs move to the end of the page as they open, so one after the
+    // compose window, or inside its portal, is above it.
+    var above = false
+    document.querySelectorAll('[data-slot="dialog-content"][data-open]').forEach(function (other) {
+      if (other !== root && (root.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING)) above = true
+    })
+    return !above
+  }
+
+  // After every other handler, as the browser's own Esc on a dialog was.
+  window.addEventListener("keydown", function (event) {
+    if (window.goferComposeEscapeAsks(event)) setTimeout(discardComposeDialog, 0)
+  })
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", _observeComposeDialog)
@@ -29241,8 +29160,8 @@ function expandToPane(fullWidth, instantFullWidth) {
   var dialogForm = document.getElementById("compose-form")
   var vals = _readComposeFormValues(dialogForm)
 
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.close("compose-dialog")
+  if (window.templ && window.templ.dialog) {
+    window.templ.dialog.close("compose-dialog")
   }
 
   _composeActive = true
@@ -29831,12 +29750,10 @@ function collapseComposeFullWidth() {
     }
   })
 
-  document.addEventListener('close', function (event) {
-    var content = event.target
-    if (!content || !content.matches || !content.matches('[data-tui-dialog-content]')) return
-
-    var root = content.closest('[data-tui-dialog]')
-    if (!root) return
+  // v2 says a dialog has closed with dialog-close, from the dialog itself.
+  document.addEventListener('dialog-close', function (event) {
+    var root = event.target
+    if (!root || !root.matches || !root.matches('[data-slot="dialog-content"]')) return
 
     var preview = root.querySelector('[data-contact-avatar-preview-image]')
     if (!preview) return
@@ -29845,33 +29762,28 @@ function collapseComposeFullWidth() {
   }, true)
 })()
 
-// Escape closes an open menu inside a dialog, and only that menu: the browser
-// would otherwise also cancel the dialog once the menu has closed itself.
-document.addEventListener("keydown", function (event) {
-  if (event.key !== "Escape") return
-  var open = document.querySelector("dialog[open] :popover-open")
-  var dialog = open && open.closest("dialog")
-  if (dialog) dialog._goferEscapeClosesMenu = true
-}, true)
-
-document.addEventListener("cancel", function (event) {
-  var dialog = event.target
-  if (!dialog || !dialog._goferEscapeClosesMenu) return
-  dialog._goferEscapeClosesMenu = false
-  event.preventDefault()
-  event.stopImmediatePropagation()
-  dialog.querySelectorAll(":popover-open").forEach(function (content) {
+// Escape in the compose window closes its open menus, and only those. The
+// compose window ignores Esc on its own (see its Esc handler), so its menus,
+// those it makes itself among them, close here, and the compose code leaves
+// the window open for this key. Menus of its own controls open beside it,
+// in its portal.
+function closeMenusIn(container) {
+  container.querySelectorAll(":popover-open").forEach(function (content) {
     if (content.matches('[data-slot="drawer-portal"]') && window.templ && window.templ.phoneSheet) window.templ.phoneSheet.close()
     else if (content.matches("[data-popover-positioner]") && window.templ && window.templ.popover) window.templ.popover.close(content)
     else if (content.matches("[data-dropdown-menu-positioner]") && window.templ && window.templ.dropdownmenu) window.templ.dropdownmenu.close(content)
-    else if (window.tui && window.tui.popover && window.tui.popover.closeElement) window.tui.popover.closeElement(content)
     else if (content.hidePopover) content.hidePopover()
   })
-}, true)
+}
 
-document.addEventListener("keyup", function (event) {
+document.addEventListener("keydown", function (event) {
   if (event.key !== "Escape") return
-  document.querySelectorAll("dialog").forEach(function (dialog) { dialog._goferEscapeClosesMenu = false })
+  var compose = document.getElementById("compose-dialog")
+  var portal = compose && compose.hasAttribute("data-open") && compose.parentElement
+  if (portal && portal.querySelector(":popover-open, [data-popover-positioner][data-open], [data-dropdown-menu-positioner][data-open]")) {
+    event.goferComposeMenuOpen = true
+    closeMenusIn(portal)
+  }
 }, true)
 
 // Calendar drag and drop: drag an event to move it, or the bottom edge of a
@@ -30909,8 +30821,8 @@ function openNewContactIn(place) {
 
 // The vCard import dialog, importing into the place.
 function openContactImportIn(place) {
-  if (!window.tui || !window.tui.dialog) return
-  window.tui.dialog.open("contacts-import-dialog")
+  if (!window.templ || !window.templ.dialog) return
+  window.templ.dialog.open("contacts-import-dialog")
   if (!place) return
   window.setTimeout(function () {
     var dialog = document.getElementById("contacts-import-dialog")
@@ -31098,7 +31010,7 @@ function contactBookStopState(dialog) {
 
 function openContactBookStop(target) {
   var dialog = document.getElementById("contacts-book-stop-dialog")
-  if (!dialog || !window.tui || !window.tui.dialog) return
+  if (!dialog || !window.templ || !window.templ.dialog) return
   var state = { target: target, usage: null, movers: [], placed: new Map(), selected: new Set(), anchor: null }
   dialog._contactsBookStop = state
   showContactBookStopStep(dialog, "confirm", false)
@@ -31111,7 +31023,7 @@ function openContactBookStop(target) {
   var remove = dialog.querySelector('input[name="release"][value="remove"]')
   if (remove) remove.checked = true
   syncContactBookStop(dialog)
-  window.tui.dialog.open("contacts-book-stop-dialog")
+  window.templ.dialog.open("contacts-book-stop-dialog")
   var bookPath = "/api/contacts/books/" + encodeURIComponent(target.bookID)
   Promise.all([
     fetch(bookPath + "/usage", { headers: { Accept: "application/json" } }).then(function (response) { if (!response.ok) throw new Error(); return response.json() }),
@@ -31584,7 +31496,7 @@ document.addEventListener("submit", function (event) {
       if (!response.ok) throw new Error(goferT("js.contacts.request_failed"))
     })
   }).then(function () {
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("contacts-book-stop-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("contacts-book-stop-dialog")
     showGoferToast({ id: "contacts-book-stop", title: goferT("js.contacts.book_stop.done", { book: target.name }), variant: "success", icon: "success", position: "bottom-right", duration: 4000, dismissible: true })
     refreshContactsSidebar()
     var scroll = document.getElementById("contacts-list-scroll")

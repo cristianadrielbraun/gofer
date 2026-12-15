@@ -802,6 +802,51 @@ templ Separator(props ...SeparatorProps) {
 	></div>
 }
 
+// CreateProps is a Create's.
+type CreateProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+	// Label is the item's text, {value} standing for the typed text, such
+	// as `Add "{value}"`.
+	Label string
+}
+
+// Create (Gofer) lets a multiple choice take a value it doesn't list, such
+// as a new category: put it last in the List. It is an item that shows
+// while the typed text is no item's label (case ignored), and choosing it
+// adds an item for the text and chooses that. Enter or a comma does the
+// same with no item highlighted, and text left in the field is added when
+// the list closes, so sending the form keeps it.
+templ Create(props ...CreateProps) {
+	{{ var p CreateProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	{{ s := state(ctx) }}
+	if p.ID == "" {
+		{{ p.ID = s.id + "-create" }}
+	}
+	<div
+		id={ p.ID }
+		role="option"
+		data-slot="combobox-item"
+		data-templ-create={ p.Label }
+		data-templ-value=""
+		aria-selected="false"
+		hidden
+		class={ utils.CN(selectcomp.ItemClasses, "gap-2 data-highlighted:bg-accent data-highlighted:text-accent-foreground", p.Class) }
+		{ p.Attributes... }
+	>
+		@icon.Plus(icon.Props{Class: "size-4 shrink-0 text-muted-foreground pointer-events-none"})
+		<span class="truncate select-item-text"></span>
+	</div>
+	// The item the script copies for a value made here.
+	<template>
+		@Item()
+	</template>
+}
+
 // Chips is the anchor for multiple mode: a chip container composed by the
 // user with Value (the selected chips) and ChipsInput (the inline filter).
 templ Chips(props ...ChipsProps) {

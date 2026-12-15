@@ -10,7 +10,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/combobox"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
@@ -84,9 +84,7 @@ templ OutboundProxiesPanel(data models.MailSecurityAdminData) {
 						</div>
 						<div class="flex shrink-0 items-center gap-2">
 							if !data.ReadOnly {
-								@dialog.Trigger(dialog.TriggerProps{For: "outbound-proxy-edit-" + proxy.ID}) {
-									<button type="button" class="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50" disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.edit") }</button>
-								}
+								<button { dialog.TriggerFor("outbound-proxy-edit-" + proxy.ID)... } class="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50" disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.edit") }</button>
 								<form method="post" data-step-up action={ templ.URL(data.ActionBase + "/proxies/" + proxy.ID + "/delete") } data-confirm-action={ i18n.T(ctx, "admin.proxies.delete") } data-confirm-destructive data-confirm={ outboundProxyDeleteConfirm(ctx, proxy) }>
 									if action := data.ActionBase + "/proxies/" + proxy.ID + "/delete"; data.CSRFTokens[action] != "" {
 										<input type="hidden" name="_csrf" value={ data.CSRFTokens[action] }/>
@@ -146,9 +144,7 @@ templ outboundProxyEditDialog(data models.MailSecurityAdminData, proxy models.Ou
 				}
 			</form>
 			@dialog.Footer() {
-				@dialog.Close() {
-					<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-accent">{ i18n.T(ctx, "common.cancel") }</button>
-				}
+				<button { dialog.Close(ctx)... } class="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-accent">{ i18n.T(ctx, "common.cancel") }</button>
 				<button type="submit" form={ "outbound-proxy-edit-form-" + proxy.ID } class="inline-flex h-9 items-center justify-center rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90">{ i18n.T(ctx, "admin.proxies.save") }</button>
 			}
 		}
@@ -408,9 +404,7 @@ templ AccountProxyPanel(data models.AccountProxyData) {
 			<p role="alert" class="text-sm text-destructive">{ data.Error }</p>
 		}
 		@dialog.Footer() {
-			@dialog.Close() {
-				<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-accent">{ i18n.T(ctx, "common.close") }</button>
-			}
+			<button { dialog.Close(ctx)... } class="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-accent">{ i18n.T(ctx, "common.close") }</button>
 			if data.AccountID == "" {
 				// Adding an account: the choice goes back to the wizard.
 				<button type="button" data-account-proxy-apply class="inline-flex h-9 items-center justify-center rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90">{ i18n.T(ctx, "account_proxy.apply") }</button>

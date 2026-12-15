@@ -15,7 +15,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/badge"
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
@@ -25,7 +25,6 @@ import (
 	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/skeleton"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
-	"github.com/cristianadrielbraun/gofer/components/legacy/tagsinput"
 )
 
 // SettingsRulesTab loads the rules once the tab shows.
@@ -136,7 +135,7 @@ templ MailRulesPanel(data models.MailRulesData) {
 // what is between them scrolls.
 templ MailRuleDialog(data models.MailRulesData) {
 	@dialog.Dialog(dialog.Props{ID: "mail-rule-dialog"}) {
-		@dialog.Content(dialog.ContentProps{Class: mailRuleDialogWidth(data) + " max-h-[calc(100dvh-2rem)] [&>[data-tui-dialog-panel]]:flex [&>[data-tui-dialog-panel]]:max-h-[calc(100dvh-2rem)] [&>[data-tui-dialog-panel]]:min-h-0 [&>[data-tui-dialog-panel]]:flex-col [&>[data-tui-dialog-panel]]:gap-0 [&>[data-tui-dialog-panel]]:p-0"}) {
+		@dialog.Content(dialog.ContentProps{Class: mailRuleDialogWidth(data) + " max-h-[calc(100dvh-2rem)] [&>[data-slot=dialog-panel]]:flex [&>[data-slot=dialog-panel]]:max-h-[calc(100dvh-2rem)] [&>[data-slot=dialog-panel]]:min-h-0 [&>[data-slot=dialog-panel]]:flex-col [&>[data-slot=dialog-panel]]:gap-0 [&>[data-slot=dialog-panel]]:p-0"}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
 				@dialog.Title() {
 					if data.Run != nil {
@@ -639,7 +638,7 @@ templ mailRuleForm(data models.MailRulesData, rule models.MailRule) {
 				</div>
 				<div>
 					<label class={ mailRuleFieldLabelClass } for="mail-rule-tags">{ i18n.T(ctx, "rules.categories") }</label>
-					@tagsinput.TagsInput(tagsinput.Props{ID: "mail-rule-tags", Name: "tags", Value: rule.Tags, Suggestions: data.Tags, Placeholder: i18n.T(ctx, "rules.categories_placeholder"), RemoveLabel: mailRuleCategoryRemoveLabel(ctx), Class: "bg-background"})
+					@mailRuleCategoriesField("mail-rule-tags", rule.Tags, data.Tags)
 					<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "rules.categories_note") }</p>
 				</div>
 				<fieldset class="min-w-0 space-y-3" data-mail-rule-conditions>
@@ -706,9 +705,7 @@ templ mailRuleForm(data models.MailRulesData, rule models.MailRule) {
 				<p class="text-xs text-muted-foreground sm:mr-auto sm:self-center">{ i18n.T(ctx, "rules.save_note") }</p>
 			}
 			@mailRuleFooterButtons() {
-				@dialog.Close() {
-					<button type="button" class={ mailRuleCancelButton }>{ i18n.T(ctx, "common.cancel") }</button>
-				}
+				<button { dialog.Close(ctx)... } class={ mailRuleCancelButton }>{ i18n.T(ctx, "common.cancel") }</button>
 				<button type="submit" class={ mailRulePrimaryButton } data-mail-rule-save>
 					@icon.Save(icon.Props{Class: "size-3.5"})
 					{ i18n.T(ctx, "common.save") }
@@ -737,7 +734,7 @@ templ mailRuleTagChangeForm(data models.MailRulesData) {
 		@dataDialogScroll("space-y-2 pb-5") {
 			if !change.Remove {
 				<label class={ mailRuleFieldLabelClass } for="mail-rule-tag-change">{ i18n.T(ctx, "rules.categories") }</label>
-				@tagsinput.TagsInput(tagsinput.Props{ID: "mail-rule-tag-change", Name: "tags", Value: change.Tags, Suggestions: data.Tags, Placeholder: i18n.T(ctx, "rules.categories_placeholder"), RemoveLabel: mailRuleCategoryRemoveLabel(ctx), Class: "bg-background"})
+				@mailRuleCategoriesField("mail-rule-tag-change", change.Tags, data.Tags)
 			} else if len(change.Present) == 0 {
 				<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "rules.categories.none") }</p>
 			} else {
@@ -758,9 +755,7 @@ templ mailRuleTagChangeForm(data models.MailRulesData) {
 				<p class="text-xs text-destructive sm:mr-auto sm:self-center" role="alert" data-mail-rule-error>{ data.Error }</p>
 			}
 			@mailRuleFooterButtons() {
-				@dialog.Close() {
-					<button type="button" class={ mailRuleCancelButton }>{ i18n.T(ctx, "common.cancel") }</button>
-				}
+				<button { dialog.Close(ctx)... } class={ mailRuleCancelButton }>{ i18n.T(ctx, "common.cancel") }</button>
 				<button type="submit" class={ mailRulePrimaryButton } disabled?={ change.Remove && len(change.Present) == 0 } data-mail-rule-tag-change-submit>
 					if change.Remove {
 						@icon.BookmarkMinus(icon.Props{Class: "size-3.5"})
@@ -1087,9 +1082,7 @@ templ mailRuleRunView(data models.MailRulesData) {
 			@mailRuleFooterButtons() {
 				switch  {
 					case run.State == models.MailRuleRunCounted && run.Matches > 0:
-						@dialog.Close() {
-							<button type="button" class={ mailRuleCancelButton }>{ i18n.T(ctx, "common.cancel") }</button>
-						}
+						<button { dialog.Close(ctx)... } class={ mailRuleCancelButton }>{ i18n.T(ctx, "common.cancel") }</button>
 						<button
 							type="button"
 							class={ mailRulePrimaryButton }
@@ -1112,13 +1105,9 @@ templ mailRuleRunView(data models.MailRulesData) {
 							hx-disabled-elt="this"
 							data-mail-rule-run-stop
 						>{ i18n.T(ctx, "rules.run.stop") }</button>
-						@dialog.Close() {
-							<button type="button" class={ mailRulePrimaryButton }>{ i18n.T(ctx, "common.close") }</button>
-						}
+						<button { dialog.Close(ctx)... } class={ mailRulePrimaryButton }>{ i18n.T(ctx, "common.close") }</button>
 					default:
-						@dialog.Close() {
-							<button type="button" class={ mailRulePrimaryButton }>{ i18n.T(ctx, "common.close") }</button>
-						}
+						<button { dialog.Close(ctx)... } class={ mailRulePrimaryButton }>{ i18n.T(ctx, "common.close") }</button>
 				}
 			}
 		}
@@ -1139,7 +1128,7 @@ templ mailRuleRunProgress(value, max int) {
 // "Show more" and clearing swap MailRuleActivityList.
 templ MailRuleActivityDialog(data models.MailRuleActivityData, now time.Time) {
 	@dialog.Dialog(dialog.Props{ID: "mail-rule-activity-dialog"}) {
-		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-2xl max-h-[calc(100dvh-2rem)] [&>[data-tui-dialog-panel]]:flex [&>[data-tui-dialog-panel]]:max-h-[calc(100dvh-2rem)] [&>[data-tui-dialog-panel]]:min-h-0 [&>[data-tui-dialog-panel]]:flex-col [&>[data-tui-dialog-panel]]:gap-0 [&>[data-tui-dialog-panel]]:p-0"}) {
+		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-2xl max-h-[calc(100dvh-2rem)] [&>[data-slot=dialog-panel]]:flex [&>[data-slot=dialog-panel]]:max-h-[calc(100dvh-2rem)] [&>[data-slot=dialog-panel]]:min-h-0 [&>[data-slot=dialog-panel]]:flex-col [&>[data-slot=dialog-panel]]:gap-0 [&>[data-slot=dialog-panel]]:p-0"}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
 				@dialog.Title() {
 					{ i18n.T(ctx, "rules.activity.title") }
@@ -1178,9 +1167,7 @@ templ MailRuleActivityDialog(data models.MailRuleActivityData, now time.Time) {
 							@icon.Trash2(icon.Props{Class: "size-3.5"})
 							{ i18n.T(ctx, "rules.activity.clear") }
 						</button>
-						@dialog.Close() {
-							<button type="button" class={ mailRulePrimaryButton }>{ i18n.T(ctx, "common.close") }</button>
-						}
+						<button { dialog.Close(ctx)... } class={ mailRulePrimaryButton }>{ i18n.T(ctx, "common.close") }</button>
 					}
 				}
 			</div>
@@ -1260,4 +1247,24 @@ templ mailRuleActivityEntry(run models.MailRuleRun, now time.Time) {
 		</span>
 	</span>
 	<time class="shrink-0 pt-0.5 text-xs text-muted-foreground tabular-nums" datetime={ run.CreatedAt.Format(time.RFC3339) }>{ mailRuleActivityTime(ctx, run.CreatedAt, now) }</time>
+}
+
+// mailRuleCategoriesField is a categories field: the chosen categories as
+// chips, the rules' other categories to choose from, and a new one added
+// from what was typed. It sends one "tags" value per category.
+templ mailRuleCategoriesField(id string, chosen, all []string) {
+	@combobox.Combobox(combobox.Props{Name: "tags", Multiple: true, DefaultValues: chosen}) {
+		@combobox.ChipsField(combobox.ChipsFieldProps{ID: id, Placeholder: i18n.T(ctx, "rules.categories_placeholder"), Class: "min-h-9 py-1"})
+		// A field without categories yet shows no empty list.
+		@combobox.Content(combobox.ContentProps{Class: "data-empty:hidden"}) {
+			@combobox.List() {
+				for _, tag := range mailRuleCategoryChoices(all, chosen) {
+					@combobox.Item(combobox.ItemProps{Value: tag}) {
+						{ tag }
+					}
+				}
+				@combobox.Create(combobox.CreateProps{Label: mailRuleCategoryAddLabel(ctx)})
+			}
+		}
+	}
 }

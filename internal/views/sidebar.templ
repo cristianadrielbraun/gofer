@@ -14,7 +14,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 
 	"github.com/cristianadrielbraun/gofer/components/collapsible"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
@@ -180,24 +180,20 @@ templ ContactsSidebarBody(accounts []models.Account, activeFolder string, uiSett
 			<div class="inline-flex w-full items-stretch rounded-lg shadow-sm">
 				// The new contact dialog is on the contacts page, over the contact
 				// being read.
-				@dialog.Trigger(dialog.TriggerProps{For: contactNewDialogID, Class: "flex min-w-0 flex-1"}) {
-					<button type="button" class="btn-skeuo flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-l-lg rounded-r-none text-sidebar-primary-foreground font-semibold text-sm" data-contact-edit-trigger data-contact-edit-dialog={ contactNewDialogID }>
-						@icon.UserPlus(icon.Props{Class: "size-4"})
-						{ i18n.T(ctx, "contacts.new") }
-					</button>
-				}
+				<button { dialog.TriggerFor(contactNewDialogID)... } class="btn-skeuo flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-l-lg rounded-r-none text-sidebar-primary-foreground font-semibold text-sm" data-contact-edit-trigger data-contact-edit-dialog={ contactNewDialogID }>
+					@icon.UserPlus(icon.Props{Class: "size-4"})
+					{ i18n.T(ctx, "contacts.new") }
+				</button>
 				<div class="contents">
 					@dropdownmenu.DropdownMenu() {
 						<button { dropdownmenu.Trigger(ctx)... } class="btn-skeuo inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-l-none rounded-r-lg border-l border-sidebar-border/70 text-sidebar-primary-foreground" aria-label={ i18n.T(ctx, "contacts.actions") }>
 							@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 						</button>
 						@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "w-44 normal-case tracking-normal"}) {
-							@dialog.Trigger(dialog.TriggerProps{For: "contacts-import-dialog"}) {
-								<button type="button" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground">
-									@icon.Upload(icon.Props{Class: "size-4 text-muted-foreground"})
-									{ i18n.T(ctx, "contacts.import_vcard") }
-								</button>
-							}
+							<button { dialog.TriggerFor("contacts-import-dialog")... } class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground">
+								@icon.Upload(icon.Props{Class: "size-4 text-muted-foreground"})
+								{ i18n.T(ctx, "contacts.import_vcard") }
+							</button>
 							<a href="/api/contacts/export" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground">
 								@icon.Download(icon.Props{Class: "size-4 text-muted-foreground"})
 								{ i18n.T(ctx, "contacts.export_all") }
@@ -751,7 +747,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 							</button>
 						}
 					</span>
-					@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-fit whitespace-nowrap border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:!bg-sidebar"}) {
+					@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-fit whitespace-nowrap border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:bg-sidebar!"}) {
 						if len(calendarConfiguredAccounts(accounts)) > 0 {
 							<span>{ i18n.T(ctx, "calendar.sync.refresh_all_tip") }</span>
 						} else {
@@ -768,7 +764,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 						>
 							@icon.ChevronDown(icon.Props{Class: "size-3.5"})
 						</button>
-						@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignEnd, SideOffset: 10, ShowArrow: true, Class: "sidebar-shortcuts-popover w-64 border-sidebar-border bg-sidebar p-2 text-sidebar-foreground shadow-raised [&_[data-popover-arrow]]:!bg-sidebar"}) {
+						@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignEnd, SideOffset: 10, ShowArrow: true, Class: "sidebar-shortcuts-popover w-64 border-sidebar-border bg-sidebar p-2 text-sidebar-foreground shadow-raised [&_[data-popover-arrow]]:bg-sidebar!"}) {
 							<div class="px-2 py-1.5 text-[11px] font-semibold uppercase text-sidebar-foreground">{ i18n.T(ctx, "calendar.sync.by_account") }</div>
 							<div class="space-y-1">
 								for _, account := range calendarConfiguredAccounts(accounts) {
@@ -835,7 +831,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 							</button>
 						}
 					</span>
-					@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-fit whitespace-nowrap border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:!bg-sidebar"}) {
+					@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-fit whitespace-nowrap border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:bg-sidebar!"}) {
 						if activeApp == "contacts" {
 							<span>{ i18n.T(ctx, "contacts.sync.tip") }</span>
 						} else {
@@ -851,7 +847,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 						>
 							@icon.ChevronDown(icon.Props{Class: "size-3.5"})
 						</button>
-						@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignEnd, SideOffset: 10, ShowArrow: true, Class: "sidebar-shortcuts-popover w-64 border-sidebar-border bg-sidebar p-2 text-sidebar-foreground shadow-raised [&_[data-popover-arrow]]:!bg-sidebar"}) {
+						@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignEnd, SideOffset: 10, ShowArrow: true, Class: "sidebar-shortcuts-popover w-64 border-sidebar-border bg-sidebar p-2 text-sidebar-foreground shadow-raised [&_[data-popover-arrow]]:bg-sidebar!"}) {
 							if activeApp == "contacts" {
 								<div class="px-2 py-1.5 text-[11px] font-semibold uppercase text-sidebar-foreground">{ i18n.T(ctx, "contacts.sync.by_account") }</div>
 								<div class="space-y-1">
@@ -957,7 +953,7 @@ templ SidebarMailSyncErrorSummaryTooltip(accounts []models.Account) {
 				@icon.CircleAlert(icon.Props{Class: "size-4"})
 			</button>
 		</span>
-		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-80 border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:!bg-sidebar"}) {
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true, Class: "sidebar-account-error-tooltip w-80 border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:bg-sidebar!"}) {
 			<div class="space-y-2" data-mail-sync-error-summary>
 				for _, account := range accounts {
 					if account.EmailSyncEnabled && !account.IsDeleting && strings.TrimSpace(account.EmailSyncError) != "" {
@@ -1296,7 +1292,7 @@ templ SidebarAccountSyncErrorTooltip(account models.Account, uiSettings map[stri
 				@icon.CircleAlert(icon.Props{Class: "size-4"})
 			</span>
 		</span>
-		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight, ShowArrow: true, Class: "sidebar-account-error-tooltip w-72 border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:!bg-sidebar"}) {
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight, ShowArrow: true, Class: "sidebar-account-error-tooltip w-72 border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:bg-sidebar!"}) {
 			<div class="space-y-1">
 				<div class="font-semibold">{ i18n.T(ctx, "mail.sync.failed") }</div>
 				if strings.TrimSpace(account.EmailSyncErrorAt) != "" {
@@ -1362,7 +1358,7 @@ templ SidebarFooter() {
 					>
 						@icon.CircleQuestionMark(icon.Props{Class: "size-4"})
 					</button>
-					@popover.Content(popover.ContentProps{Side: popover.SideTop, Align: popover.AlignStart, SideOffset: 10, ShowArrow: true, Class: "sidebar-shortcuts-popover w-72 border-sidebar-border bg-sidebar p-3 text-sidebar-foreground shadow-raised [&_[data-popover-arrow]]:!bg-sidebar"}) {
+					@popover.Content(popover.ContentProps{Side: popover.SideTop, Align: popover.AlignStart, SideOffset: 10, ShowArrow: true, Class: "sidebar-shortcuts-popover w-72 border-sidebar-border bg-sidebar p-3 text-sidebar-foreground shadow-raised [&_[data-popover-arrow]]:bg-sidebar!"}) {
 						<div class="mb-2">
 							<h3 class="text-sm font-bold tracking-tight text-sidebar-accent-foreground" style="font-family: var(--font-serif)">{ i18n.T(ctx, "shortcuts.title") }</h3>
 							<p class="mt-0.5 text-[11px] leading-relaxed text-sidebar-foreground">{ i18n.T(ctx, "shortcuts.description") }</p>
@@ -1457,12 +1453,10 @@ templ MobileTopBar() {
 							@icon.EllipsisVertical(icon.Props{Class: "size-5"})
 						</button>
 						@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-44 normal-case tracking-normal"}) {
-							@dialog.Trigger(dialog.TriggerProps{For: "contacts-import-dialog"}) {
-								<button type="button" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground">
-									@icon.Upload(icon.Props{Class: "size-4 text-muted-foreground"})
-									{ i18n.T(ctx, "contacts.import_vcard") }
-								</button>
-							}
+							<button { dialog.TriggerFor("contacts-import-dialog")... } class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground">
+								@icon.Upload(icon.Props{Class: "size-4 text-muted-foreground"})
+								{ i18n.T(ctx, "contacts.import_vcard") }
+							</button>
 							<a href="/api/contacts/export" class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground">
 								@icon.Download(icon.Props{Class: "size-4 text-muted-foreground"})
 								{ i18n.T(ctx, "contacts.export_all") }
@@ -1647,9 +1641,7 @@ templ ContactsBookStopDialog() {
 					<p class="text-xs text-muted-foreground" data-contacts-book-stop-copies hidden></p>
 					<p class="rounded-md border border-amber-500/30 bg-amber-500/[0.08] px-3 py-2 text-xs text-amber-800 dark:text-amber-200" data-contacts-book-stop-last hidden>{ i18n.T(ctx, "contacts.book_stop.last") }</p>
 					@dialog.Footer() {
-						@dialog.Close(dialog.CloseProps{For: "contacts-book-stop-dialog"}) {
-							<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
-						}
+						<button { dialog.CloseFor("contacts-book-stop-dialog")... } class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
 						<button type="submit" class="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-destructive px-3 text-sm font-semibold text-white hover:bg-destructive/90 disabled:pointer-events-none disabled:opacity-50" data-contacts-book-stop-confirm>
 							{ i18n.T(ctx, "contacts.book_stop.confirm") }
 						</button>

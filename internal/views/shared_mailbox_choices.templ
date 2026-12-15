@@ -3,7 +3,7 @@ package views
 import (
 	"fmt"
 	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
@@ -90,10 +90,8 @@ templ SharedMailboxesDialog(data SharedMailboxesPanelData) {
 				@icon.RefreshCw(icon.Props{Class: "size-3.5"})
 				{ i18n.T(ctx, "settings.shared_mailboxes.search_again") }
 			}
-			@dialog.Close(dialog.CloseProps{For: sharedMailboxesDialogID}) {
-				@button.Button(button.Props{}) {
-					{ i18n.T(ctx, "common.done") }
-				}
+			@button.Button(button.Props{Attributes: dialog.CloseFor(sharedMailboxesDialogID)}) {
+				{ i18n.T(ctx, "common.done") }
 			}
 		}
 	}

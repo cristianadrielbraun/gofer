@@ -4,10 +4,11 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/drawer"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/label"
 	"github.com/cristianadrielbraun/gofer/components/popover"
+	"github.com/cristianadrielbraun/gofer/utils"
 )
 
 // AppDialogs are the dialogs every webmail page shares: the questions, and
@@ -34,10 +35,8 @@ templ AppQuestionDialogs() {
 				@dialog.Description(dialog.DescriptionProps{Attributes: templ.Attributes{"data-app-confirm-message": ""}})
 			}
 			@dialog.Footer() {
-				@dialog.Close() {
-					@button.Button(button.Props{Variant: button.VariantOutline, Attributes: templ.Attributes{"data-app-confirm-cancel": ""}}) {
-						{ i18n.T(ctx, "common.cancel") }
-					}
+				@button.Button(button.Props{Variant: button.VariantOutline, Attributes: utils.MergeAttributes(dialog.Close(ctx), templ.Attributes{"data-app-confirm-cancel": ""})}) {
+					{ i18n.T(ctx, "common.cancel") }
 				}
 				@button.Button(button.Props{Attributes: templ.Attributes{"data-app-confirm-accept": ""}}) {
 					{ i18n.T(ctx, "common.continue") }
@@ -67,10 +66,8 @@ templ AppQuestionDialogs() {
 				@dialog.Footer() {
 					// An extra choice beside the answer, such as removing what is edited.
 					@button.Button(button.Props{Variant: button.VariantOutline, Class: "sm:mr-auto", Attributes: templ.Attributes{"data-app-prompt-extra": "", "hidden": ""}})
-					@dialog.Close() {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: "submit", Attributes: templ.Attributes{"data-app-prompt-accept": ""}}) {
 						{ i18n.T(ctx, "common.ok") }

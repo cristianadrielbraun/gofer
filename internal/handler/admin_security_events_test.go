@@ -102,7 +102,7 @@ func TestAdministratorSecurityActivityRendersSanitizedPaginatedInstanceEvents(t 
 	for _, want := range []string{
 		`data-admin-security-activity`, "Sign-in and security", `href="/admin/activity/administration"`, fmt.Sprintf("%d events", totalEvents),
 		`href="/admin/activity"`, `aria-current="page"`, "Instance events",
-		`data-admin-security-retention`, `data-tui-dialog-target="admin-security-retention-dialog"`, "Sign-in and security events are kept for 180 days.",
+		`data-admin-security-retention`, `data-templ-controls="admin-security-retention-dialog"`, "Sign-in and security events are kept for 180 days.",
 		`aria-label="Filter administrator security activity"`,
 		`href="/admin/activity?filter=failures"`, `href="/admin/activity?filter=recovery"`,
 		`href="/admin/activity?filter=policy"`, `href="/admin/activity?filter=identities"`,
@@ -275,7 +275,7 @@ func TestActivityPageConfirmsAShorterRetentionWithWhatItRemoves(t *testing.T) {
 		t.Fatalf("Policies still offer the retention: %q", page)
 	}
 	page := getSecuritySettingsPath(t, stack, "/admin/activity?retention=1", sessionCookie).Body.String()
-	if !strings.Contains(page, `id="admin-security-retention-dialog"`) || !strings.Contains(page, `name="days" value="180"`) || !strings.Contains(page, `data-tui-dialog-open="true"`) {
+	if !strings.Contains(page, `id="admin-security-retention-dialog"`) || !strings.Contains(page, `name="days" value="180"`) || !strings.Contains(page, `data-templ-default-open`) {
 		t.Fatalf("the Settings dialog = %q", page)
 	}
 	csrf := csrfProofFromForm(t, page, "/admin/activity/retention")

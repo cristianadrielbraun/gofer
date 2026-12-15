@@ -182,12 +182,11 @@ function setup({ phone = true } = {}) {
   const otherButton = el('button', { 'aria-label': 'Filters' })
   const dialogField = el('input', {})
 
-  // Compose: a modal dialog with a menu of its own.
+  // Compose: a modal v2 dialog, open, with a menu of its own.
   const composeTrigger = el('button', { 'aria-haspopup': 'menu', 'data-templ-controls': 'compose-more', 'aria-label': 'More compose options' })
   const composePopup = el('div', { id: 'compose-more', 'data-slot': 'dropdown-menu-content', class: 'mobile-sheet' })
   const composePositioner = el('div', { 'data-dropdown-menu-positioner': '' }, composePopup)
-  const compose = el('dialog', { open: '' }, composeTrigger, composePositioner)
-  compose.modal = true
+  const compose = el('div', { 'data-slot': 'dialog-content', 'data-open': '' }, composeTrigger, composePositioner)
 
   const body = el('body', {}, menuTrigger, menuPositioner, selectTrigger, selectPositioner, comboTrigger, comboPositioner, plainPositioner, otherButton, dialogField, compose, portal)
   const documentElement = el('html', {}, body)
@@ -397,7 +396,7 @@ test('a menu in a modal dialog opens the sheet in that dialog, in the top layer'
   const t = setup()
   t.askOpen(t.composePositioner, 'dropdownmenu-open-change')
   same(t.composePopup.parentNode, t.sheetBody)
-  same(t.portal.parentNode, t.compose, 'the sheet is in the dialog, which makes the rest of the page inert')
+  same(t.portal.parentNode, t.compose, 'the sheet is in the dialog, which hides the rest of the page from screen readers')
   assert.ok(t.portal.popoverOpen, 'the sheet shows over the dialog')
   t.api.close()
   t.finishClose()
@@ -410,6 +409,25 @@ test('a menu in a modal dialog opens the sheet in that dialog, in the top layer'
   t.askOpen(t.menuPositioner, 'dropdownmenu-open-change')
   same(t.portal.parentNode, t.body)
   assert.ok(t.portal.popoverOpen)
+})
+
+test('a menu in a dialog that is not modal opens the sheet in <body>', () => {
+  const t = setup()
+  t.compose.setAttribute('data-templ-modal', 'false')
+  t.askOpen(t.composePositioner, 'dropdownmenu-open-change')
+  same(t.portal.parentNode, t.body)
+})
+
+test('the sheet leaves a dialog that closes under it', () => {
+  const t = setup()
+  t.askOpen(t.composePositioner, 'dropdownmenu-open-change')
+  // An item closed compose, which stays in the page, hidden.
+  t.compose.removeAttribute('data-open')
+  t.compose.dispatchEvent(new CustomEvent('dialog-close', {}))
+  same(t.portal.parentNode, t.body, 'the sheet is back in <body>')
+  assert.ok(!t.portal.popoverOpen)
+  assert.ok(!t.api.holds('compose-more'))
+  assert.deepEqual(t.calls, ['drawer.open phone-sheet', 'drawer.close phone-sheet'])
 })
 
 test('the sheet leaves a dialog that goes away under it', () => {

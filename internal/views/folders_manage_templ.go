@@ -17,9 +17,9 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
 )
 
 // FoldersDialog lists an account's folders, from its settings, to make,

@@ -10,9 +10,9 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/badge"
 	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/legacy/calendar"
+	"github.com/cristianadrielbraun/gofer/components/calendar"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
@@ -893,7 +893,7 @@ templ MailFilterCalendarField(name string, id string, placeholder string) {
 				@icon.Calendar(icon.Props{Class: "size-4 text-muted-foreground"})
 			</button>
 			@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignStart, Class: "z-[80] w-auto p-3"}) {
-				@calendar.Calendar(calendar.Props{ID: id, Name: name, Class: "[--cell-size:1.9rem]", HideHiddenInput: false, MinYear: 1970, MaxYear: time.Now().Year() + 1, StartOfWeek: pickerStartOfWeek(ctx)})
+				@calendar.Calendar(pickerCalendar(id, name, "[--cell-size:1.9rem]", 1970, time.Now().Year()+1))
 			}
 		}
 	</div>
@@ -1260,10 +1260,8 @@ templ CardLayoutDialog(props CardLayoutDialogProps) {
 				</div>
 			</div>
 			@dialog.Footer() {
-				@dialog.Close() {
-					@button.Button(button.Props{Class: "h-8 px-3 text-xs"}) {
-						{ i18n.T(ctx, "common.done") }
-					}
+				@button.Button(button.Props{Attributes: dialog.Close(ctx), Class: "h-8 px-3 text-xs"}) {
+					{ i18n.T(ctx, "common.done") }
 				}
 			}
 		}

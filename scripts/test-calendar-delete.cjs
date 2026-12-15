@@ -15,7 +15,7 @@ const popoverClosest = selector => selector === '[data-slot="popover-content"]' 
 const form = {
   dataset: {calendarEventId: 'event-id'}, isConnected: true,
   matches(selector) { return selector === '[data-calendar-delete-form]' },
-  closest(selector) { return selector === '[data-tui-dialog]' ? dialog : popoverClosest(selector) },
+  closest(selector) { return selector === '[data-slot="dialog-content"]' ? dialog : popoverClosest(selector) },
   setAttribute(name, value) { this[name] = value },
   querySelectorAll() { return [trigger] },
   querySelector(selector) { return {
@@ -30,7 +30,7 @@ const context = vm.createContext({
     body: {addEventListener(type, handler) { (handlers[type] ||= []).push(handler) }}, addEventListener(type, handler) { (clicks[type] ||= []).push(handler) },
     querySelector(selector) { return selector === '[data-calendar-delete-trigger]' ? trigger : selector === '#calendar-event-delete-confirmation [data-calendar-delete-form]' ? form : null },
   },
-  window: {tui: {dialog: {close(root) { closed.push(['dialog', root]) }}}, templ: {popover: {close(popup) { closed.push(['popover', popup]) }}}},
+  window: {templ: {dialog: {close(root) { closed.push(['dialog', root]) }}, popover: {close(popup) { closed.push(['popover', popup]) }}}},
   showGoferToast(toast) { toasts.push(toast) }, scheduleCalendarCacheRefresh() { refreshes++ },
 })
 loadI18n(context)

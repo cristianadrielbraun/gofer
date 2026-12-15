@@ -1,0 +1,96 @@
+package datepicker
+
+import (
+	"time"
+
+	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/calendar"
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/popover"
+	"github.com/cristianadrielbraun/gofer/utils"
+)
+
+// Gofer's date picker, shadcn's date picker example drawn as templUI's was:
+// a field-like button that shows the date in the user's date format, and a
+// popover with v2's calendar and its month and year menus. The calendar's
+// hidden field carries the date as YYYY-MM-DD under Name, or nothing; a
+// choice fires input and change on it, and a script that sets it and fires
+// input has the picker show that date (datepicker.js).
+type Props struct {
+	// ID is the button's id, for a label's for. The calendar's is ID +
+	// "-calendar".
+	ID          string
+	Class       string
+	Attributes  templ.Attributes
+	Name        string
+	Value       time.Time
+	Form        string
+	Placeholder string
+	Disabled    bool
+	HasError    bool
+	// StartMonth and EndMonth bound the year menu; they default to 1900
+	// and 2100, as templUI's did.
+	StartMonth time.Time
+	EndMonth   time.Time
+	// WeekStartsOn is the calendar's first column; nil is the day the
+	// user's weeks start on.
+	WeekStartsOn *calendar.Day
+}
+
+templ DatePicker(props ...Props) {
+	{{
+		var p Props
+		if len(props) > 0 {
+			p = props[0]
+		}
+		p = withDefaults(ctx, p)
+	}}
+	<div class="relative inline-block w-full" data-slot="date-picker">
+		@popover.Popover(popover.Props{ID: p.ID + "-popover"}) {
+			{{ trigger := popover.Trigger(ctx) }}
+			@button.Button(button.Props{
+				ID:      p.ID,
+				Variant: button.VariantOutline,
+				// templUI's date picker: drawn like an input.
+				Class: utils.TwMerge(
+					"w-full h-9 px-3 py-1 text-base md:text-sm",
+					"flex items-center justify-between",
+					"rounded-md border border-input bg-input/30 shadow-xs transition-[color,box-shadow] outline-none",
+					"selection:bg-primary selection:text-primary-foreground",
+					"focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]",
+					"aria-invalid:ring-destructive/20 aria-invalid:border-destructive dark:aria-invalid:ring-destructive/40",
+					utils.If(p.HasError, "border-destructive ring-destructive/20 dark:ring-destructive/40"),
+					p.Class,
+				),
+				Disabled: p.Disabled,
+				Attributes: triggerAttributes(p, trigger),
+			}) {
+				<span
+					data-slot="date-picker-value"
+					data-templ-placeholder={ p.Placeholder }
+					data-placeholder?={ p.Value.IsZero() }
+					class="grow truncate text-left data-placeholder:text-muted-foreground"
+				>
+					{ shownValue(ctx, p) }
+				</span>
+				<span class="text-muted-foreground flex items-center ml-2">
+					@icon.Calendar(icon.Props{Class: "size-4"})
+				</span>
+			}
+			@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignStart, Class: "p-3"}) {
+				@calendar.Calendar(calendar.Props{
+					ID:            p.ID + "-calendar",
+					Mode:          calendar.ModeSingle,
+					Required:      utils.Ptr(true),
+					Selected:      p.Value,
+					CaptionLayout: calendar.CaptionLayoutDropdown,
+					StartMonth:    p.StartMonth,
+					EndMonth:      p.EndMonth,
+					WeekStartsOn:  p.WeekStartsOn,
+					Name:          p.Name,
+					Form:          p.Form,
+				})
+			}
+		}
+	</div>
+}

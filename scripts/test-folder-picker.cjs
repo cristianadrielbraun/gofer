@@ -3,10 +3,12 @@ const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 
-const window = {}
+// v2's dialog script says whether a dialog is open.
+const window = {templ: {dialog: {isOpen: dialog => dialog.open}}}
 const listeners = {}
 const document = {addEventListener(name, listener, capture) { listeners[name] = {listener, capture} }}
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/folder-picker.js'), 'utf8'), vm.createContext({window, document}))
+class Event { constructor(type) { this.type = type } }
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/folder-picker.js'), 'utf8'), vm.createContext({window, document, Event}))
 const picker = window.goferFolderPicker
 
 const row = searchText => ({hidden: false, dataset: {searchText}, attrs: {}, hasAttribute(name) { return name in this.attrs }})
@@ -20,8 +22,8 @@ const search = {value: ''}
 const empty = {hidden: true, classList: {toggle(name, on) { empty.hidden = on }}}
 const box = {open: true, offsetWidth: 512, style: {width: ''}}
 const root = {
-  closest() { return null },
-  querySelector(selector) { return selector === '[data-folder-picker-search]' ? search : selector === '[data-folder-picker-empty]' ? empty : selector === '[data-tui-dialog-content]' ? box : null },
+  closest(selector) { return selector === '[data-slot="dialog-content"]' ? box : null },
+  querySelector(selector) { return selector === '[data-folder-picker-search]' ? search : selector === '[data-folder-picker-empty]' ? empty : null },
   querySelectorAll(selector) { return selector === '[data-folder-picker-account]' ? [work, local, other] : [] },
 }
 const shown = list => list.rows.filter(r => !r.hidden).length
@@ -59,4 +61,36 @@ search.value = 'sam@'
 picker.filter(root)
 assert.equal(shown(other), 0, 'and with a search it matches')
 assert.equal(empty.hidden, false)
-console.log('Folder picker: path, account, empty and left-out searches passed.')
+
+// A folder field's picker opens as a v2 dialog, which moves to the end of
+// the page: a choice in it is no longer inside the field, which it finds
+// by the field's button, and fills.
+{
+  const changes = []
+  const closed = []
+  const input = {value: 'robin-inbox', dispatchEvent(event) { changes.push(event.type + ':' + this.value) }}
+  const shownTarget = {replaceChildren() {}}
+  const field = {
+    closest(selector) { return selector === '[data-folder-field]' ? field : null },
+    querySelector(selector) { return {'[data-folder-field-value]': input, '[data-folder-field-shown]': shownTarget, '[data-folder-field-open]': opener}[selector] || null },
+    querySelectorAll() { return [] },
+  }
+  const opener = {getAttribute: name => (name === 'data-folder-field-open' ? 'rule-folder-picker' : null), closest: selector => (selector === '[data-folder-field]' ? field : null)}
+  const choice = {
+    disabled: false, selected: 'false',
+    getAttribute: name => (name === 'data-folder-field-choice' ? 'robin-trips' : null),
+    setAttribute(name, value) { if (name === 'aria-selected') this.selected = value },
+    querySelector: () => null,
+    closest(selector) { return {'[data-folder-field-choice]': choice, '[data-folder-field-dialog]': dialog}[selector] || null },
+  }
+  const dialog = {id: 'rule-folder-picker', querySelectorAll: selector => (selector === '[data-folder-field-choice]' ? [choice] : [])}
+  document.querySelectorAll = selector => (selector === '[data-folder-field-open]' ? [opener] : [])
+  document.getElementById = id => (id === 'rule-folder-picker' ? dialog : null)
+  window.templ.dialog.close = (id) => { closed.push(id) }
+  listeners.click.listener({target: choice})
+  assert.equal(input.value, 'robin-trips', 'a choice in the moved dialog fills its field')
+  assert.deepEqual(changes, ['change:robin-trips'], 'and says the field changed')
+  assert.equal(choice.selected, 'true', 'the choice shows as chosen')
+  assert.deepEqual(closed, ['rule-folder-picker'], 'and the picker closes')
+}
+console.log('Folder picker: path, account, empty and left-out searches, and choosing in a moved dialog passed.')

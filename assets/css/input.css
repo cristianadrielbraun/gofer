@@ -114,7 +114,7 @@
   html:not([data-theme="express"]) :is(#mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger]) {
     --weight-shift: var(--weight-lists, 0);
   }
-  html:not([data-theme="express"]) :is([data-mail-reader], #calendar-event-details-content) {
+  html:not([data-theme="express"]) :is([data-mail-reader], #calendar-event-details-dialog) {
     --weight-shift: var(--weight-details, 0);
   }
   /* Headings: everything in the heading font. */
@@ -133,7 +133,7 @@
   :is([data-compose-pane], .calendar-rich-description) {
     --weight-shift: 0;
   }
-  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-content, [style*="--font-serif"], .compose-titlebar-text, .compose-subject-input, button, [role="button"], label, .btn-skeuo, [data-slot="dropdown-menu-item"], .select-item, [data-slot="tabs-trigger"], [data-slot="combobox-chips"], [data-compose-pane], .calendar-rich-description) {
+  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-dialog, [style*="--font-serif"], .compose-titlebar-text, .compose-subject-input, button, [role="button"], label, .btn-skeuo, [data-slot="dropdown-menu-item"], .select-item, [data-slot="tabs-trigger"], [data-slot="combobox-chips"], [data-compose-pane], .calendar-rich-description) {
     --font-weight-light: calc(300 + var(--weight-shift, 0));
     --font-weight-normal: calc(400 + var(--weight-shift, 0));
     --font-weight-medium: calc(500 + var(--weight-shift, 0));
@@ -143,7 +143,7 @@
   /* Containers set their own text to the role's regular weight. Buttons,
      labels and headings keep the weight they inherit unless a class sets
      one, as before. */
-  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-content, [data-compose-pane], .calendar-rich-description) {
+  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-dialog, [data-compose-pane], .calendar-rich-description) {
     font-weight: var(--font-weight-normal);
   }
   /* Scrollbars are always shown, and their thumb widens when hovered or
@@ -1573,32 +1573,24 @@ html[data-corners="square"] [data-slot="switch-thumb"] {
   transform: rotate(-90deg);
 }
 
-.sidebar-shortcuts-popover[data-tui-popover-placement^="top"] [data-tui-popover-arrow],
-.sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="top"],
 .sidebar-shortcuts-popover > [data-popover-arrow][data-side="top"],
 .sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="top"] {
   border-width: 0 !important;
   box-shadow: 1px 1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
 }
 
-.sidebar-shortcuts-popover[data-tui-popover-placement^="bottom"] [data-tui-popover-arrow],
-.sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="bottom"],
 .sidebar-shortcuts-popover > [data-popover-arrow][data-side="bottom"],
 .sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="bottom"] {
   border-width: 0 !important;
   box-shadow: -1px -1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
 }
 
-.sidebar-shortcuts-popover[data-tui-popover-placement^="right"] [data-tui-popover-arrow],
-.sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="right"],
 .sidebar-shortcuts-popover > [data-popover-arrow][data-side="right"],
 .sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="right"] {
   border-width: 0 !important;
   box-shadow: -1px 1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
 }
 
-.sidebar-shortcuts-popover[data-tui-popover-placement^="left"] [data-tui-popover-arrow],
-.sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="left"],
 .sidebar-shortcuts-popover > [data-popover-arrow][data-side="left"],
 .sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="left"] {
   border-width: 0 !important;
@@ -1912,7 +1904,7 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
    Classic's and Minimal's accent is almost the menu background (about 1.1:1).
    Express keeps its own blue accent, which already shows, and a Custom theme
    its accent made from the secondary color. */
-:root:not([data-theme="express"], [data-theme="custom"]) :is([data-tui-popover-content], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) {
+:root:not([data-theme="express"], [data-theme="custom"]) :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) {
   --accent: color-mix(in oklab, var(--popover-foreground) 14%, var(--popover));
 }
 
@@ -1929,7 +1921,6 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
 
 /* A small gap between menu items, so a hovered item's highlight never touches
    the selected item's. */
-[data-tui-popover-content] :is(.select-item, [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"]):not(:first-child),
 :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) :is(.select-item, [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"]):not(:first-child) {
   margin-top: 0.25rem;
 }
@@ -3160,7 +3151,8 @@ html:not([data-theme="express"]) [data-view-mode="table"] .mail-list-item > a {
   display: none;
 }
 
-#mail-card-layout-dialog [data-tui-dialog-content] {
+/* The card layout dialog itself carries the id (v2's dialog). */
+#mail-card-layout-dialog {
   overflow: visible;
 }
 
@@ -3195,7 +3187,7 @@ html:not([data-theme="express"]) [data-view-mode="table"] .mail-list-item > a {
   transition: opacity 150ms ease-out;
 }
 
-.mail-card-layout-tooltip[data-tui-popover-open="true"] {
+.mail-card-layout-tooltip[data-open] {
   opacity: 1;
 }
 
@@ -3204,7 +3196,7 @@ html:not([data-theme="express"]) [data-view-mode="table"] .mail-list-item > a {
   overflow: hidden;
 }
 
-.mail-card-layout-tooltip [data-tui-popover-arrow] {
+.mail-card-layout-tooltip > [data-tooltip-arrow] {
   position: absolute;
   width: 0.625rem;
   height: 0.625rem;
@@ -5020,7 +5012,7 @@ html[data-mail-calendar-over] .mail-calendar-grip {
   overflow: hidden;
 }
 
-[data-tui-dialog-panel]:has(> .compose-window) {
+[data-slot="dialog-panel"]:has(> .compose-window) {
   padding: 0 !important;
   gap: 0 !important;
   display: flex !important;
@@ -5721,50 +5713,13 @@ body:has(> #app-shell) {
     height: 2.75rem;
   }
 
-  /* templUI menus marked mobile-sheet open as a sheet along the bottom edge. The sheet keeps
-     its place for the whole time it is shown, so it can slide down while the popover
-     script waits to hide it, and the page behind dims with it. */
-  .mobile-sheet:popover-open {
-    top: auto !important;
-    bottom: 0 !important;
-    left: 0 !important;
-    width: 100%;
-    max-width: none;
-    max-height: 75dvh;
-    padding: 0.5rem 0.5rem calc(0.5rem + env(safe-area-inset-bottom));
-    border-bottom: 0;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    opacity: 1;
-    transform: translateY(100%);
-    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0);
-    transition: transform 0.15s ease-in, box-shadow 0.15s ease-in;
-  }
-
-  /* A menu sized to its items still spans the screen as a sheet. */
-  .mobile-sheet[data-tui-selectbox-fit-items="true"]:popover-open {
-    width: 100% !important;
-  }
-
-  .mobile-sheet[data-tui-popover-open="true"]:popover-open {
-    transform: none;
-    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.35);
-    transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.24s ease-out;
-  }
-
-  @starting-style {
-    .mobile-sheet[data-tui-popover-open="true"]:popover-open {
-      transform: translateY(100%);
-      box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0);
-    }
-  }
-
   .mobile-sheet [data-slot="dropdown-menu-item"],
   .mobile-sheet .select-item {
     min-height: 2.75rem;
     white-space: nowrap;
   }
 
-  .mobile-sheet :is([data-tui-popover-arrow], [data-popover-arrow]) {
+  .mobile-sheet [data-popover-arrow] {
     display: none;
   }
 
@@ -5786,11 +5741,6 @@ body:has(> #app-shell) {
     opacity: 1 !important;
     transform: none !important;
     overflow: visible !important;
-  }
-
-  .mobile-sheet.select-content:popover-open {
-    width: 100% !important;
-    min-width: 0 !important;
   }
 }
 
@@ -5962,7 +5912,6 @@ body:has(> #app-shell) {
     height: min(34rem, 85dvh);
   }
 
-  .mobile-sheet.mail-filters-sheet:popover-open,
   [data-phone-sheet-body] > .mobile-sheet.mail-filters-sheet {
     max-height: 90dvh;
     padding: 0 0 env(safe-area-inset-bottom);
@@ -6050,14 +5999,14 @@ body:has(> #app-shell) {
 
   #mail-list[data-mail-selecting] .mail-list-toolbar [data-mail-selection-action],
   #mail-list[data-mail-selecting] .contacts-list-toolbar [data-contact-selection-action],
-  #mail-list[data-mail-selecting] :is(.mail-list-toolbar, .contacts-list-toolbar) [data-tui-dropdown-trigger] > button {
+  #mail-list[data-mail-selecting] :is(.mail-list-toolbar, .contacts-list-toolbar) button[data-slot="dropdown-menu-trigger"] {
     width: 2.75rem;
     height: 2.75rem;
   }
 
   #mail-list[data-mail-selecting] .mail-list-toolbar [data-mail-selection-action] svg,
   #mail-list[data-mail-selecting] .contacts-list-toolbar [data-contact-selection-action] svg,
-  #mail-list[data-mail-selecting] :is(.mail-list-toolbar, .contacts-list-toolbar) [data-tui-dropdown-trigger] > button svg {
+  #mail-list[data-mail-selecting] :is(.mail-list-toolbar, .contacts-list-toolbar) button[data-slot="dropdown-menu-trigger"] svg {
     width: 1.25rem;
     height: 1.25rem;
   }
@@ -6959,12 +6908,14 @@ body:has(> #app-shell) {
     transition: translate 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  .mobile-fullscreen-dialog[data-tui-dialog-open="true"] {
+  /* A v2 dialog is data-open from its first frame: it slides up once
+     data-starting-style, that first frame, is gone. */
+  .mobile-fullscreen-dialog[data-open]:not([data-starting-style]) {
     translate: 0 0;
   }
 
-  .mobile-fullscreen-dialog > [data-tui-dialog-panel],
-  .mobile-fullscreen-dialog > [data-tui-dialog-panel] > form {
+  .mobile-fullscreen-dialog > [data-slot="dialog-panel"],
+  .mobile-fullscreen-dialog > [data-slot="dialog-panel"] > form {
     height: 100%;
     max-height: none;
   }
@@ -7162,12 +7113,12 @@ body:has(> #app-shell) {
 }
 
 @media (max-width: 1023.98px) {
-  .compose-dialog-content > [data-tui-dialog-panel] {
+  .compose-dialog-content > [data-slot="dialog-panel"] {
     padding: 0;
     gap: 0;
   }
 
-  .compose-dialog-content > [data-tui-dialog-panel] > :first-child,
+  .compose-dialog-content > [data-slot="dialog-panel"] > :first-child,
   .compose-dialog-content .compose-dialog-corner {
     display: none;
   }
@@ -7829,16 +7780,18 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     transition: translate 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  .mobile-page-dialog[data-tui-dialog-open="true"] {
+  /* A v2 dialog is data-open from its first frame: it slides up once
+     data-starting-style, that first frame, is gone. */
+  .mobile-page-dialog[data-open]:not([data-starting-style]) {
     translate: 0 0;
   }
 
-  .mobile-page-dialog > [data-tui-dialog-panel] {
+  .mobile-page-dialog > [data-slot="dialog-panel"] {
     gap: 0.75rem;
     padding: 0 1rem calc(0.75rem + env(safe-area-inset-bottom));
   }
 
-  .mobile-page-dialog > [data-tui-dialog-panel] > :first-child {
+  .mobile-page-dialog > [data-slot="dialog-panel"] > :first-child {
     position: sticky;
     top: 0;
     z-index: 30;
@@ -7850,11 +7803,11 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     text-align: left;
   }
 
-  .mobile-page-dialog > [data-tui-dialog-panel] > :first-child p {
+  .mobile-page-dialog > [data-slot="dialog-panel"] > :first-child p {
     display: none;
   }
 
-  .mobile-page-dialog [data-tui-dialog-close] {
+  .mobile-page-dialog [data-slot="dialog-close"] {
     position: fixed;
     z-index: 31;
     top: calc(0.375rem + env(safe-area-inset-top));
@@ -7866,7 +7819,7 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     justify-content: center;
   }
 
-  .mobile-page-dialog [data-tui-dialog-close] svg {
+  .mobile-page-dialog [data-slot="dialog-close"] svg {
     width: 1.25rem;
     height: 1.25rem;
   }
@@ -7878,7 +7831,7 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
    while mail is the open section. */
 
 @media (max-width: 1023.98px) {
-  .account-wizard-dialog > [data-tui-dialog-panel] {
+  .account-wizard-dialog > [data-slot="dialog-panel"] {
     height: 100% !important;
     max-height: none !important;
   }
@@ -8195,14 +8148,14 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
    and the footer, and each part keeps the page's 1rem side margin. */
 
 @media (max-width: 1023.98px) {
-  .signatures-dialog > [data-tui-dialog-panel] {
+  .signatures-dialog > [data-slot="dialog-panel"] {
     height: 100%;
     max-height: none;
     gap: 0;
     padding: 0 0 env(safe-area-inset-bottom);
   }
 
-  .signatures-dialog > [data-tui-dialog-panel] > :first-child {
+  .signatures-dialog > [data-slot="dialog-panel"] > :first-child {
     margin-inline: 0;
   }
 
@@ -8403,7 +8356,7 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
 
   /* Week and Work week would look like Day here; the menu lists them only
      while one of them is open. The menu may sit outside the calendar. */
-  .select-item[data-calendar-view-phone="false"]:not([data-tui-selectbox-selected="true"]) {
+  .select-item[data-calendar-view-phone="false"]:not([data-selected]) {
     display: none;
   }
 
@@ -8601,37 +8554,39 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     transition: translate 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  .calendar-dialog[data-tui-dialog-open="true"] {
+  /* A v2 dialog is data-open from its first frame: it slides up once
+     data-starting-style, that first frame, is gone. */
+  .calendar-dialog[data-open]:not([data-starting-style]) {
     translate: 0 0;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] {
+  .calendar-dialog > [data-slot="dialog-panel"] {
     height: 100%;
     max-height: none !important;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] > header {
+  .calendar-dialog > [data-slot="dialog-panel"] > header {
     padding: calc(0.75rem + env(safe-area-inset-top)) 0.5rem 0.75rem 1rem;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] > header [data-tui-dialog-close],
-  .calendar-dialog > [data-tui-dialog-panel] > header [data-calendar-delete-trigger] {
+  .calendar-dialog > [data-slot="dialog-panel"] > header [data-slot="dialog-close"],
+  .calendar-dialog > [data-slot="dialog-panel"] > header [data-calendar-delete-trigger] {
     width: 2.75rem;
     height: 2.75rem;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] > header [data-tui-dialog-close] svg,
-  .calendar-dialog > [data-tui-dialog-panel] > header [data-calendar-delete-trigger] svg {
+  .calendar-dialog > [data-slot="dialog-panel"] > header [data-slot="dialog-close"] svg,
+  .calendar-dialog > [data-slot="dialog-panel"] > header [data-calendar-delete-trigger] svg {
     width: 1.25rem;
     height: 1.25rem;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] > :is(div, form) > div,
-  .calendar-dialog > [data-tui-dialog-panel] > div {
+  .calendar-dialog > [data-slot="dialog-panel"] > :is(div, form) > div,
+  .calendar-dialog > [data-slot="dialog-panel"] > div {
     padding-inline: 1rem;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] > footer,
+  .calendar-dialog > [data-slot="dialog-panel"] > footer,
   .calendar-dialog form > footer {
     padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
   }
@@ -8656,7 +8611,12 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     width: 5.875rem;
   }
 
-  .calendar-dialog :is([data-tui-datepicker], [data-calendar-create-time] button) {
+  /* A 12-hour time ("12:45 PM") needs room for AM or PM beside the clock. */
+  .calendar-dialog [data-calendar-create-time]:has([data-time-field-clock="12h"]) {
+    width: 7.75rem;
+  }
+
+  .calendar-dialog :is([data-slot="date-picker-trigger"], [data-calendar-create-time] button) {
     overflow: hidden;
     gap: 0.375rem;
     padding-inline: 0.625rem;
@@ -9271,7 +9231,7 @@ html.dark:not([data-theme="express"]) [data-management-shell] [data-slot="tabs"]
    makes a list taller than the screen: the list scrolls under the title. On a
    phone the whole page scrolls, as the signatures dialog does. */
 
-.account-identities-dialog > [data-tui-dialog-panel] {
+.account-identities-dialog > [data-slot="dialog-panel"] {
   max-height: calc(100dvh - 2rem);
   grid-template-rows: auto minmax(0, 1fr);
 }
@@ -9286,7 +9246,7 @@ html.dark:not([data-theme="express"]) [data-management-shell] [data-slot="tabs"]
 }
 
 @media (max-width: 1023.98px) {
-  .account-identities-dialog > [data-tui-dialog-panel] {
+  .account-identities-dialog > [data-slot="dialog-panel"] {
     height: 100%;
     max-height: none;
     grid-template-rows: auto minmax(0, 1fr);

@@ -321,7 +321,6 @@
 
 [data-theme="minimal"]:not(.dark) .settings-select .select-item:hover,
 [data-theme="minimal"]:not(.dark) .settings-select .select-item:focus-visible,
-[data-theme="minimal"]:not(.dark) .settings-select .select-item[data-tui-selectbox-selected="true"],
 [data-theme="minimal"]:not(.dark) .settings-select-menu .select-item:hover,
 [data-theme="minimal"]:not(.dark) .settings-select-menu .select-item:focus-visible,
 [data-theme="minimal"]:not(.dark) .settings-select-menu .select-item[data-highlighted],

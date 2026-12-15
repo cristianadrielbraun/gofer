@@ -627,7 +627,7 @@
 
   // Gofer: container is where the drawer's portal goes, instead of <body>:
   // the phone sheet opens inside the modal dialog its menu is in, since a
-  // modal dialog makes everything outside it inert.
+  // modal dialog hides everything outside it from screen readers.
   function openDrawer(target, container) {
     const viewport = getDrawer(target);
     if (!viewport) return;

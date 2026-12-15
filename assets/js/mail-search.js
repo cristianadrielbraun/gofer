@@ -380,7 +380,7 @@
     root.querySelector("[data-mail-scope-folder-search]").value = ""
     updatePicker()
     sync()
-    window.tui.dialog.open("mail-search-folders-dialog")
+    window.templ.dialog.open("mail-search-folders-dialog")
   }
 
   document.addEventListener("change", function (event) {
@@ -412,14 +412,14 @@
       if (excluding) choose(Object.assign({}, excluding, { exclude_spam_trash: !excluding.exclude_spam_trash }))
       return
     }
-    if (event.target.closest("[data-mail-scope-cancel]")) window.tui.dialog.close("mail-search-folders-dialog")
+    if (event.target.closest("[data-mail-scope-cancel]")) window.templ.dialog.close("mail-search-folders-dialog")
     if (event.target.closest("[data-mail-scope-apply]")) {
       var root = dialog()
       var ids = Array.from(root.querySelectorAll("[data-mail-scope-folder]:checked"), function (input) { return input.value })
       if (!ids.length || ids.length > 200) return
       var selected = { kind: "folders", folder_ids: ids, include_descendants: root.querySelector("[data-mail-scope-descendants]").checked }
       if (chosen() && chosen().exclude_spam_trash) selected.exclude_spam_trash = true
-      window.tui.dialog.close("mail-search-folders-dialog")
+      window.templ.dialog.close("mail-search-folders-dialog")
       choose(selected)
     }
   })

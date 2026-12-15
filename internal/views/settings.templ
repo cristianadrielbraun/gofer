@@ -21,7 +21,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/collapsible"
 	"github.com/cristianadrielbraun/gofer/components/legacy/copybutton"
-	"github.com/cristianadrielbraun/gofer/components/legacy/dialog"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
@@ -1315,12 +1315,10 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 							<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.contacts.delete_discovered_title") }</h4>
 							<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.contacts.delete_discovered_description") }</p>
 						</div>
-						@dialog.Trigger(dialog.TriggerProps{For: "delete-discovered-contacts-dialog"}) {
-							<button type="button" class="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-destructive/30 px-3 py-2 text-xs font-semibold text-destructive hover:bg-destructive/10">
-								@icon.Trash2(icon.Props{Class: "size-3.5"})
-								{ i18n.T(ctx, "settings.contacts.delete_discovered") }
-							</button>
-						}
+						<button { dialog.TriggerFor("delete-discovered-contacts-dialog")... } class="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-destructive/30 px-3 py-2 text-xs font-semibold text-destructive hover:bg-destructive/10">
+							@icon.Trash2(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "settings.contacts.delete_discovered") }
+						</button>
 					</div>
 				</fieldset>
 				@dialog.Dialog(dialog.Props{ID: "delete-discovered-contacts-dialog"}) {
@@ -1333,11 +1331,9 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 							{ i18n.T(ctx, "settings.contacts.delete_discovered_warning") }
 						</div>
 						@dialog.Footer() {
-							@dialog.Close() {
-								<button type="button" class="inline-flex items-center justify-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg border border-border hover:bg-accent transition-colors">
-									{ i18n.T(ctx, "common.cancel") }
-								</button>
-							}
+							<button { dialog.Close(ctx)... } class="inline-flex items-center justify-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg border border-border hover:bg-accent transition-colors">
+								{ i18n.T(ctx, "common.cancel") }
+							</button>
 							<form action="/api/settings/contacts/delete-observed" method="post">
 								<button type="submit" class="inline-flex items-center justify-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-destructive text-white hover:bg-destructive/90 transition-colors">
 									@icon.Trash2(icon.Props{Class: "size-4"})
@@ -1498,12 +1494,10 @@ templ SettingsSuppressedContacts(contacts []models.Contact, totalCount int) {
 				</div>
 				<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.contacts.suppressed_description") }</p>
 			</div>
-			@dialog.Trigger(dialog.TriggerProps{For: "suppressed-contacts-dialog"}) {
-				<button type="button" class="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">
-					@icon.List(icon.Props{Class: "size-3.5"})
-					{ i18n.T(ctx, "settings.contacts.manage") }
-				</button>
-			}
+			<button { dialog.TriggerFor("suppressed-contacts-dialog")... } class="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">
+				@icon.List(icon.Props{Class: "size-3.5"})
+				{ i18n.T(ctx, "settings.contacts.manage") }
+			</button>
 		</div>
 		@dialog.Dialog(dialog.Props{ID: "suppressed-contacts-dialog"}) {
 			@dialog.Content(dialog.ContentProps{Class: "sm:max-w-2xl"}) {
@@ -2226,14 +2220,11 @@ templ SettingsAccountCard(account models.Account) {
 						</div>
 					</div>
 					@dialog.Footer() {
-						@dialog.Close() {
-							<button
-								type="button"
-								class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2 text-sm font-medium transition-colors hover:bg-accent"
-							>
-								{ i18n.T(ctx, "common.cancel") }
-							</button>
-						}
+						<button { dialog.Close(ctx)... }
+							class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2 text-sm font-medium transition-colors hover:bg-accent"
+						>
+							{ i18n.T(ctx, "common.cancel") }
+						</button>
 						<button
 							type="button"
 							class="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
@@ -2274,14 +2265,11 @@ templ SettingsAccountCard(account models.Account) {
 					</div>
 				</div>
 				@dialog.Footer() {
-					@dialog.Close() {
-						<button
-							type="button"
-							class="inline-flex items-center justify-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg border border-border hover:bg-accent transition-colors"
-						>
-							{ i18n.T(ctx, "common.cancel") }
-						</button>
-					}
+					<button { dialog.Close(ctx)... }
+						class="inline-flex items-center justify-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg border border-border hover:bg-accent transition-colors"
+					>
+						{ i18n.T(ctx, "common.cancel") }
+					</button>
 					<button
 						type="button"
 						data-account-delete-submit
@@ -2524,11 +2512,9 @@ templ SettingsAccountConnectionTestDialog(account models.Account) {
 				</div>
 			</div>
 			@dialog.Footer() {
-				@dialog.Close() {
-					<button type="button" class="inline-flex items-center justify-center rounded-lg border border-border px-4 py-2 text-sm font-medium transition-colors hover:bg-accent">
-						{ i18n.T(ctx, "common.close") }
-					</button>
-				}
+				<button { dialog.Close(ctx)... } class="inline-flex items-center justify-center rounded-lg border border-border px-4 py-2 text-sm font-medium transition-colors hover:bg-accent">
+					{ i18n.T(ctx, "common.close") }
+				</button>
 				<button
 					type="button"
 					class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2 text-sm font-medium transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
@@ -2606,26 +2592,24 @@ templ SettingsAccountActionsMenu(account models.Account) {
 					{ i18n.T(ctx, "settings.account.actions") }
 				}
 				if !accountHasNoMail(account) {
-					@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("test-account-%s", account.ID)}) {
-						{{ testDialogID := fmt.Sprintf("test-account-%s", account.ID) }}
-						@dropdownmenu.Item(dropdownmenu.ItemProps{
-							ID:    fmt.Sprintf("test-btn-%s", account.ID),
-							Class: "justify-start gap-2",
-							Attributes: templ.Attributes{
-								"type":                         "button",
-								"data-account-id":              account.ID,
-								"data-account-primary-action":  "test",
-								"data-account-test-dialog-open": "",
-								"data-account-test-dialog":      testDialogID,
-								"hx-post":                      fmt.Sprintf("/api/accounts/%s/test", account.ID),
-								"hx-swap":                      "none",
-								"data-on-htmx-before-request":         onAction("handleAccountTestStart", actionEvent),
-								"data-on-htmx-after-request":          onAction("handleAccountTestResult", actionEvent),
-							},
-						}) {
-							@icon.Wifi(icon.Props{Class: "size-3.5"})
-							{ i18n.T(ctx, "settings.account.test") }
-						}
+					{{ testDialogID := fmt.Sprintf("test-account-%s", account.ID) }}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{
+						ID:    fmt.Sprintf("test-btn-%s", account.ID),
+						Class: "justify-start gap-2",
+						Attributes: utils.MergeAttributes(dialogMenuItemTrigger(fmt.Sprintf("test-account-%s", account.ID)), templ.Attributes{
+							"type":                         "button",
+							"data-account-id":              account.ID,
+							"data-account-primary-action":  "test",
+							"data-account-test-dialog-open": "",
+							"data-account-test-dialog":      testDialogID,
+							"hx-post":                      fmt.Sprintf("/api/accounts/%s/test", account.ID),
+							"hx-swap":                      "none",
+							"data-on-htmx-before-request":         onAction("handleAccountTestStart", actionEvent),
+							"data-on-htmx-after-request":          onAction("handleAccountTestResult", actionEvent),
+						}),
+					}) {
+						@icon.Wifi(icon.Props{Class: "size-3.5"})
+						{ i18n.T(ctx, "settings.account.test") }
 					}
 					@dropdownmenu.Item(dropdownmenu.ItemProps{
 						Class: "justify-start gap-2",
@@ -2689,18 +2673,16 @@ templ SettingsAccountActionsMenu(account models.Account) {
 				if account.Provider == "gmail" {
 					@GmailReauthForm(account)
 					if account.EmailSyncEnabled {
-						@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("repair-account-%s", account.ID)}) {
-							@dropdownmenu.Item(dropdownmenu.ItemProps{
-								Class: "justify-start gap-2",
-								Attributes: templ.Attributes{
-									"type":                          "button",
-									"data-account-secondary-action": "repair",
-									"data-mail-account-sync-button": account.ID,
-								},
-							}) {
-								@icon.Wrench(icon.Props{Class: "size-3.5"})
-								{ i18n.T(ctx, "settings.account.repair") }
-							}
+						@dropdownmenu.Item(dropdownmenu.ItemProps{
+							Class: "justify-start gap-2",
+							Attributes: utils.MergeAttributes(dialogMenuItemTrigger(fmt.Sprintf("repair-account-%s", account.ID)), templ.Attributes{
+								"type":                          "button",
+								"data-account-secondary-action": "repair",
+								"data-mail-account-sync-button": account.ID,
+							}),
+						}) {
+							@icon.Wrench(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "settings.account.repair") }
 						}
 					}
 				} else if account.Provider == "outlook" {
@@ -2710,17 +2692,15 @@ templ SettingsAccountActionsMenu(account models.Account) {
 				@SettingsAccountMoveItem("up")
 				@SettingsAccountMoveItem("down")
 				@dropdownmenu.Separator()
-				@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-account-%s", account.ID)}) {
-					@dropdownmenu.Item(dropdownmenu.ItemProps{
-						Class: "justify-start gap-2 text-destructive hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive",
-						Attributes: templ.Attributes{
-							"type":                          "button",
-							"data-account-secondary-action": "delete",
-						},
-					}) {
-						@icon.Trash2(icon.Props{Class: "size-3.5"})
-						{ i18n.T(ctx, "settings.account.delete") }
-					}
+				@dropdownmenu.Item(dropdownmenu.ItemProps{
+					Class: "justify-start gap-2 text-destructive hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive",
+					Attributes: utils.MergeAttributes(dialogMenuItemTrigger(fmt.Sprintf("delete-account-%s", account.ID)), templ.Attributes{
+						"type":                          "button",
+						"data-account-secondary-action": "delete",
+					}),
+				}) {
+					@icon.Trash2(icon.Props{Class: "size-3.5"})
+					{ i18n.T(ctx, "settings.account.delete") }
 				}
 			}
 		}
@@ -2968,10 +2948,8 @@ templ ThemeColorsDialog() {
 					@icon.RotateCcw(icon.Props{Class: "size-4"})
 					{ i18n.T(ctx, "settings.theme.reset_all") }
 				}
-				@dialog.Close() {
-					@button.Button(button.Props{Variant: button.VariantOutline}) {
-						{ i18n.T(ctx, "common.cancel") }
-					}
+				@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+					{ i18n.T(ctx, "common.cancel") }
 				}
 				@button.Button(button.Props{Attributes: templ.Attributes{"data-theme-colors-save": ""}}) {
 					{ i18n.T(ctx, "settings.theme.save_colors") }
@@ -3134,7 +3112,7 @@ templ CustomThemeCard(theme themebuilder.Saved, selected bool, full bool) {
 // the preview frame; the page itself changes only when the theme is saved.
 templ CustomThemeDialog() {
 	@dialog.Dialog(dialog.Props{ID: "custom-theme-dialog"}) {
-		@dialog.Content(dialog.ContentProps{Class: "custom-theme-dialog sm:max-w-[min(96vw,88rem)] max-h-[calc(100dvh-2rem)] [&>[data-tui-dialog-panel]]:flex [&>[data-tui-dialog-panel]]:max-h-[calc(100dvh-2rem)] [&>[data-tui-dialog-panel]]:flex-col"}) {
+		@dialog.Content(dialog.ContentProps{Class: "custom-theme-dialog sm:max-w-[min(96vw,88rem)] max-h-[calc(100dvh-2rem)] [&>[data-slot=dialog-panel]]:flex [&>[data-slot=dialog-panel]]:max-h-[calc(100dvh-2rem)] [&>[data-slot=dialog-panel]]:flex-col"}) {
 			@dialog.Header() {
 				@dialog.Title() { { i18n.T(ctx, "settings.theme.builder") } }
 				@dialog.Description() { { i18n.T(ctx, "settings.theme.builder_description") } }
@@ -3191,10 +3169,8 @@ templ CustomThemeDialog() {
 				</div>
 			</div>
 			@dialog.Footer() {
-				@dialog.Close() {
-					@button.Button(button.Props{Variant: button.VariantOutline}) {
-						{ i18n.T(ctx, "common.cancel") }
-					}
+				@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+					{ i18n.T(ctx, "common.cancel") }
 				}
 				@button.Button(button.Props{Attributes: templ.Attributes{"data-custom-theme-save": ""}}) {
 					{ i18n.T(ctx, "settings.theme.save") }
@@ -3616,10 +3592,8 @@ templ CustomThemeDeleteDialog() {
 				@dialog.Description() { { i18n.T(ctx, "settings.theme.delete_description") } }
 			}
 			@dialog.Footer() {
-				@dialog.Close() {
-					@button.Button(button.Props{Variant: button.VariantOutline}) {
-						{ i18n.T(ctx, "common.cancel") }
-					}
+				@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+					{ i18n.T(ctx, "common.cancel") }
 				}
 				@button.Button(button.Props{Variant: button.VariantDestructive, Attributes: templ.Attributes{"data-custom-theme-delete-confirm": ""}}) {
 					@icon.Trash2(icon.Props{Class: "size-4"})
@@ -3640,10 +3614,8 @@ templ ThemeColorsDiscardDialog() {
 				}
 			}
 			@dialog.Footer() {
-				@dialog.Close() {
-					@button.Button(button.Props{Variant: button.VariantOutline}) {
-						{ i18n.T(ctx, "common.cancel") }
-					}
+				@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+					{ i18n.T(ctx, "common.cancel") }
 				}
 				@button.Button(button.Props{Variant: button.VariantDestructive, Attributes: templ.Attributes{"data-theme-colors-discard-confirm": ""}}) {
 					@icon.Trash2(icon.Props{Class: "size-4"})
@@ -3667,12 +3639,10 @@ templ AccountSignaturesSettings(accounts []models.AccountSignatureData) {
 					</span>
 				</div>
 			</div>
-			@dialog.Trigger(dialog.TriggerProps{For: "compose-signatures-dialog"}) {
-				<button type="button" class="btn-skeuo inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold">
-					@icon.Signature(icon.Props{Class: "size-4"})
-					{ i18n.T(ctx, "settings.signatures.manage") }
-				</button>
-			}
+			<button { dialog.TriggerFor("compose-signatures-dialog")... } class="btn-skeuo inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold">
+				@icon.Signature(icon.Props{Class: "size-4"})
+				{ i18n.T(ctx, "settings.signatures.manage") }
+			</button>
 		</div>
 	</div>
 	<div id="compose-signatures-dialog-container">
@@ -3757,10 +3727,8 @@ templ SignatureManagerTabs(accounts []models.AccountSignatureData, selectedAccou
 			}
 			@dataDialogFooter() {
 				<span class="mr-auto min-w-0 self-center truncate text-xs text-muted-foreground" aria-live="polite" data-signatures-status>{ i18n.T(ctx, "settings.signatures.autosave") }</span>
-				@dialog.Close() {
-					@button.Button(button.Props{Variant: button.VariantOutline}) {
-						{ i18n.T(ctx, "common.close") }
-					}
+				@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+					{ i18n.T(ctx, "common.close") }
 				}
 			}
 		}
@@ -4136,9 +4104,6 @@ templ OutlookAccountDialog() {
 
 templ AddAccountDialog() {
 	@dialog.Dialog(dialog.Props{ID: "add-account-dialog"}) {
-		@dialog.Trigger() {
-			<span></span>
-		}
 		@dialog.Content(dialog.ContentProps{Class: "account-wizard-dialog mobile-page-dialog sm:max-w-4xl"}) {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -4176,7 +4141,7 @@ templ AddAccountDialog() {
 				.account-wizard-viewport { min-height:0; height:100%; overflow:hidden; }
 				.account-wizard-viewport > .flex { height:100%; align-items:stretch; }
 				.account-wizard-viewport [data-wizard-step] { min-height:0; height:100%; }
-				.account-wizard-dialog [data-tui-dialog-panel] { height:fit-content; max-height:calc(100dvh - 2rem); grid-template-rows:auto minmax(0,1fr) auto; }
+				.account-wizard-dialog [data-slot="dialog-panel"] { height:fit-content; max-height:calc(100dvh - 2rem); grid-template-rows:auto minmax(0,1fr) auto; }
 				.account-wizard-shell { min-height:0; height:auto; grid-template-rows:auto minmax(0,1fr); }
 				@media (min-width: 768px) { .account-wizard-shell { grid-template-rows:minmax(0,1fr); } }
 				.account-wizard-shell > aside { min-height:0; height:auto; overflow-y:auto; }
@@ -6055,7 +6020,7 @@ func contactSyncHasDefaultBook(books []models.ContactAddressBook) bool {
 }
 
 templ CardDAVBaseURLRequiredTooltip(hidden bool) {
-	<span data-carddav-disabled-action class={ "inline-flex", templ.KV("!hidden", hidden) }>
+	<span data-carddav-disabled-action class={ "inline-flex", templ.KV("hidden!", hidden) }>
 		@tooltip.Tooltip() {
 			<span class="inline-flex" { tooltip.Trigger(ctx)... }>
 				<span class="inline-flex cursor-not-allowed" title={ i18n.T(ctx, "settings.contact_sync.base_url_first") }>
@@ -6090,7 +6055,7 @@ templ CardDAVAutodiscoverButton(accountID string, fieldsID string, statusID stri
 templ CardDAVDiscoverAddressBooksButton(accountID string, fieldsID string, statusID string, baseURL string) {
 	{{ disabled := strings.TrimSpace(baseURL) == "" }}
 	<span data-carddav-base-url-action data-fields-id={ fieldsID } class="contents">
-		<button type="button" data-carddav-enabled-action data-carddav-discover data-account-id={ accountID } data-fields-id={ fieldsID } data-status-id={ statusID } class={ "inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-semibold text-foreground hover:bg-accent", templ.KV("!hidden", disabled) }>
+		<button type="button" data-carddav-enabled-action data-carddav-discover data-account-id={ accountID } data-fields-id={ fieldsID } data-status-id={ statusID } class={ "inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-semibold text-foreground hover:bg-accent", templ.KV("hidden!", disabled) }>
 			@icon.Search(icon.Props{Class: "size-3.5"})
 			{ i18n.T(ctx, "settings.contact_sync.discover_books") }
 		</button>
@@ -6106,7 +6071,7 @@ templ CardDAVDiscoverAddressBooksButton(accountID string, fieldsID string, statu
 templ CardDAVManualAddressBookButton(fieldsID string, baseURL string) {
 	{{ disabled := strings.TrimSpace(baseURL) == "" }}
 	<span data-carddav-base-url-action data-fields-id={ fieldsID } class="contents">
-		<button type="button" data-carddav-enabled-action data-carddav-manual data-fields-id={ fieldsID } class={ "inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-semibold text-foreground hover:bg-accent", templ.KV("!hidden", disabled) }>
+		<button type="button" data-carddav-enabled-action data-carddav-manual data-fields-id={ fieldsID } class={ "inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-semibold text-foreground hover:bg-accent", templ.KV("hidden!", disabled) }>
 			@icon.Pencil(icon.Props{Class: "size-3.5"})
 			{ i18n.T(ctx, "settings.contact_sync.manual_url") }
 		</button>
@@ -7232,10 +7197,8 @@ templ mailOperationUndoDialog() {
 				<p class="text-sm leading-relaxed text-muted-foreground" data-mail-operation-undo-text></p>
 			}
 			@dataDialogFooter() {
-				@dialog.Close() {
-					@button.Button(button.Props{Variant: button.VariantOutline, Attributes: templ.Attributes{"type": "button"}}) {
-						{ i18n.T(ctx, "common.cancel") }
-					}
+				@button.Button(button.Props{Variant: button.VariantOutline, Attributes: utils.MergeAttributes(dialog.Close(ctx), templ.Attributes{"type": "button"})}) {
+					{ i18n.T(ctx, "common.cancel") }
 				}
 				@button.Button(button.Props{Attributes: templ.Attributes{"type": "button", "data-mail-operation-undo-confirm": ""}}) {
 					{ i18n.T(ctx, "settings.operations.undo") }

@@ -128,11 +128,11 @@
     shown = { popup, positioner, placeholder, trigger, focusedBefore };
     sheet.setAttribute("aria-label", labelOf(trigger));
     setTriggerOpen(trigger, true);
-    // Inside a modal dialog, which makes everything outside it inert, the
-    // sheet opens in the dialog. It shows in the top layer, over the dialog
-    // and over popovers opened before it.
-    const dialog = positioner.closest("dialog[open]");
-    window.templ.drawer.open(SHEET, dialog?.matches(":modal") ? dialog : undefined);
+    // Inside a modal dialog, which hides everything outside it from screen
+    // readers, the sheet opens in the dialog. It shows in the top layer,
+    // over the dialog and over popovers opened before it.
+    const dialog = positioner.closest('[data-slot="dialog-content"][data-open]');
+    window.templ.drawer.open(SHEET, dialog && dialog.getAttribute("data-templ-modal") !== "false" ? dialog : undefined);
     // After the open, which reads the attribute for focus leaving the sheet.
     ignoreThisPress(sheet);
     const portal = portalOf(sheet);
@@ -249,7 +249,8 @@
     watch();
     if (shown && !shown.placeholder.isConnected) close();
   }).observe(document.documentElement, { childList: true, subtree: true });
-  document.addEventListener("close", (e) => {
+  // A closed dialog stays in the page, hidden.
+  document.addEventListener("dialog-close", (e) => {
     if (sheetPortal && e.target.contains?.(sheetPortal)) dialogGone();
   }, true);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch);

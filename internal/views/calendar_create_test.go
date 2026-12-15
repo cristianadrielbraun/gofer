@@ -31,10 +31,10 @@ func TestCalendarCreateUsesTemplUIControls(t *testing.T) {
 		`data-templ-value="holidays" aria-selected="false" data-disabled aria-disabled="true"`,
 		`data-calendar-source-authorized="false"`, `Read-only`, `Outlook`, `Google`,
 		`data-calendar-rich-editor`, `contenteditable="true"`, `name="description_html"`, `data-calendar-description-toolbar`, `data-slot="label"`, `data-calendar-create-submit`,
-		`name="start_date" value="2026-10-02" data-tui-datepicker-hidden-input`,
-		`name="end_date" value="2026-10-02" data-tui-datepicker-hidden-input`,
-		`name="start_time" value="09:00" data-tui-timepicker-hidden-input`,
-		`name="end_time" value="10:00" data-tui-timepicker-hidden-input`,
+		`name="start_date" value="2026-10-02" data-templ-calendar-input`,
+		`name="end_date" value="2026-10-02" data-templ-calendar-input`,
+		`name="start_time" value="09:00" style=`, `data-time-field-input="calendar-create-start-time-times"`, `id="calendar-create-start-time"`,
+		`name="end_time" value="10:00" style=`, `data-time-field-input="calendar-create-end-time-times"`, `id="calendar-create-end-time"`,
 		`data-calendar-create-timezone-select`, `placeholder="Search time zones…"`,
 		`data-calendar-repeat`, `name="repeat_frequency" value="none"`,
 		`data-calendar-repeat-row data-repeating="false"`,
@@ -42,7 +42,7 @@ func TestCalendarCreateUsesTemplUIControls(t *testing.T) {
 		`data-calendar-repeat-options hidden disabled`, `data-calendar-repeat-until hidden disabled`, `data-calendar-repeat-count hidden disabled`,
 		`id="calendar-create-repeat-interval" data-slot="input" type="number" name="repeat_interval"`,
 		`id="calendar-create-repeat-count" data-slot="input" type="number" name="repeat_count"`,
-		`name="repeat_until" value="" data-tui-datepicker-hidden-input`,
+		`name="repeat_until" value="" data-templ-calendar-input`,
 		`name="repeat_end" value="never"`,
 		`data-calendar-repeat-summary role="status" aria-live="polite"`,
 		`Does not repeat`, `Daily`, `Weekly`, `Monthly`, `Yearly`, `Never ends`, `Ends on a date`, `Ends after`,
@@ -164,12 +164,12 @@ func TestCalendarEditReusesFormWithServerPrefill(t *testing.T) {
 				`name="request_id" value="` + data.RequestID + `"`,
 				`data-calendar-create-error role="alert" aria-atomic="true" tabindex="-1"`,
 				`value="` + html.EscapeString(data.Summary) + `"`, `value="` + html.EscapeString(data.Location) + `"`, html.EscapeString(data.Description),
-				`name="start_date" value="2026-10-24" data-tui-datepicker-hidden-input`,
-				`name="end_date" value="` + test.endDate + `" data-tui-datepicker-hidden-input`,
-				`name="start_time" value="09:15" data-tui-timepicker-hidden-input`, `name="end_time" value="10:30" data-tui-timepicker-hidden-input`,
+				`name="start_date" value="2026-10-24" data-templ-calendar-input`,
+				`name="end_date" value="` + test.endDate + `" data-templ-calendar-input`,
+				`name="start_time" value="09:15" style=`, `name="end_time" value="10:30" style=`,
 				`name="timezone" value="Europe/Prague"`, `data-calendar-rich-editor`, `name="description_html"`,
 				`name="repeat_frequency" value="none"`, `data-calendar-repeat-options hidden disabled`,
-				`name="repeat_until" value="" data-tui-datepicker-hidden-input`, `name="repeat_count"`,
+				`name="repeat_until" value="" data-templ-calendar-input`, `name="repeat_count"`,
 			} {
 				if !strings.Contains(markup, want) {
 					t.Errorf("edit form missing %q", want)
@@ -215,10 +215,15 @@ func TestCalendarCreatePickerAssetsLoadOnDirectEntry(t *testing.T) {
 	if err := SettingsComponentScripts().Render(t.Context(), &settings); err != nil {
 		t.Fatal(err)
 	}
+	// The date picker's scripts (components/calendar and datepicker) come
+	// with the component bundle; templUI's old ones are gone.
+	if !strings.Contains(page.String(), "/assets/js/shadcn-templ-") {
+		t.Error("Missing the component bundle with the date picker")
+	}
 	for _, html := range []string{page.String(), settings.String()} {
-		for _, asset := range []string{"datepicker.min.js", "timepicker.min.js", "calendar.min.js", "selectbox.min.js"} {
-			if !strings.Contains(html, asset) {
-				t.Errorf("Missing picker runtime asset %s", asset)
+		for _, asset := range []string{"datepicker.min.js", "calendar.min.js", "selectbox.min.js"} {
+			if strings.Contains(html, asset) {
+				t.Errorf("Still loads templUI's %s", asset)
 			}
 		}
 	}

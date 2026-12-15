@@ -330,11 +330,24 @@
     // Gofer: a list the page fills from a search on the server shows what
     // it was given.
     const filtering = !popupFor(content).hasAttribute("data-templ-no-filter");
+    const creator = creatorOf(content);
     itemsOf(content).forEach((item) => {
+      if (item === creator) return;
       const match = !filtering || q === "" || labelOf(item).toLowerCase().includes(q);
       item.hidden = !match;
       if (match) visible += 1;
     });
+    // Gofer: Create shows while the typed text is no item's label.
+    if (creator) {
+      creator.hidden = q === "" || !!itemWithLabel(content, q);
+      if (!creator.hidden) {
+        const text = query.trim();
+        creator.setAttribute("data-templ-value", text);
+        const span = creator.querySelector(".select-item-text");
+        if (span) span.textContent = (creator.getAttribute("data-templ-create") || "{value}").split("{value}").join(text);
+        visible += 1;
+      }
+    }
     popupFor(content).querySelectorAll('[data-slot="combobox-group"]').forEach((group) => {
       group.hidden = !group.querySelector(ITEM + ":not([hidden])");
     });
@@ -350,6 +363,55 @@
     if (q !== "" && content.hasAttribute("data-templ-auto-highlight")) {
       setHighlight(content, itemsOf(content).find((i) => !i.hidden) || null);
     }
+  }
+
+  // ----- Gofer: Create ------------------------------------------------------
+
+  // A multiple choice's Create item, which takes a value the list doesn't
+  // have.
+  function creatorOf(content) {
+    if (!isMultiple(content)) return null;
+    return popupFor(content)?.querySelector("[data-templ-create]") || null;
+  }
+
+  // The item, not Create, whose label is text, case ignored.
+  function itemWithLabel(content, text) {
+    const lower = text.trim().toLowerCase();
+    return itemsOf(content).find((i) => !i.hasAttribute("data-templ-create") && labelOf(i).toLowerCase() === lower) || null;
+  }
+
+  // Makes the item Create stands for, from the item template that follows
+  // Create, before Create, for the typed text.
+  function createItem(content, creator) {
+    const template = creator.nextElementSibling;
+    if (!template?.matches("template")) return null;
+    const text = creator.getAttribute("data-templ-value") || "";
+    const item = template.content.firstElementChild.cloneNode(true);
+    item.setAttribute("data-templ-value", text);
+    item.id = idOf(content) + "-option-" + text.trim().split(/\s+/).join("-");
+    const span = item.querySelector(".select-item-text");
+    if (span) span.textContent = text;
+    creator.before(item);
+    return item;
+  }
+
+  // The typed text becomes a value: the item with that label when there is
+  // one, a new item otherwise. keepFocus false leaves the focus where it
+  // went, for text added as the list closes. Whether there was text to add.
+  function commitTyped(content, keepFocus) {
+    const creator = creatorOf(content);
+    const input = inputFor(content);
+    const text = input?.value.trim() || "";
+    if (!creator || !text) return false;
+    const item = itemWithLabel(content, text);
+    if (item?.hasAttribute("data-selected")) {
+      setInputValue(input, "");
+      applyFilter(content, "");
+      return true;
+    }
+    creator.setAttribute("data-templ-value", text);
+    selectItem(content, item || creator, keepFocus);
+    return true;
   }
 
   // ----- highlight ----------------------------------------------------------
@@ -454,6 +516,9 @@
 
   function close(content) {
     if (content.hidden) return;
+    // Gofer: text left in a field with Create is added, so sending the form
+    // keeps it.
+    commitTyped(content, false);
     content._templDismiss?.();
     content._templDismiss = null;
     content._templFocus?.close();
@@ -641,7 +706,7 @@
     dispatchNativeChange(content);
   }
 
-  function selectItem(content, item) {
+  function selectItem(content, item, keepFocus = true) {
     const input = inputFor(content);
     if (isMultiple(content)) {
     const values = selectedValues(content);
@@ -651,11 +716,13 @@
       : [...values, value];
     const request = requestValueChange(content, nextValues);
     if (!request.accepted || request.controlled) return;
-      setItemSelected(item, !item.hasAttribute("data-selected"));
+      // Gofer: Create's item is made once the value is taken.
+      if (item.hasAttribute("data-templ-create")) item = createItem(content, item);
+      if (item) setItemSelected(item, !item.hasAttribute("data-selected"));
       afterSelectionChange(content, nextValues);
       if (input) {
         setInputValue(input, "");
-        input.focus();
+        if (keepFocus) input.focus();
       }
       applyFilter(content, "");
       return;
@@ -907,7 +974,19 @@
       if (highlighted) {
         e.preventDefault();
         selectItem(content, highlighted);
+        return;
       }
+      // Gofer: with Create, Enter adds the typed text. Enter in a
+      // combobox never sends its form: text that matches nothing (a time
+      // field's "abc") would otherwise save an event or a rule.
+      e.preventDefault();
+      commitTyped(content, true);
+      return;
+    }
+    // Gofer: with Create, a comma ends a value too.
+    if (e.key === "," && creatorOf(content)) {
+      e.preventDefault();
+      commitTyped(content, true);
       return;
     }
     if (e.key === "Backspace" && isMultiple(content) && e.target.value === "") {

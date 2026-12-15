@@ -36,8 +36,10 @@ function slice(from, to) {
 // dialog's other requests are left alone.
 {
   let handler
+  // v2's dialog script says whether a dialog is open.
   const context = vm.createContext({
     document: { body: { addEventListener(type, fn) { if (type === 'htmx:beforeRequest') handler = fn } } },
+    window: { templ: { dialog: { isOpen: dialog => dialog.open } } },
   })
   vm.runInContext(slice('function sharedMailboxesPanelShown(', "document.body.addEventListener('htmx:beforeRequest', function(event) {\n  if (!event.target || event.target.id !== 'account-form')"), context)
   assert(handler, 'no request listener')
@@ -47,7 +49,7 @@ function slice(from, to) {
     return prevented
   }
   const dialog = { open: true }
-  const panel = { hasAttribute: name => name === 'data-shared-mailboxes-panel', closest: () => dialog }
+  const panel = { hasAttribute: name => name === 'data-shared-mailboxes-panel', closest: s => (s === '[data-slot="dialog-content"]' ? dialog : null) }
   assert.equal(request(panel), false, 'asked while open')
   dialog.open = false
   assert.equal(request(panel), true, 'kept asking once closed')

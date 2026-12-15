@@ -521,16 +521,16 @@
     style = null;
   }
 
+  // root is the dialog; it fires dialog-close once it has closed.
   function watchClose(root) {
-    var content = root.querySelector('[data-tui-dialog-content]');
-    if (!content || content.dataset.themeColorsWatch) return;
-    content.dataset.themeColorsWatch = 'true';
-    content.addEventListener('close', finish);
+    if (!root || root.dataset.themeColorsWatch) return;
+    root.dataset.themeColorsWatch = 'true';
+    root.addEventListener('dialog-close', finish);
   }
 
   function open(name) {
     var root = editorRoot();
-    if (!root || typeof GoferSettings === 'undefined' || !window.tui || !window.tui.dialog) return;
+    if (!root || typeof GoferSettings === 'undefined' || !window.templ || !window.templ.dialog) return;
     var html = document.documentElement;
     style = name;
     editing = savedOverrides(name);
@@ -546,7 +546,7 @@
     if (title) title.textContent = goferT("js.settings.theme.edit_title." + (name === 'custom' || name === 'minimal' ? name : 'classic'));
     watchClose(root);
     render();
-    window.tui.dialog.open(EDITOR_ID);
+    window.templ.dialog.open(EDITOR_ID);
   }
 
   function showDiscard(name, changed) {
@@ -562,7 +562,7 @@
     if (name === 'custom') saveCustomColors(value);
     else GoferSettings.set(settingKey(name), value);
     showDiscard(name, !!value);
-    window.tui.dialog.close(EDITOR_ID);
+    window.templ.dialog.close(EDITOR_ID);
   }
 
   function setColor(name, value) {
@@ -603,11 +603,11 @@
       return;
     }
     var discard = e.target.closest('[data-theme-colors-discard]');
-    if (discard && window.tui && window.tui.dialog) {
+    if (discard && window.templ && window.templ.dialog) {
       discardStyle = discard.getAttribute('data-theme-colors-discard');
       var text = document.querySelector('[data-theme-colors-discard-text]');
       if (text) text.textContent = goferT("js.settings.theme.discard_text." + (discardStyle === 'custom' || discardStyle === 'minimal' ? discardStyle : 'classic'));
-      window.tui.dialog.open(DISCARD_ID);
+      window.templ.dialog.open(DISCARD_ID);
       return;
     }
     if (e.target.closest('[data-theme-colors-discard-confirm]') && discardStyle) {
@@ -615,7 +615,7 @@
       styleBlock(discardStyle).textContent = '';
       showDiscard(discardStyle, false);
       discardStyle = null;
-      window.tui.dialog.close(DISCARD_ID);
+      window.templ.dialog.close(DISCARD_ID);
     }
   });
 
@@ -1019,18 +1019,18 @@
     }, 60);
   }
 
+  // root is the dialog; it fires dialog-close once it has closed.
   function watchClose(root) {
-    var content = root.querySelector('[data-tui-dialog-content]');
-    if (!content || content.dataset.customThemeWatch) return;
-    content.dataset.customThemeWatch = 'true';
-    content.addEventListener('close', function() {
+    if (!root || root.dataset.customThemeWatch) return;
+    root.dataset.customThemeWatch = 'true';
+    root.addEventListener('dialog-close', function() {
       editing = null;
     });
   }
 
   function open(id) {
     var root = builder();
-    if (!root || typeof GoferSettings === 'undefined' || !window.tui || !window.tui.dialog) return;
+    if (!root || typeof GoferSettings === 'undefined' || !window.templ || !window.templ.dialog) return;
     editingId = id && findTheme(id) ? id : null;
     if (!editingId && GoferSettings.customThemes().length >= MAX_THEMES) return;
     editing = startingTheme();
@@ -1042,7 +1042,7 @@
     watchClose(root);
     render();
     loadFrame();
-    window.tui.dialog.open(BUILDER_ID);
+    window.templ.dialog.open(BUILDER_ID);
     // Opening focuses the name field, which scrolls the choices past their
     // first label; they start at the top.
     var controls = root.querySelector('[data-custom-theme-controls]');
@@ -1094,7 +1094,7 @@
       GoferSettings.setCustomThemes(saved);
       GoferSettings.set('custom_theme_active', id);
       GoferSettings.set('theme_style', 'custom');
-      window.tui.dialog.close(BUILDER_ID);
+      window.templ.dialog.close(BUILDER_ID);
       redrawAppearance();
     }).catch(function() {});
   }
@@ -1103,7 +1103,7 @@
     deletingId = button.getAttribute('data-custom-theme-delete');
     var title = document.querySelector('[data-custom-theme-delete-title]');
     if (title) title.textContent = goferT("js.settings.theme.delete_title", { name: button.getAttribute('data-custom-theme-delete-name') || goferT("js.settings.theme.this") });
-    window.tui.dialog.open(DELETE_ID);
+    window.templ.dialog.open(DELETE_ID);
   }
 
   function deleteTheme() {
@@ -1122,7 +1122,7 @@
         selectStyle('classic');
       }
     }
-    window.tui.dialog.close(DELETE_ID);
+    window.templ.dialog.close(DELETE_ID);
     redrawAppearance();
   }
 
@@ -1209,7 +1209,7 @@
       return;
     }
     var trash = e.target.closest('[data-custom-theme-delete]');
-    if (trash && window.tui && window.tui.dialog) {
+    if (trash && window.templ && window.templ.dialog) {
       confirmDelete(trash);
       return;
     }
@@ -1754,12 +1754,6 @@
         scheduleAutoSave();
       }
     });
-    form.querySelector('[data-tui-selectbox-content]')?.addEventListener('click', function() {
-      setTimeout(function() {
-        syncPollingIntervalDisplay();
-        scheduleAutoSave();
-      }, 50);
-    });
 
     updateHiddenInputs();
     updateEmptyStates();
@@ -2030,8 +2024,8 @@ goferOnContent('#add-account-dialog', function() {
 // as long as its dialog is open: closed, the panel stays in the page and
 // would otherwise keep asking.
 function sharedMailboxesPanelShown(panel) {
-  var dialog = panel.closest('dialog');
-  return !!(dialog && dialog.open);
+  var dialog = panel.closest('[data-slot="dialog-content"]');
+  return !!(dialog && window.templ.dialog.isOpen(dialog));
 }
 document.body.addEventListener('htmx:beforeRequest', function(event) {
   var panel = event.detail && event.detail.elt;
@@ -2522,12 +2516,12 @@ var _addMailAccount = null;
 function openAddMailChooser(accountID, name) {
   _addMailAccount = { id: accountID, name: name || '' };
   var chooser = document.getElementById('choose-mail-type-dialog');
-  if (!chooser || !window.tui || !window.tui.dialog) return;
+  if (!chooser || !window.templ || !window.templ.dialog) return;
   chooser.querySelectorAll('[data-add-mail-account-name]').forEach(function(label) { label.textContent = name || goferT("js.settings.account.this"); });
-  if (window.tui.dialog.isOpen('edit-dav-account-dialog')) {
+  if (window.templ.dialog.isOpen('edit-dav-account-dialog')) {
     goferSwitchDialog('edit-dav-account-dialog', 'choose-mail-type-dialog');
   } else {
-    window.tui.dialog.open('choose-mail-type-dialog');
+    window.templ.dialog.open('choose-mail-type-dialog');
   }
 }
 function startAddMail(service) {
@@ -2558,14 +2552,14 @@ function addingMailToAccount() {
 function openDAVAccountDialog(service) {
   var root = document.getElementById('add-dav-account-dialog');
   var form = root && root.querySelector('[data-dav-account-form]');
-  if (!form || !window.tui || !window.tui.dialog) return;
+  if (!form || !window.templ || !window.templ.dialog) return;
   form.reset();
   root.dataset.davService = service === 'contacts' ? 'contacts' : 'calendar';
   form.querySelector('input[name="service"]').value = root.dataset.davService;
   davAccountItems(root, '');
   davAccountStatus(root, '', '');
   davAccountBusy(root, false);
-  window.tui.dialog.open('add-dav-account-dialog');
+  window.templ.dialog.open('add-dav-account-dialog');
 }
 function davAccountRoot(element) {
   return element && element.closest ? element.closest('[data-dav-account-dialog]') : null;
@@ -2687,8 +2681,8 @@ document.addEventListener('input', function(event) {
 });
 // Edit on a calendar-only or contacts-only account loads its own dialog.
 document.addEventListener('htmx:afterSettle', function(event) {
-  if (event.target && event.target.querySelector && event.target.querySelector('#edit-dav-account-dialog') && window.tui && window.tui.dialog) {
-    setTimeout(function() { window.tui.dialog.open('edit-dav-account-dialog'); }, 20);
+  if (event.target && event.target.querySelector && event.target.querySelector('#edit-dav-account-dialog') && window.templ && window.templ.dialog) {
+    setTimeout(function() { window.templ.dialog.open('edit-dav-account-dialog'); }, 20);
   }
 });
 function discoverMailSettings(button) {
@@ -3229,8 +3223,8 @@ function refreshCardDAVBaseURLActions(root) {
     var enabled = !!(base && base.value && base.value.trim());
     var enabledAction = group.querySelector('[data-carddav-enabled-action]');
     var disabledAction = group.querySelector('[data-carddav-disabled-action]');
-    if (enabledAction) enabledAction.classList.toggle('!hidden', !enabled);
-    if (disabledAction) disabledAction.classList.toggle('!hidden', enabled);
+    if (enabledAction) enabledAction.classList.toggle('hidden!', !enabled);
+    if (disabledAction) disabledAction.classList.toggle('hidden!', enabled);
   });
 }
 document.addEventListener('input', function(event) {
@@ -3267,17 +3261,18 @@ document.body.addEventListener('htmx:afterSettle', function() {
   if (editRoot) syncWizardServiceContent(editRoot);
 });
 document.addEventListener('DOMContentLoaded', function() {
-  var dlg = document.querySelector('#add-account-dialog dialog[data-tui-dialog-content]');
+  var dlg = document.getElementById('add-account-dialog');
   if (!dlg) return;
+  // The dialog gets data-open as it opens, however it was opened.
   new MutationObserver(function() {
     var track = document.getElementById('wizard-track');
     if (!track) return;
-    if (dlg.open) {
+    if (dlg.hasAttribute('data-open')) {
       wizardGo(0, true);
       syncAddContactStep();
-      syncWizardServiceContent(document.getElementById('add-account-dialog'));
+      syncWizardServiceContent(dlg);
     }
-  }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
+  }).observe(dlg, { attributes: true, attributeFilter: ['data-open'] });
 });
 
 // Edit account dialog

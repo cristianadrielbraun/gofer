@@ -22,8 +22,7 @@
     return menu.positionerOf(target);
   }
 
-  // Gofer: what app.js opens and closes menus with, as it did with
-  // window.tui.popover.
+  // Gofer: what app.js opens and closes menus with.
   // On phones a mobile-sheet menu opens in the phone sheet
   // (drawer/phone_sheet.js), which these ask about first.
   window.templ.dropdownmenu = {
