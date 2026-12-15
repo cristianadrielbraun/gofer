@@ -318,7 +318,8 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			return nil, result(out), err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "mark_folder_read", Title: "Mark a folder read", Annotations: changes,
+	// Which messages were unread does not come back.
+	mcp.AddTool(server, &mcp.Tool{Name: "mark_folder_read", Title: "Mark a folder read", Annotations: destructive,
 		Description: "Mark every message in a folder read."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
@@ -666,7 +667,8 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "subscribe_calendar", Title: "Subscribe to a calendar", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)},
+	// A feed's link is subscribed to once; a second time is refused.
+	mcp.AddTool(server, &mcp.Tool{Name: "subscribe_calendar", Title: "Subscribe to a calendar", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false), IdempotentHint: true},
 		Description: "Subscribe to a calendar by its .ics link; it is read-only and refreshed on its own."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSubscribeIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, _, err := h.mcpBegin(ctx, req, MCPScopeSettings)
