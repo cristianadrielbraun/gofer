@@ -326,6 +326,57 @@ func TestIMAPMoveWaitsForDestinationSyncWithoutRevivingSource(t *testing.T) {
 	}
 }
 
+func TestIMAPMovesOfTwoCopiesToOneFolderBothFinish(t *testing.T) {
+	db, messageID := seedMoveMutationTest(t, "imap")
+	ctx := t.Context()
+	if err := db.UpsertFolders(ctx, []UpsertFolderInput{
+		{ID: "trash", AccountID: "acc", RemoteID: "Trash", Name: "Trash", Role: "trash", Selectable: true},
+	}); err != nil {
+		t.Fatalf("UpsertFolders() error = %v", err)
+	}
+	if err := db.UpsertSyncMessages(ctx, []SyncMessage{{
+		AccountID: "acc", FolderID: "archive", RemoteUID: 7, MessageID: "<move@example.com>",
+		Subject: "Move", FromEmail: "sender@example.com", DateSent: time.Now(),
+	}}); err != nil {
+		t.Fatalf("archive copy sync: %v", err)
+	}
+	if copyID, err := db.GetMessageLocalIDByInternetIDInternal(ctx, "acc", "<move@example.com>"); err != nil || copyID != messageID {
+		t.Fatalf("archive copy = %d, %v; want message %d", copyID, err, messageID)
+	}
+	for _, source := range []string{"inbox", "archive"} {
+		if err := db.MoveMessageAndQueue(ctx, messageID, source, "trash"); err != nil {
+			t.Fatalf("MoveMessageAndQueue(%s) error = %v", source, err)
+		}
+	}
+	claimed, err := db.ClaimDueMessageMutations(ctx, time.Now(), 2)
+	if err != nil || len(claimed) != 2 {
+		t.Fatalf("claim moves = %#v, %v", claimed, err)
+	}
+	for _, mutation := range claimed {
+		if err := db.AdvanceMessageMoveMutation(ctx, mutation.ID, "trash", "", 90); err != nil {
+			t.Fatalf("advance move from %s: %v", mutation.FolderID, err)
+		}
+		if err := db.CompleteMessageMutation(ctx, mutation.ID); err != nil {
+			t.Fatalf("complete move from %s: %v", mutation.FolderID, err)
+		}
+	}
+	var remaining int
+	_ = db.Read().QueryRow(`SELECT COUNT(*) FROM message_mutations WHERE message_id = ? AND kind = 'move' AND folder_id = 'trash' AND status = 'applied'`, messageID).Scan(&remaining)
+	if remaining != 1 {
+		t.Fatalf("applied moves in Trash = %d, want 1", remaining)
+	}
+	if err := db.UpsertSyncMessages(ctx, []SyncMessage{{
+		AccountID: "acc", FolderID: "trash", RemoteUID: 90, MessageID: "<move@example.com>",
+		Subject: "Move", FromEmail: "sender@example.com", DateSent: time.Now(),
+	}}); err != nil {
+		t.Fatalf("destination sync: %v", err)
+	}
+	_ = db.Read().QueryRow(`SELECT COUNT(*) FROM message_mutations WHERE message_id = ?`, messageID).Scan(&remaining)
+	if remaining != 0 {
+		t.Fatalf("mutations left after Trash sync = %d", remaining)
+	}
+}
+
 func TestProviderMoveIgnoresStaleSourceUntilDestinationIsConfirmed(t *testing.T) {
 	db, messageID := seedMoveMutationTest(t, MessageMutationProviderGmail)
 	ctx := t.Context()

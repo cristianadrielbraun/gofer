@@ -922,6 +922,21 @@ func advanceMessageMoveMutationTx(ctx context.Context, tx *sql.Tx, id, destinati
 			}
 		}
 	}
+	// Another copy of the message can have reached the destination first, as
+	// when a Gmail message in a label and in All Mail goes to Trash. Its move
+	// already speaks for the message in that folder, so this one is done and
+	// goes, instead of failing on the one-move-per-folder rule after the
+	// server has moved the copy.
+	var arrivedID string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM message_mutations WHERE message_id = ? AND kind = ? AND folder_id = ? AND id != ?`,
+		messageID, MessageMutationMove, destinationFolderID, id).Scan(&arrivedID)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if err == nil {
+		_, err = tx.ExecContext(ctx, `DELETE FROM message_mutations WHERE id = ?`, id)
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE message_mutations SET folder_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, destinationFolderID, id); err != nil {
 		return err
 	}
