@@ -83,6 +83,12 @@ type accountWorker struct {
 	ready  bool
 }
 
+// idleRoleWatcher is an IDLE watch that can find its folder by its special-use
+// role when the name the provider gave is not the one the server lists.
+type idleRoleWatcher interface {
+	WithRole(role string) *imap.IdleWatcher
+}
+
 type idleWatcher interface {
 	Run(context.Context)
 	Close()
@@ -815,15 +821,22 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 		if limited, ok := watcher.(*imap.IdleWatcher); ok {
 			limited.WithMailboxLimit(idleFolderRank(ranks, folderID), limitStore)
 			if outlook {
-				// Outlook's folder names come from Graph, which names some
-				// special folders differently than IMAP does on Outlook.com.
-				limited.WithRole(folder.Role)
 				limited.WithPasswordSource(outlookIMAPPassword(o.tokenProvider, accountID))
 			} else if providerAPI {
 				// The OAuth token expires; each connection asks for a fresh one.
 				limited.WithPasswordSource(func(ctx context.Context) (string, error) {
 					return o.resolvePassword(ctx, cfg, accountID)
 				})
+			}
+		}
+		if providerAPI && folder.Role != "" {
+			// Outlook's names come from Graph and Gmail API's from its label
+			// list, both in English, while the IMAP server lists the system
+			// folders in the account's language. The role lets the watch find
+			// the mailbox by its special-use attribute when the name is not
+			// the one the server knows (#219).
+			if roleAware, ok := watcher.(idleRoleWatcher); ok {
+				roleAware.WithRole(folder.Role)
 			}
 		}
 		watchers = append(watchers, watcher)
