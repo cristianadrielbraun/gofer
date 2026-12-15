@@ -28,6 +28,12 @@ type SyncResult struct {
 	UIDValidity        uint32
 	UIDValidityChanged bool
 	NumMessages        uint32
+	// StaleUIDNext is true when the folder held a message at or above the
+	// UIDNEXT that the server had just reported, so its STATUS can't be
+	// trusted to show new mail. Mail arriving in the instant between the
+	// SELECT and the FETCH looks the same, which is rare and only costs
+	// the account a few more checks.
+	StaleUIDNext bool
 }
 
 // FolderSyncOptions controls a full mailbox sync. OnTotal is called after
@@ -276,21 +282,18 @@ func (c *Client) SyncFolderIncremental(ctx context.Context, folderID, remoteName
 	}
 	result.HighestUID = highestUID
 
-	// UIDNEXT bounds the new mail. Some servers, such as imap.139.com and
-	// imap.163.com, leave it out of the SELECT reply, so there the range runs
-	// to the last message instead. "n:*" includes the last message even when
-	// n is past it, but go-imap drops that reply as outside the UID set.
-	var uidSet imap.UIDSet
-	if uidNext := uint32(selectData.UIDNext); uidNext > 0 {
-		if highestUID+1 >= uidNext {
-			return result, nil
-		}
-		uidSet.AddRange(imap.UID(highestUID+1), imap.UID(uidNext-1))
-	} else if selectData.NumMessages == 0 {
+	// New mail is everything above the highest UID Gofer has, up to the
+	// last message. UIDNEXT can't bound it: imap.139.com and imap.163.com
+	// leave it out of the SELECT reply, and some servers keep reporting an
+	// old one for a few minutes after mail arrives. "n:*" includes the last
+	// message even when n is past it, but go-imap drops that reply as
+	// outside the UID set. "*" means nothing in an empty folder, and some
+	// servers refuse it there.
+	uidNext := uint32(selectData.UIDNext)
+	if selectData.NumMessages == 0 {
 		return result, nil
-	} else {
-		uidSet = imap.UIDSet{{Start: imap.UID(highestUID + 1), Stop: 0}}
 	}
+	uidSet := imap.UIDSet{{Start: imap.UID(highestUID + 1), Stop: 0}}
 
 	fetchOpts := syncFetchOptions()
 
@@ -352,11 +355,17 @@ func (c *Client) SyncFolderIncremental(ctx context.Context, folderID, remoteName
 			}
 		}
 
+		if syncMsg.RemoteUID <= highestUID {
+			continue // Some servers answer "n:*" with the last message.
+		}
 		finalizeSyncMessage(&syncMsg, folderID, dates, time.Now().UTC())
 
 		msgs = append(msgs, syncMsg)
 		if syncMsg.RemoteUID > result.HighestUID {
 			result.HighestUID = syncMsg.RemoteUID
+		}
+		if uidNext > 0 && syncMsg.RemoteUID >= uidNext {
+			result.StaleUIDNext = true
 		}
 		result.TotalFetched++
 		if len(msgs) >= incrementalBatchSize {
