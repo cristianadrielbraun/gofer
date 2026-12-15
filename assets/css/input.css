@@ -185,14 +185,33 @@
   html[data-corners="square"] *::-webkit-scrollbar-thumb {
     border-radius: 0;
   }
-  /* Hide scrollbars, in Appearance, takes them away everywhere; scrolling
-     still works. The standard property covers Firefox and Chrome, the
+  /* Scrollbars, in Appearance, can hide them everywhere; scrolling still
+     works. The standard property covers Firefox and Chrome, the
      ::-webkit-scrollbar rule Safari. */
-  html[data-hide-scrollbars] * {
+  html[data-scrollbars="hide"] * {
     scrollbar-width: none;
   }
-  html[data-hide-scrollbars] *::-webkit-scrollbar {
+  html[data-scrollbars="hide"] *::-webkit-scrollbar {
     display: none;
+  }
+  /* Or show them only while an area scrolls, which ui-settings.js marks
+     with data-scrollbar-active. They keep their room the whole time, so
+     nothing moves when they show. These beat the themes' colors, some of
+     which are set by element id. In Chrome the thumb also shows while
+     the pointer is on it, so it can be found and dragged. */
+  html[data-scrollbars="scrolling"] *:not([data-scrollbar-active])::-webkit-scrollbar,
+  html[data-scrollbars="scrolling"] *:not([data-scrollbar-active])::-webkit-scrollbar-thumb,
+  html[data-scrollbars="scrolling"] *:not([data-scrollbar-active])::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  html[data-scrollbars="scrolling"] *::-webkit-scrollbar-thumb:hover,
+  html[data-scrollbars="scrolling"] *::-webkit-scrollbar-thumb:active {
+    background: var(--scrollbar-thumb-hover);
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    html[data-scrollbars="scrolling"] *:not([data-scrollbar-active]) {
+      scrollbar-color: transparent transparent;
+    }
   }
   /* The sidebar can be much darker or lighter than the panes, so its thumb
      comes from its own text color, which is always readable on it. */

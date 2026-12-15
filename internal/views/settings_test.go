@@ -1387,22 +1387,23 @@ func TestSettingsAccountCardCanBeReordered(t *testing.T) {
 	}
 }
 
-func TestAppearanceHideScrollbarsSwitchFollowsSavedPreference(t *testing.T) {
+// Appearance offers how scrollbars show, and the page carries the choice
+// from its first paint; always showing them, the default, adds nothing.
+func TestAppearanceScrollbarsFollowTheSavedChoice(t *testing.T) {
 	for _, tc := range []struct {
-		style string
-		mode  string
-		saved string
+		style, mode, saved, want string
 	}{
-		{"classic", "light", ""},
-		{"classic", "dark", "true"},
-		{"minimal", "light", "true"},
-		{"minimal", "dark", "false"},
-		{"express", "light", "true"},
+		{"classic", "light", "", "show"},
+		{"classic", "dark", "scrolling", "scrolling"},
+		{"minimal", "light", "hide", "hide"},
+		{"minimal", "dark", "show", "show"},
+		{"express", "light", "sideways", "show"},
+		{"express", "dark", "hide", "hide"},
 	} {
-		t.Run(tc.style+"/"+tc.mode, func(t *testing.T) {
+		t.Run(tc.style+"/"+tc.mode+"/"+tc.saved, func(t *testing.T) {
 			settings := map[string]string{"theme_style": tc.style, "theme": tc.mode}
 			if tc.saved != "" {
-				settings["hide_scrollbars"] = tc.saved
+				settings["scrollbars"] = tc.saved
 			}
 			var out bytes.Buffer
 			if err := SettingsLayout(nil, models.SyncSettings{}, "appearance", settings, nil).Render(t.Context(), &out); err != nil {
@@ -1410,26 +1411,17 @@ func TestAppearanceHideScrollbarsSwitchFollowsSavedPreference(t *testing.T) {
 			}
 			html := out.String()
 			opening, _, _ := strings.Cut(html, "<head>")
-			enabled := tc.saved == "true"
-			if got := strings.Contains(opening, "data-hide-scrollbars"); got != enabled {
-				t.Errorf("page scrollbar flag = %v, want %v", got, enabled)
+			attr := regexp.MustCompile(`data-scrollbars="([a-z]+)"`).FindStringSubmatch(opening)
+			got := "show"
+			if attr != nil {
+				got = attr[1]
 			}
-
-			// The switch is drawn beside a hidden checkbox, which carries
-			// the setting.
-			input := regexp.MustCompile(`<input[^>]*id="hide-scrollbars"[^>]*>`).FindString(html)
-			if !strings.Contains(input, `data-ui-setting-switch="hide_scrollbars"`) {
-				t.Fatalf("missing Hide scrollbars setting, got %q", input)
+			if got != tc.want || (tc.want == "show" && attr != nil) {
+				t.Errorf("page scrollbars = %q (attribute %v), want %q", got, attr != nil, tc.want)
 			}
-			if got := strings.Contains(input, " checked"); got != enabled {
-				t.Errorf("Hide scrollbars checkbox checked = %v, want %v", got, enabled)
-			}
-			control := regexp.MustCompile(`<[^>]*role="switch"[^>]*aria-labelledby="hide-scrollbars-label"[^>]*>`).FindString(html)
-			if control == "" {
-				t.Fatal("missing Hide scrollbars switch")
-			}
-			if got := strings.Contains(control, `aria-checked="true"`); got != enabled {
-				t.Errorf("Hide scrollbars switch on = %v, want %v", got, enabled)
+			input := regexp.MustCompile(`<input[^>]*name="scrollbars"[^>]*>`).FindString(html)
+			if !strings.Contains(input, `value="`+tc.want+`"`) {
+				t.Errorf("Scrollbars choice = %q, want value %q", input, tc.want)
 			}
 		})
 	}

@@ -29,6 +29,7 @@ const context = {
   document: {
     body: {dataset: {uiSettings: JSON.stringify({mail_table_columns: 'from,subject,date', timezone: 'UTC'})}, dispatchEvent() {}},
     documentElement: {style: {setProperty() {}}, setAttribute() {}, dataset: {}, classList: {toggle() {}, add() {}, remove() {}}},
+    addEventListener() {},
     getElementById(id) { return id === 'mail-list-scroll' ? scroll : null },
     querySelector() { return null },
     querySelectorAll() { return [] },

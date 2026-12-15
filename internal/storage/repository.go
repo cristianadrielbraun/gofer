@@ -8887,7 +8887,7 @@ func defaultUISettings() map[string]string {
 	return map[string]string{
 		"theme":                             "dark",
 		"theme_style":                       "classic",
-		"hide_scrollbars":                   "false",
+		"scrollbars":                        "show",
 		"prefetch_on_hover":                 "true",
 		"default_compose_view":              "dialog",
 		"default_new_compose_view":          "dialog",

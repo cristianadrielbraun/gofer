@@ -57,6 +57,10 @@
     if (paneLayout && typeof GoferSettings !== 'undefined') {
       GoferSettings.set(paneLayout.name, paneLayout.value);
     }
+    var scrollbars = e.target.closest('input[name="scrollbars"]');
+    if (scrollbars && typeof GoferSettings !== 'undefined') {
+      GoferSettings.set('scrollbars', scrollbars.value);
+    }
     if (paneLayout && paneLayout.name === 'mail_pane_layout') {
       // Single-click open only applies with no reading pane.
       var singleClickOff = paneLayout.value !== 'list';

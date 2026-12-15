@@ -929,7 +929,10 @@ func customThemeCSS(settings map[string]string) string {
 // themeLookAttributes are the page's visual preferences, including the
 // theme's depth and corners and the visibility of pane scrollbars.
 func themeLookAttributes(settings map[string]string) templ.Attributes {
-	attrs := templ.Attributes{"data-hide-scrollbars": settings["hide_scrollbars"] == "true"}
+	attrs := templ.Attributes{}
+	if scrollbars := ScrollbarsSetting(settings); scrollbars != "show" {
+		attrs["data-scrollbars"] = scrollbars
+	}
 	switch themeStyle(settings) {
 	case "minimal":
 		attrs["data-depth"] = "flat"
@@ -941,6 +944,17 @@ func themeLookAttributes(settings map[string]string) templ.Attributes {
 		}
 	}
 	return attrs
+}
+
+// ScrollbarsSetting is how scrollbars show: "show" always, "scrolling"
+// only while an area scrolls, or "hide" never. Anything else is "show".
+func ScrollbarsSetting(settings map[string]string) string {
+	switch settings["scrollbars"] {
+	case "scrolling", "hide":
+		return settings["scrollbars"]
+	default:
+		return "show"
+	}
 }
 
 // customThemeOption is one choice in the theme builder.
