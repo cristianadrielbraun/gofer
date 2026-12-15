@@ -128,5 +128,18 @@
   }
 
   window.templ = window.templ || {};
-  window.templ.portal = { render, remove, setFocusManagerState, treeParent };
+  // Gofer: the element matching selector, looked for first where node's
+  // component was declared (around the portal owner, which holds the portal
+  // node until it's portaled) and only then in the whole document. A
+  // trigger is declared next to its content, and every tooltip, menu and
+  // select looks for its trigger when it mounts: searching the whole page
+  // for each of the hundreds in a long conversation made it slow to show.
+  // Ids are unique, so both searches find the same element.
+  function findNear(node, selector) {
+    const portalNode = node.closest("[data-base-ui-portal]");
+    const site = portalNode && treeParent(portalNode)?.parentElement;
+    return site?.querySelector(selector) || document.querySelector(selector);
+  }
+
+  window.templ.portal = { render, remove, setFocusManagerState, treeParent, findNear };
 })();

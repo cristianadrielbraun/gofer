@@ -36,8 +36,9 @@
     });
 
     // The id is the popup's, like Base UI's.
+    // Gofer: looks near the content first (portal.findNear).
     function triggerFor(content) {
-      return document.querySelector('[data-templ-controls="' + menu.popupFor(content).id + '"]');
+      return window.templ.portal.findNear(content, '[data-templ-controls="' + menu.popupFor(content).id + '"]');
     }
 
     function contentFor(trigger) {

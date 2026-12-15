@@ -32,8 +32,9 @@
 
   // The id is the popup's, like Base UI's list, which data-templ-controls on
   // the trigger names.
+  // Gofer: looks near the content first (portal.findNear).
   function triggerFor(content) {
-    return document.querySelector(TRIGGER + '[data-templ-controls="' + popupFor(content).id + '"]');
+    return window.templ.portal.findNear(content, TRIGGER + '[data-templ-controls="' + popupFor(content).id + '"]');
   }
 
   function contentFor(trigger) {

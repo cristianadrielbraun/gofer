@@ -24,10 +24,9 @@
     return document.getElementById(trigger.getAttribute("data-templ-tooltip-trigger"));
   }
 
+  // Gofer: looks near the content first (portal.findNear).
   function triggerFor(content) {
-    return document.querySelector(
-      '[data-templ-tooltip-trigger="' + content.id + '"]',
-    );
+    return window.templ.portal.findNear(content, '[data-templ-tooltip-trigger="' + content.id + '"]');
   }
 
   // The positioner's parent is the portal node, which moves to <body>
