@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/a-h/templ"
@@ -121,8 +123,38 @@ func twReorder(input, merged string) string {
 // it flattens clsx-style inputs - strings, string slices, nested []any and
 // map[string]bool conditionals (false and empty values drop out) - then
 // resolves Tailwind conflicts with the last class winning, in input order.
+//
+// Gofer: CN keeps its results. They depend only on the classes, and a page
+// asks for the same few lists over and over (a long conversation has
+// hundreds of tooltips and menu items), so merging each one again was a
+// third of the time it took to render one. Most lists are constants; the
+// cache is emptied once it holds cnCacheLimit results, so lists built from
+// values can't make it grow without end.
 func CN(classes ...any) string {
 	flat := flattenClasses(classes)
+	key := strings.Join(flat, "\x00")
+	if out, ok := cnCache.Load(key); ok {
+		return out.(string)
+	}
+	out := cn(flat)
+	if cnCacheSize.Add(1) > cnCacheLimit {
+		cnCache.Clear()
+		cnCacheSize.Store(1)
+	}
+	cnCache.Store(key, out)
+	return out
+}
+
+// cnCacheLimit is how many CN results are kept before the cache starts over.
+const cnCacheLimit = 4096
+
+var (
+	cnCache     sync.Map
+	cnCacheSize atomic.Int64
+)
+
+// cn merges flattened classes, which CN caches.
+func cn(flat []string) string {
 	merged := make([]string, len(flat))
 	for i, c := range flat {
 		merged[i] = twMapTokens(twV4Var.ReplaceAllString(c, "-[var($1)]"), twImportantToV3)
