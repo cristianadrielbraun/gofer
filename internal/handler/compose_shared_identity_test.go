@@ -32,7 +32,8 @@ func TestReplyIdentityFollowsTheSharedMailboxFolder(t *testing.T) {
 		{"sent to a removed mailbox", "", "", &models.Email{From: models.Contact{Email: "x@example.net"}, To: []models.Contact{{Email: "old@example.com"}}}},
 	}
 	for _, c := range cases {
-		got, ok := replyIdentity(account, identities, c.email, c.folderMailbox)
+		got := replyFrom(account, identities, c.email, c.folderMailbox, nil).Identity
+		ok := got.ID != ""
 		if c.want == "" {
 			if ok {
 				t.Errorf("%s: answered as %s, want the account", c.name, got.ID)

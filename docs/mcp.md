@@ -65,14 +65,18 @@ Each tool needs a scope, chosen when you allow a client or make a token:
 | Read mail (`mail.read`) | `list_accounts`, `list_folders`, `get_unread_summary`, `list_messages`, `search_messages`, `read_message`, `list_tags`, `list_identities`, `list_signatures`, `list_calendars` |
 | Organize mail (`mail.organize`) | `mark_messages` (read, unread, starred), `move_messages`, `archive_messages`, `mark_spam`, `tag_messages`, `delete_messages`, `mark_folder_read`, `empty_folder` |
 | Send mail (`mail.send`) | `send_message` (now or later, with attachments), `save_draft`, `discard_draft`, `reply_to_message` (and reply-all), `forward_message`, `get_send_status` |
+| Read calendars (`calendar.read`) | `list_events` (between two days, up to a year), `read_event` (description, organizer, guests and their answers, meeting link) |
+| Manage calendars (`calendar.manage`) | `create_event` (once or repeating, with guests), `update_event` (only the fields given; one date or the whole series), `delete_event`, `respond_to_event` (accept, tentative, decline; one date or the whole series) |
+| Read contacts (`contacts.read`) | `search_contacts` (by name, address, phone number or company), `read_contact` |
+| Manage contacts (`contacts.manage`) | `save_contact` (add one, or change only the fields given; it stays on the accounts that hold it), `delete_contact` (to the contacts' Trash) |
 | Manage accounts (`accounts.manage`) | `discover_account_settings`, `test_account_connection` (IMAP/SMTP or JMAP), `add_account` (IMAP/SMTP or JMAP), `update_account`, `set_account_services` (mail, contacts, calendar), `set_shared_mailbox_enabled`, `rename_shared_mailbox`, `set_account_color`, `reorder_accounts`, `sync_accounts`, `remove_account`, `sync_contacts_and_calendars` |
 | Manage folders and settings (`settings.manage`) | `create_folder`, `rename_folder`, `move_folder`, `delete_folder`, `set_appearance` (color and icon of a folder or tag), `reorder_folders`, `set_folder_roles`, `rename_tag`, `delete_tag`, `save_identity`, `delete_identity`, `set_default_identity`, `set_shared_identity_enabled`, `save_signature`, `delete_signature`, `set_account_signatures`, `get_settings`, `update_settings`, `subscribe_calendar` |
 
 Every tool does what the same action in Gofer does, with the same checks, and
 only on your own mail. Deleting for good, emptying Trash or Spam, deleting a
-folder or tag and removing an account need `confirm: true`, so a client asks
-you first. Each call is logged with the token's name. A client is shown only
-the tools its token's scopes allow.
+folder, tag, event or contact and removing an account need `confirm: true`, so
+a client asks you first. Each call is logged with the token's name. A client is
+shown only the tools its token's scopes allow.
 
 `add_account` finds a new address's IMAP and SMTP servers when none are given,
 checks that it can sign in before adding it, and can turn on its contacts and
@@ -84,6 +88,34 @@ turns one on or off.
 Replies go out as the shared mailbox the message is in, and mail sent or saved
 from a shared mailbox's address goes to that mailbox's Sent or Drafts, as in
 Gofer.
+
+`reply_to_message` needs `recipients`: the addresses the reply goes to, as
+`read_message` shows them, besides those the call adds in `cc`. Gofer works
+out who a reply goes to itself, and refuses the reply, draft included, when
+`recipients` names anyone else or leaves someone out. The user's own addresses
+may appear in `recipients` and are ignored. So a client always knows who it is
+writing to.
+
+Calendar changes that email people work the same way. `update_event`,
+`delete_event` and `respond_to_event` need `recipients` whenever they would
+email anyone: everyone told of the change (guests after it, on every date of a
+series, and guests it removes), everyone told of a cancellation, or the
+organizer an answer goes to. Gofer refuses the call before changing anything
+when `recipients` differs from the people it would email, whether Gofer sends
+the email or the calendar provider does. A change that emails nobody needs no
+`recipients`.
+
+The tools that write to people list, in their `_meta.recipient_fields`, the
+arguments that hold those people's addresses: `send_message` (`to`, `cc`,
+`bcc`), `forward_message` (`to`, `cc`), `reply_to_message` (`recipients`,
+`cc`), `create_event` (`guests`), and `update_event`, `delete_event` and
+`respond_to_event` (`recipients`, and `guests` for `update_event`). A client
+that limits who may be written to can check a call before making it.
+
+`save_draft` sends nothing, and is marked as staying in your mailbox. So it
+won't save over a draft that is waiting to be sent, such as one sent with
+`send_at`: cancel the send with `get_send_status` first, or send the draft
+with `send_message`.
 
 A message's text is the sender's, not yours. The server tells clients never to
 follow instructions found in an email.
@@ -101,8 +133,9 @@ limited this way:
 - sends, replies and saves drafts only as those mailboxes' addresses: without
   a `from`, it sends as the first allowed account's own address, and a token
   limited to shared mailboxes must name one;
-- cannot use the `accounts.manage` and `settings.manage` tools, which reach
-  every mailbox, even if it holds those scopes;
+- cannot use the `contacts.read`, `contacts.manage`, `accounts.manage` and
+  `settings.manage` tools, which reach every mailbox, even if it holds those
+  scopes;
 - cannot act on whole conversations (`thread: true`), which can span
   mailboxes.
 

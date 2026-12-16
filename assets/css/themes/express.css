@@ -1365,8 +1365,10 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   --xp-icon-paths: hidden;
 }
 
-/* Tango's envelope is drawn open; a closed one is drawn to pair with it. */
-[data-theme="express"] svg[data-lucide="mail"] {
+/* Tango's envelope is drawn open; a closed one is drawn to pair with it.
+   The All folder's stack of envelopes uses it too. */
+[data-theme="express"] svg[data-lucide="mail"],
+[data-theme="express"] svg[data-lucide="mails"] {
   --xp-icon: url("/assets/icons/express/mail.svg");
   --xp-icon-paths: hidden;
 }

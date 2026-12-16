@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -31,16 +32,28 @@ CREATE INDEX IF NOT EXISTS idx_message_user_labels_label ON message_user_labels(
 
 var ErrUserLabelConflict = errors.New("label is managed by the mail provider or has pending provider changes")
 
-func migrateV166ToV167(db *sql.DB) error {
+// migrateV167ToV168 adds Gofer-owned tags and preserves tags from the version 167 preview.
+func migrateV167ToV168(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(userLabelsSQL); err != nil {
+	var version int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if err := markSchemaVersion(tx, 167); err != nil {
+	if version >= 168 {
+		return nil
+	}
+	// The version 167 tag preview did not have the catch-all domains table.
+	if _, err := tx.Exec(accountCatchAllDomainsTableSQL); err != nil {
+		return fmt.Errorf("create catch-all domains table: %w", err)
+	}
+	if _, err := tx.Exec(userLabelsSQL); err != nil {
+		return fmt.Errorf("create tag tables: %w", err)
+	}
+	if err := markSchemaVersion(tx, 168); err != nil {
 		return err
 	}
 	return tx.Commit()

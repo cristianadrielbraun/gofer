@@ -463,6 +463,24 @@ func (s *UserAccountCredentials) GetMicrosoftIMAPTokenForAccount(ctx context.Con
 	return s.credentials.GetMicrosoftIMAPTokenForUser(ctx, s.owner, id)
 }
 
+// GetMicrosoftSMTPTokenForAccount signs the Outlook account in to Microsoft's
+// SMTP server. A grant that does not allow it is ErrMicrosoftSMTPNotGranted.
+func (s *UserAccountCredentials) GetMicrosoftSMTPTokenForAccount(ctx context.Context, id string) (string, error) {
+	if id != s.id {
+		return "", storage.ErrAccountRoute
+	}
+	return s.credentials.GetMicrosoftSMTPTokenForUser(ctx, s.owner, id)
+}
+
+// MicrosoftNeedsSMTPConsentForAccount is MicrosoftNeedsSMTPConsentForUser
+// for the Outlook account, which asks Microsoft nothing.
+func (s *UserAccountCredentials) MicrosoftNeedsSMTPConsentForAccount(ctx context.Context, id string) (bool, error) {
+	if id != s.id {
+		return false, storage.ErrAccountRoute
+	}
+	return s.credentials.MicrosoftNeedsSMTPConsentForUser(ctx, s.owner, id)
+}
+
 // CleanupAccount is an internal lifecycle hook, valid only after the directory
 // blocks new activity. It also works for disabled/deleting owners and tombstones.
 func (s *UserCredentials) CleanupAccount(ctx context.Context, id string) error {

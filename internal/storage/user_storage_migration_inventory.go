@@ -7,6 +7,7 @@ package storage
 var userStorageMigrationTables = map[string]migrationTableRule{
 	"gofer_storage_layout":            {migrationGenerated, ``, "singleton,layout_version,layout_id,manifest_digest"},
 	"account_caldav_configs":          {migrationLocal, `r.user_id`, "account_id,user_id,base_url,username,encrypted_password,use_account_credentials,updated_at"},
+	"account_catch_all_domains":       {migrationLocal, `(SELECT a.user_id FROM @accounts a WHERE a.id=r.account_id)`, "account_id,domain"},
 	"account_contact_address_books":   {migrationLocal, `r.user_id`, "account_id,user_id,id,url,name,is_default,last_sync_token,last_success_at,last_error,created_at,updated_at"},
 	"account_contact_sync_configs":    {migrationLocal, `r.user_id`, "account_id,user_id,provider,enabled,base_url,addressbook_url,username,encrypted_password,last_sync_token,last_started_at,last_success_at,last_import_count,last_error,created_at,updated_at"},
 	"account_idle_limits":             {migrationDerived, ``, "account_id,connection_limit,failed_at,failed_time,stable_at,stable_since,updated_at"},
@@ -169,6 +170,7 @@ var userStorageMigrationLinks = []migrationLink{
 	{"account_identities", "signatures", []string{"signature_id"}, []string{"id"}},
 	{"account_idle_limits", "accounts", []string{"account_id"}, []string{"id"}},
 	{"account_stale_uidnext", "accounts", []string{"account_id"}, []string{"id"}},
+	{"account_catch_all_domains", "accounts", []string{"account_id"}, []string{"id"}},
 	{"account_identities", "accounts", []string{"account_id"}, []string{"id"}},
 	{"account_signature_settings", "signatures", []string{"forward_signature_id"}, []string{"id"}},
 	{"account_signature_settings", "signatures", []string{"reply_signature_id"}, []string{"id"}},

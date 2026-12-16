@@ -8,6 +8,8 @@ func VirtualFolders() []Folder {
 		{ID: "sent", Name: "Sent", Icon: "send", Role: "sent", IsSystem: true, IsVirtual: true},
 		{ID: "drafts", Name: "Drafts", Icon: "file", Role: "drafts", IsSystem: true, IsVirtual: true},
 		{ID: "archive", Name: "Archive", Icon: "archive", Role: "archive", IsSystem: true, IsVirtual: true},
+		// All is every folder of its accounts but Spam and Trash.
+		{ID: "all", Name: "All", Icon: "mails", Role: "all", IsSystem: true, IsVirtual: true},
 		{ID: "spam", Name: "Spam", Icon: "alert-circle", Role: "spam", IsSystem: true, IsVirtual: true},
 		{ID: "trash", Name: "Trash", Icon: "trash", Role: "trash", IsSystem: true, IsVirtual: true},
 		{ID: "scheduled", Name: "Scheduled", Icon: "calendar-clock", Role: "scheduled", IsSystem: true, IsVirtual: true},

@@ -10325,7 +10325,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var base = counted ? counted[1] : title
     var scope = (window.GoferSettings && GoferSettings.get("title_unread_count")) || "inboxes"
     var n = 0
-    if (titleUnreadCounts && scope !== "off") n = Number(titleUnreadCounts[scope === "all" ? "all" : "inbox"] || 0)
+    if (titleUnreadCounts && scope !== "off") n = Number(titleUnreadCounts[scope === "all" ? "title_all" : "inbox"] || 0)
     var next = n > 0 ? goferT("js.page.title_unread", { count: n > 99 ? "99+" : String(n), title: base }) : base
     titleUnreadWritten = next
     if (next !== title) document.title = next
@@ -26165,6 +26165,14 @@ function composeValuesFromSource(source, mode) {
     _bccVisible: false,
     _composeDirty: "true"
   }
+  // A message sent to an address at one of the account's catch-all domains
+  // is answered from that address, typed as a one-time From.
+  var oneTime = source.one_time_from
+  if (oneTime && oneTime.email) {
+    vals.one_time_from = "1"
+    vals.from_name = oneTime.name || ""
+    vals.from_email = oneTime.email
+  }
   if (mode === "reply" || mode === "reply-all") {
     var replyTo = composeRecipientAddress(source.from_name, source.from_email)
     vals.to = mode === "reply-all" ? composeDedupeAddresses([replyTo, source.to || ""], exclude) : composeDedupeAddresses([replyTo], exclude)
@@ -28752,6 +28760,7 @@ window.addEventListener("message", function (e) {
     iframe.style.height = Math.ceil(height) + "px"
     iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
     iframe.classList.remove("opacity-0")
+    showEmailInMailvelope(iframe)
     var loader = document.querySelector('[data-email-body-loading="' + emailId + '"]')
     if (loader) loader.remove()
     clearEmailBodyError(emailId)
@@ -28769,6 +28778,57 @@ window.addEventListener("message", function (e) {
   }
   if (e.data.type === "emailOpenFile") {
     downloadEmailFile(emailId, e.data.href)
+  }
+})
+
+// Mailvelope can't decrypt inside a message's frame: the frame is sandboxed,
+// and Mailvelope's own frame inside it loses its access to the extension and
+// stays blank. When someone has allowed Mailvelope's API for Gofer, an
+// encrypted message is shown in Mailvelope's frame on the page instead, in
+// place of the message frame and the style and translation controls, which
+// would act on the hidden frame. Without the API nothing changes. When the
+// message can't be opened in Mailvelope, the message frame stays and a notice
+// says why.
+function showEmailInMailvelope(iframe) {
+  var mailvelope = window.mailvelope
+  if (iframe._mailvelopeChecked || !mailvelope || typeof mailvelope.createDisplayContainer !== "function") return
+  iframe._mailvelopeChecked = true
+  var emailId = iframe.getAttribute("data-email-id") || ""
+  var scope = iframe.parentNode
+  if (!/^\d+$/.test(emailId) || !scope) return
+  var container = scope.querySelector('[data-email-mailvelope="' + emailId + '"]')
+  var notice = scope.querySelector('[data-email-mailvelope-error="' + emailId + '"]')
+  if (!container || !notice) return
+  var tools = document.querySelectorAll('[data-email-translation-shell="' + emailId + '"], [data-email-body-tools="' + emailId + '"]')
+  var setShown = function (shown) {
+    container.classList.toggle("hidden", !shown)
+    iframe.classList.toggle("hidden", shown)
+    for (var i = 0; i < tools.length; i++) tools[i].classList.toggle("hidden", shown)
+  }
+  var fail = function () {
+    setShown(false)
+    container.textContent = ""
+    notice.classList.remove("hidden")
+  }
+  fetch("/api/messages/" + emailId + "/pgp", { credentials: "same-origin" }).then(function (res) {
+    if (res.status === 204) return ""
+    if (!res.ok) throw new Error("encrypted message unavailable: " + res.status)
+    return res.text()
+  }).then(function (armored) {
+    if (!armored || !iframe.isConnected) return
+    setShown(true)
+    // Mailvelope shows its own errors, such as a missing key, in its frame
+    // and resolves with them. It rejects only when it couldn't start at all.
+    return mailvelope.createDisplayContainer("#" + container.id, armored)
+  }).catch(fail)
+}
+
+// Mailvelope adds its API after the page has loaded, often after the first
+// message is already open.
+window.addEventListener("mailvelope", function () {
+  var frames = document.querySelectorAll("[data-email-body-frame]")
+  for (var i = 0; i < frames.length; i++) {
+    if (frames[i]._bodyReported) showEmailInMailvelope(frames[i])
   }
 })
 

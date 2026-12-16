@@ -609,3 +609,85 @@ func TestComposeSourceQuotesInlineImagesAndRemoteState(t *testing.T) {
 		t.Fatalf("remote_allowed = %v after the reader loaded remote content", got)
 	}
 }
+
+// A message sent to an address at one of the account's catch-all domains is
+// answered from that address, unless an identity has it or the account's
+// own address comes first. Those addresses are left out of a reply-all.
+func TestComposeSourceRepliesFromCatchAllAddress(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	ctx := t.Context()
+	shop, err := db.SaveAccountIdentityGuarded(ctx, "owner", models.Identity{AccountID: "victim-account", Name: "Robin Shop", Email: "shop@robin.example"}, nil)
+	if err != nil {
+		t.Fatalf("save identity: %v", err)
+	}
+	if err := db.SetAccountSenderNameGuarded(ctx, "owner", "victim-account", "Robin Example", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetChosenCatchAllDomainsGuarded(ctx, "owner", "victim-account", []string{"robin.example"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`INSERT INTO folders (id, account_id, remote_id, name, role) VALUES ('victim-inbox', 'victim-account', 'INBOX', 'Inbox', 'inbox')`); err != nil {
+		t.Fatalf("insert folder: %v", err)
+	}
+	bodyPath := filepath.Join(t.TempDir(), "body.txt")
+	if err := os.WriteFile(bodyPath, []byte("Hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seed := func(id int64, recipients ...[2]string) {
+		t.Helper()
+		if _, err := db.Write().Exec(`INSERT INTO messages (id, account_id, internet_message_id, thread_id, subject, from_email, body_text_path) VALUES (?, 'victim-account', ?, ?, 'Your order', 'store@example.net', ?)`, id, "<c"+strconv.FormatInt(id, 10)+"@example.net>", "c"+strconv.FormatInt(id, 10), bodyPath); err != nil {
+			t.Fatalf("insert message: %v", err)
+		}
+		if _, err := db.Write().Exec(`INSERT INTO message_folder_state (message_id, folder_id, remote_uid) VALUES (?, 'victim-inbox', ?)`, id, id); err != nil {
+			t.Fatalf("insert folder state: %v", err)
+		}
+		for _, r := range recipients {
+			if _, err := db.Write().Exec(`INSERT INTO message_recipients (message_id, kind, email) VALUES (?, ?, ?)`, id, r[0], r[1]); err != nil {
+				t.Fatalf("insert recipient: %v", err)
+			}
+		}
+	}
+	seed(1, [2]string{"to", "friend@example.net"}, [2]string{"to", "Orders@Robin.example"})
+	seed(2, [2]string{"to", "shop@robin.example"})
+	seed(3, [2]string{"to", "owner@example.com"}, [2]string{"cc", "orders@robin.example"})
+	seed(4, [2]string{"to", "friend@example.net"})
+
+	source := func(id int64) map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/compose/source?email_id="+strconv.FormatInt(id, 10), nil)
+		rec := httptest.NewRecorder()
+		h.handleComposeSource(rec, ownerRequest(req))
+		var out map[string]any
+		if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+			t.Fatalf("decode source %d: %d %q", id, rec.Code, rec.Body.String())
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		id             int64
+		identity, from string
+		why            string
+	}{
+		{1, "", "Orders@Robin.example", "sent to an address at the catch-all domain"},
+		{2, shop.ID, "", "an identity has the address"},
+		{3, "", "", "the account's own address comes first"},
+		{4, "", "", "none of the account's addresses"},
+	} {
+		out := source(tc.id)
+		oneTime, _ := out["one_time_from"].(map[string]any)
+		from := ""
+		if oneTime != nil {
+			from, _ = oneTime["email"].(string)
+			if name, _ := oneTime["name"].(string); name != "Robin Example" {
+				t.Errorf("message %d (%s): one-time From name = %q, want the sender name", tc.id, tc.why, name)
+			}
+		}
+		if out["identity_id"] != tc.identity || from != tc.from {
+			t.Errorf("message %d (%s): identity %v, one-time From %q; want %q, %q", tc.id, tc.why, out["identity_id"], from, tc.identity, tc.from)
+		}
+	}
+	own, _ := source(3)["own_emails"].([]any)
+	if len(own) == 0 || own[len(own)-1] != "orders@robin.example" {
+		t.Fatalf("own_emails = %v, want the catch-all address last", own)
+	}
+}

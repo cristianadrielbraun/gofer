@@ -144,7 +144,7 @@ func TestUserStorageMigrationInventoryCoversActualRuntimeTablesColumnsAndForeign
 			}
 		}
 	}
-	if len(actualTables) != 139 || len(actualLinks) != 174 {
+	if len(actualTables) != 140 || len(actualLinks) != 175 {
 		t.Fatal("runtime inventory changed", len(actualTables), len(actualLinks))
 	}
 }

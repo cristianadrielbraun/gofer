@@ -93,3 +93,21 @@ docker compose exec gofer gofer auth invite create --name "Ada Example" --userna
 It prints the enrollment address and a one-time invitation token. `--expires-in` defaults to 24 hours and can be at most 168 hours (7 days). Add `--administrator` to invite an administrator instead: they sign up at `/admin/enroll` and set up two-factor authentication the first time they sign in.
 
 The `gofer auth` commands that change something (`invite create`, `recover`, `sessions revoke` and `setup-token rotate`) are handed to the running Gofer through a private socket next to the database, `gofer.db.control/socket`. When Gofer is stopped they change the database directly, so `docker compose run --rm gofer auth …` works too. Run them as the same user as Gofer. If the database path is too long for a socket (about 100 characters), Gofer logs that at startup and these commands need it stopped.
+
+## lost password
+
+If you can't sign in, get a reset token from the command line, with Gofer running or stopped:
+
+```sh
+docker compose exec gofer gofer auth recover --username ada --confirm ada
+```
+
+Without Docker, run `gofer auth recover --username ada --confirm ada` as the user Gofer runs as. `--confirm` repeats the username so a typo can't reset someone else. The command signs that person out everywhere and prints a `reset_token`, which works once and for 30 minutes.
+
+Then, on the sign-in page:
+
+1. Type the username, and **Forgot password?** appears.
+2. Choose it, then **I already have a reset token**.
+3. Paste the token and choose a new password.
+
+In managed mode, an administrator can also issue the token from the admin console, and someone who chose **Forgot password?** shows up there as a reset request. Gofer never sends reset tokens by email.

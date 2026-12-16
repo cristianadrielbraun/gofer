@@ -32,6 +32,7 @@ func (h *Handler) registerUserSignatures(private func(string, http.HandlerFunc))
 		{"DELETE /api/accounts/{id}/identities/{identity}", func(h *Handler) http.HandlerFunc { return h.handleDeleteAccountIdentity }},
 		{"POST /api/accounts/{id}/identities/{identity}/move", func(h *Handler) http.HandlerFunc { return h.handleMoveAccountIdentity }},
 		{"POST /api/accounts/{id}/identities/sender-name", func(h *Handler) http.HandlerFunc { return h.handleSaveAccountSenderName }},
+		{"POST /api/accounts/{id}/identities/catch-all", func(h *Handler) http.HandlerFunc { return h.handleSaveAccountCatchAllDomains }},
 		{"POST /api/accounts/{id}/identities/default", func(h *Handler) http.HandlerFunc { return h.handleSetAccountDefaultIdentity }},
 		{"POST /api/accounts/{id}/identities/{identity}/shared", func(h *Handler) http.HandlerFunc { return h.handleSetSharedIdentityActive }},
 		{"GET /api/accounts/{id}/proxy/manage", func(h *Handler) http.HandlerFunc { return h.handleManageAccountProxy }},

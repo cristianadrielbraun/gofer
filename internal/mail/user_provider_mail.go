@@ -38,7 +38,9 @@ type UserProviderSendResult struct {
 
 func (p *UserProviderMail) RetryAt() time.Time { return p.scope.retryAt }
 
-func (p *UserProviderMail) Send(ctx context.Context, mime []byte) UserProviderSendResult {
+// Send delivers mime to recipients, as from. Gmail and Graph read the
+// recipients from mime itself; Outlook's SMTP server is given them.
+func (p *UserProviderMail) Send(ctx context.Context, from string, recipients []string, mime []byte) UserProviderSendResult {
 	result := UserProviderSendResult{Outcome: models.SendFailed}
 	if p == nil || p.scope == nil || p.scope.tokens == nil || p.lifetime == nil || len(mime) == 0 {
 		result.Error = errors.New("provider delivery is unavailable")
@@ -58,6 +60,9 @@ func (p *UserProviderMail) Send(ctx context.Context, mime []byte) UserProviderSe
 	var token string
 	var err error
 	if scope.config.Provider == "outlook" {
+		if result, done := p.sendOutlookSMTP(ctx, o, from, recipients, mime); done {
+			return result
+		}
 		graph, ok := scope.tokens.(graphMailTokenProvider)
 		if !ok {
 			result.Error = errors.New("Graph credentials are unavailable")

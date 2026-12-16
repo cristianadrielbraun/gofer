@@ -27,6 +27,82 @@ func globalLabelTestStore(t *testing.T) *DB {
 	return db
 }
 
+func TestGlobalLabelSchemaMigration(t *testing.T) {
+	for _, test := range []struct {
+		name             string
+		setup            string
+		wantLabelLinks   int
+		wantCatchAllRows int
+	}{
+		{
+			name: "v165",
+			setup: `DROP TABLE message_user_labels; DROP TABLE user_labels; DROP TABLE account_catch_all_domains;
+				DROP TABLE account_stale_uidnext;
+				DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (165)`,
+		},
+		{
+			name: "v166",
+			setup: `DROP TABLE message_user_labels; DROP TABLE user_labels; DROP TABLE account_catch_all_domains;
+				DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (166)`,
+		},
+		{
+			name: "upstream v167",
+			setup: `DROP TABLE message_user_labels; DROP TABLE user_labels;
+				INSERT INTO account_catch_all_domains(account_id,domain) VALUES ('a','example.test');
+				DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (167)`,
+			wantCatchAllRows: 1,
+		},
+		{
+			name: "tag preview v167",
+			setup: `DROP TABLE account_catch_all_domains;
+				INSERT INTO user_labels(id,user_id,name,name_key) VALUES ('tag','alice','Travel','travel');
+				INSERT INTO message_user_labels(message_id,label_id) VALUES (1,'tag');
+				DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (167)`,
+			wantLabelLinks: 1,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db := globalLabelTestStore(t)
+			migrationFixtureSQL(t, db, test.setup)
+			if err := db.migrate(); err != nil {
+				t.Fatal(err)
+			}
+
+			var version int
+			if err := db.Read().QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 168 {
+				t.Fatalf("upgraded schema = %d (%v), want 168", version, err)
+			}
+			if got := countRows(t, db, "SELECT COUNT(*) FROM schema_version WHERE version=167"); got != 1 {
+				t.Fatalf("version 167 migration marker count = %d, want 1", got)
+			}
+			if test.name == "v165" {
+				if got := countRows(t, db, "SELECT COUNT(*) FROM schema_version WHERE version=166"); got != 1 {
+					t.Fatalf("version 166 migration marker count = %d, want 1", got)
+				}
+				if got := countRows(t, db, "SELECT COUNT(*) FROM account_stale_uidnext"); got != 0 {
+					t.Fatalf("stale UIDNEXT rows = %d, want 0", got)
+				}
+			}
+			migrationFixtureSQL(t, db, `UPDATE schema_version SET applied_at='2000-01-01 00:00:00' WHERE version=168`)
+			if err := migrateV167ToV168(db.Write()); err != nil {
+				t.Fatal(err)
+			}
+			if got := countRows(t, db, "SELECT COUNT(*) FROM schema_version WHERE version=168 AND applied_at='2000-01-01 00:00:00'"); got != 1 {
+				t.Fatal("repeating the migration rewrote its schema marker")
+			}
+			if got := countRows(t, db, "SELECT COUNT(*) FROM user_labels WHERE id='tag' AND user_id='alice' AND name='Travel'"); got != test.wantLabelLinks {
+				t.Fatalf("preserved tags = %d, want %d", got, test.wantLabelLinks)
+			}
+			if got := countRows(t, db, "SELECT COUNT(*) FROM message_user_labels WHERE message_id=1 AND label_id='tag'"); got != test.wantLabelLinks {
+				t.Fatalf("preserved tag links = %d, want %d", got, test.wantLabelLinks)
+			}
+			if got := countRows(t, db, "SELECT COUNT(*) FROM account_catch_all_domains WHERE account_id='a' AND domain='example.test'"); got != test.wantCatchAllRows {
+				t.Fatalf("preserved catch-all domains = %d, want %d", got, test.wantCatchAllRows)
+			}
+		})
+	}
+}
+
 func TestGlobalLabelsMixAccountsAndIsolateOwners(t *testing.T) {
 	db := globalLabelTestStore(t)
 	ctx := t.Context()

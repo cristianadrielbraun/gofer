@@ -84,6 +84,9 @@ func (h *Handler) handleUserCalendarResponse(w http.ResponseWriter, r *http.Requ
 			operation = context.WithValue(operation, userCalendarProviderKey{}, p)
 			result = calendarResponseResult{Event: target.Event}
 			if target.Event.ResponseStatus != response {
+				if err := calendarCheckResponseEmailed(operation, target); err != nil {
+					return userCalendarResponseFailure{http.StatusBadRequest, err.Error(), false, false}
+				}
 				claim, err := p.reserveResponse(operation, target, response)
 				if err != nil {
 					return userCalendarResponseFailure{http.StatusConflict, "A response may already have been sent for this version. Check it in your calendar provider, then refresh Gofer; it will not resend automatically.", true, true}

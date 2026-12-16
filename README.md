@@ -82,7 +82,7 @@ On Android you can install it as an app.
 
 ### your data
 
-Mailboxes export as mbox. You can also move a whole setup to another Gofer with a profile export. Passwords and tokens are encrypted on disk. Remote images stay blocked until you allow them. For sign-in there are passkeys and authenticator app codes (TOTP).
+Mailboxes export as mbox. You can also move a whole setup to another Gofer with a profile export. Passwords and tokens are encrypted on disk. Remote images stay blocked until you allow them. For sign-in there are passkeys and authenticator app codes (TOTP). Encrypted mail opens in [Mailvelope](./docs/mailvelope.md) if you use it.
 
 ### for more than one person
 
@@ -106,7 +106,7 @@ docker compose logs gofer   # shows the first-run setup token
 
 **Kubernetes.** There's a [Helm chart](./charts/gofer/README.md) for a single-replica install.
 
-**From source.** You need Go 1.27.1+, `templ`, `tailwindcss`, and `task`:
+**From source.** You need Go 1.27.5+, `templ`, `tailwindcss`, and `task`:
 
 ```sh
 task dev      # dev server with hot reload, at http://local.localhost:8090
