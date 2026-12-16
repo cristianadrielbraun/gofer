@@ -410,7 +410,9 @@ templ MailViewThreadItemSender(email *models.Email, item *models.ThreadItem) {
 					<span class="text-[10px] font-medium text-muted-foreground bg-ink/[0.04] px-1.5 py-0.5 rounded shrink-0">{ item.FolderName }</span>
 				}
 				for _, label := range item.Labels {
-					<span class={ "text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0", label.Color }>{ mailLabelDisplayName(ctx, label) }</span>
+					<span class={ "text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0", label.Color }>
+						@mailLabelChipName(label)
+					</span>
 				}
 				if item.ID == email.ID {
 					<span class="mail-view-current-marker text-[10px] font-medium text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded shrink-0">{ i18n.T(ctx, "mail.thread.current") }</span>
@@ -813,7 +815,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 			if len(email.Labels) > 0 {
 				for _, label := range email.Labels {
 					<span class={ "inline-flex items-center gap-1 text-[11px] pl-2 pr-1 py-0.5 rounded font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)]", label.Color }>
-						{ mailLabelDisplayName(ctx, label) }
+						@mailLabelChipName(label)
 						<button
 							type="button"
 							class="inline-flex size-4 items-center justify-center rounded text-current/60 transition-colors hover:bg-background/60 hover:text-current focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -1258,7 +1260,9 @@ templ MailViewMobileLabels(email *models.Email) {
 		<div class="mail-view-mobile-labels flex flex-wrap gap-1.5">
 			@MailFlagColorMark(email.FlagColor, true)
 			for _, label := range email.Labels {
-				<span class={ "text-[11px] px-2 py-0.5 rounded font-medium", label.Color }>{ mailLabelDisplayName(ctx, label) }</span>
+				<span class={ "text-[11px] px-2 py-0.5 rounded font-medium", label.Color }>
+					@mailLabelChipName(label)
+				</span>
 			}
 		</div>
 	}
@@ -1609,19 +1613,32 @@ func mailUserLabelID(label models.Label) string {
 	return ""
 }
 
+func mailLabelIsGlobal(label models.Label) bool {
+	return label.ProviderType == models.UserLabelProvider && label.AccountID == ""
+}
+
 func mailLabelDisplayName(ctx context.Context, label models.Label) string {
 	if label.ProviderType != models.UserLabelProvider {
 		return label.Name
 	}
-	if label.AccountID == "" {
+	if mailLabelIsGlobal(label) {
 		return i18n.T(ctx, "mail.labels.global_name", "label", label.Name)
 	}
 	return i18n.T(ctx, "mail.labels.gofer_name", "label", label.Name)
 }
 
+templ mailLabelChipName(label models.Label) {
+	if mailLabelIsGlobal(label) {
+		<span aria-hidden="true">{ label.Name }</span>
+		<span class="sr-only">{ mailLabelDisplayName(ctx, label) }</span>
+	} else {
+		{ mailLabelDisplayName(ctx, label) }
+	}
+}
+
 templ mailLabelsDialogRow(option MailLabelOption) {
 	<label
-		class="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
+		class="group/label-scope flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
 		data-mail-label-option={ option.Name }
 		data-mail-labels-key={ strings.ToLower(option.Name) }
 		data-mail-label-id={ option.ID }
@@ -1636,9 +1653,12 @@ templ mailLabelsDialogRow(option MailLabelOption) {
 				"data-on-click":          onAction("cycleLabelOption", actionElement),
 			},
 		})
-		@icon.Tag(icon.Props{Class: "size-3.5 shrink-0 text-muted-foreground"})
+		@icon.Tag(icon.Props{Class: "size-3.5 shrink-0 text-muted-foreground group-data-[mail-label-global]/label-scope:hidden", Attributes: templ.Attributes{"aria-hidden": "true"}})
+		<span class="hidden shrink-0 text-muted-foreground group-data-[mail-label-global]/label-scope:block [&_svg]:size-3.5">
+			@icon.FolderFilled("tag")
+		</span>
 		<span class="min-w-0 flex-1 truncate" data-mail-labels-name>{ option.Name }</span>
-		<span class={ "max-w-[45%] shrink-0 truncate text-xs text-muted-foreground", templ.KV("hidden", !option.Global && option.AccountName == "") } data-mail-label-global-badge>
+		<span class={ "max-w-[45%] shrink-0 truncate text-xs text-muted-foreground group-data-[mail-label-global]/label-scope:sr-only", templ.KV("hidden", !option.Global && option.AccountName == "") } data-mail-label-global-badge>
 			if option.AccountName != "" && !option.Global {
 				{ option.AccountName }
 			} else {
@@ -1650,7 +1670,7 @@ templ mailLabelsDialogRow(option MailLabelOption) {
 
 // MailLabelScopeDialog confirms a label's new scope and, when needed, the account to keep.
 templ MailLabelScopeDialog(label models.Label, accounts []models.Account) {
-	{{ global := label.AccountID == "" && label.ProviderType == models.UserLabelProvider }}
+	{{ global := mailLabelIsGlobal(label) }}
 	{{ scope := utils.IfElse(global, "account", "global") }}
 	@dataActionDialog("mail-label-scope-dialog", "", i18n.T(ctx, "mail.labels.change_scope"), "sm:max-w-sm") {
 		<form class={ dataDialogFormClass } data-mail-label-scope-form data-mail-label-id={ label.ID } data-mail-label-scope={ scope } data-on-submit={ onAction("saveMailLabelScope", actionEvent) }>

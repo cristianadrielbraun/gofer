@@ -5855,8 +5855,9 @@ document.addEventListener("DOMContentLoaded", function () {
       if (action === "archive" && !mailFolderIsArchive(currentMailListFolderID()) && archiveSelectionBlocked(ids, anchor, only)) return
       if (action === "labels") {
         var labelTargets = actionTargets()
-        openLabelsDialog(labelTargets, function () {
+        openLabelsDialog(labelTargets, function (saved) {
           finish()
+          if (saved && window.goferRefreshMailSidebarBody) window.goferRefreshMailSidebarBody()
           if (virtualMailList && typeof virtualMailList.refreshCurrentFolder === "function") {
             virtualMailList.refreshCurrentFolder({ noAnimation: true }).catch(function () {})
           }
@@ -27716,13 +27717,15 @@ function applyLabelsDialog() {
   _labelsDialog = null
   if (window.templ && window.templ.dialog) window.templ.dialog.close("mail-labels-dialog")
   var failures = []
+  var saved = false
+  var markSaved = function () { saved = true }
   var run = Promise.resolve()
   changes.forEach(function (change) {
     // Setting a color atomically replaces the old color on each selected
     // copy. Sending the temporary unchecked states is unnecessary.
     if (change.color && selectedColor && change.color !== selectedColor) return
     run = run.then(function () {
-      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.color ? "" : change.name, state.folderID, change.color, state.searchScope, change)
+      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.color ? "" : change.name, state.folderID, change.color, state.searchScope, change, markSaved)
         .catch(function (err) { failures.push(change.name + ": " + (err && err.reason ? err.reason : goferT("js.common.please_try_again"))) })
     })
   })
@@ -27730,16 +27733,16 @@ function applyLabelsDialog() {
     if (failures.length) {
       showGoferToast({ title: goferT("js.mail.labels.some_failed"), description: failures.join(" "), variant: "error", icon: "error", duration: 8000 })
     }
-    if (typeof state.done === "function") state.done()
+    if (typeof state.done === "function") state.done(saved)
   })
 }
 
 // The server takes a few hundred messages per request, so many emails go in
 // chunks, one after another.
-function postLabelChange(path, targets, label, folderID, flagColor, searchScope, change) {
+function postLabelChange(path, targets, label, folderID, flagColor, searchScope, change, onSaved) {
   var run = Promise.resolve()
   for (var start = 0; start < targets.length; start += 200) {
-    run = run.then(postLabelChunk.bind(null, path, targets.slice(start, start + 200), label, folderID, flagColor, searchScope, change))
+    run = run.then(postLabelChunk.bind(null, path, targets.slice(start, start + 200), label, folderID, flagColor, searchScope, change)).then(onSaved)
   }
   return run
 }

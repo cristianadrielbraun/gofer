@@ -137,7 +137,72 @@ async function testRequests() {
   assert.deepEqual(refreshed, ['42'])
 }
 
-testRequests().then(() => console.log('Mail label scope tests passed')).catch(error => {
+async function testApplyRefresh() {
+  const calls = []
+  let responses
+  const selected = new Set(Array.from({length: 201}, (_, index) => String(index + 42)))
+  const list = {
+    selectedEmailId: '42',
+    async refreshCurrentFolder() { calls.push('list') },
+  }
+  newCheck.setAttribute('data-initial', 'none')
+  newCheck.closest = selector => selector === '[data-mail-label-option]' ? newRow : null
+  const applyContext = vm.createContext({
+    clearMailSelection: () => calls.push('clear selection'),
+    document: {getElementById: () => ({_virtualMailList: list})},
+    fetch: async () => {
+      const ok = responses.shift()
+      calls.push(ok ? 'saved' : 'failed')
+      return {ok, text: async () => 'failed'}
+    },
+    goferT: key => key,
+    htmx: {ajax: () => calls.push('reader')},
+    invalidateMailListItem() {},
+    labelsDialogRoot: () => ({querySelectorAll: () => [newCheck]}),
+    mailActionPayload: body => body,
+    mailRemovalBlocked: () => false,
+    mailSelectionBusy: false,
+    mailViewRequestURL: () => '/email/42',
+    openLabelsDialog: (targets, done) => { applyContext._labelsDialog = {targets, done} },
+    selectedMailIds: selected,
+    selectedMailTargets: ids => ids.map(id => ({id})),
+    showGoferToast: () => calls.push('error'),
+    virtualMailList: list,
+    window: {htmx: {}, goferRefreshMailSidebarBody: () => calls.push('sidebar')},
+  })
+  vm.runInContext(
+    slice('function performMailSelectionAction(', 'if (action === "read")') + '}' +
+    slice('function openMessageLabels(', 'function openLabelsDialog(') +
+    slice('function applyLabelsDialog(', 'function removeLabelMessage(') +
+    slice('function refreshAfterLabelMutation(', 'function moveMessage('),
+    applyContext,
+  )
+
+  async function apply(open, result) {
+    calls.length = 0
+    responses = result
+    open()
+    await new Promise(resolve => {
+      const state = applyContext._labelsDialog
+      const done = state.done
+      state.done = saved => { done(saved); resolve() }
+      applyContext.applyLabelsDialog()
+    })
+    assert.equal(responses.length, 0)
+    return calls.slice()
+  }
+
+  const openSelection = () => applyContext.performMailSelectionAction('labels')
+  const openRightClick = () => applyContext.performMailSelectionAction('labels', null, [{id: '42'}])
+  const openReader = () => applyContext.openMessageLabels('42', false, 'inbox')
+  assert.deepEqual(await apply(openSelection, [true, true]), ['saved', 'saved', 'clear selection', 'sidebar', 'list', 'reader'])
+  assert.deepEqual(await apply(openSelection, [true, false]), ['saved', 'failed', 'error', 'clear selection', 'sidebar', 'list', 'reader'])
+  assert.deepEqual(await apply(openRightClick, [true]), ['saved', 'sidebar', 'list', 'reader'])
+  assert.deepEqual(await apply(openRightClick, [false]), ['failed', 'error', 'list', 'reader'])
+  assert.deepEqual(await apply(openReader, [true]), ['saved', 'sidebar', 'list', 'reader'])
+}
+
+testRequests().then(testApplyRefresh).then(() => console.log('Mail label scope and sidebar refresh tests passed')).catch(error => {
   console.error(error)
   process.exitCode = 1
 })
