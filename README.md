@@ -106,7 +106,7 @@ docker compose logs gofer   # shows the first-run setup token
 
 **Kubernetes.** There's a [Helm chart](./charts/gofer/README.md) for a single-replica install.
 
-**From source.** You need Go 1.27.1+, `templ`, `tailwindcss`, and `task`:
+**From source.** You need Go 1.27.5+, `templ`, `tailwindcss`, and `task`:
 
 ```sh
 task dev      # dev server with hot reload, at http://local.localhost:8090

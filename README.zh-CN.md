@@ -105,7 +105,7 @@ docker compose logs gofer   # 显示首次运行的设置令牌
 
 **Kubernetes。** 有一个用于单副本部署的 [Helm chart](./charts/gofer/README.md)（英文）。
 
-**从源码构建。** 你需要 Go 1.27.1+、`templ`、`tailwindcss` 和 `task`：
+**从源码构建。** 你需要 Go 1.27.5+、`templ`、`tailwindcss` 和 `task`：
 
 ```sh
 task dev      # 带热重载的开发服务器，地址为 http://local.localhost:8090
