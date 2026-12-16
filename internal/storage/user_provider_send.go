@@ -92,9 +92,8 @@ func (db *DB) CompleteUserProviderSentCache(ctx context.Context, send OutgoingSe
 	if storedID != providerID {
 		return errors.New("provider send receipt changed")
 	}
-	var messageID int64
-	if err := tx.QueryRowContext(ctx, `SELECT m.id FROM messages m JOIN message_folder_state s ON s.message_id=m.id JOIN folders f ON f.id=s.folder_id
-		WHERE m.account_id=? AND m.internet_message_id=? AND f.id=? AND f.account_id=m.account_id AND `+effectiveFolderRoleSQL("f")+`='sent' AND s.is_deleted=0`, send.AccountID, internetID, folder).Scan(&messageID); err != nil {
+	messageID, err := sentMessageID(ctx, tx, send.AccountID, internetID, folder)
+	if err != nil {
 		return err
 	}
 	if providerID != "" {
@@ -120,3 +119,16 @@ const providerSendReceiptSchema = `CREATE TABLE IF NOT EXISTS gofer_provider_sen
 		mailbox_subject TEXT NOT NULL,
 		provider_message_id TEXT NOT NULL DEFAULT ''
 	)`
+
+// SentMessageID returns the local copy in the chosen Sent folder. The same
+// Internet Message-ID may be present in more than one mailbox.
+func (db *DB) SentMessageID(ctx context.Context, account, internetID, folder string) (int64, error) {
+	return sentMessageID(ctx, db.Read(), account, internetID, folder)
+}
+
+func sentMessageID(ctx context.Context, q rowQueryer, account, internetID, folder string) (int64, error) {
+	var id int64
+	err := q.QueryRowContext(ctx, `SELECT m.id FROM messages m JOIN message_folder_state s ON s.message_id=m.id JOIN folders f ON f.id=s.folder_id
+        WHERE m.account_id=? AND m.internet_message_id=? AND f.id=? AND f.account_id=m.account_id AND `+effectiveFolderRoleSQL("f")+`='sent' AND s.is_deleted=0`, account, internetID, folder).Scan(&id)
+	return id, err
+}

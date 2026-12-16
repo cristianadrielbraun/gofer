@@ -55,6 +55,7 @@ func sharedMailboxChoices(ctx context.Context, db *storage.DB, accountID string)
 		out = append(out, views.SharedMailboxChoice{
 			Email: m.Email, Name: m.Name, CustomName: m.CustomName, DefaultName: sharedmailbox.MailboxName(m.Email, m.ServerName, ""),
 			Enabled: m.Enabled, Removed: m.State == storage.SharedMailboxRemoved,
+			SyncStale: m.SyncStale,
 		})
 	}
 	slices.SortStableFunc(out, func(a, b views.SharedMailboxChoice) int {
@@ -99,16 +100,24 @@ func (h *Handler) sharedMailboxesPanelData(ctx context.Context, accountID string
 		// An IMAP server may leave a shared mailbox's folders unmarked, so
 		// their roles can be chosen there; JMAP servers name them.
 		var provider string
-		if err := db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&provider); err != nil {
+		if err := db.Read().QueryRowContext(ctx, `SELECT provider,email_address,display_name FROM accounts WHERE id = ?`, accountID).Scan(&provider, &data.Email, &data.DisplayName); err != nil {
 			return err
 		}
 		data.FolderRoles = provider == providers.ProviderIMAP
+		data.Outlook = provider == providers.ProviderOutlook
+		if data.Outlook {
+			return nil
+		}
 		checkedAt, checked, err = db.SharedMailboxesCheckedAt(ctx, accountID)
 		return err
 	})
 	if err != nil {
 		log.Printf("shared mailboxes account=%s: %v", accountID, err)
 		data.Error = i18n.T(ctx, "settings.shared_mailboxes.load_failed")
+		return data
+	}
+	if data.Outlook {
+		data.SharedConsent = h.outlookSharedConsent(ctx, h.userID(ctx), accountID)
 		return data
 	}
 	if len(data.Mailboxes) == 0 && data.Error == "" {
@@ -244,4 +253,61 @@ func (h *Handler) startSharedMailboxSync(ctx context.Context, accountID string) 
 	if h.syncer != nil {
 		h.syncer.SyncAccounts(context.Background(), h.userID(ctx), []string{accountID})
 	}
+}
+
+func (h *Handler) outlookSharedConsent(ctx context.Context, owner, id string) bool {
+	if h.userCredentials != nil {
+		return h.userCredentials.MicrosoftSharedEnabled(ctx, owner, id)
+	}
+	return h.mailCredentials().MicrosoftSharedEnabled(ctx, id)
+}
+
+// An Outlook mailbox is added by its address only after Graph has confirmed
+// access. The network request runs outside the user's database lease.
+func (h *Handler) handleAddOutlookSharedMailbox(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.sharedMailboxRequest(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	var personal, subject string
+	err := h.withSharedMailboxStore(ctx, id, func(db *storage.DB) error {
+		return db.Read().QueryRowContext(ctx, `SELECT email_address,provider_account_id FROM accounts WHERE id=? AND provider='outlook' AND email_sync_enabled=1 AND is_deleting=0`, id).Scan(&personal, &subject)
+	})
+	if err != nil || subject == "" || !h.outlookSharedConsent(ctx, h.userID(ctx), id) {
+		http.NotFound(w, r)
+		return
+	}
+	box, err := providers.OutlookSharedAddress(r.PostFormValue("email"), personal)
+	if err == nil {
+		var token string
+		if h.userCredentials != nil {
+			token, err = h.userCredentials.GetMicrosoftGraphMailTokenForUser(ctx, h.userID(ctx), id)
+		} else {
+			token, err = h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, id)
+		}
+		if err == nil && !h.outlookSharedConsent(ctx, h.userID(ctx), id) {
+			err = errSharedMailboxAccount
+		}
+		if err == nil {
+			var inbox struct {
+				ID string `json:"id"`
+			}
+			err = h.doOutlookJSON(ctx, http.MethodGet, outlookGraphBaseURL+providers.GraphRoot(box)+"/mailFolders/inbox?$select=id", token, nil, &inbox)
+			if err == nil && strings.TrimSpace(inbox.ID) == "" {
+				err = errors.New("missing Outlook Inbox")
+			}
+		}
+	}
+	if err != nil {
+		h.renderSharedMailboxesPanel(w, r, id, 0, time.Time{}, i18n.T(ctx, "settings.shared_mailboxes.no_access"))
+		return
+	}
+	err = h.withSharedMailboxStore(ctx, id, func(db *storage.DB) error {
+		return db.AddOutlookMailbox(ctx, id, subject, box)
+	})
+	if err == nil {
+		h.startSharedMailboxSync(ctx, id)
+	}
+	h.finishSharedMailboxChange(w, r, id, err)
 }

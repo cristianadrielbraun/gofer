@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 func TestSharedMailboxChoices(t *testing.T) {
@@ -132,4 +135,64 @@ func sharedMailboxSwitchLabelled(body, address, name string) bool {
 	nameID, _, found := strings.Cut(row[strings.Index(row, `<span id="`)+len(`<span id="`):], `"`)
 	return found && strings.Contains(row, `role="switch"`) && strings.Contains(row, `aria-labelledby="`+nameID+`"`) &&
 		strings.Contains(row, `id="`+nameID+`" class="block truncate text-sm font-medium text-foreground">`+name+`</span>`)
+}
+
+func TestOutlookSharedMailboxPanel(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook' WHERE id='victim-account'`); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/accounts/victim-account/shared-mailboxes/manage", nil)
+	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner", Username: "owner"}))
+	req.SetPathValue("id", "victim-account")
+	rec := httptest.NewRecorder()
+	h.handleManageSharedMailboxes(rec, req)
+	body := rec.Body.String()
+	if rec.Code != 200 || strings.Contains(body, "data-shared-mailboxes-discover") || !strings.Contains(body, "data-outlook-shared") || strings.Contains(body, "hx-trigger=\"load delay:2s\"") {
+		t.Fatalf("Outlook panel missing manual setup: %d", rec.Code)
+	}
+}
+
+// Discovery can fail before the mailbox has a single folder in the sidebar.
+// The existing settings panel must still show the warning, only to the owner.
+func TestOutlookSharedFirstPollWarning(t *testing.T) {
+	f := newUserOAuthFixture(t, nil)
+	const box = "sales@example.com"
+	for _, owner := range []string{"alice", "bob"} {
+		assertOAuthSuccess(t, f.callback(owner, "outlook", f.start(t, owner, "outlook", "add"), owner+"-grant"))
+		id := f.accounts(t, owner)[0].ID
+		if err := f.h.userStorage.WithUser(t.Context(), owner, func(db *storage.DB) error {
+			if _, err := db.SyncSharedMailboxes(t.Context(), id, []string{box, "help@example.com"}, false, time.Now()); err != nil {
+				return err
+			}
+			if owner == "alice" {
+				return db.MarkLabelSyncError(t.Context(), id, "outlook-shared", box, errors.New("private-fixture"))
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		render := func(want bool) {
+			t.Helper()
+			req := f.request(owner, "GET", "/api/accounts/"+id+"/shared-mailboxes/manage", "")
+			req.SetPathValue("id", id)
+			rec := httptest.NewRecorder()
+			req = req.WithContext(i18n.WithLocale(req.Context(), "de"))
+			f.h.auth.Middleware(http.HandlerFunc(f.h.handleManageSharedMailboxes)).ServeHTTP(rec, req)
+			html := rec.Body.String()
+			if rec.Code != 200 || !strings.Contains(html, box) || strings.Contains(html, `data-shared-mailbox-stale="`+box+`"`) != want || strings.Contains(html, "data-shared-mailbox-stale=\"help@example.com\"") || strings.Contains(html, "private-fixture") {
+				t.Errorf("owner %s, expected warning=%t, status=%d", owner, want, rec.Code)
+			}
+			if want && !strings.Contains(html, i18n.T(req.Context(), "mail.shared_mailboxes.stale")) {
+				t.Error("missing translated warning")
+			}
+		}
+		render(owner == "alice")
+		if owner == "alice" {
+			if err := f.h.userStorage.WithUser(t.Context(), owner, func(db *storage.DB) error { return db.SetSharedMailboxEnabled(t.Context(), id, box, false) }); err != nil {
+				t.Fatal(err)
+			}
+			render(false)
+		}
+	}
 }

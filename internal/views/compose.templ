@@ -61,6 +61,7 @@ templ ComposeDialog(accounts []models.Account) {
 				@ComposeMobileBar()
 				<input type="hidden" name="account_id" id="compose-account-id" value={ composeDefaultAccountID(accounts) }/>
 				<input type="hidden" name="identity_id" id="compose-identity-id" value={ composeDefaultIdentityID(accounts) }/>
+				<input type="hidden" name="shared_from" id="compose-shared-from" value=""/>
 				<input type="hidden" name="draft_id" id="compose-draft-id" value=""/>
 				<input type="hidden" name="compose_mode" id="compose-mode" value="new"/>
 				<input type="hidden" name="in_reply_to" id="compose-in-reply-to" value=""/>
@@ -962,6 +963,7 @@ templ ComposePane(accounts []models.Account) {
 						@ComposeDropChoice("compose-pane-drop-choice")
 						<input type="hidden" name="account_id" id="compose-pane-account-id" value={ composeDefaultAccountID(accounts) }/>
 						<input type="hidden" name="identity_id" id="compose-pane-identity-id" value={ composeDefaultIdentityID(accounts) }/>
+						<input type="hidden" name="shared_from" id="compose-pane-shared-from" value=""/>
 						<input type="hidden" name="draft_id" id="compose-pane-draft-id" value=""/>
 						<input type="hidden" name="compose_mode" id="compose-pane-mode" value="new"/>
 						<input type="hidden" name="in_reply_to" id="compose-pane-in-reply-to" value=""/>

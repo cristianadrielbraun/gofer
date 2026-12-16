@@ -1,0 +1,377 @@
+package mail
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/providers"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
+)
+
+func sharedGraphEnabled(ctx context.Context, tokens TokenProvider, account string) bool {
+	grant, ok := tokens.(interface {
+		MicrosoftSharedEnabled(context.Context, string) bool
+	})
+	return ok && grant.MicrosoftSharedEnabled(ctx, account)
+}
+
+var errSharedGraphAccess = errors.New("shared Microsoft mail access is unavailable")
+
+// Check the grant after obtaining or refreshing a Graph token. Microsoft can
+// issue a personal token even when delegated access has been withdrawn.
+func (s *userIMAPScope) checkGraphAccess(ctx context.Context, id string) error {
+	if box, _ := providers.GraphObject(id); box != "" && !sharedGraphEnabled(ctx, s.tokens, s.id) {
+		return errSharedGraphAccess
+	}
+	return nil
+}
+
+// A probe made after discovery failed must still belong to the same
+// account, even if a reconnect happened during the Graph request.
+type outlookSharedAccount struct {
+	id, owner, subject, email string
+}
+
+func (o *SyncOrchestrator) outlookSharedMailboxes(ctx context.Context, accountID string) (outlookSharedAccount, []storage.SharedMailbox, error) {
+	account := outlookSharedAccount{id: accountID}
+	var boxes []storage.SharedMailbox
+	err := o.withSyncStore(ctx, func(db *storage.DB) error {
+		var err error
+		boxes, err = db.ListSharedMailboxes(ctx, accountID)
+		if err != nil || len(boxes) == 0 {
+			return err
+		}
+		return db.Read().QueryRowContext(ctx, `SELECT user_id, provider_account_id, email_address FROM accounts
+			WHERE id=? AND provider='outlook' AND email_sync_enabled=1 AND is_deleting=0`, accountID).
+			Scan(&account.owner, &account.subject, &account.email)
+	})
+	return account, boxes, err
+}
+
+func outlookMailboxReady(box storage.SharedMailbox) bool {
+	return box.Enabled && box.State == storage.SharedMailboxActive &&
+		box.LastSeenAt.After(time.Unix(0, 0)) && !box.RetryAt.After(time.Now())
+}
+
+// Shared mail is polled on the regular account sync. A delegated mailbox
+// has no subscription and cannot invalidate the personal delta cursors.
+func (o *SyncOrchestrator) syncOutlookShared(ctx context.Context, accountID, token string, categories map[string]outlookCategory) {
+	account, boxes, err := o.outlookSharedMailboxes(ctx, accountID)
+	if err != nil {
+		log.Printf("outlook %s: list shared mailboxes: %v", accountID, err)
+		return
+	}
+	if len(boxes) == 0 {
+		return
+	}
+	markMissingConsent := func() {
+		var changed bool
+		err := o.withSyncStore(ctx, func(db *storage.DB) error {
+			var saveErr error
+			changed, saveErr = db.MarkOutlookConsentMissing(ctx, accountID)
+			return saveErr
+		})
+		if err != nil {
+			log.Printf("outlook %s: save shared consent status: %v", accountID, err)
+		} else if changed {
+			o.publishOutlookMailboxStatus(accountID)
+		}
+	}
+	if !sharedGraphEnabled(ctx, o.tokenProvider, accountID) {
+		markMissingConsent()
+		return
+	}
+	for _, box := range boxes {
+		// A managed cooldown replays an earlier request's error without
+		// contacting Graph. It says nothing about another mailbox.
+		if ctx.Err() != nil || o.userGraphRetryErr != nil {
+			return
+		}
+		if !outlookMailboxReady(box) {
+			continue
+		}
+		address, err := providers.OutlookSharedAddress(box.Email, account.email)
+		if err != nil || address != box.Email {
+			log.Printf("outlook %s: invalid shared address", accountID)
+			continue
+		}
+		err = o.pollOutlookMailbox(ctx, account, token, address, categories)
+		if ctx.Err() == nil && !sharedGraphEnabled(ctx, o.tokenProvider, accountID) {
+			markMissingConsent()
+			return
+		}
+		if ctx.Err() != nil || errors.Is(err, errSharedGraphAccess) {
+			return
+		}
+		revoked := errors.Is(err, errOutlookMailboxRevoked)
+		stale := err != nil
+		retryAt := outlookMailboxRetryAt(err)
+		if !revoked && stale == box.SyncStale && retryAt.IsZero() {
+			continue
+		}
+		if saveErr := o.withSyncStore(ctx, func(db *storage.DB) error {
+			if revoked {
+				return db.RevokeOutlookMailbox(ctx, accountID, address)
+			}
+			return db.SetOutlookMailboxStale(ctx, accountID, address, stale, retryAt)
+		}); saveErr != nil {
+			log.Printf("outlook %s: save shared mailbox status: %v", accountID, saveErr)
+			continue
+		}
+		o.publishOutlookMailboxStatus(accountID)
+	}
+}
+
+func (o *SyncOrchestrator) publishOutlookMailboxStatus(accountID string) {
+	o.publishEvent(Event{Type: EventAccountSyncStatus, AccountID: accountID, Payload: map[string]any{"status": "folders_changed", "folders_changed": true}})
+}
+
+// Only a denial at the mailbox root or the well-known Inbox establishes
+// loss of access. A status on a page, message or child folder cannot do so.
+var errOutlookMailboxRevoked = errors.New("shared Outlook mailbox access lost")
+var errOutlookMailboxIncomplete = errors.New("shared Outlook sync incomplete")
+
+func outlookAccessDenied(err error) bool {
+	api, ok := err.(*providerAPIError)
+	return ok && (api.StatusCode == http.StatusForbidden || api.StatusCode == http.StatusNotFound)
+}
+
+// A service response for a delegated mailbox can request a pause just
+// for that resource. Do not feed this delay into the account retry gate.
+type outlookMailboxRetry struct{ at time.Time }
+
+func (e *outlookMailboxRetry) Error() string { return "shared Outlook mailbox temporarily unavailable" }
+
+func outlookMailboxRetryAt(err error) time.Time {
+	var retry *outlookMailboxRetry
+	if errors.As(err, &retry) {
+		return retry.at
+	}
+	return time.Time{}
+}
+
+// Only a direct failure of a child collection or an optional well-known
+// folder can take this path. Never expose the partial listing to reconciliation.
+type outlookOptionalFolderError struct {
+	listed map[string]outlookGraphFolder
+}
+
+func (*outlookOptionalFolderError) Error() string { return "incomplete Outlook folder discovery" }
+
+func outlookOptionalFolderFailure(err error, listed map[string]outlookGraphFolder) error {
+	if outlookAccessDenied(err) {
+		return &outlookOptionalFolderError{listed: listed}
+	}
+	return err
+}
+
+// Recheck authorization on both sides of the probe without holding a user
+// store across HTTP. A cached provider failure is not an Inbox response.
+func (o *SyncOrchestrator) checkOutlookInboxScope(ctx context.Context, account outlookSharedAccount, address string) error {
+	if ctx.Err() != nil || o.userGraphRetryErr != nil || o.sharedOutlookRetryDeferred(account.id) != nil ||
+		!sharedGraphEnabled(ctx, o.tokenProvider, account.id) {
+		return errSharedGraphAccess
+	}
+	current, boxes, err := o.outlookSharedMailboxes(ctx, account.id)
+	if err != nil || current != account {
+		return errSharedGraphAccess
+	}
+	if account.owner != "" && account.subject != "" {
+		for _, box := range boxes {
+			if box.Email == address && outlookMailboxReady(box) {
+				return nil
+			}
+		}
+	}
+	// A disabled or missing mailbox must not interrupt its siblings.
+	return errOutlookMailboxIncomplete
+}
+
+func (o *SyncOrchestrator) verifiedOutlookInbox(ctx context.Context, account outlookSharedAccount, token, address string, partial *outlookOptionalFolderError) (outlookGraphFolderSyncTarget, error) {
+	var target outlookGraphFolderSyncTarget
+	if err := o.checkOutlookInboxScope(ctx, account, address); err != nil {
+		return target, err
+	}
+	var inbox outlookGraphFolder
+	endpoint := outlookGraphWellKnownFolderEndpoint(providers.GraphID(address, "inbox"))
+	err := o.outlookJSON(ctx, http.MethodGet, endpoint, token, outlookGraphHeaders(0), nil, &inbox)
+	if err != nil && !outlookAccessDenied(err) {
+		return target, err
+	}
+	if err := o.checkOutlookInboxScope(ctx, account, address); err != nil {
+		return target, err
+	}
+	if err != nil {
+		return target, errOutlookMailboxRevoked
+	}
+
+	// Match the exact opaque ID, never the display name. Graph can omit
+	// counts in a well-known lookup, so keep them from this poll's listing.
+	listed, ok := partial.listed[inbox.ID]
+	if !ok || inbox.IsHidden || listed.IsHidden || (listed.Role != "" && listed.Role != "inbox") {
+		return target, errOutlookMailboxIncomplete
+	}
+	inbox.fillFromListing(listed)
+	inbox.ID = providers.GraphID(address, inbox.ID)
+	inbox.ParentFolderID = providers.GraphID(address, inbox.ParentFolderID)
+	inbox.Role = "inbox"
+	err = o.withSyncStore(ctx, func(db *storage.DB) error {
+		id, _, found, err := db.SharedMailboxFolder(ctx, account.id, address, "inbox")
+		if err != nil {
+			return err
+		}
+		if !found || id != outlookGraphLocalFolderID(account.id, inbox) {
+			return errOutlookMailboxIncomplete
+		}
+		folders, err := db.GetFoldersForAccount(ctx, account.id)
+		if err != nil {
+			return err
+		}
+		for _, f := range folders {
+			if f.ID == id && f.AccountID == account.id && f.GraphMailbox == address && f.ProviderRemoteID == inbox.ID {
+				target = outlookGraphFolderSyncTarget{Folder: f, Graph: inbox}
+				return nil
+			}
+		}
+		return errOutlookMailboxIncomplete
+	})
+	return target, err
+}
+
+// Keep syncing healthy folders. Only a complete poll clears the warning,
+// including when a later folder succeeds after an earlier failure.
+func (o *SyncOrchestrator) pollOutlookMailbox(ctx context.Context, account outlookSharedAccount, token, address string, categories map[string]outlookCategory) error {
+	accountID := account.id
+	targets, failure := o.syncOutlookMailboxFolders(ctx, accountID, token, address)
+	if partial, ok := failure.(*outlookOptionalFolderError); ok {
+		inbox, err := o.verifiedOutlookInbox(ctx, account, token, address, partial)
+		if err != nil {
+			return err
+		}
+		// A successful Inbox delta must not clear the discovery warning.
+		targets = []outlookGraphFolderSyncTarget{inbox}
+	} else if failure != nil {
+		return failure
+	}
+	if len(targets) == 0 {
+		return errOutlookMailboxIncomplete
+	}
+	for i, target := range targets {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := o.syncOutlookGraphFolder(ctx, accountID, token, target, categories, i+1, len(targets)); err != nil {
+			if errors.Is(err, errOutlookMailboxRevoked) || o.userGraphRetryErr != nil || !outlookMailboxRetryAt(err).IsZero() {
+				return err
+			}
+			failure = err
+			if saveErr := o.setOutlookFolderError(ctx, target.Folder.ID, errOutlookMailboxIncomplete); saveErr != nil {
+				log.Printf("record shared folder failure: %v", saveErr)
+			}
+		}
+	}
+	return failure
+}
+
+// Validate a page before applying even its removals. A missing value is
+// different from an empty page, especially during a full reconciliation.
+func validateSharedDeltaPage(page outlookGraphMessagesDeltaResponse, collection string, seen map[string]bool) error {
+	if page.Value == nil || (page.NextLink == "") == (page.DeltaLink == "") {
+		return errOutlookMailboxIncomplete
+	}
+	for _, msg := range page.Value {
+		if strings.TrimSpace(msg.ID) == "" {
+			return errOutlookMailboxIncomplete
+		}
+	}
+	link, key := page.DeltaLink, "deltatoken"
+	if page.NextLink != "" {
+		link, key = page.NextLink, "skiptoken"
+		if seen[link] {
+			return errOutlookMailboxIncomplete
+		}
+	}
+	if err := validateGraphContinuation(link, collection); err != nil {
+		return err
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return err
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return errOutlookMailboxIncomplete
+	}
+	found := false
+	for name, tokens := range query {
+		name = strings.ToLower(strings.TrimPrefix(name, "$"))
+		if name == "skiptoken" || name == "deltatoken" {
+			if found || name != key || len(tokens) != 1 || strings.TrimSpace(tokens[0]) == "" {
+				return errOutlookMailboxIncomplete
+			}
+			found = true
+		}
+	}
+	if !found {
+		return errOutlookMailboxIncomplete
+	}
+	return nil
+}
+
+// A continuation is opaque, but must still address the collection that
+// issued it. Never replay a shared link against /me or a sibling mailbox.
+func validateGraphContinuation(endpoint, collection string) error {
+	if err := validateUserGraphEndpoint(endpoint); err != nil {
+		return err
+	}
+	target, err := url.Parse(endpoint)
+	if err != nil {
+		return err
+	}
+	expected, err := url.Parse(collection)
+	if err != nil {
+		return err
+	}
+	// Graph can lowercase collection names on continuation links. Keep
+	// mailbox addresses and opaque object IDs case-sensitive.
+	normalize := func(path string) string {
+		return strings.NewReplacer("/mailFolders/", "/mailfolders/", "/mailFolders(", "/mailfolders(", "/childFolders/", "/childfolders/").Replace(path + "/")
+	}
+	path, want := normalize(target.Path), normalize(expected.Path)
+	if path == want {
+		return nil
+	}
+	// Graph can spell the folder key as an OData segment on the next page.
+	// Accept only the very same opaque key under the original mailbox.
+	if root, rest, ok := strings.Cut(want, "/mailfolders/"); ok {
+		if id, suffix, ok := strings.Cut(rest, "/"); ok && id != "" && path == root+"/mailfolders('"+id+"')/"+suffix {
+			return nil
+		}
+	}
+	return fmt.Errorf("Graph continuation changed collection")
+}
+
+func (o *SyncOrchestrator) syncOutlookMailboxFolders(ctx context.Context, accountID, token, box string) ([]outlookGraphFolderSyncTarget, error) {
+	folders, err := listOutlookMailboxFolders(ctx, token, box, o.outlookJSON)
+	if err != nil {
+		return nil, err
+	}
+	if box != "" {
+		for i := range folders {
+			f := &folders[i]
+			f.ID = providers.GraphID(box, f.ID)
+			f.ParentFolderID = providers.GraphID(box, f.ParentFolderID)
+			// Only the well-known folder lookup can assign a shared role.
+			if f.Role == "" {
+				f.Role = "custom"
+			}
+		}
+	}
+	return o.storeOutlookFolders(ctx, accountID, box, folders)
+}

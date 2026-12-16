@@ -19644,6 +19644,8 @@ function selectComposeAccount(el, fromPane) {
   var display = document.getElementById(prefix + "from-display")
   if (idField) idField.value = accountId
   if (identityField) identityField.value = identityId
+  var sharedField = document.getElementById(prefix + "shared-from")
+  if (sharedField) sharedField.value = ""
   if (display) display.textContent = (name ? name + " <" : "") + email + (name ? ">" : "")
   syncComposeAccountItems(fromPane ? "pane" : "dialog", accountId, identityId)
   _markComposeDirty(document.getElementById(prefix + "form"))
@@ -19761,6 +19763,8 @@ function activateComposeOneTimeFrom(form, animate) {
     row.classList.remove("hidden")
     var identityField = form.querySelector('input[name="identity_id"]')
     if (identityField) identityField.value = ""
+    var sharedField = form.querySelector('input[name="shared_from"]')
+    if (sharedField) sharedField.value = ""
     setComposeOneTimeRoute(form, accountId, "")
   }, animate)
 }
@@ -25237,6 +25241,7 @@ function _composeValsFromDraft(draft) {
   return {
     account_id: draft.account_id || "",
     identity_id: draft.identity_id || "",
+    shared_from: draft.shared_from || "",
     one_time_from: oneTime ? "1" : "",
     from_name: oneTime ? oneTime.name || "" : "",
     from_email: oneTime ? oneTime.email || "" : "",
@@ -25901,8 +25906,8 @@ function composeNormalizeMessageID(messageId) {
   return messageId.charAt(0) === "<" ? messageId : "<" + messageId + ">"
 }
 
-// The message list knows a message by its id; an open message's reply bar
-// names it by account and Message-ID.
+// Different mailboxes can hold the same Message-ID. Prefer the selected
+// copy's local ID, including when replying from a thread.
 function composeSourceURL(bar) {
   var params = new URLSearchParams()
   if (bar.dataset.emailId) {
@@ -25942,19 +25947,27 @@ function composeAccountEmail(accountId) {
 
 // setComposeAccount sends as the account, or as its identity identityId when
 // the From menu still offers it.
-function setComposeAccount(form, accountId, identityId) {
+function setComposeAccount(form, accountId, identityId, sharedFrom) {
   if (!form || !accountId) return
   var pane = form.id === "compose-pane-form"
   var prefix = pane ? "compose-pane-" : "compose-"
   var scope = pane ? "pane" : "dialog"
   var identityItem = identityId ? document.querySelector('[data-compose-account-scope="' + scope + '"][data-account-id="' + CSS.escape(accountId) + '"][data-identity-id="' + CSS.escape(identityId) + '"]') : null
-  if (!identityItem) identityId = ""
+  // An open tab may have an older From menu. Keep the server-selected
+  // shared identity so a stale or revoked sender fails the next request.
+  if (!identityItem && !sharedFrom) identityId = ""
   var idField = document.getElementById(prefix + "account-id")
   if (idField) idField.value = accountId
   var identityField = document.getElementById(prefix + "identity-id")
   if (identityField) identityField.value = identityId
+  var sharedField = document.getElementById(prefix + "shared-from")
+  if (sharedField) sharedField.value = sharedFrom || ""
   syncComposeAccountItems(scope, accountId, identityId)
   var display = document.getElementById(prefix + "from-display")
+  if (sharedFrom && (!identityItem || (identityItem.dataset.identityEmail || "").toLowerCase() !== sharedFrom.toLowerCase())) {
+    if (display) display.textContent = sharedFrom
+    return
+  }
   if (identityItem) {
     if (display) display.textContent = (identityItem.dataset.identityName ? identityItem.dataset.identityName + " <" : "") + identityItem.dataset.identityEmail + (identityItem.dataset.identityName ? ">" : "")
     return
@@ -26139,6 +26152,7 @@ function composeValuesFromSource(source, mode) {
   var vals = {
     account_id: source.account_id || "",
     identity_id: source.identity_id || "",
+    shared_from: source.shared_from || "",
     one_time_from: "",
     from_name: "",
     from_email: "",
@@ -26229,7 +26243,7 @@ function writeComposePrefill(form, vals, prefix, mode) {
   setComposeMode(form, mode === "forward" ? "forward" : (mode === "new" ? "new" : "reply"))
   setComposeKind(form, mode)
   _showComposeOptionalFields(form, vals)
-  setComposeAccount(form, vals.account_id, vals.identity_id)
+  setComposeAccount(form, vals.account_id, vals.identity_id, vals.shared_from)
   syncComposeOneTimeFrom(form)
   applyDefaultComposeSignature(form, true)
   syncComposeRemoteImagesNotice(form)
@@ -29307,7 +29321,7 @@ function _writeComposeFormValues(form, vals, prefix) {
     var display = document.getElementById(prefix + "from-display")
     if (display) display.innerHTML = vals._fromDisplay
   } else if (vals.account_id) {
-    setComposeAccount(form, vals.account_id, vals.identity_id)
+    setComposeAccount(form, vals.account_id, vals.identity_id, vals.shared_from)
   }
   if (vals.account_id) syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", vals.account_id, vals.identity_id)
   syncComposeOneTimeFrom(form)

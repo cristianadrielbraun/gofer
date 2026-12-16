@@ -523,7 +523,7 @@ templ MailViewThreadItemQuickReply(item *models.ThreadItem) {
 }
 
 templ mailViewThreadReplyButtons(item *models.ThreadItem) {
-	<div class="mail-view-thread-quick-reply ml-auto flex items-center gap-1 max-lg:ml-0" data-thread-reply-data data-message-id={ item.InternetMessageID } data-account-id={ item.AccountID }>
+	<div class="mail-view-thread-quick-reply ml-auto flex items-center gap-1 max-lg:ml-0" data-thread-reply-data data-email-id={ item.ID } data-message-id={ item.InternetMessageID } data-account-id={ item.AccountID }>
 		@mailViewThreadQuickReplyButton("reply", i18n.T(ctx, "shortcuts.reply")) {
 			@icon.Reply(icon.Props{Class: "size-3.5"})
 		}
@@ -1181,7 +1181,7 @@ templ MailViewBodyByID(emailID string) {
 }
 
 templ MailViewReplyBar(email *models.Email) {
-	<div class="px-6 py-3 border-t border-ink/6" id="reply-bar" data-message-id={ email.InternetMessageID } data-references={ email.References } data-subject={ email.Subject } data-from-email={ email.From.Email } data-from-name={ email.From.Name } data-account-id={ email.AccountID } data-date={ email.DateFull } data-to={ formatContacts(email.To) } data-cc={ formatContacts(email.CC) } data-body={ email.TextBody }>
+	<div class="px-6 py-3 border-t border-ink/6" id="reply-bar" data-email-id={ email.ID } data-message-id={ email.InternetMessageID } data-references={ email.References } data-subject={ email.Subject } data-from-email={ email.From.Email } data-from-name={ email.From.Name } data-account-id={ email.AccountID } data-date={ email.DateFull } data-to={ formatContacts(email.To) } data-cc={ formatContacts(email.CC) } data-body={ email.TextBody }>
 		<div class="mail-view-reply-actions flex items-center gap-2">
 			@button.Button(button.Props{
 				Variant:    button.VariantOutline,

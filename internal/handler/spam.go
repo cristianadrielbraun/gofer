@@ -390,7 +390,7 @@ func (h *Handler) reportOutlookMessageSpam(ctx context.Context, disposition spam
 	if h.mailCredentials() == nil {
 		return fmt.Errorf("microsoft oauth not configured")
 	}
-	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, info.AccountID)
+	token, err := h.outlookMailboxToken(ctx, info.AccountID, info.GraphMailbox)
 	if err != nil {
 		return err
 	}
@@ -410,10 +410,12 @@ func (h *Handler) reportOutlookMessageSpam(ctx context.Context, disposition spam
 	var moved struct {
 		ID string `json:"id"`
 	}
-	endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID) + "/move"
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(providerMessageID) + "/move"
 	if err := h.doOutlookJSON(ctx, http.MethodPost, endpoint, token, map[string]string{"destinationId": destinationID}, &moved); err != nil {
 		return err
 	}
+	box, _ := providers.GraphObject(providerMessageID)
+	moved.ID = providers.GraphID(box, strings.TrimSpace(moved.ID))
 	if strings.TrimSpace(moved.ID) != "" && strings.TrimSpace(moved.ID) != providerMessageID {
 		if err := h.db.ReplaceProviderMessageID(ctx, messageID, providerMessageID, strings.TrimSpace(moved.ID)); err != nil {
 			log.Printf("cache outlook message id failed: %v", err)
@@ -431,23 +433,31 @@ func (h *Handler) resolveOutlookMessageID(ctx context.Context, token string, mes
 	values := url.Values{}
 	values.Set("$filter", "internetMessageId eq '"+strings.ReplaceAll(internetMessageID, "'", "''")+"'")
 	values.Set("$select", "id,internetMessageId")
-	values.Set("$top", "1")
-
+	values.Set("$top", "2")
 	var response struct {
 		Value []struct {
 			ID string `json:"id"`
 		} `json:"value"`
+		Next string `json:"@odata.nextLink"`
 	}
-	endpoint := outlookGraphBaseURL + "/me/messages?" + values.Encode()
+	collection := providers.GraphRoot(info.GraphMailbox) + "/messages"
+	if info.GraphMailbox != "" && info.FolderRole == "sent" {
+		collection = providers.GraphRoot(info.GraphMailbox) + "/mailFolders/sentitems/messages"
+	}
+	endpoint := outlookGraphBaseURL + collection + "?" + values.Encode()
 	if err := h.doOutlookJSON(ctx, http.MethodGet, endpoint, token, nil, &response); err != nil {
 		return "", err
 	}
-	if len(response.Value) == 0 || strings.TrimSpace(response.Value[0].ID) == "" {
-		return "", fmt.Errorf("outlook message not found")
+	if len(response.Value) != 1 || response.Next != "" || strings.TrimSpace(response.Value[0].ID) == "" {
+		return "", fmt.Errorf("outlook message identity unavailable or ambiguous")
 	}
 
-	providerMessageID := strings.TrimSpace(response.Value[0].ID)
-	if err := h.db.SetMessageProviderMessageID(ctx, messageID, providerMessageID); err != nil {
+	providerMessageID := providers.GraphID(info.GraphMailbox, strings.TrimSpace(response.Value[0].ID))
+	if info.GraphMailbox != "" && info.FolderRole == "sent" && info.FolderID != "" {
+		if err := h.db.BindOutlookSentCopy(ctx, messageID, info.FolderID, providerMessageID); err != nil {
+			return "", err
+		}
+	} else if err := h.db.SetMessageProviderMessageID(ctx, messageID, providerMessageID); err != nil {
 		log.Printf("cache outlook message id failed: %v", err)
 	}
 	return providerMessageID, nil

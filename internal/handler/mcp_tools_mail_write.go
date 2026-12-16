@@ -17,6 +17,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -611,7 +612,12 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 		return nil, nil, replySender{}, errors.New("the message's account is not available")
 	}
 	account := &accounts[0]
-	return email, account, replyFrom(account, identities, email, folderMailbox, domains), nil
+	from := replyFrom(account, identities, email, folderMailbox, domains)
+	if account.Provider == providers.ProviderOutlook && folderMailbox != "" && from.Identity.ID == "" {
+		// An empty identity otherwise means sending as the personal account.
+		return nil, nil, replySender{}, errComposeSharedMailboxOff
+	}
+	return email, account, from, nil
 }
 
 // mcpReplyFrom sends a reply or forward as from says, unless the caller
@@ -621,6 +627,9 @@ func mcpReplyFrom(compose *mcpComposeIn, extra url.Values, account *models.Accou
 	case chosen != "":
 	case from.Identity.ID != "":
 		extra.Set("identity_id", from.Identity.ID)
+		if account.Provider == providers.ProviderOutlook && from.Identity.SharedMailbox != "" {
+			extra.Set("shared_from", from.Identity.SharedMailbox)
+		}
 	case from.Address != "":
 		compose.From, compose.FromName = from.Address, account.FromName()
 	}

@@ -122,7 +122,7 @@ func (p messageParties) sharesOther(q messageParties) bool {
 // user groups mail by subject, or "" when it starts one. With olderOnly only older mail is looked at, as when every message is
 // relinked oldest first; otherwise mail on both sides of the window is, as
 // sync does not save mail in date order.
-func (db *DB) findSubjectThreadTx(ctx context.Context, tx *sql.Tx, msgID int64, accountID, normalizedSubject, subject string, sentAt time.Time, olderOnly bool, messageParticipants func() messageParties) string {
+func (db *DB) findSubjectThreadTx(ctx context.Context, tx *sql.Tx, msgID int64, accountID, box, normalizedSubject, subject string, sentAt time.Time, olderOnly bool, messageParticipants func() messageParties) string {
 	if normalizedSubject == "" {
 		return ""
 	}
@@ -152,10 +152,10 @@ func (db *DB) findSubjectThreadTx(ctx context.Context, tx *sql.Tx, msgID int64, 
 
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, thread_id, lower(trim(COALESCE(from_email, ''))) FROM messages
-		 WHERE account_id = ? AND id != ? AND normalized_subject = ? AND thread_id IS NOT NULL AND thread_id != ''
+		 WHERE account_id = ? AND graph_mailbox = ? AND id != ? AND normalized_subject = ? AND thread_id IS NOT NULL AND thread_id != ''
 		 AND (? OR date_received >= ?) AND date_received <= ?
 		 ORDER BY date_received DESC LIMIT 50`,
-		accountID, msgID, normalizedSubject, anyEarlier, sentAt.Add(-window), latest)
+		accountID, box, msgID, normalizedSubject, anyEarlier, sentAt.Add(-window), latest)
 	if err != nil {
 		return ""
 	}
@@ -208,7 +208,7 @@ func (db *DB) SubjectRegroupMessageIDs(ctx context.Context, owner string) ([]int
 		`SELECT m.id FROM messages m JOIN accounts a ON a.id = m.account_id
 		 WHERE a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0 AND COALESCE(m.normalized_subject, '') != ''
 		 AND NOT EXISTS (SELECT 1 FROM message_references mr JOIN messages p
-		                 ON p.account_id = m.account_id AND p.message_id_normalized = mr.referenced_message_id
+		                 ON p.account_id = m.account_id AND p.graph_mailbox = m.graph_mailbox AND p.message_id_normalized = mr.referenced_message_id
 		                 WHERE mr.message_id = m.id)
 		 ORDER BY m.date_received, m.id`, owner)
 	if err != nil {

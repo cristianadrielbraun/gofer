@@ -151,7 +151,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	bcc := message.ParseDraftAddressList(r.FormValue("bcc"))
 	msg := &message.OutgoingMessage{To: to, CC: cc, Bcc: bcc, Subject: r.FormValue("subject"), TextBody: body, HTMLBody: html, InReplyTo: r.FormValue("in_reply_to"), References: r.FormValue("references"), MessageID: draftID, Date: time.Now().UTC(), Attachments: attachments}
 	sender.apply(msg)
-	reply, references := h.validComposeThreadHeaders(ctx, accountID, msg.Subject, msg.InReplyTo, msg.References)
+	reply, references := h.validComposeThreadHeaders(ctx, accountID, msg.FromEmail, msg.Subject, msg.InReplyTo, msg.References)
 	var pending *storage.OutgoingSend
 	if localID, e := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, draftID); e == nil && localID > 0 {
 		pending, err = h.db.OutgoingSendForMessageInternal(ctx, localID)

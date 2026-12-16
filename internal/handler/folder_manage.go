@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"github.com/google/uuid"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -21,6 +20,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
+	"github.com/google/uuid"
 )
 
 // Folders are created, renamed and deleted on the server while the request
@@ -296,18 +296,18 @@ func (h *Handler) createFolder(ctx context.Context, owner, accountID, parentID, 
 	case providers.ProviderOutlook:
 		collection := outlookGraphBaseURL + "/me/mailFolders"
 		if parent.ID != "" {
-			collection += "/" + url.PathEscape(parent.ProviderRemoteID) + "/childFolders"
+			collection = outlookGraphBaseURL + providers.GraphFolderPath(parent.ProviderRemoteID) + "/childFolders"
 		}
 		var made struct {
 			ID string `json:"id"`
 		}
-		if err := h.folderAPI(owner, accountID).send(ctx, http.MethodPost, collection, map[string]string{"displayName": name}, &made); err != nil {
+		if err := h.outlookFolderAPI(owner, accountID, parent.SharedMailbox).send(ctx, http.MethodPost, collection, map[string]string{"displayName": name}, &made); err != nil {
 			return folderChange{}, folderServerError(err)
 		}
 		if made.ID == "" {
 			return folderChange{}, folderServerError(errors.New("Outlook did not create the folder"))
 		}
-		return h.saveProviderFolder(ctx, owner, accountID, storage.FolderDiscoveryOutlook, parent, made.ID, name, sortOrder)
+		return h.saveProviderFolder(ctx, owner, accountID, storage.FolderDiscoveryOutlook, parent, providers.GraphID(parent.SharedMailbox, made.ID), name, sortOrder)
 	case providers.ProviderJMAP:
 		folders, err := mail.OpenJMAPFolders(ctx, cfg, password)
 		if err != nil {
@@ -431,7 +431,7 @@ func (h *Handler) renameFolder(ctx context.Context, owner string, folder storage
 		})
 	}
 	newPath := name
-	if i := strings.LastIndex(folder.RemoteID, "/"); i >= 0 && folder.ParentID != "" {
+	if i := strings.LastIndex(folder.RemoteID, "/"); i >= 0 && (folder.ParentID != "" || (provider == providers.ProviderOutlook && folder.SharedMailbox != "")) {
 		newPath = folder.RemoteID[:i+1] + name
 	}
 
@@ -441,8 +441,8 @@ func (h *Handler) renameFolder(ctx context.Context, owner string, folder storage
 	case providers.ProviderGmail:
 		return folderChange{}, folderRefusal("Gmail has labels instead of folders.")
 	case providers.ProviderOutlook:
-		endpoint := outlookGraphBaseURL + "/me/mailFolders/" + url.PathEscape(folder.ProviderRemoteID)
-		if err := h.folderAPI(owner, folder.AccountID).send(ctx, http.MethodPatch, endpoint, map[string]string{"displayName": name}, nil); err != nil {
+		endpoint := outlookGraphBaseURL + providers.GraphFolderPath(folder.ProviderRemoteID)
+		if err := h.outlookFolderAPI(owner, folder.AccountID, folder.SharedMailbox).send(ctx, http.MethodPatch, endpoint, map[string]string{"displayName": name}, nil); err != nil {
 			return folderChange{}, folderServerError(err)
 		}
 		return change, saveRename(folder.RemoteID, newPath, '/')
@@ -617,7 +617,7 @@ func (h *Handler) handleRestoreFolder(w http.ResponseWriter, r *http.Request) {
 
 // sharedMailboxTop is where a folder of a shared mailbox goes when it
 // leaves that mailbox's Trash: the folder its Trash is in, which is the
-// mailbox's own top folder, or nil for the top of a JMAP shared account.
+// mailbox's own top folder, or nil for the top of a JMAP or Outlook shared mailbox.
 // The account's own top level is never used, since that would take the
 // folder out of the shared mailbox.
 func (h *Handler) sharedMailboxTop(ctx context.Context, owner string, folder storage.ManagedFolder, provider string) (*storage.ManagedFolder, error) {
@@ -644,7 +644,7 @@ func (h *Handler) sharedMailboxTop(ctx context.Context, owner string, folder sto
 	if err != nil {
 		return nil, err
 	}
-	if top == nil && provider != providers.ProviderJMAP {
+	if top == nil && provider != providers.ProviderJMAP && provider != providers.ProviderOutlook {
 		return nil, folderRefusal("Gofer can't tell where “" + folder.Name + "” goes back to in its shared mailbox.")
 	}
 	return top, nil
@@ -781,6 +781,8 @@ func (h *Handler) moveFolder(ctx context.Context, owner string, folder storage.M
 	path := name
 	if target != nil {
 		path = target.RemoteID + "/" + name
+	} else if provider == providers.ProviderOutlook && folder.SharedMailbox != "" {
+		path = folder.SharedMailbox + "/" + name
 	}
 	saveMove := func(parentID, newRemote, shown string, delimiter rune) error {
 		return h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
@@ -798,8 +800,8 @@ func (h *Handler) moveFolder(ctx context.Context, owner string, folder storage.M
 	case providers.ProviderGmail:
 		return folderRefusal("Gmail has labels instead of folders.")
 	case providers.ProviderOutlook:
-		api := h.folderAPI(owner, folder.AccountID)
-		folderURL := outlookGraphBaseURL + "/me/mailFolders/" + url.PathEscape(folder.ProviderRemoteID)
+		api := h.outlookFolderAPI(owner, folder.AccountID, folder.SharedMailbox)
+		folderURL := outlookGraphBaseURL + providers.GraphFolderPath(folder.ProviderRemoteID)
 		if name != folder.Name {
 			if err := api.send(ctx, http.MethodPatch, folderURL, map[string]string{"displayName": name}, nil); err != nil {
 				return folderServerError(err)
@@ -807,7 +809,11 @@ func (h *Handler) moveFolder(ctx context.Context, owner string, folder storage.M
 		}
 		destination := "msgfolderroot"
 		if target != nil {
-			destination = target.ProviderRemoteID
+			var err error
+			destination, err = providers.GraphDestination(folder.ProviderRemoteID, target.ProviderRemoteID)
+			if err != nil {
+				return err
+			}
 		}
 		var moved struct {
 			ID string `json:"id"`
@@ -815,7 +821,7 @@ func (h *Handler) moveFolder(ctx context.Context, owner string, folder storage.M
 		if err := api.send(ctx, http.MethodPost, folderURL+"/move", map[string]string{"destinationId": destination}, &moved); err != nil {
 			return folderServerError(err)
 		}
-		if moved.ID != "" && moved.ID != folder.ProviderRemoteID {
+		if moved.ID != "" && providers.GraphID(folder.SharedMailbox, moved.ID) != folder.ProviderRemoteID {
 			// Outlook gave the moved folder a new id, so it's a new folder
 			// here: the old one goes, and sync brings the new one.
 			return h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
@@ -950,8 +956,8 @@ func (h *Handler) deleteFolder(ctx context.Context, owner string, folder storage
 	case providers.ProviderOutlook:
 		// Outlook moves a folder outside Deleted Items there, and one inside
 		// it out of reach.
-		endpoint := outlookGraphBaseURL + "/me/mailFolders/" + url.PathEscape(folder.ProviderRemoteID)
-		if err := h.folderAPI(owner, folder.AccountID).send(ctx, http.MethodDelete, endpoint, nil, nil); err != nil {
+		endpoint := outlookGraphBaseURL + providers.GraphFolderPath(folder.ProviderRemoteID)
+		if err := h.outlookFolderAPI(owner, folder.AccountID, folder.SharedMailbox).send(ctx, http.MethodDelete, endpoint, nil, nil); err != nil {
 			return folderServerError(err)
 		}
 		return forget(storage.FolderDiscoveryOutlook, ids)
@@ -992,6 +998,23 @@ func (h *Handler) deleteFolder(ctx context.Context, owner string, folder storage
 // folderAPI calls the Gmail or Outlook API as an account.
 func (h *Handler) folderAPI(owner, accountID string) folderAPICaller {
 	return folderAPICaller{mailImportCaller{token: h.mailImportToken(owner, accountID)}}
+}
+
+// Use the usual folder request and its 401 retry, checking the delegated
+// grant after each token acquisition for a shared folder.
+func (h *Handler) outlookFolderAPI(owner, accountID, mailbox string) folderAPICaller {
+	caller := h.folderAPI(owner, accountID)
+	if mailbox != "" {
+		token := caller.token
+		caller.token = func(ctx context.Context, refresh bool) (string, error) {
+			access, err := token(ctx, refresh)
+			if err == nil && !h.outlookSharedConsent(ctx, owner, accountID) {
+				return "", errComposeSharedMailboxOff
+			}
+			return access, err
+		}
+	}
+	return caller
 }
 
 type folderAPICaller struct {

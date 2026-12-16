@@ -116,8 +116,28 @@ func (s *UserIMAP) EnsureAttachment(ctx context.Context, owner string, id int64)
 			if !snapshot.NetworkAllowed || scope.tokens == nil || (scope.config.Provider != "gmail" && scope.config.Provider != "outlook") {
 				return errors.New("attachment has no available recovery source")
 			}
+			// The attachment may outlive access to its message. Validate the
+			// same copy as a body fetch before resolving or using a Graph ID.
+			if scope.config.Provider == providers.ProviderOutlook {
+				if err := scope.call(ctx, func(db *storage.DB) error {
+					info, err := db.GetMessageMutationInfoForUser(ctx, snapshot.Info.MessageID, owner)
+					if err != nil {
+						return err
+					}
+					if info == nil || info.AccountID != scope.id {
+						return storage.ErrMessageMutationSuperseded
+					}
+					box, _ := providers.GraphObject(providerID)
+					if info.GraphMailbox != box {
+						return storage.ErrMessageMutationSuperseded
+					}
+					return nil
+				}); err != nil {
+					return err
+				}
+			}
 			if providerID == "" {
-				request, err := userProviderMutationRequest(ctx, scope)
+				request, err := userProviderMutationRequest(ctx, scope, "")
 				if err != nil {
 					return err
 				}
@@ -254,7 +274,7 @@ func userAttachmentMIMEPart(s storage.AttachmentRecovery, parts []message.Attach
 	return 0, errors.New("attachment MIME part is missing or ambiguous")
 }
 
-func (s *UserIMAP) withUserAttachmentToken(ctx context.Context, scope *userIMAPScope, fetch func(string) ([]byte, error)) ([]byte, error) {
+func (s *UserIMAP) withUserAttachmentToken(ctx context.Context, scope *userIMAPScope, id string, fetch func(string) ([]byte, error)) ([]byte, error) {
 	o := NewSyncOrchestrator(nil, nil, nil, scope.tokens)
 	o.imapScope = scope
 	var token string
@@ -276,6 +296,11 @@ func (s *UserIMAP) withUserAttachmentToken(ctx context.Context, scope *userIMAPS
 		if err := scope.call(ctx, func(*storage.DB) error { return nil }); err != nil {
 			return err
 		}
+		if scope.config.Provider == providers.ProviderOutlook {
+			if err := scope.checkGraphAccess(ctx, id); err != nil {
+				return err
+			}
+		}
 		var err error
 		content, err = fetch(access)
 		return err
@@ -284,7 +309,7 @@ func (s *UserIMAP) withUserAttachmentToken(ctx context.Context, scope *userIMAPS
 }
 
 func (s *UserIMAP) fetchUserAttachmentMIME(ctx context.Context, scope *userIMAPScope, id string) ([]byte, error) {
-	return s.withUserAttachmentToken(ctx, scope, func(token string) ([]byte, error) {
+	return s.withUserAttachmentToken(ctx, scope, id, func(token string) ([]byte, error) {
 		if scope.config.Provider == "gmail" {
 			return getUserGmailRaw(ctx, token, id)
 		}
@@ -293,11 +318,11 @@ func (s *UserIMAP) fetchUserAttachmentMIME(ctx context.Context, scope *userIMAPS
 }
 
 func (s *UserIMAP) fetchUserAttachment(ctx context.Context, scope *userIMAPScope, messageID, attachmentID string) ([]byte, error) {
-	return s.withUserAttachmentToken(ctx, scope, func(token string) ([]byte, error) {
+	return s.withUserAttachmentToken(ctx, scope, messageID, func(token string) ([]byte, error) {
 		endpoint := gmailAPIBaseURL + "/users/me/messages/" + url.PathEscape(messageID) + "/attachments/" + url.PathEscape(attachmentID)
 		limit := int64((userAttachmentMaxBytes+2)/3*4 + 4096)
 		if scope.config.Provider == "outlook" {
-			endpoint = outlookGraphBaseURL + "/me/messages/" + url.PathEscape(messageID) + "/attachments/" + url.PathEscape(attachmentID) + "/$value"
+			endpoint = outlookGraphBaseURL + providers.GraphMessagePath(messageID) + "/attachments/" + url.PathEscape(attachmentID) + "/$value"
 			limit = userAttachmentMaxBytes
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)

@@ -26,7 +26,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		return
 	}
 	provider := strings.TrimSpace(r.FormValue("provider"))
-	if _, err := h.userCredentials.AccountAuthorizationURL(provider, "", false); err != nil {
+	if _, err := h.userCredentials.AccountAuthorizationURL(provider, "", false, false); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), 400)
 		return
 	}
@@ -93,7 +93,11 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		}
 		form["account_id"], form["provider_account_id"] = id, data.ProviderAccountID
 	}
-	// Signing in goes through the proxy the account will use.
+	shared := provider == providers.ProviderOutlook && form["account_id"] != "" &&
+		(r.PostFormValue("shared_mail") == "true" || h.userCredentials.MicrosoftSharedEnabled(r.Context(), owner, form["account_id"]))
+	if shared {
+		form["shared_mail"] = "true"
+	}
 	proxyCtx, err := h.oauthFlowProxyContext(r.Context(), owner, form)
 	if err != nil {
 		http.Redirect(w, r, "/settings/accounts?error=proxy_unavailable", http.StatusSeeOther)
@@ -115,7 +119,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		return
 	}
 	if deviceCode {
-		if _, err := h.userCredentials.StartMicrosoftDeviceSignIn(proxyCtx, state, owner, auth.GetSessionToken(r), sendOverSMTP); err != nil {
+		if _, err := h.userCredentials.StartMicrosoftDeviceSignIn(proxyCtx, state, owner, auth.GetSessionToken(r), mailauth.MicrosoftMailAccess{SMTP: sendOverSMTP, Shared: shared}); err != nil {
 			log.Printf("routed mailbox OAuth authorize: %v", err)
 			http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
 			return
@@ -123,7 +127,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		http.Redirect(w, r, microsoftDeviceSignInLocation(state), http.StatusSeeOther)
 		return
 	}
-	location, err := h.userCredentials.AccountAuthorizationURL(provider, state, r.FormValue("calendar_access") == "full")
+	location, err := h.userCredentials.AccountAuthorizationURL(provider, state, r.FormValue("calendar_access") == "full", shared)
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.mailbox_oauth_provider_is_not_configured"), 400)
 		return
@@ -156,7 +160,7 @@ func (h *Handler) handleUserAccountOAuthCallback(w http.ResponseWriter, r *http.
 		return
 	}
 	location := h.finishUserAccountOAuth(w, ctx, owner, provider, flow, func(ctx context.Context) (*models.CreateAccountRequest, *oauth2.Token, error) {
-		return h.userCredentials.ExchangeMailboxCode(ctx, provider, code)
+		return h.userCredentials.ExchangeMailboxCode(ctx, provider, code, flow.FormData["shared_mail"] == "true")
 	})
 	http.Redirect(w, r, location, http.StatusSeeOther)
 }
@@ -173,6 +177,7 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 			if err != nil {
 				return err
 			}
+			shared := flow.FormData["shared_mail"] == "true"
 			id := flow.FormData["account_id"]
 			// Signing an account in again is bound to its Google or Microsoft
 			// account, checked below, and that account's address may have
@@ -229,6 +234,7 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 				oauthProvider := providers.OAuthGoogle
 				if provider == providers.ProviderOutlook {
 					oauthProvider = providers.OAuthMicrosoft
+					scopes = mailauth.MicrosoftGrantScopes(scopes, shared)
 				}
 				if err := h.userCredentials.UpsertForUser(ctx, owner, id, oauthProvider, req.ProviderAccountID, token.AccessToken, token.RefreshToken, token.TokenType, expires, scopes); err != nil {
 					return err

@@ -356,6 +356,31 @@ func (h *Handler) runDueOutgoingSends(ctx context.Context) {
 	}
 }
 
+// Graph routes the MIME From, while the queue and Sent cache rely on
+// the envelope and snapshot. Never deliver if those mailboxes disagree.
+func validateOutlookQueuedSender(send storage.OutgoingSend, snapshot outgoingMessageSnapshot) error {
+	if !strings.EqualFold(send.EnvelopeFrom, snapshot.FromEmail) {
+		return errors.New("conflicting Outlook senders")
+	}
+	return nil
+}
+
+// A previously queued identity may have become a delegated mailbox since
+// scheduling. Never submit that message through the identity's SMTP server.
+func checkOutlookIdentitySMTP(ctx context.Context, db *storage.DB, send storage.OutgoingSend, snapshot outgoingMessageSnapshot) error {
+	if err := validateOutlookQueuedSender(send, snapshot); err != nil {
+		return err
+	}
+	box, err := db.OutlookDeliveryMailbox(ctx, send.AccountID, send.EnvelopeFrom, send.MIMEData)
+	if err != nil {
+		return err
+	}
+	if box != "" {
+		return errComposeSharedMailboxOff
+	}
+	return nil
+}
+
 func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.OutgoingSend) {
 	var snapshot outgoingMessageSnapshot
 	if err := json.Unmarshal(send.MessageJSON, &snapshot); err != nil {
@@ -403,12 +428,28 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 	case storage.OutgoingTransportGmail:
 		providerMessageID, providerToken, err = h.sendGmailAPIRaw(sendCtx, cfg, send.MIMEData)
 	case storage.OutgoingTransportOutlook:
-		if outlookSMTP, err = h.sendOutlookSMTPRaw(sendCtx, cfg, send); !outlookSMTP {
-			providerToken, err = h.sendOutlookGraphRaw(sendCtx, cfg, send.MIMEData)
+		if err = validateOutlookQueuedSender(send, snapshot); err != nil {
+			break
+		}
+		var box string
+		box, err = h.db.OutlookDeliveryMailbox(sendCtx, send.AccountID, send.EnvelopeFrom, send.MIMEData)
+		if err != nil {
+			break
+		}
+		if box == "" {
+			outlookSMTP, err = h.sendOutlookSMTPRaw(sendCtx, cfg, send)
+		}
+		if !outlookSMTP {
+			providerToken, err = h.sendOutlookGraphRaw(sendCtx, cfg, box, send.MIMEData)
 		}
 	case storage.OutgoingTransportJMAP:
 		providerMessageID, err = h.sendJMAPOutgoingRaw(sendCtx, cfg, send)
 	case storage.OutgoingTransportSMTP:
+		if cfg.Provider == providers.ProviderOutlook {
+			if err = checkOutlookIdentitySMTP(sendCtx, h.db, send, snapshot); err != nil {
+				break
+			}
+		}
 		if snapshot.IdentitySMTP {
 			err = h.sendIdentitySMTPOutgoingRaw(sendCtx, send, snapshot.IdentityID)
 		} else {
@@ -1032,7 +1073,7 @@ func (h *Handler) outgoingMessageFromDraft(ctx context.Context, localMessageID i
 	if htmlBody != "" && !strings.Contains(strings.ToLower(htmlBody), "<html") {
 		htmlBody = "<html><body>" + htmlBody + "</body></html>"
 	}
-	inReplyTo, references := h.validComposeThreadHeaders(ctx, email.AccountID, email.Subject, email.InReplyTo, email.References)
+	inReplyTo, references := h.validComposeThreadHeaders(ctx, email.AccountID, email.From.Email, email.Subject, email.InReplyTo, email.References)
 	// A draft is sent as the identity its From names, if the account still
 	// has it, as the account for its own address, or else as a one-time From.
 	sender := composeSender{Name: email.From.Name, Email: email.From.Email}
@@ -1124,7 +1165,7 @@ func (h *Handler) saveSentMessageSnapshotIn(ctx context.Context, accountID, sent
 		return
 	}
 	h.saveSentMessageRecordIn(ctx, accountID, sentFolderID, msg)
-	localID, err := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, msg.MessageID)
+	localID, err := h.db.SentMessageID(ctx, accountID, msg.MessageID, sentFolderID)
 	if err != nil || localID == 0 {
 		return
 	}

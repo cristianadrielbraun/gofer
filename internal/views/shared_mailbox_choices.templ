@@ -24,6 +24,7 @@ type SharedMailboxChoice struct {
 	CustomName  string
 	DefaultName string
 	Enabled     bool
+	SyncStale   bool
 	// Removed is a mailbox no longer shared with the account.
 	Removed bool
 }
@@ -45,7 +46,9 @@ type SharedMailboxesPanelData struct {
 	Error  string
 	// FolderRoles is set when the account's shared mailboxes' folder roles
 	// can be chosen, as on an IMAP account.
-	FolderRoles bool
+	FolderRoles            bool
+	Outlook, SharedConsent bool
+	Email, DisplayName     string
 }
 
 // sharedMailboxesPollURL asks for the panel again, one poll fewer.
@@ -77,18 +80,24 @@ const sharedMailboxesDialogID = "shared-mailboxes-dialog"
 templ SharedMailboxesDialog(data SharedMailboxesPanelData) {
 	@dataActionDialog(sharedMailboxesDialogID, "", i18n.T(ctx, "settings.account.shared_mailboxes"), "sm:max-w-xl") {
 		@dataDialogScroll("space-y-4 pb-4") {
-			<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.shared_mailboxes.choose_description") }</p>
+			if data.Outlook {
+				<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.shared_mailboxes.outlook") }</p>
+			} else {
+				<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.shared_mailboxes.choose_description") }</p>
+			}
 			@SharedMailboxesPanel(data)
 		}
 		@dataDialogFooter() {
-			@button.Button(button.Props{Variant: button.VariantOutline, Attributes: templ.Attributes{
-				"hx-post":                        fmt.Sprintf("/api/accounts/%s/shared-mailboxes/discover", data.AccountID),
-				"hx-target":                      "#" + sharedMailboxesPanelID(data.AccountID),
-				"hx-swap":                        "outerHTML",
-				"data-shared-mailboxes-discover": "",
-			}}) {
-				@icon.RefreshCw(icon.Props{Class: "size-3.5"})
-				{ i18n.T(ctx, "settings.shared_mailboxes.search_again") }
+			if !data.Outlook {
+				@button.Button(button.Props{Variant: button.VariantOutline, Attributes: templ.Attributes{
+					"hx-post":                        fmt.Sprintf("/api/accounts/%s/shared-mailboxes/discover", data.AccountID),
+					"hx-target":                      "#" + sharedMailboxesPanelID(data.AccountID),
+					"hx-swap":                        "outerHTML",
+					"data-shared-mailboxes-discover": "",
+				}}) {
+					@icon.RefreshCw(icon.Props{Class: "size-3.5"})
+					{ i18n.T(ctx, "settings.shared_mailboxes.search_again") }
+				}
 			}
 			@button.Button(button.Props{Attributes: dialog.CloseFor(sharedMailboxesDialogID)}) {
 				{ i18n.T(ctx, "common.done") }
@@ -119,7 +128,25 @@ templ SharedMailboxesPanel(data SharedMailboxesPanelData) {
 				<p class="text-xs text-destructive" role="alert">{ data.Error }</p>
 			}
 		</div>
-		if len(data.Mailboxes) == 0 {
+		if data.Outlook {
+			if !data.SharedConsent {
+				<form method="POST" action="/api/accounts/oauth2/authorize" data-outlook-shared="consent">
+					@outlookReauthFields(data.AccountID, data.Email, data.DisplayName)
+					<input type="hidden" name="shared_mail" value="true"/>
+					@button.Button(button.Props{Type: button.TypeSubmit}) {
+						{ i18n.T(ctx, "settings.shared_mailboxes.allow") }
+					}
+				</form>
+			} else {
+				<form hx-post={ fmt.Sprintf("/api/accounts/%s/shared-mailboxes/add", data.AccountID) } hx-target={ "#" + id } hx-swap="outerHTML" class="flex flex-col gap-2 sm:flex-row" data-outlook-shared="add">
+					@input.Input(input.Props{Name: "email", Type: "email", Required: true, Placeholder: i18n.T(ctx, "settings.shared_mailboxes.address"), Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.shared_mailboxes.address"), "maxlength": "254"}})
+					@button.Button(button.Props{Type: button.TypeSubmit}) {
+						{ i18n.T(ctx, "settings.shared_mailboxes.add") }
+					}
+				</form>
+			}
+		}
+		if len(data.Mailboxes) == 0 && !data.Outlook {
 			<div class="rounded-lg border border-dashed border-border bg-background/40 p-4 text-sm text-muted-foreground" data-shared-mailboxes-empty>
 				if data.Searching {
 					<span class="inline-flex items-center gap-2">
@@ -132,7 +159,7 @@ templ SharedMailboxesPanel(data SharedMailboxesPanelData) {
 					{ i18n.T(ctx, "settings.shared_mailboxes.none_found") }
 				}
 			</div>
-		} else {
+		} else if len(data.Mailboxes) > 0 {
 			<ul class="divide-y divide-border/60 rounded-lg border border-border bg-background/40" data-shared-mailboxes-list>
 				for i, mailbox := range data.Mailboxes {
 					{{ summaryID := sharedMailboxRowID(id, i, "summary") }}
@@ -152,6 +179,9 @@ templ SharedMailboxesPanel(data SharedMailboxesPanelData) {
 											{ i18n.T(ctx, "settings.shared_mailboxes.state_off") }
 									}
 								</span>
+								if mailbox.Enabled && !mailbox.Removed && mailbox.SyncStale {
+									@sharedMailboxWarning(mailbox.Email)
+								}
 							</div>
 							<form
 								hx-post={ fmt.Sprintf("/api/accounts/%s/shared-mailboxes/name", data.AccountID) }
@@ -198,6 +228,7 @@ templ SharedMailboxesPanel(data SharedMailboxesPanelData) {
 								Name:           "enabled",
 								Value:          "true",
 								DefaultChecked: mailbox.Enabled,
+								Disabled:       data.Outlook && mailbox.Removed,
 								Attributes:     templ.Attributes{"data-shared-mailbox-enabled": strconv.FormatBool(mailbox.Enabled), "aria-labelledby": nameID},
 							})
 						</form>

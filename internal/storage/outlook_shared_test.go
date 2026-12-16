@@ -1,0 +1,175 @@
+package storage
+
+import (
+	"testing"
+	"time"
+)
+
+func TestOutlookSharedMailboxMessageIsolation(t *testing.T) {
+	ctx := t.Context()
+	db := newContactsTestDB(t)
+	if _, err := db.Write().Exec(`INSERT INTO accounts(id,user_id,provider,email_address) VALUES('a','default','outlook','alex@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	const box = "sales@example.com"
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "a", []string{box}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertFolders(ctx, []UpsertFolderInput{
+		{ID: "personal", AccountID: "a", RemoteID: "Inbox", ProviderRemoteID: "f", Name: "Inbox", Role: "inbox", Selectable: true},
+		{ID: "shared", AccountID: "a", RemoteID: "sales/Inbox", ProviderRemoteID: "sales@example.com:f", Name: "Inbox", Role: "custom", SharedMailbox: box, SharedRole: "inbox", Selectable: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := db.UpsertProviderSyncMessages(ctx, []ProviderSyncMessage{
+		{AccountID: "a", FolderID: "personal", ProviderMessageID: "m", InternetMessageID: "<one@example.com>", Subject: "Personal"},
+		{AccountID: "a", FolderID: "shared", ProviderMessageID: "sales@example.com:m", InternetMessageID: "<one@example.com>", Subject: "Shared"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetIdleFoldersAll(ctx, "default", map[string][]string{"a": {"personal", "shared"}}); err != nil {
+		t.Fatal(err)
+	}
+	if idle := db.GetIdleFolderIDsForAccount(ctx, "default", "a"); idle["shared"] || !idle["personal"] {
+		t.Errorf("IDLE selection: %v", idle)
+	}
+	if _, err := db.UpsertProviderSyncMessages(ctx, []ProviderSyncMessage{{AccountID: "a", FolderID: "shared", ProviderMessageID: "m", InternetMessageID: "<one@example.com>"}}); err == nil {
+		t.Error("shared sync overwrote personal message through an unscoped ID")
+	}
+	if ids["m"] == ids["sales@example.com:m"] {
+		t.Fatal("copies with the same Message-ID shared a row")
+	}
+	if err := db.MoveMessageAndQueue(ctx, ids["sales@example.com:m"], "shared", "personal"); err == nil {
+		t.Fatal("queued move between mailboxes")
+	}
+
+	// A reference points to the parent in the same mailbox, including
+	// when either copy of the parent arrives after its reply.
+	if err := db.SetSetting(ctx, "default", "ui_settings", `{"subject_threading":"true"}`); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range []struct{ id, parent string }{{"reply", "one"}, {"early", "later"}, {"later", ""}, {"topic", ""}} {
+		for _, folder := range []string{"personal", "shared"} {
+			remote := pair.id
+			if folder == "shared" {
+				remote = box + ":" + remote
+			}
+			msg := ProviderSyncMessage{AccountID: "a", FolderID: folder, ProviderMessageID: remote, InternetMessageID: "<" + pair.id + "@example.com>", FromEmail: "customer@example.com", Subject: pair.id}
+			if pair.parent != "" {
+				msg.InReplyTo = "<" + pair.parent + "@example.com>"
+			}
+			if _, err := db.UpsertProviderSyncMessages(ctx, []ProviderSyncMessage{msg}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var mixed int
+		if err := db.Read().QueryRow(`SELECT COUNT(*) FROM messages p JOIN messages s ON p.thread_id=s.thread_id WHERE p.graph_mailbox='' AND s.graph_mailbox=?`, box).Scan(&mixed); err != nil || mixed != 0 {
+			t.Errorf("%s crossed mailboxes in %d thread links: %v", pair.id, mixed, err)
+		}
+	}
+	var linked int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM messages c JOIN messages p ON c.thread_parent_id=p.id AND p.graph_mailbox=c.graph_mailbox AND c.in_reply_to=p.message_id_normalized`).Scan(&linked); err != nil || linked != 4 {
+		t.Errorf("got %d correct reply links, want 4: %v", linked, err)
+	}
+}
+
+func TestOutlookSharedDraftPublication(t *testing.T) {
+	ctx := t.Context()
+	db, _ := seedUserLabelTest(t, "outlook")
+	const key = "<draft@mail.test>"
+	const box = "sales@mail.test"
+	if _, err := db.SyncSharedMailboxes(ctx, "acc", []string{box}, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`INSERT INTO folders(id,account_id,remote_id,provider_remote_id,name,role,shared_mailbox,shared_role) VALUES
+		('drafts','acc','drafts','drafts','Drafts','drafts','',''),
+		('sales','acc','sales/Drafts','sales@mail.test:d','Drafts','custom','sales@mail.test','drafts')`); err != nil {
+		t.Fatal(err)
+	}
+	draft := DraftMessageInput{AccountID: "acc", FolderID: "sales", InternetMessageID: key, FromEmail: box}
+	publish := func() (int64, error) {
+		return db.PublishDraft(ctx, draft, func(id int64) (DraftPublication, error) {
+			return DraftPublication{ProviderSync: &QueueUserProviderDraftInput{State: UserProviderDraftState{AccountID: "acc", DraftKey: key, FolderID: draft.FolderID, Provider: "outlook", MailboxSubject: "subject"}, RevisionToken: "rev", MIMEData: []byte("mime"), MessageDate: time.Now()}}, nil
+		})
+	}
+	id, err := publish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if op := claimUserProviderDraft(t, db); op.State.FolderID != "sales" || op.State.LocalMessageID != id {
+		t.Fatal(op)
+	}
+	draft.FromEmail = "alex@mail.test"
+	if _, err := publish(); err == nil {
+		t.Fatal("personal sender accepted for a shared draft")
+	}
+	draft.FolderID = "drafts"
+	if _, err := db.SaveDraftMessage(ctx, draft); err == nil {
+		t.Fatal("draft silently switched mailboxes")
+	}
+	if _, err := db.Write().Exec(`INSERT INTO messages(account_id,internet_message_id) VALUES('acc','<draft@mail.test>');
+		INSERT INTO message_folder_state(message_id,folder_id,is_draft) VALUES(last_insert_rowid(),'drafts',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.GetDraftProviderInfoInternal(ctx, "acc", key); err == nil {
+		t.Error("resolved ambiguous draft")
+	}
+	if _, err := db.DeleteDraftMessage(ctx, "acc", key); err == nil {
+		t.Error("deleted ambiguous draft")
+	}
+	if _, err := db.DiscardIMAPDraft(ctx, "acc", key); err == nil {
+		t.Error("discarded ambiguous draft")
+	}
+}
+
+func TestOutlookSharedSenderRequiresVerifiedMailbox(t *testing.T) {
+	ctx := t.Context()
+	db := newContactsTestDB(t)
+	if _, err := db.Write().Exec(`INSERT INTO accounts(id,user_id,provider,provider_account_id,email_address) VALUES('a','default','outlook','subject','alex@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	const box = "sales@example.com"
+	if err := db.PresetSharedMailboxes(ctx, "a", map[string]bool{box: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.OutlookSenderMailbox(ctx, "a", box); err == nil {
+		t.Error("unverified imported sender was accepted")
+	}
+	if _, err := db.SyncSharedMailboxes(ctx, "a", []string{box}, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`INSERT INTO folders(id,account_id,name,remote_id,role,shared_mailbox,shared_role) VALUES
+		('sent','a','Sent','Sent','sent','',''),
+		('one','a','One','one','custom','sales@example.com','sent'),
+		('two','a','Two','two','custom','sales@example.com','sent')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.SentFolderFor(ctx, "a", box); err == nil {
+		t.Error("ambiguous shared Sent accepted")
+	}
+	for _, id := range []string{box + ":", "personal", "help@example.com:f", box + ":f"} {
+		if _, err := db.Write().Exec(`UPDATE folders SET provider_remote_id=? WHERE id='one'`, id); err != nil {
+			t.Fatal(err)
+		}
+		_, err := db.ManagedFolderForUser(ctx, "default", "one")
+		if (err == nil) != (id == box+":f") {
+			t.Errorf("shared folder identity %q: %v", id, err)
+		}
+	}
+	if err := db.RevokeOutlookMailbox(ctx, "a", box); err != nil {
+		t.Fatal(err)
+	}
+	if folder, _, err := db.SentFolderFor(ctx, "a", box); err == nil || folder != "" {
+		t.Error("revoked sender fell back to personal Sent")
+	}
+	if _, err := db.ManagedFolderForUser(ctx, "default", "one"); err == nil {
+		t.Error("could manage a revoked shared folder")
+	}
+	if _, err := db.Write().Exec(`DELETE FROM shared_mailboxes WHERE account_id='a'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.OutlookSenderMailbox(ctx, "a", box); err == nil {
+		t.Error("missing shared mailbox fell back to the signed-in user")
+	}
+}

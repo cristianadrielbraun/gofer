@@ -40,7 +40,8 @@ func (db *DB) PublishDraft(ctx context.Context, draft DraftMessageInput, stage f
 		return 0, errors.New("message already exists outside Drafts")
 	}
 	var folder bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM folders WHERE id=? AND account_id=? AND role='drafts')`, draft.FolderID, draft.AccountID).Scan(&folder); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM folders f WHERE f.id=? AND f.account_id=? AND `+effectiveFolderRoleSQL("f")+`='drafts'
+		AND (f.shared_mailbox='' OR (f.selectable=1 AND f.discovery_state='active' AND `+sharedMailboxOnSQL("f")+`)))`, draft.FolderID, draft.AccountID).Scan(&folder); err != nil {
 		return 0, err
 	}
 	if !folder {
@@ -138,6 +139,9 @@ func (db *DB) DiscardIMAPDraft(ctx context.Context, accountID, draftKey string) 
 		return "", err
 	}
 	defer tx.Rollback()
+	if err := checkDraftKey(ctx, tx, accountID, draftKey); err != nil {
+		return "", err
+	}
 	var id int64
 	var folder, remote string
 	var provider, subject, providerID string

@@ -142,7 +142,8 @@ CREATE TABLE IF NOT EXISTS messages (
     has_attachments INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    list_id TEXT NOT NULL DEFAULT ''
+    list_id TEXT NOT NULL DEFAULT '',
+    graph_mailbox TEXT NOT NULL DEFAULT ''
 );
 
 -- Conversation threads
@@ -465,7 +466,7 @@ CREATE INDEX IF NOT EXISTS idx_unresolved_references_child
 ON unresolved_references(child_message_id);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_account_internet_msg_id
-ON messages(account_id, internet_message_id);
+ON messages(account_id, internet_message_id, graph_mailbox);
 
 CREATE INDEX IF NOT EXISTS idx_folder_state_folder_date
 ON message_folder_state(folder_id, synced_at DESC);
@@ -2323,4 +2324,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (167);
+INSERT OR REPLACE INTO schema_version (version) VALUES (168);

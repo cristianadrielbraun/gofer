@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -19,6 +19,9 @@ func (s *userMailDeliveryScope) sendProvider(ctx context.Context, send storage.O
 	result := mail.UserProviderSendResult{Outcome: models.SendFailed}
 	if err == nil && (send.Transport != s.cfg.Provider || snapshot.MessageID == "" || snapshot.CalendarReply != "" || snapshot.CalendarNotification != nil) {
 		err = errors.New("unsupported routed provider outgoing message")
+	}
+	if err == nil && send.Transport == storage.OutgoingTransportOutlook {
+		err = validateOutlookQueuedSender(send, snapshot)
 	}
 	if err == nil {
 		work, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -91,7 +94,7 @@ func (s *userMailDeliveryScope) cacheProviderSent(ctx context.Context, send stor
 			folder, err = jmapSentFolder(ctx, db, s.id, send.EnvelopeFrom, providerID)
 			return err
 		}
-		folder, _, err = db.GetFolderIDByRole(ctx, s.id, "sent")
+		folder, _, err = db.SentFolderFor(ctx, s.id, send.EnvelopeFrom)
 		return err
 	}); err != nil {
 		return err

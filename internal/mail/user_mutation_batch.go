@@ -180,7 +180,7 @@ func (s *UserIMAP) sendProviderBatch(ctx context.Context, scope *userIMAPScope, 
 	if scope.config.Provider != lead.ProviderType {
 		return sameError(len(infos), errors.New("queued mutation account or provider changed")), gone
 	}
-	request, err := userProviderMutationRequest(ctx, scope)
+	request, err := userProviderMutationRequest(ctx, scope, storage.BatchGraphMailbox(infos))
 	if err != nil {
 		return sameError(len(infos), err), gone
 	}

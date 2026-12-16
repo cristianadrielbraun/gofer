@@ -548,7 +548,9 @@ func TestEditAccountDialogRendersOutlookGraphMailPanels(t *testing.T) {
 	for _, want := range []string{
 		`name="provider" value="outlook"`,
 		"Microsoft Graph",
-		"Outlook mail is read through Microsoft Graph delta sync, and messages and drafts are sent through Microsoft Graph.",
+		"Gofer uses Microsoft Graph to sync mail and save drafts.",
+		"Your own mail can also go out over SMTP when allowed.",
+		"Shared mailboxes always send through Graph.",
 		"data-wizard-skip-sending",
 	} {
 		if !strings.Contains(html, want) {

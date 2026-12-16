@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -872,6 +873,7 @@ func (o *SyncOrchestrator) syncOutlookCategories(ctx context.Context, accountID 
 		return err
 	}
 
+	shared := sharedGraphEnabled(ctx, o.tokenProvider, accountID)
 	var total outlookCategoryBatchResult
 	for afterID := int64(0); ; {
 		messages, err := o.db.ListProviderLabelSyncMessages(ctx, accountID, afterID, providerLabelSyncBatchSize)
@@ -881,11 +883,17 @@ func (o *SyncOrchestrator) syncOutlookCategories(ctx context.Context, accountID 
 		if len(messages) == 0 {
 			break
 		}
-		stats.TotalMessages += len(messages)
-		for _, msg := range messages {
-			afterID = msg.ID
+		pageSize := len(messages)
+		stats.TotalMessages += pageSize
+		afterID = messages[pageSize-1].ID
+		if !shared {
+			messages = slices.DeleteFunc(messages, func(msg storage.ProviderLabelSyncMessage) bool {
+				box, _ := providers.GraphObject(msg.ProviderMessageID)
+				return box != ""
+			})
 		}
 		result, err := o.syncOutlookMessageCategoriesBatch(ctx, token, messages, categoriesByName)
+		result.Skipped += pageSize - len(messages)
 		total.Failed += result.Failed
 		total.NotFound += result.NotFound
 		total.Skipped += result.Skipped
@@ -906,13 +914,13 @@ func (o *SyncOrchestrator) syncOutlookCategories(ctx context.Context, accountID 
 			stats.FailedMessages++
 			log.Printf("outlook category sync batch account=%s after=%d: %v", accountID, afterID, err)
 		}
-		if len(messages) < providerLabelSyncBatchSize {
+		if pageSize < providerLabelSyncBatchSize {
 			break
 		}
 	}
 	o.replayOutlookLabelMutationQueue(ctx, accountID, token)
 	if total.NotFound > 0 || total.Skipped > 0 {
-		log.Printf("outlook category sync account=%s: %d message(s) not found in Graph, %d message(s) skipped without provider identity", accountID, total.NotFound, total.Skipped)
+		log.Printf("outlook category sync account=%s: %d message(s) not found in Graph, %d message(s) skipped", accountID, total.NotFound, total.Skipped)
 	}
 	if total.Failed > 0 {
 		return fmt.Errorf("%d Outlook message categorization import(s) failed", total.Failed)
@@ -1025,6 +1033,12 @@ func (o *SyncOrchestrator) syncOutlookMessageCategoriesBatchChunk(ctx context.Co
 			continue
 		}
 		seen[response.ID] = true
+		box, _ := providers.GraphObject(msg.ProviderMessageID)
+		if box != "" && response.Status == http.StatusForbidden {
+			// Only the Inbox probe determines whether the mailbox is lost.
+			result.Skipped++
+			continue
+		}
 		if response.Status == http.StatusNotFound {
 			result.NotFound++
 			continue
@@ -1050,6 +1064,7 @@ func (o *SyncOrchestrator) syncOutlookMessageCategoriesBatchChunk(ctx context.Co
 			result.NotFound++
 			continue
 		}
+		state.ID = providers.GraphID(box, state.ID)
 		if strings.TrimSpace(state.ID) != "" && strings.TrimSpace(state.ID) != strings.TrimSpace(msg.ProviderMessageID) {
 			if err := o.db.ReplaceProviderMessageID(ctx, msg.ID, msg.ProviderMessageID, strings.TrimSpace(state.ID)); err != nil {
 				log.Printf("cache outlook message id failed: %v", err)
@@ -1077,7 +1092,7 @@ func (o *SyncOrchestrator) syncOutlookMessageCategoriesBatchChunk(ctx context.Co
 func outlookCategoryBatchRequestURL(msg storage.ProviderLabelSyncMessage) (string, bool, bool) {
 	providerMessageID := strings.TrimSpace(msg.ProviderMessageID)
 	if providerMessageID != "" {
-		return "/me/messages/" + url.PathEscape(providerMessageID) + "?$select=id,categories", false, true
+		return providers.GraphMessagePath(providerMessageID) + "?$select=id,categories", false, true
 	}
 	internetMessageID := strings.TrimSpace(msg.InternetMessageID)
 	if internetMessageID == "" || isSyntheticGoferMessageID(internetMessageID) {
@@ -1138,11 +1153,13 @@ func outlookMessageIDForInternetID(ctx context.Context, token, internetMessageID
 }
 
 func getOutlookMessageState(ctx context.Context, token, providerMessageID string) (outlookMessageState, error) {
-	endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(strings.TrimSpace(providerMessageID)) + "?$select=id,categories"
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(strings.TrimSpace(providerMessageID)) + "?$select=id,categories"
 	var state outlookMessageState
 	if err := providerJSON(ctx, http.MethodGet, endpoint, token, outlookImmutableIDHeaders(), nil, &state); err != nil {
 		return outlookMessageState{}, err
 	}
+	box, _ := providers.GraphObject(providerMessageID)
+	state.ID = providers.GraphID(box, state.ID)
 	return state, nil
 }
 
@@ -1354,6 +1371,9 @@ func (o *SyncOrchestrator) applyQueuedOutlookLabelMutation(ctx context.Context, 
 	if info.AccountID != entry.AccountID || info.AccountProvider != providers.ProviderOutlook {
 		return errors.New("queued Graph message identity does not match its account")
 	}
+	if info.GraphMailbox != "" && !sharedGraphEnabled(ctx, o.tokenProvider, entry.AccountID) {
+		return errSharedGraphAccess
+	}
 	providerMessageID, err := o.queuedOutlookMessageID(ctx, token, entry.MessageID, info)
 	if err != nil {
 		return err
@@ -1363,7 +1383,7 @@ func (o *SyncOrchestrator) applyQueuedOutlookLabelMutation(ctx context.Context, 
 	if !add && entry.Operation != storage.LabelMutationRemove {
 		return fmt.Errorf("unsupported label mutation operation %q", entry.Operation)
 	}
-	if add {
+	if add && info.GraphMailbox == "" {
 		if err := o.outlookRequest(ctx, token, func(access string) error { return ensureOutlookProviderCategory(ctx, access, entry.LabelName) }); err != nil {
 			return err
 		}
@@ -1407,7 +1427,7 @@ func (o *SyncOrchestrator) setQueuedOutlookCategory(ctx context.Context, token, 
 			return nil
 		}
 	}
-	endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(id)
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(id)
 	return o.outlookJSON(ctx, http.MethodPatch, endpoint, token, outlookImmutableIDHeaders(), map[string][]string{"categories": categories}, nil)
 }
 

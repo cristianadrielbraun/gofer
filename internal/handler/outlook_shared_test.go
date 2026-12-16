@@ -1,0 +1,348 @@
+package handler
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/mail"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	mailservice "github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/mail/message"
+	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
+	"golang.org/x/oauth2"
+)
+
+func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
+	ctx := t.Context()
+	h, db := newAccountOwnershipTestHandler(t)
+	const account = "victim-account"
+	const box = "sales@example.com"
+	const root = "/users/" + box
+	if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook',provider_account_id='subject',auth_method='oauth2' WHERE id='victim-account'`); err != nil {
+		t.Fatal(err)
+	}
+	h.mailboxAuth = mailauth.New(&mailauth.Config{MicrosoftClient: &oauth2.Config{}}, db, testMailboxCredentialKey)
+	expires := time.Now().Add(time.Hour)
+	scopes := mailauth.MicrosoftGrantScopes("https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite Mail.ReadWrite.Shared Mail.Send.Shared", true)
+	if err := h.mailboxAuth.UpsertOAuthAccount(ctx, account, providers.OAuthMicrosoft, "subject", "fixture", "", "Bearer", &expires, scopes); err != nil {
+		t.Fatal(err)
+	}
+	hits := map[string]int{}
+	deny := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Method + " " + r.URL.Path
+		hits[key]++
+		switch key {
+		case "GET " + root + "/mailFolders/inbox":
+			fmt.Fprint(w, `{"id":"f"}`)
+		case "GET /users/missing@example.com/mailFolders/inbox":
+			http.NotFound(w, r)
+		case "GET " + root + "/messages/m/$value":
+			fmt.Fprint(w, "Subject: Test\r\n\r\nHello")
+		case "GET " + root + "/messages/m/attachments/a/$value":
+			fmt.Fprint(w, "file contents")
+		case "PATCH " + root + "/messages/m", "PATCH " + root + "/mailFolders/custom":
+			w.WriteHeader(200)
+		case "POST " + root + "/messages/m/move":
+			var payload map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload["destinationId"] != "archive" {
+				t.Errorf("move: %v %v", payload, err)
+			}
+			fmt.Fprint(w, `{"id":"m"}`)
+		case "POST " + root + "/messages", "POST " + root + "/sendMail":
+			raw, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, r.Body))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			m, err := mail.ReadMessage(bytes.NewReader(raw))
+			if err != nil || !strings.Contains(m.Header.Get("From"), box) || m.Header.Get("In-Reply-To") != "<customer@example.com>" || m.Header.Get("Sender") != "" {
+				t.Errorf("unexpected shared MIME: %s", raw)
+			}
+			if (!deny || strings.HasSuffix(r.URL.Path, "/messages")) && !bytes.Contains(raw, []byte("quote.txt")) {
+				t.Error("shared draft or sent message lost its attachment")
+			}
+			if strings.HasSuffix(r.URL.Path, "/messages") {
+				fmt.Fprint(w, `{"id":"draft"}`)
+				return
+			}
+			if deny {
+				http.Error(w, `{"error":{"code":"ErrorSendAsDenied","message":"Send As denied"}}`, 403)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+		case "GET " + root + "/messages", "GET " + root + "/mailFolders/sentitems/messages":
+			fmt.Fprint(w, `{"value":[{"id":"sent"}]}`)
+		default:
+			t.Errorf("unexpected request %s", key)
+			http.Error(w, "wrong mailbox", 400)
+		}
+	}))
+	defer server.Close()
+	prior := outlookGraphBaseURL
+	outlookGraphBaseURL = server.URL
+	defer func() { outlookGraphBaseURL = prior }()
+	add := func(address string) {
+		r := ownerRequest(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(url.Values{"email": {address}}.Encode())))
+		r.SetPathValue("id", account)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		h.handleAddOutlookSharedMailbox(w, r)
+		if w.Code != 200 {
+			t.Fatalf("add returned %d", w.Code)
+		}
+	}
+	for _, address := range []string{"owner@example.com", "../me", "missing@example.com"} {
+		add(address)
+	}
+	if boxes, err := db.ListSharedMailboxes(ctx, account); err != nil || len(boxes) != 0 {
+		t.Fatalf("invalid mailboxes %v %v", boxes, err)
+	}
+	add("Sales@example.com")
+	add(box)
+	h.syncer = mailservice.NewSyncOrchestrator(db, h.accountStore, h.blobStore, h.mailboxAuth)
+	ids, err := db.ListAccountIdentitiesInternal(ctx, account)
+	if err != nil || len(ids) != 1 || ids[0].Email != box {
+		t.Fatalf("identities=%v, %v", ids, err)
+	}
+	for _, role := range []string{"inbox", "archive", "drafts", "sent", "custom"} {
+		if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: role + "-sales", AccountID: account, RemoteID: box + "/" + role, ProviderRemoteID: providers.GraphID(box, role), Name: role, Role: "custom", SharedMailbox: box, SharedRole: role, Selectable: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const help = "help@example.com"
+	if err := db.AddOutlookMailbox(ctx, account, "subject", help); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+		{ID: "personal", AccountID: account, RemoteID: "Inbox", ProviderRemoteID: "inbox", Name: "Inbox", Role: "inbox", Selectable: true},
+		{ID: "inbox-help", AccountID: account, RemoteID: help + "/Inbox", ProviderRemoteID: providers.GraphID(help, "inbox"), Name: "Inbox", Role: "custom", SharedMailbox: help, SharedRole: "inbox", Selectable: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var messages []storage.ProviderSyncMessage
+	for _, copy := range []struct{ box, folder, subject string }{{"", "personal", "Personal copy"}, {box, "inbox-sales", "Quote"}, {help, "inbox-help", "Question"}} {
+		messages = append(messages, storage.ProviderSyncMessage{AccountID: account, FolderID: copy.folder, ProviderMessageID: providers.GraphID(copy.box, "m"), InternetMessageID: "<customer@example.com>", Subject: copy.subject, FromEmail: "customer@example.com", ToRecipients: []storage.Recipient{{Email: "owner@example.com"}}})
+	}
+	local, err := db.UpsertProviderSyncMessages(ctx, messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RefreshAccountFolderThreadState(ctx, account); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetSetting(ctx, "owner", "ui_settings", `{"shared_mailboxes_in_unified":"true"}`); err != nil {
+		t.Fatal(err)
+	}
+	page, err := db.GetEmailsRangeForUser(ctx, "owner", "inbox", 0, 10)
+	if err != nil || len(page.Emails) != 3 {
+		t.Fatalf("unified messages=%v %v", page, err)
+	}
+	var email models.Email
+	id := local[providers.GraphID(box, "m")]
+	accounts, err := db.GetAccounts(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range page.Emails {
+		var html strings.Builder
+		if err := views.MailListItem(accounts, row, 0, nil, "", "").Render(ctx, &html); err != nil {
+			t.Fatal(err)
+		}
+		expected := map[string]string{"inbox-sales": box, "inbox-help": help, "personal": ""}[row.FolderID]
+		if expected != "" && !strings.Contains(html.String(), `data-mail-card-shared-mailbox="`+expected+`"`) {
+			t.Errorf("missing %s mailbox label", expected)
+		}
+		if expected == "" && strings.Contains(html.String(), `data-mail-card-shared-mailbox="`+box+`"`) {
+			t.Error("shared label on personal copy")
+		}
+		if row.ID == strconv.FormatInt(id, 10) {
+			email = row
+		}
+	}
+	if email.FolderID != "inbox-sales" {
+		t.Fatal("missing shared message")
+	}
+	var bar strings.Builder
+	if err := views.MailViewReplyBar(&email).Render(ctx, &bar); err != nil || !strings.Contains(bar.String(), `data-email-id="`+email.ID+`"`) {
+		t.Errorf("reply bar missing local message ID: %v", err)
+	}
+	ambiguous := httptest.NewRecorder()
+	h.handleComposeSource(ambiguous, ownerRequest(httptest.NewRequest(http.MethodGet, "/?account_id="+account+"&message_id="+url.QueryEscape("<customer@example.com>"), nil)))
+	if ambiguous.Code == 200 {
+		t.Error("replied using an ambiguous Internet Message-ID")
+	}
+	if _, err := db.Write().Exec(`UPDATE messages SET body_text_path='fixture' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	reply := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.handleComposeSource(w, ownerRequest(httptest.NewRequest(http.MethodGet, "/?email_id="+email.ID, nil)))
+		return w
+	}
+	rec := reply()
+	var source map[string]any
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &source) != nil || source["identity_id"] != ids[0].ID || source["message_id"] != "<customer@example.com>" || source["shared_from"] != box {
+		t.Fatalf("reply identity: %d %s", rec.Code, rec.Body.String())
+	}
+	info, err := db.GetMessageMutationInfoForFolderForUser(ctx, id, "inbox", "owner")
+	if err != nil || info == nil || info.FolderID != email.FolderID {
+		t.Fatalf("source: %+v %v", info, err)
+	}
+	if _, err := h.fetchOutlookGraphMessageMIMEByID(ctx, "fixture", info.RemoteMessageID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.fetchOutlookGraphAttachmentContent(ctx, "fixture", info.RemoteMessageID, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.applyOutlookMessageMutation(ctx, storage.MessageMutation{MessageID: id, Kind: storage.MessageMutationRead, TargetValue: true}, *info); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the actual composer and queued transport. The personal copy
+	// has the same Message-ID but a different subject.
+	form := url.Values{"account_id": {account}, "identity_id": {ids[0].ID}, "subject": {"Re: Quote"}, "to": {"customer@example.com"}, "body": {"Thanks"}, "in_reply_to": {source["message_id"].(string)}}
+	form.Set("shared_from", source["shared_from"].(string))
+	// A reply from a stale From menu must never become a personal reply.
+	form.Del("identity_id")
+	stale := ownerRequest(httptest.NewRequest(http.MethodPost, "/compose", strings.NewReader(form.Encode())))
+	stale.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rejected := httptest.NewRecorder()
+	h.handleCompose(rejected, stale)
+	if rejected.Code < 400 {
+		t.Fatalf("shared reply without its identity was accepted: %d", rejected.Code)
+	}
+	form.Set("identity_id", ids[0].ID)
+	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: "personal-drafts", AccountID: account, RemoteID: "Drafts", ProviderRemoteID: "drafts", Name: "Drafts", Role: "drafts", Selectable: true}}); err != nil {
+		t.Fatal(err)
+	}
+	const personalDraft = "<personal-draft@example.com>"
+	if _, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: account, FolderID: "personal-drafts", InternetMessageID: personalDraft, FromEmail: "owner@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	form.Set("draft_id", personalDraft)
+	switched := ownerRequest(httptest.NewRequest(http.MethodPost, "/compose", strings.NewReader(form.Encode())))
+	switched.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	conflict := httptest.NewRecorder()
+	h.handleCompose(conflict, switched)
+	if conflict.Code != http.StatusConflict {
+		t.Fatalf("personal draft accepted for shared sender: %d", conflict.Code)
+	}
+	form.Del("draft_id")
+	req := ownerRequest(httptest.NewRequest(http.MethodPost, "/compose", strings.NewReader(form.Encode())))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	queued := httptest.NewRecorder()
+	h.handleCompose(queued, req)
+	if queued.Code != http.StatusAccepted {
+		t.Fatalf("compose: %d %s", queued.Code, queued.Body.String())
+	}
+	h.runDueOutgoingSends(ctx)
+	var status, from, transport, problem string
+	if err := db.Read().QueryRow(`SELECT status,envelope_from,transport,last_error FROM outgoing_sends WHERE account_id=?`, account).Scan(&status, &from, &transport, &problem); err != nil || problem == "" || status != "failed" || from != box || transport != "outlook" || hits["POST "+root+"/sendMail"] != 1 {
+		t.Fatalf("queue: %q %q %q %v", status, from, transport, err)
+	}
+	to, _ := message.ParseAddressList("customer@example.com")
+	msg := &message.OutgoingMessage{FromEmail: box, To: to, Subject: "Re: Quote", InReplyTo: "<customer@example.com>", TextBody: "Thanks", MessageID: "<answer@example.com>"}
+	// A mismatched envelope must fail before either endpoint is called.
+	bad, err := h.queueOutgoingMessage(ctx, account, 0, "", msg, time.Now(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`UPDATE outgoing_sends SET envelope_from='owner@example.com' WHERE id=?`, bad.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.runDueOutgoingSends(ctx)
+	if hits["POST "+root+"/sendMail"] != 1 {
+		t.Fatal("sent a queued message with conflicting identities")
+	}
+	path := filepath.Join(t.TempDir(), "quote.txt")
+	if err := os.WriteFile(path, []byte("Quote"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	msg.Attachments = []message.OutgoingAttachment{{Filename: "quote.txt", ContentType: "text/plain", Path: path, Size: 5}}
+	draftID, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: account, FolderID: "drafts-sales", InternetMessageID: msg.MessageID, FromEmail: box})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.saveOutlookGraphDraft(ctx, account, draftID, msg); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &models.AccountConfig{AccountID: account, Provider: "outlook"}
+	if _, err := db.Write().Exec(`UPDATE messages SET body_text_path='fixture' WHERE id=?`, draftID); err != nil {
+		t.Fatal(err)
+	}
+	draftReq := ownerRequest(httptest.NewRequest(http.MethodGet, "/", nil))
+	draftReq.SetPathValue("id", strconv.FormatInt(draftID, 10))
+	restored := httptest.NewRecorder()
+	h.handleGetDraft(restored, draftReq)
+	if restored.Code != 200 || !strings.Contains(restored.Body.String(), ids[0].ID) {
+		t.Errorf("wrong restored sender %d %s", restored.Code, restored.Body.String())
+	}
+	deny = false
+	msg.MessageID = "<sent@example.com>"
+	if _, status, reason := h.sendOutlookGraphMessage(ctx, cfg, msg, ""); status != "sent" {
+		t.Fatalf("send: %s %s", status, reason)
+	}
+	if err := db.Read().QueryRow(`SELECT remote_message_id FROM message_folder_state WHERE folder_id='sent-sales'`).Scan(&msg.MessageID); err != nil || msg.MessageID != providers.GraphID(box, "sent") {
+		t.Fatalf("sent copy %q %v", msg.MessageID, err)
+	}
+	archive := httptest.NewRecorder()
+	payload := `{"folder_id":"inbox","targets":[{"id":"` + email.ID + `","thread":true}]}`
+	h.handleArchiveMessages(archive, ownerRequest(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(payload))))
+	if archive.Code != http.StatusOK || !strings.Contains(archive.Body.String(), `"updated":1`) {
+		t.Fatalf("archive from Unified Inbox: %d %s", archive.Code, archive.Body.String())
+	}
+	h.runDueMessageMutations(ctx)
+	var movedID string
+	if err := db.Read().QueryRow(`SELECT remote_message_id FROM message_folder_state WHERE message_id=? AND folder_id='archive-sales' AND is_deleted=0`, id).Scan(&movedID); err != nil || movedID != info.RemoteMessageID || hits["POST "+root+"/messages/m/move"] != 1 {
+		t.Fatalf("move %q %v %v", movedID, err, hits)
+	}
+	remaining, err := db.GetEmailsRangeForUser(ctx, "owner", "inbox", 0, 10)
+	if err != nil || len(remaining.Emails) != 2 || remaining.TotalCount != 2 {
+		t.Fatalf("archiving one mailbox changed another copy: %+v %v", remaining, err)
+	}
+	for _, row := range remaining.Emails {
+		if row.FolderID == "inbox-sales" || row.IsRead {
+			t.Errorf("unexpected remaining message %s from %s", row.Subject, row.FolderID)
+		}
+	}
+	folder, err := db.ManagedFolderForUser(ctx, "owner", "custom-sales")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.renameFolder(ctx, "owner", folder, "outlook", "Quotes"); err != nil || hits["PATCH "+root+"/mailFolders/custom"] != 1 {
+		t.Fatalf("shared folder operation: %v %v", err, hits)
+	}
+	if err := h.mailboxAuth.UpsertOAuthAccount(ctx, account, providers.OAuthMicrosoft, "subject", "personal", "", "Bearer", &expires, testGraphMailScopes+" https://graph.microsoft.com/MailboxSettings.ReadWrite"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.applyOutlookMessageMutation(ctx, storage.MessageMutation{MessageID: id, Kind: storage.MessageMutationRead, TargetValue: true}, *info); err == nil || hits["PATCH "+root+"/messages/m"] != 1 {
+		t.Error("mutation used a personal grant after shared access was withdrawn")
+	}
+	if _, err := h.renameFolder(ctx, "owner", folder, "outlook", "Offers"); err == nil || hits["PATCH "+root+"/mailFolders/custom"] != 1 {
+		t.Error("folder mutation used a personal grant after shared access was withdrawn")
+	}
+	if err := db.SetSharedMailboxEnabled(ctx, account, box, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, status, _ := h.sendOutlookGraphMessage(ctx, cfg, msg, ""); status != "failed" || hits["POST "+root+"/sendMail"] != 2 {
+		t.Fatal("disabled mailbox tried to send")
+	}
+	if rec := reply(); rec.Code == 200 {
+		t.Fatal("disabled mailbox returned a reply sender")
+	}
+}

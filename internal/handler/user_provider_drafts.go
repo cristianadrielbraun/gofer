@@ -52,6 +52,13 @@ func (s *userMailDeliveryScope) providerDraft(ctx context.Context) (bool, error)
 
 func (s *userMailDeliveryScope) syncProviderDraft(ctx context.Context, op storage.UserProviderDraftOperation) (bool, error) {
 	p := s.drafts
+	if s.cfg.Provider == "outlook" && s.providerMail != nil {
+		var err error
+		p, err = s.providerMail.ForOutlookDraft(ctx, op.State.FolderID)
+		if err != nil {
+			return false, err
+		}
+	}
 	if p == nil {
 		return false, errors.New("provider drafts are unavailable")
 	}

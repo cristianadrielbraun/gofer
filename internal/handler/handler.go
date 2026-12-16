@@ -645,6 +645,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/accounts/{id}/identities/{identity}/shared", h.handleSetSharedIdentityActive)
 	mux.HandleFunc("GET /api/accounts/{id}/shared-mailboxes", h.handleSharedMailboxesPanel)
 	mux.HandleFunc("GET /api/accounts/{id}/shared-mailboxes/manage", h.handleManageSharedMailboxes)
+	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/add", h.handleAddOutlookSharedMailbox)
 	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/discover", h.handleDiscoverSharedMailboxes)
 	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/enabled", h.handleSetSharedMailboxEnabled)
 	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/name", h.handleSetSharedMailboxName)
@@ -6476,8 +6477,8 @@ type composeSourceAttachment struct {
 
 func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	// The message comes by its local id from the message list, or by its
-	// account and Message-ID from an open message's reply bar.
+	// A local ID identifies a particular mailbox copy. Older reply bars
+	// only supply the account and Message-ID, which must be unambiguous.
 	var localID int64
 	if emailID := q.Get("email_id"); emailID != "" {
 		id, err := strconv.ParseInt(emailID, 10, 64)
@@ -6561,6 +6562,7 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 		remoteAllowed = h.db.IsRemoteContentAllowedForSenderForUser(r.Context(), email.From.Email, userID)
 	}
 	identityID := ""
+	sharedFrom := ""
 	ownEmails := []string{}
 	// A message sent to an address at one of the account's catch-all
 	// domains is answered from that address, typed as a one-time From.
@@ -6568,26 +6570,45 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 	if account, err := h.ownedAccount(r.Context(), email.AccountID); err == nil && account != nil {
 		identities, err := h.db.ListAccountIdentities(r.Context(), userID, email.AccountID)
 		if err != nil {
-			identities = nil
+			http.NotFound(w, r)
+			return
 		}
 		domains, err := h.db.ReplyCatchAllDomains(r.Context(), userID, email.AccountID)
 		if err != nil {
 			log.Printf("compose source %s: catch-all domains: %v", email.ID, err)
 			domains = nil
 		}
-		folderMailbox, _ := h.db.FolderSharedMailbox(r.Context(), email.FolderID)
+		folderMailbox, lookupErr := h.db.FolderSharedMailbox(r.Context(), email.FolderID)
 		from := replyFrom(account, identities, email, folderMailbox, domains)
 		identityID = from.Identity.ID
 		if from.Address != "" {
 			oneTimeFrom = map[string]string{"name": account.FromName(), "email": from.Address}
 		}
+		if account.Provider == providers.ProviderOutlook {
+			if lookupErr != nil || email.FolderID == "" {
+				http.NotFound(w, r)
+				return
+			}
+			if folderMailbox != "" {
+				active, accessErr := h.db.OutlookSenderMailbox(r.Context(), email.AccountID, folderMailbox)
+				if identityID == "" || accessErr != nil || active != folderMailbox {
+					writeComposeJSONError(w, r, http.StatusConflict, errComposeSharedMailboxOff.Error())
+					return
+				}
+				sharedFrom = folderMailbox
+			}
+		}
 		ownEmails = append(ownAddresses(account, identities), from.CatchAll...)
+	} else {
+		http.NotFound(w, r)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"account_id":     email.AccountID,
 		"identity_id":    identityID,
 		"one_time_from":  oneTimeFrom,
+		"shared_from":    sharedFrom,
 		"own_emails":     ownEmails,
 		"message_id":     email.InternetMessageID,
 		"references":     email.References,
@@ -6657,9 +6678,26 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 	// send has, or else the one draftSender picks.
 	identityID := ""
 	var oneTime map[string]string
+	sharedFrom := ""
 	if account, err := h.ownedAccount(r.Context(), email.AccountID); err == nil && account != nil {
 		if identities, err := h.db.ListAccountIdentities(r.Context(), h.userID(r.Context()), email.AccountID); err == nil {
 			sender, isOneTime := draftSender(account, identities, email.From.Name, email.From.Email)
+			if account.Provider == providers.ProviderOutlook {
+				box, lookupErr := h.db.FolderSharedMailbox(r.Context(), email.FolderID)
+				if lookupErr != nil || email.FolderID == "" {
+					http.NotFound(w, r)
+					return
+				}
+				if box != "" {
+					identity := replyFrom(account, identities, email, box, nil).Identity
+					active, accessErr := h.db.OutlookSenderMailbox(r.Context(), email.AccountID, box)
+					if identity.ID == "" || accessErr != nil || active != box || (email.From.Email != "" && !strings.EqualFold(box, email.From.Email)) {
+						writeComposeJSONError(w, r, http.StatusConflict, errComposeSharedMailboxOff.Error())
+						return
+					}
+					sender, isOneTime, sharedFrom = identityComposeSender(identity), false, box
+				}
+			}
 			if isOneTime {
 				if localID, err := strconv.ParseInt(email.ID, 10, 64); err == nil {
 					if pending, err := h.db.OutgoingSendForMessageInternal(r.Context(), localID); err == nil && pending != nil {
@@ -6676,12 +6714,19 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 			} else {
 				identityID = sender.IdentityID
 			}
+		} else {
+			http.NotFound(w, r)
+			return
 		}
+	} else {
+		http.NotFound(w, r)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"account_id":    email.AccountID,
 		"identity_id":   identityID,
+		"shared_from":   sharedFrom,
 		"one_time_from": oneTime,
 		"draft_id":      email.InternetMessageID,
 		"to":            contactsToAddressList(email.To),
@@ -6816,7 +6861,6 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	} else if body != "" {
 		htmlBody = "<html><body><pre style=\"white-space:pre-wrap;font-family:sans-serif\">" + template.HTMLEscapeString(body) + "</pre></body></html>"
 	}
-	inReplyTo, references := h.validComposeThreadHeaders(ctx, accountID, r.FormValue("subject"), r.FormValue("in_reply_to"), r.FormValue("references"))
 	sender, err := h.composeSenderFor(ctx, account, r, true)
 	if err != nil {
 		status, text := composeSenderError(err)
@@ -6824,6 +6868,7 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	inReplyTo, references := h.validComposeThreadHeaders(ctx, accountID, sender.Email, r.FormValue("subject"), r.FormValue("in_reply_to"), r.FormValue("references"))
 	msg := &message.OutgoingMessage{
 		To:          toAddrs,
 		CC:          ccAddrs,
@@ -6842,7 +6887,18 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 
 	var localDraftMessageID int64
 	if draftID != "" {
-		localDraftMessageID, _ = h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, draftID)
+		localDraftMessageID, err = h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, draftID)
+		if err != nil {
+			writeComposeJSONError(w, r, http.StatusConflict, errComposeSharedMailboxOff.Error())
+			return
+		}
+		if account.Provider == providers.ProviderOutlook && localDraftMessageID > 0 {
+			var box string
+			if err := h.db.Read().QueryRowContext(ctx, `SELECT graph_mailbox FROM messages WHERE id=? AND account_id=?`, localDraftMessageID, accountID).Scan(&box); err != nil || box != sender.GraphMailbox {
+				writeComposeJSONError(w, r, http.StatusConflict, errComposeSharedMailboxOff.Error())
+				return
+			}
+		}
 	}
 	queued, err := h.queueOutgoingMessage(ctx, accountID, localDraftMessageID, draftID, msg, time.Now().UTC(), false)
 	if err != nil {
@@ -7089,7 +7145,7 @@ func (h *Handler) deleteComposeAttachmentPaths(paths []string) {
 	}
 }
 
-func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subject, inReplyToRaw, referencesRaw string) (string, string) {
+func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, from, subject, inReplyToRaw, referencesRaw string) (string, string) {
 	if !message.IsReplyOrForwardSubject(subject) {
 		return "", ""
 	}
@@ -7103,7 +7159,11 @@ func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subj
 	// saved before Gofer knew a prefix, such as 答复:, still has it there.
 	var parentSubject string
 	err := h.db.Read().QueryRowContext(ctx,
-		`SELECT subject FROM messages WHERE account_id = ? AND message_id_normalized = ? LIMIT 1`, accountID, parentID,
+		`SELECT subject FROM messages WHERE account_id = ? AND message_id_normalized = ?
+		 AND graph_mailbox = COALESCE((
+			SELECT s.email FROM shared_mailboxes s JOIN accounts a ON a.id=s.account_id
+			WHERE a.id=? AND a.provider='outlook' AND s.email=? COLLATE NOCASE
+		 ), '') LIMIT 1`, accountID, parentID, accountID, from,
 	).Scan(&parentSubject)
 	parentSubject = message.BaseSubject(parentSubject)
 	if err != nil || parentSubject == "" || parentSubject != message.BaseSubject(subject) {
@@ -8382,6 +8442,18 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		http.Error(w, i18n.T(r.Context(), "server.error.authenticated_user_required"), http.StatusUnauthorized)
 		return
 	}
+	shared := false
+	if id := formData["account_id"]; provider == providers.ProviderOutlook && id != "" {
+		owner, err := h.db.GetAccountUserID(r.Context(), id)
+		if err != nil || owner != user.ID {
+			http.NotFound(w, r)
+			return
+		}
+		shared = r.PostFormValue("shared_mail") == "true" || h.mailCredentials().MicrosoftSharedEnabled(r.Context(), id)
+		if shared {
+			formData["shared_mail"] = "true"
+		}
+	}
 	// Signing in goes through the proxy the account will use.
 	proxyCtx, err := h.oauthFlowProxyContext(r.Context(), user.ID, formData)
 	if err != nil {
@@ -8406,7 +8478,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 				http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
 				return
 			}
-			if _, err := h.mailCredentials().StartMicrosoftDeviceSignIn(proxyCtx, state, user.ID, auth.GetSessionToken(r), sendOverSMTP); err != nil {
+			if _, err := h.mailCredentials().StartMicrosoftDeviceSignIn(proxyCtx, state, user.ID, auth.GetSessionToken(r), mailauth.MicrosoftMailAccess{SMTP: sendOverSMTP, Shared: shared}); err != nil {
 				log.Printf("account oauth authorize: %v", err)
 				http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
 				return
@@ -8414,7 +8486,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 			authorizeURL = microsoftDeviceSignInLocation(state)
 			break
 		}
-		authorizeURL = h.mailCredentials().MicrosoftAccountOAuthURL(state)
+		authorizeURL = h.mailCredentials().MicrosoftAccountOAuthURL(state, shared)
 	}
 	http.Redirect(w, r, authorizeURL, http.StatusSeeOther)
 }
@@ -8528,7 +8600,7 @@ func (h *Handler) handleMicrosoftAccountCallback(w http.ResponseWriter, r *http.
 		http.Redirect(w, r, "/settings/accounts?error=proxy_unavailable", http.StatusSeeOther)
 		return
 	}
-	token, err := h.mailCredentials().ExchangeMicrosoftAccountCode(ctx, code)
+	token, err := h.mailCredentials().ExchangeMicrosoftAccountCode(ctx, code, flow.FormData["shared_mail"] == "true")
 	if err != nil {
 		log.Printf("microsoft callback: token exchange failed: %v", err)
 		http.Redirect(w, r, "/settings/accounts?error=oauth_exchange_failed", http.StatusSeeOther)
@@ -8547,6 +8619,10 @@ func (h *Handler) finishMicrosoftAccount(ctx context.Context, flow *mailauth.Acc
 		return "/settings/accounts?error=oauth_userinfo_failed"
 	}
 
+	shared := formData["shared_mail"] == "true"
+	if shared && !info.SharedMailGranted(token) {
+		return "/settings/accounts?error=oauth_exchange_failed"
+	}
 	outlookEmail := info.EmailAddress()
 	if code, err := h.oauthSignInMismatch(ctx, flow.UserID, formData, providers.ProviderOutlook, info.ProviderAccountID(), outlookEmail); err != nil {
 		log.Printf("microsoft callback: check account sign-in: %v", err)
@@ -8582,6 +8658,7 @@ func (h *Handler) finishMicrosoftAccount(ctx context.Context, flow *mailauth.Acc
 	}
 
 	scopes, _ := token.Extra("scope").(string)
+	scopes = mailauth.MicrosoftGrantScopes(scopes, shared)
 	err = h.mailCredentials().UpsertOAuthAccount(ctx, accountID, providers.OAuthMicrosoft, providerAccountID, token.AccessToken, token.RefreshToken, token.TokenType, expiresAt, scopes)
 	if err != nil {
 		log.Printf("warning: failed to store microsoft oauth tokens for account %s: %v", accountID, err)

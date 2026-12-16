@@ -65,7 +65,7 @@ func (h *Handler) handleUserMicrosoftDeviceSignInPoll(w http.ResponseWriter, r *
 	owner := h.userID(r.Context())
 	h.pollMicrosoftDeviceSignIn(w, r, h.userCredentials, owner, func(ctx context.Context, flow *mailauth.AccountOAuthFlow, token *oauth2.Token) string {
 		return h.finishUserAccountOAuth(w, ctx, owner, providers.ProviderOutlook, flow, func(ctx context.Context) (*models.CreateAccountRequest, *oauth2.Token, error) {
-			return h.userCredentials.MailboxGrant(ctx, providers.ProviderOutlook, token)
+			return h.userCredentials.MailboxGrant(ctx, providers.ProviderOutlook, token, flow.FormData["shared_mail"] == "true")
 		})
 	})
 }

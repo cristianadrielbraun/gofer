@@ -140,6 +140,13 @@ func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 				}
 				return err
 			}
+			if s.cfg.Provider == providers.ProviderOutlook && claimed[0].Transport == storage.OutgoingTransportSMTP {
+				var snapshot outgoingMessageSnapshot
+				if json.Unmarshal(claimed[0].MessageJSON, &snapshot) != nil || checkOutlookIdentitySMTP(ctx, db, claimed[0], snapshot) != nil {
+					mailboxOff = true
+					return db.FinishOutgoingSendWithError(ctx, claimed[0].ID, storage.OutgoingSendFailed, errComposeSharedMailboxOff.Error())
+				}
+			}
 			_, replyErr := db.CalendarReplyForSend(ctx, claimed[0].ID)
 			calendarReply = replyErr == nil
 			if replyErr != nil && !errors.Is(replyErr, sql.ErrNoRows) {
@@ -508,7 +515,7 @@ func (s *userMailDeliveryScope) cacheSent(ctx context.Context, send storage.Outg
 			return err
 		}
 		var err error
-		id, err = db.GetMessageLocalIDByInternetIDInternal(ctx, s.id, msg.MessageID)
+		id, err = db.SentMessageID(ctx, s.id, msg.MessageID, folder)
 		return err
 	})
 	if err != nil {
