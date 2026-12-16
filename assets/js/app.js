@@ -10321,7 +10321,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var base = counted ? counted[1] : title
     var scope = (window.GoferSettings && GoferSettings.get("title_unread_count")) || "inboxes"
     var n = 0
-    if (titleUnreadCounts && scope !== "off") n = Number(titleUnreadCounts[scope === "all" ? "all" : "inbox"] || 0)
+    if (titleUnreadCounts && scope !== "off") n = Number(titleUnreadCounts[scope === "all" ? "title_all" : "inbox"] || 0)
     var next = n > 0 ? goferT("js.page.title_unread", { count: n > 99 ? "99+" : String(n), title: base }) : base
     titleUnreadWritten = next
     if (next !== title) document.title = next

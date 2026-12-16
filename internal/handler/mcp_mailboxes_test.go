@@ -104,7 +104,7 @@ func TestMCPLimitedTokenCannotOpenCombinedFolders(t *testing.T) {
 	if _, err := db.Write().ExecContext(t.Context(), `UPDATE message_folder_state SET is_starred = 1 WHERE message_id = ?`, ticket); err != nil {
 		t.Fatal(err)
 	}
-	for _, folder := range []string{"starred", "inbox"} {
+	for _, folder := range []string{"starred", "inbox", "all"} {
 		out, isErr, text := call("list_messages", map[string]any{"folder_id": folder, "account_id": "victim-account"})
 		if !isErr || !strings.Contains(text, "list_folders") {
 			t.Fatalf("list_messages %s with a limited token: %+v %v %s", folder, out, isErr, text)

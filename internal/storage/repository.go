@@ -138,17 +138,31 @@ func isStarredFolder(folderID string) bool {
 
 func isUnifiedFolderID(folderID string) bool {
 	switch folderID {
-	case "inbox", "starred", "sent", "drafts", "scheduled", "archive", "spam", "trash":
+	case "inbox", "starred", "sent", "drafts", "scheduled", "archive", "all", "spam", "trash":
 		return true
 	default:
 		return false
 	}
 }
 
+// allMailLeftOut are the roles whose folders the unified All folder leaves
+// out: it holds every other folder of the accounts it shows.
+const allMailLeftOut = `('spam', 'junk', 'trash')`
+
 func unifiedFolderRolePredicate(alias, folderID string) (string, []any) {
 	column := "role"
 	if alias != "" {
 		column = alias + ".role"
+	}
+	if folderID == "all" {
+		if alias == "" {
+			return "COALESCE(role, '') NOT IN " + allMailLeftOut, nil
+		}
+		// A shared mailbox's folders count by their role there, and only
+		// while the mailbox is on and in unified folders, as for the others.
+		return "((" + alias + ".shared_mailbox = '' AND COALESCE(" + alias + ".role, '') NOT IN " + allMailLeftOut + ") OR (" +
+			alias + ".shared_mailbox != '' AND COALESCE(" + alias + ".shared_role, '') NOT IN " + allMailLeftOut + " AND " +
+			sharedMailboxOnSQL(alias) + " AND " + sharedMailboxesInUnifiedSQL(alias) + "))", nil
 	}
 	roles := []any{folderID}
 	match := column + " = ?"
@@ -184,6 +198,40 @@ func sharedMailboxSettingOnSQL(alias, key string) string {
 	return `COALESCE(CAST((SELECT json_extract(unified_setting.value, '$.` + key + `')
 		FROM app_settings unified_setting JOIN accounts unified_account ON unified_account.user_id = unified_setting.user_id
 		WHERE unified_account.id = ` + alias + `.account_id AND unified_setting.key = 'ui_settings') AS TEXT), '') IN ('true', '1', 'on')`
+}
+
+// unifiedOneCopySQL is allMailOneCopySQL for the All folder and nothing for
+// the others, whose folders hold a message once.
+func unifiedOneCopySQL(folderID, stateAlias string) (string, []any) {
+	if folderID != "all" {
+		return "", nil
+	}
+	return allMailOneCopySQL(stateAlias)
+}
+
+// allMailOneCopySQL keeps, in the All folder, one copy of a message that is
+// in several of its folders, as with Gmail labels: the copy in stateAlias
+// is left out when the message is also in an All folder with a lower ID.
+// Without it the message would count, and weigh, once per folder.
+func allMailOneCopySQL(stateAlias string) (string, []any) {
+	predicate, args := unifiedFolderRolePredicate("other_folder", "all")
+	return ` AND NOT EXISTS (SELECT 1 FROM message_folder_state other_copy
+		JOIN folders other_folder ON other_folder.id = other_copy.folder_id
+		WHERE other_copy.message_id = ` + stateAlias + `.message_id AND other_copy.is_deleted = 0
+		AND other_copy.folder_id < ` + stateAlias + `.folder_id AND ` + predicate + `)`, args
+}
+
+// unifiedFolderHasRole reports whether a folder of the role belongs to the
+// unified folder: any but Spam and Trash for All, the role's own otherwise.
+func unifiedFolderHasRole(folderID, role string) bool {
+	if folderID == "all" {
+		switch strings.ToLower(role) {
+		case "spam", "junk", "trash":
+			return false
+		}
+		return true
+	}
+	return unifiedFolderIDFromRole(role) == folderID
 }
 
 func unifiedFolderIDFromRole(role string) string {
@@ -4926,6 +4974,27 @@ func (db *DB) GetAllFolderUnreadCounts(ctx context.Context, userID string) (map[
 	if err := starredRows.Err(); err != nil {
 		return nil, err
 	}
+	starredRows.Close()
+
+	// All counts each unread message once, however many of its folders the
+	// message is in, and only while the sidebar shows it.
+	if unifiedSettings["unified_folders_enabled"] != "false" && unifiedSettings["unified_folder_all_enabled"] != "false" {
+		accountFilter, accountArgs, err := db.unifiedFolderAccountFilter(ctx, userID, "all", "a")
+		if err != nil {
+			return nil, err
+		}
+		rolePredicate, roleArgs := unifiedFolderRolePredicate("f", "all")
+		var count int
+		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(DISTINCT mfs.message_id)
+			FROM message_folder_state mfs
+			JOIN folders f ON f.id = mfs.folder_id
+			JOIN accounts a ON a.id = f.account_id
+			WHERE a.user_id = ? AND `+rolePredicate+` AND mfs.is_deleted = 0 AND mfs.is_read = 0`+accountFilter,
+			append(append([]any{userID}, roleArgs...), accountArgs...)...).Scan(&count); err != nil {
+			return nil, fmt.Errorf("count unread in All: %w", err)
+		}
+		result["all"] = count
+	}
 
 	return result, nil
 }
@@ -6322,11 +6391,13 @@ func (db *DB) unifiedMailListFromWhere(ctx context.Context, userID, folderID str
 	rolePredicate, roleArgs := unifiedFolderRolePredicate("f", folderID)
 	args := append([]any{userID}, roleArgs...)
 	args = append(args, accountArgs...)
+	oneCopy, oneCopyArgs := unifiedOneCopySQL(folderID, "mfs")
+	args = append(args, oneCopyArgs...)
 	return `FROM messages m
 		JOIN message_folder_state mfs ON m.id = mfs.message_id
 		JOIN folders f ON mfs.folder_id = f.id
 		JOIN accounts a ON f.account_id = a.id
-		WHERE a.user_id = ? AND ` + rolePredicate + ` AND mfs.is_deleted = 0` + accountFilter, args, nil
+		WHERE a.user_id = ? AND ` + rolePredicate + ` AND mfs.is_deleted = 0` + accountFilter + oneCopy, args, nil
 }
 
 func accountMailListFromWhere(folderID string) (string, []any) {
@@ -6452,12 +6523,14 @@ func (db *DB) filteredListSQL(ctx context.Context, userID, folderID string, filt
 			return "", nil, filterSQL, err
 		}
 		rolePredicate, roleArgs := unifiedFolderRolePredicate("f", folderID)
+		oneCopy, oneCopyArgs := unifiedOneCopySQL(folderID, "mfs")
 		from = filterSQL.joinClause + `
 			 JOIN folders f ON mfs.folder_id = f.id
 			 JOIN accounts a ON f.account_id = a.id
-			 WHERE a.user_id = ? AND ` + rolePredicate + ` AND mfs.is_deleted = 0` + accountFilter
+			 WHERE a.user_id = ? AND ` + rolePredicate + ` AND mfs.is_deleted = 0` + accountFilter + oneCopy
 		args = append([]any{userID}, roleArgs...)
 		args = append(args, accountArgs...)
+		args = append(args, oneCopyArgs...)
 	}
 	// The conversation count is worked out only for each row's newest
 	// message, the one lists read.
@@ -6720,11 +6793,13 @@ func (db *DB) findEmailPositionForUser(ctx context.Context, userID, folderID, em
 			return -1, err
 		}
 		rolePredicate, roleArgs := unifiedFolderRolePredicate("f", folderID)
+		oneCopy, oneCopyArgs := unifiedOneCopySQL(folderID, "mfs")
 		where = `JOIN folders f ON mfs.folder_id = f.id
 			 JOIN accounts a ON f.account_id = a.id
-			 WHERE a.user_id = ? AND ` + rolePredicate + ` AND mfs.is_deleted = 0` + accountFilter
+			 WHERE a.user_id = ? AND ` + rolePredicate + ` AND mfs.is_deleted = 0` + accountFilter + oneCopy
 		args = append([]any{msgID, userID}, roleArgs...)
 		args = append(args, accountArgs...)
+		args = append(args, oneCopyArgs...)
 	}
 
 	query := `WITH selected AS (
@@ -8935,6 +9010,7 @@ func defaultUISettings() map[string]string {
 		"unified_folder_sent_enabled":       "true",
 		"unified_folder_drafts_enabled":     "true",
 		"unified_folder_archive_enabled":    "true",
+		"unified_folder_all_enabled":        "true",
 		"unified_folder_spam_enabled":       "true",
 		"unified_folder_trash_enabled":      "true",
 		"auto_mark_read_after":              "0",

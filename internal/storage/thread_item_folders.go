@@ -63,7 +63,7 @@ func (db *DB) ThreadItemFoldersElsewhere(ctx context.Context, userID, here strin
 		if err := rows.Scan(&messageID, &folderID, &folder.Name, &folder.Role); err != nil {
 			return nil, err
 		}
-		if folderID == here || unified && unifiedFolderIDFromRole(folder.Role) == here {
+		if folderID == here || unified && unifiedFolderHasRole(here, folder.Role) {
 			inHere[messageID] = true
 		}
 		if _, ok := first[messageID]; !ok {

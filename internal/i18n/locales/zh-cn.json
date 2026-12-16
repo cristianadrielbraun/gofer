@@ -3236,6 +3236,7 @@
   "discovery.note.srv_username": "DNS SRV 未公布用户名格式；将使用完整的邮箱地址。",
   "discovery.note.use_sign_in": "此配置请使用 {provider} 登录。",
   "folder.archive": "归档",
+  "folder.all": "全部",
   "folder.drafts": "草稿",
   "folder.inbox": "收件箱",
   "folder.scheduled": "定时发送",

@@ -3236,6 +3236,7 @@
   "discovery.note.srv_username": "O DNS SRV não informa o formato do nome de usuário; usando o endereço de e-mail completo.",
   "discovery.note.use_sign_in": "Use o login do {provider} para esta configuração.",
   "folder.archive": "Arquivo",
+  "folder.all": "Todos",
   "folder.drafts": "Rascunhos",
   "folder.inbox": "Caixa de entrada",
   "folder.scheduled": "Programados",

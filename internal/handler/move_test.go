@@ -124,10 +124,11 @@ func TestMoveRefusesMessagesFromAnotherAccountAndMovesNothing(t *testing.T) {
 
 func TestMoveRefusesFoldersThatAreNotPlaces(t *testing.T) {
 	h, _, homeID, _ := newTwoAccountMoveFixture(t)
-	body := `{"targets":[{"id":"` + strconv.FormatInt(homeID, 10) + `"}],"folder_id":"starred"}`
-
-	if rec := postMove(t, h, body); rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	for _, folder := range []string{"starred", "all"} {
+		body := `{"targets":[{"id":"` + strconv.FormatInt(homeID, 10) + `"}],"folder_id":"` + folder + `"}`
+		if rec := postMove(t, h, body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("move to %s: status = %d, want %d; body=%s", folder, rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
 	}
 }
 

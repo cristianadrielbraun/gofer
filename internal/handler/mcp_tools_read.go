@@ -217,7 +217,7 @@ type mcpUnreadOut struct {
 }
 
 type mcpListMessagesIn struct {
-	FolderID       string `json:"folder_id" jsonschema:"a folder ID from list_folders, or inbox, sent, drafts, archive, spam, trash or starred for that folder of every account"`
+	FolderID       string `json:"folder_id" jsonschema:"a folder ID from list_folders, or inbox, sent, drafts, archive, spam, trash or starred for that folder of every account, or all for every folder but Spam and Trash"`
 	AccountID      string `json:"account_id,omitempty" jsonschema:"with a folder of every account, only this account's"`
 	UnreadOnly     bool   `json:"unread_only,omitempty"`
 	StarredOnly    bool   `json:"starred_only,omitempty"`
