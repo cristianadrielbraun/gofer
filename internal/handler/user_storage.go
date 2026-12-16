@@ -267,6 +267,8 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 	private("GET /email/{id}/attachments", routed.handleEmailAttachments)
 	private("GET /email/{id}/move", routed.handleMoveDialog)
 	private("POST /mail/labels-dialog", routed.handleLabelsDialog)
+	private("GET /api/labels/{id}/scope", routed.handleLabelScopeDialog)
+	private("POST /api/labels/{id}/scope", routed.handleChangeLabelScope)
 	private("GET /email/{id}/body", routed.handleUserEmailBody)
 	private("GET /api/inline-content/{messageID}/{contentID}", routed.handleUserInlineContent)
 	// Signed message-file links carry their owner instead of a session. The

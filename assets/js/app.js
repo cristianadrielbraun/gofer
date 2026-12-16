@@ -3419,9 +3419,7 @@ document.addEventListener("DOMContentLoaded", function () {
       }
     }
 
-    // Right-clicking a folder in the sidebar offers what applies to the whole
-    // folder; right-clicking an account offers to sync it. Phones keep the
-    // long press for the drawer's own gestures.
+    // Keep the drawer's long press available except on tags with scope actions.
     function setupSidebarContextMenu() {
       if (document.body._goferSidebarContextMenuBound) return
       document.body._goferSidebarContextMenuBound = true
@@ -3430,8 +3428,8 @@ document.addEventListener("DOMContentLoaded", function () {
         if (!e.target.closest) return
         var root = document.getElementById("sidebar-context-menu")
         if (!root || !window.templ || !window.templ.popover) return
-        var target = mobileMailList.matches ? null : sidebarContextTarget(e.target)
-        if (!target || !fillSidebarContextMenu(root, target)) {
+        var target = sidebarContextTarget(e.target)
+        if (!target || (mobileMailList.matches && !target.scopeConvertible) || !fillSidebarContextMenu(root, target)) {
           if (!e.target.closest("#sidebar-context-menu")) window.templ.popover.close("sidebar-context-menu")
           return
         }
@@ -4548,7 +4546,7 @@ document.addEventListener("DOMContentLoaded", function () {
         var tagAccount = link.getAttribute("data-sidebar-tag-account") || ""
         var labelID = link.getAttribute("data-sidebar-tag-id") || ""
         if (!labelID) return null
-        return { kind: "tag", tag: true, unifiedTag: link.hasAttribute("data-tag-appearance-unified"), folderID: labelID, labelID: labelID, accountID: tagAccount, provider: sidebarAccountProvider(tagAccount), name: link.getAttribute("data-sidebar-tag-label") || goferT("js.mail.this_label") }
+        return { kind: "tag", tag: true, unifiedTag: link.hasAttribute("data-tag-appearance-unified"), folderID: labelID, labelID: labelID, accountID: tagAccount, provider: sidebarAccountProvider(tagAccount), name: link.getAttribute("data-sidebar-tag-label") || goferT("js.mail.this_label"), scopeConvertible: link.hasAttribute("data-sidebar-tag-scope-convertible"), userLabel: link.dataset.sidebarTagProviderType === "user" }
       }
       if (link && body.contains(link)) {
         var role = String(link.dataset.folderRole || "").toLowerCase()
@@ -4592,6 +4590,7 @@ document.addEventListener("DOMContentLoaded", function () {
       // A folder without a role, in its account and, in a shared mailbox,
       // in that mailbox: only those can be renamed, deleted or hidden.
       var plain = target.role === "custom" && (!target.sharedRole || target.sharedRole === "custom")
+      var providerTag = target.kind === "tag" && !target.userLabel
       var shown = {
         // Starred is a view across folders, not a folder the server can mark.
         "mark-read": target.kind === "folder" && target.role !== "starred" && target.role !== "scheduled" && !/^starred(-|$)/.test(target.folderID),
@@ -4607,7 +4606,7 @@ document.addEventListener("DOMContentLoaded", function () {
         "new-folder": target.kind === "account" && target.provider !== "gmail",
         "new-label": target.kind === "account" && target.provider === "gmail",
         "new-subfolder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role !== "starred",
-        "folder-appearance": document.documentElement.getAttribute("data-theme") !== "express" && ((target.kind === "tag" && !!target.labelID) || (target.kind === "folder" && (target.virtual || (!!target.accountID && target.role !== "starred" && !/^starred(-|$)/.test(target.folderID))))),
+        "folder-appearance": document.documentElement.getAttribute("data-theme") !== "express" && ((providerTag && !!target.labelID) || (target.kind === "folder" && (target.virtual || (!!target.accountID && target.role !== "starred" && !/^starred(-|$)/.test(target.folderID))))),
         // Only folders without a role can be hidden, so Inbox and the other
         // special folders always show. Hidden ones aren't in the sidebar to
         // show again: the Folders dialog does that.
@@ -4615,14 +4614,15 @@ document.addEventListener("DOMContentLoaded", function () {
         // Any tag can be hidden, of an account or of all accounts, as any
         // can be given a color. The account's Folders dialog shows an
         // account's again, and Settings → Sync the unified ones.
-        "hide-tag": target.kind === "tag" && !!target.labelID,
+        "hide-tag": providerTag && !!target.labelID,
+        "change-label-scope": target.kind === "tag" && target.scopeConvertible,
         "rename-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
         "delete-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
         "restore-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain && target.inTrash,
         // Only Local folders move for now: they change nothing on a server.
         "move-folder": target.kind === "folder" && !!target.accountID && target.provider === "local" && plain,
-        "rename-label": target.kind === "tag" && target.provider === "gmail",
-        "delete-label": target.kind === "tag" && target.provider === "gmail",
+        "rename-label": providerTag && target.provider === "gmail",
+        "delete-label": providerTag && target.provider === "gmail",
       }
       var any = false
       var items = root.querySelectorAll("[data-sidebar-context-action]")
@@ -4657,6 +4657,7 @@ document.addEventListener("DOMContentLoaded", function () {
       else if (action === "folder-appearance") window.goferOpenFolderAppearance(target)
       else if (action === "hide-folder") setSidebarVisibility(target, false)
       else if (action === "hide-tag") setSidebarVisibility(target, false)
+      else if (action === "change-label-scope") openMailLabelScope(target.labelID)
       else if (action === "rename-folder") renameMailFolder(target)
       else if (action === "delete-folder") deleteMailFolder(target)
       else if (action === "restore-folder") restoreMailFolder(target)
@@ -6102,8 +6103,10 @@ document.addEventListener("DOMContentLoaded", function () {
         return el && el.closest ? el.closest("aside a[data-mail-drop-folder][data-mail-drop-account]") : null
       }
 
+      var orderableTag = 'a[data-sidebar-tag-filter]:not([data-sidebar-tag-provider-type="user"])'
+
       function tagLink(el) {
-        return el && el.closest ? el.closest("aside a[data-sidebar-tag-filter]") : null
+        return el && el.closest ? el.closest("aside " + orderableTag) : null
       }
 
       function linkName(link) {
@@ -6126,7 +6129,7 @@ document.addEventListener("DOMContentLoaded", function () {
       // The folders, or tags, next to the dragged one, it among them.
       function orderBranches(container) {
         return Array.prototype.filter.call(container.children, function (el) {
-          return drag.tag ? el.matches("a[data-sidebar-tag-filter]") : el.matches("a[data-mail-drop-folder], [data-sidebar-folder]")
+          return drag.tag ? el.matches(orderableTag) : el.matches("a[data-mail-drop-folder], [data-sidebar-folder]")
         })
       }
 
@@ -9250,7 +9253,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (tag && tag.label) params.set("tag", tag.label)
     if (tag && tag.label && tag.accountId) params.set("tag_account_id", tag.accountId)
     if (tag && tag.label && tag.providerId) params.set("tag_provider_id", tag.providerId)
-    if (tag && tag.label && tag.providerId && tag.providerType) params.set("tag_provider_type", tag.providerType)
+    if (tag && tag.label && tag.providerType) params.set("tag_provider_type", tag.providerType)
     return params
   }
 
@@ -27624,13 +27627,15 @@ function filterLabelsDialog() {
   var search = root.querySelector("[data-mail-labels-search]")
   var query = String(search && search.value || "").trim()
   var key = query.toLowerCase()
+  var global = root.querySelector("[data-mail-labels-scope]").value === "global"
   var exact = false
   var rows = root.querySelectorAll("[data-mail-labels-rows] [data-mail-label-option]")
   rows.forEach(function (row) {
     var rowKey = row.getAttribute("data-mail-labels-key") || ""
-    if (rowKey === key) exact = true
+    if (rowKey === key && row.hasAttribute("data-mail-label-global") === global) exact = true
     row.classList.toggle("hidden", !!key && rowKey.indexOf(key) === -1)
   })
+  root.querySelector("[data-mail-labels-create-scope]").classList.toggle("hidden", !query)
   var create = root.querySelector("[data-mail-labels-create]")
   if (create) {
     create.classList.toggle("hidden", !query || exact)
@@ -27669,6 +27674,11 @@ function createLabelFromSearch() {
   var row = template.content.firstElementChild.cloneNode(true)
   row.setAttribute("data-mail-label-option", name)
   row.setAttribute("data-mail-labels-key", name.toLowerCase())
+  if (root.querySelector("[data-mail-labels-scope]").value === "global") {
+    row.setAttribute("data-mail-label-global", "")
+    row.setAttribute("data-mail-label-create-global", "")
+    row.querySelector("[data-mail-label-global-badge]").classList.remove("hidden")
+  }
   row.querySelector("[data-mail-labels-name]").textContent = name
   var check = row.querySelector("[data-mail-labels-check]")
   check.setAttribute("data-state", "all")
@@ -27694,7 +27704,13 @@ function applyLabelsDialog() {
     var initial = check.getAttribute("data-initial")
     var next = check.getAttribute("data-state")
     if (!name || next === initial || next === "some") return
-    changes.push({ name: name, color: color, add: next === "all" })
+    changes.push({
+      name: name,
+      color: color,
+      add: next === "all",
+      id: row && row.getAttribute("data-mail-label-id"),
+      scope: row && row.hasAttribute("data-mail-label-create-global") ? "global" : "",
+    })
     if (color && next === "all") selectedColor = color
   })
   _labelsDialog = null
@@ -27706,7 +27722,7 @@ function applyLabelsDialog() {
     // copy. Sending the temporary unchecked states is unnecessary.
     if (change.color && selectedColor && change.color !== selectedColor) return
     run = run.then(function () {
-      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.color ? "" : change.name, state.folderID, change.color, state.searchScope)
+      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.color ? "" : change.name, state.folderID, change.color, state.searchScope, change)
         .catch(function (err) { failures.push(change.name + ": " + (err && err.reason ? err.reason : goferT("js.common.please_try_again"))) })
     })
   })
@@ -27720,17 +27736,19 @@ function applyLabelsDialog() {
 
 // The server takes a few hundred messages per request, so many emails go in
 // chunks, one after another.
-function postLabelChange(path, targets, label, folderID, flagColor, searchScope) {
+function postLabelChange(path, targets, label, folderID, flagColor, searchScope, change) {
   var run = Promise.resolve()
   for (var start = 0; start < targets.length; start += 200) {
-    run = run.then(postLabelChunk.bind(null, path, targets.slice(start, start + 200), label, folderID, flagColor, searchScope))
+    run = run.then(postLabelChunk.bind(null, path, targets.slice(start, start + 200), label, folderID, flagColor, searchScope, change))
   }
   return run
 }
 
-function postLabelChunk(path, targets, label, folderID, flagColor, searchScope) {
+function postLabelChunk(path, targets, label, folderID, flagColor, searchScope, change) {
   var body = { targets: targets, label: label, flag_color: flagColor || undefined, folder_id: folderID }
   if (searchScope !== undefined) body.search_scope = searchScope
+  if (change && change.id) body.label_id = change.id
+  if (change && change.scope) body.label_scope = change.scope
   return fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -27745,16 +27763,86 @@ function postLabelChunk(path, targets, label, folderID, flagColor, searchScope) 
   })
 }
 
-function removeLabelMessage(emailId, labelName, thread) {
+function removeLabelMessage(emailId, labelName, thread, labelID) {
   labelName = String(labelName || "").trim()
-  if (!labelName) return
-  fetch("/api/messages/" + encodeURIComponent(emailId) + "/unlabel", {
+  if (!labelName && !labelID) return
+  var reader = document.querySelector("[data-mail-view-folder]")
+  var folderID = reader ? reader.getAttribute("data-mail-view-folder") : mailActionCurrentFolderID()
+  return fetch("/api/messages/" + encodeURIComponent(emailId) + "/unlabel", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ label: labelName, thread: !!thread, folder_id: mailActionCurrentFolderID() })
+    body: JSON.stringify({ label: labelName, label_id: labelID || undefined, thread: !!thread, folder_id: folderID })
   })
-    .then(function () { refreshAfterLabelMutation(emailId) })
-    .catch(function () {})
+    .then(function (response) {
+      if (!response.ok) return response.text().then(function (message) { throw new Error(message.trim()) })
+      refreshAfterLabelMutation(emailId)
+    })
+    .catch(function (err) {
+      showGoferToast({ title: goferT("js.mail.labels.some_failed"), description: err.message || goferT("js.common.please_try_again"), variant: "error", icon: "error", duration: 8000 })
+    })
+}
+
+function openMailLabelScope(labelID) {
+  if (window.templ.popover) window.templ.popover.close("sidebar-context-menu")
+  return fetch("/api/labels/" + encodeURIComponent(labelID) + "/scope")
+    .then(function (response) {
+      if (!response.ok) throw new Error("label scope unavailable")
+      return response.text()
+    })
+    .then(function (html) {
+      var host = document.getElementById("mail-label-scope-dialog-host")
+      if (!host) {
+        host = document.createElement("div")
+        host.id = "mail-label-scope-dialog-host"
+        document.body.appendChild(host)
+      }
+      host.innerHTML = html
+      window.templ.dialog.open("mail-label-scope-dialog")
+    })
+    .catch(function () {
+      showGoferToast({ title: goferT("js.mail.labels.open_failed"), description: goferT("js.common.please_try_again"), variant: "error", icon: "error", duration: 5000 })
+    })
+}
+
+function saveMailLabelScope(event) {
+  event.preventDefault()
+  var form = event.target
+  var submit = form.querySelector('[type="submit"]')
+  var error = form.querySelector("[data-mail-label-scope-error]")
+  if (submit.disabled) return
+  var fields = new FormData(form)
+  var scope = form.getAttribute("data-mail-label-scope")
+  var accountID = fields.get("account_id")
+  if (scope === "account" && !accountID) {
+    error.textContent = goferT("js.mail.labels.choose_account")
+    error.classList.remove("hidden")
+    return
+  }
+  var payload = { scope: scope, account_id: accountID || undefined, consolidate: fields.has("consolidate") }
+  var labelID = form.getAttribute("data-mail-label-id")
+  submit.disabled = true
+  error.classList.add("hidden")
+  return fetch("/api/labels/" + encodeURIComponent(labelID) + "/scope", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).then(function (response) {
+    if (!response.ok) return response.text().then(function (message) { throw new Error(message.trim()) })
+    window.templ.dialog.close("mail-label-scope-dialog")
+    var reader = document.querySelector("[data-mail-view-email]")
+    if (reader) {
+      refreshAfterLabelMutation(reader.getAttribute("data-mail-view-email"))
+    } else {
+      if (window.goferRefreshMailSidebarBody) window.goferRefreshMailSidebarBody()
+      var list = document.getElementById("mail-list-scroll")
+      if (list && list._virtualMailList) list._virtualMailList.refreshCurrentFolder({ noAnimation: true }).catch(function () {})
+    }
+  }).catch(function (err) {
+    error.textContent = err.message || goferT("js.common.please_try_again")
+    error.classList.remove("hidden")
+  }).finally(function () {
+    submit.disabled = false
+  })
 }
 
 function refreshAfterLabelMutation(emailId) {

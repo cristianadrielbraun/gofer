@@ -5037,6 +5037,19 @@ func (db *DB) GetAccounts(ctx context.Context, userID string) ([]models.Account,
 	if err := db.attachAccountLabels(ctx, userID, accounts); err != nil {
 		return nil, err
 	}
+	goferLabels, err := db.UserLabels(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	accountIndex := make(map[string]int, len(accounts))
+	for i, account := range accounts {
+		accountIndex[account.ID] = i
+	}
+	for _, label := range goferLabels {
+		if index, ok := accountIndex[label.AccountID]; ok {
+			accounts[index].Labels = append(accounts[index].Labels, label)
+		}
+	}
 	db.attachContactAddressBooks(ctx, userID, accounts)
 	if err := db.attachCalendarSources(ctx, userID, accounts); err != nil {
 		return nil, err
@@ -5145,6 +5158,7 @@ func (db *DB) attachAccountLabels(ctx context.Context, userID string, accounts [
 		if err := rows.Scan(&label.ID, &label.AccountID, &label.Name, &label.Color, &label.ProviderID, &label.ProviderType, &label.AppearanceColor, &label.IconStyle, &place, &label.Hidden); err != nil {
 			return fmt.Errorf("scan account label: %w", err)
 		}
+		label.ScopeConvertible = label.ProviderType == LabelProviderLocal
 		places[label.ID] = place
 		key := label.AccountID + "\x00" + strings.ToLower(strings.TrimSpace(label.Name))
 		if seen[key] {
@@ -5696,9 +5710,9 @@ func emailFilterSQL(filters models.EmailFilters) emailFilterParts {
 		outerParts = append(outerParts, "thread_count = 1")
 	}
 	if filters.HasTags {
-		cteParts = append(cteParts, "(EXISTS (SELECT 1 FROM message_labels ml WHERE ml.message_id = m.id) OR "+flagColorSQL("mfs", "a.provider")+" != 0)")
+		cteParts = append(cteParts, "(EXISTS (SELECT 1 FROM message_labels ml WHERE ml.message_id = m.id) OR EXISTS (SELECT 1 FROM message_user_labels ml WHERE ml.message_id=m.id) OR "+flagColorSQL("mfs", "a.provider")+" != 0)")
 	} else if filters.NoTags {
-		cteParts = append(cteParts, "NOT EXISTS (SELECT 1 FROM message_labels ml WHERE ml.message_id = m.id) AND "+flagColorSQL("mfs", "a.provider")+" = 0")
+		cteParts = append(cteParts, "NOT EXISTS (SELECT 1 FROM message_labels ml WHERE ml.message_id = m.id) AND NOT EXISTS (SELECT 1 FROM message_user_labels ml WHERE ml.message_id=m.id) AND "+flagColorSQL("mfs", "a.provider")+" = 0")
 	}
 	if filters.AccountID != "" {
 		cteParts = append(cteParts, "m.account_id = ?")
@@ -5774,6 +5788,10 @@ func emailFilterSQL(filters models.EmailFilters) emailFilterParts {
 		// A retired provider identity must not fall back to an unrelated
 		// ordinary label that happens to have used the same display name.
 		cteParts = append(cteParts, "0")
+	} else if filters.TagProviderType == models.UserLabelProvider {
+		cteParts = append(cteParts, `EXISTS (SELECT 1 FROM message_user_labels ml JOIN user_labels l ON l.id=ml.label_id
+			WHERE ml.message_id=m.id AND l.id=? AND l.user_id=a.user_id AND (l.account_id IS NULL OR l.account_id=m.account_id))`)
+		args = append(args, filters.TagProviderID)
 	} else if filters.Tag != "" {
 		predicate := `
 			l.name = ? COLLATE NOCASE
@@ -5791,7 +5809,13 @@ func emailFilterSQL(filters models.EmailFilters) emailFilterParts {
 			OR (l.provider_type = ? AND l.provider_id = ?)`
 			args = append(args, strings.TrimSpace(filters.TagProviderType), strings.TrimSpace(filters.TagProviderID))
 		}
-		cteParts = append(cteParts, "EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON ml.label_id = l.id WHERE ml.message_id = m.id AND ("+predicate+"))")
+		accountLabels := "EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON ml.label_id = l.id WHERE ml.message_id = m.id AND (" + predicate + "))"
+		if filters.TagProviderType == "" && filters.TagProviderID == "" && filters.TagAccountID == "" {
+			accountLabels = "(" + accountLabels + ` OR EXISTS (SELECT 1 FROM message_user_labels ml JOIN user_labels l ON l.id=ml.label_id
+				WHERE ml.message_id=m.id AND l.name_key=? AND l.user_id=a.user_id AND (l.account_id IS NULL OR l.account_id=m.account_id)))`
+			args = append(args, strings.ToLower(filters.Tag))
+		}
+		cteParts = append(cteParts, accountLabels)
 	}
 	if filters.After != "" {
 		cteParts = append(cteParts, "date(m.date_received) >= date(?)")
@@ -6774,25 +6798,8 @@ func appendUniqueRecipient(contacts []models.Contact, c models.Contact) []models
 }
 
 func (db *DB) getMessageLabels(ctx context.Context, messageID int64) ([]models.Label, error) {
-	rows, err := db.Read().QueryContext(ctx,
-		`SELECT l.id, l.account_id, l.name, l.color, l.provider_id, l.provider_type FROM labels l
-		 JOIN message_labels ml ON l.id = ml.label_id
-		 WHERE ml.message_id = ?
-		 ORDER BY l.name COLLATE NOCASE`, messageID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var labels []models.Label
-	for rows.Next() {
-		var l models.Label
-		if err := rows.Scan(&l.ID, &l.AccountID, &l.Name, &l.Color, &l.ProviderID, &l.ProviderType); err != nil {
-			return nil, err
-		}
-		labels = append(labels, l)
-	}
-	return labels, nil
+	labels, err := db.batchGetLabels(ctx, []int64{messageID})
+	return labels[messageID], err
 }
 
 // batchCountAttachments counts each message's attachments, leaving out inline
@@ -6917,21 +6924,22 @@ func (db *DB) batchGetAttachments(ctx context.Context, msgIDs []int64) (map[int6
 }
 
 func (db *DB) batchGetLabels(ctx context.Context, msgIDs []int64) (map[int64][]models.Label, error) {
-	placeholders := make([]string, len(msgIDs))
-	args := make([]any, len(msgIDs))
-	for i, id := range msgIDs {
-		placeholders[i] = "?"
-		args[i] = id
+	ids, err := json.Marshal(msgIDs)
+	if err != nil {
+		return nil, err
 	}
 
-	query := fmt.Sprintf(
-		`SELECT ml.message_id, l.id, l.account_id, l.name, l.color, l.provider_id, l.provider_type
-		 FROM message_labels ml
-		 JOIN labels l ON ml.label_id = l.id
-		 WHERE ml.message_id IN (%s)
-		 ORDER BY l.name COLLATE NOCASE`, strings.Join(placeholders, ","))
+	query := `WITH selected AS (SELECT DISTINCT value AS id FROM json_each(?))
+		SELECT ml.message_id, l.id, l.account_id, l.name, l.color, l.provider_id, l.provider_type
+		FROM selected JOIN message_labels ml ON ml.message_id=selected.id JOIN labels l ON l.id=ml.label_id
+		UNION ALL
+		SELECT ml.message_id, l.id, COALESCE(l.account_id,''), l.name, l.color, l.id, 'user'
+		FROM selected JOIN message_user_labels ml ON ml.message_id=selected.id JOIN user_labels l ON l.id=ml.label_id
+		JOIN messages m ON m.id=ml.message_id JOIN accounts a ON a.id=m.account_id AND a.user_id=l.user_id
+		WHERE l.account_id IS NULL OR l.account_id=m.account_id
+		ORDER BY name COLLATE NOCASE`
 
-	rows, err := db.Read().QueryContext(ctx, query, args...)
+	rows, err := db.Read().QueryContext(ctx, query, string(ids))
 	if err != nil {
 		return nil, err
 	}
@@ -6946,7 +6954,7 @@ func (db *DB) batchGetLabels(ctx context.Context, msgIDs []int64) (map[int64][]m
 		}
 		result[msgID] = append(result[msgID], l)
 	}
-	return result, nil
+	return result, rows.Err()
 }
 
 func (db *DB) SearchMessages(ctx context.Context, userID string, query string, limit int) ([]models.Email, error) {

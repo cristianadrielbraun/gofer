@@ -414,6 +414,9 @@ func ContactFilterHas(filter, value string) bool {
 	return false
 }
 
+const UserLabelProvider = "user"
+const UnifiedAccountLabelFilter = "account_labels"
+
 type Label struct {
 	ID           string
 	AccountID    string
@@ -425,6 +428,7 @@ type Label struct {
 	AppearanceColor string
 	IconStyle       string
 	IsUnified       bool
+	ScopeConvertible bool
 	// Hidden is set for a tag the user took out of the sidebar's tags. Mail
 	// keeps it, and every other place still offers it.
 	Hidden bool

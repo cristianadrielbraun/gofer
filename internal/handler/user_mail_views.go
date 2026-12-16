@@ -81,7 +81,13 @@ func (h *Handler) renderMailboxView(w http.ResponseWriter, r *http.Request, ctx 
 	}
 }
 
-func (h *Handler) withSidebarFlagColors(ctx context.Context, userID string, settings map[string]string) context.Context {
+func (h *Handler) withSidebarMailMetadata(ctx context.Context, userID string, settings map[string]string) context.Context {
+	labels, err := h.db.UserLabels(ctx, userID)
+	if err == nil {
+		ctx = views.WithSidebarUserLabels(ctx, labels)
+	} else {
+		log.Printf("sidebar labels unavailable: %v", err)
+	}
 	if settings["unified_folders_enabled"] == "false" || settings["unified_folder_starred_enabled"] == "false" {
 		return ctx
 	}

@@ -683,6 +683,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/folders/{id}/move", h.handleMoveFolderTo)
 	mux.HandleFunc("POST /api/folders/{id}/trash-folders/delete", h.handleDeleteTrashFolders)
 	mux.HandleFunc("POST /api/accounts/{id}/labels", h.handleCreateLabel)
+	mux.HandleFunc("GET /api/labels/{id}/scope", h.handleLabelScopeDialog)
+	mux.HandleFunc("POST /api/labels/{id}/scope", h.handleChangeLabelScope)
 	mux.HandleFunc("GET /api/labels/{id}/manage", h.handleLabelInfo)
 	mux.HandleFunc("POST /api/labels/{id}/rename", h.handleRenameLabel)
 	mux.HandleFunc("POST /api/labels/{id}/delete", h.handleDeleteLabel)
@@ -886,14 +888,14 @@ func (h *Handler) handleIndex(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
-			ctx = h.withSidebarFlagColors(ctx, userID, settings)
+			ctx = h.withSidebarMailMetadata(ctx, userID, settings)
 			return views.MailAppPartial(accounts, folderID, window.emails, window.selectedEmail, window.totalCount, window.scrollCount, settings, nil, emailID, window.windowStart, count, filters), nil
 		}
 		if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Target") == "app-shell" {
-			ctx = h.withSidebarFlagColors(ctx, userID, settings)
+			ctx = h.withSidebarMailMetadata(ctx, userID, settings)
 			return views.MailShell(accounts, folderID, nil, nil, -1, -1, settings, nil, emailID, count, filters), nil
 		}
-		ctx = h.withSidebarFlagColors(ctx, userID, settings)
+		ctx = h.withSidebarMailMetadata(ctx, userID, settings)
 		return views.Layout(accounts, folderID, nil, nil, -1, -1, 0, settings, nil, emailID, count, filters), nil
 	})
 }
@@ -915,7 +917,7 @@ func (h *Handler) handleFolderWithEmail(w http.ResponseWriter, r *http.Request) 
 		if err := setRetiredFlagLabelWarning(ctx, h.db, userID, "", folderID, &filters); err != nil {
 			return nil, err
 		}
-		ctx = h.withSidebarFlagColors(ctx, userID, settings)
+		ctx = h.withSidebarMailMetadata(ctx, userID, settings)
 		return views.Layout(accounts, folderID, nil, nil, -1, -1, 0, settings, nil, r.PathValue("email"), h.scheduledSidebarCount(ctx, userID), filters), nil
 	})
 }
@@ -1135,42 +1137,67 @@ func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 		}
 		// An email has a label when any of its messages has it.
 		emailsWithLabel := make(map[string]int)
+		optionKey := func(label models.Label) string {
+			if label.ProviderType == models.UserLabelProvider {
+				return "id:" + label.ID
+			}
+			return "name:" + strings.ToLower(strings.TrimSpace(label.Name))
+		}
 		for _, target := range targets {
 			names := make(map[string]bool)
 			for _, info := range target.Infos {
 				for _, label := range labelsByMessage[info.MessageID] {
-					names[strings.ToLower(strings.TrimSpace(label.Name))] = true
+					names[optionKey(label)] = true
 				}
 			}
 			for name := range names {
 				emailsWithLabel[name]++
 			}
 		}
-		accounts, err := h.db.GetAccounts(ctx, h.userID(ctx))
+		owner := h.userID(ctx)
+		accounts, err := h.db.GetAccounts(ctx, owner)
 		if err != nil {
 			return nil, err
 		}
 		var options []views.MailLabelOption
 		seen := make(map[string]bool)
-		for _, account := range accounts {
-			if !accountIDs[account.ID] {
-				continue
+		addOption := func(label models.Label, accountName string) {
+			name := strings.TrimSpace(label.Name)
+			key := optionKey(label)
+			if name == "" || seen[key] {
+				return
 			}
-			for _, label := range account.Labels {
-				name := strings.TrimSpace(label.Name)
-				key := strings.ToLower(name)
-				if name == "" || seen[key] {
-					continue
+			seen[key] = true
+			option := views.MailLabelOption{Name: name, State: views.MailLabelOnNone}
+			if label.ProviderType == models.UserLabelProvider {
+				option.ID = label.ID
+				option.Global = label.AccountID == ""
+				option.AccountName = accountName
+			}
+			switch count := emailsWithLabel[key]; {
+			case count == len(targets):
+				option.State = views.MailLabelOnAll
+			case count > 0:
+				option.State = views.MailLabelOnSome
+			}
+			options = append(options, option)
+		}
+		for _, account := range accounts {
+			if accountIDs[account.ID] {
+				for _, label := range account.Labels {
+					if label.ProviderType != models.UserLabelProvider || len(accountIDs) == 1 {
+						addOption(label, account.Name)
+					}
 				}
-				seen[key] = true
-				state := views.MailLabelOnNone
-				switch count := emailsWithLabel[key]; {
-				case count == len(targets):
-					state = views.MailLabelOnAll
-				case count > 0:
-					state = views.MailLabelOnSome
-				}
-				options = append(options, views.MailLabelOption{Name: name, State: state})
+			}
+		}
+		goferLabels, err := h.db.UserLabels(ctx, owner)
+		if err != nil {
+			return nil, err
+		}
+		for _, label := range goferLabels {
+			if label.AccountID == "" {
+				addOption(label, "")
 			}
 		}
 		slices.SortFunc(options, func(a, b views.MailLabelOption) int {
@@ -2771,7 +2798,7 @@ func (h *Handler) handleFolderPartial(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		if r.Header.Get("HX-Request") != "true" {
-			ctx = h.withSidebarFlagColors(ctx, userID, settings)
+			ctx = h.withSidebarMailMetadata(ctx, userID, settings)
 			return views.Layout(accounts, folderID, nil, nil, -1, -1, 0, settings, nil, "", h.scheduledSidebarCount(ctx, userID), filters), nil
 		}
 		page, err := h.db.GetEmailsRangeFilteredForUser(ctx, userID, folderID, 0, 50, filters)
@@ -5780,7 +5807,7 @@ func (h *Handler) handleMailSidebar(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		settings := h.db.GetUISettings(ctx, userID)
-		ctx = h.withSidebarFlagColors(ctx, userID, settings)
+		ctx = h.withSidebarMailMetadata(ctx, userID, settings)
 		return views.MailSidebarBody(accounts, strings.TrimSpace(r.URL.Query().Get("active_folder")), settings, h.scheduledSidebarCount(ctx, userID), applyEmailListSettings(parseEmailFilters(r), r, settings)), nil
 	})
 }
@@ -7235,6 +7262,8 @@ type messageBulkRequest struct {
 	State       string                  `json:"state"`
 	FolderID    string                  `json:"folder_id"`
 	Label       string                  `json:"label"`
+	LabelID     string                  `json:"label_id,omitempty"`
+	LabelScope  string                  `json:"label_scope,omitempty"`
 	FlagColor   string                  `json:"flag_color"`
 	// SourceFolderID is the folder a move takes messages from. FolderID is the
 	// destination for moves, so the source travels separately.

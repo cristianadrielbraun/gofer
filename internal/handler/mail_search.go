@@ -139,13 +139,13 @@ func (h *Handler) handleMailSearch(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("HX-Request") == "true" {
 			return views.MailContentPartial(accounts, page.Emails, "search", selectedEmail, page.DisplayTotalCount, page.TotalCount, nil, settings, selected, page.WindowStart, filters), nil
 		}
-		ctx = local.withSidebarFlagColors(ctx, userID, settings)
+		ctx = local.withSidebarMailMetadata(ctx, userID, settings)
 		return views.Layout(accounts, "search", page.Emails, selectedEmail, page.DisplayTotalCount, page.TotalCount, page.WindowStart, settings, nil, selected, local.scheduledSidebarCount(ctx, userID), filters), nil
 	})
 }
 
 func setRetiredFlagLabelWarning(ctx context.Context, db *storage.DB, userID, accountID, folderID string, filters *models.EmailFilters) error {
-	if filters.Tag == "" && filters.TagProviderID == "" {
+	if filters.TagProviderType == models.UserLabelProvider || (filters.Tag == "" && filters.TagProviderID == "") {
 		return nil
 	}
 	if accountID == "" {
@@ -158,7 +158,23 @@ func setRetiredFlagLabelWarning(ctx context.Context, db *storage.DB, userID, acc
 			return err
 		}
 	}
-	retired, err := db.RetiredFlagLabelReference(ctx, userID, accountID, filters.Tag, filters.TagProviderID, filters.TagProviderType)
+	providerType := filters.TagProviderType
+	if providerType == models.UnifiedAccountLabelFilter {
+		providerType = ""
+	}
+	retired, err := db.RetiredFlagLabelReference(ctx, userID, accountID, filters.Tag, filters.TagProviderID, providerType)
+	if retired && err == nil && filters.TagProviderType == "" && filters.TagProviderID == "" {
+		labels, lookupErr := db.UserLabels(ctx, userID)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		for _, label := range labels {
+			if strings.EqualFold(label.Name, filters.Tag) && (accountID == "" || label.AccountID == "" || label.AccountID == accountID) {
+				retired = false
+				break
+			}
+		}
+	}
 	if retired {
 		filters.RetiredFlagLabel = cmp.Or(filters.Tag, filters.TagProviderID)
 	}
