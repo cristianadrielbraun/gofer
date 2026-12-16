@@ -251,38 +251,51 @@ func draftSender(account *models.Account, identities []models.Identity, name, em
 	return sender, true
 }
 
-// replyIdentity finds the identity a reply to email goes out as. A message
-// in a shared mailbox's folder (folderMailbox) is answered as that mailbox,
-// by the identity made for it or one with its address. Otherwise a message
-// sent from one of the account's identities is answered as that identity,
-// or the first of the account's addresses in To, then Cc, decides, and the
-// account's own address there means replying as the account. Identities put
-// aside are never chosen.
-func replyIdentity(account *models.Account, identities []models.Identity, email *models.Email, folderMailbox string) (models.Identity, bool) {
+// replySender is who a reply goes out as by default: one of the account's
+// identities, or an address at one of its catch-all domains, sent as a
+// one-time From. Neither means the account's own address. CatchAll lists
+// the message's recipients at those domains, which are the account's own
+// as much as its identities are.
+type replySender struct {
+	Identity models.Identity
+	Address  string
+	CatchAll []string
+}
+
+// replyFrom finds who a reply to email goes out as. A message in a shared
+// mailbox's folder (folderMailbox) is answered as that mailbox, by the
+// identity made for it or one with its address. Otherwise a message sent
+// from one of the account's identities is answered as that identity, or the
+// first of the account's addresses in To, then Cc, decides: the account's
+// own address there means replying as the account, and an address at one
+// of catchAllDomains, which no identity has, replying from that address.
+// Identities put aside are never chosen.
+func replyFrom(account *models.Account, identities []models.Identity, email *models.Email, folderMailbox string, catchAllDomains []string) replySender {
 	if account == nil || email == nil {
-		return models.Identity{}, false
+		return replySender{}
 	}
+	from := replySender{CatchAll: catchAllRecipients(email, catchAllDomains)}
 	identities = slices.DeleteFunc(slices.Clone(identities), func(identity models.Identity) bool { return !identity.Usable() })
-	if len(identities) == 0 {
-		return models.Identity{}, false
-	}
 	if folderMailbox = strings.TrimSpace(folderMailbox); folderMailbox != "" {
 		for _, identity := range identities {
 			if strings.EqualFold(identity.SharedMailbox, folderMailbox) {
-				return identity, true
+				from.Identity = identity
+				return from
 			}
 		}
 		for _, identity := range identities {
 			if strings.EqualFold(identity.Email, folderMailbox) {
-				return identity, true
+				from.Identity = identity
+				return from
 			}
 		}
 	}
 	if identity, ok := matchSenderIdentity(account, identities, email.From.Name, email.From.Email); ok {
-		return identity, true
+		from.Identity = identity
+		return from
 	}
 	if strings.EqualFold(strings.TrimSpace(email.From.Email), account.Email) {
-		return models.Identity{}, false
+		return from
 	}
 	for _, recipients := range [][]models.Contact{email.To, email.CC} {
 		for _, recipient := range recipients {
@@ -291,16 +304,45 @@ func replyIdentity(account *models.Account, identities []models.Identity, email 
 				continue
 			}
 			if strings.EqualFold(address, account.Email) {
-				return models.Identity{}, false
+				return from
 			}
 			for _, identity := range identities {
 				if strings.EqualFold(identity.Email, address) {
-					return identity, true
+					from.Identity = identity
+					return from
 				}
+			}
+			if atCatchAllDomain(address, catchAllDomains) {
+				from.Address = address
+				return from
 			}
 		}
 	}
-	return models.Identity{}, false
+	return from
+}
+
+// atCatchAllDomain reports whether address is at one of domains.
+func atCatchAllDomain(address string, domains []string) bool {
+	at := strings.LastIndex(address, "@")
+	return at > 0 && slices.ContainsFunc(domains, func(domain string) bool { return strings.EqualFold(domain, address[at+1:]) })
+}
+
+// catchAllRecipients lists the addresses in email's To and Cc at one of
+// domains, lowercased, once each.
+func catchAllRecipients(email *models.Email, domains []string) []string {
+	addresses := []string{}
+	if len(domains) == 0 {
+		return addresses
+	}
+	for _, recipients := range [][]models.Contact{email.To, email.CC} {
+		for _, recipient := range recipients {
+			address := strings.ToLower(strings.TrimSpace(recipient.Email))
+			if atCatchAllDomain(address, domains) && !slices.Contains(addresses, address) {
+				addresses = append(addresses, address)
+			}
+		}
+	}
+	return addresses
 }
 
 // ownAddresses lists the account's address and its identities' addresses,

@@ -60,6 +60,8 @@ templ AccountIdentitiesPanel(data models.AccountIdentitiesData) {
 	<div id="account-identities-panel" class="min-w-0 space-y-4" data-account-identities-panel data-account-id={ data.Account.ID }>
 		if data.EditingSender {
 			@accountSenderNameForm(data)
+		} else if data.EditingCatchAll {
+			@accountCatchAllForm(data)
 		} else if data.Adding || data.Editing.ID != "" {
 			@accountIdentityForm(data)
 		} else {
@@ -145,6 +147,91 @@ templ accountIdentitiesList(data models.AccountIdentitiesData) {
 		} else {
 			@accountIdentityAddingUnavailable(data)
 		}
+		@accountCatchAllRow(data)
+}
+
+// accountCatchAllRow shows the account's catch-all domains: the ones chosen
+// in Gofer, with a button to change them, or the ones its provider reports.
+templ accountCatchAllRow(data models.AccountIdentitiesData) {
+	if data.CanChooseCatchAll || len(data.CatchAllDomains) > 0 {
+		<div class="flex items-center gap-3 rounded-lg border border-border bg-background/60 p-3" data-account-catch-all>
+			<div class="min-w-0 flex-1">
+				<p class="text-sm font-medium">{ i18n.T(ctx, "identities.catch_all_title") }</p>
+				<p class="truncate text-xs text-foreground" data-account-catch-all-domains>
+					if !data.CanChooseCatchAll {
+						{ strings.Join(data.CatchAllDomains, ", ") }
+					} else if len(data.ChosenCatchAll) > 0 {
+						{ strings.Join(data.ChosenCatchAll, ", ") }
+					} else {
+						<span class="text-muted-foreground">{ i18n.T(ctx, "identities.catch_all_none") }</span>
+					}
+				</p>
+				if data.CanChooseCatchAll {
+					<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "identities.catch_all_description") }</p>
+				} else {
+					<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "identities.catch_all_reported") }</p>
+				}
+			</div>
+			if data.CanChooseCatchAll {
+				@accountIdentityTooltip(i18n.T(ctx, "identities.catch_all_edit")) {
+					<button
+						type="button"
+						class="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+						aria-label={ i18n.T(ctx, "identities.catch_all_edit") }
+						hx-get={ accountIdentitiesPath(data.Account.ID, "/panel?catch_all=1") }
+						hx-target="#account-identities-panel"
+						hx-swap="outerHTML"
+						data-account-catch-all-edit
+					>
+						@icon.Pencil(icon.Props{Class: "size-3.5"})
+					</button>
+				}
+			}
+		</div>
+	}
+}
+
+// accountCatchAllForm sets the domains where every address is the
+// account's, which replies are sent from.
+templ accountCatchAllForm(data models.AccountIdentitiesData) {
+	<form
+		class="rounded-lg border border-border bg-background/60 p-4 space-y-3"
+		hx-post={ accountIdentitiesPath(data.Account.ID, "/catch-all") }
+		hx-target="#account-identities-panel"
+		hx-swap="outerHTML"
+		data-account-catch-all-form
+	>
+		<div class="flex min-w-0 items-center gap-2">
+			<button
+				type="button"
+				class="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+				aria-label={ i18n.T(ctx, "identities.back") }
+				hx-get={ accountIdentitiesPath(data.Account.ID, "/panel") }
+				hx-target="#account-identities-panel"
+				hx-swap="outerHTML"
+				data-account-identity-back
+			>
+				@icon.ArrowLeft(icon.Props{Class: "size-4"})
+			</button>
+			<h3 class="min-w-0 truncate text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "identities.catch_all_title") }</h3>
+		</div>
+		<div>
+			<label class="mb-1.5 block text-xs font-medium text-muted-foreground" for="account-catch-all-domains">{ i18n.T(ctx, "identities.catch_all_label") }</label>
+			@input.Input(input.Props{ID: "account-catch-all-domains", Name: "catch_all_domains", Type: input.TypeText, Value: data.CatchAllText, Placeholder: "example.com", Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false", "maxlength": "2000"}})
+			<p class="mt-1.5 text-xs text-muted-foreground">{ i18n.T(ctx, "identities.catch_all_hint") }</p>
+		</div>
+		<div class="flex items-center justify-between gap-3">
+			if data.Error != "" {
+				<p class="text-xs text-destructive" role="alert" data-account-identity-error>{ data.Error }</p>
+			} else {
+				<span></span>
+			}
+			<button type="submit" class="btn-skeuo inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold">
+				@icon.Save(icon.Props{Class: "size-3.5"})
+				{ i18n.T(ctx, "common.save") }
+			</button>
+		</div>
+	</form>
 }
 
 // accountIdentityAddingUnavailable takes the place of the add form for an

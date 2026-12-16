@@ -26161,6 +26161,14 @@ function composeValuesFromSource(source, mode) {
     _bccVisible: false,
     _composeDirty: "true"
   }
+  // A message sent to an address at one of the account's catch-all domains
+  // is answered from that address, typed as a one-time From.
+  var oneTime = source.one_time_from
+  if (oneTime && oneTime.email) {
+    vals.one_time_from = "1"
+    vals.from_name = oneTime.name || ""
+    vals.from_email = oneTime.email
+  }
   if (mode === "reply" || mode === "reply-all") {
     var replyTo = composeRecipientAddress(source.from_name, source.from_email)
     vals.to = mode === "reply-all" ? composeDedupeAddresses([replyTo, source.to || ""], exclude) : composeDedupeAddresses([replyTo], exclude)

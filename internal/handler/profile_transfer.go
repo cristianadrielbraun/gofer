@@ -105,6 +105,8 @@ type profileAccount struct {
 	// SharedMailboxes are the shared mailboxes the account opens, as the
 	// user chose them, found again by the account's first sync.
 	SharedMailboxes []profileSharedMailbox `json:"shared_mailboxes,omitempty"`
+	// CatchAllDomains are the account's catch-all domains chosen in Gofer.
+	CatchAllDomains []string `json:"catch_all_domains,omitempty"`
 }
 
 type profileSharedMailbox struct {
@@ -315,6 +317,19 @@ func profileAccountReplacer(refs map[string]string) *strings.Replacer {
 	return strings.NewReplacer(pairs...)
 }
 
+// importProfileCatchAllDomains sets an imported account's catch-all domains,
+// read again as if typed, since the file may have been edited by hand.
+func importProfileCatchAllDomains(ctx context.Context, db *storage.DB, owner, accountID string, domains []string) error {
+	parsed, bad, err := storage.ParseCatchAllDomains(strings.Join(domains, " "))
+	if err != nil {
+		if bad != "" {
+			return fmt.Errorf("catch-all domain %q: %w", bad, err)
+		}
+		return err
+	}
+	return db.SetChosenCatchAllDomainsGuarded(ctx, owner, accountID, parsed, nil)
+}
+
 func exportProfileAccount(ctx context.Context, store *config.AccountStore, db *storage.DB, owner string, account models.Account, ref string, signatureRefs map[string]string) (profileAccount, error) {
 	data, err := store.GetEditData(ctx, account.ID)
 	if err != nil {
@@ -345,6 +360,12 @@ func exportProfileAccount(ctx context.Context, store *config.AccountStore, db *s
 		return profileAccount{}, err
 	}
 	exported.ScheduledChecks = !push
+	if exported.CatchAllDomains, err = db.ChosenCatchAllDomains(ctx, owner, account.ID); err != nil {
+		return profileAccount{}, err
+	}
+	if len(exported.CatchAllDomains) == 0 {
+		exported.CatchAllDomains = nil
+	}
 
 	contacts := data.ContactSync
 	if contacts.Enabled || strings.TrimSpace(contacts.BaseURL) != "" {
@@ -1017,6 +1038,9 @@ func (h *Handler) importProfileAccount(ctx context.Context, owner string, accoun
 		if err := db.SetAccountSenderNameGuarded(ctx, owner, id, account.SenderName, nil); err != nil {
 			return err
 		}
+		if err := importProfileCatchAllDomains(ctx, db, owner, id, account.CatchAllDomains); err != nil {
+			return err
+		}
 		if err := importProfileSharedMailboxes(ctx, db, id, account.SharedMailboxes); err != nil {
 			return err
 		}
@@ -1504,6 +1528,9 @@ func (h *Handler) replaceProfileAccount(ctx context.Context, owner, id string, a
 			return err
 		}
 		if err := db.SetAccountSenderNameGuarded(ctx, owner, id, account.SenderName, nil); err != nil {
+			return err
+		}
+		if err := importProfileCatchAllDomains(ctx, db, owner, id, account.CatchAllDomains); err != nil {
 			return err
 		}
 		if err := importProfileSharedMailboxes(ctx, db, id, account.SharedMailboxes); err != nil {

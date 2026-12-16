@@ -654,6 +654,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/accounts/{id}/identities/refresh", h.handleRefreshAccountIdentities)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/smtp-test", h.handleTestIdentitySMTP)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/sender-name", h.handleSaveAccountSenderName)
+	mux.HandleFunc("POST /api/accounts/{id}/identities/catch-all", h.handleSaveAccountCatchAllDomains)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/default", h.handleSetAccountDefaultIdentity)
 	mux.HandleFunc("GET /api/accounts/{id}/folder-roles/manage", h.handleManageFolderRoles)
 	mux.HandleFunc("POST /api/accounts/{id}/folder-roles", h.handleSaveFolderRoles)
@@ -6561,21 +6562,32 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 	}
 	identityID := ""
 	ownEmails := []string{}
+	// A message sent to an address at one of the account's catch-all
+	// domains is answered from that address, typed as a one-time From.
+	var oneTimeFrom map[string]string
 	if account, err := h.ownedAccount(r.Context(), email.AccountID); err == nil && account != nil {
 		identities, err := h.db.ListAccountIdentities(r.Context(), userID, email.AccountID)
 		if err != nil {
 			identities = nil
 		}
-		folderMailbox, _ := h.db.FolderSharedMailbox(r.Context(), email.FolderID)
-		if identity, ok := replyIdentity(account, identities, email, folderMailbox); ok {
-			identityID = identity.ID
+		domains, err := h.db.ReplyCatchAllDomains(r.Context(), userID, email.AccountID)
+		if err != nil {
+			log.Printf("compose source %s: catch-all domains: %v", email.ID, err)
+			domains = nil
 		}
-		ownEmails = ownAddresses(account, identities)
+		folderMailbox, _ := h.db.FolderSharedMailbox(r.Context(), email.FolderID)
+		from := replyFrom(account, identities, email, folderMailbox, domains)
+		identityID = from.Identity.ID
+		if from.Address != "" {
+			oneTimeFrom = map[string]string{"name": account.FromName(), "email": from.Address}
+		}
+		ownEmails = append(ownAddresses(account, identities), from.CatchAll...)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"account_id":     email.AccountID,
 		"identity_id":    identityID,
+		"one_time_from":  oneTimeFrom,
 		"own_emails":     ownEmails,
 		"message_id":     email.InternetMessageID,
 		"references":     email.References,

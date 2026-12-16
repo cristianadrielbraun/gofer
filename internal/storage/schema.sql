@@ -2203,6 +2203,14 @@ CREATE TABLE IF NOT EXISTS account_stale_uidnext (
     caught_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Domains where every address belongs to the account, chosen in Gofer.
+-- A reply to a message sent to such an address is sent from it.
+CREATE TABLE IF NOT EXISTS account_catch_all_domains (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    domain TEXT NOT NULL,
+    PRIMARY KEY (account_id, domain)
+);
+
 CREATE INDEX IF NOT EXISTS idx_folders_shared_mailbox
     ON folders(account_id, shared_mailbox, shared_role) WHERE shared_mailbox != '';
 
@@ -2315,4 +2323,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (166);
+INSERT OR REPLACE INTO schema_version (version) VALUES (167);

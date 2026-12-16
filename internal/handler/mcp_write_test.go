@@ -592,3 +592,27 @@ func TestMCPSaveDraftRefusesADraftQueuedWhileSaving(t *testing.T) {
 		t.Fatalf("the waiting send now goes to %v", got)
 	}
 }
+
+// An AI client's reply to mail sent to an address at a catch-all domain goes
+// out from that address, as in the web app, unless it names a From itself.
+func TestMCPReplyFromCatchAllAddress(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailRead, MCPScopeMailSend)
+	ctx := t.Context()
+	if err := db.SetChosenCatchAllDomainsGuarded(ctx, "owner", "victim-account", []string{"robin.example"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: "victim-account", FolderID: "own-inbox", InternetMessageID: "<order@example.net>", FromName: "Store", FromEmail: "store@example.net", Subject: "Your order", Snippet: "Shipped", ToRecipients: []storage.Recipient{{Email: "orders@robin.example"}}}); err != nil {
+		t.Fatal(err)
+	}
+	mcpSaveTestBodies(t, db)
+	id, _ := db.GetMessageLocalIDByInternetIDInternal(ctx, "victim-account", "<order@example.net>")
+	order := strconv.FormatInt(id, 10)
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": order, "recipients": []string{"store@example.net"}, "body": "Thanks.", "draft_only": true})
+	if isErr || out["from"] != "orders@robin.example" {
+		t.Fatalf("reply: %+v %s", out, text)
+	}
+	out, isErr, text = call("reply_to_message", map[string]any{"message_id": order, "from": "owner@example.com", "recipients": []string{"store@example.net"}, "body": "Thanks.", "draft_only": true})
+	if isErr || out["from"] != "owner@example.com" {
+		t.Fatalf("reply with a From of its own: %+v %s", out, text)
+	}
+}

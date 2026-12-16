@@ -383,6 +383,14 @@ type AccountIdentitiesData struct {
 	// EditingSender shows the form for the account's sender name in place
 	// of the list.
 	EditingSender bool
+	// CanChooseCatchAll is set when catch-all domains can be chosen for
+	// the account: its way of sending takes any address. ChosenCatchAll
+	// are the ones chosen, and EditingCatchAll shows the form for them in
+	// place of the list, with CatchAllText as it was typed.
+	CanChooseCatchAll bool
+	ChosenCatchAll    []string
+	EditingCatchAll   bool
+	CatchAllText      string
 }
 
 type AccountSignatureData struct {
