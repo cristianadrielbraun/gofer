@@ -57,6 +57,10 @@
     if (paneLayout && typeof GoferSettings !== 'undefined') {
       GoferSettings.set(paneLayout.name, paneLayout.value);
     }
+    var scrollbars = e.target.closest('input[name="scrollbars"]');
+    if (scrollbars && typeof GoferSettings !== 'undefined') {
+      GoferSettings.set('scrollbars', scrollbars.value);
+    }
     if (paneLayout && paneLayout.name === 'mail_pane_layout') {
       // Single-click open only applies with no reading pane.
       var singleClickOff = paneLayout.value !== 'list';
@@ -166,7 +170,7 @@
   window.goferSyncSettingDependents = syncSettingDependents;
   goferOnContent('[data-setting-depends-on]', function() { syncSettingDependents(); });
   document.addEventListener('change', function(e) {
-    if (e.target && e.target.matches && e.target.matches('input[role="switch"]')) syncSettingDependents();
+    if (e.target && e.target.matches && e.target.matches('[data-slot="switch"] + input')) syncSettingDependents();
   });
 })();
 
@@ -231,21 +235,43 @@
   // Appearance is drawn again when themes change.
   var loading = null;
 
-  function fill(picker) {
-    var group = picker.querySelector('[data-font-options]');
-    if (!group) return;
+  function load() {
     if (!loading) {
       loading = fetch('/api/fonts/google', { credentials: 'same-origin' })
         .then(function(res) { return res.ok ? res.json() : Promise.reject(res.status); })
         .catch(function() { loading = null; return []; });
     }
-    loading.then(function(families) {
-      if (!families.length) return;
-      var builtIn = group.querySelector('[data-tui-selectbox-value="default"] .select-item-text');
+    return loading;
+  }
+
+  // A picker's list, also while the phone sheet shows it, away from the
+  // picker.
+  function listOf(picker) {
+    var trigger = picker.querySelector('[data-slot="combobox-trigger"]');
+    return trigger && document.getElementById(trigger.getAttribute('data-templ-controls') + '-list');
+  }
+
+  // The library's fonts become items the first time a picker opens: there
+  // are well over a thousand.
+  function fill(picker) {
+    var list = listOf(picker);
+    if (!list || list._fontsFilled) return;
+    load().then(function(families) {
+      if (!families.length || list._fontsFilled || !window.templ || !window.templ.combobox) return;
+      list._fontsFilled = true;
+      var builtIn = list.querySelector('[data-templ-value="default"] .select-item-text');
+      var input = picker.querySelector('input[data-font-setting]');
+      var chosen = input ? input.value : '';
       var entries = [['default', builtIn ? builtIn.textContent.trim() : 'default']];
-      families.forEach(function(family) { entries.push([family.family, family.family]); });
-      // selectbox.js builds the items when the menu is first opened.
-      group.setAttribute('data-tui-selectbox-lazy-items', JSON.stringify(entries));
+      var listed = false;
+      families.forEach(function(family) {
+        entries.push([family.family, family.family]);
+        if (family.family === chosen) listed = true;
+      });
+      // A chosen font the library no longer has stays at the end.
+      if (chosen && chosen !== 'default' && !listed) entries.push([chosen, chosen]);
+      window.templ.combobox.setItems(list, entries);
+      watch(picker);
     });
   }
 
@@ -275,7 +301,7 @@
   }) : null;
 
   function preview(item) {
-    var name = item.getAttribute('data-tui-selectbox-value');
+    var name = item.getAttribute('data-templ-value');
     var text = item.querySelector('.select-item-text');
     if (!name || !text) return;
     if (name === 'default') {
@@ -297,21 +323,23 @@
 
   function watch(picker) {
     if (!observer) return;
-    picker.querySelectorAll('[data-font-options] .select-item').forEach(function(item) {
+    var list = listOf(picker);
+    if (!list) return;
+    list.querySelectorAll('[data-slot="combobox-item"]').forEach(function(item) {
       if (item._fontPreviewWatched) return;
       item._fontPreviewWatched = true;
       observer.observe(item);
     });
   }
 
-  goferOnContent('[data-font-picker]', fill);
-  // selectbox.js adds the library's items as the menu opens, so they are
-  // watched right after.
-  ['pointerdown', 'keydown', 'focusin'].forEach(function(type) {
-    document.addEventListener(type, function(e) {
-      var trigger = e.target.closest && e.target.closest('[data-font-picker] button.select-trigger');
-      if (trigger) setTimeout(function() { watch(trigger.closest('[data-font-picker]')); }, 0);
-    });
+  goferOnContent('[data-font-picker]', function() { load(); });
+  // A picker asked to open gets the library's fonts, and its names are
+  // drawn in their fonts as they come into view.
+  document.addEventListener('combobox-open-change', function(e) {
+    var picker = e.detail && e.detail.open && e.target.closest && e.target.closest('[data-font-picker]');
+    if (!picker) return;
+    fill(picker);
+    watch(picker);
   });
   document.addEventListener('change', function(e) {
     var input = e.target.closest && e.target.closest('input[data-font-setting]');
@@ -497,16 +525,16 @@
     style = null;
   }
 
+  // root is the dialog; it fires dialog-close once it has closed.
   function watchClose(root) {
-    var content = root.querySelector('[data-tui-dialog-content]');
-    if (!content || content.dataset.themeColorsWatch) return;
-    content.dataset.themeColorsWatch = 'true';
-    content.addEventListener('close', finish);
+    if (!root || root.dataset.themeColorsWatch) return;
+    root.dataset.themeColorsWatch = 'true';
+    root.addEventListener('dialog-close', finish);
   }
 
   function open(name) {
     var root = editorRoot();
-    if (!root || typeof GoferSettings === 'undefined' || !window.tui || !window.tui.dialog) return;
+    if (!root || typeof GoferSettings === 'undefined' || !window.templ || !window.templ.dialog) return;
     var html = document.documentElement;
     style = name;
     editing = savedOverrides(name);
@@ -522,7 +550,7 @@
     if (title) title.textContent = goferT("js.settings.theme.edit_title." + (name === 'custom' || name === 'minimal' ? name : 'classic'));
     watchClose(root);
     render();
-    window.tui.dialog.open(EDITOR_ID);
+    window.templ.dialog.open(EDITOR_ID);
   }
 
   function showDiscard(name, changed) {
@@ -538,7 +566,7 @@
     if (name === 'custom') saveCustomColors(value);
     else GoferSettings.set(settingKey(name), value);
     showDiscard(name, !!value);
-    window.tui.dialog.close(EDITOR_ID);
+    window.templ.dialog.close(EDITOR_ID);
   }
 
   function setColor(name, value) {
@@ -579,11 +607,11 @@
       return;
     }
     var discard = e.target.closest('[data-theme-colors-discard]');
-    if (discard && window.tui && window.tui.dialog) {
+    if (discard && window.templ && window.templ.dialog) {
       discardStyle = discard.getAttribute('data-theme-colors-discard');
       var text = document.querySelector('[data-theme-colors-discard-text]');
       if (text) text.textContent = goferT("js.settings.theme.discard_text." + (discardStyle === 'custom' || discardStyle === 'minimal' ? discardStyle : 'classic'));
-      window.tui.dialog.open(DISCARD_ID);
+      window.templ.dialog.open(DISCARD_ID);
       return;
     }
     if (e.target.closest('[data-theme-colors-discard-confirm]') && discardStyle) {
@@ -591,7 +619,7 @@
       styleBlock(discardStyle).textContent = '';
       showDiscard(discardStyle, false);
       discardStyle = null;
-      window.tui.dialog.close(DISCARD_ID);
+      window.templ.dialog.close(DISCARD_ID);
     }
   });
 
@@ -995,18 +1023,18 @@
     }, 60);
   }
 
+  // root is the dialog; it fires dialog-close once it has closed.
   function watchClose(root) {
-    var content = root.querySelector('[data-tui-dialog-content]');
-    if (!content || content.dataset.customThemeWatch) return;
-    content.dataset.customThemeWatch = 'true';
-    content.addEventListener('close', function() {
+    if (!root || root.dataset.customThemeWatch) return;
+    root.dataset.customThemeWatch = 'true';
+    root.addEventListener('dialog-close', function() {
       editing = null;
     });
   }
 
   function open(id) {
     var root = builder();
-    if (!root || typeof GoferSettings === 'undefined' || !window.tui || !window.tui.dialog) return;
+    if (!root || typeof GoferSettings === 'undefined' || !window.templ || !window.templ.dialog) return;
     editingId = id && findTheme(id) ? id : null;
     if (!editingId && GoferSettings.customThemes().length >= MAX_THEMES) return;
     editing = startingTheme();
@@ -1018,7 +1046,7 @@
     watchClose(root);
     render();
     loadFrame();
-    window.tui.dialog.open(BUILDER_ID);
+    window.templ.dialog.open(BUILDER_ID);
     // Opening focuses the name field, which scrolls the choices past their
     // first label; they start at the top.
     var controls = root.querySelector('[data-custom-theme-controls]');
@@ -1070,7 +1098,7 @@
       GoferSettings.setCustomThemes(saved);
       GoferSettings.set('custom_theme_active', id);
       GoferSettings.set('theme_style', 'custom');
-      window.tui.dialog.close(BUILDER_ID);
+      window.templ.dialog.close(BUILDER_ID);
       redrawAppearance();
     }).catch(function() {});
   }
@@ -1079,7 +1107,7 @@
     deletingId = button.getAttribute('data-custom-theme-delete');
     var title = document.querySelector('[data-custom-theme-delete-title]');
     if (title) title.textContent = goferT("js.settings.theme.delete_title", { name: button.getAttribute('data-custom-theme-delete-name') || goferT("js.settings.theme.this") });
-    window.tui.dialog.open(DELETE_ID);
+    window.templ.dialog.open(DELETE_ID);
   }
 
   function deleteTheme() {
@@ -1098,7 +1126,7 @@
         selectStyle('classic');
       }
     }
-    window.tui.dialog.close(DELETE_ID);
+    window.templ.dialog.close(DELETE_ID);
     redrawAppearance();
   }
 
@@ -1185,7 +1213,7 @@
       return;
     }
     var trash = e.target.closest('[data-custom-theme-delete]');
-    if (trash && window.tui && window.tui.dialog) {
+    if (trash && window.templ && window.templ.dialog) {
       confirmDelete(trash);
       return;
     }
@@ -1258,42 +1286,31 @@
     }
     return ['UTC', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Europe/Bucharest', 'Asia/Dubai', 'Asia/Kolkata', 'Asia/Tokyo', 'Australia/Sydney'];
   }
+  // The picker arrives with one item; it gets every time zone, and shows
+  // the browser's while the setting is "local", without saving it.
   function populateTimezonePicker() {
     var root = document.querySelector('[data-timezone-picker]');
-    if (!root) return;
-    var content = root.querySelector('[data-timezone-options]');
-    var group = content && content.querySelector('[role="group"]');
-    var input = root.querySelector('[data-timezone-input]');
-    if (!content || !group || !input) return;
+    var trigger = root && root.querySelector('[data-slot="combobox-trigger"]');
+    if (!trigger) return;
+    if (!window.templ || !window.templ.combobox) {
+      // The components' script is deferred, and this can run before it
+      // does. A deferred script runs before DOMContentLoaded, so that is
+      // still to come.
+      document.addEventListener('DOMContentLoaded', populateTimezonePicker, { once: true });
+      return;
+    }
     var current = root.getAttribute('data-current-timezone') || '';
     if (typeof GoferSettings !== 'undefined') current = GoferSettings.get('timezone') || current;
     if (!current || current === 'local') current = browserTimezone();
     var options = timezoneOptions();
-    group.innerHTML = '';
     if (options.indexOf(current) === -1) options = [current].concat(options);
-    for (var i = 0; i < options.length; i++) {
-      var item = document.createElement('div');
-      item.setAttribute('role', 'option');
-      item.setAttribute('tabindex', '0');
-      item.setAttribute('data-tui-selectbox-value', options[i]);
-      item.setAttribute('data-tui-selectbox-selected', options[i] === current ? 'true' : 'false');
-      item.setAttribute('data-tui-selectbox-disabled', 'false');
-      item.className = 'select-item group relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 px-2 text-sm font-light outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground data-[tui-selectbox-selected=true]:bg-accent data-[tui-selectbox-selected=true]:text-accent-foreground';
-      var text = document.createElement('span');
-      text.className = 'truncate select-item-text';
-      text.textContent = timezoneLabel(options[i]);
-      item.appendChild(text);
-      group.appendChild(item);
-    }
-    input.value = current;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    window.templ.combobox.setItems(trigger, options.map(function(zone) { return [zone, timezoneLabel(zone)]; }));
+    window.templ.combobox.showValue(trigger, current);
   }
   goferOnContent('[data-timezone-picker]', function() { populateTimezonePicker(); });
   document.addEventListener('change', function(e) {
     var timezone = e.target.closest('[data-timezone-input]');
     if (timezone && typeof GoferSettings !== 'undefined') {
-      var valueEl = timezone.closest('.select-trigger') && timezone.closest('.select-trigger').querySelector('.select-value');
-      if (valueEl) valueEl.textContent = timezoneLabel(timezone.value);
       GoferSettings.set('timezone', timezone.value);
     }
     var language = e.target.closest('[data-language-input]');
@@ -1741,12 +1758,6 @@
         scheduleAutoSave();
       }
     });
-    form.querySelector('[data-tui-selectbox-content]')?.addEventListener('click', function() {
-      setTimeout(function() {
-        syncPollingIntervalDisplay();
-        scheduleAutoSave();
-      }, 50);
-    });
 
     updateHiddenInputs();
     updateEmptyStates();
@@ -2017,8 +2028,8 @@ goferOnContent('#add-account-dialog', function() {
 // as long as its dialog is open: closed, the panel stays in the page and
 // would otherwise keep asking.
 function sharedMailboxesPanelShown(panel) {
-  var dialog = panel.closest('dialog');
-  return !!(dialog && dialog.open);
+  var dialog = panel.closest('[data-slot="dialog-content"]');
+  return !!(dialog && window.templ.dialog.isOpen(dialog));
 }
 document.body.addEventListener('htmx:beforeRequest', function(event) {
   var panel = event.detail && event.detail.elt;
@@ -2509,12 +2520,12 @@ var _addMailAccount = null;
 function openAddMailChooser(accountID, name) {
   _addMailAccount = { id: accountID, name: name || '' };
   var chooser = document.getElementById('choose-mail-type-dialog');
-  if (!chooser || !window.tui || !window.tui.dialog) return;
+  if (!chooser || !window.templ || !window.templ.dialog) return;
   chooser.querySelectorAll('[data-add-mail-account-name]').forEach(function(label) { label.textContent = name || goferT("js.settings.account.this"); });
-  if (window.tui.dialog.isOpen('edit-dav-account-dialog')) {
+  if (window.templ.dialog.isOpen('edit-dav-account-dialog')) {
     goferSwitchDialog('edit-dav-account-dialog', 'choose-mail-type-dialog');
   } else {
-    window.tui.dialog.open('choose-mail-type-dialog');
+    window.templ.dialog.open('choose-mail-type-dialog');
   }
 }
 function startAddMail(service) {
@@ -2545,14 +2556,14 @@ function addingMailToAccount() {
 function openDAVAccountDialog(service) {
   var root = document.getElementById('add-dav-account-dialog');
   var form = root && root.querySelector('[data-dav-account-form]');
-  if (!form || !window.tui || !window.tui.dialog) return;
+  if (!form || !window.templ || !window.templ.dialog) return;
   form.reset();
   root.dataset.davService = service === 'contacts' ? 'contacts' : 'calendar';
   form.querySelector('input[name="service"]').value = root.dataset.davService;
   davAccountItems(root, '');
   davAccountStatus(root, '', '');
   davAccountBusy(root, false);
-  window.tui.dialog.open('add-dav-account-dialog');
+  window.templ.dialog.open('add-dav-account-dialog');
 }
 function davAccountRoot(element) {
   return element && element.closest ? element.closest('[data-dav-account-dialog]') : null;
@@ -2674,8 +2685,8 @@ document.addEventListener('input', function(event) {
 });
 // Edit on a calendar-only or contacts-only account loads its own dialog.
 document.addEventListener('htmx:afterSettle', function(event) {
-  if (event.target && event.target.querySelector && event.target.querySelector('#edit-dav-account-dialog') && window.tui && window.tui.dialog) {
-    setTimeout(function() { window.tui.dialog.open('edit-dav-account-dialog'); }, 20);
+  if (event.target && event.target.querySelector && event.target.querySelector('#edit-dav-account-dialog') && window.templ && window.templ.dialog) {
+    setTimeout(function() { window.templ.dialog.open('edit-dav-account-dialog'); }, 20);
   }
 });
 function discoverMailSettings(button) {
@@ -3216,8 +3227,8 @@ function refreshCardDAVBaseURLActions(root) {
     var enabled = !!(base && base.value && base.value.trim());
     var enabledAction = group.querySelector('[data-carddav-enabled-action]');
     var disabledAction = group.querySelector('[data-carddav-disabled-action]');
-    if (enabledAction) enabledAction.classList.toggle('!hidden', !enabled);
-    if (disabledAction) disabledAction.classList.toggle('!hidden', enabled);
+    if (enabledAction) enabledAction.classList.toggle('hidden!', !enabled);
+    if (disabledAction) disabledAction.classList.toggle('hidden!', enabled);
   });
 }
 document.addEventListener('input', function(event) {
@@ -3254,17 +3265,18 @@ document.body.addEventListener('htmx:afterSettle', function() {
   if (editRoot) syncWizardServiceContent(editRoot);
 });
 document.addEventListener('DOMContentLoaded', function() {
-  var dlg = document.querySelector('#add-account-dialog dialog[data-tui-dialog-content]');
+  var dlg = document.getElementById('add-account-dialog');
   if (!dlg) return;
+  // The dialog gets data-open as it opens, however it was opened.
   new MutationObserver(function() {
     var track = document.getElementById('wizard-track');
     if (!track) return;
-    if (dlg.open) {
+    if (dlg.hasAttribute('data-open')) {
       wizardGo(0, true);
       syncAddContactStep();
-      syncWizardServiceContent(document.getElementById('add-account-dialog'));
+      syncWizardServiceContent(dlg);
     }
-  }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
+  }).observe(dlg, { attributes: true, attributeFilter: ['data-open'] });
 });
 
 // Edit account dialog

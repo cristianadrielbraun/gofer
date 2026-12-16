@@ -525,3 +525,99 @@ func TestUserProviderGmailRepliesNameTheOriginalThread(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A reply sent through an identity's own server is filed in the per-user
+// Gmail's Sent afterwards, naming the original's thread, and without it when
+// Gmail refuses the thread.
+func TestUserProviderGmailSentCopiesNameTheOriginalThread(t *testing.T) {
+	f := newUserDraftFixture(t, "gmail")
+	var mu sync.Mutex
+	var threads []string
+	refuseThreads := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			// No copy is filed yet.
+			_, _ = w.Write([]byte(`{"messages":[]}`))
+			return
+		}
+		var payload struct {
+			ThreadID string `json:"threadId"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		mu.Lock()
+		threads = append(threads, payload.ThreadID)
+		refuse := refuseThreads && payload.ThreadID != ""
+		mu.Unlock()
+		if refuse {
+			http.Error(w, `{"error":{"code":400,"message":"Invalid thread_id value"}}`, http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"gmail-filed"}`))
+	}))
+	t.Cleanup(server.Close)
+	prior := gmailAPIBaseURL
+	gmailAPIBaseURL = server.URL
+	t.Cleanup(func() { gmailAPIBaseURL = prior })
+
+	to := []*stdmail.Address{{Address: "alex@mail.test"}}
+	reply := &message.OutgoingMessage{
+		MessageID: "<reply@mail.test>", FromEmail: "alice@own.test", To: to,
+		Subject: "Re: Lunch on Friday?", TextBody: "Count me in.", InReplyTo: "<lunch@mail.test>", References: "<lunch@mail.test>",
+	}
+	fresh := &message.OutgoingMessage{
+		MessageID: "<fresh@mail.test>", FromEmail: "alice@own.test", To: to, Subject: "Plans", TextBody: "Free on Saturday?",
+	}
+	named := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := threads
+		threads = nil
+		return got
+	}
+	file := func(ctx context.Context, p *UserProviderMail, msg *message.OutgoingMessage) error {
+		raw, err := message.BuildMIMEMessage(msg)
+		if err != nil {
+			return err
+		}
+		if _, err := p.FileGmailSentCopy(ctx, raw, msg.MessageID); err != nil {
+			return fmt.Errorf("file %s: %w", msg.Subject, err)
+		}
+		return nil
+	}
+	if err := f.run(t, "alice", func(ctx context.Context, p *UserProviderMail) error {
+		if err := p.scope.call(ctx, func(db *storage.DB) error {
+			if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: "alice-inbox", AccountID: f.ids["alice"], RemoteID: "INBOX", ProviderRemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true}}); err != nil {
+				return err
+			}
+			_, err := db.UpsertProviderSyncMessages(ctx, []storage.ProviderSyncMessage{{
+				AccountID: f.ids["alice"], FolderID: "alice-inbox", ProviderMessageID: "gmail-lunch", ProviderThreadID: "thread-lunch",
+				InternetMessageID: "<lunch@mail.test>", Subject: "Lunch on Friday?", FromEmail: "alex@mail.test", DateSent: time.Now(), DateReceived: time.Now(),
+			}})
+			return err
+		}); err != nil {
+			return err
+		}
+		if err := file(ctx, p, reply); err != nil {
+			return err
+		}
+		if err := file(ctx, p, fresh); err != nil {
+			return err
+		}
+		if got, want := named(), []string{"thread-lunch", ""}; !slices.Equal(got, want) {
+			return fmt.Errorf("threads named = %q, want %q", got, want)
+		}
+		mu.Lock()
+		refuseThreads = true
+		mu.Unlock()
+		if err := file(ctx, p, reply); err != nil {
+			return err
+		}
+		if got, want := named(), []string{"thread-lunch", ""}; !slices.Equal(got, want) {
+			return fmt.Errorf("threads named after Gmail refused the thread = %q, want %q", got, want)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,750 @@
+package dropdownmenu
+
+import (
+	"context"
+	"strconv"
+
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/popover"
+	"github.com/cristianadrielbraun/gofer/utils"
+)
+
+type ItemVariant string
+
+const (
+	ItemVariantDefault     ItemVariant = "default"
+	ItemVariantDestructive ItemVariant = "destructive"
+)
+
+type Side string
+
+const (
+	SideTop    Side = "top"
+	SideRight  Side = "right"
+	SideBottom Side = "bottom"
+	SideLeft   Side = "left"
+)
+
+type Align string
+
+const (
+	AlignStart  Align = "start"
+	AlignCenter Align = "center"
+	AlignEnd    Align = "end"
+)
+
+type ctxKey string
+
+const stateKey ctxKey = "dropdownmenuState"
+const subStateKey ctxKey = "dropdownmenuSubState"
+const radioStateKey ctxKey = "dropdownmenuRadioState"
+
+type ctxState struct {
+	id          string
+	open        *bool
+	defaultOpen bool
+}
+
+func state(ctx context.Context) ctxState {
+	if s, ok := ctx.Value(stateKey).(ctxState); ok {
+		return s
+	}
+	return ctxState{}
+}
+
+// subState carries the id a Sub shares with its trigger and its content, the
+// pendant of the root's ctxState one level down.
+type ctxSubState struct {
+	id          string
+	open        *bool
+	defaultOpen bool
+}
+
+func subState(ctx context.Context) ctxSubState {
+	if s, ok := ctx.Value(subStateKey).(ctxSubState); ok {
+		return s
+	}
+	return ctxSubState{}
+}
+
+// triggerID derives the id the menu is labelled by from the id Root, Trigger
+// and Content already share.
+func triggerID(menuID string) string {
+	return menuID + "-trigger"
+}
+
+// Trigger returns the attributes that turn any element (usually a button)
+// into the menu trigger — the asChild equivalent: no wrapper element, so the
+// trigger composes cleanly inside ButtonGroup and friends. dropdownmenu.js
+// finds it by aria-haspopup="menu" and the data-templ-controls link to the
+// menu popup. aria-controls follows the open popup, as Base UI's MenuTrigger
+// renders it.
+func Trigger(ctx context.Context) templ.Attributes {
+	return templ.Attributes{
+		// useButton: tabIndex 0 and the native type.
+		"tabindex":            "0",
+		"type":                "button",
+		"data-slot":           "dropdown-menu-trigger",
+		"id":                  triggerID(state(ctx).id),
+		"data-templ-controls": state(ctx).id,
+		"aria-haspopup":       "menu",
+		"aria-expanded":       "false",
+	}
+}
+
+type Props struct {
+	ID          string
+	Open        *bool
+	DefaultOpen bool
+}
+
+type ContentProps struct {
+	Class      string
+	Attributes templ.Attributes
+	// Side of the trigger the menu opens on. Defaults to bottom; flips
+	// automatically when there is no room.
+	Side Side
+	// Align along the trigger edge. Defaults to start.
+	Align Align
+	// SideOffset is the gap to the trigger in px. Defaults to 4.
+	SideOffset int
+	// AlignOffset shifts the menu along the aligned edge in px. Defaults to 0.
+	AlignOffset int
+}
+
+type GroupProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+}
+
+type LabelProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+	Inset      bool
+}
+
+type ItemProps struct {
+	ID                  string
+	Class               string
+	Attributes          templ.Attributes
+	Variant             ItemVariant
+	Disabled            bool
+	Inset               bool
+	Href                string
+	Target              string
+	// CloseOnClick is Base UI's Menu.Item closeOnClick; nil means true.
+	CloseOnClick *bool
+}
+
+type CheckboxItemProps struct {
+	ID             string
+	Class          string
+	Attributes     templ.Attributes
+	Checked        *bool
+	DefaultChecked bool
+	Disabled       bool
+}
+
+type RadioGroupProps struct {
+	ID           string
+	Class        string
+	Attributes   templ.Attributes
+	Value        *string
+	DefaultValue string
+	Disabled     bool
+}
+
+type RadioItemProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+	Value      string
+	Disabled   bool
+}
+
+type radioState struct {
+	value    string
+	disabled bool
+}
+
+func initialChecked(p CheckboxItemProps) bool {
+	if p.Checked != nil {
+		return *p.Checked
+	}
+	return p.DefaultChecked
+}
+
+func initialRadioValue(p RadioGroupProps) string {
+	if p.Value != nil {
+		return *p.Value
+	}
+	return p.DefaultValue
+}
+
+type SeparatorProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+}
+
+type ShortcutProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+}
+
+// SubProps is SubmenuRoot's: it renders no element, ID names the submenu's
+// popup, the open state lands on its positioner like the root's.
+type SubProps struct {
+	ID          string
+	Open        *bool
+	DefaultOpen bool
+}
+
+type SubTriggerProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+	Inset      bool
+}
+
+type SubContentProps struct {
+	Class      string
+	Attributes templ.Attributes
+}
+
+// ContextSubProps is ContextSub's: ID names the submenu's popup, Class and
+// Attributes go on its wrapper.
+type ContextSubProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+}
+
+// Items highlight via real focus (Base UI menus move focus to the item under
+// the pointer and with the arrow keys).
+//
+// Gofer: templUI's item look, which highlights on hover and focus alike and
+// draws the theme's focus ring inside the item for the keyboard, like the
+// toolbar buttons.
+const itemClasses = "w-full text-left flex items-center justify-between px-2 py-1.5 text-sm rounded-sm"
+
+const itemEnabledClasses = "focus:bg-accent focus:text-accent-foreground hover:bg-accent hover:text-accent-foreground cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+
+const itemDisabledClasses = "opacity-50 pointer-events-none"
+
+// Gofer: templUI's menu and submenu look. The popup fades over 150 ms, as
+// templUI's popover did.
+const contentClasses = "bg-popover rounded-md border border-border text-popover-foreground text-sm shadow-md p-1 pointer-events-auto min-w-[8rem] max-h-[300px] max-w-[min(24rem,calc(100vw-2rem))] overflow-auto outline-none transition-opacity duration-150 ease-out data-closed:opacity-0 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none"
+
+const subContentClasses = "z-[9999] shadow-lg"
+
+// Gofer: the positioner shows in the top layer where it stands
+// (popover="manual"), so the browser's popover look is reset.
+const positionerClasses = "isolate z-50 m-0 inset-auto overflow-visible border-0 bg-transparent p-0 text-inherit outline-none"
+
+// 1:1 base/ui/dropdown-menu.tsx DropdownMenuCheckboxItem/RadioItem, cnClass is
+// or.
+//
+// Gofer: the items pass focus:[&_svg]:text-accent-foreground instead of v2's
+// focus:**:text-accent-foreground. Tailwind's ** ends the selector in *,
+// which the browser then tries on every element of the page each time
+// styles change; the text inherits the color anyway, and the icons are what
+// set their own.
+func checkItemClasses(cnClass string) string {
+	return cnClass + " relative flex cursor-default items-center outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0"
+}
+
+// Root renders no element: it only generates the id that links Trigger and
+// Content (via ctx), so the trigger stays a direct child of its layout.
+templ DropdownMenu(props ...Props) {
+	{{ var p Props }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	if p.ID == "" {
+		{{ p.ID = utils.RandomID() }}
+	}
+	{{ ctx = context.WithValue(ctx, stateKey, ctxState{id: p.ID, open: p.Open, defaultOpen: p.DefaultOpen}) }}
+	{ children... }
+}
+
+// PortalProps is the reference Portal's surface: the portal node renders
+// no visible element of its own.
+type PortalProps struct {
+	Attributes templ.Attributes
+}
+
+// Portal is shadcn's DropdownMenuPortal, which an example puts around a
+// submenu's content: a portal node of its own, mounted with the submenu.
+templ Portal(props ...PortalProps) {
+	{{ var p PortalProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	@portal(templ.Attributes{"data-slot": "dropdown-menu-portal"}, p.Attributes) {
+		{ children... }
+	}
+}
+
+// portal is MenuPrimitive.Portal inside the content: a hidden node that holds
+// the content until the script portals it to <body> on open.
+// portal is MenuPrimitive.Portal inside the content: a hidden node that holds
+// the content until the menu opens.
+//
+// Gofer: the menu opens where it stands, its positioner in the top layer, so
+// items stay inside their form and the section's CSS, and a menu in a modal
+// dialog isn't inert. The wrappers take no box.
+templ portal(attrs ...templ.Attributes) {
+	<div data-templ-portal hidden class="contents">
+		<div data-base-ui-portal hidden class="contents" { utils.MergeAttributes(attrs...)... }>
+			{ children... }
+		</div>
+	</div>
+}
+
+templ Content(props ...ContentProps) {
+	{{ var p ContentProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	if p.Side == "" {
+		{{ p.Side = SideBottom }}
+	}
+	if p.Align == "" {
+		{{ p.Align = AlignStart }}
+	}
+	if p.SideOffset == 0 {
+		{{ p.SideOffset = 4 }}
+	}
+	{{ s := state(ctx) }}
+	@portal() {
+		<div
+			data-templ-side={ string(p.Side) }
+			data-templ-align={ string(p.Align) }
+			data-templ-side-offset={ strconv.Itoa(p.SideOffset) }
+			data-templ-align-offset={ strconv.Itoa(p.AlignOffset) }
+			if s.open != nil {
+				data-templ-open={ strconv.FormatBool(*s.open) }
+			}
+			data-templ-default-open?={ s.open == nil && s.defaultOpen }
+			data-dropdown-menu-positioner
+			data-closed
+			hidden
+			popover="manual"
+			role="presentation"
+			class={ positionerClasses }
+			{ utils.DirectionAttributes(ctx)... }
+		>
+			<div
+				id={ s.id }
+				data-slot="dropdown-menu-content"
+				data-closed
+				role="menu"
+				aria-labelledby={ triggerID(s.id) }
+				tabindex="-1"
+				data-base-ui-focusable
+				class={ utils.TwMerge(contentClasses, p.Class) }
+				{ p.Attributes... }
+			>
+				// Gofer: templUI's inner box, which keeps rounded items inside the
+				// menu's corners.
+				<div class="w-full overflow-hidden">
+					{ children... }
+				</div>
+			</div>
+		</div>
+	}
+}
+
+templ Group(props ...GroupProps) {
+	{{ var p GroupProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<div
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		role="group"
+		data-slot="dropdown-menu-group"
+		class={ utils.TwMerge("py-1", p.Class) }
+		{ p.Attributes... }
+	>
+		{ children... }
+	</div>
+}
+
+templ Label(props ...LabelProps) {
+	{{ var p LabelProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<div
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		data-slot="dropdown-menu-label"
+		data-inset?={ p.Inset }
+		role="presentation"
+		class={ utils.TwMerge("px-2 py-1.5 text-sm font-semibold", p.Class) }
+		{ p.Attributes... }
+	>
+		{ children... }
+	</div>
+}
+
+// Item is a menu item, in a menu or in a popover drawn as one (Gofer's
+// context menus).
+//
+// Gofer: a button, as templUI's was, so an item can submit its form and
+// keeps the button's keyboard behavior outside a menu. It has no type of
+// its own: one inside a form submits it unless its attributes say
+// type="button". A disabled one is also aria-disabled, as Base UI's are.
+templ Item(props ...ItemProps) {
+	{{ var p ItemProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	if p.Variant == "" {
+		{{ p.Variant = ItemVariantDefault }}
+	}
+	if p.ID == "" {
+		{{ p.ID = utils.RandomID() }}
+	}
+	if p.Href != "" {
+		<a
+			id={ p.ID }
+			href={ templ.SafeURL(p.Href) }
+			if p.Target != "" {
+				target={ p.Target }
+			}
+			data-slot="dropdown-menu-item"
+			data-variant={ string(p.Variant) }
+			data-inset?={ p.Inset }
+			if p.CloseOnClick != nil && !*p.CloseOnClick {
+				data-templ-close-on-click="false"
+			}
+			if p.Disabled {
+				aria-disabled="true"
+				data-disabled
+			}
+			role="menuitem"
+			class={ utils.TwMerge(itemClasses, utils.If(!p.Disabled, itemEnabledClasses), utils.If(p.Disabled, itemDisabledClasses), p.Class) }
+			{ p.Attributes... }
+		>
+			{ children... }
+		</a>
+	} else {
+		<button
+			id={ p.ID }
+			data-slot="dropdown-menu-item"
+			data-variant={ string(p.Variant) }
+			data-inset?={ p.Inset }
+			if p.CloseOnClick != nil && !*p.CloseOnClick {
+				data-templ-close-on-click="false"
+			}
+			if p.Disabled {
+				aria-disabled="true"
+				data-disabled
+			}
+			disabled?={ p.Disabled }
+			role="menuitem"
+			class={ utils.TwMerge(itemClasses, utils.If(!p.Disabled, itemEnabledClasses), utils.If(p.Disabled, itemDisabledClasses), p.Class) }
+			{ p.Attributes... }
+		>
+			{ children... }
+		</button>
+	}
+}
+
+templ CheckboxItem(props ...CheckboxItemProps) {
+	{{ var p CheckboxItemProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	{{ checked := initialChecked(p) }}
+	<div
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		data-slot="dropdown-menu-checkbox-item"
+		data-templ-checked?={ p.Checked != nil }
+		role="menuitemcheckbox"
+		tabindex="-1"
+		if checked {
+			data-checked
+			aria-checked="true"
+		} else {
+			data-unchecked
+			aria-checked="false"
+		}
+		if p.Disabled {
+			aria-disabled="true"
+			data-disabled
+		}
+		class={ utils.CN(checkItemClasses("focus:bg-accent focus:text-accent-foreground focus:[&_svg]:text-accent-foreground gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm data-inset:pl-8 [&_svg:not([class*='size-'])]:size-4"), p.Class) }
+		{ p.Attributes... }
+	>
+		<span class="absolute right-2 flex items-center justify-center pointer-events-none" data-slot="dropdown-menu-checkbox-item-indicator">
+			@itemIndicator(checked, p.Disabled)
+		</span>
+		{ children... }
+	</div>
+}
+
+// itemIndicator is CheckboxItemIndicator and RadioItemIndicator: mounted
+// while the item is checked, the script toggles [hidden] for the unmount.
+templ itemIndicator(checked, disabled bool) {
+	<span aria-hidden="true" data-checked data-disabled?={ disabled } hidden?={ !checked }>
+		@icon.Check()
+	</span>
+}
+
+templ RadioGroup(props ...RadioGroupProps) {
+	{{ var p RadioGroupProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	{{ value := initialRadioValue(p) }}
+	{{ ctx = context.WithValue(ctx, radioStateKey, radioState{value: value, disabled: p.Disabled}) }}
+	<div
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		role="group"
+		data-slot="dropdown-menu-radio-group"
+		if p.Value != nil {
+			data-templ-value={ *p.Value }
+		}
+		data-disabled?={ p.Disabled }
+		class={ utils.CN("", p.Class) }
+		{ p.Attributes... }
+	>
+		{ children... }
+	</div>
+}
+
+templ RadioItem(props ...RadioItemProps) {
+	{{ var p RadioItemProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	{{ group, _ := ctx.Value(radioStateKey).(radioState) }}
+	{{ checked := group.value != "" && group.value == p.Value }}
+	{{ disabled := p.Disabled || group.disabled }}
+	<div
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		data-slot="dropdown-menu-radio-item"
+		if p.Value != "" {
+			data-templ-value={ p.Value }
+		}
+		role="menuitemradio"
+		tabindex="-1"
+		if checked {
+			data-checked
+			aria-checked="true"
+		} else {
+			data-unchecked
+			aria-checked="false"
+		}
+		if disabled {
+			aria-disabled="true"
+			data-disabled
+		}
+		class={ utils.CN(checkItemClasses("focus:bg-accent focus:text-accent-foreground focus:[&_svg]:text-accent-foreground gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm data-inset:pl-8 [&_svg:not([class*='size-'])]:size-4"), p.Class) }
+		{ p.Attributes... }
+	>
+		<span class="absolute right-2 flex items-center justify-center pointer-events-none" data-slot="dropdown-menu-radio-item-indicator">
+			@itemIndicator(checked, disabled)
+		</span>
+		{ children... }
+	</div>
+}
+
+templ Separator(props ...SeparatorProps) {
+	{{ var p SeparatorProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<div
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		role="separator"
+		aria-orientation="horizontal"
+		data-orientation="horizontal"
+		data-slot="dropdown-menu-separator"
+		class={ utils.TwMerge("h-px my-1 -mx-1 bg-muted", p.Class) }
+		{ p.Attributes... }
+	></div>
+}
+
+templ Shortcut(props ...ShortcutProps) {
+	{{ var p ShortcutProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<span
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		data-slot="dropdown-menu-shortcut"
+		class={ utils.TwMerge("ml-auto text-xs tracking-widest opacity-60", p.Class) }
+		{ p.Attributes... }
+	>
+		{ children... }
+	</span>
+}
+
+templ Sub(props ...SubProps) {
+	{{ var p SubProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	if p.ID == "" {
+		{{ p.ID = utils.RandomID() }}
+	}
+	{{ ctx = context.WithValue(ctx, subStateKey, ctxSubState{id: p.ID, open: p.Open, defaultOpen: p.DefaultOpen}) }}
+	{ children... }
+}
+
+// Gofer: templUI's submenu row, a button with its chevron. It isn't
+// highlighted while its submenu is open (shadcn's is), as templUI's wasn't.
+templ SubTrigger(props ...SubTriggerProps) {
+	{{ var p SubTriggerProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	if p.ID == "" {
+		{{ p.ID = triggerID(subState(ctx).id) }}
+	}
+	<button
+		type="button"
+		id={ p.ID }
+		data-slot="dropdown-menu-sub-trigger"
+		data-inset?={ p.Inset }
+		data-templ-controls={ subState(ctx).id }
+		role="menuitem"
+		aria-haspopup="menu"
+		aria-expanded="false"
+		class={ utils.TwMerge(subTriggerClasses, p.Class) }
+		{ p.Attributes... }
+	>
+		<span>
+			{ children... }
+		</span>
+		@subChevron()
+	</button>
+}
+
+const subTriggerClasses = "w-full text-left flex items-center justify-between px-2 py-1.5 text-sm rounded-sm focus:bg-accent focus:text-accent-foreground hover:bg-accent hover:text-accent-foreground cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+
+templ subChevron() {
+	<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" class="cn-rtl-flip h-4 w-4 ml-auto" aria-hidden="true">
+		<path d="M6.5 3L11.5 8L6.5 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>
+	</svg>
+}
+
+templ SubContent(props ...SubContentProps) {
+	{{ var p SubContentProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	{{ sub := subState(ctx) }}
+	@portal() {
+		<div
+			if sub.open != nil {
+				data-templ-open={ strconv.FormatBool(*sub.open) }
+			}
+			data-templ-default-open?={ sub.open == nil && sub.defaultOpen }
+			data-dropdown-menu-positioner
+			data-closed
+			data-nested
+			hidden
+			popover="manual"
+			role="presentation"
+			class={ positionerClasses }
+			{ utils.DirectionAttributes(ctx)... }
+		>
+			<div
+				id={ sub.id }
+				data-slot="dropdown-menu-sub-content"
+				data-closed
+				data-nested
+				role="menu"
+				aria-labelledby={ triggerID(sub.id) }
+				tabindex="-1"
+				data-base-ui-focusable
+				class={ utils.TwMerge(contentClasses, subContentClasses, p.Class) }
+				{ p.Attributes... }
+			>
+				<div class="w-full overflow-hidden">
+					{ children... }
+				</div>
+			</div>
+		</div>
+	}
+}
+
+// ContextSub is a submenu in a popover drawn as a menu (Gofer's context
+// menus, which open at the pointer): a popover inside it that opens while
+// the pointer rests on its row, as templUI's submenus did. ID names the
+// submenu's popup; Class and Attributes go on a display: contents wrapper.
+templ ContextSub(props ...ContextSubProps) {
+	{{ var p ContextSubProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<div class={ utils.TwMerge("contents", p.Class) } { p.Attributes... }>
+		@popover.Popover(popover.Props{ID: p.ID}) {
+			{ children... }
+		}
+	</div>
+}
+
+// ContextSubTrigger is ContextSub's row: hovering it opens the submenu,
+// a press doesn't.
+templ ContextSubTrigger(props ...SubTriggerProps) {
+	{{ var p SubTriggerProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<button
+		type="button"
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		data-slot="dropdown-menu-sub-trigger"
+		aria-haspopup="menu"
+		class={ utils.TwMerge(subTriggerClasses, p.Class) }
+		{ popover.HoverTrigger(ctx)... }
+		{ p.Attributes... }
+	>
+		<span>
+			{ children... }
+		</span>
+		@subChevron()
+	</button>
+}
+
+// ContextSubContent is ContextSub's popup, beside its row.
+templ ContextSubContent(props ...SubContentProps) {
+	{{ var p SubContentProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	@popover.Content(popover.ContentProps{
+		Side:       popover.SideRight,
+		Align:      popover.AlignStart,
+		SideOffset: -4,
+		Class:      utils.TwMerge("rounded-md p-1 min-w-[8rem]", subContentClasses, p.Class),
+		Attributes: utils.MergeAttributes(templ.Attributes{"role": "menu"}, p.Attributes),
+	}) {
+		{ children... }
+	}
+}

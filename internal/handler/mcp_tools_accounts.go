@@ -217,7 +217,7 @@ func (s mcpServerSettings) form(email string) url.Values {
 // mcpDiscover finds the server settings of an address, as the add-account
 // wizard does.
 func (h *Handler) mcpDiscover(ctx context.Context, email string) ([]mailautodiscover.Candidate, error) {
-	resp, err := h.mcpInvoke(ctx, h.handleDiscoverAccount, mcpRequest{Path: "/api/accounts/discover", Form: url.Values{"email_address": {email}}})
+	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/discover", Form: url.Values{"email_address": {email}}})
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +261,7 @@ func (h *Handler) mcpTestJMAPConnection(ctx context.Context, in mcpTestConnectio
 		"auth_method": {"plain"}, "provider": {providers.ProviderJMAP}, "mail_service": {providers.ProviderJMAP}, "jmap_server": {in.JMAPServer}}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	resp, err := h.mcpInvoke(ctx, h.handleTestNewAccount, mcpRequest{Path: "/api/accounts/test", Form: form})
+	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/test", Form: form})
 	if err != nil {
 		return mcpTestConnectionOut{Message: err.Error()}
 	}
@@ -276,6 +276,26 @@ func mcpHTMLText(fragment string) string {
 	return strings.Join(strings.Fields(signatureHTMLToText(fragment)), " ")
 }
 
+// mcpAccountEditData reads an account's settings as its edit form does: in
+// managed mode from the user's own store, which the routed handler leases;
+// it has no central account store.
+func (h *Handler) mcpAccountEditData(ctx context.Context, accountID string) (*models.EditAccountData, error) {
+	if h.userAccounts != nil {
+		return h.userEditData(ctx, h.userID(ctx), accountID)
+	}
+	return h.accountStore.GetEditData(ctx, accountID)
+}
+
+// mcpRenameDAVAccount gives an account with only contacts and calendars
+// the name Gofer shows for it, in the store its edit form saves to.
+func (h *Handler) mcpRenameDAVAccount(ctx context.Context, accountID, name string) error {
+	req := &models.CreateAccountRequest{Provider: providers.ProviderDAV, DisplayName: name}
+	if h.userAccounts != nil {
+		return h.userAccounts.UpdateAccount(ctx, h.userID(ctx), accountID, req)
+	}
+	return h.accountStore.UpdateAccount(ctx, accountID, req)
+}
+
 // mcpAccountView is one account as list_accounts shows it.
 func (h *Handler) mcpAccountView(ctx context.Context, userID, accountID string) (mcpAccount, error) {
 	account, err := h.mcpOneAccount(ctx, userID, accountID)
@@ -286,7 +306,7 @@ func (h *Handler) mcpAccountView(ctx context.Context, userID, accountID string) 
 }
 
 func (h *Handler) mcpSetService(ctx context.Context, accountID, service string, enabled bool) error {
-	resp, err := h.mcpInvoke(ctx, h.handleUpdateAccountService, mcpRequest{Path: "/api/accounts/" + accountID + "/services", PathValues: map[string]string{"id": accountID},
+	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/{id}/services", PathValues: map[string]string{"id": accountID},
 		Form: url.Values{"service": {service}, "enabled": {strconv.FormatBool(enabled)}}})
 	if err != nil {
 		return err
@@ -303,7 +323,7 @@ func (h *Handler) mcpConnectContacts(ctx context.Context, accountID, carddavURL 
 	} else {
 		form.Set("autodiscover", "1")
 	}
-	resp, err := h.mcpInvoke(ctx, h.handleDiscoverAccountContactSync, mcpRequest{Path: "/api/accounts/" + accountID + "/contacts/sync/discover", PathValues: map[string]string{"id": accountID}, Form: form})
+	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/{id}/contacts/sync/discover", PathValues: map[string]string{"id": accountID}, Form: form})
 	if err != nil {
 		return err
 	}
@@ -325,7 +345,7 @@ func (h *Handler) mcpConnectContacts(ctx context.Context, accountID, carddavURL 
 			save.Set("default_addressbook_url", book.URL)
 		}
 	}
-	resp, err = h.mcpInvoke(ctx, h.handleSaveAccountContactSync, mcpRequest{Path: "/api/accounts/" + accountID + "/contacts/sync", PathValues: map[string]string{"id": accountID}, Form: save})
+	resp, err = h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/{id}/contacts/sync", PathValues: map[string]string{"id": accountID}, Form: save})
 	if err != nil {
 		return err
 	}
@@ -344,14 +364,14 @@ func (h *Handler) mcpConnectCalendars(ctx context.Context, accountID, caldavURL 
 	} else {
 		form.Set("autodiscover", "1")
 	}
-	resp, err := h.mcpInvoke(ctx, h.handleDiscoverAccountCalendars, mcpRequest{Path: "/api/accounts/" + accountID + "/calendar/discover", PathValues: map[string]string{"id": accountID}, Form: form})
+	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/{id}/calendar/discover", PathValues: map[string]string{"id": accountID}, Form: form})
 	if err != nil {
 		return err
 	}
 	if err := resp.Err(); err != nil {
 		return fmt.Errorf("finding the calendar server: %w", err)
 	}
-	data, err := h.accountStore.GetEditData(ctx, accountID)
+	data, err := h.mcpAccountEditData(ctx, accountID)
 	if err != nil {
 		return err
 	}
@@ -363,8 +383,13 @@ func (h *Handler) mcpConnectCalendars(ctx context.Context, accountID, caldavURL 
 
 func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 	reads := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: boolPtr(true)}
-	changes := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)}
+	// Changes reach only Gofer and the account's own servers.
+	changes := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(false)}
 	destructive := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(true)}
+	// Adding finds server settings from the address through autodiscovery
+	// services; the same mailbox is refused a second time.
+	adds := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false), IdempotentHint: true}
+	reconfigures := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(true), IdempotentHint: true}
 
 	mcp.AddTool(server, &mcp.Tool{Name: "discover_account_settings", Title: "Find server settings", Annotations: reads,
 		Description: "Find the IMAP and SMTP servers of an email address, as the add-account wizard does."},
@@ -396,7 +421,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, h.mcpTestConnection(ctx, in.Email, in.mcpServerSettings), nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "add_account", Title: "Add a mail account", Annotations: changes,
+	mcp.AddTool(server, &mcp.Tool{Name: "add_account", Title: "Add a mail account", Annotations: adds,
 		Description: "Add an IMAP/SMTP (or JMAP) mail account. Without server settings they are found from the address. It is tested before it is added, then syncs; contacts and calendar can be turned on with it. Shared mailboxes the login can open are found on their own."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpAddAccountIn) (*mcp.CallToolResult, mcpAddAccountOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
@@ -453,16 +478,16 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			form.Set("display_name", firstNonEmptyString(strings.TrimSpace(in.Name), email))
 
 			before := map[string]bool{}
-			if accounts, err := h.db.GetAccounts(ctx, userID); err == nil {
+			if accounts, err := h.mcpAccounts(ctx, userID, ""); err == nil {
 				for _, a := range accounts {
 					before[a.ID] = true
 				}
 			}
-			resp, err := h.mcpInvoke(ctx, h.handleCreateAccount, mcpRequest{Path: "/api/accounts", Form: form})
+			resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts", Form: form})
 			if err != nil {
 				return nil, out, err
 			}
-			accounts, err := h.db.GetAccounts(ctx, userID)
+			accounts, err := h.mcpAccounts(ctx, userID, "")
 			if err != nil {
 				return nil, out, err
 			}
@@ -499,7 +524,9 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "update_account", Title: "Change an account", Annotations: changes,
+	// It can make Gofer sign in with the stored mailbox password to a host the
+	// call names, and the old hosts, ports and sender name do not come back.
+	mcp.AddTool(server, &mcp.Tool{Name: "update_account", Title: "Change an account", Annotations: reconfigures,
 		Description: "Change an account's name, address, sender name, server settings or password. Only what is given changes. What can change depends on the account, as in Gofer's settings: Gmail and Outlook accounts take only the name, address and sender name; iCloud ones no server settings; JMAP ones no IMAP or SMTP settings; accounts with only contacts and calendars only their name; Local folders nothing."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpUpdateAccountIn) (*mcp.CallToolResult, mcpAccount, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
@@ -509,7 +536,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
-			data, err := h.accountStore.GetEditData(ctx, in.AccountID)
+			data, err := h.mcpAccountEditData(ctx, in.AccountID)
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
@@ -523,7 +550,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 				// server and keeps the calendars or address books chosen;
 				// the name is Gofer's own.
 				if in.Name != "" {
-					if err := h.accountStore.UpdateAccount(ctx, in.AccountID, &models.CreateAccountRequest{Provider: providers.ProviderDAV, DisplayName: strings.TrimSpace(in.Name)}); err != nil {
+					if err := h.mcpRenameDAVAccount(ctx, in.AccountID, strings.TrimSpace(in.Name)); err != nil {
 						return nil, mcpAccount{}, err
 					}
 				}
@@ -531,7 +558,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 				return nil, view, err
 			}
 			if in.SenderName != "" {
-				resp, err := h.mcpInvoke(ctx, h.handleSaveAccountSenderName, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/identities/sender-name", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"sender_name": {in.SenderName}}})
+				resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/{id}/identities/sender-name", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"sender_name": {in.SenderName}}})
 				if err == nil {
 					err = resp.Err()
 				}
@@ -564,7 +591,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 					form.Set("jmap_server", in.JMAPServer)
 				}
 				form.Set("proxy", data.ProxyID)
-				resp, err := h.mcpInvoke(ctx, h.handleUpdateAccount, mcpRequest{Path: "/api/accounts/" + in.AccountID + "/edit", PathValues: map[string]string{"id": in.AccountID}, Form: form})
+				resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/{id}/edit", PathValues: map[string]string{"id": in.AccountID}, Form: form})
 				if err != nil {
 					return nil, mcpAccount{}, err
 				}
@@ -589,7 +616,9 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
-			err = h.db.SetSharedMailboxEnabled(ctx, in.AccountID, in.Email, in.Enabled)
+			err = h.withSharedMailboxStore(ctx, in.AccountID, func(db *storage.DB) error {
+				return db.SetSharedMailboxEnabled(ctx, in.AccountID, in.Email, in.Enabled)
+			})
 			if errors.Is(err, storage.ErrSharedMailboxNotFound) {
 				return nil, mcpAccount{}, errors.New("this account has no shared mailbox with that address (see list_accounts)")
 			}
@@ -611,7 +640,9 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
-			err = h.db.SetSharedMailboxName(ctx, in.AccountID, in.Email, in.Name)
+			err = h.withSharedMailboxStore(ctx, in.AccountID, func(db *storage.DB) error {
+				return db.SetSharedMailboxName(ctx, in.AccountID, in.Email, in.Name)
+			})
 			if errors.Is(err, storage.ErrSharedMailboxNotFound) {
 				return nil, mcpAccount{}, errors.New("this account has no shared mailbox with that address (see list_accounts)")
 			}
@@ -622,7 +653,10 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, view, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "set_account_services", Title: "Turn mail, contacts or calendar on or off", Annotations: changes,
+	// It can make Gofer sign in with the stored mailbox password to a URL the
+	// call names, and turning the calendar off unselects every calendar, so
+	// which ones were chosen does not come back.
+	mcp.AddTool(server, &mcp.Tool{Name: "set_account_services", Title: "Turn mail, contacts or calendar on or off", Annotations: reconfigures,
 		Description: "Turn an account's mail, contacts or calendar sync on or off. Turning contacts or calendars on for the first time finds them on the account's server (CardDAV, CalDAV), signing in as the account."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpServicesIn) (*mcp.CallToolResult, mcpAccount, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
@@ -640,7 +674,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			}
 			if in.Contacts != nil {
 				if *in.Contacts && !account.ContactSyncEnabled && account.Provider == providers.ProviderIMAP {
-					data, err := h.accountStore.GetEditData(ctx, account.ID)
+					data, err := h.mcpAccountEditData(ctx, account.ID)
 					if err != nil {
 						return nil, mcpAccount{}, err
 					}
@@ -656,7 +690,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			}
 			if in.Calendar != nil {
 				if *in.Calendar && !account.CalendarSyncEnabled && (account.Provider == providers.ProviderIMAP || account.Provider == providers.ProviderJMAP) {
-					data, err := h.accountStore.GetEditData(ctx, account.ID)
+					data, err := h.mcpAccountEditData(ctx, account.ID)
 					if err != nil {
 						return nil, mcpAccount{}, err
 					}
@@ -695,7 +729,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpListAccountsOut{}, err
 			}
-			resp, err := h.mcpInvoke(ctx, h.handleAccountOrder, mcpRequest{Path: "/api/accounts/order", Form: url.Values{"account_id": in.AccountIDs}})
+			resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/order", Form: url.Values{"account_id": in.AccountIDs}})
 			if err != nil {
 				return nil, mcpListAccountsOut{}, err
 			}
@@ -710,7 +744,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "sync_accounts", Title: "Sync now", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), IdempotentHint: true, DestructiveHint: boolPtr(false)},
+	mcp.AddTool(server, &mcp.Tool{Name: "sync_accounts", Title: "Sync now", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), IdempotentHint: true, DestructiveHint: boolPtr(false)},
 		Description: "Check the mail server for new mail and changes now, for one account or all; shared mailboxes are found again too. It runs in the background."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSyncIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
@@ -718,15 +752,13 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			call := mcpRequest{Path: "/api/mail/sync"}
-			handler := h.handleSyncMail
 			if id := strings.TrimSpace(in.AccountID); id != "" {
 				if _, err := h.mcpAccounts(ctx, userID, id); err != nil {
 					return nil, mcpChangeOut{}, err
 				}
-				call = mcpRequest{Path: "/api/mail/sync/accounts/" + id, PathValues: map[string]string{"id": id}}
-				handler = h.handleSyncMailAccount
+				call = mcpRequest{Path: "/api/mail/sync/accounts/{id}", PathValues: map[string]string{"id": id}}
 			}
-			resp, err := h.mcpInvoke(ctx, handler, call)
+			resp, err := h.mcpInvoke(ctx, call)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
@@ -751,7 +783,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if !in.Confirm {
 				return nil, mcpChangeOut{}, errors.New("removing an account cannot be undone: ask the user, then call again with confirm: true")
 			}
-			resp, err := h.mcpInvoke(ctx, h.handleDeleteAccount, mcpRequest{Method: http.MethodDelete, Path: "/api/accounts/" + in.AccountID, PathValues: map[string]string{"id": in.AccountID}})
+			resp, err := h.mcpInvoke(ctx, mcpRequest{Method: http.MethodDelete, Path: "/api/accounts/{id}", PathValues: map[string]string{"id": in.AccountID}})
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
@@ -765,7 +797,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 }
 
 func (h *Handler) mcpSetColor(ctx context.Context, accountID, color string) error {
-	resp, err := h.mcpInvoke(ctx, h.handleUpdateAccountColor, mcpRequest{Path: "/api/accounts/" + accountID + "/color", PathValues: map[string]string{"id": accountID}, Form: url.Values{"color": {color}}})
+	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/{id}/color", PathValues: map[string]string{"id": accountID}, Form: url.Values{"color": {color}}})
 	if err != nil {
 		return err
 	}

@@ -76,18 +76,14 @@ const (
 	AdminToastError   = "error"
 )
 
-// adminToastProps shows a result with templui's toast. Results are
+// adminToastProps shows a result with the page's toaster. Results are
 // sentences, so they go in the description; a title would be cut to one
-// line. An error has a negative duration, which keeps toast.js from
-// dismissing it on a timer.
+// line. An error has a negative timeout, which keeps it until it's closed.
 func adminToastProps(item AdminToast) toast.Props {
-	props := toast.Props{
-		Description: item.Message, Variant: toast.VariantSuccess,
-		Duration: 5000, Dismissible: true, Icon: true,
-	}
+	props := toast.Props{Description: item.Message, Type: toast.TypeSuccess, Timeout: 5000}
 	if item.Variant == AdminToastError {
-		props.Variant = toast.VariantError
-		props.Duration = -1
+		props.Type = toast.TypeError
+		props.Timeout = -1
 	}
 	return props
 }

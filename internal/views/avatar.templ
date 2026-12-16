@@ -25,6 +25,18 @@ func contactAvatarImageClass(contact models.Contact) string {
 	}
 }
 
+// imageSrc is the address for an img src. templ blocks every address that
+// isn't a web, mail or phone link, which includes the data:image/ addresses
+// of inline contact photos and of the QR codes Gofer draws itself. Those are
+// marked safe here; an image can't run script. Any other address still goes
+// through templ's check.
+func imageSrc(rawURL string) templ.SafeURL {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawURL)), "data:image/") {
+		return templ.SafeURL(rawURL)
+	}
+	return templ.URL(rawURL)
+}
+
 func contactAvatarRenderURL(rawURL string) string {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" || strings.HasPrefix(rawURL, "/") || strings.HasPrefix(strings.ToLower(rawURL), "data:") {
@@ -46,7 +58,7 @@ templ ContactAvatar(contact models.Contact, class string, fallbackClass string) 
 		<span class={ contactAvatarFallbackClass(contact, fallbackClass) } data-avatar-fallback>{ contact.Initials }</span>
 		if contact.AvatarURL != "" {
 			<img
-				src={ contactAvatarRenderURL(contact.AvatarURL) }
+				src={ imageSrc(contactAvatarRenderURL(contact.AvatarURL)) }
 				alt={ contactDisplay(contact) }
 				decoding="async"
 				data-avatar-image

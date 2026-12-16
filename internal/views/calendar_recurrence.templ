@@ -6,7 +6,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/datepicker"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/label"
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
 )
 
 templ CalendarRecurrenceFields(data CalendarCreateData) {
@@ -24,20 +23,7 @@ templ CalendarRecurrenceFields(data CalendarCreateData) {
 				@label.Label(label.Props{For: "calendar-create-repeat-frequency", Class: "sr-only"}) {
 					{ i18n.T(ctx, "calendar.repeat.label") }
 				}
-				@selectbox.SelectBox() {
-					@selectbox.Trigger(selectbox.TriggerProps{ID: "calendar-create-repeat-frequency", Name: "repeat_frequency", DisableClear: true, Attributes: templ.Attributes{"value": frequency}}) {
-						@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.repeat.none")})
-					}
-					@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-						@selectbox.Group() {
-							for _, option := range [][2]string{{"none", i18n.T(ctx, "calendar.repeat.none")}, {"daily", i18n.T(ctx, "calendar.repeat.daily")}, {"weekly", i18n.T(ctx, "calendar.repeat.weekly")}, {"monthly", i18n.T(ctx, "calendar.repeat.monthly")}, {"yearly", i18n.T(ctx, "calendar.repeat.yearly")}} {
-								@selectbox.Item(selectbox.ItemProps{Value: option[0], Selected: option[0] == frequency, Disabled: data.EditSeries && option[0] == "none"}) {
-									{ option[1] }
-								}
-							}
-						}
-					}
-				}
+				@calendarSelect("calendar-create-repeat-frequency", "repeat_frequency", frequency, calendarRepeatFrequencyChoices(ctx, data.EditSeries))
 			</div>
 			<fieldset data-calendar-repeat-interval-group hidden?={ frequency == "none" } disabled?={ frequency == "none" } class="flex shrink-0 items-center gap-2">
 				@label.Label(label.Props{For: "calendar-create-repeat-interval", Class: "font-normal text-muted-foreground"}) {
@@ -53,26 +39,13 @@ templ CalendarRecurrenceFields(data CalendarCreateData) {
 					@label.Label(label.Props{For: "calendar-create-repeat-end", Class: "sr-only"}) {
 						{ i18n.T(ctx, "calendar.repeat.series_ends") }
 					}
-					@selectbox.SelectBox() {
-						@selectbox.Trigger(selectbox.TriggerProps{ID: "calendar-create-repeat-end", Name: "repeat_end", DisableClear: true, Attributes: templ.Attributes{"value": ending}}) {
-							@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.repeat.end.never")})
-						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-							@selectbox.Group() {
-								for _, option := range [][2]string{{"never", i18n.T(ctx, "calendar.repeat.end.never")}, {"until", i18n.T(ctx, "calendar.repeat.end.until")}, {"count", i18n.T(ctx, "calendar.repeat.end.count")}} {
-									@selectbox.Item(selectbox.ItemProps{Value: option[0], Selected: option[0] == ending}) {
-										{ option[1] }
-									}
-								}
-							}
-						}
-					}
+					@calendarSelect("calendar-create-repeat-end", "repeat_end", ending, []selectChoice{{Value: "never", Label: i18n.T(ctx, "calendar.repeat.end.never")}, {Value: "until", Label: i18n.T(ctx, "calendar.repeat.end.until")}, {Value: "count", Label: i18n.T(ctx, "calendar.repeat.end.count")}})
 				</div>
 				<fieldset data-calendar-repeat-until hidden?={ ending != "until" } disabled?={ ending != "until" } class="w-44 shrink-0">
 					@label.Label(label.Props{For: "calendar-create-repeat-until", Class: "sr-only"}) {
 						{ i18n.T(ctx, "calendar.repeat.last_start") }
 					}
-					@datepicker.DatePicker(datepicker.Props{ID: "calendar-create-repeat-until", Name: "repeat_until", Value: calendarCreatePickerValue("2006-01-02", until), StartOfWeek: pickerStartOfWeek(ctx)})
+					@datepicker.DatePicker(datepicker.Props{ID: "calendar-create-repeat-until", Name: "repeat_until", Value: calendarCreatePickerValue("2006-01-02", until)})
 				</fieldset>
 				<fieldset data-calendar-repeat-count hidden?={ ending != "count" } disabled?={ ending != "count" } class="flex shrink-0 items-center gap-2">
 					@label.Label(label.Props{For: "calendar-create-repeat-count", Class: "sr-only"}) {

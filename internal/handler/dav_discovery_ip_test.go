@@ -75,3 +75,29 @@ func TestDAVDiscoveryKeepsDomainGuesses(t *testing.T) {
 		})
 	}
 }
+
+// Discovery signs in to every host it guesses, so it never guesses past the
+// domain the address is registered under. The last two labels of
+// example.co.uk are co.uk, and anyone can register a name under uk.com.
+func TestDAVDiscoveryStopsAtTheRegisteredDomain(t *testing.T) {
+	for _, domains := range []struct {
+		name string
+		get  func(string) []string
+	}{{"CardDAV", cardDAVDiscoveryDomains}, {"CalDAV", calDAVDiscoveryDomains}} {
+		t.Run(domains.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				input string
+				want  []string
+			}{
+				{"example.co.uk", []string{"example.co.uk"}},
+				{"mail.example.co.uk", []string{"mail.example.co.uk", "example.co.uk"}},
+				{"example.uk.com", []string{"example.uk.com"}},
+				{"example.com.br", []string{"example.com.br"}},
+			} {
+				if got := domains.get(tc.input); !slices.Equal(got, tc.want) {
+					t.Errorf("domains(%q) = %v, want %v", tc.input, got, tc.want)
+				}
+			}
+		})
+	}
+}

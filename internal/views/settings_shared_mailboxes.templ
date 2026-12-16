@@ -3,7 +3,7 @@ package views
 import (
 	"context"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
@@ -26,15 +26,15 @@ templ SharedMailboxSettingsCard(uiSettings map[string]string) {
 				<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.shared_mailboxes.prefix_description") }</p>
 			</div>
 			<div class="w-full sm:w-56 shrink-0 space-y-2">
-				@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-					@selectbox.Trigger(selectbox.TriggerProps{ID: "shared-mailboxes-prefix-mode", Name: sharedmailbox.KeyPrefixMode, Class: "bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"aria-labelledby": "shared-mailboxes-prefix-mode-label", "data-ui-setting-input": sharedmailbox.KeyPrefixMode}}) {
-						@selectbox.Value(selectbox.ValueProps{}) {
+				@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: sharedmailbox.KeyPrefixMode, DefaultValue: settings.PrefixMode, InputAttributes: templ.Attributes{"data-ui-setting-input": sharedmailbox.KeyPrefixMode}}) {
+					@selectcomp.Trigger(selectcomp.TriggerProps{ID: "shared-mailboxes-prefix-mode", Class: "bg-background", Attributes: templ.Attributes{"aria-labelledby": "shared-mailboxes-prefix-mode-label"}}) {
+						@selectcomp.Value() {
 							{ sharedMailboxPrefixLabel(ctx, settings.PrefixMode) }
 						}
 					}
-					@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+					@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
 						for _, mode := range []string{sharedmailbox.PrefixServer, sharedmailbox.PrefixDomain, sharedmailbox.PrefixNone, sharedmailbox.PrefixCustom} {
-							@selectbox.Item(selectbox.ItemProps{Value: mode, Selected: settings.PrefixMode == mode}) {
+							@selectcomp.Item(selectcomp.ItemProps{Value: mode}) {
 								{ sharedMailboxPrefixLabel(ctx, mode) }
 							}
 						}
@@ -63,10 +63,10 @@ templ sharedMailboxSwitch(key string, checked bool, titleKey string, description
 			<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, descriptionKey) }</p>
 		</div>
 		@switchcomp.Switch(switchcomp.Props{
-			ID:         key,
-			Name:       key,
-			Checked:    checked,
-			Attributes: templ.Attributes{"aria-labelledby": key + "-label", "data-ui-setting-switch": key},
+			ID:             key,
+			Name:           key,
+			DefaultChecked: checked,
+			Attributes:     templ.Attributes{"aria-labelledby": key + "-label", "data-ui-setting-switch": key},
 		})
 	</div>
 }

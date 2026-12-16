@@ -61,9 +61,7 @@ templ mailRulesImportPreview(data models.MailRulesData) {
 				<p class="text-xs text-destructive sm:mr-auto sm:self-center" role="alert" data-mail-rule-error>{ data.Error }</p>
 			}
 			@mailRuleFooterButtons() {
-				@dialog.Close() {
-					<button type="button" class={ mailRuleCancelButton }>{ i18n.T(ctx, "common.cancel") }</button>
-				}
+				<button { dialog.Close(ctx)... } class={ mailRuleCancelButton }>{ i18n.T(ctx, "common.cancel") }</button>
 				<button type="submit" class={ mailRulePrimaryButton } disabled?={ !mailRulesImportable(view) } data-mail-rules-import-submit>
 					@icon.Upload(icon.Props{Class: "size-3.5"})
 					{ i18n.T(ctx, "rules.import.submit") }

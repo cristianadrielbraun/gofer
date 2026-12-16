@@ -6,11 +6,13 @@ import (
 	"strconv"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/combobox"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
-	"github.com/cristianadrielbraun/gofer/components/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/progress"
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
@@ -256,25 +258,25 @@ templ adminUsersBulkBar(data AdminUsersData) {
 		}
 		<button type="button" class="text-sm text-muted-foreground hover:text-foreground hover:underline" data-admin-users-bulk-clear>{ i18n.T(ctx, "admin.users.bulk.clear") }</button>
 		<div class="ml-auto">
-			@dropdown.Dropdown() {
-				@dropdown.Trigger() {
-					@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{"data-admin-users-bulk-menu": ""}}) {
+			<div class="contents">
+				@dropdownmenu.DropdownMenu() {
+					@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"data-admin-users-bulk-menu": ""})}) {
 						{ i18n.T(ctx, "admin.users.bulk.change") }
 						@icon.ChevronDown(icon.Props{Class: "size-4"})
 					}
-				}
-				@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "w-max min-w-48 whitespace-nowrap"}) {
-					for _, action := range data.BulkActions {
-						{{ actionIcon := adminUsersBulkActionIcon(action) }}
-						@dropdown.Item(dropdown.ItemProps{Class: adminUserMenuItemClass(false), Attributes: adminUsersBulkActionAttributes(action)}) {
-							<span class="inline-flex text-muted-foreground" aria-hidden="true">
-								@actionIcon(icon.Props{Class: "size-4"})
-							</span>
-							{ i18n.T(ctx, "admin.users.bulk.action."+action) }
+					@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "w-max min-w-48 whitespace-nowrap"}) {
+						for _, action := range data.BulkActions {
+							{{ actionIcon := adminUsersBulkActionIcon(action) }}
+							@dropdownmenu.Item(dropdownmenu.ItemProps{Class: adminUserMenuItemClass(false), Attributes: adminUsersBulkActionAttributes(action)}) {
+								<span class="inline-flex text-muted-foreground" aria-hidden="true">
+									@actionIcon(icon.Props{Class: "size-4"})
+								</span>
+								{ i18n.T(ctx, "admin.users.bulk.action."+action) }
+							}
 						}
 					}
 				}
-			}
+			</div>
 		</div>
 		<input type="hidden" name="list" value={ data.Query.Path(max(data.Query.Page, 1)) }/>
 		// Everyone the list matches: sent only once they're selected.
@@ -304,8 +306,8 @@ templ adminUsersBulkBar(data AdminUsersData) {
 // it), or after (what it did). The verification, when given, is the one
 // making the change will ask for.
 templ AdminUsersBulkDialog(data AdminUsersBulkData, verification ...AdminSecurityVerificationData) {
-	@dialog.Dialog(dialog.Props{ID: adminUsersBulkDialogID, Open: true, Attributes: adminUsersBulkResultAttributes(data)}) {
-		@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-lg"}) {
+	@dialog.Dialog(dialog.Props{ID: adminUsersBulkDialogID, DefaultOpen: true}) {
+		@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-lg", Attributes: adminUsersBulkResultAttributes(data)}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
 				@dialog.Title() {
 					{ adminUsersBulkTitle(ctx, data) }
@@ -325,10 +327,8 @@ templ AdminUsersBulkDialog(data AdminUsersBulkData, verification ...AdminSecurit
 						</p>
 					}
 					@dataDialogFooter() {
-						@dialog.Close() {
-							@button.Button(button.Props{Variant: button.VariantOutline}) {
-								{ i18n.T(ctx, "common.close") }
-							}
+						@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+							{ i18n.T(ctx, "common.close") }
 						}
 					}
 				</div>
@@ -363,10 +363,8 @@ templ AdminUsersBulkDialog(data AdminUsersBulkData, verification ...AdminSecurit
 						@adminUsersBulkPeople(data)
 					}
 					@dataDialogFooter() {
-						@dialog.Close() {
-							@button.Button(button.Props{Variant: button.VariantOutline}) {
-								{ i18n.T(ctx, "common.cancel") }
-							}
+						@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+							{ i18n.T(ctx, "common.cancel") }
 						}
 						@button.Button(button.Props{Type: button.TypeSubmit, Variant: adminUsersBulkButtonVariant(data.Action)}) {
 							{ i18n.N(ctx, "admin.users.bulk.button."+data.Action, data.ChangeCount, "count", i18n.Number(ctx, data.ChangeCount)) }
@@ -389,10 +387,8 @@ templ AdminUsersBulkDialog(data AdminUsersBulkData, verification ...AdminSecurit
 						@adminUsersBulkPeople(data)
 					}
 					@dataDialogFooter() {
-						@dialog.Close() {
-							@button.Button(button.Props{Variant: button.VariantOutline}) {
-								{ i18n.T(ctx, "common.cancel") }
-							}
+						@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+							{ i18n.T(ctx, "common.cancel") }
 						}
 						if adminUsersBulkDestructive(data.Action) {
 							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
@@ -411,10 +407,8 @@ templ AdminUsersBulkDialog(data AdminUsersBulkData, verification ...AdminSecurit
 						@adminUsersBulkPeople(data)
 					}
 					@dataDialogFooter() {
-						@dialog.Close() {
-							@button.Button(button.Props{Variant: button.VariantOutline}) {
-								{ i18n.T(ctx, "common.close") }
-							}
+						@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+							{ i18n.T(ctx, "common.close") }
 						}
 					}
 				</div>
@@ -429,14 +423,40 @@ templ AdminUsersBulkDialog(data AdminUsersBulkData, verification ...AdminSecurit
 templ adminUsersBulkGroupChoice(groups []AdminGroupRef) {
 	<div class="space-y-1.5" data-admin-users-bulk-group>
 		<label for="admin-users-bulk-group" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.users.bulk.group") }</label>
-		@selectbox.SelectBox() {
-			@selectbox.Trigger(selectbox.TriggerProps{ID: "admin-users-bulk-group", Name: "group", Required: true, Class: "bg-background", DisableClear: true}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.users.bulk.group_placeholder")})
+		// The first group is chosen until another is. A search box comes
+		// with a long list.
+		{{ first, firstName := "", "" }}
+		if len(groups) > 0 {
+			{{ first, firstName = groups[0].ID, groups[0].Name }}
+		}
+		if len(groups) >= 8 {
+			@combobox.Combobox(combobox.Props{Name: "group", DefaultValue: first, Class: "w-full"}) {
+				@combobox.SelectTrigger(combobox.SelectTriggerProps{ID: "admin-users-bulk-group", Class: "bg-background"}) {
+					{ firstName }
+				}
+				@combobox.Content() {
+					@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "components.search")})
+					@combobox.List() {
+						for _, group := range groups {
+							@combobox.Item(combobox.ItemProps{Value: group.ID}) {
+								{ group.Name }
+							}
+						}
+					}
+				}
 			}
-			@selectbox.Content(selectbox.ContentProps{NoSearch: len(groups) < 8}) {
-				for _, group := range groups {
-					@selectbox.Item(selectbox.ItemProps{Value: group.ID}) {
-						{ group.Name }
+		} else {
+			@selectcomp.Select(selectcomp.Props{Name: "group", DefaultValue: first}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{ID: "admin-users-bulk-group", Class: "bg-background"}) {
+					@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "admin.users.bulk.group_placeholder")}) {
+						{ firstName }
+					}
+				}
+				@selectcomp.Content() {
+					for _, group := range groups {
+						@selectcomp.Item(selectcomp.ItemProps{Value: group.ID}) {
+							{ group.Name }
+						}
 					}
 				}
 			}

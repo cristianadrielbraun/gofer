@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,6 +24,13 @@ func administratorRole(t *testing.T, db *storage.DB, userID string) (role, scope
 	return role, scope, groups
 }
 
+// sortedGroups are the group IDs administratorRole lists, in order.
+func sortedGroups(groups string) []string {
+	ids := strings.Split(groups, ",")
+	slices.Sort(ids)
+	return ids
+}
+
 // The Administrators page shows each administrator's role, changes another
 // administrator's role from their menu, never one's own, and invites an
 // administrator with a role.
@@ -33,6 +41,7 @@ func TestAdministratorsPageChangesRoles(t *testing.T) {
 			VALUES ('casey-admin', 'casey-admin', 'casey-admin', 'Casey', 'active', 1, 'management', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
 		`INSERT INTO admin_role_assignments (user_id, role, scope, updated_at) VALUES ('casey-admin', 'super_admin', 'everyone', CURRENT_TIMESTAMP)`,
 		`INSERT INTO directory_groups (id, name, name_normalized, created_at, updated_at) VALUES ('g-crew', 'Crew', 'crew', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO directory_groups (id, name, name_normalized, created_at, updated_at) VALUES ('g-field', 'Field team', 'field team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
 	} {
 		if _, err := db.Write().ExecContext(t.Context(), statement); err != nil {
 			t.Fatal(err)
@@ -69,6 +78,13 @@ func TestAdministratorsPageChangesRoles(t *testing.T) {
 	}
 	if role, scope, groups := administratorRole(t, db, "casey-admin"); role != "help_desk" || scope != "groups" || groups != "g-crew" {
 		t.Fatalf("changed role = %s %s %s", role, scope, groups)
+	}
+	// The groups field sends one value per group chosen.
+	if response := change(url.Values{"admin_role": {"help_desk"}, "role_groups": {"g-crew", "g-field"}}); response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("choosing two groups = %d", response.StatusCode)
+	}
+	if role, scope, groups := administratorRole(t, db, "casey-admin"); role != "help_desk" || scope != "groups" || !slices.Equal(sortedGroups(groups), []string{"g-crew", "g-field"}) {
+		t.Fatalf("two groups = %s %s %s", role, scope, groups)
 	}
 	// A role for everyone drops the groups the hidden field still sends.
 	if response := change(url.Values{"admin_role": {"operator"}, "role_groups": {"g-crew"}}); response.StatusCode != http.StatusSeeOther {

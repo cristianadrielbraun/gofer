@@ -269,3 +269,15 @@ func calendarSourceDetailText(ctx context.Context, source models.CalendarSource)
 	}
 	return strings.Join(details, " · ")
 }
+
+// scrollbarsOptionLabel names a Scrollbars choice in Appearance.
+func scrollbarsOptionLabel(ctx context.Context, value string) string {
+	switch value {
+	case "scrolling":
+		return i18n.T(ctx, "settings.panes.scrollbars.scrolling")
+	case "hide":
+		return i18n.T(ctx, "settings.panes.scrollbars.hide")
+	default:
+		return i18n.T(ctx, "settings.panes.scrollbars.show")
+	}
+}

@@ -63,6 +63,7 @@ var adminPolicySettings = map[string]string{
 	policy.MailExport.Key:             views.AdminPolicyRowChoice,
 	policy.CalendarSubscriptions.Key:  views.AdminPolicyRowChoice,
 	policy.WebPush.Key:                views.AdminPolicyRowChoice,
+	policy.AIAccess.Key:               views.AdminPolicyRowChoice,
 	policy.MinSyncInterval.Key:        views.AdminPolicyRowChoice,
 	policy.GroupConversations.Key:     views.AdminPolicyRowChoice,
 	policy.ThemeMode.Key:              views.AdminPolicyRowChoice,

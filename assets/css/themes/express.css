@@ -250,7 +250,7 @@
 /* === TABS === */
 
 /* Silver tabs on a highlight line; the selected one stands taller and covers it. */
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-list] {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-slot="tabs-list"] {
   width: 100%;
   height: auto;
   justify-content: flex-start;
@@ -264,11 +264,11 @@
 
 /* The tabs script slides its own highlight box and clears each tab's
    background and shadow inline; the bevelled tabs replace both. */
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-indicator] {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-tabs-indicator] {
   display: none !important;
 }
 
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-trigger] {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-slot="tabs-trigger"] {
   flex: none;
   height: 1.75rem;
   margin-bottom: 1px;
@@ -280,17 +280,17 @@
   box-shadow: inset 1px 1px 0 var(--xp-light), inset -1px 0 0 var(--xp-dark), inset -2px 0 0 var(--xp-mid) !important;
 }
 
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-trigger][data-tui-tabs-state="active"] {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-slot="tabs-trigger"][data-active] {
   z-index: 2 !important;
   height: calc(1.75rem + 3px);
   margin: 0 -2px -1px;
 }
 
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-trigger]:first-of-type[data-tui-tabs-state="active"] {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-slot="tabs-trigger"]:first-of-type[data-active] {
   margin-left: 0;
 }
 
-[data-theme="express"] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-trigger]:focus-visible {
+[data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-slot="tabs-trigger"]:focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
   outline-offset: -4px;
@@ -303,8 +303,8 @@
 }
 
 /* Window title bar: dialogs and popovers get the navy gradient strip. */
-[data-theme="express"] dialog[data-tui-dialog-content],
-[data-theme="express"] [data-tui-popover-content] {
+[data-theme="express"] [data-slot="dialog-content"],
+[data-theme="express"] :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) {
   border: none;
   background-color: var(--background);
   box-shadow: var(--xp-bevel-out), 2px 2px 0 rgba(0,0,0,0.25);
@@ -313,7 +313,7 @@
 /* The strip is padding (not border) so the title and buttons can sit in it
    without the dialog's overflow clipping them. A dialog that scrolls takes
    the strip along with its title. */
-[data-theme="express"] dialog[data-tui-dialog-content]:not(.bg-transparent) {
+[data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) {
   padding-top: 36px;
   background: var(--xp-title) top / 100% 36px no-repeat local, var(--background);
 }
@@ -321,31 +321,31 @@
 /* A calendar dialog, a data dialog and the theme builder cap their panel at
    the screen's height; the strip above it takes part of that, or the footer
    would end below the screen. */
-[data-theme="express"] dialog.calendar-dialog[data-tui-dialog-content]:not(.bg-transparent) > [data-tui-dialog-panel],
-[data-theme="express"] dialog.custom-theme-dialog[data-tui-dialog-content]:not(.bg-transparent) > [data-tui-dialog-panel],
-[data-theme="express"] dialog.data-dialog[data-tui-dialog-content]:not(.bg-transparent) > [data-tui-dialog-panel] {
+[data-theme="express"] [data-slot="dialog-content"].calendar-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
+[data-theme="express"] [data-slot="dialog-content"].custom-theme-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
+[data-theme="express"] [data-slot="dialog-content"].data-dialog:not(.bg-transparent) > [data-slot="dialog-panel"] {
   max-height: calc(100dvh - 2rem - 36px);
 }
 
 /* The title of a dialog with a scrolling part sits in the strip, so that part
    keeps the space the header had below it, and the button row under it gets
    the etched line. */
-[data-theme="express"] dialog.data-dialog[data-tui-dialog-content]:not(.bg-transparent) [data-data-dialog-scroll] {
+[data-theme="express"] [data-slot="dialog-content"].data-dialog:not(.bg-transparent) [data-data-dialog-scroll] {
   padding-top: 1.5rem;
 }
 
-[data-theme="express"] dialog.data-dialog[data-tui-dialog-content] [data-data-dialog-footer] {
+[data-theme="express"] [data-slot="dialog-content"].data-dialog [data-data-dialog-footer] {
   border-top-color: var(--xp-mid);
   box-shadow: inset 0 1px 0 var(--xp-light);
 }
 
 /* Each dialog lays out its own header, so the title and the close button are
    placed against the dialog itself: the panel stops being their frame. */
-[data-theme="express"] dialog[data-tui-dialog-content]:not(.bg-transparent) > [data-tui-dialog-panel] {
+[data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) > [data-slot="dialog-panel"] {
   position: static;
 }
 
-[data-theme="express"] dialog[data-tui-dialog-content]:not(.bg-transparent) [data-tui-dialog-title]:not(.sr-only) {
+[data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) [data-slot="dialog-title"]:not(.sr-only) {
   position: absolute;
   top: 0;
   left: 10px;
@@ -367,14 +367,14 @@
    layout, so it leaves no gap behind. The icon close buttons are told apart
    from text Cancel buttons by their label: browsers ignore a :has() inside
    another :has(). */
-[data-theme="express"] dialog[data-tui-dialog-content]:not(.bg-transparent) :has(> [data-tui-dialog-title]):not(:has(> :not([data-tui-dialog-title], button[data-tui-dialog-close], button[data-contact-editor-cancel][aria-label], button[data-contact-sync-setup-cancel][aria-label]))) {
+[data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) :has(> [data-slot="dialog-title"]):not(:has(> :not([data-slot="dialog-title"], button[data-slot="dialog-close"], button[data-contact-editor-cancel][aria-label], button[data-contact-sync-setup-cancel][aria-label]))) {
   display: contents;
 }
 
 /* Footers that paint their own white or tinted strip take the dialog's silver,
    with an etched line above them. */
-[data-theme="express"] dialog[data-tui-dialog-content] :is(.bg-card, .bg-paper, .bg-paper\/90, .bg-muted\/30).border-t,
-[data-theme="express"] dialog[data-tui-dialog-content] footer.border-t {
+[data-theme="express"] [data-slot="dialog-content"] :is(.bg-card, .bg-paper, .bg-paper\/90, .bg-muted\/30).border-t,
+[data-theme="express"] [data-slot="dialog-content"] footer.border-t {
   border-top-color: var(--xp-mid);
   background: var(--background);
   box-shadow: inset 0 1px 0 var(--xp-light);
@@ -389,7 +389,7 @@ html:root[data-theme="express"] .account-wizard-sticky-header {
 }
 
 @media (max-width: 1023.98px) {
-  html:root[data-theme="express"] .mobile-page-dialog > [data-tui-dialog-panel] > :first-child {
+  html:root[data-theme="express"] .mobile-page-dialog > [data-slot="dialog-panel"] > :first-child {
     background: var(--background);
   }
 }
@@ -402,18 +402,18 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 
 /* Full-screen compose on small screens has its own top bar instead. */
 @media (max-width: 1023.98px) {
-  [data-theme="express"] dialog.compose-dialog-content {
+  [data-theme="express"] .compose-dialog-content[data-slot="dialog-content"] {
     padding-top: 0;
     background: var(--background);
   }
 
-  [data-theme="express"] dialog.compose-dialog-content > [data-tui-dialog-panel] > div:first-child:first-child {
+  [data-theme="express"] .compose-dialog-content[data-slot="dialog-content"] > [data-slot="dialog-panel"] > div:first-child:first-child {
     display: none !important;
   }
 }
 
 /* Window buttons: small silver caption buttons at the bar's right end. */
-[data-theme="express"] dialog[data-tui-dialog-content]:not(.bg-transparent) :is(button[data-tui-dialog-close], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]) {
+[data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) :is(button[data-slot="dialog-close"], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]) {
   position: absolute;
   top: 5px;
   right: 5px;
@@ -427,7 +427,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   gap: 2px;
 }
 
-[data-theme="express"] dialog[data-tui-dialog-content]:not(.bg-transparent) :is(button[data-tui-dialog-close], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]),
+[data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) :is(button[data-slot="dialog-close"], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]),
 [data-theme="express"] .compose-dialog-corner button {
   display: inline-flex;
   align-items: center;
@@ -444,7 +444,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   transition: none;
 }
 
-[data-theme="express"] dialog[data-tui-dialog-content]:not(.bg-transparent) :is(button[data-tui-dialog-close], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]) svg,
+[data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) :is(button[data-slot="dialog-close"], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]) svg,
 [data-theme="express"] .compose-dialog-corner button svg {
   width: 16px;
   height: 16px;
@@ -460,18 +460,18 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   line-height: 1;
 }
 
-[data-theme="express"] dialog[data-tui-dialog-content]:not(.bg-transparent) :is(button[data-tui-dialog-close], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]):hover,
+[data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) :is(button[data-slot="dialog-close"], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]):hover,
 [data-theme="express"] .compose-dialog-corner button:hover {
   background: var(--xp-face);
   color: var(--foreground);
 }
 
-[data-theme="express"] dialog[data-tui-dialog-content]:not(.bg-transparent) :is(button[data-tui-dialog-close], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]):active,
+[data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) :is(button[data-slot="dialog-close"], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]):active,
 [data-theme="express"] .compose-dialog-corner button:active {
   box-shadow: var(--xp-bevel-pressed);
 }
 
-[data-theme="express"] dialog[data-tui-dialog-content]:not(.bg-transparent) :is(button[data-tui-dialog-close], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]):focus-visible,
+[data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) :is(button[data-slot="dialog-close"], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]):focus-visible,
 [data-theme="express"] .compose-dialog-corner button:focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   --tw-ring-offset-shadow: 0 0 #0000;
@@ -479,12 +479,13 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   outline-offset: -3px;
 }
 
-[data-theme="express"] [data-tui-popover-content] {
+[data-theme="express"] :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) {
   background-color: var(--popover);
 }
 
 /* Tooltips are the classic pale yellow info tips: thin black frame, no arrow. */
-[data-theme="express"] [data-tui-popover-content]:is(.bg-foreground, .sidebar-account-error-tooltip) {
+[data-theme="express"] [data-slot="tooltip-content"],
+[data-theme="express"] .mail-card-layout-tooltip {
   padding: 2px 6px;
   border: 1px solid var(--xp-frame);
   border-radius: 0;
@@ -495,7 +496,8 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 /* Windows popups had no pointer arrows. */
-[data-theme="express"] [data-tui-popover-content] [data-tui-popover-arrow] {
+[data-theme="express"] [data-slot="popover-content"] > [data-popover-arrow],
+[data-theme="express"] :is([data-slot="tooltip-content"], .mail-card-layout-tooltip) > [data-tooltip-arrow] {
   display: none !important;
 }
 
@@ -586,6 +588,32 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   outline-offset: 0;
 }
 
+/* The chosen day in a date picker's calendar is drawn like a default
+   button, as the old picker's day was: v2 gives it bg-primary only through
+   a data-selected-single variant, which the button.bg-primary rules above
+   don't match. */
+[data-theme="express"] [data-slot="calendar"] button[data-selected-single="true"] {
+  background: var(--xp-face);
+  color: var(--foreground);
+  border: none;
+  border-radius: 0;
+  box-shadow: var(--xp-bevel-out);
+  transition: none;
+  font-weight: 700;
+  outline: 1px solid var(--xp-dark);
+  outline-offset: 0;
+}
+
+[data-theme="express"] [data-slot="calendar"] button[data-selected-single="true"]:hover {
+  background: color-mix(in srgb, var(--xp-face) 92%, var(--xp-light));
+  color: var(--foreground);
+}
+
+[data-theme="express"] [data-slot="calendar"] button[data-selected-single="true"]:active {
+  box-shadow: var(--xp-bevel-pressed);
+  transform: translate(1px, 1px);
+}
+
 [data-theme="express"] .btn-skeuo:disabled:hover {
   box-shadow: var(--xp-bevel-out);
 }
@@ -602,8 +630,10 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 /* Radio buttons are the classic sunken circle: a white well inside two
    rings that are dark on the top left and light on the bottom right, with a
    dark dot when chosen. A round border splits its colors diagonally, which
-   draws each ring's two halves. */
-[data-theme="express"] input[type="radio"] {
+   draws each ring's two halves. Each rule covers a native radio and the one
+   the radio component draws, whose hidden input is left alone. */
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]),
+[data-theme="express"] span[data-slot="radio-group-item"] {
   width: 12px;
   height: 12px;
   border: 1px solid;
@@ -613,7 +643,8 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: none;
 }
 
-[data-theme="express"] input[type="radio"]::after {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"])::after,
+[data-theme="express"] span[data-slot="radio-group-item"]::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -622,31 +653,37 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   border-radius: 50%;
 }
 
-[data-theme="express"] input[type="radio"]:checked {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]):checked,
+[data-theme="express"] span[data-slot="radio-group-item"][data-checked] {
   background: var(--card);
   border-color: var(--xp-mid) var(--xp-light) var(--xp-light) var(--xp-mid);
 }
 
-[data-theme="express"] input[type="radio"]::before {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"])::before,
+[data-theme="express"] span[data-slot="radio-group-item"]::before {
   z-index: 1;
   width: 4px;
   height: 4px;
   background: transparent;
 }
 
-[data-theme="express"] input[type="radio"]:checked::before {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]):checked::before,
+[data-theme="express"] span[data-slot="radio-group-item"][data-checked]::before {
   background: var(--foreground);
 }
 
-[data-theme="express"] input[type="radio"]:disabled {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]):disabled,
+[data-theme="express"] span[data-slot="radio-group-item"][data-disabled] {
   background: var(--xp-face);
 }
 
-[data-theme="express"] input[type="radio"]:disabled:checked::before {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]):disabled:checked::before,
+[data-theme="express"] span[data-slot="radio-group-item"][data-disabled][data-checked]::before {
   background: var(--xp-mid);
 }
 
-[data-theme="express"] input[type="radio"]:focus-visible {
+[data-theme="express"] input[type="radio"]:not([aria-hidden="true"]):focus-visible,
+[data-theme="express"] span[data-slot="radio-group-item"]:focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   --tw-ring-offset-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
@@ -657,8 +694,11 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
    that are dark on the top left and light on the bottom right, and a bold
    check in the text colour. A partly checked box greys its check on a
    silver well. The component's own tick and dash icons step aside. Hidden
-   inputs, such as the one behind a switch, are left alone. */
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]) {
+   inputs, such as the one behind a switch or a drawn check box, are left
+   alone. Each rule covers a native check box and the drawn one, the drawn
+   one's selector as specific as the native one's, so the same rules win. */
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]),
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only) {
   appearance: none;
   position: relative;
   flex-shrink: 0;
@@ -674,12 +714,14 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: inset 1px 1px 0 var(--xp-dark), inset -1px -1px 0 var(--xp-face);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):is(:checked, :indeterminate) {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):is(:checked, :indeterminate),
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):is([data-checked], [data-indeterminate]) {
   border-color: var(--xp-mid) var(--xp-light) var(--xp-light) var(--xp-mid);
   background: var(--card);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"])::after {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"])::after,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)::after {
   content: "";
   position: absolute;
   top: 1px;
@@ -692,34 +734,41 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   visibility: hidden;
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):is(:checked, :indeterminate)::after {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):is(:checked, :indeterminate)::after,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):is([data-checked], [data-indeterminate])::after {
   visibility: visible;
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):indeterminate {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):indeterminate,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-indeterminate] {
   background: var(--xp-face);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):indeterminate::after {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):indeterminate::after,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-indeterminate]::after {
   background: color-mix(in srgb, var(--foreground) 50%, transparent);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):disabled {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):disabled,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-disabled] {
   background: var(--xp-face);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):disabled::after {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):disabled::after,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-disabled]::after {
   background: var(--xp-mid);
 }
 
-[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"]):focus-visible {
+[data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):focus-visible,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   --tw-ring-offset-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
   outline-offset: 1px;
 }
 
-[data-theme="express"] input[type="checkbox"].peer:not(.hidden, .sr-only) ~ div.pointer-events-none {
+[data-theme="express"] input[type="checkbox"].peer:not(.hidden, .sr-only) ~ div.pointer-events-none,
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only) > [data-slot="checkbox-indicator"] {
   display: none;
 }
 
@@ -800,12 +849,12 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: none;
 }
 
-[data-theme="express"] label:has(input[role="switch"]) > div,
-[data-theme="express"] label:has(input[role="switch"]) > div::after {
+[data-theme="express"] [data-slot="switch"],
+[data-theme="express"] [data-slot="switch-thumb"] {
   border-radius: 0;
 }
 
-[data-theme="express"] label:has(input[role="switch"]) > div::after {
+[data-theme="express"] [data-slot="switch-thumb"] {
   box-shadow: var(--xp-bevel-out);
 }
 
@@ -823,41 +872,6 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   outline: none;
   box-shadow: var(--xp-bevel-in);
   transform: none;
-}
-
-[data-theme="express"] .select-trigger [data-tui-selectbox-chevron] {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  bottom: 2px;
-  width: 1.125rem;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--xp-face);
-  box-shadow: var(--xp-bevel-out);
-}
-
-[data-theme="express"] .select-trigger [data-tui-selectbox-chevron] svg {
-  display: none;
-}
-
-[data-theme="express"] .select-trigger [data-tui-selectbox-chevron]::after {
-  content: "";
-  border-top: 4px solid var(--foreground);
-  border-left: 4px solid transparent;
-  border-right: 4px solid transparent;
-}
-
-[data-theme="express"] [data-tui-popover-trigger][data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) .select-trigger [data-tui-selectbox-chevron],
-[data-theme="express"] .select-trigger:active [data-tui-selectbox-chevron] {
-  box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-mid);
-}
-
-[data-theme="express"] [data-tui-popover-trigger][data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) .select-trigger [data-tui-selectbox-chevron]::after,
-[data-theme="express"] .select-trigger:active [data-tui-selectbox-chevron]::after {
-  translate: 1px 1px;
 }
 
 /* Menu buttons dressed as a select (like Autosave conditions) carry a bare
@@ -889,18 +903,72 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   pointer-events: none;
 }
 
-[data-theme="express"] [data-tui-popover-trigger][data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) button.select-trigger:has(> svg[data-lucide="chevron-down"]) > svg[data-lucide="chevron-down"],
+[data-theme="express"] button.select-trigger[data-popup-open]:has(> svg[data-lucide="chevron-down"]) > svg[data-lucide="chevron-down"],
 [data-theme="express"] button.select-trigger:has(> svg[data-lucide="chevron-down"]):active > svg[data-lucide="chevron-down"] {
   box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-mid);
 }
 
-[data-theme="express"] [data-tui-popover-trigger][data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) button.select-trigger:has(> svg[data-lucide="chevron-down"])::after,
+[data-theme="express"] button.select-trigger[data-popup-open]:has(> svg[data-lucide="chevron-down"])::after,
 [data-theme="express"] button.select-trigger:has(> svg[data-lucide="chevron-down"]):active::after {
   translate: 1px 1px;
 }
 
 [data-theme="express"] button.select-trigger:has(> svg[data-lucide="chevron-down"]):disabled::after {
   border-top-color: var(--xp-mid);
+}
+
+/* A multiple choice is a chips field: the same sunken field and arrow
+   button, with the filter as plain text among the chips. */
+[data-theme="express"] [data-slot="combobox-chips"] {
+  position: relative;
+  padding-right: 1.5rem;
+  background: var(--card);
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: var(--xp-bevel-in);
+}
+
+[data-theme="express"] [data-slot="combobox-chips"] > [data-slot="combobox-chip-input"],
+[data-theme="express"] [data-slot="combobox-chips"] > [data-slot="combobox-chip-input"]:focus-visible {
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+
+[data-theme="express"] [data-slot="combobox-chips"] > svg[data-lucide="chevron-down"] {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  bottom: 2px;
+  width: 1.125rem;
+  height: calc(100% - 4px);
+  margin: 0;
+  background: var(--xp-face);
+  box-shadow: var(--xp-bevel-out);
+}
+
+[data-theme="express"] [data-slot="combobox-chips"] > svg[data-lucide="chevron-down"] > * {
+  visibility: hidden;
+}
+
+[data-theme="express"] [data-slot="combobox-chips"]:has(> svg[data-lucide="chevron-down"])::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: calc(2px + 0.5625rem - 4px);
+  margin-top: -2px;
+  border-top: 4px solid var(--foreground);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  pointer-events: none;
+}
+
+[data-theme="express"] [data-slot="combobox-chips"]:has(> [aria-expanded="true"]) > svg[data-lucide="chevron-down"] {
+  box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-mid);
+}
+
+[data-theme="express"] [data-slot="combobox-chips"]:has(> [aria-expanded="true"])::after {
+  translate: 1px 1px;
 }
 
 /* Focused, the chosen value is highlighted like selected text. */
@@ -912,11 +980,18 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 /* Open: a white list in a plain black frame. */
-[data-theme="express"] [data-tui-popover-content].select-content {
+[data-theme="express"] [data-slot="select-content"].select-content,
+[data-theme="express"] [data-slot="combobox-content"].select-content {
   padding: 0;
   border: 1px solid var(--xp-frame);
   background: var(--card);
   box-shadow: none;
+}
+
+/* On phones a list opens in the phone sheet, which is then the white list. */
+[data-theme="express"] [data-slot="drawer-popup"]:has([data-phone-sheet-body] > :is([data-slot="select-content"], [data-slot="combobox-content"])) {
+  --drawer-bleed-background: var(--card);
+  background: var(--card);
 }
 
 [data-theme="express"] .select-content > .sticky {
@@ -926,7 +1001,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 /* The highlight follows the mouse; the chosen item only keeps it while the
    pointer is elsewhere. */
 [data-theme="express"] .select-item,
-[data-theme="express"] [data-tui-dropdown-item] {
+[data-theme="express"] [data-slot="dropdown-menu-item"] {
   border-radius: 0;
   font-weight: 400;
   transition: none;
@@ -934,14 +1009,15 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 
 [data-theme="express"] .select-item:hover,
 [data-theme="express"] .select-item:focus-visible,
-[data-theme="express"] .select-item[data-tui-selectbox-selected="true"],
-[data-theme="express"] [data-tui-dropdown-item]:hover,
-[data-theme="express"] [data-tui-dropdown-item]:focus-visible {
+[data-theme="express"] .select-item[data-highlighted],
+[data-theme="express"] .select-item[data-selected],
+[data-theme="express"] [data-slot="dropdown-menu-item"]:hover,
+[data-theme="express"] [data-slot="dropdown-menu-item"]:focus-visible {
   background: var(--xp-select);
   color: var(--xp-select-foreground);
 }
 
-[data-theme="express"] .select-content:hover .select-item[data-tui-selectbox-selected="true"]:not(:hover) {
+[data-theme="express"] .select-content:hover .select-item[data-selected]:not(:hover, [data-highlighted]) {
   background: transparent;
   color: var(--popover-foreground);
 }
@@ -952,7 +1028,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 
 /* Menus: a silver raised panel; the item under the pointer turns navy with
    white text, and groups are split by an etched line. */
-[data-theme="express"] [data-tui-popover-content]:is(:has([data-tui-dropdown-item]), :has([data-mail-account-sync-button]), :has([data-contact-account-sync-button]), :has([data-calendar-account-sync-button])) {
+[data-theme="express"] :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]):is(:has([data-slot="dropdown-menu-item"]), :has([data-mail-account-sync-button]), :has([data-contact-account-sync-button]), :has([data-calendar-account-sync-button])) {
   padding: 3px;
   border: none;
   border-radius: 0;
@@ -961,14 +1037,13 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: var(--xp-bevel-out), 2px 2px 0 rgba(0,0,0,0.25);
 }
 
-[data-theme="express"] [data-tui-popover-content]:has([data-tui-dropdown-item]) [data-tui-popover-arrow],
-[data-theme="express"] [data-tui-popover-content]:has([data-mail-account-sync-button]) [data-tui-popover-arrow],
-[data-theme="express"] [data-tui-popover-content]:has([data-contact-account-sync-button]) [data-tui-popover-arrow],
-[data-theme="express"] [data-tui-popover-content]:has([data-calendar-account-sync-button]) [data-tui-popover-arrow] {
-  display: none;
+/* On phones a menu opens in the phone sheet, which is then the panel. */
+[data-theme="express"] [data-slot="drawer-popup"]:has([data-phone-sheet-body] > * :is([data-slot="dropdown-menu-item"], [data-mail-account-sync-button], [data-contact-account-sync-button], [data-calendar-account-sync-button])) {
+  --drawer-bleed-background: var(--xp-face);
+  background: var(--xp-face);
 }
 
-[data-theme="express"] [data-tui-dropdown-item],
+[data-theme="express"] [data-slot="dropdown-menu-item"],
 [data-theme="express"] :is([data-mail-account-sync-button], [data-contact-account-sync-button], [data-calendar-account-sync-button]) {
   border: none;
   border-radius: 0;
@@ -984,11 +1059,11 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 /* Inside a highlighted item, dimmed and coloured text turns white too. */
-[data-theme="express"] :is([data-tui-dropdown-item], [data-mail-account-sync-button], [data-contact-account-sync-button], [data-calendar-account-sync-button]):is(:hover, :focus-visible) * {
+[data-theme="express"] :is([data-slot="dropdown-menu-item"], [data-mail-account-sync-button], [data-contact-account-sync-button], [data-calendar-account-sync-button]):is(:hover, :focus-visible) * {
   color: inherit;
 }
 
-[data-theme="express"] [data-tui-popover-content] [role="separator"] {
+[data-theme="express"] :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) [role="separator"] {
   height: 0;
   margin: 3px 1px;
   border-top: 1px solid var(--xp-mid);
@@ -999,7 +1074,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 /* === FILTERS WINDOW === */
 
 /* A silver window like the dialogs. */
-[data-theme="express"] [data-tui-popover-content].mail-filters-sheet {
+[data-theme="express"] [data-slot="popover-content"].mail-filters-sheet {
   background: var(--background);
 }
 
@@ -1709,18 +1784,18 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   margin-inline: 4px;
 }
 
-[data-theme="express"] [data-calendar-week-zoom-slider] [data-track] {
+[data-theme="express"] [data-calendar-week-zoom-slider] [data-slot="slider-track"] {
   height: 4px;
   border-radius: 0;
   background: var(--card);
   box-shadow: var(--xp-bevel-in);
 }
 
-[data-theme="express"] [data-calendar-week-zoom-slider] [data-fill] {
+[data-theme="express"] [data-calendar-week-zoom-slider] [data-slot="slider-range"] {
   display: none;
 }
 
-[data-theme="express"] [data-calendar-week-zoom-slider] [data-thumb] {
+[data-theme="express"] [data-calendar-week-zoom-slider] [data-slot="slider-thumb"] {
   width: 11px;
   height: 20px;
   border-radius: 0;
@@ -1729,12 +1804,12 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 /* While Fit is on, the thumb goes flat, like a disabled control. */
-[data-theme="express"] [data-calendar-week-zoom-slider][data-calendar-week-zoom-fit] [data-thumb] {
+[data-theme="express"] [data-calendar-week-zoom-slider][data-calendar-week-zoom-fit] [data-slot="slider-thumb"] {
   background: var(--xp-face);
   box-shadow: inset 0 0 0 1px var(--xp-mid);
 }
 
-[data-theme="express"] [data-calendar-week-zoom-slider] [data-thumb]:focus-visible {
+[data-theme="express"] [data-calendar-week-zoom-slider] [data-slot="slider-thumb"]:has(:focus-visible) {
   --tw-ring-shadow: 0 0 #0000;
   --tw-ring-offset-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
@@ -1916,8 +1991,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 [data-theme="express"] :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"]):active,
 [data-theme="express"] :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"])[data-syncing="true"],
 [data-theme="express"] :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"])[aria-busy="true"],
-[data-theme="express"] [data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) > :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"]),
-[data-theme="express"] :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"])[data-tui-popover-open="true"] {
+[data-theme="express"] :is([data-mail-sidebar-sync-button], [data-contact-sidebar-sync-button], [data-calendar-sync-button]:not([data-calendar-account-sync-button]), button[aria-label="No calendars selected"], button[aria-label="Choose account to sync"])[data-popup-open][aria-expanded="true"] {
   background: color-mix(in srgb, var(--xp-face), var(--xp-light));
   color: var(--sidebar-foreground);
   box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-light);
@@ -1952,7 +2026,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 }
 
 [data-theme="express"] :is([data-mail-filter-button], [data-mail-scope-trigger], [data-mail-search-help]):active,
-[data-theme="express"] [data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) > :is([data-mail-filter-button], [data-mail-scope-trigger], [data-mail-search-help]) {
+[data-theme="express"] :is([data-mail-filter-button], [data-mail-scope-trigger], [data-mail-search-help])[data-popup-open] {
   box-shadow: var(--xp-bevel-pressed);
 }
 
@@ -2204,11 +2278,14 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   border-radius: 0;
   background: var(--background);
   color: var(--foreground);
-  padding: 0.75rem 0.875rem;
   box-shadow: var(--xp-bevel-out), 2px 2px 0 rgba(0,0,0,0.25);
 }
 
-[data-theme="express"] .gofer-toast-card:has(.gofer-toast-progress-wrap) {
+[data-theme="express"] .gofer-toast-card .gofer-toast-content {
+  padding: 0.75rem 0.875rem;
+}
+
+[data-theme="express"] .gofer-toast-card .gofer-toast-content:has(> .gofer-toast-progress-wrap) {
   padding-bottom: 1.375rem;
 }
 
@@ -2441,11 +2518,11 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 
 /* The message's Dark/Light/Original switch works the same way. The tabs
    script sets each tab's background and shadow inline, so these override it. */
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-indicator] {
+[data-theme="express"] [data-email-body-style-toggle] [data-tabs-indicator] {
   display: none !important;
 }
 
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-list] {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-list"] {
   gap: 2px;
   padding: 0;
   border-radius: 0;
@@ -2453,7 +2530,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   box-shadow: none;
 }
 
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger] {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"] {
   border: none;
   border-radius: 0;
   background: transparent !important;
@@ -2463,22 +2540,22 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   transition: none;
 }
 
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger]:hover {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"]:hover {
   box-shadow: inset -1px -1px 0 var(--xp-mid), inset 1px 1px 0 var(--xp-light) !important;
 }
 
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger][data-tui-tabs-state="active"],
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger]:active {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"][data-active],
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"]:active {
   background: color-mix(in srgb, var(--xp-face), var(--xp-light)) !important;
   box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-light) !important;
 }
 
 /* The labels are bare text, so the press shifts the padding rather than the children. */
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger]:is([data-tui-tabs-state="active"], :active) {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"]:is([data-active], :active) {
   padding: 1px 5px 0 7px;
 }
 
-[data-theme="express"] [data-email-body-style-toggle] [data-tui-tabs-trigger]:focus-visible {
+[data-theme="express"] [data-email-body-style-toggle] [data-slot="tabs-trigger"]:focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
   outline-offset: -3px;
@@ -2647,7 +2724,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 }
 
 /* Toolbar buttons are flat until hovered, then raise; pressed, they sink. */
-[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *) {
+[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-slot="popover-content"] *, [data-slot="dropdown-menu-content"] *, [data-slot="dropdown-menu-sub-content"] *) {
   border-color: transparent;
   border-radius: 0;
   background: transparent;
@@ -2656,17 +2733,17 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   transition: none;
 }
 
-[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *):hover {
+[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-slot="popover-content"] *, [data-slot="dropdown-menu-content"] *, [data-slot="dropdown-menu-sub-content"] *):hover {
   background: transparent;
   box-shadow: inset -1px -1px 0 var(--xp-mid), inset 1px 1px 0 var(--xp-light);
 }
 
-[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *):active,
-[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) [data-tui-popover-trigger][data-tui-popover-open="true"]:not([data-tui-popover-type="hover"]) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *) {
+[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-slot="popover-content"] *, [data-slot="dropdown-menu-content"] *, [data-slot="dropdown-menu-sub-content"] *):active,
+[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button[data-popup-open]:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-slot="popover-content"] *, [data-slot="dropdown-menu-content"] *, [data-slot="dropdown-menu-sub-content"] *) {
   box-shadow: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-light);
 }
 
-[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-tui-popover-content] *):active > * {
+[data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:not([data-mail-list-view-toggle] *, [data-contact-list-view-toggle] *, .mail-select-all *, [data-slot="popover-content"] *, [data-slot="dropdown-menu-content"] *, [data-slot="dropdown-menu-sub-content"] *):active > * {
   translate: 1px 1px;
 }
 
@@ -2723,6 +2800,8 @@ html[data-theme="express"] #mail-list .thread-sub-item > .mail-row-check ~ a {
   transition: background-color 60ms linear, color 60ms linear, border-color 60ms linear, box-shadow 60ms linear, margin-left 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+/* Keep the focused row's white text on blue over the phone card's pale selection. */
+[data-theme="express"] #mail-list .mail-list-item[data-mail-selected] > a.mail-list-card:focus,
 [data-theme="express"] .envelope-active,
 [data-theme="express"] .mail-list-item[data-mail-selected] > a,
 [data-theme="express"] .mail-list-item > a[data-mail-selected],

@@ -29,7 +29,7 @@ type AdminFormField struct {
 }
 
 templ AdminTwoFactorConfirmDialog(d AdminTwoFactorConfirm) {
-	@dialog.Dialog(dialog.Props{ID: adminTwoFactorConfirmDialogID, Open: true}) {
+	@dialog.Dialog(dialog.Props{ID: adminTwoFactorConfirmDialogID, DefaultOpen: true}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto"}) {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -60,10 +60,8 @@ templ AdminTwoFactorConfirmDialog(d AdminTwoFactorConfirm) {
 					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "admin.two_factor.no_sessions") }</p>
 				}
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: adminTwoFactorConfirmDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(adminTwoFactorConfirmDialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit}) {
 						{ i18n.T(ctx, "admin.two_factor.confirm") }

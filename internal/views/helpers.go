@@ -436,11 +436,22 @@ func PanelSetting(settings map[string]string, section, key, fallback string) str
 	return uiSettingGet(settings, key, fallback)
 }
 
-// pickerStartOfWeek is the first column of a date picker's month: the day the
-// user's weeks start on.
-func pickerStartOfWeek(ctx context.Context) *calendar.Day {
-	day := calendar.Day(i18n.WeekStart(ctx))
-	return &day
+// pickerCalendar is a calendar for one date with the month and year menus,
+// as the mail date filters and the scheduled send show it: its field id and
+// name, its cell size class, and the years its menu offers. Pressing the
+// chosen day again keeps it chosen. Its weeks start on the user's day.
+func pickerCalendar(id, name, class string, firstYear, lastYear int) calendar.Props {
+	required := true
+	return calendar.Props{
+		ID:            id,
+		Name:          name,
+		Class:         class,
+		Mode:          calendar.ModeSingle,
+		Required:      &required,
+		CaptionLayout: calendar.CaptionLayoutDropdown,
+		StartMonth:    time.Date(firstYear, time.January, 1, 0, 0, 0, 0, time.UTC),
+		EndMonth:      time.Date(lastYear, time.December, 1, 0, 0, 0, 0, time.UTC),
+	}
 }
 
 func uiSettingsLocation(settings map[string]string) *time.Location {
@@ -915,22 +926,35 @@ func customThemeCSS(settings map[string]string) string {
 	return theme.CSS()
 }
 
-// themeLookAttributes are the page's look: data-depth="flat" for the flat
-// look and data-corners="square" for square controls. Minimal has both, a
-// Custom theme what it was built with, and Classic and Express neither.
+// themeLookAttributes are the page's visual preferences, including the
+// theme's depth and corners and the visibility of pane scrollbars.
 func themeLookAttributes(settings map[string]string) templ.Attributes {
+	attrs := templ.Attributes{}
+	if scrollbars := ScrollbarsSetting(settings); scrollbars != "show" {
+		attrs["data-scrollbars"] = scrollbars
+	}
 	switch themeStyle(settings) {
 	case "minimal":
-		return templ.Attributes{"data-depth": "flat", "data-corners": "square"}
+		attrs["data-depth"] = "flat"
+		attrs["data-corners"] = "square"
 	case themebuilder.StyleName:
 		theme, _ := themebuilder.FromSettings(settings)
-		attrs := templ.Attributes{}
 		for name, value := range theme.LookAttributes() {
 			attrs[name] = value
 		}
-		return attrs
 	}
-	return templ.Attributes{}
+	return attrs
+}
+
+// ScrollbarsSetting is how scrollbars show: "show" always, "scrolling"
+// only while an area scrolls, or "hide" never. Anything else is "show".
+func ScrollbarsSetting(settings map[string]string) string {
+	switch settings["scrollbars"] {
+	case "scrolling", "hide":
+		return settings["scrollbars"]
+	default:
+		return "show"
+	}
 }
 
 // customThemeOption is one choice in the theme builder.

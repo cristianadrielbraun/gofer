@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"log"
 	"net/http"
 	netmail "net/mail"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // GmailRequest makes one JSON request to the Gmail API with the account's
@@ -26,7 +28,12 @@ type GmailRequest func(ctx context.Context, method, endpoint string, body, out a
 // doesn't send it. A copy with the same Message-ID already there is used
 // instead, so a retry after an unclear result files no second one. base is
 // the Gmail API's address.
-func FileGmailSentCopy(ctx context.Context, base string, do GmailRequest, raw []byte, messageID string) (string, error) {
+//
+// threadID, from GmailReplyThreadID, puts a reply in the original's
+// conversation: Gmail doesn't group a stored message by its headers. If Gmail
+// refuses the thread, as when the original was deleted, the copy is filed
+// without one.
+func FileGmailSentCopy(ctx context.Context, base string, do GmailRequest, raw []byte, messageID, threadID string) (string, error) {
 	id := message.NormalizeMessageID(messageID)
 	if id == "" {
 		return "", errors.New("the message has no Message-ID to file it by")
@@ -46,11 +53,35 @@ func FileGmailSentCopy(ctx context.Context, base string, do GmailRequest, raw []
 	var inserted struct {
 		ID string `json:"id"`
 	}
-	body := map[string]any{"raw": base64.RawURLEncoding.EncodeToString(raw), "labelIds": []string{"SENT"}}
-	if err := do(ctx, http.MethodPost, base+"/users/me/messages?internalDateSource=dateHeader", body, &inserted); err != nil {
+	insert := func(threadID string) error {
+		body := map[string]any{"raw": base64.RawURLEncoding.EncodeToString(raw), "labelIds": []string{"SENT"}}
+		if threadID != "" {
+			body["threadId"] = threadID
+		}
+		return do(ctx, http.MethodPost, base+"/users/me/messages?internalDateSource=dateHeader", body, &inserted)
+	}
+	err := insert(threadID)
+	if status, ok := gmailErrorStatus(err); ok && threadID != "" && GmailRefusedThread(status) {
+		log.Printf("gmail sent copy: Gmail refused the reply's thread (HTTP %d), filing it without one", status)
+		err = insert("")
+	}
+	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(inserted.ID), nil
+}
+
+// gmailErrorStatus is the HTTP status of a Gmail API error, from this
+// package's requests or from any error that reports its status.
+func gmailErrorStatus(err error) (int, bool) {
+	if status, ok := providerAPIStatus(err); ok {
+		return status, true
+	}
+	var withStatus interface{ HTTPStatus() int }
+	if errors.As(err, &withStatus) {
+		return withStatus.HTTPStatus(), true
+	}
+	return 0, false
 }
 
 // gmailRequest is a GmailRequest with the given access token, against this
@@ -129,12 +160,19 @@ func (p *UserProviderMail) FileGmailSentCopy(ctx context.Context, raw []byte, me
 	if err != nil {
 		return "", err
 	}
+	threadID := ""
+	if err := p.scope.call(ctx, func(db *storage.DB) error {
+		threadID = GmailReplyThreadID(ctx, db, p.scope.id, raw)
+		return nil
+	}); err != nil {
+		log.Printf("gmail reply thread account=%s: %v", p.scope.id, err)
+	}
 	o := NewSyncOrchestrator(nil, nil, nil, p.scope.tokens)
 	o.imapScope = p.scope
 	var id string
 	err = o.outlookRequest(ctx, token, func(access string) error {
 		var err error
-		id, err = FileGmailSentCopy(ctx, gmailAPIBaseURL, gmailRequest(access), raw, messageID)
+		id, err = FileGmailSentCopy(ctx, gmailAPIBaseURL, gmailRequest(access), raw, messageID, threadID)
 		return err
 	})
 	return id, err

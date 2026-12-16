@@ -44,7 +44,7 @@ func TestServiceAccountPagesManageAnAccountAndItsTokens(t *testing.T) {
 
 	taken := create("HR-sync", authz.RoleHelpDesk)
 	if body := taken.Body.String(); taken.Code != http.StatusBadRequest || !strings.Contains(body, "Someone or something already uses this name.") ||
-		!strings.Contains(body, `value="HR-sync"`) || !strings.Contains(body, `data-tui-dialog-open="true"`) {
+		!strings.Contains(body, `value="HR-sync"`) || !strings.Contains(body, `data-templ-default-open`) {
 		t.Fatalf("name taken = %d %q", taken.Code, body)
 	}
 	if invalid := create("no spaces", authz.RoleHelpDesk); invalid.Code != http.StatusBadRequest || !strings.Contains(invalid.Body.String(), "Use 3–32 letters") {
@@ -56,7 +56,7 @@ func TestServiceAccountPagesManageAnAccountAndItsTokens(t *testing.T) {
 
 	page := getSecuritySettingsPath(t, stack, views.AdminServiceAccountPath(accountID), sessionCookie)
 	body = page.Body.String()
-	if page.Code != http.StatusOK || !strings.Contains(body, "hr-sync") || !strings.Contains(body, "No tokens yet.") || strings.Contains(body, `data-tui-dialog-open="true"`) ||
+	if page.Code != http.StatusOK || !strings.Contains(body, "hr-sync") || !strings.Contains(body, "No tokens yet.") || strings.Contains(body, `data-templ-default-open`) ||
 		strings.Contains(body, "data-admin-dialog-return") {
 		t.Fatalf("account page = %d %q", page.Code, body)
 	}
@@ -65,7 +65,7 @@ func TestServiceAccountPagesManageAnAccountAndItsTokens(t *testing.T) {
 	tokenAction := views.AdminServiceAccountPath(accountID, views.AdminServiceAccountDialogToken)
 	dialog := getSecuritySettingsPath(t, stack, tokenAction, sessionCookie)
 	body = dialog.Body.String()
-	if dialog.Code != http.StatusOK || !strings.Contains(body, "New token for hr-sync") || !strings.Contains(body, `value="90" checked`) ||
+	if dialog.Code != http.StatusOK || !strings.Contains(body, "New token for hr-sync") || !regexp.MustCompile(`<input[^>]* checked [^>]*name="lifetime" value="90"`).MatchString(body) ||
 		!strings.Contains(body, `data-admin-dialog-return="`+views.AdminServiceAccountPath(accountID)+`"`) {
 		t.Fatalf("New token dialog = %d %q", dialog.Code, body)
 	}
@@ -74,7 +74,7 @@ func TestServiceAccountPagesManageAnAccountAndItsTokens(t *testing.T) {
 		t.Fatalf("token with an unknown lifetime = %d", odd.Code)
 	}
 	if unnamed := postSecuritySettings(t, stack, tokenAction, url.Values{"name": {" "}, "lifetime": {"30"}, auth.CSRFFormFieldName: {tokenCSRF}}, sessionCookie); unnamed.Code != http.StatusBadRequest ||
-		!strings.Contains(unnamed.Body.String(), "Give the token a name.") || !strings.Contains(unnamed.Body.String(), `value="30" checked`) {
+		!strings.Contains(unnamed.Body.String(), "Give the token a name.") || !regexp.MustCompile(`<input[^>]* checked [^>]*name="lifetime" value="30"`).MatchString(unnamed.Body.String()) {
 		t.Fatalf("token without a name = %d %q", unnamed.Code, unnamed.Body.String())
 	}
 	// Making a token redirects, so a reload of what follows can't make
@@ -158,7 +158,7 @@ func TestServiceAccountPagesManageAnAccountAndItsTokens(t *testing.T) {
 	revokeAction := views.AdminServiceAccountPath(accountID, views.AdminServiceAccountDialogRevoke, tokenID[1])
 	confirm := getSecuritySettingsPath(t, stack, revokeAction, sessionCookie)
 	body = confirm.Body.String()
-	if confirm.Code != http.StatusOK || !strings.Contains(body, "Revoke Nightly HR sync?") || !strings.Contains(body, `data-tui-dialog-open="true"`) {
+	if confirm.Code != http.StatusOK || !strings.Contains(body, "Revoke Nightly HR sync?") || !strings.Contains(body, `data-templ-default-open`) {
 		t.Fatalf("revoke confirmation = %d %q", confirm.Code, body)
 	}
 	revoked := postSecuritySettings(t, stack, revokeAction, url.Values{auth.CSRFFormFieldName: {csrfProofFromForm(t, body, revokeAction)}}, sessionCookie)
@@ -169,19 +169,19 @@ func TestServiceAccountPagesManageAnAccountAndItsTokens(t *testing.T) {
 		t.Fatalf("revoked token = %v", err)
 	}
 	// A revoked token has no Revoke dialog: its address shows the page.
-	if again := getSecuritySettingsPath(t, stack, revokeAction, sessionCookie); again.Code != http.StatusOK || strings.Contains(again.Body.String(), `data-tui-dialog-open="true"`) ||
+	if again := getSecuritySettingsPath(t, stack, revokeAction, sessionCookie); again.Code != http.StatusOK || strings.Contains(again.Body.String(), `data-templ-default-open`) ||
 		!strings.Contains(again.Body.String(), "Revoked") {
 		t.Fatalf("revoke dialog of a revoked token = %d %q", again.Code, again.Body.String())
 	}
 
 	roleAction := views.AdminServiceAccountPath(accountID, views.AdminServiceAccountDialogRole)
 	body = getSecuritySettingsPath(t, stack, roleAction, sessionCookie).Body.String()
-	if strings.Contains(body, `value="super_admin"`) || !strings.Contains(body, `value="help_desk" checked`) {
+	if strings.Contains(body, `value="super_admin"`) || !regexp.MustCompile(`<input[^>]* checked [^>]*name="admin_role" value="help_desk"`).MatchString(body) {
 		t.Fatalf("Change role dialog = %q", body)
 	}
 	roleCSRF := csrfProofFromForm(t, body, roleAction)
 	if refused := postSecuritySettings(t, stack, roleAction, url.Values{"admin_role": {"super_admin"}, auth.CSRFFormFieldName: {roleCSRF}}, sessionCookie); refused.Code != http.StatusBadRequest ||
-		!strings.Contains(refused.Body.String(), `data-tui-dialog-open="true"`) {
+		!strings.Contains(refused.Body.String(), `data-templ-default-open`) {
 		t.Fatalf("make it Super admin = %d %q", refused.Code, refused.Body.String())
 	}
 	if changed := postSecuritySettings(t, stack, roleAction, url.Values{"admin_role": {"auditor"}, auth.CSRFFormFieldName: {roleCSRF}}, sessionCookie); changed.Code != http.StatusSeeOther {

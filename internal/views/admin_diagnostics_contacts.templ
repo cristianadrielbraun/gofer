@@ -203,16 +203,16 @@ templ adminContactsBackfillState(backfill models.ContactBackfillState) {
 }
 
 templ adminContactsDetail(status models.ContactAdminStatus) {
-	@tabs.Tabs(tabs.Props{ID: "contact-admin-tabs", Attributes: adminDiagnosticsRootAttributes(status.Scope, "data-contact-admin", "")}) {
+	@tabs.Tabs(tabs.Props{DefaultValue: "overview", ID: "contact-admin-tabs", Attributes: adminDiagnosticsRootAttributes(status.Scope, "data-contact-admin", "")}) {
 		@tabs.List(tabs.ListProps{Class: adminTabsListClass}) {
-			@tabs.Trigger(tabs.TriggerProps{Value: "overview", IsActive: true, Class: adminTabsTriggerClass}) {
+			@tabs.Trigger(tabs.TriggerProps{Value: "overview", Class: adminTabsTriggerClass}) {
 				{ i18n.T(ctx, "admin.tab.overview") }
 			}
 			@tabs.Trigger(tabs.TriggerProps{Value: "events", Class: adminTabsTriggerClass}) {
 				{ i18n.T(ctx, "admin.tab.events") }
 			}
 		}
-		@tabs.Content(tabs.ContentProps{Value: "overview", IsActive: true}) {
+		@tabs.Content(tabs.ContentProps{Value: "overview"}) {
 			@adminContactsBackfill(status.Backfill)
 			<div class="grid gap-x-6 lg:grid-cols-2">
 				@adminSection(adminSectionProps{ID: "admin-contacts-registry", Title: i18n.T(ctx, "admin.contacts.registry")}) {

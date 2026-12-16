@@ -1,11 +1,6 @@
-// templui component button - version: v1.10.0 installed by templui v1.10.0
-// 📚 Documentation: https://templui.io/docs/components/button
 package button
 
-import (
-	"github.com/cristianadrielbraun/gofer/utils"
-	"strings"
-)
+import "github.com/cristianadrielbraun/gofer/utils"
 
 type Variant string
 type Size string
@@ -28,9 +23,13 @@ const (
 
 const (
 	SizeDefault Size = "default"
+	SizeXs      Size = "xs"
 	SizeSm      Size = "sm"
 	SizeLg      Size = "lg"
 	SizeIcon    Size = "icon"
+	SizeIconXs  Size = "icon-xs"
+	SizeIconSm  Size = "icon-sm"
+	SizeIconLg  Size = "icon-lg"
 )
 
 type Props struct {
@@ -39,7 +38,6 @@ type Props struct {
 	Attributes templ.Attributes
 	Variant    Variant
 	Size       Size
-	FullWidth  bool
 	Href       string
 	Target     string
 	Disabled   bool
@@ -47,6 +45,23 @@ type Props struct {
 	Form       string
 }
 
+// 1:1 base/ui/button.tsx: structure lives here, the look comes from the
+// active style-*.css via the classes.
+//
+// Gofer: the classes are templUI's, which Gofer's styles were built on, so
+// buttons look as they did. v2's base-vega classes have less padding, a pale
+// destructive button, no pointer cursor and a press offset. The xs and
+// icon-xs/sm/lg sizes, which templUI didn't have, keep v2's classes.
+const baseClasses = "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive cursor-pointer"
+
+// Button renders a <button>, or with Href a link styled as one. v2 follows
+// Base UI's Button with nativeButton false there (shadcn renders the link
+// through it), where useButton makes the element a button.
+//
+// Gofer: without React's key handling, Space doesn't press such a "button",
+// so a link keeps the link role screen readers expect. The comments live up
+// here because templ v0.3.1100 writes spaces for a comment inside the
+// template, which would show before a link button that sits in text.
 templ Button(props ...Props) {
 	{{ var p Props }}
 	if len(props) > 0 {
@@ -55,62 +70,63 @@ templ Button(props ...Props) {
 	if p.Type == "" {
 		{{ p.Type = TypeButton }}
 	}
+	if p.Variant == "" {
+		{{ p.Variant = VariantDefault }}
+	}
+	if p.Size == "" {
+		{{ p.Size = SizeDefault }}
+	}
 	if p.Href != "" && !p.Disabled {
 		<a
-			if p.ID != "" {
+			if _, ok := p.Attributes["id"]; !ok && p.ID != "" {
 				id={ p.ID }
 			}
 			href={ templ.SafeURL(p.Href) }
 			if p.Target != "" {
 				target={ p.Target }
 			}
-			class={
-				utils.TwMerge(
-					"inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all",
-					"disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0",
-					"outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]",
-					"aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
-					"cursor-pointer",
-					p.variantClasses(),
-					p.sizeClasses(),
-					p.modifierClasses(),
-					p.Class,
-				),
+			if _, ok := p.Attributes["data-slot"]; !ok {
+				data-slot="button"
 			}
+			if _, ok := p.Attributes["tabindex"]; !ok {
+				tabindex="0"
+			}
+			class={ utils.CN(baseClasses, p.variantClasses(), p.sizeClasses(), p.Class) }
 			{ p.Attributes... }
 		>
 			{ children... }
 		</a>
 	} else {
 		<button
-			if p.ID != "" {
+			if _, ok := p.Attributes["id"]; !ok && p.ID != "" {
 				id={ p.ID }
 			}
-			class={
-				utils.TwMerge(
-					"inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all",
-					"disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0",
-					"outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]",
-					"aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
-					"cursor-pointer",
-					p.variantClasses(),
-					p.sizeClasses(),
-					p.modifierClasses(),
-					p.Class,
-				),
+			if _, ok := p.Attributes["data-slot"]; !ok {
+				data-slot="button"
 			}
-			if p.Type != "" {
+			if _, ok := p.Attributes["tabindex"]; !ok {
+				tabindex="0"
+			}
+			class={ utils.CN(baseClasses, p.variantClasses(), p.sizeClasses(), p.Class) }
+			if _, ok := p.Attributes["type"]; !ok && p.Type != "" {
 				type={ string(p.Type) }
 			}
 			if p.Form != "" {
 				form={ p.Form }
 			}
 			disabled?={ p.Disabled }
+			data-disabled?={ p.Disabled }
 			{ p.Attributes... }
 		>
 			{ children... }
 		</button>
 	}
+}
+
+// Variants is shadcn's buttonVariants: the classes of a button with these
+// props, for an element that is no Button.
+func Variants(p Props) string {
+	return utils.CN(baseClasses, p.variantClasses(), p.sizeClasses(), p.Class)
 }
 
 func (b Props) variantClasses() string {
@@ -132,21 +148,21 @@ func (b Props) variantClasses() string {
 
 func (b Props) sizeClasses() string {
 	switch b.Size {
+	case SizeXs:
+		return "h-6 gap-1 rounded-[min(var(--radius-md),8px)] px-2 text-xs in-data-[slot=button-group]:rounded-md has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3"
 	case SizeSm:
 		return "h-8 rounded-md gap-1.5 px-3 has-[>svg]:px-2.5"
 	case SizeLg:
 		return "h-10 rounded-md px-6 has-[>svg]:px-4"
 	case SizeIcon:
 		return "size-9"
-	default: // SizeDefault
+	case SizeIconXs:
+		return "size-6 rounded-[min(var(--radius-md),8px)] in-data-[slot=button-group]:rounded-md [&_svg:not([class*='size-'])]:size-3"
+	case SizeIconSm:
+		return "size-8 rounded-[min(var(--radius-md),10px)] in-data-[slot=button-group]:rounded-md"
+	case SizeIconLg:
+		return "size-10"
+	default:
 		return "h-9 px-4 py-2 has-[>svg]:px-3"
 	}
-}
-
-func (b Props) modifierClasses() string {
-	classes := []string{}
-	if b.FullWidth {
-		classes = append(classes, "w-full")
-	}
-	return strings.Join(classes, " ")
 }

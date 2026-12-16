@@ -9,7 +9,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/radio"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -162,7 +162,7 @@ templ adminTargetPolicyRow(data AdminTargetPolicies, item AdminTargetPolicy) {
 
 // adminTargetPolicyAssignDialog picks one policy to assign.
 templ adminTargetPolicyAssignDialog(data AdminTargetPolicies, verifying bool) {
-	@dialog.Dialog(dialog.Props{ID: adminTargetPolicyAssignDialogID, Open: data.AssignOpen && !verifying}) {
+	@dialog.Dialog(dialog.Props{ID: adminTargetPolicyAssignDialogID, DefaultOpen: data.AssignOpen && !verifying}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg max-h-[calc(100vh-2rem)]"}) {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -193,37 +193,37 @@ templ adminTargetPolicyAssignDialog(data AdminTargetPolicies, verifying bool) {
 				} else {
 					<fieldset class="max-h-72 space-y-2 overflow-y-auto">
 						<legend class="sr-only">{ i18n.T(ctx, "admin.target_policies.assign") }</legend>
-						for index, choice := range data.Choices {
-							<label for={ "admin-target-policy-choice-" + choice.ID } class="flex cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2.5 hover:bg-accent/35" data-admin-target-policy-choice={ choice.ID }>
-								@radio.Radio(radio.Props{ID: "admin-target-policy-choice-" + choice.ID, Name: "policy_id", Value: choice.ID, Checked: index == 0, Class: "mt-0.5"})
-								<span class="min-w-0 flex-1 text-sm">
-									<span class="flex flex-wrap items-center gap-2">
-										<span class="font-semibold text-foreground">{ choice.Name }</span>
-										if choice.Security {
-											@adminTag(adminToneWarning) {
-												{ i18n.T(ctx, "admin.target_policies.security") }
+						@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-2"}) {
+							for index, choice := range data.Choices {
+								<label for={ "admin-target-policy-choice-" + choice.ID } class="flex cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2.5 hover:bg-accent/35" data-admin-target-policy-choice={ choice.ID }>
+									@radiogroup.Item(radiogroup.ItemProps{ID: "admin-target-policy-choice-" + choice.ID, Name: "policy_id", Value: choice.ID, Checked: index == 0, Class: "mt-0.5"})
+									<span class="min-w-0 flex-1 text-sm">
+										<span class="flex flex-wrap items-center gap-2">
+											<span class="font-semibold text-foreground">{ choice.Name }</span>
+											if choice.Security {
+												@adminTag(adminToneWarning) {
+													{ i18n.T(ctx, "admin.target_policies.security") }
+												}
 											}
-										}
+										</span>
+										<span class="mt-0.5 block text-xs text-muted-foreground">
+											{ i18n.T(ctx, "admin.policies.priority", "priority", i18n.Number(ctx, choice.Priority)) }
+											·
+											if len(choice.Sets) == 0 {
+												{ i18n.T(ctx, "admin.target_policies.sets_nothing") }
+											} else {
+												{ i18n.T(ctx, "admin.target_policies.sets", "settings", strings.Join(choice.Sets, ", ")) }
+											}
+										</span>
 									</span>
-									<span class="mt-0.5 block text-xs text-muted-foreground">
-										{ i18n.T(ctx, "admin.policies.priority", "priority", i18n.Number(ctx, choice.Priority)) }
-										·
-										if len(choice.Sets) == 0 {
-											{ i18n.T(ctx, "admin.target_policies.sets_nothing") }
-										} else {
-											{ i18n.T(ctx, "admin.target_policies.sets", "settings", strings.Join(choice.Sets, ", ")) }
-										}
-									</span>
-								</span>
-							</label>
+								</label>
+							}
 						}
 					</fieldset>
 				}
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: adminTargetPolicyAssignDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(adminTargetPolicyAssignDialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					if len(data.Choices) > 0 {
 						@button.Button(button.Props{Type: button.TypeSubmit}) {

@@ -7,7 +7,7 @@ const vm = require('node:vm')
 // it's sent, then goes out once verification succeeds (admin.js).
 const source = fs.readFileSync(path.join(__dirname, '../assets/js/admin.js'), 'utf8')
 const start = source.indexOf('  // Changes that need a recently verified session carry data-step-up.')
-const end = source.indexOf('\n  }, true)', start) + 11
+const end = source.indexOf('  // A dialog opened at an address of its own', start)
 assert(start > 0 && end > start, 'Missing the verification-on-submit block')
 
 const listeners = {}
@@ -23,7 +23,7 @@ const context = {
     getElementById(id) { return elements[id] || null },
     createElement(tag) { return { tag } },
   },
-  window: { location: { reload() { calls.push(['reload']) } }, tui: { dialog: { open(root) { calls.push(['open', root.id]) }, close(root) { calls.push(['close', root.id]) } } } },
+  window: { location: { reload() { calls.push(['reload']) } }, templ: { dialog: { open(root) { calls.push(['open', root.id]) }, close(root) { calls.push(['close', root.id]) } } } },
 }
 vm.runInNewContext(source.slice(start, end), context)
 const fire = (name, event) => listeners[name][0](event)
@@ -33,7 +33,7 @@ function form(id, { stepUp = true, holder = null, inline = false } = {}) {
   const element = Object.assign(Object.create(HTMLFormElement.prototype), {
     id, added,
     matches(selector) { assert.equal(selector, 'form[data-step-up]'); return stepUp },
-    closest(selector) { assert.equal(selector, '[data-tui-dialog]'); return holder },
+    closest(selector) { assert.equal(selector, '[data-slot="dialog-content"]'); return holder },
     appendChild(child) { added.push(child) },
     hasAttribute(name) { assert.equal(name, 'data-admin-policy-inline'); return inline },
   })
@@ -56,7 +56,7 @@ const statusForm = form('status', { holder: statusDialog })
 assert.equal(submit(statusForm).prevented, false, 'Without verification on the page, the change is sent')
 
 // A stale session's page has it: the change waits for verification.
-const verification = { id: 'admin-security-verification-dialog', contains(node) { return node === verification.panel }, panel: {} }
+const verification = { id: 'admin-security-verification-dialog' }
 elements['admin-security-verification-dialog'] = verification
 assert.equal(submit(form('plain', { stepUp: false })).prevented, false, 'Forms without data-step-up are left alone')
 const button = { name: 'status', value: 'disabled', form: statusForm }
@@ -74,8 +74,8 @@ calls.length = 0
 const deleteDialog = { id: 'admin-user-delete-sample' }
 const deleteForm = form('delete', { holder: deleteDialog })
 submit(deleteForm)
-fire('close', { target: { id: 'another-dialog' } })
-fire('close', { target: verification.panel })
+fire('dialog-close', { target: { id: 'another-dialog' } })
+fire('dialog-close', { target: verification })
 assert.deepEqual(calls, [['close', 'admin-user-delete-sample'], ['open', 'admin-security-verification-dialog'], ['open', 'admin-user-delete-sample']],
   'Cancelling verification reopens the change')
 assert.equal(verified(), false, 'A cancelled change stays unsent')
@@ -96,6 +96,6 @@ console.log('Admin verification on submit: waits, sends once verified with the p
 calls.length = 0
 const rowForm = form('row', { inline: true })
 submit(rowForm)
-fire('close', { target: verification.panel })
+fire('dialog-close', { target: verification })
 assert.deepEqual(calls, [['open', 'admin-security-verification-dialog'], ['reload']], 'Cancelling a row change reloads the page')
 assert.equal(verified(), false, 'The row change stays unsent')

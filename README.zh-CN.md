@@ -123,7 +123,7 @@ task release  # 自包含的二进制文件，输出到 ./dist/gofer
 
 ## 技术栈
 
-- [templ](https://templ.guide/)：基于 Go 的视图，搭配 [templUI](https://templui.io/) 组件和 [Lucide](https://lucide.dev/) 图标
+- [templ](https://templ.guide/)：基于 Go 的视图，搭配 [shadcn-templ](https://github.com/axadrn/shadcn-templ) 组件和 [Lucide](https://lucide.dev/) 图标
 - [HTMX](https://htmx.org/)：服务端驱动的交互
 - [Tailwind CSS](https://tailwindcss.com/)：样式
 - [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite)：存储

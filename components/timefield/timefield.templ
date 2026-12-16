@@ -1,0 +1,102 @@
+package timefield
+
+import (
+	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/combobox"
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/utils"
+)
+
+// Props is a TimeField's.
+type Props struct {
+	// ID is the trigger's, which a label's for and the page's focus name.
+	// The list's id is ID + "-times".
+	ID   string
+	Name string
+	Form string
+	// Value is the chosen time, "15:04", or empty for none.
+	Value string
+	// Step is the minutes between the listed times, DefaultStep when zero.
+	Step     int
+	Disabled bool
+	Required bool
+	HasError bool
+	// Class and Attributes go on the trigger (an aria-label, for one).
+	Class      string
+	Attributes templ.Attributes
+	// InputAttributes go on the input that holds the value.
+	InputAttributes templ.Attributes
+}
+
+// TimeField is a time of day field: a button showing the chosen time, the
+// way templUI's timepicker showed it, that opens the day's times every Step
+// minutes on the user's clock with a search box on top. A time typed there
+// that the list doesn't have, such as 14:35, shows as an item of its own
+// (timefield.js). The field posts the time as "15:04". At phone width the
+// list opens in the phone sheet.
+templ TimeField(props ...Props) {
+	{{ var p Props }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	if p.ID == "" {
+		{{ p.ID = utils.RandomID() }}
+	}
+	{{ value := Value(p.Value) }}
+	{{ choices := Choices(i18n.Dates(ctx), value, p.Step) }}
+	{{ listID := p.ID + "-times" }}
+	@combobox.Combobox(combobox.Props{ID: listID, Name: p.Name, Form: p.Form, DefaultValue: value, AutoHighlight: true, Disabled: p.Disabled, Required: p.Required, Attributes: templ.Attributes{"data-time-field": "", "data-time-field-clock": clock(ctx)}, InputAttributes: inputAttributes(listID, p.InputAttributes)}) {
+		@trigger(p, label(choices, value))
+		@combobox.Content(combobox.ContentProps{Class: "mobile-sheet w-40", Attributes: templ.Attributes{"data-time-field-content": ""}}) {
+			@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "components.time_field.search")})
+			// The item a typed time shows as; the script copies it.
+			<template data-time-field-typed>
+				@combobox.Item(combobox.ItemProps{Value: "-"})
+			</template>
+			@combobox.List() {
+				for _, c := range choices {
+					@combobox.Item(combobox.ItemProps{Value: c.Value}) {
+						{ c.Label }
+					}
+				}
+			}
+			@combobox.Empty() {
+				{ i18n.T(ctx, "components.time_field.no_match") }
+			}
+		}
+	}
+}
+
+// trigger is the combobox's trigger drawn as templUI's timepicker drew its
+// button: the time, or the placeholder, and a clock.
+templ trigger(p Props, text string) {
+	{{ placeholder := i18n.T(ctx, "components.select_time") }}
+	@button.Button(button.Props{
+		ID:      p.ID,
+		Variant: button.VariantOutline,
+		Class: utils.TwMerge(
+			"w-full h-9 px-3 py-1 text-base md:text-sm",
+			"flex items-center justify-between",
+			"rounded-md border border-input bg-input/30 shadow-xs transition-[color,box-shadow] outline-none",
+			"selection:bg-primary selection:text-primary-foreground",
+			"focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]",
+			"aria-invalid:ring-destructive/20 aria-invalid:border-destructive dark:aria-invalid:ring-destructive/40",
+			utils.If(p.HasError, "border-destructive ring-destructive/20 dark:ring-destructive/40"),
+			p.Class,
+		),
+		Disabled:   p.Disabled,
+		Attributes: utils.MergeAttributes(combobox.Trigger(ctx), templ.Attributes{"aria-invalid": utils.If(p.HasError, "true")}, p.Attributes),
+	}) {
+		<span data-slot="combobox-value" data-templ-placeholder={ placeholder } data-placeholder?={ text == "" } class="text-left grow truncate data-placeholder:text-muted-foreground">
+			if text != "" {
+				{ text }
+			} else {
+				{ placeholder }
+			}
+		</span>
+		<span class="text-muted-foreground flex items-center ml-2">
+			@icon.Clock(icon.Props{Class: "size-4"})
+		</span>
+	}
+}

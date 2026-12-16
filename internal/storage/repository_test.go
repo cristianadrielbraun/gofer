@@ -16,6 +16,32 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
+// Scrollbars always show until a person picks otherwise, and the choice is
+// kept beside their other preferences.
+func TestScrollbarsPreferenceDefaultsToShowAndPersists(t *testing.T) {
+	db := newContactsTestDB(t)
+	ctx := t.Context()
+
+	if err := db.SetUISettings(ctx, "default", map[string]string{"theme_style": "minimal"}); err != nil {
+		t.Fatalf("set existing preferences: %v", err)
+	}
+	if got := db.GetUISettings(ctx, "default")["scrollbars"]; got != "show" {
+		t.Fatalf("default scrollbars = %q, want show", got)
+	}
+	for _, want := range []string{"scrolling", "hide", "show"} {
+		if err := db.MergeUISettings(ctx, "default", map[string]string{"scrollbars": want}); err != nil {
+			t.Fatalf("save scrollbars: %v", err)
+		}
+		settings := db.GetUISettings(ctx, "default")
+		if got := settings["scrollbars"]; got != want {
+			t.Errorf("saved scrollbars = %q, want %q", got, want)
+		}
+		if got := settings["theme_style"]; got != "minimal" {
+			t.Errorf("saved theme_style = %q, want minimal", got)
+		}
+	}
+}
+
 func TestGetFoldersForAccountSkipsNonSelectableFolders(t *testing.T) {
 	ctx := context.Background()
 	db := newContactsTestDB(t)

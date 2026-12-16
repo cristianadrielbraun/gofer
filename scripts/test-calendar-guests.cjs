@@ -28,13 +28,14 @@ assert.equal(cleared, 1, 'busy forms must not modify invitees')
 
 const dropdownCalls = [], attributes = {}
 const option = {id: 'calendar-guest-first', dataset: {calendarGuestActive: 'false'}, setAttribute() {}, scrollIntoView() {}}
-const content = {style: {}, contains() { return false }}
+// v2's popup is the dropdown's content and carries the popover's id.
+const root = {id: 'calendar-guests-dropdown', style: {}, contains() { return false }}
+const content = root
 const list = {querySelector() { return option }, querySelectorAll() { return [option] }}
-const root = {id: 'calendar-guests-dropdown', querySelector() { return content }}
 const guestInput = {disabled: false, setAttribute(name, value) { attributes[name] = value }, removeAttribute(name) { delete attributes[name] }, getBoundingClientRect() { return {width: 384} }, closest() { return dropdownForm }}
 const dropdownForm = {querySelector(selector) { return selector === '[name="guests"]' ? guestInput : selector === '#calendar-guests-dropdown' ? root : list }}
 const dropdownDocument = {activeElement: guestInput}
-const dropdownRuntime = vm.createContext({document: dropdownDocument, window: {tui: {popover: {open(id) { dropdownCalls.push(['open', id]) }, close(id) { dropdownCalls.push(['close', id]) }, isOpen() { return true }}}}})
+const dropdownRuntime = vm.createContext({document: dropdownDocument, window: {templ: {popover: {open(target) { dropdownCalls.push(['open', target.id || target]) }, close(target) { dropdownCalls.push(['close', target.id || target]) }, isOpen() { return true }}}}})
 loadI18n(dropdownRuntime)
 vm.runInContext(fn('updateCalendarGuestDropdown') + '\n' + fn('handleCalendarGuestKeydown'), dropdownRuntime)
 dropdownRuntime.updateCalendarGuestDropdown(dropdownForm)

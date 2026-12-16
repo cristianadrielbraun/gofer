@@ -9,8 +9,8 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/radio"
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 )
 
 type MailTransferFolder struct {
@@ -81,31 +81,30 @@ templ MailTransferPanel(data MailTransferPanelData) {
 templ mailTransferAccountSelect(name, label string, accounts []MailImportAccount, selected string) {
 	<div class="flex min-w-0 flex-1 flex-col gap-1.5">
 		<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ label }</span>
-		@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-			@selectbox.Trigger(selectbox.TriggerProps{
-				Name:         name,
-				Class:        "h-8 bg-background text-xs",
-				DisableClear: true,
-				Required:     true,
-				Attributes: templ.Attributes{
-					"value":                      selected,
-					"aria-label":                 label,
-					"hx-get":                     "/api/mail/transfers/new",
-					"hx-trigger":                 "change",
-					"hx-target":                  "#mail-transfer-form",
-					"hx-swap":                    "innerHTML",
-					"hx-include":                 "closest form",
-					"data-mail-transfer-account": name,
-				},
-			}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "transfer.choose_account")})
+		{{ shown := i18n.T(ctx, "transfer.choose_account") }}
+		for _, account := range accounts {
+			if account.ID == selected {
+				{{ shown = mailTransferAccountLabel(account) }}
 			}
-			@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
-				@selectbox.Group() {
-					for _, account := range accounts {
-						@selectbox.Item(selectbox.ItemProps{Value: account.ID, Selected: account.ID == selected, Disabled: account.Problem != ""}) {
-							{ mailTransferAccountLabel(account) }
-						}
+		}
+		// A choice draws the form again, for the other account's choices.
+		@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: name, DefaultValue: selected, InputAttributes: templ.Attributes{
+			"hx-get":                     "/api/mail/transfers/new",
+			"hx-trigger":                 "change",
+			"hx-target":                  "#mail-transfer-form",
+			"hx-swap":                    "innerHTML",
+			"hx-include":                 "closest form",
+			"data-mail-transfer-account": name,
+		}}) {
+			@selectcomp.Trigger(selectcomp.TriggerProps{Class: "h-8 bg-background text-xs", Attributes: templ.Attributes{"aria-label": label}}) {
+				@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "transfer.choose_account")}) {
+					{ shown }
+				}
+			}
+			@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+				for _, account := range accounts {
+					@selectcomp.Item(selectcomp.ItemProps{Value: account.ID, Disabled: account.Problem != ""}) {
+						{ mailTransferAccountLabel(account) }
 					}
 				}
 			}
@@ -143,10 +142,10 @@ templ MailTransferForm(data MailTransferFormData) {
 					</span>
 					@mailTransferAccountSelect("to", i18n.T(ctx, "transfer.move.to"), data.Targets, data.TargetID)
 				</div>
-				<div class="space-y-2" role="radiogroup" aria-label={ i18n.T(ctx, "transfer.move.mode_label") }>
+				@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-2", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "transfer.move.mode_label")}}) {
 					<label class="flex items-start gap-2.5 text-sm text-foreground">
 						<span class="mt-0.5 flex shrink-0">
-							@radio.Radio(radio.Props{Name: "mode", Value: "copy", Checked: data.Mode != "move" && data.Mode != "move-delete"})
+							@radiogroup.Item(radiogroup.ItemProps{Name: "mode", Value: "copy", Checked: data.Mode != "move" && data.Mode != "move-delete"})
 						</span>
 						<span>
 							<span class="font-medium">{ i18n.T(ctx, "mail.to_account.copy") }</span>
@@ -155,7 +154,7 @@ templ MailTransferForm(data MailTransferFormData) {
 					</label>
 					<label class="flex items-start gap-2.5 text-sm text-foreground">
 						<span class="mt-0.5 flex shrink-0">
-							@radio.Radio(radio.Props{Name: "mode", Value: "move", Checked: data.Mode == "move"})
+							@radiogroup.Item(radiogroup.ItemProps{Name: "mode", Value: "move", Checked: data.Mode == "move"})
 						</span>
 						<span>
 							<span class="font-medium">{ i18n.T(ctx, "mail.to_account.move") }</span>
@@ -168,7 +167,7 @@ templ MailTransferForm(data MailTransferFormData) {
 					</label>
 					<label class="flex items-start gap-2.5 text-sm text-foreground">
 						<span class="mt-0.5 flex shrink-0">
-							@radio.Radio(radio.Props{Name: "mode", Value: "move-delete", Checked: data.Mode == "move-delete"})
+							@radiogroup.Item(radiogroup.ItemProps{Name: "mode", Value: "move-delete", Checked: data.Mode == "move-delete"})
 						</span>
 						<span>
 							<span class="font-medium">{ i18n.T(ctx, "mail.to_account.move_delete") }</span>
@@ -179,7 +178,7 @@ templ MailTransferForm(data MailTransferFormData) {
 							</span>
 						</span>
 					</label>
-				</div>
+				}
 				if data.Message != "" {
 					<p class="text-xs text-destructive" role="alert" data-mail-transfer-error>{ data.Message }</p>
 				}
@@ -189,7 +188,7 @@ templ MailTransferForm(data MailTransferFormData) {
 					} else {
 						<div class="space-y-2">
 							<label class="flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-								@checkbox.Checkbox(checkbox.Props{Group: "mail-transfer-folders", GroupParent: true, Checked: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "transfer.all_folders")}})
+								@checkbox.Checkbox(checkbox.Props{Group: "mail-transfer-folders", GroupParent: true, DefaultChecked: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "transfer.all_folders")}})
 								{ i18n.T(ctx, "transfer.move.folders") }
 							</label>
 							<div class="divide-y divide-border/60 rounded-md border border-border/60 bg-background">
@@ -218,7 +217,7 @@ func mailTransferCanStart(data MailTransferFormData) bool {
 templ mailTransferFolderRow(folder MailTransferFolder, destination []MailImportFolder, account models.Account) {
 	<div class="flex flex-col gap-2 p-2.5 sm:flex-row sm:items-center sm:gap-3" data-mail-transfer-folder={ folder.Path }>
 		<label class="flex min-w-0 flex-1 items-center gap-2.5">
-			@checkbox.Checkbox(checkbox.Props{Name: "folder", Value: folder.ID, Group: "mail-transfer-folders", Checked: mailExportFolderChecked(MailExportFolder{Role: folder.Role})})
+			@checkbox.Checkbox(checkbox.Props{Name: "folder", Value: folder.ID, Group: "mail-transfer-folders", DefaultChecked: mailExportFolderChecked(MailExportFolder{Role: folder.Role})})
 			<span class="min-w-0">
 				<span class="block truncate text-sm text-foreground">{ folder.Path }</span>
 				<span class="block text-xs text-muted-foreground">{ mailExportCount(ctx, folder.Messages) }</span>

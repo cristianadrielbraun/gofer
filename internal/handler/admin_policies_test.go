@@ -60,7 +60,7 @@ func TestPoliciesPageRequiresTwoFactorOfEveryoneAfterAPreview(t *testing.T) {
 
 	dialog := getSecuritySettingsPath(t, stack, twoFactorSettingPath, sessionCookie).Body.String()
 	for _, want := range []string{
-		`data-tui-dialog-open="true"`, "data-admin-two-factor-preview", "2 people have no authenticator app yet",
+		`data-templ-default-open`, "data-admin-two-factor-preview", "2 people have no authenticator app yet",
 		`href="/admin/users/ines.moreau/sign-in"`, "1 session that didn&#39;t use the authenticator app will end now.",
 		`name="value" value="true"`,
 	} {
@@ -130,7 +130,7 @@ func TestPoliciesPageAllowsPeoplesOwnProxies(t *testing.T) {
 		t.Fatalf("Security tab = %q", page)
 	}
 	dialog := getSecuritySettingsPath(t, stack, ownProxiesSettingPath, sessionCookie).Body.String()
-	if !strings.Contains(dialog, "Nobody has saved a proxy of their own.") || !strings.Contains(dialog, `name="value" value="false" checked`) {
+	if !strings.Contains(dialog, "Nobody has saved a proxy of their own.") || !strings.Contains(dialog, `checked id="admin-policy-own-proxies-off" name="value" value="false"`) {
 		t.Fatalf("own proxies dialog = %q", dialog)
 	}
 	csrf := csrfProofFromForm(t, dialog, ownProxiesSettingPath)
@@ -248,7 +248,7 @@ func TestPoliciesAreCreatedOrderedAssignedAndDeleted(t *testing.T) {
 
 	// Assigned to a group and a person, then one taken away.
 	assign := getSecuritySettingsPath(t, stack, views.AdminPolicyAssignPath(finance, ""), sessionCookie).Body.String()
-	for _, want := range []string{`data-admin-policy-candidate="group:g-field"`, `data-admin-policy-candidate="user:ines.moreau"`, `data-tui-dialog-open="true"`} {
+	for _, want := range []string{`data-admin-policy-candidate="group:g-field"`, `data-admin-policy-candidate="user:ines.moreau"`, `data-templ-default-open`} {
 		if !strings.Contains(assign, want) {
 			t.Fatalf("Assign dialog missing %q: %q", want, assign)
 		}
@@ -339,7 +339,7 @@ func TestPoliciesEditTheAllowedMailListsOneEntryAtATime(t *testing.T) {
 	saved(servers, url.Values{"op": {"add"}, "value": {"*.corp.test"}})
 	dialog := getSecuritySettingsPath(t, stack, servers, sessionCookie).Body.String()
 	if !strings.Contains(dialog, `data-admin-list-entry="imap.example.test"`) || !strings.Contains(dialog, `data-admin-list-entry="*.corp.test"`) ||
-		strings.Contains(dialog, "data-admin-policy-list-set") || !strings.Contains(dialog, `data-tui-dialog-open="true"`) {
+		strings.Contains(dialog, "data-admin-policy-list-set") || !strings.Contains(dialog, `data-templ-default-open`) {
 		t.Fatalf("servers dialog = %q", dialog)
 	}
 	if refused := post(servers, url.Values{"op": {"add"}, "value": {"not a host"}}); refused.Code != http.StatusBadRequest || !strings.Contains(refused.Body.String(), "data-admin-list-error") {
@@ -420,8 +420,8 @@ func TestPolicyAndGroupDialogsOpenWhenTheSessionMustVerify(t *testing.T) {
 		views.AdminGroupPath("g-field", views.AdminGroupPolicyAssign): "admin-target-policy-assign",
 	} {
 		body := getSecuritySettingsPath(t, stack, path, sessionCookie).Body.String()
-		if !strings.Contains(body, `id="`+dialog+`" data-tui-dialog data-tui-dialog-open="true"`) ||
-			!strings.Contains(body, `id="admin-security-verification-dialog"`) || strings.Contains(body, `id="admin-security-verification-dialog" data-tui-dialog data-tui-dialog-open="true"`) {
+		if !strings.Contains(body, `id="`+dialog+`" role="dialog" tabindex="-1" data-base-ui-focusable data-slot="dialog-content" data-templ-default-open`) ||
+			!strings.Contains(body, `id="admin-security-verification-dialog"`) || strings.Contains(body, `id="admin-security-verification-dialog" role="dialog" tabindex="-1" data-base-ui-focusable data-slot="dialog-content" data-templ-default-open`) {
 			t.Errorf("%s with a session to verify: the dialog isn't open, or verification is: %q", path, body)
 		}
 	}

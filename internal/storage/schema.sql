@@ -2195,6 +2195,14 @@ CREATE TABLE IF NOT EXISTS account_idle_limits (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- IMAP accounts whose server Gofer caught reporting a UIDNEXT that was
+-- already in use, which hides new mail from STATUS for a while. Their
+-- folders are checked for new mail on every poll.
+CREATE TABLE IF NOT EXISTS account_stale_uidnext (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    caught_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS idx_folders_shared_mailbox
     ON folders(account_id, shared_mailbox, shared_role) WHERE shared_mailbox != '';
 
@@ -2307,4 +2315,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (165);
+INSERT OR REPLACE INTO schema_version (version) VALUES (166);

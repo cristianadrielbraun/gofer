@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./shadcn-templ.css";
 @import "./themes/classic.css";
 @import "./themes/minimal.css";
 @import "./themes/express.css";
@@ -113,7 +114,7 @@
   html:not([data-theme="express"]) :is(#mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger]) {
     --weight-shift: var(--weight-lists, 0);
   }
-  html:not([data-theme="express"]) :is([data-mail-reader], #calendar-event-details-content) {
+  html:not([data-theme="express"]) :is([data-mail-reader], #calendar-event-details-dialog) {
     --weight-shift: var(--weight-details, 0);
   }
   /* Headings: everything in the heading font. */
@@ -121,8 +122,9 @@
     --weight-shift: var(--weight-headings, 0);
   }
   /* Controls: buttons and labels, except in the sidebar and the lists,
-     whose rows are made of them; menus, options and tabs anywhere. */
-  html:not([data-theme="express"]) :is(:is(button, [role="button"], label, .btn-skeuo):not([data-calendar-event-trigger], :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, [data-calendar-event-trigger]) *), [data-tui-dropdown-item], .select-item, [data-tui-tabs-trigger]) {
+     whose rows are made of them; menus, options, tabs and chips fields
+     anywhere. */
+  html:not([data-theme="express"]) :is(:is(button, [role="button"], label, .btn-skeuo):not([data-calendar-event-trigger], :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, [data-calendar-event-trigger]) *), [data-slot="dropdown-menu-item"], .select-item, [data-slot="tabs-trigger"], [data-slot="combobox-chips"]) {
     --weight-shift: var(--weight-controls, 0);
   }
   /* What people write keeps its weight: compose shows it as it will be
@@ -131,7 +133,7 @@
   :is([data-compose-pane], .calendar-rich-description) {
     --weight-shift: 0;
   }
-  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-content, [style*="--font-serif"], .compose-titlebar-text, .compose-subject-input, button, [role="button"], label, .btn-skeuo, [data-tui-dropdown-item], .select-item, [data-tui-tabs-trigger], [data-compose-pane], .calendar-rich-description) {
+  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-dialog, [style*="--font-serif"], .compose-titlebar-text, .compose-subject-input, button, [role="button"], label, .btn-skeuo, [data-slot="dropdown-menu-item"], .select-item, [data-slot="tabs-trigger"], [data-slot="combobox-chips"], [data-compose-pane], .calendar-rich-description) {
     --font-weight-light: calc(300 + var(--weight-shift, 0));
     --font-weight-normal: calc(400 + var(--weight-shift, 0));
     --font-weight-medium: calc(500 + var(--weight-shift, 0));
@@ -141,11 +143,11 @@
   /* Containers set their own text to the role's regular weight. Buttons,
      labels and headings keep the weight they inherit unless a class sets
      one, as before. */
-  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-content, [data-compose-pane], .calendar-rich-description) {
+  :is(.app-drawer, #mail-list-scroll, #contacts-list-scroll, #calendar-main [data-calendar-event-trigger], [data-mail-reader], #calendar-event-details-dialog, [data-compose-pane], .calendar-rich-description) {
     font-weight: var(--font-weight-normal);
   }
-  /* Scrollbars are always shown, and their thumb widens when hovered or
-     dragged. Themes and panes recolor them through these variables. */
+  /* By default, the scrollbar thumb widens when hovered or dragged.
+     Themes and panes recolor scrollbars through these variables. */
   :root {
     --scrollbar-thumb: var(--color-muted-foreground);
     --scrollbar-thumb-hover: color-mix(in srgb, var(--color-muted-foreground) 70%, var(--color-foreground));
@@ -182,6 +184,34 @@
   }
   html[data-corners="square"] *::-webkit-scrollbar-thumb {
     border-radius: 0;
+  }
+  /* Scrollbars, in Appearance, can hide them everywhere; scrolling still
+     works. The standard property covers Firefox and Chrome, the
+     ::-webkit-scrollbar rule Safari. */
+  html[data-scrollbars="hide"] * {
+    scrollbar-width: none;
+  }
+  html[data-scrollbars="hide"] *::-webkit-scrollbar {
+    display: none;
+  }
+  /* Or show them only while an area scrolls, which ui-settings.js marks
+     with data-scrollbar-active. They keep their room the whole time, so
+     nothing moves when they show. These beat the themes' colors, some of
+     which are set by element id. In Chrome the thumb also shows while
+     the pointer is on it, so it can be found and dragged. */
+  html[data-scrollbars="scrolling"] *:not([data-scrollbar-active])::-webkit-scrollbar,
+  html[data-scrollbars="scrolling"] *:not([data-scrollbar-active])::-webkit-scrollbar-thumb,
+  html[data-scrollbars="scrolling"] *:not([data-scrollbar-active])::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  html[data-scrollbars="scrolling"] *::-webkit-scrollbar-thumb:hover,
+  html[data-scrollbars="scrolling"] *::-webkit-scrollbar-thumb:active {
+    background: var(--scrollbar-thumb-hover);
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    html[data-scrollbars="scrolling"] *:not([data-scrollbar-active]) {
+      scrollbar-color: transparent transparent;
+    }
   }
   /* The sidebar can be much darker or lighter than the panes, so its thumb
      comes from its own text color, which is always readable on it. */
@@ -861,18 +891,25 @@
   }
 }
 
+/* A toast (components/toast) is a card: its surface on the toast, which v2's
+   toast moves, stacks and peeks behind the newest, and its layout on the
+   content inside, which fades while the toast is behind another. */
 .gofer-toast-card {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  overflow: hidden;
-  width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: 0 2px 10px color-mix(in srgb, #000 10%, transparent);
+}
+
+.gofer-toast-content {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  overflow: hidden;
+  height: 100%;
+  border-radius: inherit;
   padding: 1.1rem 1.25rem 1rem;
 }
 
@@ -885,16 +922,24 @@
   overflow: hidden;
 }
 
+/* The time left, which stops while the toasts' timers are paused (the
+   pointer over them, focus in them or the window in the background). */
 .gofer-toast-progress {
   height: 100%;
   background: var(--muted-foreground);
-  transform-origin: left;
+  animation: gofer-toast-countdown var(--gofer-toast-countdown, 0ms) linear forwards;
 }
 
-.gofer-toast-progress[data-variant="success"] { background: var(--muted-foreground); }
-.gofer-toast-progress[data-variant="error"] { background: var(--destructive); }
-.gofer-toast-progress[data-variant="warning"] { background: var(--muted-foreground); }
-.gofer-toast-progress[data-variant="info"] { background: var(--muted-foreground); }
+[data-slot="toast-viewport"][data-timers-paused] .gofer-toast-progress {
+  animation-play-state: paused;
+}
+
+.gofer-toast-card[data-variant="error"] .gofer-toast-progress { background: var(--destructive); }
+
+@keyframes gofer-toast-countdown {
+  from { width: 100%; }
+  to { width: 0; }
+}
 
 .gofer-toast-icon-success { color: var(--success); }
 
@@ -1051,7 +1096,7 @@
 /* The squares of the table and color grids sit in rows, without the gap
    menus put between items (that rule is in the menus' section, so this one
    needs to be the stronger). */
-[data-tui-popover-content] :is([data-compose-table-grid], [data-compose-color-grid]) [data-tui-dropdown-item]:not(:first-child) {
+:is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) :is([data-compose-table-grid], [data-compose-color-grid]) [data-slot="dropdown-menu-item"]:not(:first-child) {
   margin-top: 0;
 }
 
@@ -1171,11 +1216,6 @@
    ⋯ menu instead (see ComposeToolbar). */
 [data-compose-toolbar] > :not([data-compose-toolbar-spacer]) {
   flex-shrink: 0;
-}
-
-/* A toolbar menu's tooltip hides while the menu is open. */
-.compose-menu-tooltip:has([data-tui-popover-trigger] [data-tui-popover-content][data-tui-popover-open="true"]) > [data-tui-popover-content] {
-  display: none;
 }
 
 /* The format menu's button names the current format, and its menu checks
@@ -1386,15 +1426,15 @@ html[data-corners="square"] .account-color-swatch {
   border-radius: 0;
 }
 
-html[data-corners="square"] input[role="switch"] + div {
+html[data-corners="square"] [data-slot="switch"] {
   border-radius: 0;
 }
 
-html[data-corners="square"] input[role="switch"] + div::after {
+html[data-corners="square"] [data-slot="switch-thumb"] {
   border-radius: 0;
 }
 
-input[role="switch"] + .gofer-switch-track::after {
+[data-slot="switch-thumb"] {
   position: absolute;
   left: 0;
   top: 50%;
@@ -1576,34 +1616,26 @@ input[role="switch"] + .gofer-switch-track::after {
   transform: rotate(-90deg);
 }
 
-.sidebar-shortcuts-popover[data-tui-popover-placement^="top"] [data-tui-popover-arrow],
-.sidebar-account-error-tooltip[data-tui-popover-placement^="top"] [data-tui-popover-arrow],
-.sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="top"],
-.sidebar-account-error-tooltip [data-tui-popover-arrow][data-tui-popover-placement^="top"] {
+.sidebar-shortcuts-popover > [data-popover-arrow][data-side="top"],
+.sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="top"] {
   border-width: 0 !important;
   box-shadow: 1px 1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
 }
 
-.sidebar-shortcuts-popover[data-tui-popover-placement^="bottom"] [data-tui-popover-arrow],
-.sidebar-account-error-tooltip[data-tui-popover-placement^="bottom"] [data-tui-popover-arrow],
-.sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="bottom"],
-.sidebar-account-error-tooltip [data-tui-popover-arrow][data-tui-popover-placement^="bottom"] {
+.sidebar-shortcuts-popover > [data-popover-arrow][data-side="bottom"],
+.sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="bottom"] {
   border-width: 0 !important;
   box-shadow: -1px -1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
 }
 
-.sidebar-shortcuts-popover[data-tui-popover-placement^="right"] [data-tui-popover-arrow],
-.sidebar-account-error-tooltip[data-tui-popover-placement^="right"] [data-tui-popover-arrow],
-.sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="right"],
-.sidebar-account-error-tooltip [data-tui-popover-arrow][data-tui-popover-placement^="right"] {
+.sidebar-shortcuts-popover > [data-popover-arrow][data-side="right"],
+.sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="right"] {
   border-width: 0 !important;
   box-shadow: -1px 1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
 }
 
-.sidebar-shortcuts-popover[data-tui-popover-placement^="left"] [data-tui-popover-arrow],
-.sidebar-account-error-tooltip[data-tui-popover-placement^="left"] [data-tui-popover-arrow],
-.sidebar-shortcuts-popover [data-tui-popover-arrow][data-tui-popover-placement^="left"],
-.sidebar-account-error-tooltip [data-tui-popover-arrow][data-tui-popover-placement^="left"] {
+.sidebar-shortcuts-popover > [data-popover-arrow][data-side="left"],
+.sidebar-account-error-tooltip > [data-tooltip-arrow][data-side="left"] {
   border-width: 0 !important;
   box-shadow: 1px -1px 0 color-mix(in srgb, var(--sidebar-border) 72%, var(--sidebar)) !important;
 }
@@ -1915,7 +1947,7 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
    Classic's and Minimal's accent is almost the menu background (about 1.1:1).
    Express keeps its own blue accent, which already shows, and a Custom theme
    its accent made from the secondary color. */
-:root:not([data-theme="express"], [data-theme="custom"]) [data-tui-popover-content] {
+:root:not([data-theme="express"], [data-theme="custom"]) :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) {
   --accent: color-mix(in oklab, var(--popover-foreground) 14%, var(--popover));
 }
 
@@ -1932,13 +1964,13 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
 
 /* A small gap between menu items, so a hovered item's highlight never touches
    the selected item's. */
-[data-tui-popover-content] :is(.select-item, [data-tui-dropdown-item], [data-tui-dropdown-submenu-trigger]):not(:first-child) {
+:is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) :is(.select-item, [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"]):not(:first-child) {
   margin-top: 0.25rem;
 }
 
 /* The list's message menu hides its reply items for some messages; the item
    after them is then the first one shown. */
-#mail-context-menu [data-mail-context-group][hidden] + [data-tui-dropdown-item] {
+#mail-context-menu [data-mail-context-group][hidden] + [data-slot="dropdown-menu-item"] {
   margin-top: 0;
 }
 
@@ -2364,7 +2396,7 @@ html #mail-list .thread-sub-item > .mail-row-check ~ a {
   height: 1.25rem;
 }
 
-.mail-list-item:not(.mail-list-table-row) .mail-row-check-input ~ div svg {
+.mail-list-item:not(.mail-list-table-row) .mail-row-check-input svg {
   width: 1rem;
   height: 1rem;
 }
@@ -2412,14 +2444,39 @@ html #mail-list .thread-sub-item > .mail-row-check ~ a {
 
 /* Unchecked, the box is filled with the card color; checked, it keeps the
    checkbox's own fill. */
-.mail-row-check-input:not(:checked, :indeterminate) {
+.mail-row-check-input:not([data-checked], [data-indeterminate]) {
   background: var(--color-card);
+}
+
+/* The phone sheet's portal shows in the top layer (drawer/phone_sheet.js),
+   as a box of no size: the overlay and the sheet inside it place themselves
+   on the screen. */
+[data-slot="drawer-portal"][popover] {
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+}
+
+/* The mail filters dim the page behind them while open. */
+[data-popover-positioner]:has(> .mail-filters-sheet)::backdrop {
+  background-color: rgb(0 0 0 / 0);
+  transition: background-color 150ms;
+}
+
+[data-popover-positioner][data-open]:has(> .mail-filters-sheet)::backdrop {
+  background-color: rgb(0 0 0 / 0.25);
 }
 
 /* The select-all checkbox and its menu arrow read as one control: hovering the
    arrow, or its menu being open, highlights both. */
-.mail-select-all:has([data-tui-popover-trigger] button:hover),
-.mail-select-all:has([data-tui-popover-trigger][data-tui-popover-open="true"]) {
+.mail-select-all:has(button[aria-haspopup="menu"]:hover),
+.mail-select-all:has(button[aria-haspopup="menu"][data-popup-open]) {
   background: var(--color-accent);
 }
 
@@ -3137,7 +3194,8 @@ html:not([data-theme="express"]) [data-view-mode="table"] .mail-list-item > a {
   display: none;
 }
 
-#mail-card-layout-dialog [data-tui-dialog-content] {
+/* The card layout dialog itself carries the id (v2's dialog). */
+#mail-card-layout-dialog {
   overflow: visible;
 }
 
@@ -3172,7 +3230,7 @@ html:not([data-theme="express"]) [data-view-mode="table"] .mail-list-item > a {
   transition: opacity 150ms ease-out;
 }
 
-.mail-card-layout-tooltip[data-tui-popover-open="true"] {
+.mail-card-layout-tooltip[data-open] {
   opacity: 1;
 }
 
@@ -3181,7 +3239,7 @@ html:not([data-theme="express"]) [data-view-mode="table"] .mail-list-item > a {
   overflow: hidden;
 }
 
-.mail-card-layout-tooltip [data-tui-popover-arrow] {
+.mail-card-layout-tooltip > [data-tooltip-arrow] {
   position: absolute;
   width: 0.625rem;
   height: 0.625rem;
@@ -4997,7 +5055,7 @@ html[data-mail-calendar-over] .mail-calendar-grip {
   overflow: hidden;
 }
 
-[data-tui-dialog-panel]:has(> .compose-window) {
+[data-slot="dialog-panel"]:has(> .compose-window) {
   padding: 0 !important;
   gap: 0 !important;
   display: flex !important;
@@ -5371,7 +5429,7 @@ html[data-mail-calendar-over] .mail-calendar-grip {
   box-shadow: none;
 }
 
-.avatar-live-switch::after {
+.avatar-live-switch > [data-slot="switch-thumb"] {
   transform: translateY(-50%) scaleX(-1);
 }
 
@@ -5698,56 +5756,34 @@ body:has(> #app-shell) {
     height: 2.75rem;
   }
 
-  /* Menus marked mobile-sheet open as a sheet along the bottom edge. The sheet keeps
-     its place for the whole time it is shown, so it can slide down while the popover
-     script waits to hide it, and the page behind dims with it. */
-  .mobile-sheet:popover-open {
-    top: auto !important;
-    bottom: 0 !important;
-    left: 0 !important;
-    width: 100%;
-    max-width: none;
-    max-height: 75dvh;
-    padding: 0.5rem 0.5rem calc(0.5rem + env(safe-area-inset-bottom));
-    border-bottom: 0;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    opacity: 1;
-    transform: translateY(100%);
-    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0);
-    transition: transform 0.15s ease-in, box-shadow 0.15s ease-in;
-  }
-
-  /* A menu sized to its items still spans the screen as a sheet. */
-  .mobile-sheet[data-tui-selectbox-fit-items="true"]:popover-open {
-    width: 100% !important;
-  }
-
-  .mobile-sheet[data-tui-popover-open="true"]:popover-open {
-    transform: none;
-    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.35);
-    transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.24s ease-out;
-  }
-
-  @starting-style {
-    .mobile-sheet[data-tui-popover-open="true"]:popover-open {
-      transform: translateY(100%);
-      box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0);
-    }
-  }
-
-  .mobile-sheet [data-tui-dropdown-item],
+  .mobile-sheet [data-slot="dropdown-menu-item"],
   .mobile-sheet .select-item {
     min-height: 2.75rem;
     white-space: nowrap;
   }
 
-  .mobile-sheet [data-tui-popover-arrow] {
+  .mobile-sheet [data-popover-arrow] {
     display: none;
   }
 
-  .mobile-sheet.select-content:popover-open {
+  /* A v2 popover, menu or select opens in the phone sheet instead
+     (drawer/phone_sheet.js). The sheet is the frame, so the popup drops its
+     own size, border and shadow, and keeps the padding the sheets had. */
+  [data-phone-sheet-body] > .mobile-sheet {
+    position: static !important;
     width: 100% !important;
     min-width: 0 !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0.5rem 0.5rem calc(0.5rem + env(safe-area-inset-bottom));
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    overflow: visible !important;
   }
 }
 
@@ -5919,7 +5955,7 @@ body:has(> #app-shell) {
     height: min(34rem, 85dvh);
   }
 
-  .mobile-sheet.mail-filters-sheet:popover-open {
+  [data-phone-sheet-body] > .mobile-sheet.mail-filters-sheet {
     max-height: 90dvh;
     padding: 0 0 env(safe-area-inset-bottom);
   }
@@ -5996,7 +6032,7 @@ body:has(> #app-shell) {
     height: 1.25rem;
   }
 
-  #mail-list[data-mail-selecting] .mail-select-all [data-tui-popover-trigger] > button {
+  #mail-list[data-mail-selecting] .mail-select-all button[aria-haspopup="menu"] {
     width: 1.5rem;
   }
 
@@ -6006,14 +6042,14 @@ body:has(> #app-shell) {
 
   #mail-list[data-mail-selecting] .mail-list-toolbar [data-mail-selection-action],
   #mail-list[data-mail-selecting] .contacts-list-toolbar [data-contact-selection-action],
-  #mail-list[data-mail-selecting] :is(.mail-list-toolbar, .contacts-list-toolbar) [data-tui-dropdown-trigger] > button {
+  #mail-list[data-mail-selecting] :is(.mail-list-toolbar, .contacts-list-toolbar) button[data-slot="dropdown-menu-trigger"] {
     width: 2.75rem;
     height: 2.75rem;
   }
 
   #mail-list[data-mail-selecting] .mail-list-toolbar [data-mail-selection-action] svg,
   #mail-list[data-mail-selecting] .contacts-list-toolbar [data-contact-selection-action] svg,
-  #mail-list[data-mail-selecting] :is(.mail-list-toolbar, .contacts-list-toolbar) [data-tui-dropdown-trigger] > button svg {
+  #mail-list[data-mail-selecting] :is(.mail-list-toolbar, .contacts-list-toolbar) button[data-slot="dropdown-menu-trigger"] svg {
     width: 1.25rem;
     height: 1.25rem;
   }
@@ -6915,12 +6951,14 @@ body:has(> #app-shell) {
     transition: translate 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  .mobile-fullscreen-dialog[data-tui-dialog-open="true"] {
+  /* A v2 dialog is data-open from its first frame: it slides up once
+     data-starting-style, that first frame, is gone. */
+  .mobile-fullscreen-dialog[data-open]:not([data-starting-style]) {
     translate: 0 0;
   }
 
-  .mobile-fullscreen-dialog > [data-tui-dialog-panel],
-  .mobile-fullscreen-dialog > [data-tui-dialog-panel] > form {
+  .mobile-fullscreen-dialog > [data-slot="dialog-panel"],
+  .mobile-fullscreen-dialog > [data-slot="dialog-panel"] > form {
     height: 100%;
     max-height: none;
   }
@@ -7118,12 +7156,12 @@ body:has(> #app-shell) {
 }
 
 @media (max-width: 1023.98px) {
-  .compose-dialog-content > [data-tui-dialog-panel] {
+  .compose-dialog-content > [data-slot="dialog-panel"] {
     padding: 0;
     gap: 0;
   }
 
-  .compose-dialog-content > [data-tui-dialog-panel] > :first-child,
+  .compose-dialog-content > [data-slot="dialog-panel"] > :first-child,
   .compose-dialog-content .compose-dialog-corner {
     display: none;
   }
@@ -7351,7 +7389,7 @@ body:has(> #app-shell) {
     display: none;
   }
 
-  .compose-dialog-content [data-compose-toolbar] button:not([data-tui-dropdown-item]) {
+  .compose-dialog-content [data-compose-toolbar] button:not([data-slot="dropdown-menu-item"]) {
     width: 2.75rem;
     height: 2.75rem;
     flex: none;
@@ -7363,7 +7401,7 @@ body:has(> #app-shell) {
     padding-inline: 0.75rem;
   }
 
-  .compose-dialog-content [data-compose-toolbar] button:not([data-tui-dropdown-item]) svg {
+  .compose-dialog-content [data-compose-toolbar] button:not([data-slot="dropdown-menu-item"]) svg {
     width: 1.25rem;
     height: 1.25rem;
   }
@@ -7415,56 +7453,56 @@ body:has(> #app-shell) {
 
   /* A setting with a switch: the name and the switch share the first line and the
      description runs the full width below them. */
-  #settings-content .flex.items-start:has(> label > input[role="switch"]) {
+  #settings-content .flex.items-start:has(> label > [data-slot="switch"]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0 1rem;
     align-items: center;
   }
 
-  #settings-content .flex.items-start:has(> label > input[role="switch"]) > .min-w-0 {
+  #settings-content .flex.items-start:has(> label > [data-slot="switch"]) > .min-w-0 {
     display: contents;
   }
 
-  #settings-content .flex.items-start:has(> label > input[role="switch"]) > .min-w-0 > :not(:first-child) {
+  #settings-content .flex.items-start:has(> label > [data-slot="switch"]) > .min-w-0 > :not(:first-child) {
     grid-column: 1 / -1;
   }
 
-  #settings-content .flex.items-start:has(> label > input[role="switch"]) > label {
+  #settings-content .flex.items-start:has(> label > [data-slot="switch"]) > label {
     grid-column: 2;
     grid-row: 1;
   }
 
   /* A setting whose only control is a boxed "Enable" switch: the switch moves up
      beside the name, like any other switch. */
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0 1rem;
     align-items: center;
   }
 
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) > .min-w-0 {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) > .min-w-0 {
     display: contents;
   }
 
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) > .min-w-0 > :not(:first-child) {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) > .min-w-0 > :not(:first-child) {
     grid-column: 1 / -1;
   }
 
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) > .w-full {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) > .w-full {
     grid-column: 2;
     grid-row: 1;
     width: auto;
   }
 
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) > .w-full > .flex {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) > .w-full > .flex {
     padding: 0;
     border: 0;
     background: transparent;
   }
 
-  #settings-content .flex:has(> .w-full > .flex > label > input[role="switch"]):not(:has(.select-container)) > .w-full > .flex > span {
+  #settings-content .flex:has(> .w-full > .flex > label > [data-slot="switch"]):not(:has(.select-container)) > .w-full > .flex > span {
     display: none;
   }
 
@@ -7504,31 +7542,31 @@ body:has(> #app-shell) {
   }
 
   /* A setting with a button: the button goes under the description. */
-  #settings-content .flex.items-start.justify-between.gap-6:not(:has(> label > input[role="switch"])) {
+  #settings-content .flex.items-start.justify-between.gap-6:not(:has(> label > [data-slot="switch"])) {
     flex-direction: column;
     gap: 0.75rem;
   }
 
   /* Email sync: the tabs fill the width, and folder pills are tall enough to tap. */
-  #settings-content [data-tui-tabs-list] {
+  #settings-content [data-slot="tabs-list"] {
     display: flex;
     width: 100%;
     height: 2.5rem;
   }
 
-  #settings-content [data-tui-tabs-trigger] {
+  #settings-content [data-slot="tabs-trigger"] {
     flex: 1 1 0;
     min-width: 0;
   }
 
   /* Diagnostics: longer tab names stay whole, and the tabs scroll. */
-  #settings-content [data-owner-diagnostics] [data-tui-tabs-list] {
+  #settings-content [data-owner-diagnostics] [data-slot="tabs-list"] {
     width: auto;
     max-width: 100%;
     overflow-x: auto;
   }
 
-  #settings-content [data-owner-diagnostics] [data-tui-tabs-trigger] {
+  #settings-content [data-owner-diagnostics] [data-slot="tabs-trigger"] {
     min-width: fit-content;
   }
 
@@ -7785,16 +7823,18 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     transition: translate 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  .mobile-page-dialog[data-tui-dialog-open="true"] {
+  /* A v2 dialog is data-open from its first frame: it slides up once
+     data-starting-style, that first frame, is gone. */
+  .mobile-page-dialog[data-open]:not([data-starting-style]) {
     translate: 0 0;
   }
 
-  .mobile-page-dialog > [data-tui-dialog-panel] {
+  .mobile-page-dialog > [data-slot="dialog-panel"] {
     gap: 0.75rem;
     padding: 0 1rem calc(0.75rem + env(safe-area-inset-bottom));
   }
 
-  .mobile-page-dialog > [data-tui-dialog-panel] > :first-child {
+  .mobile-page-dialog > [data-slot="dialog-panel"] > :first-child {
     position: sticky;
     top: 0;
     z-index: 30;
@@ -7806,11 +7846,11 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     text-align: left;
   }
 
-  .mobile-page-dialog > [data-tui-dialog-panel] > :first-child p {
+  .mobile-page-dialog > [data-slot="dialog-panel"] > :first-child p {
     display: none;
   }
 
-  .mobile-page-dialog [data-tui-dialog-close] {
+  .mobile-page-dialog [data-slot="dialog-close"] {
     position: fixed;
     z-index: 31;
     top: calc(0.375rem + env(safe-area-inset-top));
@@ -7822,7 +7862,7 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     justify-content: center;
   }
 
-  .mobile-page-dialog [data-tui-dialog-close] svg {
+  .mobile-page-dialog [data-slot="dialog-close"] svg {
     width: 1.25rem;
     height: 1.25rem;
   }
@@ -7834,7 +7874,7 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
    while mail is the open section. */
 
 @media (max-width: 1023.98px) {
-  .account-wizard-dialog > [data-tui-dialog-panel] {
+  .account-wizard-dialog > [data-slot="dialog-panel"] {
     height: 100% !important;
     max-height: none !important;
   }
@@ -7995,11 +8035,11 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
   }
 
   /* A larger touch area around the small switch. */
-  .account-wizard-shell .account-wizard-section-heading > form label:has(> input[role=switch]) {
+  .account-wizard-shell .account-wizard-section-heading > form label:has(> [data-slot="switch"]) {
     position: relative;
   }
 
-  .account-wizard-shell .account-wizard-section-heading > form label:has(> input[role=switch])::after {
+  .account-wizard-shell .account-wizard-section-heading > form label:has(> [data-slot="switch"])::after {
     content: "";
     position: absolute;
     inset: -0.5rem -0.5rem -0.25rem;
@@ -8096,18 +8136,18 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
    the dialog is as tall as the taller tab and keeps its size when the tabs
    switch. */
 
-.signatures-dialog [data-signature-tab-panels] > [data-tui-tabs-content] {
+.signatures-dialog [data-signature-tab-panels] > [data-slot="tabs-content"] {
   display: block;
 }
 
-.signatures-dialog [data-signature-tab-panels] > [data-tui-tabs-content][data-tui-tabs-state="inactive"] {
+.signatures-dialog [data-signature-tab-panels] > [data-slot="tabs-content"][data-hidden] {
   visibility: hidden;
 }
 
 /* Hiding is a change of visibility, which controls with transition-all (the
    button component, among others) would animate: the closed tab's buttons
    lingered on screen after switching. Nothing animates while hidden. */
-.signatures-dialog [data-signature-tab-panels] > [data-tui-tabs-content][data-tui-tabs-state="inactive"] * {
+.signatures-dialog [data-signature-tab-panels] > [data-slot="tabs-content"][data-hidden] * {
   transition: none !important;
 }
 
@@ -8151,14 +8191,14 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
    and the footer, and each part keeps the page's 1rem side margin. */
 
 @media (max-width: 1023.98px) {
-  .signatures-dialog > [data-tui-dialog-panel] {
+  .signatures-dialog > [data-slot="dialog-panel"] {
     height: 100%;
     max-height: none;
     gap: 0;
     padding: 0 0 env(safe-area-inset-bottom);
   }
 
-  .signatures-dialog > [data-tui-dialog-panel] > :first-child {
+  .signatures-dialog > [data-slot="dialog-panel"] > :first-child {
     margin-inline: 0;
   }
 
@@ -8209,24 +8249,24 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
    the slider is greyed out: Fit is none of its levels, and the thumb only marks
    where - and + will go on from. Solid greys, not transparency, so the thumb
    doesn't show the fill through it. */
-[data-calendar-week-zoom-slider] [data-thumb] {
+[data-calendar-week-zoom-slider] [data-slot="slider-thumb"] {
   transition: left 200ms cubic-bezier(0.32, 0.72, 0.24, 1), background-color 150ms ease-out;
 }
 
-[data-calendar-week-zoom-slider] [data-fill] {
-  transition: right 200ms cubic-bezier(0.32, 0.72, 0.24, 1), background-color 150ms ease-out;
+[data-calendar-week-zoom-slider] [data-slot="slider-range"] {
+  transition: width 200ms cubic-bezier(0.32, 0.72, 0.24, 1), background-color 150ms ease-out;
 }
 
-[data-calendar-week-zoom-slider][data-calendar-week-zoom-fit] [data-fill] {
+[data-calendar-week-zoom-slider][data-calendar-week-zoom-fit] [data-slot="slider-range"] {
   background-color: color-mix(in oklab, var(--muted-foreground) 35%, var(--secondary));
 }
 
-[data-calendar-week-zoom-slider][data-calendar-week-zoom-fit] [data-thumb] {
+[data-calendar-week-zoom-slider][data-calendar-week-zoom-fit] [data-slot="slider-thumb"] {
   background-color: color-mix(in oklab, var(--muted-foreground) 70%, var(--secondary));
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-calendar-week-zoom-slider] :is([data-thumb], [data-fill]) {
+  [data-calendar-week-zoom-slider] :is([data-slot="slider-thumb"], [data-slot="slider-range"]) {
     transition: none;
   }
 }
@@ -8359,7 +8399,7 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
 
   /* Week and Work week would look like Day here; the menu lists them only
      while one of them is open. The menu may sit outside the calendar. */
-  .select-item[data-calendar-view-phone="false"]:not([data-tui-selectbox-selected="true"]) {
+  .select-item[data-calendar-view-phone="false"]:not([data-selected]) {
     display: none;
   }
 
@@ -8557,37 +8597,39 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     transition: translate 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  .calendar-dialog[data-tui-dialog-open="true"] {
+  /* A v2 dialog is data-open from its first frame: it slides up once
+     data-starting-style, that first frame, is gone. */
+  .calendar-dialog[data-open]:not([data-starting-style]) {
     translate: 0 0;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] {
+  .calendar-dialog > [data-slot="dialog-panel"] {
     height: 100%;
     max-height: none !important;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] > header {
+  .calendar-dialog > [data-slot="dialog-panel"] > header {
     padding: calc(0.75rem + env(safe-area-inset-top)) 0.5rem 0.75rem 1rem;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] > header [data-tui-dialog-close],
-  .calendar-dialog > [data-tui-dialog-panel] > header [data-calendar-delete-trigger] {
+  .calendar-dialog > [data-slot="dialog-panel"] > header [data-slot="dialog-close"],
+  .calendar-dialog > [data-slot="dialog-panel"] > header [data-calendar-delete-trigger] {
     width: 2.75rem;
     height: 2.75rem;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] > header [data-tui-dialog-close] svg,
-  .calendar-dialog > [data-tui-dialog-panel] > header [data-calendar-delete-trigger] svg {
+  .calendar-dialog > [data-slot="dialog-panel"] > header [data-slot="dialog-close"] svg,
+  .calendar-dialog > [data-slot="dialog-panel"] > header [data-calendar-delete-trigger] svg {
     width: 1.25rem;
     height: 1.25rem;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] > :is(div, form) > div,
-  .calendar-dialog > [data-tui-dialog-panel] > div {
+  .calendar-dialog > [data-slot="dialog-panel"] > :is(div, form) > div,
+  .calendar-dialog > [data-slot="dialog-panel"] > div {
     padding-inline: 1rem;
   }
 
-  .calendar-dialog > [data-tui-dialog-panel] > footer,
+  .calendar-dialog > [data-slot="dialog-panel"] > footer,
   .calendar-dialog form > footer {
     padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
   }
@@ -8612,7 +8654,12 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     width: 5.875rem;
   }
 
-  .calendar-dialog :is([data-tui-datepicker], [data-calendar-create-time] button) {
+  /* A 12-hour time ("12:45 PM") needs room for AM or PM beside the clock. */
+  .calendar-dialog [data-calendar-create-time]:has([data-time-field-clock="12h"]) {
+    width: 7.75rem;
+  }
+
+  .calendar-dialog :is([data-slot="date-picker-trigger"], [data-calendar-create-time] button) {
     overflow: hidden;
     gap: 0.375rem;
     padding-inline: 0.625rem;
@@ -9006,11 +9053,11 @@ aside [data-sidebar-account-toggle][data-mail-drop-active] {
    highlight the tabs script slides behind the active tab are mixed from the
    card and text colors: a step apart in every theme, light or dark. Express
    draws its own tabs. */
-:root:not([data-theme="express"]) #mail-source-dialog [data-tui-tabs-list] {
+:root:not([data-theme="express"]) #mail-source-dialog [data-slot="tabs-list"] {
   background: color-mix(in srgb, var(--card) 93%, var(--foreground));
   border: 1px solid var(--border);
 }
-:root:not([data-theme="express"]) #mail-source-dialog [data-tui-tabs-indicator] {
+:root:not([data-theme="express"]) #mail-source-dialog [data-tabs-indicator] {
   background: color-mix(in srgb, var(--card) 80%, var(--foreground)) !important;
 }
 
@@ -9201,12 +9248,12 @@ aside [data-sidebar-account-toggle][data-mail-drop-active] {
 }
 
 /* The admin console's tabs all look like its link tabs (linkTab in
-   admin_audit_activity.templ). templui's tabs mark the chosen tab with a
+   admin_audit_activity.templ). The tabs component marks the chosen tab with a
    sliding box the tabs script styles inline, so it takes the link tab's
    chosen look here: the page's background and a small shadow in light mode,
    the input color at 30% with its border in dark mode. Express draws its
    own tabs. */
-html:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-indicator] {
+html:not([data-theme="express"]) [data-management-shell] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-tabs-indicator] {
   /* Link tabs don't slide between choices, so neither does this. */
   transition: none !important;
   /* A link tab is 1px shorter than its list's inside, and centered in it. */
@@ -9217,7 +9264,7 @@ html:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:not([da
   box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1) !important;
 }
 
-html.dark:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:not([data-email-body-style-toggle]) [data-tui-tabs-indicator] {
+html.dark:not([data-theme="express"]) [data-management-shell] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-tabs-indicator] {
   background: color-mix(in oklab, var(--input) 30%, transparent) !important;
   border-color: var(--input) !important;
 }
@@ -9227,7 +9274,7 @@ html.dark:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:no
    makes a list taller than the screen: the list scrolls under the title. On a
    phone the whole page scrolls, as the signatures dialog does. */
 
-.account-identities-dialog > [data-tui-dialog-panel] {
+.account-identities-dialog > [data-slot="dialog-panel"] {
   max-height: calc(100dvh - 2rem);
   grid-template-rows: auto minmax(0, 1fr);
 }
@@ -9242,7 +9289,7 @@ html.dark:not([data-theme="express"]) [data-management-shell] [data-tui-tabs]:no
 }
 
 @media (max-width: 1023.98px) {
-  .account-identities-dialog > [data-tui-dialog-panel] {
+  .account-identities-dialog > [data-slot="dialog-panel"] {
     height: 100%;
     max-height: none;
     grid-template-rows: auto minmax(0, 1fr);

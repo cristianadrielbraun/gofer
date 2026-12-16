@@ -3,12 +3,13 @@ const source=fs.readFileSync(require('node:path').join(__dirname,'../assets/js/a
 function helper(name){const a=source.indexOf('function '+name+'('),b=source.indexOf('\n}',a);assert(a>0&&b>a);return source.slice(a,b+2)}
 let natural=500,visual=null,now=0,reduced=false,frameID=0
 const frames=new Map(),animations=[],observers=[],listeners=new Map()
-const dialog={open:true,isConnected:true,style:{height:'',transitionProperty:''},hasAttribute(){return false},addEventListener(name,fn){listeners.set(name,fn)},removeEventListener(name,fn){if(listeners.get(name)===fn)listeners.delete(name)},animate(keyframes,options){const a={keyframes,options,currentTime:0,cancelled:false,cancel(){this.cancelled=true;visual=null}};animations.push(a);visual=parseFloat(keyframes[0].height);return a}}
+// A v2 dialog: open by its script, closed with dialog-close.
+const dialog={open:true,isConnected:true,matches(selector){return selector==='[data-slot="dialog-content"]'},style:{height:'',transitionProperty:''},hasAttribute(){return false},addEventListener(name,fn){listeners.set(name,fn)},removeEventListener(name,fn){if(listeners.get(name)===fn)listeners.delete(name)},animate(keyframes,options){const a={keyframes,options,currentTime:0,cancelled:false,cancel(){this.cancelled=true;visual=null}};animations.push(a);visual=parseFloat(keyframes[0].height);return a}}
 const body={style:{scrollbarGutter:''},children:[{},{}]}
 const form={isConnected:true,closest(){return dialog},querySelector(){return body},addEventListener(name,fn){listeners.set('form:'+name,fn)},removeEventListener(name,fn){if(listeners.get('form:'+name)===fn)listeners.delete('form:'+name)}}
 class Observer{constructor(fn){this.callback=fn;this.disconnected=false;this.targets=[];observers.push(this)}observe(target){this.targets.push(target)}disconnect(){this.disconnected=true}}
-const context=vm.createContext({MutationObserver:Observer,ResizeObserver:Observer,performance:{now(){return now}},getComputedStyle(){return {height:String(visual!==null?visual:dialog.style.height?parseFloat(dialog.style.height):natural)+'px'}},requestAnimationFrame(fn){frames.set(++frameID,fn);return frameID},cancelAnimationFrame(id){frames.delete(id)},window:{matchMedia(){return {matches:reduced}},addEventListener(name,fn){listeners.set('window:'+name,fn)},removeEventListener(name,fn){if(listeners.get('window:'+name)===fn)listeners.delete('window:'+name)}}})
-vm.runInContext(['initializeCalendarDialogResize','stopCalendarDialogResize'].map(helper).join('\n'),context)
+const context=vm.createContext({MutationObserver:Observer,ResizeObserver:Observer,performance:{now(){return now}},getComputedStyle(){return {height:String(visual!==null?visual:dialog.style.height?parseFloat(dialog.style.height):natural)+'px'}},requestAnimationFrame(fn){frames.set(++frameID,fn);return frameID},cancelAnimationFrame(id){frames.delete(id)},window:{templ:{dialog:{isOpen(target){return target.open}}},matchMedia(){return {matches:reduced}},addEventListener(name,fn){listeners.set('window:'+name,fn)},removeEventListener(name,fn){if(listeners.get('window:'+name)===fn)listeners.delete('window:'+name)}}})
+vm.runInContext(['dialogOf','dialogShown','initializeCalendarDialogResize','stopCalendarDialogResize'].map(helper).join('\n'),context)
 function mutate(){form._calendarDialogResize.mutations.callback()}
 function flush(){const callbacks=Array.from(frames.values());frames.clear();callbacks.forEach(fn=>fn())}
 function finish(a){visual=null;a.onfinish()}
@@ -27,7 +28,7 @@ visual=510;now=140;mutate();flush();let third=animations.at(-1)
 assert.equal(third.options.duration,160,'Unchanged targets keep the original completion time')
 finish(third);assert.equal(dialog.style.height,'');assert.equal(dialog.style.transitionProperty,'');assert.equal(form._calendarDialogResize.height,430)
 reduced=true;natural=700;const before=animations.length;mutate();flush();assert.equal(animations.length,before,'Respect reduced motion');assert.equal(form._calendarDialogResize.height,700)
-reduced=false;natural=480;mutate();flush();const closing=animations.at(-1);mutate();listeners.get('close')()
+reduced=false;natural=480;mutate();flush();const closing=animations.at(-1);mutate();listeners.get('dialog-close')()
 assert.equal(closing.cancelled,true);assert.equal(frames.size,0);assert.equal(form._calendarDialogResize,null);assert.equal(dialog.style.height,'');assert.equal(body.style.scrollbarGutter,'');assert(observers.every(o=>o.disconnected));assert.equal(listeners.size,0)
 context.initializeCalendarDialogResize(form);dialog.open=false;natural=0;mutate();flush();assert.equal(form._calendarDialogResize.height,0)
 context.stopCalendarDialogResize(form)

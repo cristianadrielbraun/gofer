@@ -1,100 +1,153 @@
-// templui component popover - version: v1.10.0 installed by templui v1.10.0
-// 📚 Documentation: https://templui.io/docs/components/popover
 package popover
 
 import (
-	"github.com/cristianadrielbraun/gofer/utils"
+	"context"
 	"strconv"
+
+	"github.com/cristianadrielbraun/gofer/utils"
 )
 
-type Placement string
+type Side string
 
 const (
-	PlacementTop         Placement = "top"
-	PlacementTopStart    Placement = "top-start"
-	PlacementTopEnd      Placement = "top-end"
-	PlacementRight       Placement = "right"
-	PlacementRightStart  Placement = "right-start"
-	PlacementRightEnd    Placement = "right-end"
-	PlacementBottom      Placement = "bottom"
-	PlacementBottomStart Placement = "bottom-start"
-	PlacementBottomEnd   Placement = "bottom-end"
-	PlacementLeft        Placement = "left"
-	PlacementLeftStart   Placement = "left-start"
-	PlacementLeftEnd     Placement = "left-end"
+	SideTop    Side = "top"
+	SideRight  Side = "right"
+	SideBottom Side = "bottom"
+	SideLeft   Side = "left"
 )
 
-type TriggerType string
+type Align string
 
 const (
-	TriggerTypeHover  TriggerType = "hover"
-	TriggerTypeClick  TriggerType = "click"
-	TriggerTypeManual TriggerType = "manual"
+	AlignStart  Align = "start"
+	AlignCenter Align = "center"
+	AlignEnd    Align = "end"
 )
 
-type RootProps struct {
+type ctxKey string
+
+const stateKey ctxKey = "popoverState"
+
+type ctxState struct {
+	id          string
+	open        *bool
+	defaultOpen bool
+}
+
+func state(ctx context.Context) ctxState {
+	if s, ok := ctx.Value(stateKey).(ctxState); ok {
+		return s
+	}
+	return ctxState{}
+}
+
+// triggerID derives the trigger's id from the id Root, Trigger and Content
+// already share. The popup names itself after its Title, so nothing points
+// here yet; a caller wiring their own aria-describedby needs it to exist.
+func triggerID(popoverID string) string {
+	return popoverID + "-trigger"
+}
+
+// Trigger returns the attributes that turn any element (usually a button)
+// into the popover trigger — the asChild equivalent: no wrapper element.
+// The element keeps its own data-slot; data-base-ui-click-trigger is the
+// identifier Base UI's PopoverTrigger renders, data-templ-controls names the popover.
+func Trigger(ctx context.Context) templ.Attributes {
+	return templ.Attributes{
+		// useButton: tabIndex 0 and the native type.
+		"tabindex":                   "0",
+		"type":                       "button",
+		"data-slot":                  "popover-trigger",
+		"data-base-ui-click-trigger": true,
+		"id":                         triggerID(state(ctx).id),
+		"data-templ-controls":        state(ctx).id,
+		"aria-haspopup":              "dialog",
+		"aria-expanded":              "false",
+	}
+}
+
+// Anchor returns the attributes of an element the popover is placed against
+// without opening on a press (Gofer): a field it makes suggestions for, a
+// one-pixel point a script moves where something was clicked, or a button
+// whose own action decides whether it opens. A script opens it with
+// window.templ.popover.open. Presses on it don't count as outside the
+// popover. A display: contents anchor is measured by its largest child.
+func Anchor(ctx context.Context) templ.Attributes {
+	return templ.Attributes{
+		"data-templ-controls": state(ctx).id,
+		"data-popover-anchor": true,
+	}
+}
+
+// HoverTrigger is an Anchor that opens the popover while the mouse rests on
+// it, and closes it once the mouse has left both (Gofer: templUI's hover
+// popover, 100 ms in and 200 ms out).
+func HoverTrigger(ctx context.Context) templ.Attributes {
+	attributes := Anchor(ctx)
+	attributes["data-popover-open-on-hover"] = true
+	return attributes
+}
+
+type Props struct {
+	ID string
+	// Open is the server-rendered controlled state. In a static templ render,
+	// a non-nil value overrides DefaultOpen, matching Base UI's optional open.
+	Open *bool
+	// DefaultOpen renders an uncontrolled popover initially open, matching
+	// Base UI Popover.Root's defaultOpen prop.
+	DefaultOpen bool
+}
+
+type ContentProps struct {
+	Class      string
+	Attributes templ.Attributes
+	// Side of the trigger to open against. Defaults to bottom.
+	Side Side
+	// Align along the trigger edge. Defaults to center.
+	Align Align
+	// SideOffset is the gap to the trigger, in px. Defaults to 4.
+	SideOffset int
+	// AlignOffset shifts the content along the aligned edge, in px.
+	AlignOffset int
+	// Gofer: ShowArrow draws templUI's bordered arrow pointing at the
+	// anchor; SideOffset then defaults to 8.
+	ShowArrow bool
+	// Gofer: DisableClickAway keeps the popover open on a press outside it,
+	// DisableESC on Escape.
+	DisableClickAway bool
+	DisableESC       bool
+}
+
+type HeaderProps struct {
 	ID         string
 	Class      string
 	Attributes templ.Attributes
 }
 
-type TriggerProps struct {
-	ID          string
-	Class       string
-	Attributes  templ.Attributes
-	TriggerType TriggerType
+type TitleProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
 }
 
-type ContentProps struct {
-	ID               string
-	Class            string
-	Attributes       templ.Attributes
-	Placement        Placement
-	Offset           int
-	DisableClickAway bool
-	DisableESC       bool
-	ShowArrow        bool
-	HoverDelay       int
-	HoverOutDelay    int
-	Exclusive        bool
+type DescriptionProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
 }
 
-templ Root(props ...RootProps) {
-	{{ var p RootProps }}
+// Root renders no element: it only carries the id that links Trigger and
+// Content (via ctx).
+templ Popover(props ...Props) {
+	{{ var p Props }}
 	if len(props) > 0 {
 		{{ p = props[0] }}
 	}
-	<div
-		if p.ID != "" {
-			id={ p.ID }
-		}
-		data-tui-popover-root
-		class={ utils.TwMerge("contents", p.Class) }
-		{ p.Attributes... }
-	>
-		{ children... }
-	</div>
-}
-
-templ Trigger(props ...TriggerProps) {
-	{{ var p TriggerProps }}
-	if len(props) > 0 {
-		{{ p = props[0] }}
+	if p.ID == "" {
+		{{ p.ID = utils.RandomID() }}
 	}
-	if p.TriggerType == "" {
-		{{ p.TriggerType = TriggerTypeClick }}
-	}
-	<span
-		if p.ID != "" {
-			id={ p.ID }
-		}
-		class={ utils.TwMerge("contents", p.Class) }
-		data-tui-popover-trigger
-		data-tui-popover-type={ string(p.TriggerType) }
-		{ p.Attributes... }
-	>
-		{ children... }
-	</span>
+	{{ ctx = context.WithValue(ctx, stateKey, ctxState{id: p.ID, open: p.Open, defaultOpen: p.DefaultOpen}) }}
+	{ children... }
 }
 
 templ Content(props ...ContentProps) {
@@ -102,53 +155,140 @@ templ Content(props ...ContentProps) {
 	if len(props) > 0 {
 		{{ p = props[0] }}
 	}
-	if p.Placement == "" {
-		{{ p.Placement = PlacementBottom }}
+	if p.Side == "" {
+		{{ p.Side = SideBottom }}
 	}
-	if p.Offset == 0 {
-		if p.ShowArrow {
-			{{ p.Offset = 8 }}
-		} else {
-			{{ p.Offset = 4 }}
+	if p.Align == "" {
+		{{ p.Align = AlignCenter }}
+	}
+	{{
+		sideOffset := p.SideOffset
+		if sideOffset == 0 {
+			sideOffset = 4
+			if p.ShowArrow {
+				sideOffset = 8
+			}
 		}
+		s := state(ctx)
+	}}
+	// Hidden until the script opens it, so the content never takes part in
+	// layout or sibling CSS. Inside the portal node Base UI's positioner
+	// around the popup.
+	// Gofer: the content stays where it is declared instead of moving to
+	// <body>, as templUI's did, so a popover inside a modal dialog isn't
+	// made inert by it and rules that look inside a section still find it.
+	// The positioner is a manual popover the script shows in the top layer,
+	// above dialogs, sheets and the sidebar; its classes undo the browser's
+	// popover styles. The wrappers are display: contents once shown, so they
+	// add no gap in a flex row.
+	<div data-templ-portal hidden class="contents">
+		<div data-base-ui-portal hidden class="contents">
+		<div
+			data-templ-side={ string(p.Side) }
+			data-templ-align={ string(p.Align) }
+			data-templ-side-offset={ strconv.Itoa(sideOffset) }
+			if p.AlignOffset != 0 {
+				data-templ-align-offset={ strconv.Itoa(p.AlignOffset) }
+			}
+			if s.open != nil {
+				data-templ-open={ strconv.FormatBool(*s.open) }
+			}
+			data-templ-default-open?={ s.open == nil && s.defaultOpen }
+			data-templ-disable-click-away?={ p.DisableClickAway }
+			data-templ-disable-esc?={ p.DisableESC }
+			data-popover-positioner
+			data-closed
+			hidden
+			popover="manual"
+			role="presentation"
+			class="isolate z-50 m-0 inset-auto overflow-visible border-0 bg-transparent p-0 text-inherit"
+			{ utils.DirectionAttributes(ctx)... }
+		>
+			<div
+				id={ s.id }
+				data-slot="popover-content"
+				data-closed
+				role="dialog"
+				tabindex="-1"
+				data-base-ui-focusable
+				class={
+					utils.TwMerge(
+						// Gofer: templUI's popover, a fade instead of shadcn's zoom,
+						// sized by its content.
+						"relative bg-popover rounded-lg border text-popover-foreground text-sm shadow-lg pointer-events-auto max-w-[min(24rem,calc(100vw-2rem))] overflow-visible outline-none transition-opacity duration-150 ease-out data-closed:opacity-0 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none",
+						p.Class,
+					),
+				}
+				{ p.Attributes... }
+			>
+				<div class="w-full overflow-hidden">
+					{ children... }
+				</div>
+				// Gofer: templUI's arrow, bordered on its two outer sides so its
+				// outline meets the popover's; the script places it. Its offset is
+				// measured from the popup's outer edge, so it moves back by the
+				// popup's border to point at the anchor's middle. It stays the
+				// popup's last child; data-popover-arrow is for theme CSS.
+				if p.ShowArrow {
+					<div
+						aria-hidden="true"
+						data-popover-arrow
+						class="size-2.5 rotate-45 bg-popover bg-clip-padding border border-border data-[side=top]:-ml-px data-[side=bottom]:-ml-px data-[side=left]:-mt-px data-[side=right]:-mt-px data-[side=top]:-bottom-[5px] data-[side=top]:border-t-transparent data-[side=top]:border-l-transparent data-[side=bottom]:-top-[5px] data-[side=bottom]:border-b-transparent data-[side=bottom]:border-r-transparent data-[side=left]:-right-[5px] data-[side=left]:border-l-transparent data-[side=left]:border-b-transparent data-[side=right]:-left-[5px] data-[side=right]:border-r-transparent data-[side=right]:border-t-transparent"
+					></div>
+				}
+			</div>
+		</div>
+		</div>
+	</div>
+}
+
+templ Header(props ...HeaderProps) {
+	{{ var p HeaderProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
 	}
 	<div
 		if p.ID != "" {
 			id={ p.ID }
 		}
-		popover="manual"
-		data-tui-popover-content
-		data-tui-popover-open="false"
-		data-tui-popover-placement={ string(p.Placement) }
-		data-tui-popover-offset={ strconv.Itoa(p.Offset) }
-		data-tui-popover-disable-clickaway={ strconv.FormatBool(p.DisableClickAway) }
-		data-tui-popover-disable-esc={ strconv.FormatBool(p.DisableESC) }
-		data-tui-popover-show-arrow={ strconv.FormatBool(p.ShowArrow) }
-		data-tui-popover-hover-delay={ strconv.Itoa(p.HoverDelay) }
-		data-tui-popover-hover-out-delay={ strconv.Itoa(p.HoverOutDelay) }
-		data-tui-popover-exclusive={ strconv.FormatBool(p.Exclusive) }
-		class={ utils.TwMerge(
-			"bg-popover rounded-lg border text-popover-foreground text-sm shadow-lg pointer-events-auto fixed inset-auto top-0 left-0 m-0 max-w-[min(24rem,calc(100vw-2rem))] overflow-visible outline-none transition-opacity duration-150 ease-out data-[tui-popover-open=false]:opacity-0 data-[tui-popover-open=true]:opacity-100 motion-reduce:transition-none",
-			p.Class,
-		) }
+		data-slot="popover-header"
+		class={ utils.CN("flex flex-col gap-1 text-sm", p.Class) }
 		{ p.Attributes... }
 	>
-		<div class="w-full overflow-hidden">
-			{ children... }
-		</div>
-		if p.ShowArrow {
-			<div
-				data-tui-popover-arrow
-				class="absolute h-2.5 w-2.5 rotate-45 bg-popover bg-clip-padding border border-border"
-			></div>
-		}
+		{ children... }
 	</div>
 }
 
-var scriptOnce = templ.NewOnceHandle()
-
-templ Script() {
-	@scriptOnce.Once() {
-		@utils.ComponentScript("popover")
+templ Title(props ...TitleProps) {
+	{{ var p TitleProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
 	}
+	<h2
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		data-slot="popover-title"
+		class={ utils.CN("font-medium", p.Class) }
+		{ p.Attributes... }
+	>
+		{ children... }
+	</h2>
+}
+
+templ Description(props ...DescriptionProps) {
+	{{ var p DescriptionProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<p
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		data-slot="popover-description"
+		class={ utils.CN("text-muted-foreground", p.Class) }
+		{ p.Attributes... }
+	>
+		{ children... }
+	</p>
 }

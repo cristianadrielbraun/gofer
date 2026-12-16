@@ -84,7 +84,7 @@ func TestDefaultPolicyRowsChangeSettingsInPlace(t *testing.T) {
 	// turned to.
 	for value, radio := range map[string]string{"false": "admin-policy-own-proxies-off", "true": "admin-policy-own-proxies-on"} {
 		dialog := getSecuritySettingsPath(t, stack, views.AdminPolicySettingPath(policy.OwnProxies.Key)+"?value="+value, sessionCookie).Body.String()
-		if !regexp.MustCompile(`id="` + radio + `" name="value" value="` + value + `" checked`).MatchString(dialog) {
+		if !regexp.MustCompile(`checked id="` + radio + `" name="value" value="` + value + `"`).MatchString(dialog) {
 			t.Fatalf("?value=%s doesn't have %s chosen: %q", value, radio, dialog)
 		}
 	}
@@ -103,7 +103,7 @@ func TestNamedPolicyRowsChangeSettingsInPlace(t *testing.T) {
 		return getSecuritySettingsPath(t, stack, views.AdminPolicyPath("p-office", views.AdminPolicyTabExportImport), sessionCookie).Body.String()
 	}
 	row := policyRow(t, page(), key)
-	for _, want := range []string{`data-admin-policy-select`, `data-admin-policy-current=""`, `data-tui-selectbox-value="" data-tui-selectbox-selected="true"`, ">Allowed<", ">Not allowed<"} {
+	for _, want := range []string{`data-admin-policy-select`, `data-admin-policy-current=""`, `data-templ-value="" data-selected aria-selected="true"`, ">Allowed<", ">Not allowed<"} {
 		if !strings.Contains(row, want) {
 			t.Fatalf("the row lacks %s: %q", want, row)
 		}

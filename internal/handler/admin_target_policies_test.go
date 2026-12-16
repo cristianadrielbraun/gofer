@@ -49,7 +49,7 @@ func TestGroupAndPersonPagesShowAndChangePolicies(t *testing.T) {
 	}
 	assignPath := views.AdminGroupPath("g-field", views.AdminGroupPolicyAssign)
 	assign := getSecuritySettingsPath(t, stack, assignPath, sessionCookie).Body.String()
-	for _, want := range []string{`data-admin-target-policy-choice="` + finance + `"`, `data-admin-target-policy-choice="` + contractors + `"`, `data-tui-dialog-open="true"`, "Sets: Two-factor sign-in"} {
+	for _, want := range []string{`data-admin-target-policy-choice="` + finance + `"`, `data-admin-target-policy-choice="` + contractors + `"`, `data-templ-default-open`, "Sets: Two-factor sign-in"} {
 		if !strings.Contains(assign, want) {
 			t.Fatalf("group Assign dialog missing %q: %q", want, assign)
 		}

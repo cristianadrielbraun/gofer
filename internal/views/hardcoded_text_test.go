@@ -39,7 +39,7 @@ var untranslatedTextAllowed = map[string]bool{
 
 // Components Gofer has but doesn't use; their English never reaches a page.
 var untranslatedTextUnusedComponents = map[string]bool{
-	"breadcrumb": true, "carousel": true, "sidebar": true, "slider": true, "tabs": true,
+	"breadcrumb": true, "carousel": true, "sidebar": true, "tabs": true,
 }
 
 var (
@@ -57,7 +57,7 @@ var (
 
 func TestTemplatesHaveNoUntranslatedText(t *testing.T) {
 	files, _ := filepath.Glob("*.templ")
-	components, _ := filepath.Glob("../../components/*/*.templ")
+	components, _ := filepath.Glob("../../components/legacy/*/*.templ")
 	for _, file := range components {
 		if !untranslatedTextUnusedComponents[filepath.Base(filepath.Dir(file))] {
 			files = append(files, file)

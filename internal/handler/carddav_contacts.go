@@ -1552,12 +1552,11 @@ func cardDAVDiscoveryDomains(domain string) []string {
 		return nil
 	}
 	domains := []string{domain}
-	parts := strings.Split(domain, ".")
-	if len(parts) > 2 {
-		parent := strings.Join(parts[len(parts)-2:], ".")
-		if parent != domain {
-			domains = append(domains, parent)
-		}
+	// The parent is the registered domain, not the last two labels: for
+	// example.co.uk those are co.uk, whose servers belong to someone else
+	// and would be sent the account's password.
+	if parent, ok := davRegisteredDomain(domain); ok && !strings.EqualFold(parent, domain) {
+		domains = append(domains, parent)
 	}
 	return domains
 }

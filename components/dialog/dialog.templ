@@ -1,48 +1,61 @@
-// templui component dialog - version: v1.10.0 installed by templui v1.10.0
-// 📚 Documentation: https://templui.io/docs/components/dialog
 package dialog
 
 import (
-	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"context"
+	"strconv"
+
 	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/utils"
 )
 
-type contextKey string
+type ctxKey string
 
-const (
-	openKey contextKey = "dialogOpen"
-)
+const stateKey ctxKey = "dialogState"
 
-type Props struct {
-	ID               string
-	Class            string
-	Attributes       templ.Attributes
-	DisableClickAway bool
-	DisableESC       bool
-	Open             bool
+type ctxState struct {
+	id               string
+	open             bool
+	controlled       bool
+	disableClickAway bool
+	disableEscape    bool
 }
 
-type TriggerProps struct {
-	ID         string
-	Class      string
-	Attributes templ.Attributes
-	For        string // Dialog root ID for external triggers
+func state(ctx context.Context) ctxState {
+	if s, ok := ctx.Value(stateKey).(ctxState); ok {
+		return s
+	}
+	return ctxState{}
+}
+
+type Props struct {
+	ID string
+	// Open is the controlled open state. Use DefaultOpen when the browser
+	// should own the state after the initial render.
+	Open        *bool
+	DefaultOpen bool
+	// DisablePointerDismissal is Base UI's disablePointerDismissal: a press
+	// on the backdrop does not close the dialog.
+	DisablePointerDismissal bool
+	// DisableEscapeDismissal keeps Escape from closing the dialog (Gofer):
+	// dialogs that show something only once, such as a new token.
+	DisableEscapeDismissal bool
+}
+
+func initialOpen(p Props) bool {
+	if p.Open != nil {
+		return *p.Open
+	}
+	return p.DefaultOpen
 }
 
 type ContentProps struct {
 	Class           string
 	Attributes      templ.Attributes
 	HideCloseButton bool
-	DisableModal    bool
-}
-
-type CloseProps struct {
-	ID         string
-	Class      string
-	Attributes templ.Attributes
-	For        string // Dialog root ID to close (optional, defaults to closest dialog)
+	// Modal is Base UI's modal: focus trap, scroll lock and inert outside.
+	// nil means true.
+	Modal *bool
 }
 
 type HeaderProps struct {
@@ -69,50 +82,105 @@ type DescriptionProps struct {
 	Attributes templ.Attributes
 }
 
+// Dialog renders no element: it only carries the id and options that link
+// Trigger, Content and Close (via ctx).
 templ Dialog(props ...Props) {
 	{{ var p Props }}
 	if len(props) > 0 {
 		{{ p = props[0] }}
 	}
-	{{ ctx = context.WithValue(ctx, openKey, p.Open) }}
+	if p.ID == "" {
+		{{ p.ID = utils.RandomID() }}
+	}
+	{{ ctx = context.WithValue(ctx, stateKey, ctxState{id: p.ID, open: initialOpen(p), controlled: p.Open != nil, disableClickAway: p.DisablePointerDismissal, disableEscape: p.DisableEscapeDismissal}) }}
+	{ children... }
+}
+
+// Trigger returns the attributes that turn any element (usually a button)
+// into the dialog trigger — the asChild equivalent: no wrapper element.
+func Trigger(ctx context.Context) templ.Attributes {
+	return TriggerFor(state(ctx).id)
+}
+
+// TriggerFor targets a dialog outside the current Dialog root by id.
+func TriggerFor(id string) templ.Attributes {
+	return templ.Attributes{
+		// useButton: tabIndex 0 and the native type.
+		"tabindex":                   "0",
+		"type":                       "button",
+		"data-slot":                  "dialog-trigger",
+		"data-base-ui-click-trigger": true,
+		"data-templ-controls":        id,
+		"aria-haspopup":              "dialog",
+		"aria-expanded":              "false",
+	}
+}
+
+// Close returns the attributes that make any element close the dialog.
+func Close(ctx context.Context) templ.Attributes {
+	return CloseFor(state(ctx).id)
+}
+
+// CloseFor targets a dialog outside the current Dialog root by id.
+func CloseFor(id string) templ.Attributes {
+	return templ.Attributes{
+		// useButton: tabIndex 0 and the native type.
+		"tabindex":                "0",
+		"type":                    "button",
+		"data-slot":               "dialog-close",
+		"data-templ-dialog-close": id,
+	}
+}
+
+// PortalProps is DialogPortal's surface: the portal node renders no
+// visible element of its own (their Portal.Props carry no className).
+type PortalProps struct {
+	Attributes templ.Attributes
+}
+
+// Portal is 1:1 base/ui/dialog.tsx DialogPortal. Hidden until the script
+// portals it to <body> on open, so the SSRd content never participates in
+// layout or sibling CSS. The wrapper div is the FloatingPortal node: it
+// stays in <body>, [hidden] while the dialog is unmounted (Base UI removes
+// the portal subtree instead), and the script drives the Base UI
+// data-open/data-closed/data-starting-style/data-ending-style lifecycle on
+// backdrop and popup.
+templ Portal(props ...PortalProps) {
+	{{ var p PortalProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<div data-templ-portal hidden>
+		<div data-base-ui-portal data-slot="dialog-portal" hidden { p.Attributes... }>
+			{ children... }
+		</div>
+	</div>
+}
+
+type OverlayProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+}
+
+// Overlay is 1:1 base/ui/dialog.tsx DialogOverlay (Dialog.Backdrop): the
+// look comes from. user-select none is Base UI's inline
+// style on the backdrop.
+templ Overlay(props ...OverlayProps) {
+	{{ var p OverlayProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
 	<div
 		if p.ID != "" {
 			id={ p.ID }
 		}
-		data-tui-dialog
-		if p.DisableClickAway {
-			data-tui-dialog-disable-click-away="true"
-		}
-		if p.DisableESC {
-			data-tui-dialog-disable-esc="true"
-		}
-		data-tui-dialog-open={ utils.IfElse(p.Open, "true", "false") }
-		class={ utils.TwMerge("contents", p.Class) }
+		data-slot="dialog-overlay"
+		role="presentation"
+		style="user-select: none; -webkit-user-select: none;"
+		class={ utils.CN("fixed inset-0 isolate z-50 bg-black/50 transition-opacity duration-200 data-starting-style:opacity-0 data-ending-style:opacity-0", p.Class) }
 		{ p.Attributes... }
-	>
-		{ children... }
-	</div>
-}
-
-templ Trigger(props ...TriggerProps) {
-	{{ var p TriggerProps }}
-	if len(props) > 0 {
-		{{ p = props[0] }}
-	}
-	<span
-		if p.ID != "" {
-			id={ p.ID }
-		}
-		data-tui-dialog-trigger
-		if p.For != "" {
-			data-tui-dialog-target={ p.For }
-		}
-		data-tui-dialog-trigger-open="false"
-		class={ utils.TwMerge("contents", p.Class) }
-		{ p.Attributes... }
-	>
-		{ children... }
-	</span>
+	></div>
 }
 
 templ Content(props ...ContentProps) {
@@ -120,88 +188,60 @@ templ Content(props ...ContentProps) {
 	if len(props) > 0 {
 		{{ p = props[0] }}
 	}
-	{{ open := false }}
-	if val := ctx.Value(openKey); val != nil {
-		{{ open = val.(bool) }}
-	}
-	<dialog
-		class={
-			utils.TwMerge(
-				"fixed left-[50%] top-[50%] z-50 m-0 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden border bg-card text-card-foreground p-0 shadow-lg outline-none sm:max-w-lg",
-				"[&:not([open]):not([data-tui-dialog-closing=true])]:hidden",
-				"rounded-lg",
-				"[&::backdrop]:transition-all [&::backdrop]:duration-200",
-				"data-[tui-dialog-open=false]:[&::backdrop]:bg-black/0",
-				"data-[tui-dialog-open=true]:[&::backdrop]:bg-black/50",
-				"transition-all duration-200",
-				"data-[tui-dialog-open=false]:scale-95",
-				"data-[tui-dialog-open=true]:scale-100",
-				"data-[tui-dialog-open=false]:opacity-0",
-				"data-[tui-dialog-open=true]:opacity-100",
-				p.Class,
-			),
-		}
-		data-tui-dialog-content
-		data-tui-dialog-open={ utils.IfElse(open, "true", "false") }
-		data-tui-dialog-initial-open={ utils.IfElse(open, "true", "false") }
-		data-tui-dialog-show-modal={ utils.IfElse(!p.DisableModal, "true", "false") }
-		{ p.Attributes... }
-	>
-		<div class="relative grid gap-4 p-6" data-tui-dialog-panel>
-			{ children... }
-			if !p.HideCloseButton {
-				<button
-					class={ utils.TwMerge(
-							// Positioning
-							"absolute top-4 right-4",
-							// Style
-							"rounded-xs opacity-70",
-							// Interactions
-							"transition-opacity hover:opacity-100",
-							// Focus states
-							"focus:outline-none focus:ring-2",
-							"focus:ring-ring focus:ring-offset-2",
-							"ring-offset-background",
-							// Hover/Data states
-							"data-[tui-dialog-open=true]:bg-accent",
-							"data-[tui-dialog-open=true]:text-muted-foreground",
-							// Disabled state
-							"disabled:pointer-events-none",
-							// Icon styles
-							"[&_svg]:pointer-events-none",
-						"[&_svg]:shrink-0",
-						"[&_svg:not([class*='size-'])]:size-4",
-					) }
-					data-tui-dialog-close
-					aria-label={ i18n.T(ctx, "common.close") }
-					type="button"
-				>
-					@icon.X()
-					<span class="sr-only">{ i18n.T(ctx, "common.close") }</span>
-				</button>
+	{{ s := state(ctx) }}
+	// 1:1 base/ui/dialog.tsx DialogContent: Portal > Overlay > Popup.
+	@Portal() {
+		@Overlay()
+		// 1:1 base/ui/dialog.tsx DialogContent (Dialog.Popup): the look
+		// comes from. tabindex is managed at runtime
+		// like Base UI's handleTabIndex.
+		<div
+			id={ s.id }
+			role="dialog"
+			tabindex="-1"
+			data-base-ui-focusable
+			data-slot="dialog-content"
+			if s.controlled {
+				data-templ-open={ strconv.FormatBool(s.open) }
+			} else {
+				data-templ-default-open?={ s.open }
 			}
+			data-templ-modal={ strconv.FormatBool(p.Modal == nil || *p.Modal) }
+			if s.disableClickAway {
+				data-templ-disable-pointer-dismissal="true"
+			}
+			if s.disableEscape {
+				data-templ-disable-escape-dismissal="true"
+			}
+			class={
+				utils.CN(
+					// Gofer: templUI's card look and its 200ms fade and zoom.
+					"fixed left-1/2 top-1/2 z-50 m-0 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border bg-card p-0 text-card-foreground shadow-lg outline-none sm:max-w-lg",
+					"transition-[opacity,scale] duration-200 data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0",
+					p.Class,
+				),
+			}
+			{ p.Attributes... }
+		>
+			// Gofer: the panel holds the content, as templUI's did; dialogs
+			// and themes lay it out (data-slot="dialog-panel").
+			<div class="relative grid gap-4 p-6" data-slot="dialog-panel">
+				{ children... }
+				if !p.HideCloseButton {
+					<button
+						type="button"
+						class="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+						data-slot="dialog-close"
+						data-templ-dialog-close=""
+						aria-label={ i18n.T(ctx, "common.close") }
+					>
+						@icon.X()
+						<span class="sr-only">{ i18n.T(ctx, "common.close") }</span>
+					</button>
+				}
+			</div>
 		</div>
-	</dialog>
-}
-
-templ Close(props ...CloseProps) {
-	{{ var p CloseProps }}
-	if len(props) > 0 {
-		{{ p = props[0] }}
 	}
-	<span
-		if p.ID != "" {
-			id={ p.ID }
-		}
-		data-tui-dialog-close
-		if p.For != "" {
-			data-tui-dialog-target={ p.For }
-		}
-		class={ utils.TwMerge("contents cursor-pointer", p.Class) }
-		{ p.Attributes... }
-	>
-		{ children... }
-	</span>
 }
 
 templ Header(props ...HeaderProps) {
@@ -213,7 +253,8 @@ templ Header(props ...HeaderProps) {
 		if p.ID != "" {
 			id={ p.ID }
 		}
-		class={ utils.TwMerge("flex flex-col gap-2 text-center sm:text-left", p.Class) }
+		data-slot="dialog-header"
+		class={ utils.CN("flex flex-col gap-2 text-center sm:text-left", p.Class) }
 		{ p.Attributes... }
 	>
 		{ children... }
@@ -229,7 +270,8 @@ templ Footer(props ...FooterProps) {
 		if p.ID != "" {
 			id={ p.ID }
 		}
-		class={ utils.TwMerge("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", p.Class) }
+		data-slot="dialog-footer"
+		class={ utils.CN("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", p.Class) }
 		{ p.Attributes... }
 	>
 		{ children... }
@@ -241,12 +283,15 @@ templ Title(props ...TitleProps) {
 	if len(props) > 0 {
 		{{ p = props[0] }}
 	}
+	// data-templ-dialog-title is the Title registration: the script wires the
+	// popup's aria-labelledby to this element, like Base UI's useDialogTitle.
 	<h2
 		if p.ID != "" {
 			id={ p.ID }
 		}
-		class={ utils.TwMerge("text-lg leading-none font-semibold", p.Class) }
-		data-tui-dialog-title
+		data-slot="dialog-title"
+		data-templ-dialog-title
+		class={ utils.CN("text-lg leading-none font-semibold", p.Class) }
 		{ p.Attributes... }
 	>
 		{ children... }
@@ -258,21 +303,17 @@ templ Description(props ...DescriptionProps) {
 	if len(props) > 0 {
 		{{ p = props[0] }}
 	}
+	// data-templ-dialog-description is the Description registration: the script
+	// wires the popup's aria-describedby to this element, like Base UI.
 	<p
 		if p.ID != "" {
 			id={ p.ID }
 		}
-		class={ utils.TwMerge("text-muted-foreground text-sm", p.Class) }
+		data-slot="dialog-description"
+		data-templ-dialog-description
+		class={ utils.CN("text-muted-foreground text-sm", p.Class) }
 		{ p.Attributes... }
 	>
 		{ children... }
 	</p>
-}
-
-var scriptOnce = templ.NewOnceHandle()
-
-templ Script() {
-	@scriptOnce.Once() {
-		@utils.ComponentScript("dialog")
-	}
 }

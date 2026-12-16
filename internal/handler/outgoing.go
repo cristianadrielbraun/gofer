@@ -624,7 +624,8 @@ func (h *Handler) fileProviderSentCopy(ctx context.Context, send storage.Outgoin
 			request := func(ctx context.Context, method, endpoint string, body, out any) error {
 				return doGoogleJSON(ctx, method, endpoint, token, body, out)
 			}
-			providerID, err = mailpkg.FileGmailSentCopy(ctx, gmailAPIBaseURL, request, send.MIMEData, snapshot.MessageID)
+			threadID := mailpkg.GmailReplyThreadID(ctx, h.db, send.AccountID, send.MIMEData)
+			providerID, err = mailpkg.FileGmailSentCopy(ctx, gmailAPIBaseURL, request, send.MIMEData, snapshot.MessageID, threadID)
 		}
 	case providers.ProviderJMAP:
 		var password string
