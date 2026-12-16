@@ -26,6 +26,7 @@ type userMessageMutationState struct {
 	routing     *storage.AccountRouting
 	accounts    *config.AccountStore
 	events      []mail.Event
+	localEvents []mail.Event
 	checked     map[string]bool
 	wake        map[string]bool
 	credentials bool
@@ -39,6 +40,9 @@ func (h *Handler) checkUserMessageMutation(ctx context.Context, info *storage.Me
 	state, err := s.routing.AccountStateForUser(ctx, s.owner, info.AccountID)
 	if err != nil || state != storage.AccountActive {
 		return errMessageTargetNotFound
+	}
+	if localLabelMutation(ctx) {
+		return nil
 	}
 	cfg, err := s.accounts.GetConfig(ctx, info.AccountID)
 	if err != nil {
@@ -129,6 +133,9 @@ func (h *Handler) userMessageMutationHandler(selectHandler func(*Handler) http.H
 // pass.
 func (h *Handler) deliverUserMutations(ctx context.Context, state *userMessageMutationState) bool {
 	delivered := true
+	for _, event := range state.localEvents {
+		h.userIMAP.Events().Publish(event)
+	}
 	wake := make(map[string]bool)
 	for _, event := range state.events {
 		h.userIMAP.Events().Publish(event)

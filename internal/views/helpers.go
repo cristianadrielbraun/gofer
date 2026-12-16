@@ -166,9 +166,12 @@ func mailEmailIsArchived(email *models.Email) bool {
 // MailLabelOption is a label in the Labels dialog, with how many of the
 // emails have it.
 type MailLabelOption struct {
-	Name      string
-	State     string
-	FlagColor keywords.FlagColor
+	Name        string
+	State       string
+	FlagColor   keywords.FlagColor
+	ID          string
+	Global      bool
+	AccountName string
 }
 
 const (
@@ -704,14 +707,33 @@ func unifiedFolderIDFromRole(role string) string {
 	return role
 }
 
-func unifiedSidebarLabels(accounts []models.Account, settings map[string]string) []models.Label {
-	labels := make([]models.Label, 0)
+type sidebarUserLabelsKey struct{}
+
+func WithSidebarUserLabels(ctx context.Context, labels []models.Label) context.Context {
+	return context.WithValue(ctx, sidebarUserLabelsKey{}, labels)
+}
+
+func sidebarUserLabels(ctx context.Context) []models.Label {
+	labels, _ := ctx.Value(sidebarUserLabelsKey{}).([]models.Label)
+	return labels
+}
+
+func unifiedSidebarLabels(accounts []models.Account, settings map[string]string, userLabels ...models.Label) []models.Label {
+	labels := make([]models.Label, 0, len(userLabels))
+	for _, label := range userLabels {
+		if label.AccountID == "" {
+			labels = append(labels, label)
+		}
+	}
 	seen := make(map[string]bool)
 	for _, account := range accounts {
 		if account.IsDeleting || !account.EmailSyncEnabled {
 			continue
 		}
 		for _, label := range account.Labels {
+			if label.ProviderType == models.UserLabelProvider {
+				continue
+			}
 			name := strings.TrimSpace(label.Name)
 			if name == "" {
 				continue
@@ -794,6 +816,12 @@ func sidebarTagFilterURL(folderID string, label models.Label, accountID string) 
 	values.Set("exclude_spam_trash", "1")
 	values.Set("search_from", sidebarTagBaseFolder(folderID))
 	values.Set("tag", strings.TrimSpace(label.Name))
+	if label.ProviderType == models.UserLabelProvider {
+		values.Set("tag_provider_id", label.ID)
+		values.Set("tag_provider_type", label.ProviderType)
+	} else if accountID == "" {
+		values.Set("tag_provider_type", models.UnifiedAccountLabelFilter)
+	}
 	if accountID != "" {
 		values.Set("tag_account_id", accountID)
 		if providerID := strings.TrimSpace(label.ProviderID); providerID != "" {
@@ -811,7 +839,11 @@ func sidebarTagActive(activeFolder string, filters models.EmailFilters, label mo
 	if strings.TrimSpace(activeFolder) != "search" || filters.SearchScope == nil || filters.RetiredFlagLabel != "" {
 		return false
 	}
-	if !strings.EqualFold(strings.TrimSpace(filters.Tag), strings.TrimSpace(label.Name)) {
+	if label.ProviderType == models.UserLabelProvider || filters.TagProviderType == models.UserLabelProvider {
+		if label.ProviderType != filters.TagProviderType || label.ID != filters.TagProviderID {
+			return false
+		}
+	} else if !strings.EqualFold(strings.TrimSpace(filters.Tag), strings.TrimSpace(label.Name)) {
 		return false
 	}
 	accountID = strings.TrimSpace(accountID)

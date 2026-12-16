@@ -116,6 +116,8 @@ func TestUserStorageMigrationPreflightReadsPopulatedSharedSourceWithoutChangingI
 	db := sharedMigrationFixture(t)
 	migrationFixtureSQL(t, db, `INSERT INTO contact_sync_operations(id,user_id,contact_id,payload_json) VALUES('pending','alice','alice-contact','{"contact":{"ID":"alice-contact","SaveTargets":["account:alice-mail"]},"excluded_account_id":"gone-original-account"}');
  INSERT INTO contact_conflicts(id,user_id,profile_id,account_id) VALUES('historical-conflict','alice','alice-contact','deleted-account');
+ INSERT INTO user_labels(id,user_id,name,name_key) VALUES('tag','alice','Travel','travel');
+ INSERT INTO message_user_labels(message_id,label_id) SELECT id,'tag' FROM messages WHERE account_id='alice-mail';
  UPDATE sqlite_sequence SET seq=10000 WHERE name='messages'`)
 	path := db.Path()
 	if err := db.Close(); err != nil {
@@ -136,7 +138,8 @@ func TestUserStorageMigrationPreflightReadsPopulatedSharedSourceWithoutChangingI
 	for _, table := range report.Tables {
 		counts[table.Name] = table.Rows
 	}
-	if counts["messages"] != 2 || counts["contact_sync_operations"] != 1 || counts["app_settings"] != 3 {
+	if counts["messages"] != 2 || counts["contact_sync_operations"] != 1 || counts["app_settings"] != 3 ||
+		counts["user_labels"] != 1 || counts["message_user_labels"] != 1 {
 		t.Fatal("source counts", counts)
 	}
 	after, err := os.ReadFile(path)
@@ -285,6 +288,8 @@ func TestUserStorageMigrationPreflightAcceptsMainSchemaAndKeepsHistoricalClaimsU
 	for _, mode := range []string{"main-105", "main-105-no-push-table", "partial-105-claim", "shared-106", "shared-107", "shared-108", "shared-109", "shared-110", "shared-111", "shared-112", "shared-113", "shared-114", "shared-115", "shared-116", "shared-117", "shared-118", "shared-119", "shared-120", "shared-121", "shared-122", "shared-123", "shared-124", "shared-125", "shared-126", "shared-127", "shared-128", "shared-129", "shared-130", "shared-131", "shared-132", "shared-133", "shared-134", "shared-135", "shared-136", "shared-137", "shared-138", "shared-139", "shared-140", "shared-141", "shared-142", "shared-143", "shared-144", "shared-145", "shared-146", "shared-147", "shared-148", "shared-149", "shared-150", "shared-151", "shared-152", "shared-153", "shared-154", "shared-155", "shared-156", "shared-157", "shared-158", "shared-159", "shared-160", "shared-161", "shared-162", "shared-163", "shared-164", "shared-165", "shared-166", "shared-167"} {
 		t.Run(mode, func(t *testing.T) {
 			db := sharedMigrationFixture(t)
+			// Before Gofer supported tags shared across accounts.
+			migrationFixtureSQL(t, db, `DROP TABLE message_user_labels; DROP TABLE user_labels; DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(167)`)
 			version := 167
 			if mode != "shared-167" {
 				// Before catch-all domains could be chosen.
@@ -675,7 +680,11 @@ DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(107)`)
 func TestUserStorageMigrationPreflightRejectsUnknownVersionsAndFalseUpgradeMarkers(t *testing.T) {
 	for _, query := range []string{
 		`DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(104)`,
-		`DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(168)`,
+		`DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(169)`,
+		`DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(167); DROP TABLE account_catch_all_domains`,
+		`DROP TABLE account_catch_all_domains`,
+		`DROP TABLE message_user_labels`,
+		`DROP TABLE message_user_labels; DROP TABLE user_labels`,
 		`DROP TABLE folder_thread_dirty`,
 		`DROP TABLE folder_conversation_dirty`,
 		`ALTER TABLE calendar_response_requests DROP COLUMN claim_id`,

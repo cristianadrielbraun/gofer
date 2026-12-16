@@ -310,13 +310,14 @@ func TestSidebarFolderTreeRendersUnifiedAndAccountTags(t *testing.T) {
 		t.Fatalf("SidebarFolderTree.Render() error = %v", err)
 	}
 	html := buf.String()
+	const unifiedProjectsLink = `href="/mail/search?exclude_spam_trash=1&amp;scope=all&amp;search_from=inbox&amp;tag=Projects&amp;tag_provider_type=account_labels"`
 	for _, want := range []string{
 		"Tags",
 		`data-sidebar-tag-group="__unified__" data-sidebar-tag-active data-sidebar-tag-collapsed="false"`,
 		`data-sidebar-tag-toggle="__unified__" aria-expanded="true"`,
 		`class="sidebar-tag-children-inner pl-5 space-y-px"`,
 		`data-sidebar-tag-label="Projects"`,
-		`href="/mail/search?exclude_spam_trash=1&amp;scope=all&amp;search_from=inbox&amp;tag=Projects"`,
+		unifiedProjectsLink,
 		`href="/mail/search?exclude_spam_trash=1&amp;scope=account&amp;scope_account_id=acc-a&amp;search_from=inbox&amp;tag=Projects&amp;tag_account_id=acc-a"`,
 		`href="/mail/search?exclude_spam_trash=1&amp;scope=account&amp;scope_account_id=acc-a&amp;search_from=inbox&amp;tag=Invoices&amp;tag_account_id=acc-a"`,
 	} {
@@ -324,7 +325,7 @@ func TestSidebarFolderTreeRendersUnifiedAndAccountTags(t *testing.T) {
 			t.Fatalf("tag sidebar missing %q: %s", want, html)
 		}
 	}
-	if strings.Count(html, `href="/mail/search?exclude_spam_trash=1&amp;scope=all&amp;search_from=inbox&amp;tag=Projects"`) != 1 {
+	if strings.Count(html, unifiedProjectsLink) != 1 {
 		t.Fatalf("unified tags should dedupe labels by name: %s", html)
 	}
 	if !strings.Contains(html, `data-sidebar-account="__unified__" data-sidebar-account-active`) {

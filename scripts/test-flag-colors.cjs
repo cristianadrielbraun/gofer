@@ -11,7 +11,11 @@ assert.ok(start >= 0 && end > start)
 function option(name, initial, managed = true) {
   const row = {
     textContent: name,
-    getAttribute() { return name },
+    getAttribute(attribute) {
+      const rowAttribute = managed ? 'data-mail-flag-color-option' : 'data-mail-label-option'
+      return attribute === rowAttribute ? name : null
+    },
+    hasAttribute() { return false },
   }
   const attrs = new Map([['data-initial', initial], ['data-state', initial]])
   return {

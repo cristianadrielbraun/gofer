@@ -273,6 +273,24 @@ CREATE TABLE IF NOT EXISTS message_labels (
     PRIMARY KEY (message_id, label_id)
 );
 
+-- Gofer-owned labels and their message links
+CREATE TABLE IF NOT EXISTS user_labels (
+	id TEXT PRIMARY KEY,
+	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+	name TEXT NOT NULL,
+	name_key TEXT NOT NULL,
+	color TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_labels_global ON user_labels(user_id, name_key) WHERE account_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_labels_account ON user_labels(user_id, account_id, name_key) WHERE account_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS message_user_labels (
+	message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	label_id TEXT NOT NULL REFERENCES user_labels(id) ON DELETE CASCADE,
+	PRIMARY KEY (message_id, label_id)
+);
+CREATE INDEX IF NOT EXISTS idx_message_user_labels_label ON message_user_labels(label_id, message_id);
+
 -- The provider copies carrying each label of a message with more than one
 -- copy, such as both copies of mail sent to oneself. The message shows the
 -- labels of all its copies; each copy's sync replaces only its own.
@@ -2323,4 +2341,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (167);
+INSERT OR REPLACE INTO schema_version (version) VALUES (168);

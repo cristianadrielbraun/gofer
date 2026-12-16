@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -61,6 +62,9 @@ func (h *Handler) handleLabelMessages(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_request_body"), http.StatusBadRequest)
 		return
 	}
+	if h.applyUserLabelRequest(w, r, payload, true) {
+		return
+	}
 	if payload.FlagColor != "" {
 		h.handleFlagColorLabel(w, r, payload, true)
 		return
@@ -97,6 +101,9 @@ func (h *Handler) handleUnlabelMessages(w http.ResponseWriter, r *http.Request) 
 	payload, err := decodeMessageBulkRequest(r)
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_request_body"), http.StatusBadRequest)
+		return
+	}
+	if h.applyUserLabelRequest(w, r, payload, false) {
 		return
 	}
 	if payload.FlagColor != "" {
@@ -174,104 +181,64 @@ func (h *Handler) handleFlagColorLabel(w http.ResponseWriter, r *http.Request, p
 }
 
 func (h *Handler) handleLabelMessage(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, i18n.T(r.Context(), "server.error.invalid_form_data"), http.StatusBadRequest)
-		return
-	}
-	labelName := strings.TrimSpace(r.FormValue("label"))
-	if labelName == "" && strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
-		var payload struct {
-			Label    string `json:"label"`
-			FolderID string `json:"folder_id"`
-			Thread   bool   `json:"thread"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err == nil {
-			labelName = strings.TrimSpace(payload.Label)
-			if r.Form.Get("folder_id") == "" {
-				r.Form.Set("folder_id", payload.FolderID)
-			}
-			if payload.Thread {
-				r.Form.Set("thread", "1")
-			}
-		}
-	}
-	if labelName == "" {
-		http.Error(w, i18n.T(r.Context(), "server.error.label_required"), http.StatusBadRequest)
-		return
-	}
-
-	target := messageBulkTarget{
-		ID:     strings.TrimSpace(r.PathValue("id")),
-		Thread: r.FormValue("thread") == "1" || strings.EqualFold(r.FormValue("thread"), "true"),
-	}
-	ctx := h.messageMutationContext(r.Context())
-	targets, err := h.resolveOwnedMessageTargets(ctx, []messageBulkTarget{target}, strings.TrimSpace(r.FormValue("folder_id")), false)
-	if err != nil {
-		writeMessageTargetError(w, r, err)
-		return
-	}
-	result := h.applyLabelToTargets(ctx, targets, labelName)
-	if result.Messages == 0 && result.Failed > 0 {
-		http.Error(w, i18n.T(r.Context(), "server.error.label_could_not_be_applied"), http.StatusBadGateway)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]int{
-		"updated":       result.Updated,
-		"messages":      result.Messages,
-		"failed":        result.Failed,
-		"remote_failed": result.RemoteFailed,
-	})
+	h.handleSingleMessageLabel(w, r, true)
 }
 
 func (h *Handler) handleUnlabelMessage(w http.ResponseWriter, r *http.Request) {
+	h.handleSingleMessageLabel(w, r, false)
+}
+
+func (h *Handler) handleSingleMessageLabel(w http.ResponseWriter, r *http.Request, add bool) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_form_data"), http.StatusBadRequest)
 		return
 	}
-	labelName := strings.TrimSpace(r.FormValue("label"))
-	if labelName == "" && strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
-		var payload struct {
-			Label    string `json:"label"`
-			FolderID string `json:"folder_id"`
-			Thread   bool   `json:"thread"`
+	payload := messageBulkRequest{FolderID: r.FormValue("folder_id"), Label: r.FormValue("label"), LabelID: r.FormValue("label_id"), LabelScope: r.FormValue("label_scope")}
+	thread := r.FormValue("thread") == "1" || strings.EqualFold(r.FormValue("thread"), "true")
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		var body struct {
+			Label      string `json:"label"`
+			LabelID    string `json:"label_id"`
+			LabelScope string `json:"label_scope"`
+			FolderID   string `json:"folder_id"`
+			Thread     bool   `json:"thread"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err == nil {
-			labelName = strings.TrimSpace(payload.Label)
-			if r.Form.Get("folder_id") == "" {
-				r.Form.Set("folder_id", payload.FolderID)
-			}
-			if payload.Thread {
-				r.Form.Set("thread", "1")
-			}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, i18n.T(r.Context(), "server.error.invalid_request_body"), http.StatusBadRequest)
+			return
 		}
+		payload.Label = cmp.Or(payload.Label, body.Label)
+		payload.LabelID = cmp.Or(body.LabelID, payload.LabelID)
+		payload.LabelScope = cmp.Or(body.LabelScope, payload.LabelScope)
+		payload.FolderID = cmp.Or(payload.FolderID, body.FolderID)
+		thread = thread || body.Thread
 	}
+	payload.Targets = []messageBulkTarget{{ID: strings.TrimSpace(r.PathValue("id")), Thread: thread}}
+	if h.applyUserLabelRequest(w, r, payload, add) {
+		return
+	}
+	labelName := strings.TrimSpace(payload.Label)
 	if labelName == "" {
 		http.Error(w, i18n.T(r.Context(), "server.error.label_required"), http.StatusBadRequest)
 		return
 	}
-
-	target := messageBulkTarget{
-		ID:     strings.TrimSpace(r.PathValue("id")),
-		Thread: r.FormValue("thread") == "1" || strings.EqualFold(r.FormValue("thread"), "true"),
-	}
 	ctx := h.messageMutationContext(r.Context())
-	targets, err := h.resolveOwnedMessageTargets(ctx, []messageBulkTarget{target}, strings.TrimSpace(r.FormValue("folder_id")), false)
+	targets, err := h.resolveOwnedMessageTargets(ctx, payload.Targets, strings.TrimSpace(payload.FolderID), false)
 	if err != nil {
 		writeMessageTargetError(w, r, err)
 		return
 	}
-	result := h.removeLabelFromTargets(ctx, targets, labelName)
+	change, failure := h.applyLabelToTargets, "server.error.label_could_not_be_applied"
+	if !add {
+		change, failure = h.removeLabelFromTargets, "server.error.label_could_not_be_removed"
+	}
+	result := change(ctx, targets, labelName)
 	if result.Messages == 0 && result.Failed > 0 {
-		http.Error(w, i18n.T(r.Context(), "server.error.label_could_not_be_removed"), http.StatusBadGateway)
+		http.Error(w, i18n.T(r.Context(), failure), http.StatusBadGateway)
 		return
 	}
-
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]int{
+	_ = json.NewEncoder(w).Encode(map[string]int{
 		"updated":       result.Updated,
 		"messages":      result.Messages,
 		"failed":        result.Failed,

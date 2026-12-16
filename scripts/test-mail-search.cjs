@@ -25,6 +25,15 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/mail-search.j
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/virtual-scroll.js'), 'utf8'), context)
 const search = window.GoferMailSearch
 
+const combinedTag = {label: 'Projects', accountId: ''}
+const globalTag = {...combinedTag, providerId: 'global-projects', providerType: 'user'}
+const combinedLink = {dataset: {sidebarTagLabel: 'Projects'}}
+const globalLink = {dataset: {...combinedLink.dataset, sidebarTagProviderId: 'global-projects', sidebarTagProviderType: 'user'}}
+assert.equal(context.sidebarTagLinkMatches(combinedLink, combinedTag), true)
+assert.equal(context.sidebarTagLinkMatches(globalLink, combinedTag), false)
+assert.equal(context.sidebarTagLinkMatches(combinedLink, globalTag), false)
+assert.equal(context.sidebarTagLinkMatches(globalLink, globalTag), true)
+
 const folders = {kind: 'folders', folder_ids: ['Projects/2026 & 2027', 'work:finance'], include_descendants: true, exclude_spam_trash: true}
 const encoded = new URL(search.scopeURL('/mail/search?q=invoice&scope=account&scope_account_id=old', folders), 'http://localhost')
 assert.equal(encoded.searchParams.get('q'), 'invoice')
@@ -74,6 +83,28 @@ assert.equal(url.searchParams.get('search_from'), 'projects')
 assert.deepEqual(url.searchParams.getAll('scope_folder_id'), folders.folder_ids)
 list.replaceUrl()
 assert.equal(new URL(urls.at(-1), 'http://localhost').searchParams.get('selected'), '12')
+
+const accountTagType = 'account_labels'
+list.filters.tag = 'Projects'
+list.sidebarTag = {...combinedTag, providerType: accountTagType}
+const typedTagPage = new URL(list.withFilterParams('/mail/folder/search/items?start=50&limit=50'), 'http://localhost')
+assert.equal(typedTagPage.searchParams.get('tag_provider_type'), accountTagType)
+assert.equal(typedTagPage.searchParams.has('tag_provider_id'), false)
+list.replaceUrl()
+const typedTagAddress = new URL(urls.at(-1), 'http://localhost')
+assert.equal(typedTagAddress.searchParams.get('tag_provider_type'), accountTagType)
+assert.equal(typedTagAddress.searchParams.has('tag_provider_id'), false)
+const app = fs.readFileSync(path.join(__dirname, '../assets/js/app.js'), 'utf8')
+const sidebarParams = app.indexOf('function currentSidebarNavigationParams()')
+const sidebarRefresh = app.indexOf('function sidebarRefreshURL(', sidebarParams)
+assert.ok(sidebarParams >= 0 && sidebarRefresh > sidebarParams)
+context.virtualMailList = list
+vm.runInContext(app.slice(sidebarParams, sidebarRefresh), context)
+assert.equal(context.currentSidebarNavigationParams().get('tag_provider_type'), accountTagType)
+assert.equal(context.currentSidebarNavigationParams().has('tag_provider_id'), false)
+list.filters.tag = ''
+list.sidebarTag = list.emptySidebarTag()
+
 list.searchScope = null
 list.folderID = 'inbox'
 assert.equal(new URL(list.withFilterParams('/mail/folder/inbox/items'), 'http://localhost').pathname, '/mail/folder/inbox/items')

@@ -1412,7 +1412,7 @@ templ MailListCardItem(accounts []models.Account, email models.Email, position i
 					<span class="mail-list-card-labels" data-mail-card-field="labels">
 						for _, label := range email.Labels {
 							<span class={ "text-[11px] px-1.5 py-0.5 rounded font-medium shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.08)]", label.Color }>
-								{ label.Name }
+								@mailLabelChipName(label)
 							</span>
 						}
 					</span>
@@ -1564,7 +1564,7 @@ templ MailListTableItem(email models.Email, position int, selectedEmail *models.
 				if len(email.Labels) > 0 {
 					for _, label := range email.Labels {
 						<span class={ "hidden xl:inline text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0", label.Color }>
-							{ label.Name }
+							@mailLabelChipName(label)
 						</span>
 					}
 				}
