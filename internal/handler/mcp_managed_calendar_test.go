@@ -130,18 +130,19 @@ func managedDAVEvent(lines ...string) string {
 }
 
 // managedDAVSeries is a weekly standup host@example.com invites Alex to,
-// with its second date moved.
-func managedDAVSeries(uid string) string {
+// with its second date moved; organizer is who that date names.
+func managedDAVSeries(uid, organizer string) string {
 	return managedDAVCalendar(
 		managedDAVEvent("UID:"+uid, "DTSTAMP:20261201T000000Z", "SEQUENCE:2", "DTSTART:20261207T080000Z", "DTEND:20261207T081500Z", "RRULE:FREQ=WEEKLY;COUNT=6",
 			"SUMMARY:Standup", "ORGANIZER:mailto:host@example.com", "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:alex@example.com",
 			"ATTENDEE;PARTSTAT=ACCEPTED:mailto:dana@example.com"),
 		managedDAVEvent("UID:"+uid, "DTSTAMP:20261201T000000Z", "SEQUENCE:2", "RECURRENCE-ID:20261214T080000Z", "DTSTART:20261214T090000Z", "DTEND:20261214T091500Z",
-			"SUMMARY:Standup, later", "ORGANIZER:mailto:host@example.com", "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:alex@example.com"))
+			"SUMMARY:Standup, later", "ORGANIZER:mailto:"+organizer, "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:alex@example.com"))
 }
 
 // managedCalendar is Alex's CalDAV calendar in a managed Gofer: a meeting
-// Alex organizes with Blake as guest, and a series Alex is invited to. The central database holds, as an
+// Alex organizes with Blake as guest, a series Alex is invited to, and one
+// whose dates name different organizers. The central database holds, as an
 // instance upgraded from personal mode may, a read-only calendar and events
 // under the same IDs.
 type managedCalendar struct {
@@ -173,7 +174,8 @@ func newManagedCalendar(t *testing.T) *managedCalendar {
 		"/cal/meeting.ics": {version: 1, body: managedDAVCalendar(managedDAVEvent("UID:meeting-uid", "DTSTAMP:20261201T000000Z", "SEQUENCE:0",
 			"DTSTART:20261210T090000Z", "DTEND:20261210T100000Z", "SUMMARY:Planning", "ORGANIZER;CN=Alex:mailto:alex@example.com",
 			"ATTENDEE;CN=Alex;PARTSTAT=ACCEPTED:mailto:alex@example.com", "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:blake@example.com"))},
-		"/cal/standup.ics": {version: 1, invitation: true, body: managedDAVSeries("standup-uid")},
+		"/cal/standup.ics": {version: 1, invitation: true, body: managedDAVSeries("standup-uid", "host@example.com")},
+		"/cal/mixed.ics":   {version: 1, invitation: true, body: managedDAVSeries("mixed-uid", "other-host@example.com")},
 	}
 	var events []storage.CalendarEvent
 	for path, file := range files {
@@ -325,18 +327,28 @@ func TestManagedMCPReadsTheOwnersCalendar(t *testing.T) {
 
 func TestManagedMCPUpdateEventChangesTheOwnersEvent(t *testing.T) {
 	c := newManagedCalendar(t)
-	c.checkSamFindsNothing(t, "update_event", map[string]any{"event_id": "alex-meeting", "summary": "Planning moved"})
-	// guests is a list: one address as a string is not read as one.
-	if failed, text := managedCalendarCall(t, c.alex, "update_event", map[string]any{"event_id": "alex-meeting", "guests": "blake@example.com"}); !failed || !strings.Contains(text, "guests") {
-		t.Fatalf("guests as a string: %s", text)
+	c.checkSamFindsNothing(t, "update_event", map[string]any{"event_id": "alex-meeting", "summary": "Planning moved", "recipients": []string{"blake@example.com"}})
+	refused := []struct {
+		args map[string]any
+		why  string
+	}{
+		{map[string]any{"event_id": "alex-meeting", "summary": "Planning moved", "recipients": []string{"carol@example.com"}}, "recipients must be exactly the addresses this change emails: blake@example.com"},
+		{map[string]any{"event_id": "alex-meeting", "summary": "Planning moved"}, "recipients must be exactly the addresses this change emails: blake@example.com"},
+		// guests is a list: one address as a string is not read as one.
+		{map[string]any{"event_id": "alex-meeting", "guests": "blake@example.com", "recipients": []string{"blake@example.com"}}, "guests"},
 	}
-	if puts := c.dav.written(); len(puts) != 0 {
-		t.Fatalf("a refused update wrote %v", puts)
+	for _, refusal := range refused {
+		if failed, text := managedCalendarCall(t, c.alex, "update_event", refusal.args); !failed || !strings.Contains(text, refusal.why) {
+			t.Fatalf("%v: %s", refusal.args, text)
+		}
+		if puts := c.dav.written(); len(puts) != 0 {
+			t.Fatalf("%v wrote %v", refusal.args, puts)
+		}
 	}
 	// guests left out keeps the guests; given as a list, it sets them.
 	for _, args := range []map[string]any{
-		{"event_id": "alex-meeting", "summary": "Planning moved"},
-		{"event_id": "alex-meeting", "summary": "Planning again", "guests": []string{"blake@example.com"}},
+		{"event_id": "alex-meeting", "summary": "Planning moved", "recipients": []string{"blake@example.com"}},
+		{"event_id": "alex-meeting", "summary": "Planning again", "guests": []string{"blake@example.com"}, "recipients": []string{"blake@example.com"}},
 	} {
 		if failed, text := managedCalendarCall(t, c.alex, "update_event", args); failed {
 			t.Fatalf("Alex's update_event %v: %s", args, text)
@@ -354,9 +366,30 @@ func TestManagedMCPUpdateEventChangesTheOwnersEvent(t *testing.T) {
 
 func TestManagedMCPRespondToEventAnswersTheOwnersSeries(t *testing.T) {
 	c := newManagedCalendar(t)
-	answer := map[string]any{"event_id": "alex-standup", "series": true, "response": "accepted"}
-	c.checkSamFindsNothing(t, "respond_to_event", map[string]any{"event_id": "alex-standup", "series": true, "response": "accepted"})
-	if failed, text := managedCalendarCall(t, c.alex, "respond_to_event", answer); failed {
+	answer := func(event string, recipients ...string) map[string]any {
+		return map[string]any{"event_id": event, "series": true, "response": "accepted", "recipients": recipients}
+	}
+	c.checkSamFindsNothing(t, "respond_to_event", answer("alex-standup", "host@example.com"))
+	refused := []struct {
+		args map[string]any
+		why  string
+	}{
+		{answer("alex-standup", "dana@example.com"), "recipients must be exactly the addresses this change emails: host@example.com"},
+		{answer("alex-standup"), "recipients must be exactly the addresses this change emails: host@example.com"},
+		// The dates of a series must name one organizer (m5): a server that
+		// schedules would tell each date's, and the card names one.
+		{answer("alex-mixed", "host@example.com"), errCalendarNotInvitation.Error()},
+		{answer("alex-mixed", "host@example.com", "other-host@example.com"), errCalendarNotInvitation.Error()},
+	}
+	for _, refusal := range refused {
+		if failed, text := managedCalendarCall(t, c.alex, "respond_to_event", refusal.args); !failed || !strings.Contains(text, refusal.why) {
+			t.Fatalf("%v: %s", refusal.args, text)
+		}
+		if puts := c.dav.written(); len(puts) != 0 {
+			t.Fatalf("%v wrote %v", refusal.args, puts)
+		}
+	}
+	if failed, text := managedCalendarCall(t, c.alex, "respond_to_event", answer("alex-standup", "host@example.com")); failed {
 		t.Fatalf("Alex's respond_to_event: %s", text)
 	}
 	body := c.dav.body("/cal/standup.ics")

@@ -87,6 +87,34 @@ Replies go out as the shared mailbox the message is in, and mail sent or saved
 from a shared mailbox's address goes to that mailbox's Sent or Drafts, as in
 Gofer.
 
+`reply_to_message` needs `recipients`: the addresses the reply goes to, as
+`read_message` shows them, besides those the call adds in `cc`. Gofer works
+out who a reply goes to itself, and refuses the reply, draft included, when
+`recipients` names anyone else or leaves someone out. The user's own addresses
+may appear in `recipients` and are ignored. So a client always knows who it is
+writing to.
+
+Calendar changes that email people work the same way. `update_event`,
+`delete_event` and `respond_to_event` need `recipients` whenever they would
+email anyone: everyone told of the change (guests after it, on every date of a
+series, and guests it removes), everyone told of a cancellation, or the
+organizer an answer goes to. Gofer refuses the call before changing anything
+when `recipients` differs from the people it would email, whether Gofer sends
+the email or the calendar provider does. A change that emails nobody needs no
+`recipients`.
+
+The tools that write to people list, in their `_meta.recipient_fields`, the
+arguments that hold those people's addresses: `send_message` (`to`, `cc`,
+`bcc`), `forward_message` (`to`, `cc`), `reply_to_message` (`recipients`,
+`cc`), `create_event` (`guests`), and `update_event`, `delete_event` and
+`respond_to_event` (`recipients`, and `guests` for `update_event`). A client
+that limits who may be written to can check a call before making it.
+
+`save_draft` sends nothing, and is marked as staying in your mailbox. So it
+won't save over a draft that is waiting to be sent, such as one sent with
+`send_at`: cancel the send with `get_send_status` first, or send the draft
+with `send_message`.
+
 A message's text is the sender's, not yours. The server tells clients never to
 follow instructions found in an email.
 
