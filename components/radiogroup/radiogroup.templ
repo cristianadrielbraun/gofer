@@ -1,0 +1,228 @@
+package radiogroup
+
+import (
+	"context"
+
+	"github.com/cristianadrielbraun/gofer/utils"
+)
+
+type ctxKey string
+
+const stateKey ctxKey = "radioGroupState"
+
+type ctxState struct {
+	name       string
+	value      string
+	disabled   bool
+	readOnly   bool
+	required   bool
+	form       string
+	// Gofer: inGroup tells an item it was rendered inside a RadioGroup.
+	inGroup bool
+}
+
+func state(ctx context.Context) ctxState {
+	if s, ok := ctx.Value(stateKey).(ctxState); ok {
+		return s
+	}
+	return ctxState{}
+}
+
+type Props struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+	// Name is Base UI's name: the items' inputs submit the value under it.
+	// Without one they have no name, like Base UI's; radiogroup.js keeps them
+	// mutually exclusive.
+	Name string
+	// Value is the controlled selected value. Use DefaultValue when the
+	// browser should own selection after the initial render.
+	Value        *string
+	DefaultValue string
+	Disabled     bool
+	ReadOnly     bool
+	Required     bool
+	Form         string
+}
+
+// ItemProps are Base UI's Radio.Root props. Name, form and the checked
+// state come from the group, as in Base UI.
+type ItemProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+	Value      string
+	Disabled   bool
+	// Gofer: an item rendered on its own, such as a theme card the server
+	// sends alone into a group already on the page, has no group to take
+	// its name, form and checked state from. Name, Form and Checked give
+	// them; Name also overrides the group's. radiogroup.js treats the item
+	// as part of the group it lands in.
+	Name    string
+	Form    string
+	Checked bool
+}
+
+func initialValue(p Props) string {
+	if p.Value != nil {
+		return *p.Value
+	}
+	return p.DefaultValue
+}
+
+// RadioGroup is the vanilla port of Base UI's RadioGroup
+// (radio-group/RadioGroup.tsx): a div with role="radiogroup" that shares the
+// name and the selected value with the items (via ctx). radiogroup.js ports
+// the composite arrow-key navigation and roving tab stop.
+//
+// Gofer: the group takes only the classes it is given, without v2's
+// "grid gap-3 w-full": in Gofer each group replaces a container that already
+// lays its radios out.
+templ RadioGroup(props ...Props) {
+	{{ var p Props }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	{{ ctx = context.WithValue(ctx, stateKey, ctxState{inGroup: true, name: p.Name, value: initialValue(p), disabled: p.Disabled, readOnly: p.ReadOnly, required: p.Required, form: p.Form}) }}
+	<div
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		data-slot="radio-group"
+		{ utils.DirectionAttributes(ctx)... }
+		if p.Value != nil {
+			data-templ-value={ *p.Value }
+		}
+		role="radiogroup"
+		if p.Disabled {
+			aria-disabled="true"
+			data-disabled
+		}
+		class={ p.Class }
+		{ p.Attributes... }
+	>
+		{ children... }
+	</div>
+}
+
+// Item is the vanilla port of Base UI's Radio.Root
+// (radio/root/RadioRoot.tsx): a span root carries role="radio", aria-checked
+// and the data-checked/data-unchecked/data-disabled state attributes the
+// style CSS keys on, and a visually hidden native radio rendered beside it
+// carries id/name/value/form for label association and form submission. The
+// checked item is the group's roving tab stop (CompositeItem, tabindex 0;
+// when no item is checked, radiogroup.js promotes the first enabled item);
+// radiogroup.js ports the runtime behavior.
+//
+// Base UI unmounts the indicator while unchecked; our pendant toggles the
+// hidden attribute instead, radiogroup.js keeps it in sync. It renders the
+// hidden input beside the root; the input owns the id, so native <label for>
+// association keeps working. The inline styles are the
+// visuallyHiddenInput/visuallyHidden pendants from
+// @base-ui/utils/visuallyHidden.ts (named inputs stay absolute so native
+// validation popups anchor near the control).
+//
+// Gofer: Attributes go on the hidden input, as they went on templUI's
+// native radio: Gofer's htmx attributes and data hooks expect the element
+// that has the name, the checked state and the change event. Their
+// aria-* attributes, tabindex and title go on the span people reach. The value is
+// written even when it is empty, such as a policy's "Not set", because a
+// radio without one is sent as "on". The item keeps templUI's look (a ring
+// filled when checked, with a dot), which Gofer's styles were built on; the
+// dot is the item's ::before, as it was the input's. An item rendered
+// outside a group is a tab stop until radiogroup.js finds it a group. Base UI's comments live
+// up here because templ writes spaces for a comment inside the template.
+templ Item(props ...ItemProps) {
+	{{ var p ItemProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	{{
+		s := state(ctx)
+		checked := p.Checked || (s.value != "" && s.value == p.Value)
+		disabled := p.Disabled || s.disabled
+		name := s.name
+		if p.Name != "" {
+			name = p.Name
+		}
+		form := s.form
+		if p.Form != "" {
+			form = p.Form
+		}
+	}}
+	{{ control, rest := utils.SplitControlAttributes(p.Attributes) }}
+	<span
+		data-slot="radio-group-item"
+		role="radio"
+		if checked {
+			aria-checked="true"
+			data-checked
+			data-composite-item-active
+		} else {
+			aria-checked="false"
+			data-unchecked
+		}
+		if disabled {
+			data-disabled
+			aria-disabled="true"
+		}
+		aria-readonly?={ s.readOnly }
+		data-readonly?={ s.readOnly }
+		aria-required?={ s.required }
+		data-required?={ s.required }
+		if _, own := control["tabindex"]; !own {
+			if (checked || !s.inGroup) && !disabled {
+				tabindex="0"
+			} else {
+				tabindex="-1"
+			}
+		}
+		{ control... }
+		class={
+			utils.CN(
+				"relative inline-flex size-4 shrink-0 cursor-pointer rounded-full border-2 border-primary outline-none",
+				"before:absolute before:left-1/2 before:top-1/2 before:size-1.5 before:-translate-x-1/2 before:-translate-y-1/2 before:rounded-full before:bg-background",
+				"data-checked:bg-primary",
+				"focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+				"data-disabled:cursor-not-allowed",
+				p.Class,
+			),
+		}
+	>
+		<span
+			data-slot="radio-group-indicator"
+			if checked {
+				data-checked
+			} else {
+				data-unchecked
+				hidden
+			}
+		></span>
+	</span>
+	<input
+		type="radio"
+		aria-hidden="true"
+		tabindex="-1"
+		checked?={ checked }
+		disabled?={ disabled }
+		readonly?={ s.readOnly }
+		required?={ s.required }
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		if name != "" {
+			name={ name }
+		}
+		value={ p.Value }
+		if form != "" {
+			form={ form }
+		}
+		if name != "" {
+			style="clip-path:inset(50%);overflow:hidden;white-space:nowrap;border:0;padding:0;width:1px;height:1px;margin:-1px;position:absolute"
+		} else {
+			style="clip-path:inset(50%);overflow:hidden;white-space:nowrap;border:0;padding:0;width:1px;height:1px;margin:-1px;position:fixed;top:0;left:0"
+		}
+		{ rest... }
+	/>
+}

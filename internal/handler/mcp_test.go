@@ -56,6 +56,7 @@ func mcpTestServer(t *testing.T) (*Handler, *storage.DB, *httptest.Server) {
 	// Every route, as Gofer serves them, so a clash shows here.
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
+	h.SetMCPDispatch(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return h, db, srv
@@ -213,6 +214,10 @@ func TestMCPReadToolsSeeOnlyTheTokensUser(t *testing.T) {
 	if len(page.Messages) != 1 || page.Messages[0].Subject != "Hello there" {
 		t.Fatalf("messages = %+v", page)
 	}
+	// A client compares dates, so it gets a timestamp, not the web app's words.
+	if _, err := time.Parse(time.RFC3339, page.Messages[0].Date); err != nil {
+		t.Fatalf("date %q is not RFC 3339: %v", page.Messages[0].Date, err)
+	}
 	if other, r := mcpCall[mcpMessagePage](t, session, "list_messages", map[string]any{"folder_id": "attacker-inbox"}); !r.IsError && len(other.Messages) != 0 {
 		t.Fatalf("listed another user's messages: %+v", other)
 	}
@@ -311,7 +316,7 @@ func TestMCPSettingsTokenDialogs(t *testing.T) {
 		return rec.Body.String()
 	}
 	mailbox := mcpOwnMailboxKey("victim-account")
-	opened := regexp.MustCompile(`id="mcp-create-dialog"[^>]*>\s*<dialog[^>]*data-tui-dialog-initial-open="true"`)
+	opened := regexp.MustCompile(`id="mcp-create-dialog"[^>]*data-templ-default-open`)
 
 	// No name: the dialog opens again, keeping the lifetime, what it may do
 	// and the one mailbox ticked, instead of falling back to all of them.
@@ -489,7 +494,7 @@ func TestMCPReadMessageSaysWhenTheBodyIsMissing(t *testing.T) {
 		args map[string]any
 	}{
 		{"read_message", map[string]any{"message_id": ticket}},
-		{"reply_to_message", map[string]any{"message_id": ticket, "body": "On it."}},
+		{"reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "On it."}},
 	} {
 		if out, isErr, text := call(try.tool, try.args); !isErr || !strings.Contains(text, "couldn't be downloaded") {
 			t.Fatalf("%s without a body: %+v %v %s", try.tool, out, isErr, text)

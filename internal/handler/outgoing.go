@@ -398,11 +398,14 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 	}
 	status := storage.OutgoingSendFailed
 	var providerMessageID, providerToken string
+	outlookSMTP := false
 	switch send.Transport {
 	case storage.OutgoingTransportGmail:
 		providerMessageID, providerToken, err = h.sendGmailAPIRaw(sendCtx, cfg, send.MIMEData)
 	case storage.OutgoingTransportOutlook:
-		providerToken, err = h.sendOutlookGraphRaw(sendCtx, cfg, send.MIMEData)
+		if outlookSMTP, err = h.sendOutlookSMTPRaw(sendCtx, cfg, send); !outlookSMTP {
+			providerToken, err = h.sendOutlookGraphRaw(sendCtx, cfg, send.MIMEData)
+		}
 	case storage.OutgoingTransportJMAP:
 		providerMessageID, err = h.sendJMAPOutgoingRaw(sendCtx, cfg, send)
 	case storage.OutgoingTransportSMTP:
@@ -444,7 +447,9 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 	if send.Transport == storage.OutgoingTransportGmail {
 		h.cacheGmailSentMessageID(parent, send.AccountID, msg, providerToken, providerMessageID)
 	}
-	if send.Transport == storage.OutgoingTransportOutlook {
+	// Microsoft renames a message sent over SMTP, so Graph can't find its
+	// Sent copy by the Message-ID yet. Sync matches the copy instead.
+	if send.Transport == storage.OutgoingTransportOutlook && !outlookSMTP {
 		h.cacheOutlookSentMessageID(parent, send.AccountID, msg, providerToken)
 	}
 	if send.Transport == storage.OutgoingTransportJMAP {
@@ -624,7 +629,8 @@ func (h *Handler) fileProviderSentCopy(ctx context.Context, send storage.Outgoin
 			request := func(ctx context.Context, method, endpoint string, body, out any) error {
 				return doGoogleJSON(ctx, method, endpoint, token, body, out)
 			}
-			providerID, err = mailpkg.FileGmailSentCopy(ctx, gmailAPIBaseURL, request, send.MIMEData, snapshot.MessageID)
+			threadID := mailpkg.GmailReplyThreadID(ctx, h.db, send.AccountID, send.MIMEData)
+			providerID, err = mailpkg.FileGmailSentCopy(ctx, gmailAPIBaseURL, request, send.MIMEData, snapshot.MessageID, threadID)
 		}
 	case providers.ProviderJMAP:
 		var password string
@@ -1050,6 +1056,11 @@ func (h *Handler) outgoingMessageFromDraft(ctx context.Context, localMessageID i
 func (h *Handler) refreshPendingOutgoingSend(ctx context.Context, saved composeDraftSaveResult) error {
 	if h.userMutationState != nil {
 		return nil // The routed draft publication updates its waiting snapshot atomically.
+	}
+	if mcpDraftSave(ctx) {
+		// The save refused a draft with a send waiting, so a send waiting
+		// now was queued after it, from its own form, and is not the save's.
+		return nil
 	}
 	existing, err := h.db.OutgoingSendForMessageInternal(ctx, saved.MessageID)
 	if err != nil || existing == nil || existing.Status != storage.OutgoingSendPending {

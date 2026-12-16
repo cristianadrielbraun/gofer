@@ -82,8 +82,8 @@ type CalendarTeamsData struct {
 // naturally up to the screen height instead of imposing a fixed desktop cap.
 func calendarDialogClass(width string) string {
 	return "calendar-dialog w-[calc(100vw_-_2rem)] max-w-[calc(100vw_-_2rem)] " + width +
-		" max-h-[calc(100dvh-2rem)] [&_[data-tui-dialog-panel]]:flex [&_[data-tui-dialog-panel]]:max-h-[calc(100dvh-2rem)]" +
-		" [&_[data-tui-dialog-panel]]:min-h-0 [&_[data-tui-dialog-panel]]:flex-col [&_[data-tui-dialog-panel]]:gap-0 [&_[data-tui-dialog-panel]]:p-0"
+		" max-h-[calc(100dvh-2rem)] [&_[data-slot=dialog-panel]]:flex [&_[data-slot=dialog-panel]]:max-h-[calc(100dvh-2rem)]" +
+		" [&_[data-slot=dialog-panel]]:min-h-0 [&_[data-slot=dialog-panel]]:flex-col [&_[data-slot=dialog-panel]]:gap-0 [&_[data-slot=dialog-panel]]:p-0"
 }
 
 // calendarReminderChoices lists the editor's reminder options, keeping an
@@ -154,4 +154,33 @@ func calendarPrivateValue(data CalendarCreateData) string {
 		return "true"
 	}
 	return "false"
+}
+
+// calendarCreateSourceLabel names the calendar with id as its choice in the
+// event dialog: the calendar, its account, and whether it is read-only.
+// An id that isn't among sources is empty.
+func calendarCreateSourceLabel(ctx context.Context, sources []CalendarCreateSource, id string) string {
+	for _, source := range sources {
+		if source.ID != id {
+			continue
+		}
+		label := source.Name + " · " + source.AccountName
+		if !source.Writable {
+			label += " " + i18n.T(ctx, "calendar.create.read_only_suffix")
+		}
+		return label
+	}
+	return ""
+}
+
+// calendarRepeatFrequencyChoices are how often an event repeats. A series
+// being edited stays a series, so "Does not repeat" is not offered.
+func calendarRepeatFrequencyChoices(ctx context.Context, editSeries bool) []selectChoice {
+	return []selectChoice{
+		{Value: "none", Label: i18n.T(ctx, "calendar.repeat.none"), Disabled: editSeries},
+		{Value: "daily", Label: i18n.T(ctx, "calendar.repeat.daily")},
+		{Value: "weekly", Label: i18n.T(ctx, "calendar.repeat.weekly")},
+		{Value: "monthly", Label: i18n.T(ctx, "calendar.repeat.monthly")},
+		{Value: "yearly", Label: i18n.T(ctx, "calendar.repeat.yearly")},
+	}
 }

@@ -31,7 +31,7 @@ func calendarResponseFixture(t *testing.T, recurring bool) *Handler {
 		}
 	}
 	h.calendarReadResponse = func(_ context.Context, _ storage.CalendarSource, cached storage.CalendarEvent, scope string) (calendarResponseTarget, error) {
-		event := calendar.RemoteEvent{RemoteID: cached.RemoteID, ICalUID: cached.ICalUID, SeriesRemoteID: cached.SeriesRemoteID, ETag: cached.ETag, Summary: cached.Summary, Description: cached.Description, StartAt: cached.StartAt, EndAt: cached.EndAt, ResponseStatus: "needsAction", Attendees: json.RawMessage(cached.AttendeesJSON)}
+		event := calendar.RemoteEvent{RemoteID: cached.RemoteID, ICalUID: cached.ICalUID, SeriesRemoteID: cached.SeriesRemoteID, ETag: cached.ETag, Summary: cached.Summary, Description: cached.Description, StartAt: cached.StartAt, EndAt: cached.EndAt, ResponseStatus: "needsAction", OrganizerEmail: cached.OrganizerEmail, Attendees: json.RawMessage(cached.AttendeesJSON)}
 		if scope == "series" {
 			event.RemoteID, event.SeriesRemoteID, event.ETag, event.Recurrence = "master", "", `"master-v1"`, json.RawMessage(`["RRULE:FREQ=WEEKLY"]`)
 		}

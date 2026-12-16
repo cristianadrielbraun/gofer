@@ -60,10 +60,10 @@ func TestUserGmailActivePollChecksAndQueuesOnlyOwnedChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(15 * time.Second)
-	for f.api.count("alice", "/users/me/messages/m2", "metadata") == 0 && time.Now().Before(deadline) {
+	for f.api.count("alice", "/users/me/messages/m2", "full") == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if f.api.count("alice", "/users/me/messages/m2", "metadata") == 0 {
+	if f.api.count("alice", "/users/me/messages/m2", "full") == 0 {
 		t.Fatal("changed profile did not reconcile metadata")
 	}
 	if f.api.count("bob", "/users/me/profile", "") != 0 {
@@ -274,15 +274,15 @@ func TestUserGmailActivePollDueMetadataAndInvalidProfile(t *testing.T) {
 	if err := f.routing.ResetActivePolling(t.Context(), "alice", f.ids["alice"]); err != nil {
 		t.Fatal(err)
 	}
-	before := f.api.count("alice", "/users/me/messages/m1", "metadata")
+	before := f.api.count("alice", "/users/me/messages/m1", "full")
 	if err := f.worker.pollActiveGmailAccount(job); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(15 * time.Second)
-	for f.api.count("alice", "/users/me/messages/m1", "metadata") == before && time.Now().Before(deadline) {
+	for f.api.count("alice", "/users/me/messages/m1", "full") == before && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if f.api.count("alice", "/users/me/messages/m1", "metadata") == before {
+	if f.api.count("alice", "/users/me/messages/m1", "full") == before {
 		t.Fatal("unchanged history hid due metadata recovery")
 	}
 }

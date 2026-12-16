@@ -198,12 +198,11 @@ func TestIdentitiesDialogFollowsWhatTheProviderAllows(t *testing.T) {
 	// when it is and "" when it isn't.
 	accountChoice := func(body string) string {
 		t.Helper()
-		at := strings.Index(body, `value="account"`)
-		if at < 0 {
+		radio := regexp.MustCompile(`<input[^>]*name="send_through" value="account"[^>]*>`).FindString(body)
+		if radio == "" {
 			t.Fatal("no choice of the account's server")
 		}
-		end := strings.Index(body[at:], ">")
-		return regexp.MustCompile(`\sdisabled[\s/>]`).FindString(body[at : at+end+1])
+		return regexp.MustCompile(`\sdisabled[\s/>]`).FindString(radio)
 	}
 	body := list()
 	if !strings.Contains(body, "data-account-identity-add") || strings.Contains(body, "data-account-identity-form") {

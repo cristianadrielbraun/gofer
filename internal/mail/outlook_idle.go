@@ -24,13 +24,16 @@ type microsoftIMAPTokenProvider interface {
 }
 
 // outlookIMAPConfig is the Outlook account's configuration for Microsoft's
-// IMAP server, which takes the account's address and an OAuth token.
+// IMAP server, which takes the account's address and an OAuth token. Gofer
+// names that server itself, so like Microsoft Graph it needs no approval
+// when a resolver on the Gofer server answers with a reserved address for
+// it.
 func outlookIMAPConfig(cfg *models.AccountConfig, email string) *models.AccountConfig {
 	imapCfg := *cfg
 	imapCfg.IMAPHost = outlookIMAPHost
 	imapCfg.IMAPPort = 993
 	imapCfg.IMAPTLSMode = "tls"
-	imapCfg.IMAPAllowPlaintext, imapCfg.IMAPAllowPrivate = false, false
+	imapCfg.IMAPAllowPlaintext, imapCfg.IMAPAllowPrivate = false, true
 	imapCfg.Username = email
 	imapCfg.AuthMethod = "oauth2"
 	return &imapCfg

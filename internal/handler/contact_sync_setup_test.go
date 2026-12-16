@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -134,5 +135,53 @@ func TestSavingNewlyEnabledContactStagesSetupBeforeSync(t *testing.T) {
 	}
 	if pending != 1 {
 		t.Fatalf("pending sync operations = %d, want 1 after confirmation", pending)
+	}
+}
+
+// The contact form sends its Gofer Sync places one per field; a single
+// field with places separated by commas still works.
+func TestSavingContactReadsEveryPlace(t *testing.T) {
+	for name, places := range map[string][]string{
+		"one per field":       {"local", "account:acc"},
+		"separated by commas": {"local,account:acc"},
+		"commas and fields":   {"local", "account:acc,local"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			db, err := storage.New(filepath.Join(t.TempDir(), "gofer.db"))
+			if err != nil {
+				t.Fatalf("storage.New() error = %v", err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			if _, err := db.Write().Exec(`INSERT OR IGNORE INTO users (id, username, username_normalized, name) VALUES ('default', 'default', 'default', 'Default')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Write().Exec(`INSERT INTO accounts (id, user_id, provider, email_address) VALUES ('acc', 'default', 'gmail', 'account@example.com')`); err != nil {
+				t.Fatal(err)
+			}
+			h := &Handler{db: db}
+			form := url.Values{"name": {"Jane"}, "email": {"jane@example.com"}, "sync_enabled": {"on"}, "save_targets": places}
+			req := httptest.NewRequest(http.MethodPost, "/api/contacts", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Accept", "application/json")
+			rec := httptest.NewRecorder()
+			h.handleSaveContact(rec, req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "default"})))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("save status = %d: %s", rec.Code, rec.Body.String())
+			}
+			var response struct {
+				ContactID string `json:"contact_id"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
+				t.Fatal(err)
+			}
+			contact, err := db.GetContact(ctx, "default", response.ContactID)
+			if err != nil || contact == nil {
+				t.Fatalf("GetContact() = %#v, %v", contact, err)
+			}
+			if !slices.Contains(contact.SaveTargets, "account:acc") {
+				t.Fatalf("save targets = %v, want account:acc among them", contact.SaveTargets)
+			}
+		})
 	}
 }

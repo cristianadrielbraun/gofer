@@ -34,11 +34,11 @@ func TestAdminKitPieces(t *testing.T) {
 	badge := renderAdminKit(t, adminBadge(adminToneWarning, templ.Attributes{"data-sample": ""}), "Expired")
 	requireAdminUsersHTML(t, "badge", badge, "Expired", "bg-amber-500/10", "rounded-full", "data-sample")
 	if strings.Contains(badge, "rounded-md") || strings.Contains(badge, "text-foreground") {
-		t.Fatalf("the badge kept templui's shape or color under its tone: %q", badge)
+		t.Fatalf("the badge kept the outline badge's shape or color under its tone: %q", badge)
 	}
 	plain := renderAdminKit(t, adminBadge(adminTonePlain), "Webmail user")
 	if !strings.Contains(plain, "text-foreground") {
-		t.Fatalf("a plain badge isn't templui's outline badge: %q", plain)
+		t.Fatalf("a plain badge isn't the outline badge: %q", plain)
 	}
 	requireAdminUsersHTML(t, "empty state", renderAdminKit(t, adminEmptyState("Nothing here."), ""), "data-admin-empty", "Nothing here.")
 }

@@ -4,7 +4,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"strconv"
 	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 )
 
@@ -15,9 +16,9 @@ templ CalendarResponseForm(data CalendarResponseData) {
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
 			<div class="flex items-center gap-3">
 				<h3 id="calendar-event-response-label" class="text-sm font-medium">{ i18n.T(ctx, "calendar.response.going") }</h3>
-				@dropdown.Dropdown() {
-					@dropdown.Trigger() {
-						@button.Button(button.Props{Size: button.SizeSm, Variant: button.VariantOutline, Disabled: !data.Ready, Attributes: templ.Attributes{"data-calendar-response-trigger": "", "aria-haspopup": "menu", "aria-labelledby": "calendar-event-response-label calendar-event-response-value"}}) {
+				<div class="contents">
+					@dropdownmenu.DropdownMenu() {
+						@button.Button(button.Props{Size: button.SizeSm, Variant: button.VariantOutline, Disabled: !data.Ready, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"data-calendar-response-trigger": "", "aria-haspopup": "menu", "aria-labelledby": "calendar-event-response-label calendar-event-response-value"})}) {
 							if data.Ready {
 								@CalendarResponseIcon(data.Status)
 							} else {
@@ -32,22 +33,22 @@ templ CalendarResponseForm(data CalendarResponseData) {
 							</span>
 							@icon.ChevronDown(icon.Props{Class: "size-3.5 text-muted-foreground"})
 						}
-					}
-					@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementTopStart, Class: "mobile-sheet w-44", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "calendar.response.respond")}}) {
-						for _, status := range []string{"accepted", "tentative", "declined"} {
-							@dropdown.Item(dropdown.ItemProps{Disabled: !data.Ready, Class: "justify-start gap-2 aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground", Attributes: templ.Attributes{"type": "submit", "name": "response", "value": status, "data-calendar-response-choice": status, "aria-current": strconv.FormatBool(data.Status == status)}}) {
-								@CalendarResponseIcon(status)
-								if status == "accepted" {
-									{ i18n.T(ctx, "calendar.response.accept") }
-								} else if status == "tentative" {
-									{ i18n.T(ctx, "calendar.response.maybe") }
-								} else {
-									{ i18n.T(ctx, "calendar.response.decline") }
+						@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideTop, Align: dropdownmenu.AlignStart, Class: "mobile-sheet w-44", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "calendar.response.respond")}}) {
+							for _, status := range []string{"accepted", "tentative", "declined"} {
+								@dropdownmenu.Item(dropdownmenu.ItemProps{Disabled: !data.Ready, Class: "justify-start gap-2 aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground", Attributes: templ.Attributes{"type": "submit", "name": "response", "value": status, "data-calendar-response-choice": status, "aria-current": strconv.FormatBool(data.Status == status)}}) {
+									@CalendarResponseIcon(status)
+									if status == "accepted" {
+										{ i18n.T(ctx, "calendar.response.accept") }
+									} else if status == "tentative" {
+										{ i18n.T(ctx, "calendar.response.maybe") }
+									} else {
+										{ i18n.T(ctx, "calendar.response.decline") }
+									}
 								}
 							}
 						}
 					}
-				}
+				</div>
 			</div>
 			if data.HasOccurrence {
 				<div class="ml-auto inline-flex rounded-md border border-border bg-background/60 p-0.5" role="group" aria-label={ i18n.T(ctx, "calendar.response.scope") }>

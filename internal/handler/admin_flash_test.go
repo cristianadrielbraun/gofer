@@ -132,9 +132,9 @@ func adminFlashFailed(t *testing.T, response *httptest.ResponseRecorder) bool {
 	return ok && flash.Variant == views.AdminToastError
 }
 
-// pageToastPattern finds templui toasts in an admin page: their timer, their
-// variant and the message in their description.
-var pageToastPattern = regexp.MustCompile(`data-tui-toast data-tui-toast-duration="(-?\d+)" data-position="[^"]*" data-variant="([a-z]+)"[\s\S]*?<p class="text-sm opacity-90 mt-1">([^<]*)</p>`)
+// pageToastPattern finds the toasts an admin page asks the toaster for:
+// their type, their timer and the message in their description.
+var pageToastPattern = regexp.MustCompile(`data-templ-toast data-templ-type="([a-z]+)" data-templ-timeout="(-?\d+)" data-templ-description="([^"]*)"`)
 
 type pageToast struct {
 	views.AdminToast
@@ -147,8 +147,8 @@ func pageToasts(t *testing.T, body string) []pageToast {
 	var toasts []pageToast
 	for _, match := range pageToastPattern.FindAllStringSubmatch(body, -1) {
 		toasts = append(toasts, pageToast{
-			AdminToast: views.AdminToast{Variant: match[2], Message: html.UnescapeString(match[3])},
-			Duration:   match[1],
+			AdminToast: views.AdminToast{Variant: match[1], Message: html.UnescapeString(match[3])},
+			Duration:   match[2],
 		})
 	}
 	return toasts

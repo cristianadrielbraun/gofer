@@ -142,18 +142,21 @@ func (h *Handler) renderAdminAdministrators(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-// adminRoleFromForm is the role and groups chosen in a role's fields. A
-// role that covers everyone takes no groups, even when the hidden field
-// still has some.
+// adminRoleFromForm is the role and groups chosen in a role's fields. The
+// groups field sends one value per group, and a value can also list
+// several, separated by commas. A role that covers everyone takes no
+// groups, even when the form still has some.
 func adminRoleFromForm(r *http.Request) (authz.Role, []string) {
 	role := authz.Role(strings.TrimSpace(r.PostFormValue("admin_role")))
 	if !authz.RoleScopable(role) {
 		return role, nil
 	}
 	var groupIDs []string
-	for _, id := range strings.Split(r.PostFormValue("role_groups"), ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			groupIDs = append(groupIDs, id)
+	for _, value := range r.PostForm["role_groups"] {
+		for _, id := range strings.Split(value, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				groupIDs = append(groupIDs, id)
+			}
 		}
 	}
 	return role, groupIDs

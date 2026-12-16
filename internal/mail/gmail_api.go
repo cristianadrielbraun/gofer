@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"mime"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -107,6 +106,9 @@ type gmailAPIMessage struct {
 	InternalDate string       `json:"internalDate"`
 	Payload      gmailAPIPart `json:"payload"`
 	SizeEstimate int64        `json:"sizeEstimate"`
+	// PartsKnown says the parts were asked for, so Payload tells which files the
+	// message has.
+	PartsKnown bool `json:"-"`
 }
 
 type gmailAPIFolderSyncTarget struct {
@@ -246,6 +248,10 @@ func (o *SyncOrchestrator) repairGmailAPIAccount(ctx context.Context, accountID 
 		return err
 	}
 	if err := o.syncGmailAPIHistoricalImport(ctx, accountID, &token, labelsByID, targets, true); err != nil {
+		return err
+	}
+	// What the import added came without its attachments.
+	if err := o.gmailRepository().SaveLabelSyncCursor(ctx, accountID, storage.AttachmentFlagProvider, "messages", ""); err != nil {
 		return err
 	}
 	// The progress goes first: left behind, it would make the next repair
@@ -624,7 +630,7 @@ func (o *SyncOrchestrator) syncGmailAPIRecentCatchup(ctx context.Context, accoun
 					continue
 				}
 				processed++
-				result, err := o.syncGmailAPIProviderMessageWithAuthRetry(ctx, accountID, token, providerID, false, labelsByID, targetsByLabelID)
+				result, err := o.syncGmailAPIProviderMessageWithAuthRetry(ctx, accountID, token, providerID, false, false, labelsByID, targetsByLabelID)
 				if err != nil {
 					if providerMessageNotFound(err) {
 						if queueErr := o.gmailRepository().EnqueueGmailMessageFetch(ctx, accountID, providerID, "", err); queueErr != nil {
@@ -815,7 +821,7 @@ func (o *SyncOrchestrator) syncGmailAPIHistoryChanges(ctx context.Context, accou
 		}
 		processed++
 		processedIDs[providerID] = true
-		result, err := o.syncGmailAPIProviderMessageWithAuthRetry(ctx, accountID, &token, providerID, added[providerID], labelsByID, targetsByLabelID)
+		result, err := o.syncGmailAPIProviderMessageWithAuthRetry(ctx, accountID, &token, providerID, added[providerID], !added[providerID], labelsByID, targetsByLabelID)
 		if err != nil {
 			if providerMessageNotFound(err) {
 				stats.MissingProviderMessages++
@@ -864,7 +870,7 @@ func (o *SyncOrchestrator) syncGmailAPIHistoryChanges(ctx context.Context, accou
 		}
 		processed++
 		processedIDs[providerID] = true
-		result, err := o.syncGmailAPIProviderMessageWithAuthRetry(ctx, accountID, &token, providerID, false, labelsByID, targetsByLabelID)
+		result, err := o.syncGmailAPIProviderMessageWithAuthRetry(ctx, accountID, &token, providerID, false, false, labelsByID, targetsByLabelID)
 		if err == nil {
 			if err := o.gmailRepository().CompleteGmailMessageFetch(ctx, accountID, providerID); err != nil {
 				return err
@@ -942,9 +948,14 @@ func (o *SyncOrchestrator) recoverGmailAPIExpiredHistory(ctx context.Context, ac
 }
 
 // syncGmailAPIProviderMessage stores one message; arrived marks it as mail
-// that just came in, for the mail rules.
-func (o *SyncOrchestrator) syncGmailAPIProviderMessage(ctx context.Context, accountID, token, providerMessageID string, arrived bool, labelsByID map[string]gmailAPILabel, targetsByLabelID map[string]gmailAPIFolderSyncTarget) (gmailAPIMessageSyncResult, error) {
-	msg, err := getGmailAPIMessageMetadata(ctx, token, providerMessageID)
+// that just came in, for the mail rules. relabeled marks a change that leaves the
+// attachments as they are, so they aren't asked for.
+func (o *SyncOrchestrator) syncGmailAPIProviderMessage(ctx context.Context, accountID, token, providerMessageID string, arrived, relabeled bool, labelsByID map[string]gmailAPILabel, targetsByLabelID map[string]gmailAPIFolderSyncTarget) (gmailAPIMessageSyncResult, error) {
+	get := getGmailAPIMessageParts
+	if relabeled {
+		get = getGmailAPIMessageMetadata
+	}
+	msg, err := get(ctx, token, providerMessageID)
 	if err != nil {
 		return gmailAPIMessageSyncResult{}, err
 	}
@@ -977,7 +988,7 @@ func providerNewMail(msg storage.ProviderSyncMessage) storage.SyncMessage {
 	return storage.SyncMessage{Subject: msg.Subject, FromName: msg.FromName, FromEmail: msg.FromEmail, DateSent: date, IsRead: msg.IsRead}
 }
 
-func (o *SyncOrchestrator) syncGmailAPIProviderMessageWithAuthRetry(ctx context.Context, accountID string, token *string, providerMessageID string, arrived bool, labelsByID map[string]gmailAPILabel, targetsByLabelID map[string]gmailAPIFolderSyncTarget) (gmailAPIMessageSyncResult, error) {
+func (o *SyncOrchestrator) syncGmailAPIProviderMessageWithAuthRetry(ctx context.Context, accountID string, token *string, providerMessageID string, arrived, relabeled bool, labelsByID map[string]gmailAPILabel, targetsByLabelID map[string]gmailAPIFolderSyncTarget) (gmailAPIMessageSyncResult, error) {
 	var lastResult gmailAPIMessageSyncResult
 	var lastErr error
 	refreshedAuth := false
@@ -986,7 +997,7 @@ func (o *SyncOrchestrator) syncGmailAPIProviderMessageWithAuthRetry(ctx context.
 		if token != nil {
 			current = *token
 		}
-		result, err := o.syncGmailAPIProviderMessage(ctx, accountID, current, providerMessageID, arrived, labelsByID, targetsByLabelID)
+		result, err := o.syncGmailAPIProviderMessage(ctx, accountID, current, providerMessageID, arrived, relabeled, labelsByID, targetsByLabelID)
 		if err == nil {
 			return result, nil
 		}
@@ -1500,7 +1511,7 @@ func gmailAPIMessageToProviderSyncs(accountID string, msg gmailAPIMessage, label
 		IsStarred:         isStarred,
 		IsFlagged:         isStarred,
 		IsDraft:           isDraft,
-		HasAttachments:    len(gmailAPIAttachmentRows(msg)) > 0,
+		HasAttachments:    msg.PartsKnown && gmailAPIPartHasAttachment(msg.Payload),
 		SizeBytes:         msg.SizeEstimate,
 		Labels:            gmailLabelInputs(accountID, msg.LabelIDs, gmailLabelsForInputs(labelsByID)),
 		LabelsKnown:       true,
@@ -1509,6 +1520,7 @@ func gmailAPIMessageToProviderSyncs(accountID string, msg gmailAPIMessage, label
 		CCRecipients:      recipients("cc"),
 		BCCRecipients:     recipients("bcc"),
 	}
+	base.AttachmentsUnknown = !msg.PartsKnown
 	if base.Subject == "" {
 		base.Subject = i18n.NoSubject
 	}
@@ -1554,39 +1566,6 @@ func gmailLabelsForInputs(labelsByID map[string]gmailAPILabel) map[string]gmailL
 		out[id] = gmailLabel{ID: label.ID, Name: label.Name, Type: label.Type}
 	}
 	return out
-}
-
-func gmailAPIAttachmentRows(msg gmailAPIMessage) []storage.AttachmentRow {
-	var rows []storage.AttachmentRow
-	var walk func(part gmailAPIPart)
-	walk = func(part gmailAPIPart) {
-		attachmentID := strings.TrimSpace(part.Body.AttachmentID)
-		filename := strings.TrimSpace(part.Filename)
-		if attachmentID != "" || filename != "" {
-			contentID := strings.Trim(gmailAPIHeaderValue(part.Headers, "Content-ID"), "<>")
-			contentDisposition := strings.ToLower(gmailAPIHeaderValue(part.Headers, "Content-Disposition"))
-			inline := contentID != "" || strings.Contains(contentDisposition, "inline")
-			if filename == "" {
-				filename = contentID
-			}
-			if filename == "" {
-				filename = attachmentID
-			}
-			rows = append(rows, storage.AttachmentRow{
-				Filename:         filename,
-				ContentType:      gmailAPIPartContentType(part),
-				SizeBytes:        part.Body.Size,
-				ContentID:        contentID,
-				Inline:           inline,
-				ProviderRemoteID: attachmentID,
-			})
-		}
-		for _, child := range part.Parts {
-			walk(child)
-		}
-	}
-	walk(msg.Payload)
-	return rows
 }
 
 func gmailAPILabelSelectable(label gmailAPILabel) bool {
@@ -1742,18 +1721,6 @@ func gmailAPIHeaderValue(headers []gmailAPIHeader, name string) string {
 		}
 	}
 	return ""
-}
-
-func gmailAPIPartContentType(part gmailAPIPart) string {
-	if value := strings.TrimSpace(gmailAPIHeaderValue(part.Headers, "Content-Type")); value != "" {
-		if mediaType, _, err := mime.ParseMediaType(value); err == nil && strings.TrimSpace(mediaType) != "" {
-			return strings.TrimSpace(mediaType)
-		}
-	}
-	if strings.TrimSpace(part.MimeType) != "" {
-		return strings.TrimSpace(part.MimeType)
-	}
-	return "application/octet-stream"
 }
 
 func gmailAPIRecipients(value string) []storage.Recipient {

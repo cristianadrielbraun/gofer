@@ -23,6 +23,8 @@ type imapSyncRepository interface {
 	GetLocalUIDs(ctx context.Context, folderID string) (map[uint32]int64, error)
 	IMAPFolderLocalCounts(ctx context.Context, folderID string) (messages, unseen int, err error)
 	SetFolderUIDNext(ctx context.Context, folderID string, uidValidity, uidNext uint32) error
+	MarkStaleUIDNext(ctx context.Context, accountID string) error
+	HasStaleUIDNext(ctx context.Context, accountID string) (bool, error)
 	RemoveExpungedUIDs(ctx context.Context, folderID string, expungedUIDs []uint32) (int, error)
 	ApplyIMAPFlagChanges(ctx context.Context, folderID string, expectedUIDValidity uint32, updates []storage.FlagUpdate, highestModSeq uint64) (int, error)
 	BatchUpdateFlags(ctx context.Context, folderID string, updates []storage.FlagUpdate) (int, error)
@@ -129,6 +131,18 @@ func (r *userIMAPScope) GetLocalUIDs(ctx context.Context, folderID string) (map[
 	var result map[uint32]int64
 	err := r.call(ctx, func(db *storage.DB) error { var err error; result, err = db.GetLocalUIDs(ctx, folderID); return err })
 	return result, err
+}
+func (r *userIMAPScope) MarkStaleUIDNext(ctx context.Context, accountID string) error {
+	return r.call(ctx, func(db *storage.DB) error { return db.MarkStaleUIDNext(ctx, accountID) })
+}
+func (r *userIMAPScope) HasStaleUIDNext(ctx context.Context, accountID string) (bool, error) {
+	var caught bool
+	err := r.call(ctx, func(db *storage.DB) error {
+		var err error
+		caught, err = db.HasStaleUIDNext(ctx, accountID)
+		return err
+	})
+	return caught, err
 }
 func (r *userIMAPScope) IMAPFolderLocalCounts(ctx context.Context, folderID string) (messages, unseen int, err error) {
 	err = r.call(ctx, func(db *storage.DB) error {

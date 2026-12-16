@@ -29,16 +29,40 @@ type Service struct {
 	db               *storage.DB
 	userStorage      *storage.AccountRouting
 	sendNotification func(context.Context, []byte, *webpush.Subscription, *webpush.Options) (*http.Response, error)
+	pushClient       *http.Client
 	events           *mail.EventBus
 	vapidPublicKey   string
 	vapidPrivateKey  string
 	vapidSubject     string
 }
 
-// pushHTTPClient delivers notifications to the push service each browser
+// newPushHTTPClient delivers notifications to the push service each browser
 // named when it subscribed. Browsers supply that address, so delivery goes
-// through netguard and never reaches a private network.
-var pushHTTPClient = &http.Client{Timeout: 15 * time.Second, Transport: netguard.NewHTTPTransport(nil)}
+// through netguard and reaches a private address only when the policies of
+// the person subscribed approve it (withPushRecipient).
+func newPushHTTPClient(db *storage.DB) *http.Client {
+	allowPrivate := func(ctx context.Context, protocol, host string, port int) bool {
+		userID, _ := ctx.Value(pushRecipientKey{}).(string)
+		if userID == "" || db == nil {
+			return false
+		}
+		allowed, err := policy.PrivateTargetAllowed(ctx, db, userID, protocol, host, port)
+		if err != nil {
+			log.Printf("notifications: check private target exception for %s %s:%d: %v", protocol, host, port, err)
+			return false
+		}
+		return allowed
+	}
+	return &http.Client{Timeout: 15 * time.Second, Transport: netguard.NewHTTPTransport(allowPrivate)}
+}
+
+type pushRecipientKey struct{}
+
+// withPushRecipient marks a delivery as one to userID's browser, so their
+// policies decide whether it may reach a private address.
+func withPushRecipient(ctx context.Context, userID string) context.Context {
+	return context.WithValue(ctx, pushRecipientKey{}, userID)
+}
 
 func New(db *storage.DB, events *mail.EventBus, vapidPublicKey, vapidPrivateKey, vapidSubject string) *Service {
 	return &Service{
@@ -48,6 +72,7 @@ func New(db *storage.DB, events *mail.EventBus, vapidPublicKey, vapidPrivateKey,
 		vapidPrivateKey:  vapidPrivateKey,
 		vapidSubject:     vapidSubject,
 		sendNotification: webpush.SendNotificationWithContext,
+		pushClient:       newPushHTTPClient(db),
 	}
 }
 
@@ -321,9 +346,9 @@ func (s *Service) sendWebPush(ctx context.Context, userID, accountID string, pay
 				P256dh: sub.P256DH,
 			},
 		}
-		pushCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		pushCtx, cancel := context.WithTimeout(withPushRecipient(ctx, userID), 10*time.Second)
 		resp, err := s.sendNotification(pushCtx, payload, pushSub, &webpush.Options{
-			HTTPClient:      pushHTTPClient,
+			HTTPClient:      s.pushClient,
 			Subscriber:      s.vapidSubject,
 			VAPIDPublicKey:  s.vapidPublicKey,
 			VAPIDPrivateKey: s.vapidPrivateKey,
@@ -516,13 +541,13 @@ func (s *Service) SendTestPush(ctx context.Context, userID, endpoint string) err
 	if err != nil {
 		return err
 	}
-	pushCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	pushCtx, cancel := context.WithTimeout(withPushRecipient(ctx, userID), 10*time.Second)
 	defer cancel()
 	resp, err := s.sendNotification(pushCtx, payload, &webpush.Subscription{
 		Endpoint: target.Endpoint,
 		Keys:     webpush.Keys{Auth: target.Auth, P256dh: target.P256DH},
 	}, &webpush.Options{
-		HTTPClient:      pushHTTPClient,
+		HTTPClient:      s.pushClient,
 		Subscriber:      s.vapidSubject,
 		VAPIDPublicKey:  s.vapidPublicKey,
 		VAPIDPrivateKey: s.vapidPrivateKey,

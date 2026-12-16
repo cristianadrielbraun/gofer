@@ -12,7 +12,7 @@ import (
 	htmlnode "golang.org/x/net/html"
 )
 
-func TestCalendarCreateUsesTemplUIControls(t *testing.T) {
+func TestCalendarCreateUsesComponentControls(t *testing.T) {
 	data := CalendarCreateData{SourceID: "work", Date: "2026-10-02", EndDate: "2026-10-02", StartTime: "09:00", EndTime: "10:00", TimeZone: "Europe/Prague", Sources: []CalendarCreateSource{
 		{ID: "work", Name: "Work", AccountName: "Outlook", Writable: true, Authorized: true},
 		{ID: "holidays", Name: "Holidays", AccountName: "Google", Writable: false, Authorized: true},
@@ -25,31 +25,31 @@ func TestCalendarCreateUsesTemplUIControls(t *testing.T) {
 	html := output.String()
 	for _, want := range []string{
 		`action="/api/calendar/events" method="post"`, `data-calendar-event-id=""`, `name="request_id"`, `New event`, `Create event`,
-		`data-calendar-create-source-select`, `id="calendar-create-source"`, `class="select-container`,
-		`name="source_id" data-tui-selectbox-hidden-input value="work"`, `role="listbox"`, `role="group"`,
-		`data-tui-selectbox-value="work" data-tui-selectbox-selected="true" data-tui-selectbox-disabled="false"`,
-		`data-tui-selectbox-value="holidays" data-tui-selectbox-selected="false" data-tui-selectbox-disabled="true"`,
+		`data-calendar-create-source-select`, `id="calendar-create-source"`, `data-slot="select-trigger"`,
+		`name="source_id" value="work" required`, `role="listbox"`, `role="group"`,
+		`data-templ-value="work" data-selected aria-selected="true" class=`,
+		`data-templ-value="holidays" aria-selected="false" data-disabled aria-disabled="true"`,
 		`data-calendar-source-authorized="false"`, `Read-only`, `Outlook`, `Google`,
-		`data-calendar-rich-editor`, `contenteditable="true"`, `name="description_html"`, `data-calendar-description-toolbar`, `data-tui-label-disabled-style`, `data-calendar-create-submit`,
-		`name="start_date" value="2026-10-02" data-tui-datepicker-hidden-input`,
-		`name="end_date" value="2026-10-02" data-tui-datepicker-hidden-input`,
-		`name="start_time" value="09:00" data-tui-timepicker-hidden-input`,
-		`name="end_time" value="10:00" data-tui-timepicker-hidden-input`,
-		`data-calendar-create-timezone-select`, `data-calendar-create-timezone-option`,
-		`data-calendar-repeat`, `name="repeat_frequency" data-tui-selectbox-hidden-input value="none"`,
+		`data-calendar-rich-editor`, `contenteditable="true"`, `name="description_html"`, `data-calendar-description-toolbar`, `data-slot="label"`, `data-calendar-create-submit`,
+		`name="start_date" value="2026-10-02" data-templ-calendar-input`,
+		`name="end_date" value="2026-10-02" data-templ-calendar-input`,
+		`name="start_time" value="09:00" style=`, `data-time-field-input="calendar-create-start-time-times"`, `id="calendar-create-start-time"`,
+		`name="end_time" value="10:00" style=`, `data-time-field-input="calendar-create-end-time-times"`, `id="calendar-create-end-time"`,
+		`data-calendar-create-timezone-select`, `placeholder="Search time zones…"`,
+		`data-calendar-repeat`, `name="repeat_frequency" value="none"`,
 		`data-calendar-repeat-row data-repeating="false"`,
 		`data-calendar-repeat-interval-group hidden disabled`,
 		`data-calendar-repeat-options hidden disabled`, `data-calendar-repeat-until hidden disabled`, `data-calendar-repeat-count hidden disabled`,
-		`id="calendar-create-repeat-interval" type="number" name="repeat_interval"`,
-		`id="calendar-create-repeat-count" type="number" name="repeat_count"`,
-		`name="repeat_until" value="" data-tui-datepicker-hidden-input`,
-		`name="repeat_end" data-tui-selectbox-hidden-input value="never"`,
+		`id="calendar-create-repeat-interval" data-slot="input" type="number" name="repeat_interval"`,
+		`id="calendar-create-repeat-count" data-slot="input" type="number" name="repeat_count"`,
+		`name="repeat_until" value="" data-templ-calendar-input`,
+		`name="repeat_end" value="never"`,
 		`data-calendar-repeat-summary role="status" aria-live="polite"`,
 		`Does not repeat`, `Daily`, `Weekly`, `Monthly`, `Yearly`, `Never ends`, `Ends on a date`, `Ends after`,
 		`data-calendar-create-date-help hidden role="status" aria-live="polite" aria-atomic="true"`,
 	} {
 		if !strings.Contains(html, want) {
-			t.Errorf("New event is missing templUI control contract %q", want)
+			t.Errorf("New event is missing select contract %q", want)
 		}
 	}
 	for _, native := range []string{"<select", "<option", "<datalist", `type="date"`, `type="time"`} {
@@ -164,12 +164,12 @@ func TestCalendarEditReusesFormWithServerPrefill(t *testing.T) {
 				`name="request_id" value="` + data.RequestID + `"`,
 				`data-calendar-create-error role="alert" aria-atomic="true" tabindex="-1"`,
 				`value="` + html.EscapeString(data.Summary) + `"`, `value="` + html.EscapeString(data.Location) + `"`, html.EscapeString(data.Description),
-				`name="start_date" value="2026-10-24" data-tui-datepicker-hidden-input`,
-				`name="end_date" value="` + test.endDate + `" data-tui-datepicker-hidden-input`,
-				`name="start_time" value="09:15" data-tui-timepicker-hidden-input`, `name="end_time" value="10:30" data-tui-timepicker-hidden-input`,
-				`name="timezone" data-tui-selectbox-hidden-input value="Europe/Prague"`, `data-calendar-rich-editor`, `name="description_html"`,
-				`name="repeat_frequency" data-tui-selectbox-hidden-input value="none"`, `data-calendar-repeat-options hidden disabled`,
-				`name="repeat_until" value="" data-tui-datepicker-hidden-input`, `name="repeat_count"`,
+				`name="start_date" value="2026-10-24" data-templ-calendar-input`,
+				`name="end_date" value="` + test.endDate + `" data-templ-calendar-input`,
+				`name="start_time" value="09:15" style=`, `name="end_time" value="10:30" style=`,
+				`name="timezone" value="Europe/Prague"`, `data-calendar-rich-editor`, `name="description_html"`,
+				`name="repeat_frequency" value="none"`, `data-calendar-repeat-options hidden disabled`,
+				`name="repeat_until" value="" data-templ-calendar-input`, `name="repeat_count"`,
 			} {
 				if !strings.Contains(markup, want) {
 					t.Errorf("edit form missing %q", want)
@@ -182,7 +182,7 @@ func TestCalendarEditReusesFormWithServerPrefill(t *testing.T) {
 			}
 			sourceTrigger := regexp.MustCompile(`<button[^>]*id="calendar-create-source"[^>]*>`).FindString(markup)
 			if !regexp.MustCompile(`\sdisabled(?:\s|=|>)`).MatchString(sourceTrigger) || !strings.Contains(sourceTrigger, "select-trigger") {
-				t.Error("edit must keep the original templUI calendar selector disabled")
+				t.Error("edit must keep the original calendar selector disabled")
 			}
 			sourceInputs := regexp.MustCompile(`<input[^>]*name="source_id"[^>]*>`).FindAllString(markup, -1)
 			if len(sourceInputs) != 1 || strings.Contains(sourceInputs[0], " disabled") || !strings.Contains(sourceInputs[0], `value="work"`) {
@@ -207,20 +207,15 @@ func TestCalendarEditReusesFormWithServerPrefill(t *testing.T) {
 }
 
 func TestCalendarCreatePickerAssetsLoadOnDirectEntry(t *testing.T) {
-	var page, settings bytes.Buffer
+	var page bytes.Buffer
 	month := NewCalendarMonthData(time.Date(2026, time.October, 2, 12, 0, 0, 0, time.UTC), time.Monday)
 	if err := CalendarLayout(nil, month, nil).Render(t.Context(), &page); err != nil {
 		t.Fatal(err)
 	}
-	if err := SettingsComponentScripts().Render(t.Context(), &settings); err != nil {
-		t.Fatal(err)
-	}
-	for _, html := range []string{page.String(), settings.String()} {
-		for _, asset := range []string{"datepicker.min.js", "timepicker.min.js", "calendar.min.js", "selectbox.min.js"} {
-			if !strings.Contains(html, asset) {
-				t.Errorf("Missing picker runtime asset %s", asset)
-			}
-		}
+	// The date picker's scripts (components/calendar and datepicker) come
+	// with the component bundle.
+	if !strings.Contains(page.String(), "/assets/js/shadcn-templ-") {
+		t.Error("Missing the component bundle with the date picker")
 	}
 }
 
@@ -230,9 +225,9 @@ func TestCalendarCreateEmptySelectorIsDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := output.String()
-	start := strings.Index(html, `<button id="calendar-create-source"`)
-	if start < 0 {
-		t.Fatal("Missing templUI calendar trigger")
+	start := strings.LastIndex(html[:max(strings.Index(html, `id="calendar-create-source"`), 0)], `<button`)
+	if start < 0 || !strings.Contains(html, `id="calendar-create-source"`) {
+		t.Fatal("Missing the calendar trigger")
 	}
 	end := strings.Index(html[start:], ">")
 	if end < 0 || !strings.Contains(html[start:start+end], " disabled") {

@@ -79,11 +79,15 @@ const links = ['day', '3day', 'workweek', 'week', 'month'].map(view => ({
   attributes: {},
   setAttribute(name, value) { this.attributes[name] = value },
 }))
-const select = {value: 'month'}
+// The view select's input: setting its value fires input, which makes the
+// select show it.
+const select = {value: 'month', events: [], dispatchEvent(event) { this.events.push(event.type + ':' + this.value) }}
+context.Event = class { constructor(type) { this.type = type } }
 context.document.querySelector = () => ({querySelectorAll() { return links }, querySelector() { return select }})
 vm.runInContext('var _calendarViewSwitchRequest = null;\n' + helper('setCalendarViewSwitch') + '\n' + helper('handleCalendarViewSwitchResult'), context)
 context.setCalendarViewSwitch('week')
 assert.equal(select.value, 'week', 'The menu must show the view being loaded')
+assert.deepEqual(select.events, ['input:week'], 'and tell the select, which redraws its label')
 assert.equal(links[3].attributes['aria-current'], 'page')
 assert.equal(links[4].attributes['aria-current'], 'false')
 const switchXHR = {}

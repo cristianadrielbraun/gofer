@@ -1044,9 +1044,17 @@ type ProviderSyncMessage struct {
 	BCCRecipients     []Recipient
 	SizeBytes         int64
 	ListID            string
+	// AttachmentsUnknown says the provider gave no word on attachments, so
+	// HasAttachments means nothing and a stored message keeps what it has.
+	AttachmentsUnknown bool
 	// Arrived marks mail that just came in, as opposed to mail a first or
 	// catch-up sync finds. Mail rules act on it.
 	Arrived bool
+	// OriginalInternetMessageID is the Message-ID this copy was submitted
+	// with, when the provider renamed it on the way in. Exchange does so for
+	// SMTP submissions and keeps the submitted one in
+	// X-Microsoft-Original-Message-ID.
+	OriginalInternetMessageID string
 }
 
 const (
@@ -1177,6 +1185,10 @@ type DraftMessageInput struct {
 	CCRecipients      []Recipient
 	BCCRecipients     []Recipient
 	Date              time.Time
+	// RefuseWaitingSend refuses the save, with DraftWaitingToSendError, when
+	// the draft has a send waiting: a save that may not change whom that
+	// send reaches.
+	RefuseWaitingSend bool
 }
 
 func (db *DB) ReindexMessageSearch(ctx context.Context, messageID int64) error {
@@ -1327,6 +1339,9 @@ func (db *DB) SaveDraftMessage(ctx context.Context, draft DraftMessageInput) (in
 func (db *DB) saveDraftMessageTx(ctx context.Context, tx *sql.Tx, draft DraftMessageInput) (int64, error) {
 	if draft.AccountID == "" || draft.FolderID == "" || draft.InternetMessageID == "" {
 		return 0, fmt.Errorf("missing draft identity")
+	}
+	if err := refuseWaitingSendTx(ctx, tx, draft); err != nil {
+		return 0, err
 	}
 	if draft.Date.IsZero() {
 		draft.Date = time.Now().UTC()
@@ -1900,7 +1915,7 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 			snippet = ?,
 			preview_text = ?,
 			provider_thread_id = CASE WHEN ? != '' THEN ? ELSE provider_thread_id END,
-			has_attachments = ?,
+			has_attachments = CASE WHEN ? THEN has_attachments ELSE ? END,
 			size_bytes = CASE WHEN ? > 0 THEN ? ELSE size_bytes END,
 			list_id = CASE WHEN ? != '' THEN ? ELSE list_id END,
 			updated_at = CURRENT_TIMESTAMP
@@ -2017,7 +2032,7 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 			snippet = truncatePreview(m.Subject)
 		}
 
-		msgID, err := db.findProviderSyncMessageTx(ctx, tx, m.AccountID, m.ProviderMessageID, m.InternetMessageID)
+		msgID, err := db.findProviderSyncMessageTx(ctx, tx, m.AccountID, m.ProviderMessageID, m.InternetMessageID, m.OriginalInternetMessageID)
 		if err != nil {
 			return nil, err
 		}
@@ -2048,7 +2063,7 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 				boolInt(hasDateSent), dateSentDB, dateSentDB,
 				boolInt(hasDateReceived), dateReceivedDB, dateReceivedDB,
 				inReplyTo, m.References, snippet, snippet,
-				m.ProviderThreadID, m.ProviderThreadID, boolInt(m.HasAttachments), m.SizeBytes, m.SizeBytes, m.ListID, m.ListID, msgID); err != nil {
+				m.ProviderThreadID, m.ProviderThreadID, m.AttachmentsUnknown, boolInt(m.HasAttachments), m.SizeBytes, m.SizeBytes, m.ListID, m.ListID, msgID); err != nil {
 				return nil, fmt.Errorf("update provider message: %w", err)
 			}
 			// A draft edited elsewhere keeps its id, so the body and
@@ -2482,7 +2497,7 @@ func chunkStrings(values []string, size int) [][]string {
 	return chunks
 }
 
-func (db *DB) findProviderSyncMessageTx(ctx context.Context, tx *sql.Tx, accountID, providerMessageID, internetMessageID string) (int64, error) {
+func (db *DB) findProviderSyncMessageTx(ctx context.Context, tx *sql.Tx, accountID, providerMessageID, internetMessageID, originalMessageID string) (int64, error) {
 	if providerMessageID != "" {
 		msgID, err := findProviderCopyMessage(ctx, tx, accountID, providerMessageID)
 		if err != nil || msgID != 0 {
@@ -2497,6 +2512,9 @@ func (db *DB) findProviderSyncMessageTx(ctx context.Context, tx *sql.Tx, account
 		if err != nil && err != sql.ErrNoRows {
 			return 0, fmt.Errorf("query internet message id: %w", err)
 		}
+	}
+	if msgID == 0 && originalMessageID != "" {
+		return findRenamedProviderCopyTx(ctx, tx, accountID, originalMessageID)
 	}
 	return msgID, nil
 }
@@ -5926,6 +5944,7 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		item.IsStarred = isStarred == 1
 		item.IsDraft = isDraft == 1
 		item.HasAttachment = hasAttach == 1
+		item.BodyCached = bodyTextPath.String != ""
 		if internetMsgID.Valid {
 			item.InternetMessageID = internetMsgID.String
 		}
@@ -5977,15 +5996,15 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		}
 		toMap, _ := db.batchGetRecipients(ctx, msgIDs, "to")
 		ccMap, _ := db.batchGetRecipients(ctx, msgIDs, "cc")
+		bccMap, _ := db.batchGetRecipients(ctx, msgIDs, "bcc")
+		attachmentMap, _ := db.batchGetAttachments(ctx, msgIDs)
 		for i, item := range items {
 			id, err := strconv.ParseInt(item.ID, 10, 64)
 			if err != nil {
 				continue
 			}
-			items[i].To, items[i].CC = toMap[id], ccMap[id]
-			if item.HasAttachment {
-				items[i].Attachments, _ = db.GetAttachmentsInternal(ctx, id)
-			}
+			items[i].To, items[i].CC, items[i].BCC = toMap[id], ccMap[id], bccMap[id]
+			items[i].Attachments = attachmentMap[id]
 		}
 	}
 
@@ -6060,6 +6079,7 @@ func (db *DB) getEmailByID(ctx context.Context, id, userID string) (*models.Emai
 	db.hydrateContactAvatar(ctx, &email.From)
 	email.Preview = mailmessage.PreviewFromText(snippet)
 	email.HasAttachment = hasAttach == 1
+	email.BodyCached = bodyTextPath.String != "" || bodyHTMLPath.String != ""
 
 	if internetMessageID.Valid {
 		email.InternetMessageID = internetMessageID.String
@@ -6103,6 +6123,7 @@ func (db *DB) getEmailByID(ctx context.Context, id, userID string) (*models.Emai
 	if dateReceived.Valid {
 		email.Date = formatRelativeDate(ctx, dateReceived.Time, now, loc)
 		email.DateWithTime = formatRelativeDateWithTime(ctx, dateReceived.Time, now, loc)
+		email.ReceivedAt = dateReceived.Time.In(loc)
 		email.DateFull = formatFullDateTime(ctx, dateReceived.Time, loc)
 	}
 
@@ -6564,6 +6585,7 @@ func (db *DB) scanEmailRows(ctx context.Context, rows *sql.Rows) ([]models.Email
 		if dateReceived.Valid {
 			r.email.Date = formatRelativeDate(ctx, dateReceived.Time, now, loc)
 			r.email.DateWithTime = formatRelativeDateWithTime(ctx, dateReceived.Time, now, loc)
+			r.email.ReceivedAt = dateReceived.Time.In(loc)
 		}
 		items = append(items, r)
 	}
@@ -6877,6 +6899,38 @@ func (db *DB) GetMessageLabels(ctx context.Context, msgIDs []int64) (map[int64][
 	return db.batchGetLabels(ctx, msgIDs)
 }
 
+// batchGetAttachments returns the stored files of each message in msgIDs, in
+// one query, so a long conversation doesn't ask once per message. A message
+// with no stored files has no entry.
+func (db *DB) batchGetAttachments(ctx context.Context, msgIDs []int64) (map[int64][]models.Attachment, error) {
+	placeholders := make([]string, len(msgIDs))
+	args := make([]any, len(msgIDs))
+	for i, id := range msgIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	rows, err := db.Read().QueryContext(ctx, fmt.Sprintf(
+		`SELECT message_id, id, filename, content_type, size_bytes, content_id, inline, storage_path
+		 FROM attachments WHERE message_id IN (%s)
+		 ORDER BY message_id, id`, strings.Join(placeholders, ",")), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[int64][]models.Attachment)
+	for rows.Next() {
+		var msgID int64
+		var a models.Attachment
+		var inline int
+		if err := rows.Scan(&msgID, &a.ID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.ContentID, &inline, &a.StoragePath); err != nil {
+			return nil, err
+		}
+		a.Inline = inline == 1
+		result[msgID] = append(result[msgID], a)
+	}
+	return result, rows.Err()
+}
+
 func (db *DB) batchGetLabels(ctx context.Context, msgIDs []int64) (map[int64][]models.Label, error) {
 	placeholders := make([]string, len(msgIDs))
 	args := make([]any, len(msgIDs))
@@ -6971,6 +7025,7 @@ func (db *DB) SearchMessages(ctx context.Context, userID string, query string, l
 		if dateReceived.Valid {
 			r.email.Date = formatRelativeDate(ctx, dateReceived.Time, now, loc)
 			r.email.DateWithTime = formatRelativeDateWithTime(ctx, dateReceived.Time, now, loc)
+			r.email.ReceivedAt = dateReceived.Time.In(loc)
 		}
 		items = append(items, r)
 	}
@@ -7422,11 +7477,7 @@ func (db *DB) InsertAttachmentsInternal(ctx context.Context, messageID int64, at
 		}
 	}
 
-	hasAttach := 0
-	if len(atts) > 0 {
-		hasAttach = 1
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, hasAttach, messageID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, showsAttachments(atts), messageID); err != nil {
 		return fmt.Errorf("update has_attachments: %w", err)
 	}
 
@@ -7492,11 +7543,7 @@ func (db *DB) ReplaceAttachmentsInternal(ctx context.Context, messageID int64, a
 			}
 		}
 	}
-	hasAttach := 0
-	if len(atts) > 0 {
-		hasAttach = 1
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, hasAttach, messageID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, showsAttachments(atts), messageID); err != nil {
 		return fmt.Errorf("update has_attachments: %w", err)
 	}
 	if err := db.reindexMessagesSearchTx(ctx, tx, []int64{messageID}); err != nil {
@@ -8855,6 +8902,7 @@ func defaultUISettings() map[string]string {
 	return map[string]string{
 		"theme":                             "dark",
 		"theme_style":                       "classic",
+		"scrollbars":                        "show",
 		"prefetch_on_hover":                 "true",
 		"default_compose_view":              "dialog",
 		"default_new_compose_view":          "dialog",

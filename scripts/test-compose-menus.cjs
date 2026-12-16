@@ -37,7 +37,7 @@ const menu = () => {
   }
   return el
 }
-const anchorIn = parent => ({closest: s => (s === 'dialog' ? parent : null), getBoundingClientRect: () => ({left: 200, bottom: 300})})
+const anchorIn = parent => ({closest: s => (s === "[data-slot='dialog-content']" ? parent : null), getBoundingClientRect: () => ({left: 200, bottom: 300})})
 const press = target => [...listeners].forEach(fn => fn({target}))
 const flush = () => timers.splice(0).forEach(fn => fn())
 

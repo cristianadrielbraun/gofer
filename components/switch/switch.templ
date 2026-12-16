@@ -1,8 +1,13 @@
-// templui component switch - version: v1.10.0 installed by templui v1.10.0
-// 📚 Documentation: https://templui.io/docs/components/switch
 package switchcomp
 
 import "github.com/cristianadrielbraun/gofer/utils"
+
+type Size string
+
+const (
+	SizeDefault Size = "default"
+	SizeSm      Size = "sm"
+)
 
 type Props struct {
 	ID         string
@@ -11,10 +16,47 @@ type Props struct {
 	Name       string
 	Value      string
 	Disabled   bool
-	Checked    bool
-	Form       string
+	// Checked is the controlled checked state. Use DefaultChecked when the
+	// browser should own the state after the initial render.
+	Checked        *bool
+	DefaultChecked bool
+	ReadOnly       bool
+	Required       bool
+	Form           string
+	// Size of the switch. Options: 'default', 'sm'.
+	Size Size
 }
 
+func initialChecked(p Props) bool {
+	if p.Checked != nil {
+		return *p.Checked
+	}
+	return p.DefaultChecked
+}
+
+// Switch is the vanilla port of Base UI's Switch.Root
+// (switch/root/SwitchRoot.tsx): a span root carries role="switch",
+// aria-checked and the data-checked/data-unchecked/data-disabled state
+// attributes the style CSS keys on, the thumb is a real element like
+// Switch.Thumb, and a visually hidden native checkbox rendered beside the
+// root carries id/name/value/form for label association and form submission.
+// switch.js ports the runtime behavior.
+//
+// Base UI mirrors data-checked/data-unchecked and data-disabled onto the
+// thumb via the stateAttributesMapping; switch.js keeps them in sync. The
+// hidden input owns the id, so native <label for> association keeps
+// working; the inline styles are the visuallyHiddenInput/visuallyHidden
+// pendants from @base-ui/utils/visuallyHidden.ts (named inputs stay
+// absolute so native validation popups anchor near the control).
+//
+// Gofer: the switch sits in templUI's <label> wrapper, which Gofer's
+// settings rows lay out around, and Attributes go on the hidden input, as
+// they went on templUI's: Gofer's htmx attributes and data hooks expect the
+// element that has the name, the checked state and the change event. Their
+// aria-* attributes, tabindex and title go on the span people reach. Track
+// and thumb keep templUI's look and size, which Gofer's styles were built
+// on, so Size changes nothing yet. Base UI's comments live up here because
+// templ writes spaces for a comment inside the template.
 templ Switch(props ...Props) {
 	{{ var p Props }}
 	if len(props) > 0 {
@@ -23,64 +65,88 @@ templ Switch(props ...Props) {
 	if p.ID == "" {
 		{{ p.ID = utils.RandomID() }}
 	}
+	if p.Size == "" {
+		{{ p.Size = SizeDefault }}
+	}
+	{{ checked := initialChecked(p) }}
+	{{ control, rest := utils.SplitControlAttributes(p.Attributes) }}
 	<label
-		for={ p.ID }
-		class={ utils.TwMerge(
+		class={ utils.CN(
 			"inline-flex cursor-pointer items-center gap-2",
-			utils.If(p.Disabled, "cursor-not-allowed"),
+			utils.IfElse(p.Disabled, "cursor-not-allowed", ""),
 		) }
 	>
-		<!-- Actual checkbox switch -->
+		<span
+			data-slot="switch"
+			data-size={ string(p.Size) }
+			role="switch"
+			if checked {
+				aria-checked="true"
+				data-checked
+			} else {
+				aria-checked="false"
+				data-unchecked
+			}
+			if p.Disabled {
+				data-disabled
+				aria-disabled="true"
+			}
+			if _, own := control["tabindex"]; !own {
+				if p.Disabled {
+					tabindex="-1"
+				} else {
+					tabindex="0"
+				}
+			}
+			aria-readonly?={ p.ReadOnly }
+			aria-required?={ p.Required }
+			data-templ-checked?={ p.Checked != nil }
+			{ control... }
+			class={
+				utils.CN(
+					"gofer-switch-track group/switch peer relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors outline-none",
+					"bg-input data-checked:bg-primary",
+					"focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+					"data-disabled:cursor-not-allowed data-disabled:opacity-50",
+					p.Class,
+				),
+			}
+		>
+			<span
+				data-slot="switch-thumb"
+				if checked {
+					data-checked
+				} else {
+					data-unchecked
+				}
+				data-disabled?={ p.Disabled }
+				class="pointer-events-none block size-4 rounded-full bg-background shadow-lg ring-0 transition-transform data-checked:translate-x-4"
+			></span>
+		</span>
 		<input
+			type="checkbox"
+			aria-hidden="true"
+			tabindex="-1"
 			id={ p.ID }
+			checked?={ checked }
+			disabled?={ p.Disabled }
+			readonly?={ p.ReadOnly }
+			required?={ p.Required }
 			if p.Name != "" {
 				name={ p.Name }
 			}
-			type="checkbox"
 			if p.Value != "" {
 				value={ p.Value }
-			} else {
-				value="on"
 			}
 			if p.Form != "" {
 				form={ p.Form }
 			}
-			checked?={ p.Checked }
-			disabled?={ p.Disabled }
-			class="peer hidden"
-			role="switch"
-			{ p.Attributes... }
-		/>
-		<!-- Visual switch UI -->
-		<div
-			class={
-				utils.TwMerge(
-					// Container
-					"gofer-switch-track relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center",
-					"rounded-full border-2 border-transparent",
-					"transition-colors",
-					// Background colors
-					"bg-input",
-					"peer-checked:bg-primary",
-					// Focus styles
-					"peer-focus-visible:outline-none peer-focus-visible:ring-2",
-					"peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2",
-					"peer-focus-visible:ring-offset-background",
-					// Disabled state
-					"peer-disabled:cursor-not-allowed peer-disabled:opacity-50",
-					// Thumb
-					"after:pointer-events-none after:block",
-					"after:h-4 after:w-4",
-					"after:rounded-full after:bg-background",
-					"after:shadow-lg after:ring-0",
-					"after:transition-transform",
-					"after:content-['']",
-					// Thumb position
-					"peer-checked:after:translate-x-4",
-					p.Class,
-				),
+			if p.Name != "" {
+				style="clip-path:inset(50%);overflow:hidden;white-space:nowrap;border:0;padding:0;width:1px;height:1px;margin:-1px;position:absolute"
+			} else {
+				style="clip-path:inset(50%);overflow:hidden;white-space:nowrap;border:0;padding:0;width:1px;height:1px;margin:-1px;position:fixed;top:0;left:0"
 			}
-			aria-hidden="true"
-		></div>
+			{ rest... }
+		/>
 	</label>
 }

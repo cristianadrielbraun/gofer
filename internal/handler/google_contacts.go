@@ -97,6 +97,12 @@ func (e googleAPIError) Error() string {
 	return fmt.Sprintf("google api returned %d: %s", e.Status, sanitizeProviderErrorBody(e.Body))
 }
 
+// HTTPStatus is the status of Google's reply, for code outside this package
+// that decides by it.
+func (e googleAPIError) HTTPStatus() int {
+	return e.Status
+}
+
 func (e googleAPIError) RetryAfter() (time.Time, bool) {
 	if e.RetryAt.IsZero() {
 		return time.Time{}, false

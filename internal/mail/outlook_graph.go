@@ -980,6 +980,10 @@ func outlookGraphMessageToProviderSync(accountID, folderID string, msg outlookGr
 		ToRecipients:      outlookGraphRecipientsWithHeaderFallback(msg.ToRecipients, msg.InternetMessageHeaders, "To"),
 		CCRecipients:      outlookGraphRecipientsWithHeaderFallback(msg.CCRecipients, msg.InternetMessageHeaders, "Cc"),
 		BCCRecipients:     outlookGraphRecipientsWithHeaderFallback(msg.BCCRecipients, msg.InternetMessageHeaders, "Bcc"),
+
+		// Exchange renames a message submitted over SMTP and keeps the
+		// submitted Message-ID in this header.
+		OriginalInternetMessageID: outlookGraphHeaderValue(msg.InternetMessageHeaders, "X-Microsoft-Original-Message-ID"),
 	}
 }
 

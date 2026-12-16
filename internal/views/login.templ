@@ -1,6 +1,7 @@
 package views
 
 import (
+	"github.com/cristianadrielbraun/gofer/components"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"fmt"
 
@@ -52,6 +53,7 @@ templ LoginPage(data LoginPageData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -114,7 +116,7 @@ templ LoginPage(data LoginPageData) {
 									</div>
 								</div>
 							</div>
-							@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true, Class: "mt-4", Attributes: templ.Attributes{"data-login-submit": ""}}) {
+							@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full mt-4", Attributes: templ.Attributes{"data-login-submit": ""}}) {
 								<span class="login-submit-labels">
 									<span class="login-submit-label" data-login-submit-label="continue" data-shown={ fmt.Sprint(!data.MethodsShown) } aria-hidden={ fmt.Sprint(data.MethodsShown) }>{ i18n.T(ctx, "common.continue") }</span>
 									<span class="login-submit-label" data-login-submit-label="sign-in" data-shown={ fmt.Sprint(data.MethodsShown) } aria-hidden={ fmt.Sprint(!data.MethodsShown) }>{ i18n.T(ctx, "signin.sign_in") }</span>
@@ -131,7 +133,7 @@ templ LoginPage(data LoginPageData) {
 									data-fallback={ i18n.T(ctx, "signin.passkey.fallback") }
 									class="space-y-3 pt-3"
 								>
-									@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, FullWidth: true}) {
+									@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Class: "w-full"}) {
 										{ i18n.T(ctx, "signin.passkey.button") }
 									}
 									<p data-passkey-authentication-status role="status" aria-live="polite" class="text-center text-xs text-muted-foreground empty:hidden"></p>
@@ -147,7 +149,7 @@ templ LoginPage(data LoginPageData) {
 						</div>
 						<div class="space-y-3">
 							if data.ShowGoogle {
-								@button.Button(button.Props{Variant: button.VariantOutline, FullWidth: true, Href: "/auth/google"}) {
+								@button.Button(button.Props{Variant: button.VariantOutline, Class: "w-full", Href: "/auth/google"}) {
 									<span class="flex items-center justify-center gap-3">
 										<svg class="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
 											<path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"></path>
@@ -160,7 +162,7 @@ templ LoginPage(data LoginPageData) {
 								}
 							}
 							if data.ShowMicrosoft {
-								@button.Button(button.Props{Variant: button.VariantOutline, FullWidth: true, Href: "/auth/microsoft"}) {
+								@button.Button(button.Props{Variant: button.VariantOutline, Class: "w-full", Href: "/auth/microsoft"}) {
 									<span class="flex items-center justify-center gap-3">
 										<svg class="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
 											<path d="M2 2h9v9H2z" fill="#f25022"></path>
@@ -173,7 +175,7 @@ templ LoginPage(data LoginPageData) {
 								}
 							}
 							if data.OIDCName != "" {
-								@button.Button(button.Props{Variant: button.VariantOutline, FullWidth: true, Href: "/auth/oidc"}) {
+								@button.Button(button.Props{Variant: button.VariantOutline, Class: "w-full", Href: "/auth/oidc"}) {
 									<span class="flex items-center justify-center gap-3">
 										<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
 											<circle cx="12" cy="12" r="9"></circle>
@@ -228,6 +230,7 @@ templ LoginMFAContinuationPage(errorMessage string, factors LoginMFAFactors) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -268,13 +271,13 @@ templ LoginMFAContinuationPage(errorMessage string, factors LoginMFAFactors) {
 									class={ signInCodeFieldClass }
 								/>
 							</div>
-							@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+							@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 								{ i18n.T(ctx, "signin.mfa.verify") }
 							}
 						</form>
 					}
 					<div class="mt-4">
-						@button.Button(button.Props{Variant: button.VariantOutline, FullWidth: true, Href: "/login"}) {
+						@button.Button(button.Props{Variant: button.VariantOutline, Class: "w-full", Href: "/login"}) {
 							{ i18n.T(ctx, "signin.mfa.restart") }
 						}
 					</div>
@@ -298,6 +301,7 @@ templ RecoveryCodeLoginPage(errorMessage string) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -331,12 +335,12 @@ templ RecoveryCodeLoginPage(errorMessage string) {
 								class="flex h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-center font-mono text-sm uppercase tracking-wider outline-none transition-shadow focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 aria-[invalid=true]:border-destructive"
 							/>
 						</div>
-						@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+						@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 							{ i18n.T(ctx, "signin.recovery.continue") }
 						}
 					</form>
 					<div class="mt-4">
-						@button.Button(button.Props{Variant: button.VariantOutline, FullWidth: true, Href: "/login/mfa"}) {
+						@button.Button(button.Props{Variant: button.VariantOutline, Class: "w-full", Href: "/login/mfa"}) {
 							{ i18n.T(ctx, "signin.recovery.use_authenticator") }
 						}
 					</div>
@@ -357,6 +361,7 @@ templ RecoveryRepairMFAPage(data RecoveryRepairMFAData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -373,7 +378,7 @@ templ RecoveryRepairMFAPage(data RecoveryRepairMFAData) {
 					}
 					<div class="rounded-xl border border-border bg-card p-6">
 						<div class="flex justify-center rounded-lg bg-white p-4">
-							<img src={ data.QRCodeDataURL } alt={ i18n.T(ctx, "signin.repair.qr_alt") } class="h-56 w-56"/>
+							<img src={ imageSrc(data.QRCodeDataURL) } alt={ i18n.T(ctx, "signin.repair.qr_alt") } class="h-56 w-56"/>
 						</div>
 						<div class="mt-5">
 							<p class="text-sm font-medium">{ i18n.T(ctx, "security.totp.manual_key") }</p>
@@ -387,13 +392,13 @@ templ RecoveryRepairMFAPage(data RecoveryRepairMFAData) {
 							<label for="recovery-repair-code" class="text-sm font-medium">{ i18n.T(ctx, "signin.repair.code_label") }</label>
 							<input id="recovery-repair-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus class="flex h-12 w-full rounded-md border border-input bg-background px-3 py-2 text-center font-mono text-xl tracking-[0.35em] outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"/>
 						</div>
-						@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+						@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 							{ i18n.T(ctx, "signin.repair.verify") }
 						}
 					</form>
 					<form method="post" action="/login/recovery/mfa" class="mt-2">
 						<input type="hidden" name="action" value="restart"/>
-						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, FullWidth: true}) {
+						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Class: "w-full"}) {
 							{ i18n.T(ctx, "signin.totp.new_key") }
 						}
 					</form>
@@ -415,6 +420,7 @@ templ MFAEnrollmentPage(data MFAEnrollmentData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -431,7 +437,7 @@ templ MFAEnrollmentPage(data MFAEnrollmentData) {
 					}
 					<div class="rounded-xl border border-border bg-card p-6">
 						<div class="flex justify-center rounded-lg bg-white p-4">
-							<img src={ data.QRCodeDataURL } alt={ i18n.T(ctx, "signin.enroll.qr_alt") } class="h-56 w-56"/>
+							<img src={ imageSrc(data.QRCodeDataURL) } alt={ i18n.T(ctx, "signin.enroll.qr_alt") } class="h-56 w-56"/>
 						</div>
 						<div class="mt-5">
 							<p class="text-sm font-medium">{ i18n.T(ctx, "security.totp.manual_key") }</p>
@@ -445,13 +451,13 @@ templ MFAEnrollmentPage(data MFAEnrollmentData) {
 							<label for="mfa-enrollment-code" class="text-sm font-medium">{ i18n.T(ctx, "signin.enroll.code_label") }</label>
 							<input id="mfa-enrollment-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus class="flex h-12 w-full rounded-md border border-input bg-background px-3 py-2 text-center font-mono text-xl tracking-[0.35em] outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"/>
 						</div>
-						@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+						@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 							{ i18n.T(ctx, "signin.totp.verify") }
 						}
 					</form>
 					<form method="post" action="/login/mfa/enroll" class="mt-2">
 						<input type="hidden" name="action" value="restart"/>
-						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, FullWidth: true}) {
+						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Class: "w-full"}) {
 							{ i18n.T(ctx, "signin.totp.new_key") }
 						}
 					</form>
@@ -473,6 +479,7 @@ templ MFAEnrollmentCodesPage(data MFAEnrollmentCodesData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -511,20 +518,20 @@ templ MFAEnrollmentCodesPage(data MFAEnrollmentCodesData) {
 								<input type="checkbox" name="saved" value="yes" required class="mt-0.5 h-4 w-4 rounded border-input"/>
 								<span>{ i18n.T(ctx, "signin.codes.ack") }</span>
 							</label>
-							@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+							@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 								{ i18n.T(ctx, "signin.codes.finish") }
 							}
 						</form>
 						<form method="post" action="/login/mfa/enroll/codes" class="mt-2">
 							<input type="hidden" name="action" value="regenerate"/>
-							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, FullWidth: true}) {
+							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Class: "w-full"}) {
 								{ i18n.T(ctx, "signin.codes.replace") }
 							}
 						</form>
 					} else {
 						<form method="post" action="/login/mfa/enroll/codes" class="mt-4">
 							<input type="hidden" name="action" value="generate"/>
-							@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+							@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 								{ i18n.T(ctx, "signin.codes.generate") }
 							}
 						</form>
@@ -547,6 +554,7 @@ templ RecoveryRepairCodesPage(data RecoveryRepairCodesData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -585,20 +593,20 @@ templ RecoveryRepairCodesPage(data RecoveryRepairCodesData) {
 								<input type="checkbox" name="saved" value="yes" required class="mt-0.5 h-4 w-4 rounded border-input"/>
 								<span>{ i18n.T(ctx, "signin.repair_codes.ack") }</span>
 							</label>
-							@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+							@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 								{ i18n.T(ctx, "signin.repair_codes.finish") }
 							}
 						</form>
 						<form method="post" action="/login/recovery/codes" class="mt-2">
 							<input type="hidden" name="action" value="regenerate"/>
-							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, FullWidth: true}) {
+							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Class: "w-full"}) {
 								{ i18n.T(ctx, "signin.repair_codes.replace") }
 							}
 						</form>
 					} else {
 						<form method="post" action="/login/recovery/codes" class="mt-4">
 							<input type="hidden" name="action" value="generate"/>
-							@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+							@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 								{ i18n.T(ctx, "signin.repair_codes.generate") }
 							}
 						</form>

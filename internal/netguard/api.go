@@ -13,7 +13,8 @@ import (
 )
 
 // APITransport carries requests to the provider APIs Gofer itself names:
-// Gmail, Google and Microsoft Graph, and their sign-in endpoints. Their hosts
+// Gmail, Google and Microsoft Graph, and their sign-in endpoints, and
+// GitHub's release API for the update check. Their hosts
 // are fixed in the code rather than entered by people, so they get no private
 // network check, unlike servers people enter. Proxies from the environment
 // are ignored; a request goes through the proxy of the account it is for:

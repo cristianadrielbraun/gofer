@@ -163,7 +163,8 @@ func (h *Handler) handleUserSaveContact(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, i18n.T(r.Context(), "server.error.bad_request"), http.StatusBadRequest)
 		return
 	}
-	contact, err := contactFromForm(r, strings.Split(r.FormValue("save_targets"), ","))
+	// The places come one per field, or several in one separated by commas.
+	contact, err := contactFromForm(r, strings.Split(strings.Join(r.Form["save_targets"], ","), ","))
 	if err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusBadRequest)
 		return

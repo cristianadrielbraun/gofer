@@ -92,7 +92,9 @@ type Checker struct {
 // New returns a Checker that talks to GitHub.
 func New() *Checker {
 	return &Checker{
-		client: &http.Client{Timeout: 10 * time.Second, Transport: netguard.NewHTTPTransport(nil)},
+		// GitHub's API is named here, not by people, so it goes the way of
+		// the provider APIs Gofer names.
+		client: netguard.APIClient(10 * time.Second),
 		apiURL: "https://api.github.com",
 		now:    time.Now,
 	}

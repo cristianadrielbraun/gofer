@@ -99,13 +99,23 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		http.Redirect(w, r, "/settings/accounts?error=proxy_unavailable", http.StatusSeeOther)
 		return
 	}
+	deviceCode := provider == providers.ProviderOutlook && h.userCredentials.UsesMicrosoftDeviceCode()
+	sendOverSMTP := false
+	if deviceCode && form["account_id"] != "" {
+		// Only the mail access button asks for more than the grant allows.
+		if sendOverSMTP, err = h.userCredentials.MicrosoftReconnectAsksSMTP(r.Context(), owner, form["account_id"], r.FormValue("mail_access") == "1"); err != nil {
+			log.Printf("routed mailbox OAuth authorize: %v", err)
+			http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
+			return
+		}
+	}
 	state, err := h.userCredentials.CreateAccountOAuthFlow(r.Context(), owner, auth.GetSessionToken(r), provider, form)
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.could_not_start_account_authorization"), 503)
 		return
 	}
-	if provider == providers.ProviderOutlook && h.userCredentials.UsesMicrosoftDeviceCode() {
-		if _, err := h.userCredentials.StartMicrosoftDeviceSignIn(proxyCtx, state, owner, auth.GetSessionToken(r)); err != nil {
+	if deviceCode {
+		if _, err := h.userCredentials.StartMicrosoftDeviceSignIn(proxyCtx, state, owner, auth.GetSessionToken(r), sendOverSMTP); err != nil {
 			log.Printf("routed mailbox OAuth authorize: %v", err)
 			http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
 			return

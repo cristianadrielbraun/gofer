@@ -389,30 +389,34 @@ func (h *Handler) updateCalDAVMeeting(ctx context.Context, source storage.Calend
 		return fail(err)
 	}
 	key := existing.ETag + "\x00" + calendarDraftHash(draft)
-	if agent == "CLIENT" {
-		// The invitation covers the series and each of its changed dates, so it
-		// reaches guests of any date; guests no longer invited to any get the
-		// cancellation.
-		invited, err := calendarMeetingAllGuests(current, email)
-		if err != nil {
-			return fail(err)
+	// The invitation covers the series and each of its changed dates, so it
+	// reaches guests of any date; guests no longer invited to any get the
+	// cancellation. Gofer sends them, or the server does when it schedules.
+	checked := agent == "CLIENT" || calendarEmailsChecked(ctx)
+	invited, err := calendarMeetingAllGuests(current, email)
+	if err != nil && checked {
+		return fail(err)
+	}
+	wanted := map[string]bool{}
+	for _, guest := range invited {
+		wanted[guest.Email] = true
+	}
+	formerly, err := calendarMeetingAllGuests(old, email)
+	if err != nil && checked {
+		return fail(err)
+	}
+	var removed []calendar.GuestDraft
+	for _, guest := range formerly {
+		if !wanted[guest.Email] {
+			removed = append(removed, guest)
 		}
+	}
+	if err := calendarCheckEmailed(ctx, email, invited, removed); err != nil {
+		return fail(err)
+	}
+	if agent == "CLIENT" {
 		if err := h.queueCalendarNotification(ctx, source, existing.RemoteID, key, "REQUEST", current, current, invited, false); err != nil {
 			return fail(err)
-		}
-		wanted := map[string]bool{}
-		for _, guest := range invited {
-			wanted[guest.Email] = true
-		}
-		formerly, err := calendarMeetingAllGuests(old, email)
-		if err != nil {
-			return fail(err)
-		}
-		var removed []calendar.GuestDraft
-		for _, guest := range formerly {
-			if !wanted[guest.Email] {
-				removed = append(removed, guest)
-			}
 		}
 		oldMaster.Props.SetText("SEQUENCE", sequence)
 		if err := h.queueCalendarNotification(ctx, source, existing.RemoteID, key, "CANCEL", calendarMeetingCancelSource(old, oldMaster), current, removed, false); err != nil {
@@ -470,11 +474,16 @@ func (h *Handler) deleteCalDAVMeeting(ctx context.Context, source storage.Calend
 		return calendarDeletePreflightError{err}
 	}
 	master.Props.SetText("SEQUENCE", sequence)
+	// Everyone invited to any date is told, by Gofer or by a server that
+	// schedules.
+	guests, err := calendarMeetingAllGuests(cal, email)
+	if err != nil && (agent == "CLIENT" || calendarEmailsChecked(ctx)) {
+		return calendarDeletePreflightError{err}
+	}
+	if err := calendarCheckEmailed(ctx, email, guests); err != nil {
+		return calendarDeletePreflightError{err}
+	}
 	if agent == "CLIENT" {
-		guests, err := calendarMeetingAllGuests(cal, email)
-		if err != nil {
-			return calendarDeletePreflightError{err}
-		}
 		if err := h.queueCalendarNotification(ctx, source, existing.RemoteID, existing.ETag, "CANCEL", calendarMeetingCancelSource(cal, master), nil, guests, true); err != nil {
 			return calendarDeletePreflightError{err}
 		}

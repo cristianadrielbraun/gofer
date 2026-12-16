@@ -10,6 +10,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/utils"
 )
 
 // AdminJobsPath is the console's Jobs page. AdminJobsListPath is its list
@@ -53,7 +54,6 @@ func (d AdminJobsData) finished() []models.AdminJob {
 }
 
 templ AdminJobsPage(data AdminJobsData) {
-	@progress.Script()
 	<div class="flex-1 flex flex-col min-w-0 overflow-hidden">
 		<div class="flex-1 overflow-y-auto">
 			<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
@@ -135,13 +135,11 @@ templ adminJobRow(job models.AdminJob, stopToken string) {
 // first, saying what stopping leaves.
 templ adminJobStop(job models.AdminJob, token string) {
 	{{ dialogID := "admin-job-stop-" + job.ID }}
-	@dialog.Trigger(dialog.TriggerProps{For: dialogID}) {
-		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{"data-admin-job-stop": job.ID}}) {
-			{ i18n.T(ctx, "admin.jobs.stop") }
-		}
+	@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: utils.MergeAttributes(dialog.TriggerFor(dialogID), templ.Attributes{"data-admin-job-stop": job.ID})}) {
+		{ i18n.T(ctx, "admin.jobs.stop") }
 	}
 	@dialog.Dialog(dialog.Props{ID: dialogID}) {
-		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-md"}) {
+		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-md", Attributes: templ.Attributes{"data-admin-job-stop-dialog": ""}}) {
 			@dialog.Header() {
 				@dialog.Title() {
 					{ i18n.T(ctx, "admin.jobs.stop_title") }
@@ -154,10 +152,8 @@ templ adminJobStop(job models.AdminJob, token string) {
 			<form method="post" action={ templ.SafeURL(AdminJobStopPath(job.ID)) }>
 				<input type="hidden" name="_csrf" value={ token }/>
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: dialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(dialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
 						{ i18n.T(ctx, "admin.jobs.stop") }

@@ -35,9 +35,9 @@ func TestCalendarResponseControls(t *testing.T) {
 			if (scope != "event") != strings.Contains(html, "Entire series") {
 				t.Fatal("wrong response scope choices")
 			}
-			for _, required := range []string{`data-tui-popover-trigger`, `data-tui-popover-content`, `role="menu"`, `aria-label="Respond to invitation"`, `data-calendar-response-trigger`, `aria-haspopup="menu"`} {
+			for _, required := range []string{`data-templ-controls=`, `data-slot="dropdown-menu-content"`, `role="menu"`, `aria-label="Respond to invitation"`, `data-calendar-response-trigger`, `aria-haspopup="menu"`} {
 				if !strings.Contains(html, required) {
-					t.Errorf("missing templUI response menu markup %q", required)
+					t.Errorf("missing response menu markup %q", required)
 				}
 			}
 			trigger := regexp.MustCompile(`<button[^>]*data-calendar-response-trigger[^>]*>`).FindString(html)
@@ -53,8 +53,8 @@ func TestCalendarResponseControls(t *testing.T) {
 				if !strings.Contains(item, `name="response"`) || !strings.Contains(item, `value="`+status+`"`) {
 					t.Errorf("response action lost its submit value %q", status)
 				}
-				if !strings.Contains(item, `type="submit"`) || !strings.Contains(item, `data-tui-dropdown-item`) || regexp.MustCompile(`\sdisabled(?:\s|=|>)`).MatchString(item) == ready {
-					t.Error("response choices must remain templUI submit actions with readiness protection")
+				if !strings.Contains(item, `type="submit"`) || !strings.Contains(item, `data-slot="dropdown-menu-item"`) || regexp.MustCompile(`\sdisabled(?:\s|=|>)`).MatchString(item) == ready {
+					t.Error("response choices must remain menu items that submit, with readiness protection")
 				}
 			}
 		}

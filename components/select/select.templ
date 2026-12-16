@@ -1,0 +1,508 @@
+package selectcomp
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/utils"
+)
+
+// Gofer: the classes of templUI's selectbox, which Gofer's styles were built
+// around, instead of base-vega's. select-trigger, select-value,
+// select-content, select-item and select-check are the hooks the theme files
+// style.
+const (
+	triggerClasses = "select-trigger inline-flex w-full h-9 items-center justify-between gap-2 shrink-0 whitespace-nowrap rounded-md border border-input bg-input/30 px-3 py-1 text-base md:text-sm font-medium shadow-xs outline-none cursor-pointer transition-[color,box-shadow] hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50 selection:bg-primary selection:text-primary-foreground focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 aria-invalid:border-destructive dark:aria-invalid:ring-destructive/40 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+	valueClasses   = "select-value block truncate data-placeholder:text-muted-foreground"
+	// The positioner shows in the top layer where it stands
+	// (popover="manual"), so the browser's popover look is reset.
+	positionerClasses = "isolate z-50 m-0 inset-auto overflow-visible border-0 bg-transparent p-0 text-inherit outline-none"
+	// The list is as wide as its field: up to 24rem, or more for a wider
+	// field, as the minimum width wins over the maximum.
+	contentClasses = "select-content p-1 z-50 overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md text-sm w-(--anchor-width) min-w-(--anchor-width) max-w-[min(24rem,calc(100vw-2rem))] outline-none transition-opacity duration-150 ease-out motion-reduce:transition-none data-closed:opacity-0 data-open:opacity-100"
+	listClasses       = "max-h-[300px] overflow-y-auto"
+	itemClasses       = "select-item group relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 px-2 text-sm font-light outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground data-[selected]:bg-accent data-[selected]:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
+)
+
+type Size string
+
+const (
+	SizeDefault Size = "default"
+	SizeSm      Size = "sm"
+)
+
+type Align string
+
+const (
+	AlignStart  Align = "start"
+	AlignCenter Align = "center"
+	AlignEnd    Align = "end"
+)
+
+type ctxKey string
+
+const stateKey ctxKey = "selectState"
+
+type ctxState struct {
+	id              string
+	name            string
+	value           string
+	valueControlled bool
+	open            *bool
+	defaultOpen     bool
+	disabled        bool
+	readOnly        bool
+	required        bool
+	form            string
+	items           []ItemData
+}
+
+func state(ctx context.Context) ctxState {
+	if s, ok := ctx.Value(stateKey).(ctxState); ok {
+		return s
+	}
+	return ctxState{}
+}
+
+// ItemData is one entry of Base UI's items prop: the label Value shows for
+// the value. Label is a string or a templ.Component, Base UI's ReactNode.
+// The value "" is Base UI's null, the placeholder item.
+type ItemData struct {
+	Value string
+	Label any
+}
+
+type Props struct {
+	ID string
+	// Gofer: Class and Attributes go on the select-container wrapper
+	// templUI's selectbox had, which layouts and scripts look for.
+	Class      string
+	Attributes templ.Attributes
+	// Gofer: InputAttributes go on the hidden input, the element with the
+	// name, value and change event that scripts hook into.
+	InputAttributes templ.Attributes
+	// Name makes the select submit its value in forms (hidden input).
+	Name string
+	// Items is Base UI's items: the labels Value renders for the values.
+	Items []ItemData
+	// Value is the controlled selected value. Use DefaultValue when the
+	// browser should own selection after the initial render.
+	Value        *string
+	DefaultValue string
+	Open         *bool
+	DefaultOpen  bool
+	Disabled     bool
+	ReadOnly     bool
+	Required     bool
+	Form         string
+}
+
+// label is the items entry of the value, if any.
+func (s ctxState) label() (any, bool) {
+	for _, item := range s.items {
+		if item.Value == s.value {
+			return item.Label, true
+		}
+	}
+	return nil, false
+}
+
+func initialValue(p Props) string {
+	if p.Value != nil {
+		return *p.Value
+	}
+	return p.DefaultValue
+}
+
+type TriggerProps struct {
+	// ID for the trigger button (e.g. to point a label at it).
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+	// Size of the trigger. Options: 'default' (h-8), 'sm' (h-7).
+	Size Size
+	// Gofer: DescribedBy is the id of a note about the field, such as an
+	// admin's lock.
+	DescribedBy string
+	// Gofer: HasError marks the field invalid.
+	HasError bool
+}
+
+type ValueProps struct {
+	Class      string
+	Attributes templ.Attributes
+	// Placeholder is shown until an item is selected.
+	Placeholder string
+}
+
+type ContentProps struct {
+	Class      string
+	Attributes templ.Attributes
+	// AlignItemWithTrigger is Base UI's alignItemWithTrigger: the popup
+	// overlays the selected item on the trigger. Gofer: nil means false, the
+	// popup opens below the trigger like templUI's selectbox; true overlays.
+	AlignItemWithTrigger *bool
+	// Align along the trigger edge in popper mode. Gofer: defaults to start,
+	// as templUI's selectbox opened.
+	Align Align
+	// Gofer: ListClass goes on the list, which scrolls past 300px.
+	ListClass string
+	// Gofer: FitItems makes the popup as wide as its items, at least as
+	// wide as the trigger (templUI's FitItems).
+	FitItems bool
+}
+
+type GroupProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+}
+
+type LabelProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+}
+
+type ItemProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+	Value      string
+	Disabled   bool
+	// Label overrides the text shown on the trigger when this item is
+	// selected (Base UI Select.Item label).
+	Label string
+}
+
+type SeparatorProps struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+}
+
+// Select is SelectRoot: it carries the id, name and value that link Trigger
+// and Content (via ctx), and renders the hidden input after its children.
+templ Select(props ...Props) {
+	{{ var p Props }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	if p.ID == "" {
+		{{ p.ID = utils.RandomID() }}
+	}
+	{{ s := ctxState{id: p.ID, name: p.Name, value: initialValue(p), valueControlled: p.Value != nil, open: p.Open, defaultOpen: p.DefaultOpen, disabled: p.Disabled, readOnly: p.ReadOnly, required: p.Required, form: p.Form, items: p.Items} }}
+	{{ ctx = context.WithValue(ctx, stateKey, s) }}
+	<div data-slot="select" class={ utils.CN("select-container w-full relative", p.Class) } { p.Attributes... }>
+	{ children... }
+	// The input that carries the value for forms and autofill, visually
+	// hidden, focus moves on to the trigger.
+	<input
+		if s.name == "" {
+			id={ s.id + "-hidden-input" }
+		} else {
+			name={ s.name }
+		}
+		if s.form != "" {
+			form={ s.form }
+		}
+		value={ s.value }
+		disabled?={ s.disabled }
+		required?={ s.required }
+		readonly?={ s.readOnly }
+		if s.name != "" {
+			style="clip-path:inset(50%);overflow:hidden;white-space:nowrap;border:0;padding:0;width:1px;height:1px;margin:-1px;position:absolute"
+		} else {
+			style="clip-path:inset(50%);overflow:hidden;white-space:nowrap;border:0;padding:0;width:1px;height:1px;margin:-1px;position:fixed;top:0;left:0"
+		}
+		tabindex="-1"
+		aria-hidden="true"
+		{ p.InputAttributes... }
+	/>
+	</div>
+}
+
+templ Trigger(props ...TriggerProps) {
+	{{ var p TriggerProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	if p.Size == "" {
+		{{ p.Size = SizeDefault }}
+	}
+	{{ s := state(ctx) }}
+	if p.ID == "" {
+		{{ p.ID = s.id + "-trigger" }}
+	}
+	// useButton: a disabled trigger leaves the tab order.
+	<button
+		type="button"
+		id={ p.ID }
+		if _, ok := p.Attributes["tabindex"]; !ok {
+			tabindex={ utils.IfElse(s.disabled, "-1", "0") }
+		}
+		data-slot="select-trigger"
+		data-size={ string(p.Size) }
+		role="combobox"
+		data-templ-controls={ s.id }
+		aria-haspopup="listbox"
+		aria-expanded="false"
+		aria-readonly?={ s.readOnly }
+		aria-required?={ s.required }
+		if p.DescribedBy != "" {
+			aria-describedby={ p.DescribedBy }
+		}
+		if p.HasError {
+			aria-invalid="true"
+		}
+		if s.valueControlled {
+			data-templ-value={ s.value }
+		}
+		if s.value == "" {
+			data-placeholder
+		}
+		disabled?={ s.disabled }
+		data-disabled?={ s.disabled }
+		class={
+			utils.CN(
+				// Gofer: templUI's selectbox trigger (see triggerClasses).
+				triggerClasses,
+				utils.If(p.Size == SizeSm, "h-8"),
+				p.Class,
+			),
+		}
+		{ p.Attributes... }
+	>
+		{ children... }
+		// SelectIcon.
+		@icon.ChevronDown(icon.Props{Class: "ml-1 text-muted-foreground size-4 pointer-events-none", Attributes: templ.Attributes{"aria-hidden": "true"}})
+	</button>
+}
+
+templ value(given bool, props ...ValueProps) {
+	{{ var p ValueProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	{{ s := state(ctx) }}
+	{{ label, hasLabel := s.label() }}
+	// SelectValue: the selected value's label, else the placeholder; while no
+	// value is selected (the null item counts as none) it is a placeholder.
+	<span
+		data-slot="select-value"
+		data-placeholder?={ s.value == "" }
+		if p.Placeholder != "" {
+			data-templ-placeholder={ p.Placeholder }
+		}
+		class={ utils.CN(valueClasses, p.Class) }
+		{ p.Attributes... }
+	>
+		// Gofer: the label a page renders for the value, as with templUI's
+		// selectbox; the script shows the chosen item's text after that.
+		if given {
+			{ children... }
+		} else if hasLabel {
+			@itemLabel(label)
+		} else if s.value == "" {
+			{ p.Placeholder }
+		} else {
+			{ s.value }
+		}
+		// The labels of the items, for the value a later selection picks.
+		if len(s.items) > 0 {
+			<template data-templ-items>
+				for _, item := range s.items {
+					<span data-templ-value={ item.Value }>
+						@itemLabel(item.Label)
+					</span>
+				}
+			</template>
+		}
+	</span>
+}
+
+// itemLabel renders an items label: a templ.Component, or text.
+templ itemLabel(label any) {
+	if c, ok := label.(templ.Component); ok {
+		@c
+	} else if label != nil {
+		{ fmt.Sprint(label) }
+	}
+}
+
+templ Content(props ...ContentProps) {
+	{{ var p ContentProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	if p.Align == "" {
+		{{ p.Align = AlignStart }}
+	}
+	{{ s := state(ctx) }}
+	{{ alignItem := p.AlignItemWithTrigger != nil && *p.AlignItemWithTrigger }}
+	// Hidden until it opens, so the SSRd content never participates in
+	// layout or sibling CSS. Gofer: it opens where it stands, its positioner
+	// in the top layer, as templUI's selectbox did: moved to <body>, the
+	// select would leave its form and the section's CSS, and one in a modal
+	// dialog would be inert.
+	<div data-templ-portal hidden>
+		<div data-base-ui-portal hidden>
+		<div
+			if !alignItem {
+				data-templ-align-item-with-trigger="false"
+			}
+			data-templ-align={ string(p.Align) }
+			if s.open != nil {
+				data-templ-open={ strconv.FormatBool(*s.open) }
+			}
+			data-templ-default-open?={ s.open == nil && s.defaultOpen }
+			data-closed
+			hidden
+			popover="manual"
+			role="presentation"
+			class={ positionerClasses }
+			{ utils.DirectionAttributes(ctx)... }
+		>
+			<div
+				id={ s.id }
+				data-slot="select-content"
+				tabindex="-1"
+				data-base-ui-focusable
+				if !alignItem {
+					data-align-trigger="false"
+				} else {
+					data-align-trigger="true"
+				}
+				data-closed
+				role="presentation"
+				class={
+					utils.CN(
+						// Gofer: templUI's selectbox content (see contentClasses).
+						contentClasses,
+						utils.If(p.FitItems, "w-max min-w-(--anchor-width)"),
+						p.Class,
+					),
+				}
+				{ p.Attributes... }
+			>
+				// SelectScrollUpArrow, mounted while the list can scroll up.
+				<div data-slot="select-scroll-up-button" data-direction="up" aria-hidden="true" hidden style="position:absolute" class="bg-popover z-10 flex cursor-default items-center justify-center py-1 [&_svg:not([class*='size-'])]:size-4 top-0 w-full">
+					@icon.ChevronUp()
+				</div>
+				// SelectList. Gofer: the list scrolls, as templUI's did.
+				<div id={ s.id + "-list" } role="listbox" class={ utils.CN(listClasses, p.ListClass) }>
+					{ children... }
+				</div>
+				<div data-slot="select-scroll-down-button" data-direction="down" aria-hidden="true" hidden style="position:absolute" class="bg-popover z-10 flex cursor-default items-center justify-center py-1 [&_svg:not([class*='size-'])]:size-4 bottom-0 w-full">
+					@icon.ChevronDown()
+				</div>
+			</div>
+		</div>
+		</div>
+	</div>
+}
+
+templ Group(props ...GroupProps) {
+	{{ var p GroupProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<div
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		role="group"
+		data-slot="select-group"
+		class={ utils.CN("scroll-my-1 p-1", p.Class) }
+		{ p.Attributes... }
+	>
+		{ children... }
+	</div>
+}
+
+templ Label(props ...LabelProps) {
+	{{ var p LabelProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<div
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		data-slot="select-label"
+		// Gofer: templUI's group label.
+		class={ utils.CN("px-2 py-1.5 text-sm font-medium", p.Class) }
+		{ p.Attributes... }
+	>
+		{ children... }
+	</div>
+}
+
+templ Item(props ...ItemProps) {
+	{{ var p ItemProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	{{ s := state(ctx) }}
+	{{ selected := s.value == p.Value }}
+	<div
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		role="option"
+		tabindex="-1"
+		data-slot="select-item"
+		data-templ-value={ p.Value }
+		if p.Label != "" {
+			data-templ-label={ p.Label }
+		}
+		if selected {
+			data-selected
+			aria-selected="true"
+		} else {
+			aria-selected="false"
+		}
+		if p.Disabled {
+			data-disabled
+			aria-disabled="true"
+		}
+		class={
+			utils.CN(
+				// Gofer: templUI's selectbox item (see itemClasses).
+				itemClasses,
+				p.Class,
+			),
+		}
+		{ p.Attributes... }
+	>
+		// SelectItemText. Gofer: templUI's item text, cut short.
+		<span class="truncate select-item-text">
+			{ children... }
+		</span>
+		// SelectItemIndicator: mounted while the item is selected, the script
+		// toggles [hidden] for the unmount.
+		<span class="select-check pointer-events-none absolute right-2 flex h-3.5 w-3.5 items-center justify-center" aria-hidden="true" data-selected hidden?={ !selected }>
+			@icon.Check(icon.Props{Class: "size-4 pointer-events-none"})
+		</span>
+	</div>
+}
+
+templ Separator(props ...SeparatorProps) {
+	{{ var p SeparatorProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	<div
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		role="separator"
+		aria-orientation="horizontal"
+		data-orientation="horizontal"
+		data-slot="select-separator"
+		class={ utils.CN("bg-border -mx-1 my-1 h-px pointer-events-none", p.Class) }
+		{ p.Attributes... }
+	></div>
+}

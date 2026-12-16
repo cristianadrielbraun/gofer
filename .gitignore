@@ -14,3 +14,5 @@ data/
 
 assets/css/output.css
 assets/min/
+# Built by `go tool shadcn-templ bundle`; components/scripts_bundle.go names it.
+assets/js/shadcn-templ-*.js

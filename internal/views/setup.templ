@@ -1,6 +1,7 @@
 package views
 
 import (
+	"github.com/cristianadrielbraun/gofer/components"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"fmt"
 
@@ -98,6 +99,7 @@ templ SetupTokenPage(data SetupTokenData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -132,7 +134,7 @@ templ SetupTokenPage(data SetupTokenData) {
 								class={ signInFieldClass }
 							/>
 						</div>
-						@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+						@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 							{ i18n.T(ctx, "setup.token.continue") }
 						}
 					</form>
@@ -225,7 +227,7 @@ templ SetupOwnerPage(data SetupOwnerData) {
 								<p id="setup-owner-username-error" role="alert" class="text-sm text-destructive">{ data.Form.Errors["username"] }</p>
 							}
 						</div>
-						@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+						@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 							{ i18n.T(ctx, "admin.owner.submit") }
 						}
 					</form>
@@ -246,6 +248,7 @@ templ SetupPasswordPage(data SetupPasswordData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -282,7 +285,7 @@ templ SetupPasswordPage(data SetupPasswordData) {
 								<p id="owner-password-confirmation-error" role="alert" class="text-sm text-destructive">{ data.Errors["confirmation"] }</p>
 							}
 						</div>
-						@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+						@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 							if data.PasswordReady {
 								{ i18n.T(ctx, "setup.password.replace") }
 							} else {
@@ -295,7 +298,7 @@ templ SetupPasswordPage(data SetupPasswordData) {
 					if data.PasswordReady {
 						<form method="post" action="/setup/mfa" class="mt-4">
 							<input type="hidden" name="action" value="start"/>
-							@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+							@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 								{ i18n.T(ctx, "setup.password.continue") }
 							}
 						</form>
@@ -318,6 +321,7 @@ templ SetupMFAPage(data SetupMFAData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -347,7 +351,7 @@ templ SetupMFAPage(data SetupMFAData) {
 						<div class="rounded-xl border border-border bg-card p-6">
 							<div class="grid gap-6 sm:grid-cols-[auto_1fr] sm:items-center">
 								<div class="rounded-lg bg-white p-3">
-									<img src={ data.QRCodeDataURL } alt={ i18n.T(ctx, "setup.mfa.qr_alt") } width="192" height="192" class="h-48 w-48"/>
+									<img src={ imageSrc(data.QRCodeDataURL) } alt={ i18n.T(ctx, "setup.mfa.qr_alt") } width="192" height="192" class="h-48 w-48"/>
 								</div>
 								<div class="space-y-3">
 									<div>
@@ -374,7 +378,7 @@ templ SetupMFAPage(data SetupMFAData) {
 										<p id="setup-mfa-code-error" role="alert" class="text-sm text-destructive">{ data.Errors["code"] }</p>
 									}
 								</div>
-								@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+								@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 									{ i18n.T(ctx, "signin.totp.verify") }
 								}
 							</form>
@@ -403,6 +407,7 @@ templ SetupRecoveryPage(data SetupRecoveryData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -454,7 +459,7 @@ templ SetupRecoveryPage(data SetupRecoveryData) {
 							<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "setup.recovery.create_note") }</p>
 							<form method="post" action="/setup/recovery" class="mt-5">
 								<input type="hidden" name="action" value="generate"/>
-								@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+								@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 									{ i18n.T(ctx, "signin.codes.generate") }
 								}
 							</form>
@@ -479,6 +484,7 @@ templ SetupReviewPage(data SetupReviewData) {
 			@AppIcon()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk">
 			@PublicPageCorners()
@@ -595,7 +601,7 @@ templ setupRecoveryAcknowledgement(data SetupRecoveryData) {
 		if data.Errors["saved"] != "" {
 			<p id="setup-recovery-saved-error" role="alert" class="text-sm text-destructive">{ data.Errors["saved"] }</p>
 		}
-		@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
+		@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) {
 			{ i18n.T(ctx, "setup.recovery.ack_button") }
 		}
 	</form>

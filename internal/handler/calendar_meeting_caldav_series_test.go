@@ -103,7 +103,7 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.accountStore.SaveCalDAVConfig(t.Context(), "one", "one-account", source.RemoteID, "user", "pass", false); err != nil {
+	if err := h.accountStore.SaveCalDAVConfig(davTestContext(t), "one", "one-account", source.RemoteID, "user", "pass", false); err != nil {
 		t.Fatal(err)
 	}
 	credentials := calendarCredentials{username: "user", password: "pass", baseURL: source.RemoteID}
@@ -132,12 +132,12 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 				continue
 			}
 			seen[id] = true
-			send, _ := h.db.GetOutgoingSend(t.Context(), id)
+			send, _ := h.db.GetOutgoingSend(davTestContext(t), id)
 			var snapshot outgoingMessageSnapshot
 			if err := json.Unmarshal(send.MessageJSON, &snapshot); err != nil {
 				t.Fatal(err)
 			}
-			unlock, err := h.beforeCalendarNotificationSend(t.Context(), send, snapshot.outgoingMessage())
+			unlock, err := h.beforeCalendarNotificationSend(davTestContext(t), send, snapshot.outgoingMessage())
 			unlock()
 			if err != nil {
 				t.Fatalf("%s to %v not allowed: %v", snapshot.CalendarNotification.Method, send.EnvelopeRecipients, err)
@@ -167,11 +167,32 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 		return ordered
 	}
 
+	// An MCP call names everyone a change emails. Naming anyone else, or
+	// leaving one out, is refused before anything is written or queued.
+	own := map[string]bool{"one@example.com": true}
+	declared := func(recipients ...string) context.Context {
+		return withMCPRecipients(davTestContext(t), recipients, own)
+	}
+	refused := func(step string, change func(context.Context) error, emailed ...string) {
+		t.Helper()
+		for _, recipients := range [][]string{{"guest@example.com", "eve@example.org"}, nil} {
+			before := writes
+			err := change(declared(recipients...))
+			if !errors.Is(err, errCalendarUpdateUnsupported) || writes != before || deleted {
+				t.Fatalf("%s with recipients %v: %v, %d writes", step, recipients, err, writes-before)
+			}
+			if want := "recipients must be exactly the addresses this change emails: " + strings.Join(emailed, ", "); !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: the refusal %q, want %q", step, err, want)
+			}
+		}
+		expect(step+" refused", newSends())
+	}
+
 	// A new weekly meeting: one invitation for the whole series.
 	draft := calendarProviderDraft(t, false)
 	draft.Recurrence = &calendar.RecurrenceDraft{Frequency: "weekly", Interval: 1, Count: 4}
 	draft.GuestsSet, draft.Guests = true, []calendar.GuestDraft{{Email: "guest@example.com"}}
-	created, err := h.createCalDAVMeeting(t.Context(), source, credentials, draft)
+	created, err := h.createCalDAVMeeting(davTestContext(t), source, credentials, draft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +215,12 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 	// The whole series, with a second guest.
 	draft.Summary = "Weekly planning"
 	draft.Guests = append(draft.Guests, calendar.GuestDraft{Email: "new@example.com"})
-	if _, err := h.updateCalDAVMeeting(t.Context(), source, credentials, series(), draft); err != nil {
+	editSeries := func(ctx context.Context) error {
+		_, err := h.updateCalDAVMeeting(ctx, source, credentials, series(), draft)
+		return err
+	}
+	refused("series edit", editSeries, "guest@example.com", "new@example.com")
+	if err := editSeries(declared("Guest <GUEST@example.com>", "new@example.com", "one@example.com")); err != nil {
 		t.Fatal(err)
 	}
 	expect("series edit", newSends(), "guest@example.com,new@example.com")
@@ -215,7 +241,12 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 	movedEnd := moved.Add(time.Hour)
 	one.StartAt, one.EndAt = &moved, &movedEnd
 	one.Guests = []calendar.GuestDraft{{Email: "guest@example.com"}, {Email: "third@example.com"}}
-	saved, err := h.updateCalDAVMeetingOccurrence(t.Context(), source, credentials, date(9), &one)
+	// The guest removed from the date is emailed its cancellation.
+	refused("date edit", func(ctx context.Context) error {
+		_, err := h.updateCalDAVMeetingOccurrence(ctx, source, credentials, date(9), &one)
+		return err
+	}, "guest@example.com", "third@example.com", "new@example.com")
+	saved, err := h.updateCalDAVMeetingOccurrence(declared("guest@example.com", "third@example.com", "new@example.com"), source, credentials, date(9), &one)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +271,8 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 	draft.Summary = "Team planning"
-	if _, err := h.updateCalDAVMeeting(t.Context(), source, credentials, series(), draft); err != nil {
+	refused("series edit with a changed date", editSeries, "guest@example.com", "new@example.com", "third@example.com")
+	if err := editSeries(declared("guest@example.com", "new@example.com", "third@example.com")); err != nil {
 		t.Fatal(err)
 	}
 	expect("series edit with a changed date", newSends(), "guest@example.com,new@example.com,third@example.com")
@@ -255,7 +287,12 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 	}
 
 	// The third date is removed: its guests get a cancellation for it.
-	if _, err := h.updateCalDAVMeetingOccurrence(t.Context(), source, credentials, date(16), nil); err != nil {
+	removeDate := func(ctx context.Context) error {
+		_, err := h.updateCalDAVMeetingOccurrence(ctx, source, credentials, date(16), nil)
+		return err
+	}
+	refused("date delete", removeDate, "guest@example.com", "new@example.com")
+	if err := removeDate(declared("guest@example.com", "new@example.com")); err != nil {
 		t.Fatal(err)
 	}
 	cancel := expect("date delete", newSends(), "guest@example.com,new@example.com")
@@ -269,12 +306,13 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 	laterEnd := draft.EndAt.Add(30 * time.Minute)
 	draft.StartAt, draft.EndAt = &later, &laterEnd
 	before := writes
-	if _, err := h.updateCalDAVMeeting(t.Context(), source, credentials, series(), draft); !errors.Is(err, errCalendarSeriesDatesReset) || writes != before {
+	if _, err := h.updateCalDAVMeeting(davTestContext(t), source, credentials, series(), draft); !errors.Is(err, errCalendarSeriesDatesReset) || writes != before {
 		t.Fatalf("time change without confirmation: %v, %d writes", err, writes-before)
 	}
 	expect("unconfirmed reset", newSends())
 	draft.ResetSeriesDates = true
-	if _, err := h.updateCalDAVMeeting(t.Context(), source, credentials, series(), draft); err != nil {
+	refused("confirmed reset", editSeries, "guest@example.com", "new@example.com", "third@example.com")
+	if err := editSeries(declared("guest@example.com", "new@example.com", "third@example.com")); err != nil {
 		t.Fatal(err)
 	}
 	reset := expect("confirmed reset", newSends(), "guest@example.com,new@example.com", "third@example.com")
@@ -283,7 +321,11 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 	}
 
 	// Deleting the series reaches everyone invited to any date.
-	if err := h.deleteCalDAVMeeting(t.Context(), source, credentials, series()); err != nil {
+	deleteSeries := func(ctx context.Context) error {
+		return h.deleteCalDAVMeeting(ctx, source, credentials, series())
+	}
+	refused("series delete", deleteSeries, "guest@example.com", "new@example.com")
+	if err := deleteSeries(declared("guest@example.com", "new@example.com")); err != nil {
 		t.Fatal(err)
 	}
 	deleted = true
@@ -342,7 +384,7 @@ func TestCalendarCalDAVSeriesReplies(t *testing.T) {
 	}
 	apply := func(existing storage.CalendarEvent, r message.CalendarIncomingReply) (storage.CalendarEvent, error) {
 		var published storage.CalendarEvent
-		err := applyCalendarIncomingCalDAV(t.Context(), source, existing, r, credentials, func(context.Context) (bool, error) { return true, nil }, func(_ context.Context, row storage.CalendarEvent) error {
+		err := applyCalendarIncomingCalDAV(davTestContext(t), source, existing, r, credentials, func(context.Context) (bool, error) { return true, nil }, func(_ context.Context, row storage.CalendarEvent) error {
 			published = row
 			return nil
 		})

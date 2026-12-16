@@ -9,8 +9,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
-	"github.com/cristianadrielbraun/gofer/components/radio"
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/textarea"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
@@ -441,12 +441,12 @@ templ adminPolicySettingRow(setting AdminPolicySetting) {
 // rest of what to know about it.
 templ adminPolicyDetail(detail string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			<button type="button" class="ml-0.5 inline-flex size-4 translate-y-0.5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={ detail } data-admin-policy-detail>
 				@icon.Info(icon.Props{Class: "size-3.5"})
 			</button>
-		}
-		@tooltip.Content(tooltip.ContentProps{Class: "max-w-xs text-left leading-relaxed", Position: tooltip.PositionTop, ShowArrow: true}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Class: "max-w-xs text-left leading-relaxed", Side: tooltip.SideTop, ShowArrow: true}) {
 			{ detail }
 		}
 	}
@@ -456,10 +456,10 @@ templ adminPolicyDetail(detail string) {
 // tooltip that says what it does.
 templ adminPolicyIconAction(tip, label string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			{ children... }
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "pointer-events-none px-3 py-1.5 text-xs"}) {
 			{ tip }
 		}
 	}
@@ -559,10 +559,10 @@ templ adminPolicySwitch(setting AdminPolicySetting) {
 		<div class="flex items-center gap-3 sm:justify-end">
 			<span class="text-sm font-medium text-foreground" data-admin-policy-value>{ setting.Value }</span>
 			@switchcomp.Switch(switchcomp.Props{
-				ID:      "admin-policy-" + adminPolicyFieldID(setting.Key),
-				Checked: setting.Control.On,
+				ID:             "admin-policy-" + adminPolicyFieldID(setting.Key),
+				DefaultChecked: setting.Control.On,
 				Attributes: templ.Attributes{
-					"aria-labelledby":         "admin-policy-label-" + adminPolicyFieldID(setting.Key),
+					"aria-labelledby":          "admin-policy-label-" + adminPolicyFieldID(setting.Key),
 					"data-admin-policy-switch": "",
 				},
 			})
@@ -602,15 +602,13 @@ templ adminPolicySelect(setting AdminPolicySetting) {
 		// maximum that leaves room for the description. On phones it takes
 		// the row's width.
 		<div class="w-full sm:w-auto sm:min-w-40 sm:max-w-80">
-			@selectbox.SelectBox(selectbox.Props{Class: "settings-select"}) {
-				@selectbox.Trigger(selectbox.TriggerProps{
-					Name: "value", Class: "bg-background", DisableClear: true, Required: true,
-					Attributes: templ.Attributes{"value": setting.Control.Current, "data-admin-policy-select": ""},
-				}) {
+			// "Not set" is a choice with no value, shown like the others.
+			@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "value", DefaultValue: setting.Control.Current, InputAttributes: templ.Attributes{"data-admin-policy-select": ""}}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background"}) {
 					// Every choice's name sits unseen in the same cell as the
 					// value shown, so the cell takes the longest one's width.
 					<span class="grid min-w-0 flex-1 grid-cols-[minmax(0,max-content)] overflow-hidden text-left">
-						@selectbox.Value(selectbox.ValueProps{Class: "col-start-1 row-start-1", Attributes: templ.Attributes{"data-admin-policy-value": ""}}) {
+						@selectcomp.Value(selectcomp.ValueProps{Class: "col-start-1 row-start-1 data-placeholder:text-inherit", Attributes: templ.Attributes{"data-admin-policy-value": ""}}) {
 							{ setting.Control.label() }
 						}
 						for _, choice := range setting.Control.Choices {
@@ -618,9 +616,9 @@ templ adminPolicySelect(setting AdminPolicySetting) {
 						}
 					</span>
 				}
-				@selectbox.Content(selectbox.ContentProps{NoSearch: true, Class: "mobile-sheet"}) {
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
 					for _, choice := range setting.Control.Choices {
-						@selectbox.Item(selectbox.ItemProps{Value: choice.Value, Selected: choice.Value == setting.Control.Current}) {
+						@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
 							{ choice.Label }
 						}
 					}
@@ -634,7 +632,7 @@ templ adminPolicySelect(setting AdminPolicySetting) {
 // session must verify again: sending the change asks for that first. Only
 // while verification is open does it wait.
 templ adminPolicySettingDialog(d AdminPolicySettingDialog, verifying bool) {
-	@dialog.Dialog(dialog.Props{ID: adminPolicySettingDialogID, Open: !verifying}) {
+	@dialog.Dialog(dialog.Props{ID: adminPolicySettingDialogID, DefaultOpen: !verifying}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto"}) {
 			// The header takes focus when the dialog opens, so no choice shows
 			// a focus ring before anyone has used the keyboard; Tab moves on
@@ -662,10 +660,8 @@ templ adminPolicySettingDialog(d AdminPolicySettingDialog, verifying bool) {
 						</fieldset>
 				}
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: adminPolicySettingDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(adminPolicySettingDialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@adminPolicySubmit(d)
 				}
@@ -717,8 +713,10 @@ templ adminPolicyTwoFactor(data AdminSignInData) {
 templ adminPolicyOwnProxies(d AdminPolicySettingDialog) {
 	<fieldset class="space-y-2" data-admin-policy-own-proxies>
 		<legend class="sr-only">{ d.Title }</legend>
-		@adminPolicyChoice("admin-policy-own-proxies-on", "true", i18n.T(ctx, "admin.policies.own_proxies.on"), i18n.T(ctx, "admin.proxies.policy_on_detail"), d.OwnProxiesAllowed)
-		@adminPolicyChoice("admin-policy-own-proxies-off", "false", i18n.T(ctx, "admin.policies.own_proxies.off"), i18n.T(ctx, "admin.proxies.policy_off_detail"), !d.OwnProxiesAllowed)
+		@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-2"}) {
+			@adminPolicyChoice("admin-policy-own-proxies-on", "true", i18n.T(ctx, "admin.policies.own_proxies.on"), i18n.T(ctx, "admin.proxies.policy_on_detail"), d.OwnProxiesAllowed)
+			@adminPolicyChoice("admin-policy-own-proxies-off", "false", i18n.T(ctx, "admin.policies.own_proxies.off"), i18n.T(ctx, "admin.proxies.policy_off_detail"), !d.OwnProxiesAllowed)
+		}
 	</fieldset>
 	<p class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground" data-admin-policy-own-proxies-count>
 		if d.OwnProxies == 0 {
@@ -731,7 +729,7 @@ templ adminPolicyOwnProxies(d AdminPolicySettingDialog) {
 
 templ adminPolicyChoice(id, value, title, detail string, checked bool) {
 	<label for={ id } class="flex cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2.5 hover:bg-accent/35">
-		@radio.Radio(radio.Props{ID: id, Name: "value", Value: value, Checked: checked, Class: "mt-0.5 shrink-0"})
+		@radiogroup.Item(radiogroup.ItemProps{ID: id, Name: "value", Value: value, Checked: checked, Class: "mt-0.5 shrink-0"})
 		<span class="min-w-0 text-sm">
 			<span class="block font-semibold text-foreground">{ title }</span>
 			if detail != "" {

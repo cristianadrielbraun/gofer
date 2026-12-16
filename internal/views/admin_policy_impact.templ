@@ -46,7 +46,7 @@ func (example AdminPolicyImpactExample) path() string {
 }
 
 templ AdminPolicyImpactConfirmDialog(d AdminPolicyImpactConfirm) {
-	@dialog.Dialog(dialog.Props{ID: adminPolicyImpactDialogID, Open: true}) {
+	@dialog.Dialog(dialog.Props{ID: adminPolicyImpactDialogID, DefaultOpen: true}) {
 		@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-lg"}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
 				@dialog.Title() {
@@ -88,10 +88,8 @@ templ AdminPolicyImpactConfirmDialog(d AdminPolicyImpactConfirm) {
 					}
 				}
 				@dataDialogFooter() {
-					@dialog.Close(dialog.CloseProps{For: adminPolicyImpactDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(adminPolicyImpactDialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
 						{ i18n.T(ctx, "admin.policy_impact.confirm") }

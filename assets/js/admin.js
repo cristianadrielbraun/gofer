@@ -37,18 +37,6 @@
     })
   }
 
-  // Non-modal verification lets password-manager menus outside the dialog receive clicks.
-  // Native non-modal dialogs do not handle Escape, so retain the expected dismissal here.
-  document.addEventListener("keydown", function (event) {
-    if (event.key !== "Escape" || event.defaultPrevented) return
-    var root = document.getElementById("admin-security-verification-dialog")
-    var panel = root && root.querySelector("dialog[open]")
-    if (!panel) return
-    window.tui.dialog.close(root)
-    var trigger = document.querySelector('[data-tui-dialog-target="admin-security-verification-dialog"] button')
-    if (trigger) trigger.focus()
-  })
-
   function bind(root) {
     ;(root || document).querySelectorAll("[data-admin-security-totp]").forEach(bindTOTPVerification)
   }
@@ -79,14 +67,14 @@
     var form = event.target
     if (!form || !form.matches || !form.matches("form[data-step-up]")) return
     var verification = verificationDialog()
-    if (!verification || !window.tui || !window.tui.dialog) return
+    if (!verification || !window.templ || !window.templ.dialog) return
     event.preventDefault()
-    var holder = form.closest("[data-tui-dialog]")
+    var holder = form.closest('[data-slot="dialog-content"]')
     if (holder === verification) holder = null
     waiting = { form: form, submitter: event.submitter && event.submitter.form === form ? event.submitter : null, holder: holder }
     // Verification can't be used under another modal dialog.
-    if (holder) window.tui.dialog.close(holder)
-    window.tui.dialog.open(verification)
+    if (holder) window.templ.dialog.close(holder)
+    window.templ.dialog.open(verification)
   })
 
   // The verification forms announce success before leaving the page. The
@@ -108,33 +96,20 @@
   })
 
   // Closing verification without verifying returns to the change.
-  document.addEventListener("close", function (event) {
+  document.addEventListener("dialog-close", function (event) {
     var verification = verificationDialog()
-    if (!waiting || !verification || !verification.contains(event.target)) return
+    if (!waiting || !verification || event.target !== verification) return
     var change = waiting
     waiting = null
-    if (change.holder && window.tui && window.tui.dialog) window.tui.dialog.open(change.holder)
+    if (change.holder && window.templ && window.templ.dialog) window.templ.dialog.open(change.holder)
     // A setting changed in its row shows its value again as it still is.
     if (change.form.hasAttribute("data-admin-policy-inline")) window.location.reload()
-  }, true)
-
-  // A person's row actions fetch their dialog with htmx. It arrives rendered
-  // open, but templui's dialog script opens such dialogs only at page load.
-  document.addEventListener("htmx:afterSwap", function (event) {
-    var target = (event.detail && event.detail.target) || event.target
-    if (!target || !target.querySelectorAll || !window.tui || !window.tui.dialog) return
-    target.querySelectorAll("[data-tui-dialog]").forEach(function (root) {
-      var content = root.querySelector("[data-tui-dialog-content]")
-      if (content && content.getAttribute("data-tui-dialog-initial-open") === "true") window.tui.dialog.open(root)
-    })
   })
 
   // A dialog opened at an address of its own leaves that address in the
   // bar, so a reload would open it again. Once it closes, the page behind
-  // it gets its own address back, without loading it again. "close" doesn't
-  // bubble, so it's caught on its way down.
-  document.addEventListener("close", function (event) {
-    if (!event.target || event.target.tagName !== "DIALOG") return
+  // it gets its own address back, without loading it again.
+  document.addEventListener("dialog-close", function () {
     var main = document.querySelector("[data-admin-dialog-return]")
     if (!main) return
     var address = main.getAttribute("data-admin-dialog-return")
@@ -142,7 +117,7 @@
     if (!address || address.charAt(0) !== "/" || address.charAt(1) === "/") return
     if (window.location.pathname + window.location.search === address) return
     window.history.replaceState(window.history.state, "", address)
-  }, true)
+  })
 })();
 
 (function () {
@@ -256,8 +231,8 @@
     var box = event.target
     if (!box || !box.matches || !box.matches("[data-admin-users-select], [data-admin-users-select-page]")) return
     var root = box.closest("[data-admin-users-results]")
-    // templui's checkbox script checks the rest of the page on this same
-    // event; count once it has.
+    // The checkbox group script (components/checkbox/checkbox-group.js)
+    // checks the rest of the page on this same event; count once it has.
     setTimeout(function () { update(root) }, 0)
   })
 
@@ -374,7 +349,8 @@ function followAdminJobs() {
   var timer = null
   function refresh() {
     timer = null
-    if (root.querySelector('[data-tui-dialog-open="true"]')) {
+    // An open dialog has moved out of the list, to the end of the page.
+    if (document.querySelector('[data-admin-job-stop-dialog][data-open]')) {
       timer = setTimeout(refresh, 1000)
       return
     }

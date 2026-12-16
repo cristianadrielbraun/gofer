@@ -24,6 +24,7 @@ function load(server, cached) {
     document: {
       body: {dataset: {uiSettings: JSON.stringify(Object.assign({timezone: 'UTC'}, server))}, dispatchEvent() {}},
       documentElement: {style: {setProperty() {}}, setAttribute() {}, getAttribute() { return null }, removeAttribute() {}, dataset: {}, classList: {toggle() {}, add() {}, remove() {}}},
+      addEventListener() {},
       getElementById() { return null },
       querySelector() { return null },
       querySelectorAll() { return [] },

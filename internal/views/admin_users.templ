@@ -10,12 +10,13 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/copybutton"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
-	"github.com/cristianadrielbraun/gofer/components/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
+	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/pagination"
-	"github.com/cristianadrielbraun/gofer/components/radio"
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
@@ -256,7 +257,7 @@ type AdminUserDialog struct {
 const adminUserDialogSlotID = "admin-user-dialog"
 
 // adminUsersSelectionGroup ties the list's checkboxes to the one that
-// selects the whole page (templui's checkbox groups).
+// selects the whole page (the checkbox component's groups).
 const adminUsersSelectionGroup = "admin-users"
 
 // AdminVerificationOnPageHeader is the header htmx sends from a page that
@@ -719,37 +720,37 @@ func adminGroupNames(groups []AdminGroupRef) string {
 // adminUserActionsMenu is the ⋮ menu of what the administrator can do to
 // user, each entry leading to its action's dialog.
 templ adminUserActionsMenu(user AdminUserData, entries []adminUserMenuEntry) {
-	@dropdown.Dropdown() {
-		@dropdown.Trigger() {
+	<div class="contents">
+		@dropdownmenu.DropdownMenu() {
 			@button.Button(button.Props{
 				Variant:    button.VariantGhost,
 				Size:       button.SizeIcon,
-				Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.users.actions_for", "user", adminUserUsername(ctx, user.Username))},
+				Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": i18n.T(ctx, "admin.users.actions_for", "user", adminUserUsername(ctx, user.Username))}),
 			}) {
 				@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 			}
-		}
-		@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "w-max min-w-48 whitespace-nowrap"}) {
-			for index, entry := range entries {
-				if entry.Destructive && index > 0 {
-					@dropdown.Separator()
-				}
-				if entry.Disabled {
-					@dropdown.Item(dropdown.ItemProps{Disabled: true, Class: adminUserMenuItemClass(entry.Destructive)}) {
-						@adminUserMenuItemLabel(entry)
+			@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "w-max min-w-48 whitespace-nowrap"}) {
+				for index, entry := range entries {
+					if entry.Destructive && index > 0 {
+						@dropdownmenu.Separator()
 					}
-				} else {
-					@dropdown.Item(dropdown.ItemProps{
-						Href:       entry.Path,
-						Class:      adminUserMenuItemClass(entry.Destructive),
-						Attributes: adminUserMenuItemAttributes(entry.Path),
-					}) {
-						@adminUserMenuItemLabel(entry)
+					if entry.Disabled {
+						@dropdownmenu.Item(dropdownmenu.ItemProps{Disabled: true, Class: adminUserMenuItemClass(entry.Destructive)}) {
+							@adminUserMenuItemLabel(entry)
+						}
+					} else {
+						@dropdownmenu.Item(dropdownmenu.ItemProps{
+							Href:       entry.Path,
+							Class:      adminUserMenuItemClass(entry.Destructive),
+							Attributes: adminUserMenuItemAttributes(entry.Path),
+						}) {
+							@adminUserMenuItemLabel(entry)
+						}
 					}
 				}
 			}
 		}
-	}
+	</div>
 }
 
 templ adminUserMenuItemLabel(entry adminUserMenuEntry) {
@@ -847,7 +848,7 @@ templ adminMFAPreview(p adminMFAPreviewProps) {
 
 templ adminUserMFAPolicyDialog(user AdminUserData, csrfToken string, providerSignIn bool) {
 	{{ passkeyCounts := !user.MFARequired || user.MFAPasskeyCounts }}
-	@dialog.Dialog(dialog.Props{ID: adminUserMFAPolicyDialogID(user), Open: true}) {
+	@dialog.Dialog(dialog.Props{ID: adminUserMFAPolicyDialogID(user), DefaultOpen: true}) {
 		@dialog.Content() {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -872,20 +873,22 @@ templ adminUserMFAPolicyDialog(user AdminUserData, csrfToken string, providerSig
 				}
 				<fieldset class="space-y-3 px-1 py-2" data-admin-mfa-choice>
 					<legend class="sr-only">{ i18n.T(ctx, "admin.mfa.choice") }</legend>
-					<label class="flex items-start gap-3 text-sm">
-						@radio.Radio(radio.Props{Name: "passkey", Value: "true", Checked: passkeyCounts, Class: "mt-0.5 shrink-0"})
-						<span>
-							<span class="font-medium text-foreground">{ i18n.T(ctx, "admin.mfa.option_passkey") }</span>
-							<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.mfa.option_passkey_help") }</span>
-						</span>
-					</label>
-					<label class="flex items-start gap-3 text-sm">
-						@radio.Radio(radio.Props{Name: "passkey", Value: "false", Checked: !passkeyCounts, Class: "mt-0.5 shrink-0"})
-						<span>
-							<span class="font-medium text-foreground">{ i18n.T(ctx, "admin.mfa.option_totp") }</span>
-							<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.mfa.option_totp_help") }</span>
-						</span>
-					</label>
+					@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-3"}) {
+						<label class="flex items-start gap-3 text-sm">
+							@radiogroup.Item(radiogroup.ItemProps{Name: "passkey", Value: "true", Checked: passkeyCounts, Class: "mt-0.5 shrink-0"})
+							<span>
+								<span class="font-medium text-foreground">{ i18n.T(ctx, "admin.mfa.option_passkey") }</span>
+								<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.mfa.option_passkey_help") }</span>
+							</span>
+						</label>
+						<label class="flex items-start gap-3 text-sm">
+							@radiogroup.Item(radiogroup.ItemProps{Name: "passkey", Value: "false", Checked: !passkeyCounts, Class: "mt-0.5 shrink-0"})
+							<span>
+								<span class="font-medium text-foreground">{ i18n.T(ctx, "admin.mfa.option_totp") }</span>
+								<span class="mt-0.5 block text-xs text-muted-foreground">{ i18n.T(ctx, "admin.mfa.option_totp_help") }</span>
+							</span>
+						</label>
+					}
 				</fieldset>
 				@adminMFAPreview(adminMFAPreviewProps{
 					Title: i18n.T(ctx, "admin.mfa.preview_title"), AloneWhen: "true", CodeWhen: "false",
@@ -893,10 +896,8 @@ templ adminUserMFAPolicyDialog(user AdminUserData, csrfToken string, providerSig
 					PolicyName: user.MFAPolicyName, PolicyCode: user.MFAPolicyName != "" && !user.MFAPolicyPasskey,
 				})
 				@dialog.Footer() {
-					@dialog.Close() {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					if user.MFARequired {
 						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive, Attributes: templ.Attributes{"name": "required", "value": "false"}}) {
@@ -917,7 +918,7 @@ templ adminUserMFAPolicyDialog(user AdminUserData, csrfToken string, providerSig
 }
 
 templ adminUserInvitationRevokeDialog(user AdminUserData, csrfToken string) {
-	@dialog.Dialog(dialog.Props{ID: adminUserInvitationDialogID("admin-invitation-revoke", user), Open: true}) {
+	@dialog.Dialog(dialog.Props{ID: adminUserInvitationDialogID("admin-invitation-revoke", user), DefaultOpen: true}) {
 		@dialog.Content() {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -933,10 +934,8 @@ templ adminUserInvitationRevokeDialog(user AdminUserData, csrfToken string) {
 					<input type="hidden" name="list" value={ user.ListPath }/>
 				}
 				@dialog.Footer() {
-					@dialog.Close() {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
 						{ i18n.T(ctx, "admin.invite.revoke_button") }
@@ -950,7 +949,7 @@ templ adminUserInvitationRevokeDialog(user AdminUserData, csrfToken string) {
 // adminUserInvitationRotateDialog replaces a working invitation, or issues
 // a new one when the last expired or was revoked.
 templ adminUserInvitationRotateDialog(user AdminUserData, csrfToken string) {
-	@dialog.Dialog(dialog.Props{ID: adminUserInvitationDialogID("admin-invitation-rotate", user), Open: true}) {
+	@dialog.Dialog(dialog.Props{ID: adminUserInvitationDialogID("admin-invitation-rotate", user), DefaultOpen: true}) {
 		@dialog.Content() {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -974,10 +973,8 @@ templ adminUserInvitationRotateDialog(user AdminUserData, csrfToken string) {
 					<input type="hidden" name="list" value={ user.ListPath }/>
 				}
 				@dialog.Footer() {
-					@dialog.Close() {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit}) {
 						if user.InvitationState == "active" {
@@ -997,7 +994,7 @@ func adminUserStatusDialogID(user AdminUserData) string {
 }
 
 templ adminUserStatusDialog(user AdminUserData, csrfToken string) {
-	@dialog.Dialog(dialog.Props{ID: adminUserStatusDialogID(user), Open: true}) {
+	@dialog.Dialog(dialog.Props{ID: adminUserStatusDialogID(user), DefaultOpen: true}) {
 		@dialog.Content() {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -1026,10 +1023,8 @@ templ adminUserStatusDialog(user AdminUserData, csrfToken string) {
 					<input type="hidden" name="status" value="disabled"/>
 				}
 				@dialog.Footer() {
-					@dialog.Close() {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					if user.Status == "disabled" {
 						@button.Button(button.Props{Type: button.TypeSubmit}) {
@@ -1051,7 +1046,7 @@ func adminUserSignOutDialogID(user AdminUserData) string {
 }
 
 templ adminUserSignOutDialog(user AdminUserData, csrfToken string) {
-	@dialog.Dialog(dialog.Props{ID: adminUserSignOutDialogID(user), Open: true}) {
+	@dialog.Dialog(dialog.Props{ID: adminUserSignOutDialogID(user), DefaultOpen: true}) {
 		@dialog.Content() {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -1067,10 +1062,8 @@ templ adminUserSignOutDialog(user AdminUserData, csrfToken string) {
 					<input type="hidden" name="list" value={ user.ListPath }/>
 				}
 				@dialog.Footer() {
-					@dialog.Close() {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
 						{ i18n.T(ctx, "admin.users.sign_out") }
@@ -1087,7 +1080,7 @@ func adminUserDeletionDialogID(user AdminUserData) string {
 
 templ adminUserDeletionDialog(user AdminUserData, csrfToken string) {
 	{{ deletionDialogID := adminUserDeletionDialogID(user) }}
-	@dialog.Dialog(dialog.Props{ID: deletionDialogID, Open: true}) {
+	@dialog.Dialog(dialog.Props{ID: deletionDialogID, DefaultOpen: true}) {
 		@dialog.Content() {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -1132,10 +1125,8 @@ templ adminUserDeletionDialog(user AdminUserData, csrfToken string) {
 					class="mt-2 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
 				/>
 				@dialog.Footer() {
-					@dialog.Close() {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
 						if user.DeletionPending {
@@ -1155,7 +1146,7 @@ func adminUserCredentialResetDialogID(user AdminUserData) string {
 }
 
 templ adminUserCredentialResetDialog(user AdminUserData, csrfToken string) {
-	@dialog.Dialog(dialog.Props{ID: adminUserCredentialResetDialogID(user), Open: true}) {
+	@dialog.Dialog(dialog.Props{ID: adminUserCredentialResetDialogID(user), DefaultOpen: true}) {
 		@dialog.Content() {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -1178,10 +1169,8 @@ templ adminUserCredentialResetDialog(user AdminUserData, csrfToken string) {
 					<input type="hidden" name="list" value={ user.ListPath }/>
 				}
 				@dialog.Footer() {
-					@dialog.Close() {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					if user.administrator() || !user.Reset.None {
 						@button.Button(button.Props{Type: button.TypeSubmit}) {
@@ -1195,7 +1184,7 @@ templ adminUserCredentialResetDialog(user AdminUserData, csrfToken string) {
 }
 
 templ adminUserRequiredChangeDialog(user AdminUserData, csrfToken string) {
-	@dialog.Dialog(dialog.Props{ID: "admin-user-required-change-" + user.ID, Open: true}) {
+	@dialog.Dialog(dialog.Props{ID: "admin-user-required-change-" + user.ID, DefaultOpen: true}) {
 		@dialog.Content() {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -1211,10 +1200,8 @@ templ adminUserRequiredChangeDialog(user AdminUserData, csrfToken string) {
 					<input type="hidden" name="list" value={ user.ListPath }/>
 				}
 				@dialog.Footer() {
-					@dialog.Close() {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit, Disabled: user.PasswordChangeRequired}) {
 						{ i18n.T(ctx, "admin.required_change.submit") }
@@ -1231,13 +1218,22 @@ templ adminUserInvitationGroupField(form AdminUserInvitationFormData) {
 	{{ fieldError := adminUserInvitationFieldError(form, "group") }}
 	<div class="space-y-1.5" data-admin-invitation-group>
 		<label for="admin-invitation-group" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.group") }</label>
-		@selectbox.SelectBox() {
-			@selectbox.Trigger(selectbox.TriggerProps{ID: "admin-invitation-group", Name: "group", Class: "h-10 bg-background", DisableClear: true, Required: true, HasError: fieldError != "", DescribedBy: "admin-invitation-group-help"}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.invite.group_choose")})
+		// The group asked for is chosen, else the first one.
+		{{ chosen := form.Groups[0] }}
+		for _, group := range form.Groups {
+			if group.ID == form.Group {
+				{{ chosen = group }}
 			}
-			@selectbox.Content(selectbox.ContentProps{Class: "mobile-sheet"}) {
+		}
+		@selectcomp.Select(selectcomp.Props{Name: "group", DefaultValue: chosen.ID}) {
+			@selectcomp.Trigger(selectcomp.TriggerProps{ID: "admin-invitation-group", Class: "h-10 bg-background", HasError: fieldError != "", DescribedBy: "admin-invitation-group-help"}) {
+				@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "admin.invite.group_choose")}) {
+					{ chosen.Name }
+				}
+			}
+			@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
 				for _, group := range form.Groups {
-					@selectbox.Item(selectbox.ItemProps{Value: group.ID, Selected: group.ID == form.Group || len(form.Groups) == 1}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: group.ID}) {
 						{ group.Name }
 					}
 				}
@@ -1264,7 +1260,7 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 	// Only roles that may invite get the dialog: administrators are invited
 	// with admins.manage, mail users with users.invite.
 	if adminCanInvite(ctx, data.InvitationForm) {
-		@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-dialog", Open: !data.StepUpRequired && adminUserInvitationFormOpen(data.InvitationForm)}) {
+		@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-dialog", DefaultOpen: !data.StepUpRequired && adminUserInvitationFormOpen(data.InvitationForm)}) {
 			@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-xl"}) {
 				@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
 					// Each page invites its own: the Users page mail users, the
@@ -1354,10 +1350,8 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 						</div>
 					}
 					@dataDialogFooter() {
-						@dialog.Close(dialog.CloseProps{For: "admin-user-invitation-dialog"}) {
-							@button.Button(button.Props{Variant: button.VariantOutline}) {
-								{ i18n.T(ctx, "common.cancel") }
-							}
+						@button.Button(button.Props{Attributes: dialog.CloseFor("admin-user-invitation-dialog"), Variant: button.VariantOutline}) {
+							{ i18n.T(ctx, "common.cancel") }
 						}
 						@button.Button(button.Props{Type: button.TypeSubmit, Disabled: data.InvitationCSRFToken == ""}) {
 							@icon.UserPlus(icon.Props{Class: "size-4"})
@@ -1371,7 +1365,7 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 }
 
 templ AdminUserInvitationResultDialog(data *AdminUserInvitationData) {
-	@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-result-dialog", Open: true, DisableClickAway: true, DisableESC: true}) {
+	@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-result-dialog", DefaultOpen: true, DisablePointerDismissal: true, DisableEscapeDismissal: true}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-xl max-h-[calc(100vh-2rem)]"}) {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -1399,7 +1393,7 @@ templ AdminUserInvitationResultDialog(data *AdminUserInvitationData) {
 				<div class="flex items-center justify-between gap-3">
 					<label for="admin-user-invitation-details" class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.details") }</label>
 					<div class="flex items-center gap-1 text-xs text-muted-foreground">
-						<span data-copy-tooltip-text>{ i18n.T(ctx, "admin.token.copy_details") }</span>
+						<span data-templ-copy-tooltip-text>{ i18n.T(ctx, "admin.token.copy_details") }</span>
 						@copybutton.CopyButton(copybutton.Props{
 							TargetID: "admin-user-invitation-details",
 							Attrs:    templ.Attributes{"aria-label": i18n.T(ctx, "admin.invite.copy_label")},
@@ -1417,10 +1411,8 @@ templ AdminUserInvitationResultDialog(data *AdminUserInvitationData) {
 				{ i18n.T(ctx, "admin.invite.send_note") }
 			</div>
 			@dialog.Footer() {
-				@dialog.Close(dialog.CloseProps{For: "admin-user-invitation-result-dialog"}) {
-					@button.Button() {
-						{ i18n.T(ctx, "admin.invite.saved") }
-					}
+				@button.Button(button.Props{Attributes: dialog.CloseFor("admin-user-invitation-result-dialog")}) {
+					{ i18n.T(ctx, "admin.invite.saved") }
 				}
 			}
 		}
@@ -1428,7 +1420,7 @@ templ AdminUserInvitationResultDialog(data *AdminUserInvitationData) {
 }
 
 templ AdminUserCredentialResetResultDialog(data *AdminUserCredentialResetData) {
-	@dialog.Dialog(dialog.Props{ID: "admin-user-credential-reset-result-dialog", Open: true, DisableClickAway: true, DisableESC: true}) {
+	@dialog.Dialog(dialog.Props{ID: "admin-user-credential-reset-result-dialog", DefaultOpen: true, DisablePointerDismissal: true, DisableEscapeDismissal: true}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-xl max-h-[calc(100vh-2rem)]"}) {
 			@dialog.Header() {
 				@dialog.Title() {
@@ -1446,7 +1438,7 @@ templ AdminUserCredentialResetResultDialog(data *AdminUserCredentialResetData) {
 				<div class="flex items-center justify-between gap-3">
 					<label for="admin-user-credential-reset-details" class="text-sm font-semibold text-foreground">{ adminResetText(ctx, data.Administrator, "details") }</label>
 					<div class="flex items-center gap-1 text-xs text-muted-foreground">
-						<span data-copy-tooltip-text>{ i18n.T(ctx, "admin.token.copy_details") }</span>
+						<span data-templ-copy-tooltip-text>{ i18n.T(ctx, "admin.token.copy_details") }</span>
 						@copybutton.CopyButton(copybutton.Props{
 							TargetID: "admin-user-credential-reset-details",
 							Attrs:    templ.Attributes{"aria-label": adminResetText(ctx, data.Administrator, "copy_label")},
@@ -1459,10 +1451,8 @@ templ AdminUserCredentialResetResultDialog(data *AdminUserCredentialResetData) {
 				{ adminResetText(ctx, data.Administrator, "send_note") }
 			</div>
 			@dialog.Footer() {
-				@dialog.Close(dialog.CloseProps{For: "admin-user-credential-reset-result-dialog"}) {
-					@button.Button() {
-						{ adminResetText(ctx, data.Administrator, "saved") }
-					}
+				@button.Button(button.Props{Attributes: dialog.CloseFor("admin-user-credential-reset-result-dialog")}) {
+					{ adminResetText(ctx, data.Administrator, "saved") }
 				}
 			}
 		}
@@ -1472,11 +1462,9 @@ templ AdminUserCredentialResetResultDialog(data *AdminUserCredentialResetData) {
 // adminUsersHeaderActions invites someone, beside how many people there are.
 templ adminUsersHeaderActions(data AdminUsersData) {
 	if adminCanInvite(ctx, data.InvitationForm) {
-		@dialog.Trigger(dialog.TriggerProps{For: "admin-user-invitation-dialog"}) {
-			@button.Button() {
-				@icon.UserPlus(icon.Props{Class: "size-4"})
-				{ i18n.T(ctx, "admin.users.invite") }
-			}
+		@button.Button(button.Props{Attributes: dialog.TriggerFor("admin-user-invitation-dialog")}) {
+			@icon.UserPlus(icon.Props{Class: "size-4"})
+			{ i18n.T(ctx, "admin.users.invite") }
 		}
 	}
 	@adminBadge(adminToneNeutral) {
@@ -1560,17 +1548,27 @@ templ adminUsersFilters(query AdminUsersQuery, groups []AdminGroupRef) {
 	</form>
 }
 
-// adminUsersChoice is one of the list's choices, as a templui selectbox
-// whose first choice is the default.
+// adminUsersChoice is one of the list's choices, as a dropdown whose
+// first choice is the default.
 templ adminUsersChoice(name, label, value string, choices []adminUsersChoiceOption) {
 	<div class="min-w-0 lg:w-48" data-admin-users-choice={ name }>
-		@selectbox.SelectBox() {
-			@selectbox.Trigger(selectbox.TriggerProps{Name: name, Class: "bg-background", DisableClear: true, Attributes: templ.Attributes{"aria-label": label}}) {
-				@selectbox.Value(selectbox.ValueProps{Placeholder: choices[0].Label})
+		// The first choice, the default, has no value, and shows like the
+		// others.
+		{{ shown := choices[0].Label }}
+		for _, choice := range choices {
+			if choice.Value == value {
+				{{ shown = choice.Label }}
 			}
-			@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+		}
+		@selectcomp.Select(selectcomp.Props{Name: name, DefaultValue: value}) {
+			@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-label": label}}) {
+				@selectcomp.Value(selectcomp.ValueProps{Placeholder: choices[0].Label, Class: "data-placeholder:text-inherit"}) {
+					{ shown }
+				}
+			}
+			@selectcomp.Content() {
 				for _, choice := range choices {
-					@selectbox.Item(selectbox.ItemProps{Value: choice.Value, Selected: choice.Value == value}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
 						{ choice.Label }
 					}
 				}
@@ -1598,10 +1596,10 @@ templ adminUsersPaging(data AdminUsersData) {
 			@pagination.Pagination(pagination.Props{Class: "mx-0 w-auto justify-end", Label: i18n.T(ctx, "admin.users.pages")}) {
 				@pagination.Content() {
 					@pagination.Item() {
-						@pagination.Previous(pagination.PreviousProps{Href: data.PreviousPath, Disabled: data.PreviousPath == "", Label: i18n.T(ctx, "admin.users.previous"), Attributes: adminUsersPageLink(data.PreviousPath)})
+						@pagination.Previous(pagination.PreviousProps{Href: data.PreviousPath, Disabled: data.PreviousPath == "", Text: i18n.T(ctx, "admin.users.previous"), Attributes: adminUsersPageLink(data.PreviousPath)})
 					}
 					@pagination.Item() {
-						@pagination.Next(pagination.NextProps{Href: data.NextPath, Disabled: data.NextPath == "", Label: i18n.T(ctx, "admin.users.next"), Attributes: adminUsersPageLink(data.NextPath)})
+						@pagination.Next(pagination.NextProps{Href: data.NextPath, Disabled: data.NextPath == "", Text: i18n.T(ctx, "admin.users.next"), Attributes: adminUsersPageLink(data.NextPath)})
 					}
 				}
 			}

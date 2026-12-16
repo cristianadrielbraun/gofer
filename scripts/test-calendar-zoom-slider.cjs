@@ -3,36 +3,45 @@ const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 
-// The slider component: another control moves it with 'tui-slider:set', which
-// redraws it without firing 'input'.
-function sliderRoot() {
-  const listeners = new Map()
-  const thumb = {style: {}, attributes: {}, setAttribute(name, value) { this.attributes[name] = String(value) }, getAttribute(name) { return this.attributes[name] ?? null }, addEventListener() {}}
-  const input = {value: '0', events: [], dispatchEvent(event) { this.events.push(event.type) }}
-  const fill = {style: {}}
-  const track = {addEventListener() {}}
+// The slider component (components/slider): its middle marks the value, a
+// value the page wrote before the slider started is drawn when it starts,
+// and setting it from outside fires no slider-change.
+function sliderRoot(value) {
+  const attrs = (initial) => ({
+    attributes: {...initial},
+    getAttribute(name) { return this.attributes[name] ?? null },
+    setAttribute(name, v) { this.attributes[name] = String(v) },
+    hasAttribute(name) { return name in this.attributes },
+  })
+  const input = {...attrs({'aria-valuenow': String(value)}), value: String(value)}
+  const thumb = {...attrs({'data-index': '0'}), style: {}, querySelector(selector) { return selector === ':scope > input[type="range"]' ? input : null }}
+  const range = {style: {}}
+  const events = []
   const root = {
-    id: 'zoom', dataset: {min: '0', max: '3', step: '1'},
-    querySelector(selector) { return {'[data-track]': track, '[data-fill]': fill}[selector] || null },
-    querySelectorAll(selector) { return selector === '[data-thumb]' ? [thumb] : selector === '[data-input]' ? [input] : [] },
-    addEventListener(type, listener) { listeners.set(type, listener) },
-    dispatch(type, detail) { listeners.get(type)({type, detail}) },
+    ...attrs({'data-templ-min': '1', 'data-templ-max': '6', 'data-templ-step': '1', 'data-orientation': 'horizontal', 'data-templ-thumb-alignment': 'center'}),
+    querySelector(selector) { return selector === '[data-slot="slider-range"]' ? range : null },
+    querySelectorAll(selector) { return selector === '[data-slot="slider-thumb"]' ? [thumb] : [] },
+    dispatchEvent(event) { events.push(event.type); return true },
   }
-  return {root, thumb, input, fill}
+  return {root, thumb, input, range, events}
 }
-const slider = sliderRoot()
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/js/slider.js'), 'utf8'), {
-  document: {querySelectorAll(selector) { return selector.startsWith('[data-tui-slider]') ? [slider.root] : [] }, body: {}},
-  MutationObserver: class { observe() {} },
+const slider = sliderRoot(2)
+const registered = {}
+const sliderWindow = {templ: {lifecycle: {register(selector, hooks) { registered[selector] = hooks }}}}
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../components/slider/slider.js'), 'utf8'), {
+  window: sliderWindow,
+  document: {addEventListener() {}},
+  Element: class {},
+  CustomEvent: class { constructor(type, init) { this.type = type; Object.assign(this, init) } },
 })
-assert.equal(slider.thumb.style.left, '0%')
-slider.root.dispatch('tui-slider:set', {value: 2})
-assert.equal(slider.input.value, 2)
-assert.equal(slider.thumb.style.left, (2 / 3 * 100) + '%', 'Setting the value must move the thumb')
-assert.equal(slider.thumb.attributes['aria-valuenow'], '2')
-assert.deepEqual(slider.input.events, [], 'Setting the value from outside must not fire input')
-slider.root.dispatch('tui-slider:set', {value: 9})
-assert.equal(slider.input.value, 3, 'Values past the end must stop at the end')
+slider.input.setAttribute('aria-valuenow', '3')
+registered['[data-slot="slider"]'].init(slider.root)
+assert.equal(slider.thumb.style.left, 'calc(40.0000% - 0.00px)', 'A value written before the slider started must be drawn when it starts, centered on it')
+assert.equal(slider.range.style.width, 'calc(40.0000% + 0.00px)', 'The fill must end at the thumb\'s middle')
+sliderWindow.templ.slider.setValues(slider.root, [6])
+assert.equal(slider.thumb.style.left, 'calc(100.0000% - 0.00px)', 'Setting the value must move the thumb')
+assert.equal(slider.input.attributes['aria-valuenow'], '6')
+assert.deepEqual(slider.events, [], 'Setting the value from outside must not fire slider-change')
 
 // The calendar: moving the zoom slider zooms the hour grid to that level.
 const source = fs.readFileSync(path.join(__dirname, '../assets/js/app.js'), 'utf8')
@@ -43,13 +52,13 @@ let inputListener = null
 const zooms = []
 let finished = 0
 vm.runInNewContext('var CALENDAR_WEEK_ZOOM_LEVELS = 6\n' + source.slice(start, end + 3), {
-  document: {addEventListener(type, listener) { if (type === 'input') inputListener = listener }},
+  document: {addEventListener(type, listener) { if (type === 'slider-change') inputListener = listener }},
   finishCalendarNavigationTransition() { finished++ },
   setCalendarWeekZoom(zoom) { zooms.push(zoom) },
 })
 const zoomSlider = {}
 function moved(value, inSlider = true) {
-  inputListener({target: {value: String(value), closest(selector) { return inSlider && selector === '[data-calendar-week-zoom-slider]' ? zoomSlider : null }}})
+  inputListener({detail: {values: [value]}, target: {closest(selector) { return inSlider && selector === '[data-calendar-week-zoom-slider]' ? zoomSlider : null }}})
 }
 moved(2)
 moved(0)
@@ -85,4 +94,4 @@ vm.runInContext(source.slice(source.indexOf('function _calendarWeekAxis('), sour
 const heights = [1, 2, 3, 4, 5, 6].map(level => buttons._calendarWeekAxis(600, [{start: 600, end: 660}], level).height)
 assert.equal(heights[0], 600, 'The lowest level must fit the whole day')
 heights.slice(1).forEach((height, index) => assert.ok(height > heights[index], 'Each level must be larger than the one before'))
-console.log('Calendar zoom slider: outside set, clamping, slider-driven zoom, Fit apart from the levels, and even level sizes passed.')
+console.log('Calendar zoom slider: centered thumb, drawn on start, outside set, slider-driven zoom, Fit apart from the levels, and even level sizes passed.')

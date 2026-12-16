@@ -52,7 +52,7 @@ func TestMailMoveDialogUsesTheFolderPicker(t *testing.T) {
 		{ID: "in", Name: "Inbox", Role: "inbox", Children: []models.Folder{{ID: "trips", Name: "Trips"}}},
 	}}}
 	var out bytes.Buffer
-	if err := MailMoveDialog(email, accounts).Render(ctx, &out); err != nil {
+	if err := MailMoveDialog(email, accounts, MailThreadScope{}).Render(ctx, &out); err != nil {
 		t.Fatal(err)
 	}
 	html := out.String()

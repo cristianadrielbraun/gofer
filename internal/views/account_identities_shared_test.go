@@ -51,7 +51,7 @@ func TestSharedIdentitySwitch(t *testing.T) {
 	}
 	identity := models.Identity{ID: "support", Name: "Support desk", Email: "support@example.com", SharedMailbox: "support@example.com", SharedState: "active"}
 	on := render(identity)
-	if !strings.Contains(on, `role="switch"`) || !strings.Contains(on, " checked") || !strings.Contains(on, `aria-label="Offer Support desk as a sender"`) || !strings.Contains(on, `name="active" type="checkbox" value="true"`) {
+	if !strings.Contains(on, `role="switch"`) || !strings.Contains(on, " checked") || !strings.Contains(on, `aria-label="Offer Support desk as a sender"`) || !strings.Contains(on, `type="checkbox"`) || !strings.Contains(on, `name="active" value="true"`) {
 		t.Fatalf("switch of an identity on:\n%s", on)
 	}
 	identity.SharedState = "disabled"
@@ -104,7 +104,7 @@ func TestSharedSenderCheckKeepsTheServersReplyApart(t *testing.T) {
 		}
 		html := out.String()
 		reply := strings.Index(html, "553 Not allowed")
-		content := strings.Index(html, `data-tui-collapsible="content"`)
+		content := strings.Index(html, `data-slot="collapsible-content"`)
 		if !strings.Contains(html, sentence) || !strings.Contains(html, "Server&#39;s reply") || reply < 0 || content < 0 || reply < content || strings.Count(html, "553 Not allowed") != 1 {
 			t.Errorf("%s:\n%s", check, html)
 		}

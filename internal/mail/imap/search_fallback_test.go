@@ -45,6 +45,18 @@ func startInboxServerWith(t *testing.T, count int, intercept func(tag, command s
 // every line of the server's replies that drop matches.
 func startInboxProxy(t *testing.T, count int, intercept func(tag, command string) (string, bool), drop func(line string) bool) (*models.AccountConfig, []uint32, *commandRecorder) {
 	t.Helper()
+	return startInboxRewritingProxy(t, count, intercept, func(line string) string {
+		if drop != nil && drop(line) {
+			return ""
+		}
+		return line
+	})
+}
+
+// startInboxRewritingProxy is startInboxProxy with each server line passed
+// through rewrite first; an empty result drops the line.
+func startInboxRewritingProxy(t *testing.T, count int, intercept func(tag, command string) (string, bool), rewrite func(line string) string) (*models.AccountConfig, []uint32, *commandRecorder) {
+	t.Helper()
 	mem := imapmemserver.New()
 	user := imapmemserver.NewUser("user@example.com", "secret")
 	if err := user.Create("INBOX", nil); err != nil {
@@ -117,7 +129,7 @@ func startInboxProxy(t *testing.T, count int, intercept func(tag, command string
 				for {
 					line, err := reader.ReadString('\n')
 					var writeErr error
-					if drop == nil || !drop(line) {
+					if line = rewrite(line); line != "" {
 						writeMu.Lock()
 						_, writeErr = io.WriteString(down, line)
 						writeMu.Unlock()

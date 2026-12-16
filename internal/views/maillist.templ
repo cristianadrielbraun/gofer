@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,12 +13,14 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/calendar"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
-	"github.com/cristianadrielbraun/gofer/components/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/popover"
-	"github.com/cristianadrielbraun/gofer/components/radio"
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	"github.com/cristianadrielbraun/gofer/utils"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
+	"github.com/cristianadrielbraun/gofer/components/combobox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -55,94 +58,94 @@ templ MailList(accounts []models.Account, emails []models.Email, activeFolder st
 // what can be done to it, or to the whole selection when it is part of one.
 // app.js places it, shows the items that apply and names them.
 templ MailListContextMenu() {
-	@popover.Root(popover.RootProps{ID: "mail-context-menu", Attributes: templ.Attributes{"data-mail-context-menu": ""}}) {
-		@popover.Trigger() {
-			<span class="pointer-events-none fixed left-0 top-0 size-px" aria-hidden="true" data-point-popover-anchor></span>
-		}
-		@popover.Content(popover.ContentProps{
-			Placement: popover.PlacementBottomStart,
-			Offset:    2,
-			Class:     "z-50 w-52 rounded-md border border-border bg-popover p-1 shadow-md focus:outline-none",
-			Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "mail.actions.label")},
-		}) {
-			@dropdown.Label(dropdown.LabelProps{Class: "text-xs font-medium text-muted-foreground", Attributes: templ.Attributes{"data-mail-context-count": "", "hidden": true}})
-			<div data-mail-context-group="reply">
-				@mailContextItem("reply", i18n.T(ctx, "shortcuts.reply")) {
-					@icon.Reply(icon.Props{Class: "size-4"})
-				}
-				@mailContextItem("reply-all", i18n.T(ctx, "shortcuts.reply_all")) {
-					@icon.ReplyAll(icon.Props{Class: "size-4"})
-				}
-				@mailContextItem("forward", i18n.T(ctx, "shortcuts.forward")) {
-					@icon.Forward(icon.Props{Class: "size-4"})
-				}
-				@dropdown.Separator()
-			</div>
-			@mailContextItem("read", i18n.T(ctx, "mail.actions.mark_read")) {
-				<span data-mail-context-icon="read">
-					@icon.MailOpen(icon.Props{Class: "size-4"})
-				</span>
-				<span data-mail-context-icon="unread" hidden>
-					@icon.Mail(icon.Props{Class: "size-4"})
-				</span>
-			}
-			@mailContextItem("star", i18n.T(ctx, "shortcuts.star")) {
-				<span data-mail-context-icon="star">
-					@icon.Star(icon.Props{Class: "size-4"})
-				</span>
-				<span data-mail-context-icon="unstar" hidden>
-					@icon.StarOff(icon.Props{Class: "size-4"})
-				</span>
-			}
-			@dropdown.Separator()
-			@mailContextItem("archive", i18n.T(ctx, "shortcuts.archive")) {
-				<span data-mail-context-icon="archive">
-					@icon.Archive(icon.Props{Class: "size-4"})
-				</span>
-				<span data-mail-context-icon="unarchive" hidden>
-					@icon.ArchiveRestore(icon.Props{Class: "size-4"})
-				</span>
-			}
-			@mailContextItem("move", i18n.T(ctx, "mail.actions.move")) {
-				@icon.FolderInput(icon.Props{Class: "size-4"})
-			}
-			@mailContextItem("labels", i18n.T(ctx, "mail.actions.labels")) {
-				@icon.Tag(icon.Props{Class: "size-4"})
-			}
-			// Several messages have nothing else for More, so spam shows here.
-			<div data-mail-context-group="spam">
-				@mailContextSpamItems()
-			</div>
-			@dropdown.Separator()
-			@mailContextItem("delete", i18n.T(ctx, "shortcuts.delete")) {
-				@icon.Trash2(icon.Props{Class: "size-4"})
-			}
-			<div data-mail-context-group="more">
-				@dropdown.Separator()
-				@dropdown.Sub(dropdown.SubProps{ID: "mail-context-more"}) {
-					@dropdown.SubTrigger() {
-						<span class="flex items-center gap-2">
-							@icon.Ellipsis(icon.Props{Class: "size-4"})
-							{ i18n.T(ctx, "common.more") }
-						</span>
+	<div class="contents" data-mail-context-menu>
+		@popover.Popover(popover.Props{ID: "mail-context-menu"}) {
+			<span class="pointer-events-none fixed left-0 top-0 size-px" aria-hidden="true" data-point-popover-anchor { popover.Anchor(ctx)... }></span>
+			@popover.Content(popover.ContentProps{
+				Side: popover.SideBottom, Align: popover.AlignStart,
+				SideOffset:    2,
+				Class:     "z-50 w-52 rounded-md border border-border bg-popover p-1 shadow-md focus:outline-none",
+				Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "mail.actions.label")},
+			}) {
+				@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-xs font-medium text-muted-foreground", Attributes: templ.Attributes{"data-mail-context-count": "", "hidden": true}})
+				<div data-mail-context-group="reply">
+					@mailContextItem("reply", i18n.T(ctx, "shortcuts.reply")) {
+						@icon.Reply(icon.Props{Class: "size-4"})
 					}
-					@dropdown.SubContent(dropdown.SubContentProps{Class: "w-44", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "mail.actions.more_label")}}) {
-						@mailContextSpamItems()
-						@dropdown.Separator()
-						@mailContextItem("download", i18n.T(ctx, "mail.actions.download")) {
-							@icon.Download(icon.Props{Class: "size-4"})
+					@mailContextItem("reply-all", i18n.T(ctx, "shortcuts.reply_all")) {
+						@icon.ReplyAll(icon.Props{Class: "size-4"})
+					}
+					@mailContextItem("forward", i18n.T(ctx, "shortcuts.forward")) {
+						@icon.Forward(icon.Props{Class: "size-4"})
+					}
+					@dropdownmenu.Separator()
+				</div>
+				@mailContextItem("read", i18n.T(ctx, "mail.actions.mark_read")) {
+					<span data-mail-context-icon="read">
+						@icon.MailOpen(icon.Props{Class: "size-4"})
+					</span>
+					<span data-mail-context-icon="unread" hidden>
+						@icon.Mail(icon.Props{Class: "size-4"})
+					</span>
+				}
+				@mailContextItem("star", i18n.T(ctx, "shortcuts.star")) {
+					<span data-mail-context-icon="star">
+						@icon.Star(icon.Props{Class: "size-4"})
+					</span>
+					<span data-mail-context-icon="unstar" hidden>
+						@icon.StarOff(icon.Props{Class: "size-4"})
+					</span>
+				}
+				@dropdownmenu.Separator()
+				@mailContextItem("archive", i18n.T(ctx, "shortcuts.archive")) {
+					<span data-mail-context-icon="archive">
+						@icon.Archive(icon.Props{Class: "size-4"})
+					</span>
+					<span data-mail-context-icon="unarchive" hidden>
+						@icon.ArchiveRestore(icon.Props{Class: "size-4"})
+					</span>
+				}
+				@mailContextItem("move", i18n.T(ctx, "mail.actions.move")) {
+					@icon.FolderInput(icon.Props{Class: "size-4"})
+				}
+				@mailContextItem("labels", i18n.T(ctx, "mail.actions.labels")) {
+					@icon.Tag(icon.Props{Class: "size-4"})
+				}
+				// Several messages have nothing else for More, so spam shows here.
+				<div data-mail-context-group="spam">
+					@mailContextSpamItems()
+				</div>
+				@dropdownmenu.Separator()
+				@mailContextItem("delete", i18n.T(ctx, "shortcuts.delete")) {
+					@icon.Trash2(icon.Props{Class: "size-4"})
+				}
+				<div data-mail-context-group="more">
+					@dropdownmenu.Separator()
+					@dropdownmenu.ContextSub(dropdownmenu.ContextSubProps{ID: "mail-context-more"}) {
+						@dropdownmenu.ContextSubTrigger() {
+							<span class="flex items-center gap-2">
+								@icon.Ellipsis(icon.Props{Class: "size-4"})
+								{ i18n.T(ctx, "common.more") }
+							</span>
 						}
-						@mailContextItem("source", i18n.T(ctx, "mail.actions.source")) {
-							@icon.FileCode(icon.Props{Class: "size-4"})
-						}
-						@mailContextItem("refetch", i18n.T(ctx, "mail.actions.refetch")) {
-							@icon.RefreshCw(icon.Props{Class: "size-4"})
+						@dropdownmenu.ContextSubContent(dropdownmenu.SubContentProps{Class: "w-44", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "mail.actions.more_label")}}) {
+							@mailContextSpamItems()
+							@dropdownmenu.Separator()
+							@mailContextItem("download", i18n.T(ctx, "mail.actions.download")) {
+								@icon.Download(icon.Props{Class: "size-4"})
+							}
+							@mailContextItem("source", i18n.T(ctx, "mail.actions.source")) {
+								@icon.FileCode(icon.Props{Class: "size-4"})
+							}
+							@mailContextItem("refetch", i18n.T(ctx, "mail.actions.refetch")) {
+								@icon.RefreshCw(icon.Props{Class: "size-4"})
+							}
 						}
 					}
-				}
-			</div>
+				</div>
+			}
 		}
-	}
+	</div>
 }
 
 templ mailContextSpamItems() {
@@ -155,7 +158,7 @@ templ mailContextSpamItems() {
 }
 
 templ mailContextItem(action string, label string) {
-	@dropdown.Item(dropdown.ItemProps{Class: mailContextItemClass(action), Attributes: templ.Attributes{"role": "menuitem", "data-mail-context-action": action}}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Class: mailContextItemClass(action), Attributes: templ.Attributes{"role": "menuitem", "data-mail-context-action": action}}) {
 		<span class="flex items-center gap-2">
 			{ children... }
 			<span data-mail-context-label>{ label }</span>
@@ -192,25 +195,27 @@ templ MailListHeader(accounts []models.Account, activeFolder string, totalCount 
 				</button>
 				<div class="mail-list-search-input-wrap groove flex min-w-0 items-stretch rounded-lg border border-border/50 bg-background focus-within:ring-2 focus-within:ring-ring">
 					@MailSearchScopeMenu(accounts, activeFolder, filters)
-					@popover.Root(popover.RootProps{ID: "mail-search-suggest"}) {
-						@popover.Trigger(popover.TriggerProps{TriggerType: popover.TriggerTypeManual, Class: "mail-list-search-field relative block min-w-0 flex-1"}) {
-							@icon.Search(icon.Props{Class: "absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"})
-							<input
-								type="text"
-								name="q"
-								placeholder={ i18n.T(ctx, "mail.search.label") }
-								data-mobile-placeholder={ i18n.T(ctx, "mail.search.label") }
-								class="h-9 w-full pl-8 pr-2 text-sm bg-transparent outline-none"
-								data-mail-search-input
-								autocomplete="off"
-								role="combobox"
-								aria-autocomplete="list"
-								aria-controls="mail-search-suggestions"
-								aria-expanded="false"
-							/>
+					<div class="contents">
+						@popover.Popover(popover.Props{ID: "mail-search-suggest"}) {
+							<span class="mail-list-search-field relative block min-w-0 flex-1" { popover.Anchor(ctx)... }>
+								@icon.Search(icon.Props{Class: "absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"})
+								<input
+									type="text"
+									name="q"
+									placeholder={ i18n.T(ctx, "mail.search.label") }
+									data-mobile-placeholder={ i18n.T(ctx, "mail.search.label") }
+									class="h-9 w-full pl-8 pr-2 text-sm bg-transparent outline-none"
+									data-mail-search-input
+									autocomplete="off"
+									role="combobox"
+									aria-autocomplete="list"
+									aria-controls="mail-search-suggestions"
+									aria-expanded="false"
+								/>
+							</span>
+							@MailSearchSuggestions(!filters.ByMessage)
 						}
-						@MailSearchSuggestions(!filters.ByMessage)
-					}
+					</div>
 					@MailSearchHelp(!filters.ByMessage)
 				</div>
 				<div class="mail-list-search-actions">
@@ -235,7 +240,7 @@ templ MailFilterTriState(name string, leftValue string, leftLabel string, rightV
 // mailSortOrderOption is one half of the sort menu's two-way order switch.
 templ mailSortOrderOption(value string, label string, checked bool) {
 	<label class="relative z-10 flex cursor-pointer items-center justify-center gap-1 rounded-md text-xs font-medium text-muted-foreground transition-colors duration-200 hover:text-foreground has-[:checked]:text-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
-		@radio.Radio(radio.Props{Name: "sort_order", Value: value, Checked: checked, Class: "pointer-events-none absolute inset-0 size-full opacity-0"})
+		@radiogroup.Item(radiogroup.ItemProps{Name: "sort_order", Value: value, Checked: checked, Class: "pointer-events-none absolute inset-0 size-full opacity-0"})
 		if value == "asc" {
 			@icon.ArrowUpNarrowWide(icon.Props{Class: "size-3.5"})
 		} else {
@@ -251,6 +256,63 @@ templ mailListDate(short string, withTime string) {
 	<span data-mail-date-short>{ short }</span>
 	if withTime != "" && withTime != short {
 		<span data-mail-date-with-time>{ withTime }</span>
+	}
+}
+
+// mailSortChoices are what the mail list can be sorted by, in the Sort
+// menu's order. Each one's label is the message "mail.sort.<value>".
+var mailSortChoices = []string{"date", "sender", "subject", "size", "unread", "starred", "attachments"}
+
+// mailSortValue is what the list is sorted by, its date by default.
+func mailSortValue(filters models.EmailFilters) string {
+	if slices.Contains(mailSortChoices, filters.SortBy) {
+		return filters.SortBy
+	}
+	return "date"
+}
+
+// mailFilterSelect is one of the advanced filters' dropdowns. Its first
+// choice, any, has no value; the filters fill in the others (app.js).
+templ mailFilterSelect(id, name, anyLabel string, choices []selectChoice) {
+	@selectcomp.Select(selectcomp.Props{Name: name, InputAttributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
+		@selectcomp.Trigger(selectcomp.TriggerProps{ID: id, Class: "h-8"}) {
+			@selectcomp.Value(selectcomp.ValueProps{Placeholder: anyLabel})
+		}
+		@selectcomp.Content() {
+			@selectcomp.Item(selectcomp.ItemProps{Value: ""}) {
+				{ anyLabel }
+			}
+			for _, choice := range choices {
+				@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
+					{ choice.Label }
+				}
+			}
+		}
+	}
+}
+
+// mailFilterAccountChoices are the accounts the advanced filters offer.
+func mailFilterAccountChoices(accounts []models.Account) []selectChoice {
+	choices := make([]selectChoice, 0, len(accounts))
+	for _, account := range accounts {
+		choices = append(choices, selectChoice{Value: account.ID, Label: accountTitle(account)})
+	}
+	return choices
+}
+
+// mailFilterAttachmentChoices are the kinds of attachment the advanced
+// filters offer, ending with an extension of one's own.
+func mailFilterAttachmentChoices(ctx context.Context) []selectChoice {
+	return []selectChoice{
+		{Value: "pdf", Label: "PDF"},
+		{Value: "image", Label: i18n.T(ctx, "mail.filters.type.images")},
+		{Value: "document", Label: i18n.T(ctx, "mail.filters.type.documents")},
+		{Value: "spreadsheet", Label: i18n.T(ctx, "mail.filters.type.spreadsheets")},
+		{Value: "presentation", Label: i18n.T(ctx, "mail.filters.type.presentations")},
+		{Value: "archive", Label: i18n.T(ctx, "mail.filters.type.archives")},
+		{Value: "audio", Label: i18n.T(ctx, "mail.filters.type.audio")},
+		{Value: "video", Label: i18n.T(ctx, "mail.filters.type.video")},
+		{Value: "custom", Label: i18n.T(ctx, "mail.filters.custom_extension")},
 	}
 }
 
@@ -307,62 +369,49 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 			<div class="mx-0.5 h-4 w-px bg-border" data-mail-list-view-divider aria-hidden="true"></div>
 			@MailListColumnSelector()
 		</div>
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
-				<button type="button" class="mail-list-sort-trigger inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={ i18n.T(ctx, "mail.sort.label") } data-mail-sort-trigger>
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				<button { dropdownmenu.Trigger(ctx)... } class="mail-list-sort-trigger inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={ i18n.T(ctx, "mail.sort.label") } data-mail-sort-trigger>
 					@icon.ArrowUpDown(icon.Props{Class: "size-3.5"})
 					<span class="mail-toolbar-collapsible" style="--collapse-gap: 0.375rem" data-mail-sort-label>{ mailSortLabel(ctx, filters) }</span>
 				</button>
-			}
-			@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "mobile-sheet w-64 normal-case tracking-normal p-3"}) {
-				<form class="space-y-3" data-mail-sort-form>
-					<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-						<span>{ i18n.T(ctx, "mail.sort.order_by") }</span>
-						@selectbox.SelectBox() {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "sort_by", Class: "h-8 bg-background text-xs", DisableClear: true}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "mail.sort.date")})
-							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-								@selectbox.Item(selectbox.ItemProps{Value: "date", Selected: filters.SortBy == "" || filters.SortBy == "date"}) {
-									{ i18n.T(ctx, "mail.sort.date") }
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-64 normal-case tracking-normal p-3"}) {
+					<form class="space-y-3" data-mail-sort-form>
+						<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
+							<label for="mail-sort-by">{ i18n.T(ctx, "mail.sort.order_by") }</label>
+							{{ sortBy := mailSortValue(filters) }}
+							@selectcomp.Select(selectcomp.Props{Name: "sort_by", DefaultValue: sortBy}) {
+								@selectcomp.Trigger(selectcomp.TriggerProps{ID: "mail-sort-by", Class: "h-8 bg-background text-xs"}) {
+									@selectcomp.Value() {
+										{ mailSortLabel(ctx, filters) }
+									}
 								}
-								@selectbox.Item(selectbox.ItemProps{Value: "sender", Selected: filters.SortBy == "sender"}) {
-									{ i18n.T(ctx, "mail.sort.sender") }
-								}
-								@selectbox.Item(selectbox.ItemProps{Value: "subject", Selected: filters.SortBy == "subject"}) {
-									{ i18n.T(ctx, "mail.sort.subject") }
-								}
-								@selectbox.Item(selectbox.ItemProps{Value: "size", Selected: filters.SortBy == "size"}) {
-									{ i18n.T(ctx, "mail.sort.size") }
-								}
-								@selectbox.Item(selectbox.ItemProps{Value: "unread", Selected: filters.SortBy == "unread"}) {
-									{ i18n.T(ctx, "mail.sort.unread") }
-								}
-								@selectbox.Item(selectbox.ItemProps{Value: "starred", Selected: filters.SortBy == "starred"}) {
-									{ i18n.T(ctx, "mail.sort.starred") }
-								}
-								@selectbox.Item(selectbox.ItemProps{Value: "attachments", Selected: filters.SortBy == "attachments"}) {
-									{ i18n.T(ctx, "mail.sort.attachments") }
+								@selectcomp.Content() {
+									for _, choice := range mailSortChoices {
+										@selectcomp.Item(selectcomp.ItemProps{Value: choice}) {
+											{ i18n.T(ctx, "mail.sort."+choice) }
+										}
+									}
 								}
 							}
-						}
-					</div>
-					<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
-						<span>{ i18n.T(ctx, "mail.sort.order") }</span>
-						<div class="mail-sort-order grid h-8 grid-cols-2 gap-0.5 rounded-lg border border-border bg-background p-0.5" role="radiogroup" aria-label={ i18n.T(ctx, "mail.sort.order") }>
-							<div class="mail-sort-order-indicator rounded-md border border-border bg-card shadow-sm" aria-hidden="true"></div>
-							@mailSortOrderOption("desc", i18n.T(ctx, "mail.sort.descending"), filters.SortOrder != "asc")
-							@mailSortOrderOption("asc", i18n.T(ctx, "mail.sort.ascending"), filters.SortOrder == "asc")
 						</div>
-					</div>
-					<button type="submit" class="inline-flex h-8 w-full items-center justify-center rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90">{ i18n.T(ctx, "mail.sort.apply") }</button>
-				</form>
+						<div class="space-y-1 text-[11px] font-medium text-muted-foreground">
+							<span>{ i18n.T(ctx, "mail.sort.order") }</span>
+							@radiogroup.RadioGroup(radiogroup.Props{Class: "mail-sort-order grid h-8 grid-cols-2 gap-0.5 rounded-lg border border-border bg-background p-0.5", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "mail.sort.order")}}) {
+								<div class="mail-sort-order-indicator rounded-md border border-border bg-card shadow-sm" aria-hidden="true"></div>
+								@mailSortOrderOption("desc", i18n.T(ctx, "mail.sort.descending"), filters.SortOrder != "asc")
+								@mailSortOrderOption("asc", i18n.T(ctx, "mail.sort.ascending"), filters.SortOrder == "asc")
+							}
+						</div>
+						<button type="submit" class="inline-flex h-8 w-full items-center justify-center rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90">{ i18n.T(ctx, "mail.sort.apply") }</button>
+					</form>
+				}
 			}
-		}
+		</div>
 		<div class="mail-list-toolbar-spacer flex-1"></div>
 		<div class="mail-delete-action items-center" data-mail-delete-action>
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					@button.Button(button.Props{
 						Variant:  button.VariantGhost,
 						Size:     button.SizeIcon,
@@ -378,9 +427,9 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 					}) {
 						@icon.Trash2(icon.Props{Class: "size-3.5"})
 					}
-				}
+				</span>
 				@tooltip.Content(tooltip.ContentProps{
-					Position:  tooltip.PositionBottom,
+					Side:      tooltip.SideBottom,
 					ShowArrow: true,
 				}) {
 					<span data-mail-delete-tooltip>
@@ -391,7 +440,7 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 		</div>
 		<div class="items-center gap-1" data-mail-selection-actions>
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					@button.Button(button.Props{
 						Variant:    button.VariantGhost,
 						Size:       button.SizeIcon,
@@ -406,9 +455,9 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 							@icon.ArchiveRestore(icon.Props{Class: "size-3.5"})
 						</span>
 					}
-				}
+				</span>
 				@tooltip.Content(tooltip.ContentProps{
-					Position:  tooltip.PositionBottom,
+					Side:      tooltip.SideBottom,
 					ShowArrow: true,
 				}) {
 					<span data-mail-archive-tooltip>
@@ -421,7 +470,7 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 				}
 			}
 			@tooltip.Tooltip() {
-				@tooltip.Trigger() {
+				<span class="contents" { tooltip.Trigger(ctx)... }>
 					@button.Button(button.Props{
 						Variant:    button.VariantGhost,
 						Size:       button.SizeIcon,
@@ -436,9 +485,9 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 							@icon.Mail(icon.Props{Class: "size-3.5"})
 						</span>
 					}
-				}
+				</span>
 				@tooltip.Content(tooltip.ContentProps{
-					Position:  tooltip.PositionBottom,
+					Side:      tooltip.SideBottom,
 					ShowArrow: true,
 				}) {
 					<span data-mail-read-tooltip>{ i18n.T(ctx, "mail.actions.mark_read") }</span>
@@ -446,7 +495,7 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 			}
 			<div class="mail-toolbar-collapsible" data-mail-overflow-rank="3">
 				@tooltip.Tooltip() {
-					@tooltip.Trigger() {
+					<span class="contents" { tooltip.Trigger(ctx)... }>
 						@button.Button(button.Props{
 							Variant:    button.VariantGhost,
 							Size:       button.SizeIcon,
@@ -461,9 +510,9 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 								@icon.StarOff(icon.Props{Class: "size-3.5"})
 							</span>
 						}
-					}
+					</span>
 					@tooltip.Content(tooltip.ContentProps{
-						Position:  tooltip.PositionBottom,
+						Side:      tooltip.SideBottom,
 						ShowArrow: true,
 					}) {
 						<span data-mail-star-tooltip>{ i18n.T(ctx, "shortcuts.star") }</span>
@@ -472,7 +521,7 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 			</div>
 			<div class="mail-toolbar-collapsible" data-mail-overflow-rank="2">
 				@tooltip.Tooltip() {
-					@tooltip.Trigger() {
+					<span class="contents" { tooltip.Trigger(ctx)... }>
 						@button.Button(button.Props{
 							Variant:    button.VariantGhost,
 							Size:       button.SizeIcon,
@@ -482,9 +531,9 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 						}) {
 							@icon.Tag(icon.Props{Class: "size-3.5"})
 						}
-					}
+					</span>
 					@tooltip.Content(tooltip.ContentProps{
-						Position:  tooltip.PositionBottom,
+						Side:      tooltip.SideBottom,
 						ShowArrow: true,
 					}) {
 						{ i18n.T(ctx, "mail.actions.labels_short") }
@@ -493,42 +542,42 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 			</div>
 			@mailToolbarSpamButton(mailFolderIDIsSpam(activeFolder, accounts))
 			<div class="mail-toolbar-collapsible" data-mail-collapsed data-mail-overflow-menu>
-				@dropdown.Dropdown() {
-					@dropdown.Trigger() {
+				<div class="contents">
+					@dropdownmenu.DropdownMenu() {
 						@button.Button(button.Props{
 							Variant:    button.VariantGhost,
 							Size:       button.SizeIcon,
 							Class:      "h-7 w-7",
-							Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "common.more_actions")},
+							Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": i18n.T(ctx, "common.more_actions")}),
 						}) {
 							@icon.EllipsisVertical(icon.Props{Class: "size-3.5"})
 						}
+						@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "mobile-sheet", Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd}) {
+							@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-mail-selection-action": "star", "data-mail-overflow-rank": "3", "data-mail-overflow-menu-item": ""}}) {
+								<span class="flex items-center gap-2">
+									@icon.Star(icon.Props{Class: "size-4"})
+									<span data-mail-star-menu-label>{ i18n.T(ctx, "shortcuts.star") }</span>
+								</span>
+							}
+							@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-mail-selection-action": "labels", "data-mail-overflow-rank": "2", "data-mail-overflow-menu-item": ""}}) {
+								<span class="flex items-center gap-2">
+									@icon.Tag(icon.Props{Class: "size-4"})
+									{ i18n.T(ctx, "mail.actions.labels") }
+								</span>
+							}
+							@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-mail-selection-action": mailSpamAction(mailFolderIDIsSpam(activeFolder, accounts)), "data-mail-overflow-rank": "1", "data-mail-overflow-menu-item": "", "data-mail-spam-toggle": ""}}) {
+								<span class="flex items-center gap-2 font-medium text-emerald-700 dark:text-emerald-300" data-mail-spam-variant="not-spam" hidden?={ !mailFolderIDIsSpam(activeFolder, accounts) }>
+									@icon.ShieldCheck(icon.Props{Class: "size-4"})
+									{ i18n.T(ctx, "mail.actions.not_spam") }
+								</span>
+								<span class="flex items-center gap-2" data-mail-spam-variant="spam" hidden?={ mailFolderIDIsSpam(activeFolder, accounts) }>
+									@icon.ShieldAlert(icon.Props{Class: "size-4"})
+									{ i18n.T(ctx, "mail.actions.report_spam") }
+								</span>
+							}
+						}
 					}
-					@dropdown.Content(dropdown.ContentProps{Class: "mobile-sheet", Placement: dropdown.PlacementBottomEnd}) {
-						@dropdown.Item(dropdown.ItemProps{Attributes: templ.Attributes{"data-mail-selection-action": "star", "data-mail-overflow-rank": "3", "data-mail-overflow-menu-item": ""}}) {
-							<span class="flex items-center gap-2">
-								@icon.Star(icon.Props{Class: "size-4"})
-								<span data-mail-star-menu-label>{ i18n.T(ctx, "shortcuts.star") }</span>
-							</span>
-						}
-						@dropdown.Item(dropdown.ItemProps{Attributes: templ.Attributes{"data-mail-selection-action": "labels", "data-mail-overflow-rank": "2", "data-mail-overflow-menu-item": ""}}) {
-							<span class="flex items-center gap-2">
-								@icon.Tag(icon.Props{Class: "size-4"})
-								{ i18n.T(ctx, "mail.actions.labels") }
-							</span>
-						}
-						@dropdown.Item(dropdown.ItemProps{Attributes: templ.Attributes{"data-mail-selection-action": mailSpamAction(mailFolderIDIsSpam(activeFolder, accounts)), "data-mail-overflow-rank": "1", "data-mail-overflow-menu-item": "", "data-mail-spam-toggle": ""}}) {
-							<span class="flex items-center gap-2 font-medium text-emerald-700 dark:text-emerald-300" data-mail-spam-variant="not-spam" hidden?={ !mailFolderIDIsSpam(activeFolder, accounts) }>
-								@icon.ShieldCheck(icon.Props{Class: "size-4"})
-								{ i18n.T(ctx, "mail.actions.not_spam") }
-							</span>
-							<span class="flex items-center gap-2" data-mail-spam-variant="spam" hidden?={ mailFolderIDIsSpam(activeFolder, accounts) }>
-								@icon.ShieldAlert(icon.Props{Class: "size-4"})
-								{ i18n.T(ctx, "mail.actions.report_spam") }
-							</span>
-						}
-					}
-				}
+				</div>
 			</div>
 		</div>
 	</div>
@@ -542,34 +591,34 @@ templ MailSelectAllControl() {
 			Class:      "mail-select-all-toggle",
 			Attributes: templ.Attributes{"data-mail-select-all-toggle": "", "aria-label": i18n.T(ctx, "mail.select.all_messages")},
 		})
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
 				@button.Button(button.Props{
 					Variant:    button.VariantGhost,
 					Size:       button.SizeIcon,
 					Class:      "h-7 w-5 text-muted-foreground hover:bg-transparent dark:hover:bg-transparent",
-					Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "mail.select.by_state")},
+					Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": i18n.T(ctx, "mail.select.by_state")}),
 				}) {
 					@icon.ChevronDown(icon.Props{Class: "size-3.5"})
 				}
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Class: "mobile-sheet mail-select-all-menu w-44"}) {
+					@mailSelectMenuItem("all", i18n.T(ctx, "mail.select.all"))
+					@mailSelectMenuItem("none", i18n.T(ctx, "mail.select.none"))
+					@dropdownmenu.Separator()
+					@mailSelectMenuItem("read", i18n.T(ctx, "mail.select.read"))
+					@mailSelectMenuItem("unread", i18n.T(ctx, "mail.select.unread"))
+					@mailSelectMenuItem("starred", i18n.T(ctx, "mail.select.starred"))
+					@mailSelectMenuItem("unstarred", i18n.T(ctx, "mail.select.unstarred"))
+					@dropdownmenu.Separator()
+					@mailSelectMenuItem("invert", i18n.T(ctx, "mail.select.invert"))
+				}
 			}
-			@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomStart, Class: "mobile-sheet mail-select-all-menu w-44"}) {
-				@mailSelectMenuItem("all", i18n.T(ctx, "mail.select.all"))
-				@mailSelectMenuItem("none", i18n.T(ctx, "mail.select.none"))
-				@dropdown.Separator()
-				@mailSelectMenuItem("read", i18n.T(ctx, "mail.select.read"))
-				@mailSelectMenuItem("unread", i18n.T(ctx, "mail.select.unread"))
-				@mailSelectMenuItem("starred", i18n.T(ctx, "mail.select.starred"))
-				@mailSelectMenuItem("unstarred", i18n.T(ctx, "mail.select.unstarred"))
-				@dropdown.Separator()
-				@mailSelectMenuItem("invert", i18n.T(ctx, "mail.select.invert"))
-			}
-		}
+		</div>
 	</div>
 }
 
 templ mailSelectMenuItem(value string, label string) {
-	@dropdown.Item(dropdown.ItemProps{Class: "text-xs", Attributes: templ.Attributes{"data-mail-select": value}}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "text-xs", Attributes: templ.Attributes{"data-mail-select": value}}) {
 		{ label }
 	}
 }
@@ -614,262 +663,214 @@ const mailListFilterButtonClass = "mail-list-advanced-filter-button relative h-9
 
 templ MailFiltersPopover(accounts []models.Account, conversations bool) {
 	{{ accounts = mailAccounts(accounts) }}
-	@popover.Root(popover.RootProps{ID: "mail-filters-popover", Class: "inline-flex"}) {
-		@popover.Trigger() {
-			@button.Button(button.Props{Variant: button.VariantOutline, Class: mailListFilterButtonClass, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "mail.filters.title"), "data-mail-filter-button": ""}}) {
+	<div class="inline-flex">
+		@popover.Popover(popover.Props{ID: "mail-filters-popover"}) {
+			@button.Button(button.Props{Variant: button.VariantOutline, Class: mailListFilterButtonClass, Attributes: utils.MergeAttributes(popover.Trigger(ctx), templ.Attributes{"aria-label": i18n.T(ctx, "mail.filters.title"), "data-mail-filter-button": ""})}) {
 				<span class="mail-list-filter-label">{ i18n.T(ctx, "mail.filters.title") }</span>
 				@icon.SlidersHorizontal(icon.Props{Class: "size-3.5"})
 				<span data-mail-filter-count class="hidden min-w-4 rounded-md bg-primary px-1 text-center text-[10px] leading-4 text-primary-foreground"></span>
 			}
-		}
-		@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomEnd, Offset: 8, Exclusive: true, Class: "mobile-sheet mail-filters-sheet z-[70] w-[min(36rem,calc(100vw-1.5rem))] max-w-none overflow-hidden p-0 [&::backdrop]:transition-colors [&::backdrop]:duration-150 data-[tui-popover-open=false]:[&::backdrop]:bg-black/0 data-[tui-popover-open=true]:[&::backdrop]:bg-black/25"}) {
-			<div class="mail-filters-sheet-body flex h-[min(32.2rem,calc(100vh-2rem))] min-h-0 flex-col">
-				<div class="shrink-0 border-b border-border px-4 py-3">
-					<h2 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.title") }</h2>
-					<p class="mail-filters-intro mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.intro") }</p>
-					<button type="button" class="mail-filters-applied hidden" data-mail-filters-applied data-mail-filters-applied-open>
-						<span data-mail-filters-applied-count></span>
-						@icon.ChevronRight(icon.Props{Class: "size-4"})
-					</button>
-				</div>
-				<form data-mail-advanced-filter-form class="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
-					<div class="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 sm:grid-cols-[9rem_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)]">
-						<nav class="flex shrink-0 gap-1 overflow-x-auto rounded-lg border border-border bg-muted/25 p-1.5 sm:self-start sm:flex-col sm:overflow-visible" aria-label={ i18n.T(ctx, "mail.filters.categories") }>
-							@MailFilterCategoryButton("calendar", i18n.T(ctx, "mail.filters.date_range"), true)
-							@MailFilterCategoryButton("audience", i18n.T(ctx, "mail.filters.cat.audience"), false)
-							@MailFilterCategoryButton("content", i18n.T(ctx, "mail.filters.cat.content"), false)
-							@MailFilterCategoryButton("files", i18n.T(ctx, "mail.filters.cat.files"), false)
-							@MailFilterCategoryButton("status", i18n.T(ctx, "mail.filters.cat.status"), false)
-						</nav>
-						<div data-mail-filter-panel-box class="h-full min-h-0 overflow-y-auto overscroll-contain rounded-lg border border-border bg-background/35 p-4 transition-[height] duration-200 ease-out">
-							<section data-mail-filter-panel="calendar" class="space-y-3">
-								<div>
-									<h3 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.date_range") }</h3>
-									<p class="mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.date_range_help") }</p>
-								</div>
-								<div class="grid gap-3">
-									<div class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.after") }
-										@MailFilterCalendarField("after_date", "mail-filter-after-calendar", i18n.T(ctx, "mail.filters.any_date"))
-									</div>
-									<div class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.before") }
-										@MailFilterCalendarField("before_date", "mail-filter-before-calendar", i18n.T(ctx, "mail.filters.any_date"))
-									</div>
-								</div>
-							</section>
-							<section data-mail-filter-panel="audience" class="hidden space-y-3">
-								<div>
-									<h3 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.people_title") }</h3>
-									<p class="mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.people_help") }</p>
-								</div>
-								<div class="grid gap-3">
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.contact") }
-										@selectbox.SelectBox(selectbox.Props{Attributes: templ.Attributes{"data-mail-contact-filter-select": ""}}) {
-											@selectbox.Trigger(selectbox.TriggerProps{Name: "participant", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
-												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "mail.filters.contact_placeholder")})
-											}
-											@selectbox.Content(selectbox.ContentProps{SearchPlaceholder: i18n.T(ctx, "mail.filters.contact_search"), DisableExclusive: true, Attributes: templ.Attributes{"data-mail-contact-filter-content": ""}}) {
-												<div data-mail-contact-filter-options>
-													<p class="px-2 py-3 text-center text-xs text-muted-foreground" data-mail-contact-filter-status>{ i18n.T(ctx, "mail.filters.contact_min") }</p>
-												</div>
-											}
-										}
-										<p class="text-[11px] font-normal text-muted-foreground">{ i18n.T(ctx, "mail.filters.contact_help") }</p>
-									</label>
-									if len(accounts) > 0 {
-										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-											{ i18n.T(ctx, "mail.filters.account") }
-											@selectbox.SelectBox() {
-												@selectbox.Trigger(selectbox.TriggerProps{Name: "account_id", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
-													@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "mail.filters.any_account")})
-												}
-												@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-													for _, account := range accounts {
-														@selectbox.Item(selectbox.ItemProps{Value: account.ID}) {
-															{ accountTitle(account) }
-														}
-													}
-												}
-											}
-										</label>
-									}
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.from") }
-										@input.Input(input.Props{Name: "from", Placeholder: i18n.T(ctx, "mail.filters.name_or_email"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
-									</label>
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.from_domain") }
-										@input.Input(input.Props{Name: "from_domain", Placeholder: "example.com", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
-									</label>
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.recipients") }
-										@input.Input(input.Props{Name: "to", Placeholder: i18n.T(ctx, "mail.filters.name_or_email"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
-									</label>
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.recipient_type") }
-										@selectbox.SelectBox() {
-											@selectbox.Trigger(selectbox.TriggerProps{Name: "recipient_type", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
-												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "mail.filters.any_type")})
-											}
-											@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-												@selectbox.Item(selectbox.ItemProps{Value: "to"}) {
-													{ i18n.T(ctx, "mail.field.to") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "cc"}) {
-													CC
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "bcc"}) {
-													BCC
-												}
-											}
-										}
-									</label>
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.recipient_domain") }
-										@input.Input(input.Props{Name: "recipient_domain", Placeholder: "example.com", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
-									</label>
-								</div>
-							</section>
-							<section data-mail-filter-panel="content" class="hidden space-y-3">
-								<div>
-									<h3 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.content_title") }</h3>
-									<p class="mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.content_help") }</p>
-								</div>
-								<div class="grid gap-3">
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.subject") }
-										@input.Input(input.Props{Name: "subject", Placeholder: i18n.T(ctx, "mail.filters.subject_placeholder"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
-									</label>
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.body") }
-										@input.Input(input.Props{Name: "body", Placeholder: i18n.T(ctx, "mail.filters.body_placeholder"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
-									</label>
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.tag") }
-										@input.Input(input.Props{Name: "tag", Placeholder: i18n.T(ctx, "mail.filters.tag_placeholder"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
-									</label>
-									if hasFlagColorAccounts(accounts) {
-										<div class="space-y-1.5 text-xs font-medium text-muted-foreground">
-											<p>{ i18n.T(ctx, "mail.flag_color.title") }</p>
-											@MailFlagColorSelect("flag_color", "", templ.Attributes{"data-mail-advanced-filter-input": ""})
-										</div>
-									}
-								</div>
-							</section>
-							<section data-mail-filter-panel="files" class="hidden space-y-3">
-								<div>
-									<h3 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.files_title") }</h3>
-									<p class="mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.files_help") }</p>
-								</div>
-								<div class="grid gap-3">
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.attachment_name") }
-										@input.Input(input.Props{Name: "attachment", Placeholder: "receipt.pdf", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
-									</label>
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.attachment_type") }
-										@selectbox.SelectBox() {
-											@selectbox.Trigger(selectbox.TriggerProps{Name: "attachment_type", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
-												@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "mail.filters.any_type")})
-											}
-											@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true}) {
-												@selectbox.Item(selectbox.ItemProps{Value: "pdf"}) {
-													PDF
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "image"}) {
-													{ i18n.T(ctx, "mail.filters.type.images") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "document"}) {
-													{ i18n.T(ctx, "mail.filters.type.documents") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "spreadsheet"}) {
-													{ i18n.T(ctx, "mail.filters.type.spreadsheets") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "presentation"}) {
-													{ i18n.T(ctx, "mail.filters.type.presentations") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "archive"}) {
-													{ i18n.T(ctx, "mail.filters.type.archives") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "audio"}) {
-													{ i18n.T(ctx, "mail.filters.type.audio") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "video"}) {
-													{ i18n.T(ctx, "mail.filters.type.video") }
-												}
-												@selectbox.Item(selectbox.ItemProps{Value: "custom"}) {
-													{ i18n.T(ctx, "mail.filters.custom_extension") }
-												}
-											}
-										}
-									</label>
-									<label data-mail-attachment-extension-field class="hidden space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.custom_extension") }
-										@input.Input(input.Props{Name: "attachment_extension", Placeholder: i18n.T(ctx, "mail.filters.extension_placeholder"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": "", "maxlength": "16", "pattern": "\\.?[A-Za-z0-9]+", "title": i18n.T(ctx, "mail.filters.extension_title")}})
-									</label>
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.min_size") }
-										@input.Input(input.Props{Name: "min_size_mb", Type: input.TypeNumber, Placeholder: "0 MB", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": "", "min": "0", "step": "0.1"}})
-									</label>
-									<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
-										{ i18n.T(ctx, "mail.filters.max_size") }
-										@input.Input(input.Props{Name: "max_size_mb", Type: input.TypeNumber, Placeholder: i18n.T(ctx, "mail.filters.any_size"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": "", "min": "0", "step": "0.1"}})
-									</label>
-								</div>
-							</section>
-							<section data-mail-filter-panel="status" class="hidden space-y-3">
-								<div>
-									<h3 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.status_title") }</h3>
-									<p class="mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.status_help") }</p>
-								</div>
-								<div class="grid gap-3">
-									<div class="space-y-1">
-										<div class="text-[11px] font-medium text-muted-foreground">{ i18n.T(ctx, "mail.filters.read_status") }</div>
-										@MailFilterTriState("status", "unread", i18n.T(ctx, "mail.select.unread"), "read", i18n.T(ctx, "mail.select.read"))
-									</div>
-									<div class="space-y-1">
-										<div class="text-[11px] font-medium text-muted-foreground">{ i18n.T(ctx, "mail.filters.attachments") }</div>
-										@MailFilterTriState("attachments", "no", i18n.T(ctx, "common.no"), "yes", i18n.T(ctx, "common.yes"))
-									</div>
-									<div class="space-y-1">
-										<div class="text-[11px] font-medium text-muted-foreground">{ i18n.T(ctx, "mail.tags") }</div>
-										@MailFilterTriState("tags", "no", i18n.T(ctx, "common.no"), "yes", i18n.T(ctx, "common.yes"))
-									</div>
-									if conversations {
-										<div class="space-y-1">
-											<div class="text-[11px] font-medium text-muted-foreground">{ i18n.T(ctx, "mail.filters.threads") }</div>
-											@MailFilterTriState("threads", "no", i18n.T(ctx, "common.no"), "yes", i18n.T(ctx, "common.yes"))
-										</div>
-									}
-								</div>
-							</section>
-						</div>
-					</div>
-					<div class="mt-auto flex items-center justify-between gap-2 border-t border-border pt-3">
-						<button type="button" data-mail-advanced-filter-clear class="h-8 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "mail.filters.clear_all") }</button>
-						<div class="flex items-center gap-2">
-							<button type="button" data-mail-filters-close class="h-8 rounded-md border border-border px-3 text-xs font-medium hover:bg-accent">{ i18n.T(ctx, "common.cancel") }</button>
-							<button type="submit" class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90">
-								<span>{ i18n.T(ctx, "common.apply") }</span>
-								<span data-mail-advanced-filter-count class="hidden min-w-4 rounded-md bg-primary-foreground/15 px-1.5 py-0.5 text-center text-[10px] leading-none">0</span>
-							</button>
-						</div>
-					</div>
-				</form>
-				<div class="mail-filters-applied-view" data-mail-filters-applied-view>
-					<div class="mail-filters-applied-view-header">
-						<button type="button" class="mail-filters-applied-back" data-mail-filters-applied-close aria-label={ i18n.T(ctx, "mail.filters.back") }>
-							@icon.ArrowLeft(icon.Props{Class: "size-5"})
+			@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignEnd, SideOffset: 8, Class: "mobile-sheet mail-filters-sheet z-[70] w-[min(36rem,calc(100vw-1.5rem))] max-w-none overflow-hidden p-0"}) {
+				<div class="mail-filters-sheet-body flex h-[min(32.2rem,calc(100vh-2rem))] min-h-0 flex-col">
+					<div class="shrink-0 border-b border-border px-4 py-3">
+						<h2 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.title") }</h2>
+						<p class="mail-filters-intro mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.intro") }</p>
+						<button type="button" class="mail-filters-applied hidden" data-mail-filters-applied data-mail-filters-applied-open>
+							<span data-mail-filters-applied-count></span>
+							@icon.ChevronRight(icon.Props{Class: "size-4"})
 						</button>
-						<h2 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.applied") }</h2>
 					</div>
-					<div class="mail-filters-applied-rows" data-mail-filters-applied-list></div>
+					<form data-mail-advanced-filter-form class="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
+						<div class="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 sm:grid-cols-[9rem_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)]">
+							<nav class="flex shrink-0 gap-1 overflow-x-auto rounded-lg border border-border bg-muted/25 p-1.5 sm:self-start sm:flex-col sm:overflow-visible" aria-label={ i18n.T(ctx, "mail.filters.categories") }>
+								@MailFilterCategoryButton("calendar", i18n.T(ctx, "mail.filters.date_range"), true)
+								@MailFilterCategoryButton("audience", i18n.T(ctx, "mail.filters.cat.audience"), false)
+								@MailFilterCategoryButton("content", i18n.T(ctx, "mail.filters.cat.content"), false)
+								@MailFilterCategoryButton("files", i18n.T(ctx, "mail.filters.cat.files"), false)
+								@MailFilterCategoryButton("status", i18n.T(ctx, "mail.filters.cat.status"), false)
+							</nav>
+							<div data-mail-filter-panel-box class="h-full min-h-0 overflow-y-auto overscroll-contain rounded-lg border border-border bg-background/35 p-4 transition-[height] duration-200 ease-out">
+								<section data-mail-filter-panel="calendar" class="space-y-3">
+									<div>
+										<h3 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.date_range") }</h3>
+										<p class="mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.date_range_help") }</p>
+									</div>
+									<div class="grid gap-3">
+										<div class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.after") }
+											@MailFilterCalendarField("after_date", "mail-filter-after-calendar", i18n.T(ctx, "mail.filters.any_date"))
+										</div>
+										<div class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.before") }
+											@MailFilterCalendarField("before_date", "mail-filter-before-calendar", i18n.T(ctx, "mail.filters.any_date"))
+										</div>
+									</div>
+								</section>
+								<section data-mail-filter-panel="audience" class="hidden space-y-3">
+									<div>
+										<h3 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.people_title") }</h3>
+										<p class="mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.people_help") }</p>
+									</div>
+									<div class="grid gap-3">
+										<div class="text-xs text-muted-foreground">
+											<label class="block font-medium" for="mail-contact-filter">{ i18n.T(ctx, "mail.filters.contact") }</label>
+											// The list shows what a search of the contacts finds (app.js).
+											@combobox.Combobox(combobox.Props{Name: "participant", Attributes: templ.Attributes{"data-mail-contact-filter-select": ""}, InputAttributes: templ.Attributes{"data-mail-advanced-filter-input": ""}}) {
+												@combobox.SelectTrigger(combobox.SelectTriggerProps{ID: "mail-contact-filter", Class: "h-8", Placeholder: i18n.T(ctx, "mail.filters.contact_placeholder")}) {
+													{ i18n.T(ctx, "mail.filters.contact_placeholder") }
+												}
+												@combobox.Content(combobox.ContentProps{NoFilter: true, Attributes: templ.Attributes{"data-mail-contact-filter-content": ""}}) {
+													@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "mail.filters.contact_search"), Attributes: templ.Attributes{"data-mail-contact-filter-search": ""}})
+													@combobox.List(combobox.ListProps{Attributes: templ.Attributes{"data-mail-contact-filter-options": ""}}) {
+														<p class="px-2 py-3 text-center text-xs text-muted-foreground" data-mail-contact-filter-status>{ i18n.T(ctx, "mail.filters.contact_min") }</p>
+													}
+													<template data-mail-contact-filter-item>
+														@combobox.Item(combobox.ItemProps{ID: "mail-contact-filter-option"}) {
+															{ "" }
+														}
+													</template>
+												}
+											}
+											<p class="mt-1.5 text-[11px] font-normal text-muted-foreground">{ i18n.T(ctx, "mail.filters.contact_help") }</p>
+										</div>
+										if len(accounts) > 0 {
+											<div class="text-xs text-muted-foreground">
+												<label class="block font-medium" for="mail-filter-account">{ i18n.T(ctx, "mail.filters.account") }</label>
+												@mailFilterSelect("mail-filter-account", "account_id", i18n.T(ctx, "mail.filters.any_account"), mailFilterAccountChoices(accounts))
+											</div>
+										}
+										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.from") }
+											@input.Input(input.Props{Name: "from", Placeholder: i18n.T(ctx, "mail.filters.name_or_email"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
+										</label>
+										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.from_domain") }
+											@input.Input(input.Props{Name: "from_domain", Placeholder: "example.com", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
+										</label>
+										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.recipients") }
+											@input.Input(input.Props{Name: "to", Placeholder: i18n.T(ctx, "mail.filters.name_or_email"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
+										</label>
+										<div class="text-xs text-muted-foreground">
+											<label class="block font-medium" for="mail-filter-recipient-type">{ i18n.T(ctx, "mail.filters.recipient_type") }</label>
+											@mailFilterSelect("mail-filter-recipient-type", "recipient_type", i18n.T(ctx, "mail.filters.any_type"), []selectChoice{
+												{Value: "to", Label: i18n.T(ctx, "mail.field.to")},
+												{Value: "cc", Label: "CC"},
+												{Value: "bcc", Label: "BCC"},
+											})
+										</div>
+										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.recipient_domain") }
+											@input.Input(input.Props{Name: "recipient_domain", Placeholder: "example.com", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
+										</label>
+									</div>
+								</section>
+								<section data-mail-filter-panel="content" class="hidden space-y-3">
+									<div>
+										<h3 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.content_title") }</h3>
+										<p class="mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.content_help") }</p>
+									</div>
+									<div class="grid gap-3">
+										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.subject") }
+											@input.Input(input.Props{Name: "subject", Placeholder: i18n.T(ctx, "mail.filters.subject_placeholder"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
+										</label>
+										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.body") }
+											@input.Input(input.Props{Name: "body", Placeholder: i18n.T(ctx, "mail.filters.body_placeholder"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
+										</label>
+										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.tag") }
+											@input.Input(input.Props{Name: "tag", Placeholder: i18n.T(ctx, "mail.filters.tag_placeholder"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
+										</label>
+										if hasFlagColorAccounts(accounts) {
+											<div class="space-y-1.5 text-xs font-medium text-muted-foreground">
+												<p>{ i18n.T(ctx, "mail.flag_color.title") }</p>
+												@MailFlagColorSelect("flag_color", "", i18n.T(ctx, "mail.filters.any_flag_color"), templ.Attributes{"data-mail-advanced-filter-input": ""})
+											</div>
+										}
+									</div>
+								</section>
+								<section data-mail-filter-panel="files" class="hidden space-y-3">
+									<div>
+										<h3 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.files_title") }</h3>
+										<p class="mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.files_help") }</p>
+									</div>
+									<div class="grid gap-3">
+										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.attachment_name") }
+											@input.Input(input.Props{Name: "attachment", Placeholder: "receipt.pdf", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": ""}})
+										</label>
+										<div class="text-xs text-muted-foreground">
+											<label class="block font-medium" for="mail-filter-attachment-type">{ i18n.T(ctx, "mail.filters.attachment_type") }</label>
+											@mailFilterSelect("mail-filter-attachment-type", "attachment_type", i18n.T(ctx, "mail.filters.any_type"), mailFilterAttachmentChoices(ctx))
+										</div>
+										<label data-mail-attachment-extension-field class="hidden space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.custom_extension") }
+											@input.Input(input.Props{Name: "attachment_extension", Placeholder: i18n.T(ctx, "mail.filters.extension_placeholder"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": "", "maxlength": "16", "pattern": "\\.?[A-Za-z0-9]+", "title": i18n.T(ctx, "mail.filters.extension_title")}})
+										</label>
+										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.min_size") }
+											@input.Input(input.Props{Name: "min_size_mb", Type: input.TypeNumber, Placeholder: "0 MB", Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": "", "min": "0", "step": "0.1"}})
+										</label>
+										<label class="space-y-1.5 text-xs font-medium text-muted-foreground">
+											{ i18n.T(ctx, "mail.filters.max_size") }
+											@input.Input(input.Props{Name: "max_size_mb", Type: input.TypeNumber, Placeholder: i18n.T(ctx, "mail.filters.any_size"), Class: "h-8", Attributes: templ.Attributes{"data-mail-advanced-filter-input": "", "min": "0", "step": "0.1"}})
+										</label>
+									</div>
+								</section>
+								<section data-mail-filter-panel="status" class="hidden space-y-3">
+									<div>
+										<h3 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.status_title") }</h3>
+										<p class="mt-0.5 text-xs text-muted-foreground">{ i18n.T(ctx, "mail.filters.status_help") }</p>
+									</div>
+									<div class="grid gap-3">
+										<div class="space-y-1">
+											<div class="text-[11px] font-medium text-muted-foreground">{ i18n.T(ctx, "mail.filters.read_status") }</div>
+											@MailFilterTriState("status", "unread", i18n.T(ctx, "mail.select.unread"), "read", i18n.T(ctx, "mail.select.read"))
+										</div>
+										<div class="space-y-1">
+											<div class="text-[11px] font-medium text-muted-foreground">{ i18n.T(ctx, "mail.filters.attachments") }</div>
+											@MailFilterTriState("attachments", "no", i18n.T(ctx, "common.no"), "yes", i18n.T(ctx, "common.yes"))
+										</div>
+										<div class="space-y-1">
+											<div class="text-[11px] font-medium text-muted-foreground">{ i18n.T(ctx, "mail.tags") }</div>
+											@MailFilterTriState("tags", "no", i18n.T(ctx, "common.no"), "yes", i18n.T(ctx, "common.yes"))
+										</div>
+										if conversations {
+											<div class="space-y-1">
+												<div class="text-[11px] font-medium text-muted-foreground">{ i18n.T(ctx, "mail.filters.threads") }</div>
+												@MailFilterTriState("threads", "no", i18n.T(ctx, "common.no"), "yes", i18n.T(ctx, "common.yes"))
+											</div>
+										}
+									</div>
+								</section>
+							</div>
+						</div>
+						<div class="mt-auto flex items-center justify-between gap-2 border-t border-border pt-3">
+							<button type="button" data-mail-advanced-filter-clear class="h-8 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "mail.filters.clear_all") }</button>
+							<div class="flex items-center gap-2">
+								<button type="button" data-mail-filters-close class="h-8 rounded-md border border-border px-3 text-xs font-medium hover:bg-accent">{ i18n.T(ctx, "common.cancel") }</button>
+								<button type="submit" class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90">
+									<span>{ i18n.T(ctx, "common.apply") }</span>
+									<span data-mail-advanced-filter-count class="hidden min-w-4 rounded-md bg-primary-foreground/15 px-1.5 py-0.5 text-center text-[10px] leading-none">0</span>
+								</button>
+							</div>
+						</div>
+					</form>
+					<div class="mail-filters-applied-view" data-mail-filters-applied-view>
+						<div class="mail-filters-applied-view-header">
+							<button type="button" class="mail-filters-applied-back" data-mail-filters-applied-close aria-label={ i18n.T(ctx, "mail.filters.back") }>
+								@icon.ArrowLeft(icon.Props{Class: "size-5"})
+							</button>
+							<h2 class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "mail.filters.applied") }</h2>
+						</div>
+						<div class="mail-filters-applied-rows" data-mail-filters-applied-list></div>
+					</div>
 				</div>
-			</div>
+			}
 		}
-	}
+	</div>
 }
 
 templ MailFilterCategoryButton(value string, label string, active bool) {
@@ -885,17 +886,17 @@ templ MailFilterCategoryButton(value string, label string, active bool) {
 }
 
 templ MailFilterCalendarField(name string, id string, placeholder string) {
-	@popover.Root() {
-		@popover.Trigger() {
-			<button type="button" class="flex h-8 w-full items-center justify-between rounded-md border border-input bg-input/30 px-3 text-sm font-normal text-foreground shadow-xs hover:bg-accent/50">
+	<div class="contents">
+		@popover.Popover() {
+			<button { popover.Trigger(ctx)... } class="flex h-8 w-full items-center justify-between rounded-md border border-input bg-input/30 px-3 text-sm font-normal text-foreground shadow-xs hover:bg-accent/50">
 				<span data-mail-date-display={ name } class="truncate text-muted-foreground">{ placeholder }</span>
 				@icon.Calendar(icon.Props{Class: "size-4 text-muted-foreground"})
 			</button>
+			@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignStart, Class: "z-[80] w-auto p-3"}) {
+				@calendar.Calendar(pickerCalendar(id, name, "[--cell-size:1.9rem]", 1970, time.Now().Year()+1))
+			}
 		}
-		@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomStart, Exclusive: false, Class: "z-[80] w-auto p-3"}) {
-			@calendar.Calendar(calendar.Props{ID: id, Name: name, Class: "[--cell-size:1.9rem]", HideHiddenInput: false, MinYear: 1970, MaxYear: time.Now().Year() + 1, StartOfWeek: pickerStartOfWeek(ctx)})
-		}
-	}
+	</div>
 }
 
 templ MailListEmails(accounts []models.Account, emails []models.Email, folderID string, selectedEmail *models.Email, totalCount int, scrollCount int, windowStart int, senderDisplayMode string, viewMode string, navigationMode string) {
@@ -1018,57 +1019,57 @@ type ListColumnOption struct {
 templ ListLayoutSelector(cardOpenAttribute string, list string, columns []ListColumnOption) {
 	<div data-mail-card-layout-trigger-wrapper>
 		@tooltip.Tooltip() {
-			@tooltip.Trigger() {
+			<span class="contents" { tooltip.Trigger(ctx)... }>
 				@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeIcon, Class: "h-6 w-6 rounded-md", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "mail.card_layout.customize"), cardOpenAttribute: ""}}) {
 					@icon.LayoutTemplate(icon.Props{Class: "size-3.5"})
 				}
-			}
-			@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionBottom, ShowArrow: true}) {
+			</span>
+			@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true}) {
 				{ i18n.T(ctx, "mail.card_layout.title") }
 			}
 		}
 	</div>
 	<div data-mail-table-column-trigger-wrapper>
-		@dropdown.Dropdown() {
-			@dropdown.Trigger(dropdown.TriggerProps{Attributes: templ.Attributes{"data-mail-list-display-menu-button": ""}}) {
-				@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeIcon, Class: "h-6 w-6 rounded-md", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "mail.columns.customize")}}) {
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeIcon, Class: "h-6 w-6 rounded-md", Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": i18n.T(ctx, "mail.columns.customize"), "data-mail-list-display-menu-button": ""})}) {
 					@icon.Settings(icon.Props{Class: "size-3.5"})
 				}
-			}
-			@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "normal-case tracking-normal max-h-none overflow-visible", Attributes: templ.Attributes{"data-mail-list-display-menu": ""}}) {
-				<div data-mail-table-column-menu data-table-columns-list={ list }>
-					// The columns scroll on their own, so the footer below them
-					// always shows.
-					<div class="max-h-[min(24rem,70dvh)] overflow-y-auto overflow-x-hidden">
-						@dropdown.Label(dropdown.LabelProps{Class: "text-xs text-muted-foreground"}) {
-							{ i18n.T(ctx, "mail.columns.title") }
-						}
-						for _, column := range columns {
-							@MailListColumnOption(column.ID, column.Label)
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "normal-case tracking-normal max-h-none overflow-visible", Attributes: templ.Attributes{"data-mail-list-display-menu": ""}}) {
+					<div data-mail-table-column-menu data-table-columns-list={ list }>
+						// The columns scroll on their own, so the footer below them
+						// always shows.
+						<div class="max-h-[min(24rem,70dvh)] overflow-y-auto overflow-x-hidden">
+							@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-xs text-muted-foreground"}) {
+								{ i18n.T(ctx, "mail.columns.title") }
+							}
+							for _, column := range columns {
+								@MailListColumnOption(column.ID, column.Label)
+							}
+						</div>
+						if list == "mail" {
+							// The footer: the folder or tag on screen can keep columns
+							// of its own. Search results are no folder, so app.js turns
+							// it off there.
+							@dropdownmenu.Separator()
+							@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2 transition-opacity duration-200 ease-out aria-disabled:pointer-events-none aria-disabled:opacity-50 motion-reduce:transition-none", CloseOnClick: utils.Ptr(false), Attributes: templ.Attributes{"role": "menuitemcheckbox", "aria-checked": "false", "aria-disabled": "false", "data-mail-table-place-item": ""}}) {
+								// The item takes the click; app.js keeps the box checked.
+								@checkbox.Checkbox(checkbox.Props{
+									Class:      "pointer-events-none",
+									Attributes: templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-mail-table-place-check": ""},
+								})
+								{ i18n.T(ctx, "mail.columns.this_folder_only") }
+							}
 						}
 					</div>
-					if list == "mail" {
-						// The footer: the folder or tag on screen can keep columns
-						// of its own. Search results are no folder, so app.js turns
-						// it off there.
-						@dropdown.Separator()
-						@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2 transition-opacity duration-200 ease-out aria-disabled:pointer-events-none aria-disabled:opacity-50 motion-reduce:transition-none", PreventClose: true, Attributes: templ.Attributes{"role": "menuitemcheckbox", "aria-checked": "false", "aria-disabled": "false", "data-mail-table-place-item": ""}}) {
-							// The item takes the click; app.js keeps the box checked.
-							@checkbox.Checkbox(checkbox.Props{
-								Class:      "pointer-events-none",
-								Attributes: templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-mail-table-place-check": ""},
-							})
-							{ i18n.T(ctx, "mail.columns.this_folder_only") }
-						}
-					}
-				</div>
+				}
 			}
-		}
+		</div>
 	</div>
 }
 
 templ MailListColumnOption(value string, label string) {
-	@dropdown.Item(dropdown.ItemProps{PreventClose: true, Class: "gap-2", Attributes: templ.Attributes{"data-mail-table-column-item": value}}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{CloseOnClick: utils.Ptr(false), Class: "gap-2", Attributes: templ.Attributes{"data-mail-table-column-item": value}}) {
 		<span class="w-4 shrink-0 text-primary opacity-0" data-mail-table-column-check={ value }>
 			@icon.Check(icon.Props{Class: "size-4"})
 		</span>
@@ -1243,12 +1244,12 @@ templ CardLayoutDialog(props CardLayoutDialogProps) {
 						<div class="flex min-w-0 items-center gap-1.5">
 							<div class="truncate text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "mail.card_layout.available") }</div>
 							@tooltip.Tooltip() {
-								@tooltip.Trigger(tooltip.TriggerProps{Class: "inline-flex shrink-0"}) {
+								<span class="inline-flex shrink-0" { tooltip.Trigger(ctx)... }>
 									<button type="button" class="mail-card-layout-help-trigger" aria-label={ i18n.T(ctx, "mail.card_layout.rules") }>
 										@icon.CircleQuestionMark(icon.Props{Class: "size-3.5"})
 									</button>
-								}
-								@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "mail-card-layout-help-tooltip"}) {
+								</span>
+								@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "mail-card-layout-help-tooltip"}) {
 									<p><strong>{ i18n.T(ctx, "mail.card_layout.text_fields") }</strong> { props.TextRule }</p>
 									<p><strong>{ i18n.T(ctx, "mail.card_layout.icon_fields") }</strong> { props.IconRule }</p>
 								}
@@ -1259,10 +1260,8 @@ templ CardLayoutDialog(props CardLayoutDialogProps) {
 				</div>
 			</div>
 			@dialog.Footer() {
-				@dialog.Close() {
-					@button.Button(button.Props{Class: "h-8 px-3 text-xs"}) {
-						{ i18n.T(ctx, "common.done") }
-					}
+				@button.Button(button.Props{Attributes: dialog.Close(ctx), Class: "h-8 px-3 text-xs"}) {
+					{ i18n.T(ctx, "common.done") }
 				}
 			}
 		}
@@ -1723,7 +1722,7 @@ func mailSpamAction(spamFolder bool) string {
 templ mailToolbarSpamButton(spamFolder bool) {
 	<div class="mail-toolbar-collapsible" data-mail-overflow-rank="1">
 		@tooltip.Tooltip() {
-			@tooltip.Trigger() {
+			<span class="contents" { tooltip.Trigger(ctx)... }>
 				@button.Button(button.Props{
 					Variant:  button.VariantGhost,
 					Size:     button.SizeIcon,
@@ -1743,9 +1742,9 @@ templ mailToolbarSpamButton(spamFolder bool) {
 						@icon.ShieldAlert(icon.Props{Class: "size-3.5"})
 					</span>
 				}
-			}
+			</span>
 			@tooltip.Content(tooltip.ContentProps{
-				Position:  tooltip.PositionBottom,
+				Side:      tooltip.SideBottom,
 				ShowArrow: true,
 			}) {
 				<span data-mail-spam-tooltip>

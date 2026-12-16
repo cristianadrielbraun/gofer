@@ -3,21 +3,19 @@ package views
 import "github.com/cristianadrielbraun/gofer/internal/i18n"
 
 import (
+	"github.com/cristianadrielbraun/gofer/components"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/collapsible"
-	"github.com/cristianadrielbraun/gofer/components/datepicker"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
-	"github.com/cristianadrielbraun/gofer/components/dropdown"
+	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	"github.com/cristianadrielbraun/gofer/components/popover"
 	"github.com/cristianadrielbraun/gofer/components/progress"
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/slider"
-	"github.com/cristianadrielbraun/gofer/components/timepicker"
-	"github.com/cristianadrielbraun/gofer/components/toast"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"strconv"
@@ -37,18 +35,9 @@ templ CalendarLayout(accounts []models.Account, month CalendarMonthData, uiSetti
 			@SavedPanelSizeStyle()
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			@ThemeColorsStyle(uiSettings)
-			@dialog.Script()
-			@dropdown.Script()
-			@popover.Script()
-			@datepicker.Script()
-			@timepicker.Script()
-			@toast.Script()
-			@collapsible.Script()
-			@selectbox.Script()
-			@progress.Script()
-			@SettingsComponentScripts()
 			@AppSidebarResponsiveStyle()
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
+			@components.Scripts()
 		</head>
 		<body class="bg-background text-foreground antialiased surface-desk" data-ui-settings={ uiSettingsJSON(uiSettings) }>
 			@CalendarShell(accounts, month, uiSettings)
@@ -106,36 +95,36 @@ templ CalendarSidebarContent(accounts []models.Account, loading bool) {
 					@icon.CalendarPlus(icon.Props{Class: "size-4"})
 					<span>{ i18n.T(ctx, "calendar.new_event") }</span>
 				</button>
-				@dropdown.Dropdown() {
-					@dropdown.Trigger() {
-						<button type="button" disabled?={ loading } class="btn-skeuo inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-l-none rounded-r-lg border-l border-sidebar-border/70 text-sidebar-primary-foreground disabled:opacity-50" aria-label={ i18n.T(ctx, "calendar.actions") }>
+				<div class="contents">
+					@dropdownmenu.DropdownMenu() {
+						<button { dropdownmenu.Trigger(ctx)... } disabled?={ loading } class="btn-skeuo inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-l-none rounded-r-lg border-l border-sidebar-border/70 text-sidebar-primary-foreground disabled:opacity-50" aria-label={ i18n.T(ctx, "calendar.actions") }>
 							@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 						</button>
-					}
-					@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "w-max min-w-48 whitespace-nowrap normal-case tracking-normal"}) {
-						@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-import-open": ""}}) {
-							<span class="inline-flex text-muted-foreground">
-								@icon.Upload(icon.Props{Class: "size-4"})
-							</span>
-							{ i18n.T(ctx, "calendar.import.menu") }
-						}
-						@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-export-open": ""}}) {
-							<span class="inline-flex text-muted-foreground">
-								@icon.Download(icon.Props{Class: "size-4"})
-							</span>
-							{ i18n.T(ctx, "calendar.export.menu") }
-						}
-						if CalendarSubscriptionsAllowed(ctx) {
-							@dropdown.Separator()
-							@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-subscription-add": ""}}) {
+						@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "w-max min-w-48 whitespace-nowrap normal-case tracking-normal"}) {
+							@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-import-open": ""}}) {
 								<span class="inline-flex text-muted-foreground">
-									@icon.Rss(icon.Props{Class: "size-4"})
+									@icon.Upload(icon.Props{Class: "size-4"})
 								</span>
-								{ i18n.T(ctx, "calendar.subscription.menu") }
+								{ i18n.T(ctx, "calendar.import.menu") }
+							}
+							@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-export-open": ""}}) {
+								<span class="inline-flex text-muted-foreground">
+									@icon.Download(icon.Props{Class: "size-4"})
+								</span>
+								{ i18n.T(ctx, "calendar.export.menu") }
+							}
+							if CalendarSubscriptionsAllowed(ctx) {
+								@dropdownmenu.Separator()
+								@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-subscription-add": ""}}) {
+									<span class="inline-flex text-muted-foreground">
+										@icon.Rss(icon.Props{Class: "size-4"})
+									</span>
+									{ i18n.T(ctx, "calendar.subscription.menu") }
+								}
 							}
 						}
 					}
-				}
+				</div>
 			</div>
 			@CalendarImportDialog(accounts)
 			@CalendarExportDialog(accounts)
@@ -187,7 +176,7 @@ templ CalendarSidebarContent(accounts []models.Account, loading bool) {
 					</div>
 					if CalendarSubscriptionsAllowed(ctx) {
 						@tooltip.Tooltip() {
-							@tooltip.Trigger() {
+							<span class="contents" { tooltip.Trigger(ctx)... }>
 								@button.Button(button.Props{
 									Variant:  button.VariantGhost,
 									Size:     button.SizeIcon,
@@ -200,8 +189,8 @@ templ CalendarSidebarContent(accounts []models.Account, loading bool) {
 								}) {
 									@icon.Plus(icon.Props{Class: "size-3.5"})
 								}
-							}
-							@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionRight, ShowArrow: true}) {
+							</span>
+							@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight, ShowArrow: true}) {
 								{ i18n.T(ctx, "calendar.subscription.add") }
 							}
 						}
@@ -223,8 +212,8 @@ templ calendarSourceRow(account models.Account, source models.AccountCalendarSou
 	<label class="group flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md py-1.5 pl-7 pr-2.5 text-[12px] text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sidebar-ring" data-calendar-source-row>
 		<span class="inline-flex shrink-0">
 			@checkbox.Checkbox(checkbox.Props{
-				ID:      "calendar-visible-" + source.ID,
-				Checked: !source.IsHidden, Disabled: loading,
+				ID:             "calendar-visible-" + source.ID,
+				DefaultChecked: !source.IsHidden, Disabled: loading,
 				Class: "size-3.5 border-sidebar-border checked:border-sidebar-primary checked:bg-sidebar-primary",
 				Attributes: templ.Attributes{
 					"data-calendar-visibility":    source.ID,
@@ -240,81 +229,81 @@ templ calendarSourceRow(account models.Account, source models.AccountCalendarSou
 		// already is the only one shown), or stop syncing it; a
 		// subscription's is changed or removed instead. Appears on hover or
 		// keyboard focus, and stays while the menu is open.
-		@dropdown.Dropdown() {
-			@dropdown.Trigger() {
-				<button type="button" disabled?={ loading } data-calendar-source-menu={ source.ID } aria-label={ i18n.T(ctx, "calendar.source.options", "calendar", calendarSourceDisplayName(ctx, source)) } class="inline-flex size-6 shrink-0 items-center justify-center rounded text-sidebar-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 disabled:pointer-events-none">
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				<button { dropdownmenu.Trigger(ctx)... } disabled?={ loading } data-calendar-source-menu={ source.ID } aria-label={ i18n.T(ctx, "calendar.source.options", "calendar", calendarSourceDisplayName(ctx, source)) } class="inline-flex size-6 shrink-0 items-center justify-center rounded text-sidebar-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 disabled:pointer-events-none">
 					@icon.Ellipsis(icon.Props{Class: "size-3.5"})
 				</button>
-			}
-			@dropdown.Content(dropdown.ContentProps{Placement: dropdown.PlacementBottomEnd, Class: "w-52 normal-case tracking-normal"}) {
-				@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-visibility-only": source.ID}}) {
-					<span class="inline-flex text-muted-foreground" data-calendar-only-icon="only">
-						@icon.Focus(icon.Props{Class: "size-4"})
-					</span>
-					<span class="inline-flex text-muted-foreground" data-calendar-only-icon="all" hidden>
-						@icon.Eye(icon.Props{Class: "size-4"})
-					</span>
-					<span data-calendar-only-tooltip={ source.ID }>{ i18n.T(ctx, "calendar.source.show_only") }</span>
-				}
-				if source.Provider != "ics" {
-					// A subscription's color is changed with the rest of it.
-					@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: calendarColorItemAttributes(ctx, account, source)}) {
-						<span class="inline-flex text-muted-foreground">
-							@icon.Palette(icon.Props{Class: "size-4"})
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "w-52 normal-case tracking-normal"}) {
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-visibility-only": source.ID}}) {
+						<span class="inline-flex text-muted-foreground" data-calendar-only-icon="only">
+							@icon.Focus(icon.Props{Class: "size-4"})
 						</span>
-						{ i18n.T(ctx, "calendar.color.menu") }
-					}
-				}
-				if source.Provider == "ics" {
-					// A subscription is changed and removed only in Gofer.
-					@dropdown.Separator()
-					@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: calendarSubscriptionEditAttributes(source)}) {
-						<span class="inline-flex text-muted-foreground">
-							@icon.Pencil(icon.Props{Class: "size-4"})
+						<span class="inline-flex text-muted-foreground" data-calendar-only-icon="all" hidden>
+							@icon.Eye(icon.Props{Class: "size-4"})
 						</span>
-						{ i18n.T(ctx, "calendar.subscription.edit") }
+						<span data-calendar-only-tooltip={ source.ID }>{ i18n.T(ctx, "calendar.source.show_only") }</span>
 					}
-					@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2 text-destructive hover:text-destructive focus:text-destructive", Attributes: templ.Attributes{"type": "button", "data-calendar-subscription-remove": source.ID, "data-calendar-source-name": calendarSourceDisplayName(ctx, source)}}) {
-						<span class="inline-flex">
-							@icon.Trash2(icon.Props{Class: "size-4"})
-						</span>
-						{ i18n.T(ctx, "calendar.subscription.remove") }
+					if source.Provider != "ics" {
+						// A subscription's color is changed with the rest of it.
+						@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: calendarColorItemAttributes(ctx, account, source)}) {
+							<span class="inline-flex text-muted-foreground">
+								@icon.Palette(icon.Props{Class: "size-4"})
+							</span>
+							{ i18n.T(ctx, "calendar.color.menu") }
+						}
 					}
-				} else {
-					@dropdown.Separator()
-					@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-source-stop": source.ID}}) {
-						<span class="inline-flex text-muted-foreground">
-							@icon.CircleMinus(icon.Props{Class: "size-4"})
-						</span>
-						{ i18n.T(ctx, "calendar.source.stop_syncing") }
-					}
-					if calendarTransferProvider(source.Provider) {
-						// Import adds the events of an .ics file to this
-						// calendar, when it can be written to; Export
-						// downloads all of its events as one.
-						@dropdown.Separator()
-						if calendarTransferWritable(source) {
-							@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-import-open": source.ID}}) {
+					if source.Provider == "ics" {
+						// A subscription is changed and removed only in Gofer.
+						@dropdownmenu.Separator()
+						@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: calendarSubscriptionEditAttributes(source)}) {
+							<span class="inline-flex text-muted-foreground">
+								@icon.Pencil(icon.Props{Class: "size-4"})
+							</span>
+							{ i18n.T(ctx, "calendar.subscription.edit") }
+						}
+						@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2 text-destructive hover:text-destructive focus:text-destructive", Attributes: templ.Attributes{"type": "button", "data-calendar-subscription-remove": source.ID, "data-calendar-source-name": calendarSourceDisplayName(ctx, source)}}) {
+							<span class="inline-flex">
+								@icon.Trash2(icon.Props{Class: "size-4"})
+							</span>
+							{ i18n.T(ctx, "calendar.subscription.remove") }
+						}
+					} else {
+						@dropdownmenu.Separator()
+						@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-source-stop": source.ID}}) {
+							<span class="inline-flex text-muted-foreground">
+								@icon.CircleMinus(icon.Props{Class: "size-4"})
+							</span>
+							{ i18n.T(ctx, "calendar.source.stop_syncing") }
+						}
+						if calendarTransferProvider(source.Provider) {
+							// Import adds the events of an .ics file to this
+							// calendar, when it can be written to; Export
+							// downloads all of its events as one.
+							@dropdownmenu.Separator()
+							if calendarTransferWritable(source) {
+								@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-import-open": source.ID}}) {
+									<span class="inline-flex text-muted-foreground">
+										@icon.Upload(icon.Props{Class: "size-4"})
+									</span>
+									{ i18n.T(ctx, "calendar.import.menu") }
+								}
+							}
+							@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/api/calendar/sources/" + source.ID + "/export", Class: "justify-start gap-2", Attributes: templ.Attributes{"download": "", "data-calendar-source-export": source.ID}}) {
 								<span class="inline-flex text-muted-foreground">
-									@icon.Upload(icon.Props{Class: "size-4"})
+									@icon.Download(icon.Props{Class: "size-4"})
 								</span>
-								{ i18n.T(ctx, "calendar.import.menu") }
+								{ i18n.T(ctx, "calendar.source.export_ics") }
 							}
 						}
-						@dropdown.Item(dropdown.ItemProps{Href: "/api/calendar/sources/" + source.ID + "/export", Class: "justify-start gap-2", Attributes: templ.Attributes{"download": "", "data-calendar-source-export": source.ID}}) {
-							<span class="inline-flex text-muted-foreground">
-								@icon.Download(icon.Props{Class: "size-4"})
-							</span>
-							{ i18n.T(ctx, "calendar.source.export_ics") }
-						}
+						@dropdownmenu.Separator()
+						// Rename and Delete change the calendar on its provider, for
+						// every app, not only in Gofer.
+						@CalendarSourceManageItems(account, source)
 					}
-					@dropdown.Separator()
-					// Rename and Delete change the calendar on its provider, for
-					// every app, not only in Gofer.
-					@CalendarSourceManageItems(account, source)
 				}
 			}
-		}
+		</div>
 		// The same 24px slot as the "Other calendars" count and buttons,
 		// so the icons at the end of every row line up.
 		<span class="relative inline-flex size-6 shrink-0 items-center justify-center">
@@ -344,9 +333,7 @@ templ CalendarImportDialog(accounts []models.Account) {
 			if len(calendars) == 0 && len(targets) == 0 {
 				<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "calendar.import.needs_account") }</p>
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: "calendar-import-dialog"}) {
-						<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.close") }</button>
-					}
+					<button { dialog.CloseFor("calendar-import-dialog")... } class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.close") }</button>
 				}
 			} else {
 				<form class="space-y-4" data-calendar-import-form>
@@ -356,19 +343,26 @@ templ CalendarImportDialog(accounts []models.Account) {
 						<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "calendar.import.file_help") }</p>
 					</div>
 					<div class="space-y-1.5">
-						<label class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.import.into") }</label>
-						@selectbox.SelectBox() {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "target", Class: "h-10 bg-background", Required: true, DisableClear: true, Attributes: templ.Attributes{"data-calendar-import-target": ""}}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.choose_calendar"), Class: "text-left"})
+						<label for="calendar-import-target" class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.import.into") }</label>
+						{{ target := calendarImportTarget(calendars, targets) }}
+						@selectcomp.Select(selectcomp.Props{Name: "target", DefaultValue: target, InputAttributes: templ.Attributes{"data-calendar-import-target": ""}}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{ID: "calendar-import-target", Class: "h-10 bg-background"}) {
+								if label := calendarTransferLabel(append(calendars, targets...), target); label != "" {
+									@selectcomp.Value(selectcomp.ValueProps{Class: "text-left"}) {
+										{ label }
+									}
+								} else {
+									@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "calendar.choose_calendar"), Class: "text-left"})
+								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
-								for i, choice := range calendars {
-									@selectbox.Item(selectbox.ItemProps{Value: choice.Value, Selected: i == 0}) {
+							@selectcomp.Content() {
+								for _, choice := range calendars {
+									@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
 										{ choice.Label }
 									}
 								}
-								for i, choice := range targets {
-									@selectbox.Item(selectbox.ItemProps{Value: choice.Value, Disabled: choice.Disabled, Selected: len(calendars) == 0 && i == calendarTransferFirstTarget(targets)}) {
+								for _, choice := range targets {
+									@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value, Disabled: choice.Disabled}) {
 										{ choice.Label }
 									}
 								}
@@ -388,9 +382,7 @@ templ CalendarImportDialog(accounts []models.Account) {
 						@progress.Progress(progress.Props{Max: 100, Value: 0, Size: progress.SizeSm, Attributes: templ.Attributes{"data-calendar-import-progress-bar": "", "aria-label": i18n.T(ctx, "calendar.import.progress")}})
 					</div>
 					@dialog.Footer() {
-						@dialog.Close(dialog.CloseProps{For: "calendar-import-dialog"}) {
-							<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
-						}
+						<button { dialog.CloseFor("calendar-import-dialog")... } class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
 						<button type="submit" data-calendar-import-submit class="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-70">
 							@icon.Upload(icon.Props{Class: "size-4"})
 							<span data-calendar-import-submit-label>{ i18n.T(ctx, "calendar.import.title") }</span>
@@ -418,21 +410,25 @@ templ CalendarExportDialog(accounts []models.Account) {
 			if len(calendars) == 0 {
 				<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "calendar.export.none") }</p>
 				@dialog.Footer() {
-					@dialog.Close(dialog.CloseProps{For: "calendar-export-dialog"}) {
-						<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.close") }</button>
-					}
+					<button { dialog.CloseFor("calendar-export-dialog")... } class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.close") }</button>
 				}
 			} else {
 				<form class="space-y-4" data-calendar-export-form>
 					<div class="space-y-1.5">
-						<label class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.calendar") }</label>
-						@selectbox.SelectBox() {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "source", Class: "h-10 bg-background", Required: true, DisableClear: true}) {
-								@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "calendar.choose_calendar"), Class: "text-left"})
+						<label for="calendar-export-source" class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.calendar") }</label>
+						@selectcomp.Select(selectcomp.Props{Name: "source", DefaultValue: calendarExportSource(calendars)}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{ID: "calendar-export-source", Class: "h-10 bg-background"}) {
+								if len(calendars) > 0 {
+									@selectcomp.Value(selectcomp.ValueProps{Class: "text-left"}) {
+										{ calendars[0].Label }
+									}
+								} else {
+									@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "calendar.choose_calendar"), Class: "text-left"})
+								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
-								for i, choice := range calendars {
-									@selectbox.Item(selectbox.ItemProps{Value: choice.SourceID, Selected: i == 0}) {
+							@selectcomp.Content() {
+								for _, choice := range calendars {
+									@selectcomp.Item(selectcomp.ItemProps{Value: choice.SourceID}) {
 										{ choice.Label }
 									}
 								}
@@ -440,9 +436,7 @@ templ CalendarExportDialog(accounts []models.Account) {
 						}
 					</div>
 					@dialog.Footer() {
-						@dialog.Close(dialog.CloseProps{For: "calendar-export-dialog"}) {
-							<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
-						}
+						<button { dialog.CloseFor("calendar-export-dialog")... } class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.cancel") }</button>
 						<button type="submit" data-calendar-export-submit class="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-70">
 							@icon.Download(icon.Props{Class: "size-4"})
 							{ i18n.T(ctx, "calendar.export.submit") }
@@ -459,19 +453,21 @@ templ CalendarExportDialog(accounts []models.Account) {
 // says when only Gofer will show the color picked, and a calendar showing a
 // color only Gofer has can go back to its provider's.
 templ CalendarColorPicker() {
-	@popover.Root(popover.RootProps{ID: "calendar-color-popover"}) {
-		@popover.Content(popover.ContentProps{Placement: popover.PlacementBottomStart, ShowArrow: true, Class: "mobile-sheet w-[16.5rem] normal-case tracking-normal"}) {
-			@colorPicker(colorPickerProps{
-				Title:             i18n.T(ctx, "calendar.color.title"),
-				CustomID:          "calendar-color-custom",
-				Attributes:        templ.Attributes{"data-calendar-color-picker": ""},
-				PreviewClass:      "rounded-full",
-				PreviewAttributes: templ.Attributes{"data-calendar-color-preview": ""},
-			}) {
-				@calendarColorPickerNotes()
+	<div class="contents">
+		@popover.Popover(popover.Props{ID: "calendar-color-popover"}) {
+			@popover.Content(popover.ContentProps{Side: popover.SideBottom, Align: popover.AlignStart, ShowArrow: true, Class: "mobile-sheet w-[16.5rem] normal-case tracking-normal"}) {
+				@colorPicker(colorPickerProps{
+					Title:             i18n.T(ctx, "calendar.color.title"),
+					CustomID:          "calendar-color-custom",
+					Attributes:        templ.Attributes{"data-calendar-color-picker": ""},
+					PreviewClass:      "rounded-full",
+					PreviewAttributes: templ.Attributes{"data-calendar-color-preview": ""},
+				}) {
+					@calendarColorPickerNotes()
+				}
 			}
 		}
-	}
+	</div>
 }
 
 // calendarColorPickerNotes are a calendar color picker's notes on where the
@@ -507,7 +503,7 @@ templ calendarColorPickerNotes() {
 // may be left for the feed to suggest.
 templ CalendarSubscriptionDialog() {
 	@dialog.Dialog(dialog.Props{ID: "calendar-subscription-dialog"}) {
-		@dialog.Content(dialog.ContentProps{Class: "data-dialog max-h-[calc(100dvh-2rem)] [&>[data-tui-dialog-panel]]:flex [&>[data-tui-dialog-panel]]:max-h-[calc(100dvh-2rem)] [&>[data-tui-dialog-panel]]:min-h-0 [&>[data-tui-dialog-panel]]:flex-col [&>[data-tui-dialog-panel]]:gap-0 [&>[data-tui-dialog-panel]]:p-0 sm:max-w-lg normal-case tracking-normal"}) {
+		@dialog.Content(dialog.ContentProps{Class: "data-dialog max-h-[calc(100dvh-2rem)] [&>[data-slot=dialog-panel]]:flex [&>[data-slot=dialog-panel]]:max-h-[calc(100dvh-2rem)] [&>[data-slot=dialog-panel]]:min-h-0 [&>[data-slot=dialog-panel]]:flex-col [&>[data-slot=dialog-panel]]:gap-0 [&>[data-slot=dialog-panel]]:p-0 sm:max-w-lg normal-case tracking-normal"}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
 				@dialog.Title() {
 					<span data-calendar-subscription-mode="add">{ i18n.T(ctx, "calendar.subscription.add_title") }</span>
@@ -558,14 +554,16 @@ templ CalendarSubscriptionDialog() {
 						</div>
 					</div>
 					<div class="space-y-1.5">
-						<span class="block text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "calendar.subscription.refresh") }</span>
-						@selectbox.SelectBox() {
-							@selectbox.Trigger(selectbox.TriggerProps{Name: "refresh_minutes", Class: "h-10 bg-background", Required: true, DisableClear: true, Attributes: templ.Attributes{"value": strconv.Itoa(calendarSubscriptionDefaultRefresh()), "data-calendar-subscription-refresh": strconv.Itoa(calendarSubscriptionDefaultRefresh())}}) {
-								@selectbox.Value(selectbox.ValueProps{Class: "text-left"})
+						<label for="calendar-subscription-refresh" class="block text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "calendar.subscription.refresh") }</label>
+						@selectcomp.Select(selectcomp.Props{Name: "refresh_minutes", DefaultValue: strconv.Itoa(calendarSubscriptionDefaultRefresh()), InputAttributes: templ.Attributes{"data-calendar-subscription-refresh": strconv.Itoa(calendarSubscriptionDefaultRefresh())}}) {
+							@selectcomp.Trigger(selectcomp.TriggerProps{ID: "calendar-subscription-refresh", Class: "h-10 bg-background"}) {
+								@selectcomp.Value(selectcomp.ValueProps{Class: "text-left"}) {
+									{ calendarSubscriptionRefreshLabel(ctx, calendarSubscriptionDefaultRefresh()) }
+								}
 							}
-							@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+							@selectcomp.Content() {
 								for _, minutes := range calendarSubscriptionRefreshChoices() {
-									@selectbox.Item(selectbox.ItemProps{Value: strconv.Itoa(minutes), Selected: minutes == calendarSubscriptionDefaultRefresh()}) {
+									@selectcomp.Item(selectcomp.ItemProps{Value: strconv.Itoa(minutes)}) {
 										{ calendarSubscriptionRefreshLabel(ctx, minutes) }
 									}
 								}
@@ -578,9 +576,7 @@ templ CalendarSubscriptionDialog() {
 					</p>
 				}
 				@dataDialogFooter() {
-					@dialog.Close() {
-						<button type="button" class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2 text-sm font-medium transition-colors hover:bg-accent">{ i18n.T(ctx, "common.cancel") }</button>
-					}
+					<button { dialog.Close(ctx)... } class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2 text-sm font-medium transition-colors hover:bg-accent">{ i18n.T(ctx, "common.cancel") }</button>
 					<button type="submit" data-calendar-subscription-submit class="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50">
 						<span data-calendar-subscription-mode="add">{ i18n.T(ctx, "calendar.subscription.subscribe") }</span>
 						<span data-calendar-subscription-mode="edit" hidden>{ i18n.T(ctx, "common.save") }</span>
@@ -602,7 +598,7 @@ templ CalendarSourceManageItems(account models.Account, source models.AccountCal
 	switch state {
 		case "personal", "personal-access":
 			for _, action := range []string{"rename-mine", "remove"} {
-				@dropdown.Item(dropdown.ItemProps{Class: calendarPersonalItemClass(state), Attributes: calendarPersonalItemAttributes(state, action, account, source, name)}) {
+				@dropdownmenu.Item(dropdownmenu.ItemProps{Class: calendarPersonalItemClass(state), Attributes: calendarPersonalItemAttributes(state, action, account, source, name)}) {
 					<span class={ "inline-flex", templ.KV("text-muted-foreground", state == "personal") }>
 						if action == "rename-mine" {
 							@icon.Pencil(icon.Props{Class: "size-4"})
@@ -623,7 +619,7 @@ templ CalendarSourceManageItems(account models.Account, source models.AccountCal
 				}
 			}
 		case "owner":
-			@dropdown.Item(dropdown.ItemProps{Class: "items-start justify-start gap-2", Disabled: true}) {
+			@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "items-start justify-start gap-2", Disabled: true}) {
 				<span class="inline-flex pt-0.5 text-muted-foreground">
 					@icon.Pencil(icon.Props{Class: "size-4"})
 				</span>
@@ -634,7 +630,7 @@ templ CalendarSourceManageItems(account models.Account, source models.AccountCal
 			}
 		case "access":
 			for _, action := range []string{"rename", "delete"} {
-				@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2 text-muted-foreground opacity-70", Attributes: templ.Attributes{
+				@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2 text-muted-foreground opacity-70", Attributes: templ.Attributes{
 					"type": "button", "aria-disabled": "true",
 					"data-calendar-source-needs-access": action, "data-calendar-source-name": name,
 					"data-calendar-account-email": account.Email, "data-calendar-account-name": account.Name,
@@ -657,14 +653,14 @@ templ CalendarSourceManageItems(account models.Account, source models.AccountCal
 				}
 			}
 		default:
-			@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-source-rename": source.ID, "data-calendar-source-name": name, "data-calendar-account-email": account.Email, "data-calendar-account-name": account.Name}}) {
+			@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2", Attributes: templ.Attributes{"type": "button", "data-calendar-source-rename": source.ID, "data-calendar-source-name": name, "data-calendar-account-email": account.Email, "data-calendar-account-name": account.Name}}) {
 				<span class="inline-flex text-muted-foreground">
 					@icon.Pencil(icon.Props{Class: "size-4"})
 				</span>
 				{ i18n.T(ctx, "calendar.source.rename") }
 			}
 			if source.Undeletable != "" {
-				@dropdown.Item(dropdown.ItemProps{Class: "items-start justify-start gap-2", Disabled: true}) {
+				@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "items-start justify-start gap-2", Disabled: true}) {
 					<span class="inline-flex pt-0.5 text-muted-foreground">
 						@icon.Trash2(icon.Props{Class: "size-4"})
 					</span>
@@ -674,7 +670,7 @@ templ CalendarSourceManageItems(account models.Account, source models.AccountCal
 					</span>
 				}
 			} else {
-				@dropdown.Item(dropdown.ItemProps{Class: "justify-start gap-2 text-destructive hover:text-destructive focus:text-destructive", Attributes: templ.Attributes{"type": "button", "data-calendar-source-delete": source.ID, "data-calendar-source-name": name, "data-calendar-provider": calendarSourceHome(ctx, source), "data-calendar-account-email": account.Email, "data-calendar-account-name": account.Name}}) {
+				@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "justify-start gap-2 text-destructive hover:text-destructive focus:text-destructive", Attributes: templ.Attributes{"type": "button", "data-calendar-source-delete": source.ID, "data-calendar-source-name": name, "data-calendar-provider": calendarSourceHome(ctx, source), "data-calendar-account-email": account.Email, "data-calendar-account-name": account.Name}}) {
 					<span class="inline-flex">
 						@icon.Trash2(icon.Props{Class: "size-4"})
 					</span>
@@ -688,13 +684,13 @@ templ CalendarSourceManageItems(account models.Account, source models.AccountCal
 // that aren't synced, each with a button that starts syncing it.
 templ CalendarOtherSources(account models.Account, loading bool) {
 	@collapsible.Collapsible(collapsible.Props{Class: "-mt-1.5 mb-2", Attributes: templ.Attributes{"data-calendar-other-sources": account.ID}}) {
-		@collapsible.Trigger(collapsible.TriggerProps{Class: "group"}) {
-			<button type="button" disabled?={ loading } class="flex min-h-7 w-full cursor-pointer items-center gap-1.5 rounded-md py-1 pl-7 pr-2.5 text-left text-[11px] text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:cursor-wait">
+		<div class="group">
+			<button { collapsible.Trigger(ctx)... } disabled?={ loading } class="group flex min-h-7 w-full cursor-pointer items-center gap-1.5 rounded-md py-1 pl-7 pr-2.5 text-left text-[11px] text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:cursor-wait">
 				@icon.ChevronRight(icon.Props{Class: "size-3 shrink-0 transition-transform group-aria-expanded:rotate-90"})
 				<span class="min-w-0 flex-1 truncate">{ i18n.T(ctx, "calendar.other_calendars") }</span>
 				<span class="inline-flex w-6 shrink-0 justify-center tabular-nums">{ strconv.Itoa(len(account.OtherCalendarSources)) }</span>
 			</button>
-		}
+		</div>
 		@collapsible.Content() {
 			<div class="space-y-0.5 pt-0.5" role="group" aria-label={ i18n.T(ctx, "calendar.other_calendars_for", "account", calendarAccountName(ctx, account)) }>
 				for _, source := range account.OtherCalendarSources {
@@ -702,7 +698,7 @@ templ CalendarOtherSources(account models.Account, loading bool) {
 						<span class="size-2 shrink-0 rounded-full opacity-60" style={ calendarEventColorStyle(CalendarEvent{SourceColor: source.Color}) }></span>
 						<span class="min-w-0 flex-1 truncate opacity-70" title={ calendarSourceDisplayName(ctx, source) }>{ calendarSourceDisplayName(ctx, source) }</span>
 						@tooltip.Tooltip() {
-							@tooltip.Trigger() {
+							<span class="contents" { tooltip.Trigger(ctx)... }>
 								@button.Button(button.Props{
 									Variant:  button.VariantGhost,
 									Size:     button.SizeIcon,
@@ -717,8 +713,8 @@ templ CalendarOtherSources(account models.Account, loading bool) {
 										@icon.Plus(icon.Props{Class: "size-3.5"})
 									</span>
 								}
-							}
-							@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionRight, ShowArrow: true}) {
+							</span>
+							@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight, ShowArrow: true}) {
 								{ i18n.T(ctx, "calendar.source.sync_this") }
 							}
 						}
@@ -755,7 +751,7 @@ templ CalendarSourceSyncIndicator(source models.AccountCalendarSource, loading b
 }
 
 templ CalendarMainPane(month CalendarMonthData, uiSettings map[string]string) {
-	<section id="mail-list" class="flex w-full max-lg:!w-full lg:flex flex-col border-r border-border bg-card h-full min-w-0 overflow-hidden" style={ "width:" + mailListWidthCSS(PanelSetting(uiSettings, "calendar", "mail_list_width", "50%")) } data-panel-section="calendar" aria-busy={ strconv.FormatBool(month.Loading) }>
+	<section id="mail-list" class="flex w-full max-lg:w-full! lg:flex flex-col border-r border-border bg-card h-full min-w-0 overflow-hidden" style={ "width:" + mailListWidthCSS(PanelSetting(uiSettings, "calendar", "mail_list_width", "50%")) } data-panel-section="calendar" aria-busy={ strconv.FormatBool(month.Loading) }>
 		@CalendarMainContent(month)
 		@CalendarMoveConfirm()
 		@CalendarContextMenu()
@@ -798,15 +794,15 @@ templ CalendarMainContent(month CalendarMonthData) {
 				// The view menu looks like the buttons beside it. Picking a view clicks
 				// its link, so moving to it works like any other calendar link.
 				<div class="shrink-0" data-calendar-view-nav>
-					@selectbox.SelectBox() {
-						@selectbox.Trigger(selectbox.TriggerProps{Class: calendarViewTriggerClass, DisableClear: true, Required: true, Attributes: templ.Attributes{"value": month.View, "aria-label": i18n.T(ctx, "calendar.view.label"), "data-calendar-view-select": ""}}) {
-							@selectbox.Value(selectbox.ValueProps{Class: "text-foreground"}) {
+					@selectcomp.Select(selectcomp.Props{ID: "calendar-view-select", DefaultValue: month.View, InputAttributes: templ.Attributes{"data-calendar-view-select": ""}}) {
+						@selectcomp.Trigger(selectcomp.TriggerProps{Class: calendarViewTriggerClass, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "calendar.view.label")}}) {
+							@selectcomp.Value(selectcomp.ValueProps{Class: "text-foreground"}) {
 								{ i18n.T(ctx, "calendar.view."+month.View) }
 							}
 						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, FitItems: true, Placement: popover.PlacementBottomEnd, Class: "mobile-sheet"}) {
+						@selectcomp.Content(selectcomp.ContentProps{FitItems: true, Align: selectcomp.AlignEnd, Class: "mobile-sheet"}) {
 							for _, view := range calendarViews {
-								@selectbox.Item(selectbox.ItemProps{Value: view, Selected: view == month.View, Attributes: templ.Attributes{"data-calendar-view-phone": strconv.FormatBool(calendarViewOnPhones(view))}}) {
+								@selectcomp.Item(selectcomp.ItemProps{Value: view, Attributes: templ.Attributes{"data-calendar-view-phone": strconv.FormatBool(calendarViewOnPhones(view))}}) {
 									{ i18n.T(ctx, "calendar.view."+view) }
 								}
 							}
@@ -827,7 +823,7 @@ templ CalendarMainContent(month CalendarMonthData) {
 						<button type="button" data-calendar-week-zoom="out" class="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35" aria-label={ i18n.T(ctx, "calendar.week.zoom_out") }>
 							@icon.Minus(icon.Props{Class: "size-3.5"})
 						</button>
-						@slider.Slider(slider.Props{Class: "w-28", Min: 1, Max: calendarWeekZoomLevels, Value: calendarWeekZoomDefaultLevel, Label: i18n.T(ctx, "calendar.week.zoom"), Attributes: templ.Attributes{"data-calendar-week-zoom-slider": true, "data-calendar-week-zoom-fit": true}})
+						@slider.Slider(slider.Props{Class: "data-horizontal:w-28", Min: 1, Max: calendarWeekZoomLevels, DefaultValue: []float64{calendarWeekZoomDefaultLevel}, Label: i18n.T(ctx, "calendar.week.zoom"), Attributes: templ.Attributes{"data-calendar-week-zoom-slider": true, "data-calendar-week-zoom-fit": true}})
 						<button type="button" data-calendar-week-zoom="in" class="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35" aria-label={ i18n.T(ctx, "calendar.week.zoom_in") }>
 							@icon.Plus(icon.Props{Class: "size-3.5"})
 						</button>
@@ -870,7 +866,7 @@ visibleEvents := calendarVisibleEventCount(dayEvents) }}
 													{{ event := candidate.Event
 continuesBefore := event.AllDay && event.StartDate < day.ISODate
 continuesAfter := event.AllDay && event.EndDate > day.Date.AddDate(0, 0, 1).Format("2006-01-02") }}
-													<button type="button" hidden?={ !candidate.Visible } data-calendar-source-id={ event.SourceID } data-calendar-source-hidden={ strconv.FormatBool(event.SourceHidden) } data-calendar-response-state={ calendarEventResponseState(event) } { calendarMoveAttributes(event)... } data-calendar-month-event={ event.ID } data-calendar-event-all-day={ strconv.FormatBool(event.AllDay) } data-calendar-event-start-date={ event.StartDate } data-calendar-event-end-date={ event.EndDate } data-calendar-continues-before?={ continuesBefore } data-calendar-continues-after?={ continuesAfter } class="group pointer-events-auto relative flex w-full min-w-0 items-center gap-1.5 truncate rounded bg-primary/[0.06] px-1.5 py-1 text-left text-[10px] leading-tight text-foreground transition-colors hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={ calendarEventResponseSummary(ctx, event) } aria-label={ i18n.T(ctx, "calendar.open_event", "event", calendarEventResponseSummary(ctx, event)) } aria-haspopup="dialog" aria-controls="calendar-event-details-content" hx-get={ calendarEventDetailsURL(event.ID) } hx-target="#app-pane-dialogs" hx-swap="innerHTML" hx-sync="#app-pane-dialogs:replace" hx-disabled-elt="this" data-calendar-event-trigger>
+													<button type="button" hidden?={ !candidate.Visible } data-calendar-source-id={ event.SourceID } data-calendar-source-hidden={ strconv.FormatBool(event.SourceHidden) } data-calendar-response-state={ calendarEventResponseState(event) } { calendarMoveAttributes(event)... } data-calendar-month-event={ event.ID } data-calendar-event-all-day={ strconv.FormatBool(event.AllDay) } data-calendar-event-start-date={ event.StartDate } data-calendar-event-end-date={ event.EndDate } data-calendar-continues-before?={ continuesBefore } data-calendar-continues-after?={ continuesAfter } class="group pointer-events-auto relative flex w-full min-w-0 items-center gap-1.5 truncate rounded bg-primary/[0.06] px-1.5 py-1 text-left text-[10px] leading-tight text-foreground transition-colors hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={ calendarEventResponseSummary(ctx, event) } aria-label={ i18n.T(ctx, "calendar.open_event", "event", calendarEventResponseSummary(ctx, event)) } aria-haspopup="dialog" aria-controls="calendar-event-details-dialog" hx-get={ calendarEventDetailsURL(event.ID) } hx-target="#app-pane-dialogs" hx-swap="innerHTML" hx-sync="#app-pane-dialogs:replace" hx-disabled-elt="this" data-calendar-event-trigger>
 														<span class={ "flex min-w-0 flex-1 items-center gap-1.5", templ.KV("invisible", continuesBefore && dayIndex > 0) }>
 															<span class="size-1.5 shrink-0 rounded-full" style={ calendarEventColorStyle(event) } data-calendar-event-color></span>
 															<span class="shrink-0 font-semibold text-primary">{ calendarEventTimeLabel(ctx, event, day.Date.Location()) }</span>
@@ -984,7 +980,7 @@ templ CalendarMainPartial(month CalendarMonthData) {
 // leaves out the clock or calendar picture, since the calendar sidebar is
 // narrow.
 templ CalendarAgendaEventCard(event CalendarEvent, location *time.Location, compact bool) {
-	<button type="button" hidden?={ event.SourceHidden } data-calendar-source-id={ event.SourceID } data-calendar-source-hidden={ strconv.FormatBool(event.SourceHidden) } data-calendar-response-state={ calendarEventResponseState(event) } data-calendar-agenda-event data-calendar-event-all-day={ strconv.FormatBool(event.AllDay) } data-calendar-event-start-date={ event.StartDate } data-calendar-event-end-date={ event.EndDate } data-calendar-event-start={ calendarEventTimestamp(event.StartAt) } data-calendar-event-end={ calendarEventTimestamp(event.EndAt) } class="group relative w-full rounded-xl border border-border bg-card px-3.5 py-3 text-left shadow-sm transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={ i18n.T(ctx, "calendar.open_event", "event", calendarEventResponseSummary(ctx, event)) } aria-haspopup="dialog" aria-controls="calendar-event-details-content" hx-get={ calendarEventDetailsURL(event.ID) } hx-target="#app-pane-dialogs" hx-swap="innerHTML" hx-sync="#app-pane-dialogs:replace" hx-disabled-elt="this" data-calendar-event-trigger>
+	<button type="button" hidden?={ event.SourceHidden } data-calendar-source-id={ event.SourceID } data-calendar-source-hidden={ strconv.FormatBool(event.SourceHidden) } data-calendar-response-state={ calendarEventResponseState(event) } data-calendar-agenda-event data-calendar-event-all-day={ strconv.FormatBool(event.AllDay) } data-calendar-event-start-date={ event.StartDate } data-calendar-event-end-date={ event.EndDate } data-calendar-event-start={ calendarEventTimestamp(event.StartAt) } data-calendar-event-end={ calendarEventTimestamp(event.EndAt) } class="group relative w-full rounded-xl border border-border bg-card px-3.5 py-3 text-left shadow-sm transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={ i18n.T(ctx, "calendar.open_event", "event", calendarEventResponseSummary(ctx, event)) } aria-haspopup="dialog" aria-controls="calendar-event-details-dialog" hx-get={ calendarEventDetailsURL(event.ID) } hx-target="#app-pane-dialogs" hx-swap="innerHTML" hx-sync="#app-pane-dialogs:replace" hx-disabled-elt="this" data-calendar-event-trigger>
 		<div class="flex items-start gap-3">
 			if !compact {
 				<div class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -1023,7 +1019,7 @@ templ calendarAgendaEmptyGlyph() {
 }
 
 // calendarArrowPair is the previous and next pair beside Today. The arrows
-// share one outline button's look, since templui has no button group.
+// share one outline button's look, since Gofer has no button group.
 templ calendarArrowPair(previous, next templ.Attributes) {
 	<div class="inline-flex h-8 items-center rounded-md border bg-card shadow-xs dark:border-input dark:bg-card" data-calendar-arrows>
 		<a { previous... } class="inline-flex h-full w-8 items-center justify-center rounded-l-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
@@ -1049,99 +1045,99 @@ templ CalendarDayDots(events []CalendarEvent) {
 // server what the event allows, then shows the items that apply: the edit
 // and delete ones in the shape the details dialog offers them.
 templ CalendarContextMenu() {
-	@popover.Root(popover.RootProps{ID: "calendar-context-menu", Attributes: templ.Attributes{"data-calendar-context-menu": ""}}) {
-		@popover.Trigger() {
-			<span class="pointer-events-none fixed left-0 top-0 size-px" aria-hidden="true" data-point-popover-anchor></span>
-		}
-		@popover.Content(popover.ContentProps{
-			Placement:  popover.PlacementBottomStart,
-			Offset:     2,
-			Class:      "z-50 w-52 rounded-md border border-border bg-popover p-1 shadow-md focus:outline-none",
-			Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "calendar.context.label")},
-		}) {
-			@dropdown.Label(dropdown.LabelProps{Class: "truncate text-xs font-medium text-muted-foreground", Attributes: templ.Attributes{"data-calendar-context-title": ""}})
-			@calendarContextItem("open", i18n.T(ctx, "calendar.context.open"), "") {
-				@icon.CalendarDays(icon.Props{Class: "size-4"})
-			}
-			@calendarContextItem("join", i18n.T(ctx, "calendar.join_meeting"), "") {
-				@icon.Video(icon.Props{Class: "size-4"})
-			}
-			@calendarContextItem("forward", i18n.T(ctx, "calendar.context.forward"), "") {
-				@icon.Forward(icon.Props{Class: "size-4"})
-			}
-			// Shown only when the event's actions are slow to arrive.
-			<div class="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground" role="status" data-calendar-context-loading hidden>
-				@icon.LoaderCircle(icon.Props{Class: "size-4 animate-spin"})
-				{ i18n.T(ctx, "calendar.context.loading") }
-			</div>
-			<div data-calendar-context-group="respond">
-				@dropdown.Separator()
-				@dropdown.Sub(dropdown.SubProps{ID: "calendar-context-respond"}) {
-					@dropdown.SubTrigger() {
-						<span class="flex items-center gap-2">
-							@icon.CircleCheck(icon.Props{Class: "size-4"})
-							{ i18n.T(ctx, "calendar.response.going") }
-						</span>
-					}
-					@dropdown.SubContent(dropdown.SubContentProps{Class: "w-40", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "calendar.response.respond")}}) {
-						for _, status := range []string{"accepted", "tentative", "declined"} {
-							@dropdown.Item(dropdown.ItemProps{Class: "aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground", Attributes: templ.Attributes{"role": "menuitem", "data-calendar-context-action": "respond", "data-calendar-context-response": status}}) {
-								<span class="flex items-center gap-2">
-									<span class="flex size-4 items-center justify-center">
-										@CalendarResponseIcon(status)
+	<div class="contents" data-calendar-context-menu>
+		@popover.Popover(popover.Props{ID: "calendar-context-menu"}) {
+			<span class="pointer-events-none fixed left-0 top-0 size-px" aria-hidden="true" data-point-popover-anchor { popover.Anchor(ctx)... }></span>
+			@popover.Content(popover.ContentProps{
+				Side:  popover.SideBottom, Align: popover.AlignStart,
+				SideOffset:     2,
+				Class:      "z-50 w-52 rounded-md border border-border bg-popover p-1 shadow-md focus:outline-none",
+				Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "calendar.context.label")},
+			}) {
+				@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "truncate text-xs font-medium text-muted-foreground", Attributes: templ.Attributes{"data-calendar-context-title": ""}})
+				@calendarContextItem("open", i18n.T(ctx, "calendar.context.open"), "") {
+					@icon.CalendarDays(icon.Props{Class: "size-4"})
+				}
+				@calendarContextItem("join", i18n.T(ctx, "calendar.join_meeting"), "") {
+					@icon.Video(icon.Props{Class: "size-4"})
+				}
+				@calendarContextItem("forward", i18n.T(ctx, "calendar.context.forward"), "") {
+					@icon.Forward(icon.Props{Class: "size-4"})
+				}
+				// Shown only when the event's actions are slow to arrive.
+				<div class="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground" role="status" data-calendar-context-loading hidden>
+					@icon.LoaderCircle(icon.Props{Class: "size-4 animate-spin"})
+					{ i18n.T(ctx, "calendar.context.loading") }
+				</div>
+				<div data-calendar-context-group="respond">
+					@dropdownmenu.Separator()
+					@dropdownmenu.ContextSub(dropdownmenu.ContextSubProps{ID: "calendar-context-respond"}) {
+						@dropdownmenu.ContextSubTrigger() {
+							<span class="flex items-center gap-2">
+								@icon.CircleCheck(icon.Props{Class: "size-4"})
+								{ i18n.T(ctx, "calendar.response.going") }
+							</span>
+						}
+						@dropdownmenu.ContextSubContent(dropdownmenu.SubContentProps{Class: "w-40", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "calendar.response.respond")}}) {
+							for _, status := range []string{"accepted", "tentative", "declined"} {
+								@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground", Attributes: templ.Attributes{"role": "menuitem", "data-calendar-context-action": "respond", "data-calendar-context-response": status}}) {
+									<span class="flex items-center gap-2">
+										<span class="flex size-4 items-center justify-center">
+											@CalendarResponseIcon(status)
+										</span>
+										{ calendarResponseChoiceLabel(ctx, status) }
 									</span>
-									{ calendarResponseChoiceLabel(ctx, status) }
-								</span>
+								}
 							}
 						}
 					}
-				}
-			</div>
-			<div data-calendar-context-group="change">
-				@dropdown.Separator()
-				@calendarContextItem("edit", i18n.T(ctx, "calendar.context.edit"), "") {
-					@icon.Pencil(icon.Props{Class: "size-4"})
-				}
-				@calendarContextItem("edit-series", i18n.T(ctx, "calendar.context.edit_series"), "") {
-					@icon.Pencil(icon.Props{Class: "size-4"})
-				}
-				@dropdown.Sub(dropdown.SubProps{ID: "calendar-context-edit", Attributes: templ.Attributes{"data-calendar-context-sub": "edit"}}) {
-					@dropdown.SubTrigger() {
-						<span class="flex items-center gap-2">
-							@icon.Pencil(icon.Props{Class: "size-4"})
-							{ i18n.T(ctx, "calendar.edit") }
-						</span>
+				</div>
+				<div data-calendar-context-group="change">
+					@dropdownmenu.Separator()
+					@calendarContextItem("edit", i18n.T(ctx, "calendar.context.edit"), "") {
+						@icon.Pencil(icon.Props{Class: "size-4"})
 					}
-					@dropdown.SubContent(dropdown.SubContentProps{Class: "w-40", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "calendar.edit")}}) {
-						@calendarContextItem("edit-occurrence", i18n.T(ctx, "calendar.context.this_event"), "") {}
-						@calendarContextItem("edit-whole-series", i18n.T(ctx, "calendar.context.entire_series"), "") {}
+					@calendarContextItem("edit-series", i18n.T(ctx, "calendar.context.edit_series"), "") {
+						@icon.Pencil(icon.Props{Class: "size-4"})
 					}
-				}
-				@calendarContextItem("delete", i18n.T(ctx, "calendar.source.delete"), "text-destructive "+menuDestructiveClass) {
-					@icon.Trash2(icon.Props{Class: "size-4"})
-				}
-				@calendarContextItem("delete-series", i18n.T(ctx, "calendar.context.delete_series"), "text-destructive "+menuDestructiveClass) {
-					@icon.Trash2(icon.Props{Class: "size-4"})
-				}
-				@dropdown.Sub(dropdown.SubProps{ID: "calendar-context-delete", Attributes: templ.Attributes{"data-calendar-context-sub": "delete"}}) {
-					@dropdown.SubTrigger(dropdown.SubTriggerProps{Class: "text-destructive " + menuDestructiveClass}) {
-						<span class="flex items-center gap-2">
-							@icon.Trash2(icon.Props{Class: "size-4"})
-							{ i18n.T(ctx, "calendar.delete") }
-						</span>
+					@dropdownmenu.ContextSub(dropdownmenu.ContextSubProps{ID: "calendar-context-edit", Attributes: templ.Attributes{"data-calendar-context-sub": "edit"}}) {
+						@dropdownmenu.ContextSubTrigger() {
+							<span class="flex items-center gap-2">
+								@icon.Pencil(icon.Props{Class: "size-4"})
+								{ i18n.T(ctx, "calendar.edit") }
+							</span>
+						}
+						@dropdownmenu.ContextSubContent(dropdownmenu.SubContentProps{Class: "w-40", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "calendar.edit")}}) {
+							@calendarContextItem("edit-occurrence", i18n.T(ctx, "calendar.context.this_event"), "") {}
+							@calendarContextItem("edit-whole-series", i18n.T(ctx, "calendar.context.entire_series"), "") {}
+						}
 					}
-					@dropdown.SubContent(dropdown.SubContentProps{Class: "w-40", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "calendar.delete")}}) {
-						@calendarContextItem("delete-occurrence", i18n.T(ctx, "calendar.context.this_event"), "text-destructive "+menuDestructiveClass) {}
-						@calendarContextItem("delete-whole-series", i18n.T(ctx, "calendar.context.entire_series"), "text-destructive "+menuDestructiveClass) {}
+					@calendarContextItem("delete", i18n.T(ctx, "calendar.source.delete"), "text-destructive "+menuDestructiveClass) {
+						@icon.Trash2(icon.Props{Class: "size-4"})
 					}
-				}
-			</div>
+					@calendarContextItem("delete-series", i18n.T(ctx, "calendar.context.delete_series"), "text-destructive "+menuDestructiveClass) {
+						@icon.Trash2(icon.Props{Class: "size-4"})
+					}
+					@dropdownmenu.ContextSub(dropdownmenu.ContextSubProps{ID: "calendar-context-delete", Attributes: templ.Attributes{"data-calendar-context-sub": "delete"}}) {
+						@dropdownmenu.ContextSubTrigger(dropdownmenu.SubTriggerProps{Class: "text-destructive " + menuDestructiveClass}) {
+							<span class="flex items-center gap-2">
+								@icon.Trash2(icon.Props{Class: "size-4"})
+								{ i18n.T(ctx, "calendar.delete") }
+							</span>
+						}
+						@dropdownmenu.ContextSubContent(dropdownmenu.SubContentProps{Class: "w-40", Attributes: templ.Attributes{"role": "menu", "aria-label": i18n.T(ctx, "calendar.delete")}}) {
+							@calendarContextItem("delete-occurrence", i18n.T(ctx, "calendar.context.this_event"), "text-destructive "+menuDestructiveClass) {}
+							@calendarContextItem("delete-whole-series", i18n.T(ctx, "calendar.context.entire_series"), "text-destructive "+menuDestructiveClass) {}
+						}
+					}
+				</div>
+			}
 		}
-	}
+	</div>
 }
 
 templ calendarContextItem(action string, label string, class string) {
-	@dropdown.Item(dropdown.ItemProps{Class: class, Attributes: templ.Attributes{"role": "menuitem", "data-calendar-context-action": action}}) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Class: class, Attributes: templ.Attributes{"role": "menuitem", "data-calendar-context-action": action}}) {
 		<span class="flex items-center gap-2">
 			{ children... }
 			{ label }

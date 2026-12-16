@@ -22,11 +22,11 @@ func TestSyncSettingsShowTheMinimum(t *testing.T) {
 		return out.String()
 	}
 	disabled := func(html, value string) bool {
-		item := regexp.MustCompile(`<[^>]*data-tui-selectbox-value="` + value + `"[^>]*>`).FindString(html)
+		item := regexp.MustCompile(`<[^>]*data-slot="select-item"[^>]*data-templ-value="` + value + `"[^>]*>`).FindString(html)
 		if item == "" {
 			t.Fatalf("no %s-minute choice", value)
 		}
-		return strings.Contains(item, `data-tui-selectbox-disabled="true"`)
+		return strings.Contains(item, `aria-disabled="true"`)
 	}
 	html := render(models.SyncSettings{SyncIntervalMinutes: 5})
 	if strings.Contains(html, "data-sync-interval-minimum") || disabled(html, "1") {

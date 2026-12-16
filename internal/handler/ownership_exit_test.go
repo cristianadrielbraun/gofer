@@ -86,6 +86,7 @@ func TestOwnershipExitFixtureKeepsPrivateResourceReadsUserScoped(t *testing.T) {
 				handle     http.HandlerFunc
 			}{
 				{name: "message", path: "/email/" + strconv.FormatInt(fixture.message.messageID, 10), pathValues: map[string]string{"id": strconv.FormatInt(fixture.message.messageID, 10)}, handle: fixture.handler.handleEmailPartial},
+				{name: "message attachments", path: "/email/" + strconv.FormatInt(fixture.message.messageID, 10) + "/attachments", pathValues: map[string]string{"id": strconv.FormatInt(fixture.message.messageID, 10)}, handle: fixture.handler.handleEmailAttachments},
 				{name: "contact", path: "/api/contacts/" + fixture.contact.ID + "/export", pathValues: map[string]string{"id": fixture.contact.ID}, handle: fixture.handler.handleExportContact},
 				{name: "draft", path: "/api/drafts/" + strconv.FormatInt(fixture.draftID, 10), pathValues: map[string]string{"id": strconv.FormatInt(fixture.draftID, 10)}, handle: fixture.handler.handleGetDraft},
 				{name: "attachment", path: "/api/attachments/" + strconv.FormatInt(fixture.message.attachmentID, 10) + "/download", pathValues: map[string]string{"id": strconv.FormatInt(fixture.message.attachmentID, 10)}, handle: fixture.handler.handleAttachmentDownload},

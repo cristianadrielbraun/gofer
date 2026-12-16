@@ -62,3 +62,37 @@ func TestBodyDownloadKeepsBcc(t *testing.T) {
 		t.Fatalf("recipients with Bcc in the copy = %v", got)
 	}
 }
+
+// A conversation's messages carry their Bcc as well as To and Cc, so the
+// reader can show who a sent message was blind-copied to.
+func TestThreadMessagesKeepBcc(t *testing.T) {
+	db, _ := seedMessageMutationTest(t, "imap", []UpsertFolderInput{{ID: "sent", AccountID: "acc", RemoteID: "Sent", Name: "Sent", Role: "sent", Selectable: true}})
+	if err := db.UpsertSyncMessages(t.Context(), []SyncMessage{{
+		AccountID: "acc", FolderID: "sent", RemoteUID: 2, MessageID: "<lunch@example.com>", Subject: "Lunch on Friday?", FromEmail: "user@example.com",
+		DateSent:      time.Now(),
+		ToRecipients:  []Recipient{{Name: "Sam Lee", Email: "sam@example.com"}},
+		CCRecipients:  []Recipient{{Email: "team@example.com"}},
+		BCCRecipients: []Recipient{{Name: "Casey Moore", Email: "casey@example.com"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := db.GetMessageLocalIDByInternetIDInternal(t.Context(), "acc", "<lunch@example.com>")
+	if err != nil || id == 0 {
+		t.Fatalf("GetMessageLocalIDByInternetIDInternal() = %d, %v", id, err)
+	}
+	var threadID string
+	if err := db.Read().QueryRow(`SELECT thread_id FROM messages WHERE id = ?`, id).Scan(&threadID); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := db.GetThreadMessages(t.Context(), "acc", threadID)
+	if err != nil || len(thread) != 1 {
+		t.Fatalf("GetThreadMessages() = %d messages, %v", len(thread), err)
+	}
+	item := thread[0]
+	if len(item.To) != 1 || item.To[0].Email != "sam@example.com" || len(item.CC) != 1 || item.CC[0].Email != "team@example.com" {
+		t.Fatalf("To %v, Cc %v", item.To, item.CC)
+	}
+	if len(item.BCC) != 1 || item.BCC[0].Email != "casey@example.com" || item.BCC[0].Name != "Casey Moore" {
+		t.Fatalf("Bcc %v, want Casey Moore <casey@example.com>", item.BCC)
+	}
+}

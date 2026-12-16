@@ -315,7 +315,7 @@ func TestCalendarNewEventAlwaysSelectsOneConfiguredCalendar(t *testing.T) {
 				if w.Code != 200 {
 					t.Fatal(w.Body.String())
 				}
-				for _, want := range []string{`name="source_id" data-tui-selectbox-hidden-input value="one-source"`, `data-tui-selectbox-required="true"`, `data-tui-selectbox-value="one-source" data-tui-selectbox-selected="true"`} {
+				for _, want := range []string{`name="source_id" value="one-source" required`, `data-templ-value="one-source" data-selected`} {
 					if !strings.Contains(w.Body.String(), want) {
 						t.Errorf("default calendar missing: %s", want)
 					}

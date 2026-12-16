@@ -154,8 +154,12 @@ func TestExistingContactRendersFocusedEditDialog(t *testing.T) {
 	}
 	// The contact lives in Gofer Local, so Local isn't one of the places
 	// Gofer Sync could also copy it to.
-	if strings.Contains(html, `data-tui-selectbox-value="local"`) {
-		t.Fatalf("the home is offered as a sync location: %s", html)
+	syncField := html[strings.Index(html, "data-contact-sync-targets"):]
+	if end := strings.Index(syncField, `id="contact-edit-contact-1"`); end >= 0 {
+		syncField = syncField[:end]
+	}
+	if strings.Contains(syncField, `data-templ-value="local"`) {
+		t.Fatalf("the home is offered as a sync location: %s", syncField)
 	}
 	if strings.Contains(html, "Choose a JPEG, PNG, or WebP image") {
 		t.Fatalf("editor should not render the old standalone avatar section: %s", html)
@@ -344,5 +348,19 @@ func TestContactAvatarRenderURLProxiesGoogleProviderPhotos(t *testing.T) {
 		if got := contactAvatarRenderURL(raw); got != raw {
 			t.Fatalf("render URL = %q, want %q unchanged", got, raw)
 		}
+	}
+}
+
+// Photos that came inside a vCard are stored as data: addresses, and the
+// avatar has to show them, not a blocked address.
+func TestContactAvatarShowsInlinePhotos(t *testing.T) {
+	photo := "data:image/png;base64,cGhvdG8="
+	contact := models.Contact{ID: "contact-1", Name: "Alex Rivera", Email: "alex@example.com", AvatarURL: photo}
+	var out bytes.Buffer
+	if err := ContactAvatar(contact, "size-10", "").Render(context.Background(), &out); err != nil {
+		t.Fatalf("ContactAvatar.Render() error = %v", err)
+	}
+	if want := `src="` + photo + `"`; !strings.Contains(out.String(), want) {
+		t.Fatalf("avatar lacks %s: %s", want, out.String())
 	}
 }

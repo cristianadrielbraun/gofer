@@ -17,8 +17,8 @@
     var visible = 0
     // The dialog is as wide as its widest folder: hiding folders would
     // narrow it while typing, so it keeps the width it opened with.
-    var box = root.closest("[data-tui-dialog-content]") || root.querySelector("[data-tui-dialog-content]")
-    if (box && box.open && !box.style.width && box.offsetWidth) box.style.width = box.offsetWidth + "px"
+    var box = root.closest('[data-slot="dialog-content"]')
+    if (box && window.templ && window.templ.dialog.isOpen(box) && !box.style.width && box.offsetWidth) box.style.width = box.offsetWidth + "px"
     root.querySelectorAll("[data-folder-picker-create-form]").forEach(function (form) { form.remove() })
     root.querySelectorAll("[data-folder-picker-new-label]").forEach(function (label) {
       label.textContent = typed ? goferT("js.mail.move.new_folder_named", { name: typed }) : goferT("js.mail.move.new_folder")
@@ -42,7 +42,7 @@
   // folder whose button was pressed. Once the server made it, made(folder)
   // decides what the picker does with it; an error shows under the name.
   function startCreate(button, made) {
-    var root = button && button.closest("dialog")
+    var root = button && button.closest('[data-slot="dialog-content"]')
     if (!root) return
     root.querySelectorAll("[data-folder-picker-create-form]").forEach(function (form) { form.remove() })
     var account = button.getAttribute("data-folder-picker-create-account") || ""
@@ -123,9 +123,9 @@
 
   // A closed picker sizes itself again when next opened: its folders may
   // have changed.
-  document.addEventListener("close", function (event) {
+  document.addEventListener("dialog-close", function (event) {
     var box = event.target
-    if (box && box.matches && box.matches("[data-tui-dialog-content]") && box.querySelector("[data-folder-picker-list]")) box.style.width = ""
+    if (box && box.matches && box.matches('[data-slot="dialog-content"]') && box.querySelector("[data-folder-picker-list]")) box.style.width = ""
   }, true)
 
   // A picker can sit inside a form, such as a rule's: typing in its own
@@ -142,9 +142,19 @@
   // value says it changed, which redraws or sends the form around it where
   // that is asked for. A new folder, made in the picker, is chosen once
   // made.
+  // The picker's dialog moves to the end of the page as it opens, out of
+  // its field, so a choice in it finds the field by the field's button,
+  // which names the dialog.
   function fieldOf(element) {
-    var field = element && element.closest("[data-folder-field]")
-    var opener = field && field.querySelector("[data-folder-field-open]")
+    var dialog = element && element.closest("[data-folder-field-dialog]")
+    var opener = null
+    if (dialog && dialog.id) {
+      document.querySelectorAll("[data-folder-field-open]").forEach(function (button) {
+        if (button.getAttribute("data-folder-field-open") === dialog.id) opener = button
+      })
+    }
+    var field = opener ? opener.closest("[data-folder-field]") : element && element.closest("[data-folder-field]")
+    if (!opener) opener = field && field.querySelector("[data-folder-field-open]")
     return field && opener ? { field: field, id: opener.getAttribute("data-folder-field-open") } : null
   }
 
@@ -153,10 +163,11 @@
     var shown = picker.field.querySelector("[data-folder-field-shown]")
     if (!input) return
     if (shown && template) shown.replaceChildren(template.content.cloneNode(true))
-    picker.field.querySelectorAll("[data-folder-field-choice]").forEach(function (choice) {
+    var dialog = document.getElementById(picker.id) || picker.field
+    dialog.querySelectorAll("[data-folder-field-choice]").forEach(function (choice) {
       choice.setAttribute("aria-selected", choice.getAttribute("data-folder-field-choice") === value ? "true" : "false")
     })
-    if (window.tui && window.tui.dialog) window.tui.dialog.close(picker.id)
+    if (window.templ && window.templ.dialog) window.templ.dialog.close(picker.id)
     if (input.value === value) return
     input.value = value
     input.dispatchEvent(new Event("change", { bubbles: true }))
@@ -169,11 +180,11 @@
     if (open) {
       var opening = fieldOf(open)
       var root = opening && document.getElementById(opening.id)
-      if (!root || !window.tui || !window.tui.dialog) return
+      if (!root || !window.templ || !window.templ.dialog) return
       var search = root.querySelector("[data-folder-picker-search]")
       if (search) search.value = ""
       filter(root)
-      window.tui.dialog.open(opening.id)
+      window.templ.dialog.open(opening.id)
       var selected = root.querySelector('[data-folder-field-choice][aria-selected="true"]')
       if (selected) selected.scrollIntoView({ block: "center" })
       if (search && window.matchMedia("(pointer: fine)").matches) search.focus()

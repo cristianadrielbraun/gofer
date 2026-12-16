@@ -27,6 +27,9 @@ const (
 	// userCredentialIMAP signs an Outlook account in to Microsoft's IMAP
 	// server, for real-time folders.
 	userCredentialIMAP
+	// userCredentialSMTP signs an Outlook account in to Microsoft's SMTP
+	// server, which sends its mail.
+	userCredentialSMTP
 )
 
 // Known grants and cached access-token scopes are different for a scoped Graph
@@ -175,6 +178,13 @@ func (s *UserCredentials) GetMicrosoftIMAPTokenForUser(ctx context.Context, owne
 	token, err := s.serviceToken(ctx, owner, id, userCredentialIMAP, providers.OAuthMicrosoft, false)
 	return token, microsoftIMAPError(err)
 }
+
+// GetMicrosoftSMTPTokenForUser signs the owner's Outlook account in to
+// Microsoft's SMTP server. A grant that does not allow SMTP sending is
+// ErrMicrosoftSMTPNotGranted, and nothing goes to Microsoft.
+func (s *UserCredentials) GetMicrosoftSMTPTokenForUser(ctx context.Context, owner, id string) (string, error) {
+	return s.serviceToken(ctx, owner, id, userCredentialSMTP, providers.OAuthMicrosoft, false)
+}
 func (s *UserCredentials) GetGoogleCalendarTokenForUser(ctx context.Context, owner, id string) (string, error) {
 	return s.serviceToken(ctx, owner, id, userCredentialCalendarRead, providers.OAuthGoogle, false)
 }
@@ -264,6 +274,9 @@ func (s *UserCredentials) serviceAuthorizationFrom(ctx context.Context, owner, i
 		if purpose == userCredentialCalendarRead && record.Provider == providers.OAuthGoogle && !googleCalendarReadAllowed(record.grantedScopes) {
 			return errors.New("Google Calendar reads are not authorized; reconnect this account to grant Calendar access")
 		}
+		if purpose == userCredentialSMTP && !grantAllowsSMTP(record.grantedScopes) {
+			return ErrMicrosoftSMTPNotGranted
+		}
 		var scopes []string
 		if record.Provider == providers.OAuthMicrosoft {
 			switch purpose {
@@ -275,12 +288,15 @@ func (s *UserCredentials) serviceAuthorizationFrom(ctx context.Context, owner, i
 				scopes = []string{microsoftGraphCalendarWriteScope}
 			case userCredentialIMAP:
 				scopes = []string{microsoftIMAPScope}
+			case userCredentialSMTP:
+				scopes = []string{microsoftSMTPScope}
 			default:
 				return errors.New("unknown credential service")
 			}
 		}
-		// The cached access token is Graph's, which the IMAP server refuses.
-		cached := purpose != userCredentialIMAP && ownedGraphHasScopes(record.Scopes, scopes...)
+		// The cached access token is Graph's, which the IMAP and SMTP servers
+		// refuse.
+		cached := purpose != userCredentialIMAP && purpose != userCredentialSMTP && ownedGraphHasScopes(record.Scopes, scopes...)
 		if record.Provider == providers.OAuthGoogle {
 			if purpose == userCredentialCalendarRead {
 				cached = googleCalendarReadAllowed(record.Scopes)

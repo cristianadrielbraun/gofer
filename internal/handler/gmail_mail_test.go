@@ -572,3 +572,101 @@ func TestGmailRepliesNameTheOriginalThread(t *testing.T) {
 		t.Fatalf("threads named after Gmail refused the thread = %q, want %q", got, want)
 	}
 }
+
+// A reply sent through an identity's own server is filed in Gmail's Sent
+// afterwards. Gmail doesn't group a stored message by its headers, so the
+// copy names the original's thread too.
+func TestGmailSentCopiesOfRepliesNameTheOriginalThread(t *testing.T) {
+	ctx := context.Background()
+	h, db := newGmailAPITestHandler(t, ctx)
+	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+		{ID: "acc_inbox", AccountID: "acc", RemoteID: "INBOX", ProviderRemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true},
+		{ID: "acc_sent", AccountID: "acc", RemoteID: "[Gmail]/Sent Mail", ProviderRemoteID: "SENT", Name: "Sent", Role: "sent", Selectable: true},
+	}); err != nil {
+		t.Fatalf("UpsertFolders() error = %v", err)
+	}
+	if _, err := db.UpsertProviderSyncMessages(ctx, []storage.ProviderSyncMessage{{
+		AccountID: "acc", FolderID: "acc_inbox", ProviderMessageID: "gmail-lunch", ProviderThreadID: "thread-lunch",
+		InternetMessageID: "<lunch@example.com>", Subject: "Lunch on Friday?", FromEmail: "alex@example.com",
+		DateSent: time.Now(), DateReceived: time.Now(),
+	}}); err != nil {
+		t.Fatalf("UpsertProviderSyncMessages() error = %v", err)
+	}
+
+	var mu sync.Mutex
+	var threads []string
+	refuseThreads := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			// No copy is filed yet.
+			_, _ = w.Write([]byte(`{"messages":[]}`))
+			return
+		}
+		var payload struct {
+			ThreadID string `json:"threadId"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode payload: %v", err)
+		}
+		mu.Lock()
+		threads = append(threads, payload.ThreadID)
+		refuse := refuseThreads && payload.ThreadID != ""
+		mu.Unlock()
+		if refuse {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":404,"message":"Requested entity was not found."}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"gmail-filed"}`))
+	}))
+	defer server.Close()
+	previousBase := gmailAPIBaseURL
+	gmailAPIBaseURL = server.URL
+	t.Cleanup(func() { gmailAPIBaseURL = previousBase })
+
+	to, _ := message.ParseAddressList("alex@example.com")
+	cfg := &models.AccountConfig{AccountID: "acc", Provider: providers.ProviderGmail}
+	file := func(msg *message.OutgoingMessage) {
+		t.Helper()
+		raw, err := message.BuildMIMEMessage(msg)
+		if err != nil {
+			t.Fatalf("build MIME: %v", err)
+		}
+		snapshot, err := json.Marshal(outgoingMessageSnapshot{FromEmail: msg.FromEmail, Subject: msg.Subject, MessageID: msg.MessageID})
+		if err != nil {
+			t.Fatalf("encode snapshot: %v", err)
+		}
+		h.fileProviderSentCopy(ctx, storage.OutgoingSend{ID: "send-" + msg.MessageID, AccountID: "acc", MIMEData: raw, MessageJSON: snapshot}, cfg, "acc_sent")
+	}
+	filed := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := threads
+		threads = nil
+		return got
+	}
+	reply := &message.OutgoingMessage{
+		FromEmail: "me@example.org", To: to, Subject: "Re: Lunch on Friday?", TextBody: "Count me in.",
+		InReplyTo: "<lunch@example.com>", References: "<lunch@example.com>", MessageID: "<reply@example.org>", Date: time.Now(),
+	}
+	fresh := &message.OutgoingMessage{
+		FromEmail: "me@example.org", To: to, Subject: "Plans", TextBody: "Free on Saturday?", MessageID: "<fresh@example.org>", Date: time.Now(),
+	}
+
+	file(reply)
+	file(fresh)
+	if got, want := filed(), []string{"thread-lunch", ""}; !slices.Equal(got, want) {
+		t.Fatalf("threads named = %q, want %q", got, want)
+	}
+
+	// The original's thread can be gone from Gmail. The copy is still filed,
+	// asked again without the thread.
+	mu.Lock()
+	refuseThreads = true
+	mu.Unlock()
+	file(reply)
+	if got, want := filed(), []string{"thread-lunch", ""}; !slices.Equal(got, want) {
+		t.Fatalf("threads named after Gmail refused the thread = %q, want %q", got, want)
+	}
+}

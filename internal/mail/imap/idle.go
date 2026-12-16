@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"time"
 
@@ -396,7 +397,9 @@ func (w *IdleWatcher) run(ctx context.Context, limits *idleLimits, member *idleM
 }
 
 // specialUseMailbox is the name of the folder whose special-use attribute
-// gives it role, or "" when the server lists none.
+// gives it role, or "" when the server lists none. For the archive role, a
+// folder marked \All stands in when none is marked \Archive: Gmail marks its
+// All Mail that way, and Gofer gives All Mail the archive role.
 func specialUseMailbox(c *imapclient.Client, role string) string {
 	var options *imap.ListOptions
 	if caps := c.Caps(); caps != nil && caps.Has(imap.CapSpecialUse) {
@@ -407,12 +410,16 @@ func specialUseMailbox(c *imapclient.Client, role string) string {
 	if err != nil {
 		return ""
 	}
+	allMail := ""
 	for _, mailbox := range mailboxes {
 		if specialUseRole(mailbox.Attrs) == role {
 			return mailbox.Mailbox
 		}
+		if role == "archive" && allMail == "" && slices.Contains(mailbox.Attrs, imap.MailboxAttrAll) {
+			allMail = mailbox.Mailbox
+		}
 	}
-	return ""
+	return allMail
 }
 
 func stopIdleTimer(timer *time.Timer) {

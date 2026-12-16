@@ -3,6 +3,7 @@ package models
 import (
 	"html/template"
 	"strings"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 )
@@ -40,6 +41,9 @@ type Account struct {
 	DAVService string
 	DAVLogin   string
 	DAVServer  string
+	// NeedsMailAccess is set for an Outlook account whose grant does not
+	// allow sending over SMTP yet.
+	NeedsMailAccess bool
 	// ReconnectPending is set for an account imported from a profile that
 	// still needs its password or sign-in.
 	ReconnectPending bool
@@ -194,6 +198,7 @@ type Email struct {
 	Date              string
 	DateWithTime      string
 	DateFull          string
+	ReceivedAt        time.Time // in the user's time zone; zero when unknown
 	IsRead            bool
 	IsStarred         bool
 	FlagColor         keywords.FlagColor
@@ -209,6 +214,8 @@ type Email struct {
 	InReplyTo         string
 	References        string
 	IsDraft           bool
+	// BodyCached says the body is stored here, and with it the attachments.
+	BodyCached bool
 }
 
 type Contact struct {
@@ -502,6 +509,7 @@ type ThreadItem struct {
 	From              Contact
 	To                []Contact
 	CC                []Contact
+	BCC               []Contact
 	Subject           string
 	Preview           string
 	TextBody          string
@@ -523,6 +531,8 @@ type ThreadItem struct {
 	Attachments       []Attachment
 	InternetMessageID string
 	References        string
+	// BodyCached says the body is stored here, and with it the attachments.
+	BodyCached bool
 }
 
 type ComposeRequest struct {

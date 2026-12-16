@@ -19,7 +19,7 @@ const toolbar = {querySelectorAll: () => buttons}
 const button = (name, extra = {}) => ({
   name, shown: true, folded: false, inMenu: false, disabled: false, tabIndex: 0, ...extra,
   closest(selector) {
-    if (selector === '[data-tui-popover-content]') return this.inMenu ? {} : null
+    if (selector.includes('popover-content')) return this.inMenu ? {} : null
     if (selector === '[data-mail-collapsed]') return this.folded ? {} : null
     if (selector === '[data-toolbar-arrows]') return toolbar
     return null

@@ -2,12 +2,13 @@
 // quota the provider gives each mailbox.
 //
 // Gmail allows each mailbox 6,000 quota units a minute per app, and every
-// call costs units: reading a message 5, sending 100. All of Gofer's Gmail
-// work for a mailbox draws on that one allowance: syncing, opening messages,
-// label changes, size lookups. So every Gmail request goes through one budget
-// per mailbox. Background work leaves a reserve for what the reader is doing
-// right now, and when Gmail still refuses a request for going over quota, the
-// budget halves its pace and recovers slowly once requests succeed again.
+// call costs units: reading a message 20, or 60 with its content, sending 100.
+// All of Gofer's Gmail work for a mailbox draws on that one allowance: syncing,
+// opening messages, label changes, size lookups. So every Gmail request goes
+// through one budget per mailbox. Background work leaves a reserve for what the
+// reader is doing right now, and when Gmail still refuses a request for going
+// over quota, the budget halves its pace and recovers slowly once requests
+// succeed again.
 package providerquota
 
 import (
@@ -16,6 +17,7 @@ import (
 	"crypto/sha256"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -199,8 +201,10 @@ func (b *budget) refused(m *mailboxBudget, retryAt time.Time) {
 	}
 }
 
-// gmailCost returns what a request costs in Gmail quota units.
-func gmailCost(method, path string) float64 {
+// gmailCost returns what a request costs in Gmail quota units:
+// https://developers.google.com/workspace/gmail/api/reference/quota
+func gmailCost(method string, u *url.URL) float64 {
+	path := u.Path
 	i := strings.Index(path, "/users/")
 	if i < 0 {
 		return 5
@@ -230,6 +234,8 @@ func gmailCost(method, path string) float64 {
 			return 15
 		case method == http.MethodDelete:
 			return 10
+		case len(rest) > 0:
+			return gmailReadCost(u)
 		}
 		return 5
 	case "messages":
@@ -246,9 +252,25 @@ func gmailCost(method, path string) float64 {
 		if method == http.MethodDelete {
 			return 10
 		}
+		if method == http.MethodGet && len(rest) == 1 {
+			return gmailReadCost(u)
+		}
+		if method == http.MethodGet && len(rest) > 1 {
+			return 20 // an attachment
+		}
 		return 5
 	}
 	return 5
+}
+
+// gmailReadCost is the price of one message or draft. Its headers and size cost
+// a third of its content. Without a format Gmail sends the content.
+func gmailReadCost(u *url.URL) float64 {
+	switch u.Query().Get("format") {
+	case "metadata", "minimal":
+		return 20
+	}
+	return 60
 }
 
 // gmailRefusal reports whether a response says the mailbox went over its
@@ -289,7 +311,7 @@ func (b *budget) do(req *http.Request, send func(*http.Request) (*http.Response,
 	}
 	token := strings.TrimSpace(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
 	m := b.mailbox(token)
-	if err := b.wait(req.Context(), m, gmailCost(req.Method, req.URL.Path), isBackground(req.Context())); err != nil {
+	if err := b.wait(req.Context(), m, gmailCost(req.Method, req.URL), isBackground(req.Context())); err != nil {
 		if req.Body != nil {
 			req.Body.Close()
 		}

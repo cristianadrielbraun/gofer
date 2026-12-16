@@ -50,7 +50,7 @@ type AdminSignInMethodsConfirm struct {
 }
 
 templ AdminSignInMethodsConfirmDialog(d AdminSignInMethodsConfirm) {
-	@dialog.Dialog(dialog.Props{ID: adminSignInMethodsConfirmDialogID, Open: true}) {
+	@dialog.Dialog(dialog.Props{ID: adminSignInMethodsConfirmDialogID, DefaultOpen: true}) {
 		@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-lg"}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
 				@dialog.Title() {
@@ -95,10 +95,8 @@ templ AdminSignInMethodsConfirmDialog(d AdminSignInMethodsConfirm) {
 					}
 				}
 				@dataDialogFooter() {
-					@dialog.Close(dialog.CloseProps{For: adminSignInMethodsConfirmDialogID}) {
-						@button.Button(button.Props{Variant: button.VariantOutline}) {
-							{ i18n.T(ctx, "common.cancel") }
-						}
+					@button.Button(button.Props{Attributes: dialog.CloseFor(adminSignInMethodsConfirmDialogID), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
 						{ i18n.T(ctx, "admin.sign_in_methods.confirm") }

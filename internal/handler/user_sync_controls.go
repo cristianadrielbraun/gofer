@@ -14,7 +14,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
-	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 func (h *Handler) handleUserSaveSyncSettings(w http.ResponseWriter, r *http.Request) {
@@ -154,8 +153,7 @@ func (h *Handler) handleUserEmailService(w http.ResponseWriter, r *http.Request)
 		http.Error(w, i18n.T(r.Context(), "server.error.email_setting_saved_worker_restart_failed_retry"), http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html")
-	_ = views.SettingsAccountCard(*account).Render(r.Context(), w)
+	h.renderUserAccountCard(r.Context(), w, owner, *account)
 }
 
 func (h *Handler) handleUserContactService(w http.ResponseWriter, r *http.Request, owner, id string) {
@@ -189,8 +187,7 @@ func (h *Handler) handleUserContactService(w http.ResponseWriter, r *http.Reques
 		userAccountError(w, r, err)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html")
-	_ = views.SettingsAccountCard(*account).Render(ctx, w)
+	h.renderUserAccountCard(ctx, w, owner, *account)
 }
 
 func (h *Handler) handleUserManualSync(w http.ResponseWriter, r *http.Request) {

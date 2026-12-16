@@ -83,6 +83,12 @@ type accountWorker struct {
 	ready  bool
 }
 
+// idleRoleWatcher is an IDLE watch that can find its folder by its special-use
+// role when the name the provider gave is not the one the server lists.
+type idleRoleWatcher interface {
+	WithRole(role string) *imap.IdleWatcher
+}
+
 type idleWatcher interface {
 	Run(context.Context)
 	Close()
@@ -815,15 +821,22 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 		if limited, ok := watcher.(*imap.IdleWatcher); ok {
 			limited.WithMailboxLimit(idleFolderRank(ranks, folderID), limitStore)
 			if outlook {
-				// Outlook's folder names come from Graph, which names some
-				// special folders differently than IMAP does on Outlook.com.
-				limited.WithRole(folder.Role)
 				limited.WithPasswordSource(outlookIMAPPassword(o.tokenProvider, accountID))
 			} else if providerAPI {
 				// The OAuth token expires; each connection asks for a fresh one.
 				limited.WithPasswordSource(func(ctx context.Context) (string, error) {
 					return o.resolvePassword(ctx, cfg, accountID)
 				})
+			}
+		}
+		if providerAPI && folder.Role != "" {
+			// Outlook's names come from Graph and Gmail API's from its label
+			// list, both in English, while the IMAP server lists the system
+			// folders in the account's language. The role lets the watch find
+			// the mailbox by its special-use attribute when the name is not
+			// the one the server knows (#219).
+			if roleAware, ok := watcher.(idleRoleWatcher); ok {
+				roleAware.WithRole(folder.Role)
 			}
 		}
 		watchers = append(watchers, watcher)
@@ -1583,6 +1596,12 @@ func (o *SyncOrchestrator) fullFolderSync(ctx context.Context, client *imap.Clie
 	folderName := displayName(folder.RemoteID, folder.Role)
 	status, statusKnown := o.imapFolderStatus(ctx, client, folder, listed)
 	if statusKnown && o.imapFolderUnchanged(ctx, folder, status) {
+		if o.staleUIDNext(ctx, accountID) {
+			if err := o.checkForMailPastStatus(ctx, client, accountID, accountProvider, folder); err != nil {
+				o.recordFolderSyncError(ctx, folder.ID, err)
+				return err
+			}
+		}
 		payload := map[string]any{
 			"account_folders_total": folderTotal,
 			"account_folders_done":  folderIndex,
@@ -1681,29 +1700,14 @@ func (o *SyncOrchestrator) fullFolderSync(ctx context.Context, client *imap.Clie
 	}
 
 	if highestUID > 0 {
-		var summary newMailSummary
-		result, err := client.SyncFolderIncremental(ctx, folder.ID, folder.RemoteID, highestUID, expectedUIDValidity, func(msgs []storage.SyncMessage) error {
-			summary.Add(arrivedMessages(ctx, o.imapRepository(), accountID, folder.ID, msgs))
-			return o.imapRepository().UpsertSyncMessages(ctx, withFolderLabels(msgs, accountProvider, folder.RemoteID, folder.Role))
-		})
+		result, err := o.fetchNewIMAPMail(ctx, client, accountID, accountProvider, folder, highestUID, expectedUIDValidity)
 		if err != nil {
-			return fmt.Errorf("incremental %s/%s: %w", accountID, folder.RemoteID, err)
-		}
-		if result == nil {
-			return fmt.Errorf("incremental %s/%s returned no result", accountID, folder.RemoteID)
+			return err
 		}
 		if result.UIDValidityChanged {
 			return o.resetFolderUIDStateAndSync(ctx, client, accountID, accountProvider, folder, expectedUIDValidity, result.UIDValidity)
 		}
 		expectedUIDValidity = result.UIDValidity
-		if err := o.imapRepository().UpdateFolderIncrementalSync(ctx, folder.ID, result.HighestUID, result.UIDValidity, int(result.NumMessages)); err != nil {
-			return fmt.Errorf("save incremental state %s/%s: %w", accountID, folder.RemoteID, err)
-		}
-		if result.TotalFetched > 0 {
-			log.Printf("periodic incremental %s/%s: %d new", accountID, folder.RemoteID, result.TotalFetched)
-			summary.ApplyRules(o.runMailRules(ctx, accountID))
-			o.publishNewMail(ctx, accountID, folder.ID, folder.RemoteID, summary)
-		}
 	} else {
 		return o.syncFolderMessages(ctx, client, accountID, accountProvider, folder.ID, folder.RemoteID)
 	}
@@ -1725,6 +1729,107 @@ func (o *SyncOrchestrator) fullFolderSync(ctx context.Context, client *imap.Clie
 	}
 
 	return nil
+}
+
+// fetchNewIMAPMail downloads the folder's mail above highestUID, saves the
+// folder's new sync state and announces what arrived. When the folder's
+// UIDVALIDITY changed, nothing is saved and the result says so.
+func (o *SyncOrchestrator) fetchNewIMAPMail(ctx context.Context, client *imap.Client, accountID, accountProvider string, folder storage.FolderSyncInfo, highestUID, expectedUIDValidity uint32) (*imap.SyncResult, error) {
+	var summary newMailSummary
+	result, err := client.SyncFolderIncremental(ctx, folder.ID, folder.RemoteID, highestUID, expectedUIDValidity, func(msgs []storage.SyncMessage) error {
+		summary.Add(arrivedMessages(ctx, o.imapRepository(), accountID, folder.ID, msgs))
+		return o.imapRepository().UpsertSyncMessages(ctx, withFolderLabels(msgs, accountProvider, folder.RemoteID, folder.Role))
+	})
+	if err != nil {
+		return nil, fmt.Errorf("incremental %s/%s: %w", accountID, folder.RemoteID, err)
+	}
+	if result == nil {
+		return nil, fmt.Errorf("incremental %s/%s returned no result", accountID, folder.RemoteID)
+	}
+	if result.UIDValidityChanged {
+		return result, nil
+	}
+	o.noteStaleUIDNext(ctx, o.imapRepository(), accountID, result)
+	if err := o.imapRepository().UpdateFolderIncrementalSync(ctx, folder.ID, result.HighestUID, result.UIDValidity, int(result.NumMessages)); err != nil {
+		return nil, fmt.Errorf("save incremental state %s/%s: %w", accountID, folder.RemoteID, err)
+	}
+	if result.TotalFetched > 0 {
+		log.Printf("periodic incremental %s/%s: %d new", accountID, folder.RemoteID, result.TotalFetched)
+		summary.ApplyRules(o.runMailRules(ctx, accountID))
+		o.publishNewMail(ctx, accountID, folder.ID, folder.RemoteID, summary)
+	}
+	return result, nil
+}
+
+// checkForMailPastStatus downloads new mail that the server's STATUS hides,
+// for a folder whose STATUS looks unchanged on an account whose server was
+// caught reporting a stale UIDNEXT. A folder never synced is left to the
+// full sync.
+func (o *SyncOrchestrator) checkForMailPastStatus(ctx context.Context, client *imap.Client, accountID, accountProvider string, folder storage.FolderSyncInfo) error {
+	if client == nil {
+		return nil
+	}
+	storedValidity, err := o.imapRepository().GetStoredUIDValidity(ctx, folder.ID)
+	if err != nil {
+		return err
+	}
+	highestUID, err := o.imapRepository().GetHighestSeenUID(ctx, folder.ID)
+	if err != nil || highestUID == 0 {
+		return err
+	}
+	result, err := o.fetchNewIMAPMail(ctx, client, accountID, accountProvider, folder, highestUID, storedValidity)
+	if err != nil {
+		return err
+	}
+	if result.UIDValidityChanged {
+		return o.resetFolderUIDStateAndSync(ctx, client, accountID, accountProvider, folder, storedValidity, result.UIDValidity)
+	}
+	if result.TotalFetched > 0 {
+		if _, err := o.imapRepository().RefreshFolderUnreadCount(ctx, folder.ID); err != nil {
+			return fmt.Errorf("refresh unread count %s/%s: %w", accountID, folder.RemoteID, err)
+		}
+	}
+	return nil
+}
+
+// imapStaleUIDNext caches, per account ID, whether the account's server was
+// caught reporting a stale UIDNEXT, so polls don't ask the database for
+// every folder.
+var imapStaleUIDNext sync.Map
+
+// staleUIDNext reports whether the account's server was caught reporting a
+// stale UIDNEXT. When that can't be read, STATUS is trusted as before.
+func (o *SyncOrchestrator) staleUIDNext(ctx context.Context, accountID string) bool {
+	if caught, ok := imapStaleUIDNext.Load(accountID); ok {
+		return caught.(bool)
+	}
+	caught, err := o.imapRepository().HasStaleUIDNext(ctx, accountID)
+	if err != nil {
+		log.Printf("sync %s: read stale UIDNEXT: %v", accountID, err)
+		return false
+	}
+	imapStaleUIDNext.Store(accountID, caught)
+	return caught
+}
+
+// noteStaleUIDNext remembers the account once a sync caught its server
+// reporting a stale UIDNEXT. From then on its folders are checked for new
+// mail on every poll, even when STATUS shows no change.
+func (o *SyncOrchestrator) noteStaleUIDNext(ctx context.Context, repo interface {
+	MarkStaleUIDNext(context.Context, string) error
+}, accountID string, result *imap.SyncResult) {
+	if result == nil || !result.StaleUIDNext {
+		return
+	}
+	if caught, ok := imapStaleUIDNext.Load(accountID); ok && caught.(bool) {
+		return
+	}
+	if err := repo.MarkStaleUIDNext(context.WithoutCancel(ctx), accountID); err != nil {
+		log.Printf("sync %s: remember stale UIDNEXT: %v", accountID, err)
+		return
+	}
+	imapStaleUIDNext.Store(accountID, true)
+	log.Printf("sync %s: the server reported a UIDNEXT that was already in use; its folders are now checked for new mail on every poll", accountID)
 }
 
 // imapFlagSweepInterval bounds how long a flag change can go unnoticed on a
@@ -2403,6 +2508,7 @@ func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, in
 	defer func() {
 		if err == nil {
 			o.syncProviderIdentities(ctx, accountID, cfg)
+			o.correctAttachmentFlags(ctx, accountID, o.shouldUseGmailAPIMail(cfg))
 		}
 	}()
 	if cfg.Provider == providers.ProviderJMAP {
@@ -2756,6 +2862,7 @@ func (o *SyncOrchestrator) syncIncremental(syncCtx context.Context, accountID, f
 		return
 	}
 	o.clearAccountSyncError(syncCtx, accountID)
+	o.noteStaleUIDNext(syncCtx, o.db, accountID, result)
 
 	if result.TotalFetched > 0 {
 		log.Printf("incremental %s/%s: %d new messages", accountID, remoteName, result.TotalFetched)

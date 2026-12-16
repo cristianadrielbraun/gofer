@@ -8,13 +8,14 @@ const handlers = {}, closed = [], toasts = [], deliveryRequests = []
 let refreshes = 0
 const node = () => ({disabled: false, hidden: true, textContent: '', focus() { this.focused = true }})
 const choices = [node(), node(), node()], menuTrigger = node(), scope = node(), error = node(), progress = node()
-const dialog = {open: true, hasAttribute() { return false }}
+// The event's v2 dialog, open by its script.
+const dialog = {open: true, isConnected: true, matches(selector) { return selector === '[data-slot="dialog-content"]' }}
 const form = {
   dataset: {calendarEventId: 'event-id', calendarResponseScope: 'occurrence', calendarResponseReady: 'true'}, isConnected: true,
   matches(selector) { return selector === '[data-calendar-response-form]' },
   closest(selector) {
     if (selector === '[data-calendar-response-form]') return this
-    if (['[data-tui-dialog]', '[data-tui-dialog-content]', '[data-calendar-response-container]'].includes(selector)) return dialog
+    if (['[data-slot="dialog-content"]', '[data-calendar-response-container]'].includes(selector)) return dialog
     return null
   },
   setAttribute(name, value) { this[name] = value },
@@ -32,10 +33,11 @@ const form = {
 const loader = {matches(selector) { return selector === '[data-calendar-response-load]' }, closest(selector) { return selector === '[data-calendar-response-form]' ? form : null }}
 const context = vm.createContext({
   document: {body: {addEventListener(type, handler) { (handlers[type] ||= []).push(handler) }}},
-  window: {tui: {dialog: {close(root) { closed.push(root) }}}, htmx: {ajax(method, url, options) { deliveryRequests.push({method, url, options}); return {catch() {}} }}},
+  window: {templ: {dialog: {close(root) { closed.push(root) }, isOpen(target) { return target.open }}}, htmx: {ajax(method, url, options) { deliveryRequests.push({method, url, options}); return {catch() {}} }}},
   showGoferToast(toast) { toasts.push(toast) }, scheduleCalendarCacheRefresh() { refreshes++ },
 })
 loadI18n(context)
+vm.runInContext(['dialogOf', 'dialogShown'].map(name => { const a = source.indexOf('function ' + name + '('); return source.slice(a, source.indexOf('\n}', a) + 2) }).join('\n'), context)
 vm.runInContext(source.slice(source.indexOf('function updateCalendarResponseForm('), source.indexOf('function updateCalendarDeleteForm(')), context)
 function fire(type, detail) {
   const event = {detail, prevented: false, preventDefault() { this.prevented = true }}

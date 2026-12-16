@@ -39,7 +39,7 @@ let rows = [rule('r1', 'shop receipts robin@example.test · move to finance / re
 // The list's filters as the server drew them: the folder whose rules it
 // shows, as a folder's menu in the sidebar opens it, and its categories.
 let filters = null
-// The menu's fields, each a selectbox whose hidden input holds a filter;
+// The menu's fields, each a select or combobox whose input holds a filter;
 // what the menu names each value; and the pills drawn last.
 const fieldInput = attribute => ({value: '', attribute, hasAttribute: name => name === attribute, closest: selector => selector === '[data-mail-rules-filter-form]' ? {} : null, dispatchEvent() {}})
 const inputs = {
@@ -190,7 +190,8 @@ assert.ok(badge.hidden, 'and the count hides')
 const pick = (attribute, value) => {
   const input = inputs['[' + attribute + ']']
   input.value = value
-  for (const listener of listeners.input) listener({target: input})
+  // A select or combobox reports a pick with a change on its input.
+  for (const listener of listeners.change) listener({target: input})
 }
 pick('data-mail-rules-filter-tags', 'Travel')
 assert.deepEqual(state().tags, ['Travel'])

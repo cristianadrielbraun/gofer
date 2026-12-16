@@ -419,7 +419,7 @@ func TestAdministratorCanRequireAndClearIndividualUserMFA(t *testing.T) {
 
 	clearPage := adminUserActionDialog(t, stack, sessionCookie, path)
 	if !strings.Contains(clearPage, "Remove requirement") || !strings.Contains(clearPage, `name="required" value="false"`) ||
-		!regexp.MustCompile(`name="passkey" value="true"[^>]*checked`).MatchString(clearPage) {
+		!regexp.MustCompile(`checked name="passkey" value="true"`).MatchString(clearPage) {
 		t.Fatalf("clear individual MFA dialog = %q", clearPage)
 	}
 	clearForm := url.Values{
@@ -1040,7 +1040,7 @@ func TestAdministratorUserInvitationRequiresRecentStrongVerification(t *testing.
 	}
 	blocked := postSecuritySettings(t, stack, adminUserInvitationPath, form, sessionCookie)
 	if blocked.Code != http.StatusForbidden || !strings.Contains(blocked.Body.String(), "Verify this administrator session") ||
-		!strings.Contains(blocked.Body.String(), `id="admin-security-verification-dialog" data-tui-dialog data-tui-dialog-open="true"`) {
+		!strings.Contains(blocked.Body.String(), `id="admin-security-verification-dialog" role="dialog" tabindex="-1" data-base-ui-focusable data-slot="dialog-content" data-templ-default-open`) {
 		t.Fatalf("stale administrator invitation = %d %q", blocked.Code, blocked.Body.String())
 	}
 	var users, tokens int
@@ -1123,7 +1123,7 @@ func TestAdministratorUserInvitationReturnsSafeFieldErrorsWithoutMutation(t *tes
 	for _, want := range []string{
 		"Correct the highlighted invitation details.",
 		"That username is already used by another Gofer user.",
-		`value="&lt;Conflicting Person&gt;"`, `data-tui-dialog-open="true"`, `aria-invalid="true"`,
+		`value="&lt;Conflicting Person&gt;"`, `data-templ-default-open`, `aria-invalid="true"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("colliding invitation response missing %q: %q", want, html)

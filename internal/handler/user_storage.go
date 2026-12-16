@@ -264,6 +264,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 	private("GET /mail/search/ids", routed.handleMailSearchIDs)
 	private("GET /mail/search/thread/{id}/subitems", routed.handleMailSearchThreadSubItems)
 	private("GET /email/{id}", routed.handleEmailPartial)
+	private("GET /email/{id}/attachments", routed.handleEmailAttachments)
 	private("GET /email/{id}/move", routed.handleMoveDialog)
 	private("POST /mail/labels-dialog", routed.handleLabelsDialog)
 	private("GET /email/{id}/body", routed.handleUserEmailBody)
@@ -503,6 +504,12 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		}
 	}
 	routed.healthMark = h.markHealthStale
+	if option.IMAP != nil && option.Accounts != nil {
+		// Who may use it is each person's AI access policy (mcpAllowed).
+		routed.registerMCPRoutes(mux)
+		routed.registerMCPSettingsRoutes(mux)
+		routed.registerMCPOAuthRoutes(mux)
+	}
 	h.ownedMailbox = routed
 	return nil
 }
