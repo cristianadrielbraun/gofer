@@ -4942,6 +4942,7 @@
   "mail.actions.delete_permanently": "Endgültig löschen",
   "mail.actions.download": "Herunterladen",
   "mail.actions.label": "Nachrichtenaktionen",
+  "mail.actions.labelize": "Label hinzufügen und archivieren",
   "mail.actions.labels": "Bezeichnungen…",
   "mail.actions.labels_short": "Bezeichnungen",
   "mail.actions.mark_read": "Als gelesen markieren",

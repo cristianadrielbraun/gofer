@@ -5484,7 +5484,7 @@ document.addEventListener("DOMContentLoaded", function () {
     // Compresses the toolbar step by step until it fits: the sort label goes
     // first, then spam, labels and star move into the ⋮ menu, and last the
     // Cards/Table words leave only their icons.
-    var MAIL_OVERFLOW_RANKS = 3
+    var MAIL_OVERFLOW_RANKS = 4
     var MAIL_COMPRESS_STEPS = MAIL_OVERFLOW_RANKS + 2
     var mailOverflowObserver = null
     var mailOverflowObserved = null
@@ -5618,49 +5618,6 @@ document.addEventListener("DOMContentLoaded", function () {
           virtualMailList.refreshCurrentFolder({ noAnimation: true }).catch(function () {})
         }
         refreshSidebarUnread()
-      })
-    }
-
-    // The server takes a few hundred messages per request, so a large selection
-    // goes out in chunks, one after another.
-    var MAIL_BULK_CHUNK_SIZE = 200
-
-    // sendBulkMessageAction resolves to the counts the chunks answered with,
-    // added up, such as { updated: 3, no_trash: 1 } for a delete. Lists, such
-    // as a search delete's kept_trash, are joined.
-    function sendBulkMessageAction(path, targets, extra) {
-      var captured = mailActionPayload(Object.assign({ targets: targets }, extra || {}))
-      targets = captured.targets
-      extra = Object.assign({}, captured)
-      delete extra.targets
-      if (!("search_scope" in extra)) extra.search_scope = null
-      var totals = {}
-      var run = Promise.resolve()
-      for (var start = 0; start < targets.length; start += MAIL_BULK_CHUNK_SIZE) {
-        run = run.then(postBulkMessageChunk.bind(null, path, targets.slice(start, start + MAIL_BULK_CHUNK_SIZE), extra)).then(function (response) {
-          if (!totals.missingFolder) totals.missingFolder = missingFolderFromResponse(response)
-          if (!response.ok) return
-          return response.json().then(function (data) {
-            for (var key in data) {
-              if (typeof data[key] === "number") totals[key] = (totals[key] || 0) + data[key]
-              else if (Array.isArray(data[key])) totals[key] = (totals[key] || []).concat(data[key])
-            }
-          }, function () {})
-        })
-      }
-      return run.then(function () { return totals })
-    }
-
-    function postBulkMessageChunk(path, targets, extra) {
-      var body = { targets: targets }
-      if (extra) {
-        for (var key in extra) body[key] = extra[key]
-      }
-      return fetch(path, {
-        method: "POST",
-        keepalive: true,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(mailActionPayload(body)),
       })
     }
 
@@ -5852,18 +5809,19 @@ document.addEventListener("DOMContentLoaded", function () {
       var actionTargets = function () { return only || selectedMailTargets(ids) }
       var finish = only ? function () {} : clearMailSelection
       if (action === "archive" && !mailFolderIsArchive(currentMailListFolderID()) && archiveSelectionBlocked(ids, anchor, only)) return
-      if (action === "labels") {
+      if (action === "labels" || action === "labelize") {
         var labelTargets = actionTargets()
-        openLabelsDialog(labelTargets, function () {
+        openLabelsDialog(labelTargets, function (archived) {
           finish()
           if (virtualMailList && typeof virtualMailList.refreshCurrentFolder === "function") {
             virtualMailList.refreshCurrentFolder({ noAnimation: true }).catch(function () {})
           }
           var currentEmail = virtualMailList && virtualMailList.selectedEmailId
-          if (currentEmail && ids.indexOf(currentEmail) !== -1 && window.htmx) {
-            htmx.ajax("GET", mailViewRequestURL(currentEmail), { target: "#mail-view", swap: "innerHTML" })
+          if (currentEmail && ids.indexOf(currentEmail) !== -1) {
+            if (archived && ids.length === 1) archivedFromReader(currentEmail)
+            else if (!archived && window.htmx) htmx.ajax("GET", mailViewRequestURL(currentEmail), { target: "#mail-view", swap: "innerHTML" })
           }
-        })
+        }, action === "labelize")
         return
       }
       if (action === "read") {
@@ -27206,6 +27164,49 @@ function runScopedMailAction(emailId, action, thread, extra) {
   })
 }
 
+// The server takes a few hundred messages per request, so a large selection
+// goes out in chunks, one after another.
+var MAIL_BULK_CHUNK_SIZE = 200
+
+// sendBulkMessageAction resolves to the counts the chunks answered with,
+// added up, such as { updated: 3, no_trash: 1 } for a delete. Lists, such
+// as a search delete's kept_trash, are joined.
+function sendBulkMessageAction(path, targets, extra) {
+  var captured = mailActionPayload(Object.assign({ targets: targets }, extra || {}))
+  targets = captured.targets
+  extra = Object.assign({}, captured)
+  delete extra.targets
+  if (!("search_scope" in extra)) extra.search_scope = null
+  var totals = {}
+  var run = Promise.resolve()
+  for (var start = 0; start < targets.length; start += MAIL_BULK_CHUNK_SIZE) {
+    run = run.then(postBulkMessageChunk.bind(null, path, targets.slice(start, start + MAIL_BULK_CHUNK_SIZE), extra)).then(function (response) {
+      if (!totals.missingFolder) totals.missingFolder = missingFolderFromResponse(response)
+      if (!response.ok) return
+      return response.json().then(function (data) {
+        for (var key in data) {
+          if (typeof data[key] === "number") totals[key] = (totals[key] || 0) + data[key]
+          else if (Array.isArray(data[key])) totals[key] = (totals[key] || []).concat(data[key])
+        }
+      }, function () {})
+    })
+  }
+  return run.then(function () { return totals })
+}
+
+function postBulkMessageChunk(path, targets, extra) {
+  var body = { targets: targets }
+  if (extra) {
+    for (var key in extra) body[key] = extra[key]
+  }
+  return fetch(path, {
+    method: "POST",
+    keepalive: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(mailActionPayload(body)),
+  })
+}
+
 function mailActionPayload(body) {
   return window.GoferMailSearch ? window.GoferMailSearch.payload(body) : body
 }
@@ -27521,15 +27522,22 @@ var _labelsDialog = null
 
 // A message in a thread can sit in another folder than the one being read,
 // so its menu passes that folder along.
-function openMessageLabels(emailId, thread, folderID) {
+function openMessageLabels(emailId, thread, folderID, archiveAfterLabel) {
   if (!folderID) {
     var reader = document.querySelector("[data-mail-view-folder]")
     folderID = reader ? reader.getAttribute("data-mail-view-folder") : ""
   }
-  openLabelsDialog([{ id: String(emailId), thread: !!thread, folder_id: folderID }], function () { refreshAfterLabelMutation(emailId) })
+  openLabelsDialog([{ id: String(emailId), thread: !!thread, folder_id: folderID }], function (archived) {
+    if (archiveAfterLabel) {
+      var reader = document.querySelector("[data-mail-view-email]")
+      if (!reader || reader.dataset.mailViewEmail !== String(emailId)) return
+      if (archived) return archivedFromReader(emailId)
+    }
+    refreshAfterLabelMutation(emailId)
+  }, archiveAfterLabel)
 }
 
-function openLabelsDialog(targets, done) {
+function openLabelsDialog(targets, done, archiveAfterLabel) {
   var search = window.GoferMailSearch
   var selection = mailActionPayload({ targets: targets.map(function (target) {
     if (target.folder_id || !search) return target
@@ -27553,7 +27561,7 @@ function openLabelsDialog(targets, done) {
         document.body.appendChild(host)
       }
       host.innerHTML = html
-      _labelsDialog = { targets: selection.targets, folderID: selection.folder_id, searchScope: selection.search_scope || null, done: done }
+      _labelsDialog = { targets: selection.targets, folderID: selection.folder_id, searchScope: selection.search_scope || null, done: done, archiveAfterLabel: archiveAfterLabel }
       host.querySelectorAll('[data-mail-labels-check][data-state="some"]').forEach(function (check) { check.indeterminate = true })
       var search = host.querySelector("[data-mail-labels-search]")
       window.templ.dialog.open("mail-labels-dialog")
@@ -27700,13 +27708,19 @@ function applyLabelsDialog() {
   _labelsDialog = null
   if (window.templ && window.templ.dialog) window.templ.dialog.close("mail-labels-dialog")
   var failures = []
+  var added = false
+  var complete = true
   var run = Promise.resolve()
   changes.forEach(function (change) {
     // Setting a color atomically replaces the old color on each selected
     // copy. Sending the temporary unchecked states is unnecessary.
     if (change.color && selectedColor && change.color !== selectedColor) return
     run = run.then(function () {
-      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.color ? "" : change.name, state.folderID, change.color, state.searchScope)
+      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.color ? "" : change.name, state.folderID, change.color, state.searchScope, state.archiveAfterLabel)
+        .then(function (saved) {
+          complete = complete && saved
+          if (saved && change.add && !change.color) added = true
+        })
         .catch(function (err) { failures.push(change.name + ": " + (err && err.reason ? err.reason : goferT("js.common.please_try_again"))) })
     })
   })
@@ -27714,21 +27728,37 @@ function applyLabelsDialog() {
     if (failures.length) {
       showGoferToast({ title: goferT("js.mail.labels.some_failed"), description: failures.join(" "), variant: "error", icon: "error", duration: 8000 })
     }
-    if (typeof state.done === "function") state.done()
+    if (state.archiveAfterLabel && added && complete && failures.length === 0) {
+      return sendBulkMessageAction("/api/messages/archive", state.targets, {
+        folder_id: state.folderID, search_scope: state.searchScope,
+      }).then(function (totals) {
+        showMailActionSkippedToast("archive", totals)
+        if (!("updated" in totals) && !totals.missingFolder) {
+          showGoferToast({ title: goferT("js.mail.archive.failed"), variant: "error", duration: 5000 })
+        }
+        return totals.updated > 0
+      }, function () {
+        showGoferToast({ title: goferT("js.mail.archive.failed"), variant: "error", duration: 5000 })
+      })
+    }
+  }).then(function (archived) {
+    if (typeof state.done === "function") state.done(archived)
   })
 }
 
 // The server takes a few hundred messages per request, so many emails go in
 // chunks, one after another.
-function postLabelChange(path, targets, label, folderID, flagColor, searchScope) {
+function postLabelChange(path, targets, label, folderID, flagColor, searchScope, confirmResult) {
+  var applied = targets.length > 0
   var run = Promise.resolve()
   for (var start = 0; start < targets.length; start += 200) {
-    run = run.then(postLabelChunk.bind(null, path, targets.slice(start, start + 200), label, folderID, flagColor, searchScope))
+    run = run.then(postLabelChunk.bind(null, path, targets.slice(start, start + 200), label, folderID, flagColor, searchScope, confirmResult))
+      .then(function (saved) { applied = applied && saved })
   }
-  return run
+  return run.then(function () { return applied })
 }
 
-function postLabelChunk(path, targets, label, folderID, flagColor, searchScope) {
+function postLabelChunk(path, targets, label, folderID, flagColor, searchScope, confirmResult) {
   var body = { targets: targets, label: label, flag_color: flagColor || undefined, folder_id: folderID }
   if (searchScope !== undefined) body.search_scope = searchScope
   return fetch(path, {
@@ -27736,7 +27766,13 @@ function postLabelChunk(path, targets, label, folderID, flagColor, searchScope) 
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(mailActionPayload(body)),
   }).then(function (response) {
-    if (response.ok) return
+    if (response.ok) {
+      if (!confirmResult) return
+      return response.json().then(function (result) {
+        if (result.failed || result.remote_failed) throw new Error("label change failed")
+        return result.messages > 0
+      })
+    }
     return response.text().then(function (text) {
       var err = new Error("label change failed")
       err.reason = String(text || "").trim() || goferT("js.common.server_answered", { status: response.status })
