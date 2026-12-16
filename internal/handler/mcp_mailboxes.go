@@ -103,7 +103,7 @@ var errMCPMailboxNotAllowed = errors.New("this token is not allowed to reach tha
 
 // errMCPLimitedToken is a tool that reaches every mailbox, refused to a token
 // limited to some.
-var errMCPLimitedToken = errors.New("this token is limited to some mailboxes, so it cannot manage accounts or settings, which reach every mailbox")
+var errMCPLimitedToken = errors.New("this token is limited to some mailboxes, so it cannot reach contacts or manage accounts or settings, which span every mailbox")
 
 // mcpCheckFolder refuses a folder of a mailbox the token may not reach. A
 // folder of every account ("inbox", "starred" and the like) is refused to a

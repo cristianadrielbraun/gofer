@@ -67,14 +67,16 @@ Each tool needs a scope, chosen when you allow a client or make a token:
 | Send mail (`mail.send`) | `send_message` (now or later, with attachments), `save_draft`, `discard_draft`, `reply_to_message` (and reply-all), `forward_message`, `get_send_status` |
 | Read calendars (`calendar.read`) | `list_events` (between two days, up to a year), `read_event` (description, organizer, guests and their answers, meeting link) |
 | Manage calendars (`calendar.manage`) | `create_event` (once or repeating, with guests), `update_event` (only the fields given; one date or the whole series), `delete_event`, `respond_to_event` (accept, tentative, decline; one date or the whole series) |
+| Read contacts (`contacts.read`) | `search_contacts` (by name, address, phone number or company), `read_contact` |
+| Manage contacts (`contacts.manage`) | `save_contact` (add one, or change only the fields given; it stays on the accounts that hold it), `delete_contact` (to the contacts' Trash) |
 | Manage accounts (`accounts.manage`) | `discover_account_settings`, `test_account_connection` (IMAP/SMTP or JMAP), `add_account` (IMAP/SMTP or JMAP), `update_account`, `set_account_services` (mail, contacts, calendar), `set_shared_mailbox_enabled`, `rename_shared_mailbox`, `set_account_color`, `reorder_accounts`, `sync_accounts`, `remove_account`, `sync_contacts_and_calendars` |
 | Manage folders and settings (`settings.manage`) | `create_folder`, `rename_folder`, `move_folder`, `delete_folder`, `set_appearance` (color and icon of a folder or tag), `reorder_folders`, `set_folder_roles`, `rename_tag`, `delete_tag`, `save_identity`, `delete_identity`, `set_default_identity`, `set_shared_identity_enabled`, `save_signature`, `delete_signature`, `set_account_signatures`, `get_settings`, `update_settings`, `subscribe_calendar` |
 
 Every tool does what the same action in Gofer does, with the same checks, and
 only on your own mail. Deleting for good, emptying Trash or Spam, deleting a
-folder, tag or event and removing an account need `confirm: true`, so a client
-asks you first. Each call is logged with the token's name. A client is shown
-only the tools its token's scopes allow.
+folder, tag, event or contact and removing an account need `confirm: true`, so
+a client asks you first. Each call is logged with the token's name. A client is
+shown only the tools its token's scopes allow.
 
 `add_account` finds a new address's IMAP and SMTP servers when none are given,
 checks that it can sign in before adding it, and can turn on its contacts and
@@ -131,8 +133,9 @@ limited this way:
 - sends, replies and saves drafts only as those mailboxes' addresses: without
   a `from`, it sends as the first allowed account's own address, and a token
   limited to shared mailboxes must name one;
-- cannot use the `accounts.manage` and `settings.manage` tools, which reach
-  every mailbox, even if it holds those scopes;
+- cannot use the `contacts.read`, `contacts.manage`, `accounts.manage` and
+  `settings.manage` tools, which reach every mailbox, even if it holds those
+  scopes;
 - cannot act on whole conversations (`thread: true`), which can span
   mailboxes.
 
