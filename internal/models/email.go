@@ -209,6 +209,8 @@ type Email struct {
 	IsSelected        bool
 	ThreadCount       int
 	ThreadID          string
+	// ListID is the List-Id of mailing-list mail; empty on personal mail.
+	ListID            string
 	Attachments       []Attachment
 	InternetMessageID string
 	InReplyTo         string
