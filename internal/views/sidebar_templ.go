@@ -4372,10 +4372,10 @@ func SidebarUnifiedSection(accounts []models.Account, activeFolder string, uiSet
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		folders, allMailPosition := unifiedSidebarFolders(accounts, uiSettings)
+		folders := unifiedFolders(accounts, uiSettings)
 		labels := sidebarLabels(unifiedSidebarLabels(accounts, uiSettings))
 		flagColors := sidebarFlagColors(ctx)
-		if allMailPosition >= 0 || len(folders) > 0 || len(labels) > 0 {
+		if len(folders) > 0 || len(labels) > 0 {
 			active := unifiedHasActiveFolder(activeFolder, uiSettings, filters)
 			collapsed := sidebarAccountCollapsed(uiSettings, "__unified__", active)
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 254, "<div class=\"mb-1.5\" data-sidebar-account=\"__unified__\"")
@@ -4447,20 +4447,20 @@ func SidebarUnifiedSection(accounts []models.Account, activeFolder string, uiSet
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			for i, folder := range folders {
+			for _, folder := range folders {
 				if folder.ID == "starred" && len(flagColors) > 0 {
-					templ_7745c5c3_Err = withSidebarAllMail(SidebarStarredColors(folder, activeFolder, filters, flagColors, uiSettings), i == allMailPosition, activeFolder, filters).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = SidebarStarredColors(folder, activeFolder, filters, flagColors, uiSettings).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				} else {
-					templ_7745c5c3_Err = withSidebarAllMail(SidebarFolderItem(folder, activeFolder, "", uiSettings), i == allMailPosition, activeFolder, filters).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = SidebarFolderItem(folder, activeFolder, "", uiSettings).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
 			}
-			templ_7745c5c3_Err = withSidebarAllMail(SidebarTagGroup(labels, activeFolder, filters, "", uiSettings), len(folders) == allMailPosition, activeFolder, filters).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = SidebarTagGroup(labels, activeFolder, filters, "", uiSettings).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

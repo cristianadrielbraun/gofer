@@ -10,18 +10,14 @@ const cleared = []
 // Clearing resolves at once here, so a request it waits for is visible right away.
 const controller = {searchScope: {kind: 'all'}, indexById: new Map(), cache: new Map(),
   clearForTransition() { cleared.push(requests.length); return {then(next) { next(); return this }} }}
-const location = {origin: 'http://localhost', pathname: '/mail/search', search: '?search_from=projects&q=invoice'}
+const location = {pathname: '/mail/search', search: '?search_from=projects&q=invoice'}
 const history = {state: {folder: 'search'}, pushState(state, _, url) { this.state = state; urls.push(url) },
   replaceState(state, _, url) { this.state = state; urls.push(url) }}
-const heading = {textContent: ''}
-const document = {getElementById(id) {
-  if (id === 'mail-folder-name') return heading
-  return id === 'mail-list-scroll' ? {_virtualMailList: controller} : null
-},
+const document = {getElementById(id) { return id === 'mail-list-scroll' ? {_virtualMailList: controller} : null },
   querySelector() { return null }, addEventListener() {}}
 const window = {location, addEventListener(name, listener) { (events[name] ||= []).push(listener) }}
 const swaps = []
-const context = vm.createContext({window, document, history, URL, URLSearchParams, Map, Set, Promise, goferT: key => key,
+const context = vm.createContext({window, document, history, URLSearchParams, Map, Set, Promise,
   setTimeout(callback) { timers.push(callback) },
   fetch(url) { requests.push({url, ownership}); return Promise.resolve({ok: true, text() { return Promise.resolve('<div id="main-content"></div>') }}) },
   htmx: {ajax(method, url) { requests.push({url, ownership}) }, swap(target, html) { swaps.push(target) }}})
@@ -38,17 +34,6 @@ assert.equal(encoded.searchParams.get('include_descendants'), '1')
 assert.equal(encoded.searchParams.get('exclude_spam_trash'), '1')
 assert.equal(new URL(search.scopeURL(encoded.pathname + encoded.search, null), 'http://localhost').searchParams.has('scope'), false)
 
-// All mail stays selected when its results are refined. Ordinary searches
-// with the same scope still have the Search results heading.
-const allMail = {kind: 'all', include_local: true, exclude_spam_trash: true, all_mail: true}
-const allMailAddress = search.scopeURL('/mail/search?q=invoice&tag=Projects', allMail)
-assert.equal(new URL(allMailAddress, location.origin).searchParams.get('all_mail'), '1')
-assert.equal(search.isAllMailAddress(allMailAddress), true)
-const advanced = {...allMail, all_mail: false}
-assert.ok(!search.isAllMailAddress(search.scopeURL(allMailAddress, advanced)))
-assert.ok(!search.isAllMailAddress(search.scopeURL(allMailAddress, {...allMail, exclude_spam_trash: false})))
-assert.ok(!search.isAllMailAddress(search.scopeURL(allMailAddress, null)))
-
 search.remember([{id: '12', folder_id: 'work:finance'}])
 const request = {targets: [{id: '12', thread: true}], folder_id: 'search', source_folder_id: 'search'}
 const scoped = search.payload(request)
@@ -62,12 +47,6 @@ assert.equal(search.payload({targets: request.targets, search_scope: folders}).s
 assert.equal(search.payload({targets: request.targets, search_scope: null}).search_scope, null, 'ordinary queued action must not adopt a later search scope')
 
 const list = Object.create(window.VirtualMailList.prototype)
-list.container = {dataset: {tableColumnsPlace: ''}}
-for (const [scope, expected] of [[allMail, 'js.mail.all_mail'], [advanced, 'js.mail.search_results']]) {
-  list.searchScope = scope
-  list.updateHeader()
-  assert.equal(heading.textContent, expected)
-}
 list.filters = list.emptyFilters()
 list.filters.query = 'invoice'
 list.filters.flagColor = 'blue'
@@ -95,10 +74,6 @@ assert.equal(url.searchParams.get('search_from'), 'projects')
 assert.deepEqual(url.searchParams.getAll('scope_folder_id'), folders.folder_ids)
 list.replaceUrl()
 assert.equal(new URL(urls.at(-1), 'http://localhost').searchParams.get('selected'), '12')
-list.searchScope = allMail
-list.pushUrl()
-assert.equal(search.isAllMailAddress(urls.at(-1)), true, 'selecting a message keeps the All mail history address')
-assert.equal(new URL(list.withFilterParams('/mail/folder/search/items'), location.origin).searchParams.get('all_mail'), '1')
 list.searchScope = null
 list.folderID = 'inbox'
 assert.equal(new URL(list.withFilterParams('/mail/folder/inbox/items'), 'http://localhost').pathname, '/mail/folder/inbox/items')

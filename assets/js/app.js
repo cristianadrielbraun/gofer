@@ -2185,7 +2185,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function sectionHasActiveFolder(section) {
-      return section.hasAttribute("data-sidebar-account-active") || !!section.querySelector('a[hx-get^="/folder/"].bg-sidebar-accent, a[data-sidebar-tag-filter].bg-sidebar-accent, a[data-sidebar-all-mail][aria-current="page"]')
+      return section.hasAttribute("data-sidebar-account-active") || !!section.querySelector('a[hx-get^="/folder/"].bg-sidebar-accent, a[data-sidebar-tag-filter].bg-sidebar-accent')
     }
 
     function tagGroupHasActiveTag(group) {
@@ -7614,8 +7614,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var heading = document.getElementById("mail-folder-name")
       if (!heading) return
       var defaultName = heading.getAttribute("data-mail-folder-default-name") || goferT("js.mail.inbox")
-      var scope = window.GoferMailSearch && window.GoferMailSearch.scope()
-      heading.textContent = scope ? window.GoferMailSearch.heading(scope) : filters && filters.participant ? goferT("js.mail.all_mail") : defaultName
+      heading.textContent = window.GoferMailSearch && window.GoferMailSearch.scope() ? goferT("js.mail.search_results") : filters && filters.participant ? goferT("js.mail.all_mail") : defaultName
     }
 
     function clearAdvancedFilter(name) {
@@ -10322,7 +10321,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var base = counted ? counted[1] : title
     var scope = (window.GoferSettings && GoferSettings.get("title_unread_count")) || "inboxes"
     var n = 0
-    if (titleUnreadCounts && scope !== "off") n = Number(titleUnreadCounts[scope === "all" ? "all" : "inbox"] || 0)
+    if (titleUnreadCounts && scope !== "off") n = Number(titleUnreadCounts[scope === "all" ? "title_all" : "inbox"] || 0)
     var next = n > 0 ? goferT("js.page.title_unread", { count: n > 99 ? "99+" : String(n), title: base }) : base
     titleUnreadWritten = next
     if (next !== title) document.title = next
@@ -10402,9 +10401,8 @@ document.addEventListener("DOMContentLoaded", function () {
     sidebar._goferFolderClicks = true
 
     function clearFolderActiveState() {
-      var sidebarLinks = sidebar.querySelectorAll("a[hx-get^='/folder/'], a[data-sidebar-tag-filter], a[data-sidebar-all-mail]")
+      var sidebarLinks = sidebar.querySelectorAll("a[hx-get^='/folder/'], a[data-sidebar-tag-filter]")
       for (var i = 0; i < sidebarLinks.length; i++) {
-        if (sidebarLinks[i].hasAttribute("data-sidebar-all-mail")) sidebarLinks[i].removeAttribute("aria-current")
         sidebarLinks[i].classList.remove("bg-sidebar-accent", "text-sidebar-primary", "font-medium")
         sidebarLinks[i].classList.add("text-sidebar-foreground", "hover:bg-sidebar-accent/60", "hover:text-sidebar-accent-foreground")
         var badge = sidebarLinks[i].querySelector("[data-folder-unread]")
@@ -10534,13 +10532,13 @@ document.addEventListener("DOMContentLoaded", function () {
         return
       }
 
-      var searchLink = e.target.closest("a[data-sidebar-tag-filter], a[data-sidebar-all-mail]")
-      if (searchLink) {
+      var tagLink = e.target.closest("a[data-sidebar-tag-filter]")
+      if (tagLink) {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
         e.preventDefault()
         e.stopPropagation()
         e.stopImmediatePropagation()
-        openSidebarSearch(searchLink)
+        openSidebarTag(tagLink)
         return
       }
 
@@ -10621,9 +10619,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }, true)
   }
 
-  // The sidebar's search links return to the folder they started from
-  // when the search ends.
-  function openSidebarSearch(link) {
+  // openSidebarTag lists a tag's mail wherever it is, as a search over the
+  // tag's account (or every account) that leaves out Spam and Trash. Ending
+  // the search goes back to the folder it started from.
+  function openSidebarTag(link) {
     var url = new URL(link.getAttribute("href"), window.location.origin)
     var origin = ""
     if (window.location.pathname === "/mail/search") origin = new URLSearchParams(window.location.search).get("search_from") || ""
@@ -10636,7 +10635,7 @@ document.addEventListener("DOMContentLoaded", function () {
       setMailViewEmpty()
       _updateComposeBtn(false)
     }
-    syncSidebarSearchLinks(address)
+    syncSidebarTagLinks(address)
     // The tag's pill shows now, as with a typed search, not after the swap.
     var tag = url.searchParams.get("tag") || ""
     if (tag && window.showMailFilterPills) window.showMailFilterPills({ tag: tag })
@@ -10652,8 +10651,9 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     virtualContactsList = null
     if (!isOnSettings && !isOnContacts && !mailListDetached && window.GoferMailSearch) {
-      // Fetch the search rows in place and move to the new address once
-      // they are ready, in the same way as a typed search.
+      // The list becomes the tag's search results in place, as a typed
+      // search changes its rows, rather than the mail pane being replaced;
+      // it moves to the address once they are in.
       if (window.GoferMailSearch.enter(virtualMailList, address)) return
       history.pushState({ folder: "search", email: null }, "", address)
       var leaving = virtualMailList
@@ -13585,23 +13585,19 @@ function _mailSyncAccountEmail(accountID) {
   return ""
 }
 
-// syncSidebarSearchLinks marks the sidebar search whose list is open.
-// address is the list's, when the page isn't at it yet.
-function syncSidebarSearchLinks(address) {
+// syncSidebarTagLinks marks the sidebar tag whose list is open: a search
+// with the link's own scope and tag. Then no folder is marked; elsewhere no
+// tag is. address is the list's, when the page isn't at it yet.
+function syncSidebarTagLinks(address) {
   var aside = document.querySelector("aside")
   if (!aside) return
   var at = new URL(address || window.location.href, window.location.origin)
   var onSearch = at.pathname === "/mail/search"
   var current = at.searchParams
   var keys = ["scope", "scope_account_id", "exclude_spam_trash", "tag", "tag_account_id", "tag_provider_id", "tag_provider_type", "flag_color"]
-  var links = aside.querySelectorAll("a[data-sidebar-tag-filter], a[data-sidebar-all-mail]")
-  var allMail = aside.querySelector("a[data-sidebar-all-mail]")
-  var allMailActive = onSearch && window.GoferMailSearch && window.GoferMailSearch.isAllMailAddress(at.href)
-  var active = allMailActive ? allMail : null
-  if (active) active.setAttribute("aria-current", "page")
-  else if (allMail) allMail.removeAttribute("aria-current")
-  for (var i = 0; i < links.length && onSearch && !allMailActive; i++) {
-    if (links[i] === allMail) continue
+  var links = aside.querySelectorAll("a[data-sidebar-tag-filter]")
+  var active = null
+  for (var i = 0; i < links.length && onSearch; i++) {
     var params
     try {
       params = new URL(links[i].getAttribute("href") || "", window.location.origin).searchParams
@@ -13615,7 +13611,7 @@ function syncSidebarSearchLinks(address) {
       break
     }
   }
-  var marked = active ? aside.querySelectorAll("a[hx-get^='/folder/'], a[data-sidebar-tag-filter], a[data-sidebar-all-mail], [data-sidebar-folder-row]") : links
+  var marked = active ? aside.querySelectorAll("a[hx-get^='/folder/'], a[data-sidebar-tag-filter], [data-sidebar-folder-row]") : links
   for (var m = 0; m < marked.length; m++) {
     if (marked[m] === active || !marked[m].classList.contains("bg-sidebar-accent")) continue
     marked[m].classList.remove("bg-sidebar-accent", "text-sidebar-primary", "font-medium")

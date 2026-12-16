@@ -3235,6 +3235,7 @@
   "discovery.note.srv_username": "Înregistrările DNS SRV nu specifică formatul numelui de utilizator. Se folosește adresa de e-mail completă.",
   "discovery.note.use_sign_in": "Folosește autentificarea prin {provider} pentru această configurație.",
   "folder.archive": "Arhivă",
+  "folder.all": "Toate",
   "folder.drafts": "Ciorne",
   "folder.inbox": "Primite",
   "folder.scheduled": "Programate",

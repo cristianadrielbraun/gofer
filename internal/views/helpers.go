@@ -8,7 +8,6 @@ import (
 	"io"
 	"math/rand"
 	"net/url"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -614,9 +613,6 @@ func folderHasActiveDescendant(folder models.Folder, activeFolder string) bool {
 }
 
 func unifiedHasActiveFolder(activeFolder string, settings map[string]string, filters models.EmailFilters) bool {
-	if activeFolder == "search" && isAllMailSearch(filters.SearchScope) {
-		return true
-	}
 	if sidebarFlagColorMatch(filters, "") {
 		return true
 	}
@@ -647,7 +643,8 @@ func unifiedFolders(accounts []models.Account, settings map[string]string) []mod
 		if !unifiedFolderEnabled(settings, option.ID) {
 			continue
 		}
-		if option.ID == "starred" {
+		// Starred and All aren't folders of a role an account must have.
+		if option.ID == "starred" || option.ID == "all" {
 			if !hasUnifiedFolderAccount(accounts, settings, option.ID) {
 				continue
 			}
@@ -660,29 +657,6 @@ func unifiedFolders(accounts []models.Account, settings map[string]string) []mod
 	}
 	sortByOrderSetting(folders, settings, func(f models.Folder) string { return models.VirtualFolderOrderKey(f.ID) })
 	return folders
-}
-
-// unifiedSidebarFolders returns the folders and where to place All among them.
-func unifiedSidebarFolders(accounts []models.Account, settings map[string]string) ([]models.Folder, int) {
-	folders := unifiedFolders(accounts, settings)
-	if !slices.ContainsFunc(accounts, func(account models.Account) bool {
-		return account.EmailSyncEnabled && !account.IsDeleting
-	}) {
-		return folders, -1
-	}
-	for i, folder := range folders {
-		if folder.ID == "archive" {
-			return folders, i + 1
-		}
-	}
-	return folders, len(folders)
-}
-
-func withSidebarAllMail(row templ.Component, showAll bool, activeFolder string, filters models.EmailFilters) templ.Component {
-	if showAll {
-		return templ.Join(sidebarAllMailLink(activeFolder == "search" && isAllMailSearch(filters.SearchScope)), row)
-	}
-	return row
 }
 
 // sortByOrderSetting puts the items the user put in order first, by their
@@ -846,7 +820,7 @@ func sidebarTagActive(activeFolder string, filters models.EmailFilters, label mo
 	}
 	scope := filters.SearchScope
 	if accountID == "" {
-		return scope.Kind == models.MailSearchAll && !scope.AllMailView
+		return scope.Kind == models.MailSearchAll
 	}
 	return scope.Kind == models.MailSearchAccount && scope.AccountID == accountID
 }
@@ -866,7 +840,7 @@ func sidebarFlagColorMatch(filters models.EmailFilters, accountID string) bool {
 		return false
 	}
 	if accountID == "" {
-		return scope.Kind == models.MailSearchAll && !scope.AllMailView
+		return scope.Kind == models.MailSearchAll
 	}
 	return scope.Kind == models.MailSearchAccount && scope.AccountID == accountID
 }

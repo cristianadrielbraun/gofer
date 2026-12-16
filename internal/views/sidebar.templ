@@ -997,10 +997,10 @@ templ SidebarScheduledFolder(activeFolder string, scheduledCount int, uiSettings
 }
 
 templ SidebarUnifiedSection(accounts []models.Account, activeFolder string, uiSettings map[string]string, filters models.EmailFilters) {
-	{{ folders, allMailPosition := unifiedSidebarFolders(accounts, uiSettings) }}
+	{{ folders := unifiedFolders(accounts, uiSettings) }}
 	{{ labels := sidebarLabels(unifiedSidebarLabels(accounts, uiSettings)) }}
 	{{ flagColors := sidebarFlagColors(ctx) }}
-	if allMailPosition >= 0 || len(folders) > 0 || len(labels) > 0 {
+	if len(folders) > 0 || len(labels) > 0 {
 		{{ active := unifiedHasActiveFolder(activeFolder, uiSettings, filters) }}
 		{{ collapsed := sidebarAccountCollapsed(uiSettings, "__unified__", active) }}
 		<div class="mb-1.5" data-sidebar-account="__unified__" data-sidebar-account-active?={ active } data-sidebar-account-collapsed={ fmt.Sprintf("%t", collapsed) }>
@@ -1018,14 +1018,14 @@ templ SidebarUnifiedSection(accounts []models.Account, activeFolder string, uiSe
 			</button>
 			<div class="sidebar-account-folders" data-sidebar-account-folders="__unified__">
 				<div class="sidebar-account-folders-inner space-y-px mt-0.5">
-					for i, folder := range folders {
+					for _, folder := range folders {
 						if folder.ID == "starred" && len(flagColors) > 0 {
-							@withSidebarAllMail(SidebarStarredColors(folder, activeFolder, filters, flagColors, uiSettings), i == allMailPosition, activeFolder, filters)
+							@SidebarStarredColors(folder, activeFolder, filters, flagColors, uiSettings)
 						} else {
-							@withSidebarAllMail(SidebarFolderItem(folder, activeFolder, "", uiSettings), i == allMailPosition, activeFolder, filters)
+							@SidebarFolderItem(folder, activeFolder, "", uiSettings)
 						}
 					}
-					@withSidebarAllMail(SidebarTagGroup(labels, activeFolder, filters, "", uiSettings), len(folders) == allMailPosition, activeFolder, filters)
+					@SidebarTagGroup(labels, activeFolder, filters, "", uiSettings)
 				</div>
 			</div>
 		</div>

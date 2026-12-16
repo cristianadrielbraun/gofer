@@ -141,7 +141,7 @@ func (h *Handler) mcpCheckFolder(ctx context.Context, userID, folderID string) e
 // isCombinedFolderID reports a folder of every account.
 func isCombinedFolderID(folderID string) bool {
 	switch folderID {
-	case "inbox", "starred", "sent", "drafts", "scheduled", "archive", "spam", "trash":
+	case "inbox", "starred", "sent", "drafts", "scheduled", "archive", "all", "spam", "trash":
 		return true
 	}
 	return false

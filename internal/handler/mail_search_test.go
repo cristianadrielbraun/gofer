@@ -48,8 +48,6 @@ func TestMailSearchScopeParsing(t *testing.T) {
 		want  models.MailSearchScope
 	}{
 		{"", models.MailSearchScope{Kind: models.MailSearchAll}},
-		{"scope=all&include_local=1&exclude_spam_trash=1&all_mail=1", models.MailSearchScope{Kind: models.MailSearchAll, IncludeLocal: true, ExcludeSpamTrash: true, AllMailView: true}},
-		{"scope=all&include_local=1&all_mail=1", models.MailSearchScope{Kind: models.MailSearchAll, IncludeLocal: true}},
 		{"scope=account&scope_account_id=a", models.MailSearchScope{Kind: models.MailSearchAccount, AccountID: "a"}},
 		{"scope=folders&scope_folder_id=root&scope_folder_id=child&include_descendants=1&exclude_spam_trash=1", models.MailSearchScope{Kind: models.MailSearchFolders, FolderIDs: []string{"root", "child"}, IncludeDescendants: true, ExcludeSpamTrash: true}},
 	} {
@@ -82,8 +80,6 @@ func TestMailSearchRoutes(t *testing.T) {
 		{"/mail/search?q=needle", false, 200, []string{"<html", "Search results", "data-mail-search-scope=", "data-total-count=\"3\""}, []string{"needle private"}},
 		{"/mail/search?q=needle", true, 200, []string{"id=\"main-content\"", "Search results"}, []string{"<html", "needle private"}},
 		{"/search?q=needle", false, 200, []string{"Search results"}, []string{"needle private"}},
-		{"/mail/search?scope=all&include_local=1&exclude_spam_trash=1&q=needle", false, 200, []string{">Search results</h2>"}, []string{"needle discarded"}},
-		{"/mail/search?scope=all&include_local=1&exclude_spam_trash=1&all_mail=1", false, 200, []string{">All mail</h2>", "needle original", "needle reply"}, []string{"needle discarded", "needle private"}},
 		{"/mail/search/items?scope=folders&scope_folder_id=root&include_descendants=1&q=needle&start=1&limit=1", false, 200, []string{"data-total-count=\"2\"", "data-window-start=\"1\"", "data-email-id=\"1\"", "data-folder-id=\"root\""}, []string{"data-email-id=\"2\"", "needle private"}},
 		{"/mail/search/items?scope=account&scope_account_id=attacker-account", false, 404, nil, []string{"needle private"}},
 		{"/mail/search/thread/2/subitems?scope=folders&scope_folder_id=root&include_descendants=1", false, 200, []string{"data-sub-email-id=\"1\"", "data-sub-email-id=\"2\""}, []string{"data-sub-email-id=\"3\"", "data-sub-email-id=\"4\""}},

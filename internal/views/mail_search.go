@@ -2,15 +2,11 @@ package views
 
 import (
 	"context"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"encoding/json"
 
-	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
-
-func isAllMailSearch(scope *models.MailSearchScope) bool {
-	return scope != nil && scope.AllMailView
-}
 
 func mailSearchScopeJSON(scope *models.MailSearchScope) string {
 	if scope == nil {

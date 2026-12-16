@@ -19,6 +19,4 @@ type MailSearchScope struct {
 	// IncludeLocal brings disabled Local folders into a search of every
 	// account, which otherwise leaves them out.
 	IncludeLocal bool `json:"include_local,omitempty"`
-	// AllMailView identifies the sidebar's All view for display and navigation.
-	AllMailView bool `json:"all_mail,omitempty"`
 }

@@ -3135,8 +3135,9 @@ class VirtualMailList {
     if (window.GoferMailSearch) window.GoferMailSearch.sync()
     this.syncTableColumnsPlace()
     var nameEl = document.getElementById("mail-folder-name")
+    // Search results are named so, a tag's among them, as the server does.
     if (nameEl && this.searchScope) {
-      nameEl.textContent = window.GoferMailSearch.heading(this.searchScope)
+      nameEl.textContent = goferT("js.mail.search_results")
     } else if (nameEl) {
       var link = null
       var tag = this.sidebarTag || this.emptySidebarTag()
@@ -4681,7 +4682,7 @@ window.addEventListener("popstate", function (e) {
     var target = window.location.pathname
     if (/^\/folder\//.test(target)) target = "/folder/" + target.split("/")[2] + "/full"
     var search = window.location.search
-    if (typeof syncSidebarSearchLinks === "function") syncSidebarSearchLinks()
+    if (typeof syncSidebarTagLinks === "function") syncSidebarTagLinks()
     // Let all history listeners advance request ownership before starting
     // this navigation, so its own response isn't mistaken for a stale page.
     // Moving into or out of search clears the old list first.

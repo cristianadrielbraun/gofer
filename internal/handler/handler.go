@@ -5760,9 +5760,9 @@ func (h *Handler) handleFolderUnreadCounts(w http.ResponseWriter, r *http.Reques
 		}
 		// The tab title can count every folder rather than the inboxes,
 		// which the folder counts can't give without counting a message
-		// once per label.
+		// once per label. Its key isn't "all", which is the All folder's.
 		if db.GetUISettings(r.Context(), userID)["title_unread_count"] == "all" {
-			counts["all"], err = db.CountUnreadOutsideSkippedFolders(r.Context(), userID)
+			counts["title_all"], err = db.CountUnreadOutsideSkippedFolders(r.Context(), userID)
 		}
 		return err
 	})
@@ -7636,7 +7636,7 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 	switch destFolderID {
 	case "inbox", "archive", "spam", "trash":
 		combinedRole = destFolderID
-	case "starred", "sent", "drafts", "scheduled":
+	case "starred", "sent", "drafts", "scheduled", "all":
 		moveRefused(w, r, "messages cannot be moved to this folder", http.StatusBadRequest)
 		return
 	}
