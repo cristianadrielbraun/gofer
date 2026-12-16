@@ -198,12 +198,18 @@ func (h *Handler) newMCPServer() *mcp.Server {
 	})
 	server.AddReceivingMiddleware(mcpListOnlyAllowedTools)
 	server.AddReceivingMiddleware(mcpRecoverPanics)
+	h.addMCPTools(server)
+	return server
+}
+
+// addMCPTools adds every tool to server. A tool also needs its scope in
+// mcpToolScopes, or tools/list never shows it.
+func (h *Handler) addMCPTools(server *mcp.Server) {
 	h.addMCPReadTools(server)
 	h.addMCPMailWriteTools(server)
 	h.addMCPCalendarTools(server)
 	h.addMCPAccountTools(server)
 	h.addMCPManageTools(server)
-	return server
 }
 
 // mcpLimit keeps a requested page size within 1 and most, def when unset.
