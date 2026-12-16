@@ -402,8 +402,8 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, mcpDiscoverOut{Candidates: candidates}, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "test_account_connection", Title: "Test a mail login", Annotations: reads,
-		Description: "Check that an address can sign in with these settings, without adding it: IMAP and SMTP, or a JMAP server (provider jmap)."},
+	mcp.AddTool(server, mcpSecretTool[mcpTestConnectionIn](&mcp.Tool{Name: "test_account_connection", Title: "Test a mail login", Annotations: reads,
+		Description: "Check that an address can sign in with these settings, without adding it: IMAP and SMTP, or a JMAP server (provider jmap)."}),
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpTestConnectionIn) (*mcp.CallToolResult, mcpTestConnectionOut, error) {
 			ctx, _, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
 			if err != nil {
@@ -421,8 +421,8 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, h.mcpTestConnection(ctx, in.Email, in.mcpServerSettings), nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "add_account", Title: "Add a mail account", Annotations: adds,
-		Description: "Add an IMAP/SMTP (or JMAP) mail account. Without server settings they are found from the address. It is tested before it is added, then syncs; contacts and calendar can be turned on with it. Shared mailboxes the login can open are found on their own."},
+	mcp.AddTool(server, mcpSecretTool[mcpAddAccountIn](&mcp.Tool{Name: "add_account", Title: "Add a mail account", Annotations: adds,
+		Description: "Add an IMAP/SMTP (or JMAP) mail account. Without server settings they are found from the address. It is tested before it is added, then syncs; contacts and calendar can be turned on with it. Shared mailboxes the login can open are found on their own."}),
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpAddAccountIn) (*mcp.CallToolResult, mcpAddAccountOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
 			if err != nil {
@@ -526,8 +526,8 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 
 	// It can make Gofer sign in with the stored mailbox password to a host the
 	// call names, and the old hosts, ports and sender name do not come back.
-	mcp.AddTool(server, &mcp.Tool{Name: "update_account", Title: "Change an account", Annotations: reconfigures,
-		Description: "Change an account's name, address, sender name, server settings or password. Only what is given changes. What can change depends on the account, as in Gofer's settings: Gmail and Outlook accounts take only the name, address and sender name; iCloud ones no server settings; JMAP ones no IMAP or SMTP settings; accounts with only contacts and calendars only their name; Local folders nothing."},
+	mcp.AddTool(server, mcpSecretTool[mcpUpdateAccountIn](&mcp.Tool{Name: "update_account", Title: "Change an account", Annotations: reconfigures,
+		Description: "Change an account's name, address, sender name, server settings or password. Only what is given changes. What can change depends on the account, as in Gofer's settings: Gmail and Outlook accounts take only the name, address and sender name; iCloud ones no server settings; JMAP ones no IMAP or SMTP settings; accounts with only contacts and calendars only their name; Local folders nothing."}),
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpUpdateAccountIn) (*mcp.CallToolResult, mcpAccount, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
 			if err != nil {
