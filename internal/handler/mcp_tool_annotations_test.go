@@ -62,7 +62,7 @@ var mcpPinnedAnnotations = map[string]mcp.ToolAnnotations{
 	"archive_messages":            {DestructiveHint: hintFalse, IdempotentHint: true, OpenWorldHint: hintFalse},
 	"mark_spam":                   {DestructiveHint: hintFalse, IdempotentHint: true, OpenWorldHint: hintFalse},
 	"tag_messages":                {DestructiveHint: hintFalse, IdempotentHint: true, OpenWorldHint: hintFalse},
-	"save_draft":                  {DestructiveHint: hintFalse, OpenWorldHint: hintTrue},
+	"save_draft":                  {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},
 	"get_send_status":             {OpenWorldHint: hintFalse},
 	"create_folder":               {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},
 	"rename_folder":               {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},
