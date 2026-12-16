@@ -3,27 +3,36 @@ package handler
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // Each owner gets the encrypted message of their own message 1, or nothing
-// when it carries none.
+// when it carries none. A message whose saved text shows no encrypted block
+// is answered without reading its original at all.
 func TestUserMessagePGPReadsTheOwnersMessage(t *testing.T) {
 	f := newOwnedMessageContentFixture(t)
 	const armored = "-----BEGIN PGP MESSAGE-----\n\nhQEMA0xhbHVuY2hvbmZyaWRheQ==\n=AbCd\n-----END PGP MESSAGE-----"
-	raws := map[string]string{
-		"alice": "From: alex@example.com\r\nSubject: Lunch on Friday?\r\nContent-Type: text/plain\r\n\r\n" + armored + "\r\n",
-		"bob":   "From: alex@example.com\r\nSubject: Lunch on Friday?\r\nContent-Type: text/plain\r\n\r\nSee you there.\r\n",
+	messages := map[string]struct{ raw, text string }{
+		"alice": {"From: alex@example.com\r\nSubject: Lunch on Friday?\r\nContent-Type: text/plain\r\n\r\n" + armored + "\r\n", armored},
+		"bob":   {"", "See you there."},
 	}
-	for owner, raw := range raws {
-		path, err := f.h.blobStore.StoreRaw(t.Context(), f.accounts[owner].ID, 1, []byte(raw))
+	for owner, m := range messages {
+		textPath, err := f.h.blobStore.StoreBodyText(t.Context(), f.accounts[owner].ID, 1, []byte(m.text))
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Bob's original is missing: reading it would fail the request.
+		rawPath := filepath.Join(t.TempDir(), "missing.eml")
+		if m.raw != "" {
+			if rawPath, err = f.h.blobStore.StoreRaw(t.Context(), f.accounts[owner].ID, 1, []byte(m.raw)); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := f.h.withUserDB(t.Context(), owner, func(db *storage.DB) error {
-			_, err := db.Write().Exec(`UPDATE messages SET raw_path=? WHERE id=1`, path)
+			_, err := db.Write().Exec(`UPDATE messages SET raw_path=?, body_text_path=? WHERE id=1`, rawPath, textPath)
 			return err
 		}); err != nil {
 			t.Fatal(err)

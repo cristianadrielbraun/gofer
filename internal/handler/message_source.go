@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
@@ -68,8 +69,23 @@ func (h *Handler) handleUserMessageSource(w http.ResponseWriter, r *http.Request
 }
 
 func (h *Handler) handleMessagePGP(w http.ResponseWriter, r *http.Request) {
+	msgID, _, err := h.getMessageInfo(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeMessageTargetError(w, r, err)
+		return
+	}
+	may, err := h.db.MayCarryPGPMessage(r.Context(), msgID)
+	if err != nil {
+		log.Printf("message %d encrypted message: %v", msgID, err)
+		http.Error(w, i18n.T(r.Context(), "server.error.this_message_couldn_t_be_downloaded_from"), http.StatusServiceUnavailable)
+		return
+	}
+	if !may {
+		writeMessagePGP(w, nil)
+		return
+	}
 	if _, data, ok := h.readMessageSource(w, r); ok {
-		writeMessagePGP(w, data)
+		writeMessagePGP(w, message.PGPMessage(data))
 	}
 }
 
@@ -82,12 +98,26 @@ func (h *Handler) handleUserMessagePGP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_message_id"), http.StatusBadRequest)
 		return
 	}
-	raw, err := h.userIMAP.ReadRawMessage(r.Context(), h.userID(r.Context()), id)
+	userID := h.userID(r.Context())
+	var may bool
+	if err := h.withUserDB(r.Context(), userID, func(db *storage.DB) error {
+		var err error
+		may, err = db.MayCarryPGPMessage(r.Context(), id)
+		return err
+	}); err != nil {
+		userAccountError(w, r, err)
+		return
+	}
+	if !may {
+		writeMessagePGP(w, nil)
+		return
+	}
+	raw, err := h.userIMAP.ReadRawMessage(r.Context(), userID, id)
 	if err != nil {
 		userAccountError(w, r, err)
 		return
 	}
-	writeMessagePGP(w, raw.Bytes())
+	writeMessagePGP(w, message.PGPMessage(raw.Bytes()))
 }
 
 // writeMessagePGP answers with the encrypted OpenPGP message a mail carries,
@@ -95,10 +125,9 @@ func (h *Handler) handleUserMessagePGP(w http.ResponseWriter, r *http.Request) {
 // none. The message body frame is sandboxed, which keeps Mailvelope from
 // decrypting inside it, so the reader shows Mailvelope's own frame instead.
 // The text is the sender's, so it is never sniffed and runs nothing.
-func writeMessagePGP(w http.ResponseWriter, data []byte) {
+func writeMessagePGP(w http.ResponseWriter, armored []byte) {
 	header := w.Header()
 	header.Set("Cache-Control", "private, no-store")
-	armored := message.PGPMessage(data)
 	if armored == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
