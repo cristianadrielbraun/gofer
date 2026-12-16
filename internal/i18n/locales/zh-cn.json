@@ -7608,6 +7608,8 @@
   "settings.local_folders.export": "导出它们",
   "settings.local_folders.more_actions": "{name} 的更多操作",
   "settings.local_folders.stored": "这些邮件只存储在此 Gofer 服务器上。",
+  "settings.mail_access.grant": "允许通过 SMTP 发送",
+  "settings.mail_access.outlook_needed": "Microsoft 可能会退回 Gofer 从个人 Outlook 帐户发送的邮件。允许通过 SMTP 发送即可避免。",
   "settings.mailto.confirm": "你的浏览器会请求你确认。",
   "settings.mailto.description_after": " 链接。",
   "settings.mailto.description_before": "在新的 Gofer 邮件中打开网站上的 ",

@@ -2146,6 +2146,9 @@ templ SettingsAccountCard(account models.Account) {
 						if account.ReconnectPending {
 							@AccountReconnectButton(account)
 						}
+						if account.NeedsMailAccess {
+							@OutlookMailAccessButton(account)
+						}
 						if accountHasNoMail(account) {
 							@AccountAddMailButton(account.ID, account.Name, accountReconnectButtonClass)
 						}
@@ -2164,6 +2167,9 @@ templ SettingsAccountCard(account models.Account) {
 					}
 				</div>
 			</div>
+			if account.NeedsMailAccess && !account.IsDeleting {
+				@outlookMailAccessNote()
+			}
 			<div class="mt-4 border-t border-border/60 pt-3">
 				<div class="mb-2 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
 					if accountHasNoMail(account) {

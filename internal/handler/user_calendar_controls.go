@@ -81,8 +81,7 @@ func (h *Handler) handleUserCalendarService(w http.ResponseWriter, r *http.Reque
 		userAccountError(w, r, err)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = views.SettingsAccountCard(*account).Render(r.Context(), w)
+	h.renderUserAccountCard(r.Context(), w, owner, *account)
 }
 
 // The local commit is authoritative; a failed central wake cannot undo it.

@@ -7608,6 +7608,8 @@
   "settings.local_folders.export": "Expórtalos",
   "settings.local_folders.more_actions": "Más acciones para {name}",
   "settings.local_folders.stored": "Estos mensajes se guardan solo en este servidor de Gofer.",
+  "settings.mail_access.grant": "Permitir enviar por SMTP",
+  "settings.mail_access.outlook_needed": "Microsoft puede rebotar el correo que Gofer envía desde cuentas personales de Outlook. Permite enviar por SMTP para evitarlo.",
   "settings.mailto.confirm": "Tu navegador te pedirá que lo confirmes.",
   "settings.mailto.description_after": " de los sitios web en un mensaje nuevo de Gofer.",
   "settings.mailto.description_before": "Abre los enlaces ",

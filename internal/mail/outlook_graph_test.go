@@ -1768,3 +1768,20 @@ func TestSharedOutlookSyncWaitsAfterThrottling(t *testing.T) {
 		})
 	}
 }
+
+// Exchange renames what is submitted over SMTP and keeps the submitted
+// Message-ID in this header, which is how Gofer finds its local Sent row.
+func TestOutlookGraphAsksForTheOriginalMessageIDHeader(t *testing.T) {
+	for _, includeBody := range []bool{false, true} {
+		if got := outlookGraphMessageSelect(includeBody); !strings.Contains(","+got+",", ",internetMessageHeaders,") {
+			t.Fatalf("$select = %q, want internetMessageHeaders", got)
+		}
+	}
+	msg := outlookGraphMessage{
+		ID: "graph-sent", InternetMessageID: "<ms@PROD.OUTLOOK.COM>",
+		InternetMessageHeaders: []outlookGraphHeader{{Name: "x-microsoft-original-message-id", Value: " <x@gofer> "}},
+	}
+	if got := outlookGraphMessageToProviderSync("acc", "folder", msg, nil).OriginalInternetMessageID; got != "<x@gofer>" {
+		t.Fatalf("OriginalInternetMessageID = %q, want <x@gofer>", got)
+	}
+}

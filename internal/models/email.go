@@ -41,6 +41,9 @@ type Account struct {
 	DAVService string
 	DAVLogin   string
 	DAVServer  string
+	// NeedsMailAccess is set for an Outlook account whose grant does not
+	// allow sending over SMTP yet.
+	NeedsMailAccess bool
 	// ReconnectPending is set for an account imported from a profile that
 	// still needs its password or sign-in.
 	ReconnectPending bool

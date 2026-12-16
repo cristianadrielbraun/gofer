@@ -40,6 +40,14 @@ const (
 	// A device code sign-in can only ask for one service's permissions, so it
 	// allows IMAP this way; the IMAP token is still microsoftIMAPScope.
 	microsoftGraphIMAPScope = "https://graph.microsoft.com/IMAP.AccessAsUser.All"
+	// microsoftSMTPScope signs in to Microsoft's SMTP server, which sends an
+	// Outlook account's mail when its grant allows it.
+	microsoftSMTPScope = "https://outlook.office.com/SMTP.Send"
+	// microsoftGraphSMTPScope is the same SMTP permission under Graph's name,
+	// which a device code sign-in asks for, as it does IMAP, once the person
+	// allows sending over SMTP:
+	// https://learn.microsoft.com/en-us/graph/permissions-reference#smtpsend
+	microsoftGraphSMTPScope = "https://graph.microsoft.com/SMTP.Send"
 )
 
 // ErrMicrosoftIMAPNotGranted is the answer for an Outlook account whose
