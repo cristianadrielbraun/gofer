@@ -162,10 +162,10 @@ templ adminSignInSettings(names []string) {
 // it is in a tooltip, and read out in full.
 templ adminSignInShortValue(value string) {
 	@tooltip.Tooltip() {
-		@tooltip.Trigger() {
+		<span class="contents" { tooltip.Trigger(ctx)... }>
 			<code class="rounded text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" tabindex="0" aria-label={ value } data-admin-sign-in-short={ value }>{ adminSignInShortened(value) }</code>
-		}
-		@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionTop, ShowArrow: true, Class: "max-w-sm break-all text-xs"}) {
+		</span>
+		@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideTop, ShowArrow: true, Class: "max-w-sm break-all text-xs"}) {
 			{ value }
 		}
 	}

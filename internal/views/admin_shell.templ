@@ -1,6 +1,8 @@
 package views
 
 import (
+	"github.com/cristianadrielbraun/gofer/components"
+	"github.com/cristianadrielbraun/gofer/components/drawer"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/toast"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
@@ -19,7 +21,13 @@ templ AdminShell(page AdminShellPage) {
 // replace it. It carries the page's toasts, so a replaced area shows them
 // too.
 templ AdminMain(page AdminShellPage) {
-	<div id="main-content" class="relative flex min-h-0 min-w-0 flex-1">
+	<div
+		id="main-content"
+		class="relative flex min-h-0 min-w-0 flex-1"
+		if page.DialogReturn != "" {
+			data-admin-dialog-return={ page.DialogReturn }
+		}
+	>
 		@AdminNavigationLoading()
 		for _, item := range page.Toasts {
 			@toast.Toast(adminToastProps(item))
@@ -44,11 +52,11 @@ templ adminDocument(uiSettings map[string]string, title string, style string, se
 			<link rel="icon" type="image/svg+xml" href={ assetver.URL("/assets/logo.svg") }/>
 			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
 			@I18nScripts()
-			@SettingsComponentScripts()
 			// Questions before a change (data-confirm, goferConfirm) and the
 			// app's small shared behaviors.
 			<script src={ assetver.URL("/assets/js/actions.js") }></script>
 			@templ.Raw(style)
+			@components.Scripts()
 		</head>
 		<body class="h-screen overflow-hidden bg-background text-foreground antialiased surface-desk" data-management-shell>
 			<div class="flex h-full min-h-0 overflow-hidden bg-background">
@@ -59,6 +67,8 @@ templ adminDocument(uiSettings map[string]string, title string, style string, se
 				</div>
 			</div>
 			@AppQuestionDialogs()
+			@drawer.PhoneSheet()
+			@toast.Toaster(toast.ToasterProps{Expand: true})
 			@scripts
 		</body>
 	</html>
@@ -71,7 +81,11 @@ templ adminSidebar(section string, scope models.AdminWebmailScope) {
 				@GoferLogo("h-8 w-8 shrink-0", "Gofer")
 				<span class="text-lg font-bold tracking-tight" style="font-family:var(--font-serif)">Gofer Admin</span>
 			</a>
-			<p class="mt-2 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.workspace.managed") }</p>
+			if name := BrandingFrom(ctx).ServerName; name != "" {
+				<p class="mt-2 truncate text-xs font-semibold leading-relaxed text-foreground" data-branding-server-name>{ name }</p>
+			} else {
+				<p class="mt-2 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.workspace.managed") }</p>
+			}
 		</div>
 		<nav class="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label={ i18n.T(ctx, "admin.sections") }>
 			for _, group := range adminNavigationGroups(ctx, section, scope) {

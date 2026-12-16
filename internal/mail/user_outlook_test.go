@@ -24,6 +24,7 @@ import (
 
 const userOutlookScopes = "https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite"
 const userOutlookIMAPScope = "https://outlook.office.com/IMAP.AccessAsUser.All"
+const userOutlookSMTPScope = "https://outlook.office.com/SMTP.Send"
 
 type routedOutlookState struct {
 	tokenThrottled                                                                      bool
@@ -135,6 +136,11 @@ func (a *routedOutlookAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprint(w, `{"error":"invalid_grant","error_description":"AADSTS65001: The user or administrator has not consented to use the application."}`)
 			return
 		}
+		if r.FormValue("scope") == userOutlookSMTPScope {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": owner + "-smtp", "refresh_token": owner + "-rotated", "expires_in": 3600, "scope": userOutlookSMTPScope})
+			return
+		}
 		if r.FormValue("scope") != userOutlookScopes {
 			http.Error(w, "wrong Graph scopes", 400)
 			return
@@ -235,6 +241,8 @@ func (a *routedOutlookAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(routedOutlookMessage(owner, strings.TrimPrefix(r.URL.Path, "/me/messages/"), state.phase))
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/me/messages/"):
 		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && r.URL.Path == "/me/sendMail":
+		w.WriteHeader(http.StatusAccepted)
 	default:
 		http.NotFound(w, r)
 	}

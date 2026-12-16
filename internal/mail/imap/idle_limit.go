@@ -79,6 +79,14 @@ func IdleMailboxStart() int {
 	return start
 }
 
+// IdleMailboxCeiling is how far a mailbox may climb when its server
+// allows it. It equals IdleMailboxStart when GOFER_IDLE_MAX_PER_MAILBOX
+// is set.
+func IdleMailboxCeiling() int {
+	_, ceiling := idleMailboxBounds()
+	return ceiling
+}
+
 var (
 	idleBoundsOnce                     sync.Once
 	idleBoundsStart, idleBoundsCeiling int

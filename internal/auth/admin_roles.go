@@ -191,6 +191,13 @@ func (m *Manager) SetAdministratorRole(ctx context.Context, options SetAdministr
 		if err != nil {
 			return fmt.Errorf("read administrator role target: %w", err)
 		}
+		if options.Role == authz.RoleSuperAdmin {
+			if service, err := isServiceAccount(ctx, tx, targetUserID); err != nil {
+				return err
+			} else if service {
+				return ErrServiceAccountRoleInvalid
+			}
+		}
 		before, err := readAdministratorRole(ctx, tx, targetUserID)
 		if err != nil {
 			return err

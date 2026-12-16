@@ -9,9 +9,10 @@ import (
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/combobox"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/components/tooltip"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -83,9 +84,7 @@ templ OutboundProxiesPanel(data models.MailSecurityAdminData) {
 						</div>
 						<div class="flex shrink-0 items-center gap-2">
 							if !data.ReadOnly {
-								@dialog.Trigger(dialog.TriggerProps{For: "outbound-proxy-edit-" + proxy.ID}) {
-									<button type="button" class="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50" disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.edit") }</button>
-								}
+								<button { dialog.TriggerFor("outbound-proxy-edit-" + proxy.ID)... } class="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50" disabled?={ data.ChangesDisabled() }>{ i18n.T(ctx, "admin.proxies.edit") }</button>
 								<form method="post" data-step-up action={ templ.URL(data.ActionBase + "/proxies/" + proxy.ID + "/delete") } data-confirm-action={ i18n.T(ctx, "admin.proxies.delete") } data-confirm-destructive data-confirm={ outboundProxyDeleteConfirm(ctx, proxy) }>
 									if action := data.ActionBase + "/proxies/" + proxy.ID + "/delete"; data.CSRFTokens[action] != "" {
 										<input type="hidden" name="_csrf" value={ data.CSRFTokens[action] }/>
@@ -145,9 +144,7 @@ templ outboundProxyEditDialog(data models.MailSecurityAdminData, proxy models.Ou
 				}
 			</form>
 			@dialog.Footer() {
-				@dialog.Close() {
-					<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-accent">{ i18n.T(ctx, "common.cancel") }</button>
-				}
+				<button { dialog.Close(ctx)... } class="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-accent">{ i18n.T(ctx, "common.cancel") }</button>
 				<button type="submit" form={ "outbound-proxy-edit-form-" + proxy.ID } class="inline-flex h-9 items-center justify-center rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90">{ i18n.T(ctx, "admin.proxies.save") }</button>
 			}
 		}
@@ -164,13 +161,17 @@ templ outboundProxyFields(id string, proxy models.OutboundProxyView, isDefault b
 	<div class="grid gap-3 sm:grid-cols-[8rem_minmax(0,1fr)_7rem]">
 		<div>
 			<label class="mb-1.5 block text-xs font-semibold text-muted-foreground">{ i18n.T(ctx, "admin.proxies.type") }</label>
-			@selectbox.SelectBox() {
-				@selectbox.Trigger(selectbox.TriggerProps{Name: "type", Class: "h-9 bg-background", DisableClear: true, Required: true, Attributes: templ.Attributes{"value": proxy.Type, "aria-label": i18n.T(ctx, "admin.proxies.type")}}) {
-					@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "admin.proxies.type")})
+			@selectcomp.Select(selectcomp.Props{Name: "type", DefaultValue: proxy.Type}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{Class: "h-9 bg-background", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "admin.proxies.type")}}) {
+					@selectcomp.Value(selectcomp.ValueProps{Placeholder: i18n.T(ctx, "admin.proxies.type")}) {
+						if proxy.Type != "" {
+							{ outboundProxyTypeLabel(proxy.Type) }
+						}
+					}
 				}
-				@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+				@selectcomp.Content() {
 					for _, kind := range []string{"http", "socks5"} {
-						@selectbox.Item(selectbox.ItemProps{Value: kind, Selected: kind == proxy.Type}) {
+						@selectcomp.Item(selectcomp.ItemProps{Value: kind}) {
 							{ outboundProxyTypeLabel(kind) }
 						}
 					}
@@ -378,25 +379,7 @@ templ AccountProxyPanel(data models.AccountProxyData) {
 			if !accountProxyChoiceKnown(data) {
 				{{ choice = "" }}
 			}
-			@selectbox.SelectBox() {
-				@selectbox.Trigger(selectbox.TriggerProps{Name: "proxy", Class: "w-full", DisableClear: true, Attributes: templ.Attributes{"value": choice, "aria-label": i18n.T(ctx, "account_proxy.label")}}) {
-					@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "account_proxy.label")})
-				}
-				@selectbox.Content(selectbox.ContentProps{NoSearch: len(data.Proxies) < 8}) {
-					@selectbox.Item(selectbox.ItemProps{Value: "", Selected: choice == ""}) {
-						{ accountProxyDefaultLabel(ctx, data) }
-					}
-					@selectbox.Item(selectbox.ItemProps{Value: "direct", Selected: choice == "direct"}) {
-						{ i18n.T(ctx, "account_proxy.direct") }
-					}
-					for _, proxy := range data.Proxies {
-						@selectbox.Item(selectbox.ItemProps{Value: proxy.ID, Selected: choice == proxy.ID}) {
-							{ proxy.Name }
-							<span class="ml-1 font-mono text-[11px] text-muted-foreground">{ outboundProxyAddress(proxy) }</span>
-						}
-					}
-				}
-			}
+			@accountProxyPicker(data, choice, "", nil)
 			<p class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "account_proxy.help") }</p>
 			if len(data.Proxies) == 0 {
 				<p class="mt-2 flex items-start gap-2 text-xs text-muted-foreground">
@@ -421,9 +404,7 @@ templ AccountProxyPanel(data models.AccountProxyData) {
 			<p role="alert" class="text-sm text-destructive">{ data.Error }</p>
 		}
 		@dialog.Footer() {
-			@dialog.Close() {
-				<button type="button" class="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-accent">{ i18n.T(ctx, "common.close") }</button>
-			}
+			<button { dialog.Close(ctx)... } class="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-accent">{ i18n.T(ctx, "common.close") }</button>
 			if data.AccountID == "" {
 				// Adding an account: the choice goes back to the wizard.
 				<button type="button" data-account-proxy-apply class="inline-flex h-9 items-center justify-center rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90">{ i18n.T(ctx, "account_proxy.apply") }</button>
@@ -465,7 +446,7 @@ templ AccountProxyChoiceField(data models.AccountProxyData) {
 		if !accountProxyChoiceKnown(data) {
 			{{ choice = "" }}
 		}
-		{{ attributes := templ.Attributes{"value": choice, "aria-label": i18n.T(ctx, "account_proxy.label")} }}
+		{{ attributes := templ.Attributes{} }}
 		{{ form := data.Form }}
 		if data.AccountID != "" {
 			{{ form = "account-proxy-choice-" + data.AccountID }}
@@ -481,25 +462,7 @@ templ AccountProxyChoiceField(data models.AccountProxyData) {
 				@icon.Network(icon.Props{Class: "size-3.5"})
 				{ i18n.T(ctx, "account_proxy.label") }
 			</label>
-			@selectbox.SelectBox() {
-				@selectbox.Trigger(selectbox.TriggerProps{Name: "proxy", Form: form, Class: "w-full", DisableClear: true, Attributes: attributes}) {
-					@selectbox.Value(selectbox.ValueProps{Placeholder: i18n.T(ctx, "account_proxy.label")})
-				}
-				@selectbox.Content(selectbox.ContentProps{NoSearch: len(data.Proxies) < 8}) {
-					@selectbox.Item(selectbox.ItemProps{Value: "", Selected: choice == ""}) {
-						{ accountProxyDefaultLabel(ctx, data) }
-					}
-					@selectbox.Item(selectbox.ItemProps{Value: "direct", Selected: choice == "direct"}) {
-						{ i18n.T(ctx, "account_proxy.direct") }
-					}
-					for _, proxy := range data.Proxies {
-						@selectbox.Item(selectbox.ItemProps{Value: proxy.ID, Selected: choice == proxy.ID}) {
-							{ proxy.Name }
-							<span class="ml-1 font-mono text-[11px] text-muted-foreground">{ outboundProxyAddress(proxy) }</span>
-						}
-					}
-				}
-			}
+			@accountProxyPicker(data, choice, form, attributes)
 			if data.AccountID == "" {
 				<p class="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">{ i18n.T(ctx, "account_proxy.adding_help") }</p>
 			} else {
@@ -507,6 +470,93 @@ templ AccountProxyChoiceField(data models.AccountProxyData) {
 			}
 		</div>
 	}
+}
+
+// accountProxyPicker is the Connect through dropdown of the Proxy dialog
+// and the account dialogs: the default, a direct connection and every
+// proxy, with choice chosen. A long list comes with a search box. form
+// and inputAttributes go on the field that holds the choice.
+templ accountProxyPicker(data models.AccountProxyData, choice, form string, inputAttributes templ.Attributes) {
+	if len(data.Proxies) >= 8 {
+		@combobox.Combobox(combobox.Props{Name: "proxy", Form: form, DefaultValue: choice, Items: []combobox.ItemData{{Value: "", Label: accountProxyDefaultLabel(ctx, data)}}, InputAttributes: inputAttributes}) {
+			@combobox.SelectTrigger(combobox.SelectTriggerProps{Class: "w-full", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "account_proxy.label")}}) {
+				@accountProxyChoiceName(data, choice)
+			}
+			@combobox.Content() {
+				@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "components.search")})
+				@combobox.List() {
+					@combobox.Item(combobox.ItemProps{Value: ""}) {
+						{ accountProxyDefaultLabel(ctx, data) }
+					}
+					@combobox.Item(combobox.ItemProps{Value: "direct"}) {
+						{ i18n.T(ctx, "account_proxy.direct") }
+					}
+					for _, proxy := range data.Proxies {
+						@combobox.Item(combobox.ItemProps{Value: proxy.ID, Label: proxy.Name + " " + outboundProxyAddress(proxy)}) {
+							@accountProxyName(proxy)
+						}
+					}
+				}
+			}
+		}
+	} else {
+		// The default has no value, and shows like the other choices.
+		@selectcomp.Select(selectcomp.Props{Name: "proxy", Form: form, DefaultValue: choice, Items: accountProxySelectItems(ctx, data), InputAttributes: inputAttributes}) {
+			@selectcomp.Trigger(selectcomp.TriggerProps{Class: "w-full", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "account_proxy.label")}}) {
+				@selectcomp.Value(selectcomp.ValueProps{Class: "data-placeholder:text-inherit"})
+			}
+			@selectcomp.Content() {
+				@selectcomp.Item(selectcomp.ItemProps{Value: ""}) {
+					{ accountProxyDefaultLabel(ctx, data) }
+				}
+				@selectcomp.Item(selectcomp.ItemProps{Value: "direct"}) {
+					{ i18n.T(ctx, "account_proxy.direct") }
+				}
+				for _, proxy := range data.Proxies {
+					@selectcomp.Item(selectcomp.ItemProps{Value: proxy.ID}) {
+						@accountProxyName(proxy)
+					}
+				}
+			}
+		}
+	}
+}
+
+// accountProxySelectItems are the labels the Connect through dropdown
+// shows for its choices.
+func accountProxySelectItems(ctx context.Context, data models.AccountProxyData) []selectcomp.ItemData {
+	items := []selectcomp.ItemData{
+		{Value: "", Label: accountProxyDefaultLabel(ctx, data)},
+		{Value: "direct", Label: i18n.T(ctx, "account_proxy.direct")},
+	}
+	for _, proxy := range data.Proxies {
+		items = append(items, selectcomp.ItemData{Value: proxy.ID, Label: accountProxyName(proxy)})
+	}
+	return items
+}
+
+// accountProxyChoiceName is the name of the choice made in the Connect
+// through dropdown.
+templ accountProxyChoiceName(data models.AccountProxyData, choice string) {
+	switch choice {
+		case "":
+			{ accountProxyDefaultLabel(ctx, data) }
+		case "direct":
+			{ i18n.T(ctx, "account_proxy.direct") }
+		default:
+			for _, proxy := range data.Proxies {
+				if proxy.ID == choice {
+					@accountProxyName(proxy)
+				}
+			}
+	}
+}
+
+// accountProxyName is a proxy in the Connect through dropdown: its name and
+// address.
+templ accountProxyName(proxy models.OutboundProxyView) {
+	{ proxy.Name }
+	<span class="ml-1 font-mono text-[11px] text-muted-foreground">{ outboundProxyAddress(proxy) }</span>
 }
 
 // AccountProxyChoiceStatus says how saving the Connect through field of an
@@ -567,20 +617,22 @@ templ AccountProxySidebarRow(data models.AccountProxyData) {
 									@icon.Settings(icon.Props{Class: "size-3.5"})
 								</button>
 								@switchcomp.Switch(switchcomp.Props{
-									ID:         "account-proxy-switch-" + data.AccountID,
-									Checked:    on,
-									Attributes: templ.Attributes{"data-account-proxy-switch": "", "aria-label": i18n.T(ctx, "account_proxy.switch")},
+									ID:             "account-proxy-switch-" + data.AccountID,
+									DefaultChecked: on,
+									Attributes:     templ.Attributes{"data-account-proxy-switch": "", "aria-label": i18n.T(ctx, "account_proxy.switch")},
 								})
 							</span>
 						</span>
-						@tooltip.Tooltip(tooltip.Props{Class: "block w-full min-w-0"}) {
-							@tooltip.Trigger(tooltip.TriggerProps{Class: "block min-w-0"}) {
-								<span class="block truncate text-xs text-muted-foreground" data-account-proxy-state>{ state }</span>
+						<div class="block w-full min-w-0">
+							@tooltip.Tooltip() {
+								<span class="block min-w-0" { tooltip.Trigger(ctx)... }>
+									<span class="block truncate text-xs text-muted-foreground" data-account-proxy-state>{ state }</span>
+								</span>
+								@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight, ShowArrow: true, Class: "px-3 py-1.5 text-xs"}) {
+									{ state }
+								}
 							}
-							@tooltip.Content(tooltip.ContentProps{Position: tooltip.PositionRight, ShowArrow: true, Class: "px-3 py-1.5 text-xs"}) {
-								{ state }
-							}
-						}
+						</div>
 					</span>
 				</div>
 			</div>

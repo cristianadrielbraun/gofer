@@ -207,3 +207,30 @@ func TestFolderRowActionsHideAndShow(t *testing.T) {
 		})
 	}
 }
+
+// A shared mailbox's own folders, such as its Inbox, Sent or Trash, are kept
+// as they are, like the account's own; its other folders can be renamed,
+// deleted and hidden, and moved back out of its Trash.
+func TestFolderRowActionsInSharedMailbox(t *testing.T) {
+	account := models.Account{ID: "acc", Provider: "imap"}
+	for _, tc := range []struct {
+		name    string
+		folder  models.Folder
+		inTrash bool
+		changes bool
+	}{
+		{"its Inbox", models.Folder{Role: "custom", SharedMailbox: "team@example.com", SharedRole: "inbox"}, false, false},
+		{"its Sent", models.Folder{Role: "custom", SharedMailbox: "team@example.com", SharedRole: "sent"}, false, false},
+		{"its Trash", models.Folder{Role: "custom", SharedMailbox: "team@example.com", SharedRole: "trash"}, false, false},
+		{"an IMAP folder of its own", models.Folder{Role: "custom", SharedMailbox: "team@example.com", SharedRole: "custom"}, false, true},
+		{"a JMAP folder of its own", models.Folder{Role: "custom", SharedMailbox: "team@example.com"}, false, true},
+		{"a folder in its Trash", models.Folder{Role: "custom", SharedMailbox: "team@example.com", SharedRole: "custom"}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := folderRowActionsFor(account, tc.folder, tc.inTrash, false)
+			if got.Rename != tc.changes || got.Delete != tc.changes || got.Hide != tc.changes || got.Restore != (tc.changes && tc.inTrash) {
+				t.Fatalf("actions = %+v, want rename, delete and hide %v", got, tc.changes)
+			}
+		})
+	}
+}

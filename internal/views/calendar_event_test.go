@@ -61,7 +61,9 @@ func TestCalendarEventDialogRendersReadOnlyDetails(t *testing.T) {
 		`id="calendar-event-details-dialog"`, `aria-labelledby="calendar-event-details-title"`,
 		`Planning &lt;script&gt;alert(1)&lt;/script&gt;`, `Saturday, October 3, 2026`, `9:00 AM–10:00 AM`,
 		`Work`, `Room 2`, `organizer@example.com`, `guest@example.com`, `Accepted`, `Optional`, `Last line`,
-		`overflow-y-auto`, `w-[calc(100vw_-_2rem)]`, `Read-only.`, `data-tui-dialog-close`,
+		`overflow-y-auto`, `w-[calc(100vw_-_2rem)]`, `Read-only.`, `data-templ-dialog-close`,
+		// The dialog lays out v2's panel: header, scrolling body, footer.
+		`[&amp;_[data-slot=dialog-panel]]:flex`, `[&amp;_[data-slot=dialog-panel]]:flex-col`,
 	} {
 		if !strings.Contains(html, expected) {
 			t.Errorf("dialog missing %q", expected)
@@ -123,8 +125,10 @@ func TestCalendarEventDialogScrollsOneColumn(t *testing.T) {
 				for _, attr := range node.Attr {
 					if attr.Key == "id" {
 						nodes[attr.Val] = node
-					} else if strings.HasPrefix(attr.Key, "data-calendar-event-") || attr.Key == "data-tui-dialog-panel" {
+					} else if strings.HasPrefix(attr.Key, "data-calendar-event-") {
 						nodes[attr.Key] = node
+					} else if attr.Key == "data-slot" && attr.Val == "dialog-panel" {
+						nodes["dialog-panel"] = node
 					}
 				}
 				for child := node.FirstChild; child != nil; child = child.NextSibling {
@@ -132,7 +136,7 @@ func TestCalendarEventDialogScrollsOneColumn(t *testing.T) {
 				}
 			}
 			inspect(doc)
-			body, response, panel := nodes["data-calendar-event-details-body"], nodes["calendar-event-response"], nodes["data-tui-dialog-panel"]
+			body, response, panel := nodes["data-calendar-event-details-body"], nodes["calendar-event-response"], nodes["dialog-panel"]
 			if body == nil || response == nil || panel == nil || body.Parent != panel || response.Parent != panel {
 				t.Fatal("response controls must stay pinned below the scrolling details body")
 			}
@@ -216,7 +220,7 @@ func TestCalendarEventEditAffordanceFollowsCapability(t *testing.T) {
 						t.Errorf("edit button missing %q", want)
 					}
 				}
-				if strings.Contains(markup, "Read-only") || strings.Contains(markup, "data-calendar-edit-unavailable") || strings.Contains(editButton, "data-tui-dialog-close") {
+				if strings.Contains(markup, "Read-only") || strings.Contains(markup, "data-calendar-edit-unavailable") || strings.Contains(editButton, "data-templ-dialog-close") {
 					t.Error("supported edit must load through the shared lifecycle without closing details early")
 				}
 			} else {
@@ -241,7 +245,7 @@ func TestCalendarEventEditAffordanceFollowsCapability(t *testing.T) {
 	}
 }
 
-func TestCalendarEventDeleteConfirmationUsesTemplUIAndHTMX(t *testing.T) {
+func TestCalendarEventDeleteConfirmationUsesDialogAndHTMX(t *testing.T) {
 	for _, allowed := range []bool{false, true} {
 		var output bytes.Buffer
 		details := CalendarEventDetails{Event: CalendarEvent{ID: "event/with space?#", Summary: "Unsafe <script>title</script>"}, CanDelete: allowed, DeleteVersion: `"v1"`}
@@ -256,7 +260,7 @@ func TestCalendarEventDeleteConfirmationUsesTemplUIAndHTMX(t *testing.T) {
 			continue
 		}
 		for _, want := range []string{
-			`data-tui-popover-root`, `data-tui-popover-trigger`, `data-tui-popover-content`,
+			`data-slot="popover-trigger"`, `data-slot="popover-content"`, `data-popover-positioner`,
 			`role="dialog"`, `aria-labelledby="calendar-event-delete-title"`,
 			`hx-delete="/api/calendar/events/event%2Fwith%20space%3F%23"`, `hx-params="version"`, `hx-swap="none"`, `hx-sync="this:drop"`,
 			`name="version"`, `data-calendar-delete-cancel`, `data-calendar-delete-submit`, `data-calendar-delete-error`, `data-calendar-delete-spinner`,
@@ -270,7 +274,7 @@ func TestCalendarEventDeleteConfirmationUsesTemplUIAndHTMX(t *testing.T) {
 		if len(version) != 2 || html.UnescapeString(version[1]) != details.DeleteVersion {
 			t.Fatal("confirmation lost the exact event version")
 		}
-		if strings.Contains(markup, "confirm(") || strings.Count(markup, "<dialog ") != 1 {
+		if strings.Contains(markup, "confirm(") || strings.Count(markup, `data-slot="dialog-content"`) != 1 {
 			t.Fatal("confirmation must not open a native browser prompt or replace the modal backdrop")
 		}
 	}
@@ -288,7 +292,7 @@ func TestCalendarEventSeriesDeleteConfirmationIsScopedAndInitiallyDisabled(t *te
 			t.Fatal(err)
 		}
 		markup := output.String()
-		for _, want := range []string{`Delete series`, `Delete the entire series?`, `all occurrences, including past and future events`, `hx-params="version,scope,series_id"`, `name="scope" value="series"`, `data-calendar-delete-load`, `/delete-series-confirmation`, `hx-target="#calendar-event-delete-confirmation-body"`, `data-tui-popover-root`} {
+		for _, want := range []string{`Delete series`, `Delete the entire series?`, `all occurrences, including past and future events`, `hx-params="version,scope,series_id"`, `name="scope" value="series"`, `data-calendar-delete-load`, `/delete-series-confirmation`, `hx-target="#calendar-event-delete-confirmation-body"`, `data-slot="popover-content"`} {
 			if !strings.Contains(markup, want) {
 				t.Errorf("series confirmation missing %q", want)
 			}
@@ -297,7 +301,7 @@ func TestCalendarEventSeriesDeleteConfirmationIsScopedAndInitiallyDisabled(t *te
 		if regexp.MustCompile(`\sdisabled(?:\s|=|>)`).MatchString(button) == ready {
 			t.Fatal("delete readiness does not follow master version availability")
 		}
-		if strings.Count(markup, "<dialog ") != 1 || strings.Contains(markup, "<script>") {
+		if strings.Count(markup, `data-slot="dialog-content"`) != 1 || strings.Contains(markup, "<script>") {
 			t.Fatal("series confirmation changed backdrop or rendered unescaped text")
 		}
 	}
@@ -334,10 +338,15 @@ func TestCalendarEventLoadingDialogIsAccessibleAndPassive(t *testing.T) {
 		t.Fatal(err)
 	}
 	markup := output.String()
-	for _, want := range []string{`id="calendar-event-details-dialog"`, `id="calendar-event-details-content"`, `aria-labelledby="calendar-event-details-title"`, `aria-busy="true"`, `role="status"`, `aria-live="polite"`, "Loading event details…", `data-tui-dialog-close`, "motion-safe:animate-pulse"} {
+	for _, want := range []string{`id="calendar-event-details-dialog"`, `aria-labelledby="calendar-event-details-title"`, `aria-busy="true"`, `role="status"`, `aria-live="polite"`, "Loading event details…", `data-templ-dialog-close`, "motion-safe:animate-pulse"} {
 		if !strings.Contains(markup, want) {
 			t.Errorf("pending dialog missing %s", want)
 		}
+	}
+	// A v2 dialog is one element with the dialog's id: a second id on it
+	// would be dropped by the browser.
+	if strings.Contains(markup, "calendar-event-details-content") || strings.Count(markup, `id="calendar-event-details-dialog"`) != 1 {
+		t.Error("pending dialog must carry only the dialog's own id")
 	}
 	for _, unwanted := range []string{"hx-get", "hx-post", "hx-delete", "data-calendar-edit-trigger", "animate-spin"} {
 		if strings.Contains(markup, unwanted) {

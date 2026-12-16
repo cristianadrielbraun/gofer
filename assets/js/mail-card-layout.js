@@ -62,8 +62,9 @@
       return dialog ? dialog.querySelector('[data-mail-card-layout-zone-items="hidden"]') : null
     }
 
+    // The dialog element (v2's) carries the id: it is its own content.
     function dialogContent(dialog) {
-      return dialog ? dialog.querySelector("[data-tui-dialog-content]") || dialog : null
+      return dialog || null
     }
 
     function tooltipTokenFromTarget(target) {
@@ -92,20 +93,13 @@
 
       layoutTooltip = document.createElement("div")
       layoutTooltip.id = "mail-card-layout-tooltip"
-      // bg-foreground marks it as a tooltip, as templui tooltips are, so themes
-      // style it like one (Express turns tooltips into yellow info tips).
-      layoutTooltip.className = "mail-card-layout-tooltip bg-foreground"
+      // Themes style it with the tooltips by its class (Express turns
+      // tooltips into yellow info tips).
+      layoutTooltip.className = "mail-card-layout-tooltip"
       layoutTooltip.setAttribute("role", "tooltip")
-      layoutTooltip.setAttribute("data-tui-popover-content", "")
-      layoutTooltip.setAttribute("data-tui-popover-open", "false")
-      layoutTooltip.setAttribute("data-tui-popover-placement", "top")
-      layoutTooltip.setAttribute("data-tui-popover-offset", "8")
-      layoutTooltip.setAttribute("data-tui-popover-disable-clickaway", "false")
-      layoutTooltip.setAttribute("data-tui-popover-disable-esc", "false")
-      layoutTooltip.setAttribute("data-tui-popover-show-arrow", "true")
-      layoutTooltip.setAttribute("data-tui-popover-hover-delay", "0")
-      layoutTooltip.setAttribute("data-tui-popover-hover-out-delay", "0")
-      layoutTooltip.setAttribute("data-tui-popover-exclusive", "false")
+      // It places itself, so it carries no tooltip data-slot: v2's tooltip
+      // script would take it up. data-side names where it sits, as on v2's.
+      layoutTooltip.setAttribute("data-side", "top")
       layoutTooltip.style.visibility = "hidden"
 
       var content = document.createElement("div")
@@ -113,7 +107,7 @@
       layoutTooltip.appendChild(content)
 
       var arrow = document.createElement("div")
-      arrow.setAttribute("data-tui-popover-arrow", "")
+      arrow.setAttribute("data-tooltip-arrow", "")
       layoutTooltip.appendChild(arrow)
 
       host.appendChild(layoutTooltip)
@@ -148,9 +142,9 @@
 
       layoutTooltip.style.left = Math.round(viewportLeft - hostRect.left) + "px"
       layoutTooltip.style.top = Math.round(viewportTop - hostRect.top) + "px"
-      layoutTooltip.setAttribute("data-tui-popover-placement", placement)
+      layoutTooltip.setAttribute("data-side", placement)
 
-      var arrow = layoutTooltip.querySelector("[data-tui-popover-arrow]")
+      var arrow = layoutTooltip.querySelector("[data-tooltip-arrow]")
       if (arrow) {
         var arrowLeft = targetRect.left + targetRect.width / 2 - viewportLeft - 5
         arrow.style.left = Math.round(Math.max(8, Math.min(tooltipRect.width - 18, arrowLeft))) + "px"
@@ -178,10 +172,10 @@
       var content = tooltip.querySelector(".mail-card-layout-tooltip-content")
       if (content) content.textContent = text
       tooltip.style.visibility = "hidden"
-      tooltip.setAttribute("data-tui-popover-open", "false")
+      tooltip.removeAttribute("data-open")
       positionLayoutTooltip(token)
       tooltip.style.visibility = "visible"
-      tooltip.setAttribute("data-tui-popover-open", "true")
+      tooltip.setAttribute("data-open", "")
     }
 
     function hideLayoutTooltip(immediate) {
@@ -189,7 +183,7 @@
       if (layoutTooltipTarget) layoutTooltipTarget.removeAttribute("aria-describedby")
       layoutTooltipTarget = null
       if (!layoutTooltip) return
-      layoutTooltip.setAttribute("data-tui-popover-open", "false")
+      layoutTooltip.removeAttribute("data-open")
       if (immediate || reducedMotion()) {
         layoutTooltip.style.visibility = "hidden"
         return
@@ -676,7 +670,7 @@
     }
 
     function ensureDragLayer(dialog) {
-      var content = dialog && dialog.querySelector("[data-tui-dialog-content]")
+      var content = dialogContent(dialog)
       if (!content) return null
       var layer = content.querySelector(":scope > .mail-card-layout-drag-layer")
       if (layer) return layer
@@ -1037,7 +1031,7 @@
         var dialog = document.getElementById(config.dialogId)
         if (!dialog) return
         renderEditor(dialog, currentLayout())
-        if (window.tui && window.tui.dialog) window.tui.dialog.open(config.dialogId)
+        if (window.templ && window.templ.dialog) window.templ.dialog.open(config.dialogId)
         return
       }
 

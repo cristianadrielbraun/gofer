@@ -69,6 +69,9 @@ const (
 	CodeStale Code = "stale"
 	// CodeTooMany: a bulk change names more people than it takes at once.
 	CodeTooMany Code = "too_many"
+	// CodeNotFound: the person, or the thing asked for, doesn't exist or
+	// isn't one the actor can see.
+	CodeNotFound Code = "not_found"
 	// CodeInternal: something broke; the error says what.
 	CodeInternal Code = "internal"
 )
@@ -79,8 +82,10 @@ func CodeOf(err error) Code {
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, authz.ErrForbidden):
+	case errors.Is(err, authz.ErrForbidden), errors.Is(err, auth.ErrAPITokenInvalid):
 		return CodeForbidden
+	case errors.Is(err, auth.ErrAdministratorUserNotFound):
+		return CodeNotFound
 	case errors.Is(err, auth.ErrRecentStepUpRequired):
 		return CodeVerificationRequired
 	case errors.As(err, &validation), errors.Is(err, auth.ErrAdministratorUserStatusInvalid),
@@ -90,7 +95,9 @@ func CodeOf(err error) Code {
 		errors.Is(err, policy.ErrKeyInvalid), errors.Is(err, policy.ErrUnknownSetting), errors.Is(err, policy.ErrInstanceOnly),
 		errors.Is(err, policy.ErrAdapted), errors.Is(err, policy.ErrEnforcedOutsideDefault), errors.Is(err, policy.ErrOrderInvalid),
 		errors.Is(err, policy.ErrDefaultPolicy),
-		errors.Is(err, auth.ErrAdministratorRoleInvalid), errors.Is(err, auth.ErrAdministratorRoleNotScopable):
+		errors.Is(err, auth.ErrAdministratorRoleInvalid), errors.Is(err, auth.ErrAdministratorRoleNotScopable),
+		errors.As(err, new(*auth.ServiceAccountValidationError)), errors.Is(err, auth.ErrServiceAccountRoleInvalid),
+		errors.Is(err, auth.ErrAPITokenLifetimeInvalid):
 		return CodeInvalid
 	case errors.Is(err, directory.ErrNameTaken), errors.Is(err, policy.ErrNameTaken):
 		return CodeNameTaken
@@ -121,7 +128,9 @@ func CodeOf(err error) Code {
 		errors.Is(err, errCredentialResetTarget),
 		errors.Is(err, directory.ErrNotFound), errors.Is(err, directory.ErrPersonNotFound),
 		errors.Is(err, policy.ErrNotFound), errors.Is(err, policy.ErrTargetNotFound),
-		errors.Is(err, auth.ErrGroupMemberInvalid):
+		errors.Is(err, auth.ErrGroupMemberInvalid),
+		errors.Is(err, auth.ErrServiceAccountNotFound), errors.Is(err, auth.ErrAPITokenNotFound),
+		errors.Is(err, auth.ErrServiceAccountSignIn):
 		return CodeUnavailable
 	}
 	return CodeInternal

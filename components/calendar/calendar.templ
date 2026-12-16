@@ -1,27 +1,15 @@
-// templui component calendar - version: v1.10.0 installed by templui v1.10.0
-// 📚 Documentation: https://templui.io/docs/components/calendar
 package calendar
 
 import (
-	"github.com/cristianadrielbraun/gofer/internal/i18n"
-	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/selectbox"
-	"github.com/cristianadrielbraun/gofer/utils"
+	"encoding/json"
 	"strconv"
 	"time"
-)
 
-type LocaleTag string
-
-var (
-	LocaleDefaultTag    = LocaleTag("en-US")
-	LocaleTagChinese    = LocaleTag("zh-CN")
-	LocaleTagFrench     = LocaleTag("fr-FR")
-	LocaleTagGerman     = LocaleTag("de-DE")
-	LocaleTagItalian    = LocaleTag("it-IT")
-	LocaleTagJapanese   = LocaleTag("ja-JP")
-	LocaleTagPortuguese = LocaleTag("pt-PT")
-	LocaleTagSpanish    = LocaleTag("es-ES")
+	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/utils"
 )
 
 type Day int
@@ -36,185 +24,370 @@ var (
 	Saturday  = Day(6)
 )
 
-type Props struct {
-	ID              string
-	Class           string
-	LocaleTag       LocaleTag
-	Value           *time.Time
-	Name            string
-	InitialMonth    int  // Optional: 0-11 (Default: current or from Value). Controls the initially displayed month view.
-	InitialYear     int  // Optional: (Default: current or from Value). Controls the initially displayed year view.
-	StartOfWeek     *Day // Optional: 0-6 [Sun-Sat] (Default: 1).
-	HideHiddenInput bool // Optional: Hide the hidden input when a parent component owns form submission.
-	MinYear         int  // Optional: first year in the year menu (Default: 1900).
-	MaxYear         int  // Optional: last year in the year menu (Default: 2100).
+type Mode string
+
+const (
+	ModeSingle   Mode = "single"
+	ModeMultiple Mode = "multiple"
+	ModeRange    Mode = "range"
+)
+
+type CaptionLayout string
+
+const (
+	CaptionLayoutLabel          CaptionLayout = "label"
+	CaptionLayoutDropdown       CaptionLayout = "dropdown"
+	CaptionLayoutDropdownMonths CaptionLayout = "dropdown-months"
+	CaptionLayoutDropdownYears  CaptionLayout = "dropdown-years"
+)
+
+// DateLib is react-day-picker's dateLib prop as the calendar system.
+type DateLib string
+
+// DateLibPersian is react-day-picker/persian's DayPicker: the Jalali
+// calendar of date-fns-jalali, formatted with its faIR locale in Eastern
+// Arabic-Indic numerals, dir rtl unless Dir is set.
+const DateLibPersian DateLib = "persian"
+
+// DateRange is react-day-picker's DateRange, the range mode's selection and
+// a matcher.
+type DateRange struct {
+	From time.Time
+	To   time.Time
 }
 
+// The other matchers of react-day-picker.
+type (
+	DateBefore   struct{ Before time.Time }
+	DateAfter    struct{ After time.Time }
+	DateInterval struct{ Before, After time.Time }
+	DayOfWeek    struct{ DayOfWeek []int }
+)
+
+// Props are react-day-picker's DayPicker props shadcn's Calendar passes on,
+// plus its ButtonVariant. The selection is the uncontrolled one (selected
+// without onSelect): the calendar keeps it, dispatches calendar-select and
+// window.templ.calendar.setSelected sets it. Month is controlled: it moves
+// when the owner calls setMonth on calendar-month-change.
+//
+// Gofer: a calendar follows the page's language and the user's first day
+// of the week unless told otherwise, shows only its own month's days, and
+// with a Name carries the chosen date in a form field (see gofer.go).
+type Props struct {
+	ID         string
+	Class      string
+	Attributes templ.Attributes
+	Mode       Mode
+	// Selected is a time.Time (single), a []time.Time (multiple) or a
+	// DateRange (range).
+	Selected      any
+	DefaultMonth  time.Time
+	Month         time.Time
+	CaptionLayout CaptionLayout
+	// NumberOfMonths defaults to 1.
+	NumberOfMonths int
+	// ShowOutsideDays defaults to false. Gofer: templUI's calendar left the
+	// other months' days out, and Gofer's calendars are drawn that way.
+	ShowOutsideDays *bool
+	FixedWeeks      bool
+	ShowWeekNumber  bool
+	// Disabled is a matcher or a list of them: time.Time, DateRange,
+	// DateBefore, DateAfter, DateInterval, DayOfWeek or bool.
+	Disabled            any
+	Modifiers           map[string]any
+	ModifiersClassNames map[string]string
+	StartMonth          time.Time
+	EndMonth            time.Time
+	// WeekStartsOn is the first column. Gofer: nil is the day the user's
+	// weeks start on.
+	WeekStartsOn *Day
+	Required     *bool
+	// Locale is a BCP 47 tag, the pendant of the date-fns locale's code.
+	// Gofer: empty is the page's language.
+	Locale        string
+	Dir           string
+	// DateLib is the calendar system, the Gregorian one by default.
+	DateLib       DateLib
+	ButtonVariant button.Variant
+	// Gofer: Name gives the calendar a hidden form field that holds the
+	// chosen date of a single-date calendar as YYYY-MM-DD, or nothing. A
+	// choice fires input and change on it; a script that sets its value and
+	// fires input has the calendar show that date. Form is its form
+	// attribute.
+	Name string
+	Form string
+}
+
+func isoDate(t time.Time) string {
+	return t.Format("2006-01-02")
+}
+
+// matcherJSON is a matcher with its dates as yyyy-MM-dd strings.
+func matcherJSON(v any) any {
+	switch m := v.(type) {
+	case time.Time:
+		return isoDate(m)
+	case []time.Time:
+		return utils.Map(m, isoDate)
+	case DateRange:
+		r := map[string]any{"from": nil, "to": nil}
+		if !m.From.IsZero() {
+			r["from"] = isoDate(m.From)
+		}
+		if !m.To.IsZero() {
+			r["to"] = isoDate(m.To)
+		}
+		return r
+	case *DateRange:
+		if m == nil {
+			return nil
+		}
+		return matcherJSON(*m)
+	case DateBefore:
+		return map[string]any{"before": isoDate(m.Before)}
+	case DateAfter:
+		return map[string]any{"after": isoDate(m.After)}
+	case DateInterval:
+		return map[string]any{"before": isoDate(m.Before), "after": isoDate(m.After)}
+	case DayOfWeek:
+		return map[string]any{"dayOfWeek": m.DayOfWeek}
+	case []any:
+		return utils.Map(m, matcherJSON)
+	}
+	return v
+}
+
+func toJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func selectedJSON(v any) string {
+	switch m := v.(type) {
+	case nil:
+		return ""
+	case time.Time:
+		if m.IsZero() {
+			return ""
+		}
+	}
+	return toJSON(matcherJSON(v))
+}
+
+func modifiersJSON(m map[string]any) string {
+	out := map[string]any{}
+	for k, v := range m {
+		out[k] = matcherJSON(v)
+	}
+	return toJSON(out)
+}
+
+func dateAttr(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return isoDate(t)
+}
+
+// Gofer: templUI's day, a rounded square the size of a cell with medium
+// text, the chosen day in the primary color, instead of base-vega's ghost
+// button; the hover stays off the chosen day. The range classes are v2's.
+const dayButtonClasses = "relative isolate z-10 inline-flex size-(--cell-size) items-center justify-center rounded-(--cell-radius) p-0 text-sm font-medium leading-none outline-none focus:ring-1 focus:ring-ring disabled:pointer-events-none not-data-[selected-single=true]:hover:bg-accent not-data-[selected-single=true]:hover:text-accent-foreground data-[selected-single=true]:bg-primary data-[selected-single=true]:text-primary-foreground data-[selected-single=true]:hover:bg-primary/90 data-[range-end=true]:rounded-(--cell-radius) data-[range-end=true]:rounded-r-(--cell-radius) data-[range-end=true]:bg-primary data-[range-end=true]:text-primary-foreground data-[range-middle=true]:rounded-none data-[range-middle=true]:bg-muted data-[range-middle=true]:text-foreground data-[range-start=true]:rounded-(--cell-radius) data-[range-start=true]:rounded-l-(--cell-radius) data-[range-start=true]:bg-primary data-[range-start=true]:text-primary-foreground"
+
+// Gofer: templUI's month buttons beside the menus.
+const menuNavButtonClasses = "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-sm font-medium outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
+
+// Calendar is shadcn's Calendar on react-day-picker. calendar.js renders
+// DayPicker inside the root from the props here and the parts in the
+// template, which carry shadcn's classes.
 templ Calendar(props ...Props) {
 	{{
 		var p Props
 		if len(props) > 0 {
 			p = props[0]
 		}
-		if p.ID == "" {
-			p.ID = utils.RandomID() + "-calendar"
+		if p.CaptionLayout == "" {
+			p.CaptionLayout = CaptionLayoutLabel
 		}
-		if p.Name == "" {
-			// Should be provided by parent (e.g., DatePicker or in standalone usage)
-			p.Name = p.ID + "-value" // Fallback name
+		if p.DateLib == DateLibPersian && p.Dir == "" {
+			p.Dir = "rtl"
 		}
-		if p.LocaleTag == "" {
-			// Gofer: the page's language, so month and day names match it.
-			p.LocaleTag = LocaleTag(i18n.Lang(ctx))
+		if p.ButtonVariant == "" {
+			p.ButtonVariant = button.VariantGhost
 		}
-		if p.LocaleTag == "" {
-			p.LocaleTag = LocaleDefaultTag
+		if p.Locale == "" {
+			p.Locale = i18n.Lang(ctx)
 		}
-
-		initialStartOfWeek := Monday
-		if p.StartOfWeek != nil {
-			initialStartOfWeek = *p.StartOfWeek
+		// Gofer: the chosen date's month shows first, as with templUI's.
+		if p.DefaultMonth.IsZero() {
+			p.DefaultMonth = singleSelected(p)
 		}
-
-		initialView := time.Now()
-		if p.Value != nil {
-			initialView = *p.Value
+		captionLabel := "text-sm"
+		if p.CaptionLayout != CaptionLayoutLabel {
+			captionLabel = "h-8 pr-1 pl-2 flex items-center gap-1 rounded-(--cell-radius) text-sm [&>svg]:size-3.5 [&>svg]:text-muted-foreground"
 		}
-
-		initialMonth := p.InitialMonth
-		initialYear := p.InitialYear
-
-		// Use year from initialView if InitialYear prop is invalid/unset (<= 0)
-		if initialYear <= 0 {
-			initialYear = initialView.Year()
-		}
-
-		// Use month from initialView if InitialMonth prop is invalid OR
-		// if InitialMonth is default 0 AND InitialYear was also defaulted (meaning neither was likely set explicitly)
-		if (initialMonth < 0 || initialMonth > 11) || (initialMonth == 0 && p.InitialYear <= 0) {
-			initialMonth = int(initialView.Month()) - 1 // time.Month is 1-12
-		}
-
-		initialSelectedISO := ""
-		if p.Value != nil {
-			initialSelectedISO = p.Value.Format("2006-01-02")
-		}
-
-		// For SelectBox display
-		currentMonth := initialMonth
-		currentYear := initialYear
-
-		// Generate short month names (English only, JS will update with localized)
-		monthNames := []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+		navButton := utils.CN(button.Variants(button.Props{Variant: p.ButtonVariant}), "size-(--cell-size) p-0 select-none aria-disabled:opacity-50")
 	}}
 	<div
-		class={ utils.TwMerge("inline-flex flex-col [--cell-size:2rem]", p.Class) }
-		id={ p.ID + "-wrapper" }
-		data-tui-calendar-wrapper="true"
+		data-slot="calendar"
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		if p.Dir != "" {
+			dir={ p.Dir }
+		}
+		class={ utils.CN(
+			// Gofer: no padding or background of its own, as templUI's: the
+			// popover or box around it gives both.
+			"[--cell-radius:var(--radius-md)] [--cell-size:--spacing(8)] w-fit rdp-root group/calendar",
+			// Gofer: rtl:[&_…] instead of v2's rtl:**:[…]. Tailwind's ** ends
+			// the selector in *, which the browser then tries on every element
+			// of the page each time styles change; this one ends in svg.
+			`rtl:[&_.rdp-button\_next>svg]:rotate-180`,
+			`rtl:[&_.rdp-button\_previous>svg]:rotate-180`,
+			p.Class,
+		) }
+		if p.Mode != "" {
+			data-mode={ string(p.Mode) }
+		}
+		if p.Required != nil {
+			data-required={ strconv.FormatBool(*p.Required) }
+		}
+		if p.NumberOfMonths > 1 {
+			data-multiple-months="true"
+			data-templ-number-of-months={ strconv.Itoa(p.NumberOfMonths) }
+		}
+		if p.ShowWeekNumber {
+			data-week-numbers="true"
+		}
+		if s := selectedJSON(p.Selected); s != "" {
+			data-templ-selected={ s }
+		}
+		if d := dateAttr(p.DefaultMonth); d != "" {
+			data-templ-default-month={ d }
+		}
+		if d := dateAttr(p.Month); d != "" {
+			data-templ-month={ d }
+		}
+		if d := dateAttr(p.StartMonth); d != "" {
+			data-templ-start-month={ d }
+		}
+		if d := dateAttr(p.EndMonth); d != "" {
+			data-templ-end-month={ d }
+		}
+		data-templ-caption-layout={ string(p.CaptionLayout) }
+		if p.ShowOutsideDays == nil || !*p.ShowOutsideDays {
+			data-templ-show-outside-days="false"
+		}
+		if p.FixedWeeks {
+			data-templ-fixed-weeks
+		}
+		if p.Disabled != nil {
+			data-templ-disabled={ toJSON(matcherJSON(p.Disabled)) }
+		}
+		if len(p.Modifiers) > 0 {
+			data-templ-modifiers={ modifiersJSON(p.Modifiers) }
+		}
+		if len(p.ModifiersClassNames) > 0 {
+			data-templ-modifiers-class-names={ toJSON(p.ModifiersClassNames) }
+		}
+		data-templ-week-starts-on={ strconv.Itoa(int(weekStart(ctx, p))) }
+		data-templ-weekday-names={ weekdayNames(ctx) }
+		if p.Locale != "" {
+			data-templ-locale={ p.Locale }
+		}
+		if p.DateLib != "" {
+			data-templ-date-lib={ string(p.DateLib) }
+		}
+		{ p.Attributes... }
 	>
-		if !p.HideHiddenInput {
+		// The parts in calendar.js's order: Nav, CaptionLabel, the dropdown
+		// root, the dropdown's Chevron and CalendarDayButton.
+		<template>
+			<nav class="absolute inset-x-0 top-0 flex w-full items-center justify-between gap-1 rdp-nav">
+				<button type="button" class={ navButton + " rdp-button_previous" }>
+					@icon.ChevronLeft(icon.Props{Class: "size-4 rdp-chevron"})
+				</button>
+				<button type="button" class={ navButton + " rdp-button_next" }>
+					@icon.ChevronRight(icon.Props{Class: "size-4 rdp-chevron"})
+				</button>
+			</nav>
+			<span class={ "font-medium select-none " + captionLabel + " rdp-caption_label" }></span>
+			<span class="has-focus:border-ring border-input has-focus:ring-ring/50 border shadow-xs has-focus:ring-3 relative rounded-(--cell-radius) rdp-dropdown_root"></span>
+			@icon.ChevronDown(icon.Props{Class: "size-4 rdp-chevron", Size: 18})
+			// Gofer: a plain button with templUI's look (see dayButtonClasses).
+			<button type="button" class={ dayButtonClasses + " rdp-day rdp-day_button" }></button>
+		</template>
+		// Gofer: the form field and the menus come right after the template
+		// and stay as they are when the script renders the month after them
+		// (data-templ-keep).
+		if p.Name != "" {
 			<input
 				type="hidden"
+				if p.ID != "" {
+					id={ p.ID + "-input" }
+				}
 				name={ p.Name }
-				value={ initialSelectedISO }
-				id={ p.ID + "-hidden" }
-				data-tui-calendar-hidden-input
+				if p.Form != "" {
+					form={ p.Form }
+				}
+				value={ inputValue(p) }
+				data-templ-calendar-input
+				data-templ-keep
 			/>
 		}
-		<div
-			id={ p.ID }
-			class="inline-flex flex-col"
-			data-tui-calendar-container="true"
-			data-tui-calendar-locale-tag={ string(p.LocaleTag) }
-			data-tui-calendar-initial-month={ strconv.Itoa(initialMonth) }
-			data-tui-calendar-initial-year={ strconv.Itoa(initialYear) }
-			data-tui-calendar-selected-date={ initialSelectedISO }
-			data-tui-calendar-start-of-week={ int(initialStartOfWeek) }
-		>
-			<!-- Calendar Header -->
-			<div class="flex w-full items-center gap-2 mb-4">
-				<button
-					type="button"
-					data-tui-calendar-prev
-					class="inline-flex items-center justify-center rounded-md text-sm font-medium h-7 w-7 hover:bg-accent hover:text-accent-foreground focus:outline-none disabled:opacity-50 shrink-0"
-				>
-					@icon.ChevronLeft()
-				</button>
-				<div class="flex gap-2 flex-1 min-w-0">
-					@selectbox.SelectBox(selectbox.Props{Class: "flex-1 min-w-0"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{ID: p.ID + "-month-select", Class: "h-7 px-2 text-sm", DisableClear: true, Attributes: templ.Attributes{"data-tui-calendar-month-select": "", "value": strconv.Itoa(currentMonth)}}) {
-							@selectbox.Value(selectbox.ValueProps{ID: p.ID + "-month-value", Placeholder: monthNames[currentMonth]})
-						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "components.choose_month")}}) {
-							@selectbox.Group(selectbox.GroupProps{Attributes: selectbox.LazyItems(monthMenuItems(monthNames))}) {
-								@selectbox.Item(selectbox.ItemProps{Value: strconv.Itoa(currentMonth), Selected: true, Attributes: templ.Attributes{"data-tui-calendar-month-index": strconv.Itoa(currentMonth)}}) { { monthNames[currentMonth] } }
-							}
-						}
-					}
-					@selectbox.SelectBox(selectbox.Props{Class: "flex-1 min-w-0"}) {
-						@selectbox.Trigger(selectbox.TriggerProps{ID: p.ID + "-year-select", Class: "h-7 px-2 text-sm", DisableClear: true, Attributes: templ.Attributes{"data-tui-calendar-year-select": "", "value": strconv.Itoa(currentYear)}}) {
-							@selectbox.Value(selectbox.ValueProps{ID: p.ID + "-year-value", Placeholder: strconv.Itoa(currentYear)})
-						}
-						@selectbox.Content(selectbox.ContentProps{NoSearch: true, DisableExclusive: true, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "components.choose_year")}}) {
-							@selectbox.Group(selectbox.GroupProps{Attributes: selectbox.LazyItems(yearMenuItems(p))}) {
-								@selectbox.Item(selectbox.ItemProps{Value: strconv.Itoa(currentYear), Selected: true}) { { strconv.Itoa(currentYear) } }
-							}
-						}
-					}
-				</div>
-				<button
-					type="button"
-					data-tui-calendar-next
-					class="inline-flex items-center justify-center rounded-md text-sm font-medium h-7 w-7 hover:bg-accent hover:text-accent-foreground focus:outline-none disabled:opacity-50 shrink-0"
-				>
-					@icon.ChevronRight()
-				</button>
-			</div>
-			<!-- Weekday Headers -->
-			<div data-tui-calendar-weekdays class="inline-grid grid-cols-[repeat(7,var(--cell-size))] gap-1 mb-1 place-items-center"></div>
-			<!-- Calendar Day Grid -->
-			<div data-tui-calendar-days class="inline-grid grid-cols-[repeat(7,var(--cell-size))] gap-1 place-items-center"></div>
-		</div>
+		if hasMenus(p) {
+			@menus(p, initialMonth(p, time.Now()))
+		}
 	</div>
 }
 
-var scriptOnce = templ.NewOnceHandle()
-
-templ Script() {
-	@scriptOnce.Once() {
-		@selectbox.Script()
-		@utils.ComponentScript("calendar")
-	}
+// menus is Gofer's caption for the dropdown layouts, templUI's: the previous
+// month button, the month and year menus drawn with Gofer's select, and the
+// next month button. The script keeps the menus on the month shown and the
+// buttons off past the calendar's first and last month.
+templ menus(p Props, month time.Time) {
+	<nav data-slot="calendar-caption" data-templ-keep class="mb-4 flex w-full items-center gap-2">
+		<button type="button" class={ menuNavButtonClasses + " rdp-button_previous" } aria-label={ i18n.T(ctx, "calendar.nav.previous_month") }>
+			@icon.ChevronLeft()
+		</button>
+		<div class="flex min-w-0 flex-1 gap-2">
+			if p.CaptionLayout == CaptionLayoutDropdownYears {
+				<span class="flex h-7 min-w-0 flex-1 items-center justify-center text-sm font-medium">{ i18n.Dates(ctx).MonthShortName(month.Month()) }</span>
+			} else {
+				@menu(i18n.T(ctx, "components.choose_month"), "data-templ-calendar-month", strconv.Itoa(int(month.Month())-1), monthChoices(ctx))
+			}
+			if p.CaptionLayout == CaptionLayoutDropdownMonths {
+				<span class="flex h-7 min-w-0 flex-1 items-center justify-center text-sm font-medium">{ strconv.Itoa(month.Year()) }</span>
+			} else {
+				@menu(i18n.T(ctx, "components.choose_year"), "data-templ-calendar-year", strconv.Itoa(month.Year()), yearChoices(p, time.Now()))
+			}
+		</div>
+		<button type="button" class={ menuNavButtonClasses + " rdp-button_next" } aria-label={ i18n.T(ctx, "calendar.nav.next_month") }>
+			@icon.ChevronRight()
+		</button>
+	</nav>
 }
 
-func yearMenuMin(p Props) int {
-	if p.MinYear > 0 {
-		return p.MinYear
+// menu is one of the caption's menus. Its field has no name, so it is never
+// sent with a form; marker tells the script which menu it is.
+templ menu(label string, marker string, value string, choices []choice) {
+	@selectcomp.Select(selectcomp.Props{Class: "min-w-0 flex-1", DefaultValue: value, InputAttributes: templ.Attributes{marker: ""}}) {
+		@selectcomp.Trigger(selectcomp.TriggerProps{Class: "h-7 px-2 text-sm", Attributes: templ.Attributes{"aria-label": label}}) {
+			@selectcomp.Value() {
+				for _, c := range choices {
+					if c.Value == value {
+						{ c.Label }
+					}
+				}
+			}
+		}
+		@selectcomp.Content(selectcomp.ContentProps{Attributes: templ.Attributes{"aria-label": label}}) {
+			for _, c := range choices {
+				@selectcomp.Item(selectcomp.ItemProps{Value: c.Value}) {
+					{ c.Label }
+				}
+			}
+		}
 	}
-	return 1900
-}
-
-func yearMenuMax(p Props) int {
-	if p.MaxYear > 0 {
-		return p.MaxYear
-	}
-	return 2100
-}
-
-// The month and year menus are sent with their selected entry only; the
-// browser builds the rest from these lists (see selectbox.LazyItems).
-func monthMenuItems(names []string) []selectbox.LazyItem {
-	items := make([]selectbox.LazyItem, len(names))
-	for i, name := range names {
-		items[i] = selectbox.LazyItem{Value: strconv.Itoa(i), Label: name}
-	}
-	return items
-}
-
-func yearMenuItems(p Props) []selectbox.LazyItem {
-	var items []selectbox.LazyItem
-	for year := yearMenuMax(p); year >= yearMenuMin(p); year-- {
-		items = append(items, selectbox.LazyItem{Value: strconv.Itoa(year), Label: strconv.Itoa(year)})
-	}
-	return items
 }

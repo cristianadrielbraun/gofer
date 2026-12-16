@@ -91,7 +91,8 @@ func (m *Manager) SecurityOverview(ctx context.Context, actorUserID string) (Sec
 		           SELECT COUNT(*) FROM recovery_codes code
 		           WHERE code.user_id = u.id AND code.used_at IS NULL AND code.revoked_at IS NULL) <= ?), 0)
 		FROM users u
-		WHERE u.user_type = 'management' AND u.is_admin = 1 AND u.status = 'active'`, FewRecoveryCodes,
+		WHERE u.user_type = 'management' AND u.is_admin = 1 AND u.status = 'active'
+		  AND `+notServiceAccountSQL("u.id"), FewRecoveryCodes,
 	).Scan(&overview.Administrators, &overview.AdministratorsNoPasskey, &overview.AdministratorsFewCodes); err != nil {
 		return overview, fmt.Errorf("count administrators' ways to sign in: %w", err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"strings"
 )
 
@@ -19,14 +20,21 @@ type FolderEmptyResult struct {
 	// among them, for change notifications.
 	Folders []FolderRef
 	// NoTrash is set when an account's Spam was left as it is because the
-	// account has no Trash folder to move it to.
-	NoTrash bool
+	// account has no Trash folder to move it to. MissingTrash is set, with
+	// the account it is in, when that was a shared mailbox's Spam, whose
+	// mail never goes to the account's own Trash.
+	NoTrash             bool
+	MissingTrash        *SharedFolderMissingError
+	MissingTrashAccount string
 }
 
 // EmptyFolderForUser empties Trash for good or moves everything in Spam to
 // Trash, queueing each message's change for its provider as deleting or
 // moving it alone would. A unified Trash or Spam covers that folder of every
-// account it shows. Messages a provider cannot be told about (an IMAP folder
+// account it shows; a shared mailbox's Trash it shows is emptied with it only
+// when the user chose so (sharedmailbox.KeyEmptyWithUnified), as that deletes
+// the mail for everyone who uses the mailbox. A shared mailbox's Spam goes to
+// that mailbox's Trash. Messages a provider cannot be told about (an IMAP folder
 // without a remote name) are left alone, and so are accounts allow refuses,
 // when allow is set.
 func (db *DB) EmptyFolderForUser(ctx context.Context, folderID, userID string, allow func(accountID string) bool) (FolderEmptyResult, error) {
@@ -48,15 +56,19 @@ func (db *DB) EmptyFolderForUser(ctx context.Context, folderID, userID string, a
 	if err != nil {
 		return result, err
 	}
+	if folderID == "trash" {
+		where += ` AND (f.shared_mailbox = '' OR ` + sharedMailboxSettingOnSQL("f", sharedmailbox.KeyEmptyWithUnified) + `)`
+	}
+	marks := strings.TrimRight(strings.Repeat("?,", len(roles)), ",")
 	rows, err := db.Read().QueryContext(ctx, `
 		SELECT s.message_id, f.account_id, s.folder_id
 		FROM message_folder_state s
 		JOIN folders f ON f.id = s.folder_id
 		JOIN accounts a ON a.id = f.account_id
 		WHERE a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0
-		  AND s.is_deleted = 0 AND f.role IN (`+strings.TrimRight(strings.Repeat("?,", len(roles)), ",")+`)
+		  AND s.is_deleted = 0 AND (f.role IN (`+marks+`) OR (f.shared_mailbox != '' AND f.shared_role IN (`+marks+`)))
 		  AND (a.provider IN ('gmail', 'outlook', 'jmap') OR COALESCE(f.remote_id, '') != '')`+where+`
-		ORDER BY s.folder_id, s.message_id`, append(append([]any{args[0]}, roles...), args[1:]...)...)
+		ORDER BY s.folder_id, s.message_id`, append(append(append([]any{args[0]}, roles...), roles...), args[1:]...)...)
 	if err != nil {
 		return result, err
 	}
@@ -100,16 +112,27 @@ func (db *DB) EmptyFolderForUser(ctx context.Context, folderID, userID string, a
 		}
 		destination := ""
 		if kind == "spam" {
-			trash, found := trashOf[accountID]
+			// Each Spam goes to the Trash of its own mailbox: the account's,
+			// or the shared mailbox's it is in.
+			trash, found := trashOf[group.folder.FolderID]
 			if !found {
-				id, remoteID, err := db.GetFolderIDByRole(ctx, accountID, "trash")
+				id, remoteID, err := db.FolderIDByRoleNear(ctx, accountID, group.folder.FolderID, "trash")
+				var missing *SharedFolderMissingError
+				if errors.As(err, &missing) {
+					if result.MissingTrash == nil {
+						result.MissingTrash, result.MissingTrashAccount = missing, accountID
+					}
+					result.NoTrash = true
+					trashOf[group.folder.FolderID] = ""
+					continue
+				}
 				if err != nil {
 					return result, err
 				}
 				if strings.TrimSpace(remoteID) == "" {
 					id = ""
 				}
-				trash, trashOf[accountID] = id, id
+				trash, trashOf[group.folder.FolderID] = id, id
 			}
 			if trash == "" {
 				result.NoTrash = true
@@ -155,7 +178,8 @@ func (db *DB) emptyFolderKind(ctx context.Context, folderID, userID string) (str
 	}
 	var role string
 	err := db.Read().QueryRowContext(ctx, `
-		SELECT COALESCE(f.role, '') FROM folders f JOIN accounts a ON a.id = f.account_id
+		SELECT CASE WHEN f.shared_mailbox != '' AND f.shared_role IN ('trash', 'spam', 'junk') THEN f.shared_role ELSE COALESCE(f.role, '') END
+		FROM folders f JOIN accounts a ON a.id = f.account_id
 		WHERE f.id = ? AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0`, folderID, userID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", sql.ErrNoRows

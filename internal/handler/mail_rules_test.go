@@ -116,14 +116,14 @@ func TestMailRuleSettingsRoutes(t *testing.T) {
 	form := mailRuleForm(map[string]string{"op": "add_action"})
 	rec = identityRequest(t, h, h.handleMailRuleForm, http.MethodPost, "/api/settings/rules/form", nil, form, true)
 	body := rec.Body.String()
-	if rec.Code != http.StatusOK || strings.Count(body, "data-mail-rule-action>") != 2 || strings.Count(body, `data-tui-selectbox-value="trash"`) != 1 ||
-		strings.Count(body, `data-tui-selectbox-value="archive"`) != 1 || strings.Count(body, `data-tui-selectbox-value="mark_read"`) != 1 {
+	if rec.Code != http.StatusOK || strings.Count(body, "data-mail-rule-action>") != 2 || strings.Count(body, `data-templ-value="trash"`) != 1 ||
+		strings.Count(body, `data-templ-value="archive"`) != 1 || strings.Count(body, `data-templ-value="mark_read"`) != 1 {
 		t.Fatalf("second action = %d %q", rec.Code, body)
 	}
 	form.Del("op")
 	form["act_kind"] = []string{"archive", "mark_read"}
 	form["act_folder"], form["act_label"] = []string{"", ""}, []string{"", ""}
-	if rec = identityRequest(t, h, h.handleMailRuleForm, http.MethodPost, "/api/settings/rules/form", nil, form, true); !strings.Contains(rec.Body.String(), `data-tui-selectbox-value="mark_read" data-tui-selectbox-selected="true"`) {
+	if rec = identityRequest(t, h, h.handleMailRuleForm, http.MethodPost, "/api/settings/rules/form", nil, form, true); !strings.Contains(rec.Body.String(), `data-templ-value="mark_read" data-selected aria-selected="true"`) {
 		t.Fatalf("added action isn't Mark as read: %q", rec.Body.String())
 	}
 	// A rule for every account moves mail to any account's folders, and can
@@ -505,7 +505,9 @@ func TestMailRuleCategories(t *testing.T) {
 	form := mailRuleForm(nil)
 	form["tags"] = []string{"#Shopping", "Receipts"}
 	rec := identityRequest(t, h, h.handleMailRuleForm, http.MethodPost, "/api/settings/rules/form", nil, form, true)
-	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, `name="tags" value="#Shopping"`) || !strings.Contains(body, `aria-label="Remove Receipts"`) {
+	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, `name="tags" value="#Shopping"`) || !strings.Contains(body, `name="tags" value="Receipts"`) ||
+		// The chosen categories are chips with items, though no rule has them yet, and a new one can be added.
+		!strings.Contains(body, `data-slot="combobox-item" data-templ-value="#Shopping" data-selected="true"`) || !strings.Contains(body, `data-templ-create="Add “{value}”"`) {
 		t.Fatalf("form drawn again = %d %q", rec.Code, body)
 	}
 	rec = identityRequest(t, h, h.handleSaveMailRule, http.MethodPost, "/api/settings/rules", nil, form, true)
@@ -532,7 +534,7 @@ func TestMailRuleCategories(t *testing.T) {
 		t.Fatalf("list = %q", body)
 	}
 	rec = identityRequest(t, h, h.handleMailRuleDialog, http.MethodGet, "/api/settings/rules/dialog?edit="+ids[2], nil, nil, true)
-	if body := rec.Body.String(); !strings.Contains(body, `data-tui-tagsinput-suggestion-value="Receipts"`) || !strings.Contains(body, `data-tui-tagsinput-suggestion-value="Shopping"`) {
+	if body := rec.Body.String(); !strings.Contains(body, `data-slot="combobox-item" data-templ-value="Receipts"`) || !strings.Contains(body, `data-slot="combobox-item" data-templ-value="Shopping"`) {
 		t.Fatalf("form suggestions = %q", rec.Body.String())
 	}
 
@@ -544,7 +546,7 @@ func TestMailRuleCategories(t *testing.T) {
 		t.Fatalf("remove dialog = %d %q", rec.Code, body)
 	}
 	rec = identityRequest(t, h, h.handleMailRuleTagDialog, http.MethodGet, "/api/settings/rules/selected/tags?rule_ids="+ids[2], nil, nil, true)
-	if body := rec.Body.String(); !strings.Contains(body, "Add categories") || !strings.Contains(body, "To the selected rule.") || !strings.Contains(body, `data-tui-tagsinput-suggestion-value="Receipts"`) {
+	if body := rec.Body.String(); !strings.Contains(body, "Add categories") || !strings.Contains(body, "To the selected rule.") || !strings.Contains(body, `data-slot="combobox-item" data-templ-value="Receipts"`) {
 		t.Fatalf("add dialog = %q", body)
 	}
 
@@ -614,7 +616,7 @@ func TestMailRulesListFilters(t *testing.T) {
 		`data-mail-rules-filter-remove="tags"`,
 		`data-filter-folder="owner-receipts"`,
 		`data-active="true" data-mail-rules-filters-trigger=""`,
-		`data-tui-selectbox-value="Bills"`,
+		`data-templ-value="Bills"`,
 		`data-mail-rule-category-filter="Bills"`,
 		`aria-label="Show only rules in Finance"`,
 	} {
@@ -683,7 +685,7 @@ func TestMailRulesListMoreFilters(t *testing.T) {
 		`data-mail-rule-accounts="[&#34;victim-account&#34;]"`,
 		`data-mail-rule-on="true"`,
 		`data-mail-rule-actions="[&#34;star&#34;,&#34;archive&#34;]"`,
-		`data-tui-selectbox-value="mark_read"`,
+		`data-templ-value="mark_read"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("list lacks %s", want)
@@ -695,10 +697,6 @@ func TestMailRulesListMoreFilters(t *testing.T) {
 	// With one account to choose from there's no account to pick.
 	if strings.Contains(body, `name="filter_account"`) {
 		t.Errorf("one account still offers accounts to filter by")
-	}
-	// No list in the Filters menu closes the menu when it opens.
-	if menu, _, ok := strings.Cut(body[strings.Index(body, "data-mail-rules-filter-form"):], "data-mail-rules-active-filters"); !ok || strings.Contains(menu, `data-tui-popover-exclusive="true"`) {
-		t.Errorf("a list in the Filters menu closes it: %q", menu)
 	}
 	rec = identityRequest(t, h, h.handleMailRulesPanel, http.MethodGet, "/api/settings/rules/panel?filter_status=maybe", nil, nil, true)
 	if body := rec.Body.String(); !strings.Contains(body, `data-filter-status=""`) || mailRulesPillShown.MatchString(body) {
@@ -718,3 +716,36 @@ func TestMailRulesListMoreFilters(t *testing.T) {
 // mailRulesPillShown finds a pill of the rules list's filters; the pill the
 // page draws others from names no filter.
 var mailRulesPillShown = regexp.MustCompile(`data-mail-rules-filter-remove="[a-z]`)
+
+// TestMailRuleFormAccounts reads every account the rule form's accounts
+// field sends, one value per choice, and the comma lists older pages sent.
+func TestMailRuleFormAccounts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		values []string
+		chosen bool
+		ids    []string
+	}{
+		"all accounts":      {values: []string{"all"}, chosen: false},
+		"one account":       {values: []string{"work"}, chosen: true, ids: []string{"work"}},
+		"two accounts":      {values: []string{"work", "home"}, chosen: true, ids: []string{"work", "home"}},
+		"a list of two":     {values: []string{"work,home"}, chosen: true, ids: []string{"work", "home"}},
+		"nothing sent back": {values: nil, chosen: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			form := mailRuleForm(nil)
+			form["account_ids"] = tc.values
+			r, err := http.NewRequest(http.MethodPost, "/api/settings/rules", strings.NewReader(form.Encode()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if err := r.ParseForm(); err != nil {
+				t.Fatal(err)
+			}
+			rule, _ := mailRuleFromForm(r)
+			if rule.AccountsChosen != tc.chosen || !slices.Equal(rule.AccountIDs, tc.ids) {
+				t.Fatalf("accounts = chosen %t %q, want chosen %t %q", rule.AccountsChosen, rule.AccountIDs, tc.chosen, tc.ids)
+			}
+		})
+	}
+}

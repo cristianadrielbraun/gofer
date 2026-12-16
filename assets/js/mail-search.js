@@ -34,7 +34,8 @@
   function rowData(id) {
     id = String(id)
     var controller = list()
-    var position = controller && controller.indexById.get(id)
+    if (!controller) return null
+    var position = controller.indexById.get(id)
     var item = position !== undefined && controller.cache.get(position)
     if (item && item.html) {
       var template = document.createElement("template")
@@ -113,11 +114,11 @@
     var within = before && !!(window.mailFiltersActive && window.mailFiltersActive())
     // The scope menu stays open while choosing, so it opens again over the
     // new list, which replaces it.
-    var menuOpen = !!document.querySelector("#mail-search-scope-menu [data-tui-popover-content]:popover-open")
+    var menuOpen = !!(window.templ && window.templ.dropdownmenu && window.templ.dropdownmenu.isOpen("mail-search-scope-menu"))
     if (selected ? enter(controller, url, { move: within }) : leave(controller, url, { move: within })) return Promise.resolve()
     history.pushState({ folder: selected ? "search" : origin, email: null }, "", url)
     return replaceList(controller, request, { move: within }).then(function () {
-      if (menuOpen && window.tui && window.tui.popover) window.tui.popover.open("mail-search-scope-menu")
+      if (menuOpen && window.templ.dropdownmenu) window.templ.dropdownmenu.open("mail-search-scope-menu")
     }).catch(function () {
       controller.cancelTransitionClear()
       if (window.location.pathname + window.location.search === url) history.replaceState(previousState, "", previous)
@@ -379,7 +380,7 @@
     root.querySelector("[data-mail-scope-folder-search]").value = ""
     updatePicker()
     sync()
-    window.tui.dialog.open("mail-search-folders-dialog")
+    window.templ.dialog.open("mail-search-folders-dialog")
   }
 
   document.addEventListener("change", function (event) {
@@ -411,14 +412,14 @@
       if (excluding) choose(Object.assign({}, excluding, { exclude_spam_trash: !excluding.exclude_spam_trash }))
       return
     }
-    if (event.target.closest("[data-mail-scope-cancel]")) window.tui.dialog.close("mail-search-folders-dialog")
+    if (event.target.closest("[data-mail-scope-cancel]")) window.templ.dialog.close("mail-search-folders-dialog")
     if (event.target.closest("[data-mail-scope-apply]")) {
       var root = dialog()
       var ids = Array.from(root.querySelectorAll("[data-mail-scope-folder]:checked"), function (input) { return input.value })
       if (!ids.length || ids.length > 200) return
       var selected = { kind: "folders", folder_ids: ids, include_descendants: root.querySelector("[data-mail-scope-descendants]").checked }
       if (chosen() && chosen().exclude_spam_trash) selected.exclude_spam_trash = true
-      window.tui.dialog.close("mail-search-folders-dialog")
+      window.templ.dialog.close("mail-search-folders-dialog")
       choose(selected)
     }
   })

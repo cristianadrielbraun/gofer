@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -182,7 +181,7 @@ func TestDAVCreateRefused(t *testing.T) {
 	allowLocalDAVServers(t)
 
 	create := &davCreate{Name: "Home"}
-	_, err := discoverCalDAVCalendars(context.Background(), server.URL, "dav-user", "dav-pass", "", "", create)
+	_, err := discoverCalDAVCalendars(davTestContext(t), server.URL, "dav-user", "dav-pass", "", "", create)
 	if err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "turned off") {
 		t.Fatalf("err = %v", err)
 	}
@@ -190,7 +189,7 @@ func TestDAVCreateRefused(t *testing.T) {
 		t.Fatalf("asked %d times, want once", len(dav.bodies))
 	}
 	create = &davCreate{Name: "Home"}
-	_, err = discoverCardDAVAddressBooksCandidates(context.Background(), []string{server.URL}, "dav-user", "dav-pass", nil, false, create)
+	_, err = discoverCardDAVAddressBooksCandidates(davTestContext(t), []string{server.URL}, "dav-user", "dav-pass", nil, false, create)
 	if err == nil || !strings.Contains(err.Error(), "address book") || len(dav.bodies) != 2 {
 		t.Fatalf("err = %v, asked %d times", err, len(dav.bodies))
 	}
@@ -206,10 +205,10 @@ func TestCalDAVDiscoveryNeedsReportedHome(t *testing.T) {
 	defer server.Close()
 	allowLocalDAVServers(t)
 
-	if _, err := discoverCalDAVCalendars(context.Background(), server.URL, "u", "p", "", "", nil); err == nil {
+	if _, err := discoverCalDAVCalendars(davTestContext(t), server.URL, "u", "p", "", "", nil); err == nil {
 		t.Fatal("a plain WebDAV folder was taken for an empty CalDAV server")
 	}
-	if _, err := discoverCalDAVCalendars(context.Background(), server.URL, "u", "p", "", "", &davCreate{Name: "Home"}); err == nil {
+	if _, err := discoverCalDAVCalendars(davTestContext(t), server.URL, "u", "p", "", "", &davCreate{Name: "Home"}); err == nil {
 		t.Fatal("a calendar was made where the server named no home")
 	}
 }

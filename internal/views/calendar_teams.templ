@@ -23,7 +23,10 @@ templ CalendarTeamsOption(data CalendarTeamsData) {
 	// field so turning it off submits false. Teams cannot be turned off.
 	{{ removable := data.State == "existing" && data.Provider == "gmail" }}
 	{{ replaceable := data.State == "existing" && data.Provider == "outlook" && data.Replaceable }}
-	if data.State == "existing" || data.State == "other-online" {
+	// A switch that can't be used carries no field name: the form must not
+	// look as if it offered a meeting, and scripts find the meeting switch
+	// by its name.
+	if data.State == "existing" || data.State == "other-online" || !available {
 		{{ name = "" }}
 	}
 	@calendarDialogRow(icon.Video(icon.Props{Class: "size-4"}), "pt-0.5") {
@@ -39,11 +42,11 @@ templ CalendarTeamsOption(data CalendarTeamsData) {
 				}
 				if removable {
 					<input type="hidden" name="google_meet_meeting" value="true" data-calendar-meet-existing/>
-					@switchcomp.Switch(switchcomp.Props{ID: id, Value: "true", Checked: true, Attributes: templ.Attributes{"data-calendar-teams-toggle": "", "data-calendar-teams-available": "true", "data-on-change": onAction("toggleCalendarMeetRemoval", actionElement)}})
+					@switchcomp.Switch(switchcomp.Props{ID: id, Value: "true", DefaultChecked: true, Attributes: templ.Attributes{"data-calendar-teams-toggle": "", "data-calendar-teams-available": "true", "data-on-change": onAction("toggleCalendarMeetRemoval", actionElement)}})
 				} else if replaceable {
-					@switchcomp.Switch(switchcomp.Props{ID: id, Value: "true", Checked: true, Attributes: templ.Attributes{"data-calendar-teams-toggle": "", "data-calendar-teams-available": "true", "data-calendar-teams-replace-toggle": "", "data-on-change": onAction("toggleCalendarTeamsReplacement", actionElement)}})
+					@switchcomp.Switch(switchcomp.Props{ID: id, Value: "true", DefaultChecked: true, Attributes: templ.Attributes{"data-calendar-teams-toggle": "", "data-calendar-teams-available": "true", "data-calendar-teams-replace-toggle": "", "data-on-change": onAction("toggleCalendarTeamsReplacement", actionElement)}})
 				} else {
-					@switchcomp.Switch(switchcomp.Props{ID: id, Name: name, Value: "true", Checked: data.State == "existing", Disabled: !available, Attributes: templ.Attributes{"data-calendar-teams-toggle": "", "data-calendar-teams-available": strconv.FormatBool(available)}})
+					@switchcomp.Switch(switchcomp.Props{ID: id, Name: name, Value: "true", DefaultChecked: data.State == "existing", Disabled: !available, Attributes: templ.Attributes{"data-calendar-teams-toggle": "", "data-calendar-teams-available": strconv.FormatBool(available)}})
 				}
 			</div>
 		</div>

@@ -1,155 +1,170 @@
-// templui component toast - version: v1.10.0 installed by templui v1.10.0
-// 📚 Documentation: https://templui.io/docs/components/toast
 package toast
 
 import (
-	"github.com/cristianadrielbraun/gofer/internal/i18n"
-	"github.com/cristianadrielbraun/gofer/components/button"
-	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/utils"
 	"strconv"
+
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
-type Variant string
-type Position string
+// Type is the toast type ToastIcon renders an icon for.
+type Type string
 
 const (
-	VariantDefault Variant = "default"
-	VariantSuccess Variant = "success"
-	VariantError   Variant = "error"
-	VariantWarning Variant = "warning"
-	VariantInfo    Variant = "info"
+	TypeSuccess Type = "success"
+	TypeInfo    Type = "info"
+	TypeWarning Type = "warning"
+	TypeError   Type = "error"
+	TypeLoading Type = "loading"
 )
 
-const (
-	PositionTopRight     Position = "top-right"
-	PositionTopLeft      Position = "top-left"
-	PositionTopCenter    Position = "top-center"
-	PositionBottomRight  Position = "bottom-right"
-	PositionBottomLeft   Position = "bottom-left"
-	PositionBottomCenter Position = "bottom-center"
-)
-
-type Props struct {
-	ID            string
-	Class         string
-	Attributes    templ.Attributes
-	Title         string
-	Description   string
-	Variant       Variant
-	Position      Position
-	Duration      int
-	Dismissible   bool
-	ShowIndicator bool
-	Icon          bool
+// ToasterProps are the Toast.Provider props shadcn's Toaster passes on.
+type ToasterProps struct {
+	// Timeout in ms before a toast closes. Defaults to 5000 (Base UI).
+	Timeout int
+	// Limit of toasts shown at once. Defaults to 3 (Base UI).
+	Limit int
+	// Gofer: Expand keeps the toasts spread out one above the other, each
+	// readable, instead of piled behind the newest until they're pointed at
+	// (Sonner's expand). Pointing at them still pauses their timers.
+	Expand bool
 }
 
+// Props are the toastManager.add options of a toast requested server side.
+type Props struct {
+	Title       string
+	Description string
+	Type        Type
+	// Timeout in ms overrides the toaster timeout for this toast.
+	// Gofer: a negative timeout keeps the toast until it's closed.
+	Timeout int
+}
+
+// Toaster is shadcn's Toaster: Toast.Provider with Toast.Portal and
+// Toast.Viewport, mounted once in the layout. The provider props live on the
+// viewport, ToastList and ToastIcon are templates toast.js renders a toast
+// from, since the toasts only exist in the toast manager.
+//
+// Gofer: the viewport is a manual popover that toast.js shows in the top
+// layer, so toasts stay above dialogs, menus and sheets like Gofer's toasts
+// always did. It sits where they sat, 1rem from the bottom right corner, and
+// each toast is as wide as its text up to the viewport's width. The labels
+// are translated, and the icons are Gofer's.
+templ Toaster(props ...ToasterProps) {
+	{{ var p ToasterProps }}
+	if len(props) > 0 {
+		{{ p = props[0] }}
+	}
+	if p.Timeout == 0 {
+		{{ p.Timeout = 5000 }}
+	}
+	if p.Limit == 0 {
+		{{ p.Limit = 3 }}
+	}
+	<div data-base-ui-portal data-slot="toast-portal">
+		<div
+			data-slot="toast-viewport"
+			popover="manual"
+			tabindex="-1"
+			role="region"
+			aria-live="polite"
+			aria-atomic="false"
+			aria-relevant="additions text"
+			aria-label={ i18n.T(ctx, "common.notifications") }
+			data-templ-timeout={ strconv.Itoa(p.Timeout) }
+			data-templ-limit={ strconv.Itoa(p.Limit) }
+			if p.Expand {
+				data-templ-expand="true"
+			}
+			class="pointer-events-none fixed top-auto right-4 bottom-4 left-auto z-50 m-0 h-0 w-[calc(100vw-4rem)] overflow-visible border-0 bg-transparent p-0 text-popover-foreground outline-none md:w-[648px]"
+		></div>
+		<template data-templ-toast-list>
+			@toastListItem()
+		</template>
+		@toastIcon(TypeSuccess) {
+			@icon.CircleCheck(icon.Props{Class: "gofer-toast-icon-success mr-3 size-[22px] shrink-0 stroke-[2.5]", Attributes: templ.Attributes{"data-toast-icon": "success", "aria-hidden": "true"}})
+		}
+		@toastIcon(TypeInfo) {
+			@icon.Info(icon.Props{Class: "mr-3 size-[22px] shrink-0 stroke-[2.5] text-muted-foreground", Attributes: templ.Attributes{"data-toast-icon": "info", "aria-hidden": "true"}})
+		}
+		@toastIcon(TypeWarning) {
+			@icon.TriangleAlert(icon.Props{Class: "mr-3 size-[22px] shrink-0 stroke-[2.5] text-muted-foreground", Attributes: templ.Attributes{"data-toast-icon": "warning", "aria-hidden": "true"}})
+		}
+		@toastIcon(TypeError) {
+			@icon.CircleX(icon.Props{Class: "mr-3 size-[22px] shrink-0 stroke-[2.5] text-destructive", Attributes: templ.Attributes{"data-toast-icon": "error", "aria-hidden": "true"}})
+		}
+		@toastIcon(TypeLoading) {
+			// Gofer's spinner, a faint ring with a turning arc; Lucide has none.
+			<svg data-toast-icon="spinner" aria-hidden="true" class="mr-3 size-[22px] shrink-0 animate-spin text-muted-foreground" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity="0.25"></circle><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path></svg>
+		}
+	</div>
+}
+
+// toastListItem is one toast of ToastList: Toast, ToastContent, ToastTitle,
+// ToastDescription, ToastAction and ToastClose with shadcn's classes. toast.js
+// mounts the title, description and action only when the toast has them.
+//
+// Gofer: the toast is Gofer's card (gofer-toast-card in input.css and the
+// themes) instead of shadcn's, as wide as its text. The content holds
+// Gofer's parts too: the bar that shows the time left, a progress bar and a
+// row of actions, each mounted only when the toast has it. The close button
+// is Gofer's small "x".
+templ toastListItem() {
+	<div
+		data-slot="toast"
+		class="gofer-toast-card group/toast pointer-events-auto absolute right-0 bottom-0 z-[calc(1000-var(--toast-index))] w-fit max-w-full origin-bottom will-change-transform outline-none select-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [--gap:0.75rem] [--height:var(--toast-frontmost-height,var(--toast-height))] [--offset-y:calc(var(--toast-offset-y)*-1+calc(var(--toast-index)*var(--gap)*-1)+var(--toast-swipe-movement-y))] [--peek:0.75rem] [--scale:calc(max(0,1-(var(--toast-index)*0.1)))] [--shrink:calc(1-var(--scale))] h-(--height) [transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)-(var(--toast-index)*var(--peek))-(var(--shrink)*var(--height))))_scale(var(--scale))] [transition:transform_500ms_cubic-bezier(0.22,1,0.36,1),opacity_500ms,height_150ms] after:absolute after:top-full after:left-0 after:h-[calc(var(--gap)+1px)] after:w-full after:content-[''] data-expanded:h-(--toast-height) data-expanded:[transform:translateX(var(--toast-swipe-movement-x))_translateY(var(--offset-y))] data-limited:opacity-0 data-starting-style:[transform:translateY(150%)] [&[data-ending-style]:not([data-limited]):not([data-swipe-direction])]:[transform:translateY(150%)] data-ending-style:data-[swipe-direction=down]:[transform:translateY(calc(var(--toast-swipe-movement-y)+150%))] data-ending-style:data-[swipe-direction=left]:[transform:translateX(calc(var(--toast-swipe-movement-x)-150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=right]:[transform:translateX(calc(var(--toast-swipe-movement-x)+150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=up]:[transform:translateY(calc(var(--toast-swipe-movement-y)-150%))] data-expanded:data-ending-style:data-[swipe-direction=down]:[transform:translateY(calc(var(--toast-swipe-movement-y)+150%))] data-expanded:data-ending-style:data-[swipe-direction=left]:[transform:translateX(calc(var(--toast-swipe-movement-x)-150%))_translateY(var(--offset-y))] data-expanded:data-ending-style:data-[swipe-direction=right]:[transform:translateX(calc(var(--toast-swipe-movement-x)+150%))_translateY(var(--offset-y))] data-expanded:data-ending-style:data-[swipe-direction=up]:[transform:translateY(calc(var(--toast-swipe-movement-y)-150%))]"
+	>
+		<div
+			data-slot="toast-content"
+			class="gofer-toast-content transition-opacity duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] data-behind:opacity-0 data-expanded:opacity-100"
+		>
+			<div data-slot="toast-countdown" class="gofer-toast-progress-wrap"><div class="gofer-toast-progress"></div></div>
+			<span class="min-w-0 flex-1">
+				<p data-slot="toast-title" class="truncate text-sm font-semibold"></p>
+				<p data-slot="toast-description" class="mt-1 text-sm opacity-90"></p>
+				<div data-slot="toast-progress" class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+					<div data-slot="toast-progress-bar" class="h-full rounded-full bg-primary transition-all"></div>
+				</div>
+				<div data-slot="toast-actions" class="mt-2 flex items-center gap-3 text-xs font-semibold">
+					<span data-slot="toast-action-label" class="underline underline-offset-2"></span>
+					<button type="button" data-slot="toast-action" class="text-xs font-semibold underline underline-offset-2 opacity-80 hover:opacity-100 disabled:opacity-50"></button>
+				</div>
+			</span>
+			<button type="button" data-slot="toast-close" class="gofer-toast-dismiss" aria-label={ i18n.T(ctx, "common.close") }>x</button>
+		</div>
+	</div>
+}
+
+// toastIcon is ToastIcon for one type.
+//
+// Gofer: the icon is the svg itself, without shadcn's wrapper, like
+// Gofer's toasts had it.
+templ toastIcon(t Type) {
+	<template data-templ-toast-icon={ string(t) }>
+		{ children... }
+	</template>
+}
+
+// Toast requests a toast server side (e.g. swapped in via htmx): toast.js
+// turns the marker into toastManager.add with these options.
 templ Toast(props ...Props) {
 	{{ var p Props }}
 	if len(props) > 0 {
 		{{ p = props[0] }}
 	}
-	if p.ID == "" {
-		{{ p.ID = utils.RandomID() }}
-	}
-	// Set defaults
-	if p.Variant == "" {
-		{{ p.Variant = VariantDefault }}
-	}
-	if p.Position == "" {
-		{{ p.Position = PositionBottomRight }}
-	}
-	if p.Duration == 0 {
-		{{ p.Duration = 3000 }}
-	}
 	<div
-		id={ p.ID }
-		data-tui-toast
-		data-tui-toast-duration={ strconv.Itoa(p.Duration) }
-		data-position={ string(p.Position) }
-		data-variant={ string(p.Variant) }
-		class={ utils.TwMerge(
-			// Base styles
-			"z-50 fixed pointer-events-auto p-4 w-full md:max-w-[420px]",
-			// Animation
-			"animate-in fade-in slide-in-from-bottom-4 duration-300",
-			// Position-based styles using data attributes
-			"data-[position=top-right]:top-0 data-[position=top-right]:right-0",
-			"data-[position=top-left]:top-0 data-[position=top-left]:left-0",
-			"data-[position=top-center]:top-0 data-[position=top-center]:left-1/2 data-[position=top-center]:-translate-x-1/2",
-			"data-[position=bottom-right]:bottom-0 data-[position=bottom-right]:right-0",
-			"data-[position=bottom-left]:bottom-0 data-[position=bottom-left]:left-0",
-			"data-[position=bottom-center]:bottom-0 data-[position=bottom-center]:left-1/2 data-[position=bottom-center]:-translate-x-1/2",
-			// Slide direction based on position
-			"data-[position*=top]:slide-in-from-top-4",
-			"data-[position*=bottom]:slide-in-from-bottom-4",
-			p.Class,
-		) }
-		{ p.Attributes... }
-	>
-		<div class="w-full bg-popover text-popover-foreground rounded-lg shadow-xs border pt-5 pb-4 px-4 flex items-center justify-center relative overflow-hidden group">
-			// Progress indicator
-			if p.ShowIndicator && p.Duration > 0 {
-				<div class="absolute top-0 left-0 right-0 h-1 overflow-hidden">
-					<div
-						class={ utils.TwMerge(
-							"toast-progress h-full origin-left transition-transform ease-linear",
-							// Variant colors
-							"data-[variant=default]:bg-gray-500",
-							"data-[variant=success]:bg-green-500",
-							"data-[variant=error]:bg-red-500",
-							"data-[variant=warning]:bg-yellow-500",
-							"data-[variant=info]:bg-blue-500",
-						) }
-						data-variant={ string(p.Variant) }
-						data-duration={ strconv.Itoa(p.Duration) }
-					></div>
-				</div>
-			}
-			// Icon
-			if p.Icon {
-				switch p.Variant {
-					case VariantSuccess:
-						@icon.CircleCheck(icon.Props{Class: "size-[22px] text-green-500 mr-3 flex-shrink-0"})
-					case VariantError:
-						@icon.CircleX(icon.Props{Class: "size-[22px] text-red-500 mr-3 flex-shrink-0"})
-					case VariantWarning:
-						@icon.TriangleAlert(icon.Props{Class: "size-[22px] text-yellow-500 mr-3 flex-shrink-0"})
-					case VariantInfo:
-						@icon.Info(icon.Props{Class: "size-[22px] text-blue-500 mr-3 flex-shrink-0"})
-				}
-			}
-			// Content
-			<span class="flex-1 min-w-0">
-				if p.Title != "" {
-					<p class="text-sm font-semibold truncate">{ p.Title }</p>
-				}
-				if p.Description != "" {
-					<p class="text-sm opacity-90 mt-1">{ p.Description }</p>
-				}
-			</span>
-			// Dismiss button
-			if p.Dismissible {
-				@button.Button(button.Props{
-					Size:    button.SizeIcon,
-					Variant: button.VariantGhost,
-					Attributes: templ.Attributes{
-						"aria-label":             i18n.T(ctx, "common.close"),
-						"data-tui-toast-dismiss": "",
-						"type":                   "button",
-					},
-				}) {
-					@icon.X(icon.Props{Class: "size-[18px] opacity-75 hover:opacity-100"})
-				}
-			}
-		</div>
-	</div>
-}
-
-var scriptOnce = templ.NewOnceHandle()
-
-templ Script() {
-	@scriptOnce.Once() {
-		@utils.ComponentScript("toast")
-	}
+		data-templ-toast
+		if p.Type != "" {
+			data-templ-type={ string(p.Type) }
+		}
+		if p.Timeout != 0 {
+			data-templ-timeout={ strconv.Itoa(p.Timeout) }
+		}
+		if p.Title != "" {
+			data-templ-title={ p.Title }
+		}
+		if p.Description != "" {
+			data-templ-description={ p.Description }
+		}
+	></div>
 }

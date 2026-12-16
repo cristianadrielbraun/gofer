@@ -79,6 +79,10 @@ type UserStoreLease struct {
 	once    sync.Once
 }
 
+// DefaultMaxOpenUserStores is how many people's databases stay open at
+// once when GOFER_USER_DB_MAX_OPEN isn't set.
+const DefaultMaxOpenUserStores = 16
+
 func NewUserStores(system *DB, options UserStoreOptions) (*UserStores, error) {
 	if system == nil || system.Path() == "" {
 		return nil, errors.New("system database is required")
@@ -87,7 +91,7 @@ func NewUserStores(system *DB, options UserStoreOptions) (*UserStores, error) {
 		return nil, errors.New("user database cache limits must not be negative")
 	}
 	if options.MaxOpen == 0 {
-		options.MaxOpen = 16
+		options.MaxOpen = DefaultMaxOpenUserStores
 	}
 	if options.IdleTimeout == 0 {
 		options.IdleTimeout = 2 * time.Minute

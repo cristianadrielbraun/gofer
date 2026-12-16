@@ -161,7 +161,7 @@
     "updateComposeToolbar",
     "uploadComposeAttachments",
     "uploadComposeInlineImages",
-    "window.tui.popover.open",
+    "window.templ.tooltip.open",
     "wizardGo",
     "wizardServiceNext",
     "wolfEmptyPaneClick",
@@ -282,12 +282,13 @@
   // app_dialogs.templ), never the browser's popups. goferConfirm resolves
   // true when confirmed; goferPrompt resolves the text entered, or null.
   // Both show options.message under the title when given.
+  // The dialog element carries the id and fires dialog-close once it has
+  // closed, however it was closed.
   function openAppDialog(id, onClosed) {
-    var root = document.getElementById(id)
-    var content = root && root.querySelector("[data-tui-dialog-content]")
-    if (!content || !window.tui || !window.tui.dialog) return false
-    content.addEventListener("close", onClosed, { once: true })
-    window.tui.dialog.open(id)
+    var dialog = document.getElementById(id)
+    if (!dialog || !window.templ || !window.templ.dialog) return false
+    dialog.addEventListener("dialog-close", onClosed, { once: true })
+    window.templ.dialog.open(id)
     return true
   }
 
@@ -316,7 +317,7 @@
       var accepted = false
       accept.onclick = function () {
         accepted = true
-        window.tui.dialog.close("app-confirm-dialog")
+        window.templ.dialog.close("app-confirm-dialog")
       }
       var opened = openAppDialog("app-confirm-dialog", function () {
         accept.onclick = null
@@ -364,12 +365,12 @@
       var value = null
       extra.onclick = function () {
         value = { extra: true }
-        window.tui.dialog.close("app-prompt-dialog")
+        window.templ.dialog.close("app-prompt-dialog")
       }
       form.onsubmit = function (event) {
         event.preventDefault()
         value = options.fields ? inputs.map(function (input) { return input.value }) : inputs[0].value
-        window.tui.dialog.close("app-prompt-dialog")
+        window.templ.dialog.close("app-prompt-dialog")
       }
       var opened = openAppDialog("app-prompt-dialog", function () {
         form.onsubmit = null
@@ -445,7 +446,7 @@
 
   window.goferOpenMailboxSize = function (accountID, folderID) {
     var root = document.getElementById("mailbox-size-dialog")
-    if (!root || !accountID || !window.tui || !window.tui.dialog) return
+    if (!root || !accountID || !window.templ || !window.templ.dialog) return
     var body = root.querySelector("[data-mailbox-size-body]")
     body.style.transition = ""
     body.style.height = ""
@@ -460,7 +461,7 @@
       // Keeps the name's line while it loads.
       root.querySelector("[data-mailbox-size-account-name]").textContent = "\u00a0"
     }
-    window.tui.dialog.open("mailbox-size-dialog")
+    window.templ.dialog.open("mailbox-size-dialog")
     // Sizes loaded a moment ago, as the menu does, are current enough.
     if (kept && Date.now() - kept.at < mailboxSizeFreshMs) return
     var request = ++mailboxSizeRequest
@@ -596,9 +597,9 @@
     if (element) element.click()
   }
   window.goferSwitchDialog = function (from, to) {
-    if (window.tui && window.tui.dialog) window.tui.dialog.close(from)
+    if (window.templ && window.templ.dialog) window.templ.dialog.close(from)
     setTimeout(function () {
-      if (window.tui && window.tui.dialog) window.tui.dialog.open(to)
+      if (window.templ && window.templ.dialog) window.templ.dialog.open(to)
     }, 150)
   }
   window.goferPreventDefault = function (event) {
@@ -667,7 +668,7 @@
   window.goferOpenFolderAppearance = function (target) {
     if (document.documentElement.getAttribute("data-theme") === "express") return
     var root = document.getElementById("folder-appearance-dialog")
-    if (!root || !target.folderID || saving || !window.tui || !window.tui.dialog) return
+    if (!root || !target.folderID || saving || !window.templ || !window.templ.dialog) return
     var token = ++request
     var body = root.querySelector("[data-folder-appearance-body]")
     var title = root.querySelector("[data-folder-appearance-title]")
@@ -675,7 +676,7 @@
     if (title) title.textContent = target.tag ? goferT("js.appearance.tag_title") : (target.virtual ? goferT("js.appearance.view_title") : goferT("js.appearance.folder_title"))
     if (description) description.textContent = target.tag ? goferT("js.appearance.tag_help") : (target.virtual ? goferT("js.appearance.view_help") : goferT("js.appearance.folder_help"))
     body.textContent = goferT("js.appearance.loading")
-    window.tui.dialog.open("folder-appearance-dialog")
+    window.templ.dialog.open("folder-appearance-dialog")
     fetch(appearanceURL(target.folderID, target.virtual, target.tag, target.unifiedTag), { headers: { Accept: "text/html" } })
       .then(function (response) {
         if (!response.ok) throw new Error(response.status === 404 ? goferT("js.appearance.gone") : goferT("js.appearance.load_failed"))
@@ -738,7 +739,7 @@
         if (chosenIcon) applyFolderSymbol(icon, symbol)
         if (data.style) icon.setAttribute("data-folder-icon-style", data.style)
       })
-      if (token === request) window.tui.dialog.close("folder-appearance-dialog")
+      if (token === request) window.templ.dialog.close("folder-appearance-dialog")
       if (!data.virtual && !data.tag) {
         if (window.goferRefreshSidebarAccount) window.goferRefreshSidebarAccount(data.account_id)
         document.dispatchEvent(new CustomEvent("gofer:folders-changed", { detail: { accountID: data.account_id } }))

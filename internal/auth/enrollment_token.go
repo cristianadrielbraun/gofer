@@ -119,7 +119,7 @@ func (m *Manager) issueEnrollmentToken(ctx context.Context, options IssueEnrollm
 	if createdBy == "" {
 		return nil, ErrAdministratorRequired
 	}
-	if actorSessionID == "" {
+	if !hasSessionOrToken(ctx, actorSessionID) {
 		return nil, ErrRecentStepUpRequired
 	}
 	if !options.Purpose.Valid() {
@@ -215,7 +215,7 @@ func (m *Manager) issueEnrollmentToken(ctx context.Context, options IssueEnrollm
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, createdBy, userID, actorSessionID, AuthEventEnrollmentIssued,
+			eventID, now, createdBy, userID, nullableIdentifier(actorSessionID), AuthEventEnrollmentIssued,
 			AuthEventReasonAdministratorAction, metadata,
 		); err != nil {
 			return fmt.Errorf("record enrollment token issuance: %w", err)
@@ -325,7 +325,7 @@ func (m *Manager) RevokeEnrollmentToken(ctx context.Context, actorID, actorSessi
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, actorID, userID, actorSessionID, AuthEventEnrollmentRevoked,
+			eventID, now, actorID, userID, nullableIdentifier(actorSessionID), AuthEventEnrollmentRevoked,
 			AuthEventReasonAdministratorAction, metadata,
 		); err != nil {
 			return fmt.Errorf("record enrollment token revocation: %w", err)
@@ -403,10 +403,19 @@ func requireRecentAdministratorStepUp(ctx context.Context, tx *sql.Tx, userID, s
 	if err != nil {
 		return fmt.Errorf("load administrator verification policy: %w", err)
 	}
-	if isAdmin != 1 || !hasRecentSecurityStepUp(session, policy, now) {
+	if isAdmin != 1 {
 		return ErrRecentStepUpRequired
 	}
-	return nil
+	if hasRecentSecurityStepUp(session, policy, now) {
+		return nil
+	}
+	// A long change verified when it started keeps that verification for
+	// as long as it runs, on the same session (VerifyLongChange).
+	if mark, ok := ctx.Value(longChangeKey{}).(longChange); ok && mark.userID == userID && mark.sessionID == sessionID &&
+		hasSecurityStepUpSince(session, policy, mark.verifiedAt.Add(-securityStepUpMaximumAge)) {
+		return nil
+	}
+	return ErrRecentStepUpRequired
 }
 
 func requireEnrollmentTokenTarget(ctx context.Context, tx *sql.Tx, userID string, purpose EnrollmentTokenPurpose) error {
@@ -432,7 +441,8 @@ func requireEnrollmentTokenTarget(ctx context.Context, tx *sql.Tx, userID string
 }
 
 // requireAdministratorResetTarget accepts another administrator who has
-// signed up, enabled or disabled, whose sign-in can be reset.
+// signed up, enabled or disabled, whose sign-in can be reset. A service
+// account has no sign-in to reset.
 func requireAdministratorResetTarget(ctx context.Context, tx *sql.Tx, userID, actorUserID string) error {
 	if userID == actorUserID {
 		return ErrEnrollmentTokenTargetInvalid
@@ -441,7 +451,8 @@ func requireAdministratorResetTarget(ctx context.Context, tx *sql.Tx, userID, ac
 	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS(SELECT 1 FROM users
 		WHERE id = ? AND user_type = 'management' AND is_admin = 1
-		  AND status IN ('active', 'disabled') AND deletion_pending = 0)`, userID,
+		  AND status IN ('active', 'disabled') AND deletion_pending = 0
+		  AND `+notServiceAccountSQL("users.id")+`)`, userID,
 	).Scan(&eligible); err != nil {
 		return fmt.Errorf("read administrator reset target: %w", err)
 	}

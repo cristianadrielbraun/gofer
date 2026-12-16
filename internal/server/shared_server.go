@@ -170,6 +170,11 @@ func RunShared(rootCtx context.Context) error {
 	syncer.OnJMAPContactsChange(h.JMAPContactsChanged)
 	h.SetTestPushSender(notificationService.SendTestPush)
 	h.SetNetworkConfig(httpConfig)
+	avatarProviders, _ := handler.AvatarProvidersFromEnv()
+	h.SetConfiguration(configurationSettings(configurationInputs{
+		databasePath: db.Path(), shutdown: shutdownTimeout, http: httpConfig, auth: authConfig, mailbox: mailboxOAuthConfig,
+		vapidPublicKey: vapidPublicKey, vapidSubject: vapidSubject, diagnostics: diagnostics, avatarProviders: avatarProviders,
+	}))
 	h.SetStorageLocation(handler.StorageLocation{SystemDatabase: db.Path(), MessageFiles: filepath.Join(dataDir, "accounts")})
 
 	go func() {
@@ -181,14 +186,15 @@ func RunShared(rootCtx context.Context) error {
 		} else {
 			log.Printf("boot: background threading worker finished")
 		}
-		// The search index no longer counts inline images as attachments;
-		// older entries are corrected once.
-		if err := db.EnsureSearchAttachmentNames(ctx); err != nil {
-			log.Printf("boot: %v", err)
-		}
-
 		log.Printf("boot: sync orchestrator startup launched")
 		syncer.Start(ctx)
+
+		// The search index no longer counts inline images as attachments;
+		// older entries are corrected after sync has started, so it doesn't
+		// wait for this.
+		if err := db.EnsureSearchAttachmentNames(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("boot: %v", err)
+		}
 	}()
 
 	h.StartAvatarBackfill(ctx)
@@ -202,10 +208,11 @@ func RunShared(rootCtx context.Context) error {
 	h.StartMailImports(ctx)
 	h.StartMailTransfers(ctx)
 	h.StartHealthCollector(ctx)
-	h.RegisterRoutes(mux)
+	var outlookWebhooks http.Handler
 	if httpConfig.OutlookWebhooks {
-		mux.Handle("POST "+httpguard.OutlookWebhookPath, mail.OutlookWebhookHandler(syncer))
+		outlookWebhooks = mail.OutlookWebhookHandler(syncer)
 	}
+	registerSharedRoutes(mux, h, outlookWebhooks)
 	log.Printf("boot: HTTP routes registered")
 	h.StartAccountDeletionCleanup(ctx)
 
@@ -272,6 +279,17 @@ func RunShared(rootCtx context.Context) error {
 		err = errors.Join(err, serveErr)
 	}
 	return err
+}
+
+// registerSharedRoutes mounts the open and personal modes' routes, with
+// Outlook's notifications when outlookWebhooks is set, and runs MCP tools
+// through them.
+func registerSharedRoutes(mux *http.ServeMux, h *handler.Handler, outlookWebhooks http.Handler) {
+	h.RegisterRoutes(mux)
+	if outlookWebhooks != nil {
+		mux.Handle("POST "+httpguard.OutlookWebhookPath, outlookWebhooks)
+	}
+	h.SetMCPDispatch(mux)
 }
 
 func loadOrGenerateVAPIDKeys(privatePath, publicPath string) (string, string) {

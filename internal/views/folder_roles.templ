@@ -64,6 +64,9 @@ templ FolderRolesPanel(data models.FolderRolesData) {
 		hx-swap="outerHTML"
 		data-folder-roles-panel
 		data-account-id={ data.Account.ID }
+		if data.Focus != "" {
+			data-folder-roles-focus={ data.Focus }
+		}
 	>
 		<div class="rounded-lg border border-border bg-background/60">
 			<div class="flex items-center gap-3 border-b border-border/60 p-3">
@@ -85,10 +88,13 @@ templ FolderRolesPanel(data models.FolderRolesData) {
 					</div>
 				</li>
 				for _, role := range data.Roles {
-					@folderRoleRow(data, role)
+					@folderRoleRow(data, folderRoleSetView{Index: -1, Folders: data.Folders}, role)
 				}
 			</ul>
 		</div>
+		for _, set := range folderRoleSets(data)[1:] {
+			@folderRolesSharedMailbox(data, set)
+		}
 		<div class="flex items-center justify-between gap-3">
 			if data.Error != "" {
 				<p class="text-xs text-destructive" role="alert" data-folder-roles-error>{ data.Error }</p>
@@ -124,7 +130,30 @@ templ FolderRolesPanel(data models.FolderRolesData) {
 	</form>
 }
 
-templ folderRoleRow(data models.FolderRolesData, role models.FolderRole) {
+// folderRolesSharedMailbox gives the roles of one shared mailbox's folders,
+// which are its own, inside that mailbox: its Sent keeps what is sent from
+// its address, its Trash what is deleted from its folders.
+templ folderRolesSharedMailbox(data models.FolderRolesData, set folderRoleSetView) {
+	<div class="rounded-lg border border-border bg-background/60 scroll-mt-4" data-folder-roles-mailbox={ set.Mailbox }>
+		<input type="hidden" name="shared_mailbox" value={ set.Mailbox }/>
+		<div class="flex items-center gap-3 border-b border-border/60 p-3">
+			<span class="text-muted-foreground">
+				@icon.Mailbox(icon.Props{Class: "size-4"})
+			</span>
+			<div class="min-w-0 flex-1">
+				<p class="truncate text-sm font-medium">{ set.Name }</p>
+				<p class="truncate text-xs text-muted-foreground">{ i18n.T(ctx, "settings.folder_roles.shared_mailbox", "address", set.Mailbox) }</p>
+			</div>
+		</div>
+		<ul class="divide-y divide-border/60">
+			for _, role := range data.Shared[set.Index].Roles {
+				@folderRoleRow(data, set, role)
+			}
+		</ul>
+	</div>
+}
+
+templ folderRoleRow(data models.FolderRolesData, set folderRoleSetView, role models.FolderRole) {
 	{{ missing := role.Chosen == "" && role.Detected == "" }}
 	<li class="flex items-center gap-3 p-3" data-folder-role={ role.Role }>
 		<span class={ "text-muted-foreground", templ.KV("text-destructive", missing) }>
@@ -139,7 +168,9 @@ templ folderRoleRow(data models.FolderRolesData, role models.FolderRole) {
 			} else {
 				<p class="text-xs text-destructive" data-folder-role-missing>{ i18n.T(ctx, "settings.folder_roles.not_found", "effect", folderRoleMissing(ctx, role.Role)) }</p>
 				// Until the sync after creating one, the folder isn't listed.
-				if data.Created == "" {
+				// A shared mailbox's folders are made by whoever runs it, so
+				// only the account's own can be made here.
+				if data.Created == "" && set.Index < 0 {
 					<button
 						type="button"
 						class="mt-1 text-xs font-medium text-foreground underline underline-offset-2 hover:text-primary disabled:opacity-50"
@@ -155,7 +186,7 @@ templ folderRoleRow(data models.FolderRolesData, role models.FolderRole) {
 			}
 		</div>
 		<div class="w-48 shrink-0 sm:w-56">
-			@folderFieldView(folderRoleField(ctx, data, role))
+			@folderFieldView(folderRoleFieldIn(ctx, data.Account, set, role))
 		</div>
 	</li>
 }

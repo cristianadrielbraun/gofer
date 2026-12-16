@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
@@ -112,7 +113,14 @@ func (h *Handler) pollMicrosoftDeviceSignIn(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err != nil {
-		log.Printf("microsoft device sign-in: %v", err)
+		// Microsoft's description names the AADSTS code and what it refused,
+		// which the error code alone does not.
+		var tokenErr *mailauth.OAuthTokenError
+		if errors.As(err, &tokenErr) && tokenErr.Description != "" {
+			log.Printf("microsoft device sign-in: %v: %s", err, strings.Join(strings.Fields(tokenErr.Description), " "))
+		} else {
+			log.Printf("microsoft device sign-in: %v", err)
+		}
 		respond("done", "/settings/accounts?error="+microsoftDeviceErrorCode(err))
 		return
 	}

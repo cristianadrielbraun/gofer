@@ -320,9 +320,10 @@ func administratorUserFilter(query AdministratorUserQuery, cantSignIn string) (s
 
 // administratorUserScope is who query's list and counts are about: the
 // administrators, the mail users, or everyone, among the people the
-// administrator bound to :scope_actor may act on.
+// administrator bound to :scope_actor may act on. Service accounts aren't
+// people, and have a list of their own.
 func administratorUserScope(query AdministratorUserQuery) []string {
-	conditions := []string{authz.PeopleInScope("people.id")}
+	conditions := []string{authz.PeopleInScope("people.id"), notServiceAccountSQL("people.id")}
 	if query.Administrators {
 		conditions = append(conditions, `people.user_type = 'management'`)
 	}

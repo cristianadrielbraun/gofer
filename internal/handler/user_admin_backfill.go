@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
@@ -32,11 +33,14 @@ func (h *Handler) startOwnedContactBackfill(ctx context.Context, scope models.Ad
 	if owned.userBackfillContext == nil || owned.userBackfillContext.Err() != nil || owned.contactBackfillState.InProgress {
 		return false
 	}
+	stopCtx, stop := context.WithCancel(context.Background())
 	select {
-	case owned.userBackfillQueue <- userContactBackfillJob{owners: owners, actor: &actor}:
+	case owned.userBackfillQueue <- userContactBackfillJob{owners: owners, actor: &actor, stop: stopCtx}:
 		owned.contactBackfillState = models.ContactBackfillState{InProgress: true, StartedAt: time.Now().UTC()}
+		owned.contactBackfillJobID = owned.jobs.start(models.AdminJobContactCheck, scope.SelectedUserID, scope.SelectedUsername, user.Username, stop, false)
 		return true
 	default:
+		stop()
 		return false
 	}
 }
@@ -46,8 +50,10 @@ func (h *Handler) runAdminContactBackfill(ctx context.Context, job userContactBa
 		h.contactBackfillMu.Lock()
 		update(&h.contactBackfillState)
 		state := h.contactBackfillState
+		jobID := h.contactBackfillJobID
 		h.contactBackfillMu.Unlock()
 		h.publishInstanceContactBackfill(state)
+		h.jobs.progress(jobID, state.Processed, state.Total)
 	}
 	total := 0
 	workErr := h.userStorage.ValidateDiagnosticsAdministrator(ctx, *job.actor)
@@ -82,8 +88,9 @@ func (h *Handler) runAdminContactBackfill(ctx context.Context, job userContactBa
 	set(func(s *models.ContactBackfillState) {
 		s.InProgress = false
 		s.FinishedAt = time.Now().UTC()
-		if workErr != nil {
+		if workErr != nil && !errors.Is(workErr, context.Canceled) {
 			s.LastError = workErr.Error()
 		}
 	})
+	h.finishContactJob(workErr)
 }

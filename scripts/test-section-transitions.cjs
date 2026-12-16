@@ -26,11 +26,14 @@ function node(attributes = {}, hidden = false) {
     getAttribute(name) { return attributes[name] ?? null },
     setAttribute(name, value) { attributes[name] = value },
     hasAttribute(name) { return Object.hasOwn(attributes, name) },
+    toggleAttribute(name, on) { if (on) attributes[name] = ''; else delete attributes[name] },
     animate(frames, options) { this.animations.push(JSON.parse(JSON.stringify({frames, options}))) },
   }
 }
 
-for (const bundle of ['tabs.js', 'tabs.min.js']) {
+// Gofer's tabs (components/tabs/tabs.js), as they go into the script bundle.
+const tabsScript = fs.readFileSync(path.join(__dirname, '../components/tabs/tabs.js'), 'utf8')
+{
   let reduced = false
   const handlers = {}, timers = []
   const box = node()
@@ -41,10 +44,10 @@ for (const bundle of ['tabs.js', 'tabs.min.js']) {
     return panel
   })
   const filterButtons = ['calendar', 'status'].map(name => node({'data-mail-filter-panel-button': name}))
-  const tabPanels = ['folders', 'sync'].map((name, index) => node({'data-tui-tabs-value': name}, index !== 0))
-  const tabs = node({'data-tui-tabs-animate-content': '', 'data-tui-tabs-local': ''})
+  const tabs = node({'data-tabs-animate-content': ''})
+  const tabPanels = ['folders', 'sync'].map((name, index) => Object.assign(node({'data-templ-value': name}, index !== 0), {closest: () => tabs}))
   tabs.querySelector = () => null
-  tabs.querySelectorAll = selector => selector.includes('data-tui-tabs-content') ? tabPanels : []
+  tabs.querySelectorAll = selector => selector === '[data-slot="tabs-content"]' ? tabPanels : []
   const document = {
     querySelector: () => tabs,
     querySelectorAll(selector) {
@@ -60,12 +63,13 @@ for (const bundle of ['tabs.js', 'tabs.min.js']) {
     matchMedia() { return {matches: reduced} },
     setTimeout(callback) { timers.push(callback); return timers.length },
     clearTimeout() {}, addEventListener() {}, location: {pathname: '/settings/sync'},
+    templ: {lifecycle: {register() {}}},
   }
   // Tab indicators move in the next frame; this test only checks the panels.
   const context = vm.createContext({document, window, MutationObserver: class { observe() {} }, requestAnimationFrame() { return 1 }})
   vm.runInContext(app.slice(entryStart, entryEnd) + app.slice(filterStart, filterEnd), context)
   vm.runInContext(settings.slice(settingsStart, settingsEnd), context)
-  vm.runInContext(read(bundle), context)
+  vm.runInContext(tabsScript, context)
   function swap(section, verb = 'get') {
     for (const handler of handlers['htmx:afterSwap']) handler({target: section, detail: {requestConfig: {verb}}})
   }
@@ -92,25 +96,25 @@ for (const bundle of ['tabs.js', 'tabs.min.js']) {
   swap(nested)
   assert.equal(nested.animations.length, 0, 'Background content refreshes remain untouched')
 
-  window.tui.tabs.setActive('email-sync-folder-tabs', 'sync')
+  window.templ.tabs.setActive(tabs, 'sync')
   assert.equal(tabPanels[0].classList.contains('hidden'), true, 'Settings tabs hide the old section immediately')
   assert.equal(tabPanels[1].classList.contains('hidden'), false)
   assert.deepEqual(tabPanels[1].animations[0], reference)
   assert.equal(timers.length, before, 'Local settings tabs do not schedule exit-fade timers')
-  window.tui.tabs.setActive('email-sync-folder-tabs', 'sync')
+  window.templ.tabs.setActive(tabs, 'sync')
   assert.equal(tabPanels[1].animations.length, 1, 'Selecting the current tab does not restart the animation')
-  window.tui.tabs.setActive('email-sync-folder-tabs', 'folders')
-  window.tui.tabs.setActive('email-sync-folder-tabs', 'sync')
+  window.templ.tabs.setActive(tabs, 'folders')
+  window.templ.tabs.setActive(tabs, 'sync')
   assert.equal(tabPanels[0].classList.contains('hidden'), true, 'Rapid switching leaves only the latest tab visible')
 
   reduced = true
   swap(section)
   assert.equal(section.animations.length, 1, 'Settings respects reduced motion')
-  window.tui.tabs.setActive('email-sync-folder-tabs', 'folders')
+  window.templ.tabs.setActive(tabs, 'folders')
   assert.equal(tabPanels[0].animations.length, 1, 'Reduced motion switches tabs without animation')
   context.switchAdvancedFilterPanel(filterButtons[0])
   assert.equal(filterPanels[0].animations.length, 0, 'Filters keep their reduced-motion behavior')
   context.animateSectionContent(null)
   context.animateSectionContent({})
 }
-console.log('Section transitions: filters, settings navigation, local settings tabs, rapid switching, reduced motion, and both tab bundles passed.')
+console.log('Section transitions: filters, settings navigation, local settings tabs, rapid switching, and reduced motion passed.')

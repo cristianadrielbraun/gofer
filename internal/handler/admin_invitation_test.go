@@ -21,13 +21,13 @@ func TestAdministratorInvitationLeadsToTheAdministratorSignUp(t *testing.T) {
 	if !strings.Contains(page, `name="role" value="administrator"`) || !strings.Contains(page, "data-admin-invitation-role") {
 		t.Fatalf("the Administrators page's invitation isn't for administrators: %q", page)
 	}
-	created := postSecuritySettings(t, stack, adminUserInvitationPath, url.Values{
+	created := postAdminResult(t, stack, adminUserInvitationPath, url.Values{
 		"name": {"Ines Varga"}, "username": {"ines.varga"}, "role": {"administrator"},
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, page, adminUserInvitationPath)},
 	}, sessionCookie)
 	body := created.Body.String()
 	match := administratorInvitationTokenPattern.FindStringSubmatch(body)
-	if created.Code != http.StatusCreated || match == nil || !strings.Contains(body, "/admin/enroll") ||
+	if created.Code != http.StatusOK || match == nil || !strings.Contains(body, "/admin/enroll") ||
 		!strings.Contains(body, "data-admin-invitation-administrator") || !strings.Contains(body, "Gofer administrator invitation for ines.varga") {
 		t.Fatalf("administrator invitation = %d %q", created.Code, body)
 	}

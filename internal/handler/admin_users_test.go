@@ -419,7 +419,7 @@ func TestAdministratorCanRequireAndClearIndividualUserMFA(t *testing.T) {
 
 	clearPage := adminUserActionDialog(t, stack, sessionCookie, path)
 	if !strings.Contains(clearPage, "Remove requirement") || !strings.Contains(clearPage, `name="required" value="false"`) ||
-		!regexp.MustCompile(`name="passkey" value="true"[^>]*checked`).MatchString(clearPage) {
+		!regexp.MustCompile(`checked name="passkey" value="true"`).MatchString(clearPage) {
 		t.Fatalf("clear individual MFA dialog = %q", clearPage)
 	}
 	clearForm := url.Values{
@@ -640,10 +640,10 @@ func TestAdministratorCanIssueAndRedeemWebmailUserCredentialReset(t *testing.T) 
 	).Scan(&stillRequested); err != nil || stillRequested != 1 {
 		t.Fatalf("credential reset request after rejected issuance = %d, %v", stillRequested, err)
 	}
-	issued := postSecuritySettings(t, stack, path, url.Values{
+	issued := postAdminResult(t, stack, path, url.Values{
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, page.Body.String(), path)},
 	}, sessionCookie)
-	if issued.Code != http.StatusCreated {
+	if issued.Code != http.StatusOK {
 		t.Fatalf("issue credential reset = %d %q", issued.Code, issued.Body.String())
 	}
 	match := administratorCredentialResetTokenPattern.FindStringSubmatch(issued.Body.String())
@@ -765,8 +765,8 @@ func TestAdministratorCanCreateAndRedeemSingleUseUserInvitation(t *testing.T) {
 	}
 
 	invitationForm.Set(auth.CSRFFormFieldName, csrfProofFromForm(t, page.Body.String(), adminUserInvitationPath))
-	created := postSecuritySettings(t, stack, adminUserInvitationPath, invitationForm, sessionCookie)
-	if created.Code != http.StatusCreated {
+	created := postAdminResult(t, stack, adminUserInvitationPath, invitationForm, sessionCookie)
+	if created.Code != http.StatusOK {
 		t.Fatalf("created invitation = %d %q", created.Code, created.Body.String())
 	}
 	if created.Header().Get("Location") != "" || created.Header().Get("Cache-Control") != "no-store" ||
@@ -878,8 +878,8 @@ func TestAdministratorCanRotateAndRevokeInvitationWithoutExposingInternalTargets
 		"name": {"Lifecycle Person"}, "username": {"lifecycle.person"},
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, page.Body.String(), adminUserInvitationPath)},
 	}
-	created := postSecuritySettings(t, stack, adminUserInvitationPath, createForm, sessionCookie)
-	if created.Code != http.StatusCreated {
+	created := postAdminResult(t, stack, adminUserInvitationPath, createForm, sessionCookie)
+	if created.Code != http.StatusOK {
 		t.Fatalf("create lifecycle invitation = %d %q", created.Code, created.Body.String())
 	}
 	originalMatch := administratorInvitationTokenPattern.FindStringSubmatch(created.Body.String())
@@ -912,8 +912,10 @@ func TestAdministratorCanRotateAndRevokeInvitationWithoutExposingInternalTargets
 	rotateForm := url.Values{
 		auth.CSRFFormFieldName: {csrfProofFromForm(t, adminUserActionDialog(t, stack, sessionCookie, rotatePath), rotatePath)},
 	}
-	rotated := postSecuritySettings(t, stack, rotatePath, rotateForm, sessionCookie)
-	if rotated.Code != http.StatusCreated {
+	// The new invitation shows once, on the page the redirect leads to;
+	// reloading that page, or sending the change again, doesn't repeat it.
+	rotated := postAdminResult(t, stack, rotatePath, rotateForm, sessionCookie)
+	if rotated.Code != http.StatusOK {
 		t.Fatalf("rotate invitation = %d %q", rotated.Code, rotated.Body.String())
 	}
 	rotatedHTML := rotated.Body.String()
@@ -922,6 +924,9 @@ func TestAdministratorCanRotateAndRevokeInvitationWithoutExposingInternalTargets
 		!strings.Contains(rotatedHTML, "Invitation rotated") ||
 		!strings.Contains(rotatedHTML, "New invitation ready for lifecycle.person") {
 		t.Fatalf("rotated invitation result = %q", rotatedHTML)
+	}
+	if reloaded := getSecuritySettingsPath(t, stack, adminUsersPath, sessionCookie); strings.Contains(reloaded.Body.String(), "Invitation rotated") {
+		t.Fatalf("reloaded list shows the invitation again: %q", reloaded.Body.String())
 	}
 	replacementToken := replacementMatch[1]
 	var originalRevoked int
@@ -1035,7 +1040,7 @@ func TestAdministratorUserInvitationRequiresRecentStrongVerification(t *testing.
 	}
 	blocked := postSecuritySettings(t, stack, adminUserInvitationPath, form, sessionCookie)
 	if blocked.Code != http.StatusForbidden || !strings.Contains(blocked.Body.String(), "Verify this administrator session") ||
-		!strings.Contains(blocked.Body.String(), `id="admin-security-verification-dialog" data-tui-dialog data-tui-dialog-open="true"`) {
+		!strings.Contains(blocked.Body.String(), `id="admin-security-verification-dialog" role="dialog" tabindex="-1" data-base-ui-focusable data-slot="dialog-content" data-templ-default-open`) {
 		t.Fatalf("stale administrator invitation = %d %q", blocked.Code, blocked.Body.String())
 	}
 	var users, tokens int
@@ -1118,7 +1123,7 @@ func TestAdministratorUserInvitationReturnsSafeFieldErrorsWithoutMutation(t *tes
 	for _, want := range []string{
 		"Correct the highlighted invitation details.",
 		"That username is already used by another Gofer user.",
-		`value="&lt;Conflicting Person&gt;"`, `data-tui-dialog-open="true"`, `aria-invalid="true"`,
+		`value="&lt;Conflicting Person&gt;"`, `data-templ-default-open`, `aria-invalid="true"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("colliding invitation response missing %q: %q", want, html)

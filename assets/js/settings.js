@@ -304,7 +304,7 @@ function setProfileConflictChoices(button, value) {
 // profile export dialog closes once its download begins.
 document.addEventListener("gofer-close-dialog", function (event) {
   var id = event.detail && event.detail.value
-  if (id && window.tui && window.tui.dialog) window.tui.dialog.close(id)
+  if (id && window.templ && window.templ.dialog) window.templ.dialog.close(id)
 })
 
 document.addEventListener("submit", function (event) {
@@ -312,7 +312,7 @@ document.addEventListener("submit", function (event) {
   if (!form) return
   var id = form.getAttribute("data-close-dialog-on-submit")
   setTimeout(function () {
-    if (window.tui && window.tui.dialog) window.tui.dialog.close(id)
+    if (window.templ && window.templ.dialog) window.templ.dialog.close(id)
   }, 100)
 })
 
@@ -1014,13 +1014,13 @@ function setupAccountOrder() {
 // Opens the rule dialog once it has been loaded. Changes made in it swap only
 // its inside; saving or running a rule shows the list again and closes it.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#mail-rule-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("mail-rule-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#mail-rule-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("mail-rule-dialog") }, 20)
   }
 })
 
 document.body.addEventListener("mail-rule-dialog-done", function () {
-  if (window.tui && window.tui.dialog && document.getElementById("mail-rule-dialog")) window.tui.dialog.close("mail-rule-dialog")
+  if (window.templ && window.templ.dialog && document.getElementById("mail-rule-dialog")) window.templ.dialog.close("mail-rule-dialog")
 })
 
 // Conditions, groups and actions added to a rule's form grow and fade in;
@@ -1282,7 +1282,8 @@ function mailRulePassesFilters(row, state) {
 // count follow, and the Filters menu stays open. The list keeps them in its
 // data-filter-* attributes, which requests send (htmx:configRequest above),
 // so a list the server draws again for anything else keeps them. Each
-// filter's field in the menu is a selectbox whose hidden input holds it.
+// filter's field in the menu has a hidden input that holds it, its values
+// joined by commas.
 var mailRulesFilterFields = {
   folder: { attribute: "data-filter-folder" },
   tags: { attribute: "data-filter-tags", input: "data-mail-rules-filter-tags", list: true },
@@ -1313,8 +1314,13 @@ function setMailRulesFilters(changes) {
       if (!input) return
       var next = field.list ? value.join(",") : value || (name === "status" ? "any" : "")
       if (input.value === next) return
+      // A list's chips show the values; the status select shows what its
+      // input holds once told.
+      if (field.list && window.templ && window.templ.combobox) {
+        window.templ.combobox.showValue(input, value)
+        return
+      }
       input.value = next
-      // The selectbox shows what its input holds once told.
       input.dispatchEvent(new Event("input", { bubbles: true }))
     })
   } finally {
@@ -1325,7 +1331,7 @@ function setMailRulesFilters(changes) {
 }
 
 // A pick in the Filters menu applies at once.
-document.addEventListener("input", function (e) {
+document.addEventListener("change", function (e) {
   var input = e.target
   if (settingMailRulesFilters || !input || !input.closest || !input.closest("[data-mail-rules-filter-form]")) return
   var changes = {}
@@ -1383,11 +1389,11 @@ function syncMailRulesFilterUI(panel) {
 // does, in the field's order; a value it doesn't list stays as it is.
 function mailRulesFilterNames(filters, attribute, values) {
   var input = filters.querySelector("[" + attribute + "]")
-  var container = input && input.closest(".select-container")
+  var field = input && input.parentElement
   var names = []
   var named = []
-  Array.prototype.forEach.call(container ? container.querySelectorAll("[data-tui-selectbox-value]") : [], function (item) {
-    var value = item.getAttribute("data-tui-selectbox-value")
+  Array.prototype.forEach.call(field ? field.querySelectorAll('[data-slot="combobox-item"], [data-slot="select-item"]') : [], function (item) {
+    var value = item.getAttribute("data-templ-value") || ""
     if (values.indexOf(value) < 0 || named.indexOf(value) >= 0) return
     var text = item.querySelector(".select-item-text") || item
     names.push(text.textContent.trim())
@@ -1651,7 +1657,7 @@ document.body.addEventListener("htmx:beforeSwap", function (e) {
   if (target.id === "mail-rule-dialog-panel") {
     var op = elt && elt.getAttribute && elt.getAttribute("data-mail-rule-row-op")
     var runView = target.querySelector("[data-mail-rule-run]")
-    var content = target.closest("[data-tui-dialog-content]")
+    var content = target.closest('[data-slot="dialog-content"]')
     mailRuleSwap = {
       panel: true,
       bounds: content ? content.getBoundingClientRect() : null,
@@ -1716,7 +1722,7 @@ document.body.addEventListener("htmx:afterSwap", function () {
   }
   // A removal has already shrunk away. Anything else that changes the
   // dialog's height eases the dialog to it; what is in it is left alone.
-  var content = panel.closest("[data-tui-dialog-content]")
+  var content = panel.closest('[data-slot="dialog-content"]')
   if (!swap.removed && content && swap.bounds) {
     // A resize still running reports its own height; stop it first, so the
     // new one measures the real height and carries on from where the
@@ -1750,8 +1756,8 @@ var mailRuleRunLatest = {}
 // was just drawn counts too, though it opens a moment later.
 function mailRuleRunView(job, drawn) {
   var view = document.querySelector('#mail-rule-dialog-panel [data-mail-rule-run="' + cssEscapeSettings(job) + '"]')
-  var dialog = view && view.closest("dialog")
-  return view && dialog && (dialog.open || drawn) ? view : null
+  var dialog = view && view.closest('[data-slot="dialog-content"]')
+  return view && dialog && (window.templ.dialog.isOpen(dialog) || drawn) ? view : null
 }
 
 function showMailRuleRun(run, drawn) {
@@ -1770,7 +1776,7 @@ function showMailRuleRun(run, drawn) {
     var max = run.state === "running" ? run.matches : run.total
     bar.setAttribute("aria-valuemax", String(Math.max(max, 1)))
     bar.setAttribute("aria-valuenow", String(value))
-    var indicator = bar.querySelector("[data-tui-progress-indicator]")
+    var indicator = bar.querySelector('[data-slot="progress-indicator"]')
     if (indicator) indicator.style.width = (max > 0 ? Math.min(100, value * 100 / max) : 0) + "%"
   }
   view.querySelectorAll("[data-mail-rule-run-field]").forEach(function (field) {
@@ -1799,8 +1805,8 @@ document.body.addEventListener("htmx:afterSettle", function () {
 
 // The rules' activity opens once loaded. Clearing it asks first.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#mail-rule-activity-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("mail-rule-activity-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#mail-rule-activity-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("mail-rule-activity-dialog") }, 20)
   }
 })
 
@@ -1839,35 +1845,42 @@ document.addEventListener("click", function (e) {
   })
 })
 
+// mailRuleAccountsChoice is what a rule's accounts field keeps of values,
+// its choices in the order they were made: All accounts alone when it was
+// the last one made or none is left, else the accounts without it.
+function mailRuleAccountsChoice(values) {
+  if (!values.length || values[values.length - 1] === "all") return ["all"]
+  return values.filter(function (v) { return v !== "all" })
+}
+
 // A rule's form is shown again when a choice that others depend on changes,
 // such as the account its folders come from.
 function setupMailRuleForm() {
   if (setupMailRuleForm.ready) return
   setupMailRuleForm.ready = true
   // "All accounts" stands alone: choosing it clears the accounts chosen,
-  // choosing an account clears it, and choosing none goes back to it.
+  // choosing an account clears it, and choosing none goes back to it. The
+  // input holds the choices in the order they were made.
   document.addEventListener("change", function (e) {
     var input = e.target
     if (!input.matches || !input.matches("[data-mail-rule-accounts]")) return
-    var values = input.value.split(",").filter(Boolean)
-    var before = (input._mailRuleAccounts != null ? input._mailRuleAccounts : input.getAttribute("value") || "").split(",")
-    var next = values
-    if (!values.length || (values.indexOf("all") >= 0 && before.indexOf("all") < 0)) next = ["all"]
-    else if (values.indexOf("all") >= 0 && values.length > 1) next = values.filter(function (v) { return v !== "all" })
-    input._mailRuleAccounts = next.join(",")
-    if (input.value !== input._mailRuleAccounts) input.value = input._mailRuleAccounts
     input._mailRuleAccountsChanged = true
+    var values = input.value.split(",").filter(Boolean)
+    var next = mailRuleAccountsChoice(values)
+    if (next.join(",") !== values.join(",") && window.templ && window.templ.combobox) window.templ.combobox.showValue(input, next)
   })
   // The accounts a rule is for decide the folders its conditions can test,
   // so the form is drawn again once the accounts list closes after a
   // change. Drawing it at each pick would close the list while choosing.
-  document.addEventListener("toggle", function (e) {
-    if (e.newState !== "closed" || !e.target.matches || !e.target.matches("[data-tui-selectbox-content]") || !window.htmx) return
-    var input = document.querySelector("[data-mail-rule-form-body] [data-mail-rule-accounts]")
+  document.addEventListener("combobox-open-change", function (e) {
+    if (e.detail.open || !window.htmx) return
+    var body = e.target.closest && e.target.closest("[data-mail-rule-form-body]")
+    var input = body && body.querySelector("[data-mail-rule-accounts]")
     if (!input || !input._mailRuleAccountsChanged) return
     input._mailRuleAccountsChanged = false
-    window.htmx.trigger(input.closest("[data-mail-rule-form-body]"), "mail-rule-rerender")
-  }, true)
+    // Once the list has closed.
+    setTimeout(function () { window.htmx.trigger(body, "mail-rule-rerender") })
+  })
   document.addEventListener("change", function (e) {
     var input = e.target
     if (!input.matches || !input.matches("[data-mail-rule-rerender]") || !window.htmx) return
@@ -2449,11 +2462,15 @@ function setupAccountSignaturesManager(manager) {
     var settingsForms = manager.querySelectorAll("[data-account-signature-settings]")
     if (!accountSelect) return
     var selected = accountSelect.value || (settingsForms[0] && settingsForms[0].getAttribute("data-account-id")) || ""
+    // The items are found through the list's id: on phones the list is in
+    // the phone sheet while it is open.
     var accountSelectRoot = accountSelect.closest ? accountSelect.closest(".select-container") : null
-    var accountItems = accountSelectRoot ? accountSelectRoot.querySelectorAll("[data-tui-selectbox-value]") : []
+    var accountTrigger = accountSelectRoot && accountSelectRoot.querySelector('[data-slot="select-trigger"]')
+    var accountList = accountTrigger && document.getElementById(accountTrigger.getAttribute("data-templ-controls"))
+    var accountItems = accountList ? accountList.querySelectorAll('[data-slot="select-item"]') : []
     var selectedItem = null
     for (var itemIndex = 0; itemIndex < accountItems.length; itemIndex++) {
-      if (accountItems[itemIndex].getAttribute("data-tui-selectbox-value") === selected) {
+      if (accountItems[itemIndex].getAttribute("data-templ-value") === selected) {
         selectedItem = accountItems[itemIndex]
         break
       }
@@ -2573,8 +2590,8 @@ function setupAccountSignaturesManager(manager) {
 
   syncAccountSignaturePanels()
 
-  if (manager.closest("#account-signatures-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("account-signatures-dialog") }, 20)
+  if (manager.closest("#account-signatures-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("account-signatures-dialog") }, 20)
   }
 }
 
@@ -2879,10 +2896,10 @@ document.body.addEventListener("htmx:afterSettle", function (e) {
   var signaturesTarget = e.target.matches && e.target.matches("[data-account-signatures-manager]")
   if (signaturesTarget || e.target.querySelector("[data-account-signatures-manager]")) {
     setupAccountSignaturesDialog(signaturesTarget ? e.target.parentNode || e.target : e.target)
-    if (window.__goferReopenSignaturesDialog && window.tui && window.tui.dialog) {
+    if (window.__goferReopenSignaturesDialog && window.templ && window.templ.dialog) {
       var dialogID = window.__goferReopenSignaturesDialog
       window.__goferReopenSignaturesDialog = ""
-      setTimeout(function () { window.tui.dialog.open(dialogID) }, 20)
+      setTimeout(function () { window.templ.dialog.open(dialogID) }, 20)
     }
   }
   var settingsContentTarget = e.target.id === "settings-content"
@@ -2897,9 +2914,9 @@ document.body.addEventListener("htmx:afterSettle", function (e) {
 })
 
 document.addEventListener("click", function (e) {
-  var trigger = e.target.closest('[data-tui-tabs-trigger]')
+  var trigger = e.target.closest('[data-slot="tabs-trigger"]')
   if (!trigger) return
-  var value = trigger.getAttribute('data-tui-tabs-value')
+  var value = trigger.getAttribute('data-templ-value')
   if (value === 'appearance') {
     requestAnimationFrame(function () {
       if (typeof refreshModePickers === 'function') refreshModePickers(false)
@@ -2909,16 +2926,16 @@ document.addEventListener("click", function (e) {
 
 // Opens the edit account dialog at its first step once it has been loaded.
 function setupEditAccountDialog() {
-  var dlg = document.querySelector("#edit-account-dialog dialog[data-tui-dialog-content]")
+  var dlg = document.getElementById("edit-account-dialog")
   if (!dlg) return
 
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.open("edit-account-dialog")
+  if (window.templ && window.templ.dialog) {
+    window.templ.dialog.open("edit-account-dialog")
   }
 
   requestAnimationFrame(function () {
     var track = document.getElementById("edit-wizard-track")
-    if (!track || !dlg.open) return
+    if (!track || !window.templ.dialog.isOpen(dlg)) return
 
     track.style.transform = "translateX(0)"
     if (typeof _editWizStep !== "undefined") _editWizStep = 0
@@ -2938,16 +2955,24 @@ document.addEventListener("htmx:afterSettle", function (e) {
 // Opens an account's identities dialog once it has been loaded. Changes made
 // in it swap only its panel, so it stays open.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#account-identities-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("account-identities-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#account-identities-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("account-identities-dialog") }, 20)
+  }
+})
+
+// Opens an account's shared mailboxes dialog once it has been loaded. Its
+// list swaps itself after each change, so the dialog stays open.
+document.addEventListener("htmx:afterSettle", function (e) {
+  if (e.target && e.target.querySelector && e.target.querySelector("#shared-mailboxes-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("shared-mailboxes-dialog") }, 20)
   }
 })
 
 // Opens an account's folders dialog once it has been loaded. Its list loads
 // again after each change made from it, or from the sidebar while it's open.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#folders-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("folders-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#folders-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("folders-dialog") }, 20)
   }
 })
 
@@ -2961,8 +2986,8 @@ document.addEventListener("gofer:folders-changed", function (e) {
 // Opens an account's proxy dialog once it has been loaded. Saving swaps only
 // its panel, so it stays open.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#account-proxy-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("account-proxy-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#account-proxy-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("account-proxy-dialog") }, 20)
   }
 })
 
@@ -3043,7 +3068,7 @@ document.addEventListener("htmx:afterSettle", function (e) {
       var panel = apply.closest("#account-proxy-panel")
       var input = panel ? panel.querySelector('input[name="proxy"]') : null
       if (activeRow && input) reloadProxyRow(activeRow, input.value)
-      if (window.tui && window.tui.dialog) window.tui.dialog.close("account-proxy-dialog")
+      if (window.templ && window.templ.dialog) window.templ.dialog.close("account-proxy-dialog")
     }
   })
 
@@ -3062,10 +3087,30 @@ document.addEventListener("htmx:afterSettle", function (e) {
 // Opens an IMAP account's folder roles dialog once it has been loaded. Saving
 // swaps only its panel, so it stays open.
 document.addEventListener("htmx:afterSettle", function (e) {
-  if (e.target && e.target.querySelector && e.target.querySelector("#folder-roles-dialog") && window.tui && window.tui.dialog) {
-    setTimeout(function () { window.tui.dialog.open("folder-roles-dialog") }, 20)
+  if (e.target && e.target.querySelector && e.target.querySelector("#folder-roles-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () {
+      window.templ.dialog.open("folder-roles-dialog")
+      focusFolderRolesMailbox(e.target)
+    }, 20)
   }
 })
+
+// focusFolderRolesMailbox brings the shared mailbox the folder roles dialog
+// was opened for into view, as from its row in the shared mailboxes dialog,
+// and moves focus to its first role.
+function focusFolderRolesMailbox(root) {
+  var panel = root.querySelector("[data-folder-roles-focus]")
+  if (!panel) return
+  var mailbox = panel.getAttribute("data-folder-roles-focus")
+  var section = null
+  panel.querySelectorAll("[data-folder-roles-mailbox]").forEach(function (candidate) {
+    if (!section && candidate.getAttribute("data-folder-roles-mailbox") === mailbox) section = candidate
+  })
+  if (!section) return
+  section.scrollIntoView({ block: "start" })
+  var first = section.querySelector("button, [tabindex]")
+  if (first) first.focus({ preventScroll: true })
+}
 
 // The Mail operations list reloads when the person's background mail work
 // changes: app.js passes on the server's mail-operations-changed event as
@@ -3149,12 +3194,11 @@ goferOnContent("#mail-operations-content", function (content) {
 // The collapsible has toggled by the time this runs.
 function loadOpenedMailOperationGroup(event) {
   if (event.type === "keydown" && event.key !== "Enter" && event.key !== " ") return
-  var trigger = event.target && event.target.closest ? event.target.closest('[data-tui-collapsible="trigger"]') : null
-  var button = trigger ? trigger.querySelector("[data-mail-operation-group-load]") : null
+  var button = event.target && event.target.closest ? event.target.closest('[data-slot="collapsible-trigger"][data-mail-operation-group-load]') : null
   if (!button) return
   setTimeout(function () {
-    var root = trigger.closest("[data-mail-operation-group]")
-    if (!root || root.getAttribute("data-tui-collapsible-state") !== "open") return
+    var root = button.closest("[data-mail-operation-group]")
+    if (!root || !root.hasAttribute("data-open")) return
     if (button.getAttribute("data-mail-operation-group-load") === "done") return
     button.setAttribute("data-mail-operation-group-load", "done")
     if (window.htmx) htmx.trigger(button, "mail-operation-group-open")
@@ -3165,7 +3209,7 @@ document.addEventListener("keydown", loadOpenedMailOperationGroup)
 
 function openMailOperationIDs(list, attribute) {
   var ids = []
-  list.querySelectorAll("[" + attribute + '][data-tui-collapsible-state="open"]').forEach(function (root) {
+  list.querySelectorAll("[" + attribute + "][data-open]").forEach(function (root) {
     ids.push(root.getAttribute(attribute))
   })
   return ids
@@ -3174,24 +3218,25 @@ function openMailOperationIDs(list, attribute) {
 function reopenMailOperations(list, attribute, ids) {
   list.querySelectorAll("[" + attribute + "]").forEach(function (root) {
     if (ids.indexOf(root.getAttribute(attribute)) < 0) return
-    root.setAttribute("data-tui-collapsible-state", "open")
-    var trigger = root.querySelector('[data-tui-collapsible="trigger"]')
-    if (trigger) trigger.setAttribute("aria-expanded", "true")
-    var content = root.querySelector('[data-tui-collapsible="content"]')
-    if (content) content.classList.add("tui-collapsible-open")
+    if (window.goferOpenCollapsibleAtOnce) window.goferOpenCollapsibleAtOnce(root)
   })
 }
 
 // /settings/accounts?folder_roles=<account> opens that account's folder roles,
-// as a delete refused for want of a Trash folder offers.
+// as a delete refused for want of a Trash folder offers; with
+// folder_roles_mailbox, at that shared mailbox's roles.
 goferOnContent("#edit-account-container", function () {
   var params = new URLSearchParams(window.location.search)
   var accountID = params.get("folder_roles")
   if (!accountID || !window.htmx) return
+  var mailbox = params.get("folder_roles_mailbox") || ""
   params.delete("folder_roles")
+  params.delete("folder_roles_mailbox")
   var query = params.toString()
   history.replaceState(history.state, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash)
-  htmx.ajax("GET", "/api/accounts/" + encodeURIComponent(accountID) + "/folder-roles/manage", { target: "#edit-account-container", swap: "innerHTML" })
+  var url = "/api/accounts/" + encodeURIComponent(accountID) + "/folder-roles/manage"
+  if (mailbox) url += "?mailbox=" + encodeURIComponent(mailbox)
+  htmx.ajax("GET", url, { target: "#edit-account-container", swap: "innerHTML" })
 })
 
 // /settings/accounts?edit=<account> opens that account's settings, as the
@@ -3212,7 +3257,7 @@ document.body.addEventListener("htmx:beforeSwap", function (e) {
   var target = e.detail && e.detail.target
   var xhr = e.detail && e.detail.xhr
   if (!xhr || !target || target.id !== "account-identities-panel" || !e.detail.shouldSwap) return
-  var content = target.closest("[data-tui-dialog-content]")
+  var content = target.closest('[data-slot="dialog-content"]')
   if (content) xhr.goferIdentitiesBounds = content.getBoundingClientRect()
 })
 
@@ -3221,9 +3266,9 @@ document.body.addEventListener("htmx:afterSwap", function (e) {
   if (!xhr || !xhr.goferIdentitiesBounds || typeof flipDialogResize !== "function") return
   var from = xhr.goferIdentitiesBounds
   xhr.goferIdentitiesBounds = null
-  var content = document.querySelector("#account-identities-dialog [data-tui-dialog-content]")
+  var content = document.getElementById("account-identities-dialog")
   if (!content) return
-  // Measure the new size without templUI's transition-all in flight.
+  // Measure the new size without the dialog's own transition in flight.
   var transition = content.style.transitionProperty
   content.style.transitionProperty = "none"
   var to = content.getBoundingClientRect()

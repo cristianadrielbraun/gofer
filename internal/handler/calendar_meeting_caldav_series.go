@@ -434,6 +434,9 @@ func (h *Handler) updateCalDAVMeetingOccurrence(ctx context.Context, source stor
 		}
 		request = override
 	}
+	if err := calendarCheckEmailed(ctx, email, invited, removed); err != nil {
+		return fail(err)
+	}
 	if agent == "CLIENT" {
 		notification := existing.ETag + "\x00" + key
 		if draft != nil {

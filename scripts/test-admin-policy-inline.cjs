@@ -58,6 +58,17 @@ assert.deepEqual(visited, ['/admin/policies/default/settings/mail.own_proxies?va
 listeners[0]({ target: control('switch', row({ current: 'false', confirm: 'false', path: '/x' }).form, { checked: true }) })
 assert.equal(visited.length, 1, 'Allowing them again needs no dialog')
 
+// Text is sent when its field is left with something else in it, without
+// the spaces around it; leaving it as it was sends nothing.
+const nameRow = row({ current: 'Example Co. mail' })
+listeners[0]({ target: control('text', nameRow.form, { value: ' Example Co. mail ' }) })
+assert.equal(nameRow.form.sent, 0, 'Leaving the name as it was sends nothing')
+listeners[0]({ target: control('text', nameRow.form, { value: 'Example mail' }) })
+assert.equal(nameRow.form.sent, 1, 'A new name is sent')
+const emptied = row({ current: 'Lunch on Friday?' })
+listeners[0]({ target: control('text', emptied.form, { value: '' }) })
+assert.equal(emptied.form.sent, 1, 'Emptying the text sends it, taking the setting back to none')
+
 // Other changes inside the form are left alone.
 const other = row({ current: 'true' })
 listeners[0]({ target: control('other', other.form, {}) })

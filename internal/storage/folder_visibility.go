@@ -18,7 +18,8 @@ import (
 
 // SetFolderVisibility hides one of the owner's folders from the sidebar, or
 // shows it again, on any account type. Only folders without a role can be
-// hidden, so Inbox, Sent and the other special folders always show. A
+// hidden, so Inbox, Sent and the other special folders always show, those
+// of a shared mailbox too. A
 // folder that isn't the owner's, isn't one of them, or is gone from the
 // server is ErrFolderNotManaged.
 func (db *DB) SetFolderVisibility(ctx context.Context, owner, folderID string, visible bool) error {
@@ -33,7 +34,8 @@ func (db *DB) SetFolderVisibility(ctx context.Context, owner, folderID string, v
 			  AND COALESCE(a.is_deleting, 0) = 0
 			  AND COALESCE(f.discovery_state, 'active') = 'active'
 			  AND COALESCE(f.selectable, 1) = 1
-			  AND f.role = 'custom'`, folderID, owner).Scan(&found)
+			  AND f.role = 'custom'
+			  AND f.shared_role IN ('', 'custom')`, folderID, owner).Scan(&found)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrFolderNotManaged
 		}

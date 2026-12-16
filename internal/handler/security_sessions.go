@@ -54,7 +54,7 @@ func (h *Handler) handleSecuritySessionRevokeOthers(w http.ResponseWriter, r *ht
 		return
 	}
 	redirect := "/settings/security?other_sessions_revoked=1"
-	if result.RevokedSessions == 0 {
+	if result.RevokedSessions == 0 && result.RevokedAIAccess == 0 {
 		redirect = "/settings/security?other_sessions_unchanged=1"
 	}
 	http.Redirect(w, r, redirect, http.StatusSeeOther)

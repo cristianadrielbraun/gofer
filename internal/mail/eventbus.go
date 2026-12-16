@@ -24,6 +24,7 @@ const (
 	EventAvatarBackfill        EventType = "avatar-backfill"
 	EventContactActivity       EventType = "contact-activity"
 	EventContactBackfill       EventType = "contact-backfill"
+	EventAdminJob              EventType = "admin-job"
 	EventCalendarSync          EventType = "calendar-sync"
 	EventCalendarChanged       EventType = "calendar-changed"
 	EventCalendarReminder      EventType = "calendar-reminder"

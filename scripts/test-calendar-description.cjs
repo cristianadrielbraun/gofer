@@ -39,11 +39,13 @@ const editor = {
   querySelector(selector) { return selector === '[data-calendar-rich-editor]' ? textarea : selector.endsWith('-content]') ? content : selector.endsWith('-toggle]') ? button : selector.endsWith('-expand]') ? icons.expand : icons.collapse },
 }
 const elements = {'[data-calendar-description-editor]': editor, '[data-calendar-description-slot]': slot, '[data-calendar-create-viewport]': viewport, '[data-calendar-create-body]': body}
-const form = {isConnected: true, querySelector(selector) { return elements[selector] }, closest() { return {open: true} }}
+// The form sits in the event's open v2 dialog.
+const dialog = {isConnected: true, matches(selector) { return selector === '[data-slot="dialog-content"]' }}
+const form = {isConnected: true, querySelector(selector) { return elements[selector] }, closest() { return dialog }}
 let reduced = false, saves = 0
-const runtime = vm.createContext({_saveComposeSelection() {}, _restoreComposeSelection() {}, window: {matchMedia() { return {matches: reduced} }}, getComputedStyle() { return {opacity: body.style.opacity || '1', paddingLeft: '24', paddingRight: '24', paddingTop: '4', paddingBottom: '20'} }, submitCalendarCreate() { saves++ }})
+const runtime = vm.createContext({_saveComposeSelection() {}, _restoreComposeSelection() {}, window: {matchMedia() { return {matches: reduced} }, templ: {dialog: {isOpen(target) { return target === dialog }}}}, getComputedStyle() { return {opacity: body.style.opacity || '1', paddingLeft: '24', paddingRight: '24', paddingTop: '4', paddingBottom: '20'} }, submitCalendarCreate() { saves++ }})
 loadI18n(runtime)
-vm.runInContext(['toggleCalendarDescription', 'setCalendarDescriptionExpanded', 'prepareCalendarDescriptionSubmit'].map(fn).join('\n'), runtime)
+vm.runInContext(['dialogOf', 'dialogShown', 'toggleCalendarDescription', 'setCalendarDescriptionExpanded', 'prepareCalendarDescriptionSubmit'].map(fn).join('\n'), runtime)
 
 async function completeMotion(done) {
   animations.at(-2).finish(); animations.at(-1).finish()
@@ -76,8 +78,10 @@ async function run() {
   assert.equal(form._calendarDescriptionExpanded, true)
   assert.equal(editor.style.width, 'calc(100% - 48px)', 'expanded width follows viewport resizing')
   done = runtime.toggleCalendarDescription(form)
+  const focused = textarea.focusCount
   await completeMotion(done)
   assert.equal(editor.parent, slot)
+  assert(textarea.focusCount > focused, 'typing goes on in the open dialog after the editor moves back')
   assert.equal(textarea.value, 'Original notes — typed while growing')
   assert.equal(body.inert, false)
   assert.equal(body.style.opacity, '')

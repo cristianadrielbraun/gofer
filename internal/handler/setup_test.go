@@ -34,7 +34,7 @@ func setupEntryStack(t *testing.T) (*auth.Manager, *storage.DB, http.Handler, st
 	if err != nil || provision == nil || provision.Token == "" {
 		t.Fatalf("EnsureSetupToken() = %#v, %v", provision, err)
 	}
-	handler := &Handler{db: db, auth: manager}
+	handler := &Handler{db: db, auth: manager, jobs: newAdminJobs(nil)}
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
 	return manager, db, manager.Middleware(mux), provision.Token

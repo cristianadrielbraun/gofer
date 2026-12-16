@@ -11,7 +11,14 @@ function helper(name) {
 }
 const inputs = ['source_id', 'request_id', 'summary', 'start_date', 'end_date', 'start_time', 'end_time', 'timezone', 'all_day', 'version', 'description', 'location'].map(name => ({name, value: name, disabled: false, required: false, checked: false}))
 const sourceInput = inputs[0]
-const sourceChoice = {dataset: {tuiSelectboxValue: sourceInput.value, tuiSelectboxDisabled: 'false', calendarSourceWritable: 'true', calendarSourceAuthorized: 'true'}}
+// A calendar in the source select as v2 draws it: its value, and
+// data-disabled when it can't be chosen.
+const sourceChoice = {
+  attrs: {'data-templ-value': sourceInput.value},
+  dataset: {calendarSourceWritable: 'true', calendarSourceAuthorized: 'true'},
+  getAttribute(name) { return name in this.attrs ? this.attrs[name] : null },
+  hasAttribute(name) { return name in this.attrs },
+}
 const sourceTrigger = {disabled: false}
 const choices = [sourceChoice]
 const sourceSelect = {querySelectorAll() { return choices }, querySelector() { return sourceTrigger }}
@@ -20,12 +27,10 @@ const error = node(), access = node(), submit = node(), spinner = node(), label 
 const times = inputs.filter(input => ['start_time', 'end_time'].includes(input.name)).map(input => ({hidden: false, querySelector() { return input }}))
 const pickerTriggers = [{disabled: false}, {disabled: false}, {disabled: false}, {disabled: false}, {disabled: false}]
 const endDate = inputs.find(input => input.name === 'end_date')
-const monthChanges = []
-const monthInput = {value: '', dispatchEvent(event) { monthChanges.push(event.type) }}
-const yearInput = {value: ''}
-const endCalendar = {dataset: {}, setAttribute(name, value) { this[name] = value }, querySelector(selector) { return selector.includes('month-select') ? monthInput : yearInput }}
-endDate.closest = () => ({querySelector() { return endCalendar }})
-times.forEach((node, i) => { node.querySelector = selector => selector === 'input' ? inputs.find(input => input.name === ['start_time', 'end_time'][i]) : pickerTriggers[i + 2] })
+// The end date's field: its calendar and button follow an input event on it.
+const endDateInputs = []
+endDate.dispatchEvent = event => { endDateInputs.push({type: event.type, value: endDate.value}) }
+times.forEach((node, i) => { node.querySelector = selector => selector === '[data-time-field-input]' ? inputs.find(input => input.name === ['start_time', 'end_time'][i]) : pickerTriggers[i + 2] })
 const form = {
   closest(){return null}, dataset: {}, action: '/api/calendar/events',
   isConnected: true, reportValidity() { return true }, setAttribute(name, value) { this[name] = value },
@@ -38,7 +43,7 @@ const form = {
   }, querySelectorAll(selector) {
     if (selector === 'input, select, textarea') return inputs
     if (selector === '[data-calendar-create-time]') return times
-    if (selector === '[data-tui-popover-content]') return []
+    if (selector.includes('popover-content')) return []
     return pickerTriggers
   },
 }
@@ -49,30 +54,17 @@ const formListeners = {}
 const context = vm.createContext({initializeCalendarDialogResize(){},
   document: {getElementById() { return calendar }, querySelector() { return form }, addEventListener(type, listener) { formListeners[type] = listener }}, URLSearchParams, Event: class {constructor(type) { this.type = type }},
   FormData: class {constructor() { this.entries = inputs.filter(input => !input.disabled && (input.name !== 'all_day' || input.checked) && (input.name !== 'version' || form.dataset.calendarEventId)).map(input => [input.name, input.value]) } [Symbol.iterator]() { return this.entries[Symbol.iterator]() }},
-  window: {crypto: {randomUUID() { return 'fresh-request' }}, tui: {dialog: {close(id) { closed.push(id) }}}},
+  window: {crypto: {randomUUID() { return 'fresh-request' }}, templ: {dialog: {close(id) { closed.push(id) }}}},
   fetch(url, options) { return new Promise((resolve, reject) => requests.push({url, options, resolve, reject})) },
   showGoferToast(data) { toasts.push(data) }, scheduleCalendarCacheRefresh() { refreshes++ },
 })
 loadI18n(context)
+vm.runInContext(['popoverPositioner', 'popoverShown', 'closePopoverAround', 'dialogOf'].map(helper).join('\n'), context)
 vm.runInContext('var _calendarSelectedDay = {period: "week:2026-09-28", date: "2026-10-03"}, _calendarCreateRange = null;\n' +
   ['configureCalendarCreateDialog', 'adjustCalendarCreateAllDayRange', 'updateCalendarRecurrenceForm', 'updateCalendarTeamsForm', 'calendarTeamsReplacing', 'updateCalendarCreateForm', 'initializeCalendarCreateForm', 'validateCalendarCreatePickers', 'setCalendarCreateError', 'syncCalendarDescription', 'submitCalendarCreate'].map(helper).join('\n'), context)
 vm.runInContext(source.slice(source.indexOf('document.addEventListener("submit",', source.indexOf('function submitCalendarCreate(')), source.indexOf('function updateCalendarResponseForm(')), context)
-for (const picker of ['datepicker', 'timepicker']) {
-  const module = fs.readFileSync(path.join(__dirname, '../assets/js/' + picker + '.js'), 'utf8')
-  const start = module.indexOf('  function closePopover('), end = module.indexOf('\n  }', start)
-  assert(start >= 0 && end > start)
-  const calls = []
-  const content = {matches() { return true }, hidePopover() { throw new Error('Bypassing popup state prevents reopening with one click') }}
-  const root = {querySelector() { return content }}
-  const runtime = vm.createContext({findRoot() { return root }, window: {tui: {popover: {closeElement(node) { calls.push(node) }}}}})
-  loadI18n(runtime)
-  vm.runInContext(module.slice(start, end + 4), runtime)
-  runtime.closePopover(root)
-  assert.deepEqual(calls, [content], picker + ' must close through the templUI popup controller')
-}
-
 function testDialogLifecycle() {
-  const handlers = {}, calls = [], notices = [], animations = [], reveals = [], timers = []
+  const handlers = {}, calls = [], notices = [], animations = [], reveals = [], timers = [], microtasks = []
   let reducedMotion = false, sameSize = false
   const input = {isConnected: true, focusCount: 0, focus() { this.focusCount++ }}
   const panel = {
@@ -80,12 +72,13 @@ function testDialogLifecycle() {
     animate(frames, timing) { const animation = {frames, timing}; reveals.push(animation); return animation },
   }
   const calendar = {dataset: {calendarPeriod: 'week:2026-09-28'}, loading: false, hasAttribute() { return this.loading }}
+  // The event's v2 dialog: one element, with the dialog's id.
   const details = {
-    open: true, isConnected: true, closing: false, attributes: {}, style: {transitionProperty: '', willChange: ''},
-    hasAttribute(name) { return name === 'data-tui-dialog-closing' ? this.closing : name in this.attributes },
+    id: 'calendar-event-details-dialog', open: true, isConnected: true, closing: false, attributes: {}, style: {transitionProperty: '', willChange: ''},
+    matches(selector) { return selector === '[data-slot="dialog-content"]' },
+    hasAttribute(name) { return name in this.attributes },
     setAttribute(name, value) { this.attributes[name] = value }, removeAttribute(name) { delete this.attributes[name] },
-    closest() { return detailsRoot }, close() { calls.push('native close'); this.open = false },
-    querySelector(selector) { return selector === '[data-tui-dialog-panel]' ? panel : selector === '#calendar-create-summary' ? input : null },
+    querySelector(selector) { return selector.includes('[data-slot="dialog-panel"]') ? panel : selector === '#calendar-create-summary' ? input : null },
     getBoundingClientRect() {
       if (this.className !== editor.className || sameSize) return {width: 576, height: 320}
       assert.equal(this.style.transitionProperty, 'none', 'Measure the final layout without a CSS width or entrance-scale transition')
@@ -94,23 +87,28 @@ function testDialogLifecycle() {
     },
     animate(frames, timing) { const animation = {frames, timing}; animations.push(animation); return animation },
   }
-  const detailsRoot = {id: 'calendar-event-details-dialog', querySelector() { return details }}
   const editor = {className: 'editor-dialog-classes', getAttribute(name) { return name === 'aria-labelledby' ? 'calendar-create-title' : null }, querySelector() { return {} }}
   const runtime = vm.createContext({
     document: {
       body: {addEventListener(type, handler) { (handlers[type] ||= []).push(handler) }},
-      getElementById(id) { return id === 'calendar-main' ? calendar : id === 'calendar-create-summary' ? input : id === detailsRoot.id ? detailsRoot : null },
+      getElementById(id) { return id === 'calendar-main' ? calendar : id === 'calendar-create-summary' ? input : id === details.id ? details : null },
     },
-    DOMParser: class {parseFromString(html) { return {querySelector() { return html === 'edit response' ? editor : null }} }},
-    window: {matchMedia() { return {matches: reducedMotion} }, tui: {dialog: {
+    DOMParser: class {parseFromString(html) { return {getElementById(id) { return html === 'edit response' && id === 'calendar-create-dialog' ? editor : null }} }},
+    queueMicrotask(callback) { microtasks.push(callback) },
+    window: {matchMedia() { return {matches: reducedMotion} }, templ: {dialog: {
       close(id) { calls.push('close ' + id); details.closing = true },
+      // v2 takes a dialog in on the spot when it is opened before its
+      // observer saw it.
       open(id) { calls.push('open ' + id) },
+      isOpen(dialog) { return dialog.open && !dialog.closing },
     }}},
     initializeCalendarCreateForm() { calls.push('initialize') },
     showGoferToast(toast) { notices.push(toast) },
     setTimeout(callback) { timers.push(callback) },
   })
   loadI18n(runtime)
+  vm.runInContext(['popoverPositioner', 'popoverShown', 'closePopoverAround'].map(helper).join('\n'), runtime)
+  vm.runInContext(helper('dialogShown'), runtime)
   vm.runInContext(source.slice(source.indexOf('var _calendarCreateDialogRequest = null'), source.indexOf('function adjustCalendarCreateAllDayRange(')), runtime)
   function fire(type, detail) { for (const handler of handlers[type] || []) handler({detail}) }
   function begin(editing = true) {
@@ -128,20 +126,20 @@ function testDialogLifecycle() {
       if (detail.xhr.goferCalendarEdit) {
         assert.equal(swap.target, details, 'HTMX must keep the same native dialog and replace only its contents')
         assert.equal(swap.swapOverride, 'innerHTML')
-        assert.equal(swap.selectOverride, '#calendar-create-dialog [data-tui-dialog-content] > [data-tui-dialog-panel]')
+        assert.equal(swap.selectOverride, '#calendar-create-dialog > [data-slot="dialog-panel"]')
         assert.equal(details.open, true, 'The native backdrop must stay open throughout the swap')
         assert.equal(details.closing, false, 'The backdrop must not start its closing animation')
       }
       fire('htmx:afterSwap', {...detail, target: swap.target})
     }
     fire('htmx:afterRequest', {...detail, successful})
+    while (microtasks.length) microtasks.shift()()
     assert.equal(detail.elt.hasAttribute('aria-busy'), false)
     return swap.shouldSwap
   }
   function reset() {
-    Object.assign(details, {open: true, isConnected: true, closing: false, className: 'details-dialog-classes', attributes: {id: 'calendar-event-details-content', 'aria-labelledby': 'calendar-event-details-title'}})
+    Object.assign(details, {id: 'calendar-event-details-dialog', open: true, isConnected: true, closing: false, className: 'details-dialog-classes', attributes: {'aria-labelledby': 'calendar-event-details-title'}})
     details.style.willChange = ''
-    detailsRoot.id = 'calendar-event-details-dialog'
     calendar.dataset.calendarPeriod = 'week:2026-09-28'
     calendar.loading = false
     reducedMotion = sameSize = false
@@ -158,10 +156,9 @@ function testDialogLifecycle() {
   assert.deepEqual(calls, ['initialize'], 'Editing must not close or reopen the native dialog or its backdrop')
   assert.equal(details.open, true)
   assert.equal(details.isConnected, true)
-  assert.equal(detailsRoot.id, 'calendar-create-dialog', 'Close/save actions must address the reused editor dialog')
+  assert.equal(details.id, 'calendar-create-dialog', 'Close/save actions must address the reused editor dialog')
   assert.equal(details.className, editor.className, 'The reused dialog must adopt the editor layout')
   assert.equal(details.attributes['aria-labelledby'], 'calendar-create-title')
-  assert.equal(details.hasAttribute('id'), false, 'Remove the old details-only content ID')
   assert.equal(animations.length, 1)
   assert.deepEqual(JSON.parse(JSON.stringify(animations[0].frames)), [
     {scale: '1.125 0.5'},
@@ -169,13 +166,13 @@ function testDialogLifecycle() {
   ], 'Use only composited scale: never animate layout dimensions or override the centering translation')
   assert.equal(details.style.willChange, 'scale')
   assert.equal(animations[0].timing.duration, 220)
-  assert.equal(animations[0].timing.easing, 'ease', 'Match the softer templUI tabs cadence rather than a sharp ease-out')
+  assert.equal(animations[0].timing.easing, 'ease', 'Match the softer tabs indicator cadence rather than a sharp ease-out')
   assert.equal(animations[0].timing.fill, undefined, 'Return to responsive CSS sizing when the animation finishes')
   assert.equal(details.style.transitionProperty, '', 'Restore normal dialog transitions after measuring')
   assert.equal(details.style.width, undefined, 'Do not leave a fixed width on the dialog')
   assert.equal(details.style.height, undefined, 'Do not leave a fixed height on the dialog')
   assert.equal(panel.style.opacity, '0', 'Hide header, body and footer together as one content layer')
-  assert.equal(panel.style.visibility, '', 'Do not trigger inherited visibility transitions on templUI buttons')
+  assert.equal(panel.style.visibility, '', 'Do not trigger inherited visibility transitions on the buttons')
   assert.equal(panel.inert, true, 'Hidden controls must not be focusable or interactive')
   assert.equal(timers.length, 0, 'Do not schedule early focus while the editor is hidden')
   assert.equal(reveals.length, 0, 'The content must not fade in before resizing finishes')
@@ -231,7 +228,7 @@ function testDialogLifecycle() {
   assert.equal(notices[0].title, 'Could not open Edit event')
   reset()
   assert.equal(complete(begin(), true, true, 'invalid response'), false)
-  assert.equal(detailsRoot.id, 'calendar-event-details-dialog', 'An invalid response must preserve the details dialog')
+  assert.equal(details.id, 'calendar-event-details-dialog', 'An invalid response must preserve the details dialog')
   assert.equal(details.open, true)
   assert.deepEqual(calls, [])
   reset()
@@ -294,21 +291,21 @@ async function main() {
   assert.equal(submit.disabled, true, 'A read-only OAuth grant must not be writable')
   assert.match(access.textContent, /Reconnect.*Accounts/)
   sourceChoice.dataset.calendarSourceAuthorized = 'true'
-  sourceChoice.dataset.tuiSelectboxDisabled = 'true'
+  sourceChoice.attrs['data-disabled'] = ''
   context.updateCalendarCreateForm(form)
-  assert.equal(submit.disabled, true, 'Read-only templUI items must not enable creation')
-  sourceChoice.dataset.tuiSelectboxDisabled = 'false'
+  assert.equal(submit.disabled, true, 'Read-only items must not enable creation')
+  delete sourceChoice.attrs['data-disabled']
   sourceInput.value = ''
   context.updateCalendarCreateForm(form)
-  assert.equal(submit.disabled, true, 'An empty templUI selection must not enable creation')
+  assert.equal(submit.disabled, true, 'An empty selection must not enable creation')
   choices.length = 0
   context.updateCalendarCreateForm(form)
   assert.equal(sourceTrigger.disabled, true, 'A selector without configured calendars must remain disabled')
   choices.push(sourceChoice)
-  sourceInput.value = sourceChoice.dataset.tuiSelectboxValue
+  sourceInput.value = sourceChoice.getAttribute('data-templ-value')
   inputs.find(input => input.name === 'all_day').checked = true
   context.updateCalendarCreateForm(form)
-  assert.ok(times.every(node => node.hidden && node.querySelector('input').disabled && node.querySelector('[data-tui-timepicker]').disabled))
+  assert.ok(times.every(node => node.hidden && node.querySelector('[data-time-field-input]').disabled && node.querySelector('[data-slot="combobox-trigger"]').disabled))
   assert.equal(timezone.hidden, true)
   assert.equal(help.hidden, false)
   const startDate = inputs.find(input => input.name === 'start_date')
@@ -316,18 +313,16 @@ async function main() {
   endDate.value = '2026-10-02'
   context.updateCalendarCreateForm(form)
   assert.equal(endDate.value, '2026-10-04', 'All-day end must move forward to match the start')
-  assert.equal(endCalendar['data-tui-calendar-selected-date'], endDate.value, 'The end picker must highlight the adjusted date')
+  assert.deepEqual(endDateInputs.at(-1), {type: 'input', value: endDate.value}, 'The end picker must show the adjusted date')
   assert.match(help.textContent, /adjusted.*can’t end earlier/)
   startDate.value = '2027-01-01'
   context.updateCalendarCreateForm(form)
   assert.equal(endDate.value, '2027-01-01', 'Moving the start past the end must adjust across year boundaries')
-  assert.equal(yearInput.value, '2027')
-  assert.equal(monthInput.value, '0')
-  assert.equal(endCalendar.dataset.tuiCalendarCurrentMonth, '0')
+  assert.deepEqual(endDateInputs.at(-1), {type: 'input', value: '2027-01-01'}, 'The end picker must show the date in the next year')
   endDate.value = '2026-12-31'
   context.updateCalendarCreateForm(form)
   assert.equal(endDate.value, startDate.value, 'Choosing an earlier end must also correct the range')
-  assert.equal(monthChanges.length, 3, 'Corrections must redraw the popup once each, without loops')
+  assert.equal(endDateInputs.length, 3, 'Corrections must redraw the picker once each, without loops')
   endDate.value = '2027-01-03'
   context.updateCalendarCreateForm(form)
   assert.equal(endDate.value, '2027-01-03', 'Valid multi-day ranges must be preserved')
@@ -363,7 +358,7 @@ async function main() {
   assert.equal(label.textContent, 'Creating…')
   assert.equal(spinner.hidden, false)
   assert.ok(inputs.every(input => input.disabled))
-  assert.equal(sourceTrigger.disabled, true, 'The templUI trigger must be locked while saving')
+  assert.equal(sourceTrigger.disabled, true, 'The source trigger must be locked while saving')
   assert.ok(pickerTriggers.every(trigger => trigger.disabled), 'Date, time, and timezone triggers must be locked while saving')
   const stablePayload = requests[0].options.body
   assert.equal(requests[0].url, '/api/calendar/events')
@@ -374,7 +369,7 @@ async function main() {
   assert.equal(submit.disabled, false)
   assert.ok(inputs.every(input => input.disabled), 'Uncertain writes must keep the same draft')
   assert.equal(sourceTrigger.disabled, true, 'Safe retry must not allow another calendar to be selected')
-  assert.ok(pickerTriggers.every(trigger => trigger.disabled), 'Safe retry must lock all templUI pickers')
+  assert.ok(pickerTriggers.every(trigger => trigger.disabled), 'Safe retry must lock all pickers')
   assert.match(error.textContent, /duplicate/)
   const retry = context.submitCalendarCreate(form)
   assert.equal(requests[1].options.body, stablePayload, 'Retry must use the exact request ID and details')
@@ -392,7 +387,7 @@ async function main() {
   await rejected
   assert.equal(inputs.find(input => input.name === 'request_id').value, 'fresh-request')
   assert.equal(inputs.find(input => input.name === 'summary').disabled, false, 'Definitive failure must keep an editable draft')
-  assert.equal(sourceTrigger.disabled, false, 'Definitive failure must unlock the templUI selector')
+  assert.equal(sourceTrigger.disabled, false, 'Definitive failure must unlock the calendar selector')
   assert.ok(pickerTriggers.every(trigger => !trigger.disabled), 'Definitive failure must unlock the date and time pickers')
   assert.equal(error.textContent, 'Write access denied')
   assert.equal(toasts.length, 1, 'Failed requests must not announce success')

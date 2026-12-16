@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
@@ -26,6 +27,42 @@ func noteMissingFolder(w http.ResponseWriter, accountID, role string) {
 	if w.Header().Get(missingFolderHeader) == "" {
 		w.Header().Set(missingFolderHeader, accountID+" "+role)
 	}
+}
+
+// missingFolder reports whether a folder lookup found no folder of role for
+// a mail action: none of the account's own (no folder and no error), or none
+// in the shared mailbox the mail is in (*storage.SharedFolderMissingError).
+// It names which in missingFolderHeader, a shared mailbox's as
+// "<account> <role> shared", followed by the mailbox's address when its
+// folders' roles can be chosen, as on an IMAP account, so the page offers to.
+func missingFolder(w http.ResponseWriter, accountID, role, folderID string, err error) bool {
+	var shared *storage.SharedFolderMissingError
+	if errors.As(err, &shared) {
+		if w.Header().Get(missingFolderHeader) == "" {
+			value := accountID + " " + shared.Role + " shared"
+			if shared.Choosable {
+				// The page offers to choose the folder in that mailbox.
+				value += " " + shared.Mailbox
+			}
+			w.Header().Set(missingFolderHeader, value)
+		}
+		return true
+	}
+	if err == nil && folderID == "" {
+		noteMissingFolder(w, accountID, role)
+		return true
+	}
+	return false
+}
+
+// missingFolderText is what a refused mail action says: ownKey's text for an
+// account without the folder, or that the shared mailbox has none.
+func missingFolderText(ctx context.Context, err error, ownKey string) string {
+	var shared *storage.SharedFolderMissingError
+	if errors.As(err, &shared) {
+		return i18n.T(ctx, "server.error.shared_mailbox_has_no_folder")
+	}
+	return i18n.T(ctx, ownKey)
 }
 
 // loadFolderRolesData gathers what the folder roles dialog of an IMAP account
@@ -72,29 +109,66 @@ func folderRolesData(ctx context.Context, accounts *config.AccountStore, db *sto
 	if data.Account.Folders, err = db.AccountFolderTree(ctx, accountID); err != nil {
 		return models.FolderRolesData{}, err
 	}
+	// Each set of folders gives its roles among its own folders: the
+	// account's own, then each shared mailbox's, by the role the folder has
+	// inside that mailbox. A turned-off mailbox's folders aren't listed.
+	bySet := map[string][]storage.FolderRoleFolder{}
 	for _, folder := range folders {
-		if folder.Selectable && folder.Role != "inbox" {
-			data.Folders = append(data.Folders, models.FolderOption{ID: folder.ID, Name: folder.RemoteID})
+		bySet[folder.SharedMailbox] = append(bySet[folder.SharedMailbox], folder)
+	}
+	data.Roles, data.Folders = folderRoleSet(bySet[""], func(f storage.FolderRoleFolder) string { return f.Role })
+	mailboxes, err := db.ListSharedMailboxes(ctx, accountID)
+	if err != nil {
+		return models.FolderRolesData{}, err
+	}
+	for _, mailbox := range mailboxes {
+		set := bySet[mailbox.Email]
+		if len(set) == 0 || !mailbox.Enabled || mailbox.State == storage.SharedMailboxRemoved {
+			continue
+		}
+		shared := models.SharedFolderRoles{Mailbox: mailbox.Email, Name: mailbox.Name}
+		shared.Roles, shared.Folders = folderRoleSet(set, func(f storage.FolderRoleFolder) string { return f.SharedRole })
+		if len(shared.Folders) > 0 {
+			data.Shared = append(data.Shared, shared)
 		}
 	}
-	for _, role := range storage.ChoosableFolderRoles {
-		entry := models.FolderRole{Role: role}
+	return data, nil
+}
+
+// folderRoleSet gives the roles of one set of folders, with the folder
+// chosen for each or the one found, and the folders a role can be given:
+// those that hold mail, but not the inbox or a shared mailbox's top folder.
+// role reads a folder's role within the set.
+func folderRoleSet(folders []storage.FolderRoleFolder, role func(storage.FolderRoleFolder) string) ([]models.FolderRole, []models.FolderOption) {
+	var options []models.FolderOption
+	for _, folder := range folders {
+		switch role(folder) {
+		case "inbox", "root", "namespace":
+			continue
+		}
+		if folder.Selectable {
+			options = append(options, models.FolderOption{ID: folder.ID, Name: folder.RemoteID})
+		}
+	}
+	var roles []models.FolderRole
+	for _, name := range storage.ChoosableFolderRoles {
+		entry := models.FolderRole{Role: name}
 		for _, folder := range folders {
-			if folder.RoleChoice == role {
+			if folder.RoleChoice == name {
 				entry.Chosen = folder.ID
 			}
 		}
 		if entry.Chosen == "" {
 			for _, folder := range folders {
-				if folder.Role == role {
+				if role(folder) == name {
 					entry.Detected = folder.RemoteID
 					break
 				}
 			}
 		}
-		data.Roles = append(data.Roles, entry)
+		roles = append(roles, entry)
 	}
-	return data, nil
+	return roles, options
 }
 
 // handleManageFolderRoles renders the folder roles dialog of an IMAP account.
@@ -103,6 +177,7 @@ func (h *Handler) handleManageFolderRoles(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	data.Focus = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mailbox")))
 	w.Header().Set("Content-Type", "text/html")
 	views.FolderRolesDialog(data).Render(r.Context(), w)
 }
@@ -119,16 +194,25 @@ func (h *Handler) handleSaveFolderRoles(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	choices := map[string]string{}
-	for _, role := range storage.ChoosableFolderRoles {
-		if folderID := strings.TrimSpace(r.PostFormValue("role_" + role)); folderID != "" {
-			choices[role] = folderID
+	// The account's own roles are role_<role>; a shared mailbox's,
+	// shared_role_<role> with the mailbox shown named by shared_mailbox in
+	// the same order. Only the mailboxes shown are saved, so one turned
+	// off meanwhile keeps its choices.
+	choices := map[string]map[string]string{"": folderRoleChoicesFromForm(r, "role_", -1)}
+	for i, mailbox := range r.PostForm["shared_mailbox"] {
+		if mailbox = strings.TrimSpace(mailbox); mailbox != "" {
+			choices[mailbox] = folderRoleChoicesFromForm(r, "shared_role_", i)
 		}
 	}
-	err := h.db.SetFolderRoleChoices(r.Context(), h.userID(r.Context()), data.Account.ID, choices)
+	err := h.db.SetFolderRoleChoicesIn(r.Context(), h.userID(r.Context()), data.Account.ID, choices)
 	if errors.Is(err, storage.ErrFolderRoleChoice) {
 		for i := range data.Roles {
-			data.Roles[i].Chosen = choices[data.Roles[i].Role]
+			data.Roles[i].Chosen = choices[""][data.Roles[i].Role]
+		}
+		for i := range data.Shared {
+			for j := range data.Shared[i].Roles {
+				data.Shared[i].Roles[j].Chosen = choices[data.Shared[i].Mailbox][data.Shared[i].Roles[j].Role]
+			}
 		}
 		data.Error = i18n.T(r.Context(), "server.msg.give_each_folder_one_role_at_most")
 		h.renderFolderRolesPanel(w, r, data)
@@ -144,6 +228,24 @@ func (h *Handler) handleSaveFolderRoles(w http.ResponseWriter, r *http.Request) 
 	}
 	data.Saved = true
 	h.renderFolderRolesPanel(w, r, data)
+}
+
+// folderRoleChoicesFromForm reads one set's choices from the folder roles
+// form: prefix plus the role, and for a shared mailbox the index of its
+// place among the shared_mailbox fields (prefix<role>_<index>), -1 for the
+// account's own. A role left on Automatic is left out.
+func folderRoleChoicesFromForm(r *http.Request, prefix string, index int) map[string]string {
+	choices := map[string]string{}
+	for _, role := range storage.ChoosableFolderRoles {
+		name := prefix + role
+		if index >= 0 {
+			name += "_" + strconv.Itoa(index)
+		}
+		if folderID := strings.TrimSpace(r.PostFormValue(name)); folderID != "" {
+			choices[role] = folderID
+		}
+	}
+	return choices
 }
 
 func (h *Handler) renderFolderRolesPanel(w http.ResponseWriter, r *http.Request, data models.FolderRolesData) {

@@ -69,7 +69,7 @@ func (h *Handler) mailExportJobViews(ctx context.Context, owner string) ([]views
 	for _, job := range jobs {
 		processed, total := job.totals()
 		view := views.MailExportJob{
-			ID: job.ID, Account: job.AccountEmail, State: job.State, Error: job.Error,
+			ID: job.ID, Account: job.AccountEmail, State: job.State, Error: job.Error, StoppedByAdmin: job.StoppedByAdmin,
 			Processed: processed, Total: total, Exported: job.written(), Failed: job.Failed, NotSaved: job.NotSaved,
 			SavedOnly: job.LocalOnly, Started: i18n.Dates(ctx).ShortDateTime(job.CreatedAt.Local()), NotAllowed: notAllowed,
 		}

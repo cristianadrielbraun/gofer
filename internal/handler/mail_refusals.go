@@ -29,6 +29,9 @@ const (
 	// works the refusals out again: a mailbox deleted since stays on the
 	// list until then.
 	mailRefusalStale = 10 * time.Minute
+	// mailRefusalProgressStep is how many people the check reads between
+	// reports of its progress to the Jobs page.
+	mailRefusalProgressStep = 20
 )
 
 // mailRefusalState is the last check: the revisions it was made at, when,
@@ -153,10 +156,20 @@ func (h *Handler) mailRefusalsNow(ctx context.Context) ([]mailAllowlistRefusal, 
 	if err != nil {
 		return nil, err
 	}
+	// The check reads everyone's mailboxes, so it shows on the Jobs page
+	// while it runs.
+	jobID := h.jobs.start(models.AdminJobRefusalCheck, "", "", "", nil, true)
+	h.jobs.progress(jobID, 0, len(users))
+	var jobErr error
+	defer func() { h.jobs.finishBackground(ctx, jobID, jobErr) }()
 	var refused []mailAllowlistRefusal
-	for _, owner := range users {
+	for done, owner := range users {
+		if done%mailRefusalProgressStep == 0 {
+			h.jobs.progress(jobID, done, len(users))
+		}
 		list, err := policy.MailAllowlistForUser(ctx, h.db, owner.ID)
 		if err != nil {
+			jobErr = err
 			return nil, err
 		}
 		if !list.Limited() {
@@ -164,6 +177,7 @@ func (h *Handler) mailRefusalsNow(ctx context.Context) ([]mailAllowlistRefusal, 
 		}
 		transports, err := h.ownedMailbox.userStorage.ReadMailboxTransports(ctx, owner.ID)
 		if err != nil {
+			jobErr = err
 			return nil, err
 		}
 		for _, account := range transports {
@@ -173,10 +187,12 @@ func (h *Handler) mailRefusalsNow(ctx context.Context) ([]mailAllowlistRefusal, 
 			}
 		}
 	}
+	h.jobs.progress(jobID, len(users), len(users))
 	sort.SliceStable(refused, func(i, j int) bool {
 		return strings.ToLower(refused[i].Email) < strings.ToLower(refused[j].Email)
 	})
-	return refused, ctx.Err()
+	jobErr = ctx.Err()
+	return refused, jobErr
 }
 
 // markRefusalChanges marks to refresh the people with a mailbox refused in

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 const changedPasswordTestValue = "a different excellent local passphrase"
@@ -327,5 +329,28 @@ func TestChangePasswordRequiresActiveSessionWithLocalCredential(t *testing.T) {
 	})
 	if result != nil || !errors.Is(err, ErrCurrentPasswordInvalid) {
 		t.Fatalf("ChangePassword() = %#v, %v", result, err)
+	}
+}
+
+// A password change ends the AI access tokens made before it, as it ends
+// the user's other sessions.
+func TestChangePasswordEndsMCPTokens(t *testing.T) {
+	manager, clock, current, _ := newPasswordChangeFixture(t)
+	_, secret, err := manager.db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "person", Name: "Laptop", Scopes: []string{"mail.read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.db.VerifyMCPToken(t.Context(), secret, clock.now); err != nil {
+		t.Fatalf("token before the change: %v", err)
+	}
+	if _, err := manager.ChangePassword(t.Context(), PasswordChangeOptions{
+		SessionToken:    current.Token,
+		CurrentPassword: passwordLoginTestPassword,
+		NewPassword:     changedPasswordTestValue,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.db.VerifyMCPToken(t.Context(), secret, clock.now); !errors.Is(err, storage.ErrMCPTokenInvalid) {
+		t.Fatalf("token after the change: %v, want ErrMCPTokenInvalid", err)
 	}
 }

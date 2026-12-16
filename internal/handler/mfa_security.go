@@ -74,7 +74,7 @@ func (h *Handler) handleSecurityStepUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirect := "/settings/security?verified=1"
-	if returnTo := adminSecurityVerificationReturnTo(r.PostFormValue("return_to")); returnTo != "" {
+	if returnTo := securityVerificationReturnTo(r.PostFormValue("return_to")); returnTo != "" {
 		redirect = returnTo
 	}
 	if jsonResponse {

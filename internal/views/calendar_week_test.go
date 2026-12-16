@@ -176,8 +176,13 @@ func TestCalendarViewMenuLooksLikeAButtonAndLinksEveryView(t *testing.T) {
 			}
 		}
 		// Styled like the Today button beside it, not like a form field.
-		trigger := menu[strings.Index(menu, `class="select-trigger`):]
-		classes := strings.Fields(trigger[len(`class="`) : strings.Index(trigger[len(`class="`):], `"`)+len(`class="`)])
+		trigger := strings.Index(menu, `data-slot="select-trigger"`)
+		if trigger < 0 {
+			t.Fatalf("%s view menu has no select trigger", view)
+		}
+		tag := menu[trigger : trigger+strings.Index(menu[trigger:], ">")]
+		open := strings.Index(tag, `class="`) + len(`class="`)
+		classes := strings.Fields(tag[open : open+strings.Index(tag[open:], `"`)])
 		for _, want := range append([]string{"h-8", "font-semibold", "text-foreground", "shadow-xs"}, strings.Fields(raisedButtonClass)...) {
 			if !slices.Contains(classes, want) {
 				t.Errorf("%s view menu trigger lacks %s", view, want)
@@ -186,14 +191,14 @@ func TestCalendarViewMenuLooksLikeAButtonAndLinksEveryView(t *testing.T) {
 		if slices.Contains(classes, "bg-input/30") {
 			t.Errorf("%s view menu trigger still has the form field background", view)
 		}
-		if !strings.Contains(menu, `data-tui-selectbox-value="`+view+`" data-tui-selectbox-selected="true"`) && !selectedItem(menu, view) {
+		if !selectedItem(menu, view) {
 			t.Errorf("%s is not the chosen item in its own menu", view)
 		}
 		// Every view has an item and a link to it, in order; only Day, 3 days and
 		// Month are offered on phones.
 		at := 0
 		for _, other := range CalendarViews() {
-			item := strings.Index(menu[at:], `data-tui-selectbox-value="`+other+`"`)
+			item := strings.Index(menu[at:], `data-templ-value="`+other+`"`)
 			if item < 0 {
 				t.Fatalf("%s menu is missing %s, or has it out of order", view, other)
 			}

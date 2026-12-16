@@ -21,7 +21,9 @@ func TestSettingsShowLockedPreferences(t *testing.T) {
 		return out.String()
 	}
 	toggle := func(html string) string {
-		return regexp.MustCompile(`<input[^>]*id="group-conversations"[^>]*>`).FindString(html)
+		// The drawn switch and its hidden input: the label is on the one, the
+		// disabled state on the other.
+		return regexp.MustCompile(`(?s)<span[^>]*data-slot="switch"[^>]*>(?:(?:[^<]|<[^i])*?)<input[^>]*id="group-conversations"[^>]*>`).FindString(html)
 	}
 	html := render(nil)
 	if strings.Contains(html, `data-preference-locked`) || strings.Contains(toggle(html), " disabled") {
@@ -70,7 +72,9 @@ func TestAppearanceShowsLockedModeAndStyle(t *testing.T) {
 		}
 	}
 	html = render(map[string]string{"theme_style": "minimal"})
-	radios := tags(html, `<input[^>]*name="theme_style"[^>]*>`)
+	// Each drawn radio with its hidden input: the label is on the one, the
+	// disabled state on the other.
+	radios := tags(html, `<span[^>]*data-slot="radio-group-item"[^>]*>(?:[^<]|<[^i])*?<input[^>]*name="theme_style"[^>]*>`)
 	if !strings.Contains(html, `data-preference-locked="theme_style"`) || len(radios) != 3 {
 		t.Fatalf("style locked, no note or %d styles", len(radios))
 	}

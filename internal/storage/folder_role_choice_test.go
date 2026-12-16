@@ -121,3 +121,92 @@ func TestFolderRoleChoices(t *testing.T) {
 		t.Fatalf("after clearing = %v", got)
 	}
 }
+
+// Roles are chosen per set of folders: the account's own, among its own
+// folders only, and each shared mailbox's, among that mailbox's folders,
+// where they set the folder's role inside the mailbox. Saving one set leaves
+// the choices of a set it doesn't name, as a mailbox turned off, alone.
+func TestFolderRoleChoicesInSharedMailboxes(t *testing.T) {
+	db, err := New(filepath.Join(t.TempDir(), "shared-roles.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	if _, err := db.Write().Exec(`INSERT INTO users(id,username,username_normalized) VALUES('owner','owner','owner')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`INSERT INTO accounts(id,user_id,provider,email_address) VALUES('acc','owner','imap','ana@example.test')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertFolders(ctx, []UpsertFolderInput{
+		{ID: "own_inbox", AccountID: "acc", RemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true},
+		{ID: "own_sent", AccountID: "acc", RemoteID: "Sent", Name: "Sent", Role: "sent", Selectable: true},
+		{ID: "own_bin", AccountID: "acc", RemoteID: "Corbeille", Name: "Corbeille", Role: "custom", Selectable: true},
+		{ID: "sup_root", AccountID: "acc", RemoteID: "Shared/support", Name: "support", Role: "custom", Selectable: false, SharedMailbox: "support@example.test", SharedRole: "root"},
+		{ID: "sup_inbox", AccountID: "acc", RemoteID: "Shared/support/INBOX", Name: "Inbox", Role: "custom", Selectable: true, SharedMailbox: "support@example.test", SharedRole: "inbox"},
+		{ID: "sup_sent", AccountID: "acc", RemoteID: "Shared/support/Sent", Name: "Sent", Role: "custom", Selectable: true, SharedMailbox: "support@example.test", SharedRole: "sent"},
+		{ID: "sup_gesendet", AccountID: "acc", RemoteID: "Shared/support/Gesendet", Name: "Gesendet", Role: "custom", Selectable: true, SharedMailbox: "support@example.test", SharedRole: "custom"},
+		{ID: "sup_papierkorb", AccountID: "acc", RemoteID: "Shared/support/Papierkorb", Name: "Papierkorb", Role: "custom", Selectable: true, SharedMailbox: "support@example.test", SharedRole: "custom"},
+		{ID: "sales_bin", AccountID: "acc", RemoteID: "Shared/sales/Bin", Name: "Bin", Role: "custom", Selectable: true, SharedMailbox: "sales@example.test", SharedRole: "custom"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	roles := func() map[string]string {
+		t.Helper()
+		folders, err := db.ListFolderRoleFolders(ctx, "acc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, f := range folders {
+			got[f.ID] = f.Role + "/" + f.SharedRole + "/" + f.RoleChoice
+		}
+		return got
+	}
+
+	for name, refused := range map[string]map[string]map[string]string{
+		"a shared folder as the account's own":  {"": {"trash": "sup_papierkorb"}},
+		"the account's folder in a mailbox":     {"support@example.test": {"trash": "own_bin"}},
+		"another mailbox's folder":              {"support@example.test": {"trash": "sales_bin"}},
+		"a shared mailbox's inbox":              {"support@example.test": {"trash": "sup_inbox"}},
+		"the folder that only holds a mailbox":  {"support@example.test": {"trash": "sup_root"}},
+		"one folder for two roles in a mailbox": {"support@example.test": {"trash": "sup_gesendet", "sent": "sup_gesendet"}},
+	} {
+		if err := db.SetFolderRoleChoicesIn(ctx, "owner", "acc", refused); err != ErrFolderRoleChoice {
+			t.Fatalf("%s: SetFolderRoleChoicesIn = %v", name, err)
+		}
+	}
+
+	if err := db.SetFolderRoleChoicesIn(ctx, "owner", "acc", map[string]map[string]string{
+		"":                     {"trash": "own_bin"},
+		"support@example.test": {"sent": "sup_gesendet", "trash": "sup_papierkorb"},
+		"sales@example.test":   {"trash": "sales_bin"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"own_sent": "sent//", "own_bin": "trash//trash",
+		"sup_sent": "custom/custom/", "sup_gesendet": "custom/sent/sent", "sup_papierkorb": "custom/trash/trash",
+		"sup_inbox": "custom/inbox/", "sales_bin": "custom/trash/trash",
+	}
+	got := roles()
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("after saving, %s = %q, want %q", id, got[id], w)
+		}
+	}
+	if choices, err := db.FolderRoleChoices(ctx, "acc"); err != nil || choices["Shared/support/Gesendet"] != "sent" || choices["Corbeille"] != "trash" {
+		t.Fatalf("choices for sync = %v, %v", choices, err)
+	}
+
+	// Saving the account's own and support's, with sales turned off and so
+	// not in the dialog, leaves sales's choice.
+	if err := db.SetFolderRoleChoicesIn(ctx, "owner", "acc", map[string]map[string]string{"": {}, "support@example.test": {"sent": "sup_gesendet"}}); err != nil {
+		t.Fatal(err)
+	}
+	got = roles()
+	if got["sales_bin"] != "custom/trash/trash" || got["sup_papierkorb"] != "custom/trash/" || got["own_bin"] != "trash//" {
+		t.Fatalf("after saving without sales: sales %q, support's Papierkorb %q, own bin %q", got["sales_bin"], got["sup_papierkorb"], got["own_bin"])
+	}
+}

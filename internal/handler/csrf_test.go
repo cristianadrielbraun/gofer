@@ -220,7 +220,7 @@ func TestAdminProxyMutationsRequireRecentStrongStepUp(t *testing.T) {
 	stalePage := httptest.NewRecorder()
 	stack.ServeHTTP(stalePage, stalePageRequest)
 	if stalePage.Code != http.StatusOK ||
-		!strings.Contains(stalePage.Body.String(), `id="admin-security-verification-dialog" data-tui-dialog data-tui-dialog-open="true"`) {
+		!strings.Contains(stalePage.Body.String(), `id="admin-security-verification-dialog" role="dialog" tabindex="-1" data-base-ui-focusable data-slot="dialog-content" data-templ-default-open`) {
 		t.Fatalf("stale mail-security redirect did not open verification dialog = %d %q", stalePage.Code, stalePage.Body.String())
 	}
 	assertOnlySeeded := func(t *testing.T) {

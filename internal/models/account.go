@@ -1,6 +1,7 @@
 package models
 
 import (
+	"crypto/x509"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
@@ -25,6 +26,9 @@ type AccountConfig struct {
 	Username           string
 	AuthMethod         string
 	SmtpUsername       string
+	// SMTPRootCAs are the authorities the SMTP server's certificate is
+	// checked against, nil for the system's. Only tests set them.
+	SMTPRootCAs *x509.CertPool
 	// JMAPSessionURL is where a JMAP account's session is fetched from; it is
 	// empty for every other provider.
 	JMAPSessionURL string
@@ -121,7 +125,7 @@ type SyncSettings struct {
 	// MinSyncIntervalMinutes is the shortest interval the person's policies
 	// let them choose, 0 for no minimum.
 	MinSyncIntervalMinutes int
-	Accounts            []AccountSyncStatus
+	Accounts               []AccountSyncStatus
 	// UnifiedAccounts are the accounts whose folders the unified folders can
 	// gather: those with mail, Local folders included unless disabled.
 	UnifiedAccounts []AccountSyncStatus
@@ -244,7 +248,23 @@ type Identity struct {
 	// HasSMTPPassword says a password for that server is stored; the
 	// password itself never leaves the account store.
 	HasSMTPPassword bool `json:"has_smtp_password,omitempty"`
+	// SharedMailbox is the address of the shared mailbox Gofer made this
+	// identity for, "" for any other identity. SharedState is "active",
+	// "inactive" while the mailbox is no longer shared with the account, or
+	// "disabled" while the user has it turned off; SenderCheck and
+	// SenderCheckMessage are what the server said when asked whether it
+	// accepts the address as a sender ("accepted", "rejected", "unknown"
+	// or "" before it was asked). They belong to this Gofer, so a profile
+	// export leaves them out.
+	SharedMailbox      string `json:"-"`
+	SharedState        string `json:"-"`
+	SenderCheck        string `json:"-"`
+	SenderCheckMessage string `json:"-"`
 }
+
+// Usable reports whether the identity is offered to send as: every identity
+// is, but one made for a shared mailbox only while that is active.
+func (i Identity) Usable() bool { return i.SharedState == "" || i.SharedState == "active" }
 
 // HasOwnSMTP reports whether the identity sends through its own server.
 func (i Identity) HasOwnSMTP() bool { return i.SMTPHost != "" }
@@ -275,9 +295,25 @@ type FolderRolesData struct {
 	Account Account
 	Roles   []FolderRole
 	Folders []FolderOption
+	// Shared are the roles of each shared mailbox the user has on, after
+	// the account's own: its folders' roles inside that mailbox.
+	Shared []SharedFolderRoles
+	// Focus is the shared mailbox whose roles the dialog opens at, as when
+	// a refusal for want of its folder offers to choose one.
+	Focus   string
 	Error   string
 	Saved   bool
 	Created string
+}
+
+// SharedFolderRoles is one shared mailbox's part of the folder roles dialog:
+// its address and name, each role and its folder there, and the mailbox's
+// folders a role can be given.
+type SharedFolderRoles struct {
+	Mailbox string
+	Name    string
+	Roles   []FolderRole
+	Folders []FolderOption
 }
 
 // FoldersData is what an account's folders dialog shows: its folders and

@@ -152,8 +152,8 @@ func TestImportMailRulesFromFile(t *testing.T) {
 		"Comes in turned off, and turns on again once Gofer finds the folder “Trips” in Owner@Example.com.",
 		"Not found here: the account sky@example.net.",
 		"Can&#39;t be imported.",
-		`name="rule_action:0" value="skip" checked`,
-		`name="rule_action:1" value="add" checked`,
+		`checked name="rule_action:0" value="skip"`,
+		`checked name="rule_action:1" value="add"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("preview lacks %q", want)

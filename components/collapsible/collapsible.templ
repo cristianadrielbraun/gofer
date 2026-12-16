@@ -1,28 +1,54 @@
-// templui component collapsible - version: v1.10.0 installed by templui v1.10.0
-// 📚 Documentation: https://templui.io/docs/components/collapsible
 package collapsible
 
-import "github.com/cristianadrielbraun/gofer/utils"
+import (
+	"context"
+
+	"github.com/cristianadrielbraun/gofer/utils"
+)
+
+type ctxKey string
+
+const stateKey ctxKey = "collapsibleState"
+
+type ctxState struct {
+	id         string
+	open       bool
+	controlled bool
+	disabled   bool
+}
+
+func state(ctx context.Context) ctxState {
+	if s, ok := ctx.Value(stateKey).(ctxState); ok {
+		return s
+	}
+	return ctxState{}
+}
 
 type Props struct {
 	ID         string
 	Class      string
 	Attributes templ.Attributes
-	Open       bool
+	// Open is the controlled expanded state. Use DefaultOpen when the browser
+	// should own the state after the initial render.
+	Open        *bool
+	DefaultOpen bool
+	Disabled    bool
 }
 
-type TriggerProps struct {
-	ID         string
-	Class      string
-	Attributes templ.Attributes
+func initialOpen(p Props) bool {
+	if p.Open != nil {
+		return *p.Open
+	}
+	return p.DefaultOpen
 }
 
 type ContentProps struct {
-	ID         string
 	Class      string
 	Attributes templ.Attributes
 }
 
+// Collapsible links Trigger and Content via ctx and carries the open state
+// (data-open/data-closed, like Base UI).
 templ Collapsible(props ...Props) {
 	{{ var p Props }}
 	if len(props) > 0 {
@@ -31,60 +57,68 @@ templ Collapsible(props ...Props) {
 	if p.ID == "" {
 		{{ p.ID = utils.RandomID() }}
 	}
+	{{ open := initialOpen(p) }}
+	{{ ctx = context.WithValue(ctx, stateKey, ctxState{id: p.ID, open: open, controlled: p.Open != nil, disabled: p.Disabled}) }}
 	<div
-		id={ p.ID }
-		class={ utils.TwMerge("", p.Class) }
-		data-tui-collapsible="root"
-		data-tui-collapsible-state={ utils.IfElse(p.Open, "open", "closed") }
+		data-slot="collapsible"
+		data-open?={ open }
+		data-closed?={ !open }
+		data-disabled?={ p.Disabled }
+		data-templ-open?={ p.Open != nil }
+		class={ utils.CN("", p.Class) }
 		{ p.Attributes... }
 	>
 		{ children... }
 	</div>
 }
 
-templ Trigger(props ...TriggerProps) {
-	{{ var p TriggerProps }}
-	if len(props) > 0 {
-		{{ p = props[0] }}
+// Trigger returns the attributes that turn any element (usually a button)
+// into the collapsible trigger — the asChild equivalent: no wrapper element.
+// On an element with its own data-slot (sidebar.MenuButton) that slot wins,
+// as with Base UI's render prop, so collapsible.js finds a trigger by its
+// data-templ-controls link to the panel. aria-controls follows the open
+// state, as CollapsibleTrigger renders it.
+func Trigger(ctx context.Context) templ.Attributes {
+	s := state(ctx)
+	attrs := templ.Attributes{
+		// useButton: tabIndex 0 and the native type.
+		"tabindex":            "0",
+		"type":                "button",
+		"data-slot":           "collapsible-trigger",
+		"data-templ-controls": s.id,
+		"aria-expanded":       utils.IfElse(s.open, "true", "false"),
+		// useButton with focusableWhenDisabled: aria-disabled either way.
+		"aria-disabled": utils.IfElse(s.disabled, "true", "false"),
 	}
-	<div
-		if p.ID != "" {
-			id={ p.ID }
-		}
-		class={ utils.TwMerge("", p.Class) }
-		data-tui-collapsible="trigger"
-		{ p.Attributes... }
-	>
-		{ children... }
-	</div>
+	if s.disabled {
+		attrs["data-disabled"] = true
+	}
+	if s.open {
+		attrs["data-panel-open"] = true
+		attrs["aria-controls"] = s.id
+	}
+	return attrs
 }
 
+// Content is the collapsible panel: hidden while closed. Gofer: it slides
+// open and shut over 200 ms like templUI's did (Base UI's own panel is
+// unstyled). Its measured height is exposed as
+// --collapsible-panel-height/width for custom animations.
 templ Content(props ...ContentProps) {
 	{{ var p ContentProps }}
 	if len(props) > 0 {
 		{{ p = props[0] }}
 	}
+	{{ s := state(ctx) }}
 	<div
-		if p.ID != "" {
-			id={ p.ID }
-		}
-		class={ utils.TwMerge(
-			"grid grid-rows-[0fr] transition-[grid-template-rows] duration-200 ease-out [&.tui-collapsible-open]:grid-rows-[1fr]",
-			p.Class,
-		) }
-		data-tui-collapsible="content"
+		id={ s.id }
+		data-slot="collapsible-content"
+		data-open?={ s.open }
+		data-closed?={ !s.open }
+		hidden?={ !s.open }
+		class={ utils.CN("overflow-hidden h-(--collapsible-panel-height) transition-[height] duration-200 ease-out data-starting-style:h-0 data-ending-style:h-0 motion-reduce:transition-none", p.Class) }
 		{ p.Attributes... }
 	>
-		<div class="overflow-hidden">
-			{ children... }
-		</div>
+		{ children... }
 	</div>
-}
-
-var scriptOnce = templ.NewOnceHandle()
-
-templ Script() {
-	@scriptOnce.Once() {
-		@utils.ComponentScript("collapsible")
-	}
 }

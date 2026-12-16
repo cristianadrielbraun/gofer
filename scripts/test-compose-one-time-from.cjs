@@ -11,10 +11,20 @@ const classList = () => {
   return {add: name => names.add(name), remove: name => names.delete(name), contains: name => names.has(name), toggle(name, on) { on ? names.add(name) : names.delete(name) }}
 }
 const field = (value = '') => ({value, attributes: {}, setAttribute(name, v) { this.attributes[name] = v }, removeAttribute(name) { delete this.attributes[name] }, dispatchEvent() {}})
-const route = (value, accountId, identityId, extra = {}) => ({dataset: {tuiSelectboxValue: value, tuiSelectboxSelected: 'false', tuiSelectboxDisabled: 'false', accountId, identityId, fromKind: 'unknown', fromDomains: '', fromNote: 'may refuse', fromWarns: 'true', ...extra}})
+// A Send via item as the select draws it: its value and state in
+// attributes, the route's details in data-*.
+const route = (value, accountId, identityId, extra = {}, disabled = false) => {
+  const attributes = {'data-templ-value': value}
+  if (disabled) attributes['data-disabled'] = ''
+  return {
+    dataset: {accountId, identityId, fromKind: 'unknown', fromDomains: '', fromNote: 'may refuse', fromWarns: 'true', ...extra},
+    getAttribute: name => name in attributes ? attributes[name] : null,
+    hasAttribute: name => name in attributes,
+  }
+}
 
 const routes = [
-  route('account:gmail', 'gmail', '', {tuiSelectboxDisabled: 'true', fromKind: 'listed', fromNote: ''}),
+  route('account:gmail', 'gmail', '', {fromKind: 'listed', fromNote: ''}, true),
   route('identity:shop', 'gmail', 'shop'),
   route('account:jmap', 'jmap', '', {fromKind: 'domains', fromDomains: 'example.net shop.example.net', fromNote: 'any address', fromWarns: 'false'}),
   route('account:imap', 'imap', ''),
@@ -25,9 +35,9 @@ const parts = {
   '[data-compose-one-time-name]': field('Robin'),
   '[data-compose-one-time-email]': field(),
   '[data-compose-one-time-note]': {textContent: '', classList: classList(), getBoundingClientRect: () => ({height: 16})},
-  '[data-compose-send-via] [data-tui-selectbox-hidden-input]': field(),
+  'input[data-compose-send-via-input]': field(),
 }
-const row = {dataset: {}, classList: classList(), getBoundingClientRect: () => ({height: 80}), querySelector: s => parts[s], querySelectorAll: s => s === '[data-compose-send-via] .select-item' ? routes : []}
+const row = {dataset: {}, classList: classList(), getBoundingClientRect: () => ({height: 80}), querySelector: s => parts[s], querySelectorAll: s => s === '[data-compose-send-via] [data-slot="select-item"]' ? routes : []}
 const account = field('imap')
 const form = {id: 'compose-form', querySelector: s => s === '[data-compose-one-time-from]' ? row : s === 'input[name="account_id"]' ? account : null}
 const display = {textContent: ''}
@@ -42,17 +52,18 @@ const context = vm.createContext({
 })
 loadI18n(context)
 vm.runInContext(slice('function _composeRecipientEmail(', 'function _splitComposeRecipients(') + slice('// _composeEaseHeight runs change', 'function activateComposeOneTimeFrom(') + slice('// setComposeOneTimeRoute picks', '// selectComposeOneTimeFrom is') + slice('// _composeSkipsField leaves', '// syncComposeOneTimeFrom shows'), context)
-const selected = () => routes.find(r => r.dataset.tuiSelectboxSelected === 'true')
+// The select shows the route its input holds.
+const selected = () => parts['input[data-compose-send-via-input]'].value
 
 // The account's own way when it takes other addresses.
 context.setComposeOneTimeRoute(form, 'imap', '')
-assert.equal(selected().dataset.tuiSelectboxValue, 'account:imap')
+assert.equal(selected(), 'account:imap')
 assert.equal(parts['[data-compose-one-time-send-via]'].value, '')
 
 // Gmail's own way is closed, so its identity's server is chosen, and the
 // account stays.
 context.setComposeOneTimeRoute(form, 'gmail', '')
-assert.equal(selected().dataset.tuiSelectboxValue, 'identity:shop')
+assert.equal(selected(), 'identity:shop')
 assert.equal(parts['[data-compose-one-time-send-via]'].value, 'shop')
 assert.equal(account.value, 'gmail')
 assert.equal(signatures, 1)

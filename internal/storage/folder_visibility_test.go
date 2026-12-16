@@ -423,3 +423,26 @@ func TestTagVisibilityRefusesTagsTheSidebarHasNot(t *testing.T) {
 		t.Fatalf("refused tags saved %d settings", count)
 	}
 }
+
+// A shared mailbox's own folders, such as its Inbox or Trash, always show,
+// like the account's own, though they are custom folders of the account;
+// its other folders can be hidden.
+func TestFolderVisibilityRejectsSharedMailboxRoles(t *testing.T) {
+	db := seedManagedFolders(t)
+	ctx := t.Context()
+	if err := db.UpsertFolders(ctx, []UpsertFolderInput{
+		{ID: "acc_team_inbox", AccountID: "acc", RemoteID: "Shared/team/INBOX", Name: "INBOX", Role: "custom", Selectable: true, SharedMailbox: "team@example.com", SharedRole: "inbox"},
+		{ID: "acc_team_bin", AccountID: "acc", RemoteID: "Shared/team/Deleted Items", Name: "Deleted Items", Role: "custom", Selectable: true, SharedMailbox: "team@example.com", SharedRole: "trash"},
+		{ID: "acc_team_plans", AccountID: "acc", RemoteID: "Shared/team/Plans", Name: "Plans", Role: "custom", Selectable: true, SharedMailbox: "team@example.com", SharedRole: "custom"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"acc_team_inbox", "acc_team_bin"} {
+		if err := db.SetFolderVisibility(ctx, "default", id, false); !errors.Is(err, ErrFolderNotManaged) {
+			t.Errorf("hide %s: err = %v, want ErrFolderNotManaged", id, err)
+		}
+	}
+	if err := db.SetFolderVisibility(ctx, "default", "acc_team_plans", false); err != nil {
+		t.Fatalf("hide a shared mailbox's own folder: %v", err)
+	}
+}

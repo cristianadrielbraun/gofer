@@ -3,6 +3,9 @@ package models
 import (
 	"html/template"
 	"strings"
+	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 )
 
 type Account struct {
@@ -38,6 +41,9 @@ type Account struct {
 	DAVService string
 	DAVLogin   string
 	DAVServer  string
+	// NeedsMailAccess is set for an Outlook account whose grant does not
+	// allow sending over SMTP yet.
+	NeedsMailAccess bool
 	// ReconnectPending is set for an account imported from a profile that
 	// still needs its password or sign-in.
 	ReconnectPending bool
@@ -84,7 +90,9 @@ func (a Account) DefaultIdentity() (Identity, bool) {
 	}
 	for _, identity := range a.Identities {
 		if identity.ID == a.DefaultIdentityID {
-			return identity, true
+			// A shared mailbox's identity put aside is not sent as by
+			// default; the account's own address is.
+			return identity, identity.Usable()
 		}
 	}
 	return Identity{}, false
@@ -142,6 +150,28 @@ type Folder struct {
 	IsTag        bool
 	IsUnifiedTag bool
 	Children     []Folder
+	// SharedMailbox is the address of the shared mailbox an IMAP folder is
+	// in, and SharedRole its role there; "" for the account's own folders.
+	SharedMailbox string
+	SharedRole    string
+	// SharedMailboxName is the shared mailbox's name as the user or the
+	// server gave it, "" when neither did.
+	SharedMailboxName string
+}
+
+// SharedRoleIsSpecial says whether a folder's role in its shared mailbox
+// makes it one of that mailbox's own folders, such as its Inbox or Trash,
+// or a folder that holds shared mailboxes. "" and "custom" are ordinary
+// folders.
+func SharedRoleIsSpecial(role string) bool {
+	return role != "" && role != "custom"
+}
+
+// HasRole says whether the folder is one of its mailbox's own folders: one
+// with a role in its account or, in a shared mailbox, in that mailbox.
+// Those can't be renamed, deleted or hidden from the sidebar.
+func (f Folder) HasRole() bool {
+	return f.Role != "custom" || SharedRoleIsSpecial(f.SharedRole)
 }
 
 type Email struct {
@@ -168,8 +198,10 @@ type Email struct {
 	Date              string
 	DateWithTime      string
 	DateFull          string
+	ReceivedAt        time.Time // in the user's time zone; zero when unknown
 	IsRead            bool
 	IsStarred         bool
+	FlagColor         keywords.FlagColor
 	HasAttachment     bool
 	// AttachmentCount counts this message's attachments, not inline images.
 	AttachmentCount   int
@@ -182,6 +214,8 @@ type Email struct {
 	InReplyTo         string
 	References        string
 	IsDraft           bool
+	// BodyCached says the body is stored here, and with it the attachments.
+	BodyCached bool
 }
 
 type Contact struct {
@@ -426,6 +460,7 @@ type EmailFilters struct {
 	SearchScope     *MailSearchScope
 	Unread          bool
 	Starred         bool
+	FlagColor       keywords.FlagColor
 	Attachments     bool
 	Read            bool
 	NoAttach        bool
@@ -463,6 +498,8 @@ type EmailFilters struct {
 	// stay in that list until the filters change, so a message opened there
 	// is marked read without leaving the list under the reader.
 	KeepRead []int64
+	// RetiredFlagLabel identifies an old keyword filter that needs a replacement.
+	RetiredFlagLabel string
 }
 
 type ThreadItem struct {
@@ -472,6 +509,7 @@ type ThreadItem struct {
 	From              Contact
 	To                []Contact
 	CC                []Contact
+	BCC               []Contact
 	Subject           string
 	Preview           string
 	TextBody          string
@@ -480,6 +518,7 @@ type ThreadItem struct {
 	DateFull          string
 	IsRead            bool
 	IsStarred         bool
+	FlagColor     keywords.FlagColor
 	IsDraft           bool
 	HasAttachment     bool
 	FolderName        string
@@ -492,6 +531,8 @@ type ThreadItem struct {
 	Attachments       []Attachment
 	InternetMessageID string
 	References        string
+	// BodyCached says the body is stored here, and with it the attachments.
+	BodyCached bool
 }
 
 type ComposeRequest struct {

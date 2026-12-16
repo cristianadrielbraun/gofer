@@ -251,22 +251,161 @@ document.addEventListener("click", function (e) {
     if (form && typeof form.requestSubmit === "function") form.requestSubmit()
     return
   }
-  if (window.tui && window.tui.dialog) window.tui.dialog.open(item.getAttribute("data-contact-open-dialog"))
+  if (window.templ && window.templ.dialog) window.templ.dialog.open(item.getAttribute("data-contact-open-dialog"))
 })
 
 document.addEventListener("DOMContentLoaded", syncContactHeaderOverflow)
 document.addEventListener("htmx:afterSettle", function () { syncContactHeaderOverflow() })
 
-// A tooltip that repeats a label in full (tooltip.TriggerProps.WhenCut)
-// opens only while the label is cut short: otherwise its trigger is
-// switched to "manual". This runs before the tooltip's own hover handling,
-// which opens only "hover" triggers.
-document.addEventListener("pointerover", function (event) {
+// A tooltip that repeats a label in full (tooltip.TriggerWhenCut) opens only
+// while the label is cut short: otherwise its trigger is turned off
+// (data-trigger-disabled, components/tooltip). This runs before the tooltip's
+// own hover and focus handling, on the trigger.
+function syncTooltipWhenCut(event) {
   var trigger = event.target.closest && event.target.closest("[data-tooltip-when-cut]")
   if (!trigger) return
   var cut = Array.prototype.some.call(trigger.querySelectorAll(".truncate"), function (text) { return text.scrollWidth > text.clientWidth })
-  trigger.setAttribute("data-tui-popover-type", cut ? "hover" : "manual")
-}, true)
+  trigger.toggleAttribute("data-trigger-disabled", !cut)
+}
+document.addEventListener("pointerover", syncTooltipWhenCut, true)
+document.addEventListener("focusin", syncTooltipWhenCut, true)
+
+// openCollapsibleAtOnce opens a collapsible (its data-slot="collapsible"
+// root) without its slide, as when a refresh brings back one that was open.
+function openCollapsibleAtOnce(root) {
+  if (!window.templ || !window.templ.collapsible) return
+  var panel = Array.prototype.find.call(root.querySelectorAll('[data-slot="collapsible-content"]'), function (el) {
+    return el.closest('[data-slot="collapsible"]') === root
+  })
+  if (panel) panel.style.transition = "none"
+  window.templ.collapsible.setOpen(root, true)
+  if (!panel) return
+  void panel.offsetHeight
+  panel.style.transition = ""
+}
+window.goferOpenCollapsibleAtOnce = openCollapsibleAtOnce
+
+// tooltipContentOf is the tooltip of the trigger around element
+// (components/tooltip), or null. Its content moves to <body> while it shows,
+// so it is found by the id the trigger names, never next to the trigger.
+// Gofer's popovers are v2's, window.templ.popover. A v2 popover's id is its
+// popup's, inside the positioner the top layer shows.
+function popoverPositioner(popup) {
+  var positioner = popup && popup.parentElement
+  return positioner && positioner.matches("[data-popover-positioner]") ? positioner : null
+}
+
+function popoverShown(popup) {
+  var positioner = popoverPositioner(popup)
+  return !!(positioner && positioner.matches(":popover-open"))
+}
+
+// setPopoverPlacement changes where a v2 popover opens, for a menu that opens
+// upward low on the page.
+function setPopoverPlacement(popup, side, align) {
+  var positioner = popoverPositioner(popup)
+  if (!positioner) return
+  positioner.setAttribute("data-templ-side", side)
+  positioner.setAttribute("data-templ-align", align || "center")
+}
+
+// menuPopupFor returns the v2 menu (components/dropdownmenu) a menu button
+// opens, or null.
+function menuPopupFor(trigger) {
+  var id = trigger && trigger.getAttribute && trigger.getAttribute("data-templ-controls")
+  var popup = id && document.getElementById(id)
+  return popup && popup.matches('[data-slot="dropdown-menu-content"]') ? popup : null
+}
+
+// closePopoverAround closes the popover or menu el sits in, the nearest one:
+// a menu or a popover.
+function closePopoverAround(el) {
+  if (!el || !el.closest) return
+  var menu = el.closest('[data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]')
+  var popup = el.closest('[data-slot="popover-content"]')
+  var nearest = [menu, popup].filter(Boolean).sort(function (a, b) { return a.contains(b) ? 1 : b.contains(a) ? -1 : 0 })[0]
+  if (!nearest) return
+  if (nearest === menu) {
+    if (window.templ && window.templ.dropdownmenu) window.templ.dropdownmenu.close(menu)
+  } else if (window.templ && window.templ.popover) {
+    window.templ.popover.close(popup)
+  }
+}
+
+// Menus and tooltips that every message of a conversation repeats keep
+// their content in a template (lazyContent in mailview.templ) until the
+// pointer or focus first reaches them. Built then, they're ready for the
+// mouseenter, press or key that opens them: the component scripts set a new
+// part up as soon as the event that added it is done. Only a tooltip reached
+// by keyboard focus has missed its focus event, so it's opened here.
+function buildLazyContent(scope) {
+  var templates = scope.querySelectorAll("template[data-lazy-content]")
+  for (var i = 0; i < templates.length; i++) templates[i].replaceWith(templates[i].content)
+  return templates.length > 0
+}
+
+function setupLazyContent() {
+  function reached(event) {
+    var target = event.target
+    var scope = target && target.closest && target.closest("[data-lazy-scope]")
+    if (!scope || !buildLazyContent(scope)) return
+    if (event.type === "focusin" && target.matches(":focus-visible") && window.templ && window.templ.tooltip) {
+      window.templ.tooltip.open(target)
+    }
+  }
+  document.addEventListener("pointerover", reached, true)
+  document.addEventListener("focusin", reached, true)
+}
+
+function tooltipContentOf(element) {
+  var trigger = element && element.closest && element.closest("[data-templ-tooltip-trigger]")
+  return trigger ? document.getElementById(trigger.getAttribute("data-templ-tooltip-trigger")) : null
+}
+
+// renewTooltipIds gives the tooltips in a copy of a template ids of their
+// own, before it goes into the page: a trigger names its text by id, so
+// every copy would otherwise point at the first copy's text.
+var renewedTooltipCount = 0
+function renewTooltipIds(root) {
+  var triggers = Array.prototype.slice.call(root.querySelectorAll("[data-templ-tooltip-trigger]"))
+  if (root.matches && root.matches("[data-templ-tooltip-trigger]")) triggers.unshift(root)
+  triggers.forEach(function (trigger) {
+    var old = trigger.getAttribute("data-templ-tooltip-trigger")
+    var content = old && root.querySelector("#" + CSS.escape(old))
+    if (!content) return
+    var id = "gofer-tooltip-" + (++renewedTooltipCount)
+    content.id = id
+    trigger.setAttribute("data-templ-tooltip-trigger", id)
+  })
+}
+
+// renewCopyIds gives every id in a copy of a template a new one, and points
+// the copy's references at it (for, aria-*, a select's trigger and list),
+// before it goes into the page: v2's selects find their parts by id, so
+// every copy would otherwise open the first copy's list.
+var renewedCopyCount = 0
+function renewCopyIds(root) {
+  var nodes = [root].concat(Array.prototype.slice.call(root.querySelectorAll("*")))
+  var ids = {}
+  var suffix = "-copy" + (++renewedCopyCount)
+  nodes.forEach(function (node) {
+    if (node.id) ids[node.id] = node.id + suffix
+  })
+  nodes.forEach(function (node) {
+    if (node.id && ids[node.id]) node.id = ids[node.id]
+    Array.prototype.slice.call(node.attributes).forEach(function (attribute) {
+      if (attribute.name === "id") return
+      var tokens = attribute.value.split(" ")
+      var changed = false
+      tokens = tokens.map(function (token) {
+        if (!Object.prototype.hasOwnProperty.call(ids, token)) return token
+        changed = true
+        return ids[token]
+      })
+      if (changed) node.setAttribute(attribute.name, tokens.join(" "))
+    })
+  })
+}
 
 // collapseContactSection closes part of a contact form, padding and divider
 // included, and hides it once closed; the dialog follows as it shrinks.
@@ -503,6 +642,7 @@ document.addEventListener("DOMContentLoaded", function () {
     },
   }
   initVirtualScroll()
+  setupLazyContent()
   setupFolderClickInterception()
   setupEmailSelectionTracking()
   setupMailListViewToggle()
@@ -575,18 +715,28 @@ document.addEventListener("DOMContentLoaded", function () {
       return {
         trash: !!(scroll && scroll.dataset.trash === "1"),
         query: search ? search.value || "" : "",
-        source: form && form.querySelector('[name="source"]') ? form.querySelector('[name="source"]').value || "" : "",
-        storedIn: form && form.querySelector('[name="stored_in"]') ? form.querySelector('[name="stored_in"]').value || "" : "",
-        saveTarget: form && form.querySelector('[name="save_target"]') ? form.querySelector('[name="save_target"]').value || "" : "",
-        activity: form && form.querySelector('[name="activity"]') ? form.querySelector('[name="activity"]').value || "" : "",
+        source: (contactFilterInput(form, "source") || {}).value || "",
+        storedIn: (contactFilterInput(form, "stored_in") || {}).value || "",
+        saveTarget: (contactFilterInput(form, "save_target") || {}).value || "",
+        activity: (contactFilterInput(form, "activity") || {}).value || "",
         unresolved: !!(form && form.querySelector('[name="unresolved"]') && form.querySelector('[name="unresolved"]').checked),
         sortBy: sortForm && sortForm.querySelector('[name="sort_by"]') ? sortForm.querySelector('[name="sort_by"]').value || "updated" : "updated",
         sortOrder: (sortForm && sortForm.querySelector('[name="sort_order"]:checked') || {}).value || "desc",
       }
     }
 
-    // Set while the sidebar fills the filter form, which applies them itself.
-    var settingContactFilters = false
+    // The input of a filter field in the form: a combobox's, which holds its
+    // values separated by commas.
+    function contactFilterInput(form, name) {
+      return form ? form.querySelector('input[data-contact-filter="' + name + '"]') : null
+    }
+
+    // Shows values (a comma list) in a filter field, without a change.
+    function showContactFilter(form, name, values) {
+      var input = contactFilterInput(form, name)
+      if (!input || !window.templ || !window.templ.combobox) return
+      window.templ.combobox.showValue(input, String(values || "").split(",").filter(Boolean))
+    }
 
     function syncFilterUI(filters) {
       var count = (filters.source ? 1 : 0) + (filters.storedIn ? 1 : 0) + (filters.saveTarget ? 1 : 0) + (filters.activity ? 1 : 0) + (filters.unresolved ? 1 : 0)
@@ -618,14 +768,13 @@ document.addEventListener("DOMContentLoaded", function () {
       // A filter can hold several values, separated by commas, and its pill
       // names all of them.
       function label(name, values) {
-        var input = document.querySelector('[data-contact-filter-form] input[name="' + name + '"]')
-        var container = input && input.closest(".select-container")
-        var items = container ? container.querySelectorAll("[data-tui-selectbox-value]") : []
+        var input = contactFilterInput(document.querySelector("[data-contact-filter-form]"), name)
+        var items = input && input.parentElement ? input.parentElement.querySelectorAll('[data-slot="combobox-item"]') : []
         return String(values || "").split(",").filter(Boolean).map(function (value) {
           for (var i = 0; i < items.length; i++) {
-            if (items[i].getAttribute("data-tui-selectbox-value") !== value) continue
-            var text = items[i].querySelector(".select-item-text")
-            if (text) return text.textContent.trim()
+            if (items[i].getAttribute("data-templ-value") !== value) continue
+            var text = items[i].querySelector(".select-item-text") || items[i]
+            return text.textContent.trim().replace(/\s+/g, " ")
           }
           return value
         }).join(", ")
@@ -675,16 +824,12 @@ document.addEventListener("DOMContentLoaded", function () {
         var filters = Object.assign({}, list.filters)
         filters[field] = field === "unresolved" ? false : ""
         var form = document.querySelector("[data-contact-filter-form]")
-        var input = form && form.querySelector('input[name="' + remove.getAttribute("data-contact-active-filter-remove") + '"]')
-        if (input) {
-          settingContactFilters = true
-          try {
-            if (input.type === "checkbox") input.checked = false
-            else input.value = ""
-            input.dispatchEvent(new Event("input", { bubbles: true }))
-          } finally {
-            settingContactFilters = false
-          }
+        var name = remove.getAttribute("data-contact-active-filter-remove")
+        if (name === "unresolved") {
+          var unresolved = form && form.querySelector('input[name="unresolved"]')
+          if (unresolved) unresolved.checked = false
+        } else {
+          showContactFilter(form, name, "")
         }
         syncFilterUI(filters)
         setContactsSidebarActive(sidebarTargetFor(filters))
@@ -776,20 +921,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var storedIn = target.indexOf("stored_in:") === 0 ? target.slice(10) : ""
       var values = { source: "", stored_in: storedIn, save_target: "", activity: "" }
       var form = document.querySelector("[data-contact-filter-form]")
-      if (form) {
-        // Setting a select's value also moves its selection and the text shown.
-        settingContactFilters = true
-        try {
-          Object.keys(values).forEach(function (name) {
-            var input = form.querySelector('input[name="' + name + '"]')
-            if (!input) return
-            input.value = values[name]
-            input.dispatchEvent(new Event("input", { bubbles: true }))
-          })
-        } finally {
-          settingContactFilters = false
-        }
-      }
+      if (form) Object.keys(values).forEach(function (name) { showContactFilter(form, name, values[name]) })
       // The filters come from the chosen item, not read back from the form: a
       // select without a matching entry would drop its value and the pill and
       // list would disagree with the sidebar.
@@ -817,10 +949,11 @@ document.addEventListener("DOMContentLoaded", function () {
       var target = e.target
       // A row's checkbox, focused once clicked, is the list's own.
       if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true'], [contenteditable='plaintext-only']") && !target.closest("[data-mail-row-check]")) return
-      // Leave open dialogs, menus and an unsaved contact editor to handle Escape.
+      // Leave open dialogs, menus, the phone sheet and an unsaved contact editor
+      // to handle Escape.
       // The contact page always holds its Edit dialog's form, closed; only the
       // new-contact editor, which fills the page, keeps Escape for itself.
-      if (document.querySelector("dialog[open], [data-tui-popover-open='true'], #contacts-detail [data-contact-editor-form]:not([data-contact-edit-form])")) return
+      if (document.querySelector("[data-slot='dialog-content'][data-open], [data-popover-positioner][data-open], [data-dropdown-menu-positioner][data-open], [data-slot='drawer-portal']:not([hidden]), #contacts-detail [data-contact-editor-form]:not([data-contact-edit-form])")) return
       e.preventDefault()
       if (typeof window.clearContactSelection === "function") window.clearContactSelection()
       if (list.selectedContactId) closeMobileContactView()
@@ -845,14 +978,9 @@ document.addEventListener("DOMContentLoaded", function () {
         if (search) search.value = ""
         var form = document.querySelector("[data-contact-filter-form]")
         if (form) {
-          var inputs = form.querySelectorAll('input[name="source"], input[name="stored_in"], input[name="save_target"], input[name="activity"]')
-          for (var ci = 0; ci < inputs.length; ci++) inputs[ci].value = ""
+          ;["source", "stored_in", "save_target", "activity"].forEach(function (name) { showContactFilter(form, name, "") })
           var unresolvedInput = form.querySelector('input[name="unresolved"]')
           if (unresolvedInput) unresolvedInput.checked = false
-          var selectedItems = form.querySelectorAll("[data-tui-selectbox-selected='true']")
-          for (var si = 0; si < selectedItems.length; si++) selectedItems[si].setAttribute("data-tui-selectbox-selected", "false")
-          var placeholders = form.querySelectorAll("[data-tui-selectbox-placeholder]")
-          for (var pi = 0; pi < placeholders.length; pi++) placeholders[pi].textContent = placeholders[pi].getAttribute("data-tui-selectbox-placeholder") || ""
         }
         applyFilters()
         return
@@ -867,6 +995,7 @@ document.addEventListener("DOMContentLoaded", function () {
         var template = form && form.querySelector('template[data-contact-value-template="' + valueName + '"]')
         if (list && template && template.content) {
           var node = template.content.firstElementChild.cloneNode(true)
+          renewCopyIds(node)
           list.appendChild(node)
           animateContactRowHeight(node, true)
           var input = node.querySelector("input")
@@ -921,18 +1050,21 @@ document.addEventListener("DOMContentLoaded", function () {
       }
 
       // A click outside a contact's edit or new contact dialog is its
-      // Cancel: it closes, asking first when something was typed. templui's
-      // own click-away is off for them, so nothing is lost by a stray click.
-      if (e.target && e.target.tagName === "DIALOG") {
+      // Cancel: it closes, asking first when something was typed. The
+      // dialog's own click-away is off for them (DisablePointerDismissal),
+      // so nothing is lost by a stray click.
+      // The click lands on the dialog's backdrop, beside the dialog.
+      var outsideDialog = dialogOfBackdrop(e.target)
+      if (outsideDialog) {
         // Showing the Gofer Sync setup, it closes as is: the contact was
         // saved before it, and Gofer Sync just stays off.
-        var outsideSetup = e.target.querySelector(":scope > [data-contact-sync-setup-morph]")
+        var outsideSetup = outsideDialog.querySelector(":scope > [data-contact-sync-setup-morph]")
         var setupMorph = outsideSetup && outsideSetup._morph
-        if (setupMorph && window.tui && window.tui.dialog) {
-          window.tui.dialog.close(setupMorph.editDialog.id)
+        if (setupMorph && window.templ && window.templ.dialog) {
+          window.templ.dialog.close(setupMorph.editDialog.id)
           return
         }
-        var outsideCancel = e.target.querySelector("[data-contact-edit-form] [data-contact-editor-cancel]")
+        var outsideCancel = outsideDialog.querySelector("[data-contact-edit-form] [data-contact-editor-cancel]")
         if (outsideCancel) {
           outsideCancel.click()
           return
@@ -948,7 +1080,7 @@ document.addEventListener("DOMContentLoaded", function () {
         var hasChanges = contactEditorState(cancelForm) !== initialState
         var closeEditor = function () {
           var cancelDialogID = cancelForm.getAttribute("data-contact-edit-dialog") || ""
-          if (cancelDialogID && window.tui && window.tui.dialog) window.tui.dialog.close(cancelDialogID)
+          if (cancelDialogID && window.templ && window.templ.dialog) window.templ.dialog.close(cancelDialogID)
           // The next new contact starts from an empty dialog.
           if (hasChanges && cancelForm.hasAttribute("data-contact-new-form")) {
             window.setTimeout(replaceNewContactDialog, 220)
@@ -985,7 +1117,7 @@ document.addEventListener("DOMContentLoaded", function () {
           unmorphContactSyncSetup(morph, true)
           return
         }
-        if (window.tui && window.tui.dialog) window.tui.dialog.close("contact-sync-setup-dialog")
+        if (window.templ && window.templ.dialog) window.templ.dialog.close("contact-sync-setup-dialog")
         window.setTimeout(function () {
           var host = document.getElementById("contact-sync-setup-host")
           if (host) host.remove()
@@ -1137,11 +1269,12 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function morphIntoContactSyncSetup(editDialog, html) {
-      var content = editDialog && editDialog.querySelector("[data-tui-dialog-content]")
-      var editPanel = content && content.querySelector(":scope > [data-tui-dialog-panel]")
-      var setup = new DOMParser().parseFromString(html, "text/html").querySelector("#contact-sync-setup-dialog [data-tui-dialog-content]")
-      var setupPanel = setup && setup.querySelector(":scope > [data-tui-dialog-panel]")
-      if (!content || !editPanel || !setupPanel || !content.open) return false
+      // A v2 dialog is one element: the edit dialog's id names it.
+      var content = editDialog && editDialog.matches('[data-slot="dialog-content"]') ? editDialog : null
+      var editPanel = content && content.querySelector(':scope > [data-slot="dialog-panel"]')
+      var setup = new DOMParser().parseFromString(html, "text/html").getElementById("contact-sync-setup-dialog")
+      var setupPanel = setup && setup.querySelector(':scope > [data-slot="dialog-panel"]')
+      if (!content || !editPanel || !setupPanel || !window.templ.dialog.isOpen(content)) return false
       var previous = contactSyncSetupMorph()
       if (previous && previous.content === content) {
         // Another step of the same setup replaces the one shown.
@@ -1167,14 +1300,13 @@ document.addEventListener("DOMContentLoaded", function () {
       wrapper._morph = morph
       editPanel.replaceWith(morph.slot)
       content.className = setup.className
-      content.setAttribute("data-tui-dialog-open", "true")
       content.appendChild(wrapper)
       var to = content.getBoundingClientRect()
       content.style.transitionProperty = transition
       morph.shown = contactSyncSetupResize(content, from, to)
       // Closed while the setup shows, it opens on the contact next time.
       morph.onClose = function () { window.setTimeout(function () { unmorphContactSyncSetup(morph, false) }, 220) }
-      content.addEventListener("close", morph.onClose, { once: true })
+      content.addEventListener("dialog-close", morph.onClose, { once: true })
       startContactSyncSetupSearch(wrapper)
       return true
     }
@@ -1196,11 +1328,10 @@ document.addEventListener("DOMContentLoaded", function () {
       content.style.transitionProperty = "none"
       morph.wrapper.remove()
       content.className = morph.className
-      content.setAttribute("data-tui-dialog-open", content.open ? "true" : "false")
       morph.slot.replaceWith(morph.editPanel)
       var to = from ? content.getBoundingClientRect() : null
       content.style.transitionProperty = transition
-      content.removeEventListener("close", morph.onClose)
+      content.removeEventListener("dialog-close", morph.onClose)
       if (from) flipDialogResize(content, from, to)
       var resize = morph.form && morph.form._calendarDialogResize
       if (resize && morph.form._calendarDialogResize === resize) resize.sync()
@@ -1209,14 +1340,14 @@ document.addEventListener("DOMContentLoaded", function () {
     function renderContactSyncSetup(html, replaceDialogID) {
       if (replaceDialogID && morphIntoContactSyncSetup(document.getElementById(replaceDialogID), html)) return
       var host = contactSyncSetupHost()
-      if (window.tui && window.tui.dialog && window.tui.dialog.isOpen("contact-sync-setup-dialog")) {
-        window.tui.dialog.close("contact-sync-setup-dialog")
+      if (window.templ && window.templ.dialog && window.templ.dialog.isOpen("contact-sync-setup-dialog")) {
+        window.templ.dialog.close("contact-sync-setup-dialog")
       }
       host.innerHTML = html
       window.requestAnimationFrame(function () {
-        if (window.tui && window.tui.dialog) {
-          if (replaceDialogID) window.tui.dialog.close(replaceDialogID)
-          window.tui.dialog.open("contact-sync-setup-dialog")
+        if (window.templ && window.templ.dialog) {
+          if (replaceDialogID) window.templ.dialog.close(replaceDialogID)
+          window.templ.dialog.open("contact-sync-setup-dialog")
         }
         startContactSyncSetupSearch(host)
       })
@@ -1328,10 +1459,10 @@ document.addEventListener("DOMContentLoaded", function () {
           return
         }
         var morph = contactSyncSetupMorph()
-        if (morph && window.tui && window.tui.dialog) {
+        if (morph && window.templ && window.templ.dialog) {
           // The contact's dialog closes; it opens on the contact next time.
-          window.tui.dialog.close(morph.editDialog.id)
-        } else if (window.tui && window.tui.dialog) window.tui.dialog.close("contact-sync-setup-dialog")
+          window.templ.dialog.close(morph.editDialog.id)
+        } else if (window.templ && window.templ.dialog) window.templ.dialog.close("contact-sync-setup-dialog")
         var host = document.getElementById("contact-sync-setup-host")
         if (host) window.setTimeout(function () { host.remove() }, 220)
         var syncQueued = !!data.contact_sync_queued
@@ -1465,21 +1596,22 @@ document.addEventListener("DOMContentLoaded", function () {
       var field = form.querySelector("[data-contact-sync-targets]")
       var initial = field ? (field.getAttribute("data-contact-sync-initial") || "") : ""
       if (!initial) return []
-      var input = form.querySelector('input[name="save_targets"]')
+      var input = contactPlacesInput(form, "save_targets")
       var current = (input ? input.value : "").split(",").map(function (value) { return value.trim() })
       var labels = []
       initial.split(",").forEach(function (place) {
         place = place.trim()
         if (!place || current.indexOf(place) !== -1) return
-        var item = field.querySelector('[data-tui-selectbox-value="' + CSS.escape(place) + '"]') || document.querySelector('[data-tui-selectbox-value="' + CSS.escape(place) + '"]')
+        var item = field.querySelector('[data-slot="combobox-item"][data-templ-value="' + CSS.escape(place) + '"]') || document.querySelector('[data-slot="combobox-item"][data-templ-value="' + CSS.escape(place) + '"]')
         labels.push(item ? item.textContent.replace(/\s+/g, " ").trim() : place)
       })
       return labels
     }
 
-    // Puts an empty new contact dialog in place of the one used.
+    // Puts an empty new contact dialog in place of the one used: the whole
+    // declaration, since the dialog itself has moved to <body> once opened.
     function replaceNewContactDialog() {
-      var current = document.getElementById("contact-new-dialog")
+      var current = dialogDeclaration(document.getElementById("contact-new-dialog"))
       if (!current) return
       fetch("/contacts?partial=new-contact", { headers: { Accept: "text/html", "HX-Request": "true" } })
         .then(function (response) { return response.ok ? response.text() : "" })
@@ -1487,7 +1619,7 @@ document.addEventListener("DOMContentLoaded", function () {
           if (!html) return
           var holder = document.createElement("div")
           holder.innerHTML = html
-          var fresh = holder.querySelector("#contact-new-dialog")
+          var fresh = dialogDeclaration(holder.querySelector("#contact-new-dialog"))
           if (fresh && current.isConnected) {
             current.replaceWith(fresh)
             if (typeof htmx !== "undefined") htmx.process(fresh)
@@ -1540,7 +1672,7 @@ document.addEventListener("DOMContentLoaded", function () {
         // A contact made in the new contact dialog opens once it's saved,
         // with the list showing it and an empty dialog for the next one.
         if (form.hasAttribute("data-contact-new-form") && data && data.contact_id && !data.contact_sync_setup_url) {
-          if (window.tui && window.tui.dialog) window.tui.dialog.close(form.getAttribute("data-contact-edit-dialog"))
+          if (window.templ && window.templ.dialog) window.templ.dialog.close(form.getAttribute("data-contact-edit-dialog"))
           var newLocation = data.location || "/contacts?contact=" + encodeURIComponent(data.contact_id)
           window.setTimeout(function () {
             if (typeof htmx === "undefined") { window.location.href = newLocation; return }
@@ -1560,9 +1692,9 @@ document.addEventListener("DOMContentLoaded", function () {
         if (data && data.refresh_detail && data.contact_id) {
           // The contact's dialog is inside its page: with the Gofer Sync
           // setup to show in it, the page is drawn again once it closes.
-          var openDialog = syncSetupURL && form.closest("dialog")
-          if (openDialog && openDialog.open) {
-            openDialog.addEventListener("close", function () { refreshContactsDetail(data.contact_id, null, false) }, { once: true })
+          var openDialog = syncSetupURL && form.closest('[data-slot="dialog-content"]')
+          if (openDialog && window.templ.dialog.isOpen(openDialog)) {
+            openDialog.addEventListener("dialog-close", function () { refreshContactsDetail(data.contact_id, null, false) }, { once: true })
           } else {
             refreshContactsDetail(data.contact_id, form, syncQueued)
           }
@@ -1676,7 +1808,7 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         return
       }
-      if (!e.target || !e.target.closest("[data-contact-filter-form]") || settingContactFilters) return
+      if (!e.target || !e.target.closest("[data-contact-filter-form]")) return
       applyFilters()
     })
 
@@ -1801,9 +1933,8 @@ document.addEventListener("DOMContentLoaded", function () {
     // message's menu, the first time it is about to open (see
     // translationLanguageItems in mailview.templ).
     function fillTranslationLanguageMenu(trigger) {
-      var root = trigger.closest("[data-tui-popover-root]")
-      var menu = root && root.querySelector(":scope > [data-translation-language-menu]")
-      if (!menu || menu.querySelector("[data-translation-language]")) return
+      var menu = menuPopupFor(trigger)
+      if (!menu || !menu.matches("[data-translation-language-menu]") || menu.querySelector("[data-translation-language]")) return
       var source = document.querySelector("template[data-translation-language-items]")
       if (!source) return
       var emailId = menu.getAttribute("data-translation-language-menu")
@@ -2164,10 +2295,12 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function setupMailListActions() {
+    window.mailRemovalBlocked = mailRemovalBlocked
     window.syncMailSelectionControls = syncMailSelectionControls
     window.syncMailRowSelection = syncMailRowSelection
     window.clearMailSelection = clearMailSelection
     window.applyOptimisticMailRemove = applyOptimisticRemove
+    window.beginMailRemovalSelection = beginMailRemovalSelection
 
     var suppressMailRowClickUntil = 0
     var mobileMailList = window.matchMedia("(max-width: 1023.98px)")
@@ -2218,6 +2351,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }, { passive: true })
 
     document.addEventListener("click", function (e) {
+      // A click on a drawn checkbox comes again as a click on its hidden
+      // input (components/checkbox): this listener captures both, so it
+      // acts on the input's, the one a native checkbox had.
+      if (e.target.closest && e.target.closest('[data-slot="checkbox"], [data-slot="switch"], [data-slot="radio-group-item"]')) return
       var rowLink = e.target.closest && e.target.closest(".mail-list-item[data-email-id] > a")
       if (rowLink && Date.now() < suppressMailRowClickUntil) {
         // The click that ends a long press must not also open the message.
@@ -2378,14 +2515,14 @@ document.addEventListener("DOMContentLoaded", function () {
         // A collapsed thread row stands for the whole thread; expanded messages star alone.
         var threadRow = starRow && starRow.dataset.emailId === emailId && starRow.dataset.hasThread === "true"
         if (emailId && threadRow) toggleThreadStar(emailId, starRow.dataset.threadId)
-        else if (emailId) toggleStar(emailId)
+        else if (emailId) toggleStar(emailId, starRow && starRow.dataset.emailId === emailId ? starRow.dataset.folderId : "")
       }
 
       var repairBtn = e.target.closest("[data-repair-account-action]")
       if (repairBtn) {
         var repairAccountId = repairBtn.getAttribute("data-account-id")
-        if (repairAccountId && window.tui && window.tui.dialog) {
-          window.tui.dialog.close("repair-account-" + repairAccountId)
+        if (repairAccountId && window.templ && window.templ.dialog) {
+          window.templ.dialog.close("repair-account-" + repairAccountId)
         }
       }
     }, true)
@@ -2998,7 +3135,7 @@ document.addEventListener("DOMContentLoaded", function () {
         if (mobileMailList.matches || !e.target.closest) return
         var row = e.target.closest("#mail-list-scroll .mail-list-item[data-email-id]")
         var root = document.getElementById("mail-context-menu")
-        if (!root || !window.tui || !window.tui.popover) return
+        if (!root || !window.templ || !window.templ.popover) return
         if (!row) {
           // A right-click elsewhere isn't a click, which is what closes popovers.
           if (!e.target.closest("#mail-context-menu")) closeMailContextMenu()
@@ -3016,20 +3153,20 @@ document.addEventListener("DOMContentLoaded", function () {
         fillMailContextMenu(root, row)
         closeMailContextMenu()
         placePointPopover(root, e.clientX, e.clientY)
-        window.tui.popover.open("mail-context-menu")
+        window.templ.popover.open("mail-context-menu")
       })
 
       // A press outside closes it. Popovers close on a click reaching the
       // document, which the sidebar's folder links stop on their way down.
       document.addEventListener("pointerdown", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("mail-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("mail-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#mail-context-menu")) return
         closeMailContextMenu()
       }, true)
 
       // Scrolling moves the messages from under the menu, so it closes.
       document.addEventListener("scroll", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("mail-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("mail-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#mail-context-menu")) return
         closeMailContextMenu()
       }, true)
@@ -3046,9 +3183,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function closeMailContextMenu() {
-      if (!window.tui || !window.tui.popover) return
-      window.tui.popover.close("mail-context-more")
-      window.tui.popover.close("mail-context-menu")
+      if (window.templ && window.templ.popover) {
+        window.templ.popover.close("mail-context-more")
+        window.templ.popover.close("mail-context-menu")
+      }
     }
 
     function fillMailContextMenu(root, row) {
@@ -3291,34 +3429,34 @@ document.addEventListener("DOMContentLoaded", function () {
       document.addEventListener("contextmenu", function (e) {
         if (!e.target.closest) return
         var root = document.getElementById("sidebar-context-menu")
-        if (!root || !window.tui || !window.tui.popover) return
+        if (!root || !window.templ || !window.templ.popover) return
         var target = mobileMailList.matches ? null : sidebarContextTarget(e.target)
         if (!target || !fillSidebarContextMenu(root, target)) {
-          if (!e.target.closest("#sidebar-context-menu")) window.tui.popover.close("sidebar-context-menu")
+          if (!e.target.closest("#sidebar-context-menu")) window.templ.popover.close("sidebar-context-menu")
           return
         }
         e.preventDefault()
-        window.tui.popover.close("sidebar-context-menu")
+        window.templ.popover.close("sidebar-context-menu")
         // How many rules move mail into the folder loads now, only when its
         // Rules item shows.
         var rules = root.querySelector('[data-sidebar-context-action="folder-rules"]')
         if (rules && !rules.hidden) loadFolderRulesCount(rules.querySelector("[data-folder-rules-count]"), target.folderID)
         placePointPopover(root, e.clientX, e.clientY)
-        window.tui.popover.open("sidebar-context-menu")
+        window.templ.popover.open("sidebar-context-menu")
         // Sizes load while the menu is open, so the dialog opens filled.
         if (target.accountID && window.goferPrefetchMailboxSize) window.goferPrefetchMailboxSize(target.accountID)
       })
 
       document.addEventListener("pointerdown", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("sidebar-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("sidebar-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#sidebar-context-menu")) return
-        window.tui.popover.close("sidebar-context-menu")
+        window.templ.popover.close("sidebar-context-menu")
       }, true)
 
       document.addEventListener("scroll", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("sidebar-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("sidebar-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#sidebar-context-menu")) return
-        window.tui.popover.close("sidebar-context-menu")
+        window.templ.popover.close("sidebar-context-menu")
       }, true)
 
       document.addEventListener("click", function (e) {
@@ -3782,11 +3920,11 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function openContactRestorePlace(ids, who) {
       var dialog = document.getElementById("contacts-restore-place-dialog")
-      if (!ids.length || !dialog || !window.tui || !window.tui.dialog) return
+      if (!ids.length || !dialog || !window.templ || !window.templ.dialog) return
       contactRestorePlace = { ids: ids, who: who }
       var title = dialog.querySelector("[data-contacts-restore-place-title]")
       if (title) title.textContent = ids.length === 1 && who ? goferT("js.contacts.trash.restore_to_one", { name: who }) : goferTn("js.contacts.trash.restore_to", ids.length)
-      window.tui.dialog.open("contacts-restore-place-dialog")
+      window.templ.dialog.open("contacts-restore-place-dialog")
     }
 
     document.addEventListener("submit", function (e) {
@@ -3798,7 +3936,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!place || !contactRestorePlace) return
       var pending = contactRestorePlace
       contactRestorePlace = null
-      if (window.tui && window.tui.dialog) window.tui.dialog.close("contacts-restore-place-dialog")
+      if (window.templ && window.templ.dialog) window.templ.dialog.close("contacts-restore-place-dialog")
       restoreContacts(pending.ids, pending.who, place)
     })
 
@@ -4082,13 +4220,13 @@ document.addEventListener("DOMContentLoaded", function () {
       document.body._goferContactsContextMenuBound = true
 
       function close() {
-        if (window.tui && window.tui.popover) window.tui.popover.close("contacts-context-menu")
+        if (window.templ && window.templ.popover) window.templ.popover.close("contacts-context-menu")
       }
 
       document.addEventListener("contextmenu", function (e) {
         if (!e.target.closest) return
         var root = document.getElementById("contacts-context-menu")
-        if (!root || !window.tui || !window.tui.popover) return
+        if (!root || !window.templ || !window.templ.popover) return
         var row = mobileMailList.matches ? null : e.target.closest("#contacts-list-scroll .mail-list-item[data-contact-id]")
         if (!row) {
           if (!e.target.closest("#contacts-context-menu")) close()
@@ -4123,18 +4261,18 @@ document.addEventListener("DOMContentLoaded", function () {
 
         close()
         placePointPopover(root, e.clientX, e.clientY)
-        window.tui.popover.open("contacts-context-menu")
+        window.templ.popover.open("contacts-context-menu")
       })
 
       // A press outside closes it, as the mail menus do.
       document.addEventListener("pointerdown", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("contacts-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("contacts-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#contacts-context-menu")) return
         close()
       }, true)
 
       document.addEventListener("scroll", function (e) {
-        if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("contacts-context-menu")) return
+        if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("contacts-context-menu")) return
         if (e.target && e.target.closest && e.target.closest("#contacts-context-menu")) return
         close()
       }, true)
@@ -4164,10 +4302,10 @@ document.addEventListener("DOMContentLoaded", function () {
           })
           .then(function (html) {
             var host = contactResolverHost()
-            if (window.tui && window.tui.dialog && window.tui.dialog.isOpen("contacts-resolver-dialog")) window.tui.dialog.close("contacts-resolver-dialog")
+            if (window.templ && window.templ.dialog && window.templ.dialog.isOpen("contacts-resolver-dialog")) window.templ.dialog.close("contacts-resolver-dialog")
             host.innerHTML = html
             window.requestAnimationFrame(function () {
-              if (window.tui && window.tui.dialog) window.tui.dialog.open("contacts-resolver-dialog")
+              if (window.templ && window.templ.dialog) window.templ.dialog.open("contacts-resolver-dialog")
             })
           })
           .catch(function (err) {
@@ -4260,7 +4398,7 @@ document.addEventListener("DOMContentLoaded", function () {
         choices.keep.forEach(function (item) { if (item.home) homes["home:" + item.id] = item.home })
         var kept = choices.keep.length ? postContactIDs("/api/contacts/unresolved/keep", ids(choices.keep), homes) : Promise.resolve({ kept: 0 })
         kept.then(function (result) {
-          if (window.tui && window.tui.dialog) window.tui.dialog.close("contacts-resolver-dialog")
+          if (window.templ && window.templ.dialog) window.templ.dialog.close("contacts-resolver-dialog")
           var count = Number(result && result.kept) || 0
           if (count) {
             // Their sync goes on now, and its toasts take this one's place.
@@ -4374,7 +4512,7 @@ document.addEventListener("DOMContentLoaded", function () {
         return true
       }
       if (document.getElementById(dialogID)) {
-        window.tui.dialog.open(dialogID)
+        window.templ.dialog.open(dialogID)
         return
       }
       if (blocked()) return
@@ -4392,7 +4530,7 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         document.body.removeEventListener("htmx:afterSettle", settled)
         clearTimeout(giveUp)
-        window.tui.dialog.open(dialogID)
+        window.templ.dialog.open(dialogID)
       }
       var giveUp = setTimeout(function () { document.body.removeEventListener("htmx:afterSettle", settled) }, 15000)
       document.body.addEventListener("htmx:afterSettle", settled)
@@ -4414,11 +4552,12 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       if (link && body.contains(link)) {
         var role = String(link.dataset.folderRole || "").toLowerCase()
+        var sharedRole = String(link.dataset.folderSharedRole || "").toLowerCase()
         var path = (link.getAttribute("hx-get") || "").split("?")[0].replace(/^\/folder\//, "")
         var name = link.querySelector(".flex-1")
         var folderAccount = link.dataset.mailDropAccount || ""
         // Unified folders belong to no single account.
-        return { kind: "folder", folderID: decodeURIComponent(path), accountID: folderAccount, provider: sidebarAccountProvider(folderAccount), role: role, virtual: link.hasAttribute("data-folder-appearance-virtual"), inTrash: sidebarFolderInTrash(link), name: name ? name.textContent.trim() : goferT("js.mail.this_folder") }
+        return { kind: "folder", folderID: decodeURIComponent(path), accountID: folderAccount, provider: sidebarAccountProvider(folderAccount), role: role, sharedRole: sharedRole, virtual: link.hasAttribute("data-folder-appearance-virtual"), inTrash: sidebarFolderInTrash(link), name: name ? name.textContent.trim() : goferT("js.mail.this_folder") }
       }
       var toggle = el.closest("[data-sidebar-account-toggle]")
       var accountID = toggle && toggle.getAttribute("data-sidebar-account-toggle")
@@ -4429,13 +4568,14 @@ document.addEventListener("DOMContentLoaded", function () {
       return null
     }
 
-    // Whether a folder's link is inside the Trash folder's subfolders.
+    // Whether a folder's link is inside the subfolders of a Trash folder,
+    // the account's or a shared mailbox's.
     function sidebarFolderInTrash(link) {
       var children = link.closest("[data-sidebar-folder-children]")
       while (children) {
         var group = children.parentElement
         var row = group && group.querySelector(":scope > a[data-sidebar-folder-row]")
-        if (row && String(row.dataset.folderRole || "").toLowerCase() === "trash") return true
+        if (row && (String(row.dataset.folderRole || "").toLowerCase() === "trash" || String(row.dataset.folderSharedRole || "").toLowerCase() === "trash")) return true
         children = group && group.parentElement ? group.parentElement.closest("[data-sidebar-folder-children]") : null
       }
       return false
@@ -4449,11 +4589,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Shows the items for the target; false when none apply.
     function fillSidebarContextMenu(root, target) {
+      // A folder without a role, in its account and, in a shared mailbox,
+      // in that mailbox: only those can be renamed, deleted or hidden.
+      var plain = target.role === "custom" && (!target.sharedRole || target.sharedRole === "custom")
       var shown = {
         // Starred is a view across folders, not a folder the server can mark.
         "mark-read": target.kind === "folder" && target.role !== "starred" && target.role !== "scheduled" && !/^starred(-|$)/.test(target.folderID),
-        "empty-trash": target.kind === "folder" && target.role === "trash",
-        "spam-to-trash": target.kind === "folder" && target.role === "spam",
+        "empty-trash": target.kind === "folder" && (target.role === "trash" || target.sharedRole === "trash"),
+        "spam-to-trash": target.kind === "folder" && (target.role === "spam" || target.role === "junk" || target.sharedRole === "junk"),
         // A paused account has no sync button to press.
         "sync-account": target.kind === "account" && !!sidebarAccountSyncButton(target.accountID),
         "mailbox-size": target.kind !== "tag" && !!target.accountID,
@@ -4468,16 +4611,16 @@ document.addEventListener("DOMContentLoaded", function () {
         // Only folders without a role can be hidden, so Inbox and the other
         // special folders always show. Hidden ones aren't in the sidebar to
         // show again: the Folders dialog does that.
-        "hide-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom",
+        "hide-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
         // Any tag can be hidden, of an account or of all accounts, as any
         // can be given a color. The account's Folders dialog shows an
         // account's again, and Settings → Sync the unified ones.
         "hide-tag": target.kind === "tag" && !!target.labelID,
-        "rename-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom",
-        "delete-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom",
-        "restore-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && target.role === "custom" && target.inTrash,
+        "rename-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
+        "delete-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain,
+        "restore-folder": target.kind === "folder" && !!target.accountID && target.provider !== "gmail" && plain && target.inTrash,
         // Only Local folders move for now: they change nothing on a server.
-        "move-folder": target.kind === "folder" && !!target.accountID && target.provider === "local" && target.role === "custom",
+        "move-folder": target.kind === "folder" && !!target.accountID && target.provider === "local" && plain,
         "rename-label": target.kind === "tag" && target.provider === "gmail",
         "delete-label": target.kind === "tag" && target.provider === "gmail",
       }
@@ -4684,7 +4827,7 @@ document.addEventListener("DOMContentLoaded", function () {
             return sendFolderDelete(target, info, gone >= 0, false)
           })
         }
-        var why = info.in_trash ? "js.folders.delete_in_trash" : "js.folders.delete_no_trash"
+        var why = (info.in_trash ? "js.folders.delete_in_trash" : "js.folders.delete_no_trash") + (info.shared ? "_shared" : "")
         return confirmPermanentFolderDelete(target, info, goferT(why, { inside: inside }), gone >= 0)
       }).catch(function (err) {
         console.warn(err)
@@ -4750,7 +4893,7 @@ document.addEventListener("DOMContentLoaded", function () {
             document.body.appendChild(host)
           }
           host.innerHTML = html
-          if (window.tui && window.tui.dialog) window.tui.dialog.open("folder-move-dialog")
+          window.templ.dialog.open("folder-move-dialog")
         })
         .catch(function (err) {
           showGoferToast({ id: "mail-folder-move", title: goferT("js.folders.move_failed"), description: err && err.message ? err.message : goferT("js.common.try_again"), variant: "error", icon: "error", position: "bottom-right", duration: 8000, dismissible: true })
@@ -5197,8 +5340,8 @@ document.addEventListener("DOMContentLoaded", function () {
       button.toggleAttribute("data-mail-delete-all", whole)
       if (whole) button.disabled = mailSelectionBusy
       button.setAttribute("aria-label", whole ? all.label : permanent ? goferT("js.mail.selection.delete_permanently") : goferT("js.mail.selection.delete"))
-      var root = button.closest("[data-tui-popover-root]")
-      var tooltip = root && root.querySelector("[data-mail-delete-tooltip]")
+      var content = tooltipContentOf(button)
+      var tooltip = content && content.querySelector("[data-mail-delete-tooltip]")
       if (tooltip) tooltip.textContent = whole ? all.tooltip : permanent ? goferT("js.mail.action.delete_permanently") : goferT("js.mail.action.delete")
     }
 
@@ -5242,7 +5385,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!all || !folderID || mailSelectionBusy) return
       window.goferConfirm({
         title: all.title,
-        message: all.message,
+        message: mailDeleteAllMessage(kind, folderID),
         destructive: all.destructive,
         confirmLabel: all.confirm,
       }).then(function (accepted) {
@@ -5250,9 +5393,12 @@ document.addEventListener("DOMContentLoaded", function () {
         mailSelectionBusy = true
         syncMailSelectionControls()
         // The server takes the whole folder in one request, however large.
+        var missingTrash = null
         return fetch("/api/folders/" + encodeURIComponent(folderID) + "/empty", { method: "POST", headers: { Accept: "application/json" } })
           .then(function (response) {
             if (!response.ok) throw new Error("delete all in " + kind + ": " + response.status)
+            // A shared mailbox's Spam stays where it is without its Trash.
+            missingTrash = missingFolderFromResponse(response)
             return response.json()
           })
           .then(function (data) {
@@ -5277,7 +5423,9 @@ document.addEventListener("DOMContentLoaded", function () {
               showGoferToast({ id: "mail-delete-all-folders-done", title: goferT("js.folders.deleted_in_trash", { folders: folderCount(data.folders_deleted, "js.folders.count.folders") }), variant: "success", icon: "success", position: "bottom-right", duration: 3000, dismissible: true })
               return
             }
+            if (missingTrash && missingTrash.shared) showMissingFolderToast(missingTrash, all.failed)
             if (!data || !data.removed) {
+              if (missingTrash && missingTrash.shared) return
               var note = data && data.no_trash ? all.noTrash : all.alreadyEmpty
               showGoferToast({ id: "mail-delete-all-empty", title: note, variant: "info", icon: "info", position: "bottom-right", duration: 4000, dismissible: true })
               return
@@ -5534,6 +5682,165 @@ document.addEventListener("DOMContentLoaded", function () {
       }
     }
 
+    function pendingMailRemoval(emailId) {
+      var list = currentMailListController()
+      var pending = list && list.pendingRemovals && list.pendingRemovals.get(String(emailId))
+      return pending && pending.folderID === list.folderID ? pending : null
+    }
+
+    // Never queue a second action or redirect it to a neighbor. If the
+    // folder is stale, a new attempt can retry the list request only.
+    function mailRemovalBlocked(emailId) {
+      var pending = pendingMailRemoval(emailId)
+      if (!pending) return false
+      if (pending.retry) pending.retry()
+      return true
+    }
+
+    // Capture neighbors before the request. A sync can replace the rows
+    // before the response, and the virtual list keeps them in pool order.
+    function beginMailRemovalSelection(emailId, thread, advanceNow) {
+      var list = currentMailListController()
+      if (!list) return
+      var rows = sortedRenderedMailRows(true)
+      var index = rows.findIndex(function (row) { return row.dataset.emailId === emailId })
+      // The reader can still show B after the user has selected D. Protect
+      // B against duplicate requests without taking over D's selection.
+      var follow = index >= 0 && selectedMailIds.size === 1 && selectedMailIds.has(emailId) &&
+        (thread || rows[index].dataset.hasThread !== "true")
+      var key = mailSelectAllKey(list)
+      var pending = { folderID: list.folderID, optimistic: follow && advanceNow && !list.searchScope }
+      if (!list.pendingRemovals) list.pendingRemovals = new Map()
+      list.pendingRemovals.set(emailId, pending)
+      var reader = list.selectedEmailId
+      var active = document.activeElement
+      var nextId = rows[index + 1] && rows[index + 1].dataset.emailId
+      var previousId = rows[index - 1] && rows[index - 1].dataset.emailId
+      if (follow && !nextId && list.cache) {
+        // The last rendered row need not be the last loaded one.
+        var pos = Number(rows[index].dataset.position) + 1
+        while (list.cache.has(pos) && pendingMailRemoval(list.cache.get(pos).id)) pos++
+        if (pos < list.windowStart + list.effectiveCount && list.cache.has(pos)) nextId = list.cache.get(pos).id
+      }
+
+      function sameList() {
+        return currentMailListController() === list && mailSelectAllKey(list) === key
+      }
+
+      function unchanged(id) {
+        return sameList() && (!list.selectedEmailId || list.selectedEmailId === reader) &&
+          selectedMailIds.size === (id ? 1 : 0) && selectedMailIdForKeyboard() === id
+      }
+
+      function cachedPosition(id) {
+        var pos = list.indexById && list.indexById.get(id)
+        if (pos != null && pos >= list.windowStart && pos < list.windowStart + list.effectiveCount) return pos
+      }
+
+      function advance() {
+        var row = mailRowById(nextId)
+        var pos = cachedPosition(nextId)
+        if (!row && pos !== undefined) {
+          list.scrollToOffset(list.offsetAtPosition(pos))
+          list.render()
+          row = mailRowById(nextId)
+        }
+        if (!row) row = mailRowById(previousId)
+        nextId = row ? row.dataset.emailId : null
+        if (reader && !list.selectedEmailId) setMailViewEmpty()
+        clearKeyboardMailSelection()
+        selectKeyboardMailRow(row)
+        reader = null
+        active = document.activeElement
+
+        // The phone reader can still be sliding away. Focus the list when
+        // it becomes visible, unless the user has moved on in the meantime.
+        if (row && active !== row.querySelector(":scope > a")) {
+          var tries = 0
+          requestAnimationFrame(function focusAfterClose() {
+            if (!unchanged(nextId) || (document.activeElement !== active && document.activeElement !== document.body)) return
+            var current = mailRowById(nextId)
+            var link = current && current.querySelector(":scope > a")
+            if (!link) return
+            link.focus({ preventScroll: true })
+            if (document.activeElement !== link && ++tries < 20) requestAnimationFrame(focusAfterClose)
+          })
+        }
+      }
+
+      // Separate Delete presses can advance immediately. Archive, Move and
+      // search results need a fresh list to tell whether the row stayed.
+      if (pending.optimistic) advance()
+      // The Move dialog can still be closing. It hands focus back once its
+      // exit animation is over, and says so with dialog-close; a hidden
+      // portal means it has gone already.
+      var dialog = document.getElementById("mail-move-dialog")
+      if (dialog && dialog.closest("[hidden]")) dialog = null
+      if (dialog) dialog.addEventListener("dialog-close", function () {
+        dialog = null
+        active = document.activeElement
+      }, { once: true })
+
+      // A refused mutation can roll back immediately. Once it succeeds,
+      // only a successful refresh can tell us that a row is still present.
+      return function (updated, animate) {
+        if (!updated) return settle(false)
+        return refresh(true)
+
+        async function refresh(retry) {
+          pending.retry = null
+          if (pending.toast) removeGoferToastNow(pending.toast)
+          if (!sameList()) return settle(true)
+          try {
+            await list.refreshCurrentFolder({ afterRemoval: true, noAnimation: !animate })
+          } catch (err) {
+            if (!sameList()) return settle(true)
+            if (retry) return refresh(false)
+            // Stay protected until a later refresh or a user-initiated retry.
+            pending.retry = function () { refresh(false) }
+            pending.onRefresh = function () { settle(true) }
+            pending.toast = showGoferToast({
+              id: "mail-removal-refresh", title: goferT("js.settings.operations.refresh_failed"),
+              secondaryActionLabel: goferT("js.mail.body.retry"),
+              onSecondaryAction: function () { if (pending.retry) pending.retry() },
+              variant: "error", dismissible: true, duration: 10000,
+            })
+            return
+          }
+          settle(true)
+        }
+      }
+
+      function settle(updated) {
+        if (list.pendingRemovals.get(emailId) !== pending) return false
+        if (updated && dialog && sameList()) {
+          dialog.addEventListener("dialog-close", function () { settle(true) }, { once: true })
+          return
+        }
+        list.pendingRemovals.delete(emailId)
+        if (pending.toast) removeGoferToastNow(pending.toast)
+        if (!sameList()) return false
+        clearOptimisticRemove([emailId])
+        var original = mailRowById(emailId)
+        if (pending.optimistic) {
+          if ((updated && !original) || !unchanged(nextId)) return false
+          var current = mailRowById(nextId)
+          if (document.activeElement !== active && document.activeElement !== (current ? current.querySelector(":scope > a") : document.body)) return false
+          return selectKeyboardMailRow(original)
+        }
+        if (!updated || original || cachedPosition(emailId) !== undefined) return
+        var selected = unchanged(emailId)
+        if (follow && selected && (document.activeElement === active || document.activeElement === document.body)) {
+          advance()
+          return
+        }
+        // Arrow keys may have moved the selection while the old message
+        // was still open. Only clear what belonged to the removed row.
+        if (selected) clearMailSelection()
+        if (reader === emailId && list.selectedEmailId === emailId) clearActiveMailSelection()
+      }
+    }
+
     // anchor is where the action was asked for, for a popover about it.
     // only, when given, is what to act on instead of the selection, as
     // { id, thread } targets, and the selection then stays as it is: a
@@ -5541,6 +5848,7 @@ document.addEventListener("DOMContentLoaded", function () {
     function performMailSelectionAction(action, anchor, only) {
       if (mailSelectionBusy || (!only && selectedMailIds.size === 0)) return
       var ids = only ? only.map(function (target) { return target.id }) : Array.from(selectedMailIds)
+      if (ids.some(mailRemovalBlocked)) return
       var actionTargets = function () { return only || selectedMailTargets(ids) }
       var finish = only ? function () {} : clearMailSelection
       if (action === "archive" && !mailFolderIsArchive(currentMailListFolderID()) && archiveSelectionBlocked(ids, anchor, only)) return
@@ -5581,23 +5889,30 @@ document.addEventListener("DOMContentLoaded", function () {
         var current = virtualMailList && virtualMailList.selectedEmailId
         var starring = action === "star" || action === "unstar"
         var removesFromFolder = !starring
-        if (removesFromFolder && current && ids.indexOf(current) !== -1) setMailViewEmpty()
+        var completeRemoval = ids.length === 1 && (action === "delete" || action === "archive") &&
+          beginMailRemovalSelection(ids[0], targets[0].thread, action === "delete")
+        if (!completeRemoval && removesFromFolder && current && ids.indexOf(current) !== -1) setMailViewEmpty()
         if (removesFromFolder) applyOptimisticRemove(ids)
-        finish()
+        if (!completeRemoval) finish()
         var path = action === "unarchive" ? "/api/messages/unarchive" : action === "archive" ? "/api/messages/archive" : (action === "delete" ? "/api/messages/delete" : (action === "spam" ? "/api/messages/spam" : (action === "not-spam" ? "/api/messages/not-spam" : "/api/messages/star")))
         var extra = starring ? { state: action === "star" ? "starred" : "unstarred" } : null
         if (action === "delete") extra = { folder_id: currentMailListFolderID() }
         if (action === "spam" || action === "not-spam" || action === "unarchive") extra = { folder_id: currentMailListFolderID() }
         sendBulkMessageAction(path, targets, extra).then(function (totals) {
           showMailActionSkippedToast(action, totals)
-          // Rows the server didn't move, such as those of an account without
-          // the folder, come back once the list is fresh.
-          if (virtualMailList && typeof virtualMailList.refreshCurrentFolder === "function") {
+          if (completeRemoval) {
+            completeRemoval(!!totals.updated, true)
+            if (!totals.updated && !totals.missingFolder && !totals.kept_trash) showGoferToast({ title: goferT(action === "archive" ? "js.mail.archive.failed" : "js.mail.delete.failed"), variant: "error", duration: 5000 })
+          } else if (virtualMailList && typeof virtualMailList.refreshCurrentFolder === "function") {
             virtualMailList.refreshCurrentFolder({ noAnimation: starring }).catch(function () {}).then(function () { clearOptimisticRemove(ids) })
           } else {
             clearOptimisticRemove(ids)
           }
           refreshSidebarUnread()
+        }, function (err) {
+          if (!completeRemoval) throw err
+          completeRemoval(false)
+          showGoferToast({ title: goferT(action === "archive" ? "js.mail.archive.failed" : "js.mail.delete.failed"), variant: "error", duration: 5000 })
         })
         return
       }
@@ -6321,6 +6636,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function moveDroppedMail(ids, folderID, sourceFolderID) {
+      if (ids.some(mailRemovalBlocked)) return
       var targets = selectedMailTargets(ids)
       var current = virtualMailList && virtualMailList.selectedEmailId
       if (current && ids.indexOf(current) !== -1) setMailViewEmpty()
@@ -6369,8 +6685,8 @@ document.addEventListener("DOMContentLoaded", function () {
         if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || String(e.key || "").toLowerCase() !== "a") return
         if (e.defaultPrevented || !document.getElementById("mail-list-scroll") || document.getElementById("calendar-main")) return
         var target = e.target
-        if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true'], [data-compose-editor], [data-compose-pane], dialog[open]")) return
-        if (document.querySelector("dialog[open]")) return
+        if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true'], [data-compose-editor], [data-compose-pane], [data-slot='dialog-content']")) return
+        if (document.querySelector("[data-slot='dialog-content'][data-open]")) return
         e.preventDefault()
         applyMailSelectChoice("all")
       })
@@ -6447,16 +6763,10 @@ document.addEventListener("DOMContentLoaded", function () {
           if (typeof handleReply === "function") handleReply(null, "forward")
           return
         }
-        if (key === "e") {
+        if (key === "e" || key === "delete" || key === "#") {
           e.preventDefault()
-          ensureKeyboardMailSelection()
-          performMailSelectionAction("archive")
-          return
-        }
-        if (key === "delete" || key === "#") {
-          e.preventDefault()
-          ensureKeyboardMailSelection()
-          performMailSelectionAction("delete")
+          if (e.repeat || !ensureKeyboardMailSelection()) return
+          performMailSelectionAction(key === "e" ? "archive" : "delete")
           return
         }
         if (key === "s") {
@@ -6480,7 +6790,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
       // A row's checkbox, focused once clicked, is the list's own.
       if (target.closest("input, textarea, select, [contenteditable='true'], [data-compose-editor], [data-compose-pane]") && !target.closest("[data-mail-row-check]")) return true
-      if (document.querySelector("dialog[open]")) return true
+      if (document.querySelector("[data-slot='dialog-content'][data-open]")) return true
       return false
     }
 
@@ -6507,8 +6817,11 @@ document.addEventListener("DOMContentLoaded", function () {
       return hadActive
     }
 
-    function sortedRenderedMailRows() {
-      return renderedMailRows().sort(function (a, b) {
+    function sortedRenderedMailRows(skipPending) {
+      return renderedMailRows().filter(function (row) {
+        var pending = pendingMailRemoval(row.dataset.emailId)
+        return !row.closest("[hidden], [data-mail-list-transition-overlay]") && !(pending && (skipPending || pending.optimistic))
+      }).sort(function (a, b) {
         return (parseInt(a.dataset.position, 10) || 0) - (parseInt(b.dataset.position, 10) || 0)
       })
     }
@@ -6525,7 +6838,9 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function mailRowById(emailId) {
       if (!emailId) return null
-      return document.querySelector('#mail-list-scroll .mail-list-item[data-email-id="' + cssEscape(emailId) + '"]')
+      return renderedMailRows().find(function (row) {
+        return row.dataset.emailId === emailId && !row.closest("[hidden], [data-mail-list-transition-overlay]")
+      })
     }
 
     function selectKeyboardMailRow(row) {
@@ -6638,14 +6953,14 @@ document.addEventListener("DOMContentLoaded", function () {
     // The shortcuts are listed in the sidebar's "?" popover; the key opens
     // the same popover.
     function toggleShortcutHelp() {
-      var root = document.getElementById("sidebar-shortcuts")
-      if (!root || !window.tui || !window.tui.popover || !root.getClientRects().length) return
-      window.tui.popover.toggle("sidebar-shortcuts")
+      var trigger = document.querySelector('[data-templ-controls="sidebar-shortcuts"]')
+      if (!trigger || !window.templ || !window.templ.popover || !trigger.getClientRects().length) return
+      window.templ.popover.toggle("sidebar-shortcuts")
     }
 
     function closeShortcutHelp() {
-      if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("sidebar-shortcuts")) return false
-      window.tui.popover.close("sidebar-shortcuts")
+      if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("sidebar-shortcuts")) return false
+      window.templ.popover.close("sidebar-shortcuts")
       return true
     }
   }
@@ -6657,6 +6972,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var committedParticipant = ""
     var contactFilterSearchTimer = null
     var contactFilterSearchSequence = 0
+    var contactFilterOptionCount = 0
     var activePillOverflowFrame = null
     var activePillAnimationDelay = 190
 
@@ -6685,6 +7001,7 @@ document.addEventListener("DOMContentLoaded", function () {
         minSizeMB: "",
         maxSizeMB: "",
         tag: "",
+        flagColor: "",
         accountId: "",
         query: "",
         afterDate: "",
@@ -6741,6 +7058,7 @@ document.addEventListener("DOMContentLoaded", function () {
           filters.maxSizeMB = originalMin
         }
         filters.tag = (advanced.querySelector('input[name="tag"]') || {}).value || ""
+        filters.flagColor = (advanced.querySelector('input[name="flag_color"]') || {}).value || ""
         filters.accountId = (advanced.querySelector('input[name="account_id"]') || {}).value || ""
         filters.afterDate = (advanced.querySelector('input[name="after_date"]') || {}).value || ""
         filters.beforeDate = (advanced.querySelector('input[name="before_date"]') || {}).value || ""
@@ -6766,7 +7084,7 @@ document.addEventListener("DOMContentLoaded", function () {
         (filters.read ? 1 : 0) + (filters.noAttachments ? 1 : 0) + (filters.hasTags ? 1 : 0) + (filters.noTags ? 1 : 0) +
         (filters.threadsOnly ? 1 : 0) + (filters.noThreads ? 1 : 0) + (filters.participant ? 1 : 0) + (filters.from ? 1 : 0) + (filters.to ? 1 : 0) +
         (filters.recipientType ? 1 : 0) + (filters.recipientDomain ? 1 : 0) + (filters.subject ? 1 : 0) + (filters.body ? 1 : 0) + (filters.fromDomain ? 1 : 0) +
-        (filters.attachment ? 1 : 0) + (filters.attachmentType ? 1 : 0) + (filters.minSizeMB ? 1 : 0) + (filters.maxSizeMB ? 1 : 0) + (filters.tag ? 1 : 0) + (filters.accountId ? 1 : 0) +
+        (filters.attachment ? 1 : 0) + (filters.attachmentType ? 1 : 0) + (filters.minSizeMB ? 1 : 0) + (filters.maxSizeMB ? 1 : 0) + (filters.tag ? 1 : 0) + (filters.flagColor ? 1 : 0) + (filters.accountId ? 1 : 0) +
         (filters.query ? 1 : 0) + (filters.afterDate ? 1 : 0) + (filters.beforeDate ? 1 : 0)
     }
 
@@ -6811,6 +7129,7 @@ document.addEventListener("DOMContentLoaded", function () {
         { key: "minSizeMB", name: "min_size_mb", label: goferT("js.mail.filters.min_size_mb") },
         { key: "maxSizeMB", name: "max_size_mb", label: goferT("js.mail.filters.max_size_mb") },
         { key: "tag", name: "tag", label: goferT("js.mail.filters.tag") },
+        { key: "flagColor", name: "flag_color", label: goferT("js.mail.flag_color.title") },
         { key: "unread", name: "unread", label: goferT("js.mail.filters.flag.unread") },
         { key: "read", name: "read", label: goferT("js.mail.filters.flag.read") },
         { key: "attachments", name: "attachments", label: goferT("js.mail.filters.flag.attachments") },
@@ -6823,8 +7142,11 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function displayValueForAdvanced(name, value) {
+      if (name === "flag_color") return goferT("js.mail.flag_color." + value)
       if (name === "account_id") {
-        var item = document.querySelector('[data-tui-selectbox-value="' + value + '"]')
+        var accountInput = document.querySelector('[data-mail-advanced-filter-form] input[name="account_id"]')
+        var accountSelect = accountInput && accountInput.closest('[data-slot="select"]')
+        var item = accountSelect && accountSelect.querySelector('[data-slot="select-item"][data-templ-value="' + CSS.escape(value) + '"]')
         return item ? item.textContent.trim() : value
       }
       return value
@@ -6976,6 +7298,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (filters.minSizeMB) pills.push({ name: "min_size_mb", label: L("min_size_mb"), value: filters.minSizeMB + " MB" })
       if (filters.maxSizeMB) pills.push({ name: "max_size_mb", label: L("max_size_mb"), value: filters.maxSizeMB + " MB" })
       if (filters.tag) pills.push({ name: "tag", label: L("tag"), value: filters.tag })
+      if (filters.flagColor) pills.push({ name: "flag_color", label: goferT("js.mail.flag_color.title"), value: displayValueForAdvanced("flag_color", filters.flagColor) })
       return pills
     }
 
@@ -7213,26 +7536,23 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!form) return
       var inputs = form.querySelectorAll("input")
       for (var i = 0; i < inputs.length; i++) {
+        // A calendar's month and year menus keep showing its month.
+        if (inputs[i].closest('[data-slot="calendar-caption"]')) continue
         if (inputs[i].type === "checkbox") inputs[i].checked = false
         else inputs[i].value = ""
       }
       var displays = form.querySelectorAll("[data-mail-date-display]")
       for (var j = 0; j < displays.length; j++) displays[j].textContent = filterDateText("")
-      var calendars = form.querySelectorAll("[data-tui-calendar-container]")
-      for (var k = 0; k < calendars.length; k++) {
-        calendars[k].removeAttribute("data-tui-calendar-selected-date")
+      // The calendars show their emptied fields.
+      var calendarFields = form.querySelectorAll("[data-templ-calendar-input]")
+      for (var k = 0; k < calendarFields.length; k++) {
+        calendarFields[k].dispatchEvent(new Event("input", { bubbles: true }))
       }
-      var selectHidden = form.querySelectorAll("[data-tui-selectbox-hidden-input]")
-      for (var s = 0; s < selectHidden.length; s++) {
-        selectHidden[s].value = ""
-        var selectRoot = selectHidden[s].closest(".select-container")
-        if (selectRoot) {
-          var valueEl = selectRoot.querySelector("[data-tui-selectbox-placeholder]")
-          if (valueEl) valueEl.textContent = valueEl.getAttribute("data-tui-selectbox-placeholder") || ""
-          var selectedItems = selectRoot.querySelectorAll("[data-tui-selectbox-selected='true']")
-          for (var si = 0; si < selectedItems.length; si++) selectedItems[si].setAttribute("data-tui-selectbox-selected", "false")
-        }
-      }
+      // The dropdowns show their emptied inputs, the contact field its
+      // placeholder.
+      var selectInputs = form.querySelectorAll('[data-slot="select"] > input[name]')
+      for (var s = 0; s < selectInputs.length; s++) selectInputs[s].dispatchEvent(new Event("input", { bubbles: true }))
+      setContactFilterValue("")
       var tristates = form.querySelectorAll("[data-mail-tristate]")
       for (var t = 0; t < tristates.length; t++) setFilterTriState(tristates[t].getAttribute("data-mail-tristate"), "")
       syncAttachmentExtensionField()
@@ -7278,10 +7598,13 @@ document.addEventListener("DOMContentLoaded", function () {
       setInputValue("min_size_mb", filters.minSizeMB || "")
       setInputValue("max_size_mb", filters.maxSizeMB || "")
       setInputValue("tag", filters.tag || "")
+      setInputValue("flag_color", filters.flagColor || "")
       setInputValue("account_id", filters.accountId || "")
       setInputValue("after_date", filters.afterDate || "")
       setInputValue("before_date", filters.beforeDate || "")
       syncAttachmentExtensionField()
+      var retiredFlag = document.querySelector("[data-mail-retired-flag-label]")
+      if (retiredFlag) retiredFlag.hidden = (filters.tag || "") !== retiredFlag.getAttribute("data-mail-retired-flag-label")
       syncMailFolderHeading(filters)
       renderActivePills(filters)
       syncFilterButton(filters)
@@ -7304,13 +7627,8 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       var dateDisplay = form.querySelector('[data-mail-date-display="' + name + '"]')
       if (dateDisplay) dateDisplay.textContent = filterDateText("")
-      var selectRoot = input && input.closest(".select-container")
-      if (selectRoot) {
-        var valueEl = selectRoot.querySelector("[data-tui-selectbox-placeholder]")
-        if (valueEl) valueEl.textContent = valueEl.getAttribute("data-tui-selectbox-placeholder") || ""
-        var selectedItems = selectRoot.querySelectorAll("[data-tui-selectbox-selected='true']")
-        for (var i = 0; i < selectedItems.length; i++) selectedItems[i].setAttribute("data-tui-selectbox-selected", "false")
-      }
+      // A dropdown or a calendar shows its emptied input.
+      if (input && (input.closest('[data-slot="select"]') || input.matches("[data-templ-calendar-input]"))) input.dispatchEvent(new Event("input", { bubbles: true }))
       if (name === "attachment_type") {
         var extension = form.querySelector('input[name="attachment_extension"]')
         if (extension) extension.value = ""
@@ -7392,24 +7710,20 @@ document.addEventListener("DOMContentLoaded", function () {
       return document.querySelector("[data-mail-contact-filter-select]")
     }
 
+    // contactFilterOption is an item of the contact list, a copy of the
+    // one the page keeps for it, chosen when its address is the filter.
     function contactFilterOption(email, label, selected) {
-      var item = document.createElement("div")
-      item.className = "select-item group relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm font-light outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground data-[tui-selectbox-selected=true]:bg-accent data-[tui-selectbox-selected=true]:text-accent-foreground"
-      item.setAttribute("role", "option")
-      item.setAttribute("tabindex", "0")
-      item.setAttribute("data-tui-selectbox-value", email)
-      item.setAttribute("data-tui-selectbox-selected", selected ? "true" : "false")
-      item.setAttribute("data-tui-selectbox-disabled", "false")
-
-      var text = document.createElement("span")
-      text.className = "select-item-text min-w-0 truncate pr-6"
-      text.textContent = label || email
-      item.appendChild(text)
-
-      var check = document.createElement("span")
-      check.className = "select-check absolute right-2 flex h-3.5 w-3.5 items-center justify-center text-xs opacity-0 group-data-[tui-selectbox-selected=true]:opacity-100"
-      check.textContent = "✓"
-      item.appendChild(check)
+      var root = contactFilterSelect()
+      var template = root && root.querySelector("template[data-mail-contact-filter-item]")
+      var item = template.content.firstElementChild.cloneNode(true)
+      item.id = "mail-contact-filter-option-" + (++contactFilterOptionCount)
+      item.setAttribute("data-templ-value", email)
+      item.setAttribute("aria-selected", selected ? "true" : "false")
+      if (selected) item.setAttribute("data-selected", "true")
+      else item.removeAttribute("data-selected")
+      var check = item.querySelector("[data-selected]:not([data-slot])")
+      if (check) check.hidden = !selected
+      item.querySelector(".select-item-text").textContent = label || email
       return item
     }
 
@@ -7469,15 +7783,15 @@ document.addEventListener("DOMContentLoaded", function () {
       options.innerHTML = ""
       if (value) options.appendChild(contactFilterOption(value, value, true))
       else contactFilterStatus(options, goferT("js.contacts.picker.type_more"))
-      input.value = value
+      if (window.templ && window.templ.combobox) window.templ.combobox.showValue(input, value)
+      else input.value = value
       input.dispatchEvent(new Event("input", { bubbles: true }))
       return true
     }
 
     function scheduleContactFilterSearch(searchInput) {
       var query = String(searchInput && searchInput.value || "").trim()
-      var root = searchInput && searchInput.closest("[data-mail-contact-filter-select]")
-      var options = root && root.querySelector("[data-mail-contact-filter-options]")
+      var options = contactFilterSelect() && contactFilterSelect().querySelector("[data-mail-contact-filter-options]")
       if (!options) return
       if (contactFilterSearchTimer) window.clearTimeout(contactFilterSearchTimer)
       var sequence = ++contactFilterSearchSequence
@@ -7509,6 +7823,8 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!input) return false
       if (input.type === "checkbox") input.checked = value === true || value === "1" || value === "true"
       else input.value = value
+      // A dropdown or a calendar shows the value it is given.
+      if (input.closest('[data-slot="select"]') || input.matches("[data-templ-calendar-input]")) input.dispatchEvent(new Event("input", { bubbles: true }))
       var dateDisplay = form.querySelector('[data-mail-date-display="' + name + '"]')
       if (dateDisplay) dateDisplay.textContent = filterDateText(value)
       return true
@@ -7576,7 +7892,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var partial = []
       select.querySelectorAll(".select-item").forEach(function (item) {
         var text = ((item.querySelector(".select-item-text") || item).textContent || "").trim().toLowerCase()
-        var id = item.getAttribute("data-tui-selectbox-value") || ""
+        var id = item.getAttribute("data-templ-value") || ""
         if (!id) return
         if (text === wanted || id === value) exact = id
         else if (text.indexOf(wanted) !== -1) partial.push(id)
@@ -7692,7 +8008,7 @@ document.addEventListener("DOMContentLoaded", function () {
       // Clearing the search in search results goes back to the folder it
       // started from, keeping any other filters; so does clearing a tag's
       // search of its tag, when nothing else is left to search for.
-      if (scoped && (name === "q" || (name === "tag" && activeFilterCount(readFilters()) === 0))) {
+      if (scoped && (name === "q" || ((name === "tag" || name === "flag_color") && activeFilterCount(readFilters()) === 0))) {
         renderActivePills()
         window.GoferMailSearch.navigate(null)
         return
@@ -7780,6 +8096,15 @@ document.addEventListener("DOMContentLoaded", function () {
     })
 
     document.addEventListener("click", function (e) {
+      if (e.target.closest("[data-mail-edit-retired-flag-filter]")) {
+        var filterButton = document.querySelector("[data-mail-filter-button]")
+        var contentPanel = document.querySelector('[data-mail-filter-panel-button="content"]')
+        if (filterButton && contentPanel) {
+          filterButton.click()
+          switchAdvancedFilterPanel(contentPanel)
+        }
+        return
+      }
       var panelButton = e.target && e.target.closest && e.target.closest("[data-mail-filter-panel-button]")
       if (panelButton) {
         e.preventDefault()
@@ -7810,7 +8135,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var filtersClose = e.target && e.target.closest && e.target.closest("[data-mail-filters-close]")
       if (filtersClose) {
         e.preventDefault()
-        if (window.tui && window.tui.popover) window.tui.popover.close("mail-filters-popover")
+        if (window.templ && window.templ.popover) window.templ.popover.close("mail-filters-popover")
         return
       }
 
@@ -7859,7 +8184,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!form) return
       e.preventDefault()
       applyCurrentFilters()
-      if (window.tui && window.tui.popover) window.tui.popover.close("mail-filters-popover")
+      if (window.templ && window.templ.popover) window.templ.popover.close("mail-filters-popover")
     })
 
     document.addEventListener("click", function (e) {
@@ -7877,7 +8202,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var command = e.target.closest && e.target.closest("[data-mail-search-command]")
       if (!command) return
       var search = document.querySelector("[data-mail-search-input]")
-      if (window.tui && window.tui.popover) window.tui.popover.close("mail-search-help")
+      if (window.templ && window.templ.popover) window.templ.popover.close("mail-search-help")
       if (!search) return
       var text = command.getAttribute("data-mail-search-command")
       var before = search.value.replace(/\s+$/, "")
@@ -7901,8 +8226,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function searchSuggestOpen() {
-      var content = document.querySelector("[data-mail-search-suggest-content]")
-      return !!(content && content.getAttribute("data-tui-popover-open") === "true")
+      return !!(window.templ && window.templ.popover && window.templ.popover.isOpen("mail-search-suggest"))
     }
 
     function closeSearchSuggest() {
@@ -7911,7 +8235,7 @@ document.addEventListener("DOMContentLoaded", function () {
         input.setAttribute("aria-expanded", "false")
         input.removeAttribute("aria-activedescendant")
       }
-      if (searchSuggestOpen() && window.tui && window.tui.popover) window.tui.popover.close("mail-search-suggest")
+      if (searchSuggestOpen()) window.templ.popover.close("mail-search-suggest")
     }
 
     // The word the cursor is in, and where it starts and ends.
@@ -7932,7 +8256,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var values = []
       if (!select) return values
       select.querySelectorAll(".select-item").forEach(function (item) {
-        if (!item.getAttribute("data-tui-selectbox-value")) return
+        if (!item.getAttribute("data-templ-value")) return
         var text = ((item.querySelector(".select-item-text") || item).textContent || "").trim()
         if (text && !/\s/.test(text)) values.push(text)
       })
@@ -7984,11 +8308,11 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       input.setAttribute("aria-expanded", "true")
       list.scrollTop = 0
-      if (!searchSuggestOpen() && window.tui && window.tui.popover) {
+      if (!searchSuggestOpen() && window.templ && window.templ.popover) {
         var content = document.querySelector("[data-mail-search-suggest-content]")
         var wrap = input.closest(".mail-list-search-input-wrap")
         if (content && wrap) content.style.minWidth = Math.min(wrap.offsetWidth, 448) + "px"
-        window.tui.popover.open("mail-search-suggest")
+        window.templ.popover.open("mail-search-suggest")
       }
     }
 
@@ -8091,7 +8415,7 @@ document.addEventListener("DOMContentLoaded", function () {
       // The search field filters only on Enter (commitSearchInput), so
       // search text and commands can take as long as they need.
       if (e.target && e.target.matches && e.target.matches("[data-mail-search-input]")) return
-      if (e.target && e.target.matches && e.target.matches("[data-tui-selectbox-search]") && e.target.closest("[data-mail-contact-filter-select]")) {
+      if (e.target && e.target.matches && e.target.matches("[data-mail-contact-filter-search]")) {
         scheduleContactFilterSearch(e.target)
       }
       if (!e.target || !e.target.closest || !e.target.closest("[data-mail-advanced-filter-form]")) return
@@ -8109,13 +8433,13 @@ document.addEventListener("DOMContentLoaded", function () {
       syncAdvancedFilterCount()
     })
 
-    document.addEventListener("calendar-date-selected", function (e) {
-      var container = e.target && e.target.closest && e.target.closest("[data-tui-calendar-container]")
-      if (!container) return
-      var hidden = container.closest("[data-tui-calendar-wrapper]") && container.closest("[data-tui-calendar-wrapper]").querySelector("[data-tui-calendar-hidden-input]")
-      if (!hidden || !hidden.name) return
-      var display = document.querySelector('[data-mail-date-display="' + hidden.name + '"]')
-      if (display) display.textContent = filterDateText(hidden.value)
+    // A date filter's button shows the day its calendar holds.
+    document.addEventListener("input", function (e) {
+      var field = e.target
+      if (!field || !field.matches || !field.matches("[data-templ-calendar-input]") || !field.name) return
+      if (!field.closest("[data-mail-advanced-filter-form]")) return
+      var display = document.querySelector('[data-mail-date-display="' + field.name + '"]')
+      if (display) display.textContent = filterDateText(field.value)
       syncAdvancedFilterCount()
     })
 
@@ -8259,8 +8583,8 @@ document.addEventListener("DOMContentLoaded", function () {
   function markAccountDeleting(accountId) {
     var card = document.getElementById("account-card-" + accountId)
     if (!card) return
-    if (window.tui && window.tui.dialog) {
-      window.tui.dialog.close("delete-account-" + accountId)
+    if (window.templ && window.templ.dialog) {
+      window.templ.dialog.close("delete-account-" + accountId)
     }
     card.dataset.accountDeleting = "true"
     var actions = card.querySelector("[data-account-actions]")
@@ -8391,7 +8715,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var accountId = decodeURIComponent(match[1])
       var button = evt.detail.elt && evt.detail.elt.closest ? evt.detail.elt.closest("[data-account-delete-submit]") : null
       if (evt.detail.xhr.status === 202) {
-        if (window.tui && window.tui.dialog) window.tui.dialog.close("delete-account-" + accountId)
+        if (window.templ && window.templ.dialog) window.templ.dialog.close("delete-account-" + accountId)
         trackAccountDeletion(accountId)
         refreshMailSidebarBody()
         return
@@ -9535,7 +9859,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (!detail || typeof htmx === "undefined") return
     var editForm = detail.querySelector("[data-contact-edit-form]")
     var editDialogID = editForm && editForm.getAttribute("data-contact-edit-dialog")
-    if (editDialogID && window.tui && window.tui.dialog && window.tui.dialog.isOpen(editDialogID)) return
+    if (editDialogID && window.templ && window.templ.dialog && window.templ.dialog.isOpen(editDialogID)) return
     htmx.ajax("GET", "/contacts?partial=detail&contact=" + encodeURIComponent(contactID), { target: "#contacts-detail", swap: "outerHTML" })
   }
 
@@ -9997,7 +10321,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var base = counted ? counted[1] : title
     var scope = (window.GoferSettings && GoferSettings.get("title_unread_count")) || "inboxes"
     var n = 0
-    if (titleUnreadCounts && scope !== "off") n = Number(titleUnreadCounts[scope === "all" ? "all" : "inbox"] || 0)
+    if (titleUnreadCounts && scope !== "off") n = Number(titleUnreadCounts[scope === "all" ? "title_all" : "inbox"] || 0)
     var next = n > 0 ? goferT("js.page.title_unread", { count: n > 99 ? "99+" : String(n), title: base }) : base
     titleUnreadWritten = next
     if (next !== title) document.title = next
@@ -10315,6 +10639,8 @@ document.addEventListener("DOMContentLoaded", function () {
     // The tag's pill shows now, as with a typed search, not after the swap.
     var tag = url.searchParams.get("tag") || ""
     if (tag && window.showMailFilterPills) window.showMailFilterPills({ tag: tag })
+    var flagColor = url.searchParams.get("flag_color") || ""
+    if (flagColor && window.showMailFilterPills) window.showMailFilterPills({ flagColor: flagColor })
 
     var mainContent = document.getElementById("main-content")
     var isOnSettings = mainContent && mainContent.querySelector("[data-settings-page]")
@@ -10385,23 +10711,26 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function setupEmailSelectionTracking() {
     document.body.addEventListener("htmx:beforeRequest", function (evt) {
-      if (
-        evt.detail.pathInfo &&
-        evt.detail.pathInfo.requestPath &&
-          evt.detail.pathInfo.requestPath.match(/^\/email\/[^/?]+(?:\?.*)?$/)
-      ) {
-        showMailViewLoading(evt.detail.elt)
-        selectOpeningEmail(evt)
-      }
+      var emailId = openingEmailId(evt)
+      if (!emailId) return
+      showMailViewLoading(evt.detail.elt)
+      selectOpeningEmail(emailId, evt.detail.elt)
     })
+
+    // The message a request opens, empty for one about a part of it, such as
+    // its attachments.
+    function openingEmailId(evt) {
+      var path = evt.detail.pathInfo && evt.detail.pathInfo.requestPath
+      var match = path && path.match(/^\/email\/([^/?]+)(?:\?.*)?$/)
+      return match ? match[1] : ""
+    }
 
     // The list marks the message as soon as it starts loading, together with
     // the reader's loading sheet. Marking it once the reader arrived left the
     // previous message marked for as long as a long conversation took.
-    function selectOpeningEmail(evt) {
+    function selectOpeningEmail(emailId, trigger) {
       if (!virtualMailList) return
-      var emailId = evt.detail.pathInfo.requestPath.replace("/email/", "").split("?")[0]
-      var inThread = !!(evt.detail.elt && evt.detail.elt.closest && evt.detail.elt.closest(".thread-sub-item"))
+      var inThread = !!(trigger && trigger.closest && trigger.closest(".thread-sub-item"))
       if (preserveMailListSelectionFor === emailId) {
         preserveMailListSelectionFor = null
         virtualMailList.syncSelectionClasses(virtualMailList.itemsContainer)
@@ -10415,16 +10744,10 @@ document.addEventListener("DOMContentLoaded", function () {
       }
     }
 
-	document.body.addEventListener("htmx:afterRequest", function (evt) {
-	  if (
-		evt.detail.pathInfo &&
-		evt.detail.pathInfo.requestPath &&
-		evt.detail.pathInfo.requestPath.startsWith("/email/")
-	  ) {
-		var emailId = evt.detail.pathInfo.requestPath.replace("/email/", "").split("?")[0]
-		scheduleAutoMarkRead(emailId, evt.detail.elt)
-	  }
-	})
+    document.body.addEventListener("htmx:afterRequest", function (evt) {
+      var emailId = openingEmailId(evt)
+      if (emailId) scheduleAutoMarkRead(emailId, evt.detail.elt)
+    })
   }
 
   function setupMailListViewToggle() {
@@ -10925,12 +11248,13 @@ document.addEventListener("DOMContentLoaded", function () {
     return '<div class="mail-list-table-header mail-list-table-grid grid items-center gap-3 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground bg-card/95 border-b border-border/70 sticky top-0 z-20 backdrop-blur-sm">' +
       '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="0" data-mail-table-column-id="accountMarker" data-mail-table-cell="accountMarker" title="' + goferT("js.mail.column.accountMarker") + '"><span class="account-color-marker size-2.5 bg-muted"></span><span class="mail-list-column-separator"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="1" data-mail-table-column-id="starred" data-mail-table-cell="starred" title="' + goferT("js.mail.column.starred") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
-      '<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title="' + goferT("js.mail.column.attachment") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
-      '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="3" data-mail-table-column-id="thread" data-mail-table-cell="thread" title="' + goferT("js.mail.column.thread") + '">' + pendingIcon("size-3") + '<span class="mail-list-column-separator"></span></div>' +
-      '<div class="mail-list-table-heading pl-1" data-mail-table-column="4" data-mail-table-column-id="from" data-mail-table-cell="from">' + goferT("js.mail.column.from") + '<span class="mail-list-column-resize" data-mail-table-resize="4"></span></div>' +
-      '<div class="mail-list-table-heading" data-mail-table-column="5" data-mail-table-column-id="to" data-mail-table-cell="to">' + goferT("js.mail.column.to") + '<span class="mail-list-column-resize" data-mail-table-resize="5"></span></div>' +
-      '<div class="mail-list-table-heading" data-mail-table-column="6" data-mail-table-column-id="subject" data-mail-table-cell="subject">' + goferT("js.mail.column.subject") + '<span class="mail-list-column-resize" data-mail-table-resize="6"></span></div>' +
-      '<div class="mail-list-table-heading min-w-12 text-right" data-mail-table-column="7" data-mail-table-column-id="date" data-mail-table-cell="date">' + goferT("js.mail.column.date") + '</div>' +
+      '<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="flagColor" data-mail-table-cell="flagColor" title="' + goferT("js.mail.flag_color.title") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading text-center" data-mail-table-column="3" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title="' + goferT("js.mail.column.attachment") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="4" data-mail-table-column-id="thread" data-mail-table-cell="thread" title="' + goferT("js.mail.column.thread") + '">' + pendingIcon("size-3") + '<span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading pl-1" data-mail-table-column="5" data-mail-table-column-id="from" data-mail-table-cell="from">' + goferT("js.mail.column.from") + '<span class="mail-list-column-resize" data-mail-table-resize="5"></span></div>' +
+      '<div class="mail-list-table-heading" data-mail-table-column="6" data-mail-table-column-id="to" data-mail-table-cell="to">' + goferT("js.mail.column.to") + '<span class="mail-list-column-resize" data-mail-table-resize="6"></span></div>' +
+      '<div class="mail-list-table-heading" data-mail-table-column="7" data-mail-table-column-id="subject" data-mail-table-cell="subject">' + goferT("js.mail.column.subject") + '<span class="mail-list-column-resize" data-mail-table-resize="7"></span></div>' +
+      '<div class="mail-list-table-heading min-w-12 text-right" data-mail-table-column="8" data-mail-table-column-id="date" data-mail-table-cell="date">' + goferT("js.mail.column.date") + '</div>' +
     '</div>'
   }
 
@@ -11463,8 +11787,8 @@ document.addEventListener("DOMContentLoaded", function () {
     document.body.addEventListener("click", function (e) {
       var button = e.target.closest("[data-mail-list-display-menu-button]")
       if (button) {
-        var root = button.closest("[data-tui-popover-root]")
-        var menu = root && root.querySelector("[data-mail-list-display-menu]")
+        var popup = menuPopupFor(button)
+        var menu = popup && (popup.matches("[data-mail-list-display-menu]") ? popup : popup.querySelector("[data-mail-list-display-menu]"))
         if (menu) syncDisplayMenu(menu)
         return
       }
@@ -11678,7 +12002,8 @@ document.addEventListener("DOMContentLoaded", function () {
     "shield-alert": '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
     star: '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
     mail: '<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>',
-    "ellipsis-vertical": '<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>',
+    "folder-input": '<path d="M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1"/><path d="M2 13h10"/><path d="m9 16 3-3-3-3"/>',
+    tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
     reply: '<path d="M20 18v-2a4 4 0 0 0-4-4H4"/><path d="m9 17-5-5 5-5"/>',
     "reply-all": '<path d="m12 17-5-5 5-5"/><path d="M22 18v-2a4 4 0 0 0-4-4H7"/><path d="m7 17-5-5 5-5"/>',
     forward: '<path d="m15 17 5-5-5-5"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/>',
@@ -11748,13 +12073,14 @@ document.addEventListener("DOMContentLoaded", function () {
           '<button type="button" class="mobile-back-button h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-ink/5" data-on-click=\'["closeMobileMailView"]\' aria-label="' + goferT("js.mail.view.back") + '">' + mailViewSkeletonIcon("arrow-left", "size-5") + '</button>' +
           mailViewSkeletonToolbarButton("archive") +
           mailViewSkeletonToolbarButton("trash-2") +
+          mailViewSkeletonToolbarButton("folder-input") +
           '<div>' + mailViewSkeletonToolbarButton("shield-alert").replace('<button ', '<button data-mail-action="spam" ') + '</div>' +
           mailViewSkeletonToolbarButton("star", "size-4") +
+          mailViewSkeletonToolbarButton("tag") +
           mailViewSkeletonToolbarButton("mail") +
         '</div>' +
         '<div class="mail-view-meta flex items-center gap-2">' +
           (time ? '<span class="mail-view-date text-xs text-muted-foreground tabular-nums">' + time + '</span>' : '<span class="mail-view-date h-3 w-32 rounded bg-ink/5 animate-pulse"></span>') +
-          mailViewSkeletonToolbarButton("ellipsis-vertical") +
         '</div>' +
       '</div>'
     var threadCount = mailViewTriggerThreadCount(trigger)
@@ -12127,7 +12453,7 @@ function showComposeSendResult(data) {
   if (data.status === "sent" && data.missing_folder === "sent" && data.account_id) {
     hideSendStatus()
     _outgoingMissingSentNoticed[data.send_id] = true
-    showMissingSentFolderToast(data.account_id)
+    showMissingSentFolderToast(data.account_id, data.missing_folder_shared ? (data.missing_folder_mailbox || true) : "")
     handleComposeSendResult("sent", data)
   } else if (data.status === "sent") {
     showSendStatus("sent", goferT("js.compose.sent"))
@@ -12215,8 +12541,16 @@ function noticeMissingSentFolder(summary) {
   showMissingSentFolderToast(summary.account_id)
 }
 
-function showMissingSentFolderToast(accountID) {
-  showMissingFolderToast({ account: accountID, role: "sent" }, goferT("js.compose.sent_not_saved"), {
+// showMissingSentFolderToast says the copy wasn't kept for want of the
+// account's Sent folder, or with shared set, of the shared mailbox's it was
+// sent as: its address where one of its folders can be chosen, else true.
+function showMissingSentFolderToast(accountID, shared) {
+  var missing = { account: accountID, role: "sent" }
+  if (shared) {
+    missing.shared = true
+    if (typeof shared === "string") missing.mailbox = shared
+  }
+  showMissingFolderToast(missing, goferT("js.compose.sent_not_saved"), {
     description: goferT("js.compose.sent_not_saved_help"),
     variant: "warning", icon: "warning",
   })
@@ -12453,13 +12787,13 @@ function setupMailOperationActions() {
     if (!button) return
     event.preventDefault()
     var dialog = document.getElementById("mail-operation-undo-dialog")
-    if (!dialog || !window.tui || !window.tui.dialog) return
+    if (!dialog || !window.templ || !window.templ.dialog) return
     dialog.setAttribute("data-mail-operation-undo-url", button.getAttribute("data-mail-operation-undo-url") || "")
     var text = dialog.querySelector("[data-mail-operation-undo-text]")
     if (text) text.textContent = button.getAttribute("data-mail-operation-undo-text") || ""
     var confirm = dialog.querySelector("[data-mail-operation-undo-confirm]")
     if (confirm) confirm.disabled = false
-    window.tui.dialog.open("mail-operation-undo-dialog")
+    window.templ.dialog.open("mail-operation-undo-dialog")
   })
   document.addEventListener("click", function (event) {
     var confirm = event.target && event.target.closest ? event.target.closest("[data-mail-operation-undo-confirm]") : null
@@ -12478,7 +12812,7 @@ function setupMailOperationActions() {
         return data
       })
     }).then(function () {
-      if (window.tui && window.tui.dialog) window.tui.dialog.close("mail-operation-undo-dialog")
+      if (window.templ && window.templ.dialog) window.templ.dialog.close("mail-operation-undo-dialog")
       if (window.htmx && typeof window.htmx.ajax === "function") {
         window.htmx.ajax("GET", "/settings/operations/content", { target: "#mail-operations-content", swap: "outerHTML" })
       } else {
@@ -12765,195 +13099,86 @@ function _composeToastConfig(status) {
   return { title: goferT("js.compose.toast.failed"), variant: "error", icon: "error" }
 }
 
-function _goferToastIcon(icon) {
-  if (icon === "success") return '<svg data-toast-icon="success" class="gofer-toast-icon-success size-[22px] mr-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>'
-  if (icon === "warning") return '<svg data-toast-icon="warning" class="size-[22px] text-muted-foreground mr-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>'
-  if (icon === "error") return '<svg data-toast-icon="error" class="size-[22px] text-destructive mr-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>'
-  if (icon === "spinner") return '<svg data-toast-icon="spinner" class="size-[22px] text-muted-foreground mr-3 flex-shrink-0 animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity="0.25"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>'
-  return '<svg data-toast-icon="info" class="size-[22px] text-muted-foreground mr-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>'
-}
+// Toasts are v2's toast (components/toast): the page's Toaster draws them
+// from its templates, and these functions keep the options Gofer's pages
+// use. A toast with the id of one that's showing changes that one.
+// duration is how long it shows in ms, until it's closed when 0 (the
+// default). variant colors its time bar, icon picks its icon ("info" by
+// default), and dismissible gives it a close button. width is the room it
+// takes, its 1rem from the window's edge included. progress (0 to 100)
+// shows a bar updateGoferToast moves. onClick makes the toast a button and
+// actionLabel says what it does; secondaryActionLabel (onSecondaryAction,
+// secondaryActionDisabled) and actions ({ label, onClick }) are buttons of
+// their own. It returns the toast's element, or null without a Toaster.
+var _goferToastCount = 0
 
-function dismissGoferToast(toast) {
-  if (!toast || !toast.isConnected) return
-  if (toast._goferToastDismissing) return
-  toast._goferToastDismissing = true
-  if (toast._goferToastTimer) clearTimeout(toast._goferToastTimer)
-  toast.style.transition = "opacity 300ms, transform 300ms"
-  toast.style.opacity = "0"
-  toast.style.transform = "translateY(1rem)"
-  setTimeout(function () {
-    if (!toast.isConnected) return
-    if (toast.matches && toast.matches(":popover-open") && toast.hidePopover) {
-      try { toast.hidePopover() } catch (_) {}
-    }
-    toast.remove()
-  }, 300)
-}
-
-function removeGoferToastNow(toast) {
-  if (!toast || !toast.isConnected) return
-  if (toast._goferToastTimer) clearTimeout(toast._goferToastTimer)
-  if (toast.matches && toast.matches(":popover-open") && toast.hidePopover) {
-    try { toast.hidePopover() } catch (_) {}
-  }
-  toast.remove()
+function _goferToastType(icon) {
+  if (icon === "success" || icon === "warning" || icon === "error") return icon
+  if (icon === "spinner") return "loading"
+  return "info"
 }
 
 function showGoferToast(opts) {
   opts = opts || {}
+  var manager = window.templ && window.templ.toast
   // Small screens show mail sync status in the top bar rather than as a toast.
   if (opts.id === "mail-sync-toast" && window.GoferMobileNav && window.GoferMobileNav.showSyncStatus(opts)) {
-    var shown = document.getElementById(opts.id)
-    if (shown) removeGoferToastNow(shown)
+    if (manager) manager.close(opts.id)
     return null
   }
-  var id = opts.id || "gofer-toast-" + Date.now()
-  var existing = document.getElementById(id)
-  while (existing) {
-    removeGoferToastNow(existing)
-    existing = document.getElementById(id)
+  if (!manager) return null
+  var id = opts.id || "gofer-toast-" + (++_goferToastCount)
+  var actions = []
+  if (opts.actionLabel) actions.push({ label: opts.actionLabel, kind: "label" })
+  if (opts.secondaryActionLabel) {
+    actions.push({ label: opts.secondaryActionLabel, onClick: opts.onSecondaryAction, disabled: !!opts.secondaryActionDisabled })
   }
-  var duration = Number(opts.duration || 0)
-  var actionHTML = ""
-  if (opts.actionLabel || opts.secondaryActionLabel) {
-    actionHTML = '<div class="mt-2 flex items-center gap-3 text-xs font-semibold">'
-    if (opts.actionLabel) actionHTML += '<span class="underline underline-offset-2">' + _escapeComposeHTML(opts.actionLabel) + '</span>'
-    if (opts.secondaryActionLabel) actionHTML += '<button type="button" class="text-xs font-semibold underline underline-offset-2 opacity-80 hover:opacity-100 disabled:opacity-50" data-gofer-toast-secondary' + (opts.secondaryActionDisabled ? ' disabled aria-disabled="true"' : '') + '>' + _escapeComposeHTML(opts.secondaryActionLabel) + '</button>'
-    actionHTML += '</div>'
-  }
-  // actions are buttons of their own, each with its handler.
-  var actions = opts.actions || []
-  if (actions.length) {
-    actionHTML += '<div class="mt-2 flex items-center gap-3 text-xs font-semibold">'
-    for (var a = 0; a < actions.length; a++) {
-      actionHTML += '<button type="button" class="text-xs font-semibold underline underline-offset-2 opacity-80 hover:opacity-100 disabled:opacity-50" data-gofer-toast-action="' + a + '">' + _escapeComposeHTML(actions[a].label) + '</button>'
-    }
-    actionHTML += '</div>'
-  }
-  // progress, from 0 to 100, shows a bar under the text that
-  // updateGoferToast moves.
-  var progressHTML = ""
-  if (typeof opts.progress === "number") {
-    progressHTML = '<div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary"><div class="h-full rounded-full bg-primary transition-all" data-gofer-toast-bar style="width: ' + Math.max(0, Math.min(100, opts.progress)) + '%"></div></div>'
-  }
-  var toast = document.createElement("div")
-  toast.id = id
-  toast.setAttribute("popover", "manual")
-  toast.dataset.tuiToast = ""
-  toast.dataset.tuiToastDuration = String(duration)
-  toast.dataset.position = opts.position || "bottom-right"
-  toast.dataset.variant = opts.variant || "default"
-  toast.className = "z-50 fixed m-0 border-0 bg-transparent overflow-visible pointer-events-auto p-4 w-fit max-w-[calc(100vw-2rem)] md:max-w-[680px] animate-in fade-in slide-in-from-bottom-4 duration-300 data-[position=top-right]:top-0 data-[position=top-right]:right-0 data-[position=top-left]:top-0 data-[position=top-left]:left-0 data-[position=top-center]:top-0 data-[position=top-center]:left-1/2 data-[position=top-center]:-translate-x-1/2 data-[position=bottom-right]:bottom-0 data-[position=bottom-right]:right-0 data-[position=bottom-left]:bottom-0 data-[position=bottom-left]:left-0 data-[position=bottom-center]:bottom-0 data-[position=bottom-center]:left-1/2 data-[position=bottom-center]:-translate-x-1/2 data-[position*=top]:slide-in-from-top-4 data-[position*=bottom]:slide-in-from-bottom-4"
-  if (opts.width) toast.style.width = opts.width
-  positionGoferToast(toast, toast.dataset.position)
-  toast.innerHTML =
-    '<div class="gofer-toast-card" data-variant="' + _escapeComposeHTML(opts.variant || "default") + '">' +
-      (duration > 0 ? '<div class="gofer-toast-progress-wrap"><div class="toast-progress gofer-toast-progress" data-variant="' + _escapeComposeHTML(opts.variant || "default") + '"></div></div>' : '') +
-      _goferToastIcon(opts.icon || "info") +
-      '<span class="flex-1 min-w-0">' +
-        (opts.title ? '<p class="text-sm font-semibold truncate" data-gofer-toast-title>' + _escapeComposeHTML(opts.title) + '</p>' : '') +
-        (opts.description ? '<p class="text-sm opacity-90 mt-1" data-gofer-toast-description>' + _escapeComposeHTML(opts.description) + '</p>' : '') +
-        progressHTML +
-        actionHTML +
-      '</span>' +
-      (opts.dismissible ? '<button type="button" class="gofer-toast-dismiss" aria-label="' + _escapeComposeHTML(goferT("js.common.close")) + '" data-tui-toast-dismiss>x</button>' : '') +
-    '</div>'
-  var dismiss = toast.querySelector("[data-tui-toast-dismiss]")
-  if (dismiss) dismiss.addEventListener("click", function () { dismissGoferToast(toast) })
-  var secondary = toast.querySelector("[data-gofer-toast-secondary]")
-  if (secondary && !opts.secondaryActionDisabled && typeof opts.onSecondaryAction === "function") {
-    secondary.addEventListener("click", function (e) {
-      e.preventDefault()
-      e.stopPropagation()
-      opts.onSecondaryAction(e)
-    })
-  }
-  toast.querySelectorAll("[data-gofer-toast-action]").forEach(function (button) {
-    var action = actions[Number(button.getAttribute("data-gofer-toast-action"))]
-    button.addEventListener("click", function (e) {
-      e.preventDefault()
-      e.stopPropagation()
-      if (action && typeof action.onClick === "function") action.onClick(e)
-    })
+  ;(opts.actions || []).forEach(function (action) {
+    actions.push({ label: action.label, onClick: action.onClick })
   })
-  if (typeof opts.onClick === "function") {
-    var card = toast.querySelector(".gofer-toast-card")
-    if (card) {
-      card.setAttribute("role", "button")
-      card.setAttribute("tabindex", "0")
-      card.style.cursor = "pointer"
-      card.addEventListener("click", function (e) {
-        if (e.target && e.target.closest && e.target.closest("[data-tui-toast-dismiss]")) return
-        if (e.target && e.target.closest && e.target.closest("[data-gofer-toast-secondary]")) return
-        opts.onClick(e)
-      })
-      card.addEventListener("keydown", function (e) {
-        if (e.key !== "Enter" && e.key !== " ") return
-        if (e.target && e.target.closest && e.target.closest("[data-gofer-toast-secondary]")) return
-        e.preventDefault()
-        opts.onClick(e)
-      })
-    }
+  var duration = Number(opts.duration || 0)
+  var data = {
+    variant: opts.variant || "default",
+    dismissible: !!opts.dismissible,
+    width: opts.width ? "calc(" + opts.width + " - 2rem)" : "",
+    progress: typeof opts.progress === "number" ? opts.progress : undefined,
+    actions: actions,
+    onClick: typeof opts.onClick === "function" ? opts.onClick : undefined,
   }
-  document.body.appendChild(toast)
-  if (toast.showPopover) {
-    try { toast.showPopover() } catch (_) {}
-  }
-  if (duration > 0) {
-    var progress = toast.querySelector(".gofer-toast-progress")
-    if (progress) {
-      progress.style.width = "100%"
-      progress.offsetWidth
-      progress.style.transition = "width " + duration + "ms linear"
-      progress.style.width = "0px"
-    }
-    toast._goferToastTimer = setTimeout(function () { dismissGoferToast(toast) }, duration)
-  }
+  manager.add({
+    id: id,
+    title: opts.title || "",
+    description: opts.description || "",
+    type: _goferToastType(opts.icon),
+    timeout: duration > 0 ? duration : 0,
+    data: data,
+  })
+  manager.flush()
+  var toast = document.getElementById(id)
+  if (toast) toast._goferToastData = data
   return toast
+}
+
+// dismissGoferToast closes a toast, given its element or its id. A toast
+// that's gone already is left alone.
+function dismissGoferToast(toast) {
+  var id = typeof toast === "string" ? toast : toast && toast.id
+  if (!id || !window.templ || !window.templ.toast) return
+  window.templ.toast.close(id)
 }
 
 // updateGoferToast changes the text and bar of a toast that is showing,
 // without showing it again.
 function updateGoferToast(toast, opts) {
-  if (!toast || !toast.isConnected) return
-  var title = toast.querySelector("[data-gofer-toast-title]")
-  if (title && opts.title !== undefined) title.textContent = opts.title
-  var description = toast.querySelector("[data-gofer-toast-description]")
-  if (description && opts.description !== undefined) description.textContent = opts.description
-  var bar = toast.querySelector("[data-gofer-toast-bar]")
-  if (bar && typeof opts.progress === "number") bar.style.width = Math.max(0, Math.min(100, opts.progress)) + "%"
-}
-
-function positionGoferToast(toast, position) {
-  toast.style.position = "fixed"
-  toast.style.inset = "auto"
-  toast.style.top = "auto"
-  toast.style.right = "auto"
-  toast.style.bottom = "auto"
-  toast.style.left = "auto"
-  toast.style.transform = ""
-
-  if (position === "top-left") {
-    toast.style.top = "0"
-    toast.style.left = "0"
-  } else if (position === "top-right") {
-    toast.style.top = "0"
-    toast.style.right = "0"
-  } else if (position === "bottom-left") {
-    toast.style.bottom = "0"
-    toast.style.left = "0"
-  } else if (position === "bottom-right") {
-    toast.style.bottom = "0"
-    toast.style.right = "0"
-  } else if (position === "bottom-center") {
-    toast.style.bottom = "0"
-    toast.style.left = "50%"
-    toast.style.transform = "translateX(-50%)"
-  } else {
-    toast.style.top = "0"
-    toast.style.left = "50%"
-    toast.style.transform = "translateX(-50%)"
+  if (!toast || !toast.isConnected || !window.templ || !window.templ.toast) return
+  var updates = {}
+  if (opts.title !== undefined) updates.title = opts.title
+  if (opts.description !== undefined) updates.description = opts.description
+  if (typeof opts.progress === "number") {
+    updates.data = Object.assign({}, toast._goferToastData, { progress: opts.progress })
+    toast._goferToastData = updates.data
   }
+  window.templ.toast.update(toast.id, updates)
 }
 
 var _mailSyncRunID = ""
@@ -13369,7 +13594,7 @@ function syncSidebarTagLinks(address) {
   var at = new URL(address || window.location.href, window.location.origin)
   var onSearch = at.pathname === "/mail/search"
   var current = at.searchParams
-  var keys = ["scope", "scope_account_id", "exclude_spam_trash", "tag", "tag_account_id"]
+  var keys = ["scope", "scope_account_id", "exclude_spam_trash", "tag", "tag_account_id", "tag_provider_id", "tag_provider_type", "flag_color"]
   var links = aside.querySelectorAll("a[data-sidebar-tag-filter]")
   var active = null
   for (var i = 0; i < links.length && onSearch; i++) {
@@ -13608,10 +13833,8 @@ function updateSettingsAccountSyncError(data) {
     var node = nodes[i]
     if (node.getAttribute("data-settings-account-sync-error") !== accountID) continue
     if (status !== "error") {
-      var popoverRoot = node.querySelector("[data-tui-popover-root]")
-      if (popoverRoot && popoverRoot.id && window.tui && window.tui.popover) {
-        window.tui.popover.close(popoverRoot.id)
-      }
+      var tip = node.querySelector("[data-templ-tooltip-trigger]")
+      if (tip && window.templ && window.templ.tooltip) window.templ.tooltip.close(tip)
       node.hidden = true
       continue
     }
@@ -13919,24 +14142,13 @@ function openMailSyncProgressDialog() {
   var dialog = document.getElementById("mail-sync-progress-dialog")
   if (!dialog) return
   renderMailSyncProgressDialog()
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.open("mail-sync-progress-dialog")
-    return
-  }
-  var content = dialog.querySelector("[data-tui-dialog-content]")
-  if (!content || content.open) return
-  try { content.showModal() } catch (_) {}
+  if (window.templ && window.templ.dialog) window.templ.dialog.open(dialog)
 }
 
 function closeMailSyncProgressDialog() {
   var dialog = document.getElementById("mail-sync-progress-dialog")
   if (!dialog) return
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.close("mail-sync-progress-dialog")
-    return
-  }
-  var content = dialog.querySelector("[data-tui-dialog-content]")
-  if (content && content.open) content.close()
+  if (window.templ && window.templ.dialog) window.templ.dialog.close(dialog)
 }
 
 function _mailSyncModeLabel(mode) {
@@ -14057,9 +14269,10 @@ function renderMailSyncProgressDialog() {
     }
     html += '</div></section>'
   }
-  var openTip = accountsEl.querySelector('[data-mail-sync-error-tip] > [data-tui-popover-content][data-tui-popover-open="true"]')
+  var openTip = accountsEl.querySelector("[data-mail-sync-error-tip] [data-templ-tooltip-trigger][data-popup-open]")
+  openTip = openTip && openTip.closest("[data-mail-sync-error-tip]")
   accountsEl.innerHTML = html
-  _mailSyncAttachErrorTooltips(dialog, accountsEl, openTip ? openTip.parentElement.id : "")
+  _mailSyncAttachErrorTooltips(dialog, accountsEl, openTip ? openTip.id : "")
 }
 
 // Each account's error, cut to one line, gets a tooltip with the full text,
@@ -14067,18 +14280,19 @@ function renderMailSyncProgressDialog() {
 // so a tooltip open at the time opens again over the new card.
 function _mailSyncAttachErrorTooltips(dialog, accountsEl, reopenID) {
   var template = dialog.querySelector("template[data-mail-sync-error-template]")
-  var source = template && template.content.querySelector("[data-tui-popover-root]")
+  var source = template && template.content.querySelector("[data-mail-sync-error-tip]")
   if (!source) return
   accountsEl.querySelectorAll("[data-mail-sync-error]").forEach(function (slot) {
     var text = slot.getAttribute("data-mail-sync-error")
     var tip = source.cloneNode(true)
     tip.id = "mail-sync-error-" + slot.getAttribute("data-mail-sync-error-account").replace(/[^A-Za-z0-9_-]/g, "_")
-    tip.setAttribute("data-mail-sync-error-tip", "")
     tip.querySelector("[data-mail-sync-error-text]").textContent = text
     tip.querySelector("[data-mail-sync-error-full]").textContent = text
+    renewTooltipIds(tip)
     slot.replaceWith(tip)
   })
-  if (reopenID && document.getElementById(reopenID) && window.tui && window.tui.popover) window.tui.popover.open(reopenID)
+  var reopen = reopenID && document.getElementById(reopenID)
+  if (reopen && window.templ && window.templ.tooltip) window.templ.tooltip.open(reopen.querySelector("[data-templ-tooltip-trigger]"))
 }
 
 var _mailSyncScopedBusyAccountID = ""
@@ -14580,7 +14794,10 @@ function setCalendarViewSwitch(view) {
   })
   // The menu redraws its label when its value is set.
   var select = group.querySelector("[data-calendar-view-select]")
-  if (select && select.value !== view) select.value = view
+  if (select && select.value !== view) {
+    select.value = view
+    select.dispatchEvent(new Event("input", { bubbles: true }))
+  }
 }
 
 // Picking a view in the menu follows that view's link, so it loads like any
@@ -15381,13 +15598,13 @@ function initializeCalendarWeekScroll() {
   })
   var zoomSlider = calendar.querySelector("[data-calendar-week-zoom-slider]")
   if (zoomSlider) {
-    // A slider that hasn't started yet reads its hidden input when it does.
-    var zoomInput = zoomSlider.querySelector("[data-input]")
-    if (zoomInput) zoomInput.value = String(_calendarWeekZoomLevel)
-    zoomSlider.dispatchEvent(new CustomEvent("tui-slider:set", { detail: { value: _calendarWeekZoomLevel } }))
+    // A slider that hasn't started yet (components/slider) draws the value
+    // its input holds when it does. Setting it from here fires no slider-change.
+    var zoomInput = zoomSlider.querySelector('[data-slot="slider-thumb"] > input')
+    if (zoomInput) zoomInput.setAttribute("aria-valuenow", String(_calendarWeekZoomLevel))
+    if (window.templ && window.templ.slider) window.templ.slider.setValues(zoomSlider, [_calendarWeekZoomLevel])
     zoomSlider.toggleAttribute("data-calendar-week-zoom-fit", _calendarWeekZoom === 0)
-    var thumb = zoomSlider.querySelector("[data-thumb]")
-    if (thumb && status) thumb.setAttribute("aria-valuetext", status.textContent)
+    if (zoomInput && status) zoomInput.setAttribute("aria-valuetext", status.textContent)
   }
 }
 
@@ -15664,16 +15881,21 @@ document.addEventListener("click", function (event) {
   setCalendarWeekZoom(Math.max(1, Math.min(CALENDAR_WEEK_ZOOM_LEVELS, level)))
 })
 // Dragging the zoom slider, clicking its track or using the arrow keys on it.
-document.addEventListener("input", function (event) {
+document.addEventListener("slider-change", function (event) {
   var slider = event.target.closest && event.target.closest("[data-calendar-week-zoom-slider]")
   if (!slider) return
   finishCalendarNavigationTransition()
-  setCalendarWeekZoom(Math.max(1, Math.min(CALENDAR_WEEK_ZOOM_LEVELS, Number(event.target.value) || 1)))
+  setCalendarWeekZoom(Math.max(1, Math.min(CALENDAR_WEEK_ZOOM_LEVELS, Number(event.detail && event.detail.values[0]) || 1)))
 })
-// While Fit is on, grabbing the slider's thumb where it is leaves Fit for that level.
-document.addEventListener("pointerdown", function (event) {
-  var thumb = event.target.closest && event.target.closest("[data-calendar-week-zoom-slider] [data-thumb]")
-  if (!thumb || _calendarWeekZoom !== 0) return
+// While Fit is on, grabbing the slider's thumb where it is, or its track at the
+// level it shows, leaves Fit for that level: the slider only reports a level
+// that changes. On window, so it runs after the slider's own pointerdown on
+// document: leaving Fit can move the toolbar, and the slider must measure the
+// track where it was pressed.
+window.addEventListener("pointerdown", function (event) {
+  var slider = event.target.closest && event.target.closest("[data-calendar-week-zoom-slider]")
+  var track = slider && slider.querySelector('[data-slot="slider-track"]')
+  if (!track || !track.parentElement.contains(event.target) || event.button !== 0 || _calendarWeekZoom !== 0) return
   finishCalendarNavigationTransition()
   setCalendarWeekZoom(_calendarWeekZoomLevel)
 })
@@ -16017,9 +16239,36 @@ window.addEventListener("blur", function () {
 
 var _calendarEventRequest = null
 
+// dialogOf finds the dialog an element is in.
+function dialogOf(element) {
+  return element && element.closest ? element.closest('[data-slot="dialog-content"]') : null
+}
+
+// dialogDeclaration answers where a v2 dialog was declared: the element
+// that holds it until it first opens, and stands for it in the page after.
+// Removing it removes the dialog.
+function dialogDeclaration(popup) {
+  var portal = popup && popup.closest && popup.closest("[data-base-ui-portal]")
+  return portal ? portal._templPortalOwner || portal.parentElement : null
+}
+
+// dialogOfBackdrop answers the dialog whose backdrop a click landed on: the
+// overlay sits beside it.
+function dialogOfBackdrop(target) {
+  if (!target || !target.matches) return null
+  if (!target.matches('[data-slot="dialog-overlay"]') || !target.parentElement) return null
+  return target.parentElement.querySelector(':scope > [data-slot="dialog-content"]')
+}
+
+// dialogShown says a dialog is open and not closing.
+function dialogShown(dialog) {
+  if (!dialog || !dialog.isConnected) return false
+  return !!(window.templ && window.templ.dialog && window.templ.dialog.isOpen(dialog))
+}
+
 function calendarEventRequestCurrent(xhr) {
   var dialog = xhr.goferCalendarEventDialog
-  if (xhr !== _calendarEventRequest || (dialog && !(dialog.isConnected && dialog.open && !dialog.hasAttribute("data-tui-dialog-closing")))) return false
+  if (xhr !== _calendarEventRequest || (dialog && !dialogShown(dialog))) return false
   // An event opened from the calendar sidebar in Mail stays current while
   // that calendar is on screen; the Calendar page's period and calendar
   // toggles don't apply to it.
@@ -16036,20 +16285,20 @@ function clearCalendarEventLoading(xhr, removeDialog) {
   delete xhr.goferCalendarEventTimer
   var dialog = xhr.goferCalendarEventDialog
   if (removeDialog && dialog && dialog.isConnected && !xhr.goferCalendarEventSwapped) {
-    if (dialog.open) dialog.close()
+    // Taking the dialog's declaration out of the page closes and removes it.
     xhr.goferCalendarEventRoot.remove()
   }
 }
 
 function showCalendarEventPending(xhr, trigger) {
-  if (!calendarEventRequestCurrent(xhr) || !window.tui || !window.tui.dialog) return
+  if (!calendarEventRequestCurrent(xhr) || !window.templ || !window.templ.dialog) return
   var template = document.getElementById("calendar-event-loading")
   var target = document.getElementById("app-pane-dialogs")
   if (!template || !target) return
   target.replaceChildren(template.content.cloneNode(true))
-  var root = target.querySelector("#calendar-event-details-dialog")
-  var dialog = root && root.querySelector("[data-tui-dialog-content]")
-  if (!dialog) return
+  var dialog = target.querySelector("#calendar-event-details-dialog")
+  var root = dialogDeclaration(dialog)
+  if (!root) return
   var summary = trigger.querySelector("[data-calendar-event-text]") || trigger.querySelector("[data-calendar-event-summary]")
   if (summary) dialog.querySelector("#calendar-event-details-title").textContent = summary.textContent
   xhr.goferCalendarEventRoot = root
@@ -16060,12 +16309,11 @@ function showCalendarEventPending(xhr, trigger) {
     clearCalendarEventLoading(xhr, false)
     if (window.htmx) window.htmx.trigger(trigger, "htmx:abort")
   }
-  dialog.addEventListener("cancel", cancelPending)
-  dialog.addEventListener("close", cancelPending)
-  dialog.addEventListener("click", function (event) {
-    if (event.target === dialog || event.target.closest("[data-tui-dialog-close]")) cancelPending()
-  })
-  window.tui.dialog.open("calendar-event-details-dialog")
+  // Closing it by Escape, its close button or the backdrop asks first;
+  // dialog-close follows any close, once the dialog is gone.
+  dialog.addEventListener("dialog-open-change", function (event) { if (!event.detail.open) cancelPending() })
+  dialog.addEventListener("dialog-close", cancelPending)
+  window.templ.dialog.open("calendar-event-details-dialog")
 }
 
 document.body.addEventListener("htmx:beforeRequest", function (event) {
@@ -16092,11 +16340,11 @@ document.body.addEventListener("htmx:beforeSwap", function (event) {
     return
   }
   if (!event.detail.shouldSwap || event.detail.isError || !xhr.goferCalendarEventDialog) return
-  var incoming = new DOMParser().parseFromString(event.detail.serverResponse, "text/html").querySelector("#calendar-event-details-dialog [data-tui-dialog-content] > [data-tui-dialog-panel]")
+  var incoming = new DOMParser().parseFromString(event.detail.serverResponse, "text/html").querySelector('#calendar-event-details-dialog > [data-slot="dialog-panel"]')
   if (!incoming) { event.detail.shouldSwap = false; return }
-  // Keep the open modal in the top layer while its loading panel is filled.
+  // Keep the open dialog and its backdrop while its loading panel is filled.
   event.detail.target = xhr.goferCalendarEventDialog
-  event.detail.selectOverride = "#calendar-event-details-dialog [data-tui-dialog-content] > [data-tui-dialog-panel]"
+  event.detail.selectOverride = '#calendar-event-details-dialog > [data-slot="dialog-panel"]'
   event.detail.swapOverride = "innerHTML"
 })
 
@@ -16126,7 +16374,7 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
   _calendarEventRequest = null
   if (!current) { clearCalendarEventLoading(xhr, true); return }
   if (event.detail.successful && xhr.goferCalendarEventSwapped) {
-    if (!xhr.goferCalendarEventDialog && window.tui && window.tui.dialog) window.tui.dialog.open("calendar-event-details-dialog")
+    if (!xhr.goferCalendarEventDialog && window.templ && window.templ.dialog) window.templ.dialog.open("calendar-event-details-dialog")
     return
   }
   clearCalendarEventLoading(xhr, true)
@@ -16168,27 +16416,26 @@ document.body.addEventListener("htmx:beforeRequest", function (event) {
   var calendar = document.getElementById("calendar-main")
   _calendarCreateDialogRequest.goferCalendarCreatePeriod = calendar ? calendar.dataset.calendarPeriod : ""
   _calendarCreateDialogRequest.goferCalendarEdit = trigger.hasAttribute("data-calendar-edit-trigger")
-  if (_calendarCreateDialogRequest.goferCalendarEdit && window.tui && window.tui.popover) window.tui.popover.closeElement(trigger)
-  var details = _calendarCreateDialogRequest.goferCalendarEdit && document.getElementById("calendar-event-details-dialog")
-  _calendarCreateDialogRequest.goferCalendarEditDialog = details && details.querySelector("[data-tui-dialog-content]")
+  if (_calendarCreateDialogRequest.goferCalendarEdit) closePopoverAround(trigger)
+  _calendarCreateDialogRequest.goferCalendarEditDialog = (_calendarCreateDialogRequest.goferCalendarEdit && document.getElementById("calendar-event-details-dialog")) || null
   trigger.setAttribute("aria-busy", "true")
 })
 
 function calendarCreateDialogResponseCurrent(xhr) {
   var calendar = document.getElementById("calendar-main")
   var details = xhr.goferCalendarEditDialog
-  if (details && (!details.isConnected || !details.open || details.hasAttribute("data-tui-dialog-closing"))) return false
+  if (details && !dialogShown(details)) return false
   return xhr === _calendarCreateDialogRequest && calendar && !calendar.hasAttribute("data-calendar-loading") && calendar.dataset.calendarPeriod === xhr.goferCalendarCreatePeriod
 }
 
 function transitionCalendarEditDialog(details, editor, from) {
-  // Lay out the editor at its final size once. Disable templUI's transition-all
-  // while measuring so neither its width nor its entrance scale is in flight.
+  // Lay out the editor at its final size once. Turn the dialog's transitions
+  // off while measuring so its entrance scale isn't in flight.
   var transition = details.style.transitionProperty
   details.style.transitionProperty = "none"
-  details.closest("[data-tui-dialog]").id = "calendar-create-dialog"
+  // The open dialog becomes the editor's: its id, look and label.
+  details.id = "calendar-create-dialog"
   details.className = editor.className
-  details.removeAttribute("id")
   details.setAttribute("aria-labelledby", editor.getAttribute("aria-labelledby"))
   initializeCalendarCreateForm()
   var to = details.getBoundingClientRect()
@@ -16207,12 +16454,12 @@ function flipDialogResize(details, from, to, onShown) {
   if (!from || !details.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
   if (from.width <= 0 || from.height <= 0 || to.width <= 0 || to.height <= 0) return
   if (Math.abs(from.width - to.width) < 0.5 && Math.abs(from.height - to.height) < 0.5) return
-  var panel = details.querySelector("[data-tui-dialog-panel]")
+  var panel = details.querySelector(':scope > [data-slot="dialog-panel"]')
   var opacity = panel && panel.style.opacity
   var inert = panel && panel.inert
   if (panel) {
     // Hide the entire content layer, including footer buttons. Visibility is
-    // inherited and templUI's transition-all buttons can delay that change;
+    // inherited and the buttons' transition-all can delay that change;
     // parent opacity cannot be overridden or delayed by a descendant.
     panel.style.opacity = "0"
     panel.inert = true
@@ -16220,16 +16467,15 @@ function flipDialogResize(details, from, to, onShown) {
   // FLIP the empty frame from its old visual bounds to the already-laid-out
   // content. Scale stays on the compositor; width/height would reflow the
   // entire content on every frame even with visibility:hidden. Individual
-  // scale also preserves templUI's separate translate used to center the
-  // native dialog.
+  // scale also preserves the dialog's separate translate that centers it.
   var willChange = details.style.willChange
   details.style.willChange = "scale"
   var resize = details.animate([
     { scale: (from.width / to.width) + " " + (from.height / to.height) },
     { scale: "1 1" },
-  ], { duration: 220, easing: "ease" }) // Match the templUI tabs indicator cadence.
+  ], { duration: 220, easing: "ease" }) // Match the tabs indicator's cadence.
   function shown() {
-    if (!onShown || !details.isConnected || !details.open || details.hasAttribute("data-tui-dialog-closing") || (panel && (!panel.isConnected || panel.inert))) return
+    if (!onShown || !dialogShown(details) || (panel && (!panel.isConnected || panel.inert))) return
     onShown()
   }
   function revealContent(fade) {
@@ -16237,7 +16483,7 @@ function flipDialogResize(details, from, to, onShown) {
     if (!panel) { shown(); return }
     panel.style.opacity = opacity
     panel.inert = inert
-    if (!panel.isConnected || !details.isConnected || !details.open || details.hasAttribute("data-tui-dialog-closing")) return
+    if (!panel.isConnected || !dialogShown(details)) return
     if (fade && panel.animate) {
       var reveal = panel.animate([{ opacity: 0 }, { opacity: opacity || "1" }], { duration: 160, easing: "ease" })
       reveal.onfinish = shown
@@ -16255,14 +16501,14 @@ document.body.addEventListener("htmx:beforeSwap", function (event) {
   if (!event.detail.shouldSwap || event.detail.isError) return
   var details = xhr.goferCalendarEditDialog
   if (details) {
-    var editor = new DOMParser().parseFromString(event.detail.serverResponse, "text/html").querySelector("#calendar-create-dialog [data-tui-dialog-content]")
-    if (!editor || !editor.querySelector("[data-tui-dialog-panel]")) { event.detail.shouldSwap = false; return }
-    // Swap only the panel: keep the native modal in the top layer so its backdrop
-    // never closes or replays its entrance transition during the handoff.
+    var editor = new DOMParser().parseFromString(event.detail.serverResponse, "text/html").getElementById("calendar-create-dialog")
+    if (!editor || !editor.querySelector(':scope > [data-slot="dialog-panel"]')) { event.detail.shouldSwap = false; return }
+    // Swap only the panel: keep the open dialog so its backdrop never
+    // closes or replays its entrance transition during the handoff.
     xhr.goferCalendarEditContent = editor
     xhr.goferCalendarEditBounds = details.getBoundingClientRect()
     event.detail.target = details
-    event.detail.selectOverride = "#calendar-create-dialog [data-tui-dialog-content] > [data-tui-dialog-panel]"
+    event.detail.selectOverride = '#calendar-create-dialog > [data-slot="dialog-panel"]'
     event.detail.swapOverride = "innerHTML"
   }
 })
@@ -16298,7 +16544,7 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
   if (!xhr.goferCalendarCreateSwapped) return
   if (!xhr.goferCalendarEditDialog) {
     initializeCalendarCreateForm()
-    if (window.tui && window.tui.dialog) window.tui.dialog.open("calendar-create-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.open("calendar-create-dialog")
   }
   var input = document.getElementById("calendar-create-summary")
   if (input && !xhr.goferCalendarEditAnimation) setTimeout(function () { if (input.isConnected) input.focus() }, 80)
@@ -16319,22 +16565,9 @@ function adjustCalendarCreateAllDayRange(form) {
   form._calendarCreateDateAdjusted = start.value
   try {
     end.value = start.value
-    // Keep the popup's highlighted day and viewed month in sync with the
-    // authoritative hidden input, not just the date displayed on its trigger.
-    var root = end.closest("[data-tui-datepicker-root]")
-    var calendar = root && root.querySelector("[data-tui-calendar-container]")
-    if (calendar) {
-      calendar.setAttribute("data-tui-calendar-selected-date", start.value)
-      calendar.dataset.tuiCalendarCurrentYear = String(Number(start.value.slice(0, 4)))
-      calendar.dataset.tuiCalendarCurrentMonth = String(Number(start.value.slice(5, 7)) - 1)
-      var year = calendar.querySelector("[data-tui-calendar-year-select]")
-      var month = calendar.querySelector("[data-tui-calendar-month-select]")
-      if (year) year.value = calendar.dataset.tuiCalendarCurrentYear
-      if (month) {
-        month.value = calendar.dataset.tuiCalendarCurrentMonth
-        month.dispatchEvent(new Event("change", {bubbles: true}))
-      }
-    }
+    // The end picker's button, highlighted day and month follow its field
+    // (components/calendar and datepicker), not just what its button shows.
+    end.dispatchEvent(new Event("input", {bubbles: true}))
   } finally { form._calendarCreateAdjustingDates = false }
 }
 
@@ -16421,7 +16654,8 @@ function calendarDescriptionSelection(editor) {
 }
 
 function calendarDescriptionExec(el, command, value) {
-  // templUI dropdown items may be portaled outside the form.
+  // A menu's items may sit outside the form: on phones they open in the
+  // phone sheet.
   var form = el.closest("[data-calendar-create-form]") || document.getElementById("calendar-create-form")
   var editor = form && form.querySelector("[data-calendar-rich-editor]")
   if (!editor || editor.getAttribute("contenteditable") !== "true") return
@@ -16589,8 +16823,8 @@ function setCalendarDescriptionExpanded(form, expanded) {
     if (fade) fade.cancel()
     // Moving a focused input back into its slot may clear focus. Restore it
     // in the same frame, before the text and controls fade back in.
-    var dialog = form.closest("dialog")
-    if (form.isConnected && dialog && dialog.open) {
+    var dialog = dialogOf(form)
+    if (form.isConnected && dialogShown(dialog)) {
       var range = richInput._composeRange
       richInput.focus({preventScroll: true})
       if (range) { richInput._composeRange = range; _restoreComposeSelection(richInput) }
@@ -16888,7 +17122,7 @@ function replaceCalendarTeamsMeeting(form) {
             scheduleCalendarCacheRefresh()
             return
           }
-          if (form.isConnected && window.tui && window.tui.dialog) window.tui.dialog.close("calendar-create-dialog")
+          if (form.isConnected && window.templ && window.templ.dialog) window.templ.dialog.close("calendar-create-dialog")
           showGoferToast({title: goferT("js.calendar.teams_replace.done"), description: goferT("js.calendar.teams_replace.done_detail"), variant: "success", icon: "success", duration: 6000})
           scheduleCalendarCacheRefresh()
         })
@@ -16969,9 +17203,9 @@ function updateCalendarCreateForm(form) {
   var editing = !!form.dataset.calendarEventId
   var source = form.querySelector('[name="source_id"]')
   var sourceSelect = form.querySelector("[data-calendar-create-source-select]")
-  var choices = sourceSelect ? Array.from(sourceSelect.querySelectorAll("[data-tui-selectbox-value]")) : []
-  var selected = source && choices.find(function (choice) { return choice.dataset.tuiSelectboxValue === source.value })
-  var writable = selected && selected.dataset.tuiSelectboxDisabled !== "true" && selected.dataset.calendarSourceWritable === "true"
+  var choices = sourceSelect ? Array.from(sourceSelect.querySelectorAll('[data-slot="select-item"]')) : []
+  var selected = source && choices.find(function (choice) { return choice.getAttribute("data-templ-value") === source.value })
+  var writable = selected && !selected.hasAttribute("data-disabled") && selected.dataset.calendarSourceWritable === "true"
   var allowed = writable && selected.dataset.calendarSourceAuthorized === "true"
   var busy = !!form._calendarCreateBusy
   var uncertain = !!form._calendarCreateUncertain
@@ -16992,21 +17226,22 @@ function updateCalendarCreateForm(form) {
   form.querySelectorAll("input, select, textarea").forEach(function (input) { input.disabled = locked })
   updateCalendarTeamsForm(form, selected, locked)
   var sourceTrigger = sourceSelect && sourceSelect.querySelector(".select-trigger")
-  form.querySelectorAll(".select-trigger, [data-tui-datepicker], [data-tui-timepicker]").forEach(function (trigger) {
+  form.querySelectorAll('.select-trigger, [data-slot="combobox-trigger"], [data-slot="date-picker-trigger"]').forEach(function (trigger) {
     trigger.disabled = locked
   })
-  // The disabled templUI button still owns an enabled hidden source_id input.
+  // Only the source's trigger is disabled: its input still sends source_id.
   if (sourceTrigger) sourceTrigger.disabled = editing || locked || choices.length === 0
   form.querySelectorAll("[data-calendar-create-time]").forEach(function (node) {
     node.hidden = allDay
-    var input = node.querySelector("input")
+    // The time field's search box comes before the input that holds the time.
+    var input = node.querySelector("[data-time-field-input]")
     input.disabled = locked || allDay
-    var trigger = node.querySelector("[data-tui-timepicker]")
+    var trigger = node.querySelector('[data-slot="combobox-trigger"]')
     if (trigger) trigger.disabled = locked || allDay
   })
-  if (locked || allDay) form.querySelectorAll("[data-tui-popover-content]").forEach(function (content) {
+  if (locked || allDay) form.querySelectorAll('[data-slot="popover-content"]').forEach(function (content) {
     if (!locked && !content.closest("[data-calendar-create-time], [data-calendar-create-timezone]")) return
-    if (content.matches(":popover-open") && window.tui && window.tui.popover) window.tui.popover.closeElement(content)
+    if (popoverShown(content)) closePopoverAround(content)
   })
   form.querySelector("[data-calendar-create-timezone]").hidden = allDay
   updateCalendarRecurrenceForm(form, locked)
@@ -17047,7 +17282,7 @@ function stopCalendarDialogResize(form) {
   if (state.panel) state.panel.style.height = state.panelHeightStyle
   if (state.body) state.body.style.scrollbarGutter = state.gutter
   if (state.transition !== null) state.dialog.style.transitionProperty = state.transition
-  state.dialog.removeEventListener("close", state.close)
+  state.dialog.removeEventListener("dialog-close", state.close)
   form.removeEventListener("input", state.interact, true)
   form.removeEventListener("change", state.interact, true)
   form.removeEventListener("click", state.interact, true)
@@ -17056,16 +17291,16 @@ function stopCalendarDialogResize(form) {
 
 function initializeCalendarDialogResize(form) {
   if (!form || form._calendarDialogResize || !form.closest || typeof MutationObserver === "undefined") return
-  var dialog = form.closest("dialog")
+  var dialog = dialogOf(form)
   if (!dialog || !dialog.animate) return
   // The calendar event dialog's body, or any dialog's marked to resize.
   var body = form.querySelector("[data-calendar-create-body], [data-dialog-resize-body]")
-  var panel = dialog.querySelector && dialog.querySelector("[data-tui-dialog-panel]")
+  var panel = dialog.querySelector && dialog.querySelector(':scope > [data-slot="dialog-panel"]')
   var gutter = body && body.style.scrollbarGutter
   // Keep field widths stable as the animated viewport gains/loses scrolling.
   if (body) body.style.scrollbarGutter = "stable"
   function height() { return parseFloat(getComputedStyle(dialog).height) || 0 }
-  var state = {dialog: dialog, body: body, panel: panel, panelHeightStyle: panel && panel.style.height, gutter: gutter, endsAt: 0, heightStyle: dialog.style.height, height: dialog.open ? height() : 0, transition: null, animation: null, frame: null, contentAnimations: new Map(), layout: new Map(), interacted: false}
+  var state = {dialog: dialog, body: body, panel: panel, panelHeightStyle: panel && panel.style.height, gutter: gutter, endsAt: 0, heightStyle: dialog.style.height, height: dialogShown(dialog) ? height() : 0, transition: null, animation: null, frame: null, contentAnimations: new Map(), layout: new Map(), interacted: false}
   form._calendarDialogResize = state
   function layout() {
     var positions = new Map()
@@ -17123,7 +17358,7 @@ function initializeCalendarDialogResize(form) {
     state.frame = null
     if (form._calendarDialogResize !== state) return
     if (!form.isConnected || !dialog.isConnected) { stopCalendarDialogResize(form); return }
-    if (!dialog.open || dialog.hasAttribute("data-tui-dialog-closing")) {
+    if (!dialogShown(dialog)) {
       if (state.animation) state.animation.cancel()
       state.animation = null
       restore()
@@ -17132,13 +17367,13 @@ function initializeCalendarDialogResize(form) {
       return
     }
     // Read the current animated height when retargeting a rapid second change.
-    // Measuring CSS height avoids templUI's separate entrance/exit scale.
+    // Measuring CSS height avoids the dialog's separate entrance/exit scale.
     var active = !!state.animation
     var previousTarget = state.height
     var from = active ? height() : state.height
     if (state.animation) state.animation.cancel()
     state.animation = null
-    // Exclude height from templUI's transition-all while measuring natural
+    // Keep height out of the dialog's transitions while measuring natural
     // layout, keeping its opacity and transform transitions intact.
     if (state.transition === null) state.transition = dialog.style.transitionProperty
     dialog.style.transitionProperty = "opacity, transform, scale, translate"
@@ -17181,7 +17416,7 @@ function initializeCalendarDialogResize(form) {
   // After a paused change, takes the dialog and its rows as they are now.
   state.sync = function () {
     state.paused = false
-    state.height = dialog.open ? height() : 0
+    state.height = dialogShown(dialog) ? height() : 0
     state.layout = layout()
   }
   state.mutations = new MutationObserver(schedule)
@@ -17195,7 +17430,7 @@ function initializeCalendarDialogResize(form) {
   state.close = function () { stopCalendarDialogResize(form) }
   state.interact = function () { state.interacted = true }
   state.resize = schedule
-  dialog.addEventListener("close", state.close)
+  dialog.addEventListener("dialog-close", state.close)
   form.addEventListener("input", state.interact, true)
   form.addEventListener("change", state.interact, true)
   form.addEventListener("click", state.interact, true)
@@ -17205,27 +17440,22 @@ function initializeCalendarDialogResize(form) {
 function initializeCalendarCreateForm() {
   var form = document.querySelector("[data-calendar-create-form]")
   if (!form) return
-  var list = form.querySelector("#calendar-create-timezones")
-  var template = form.querySelector("[data-calendar-create-timezone-option]")
-  if (list && template && !list.dataset.calendarTimezonesInitialized) {
-    list.dataset.calendarTimezonesInitialized = "true"
-    var existing = Array.from(list.querySelectorAll("[data-tui-selectbox-value]")).map(function (item) { return item.dataset.tuiSelectboxValue })
-    var zones = ["UTC"].concat(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [])
-    var fragment = document.createDocumentFragment()
-    zones.forEach(function (zone) {
-      if (existing.indexOf(zone) !== -1) return
-      var option = template.content.firstElementChild.cloneNode(true)
-      option.dataset.tuiSelectboxValue = zone
-      option.querySelector(".select-item-text").textContent = zone
-      fragment.appendChild(option)
+  // The event's time zone comes first, then UTC and the browser's others.
+  var zoneSelect = form.querySelector("[data-calendar-create-timezone-select]")
+  var zoneInput = form.querySelector('input[name="timezone"]')
+  if (zoneSelect && zoneInput && !zoneSelect.dataset.calendarTimezonesInitialized && window.templ && window.templ.combobox) {
+    zoneSelect.dataset.calendarTimezonesInitialized = "true"
+    var zones = zoneInput.value ? [zoneInput.value] : []
+    ;["UTC"].concat(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []).forEach(function (zone) {
+      if (zones.indexOf(zone) === -1) zones.push(zone)
     })
-    list.appendChild(fragment)
+    window.templ.combobox.setItems(zoneInput, zones.map(function (zone) { return [zone, zone] }))
   }
   if (!form._calendarTeamsCloseBound) {
-    var dialog = form.closest("dialog")
+    var dialog = dialogOf(form)
     if (dialog) {
       form._calendarTeamsCloseBound = true
-      dialog.addEventListener("close", function () { abandonCalendarTeamsPreview(form) })
+      dialog.addEventListener("dialog-close", function () { abandonCalendarTeamsPreview(form) })
     }
   }
   updateCalendarCreateForm(form)
@@ -17233,20 +17463,20 @@ function initializeCalendarCreateForm() {
 }
 
 function updateCalendarGuestDropdown(form) {
-  if (!form || !window.tui || !window.tui.popover) return
+  if (!form || !window.templ || !window.templ.popover) return
   var input = form.querySelector('[name="guests"]')
   var root = form.querySelector("#calendar-guests-dropdown")
   var list = form.querySelector("#calendar-guest-suggestions")
   if (!input || !root || !list) return
-  var content = root.querySelector("[data-calendar-guests-dropdown-content]")
+  var content = root
   if (input.disabled || !list.querySelector("[data-calendar-guest-value]") || (document.activeElement !== input && !content.contains(document.activeElement))) {
-    window.tui.popover.close(root.id)
+    window.templ.popover.close(root)
     input.setAttribute("aria-expanded", "false")
     input.removeAttribute("aria-activedescendant")
     return
   }
   content.style.width = input.getBoundingClientRect().width + "px"
-  window.tui.popover.open(root.id)
+  window.templ.popover.open(root)
   input.setAttribute("aria-expanded", "true")
 }
 
@@ -17261,7 +17491,7 @@ function syncCalendarGuestDropdownState(content, event) {
 
 function handleCalendarGuestKeydown(event, input) {
   var form = input.closest("[data-calendar-create-form]")
-  var api = window.tui && window.tui.popover
+  var api = window.templ && window.templ.popover
   if (!form || !api || input.disabled) return
   var list = form.querySelector("#calendar-guest-suggestions")
   if (event.key === "Escape" || event.key === "Tab") {
@@ -17410,7 +17640,7 @@ function submitCalendarCreate(form) {
       if (editing && (result.data.event_id !== form.dataset.calendarEventId || (form.dataset.calendarEditOccurrence === "true" && result.data.scope !== "occurrence"))) throw new Error("Event scope could not be confirmed")
       if (form._calendarTeamsPreview) form._calendarTeamsPreview.saved = true
       // Close only this form; a delayed save must not close a newer dialog.
-      if (form.isConnected && window.tui && window.tui.dialog) window.tui.dialog.close("calendar-create-dialog")
+      if (form.isConnected && window.templ && window.templ.dialog) window.templ.dialog.close("calendar-create-dialog")
       var warning = result.data.teams_unconfirmed || result.data.google_meet_unconfirmed || result.data.refresh_pending
       showGoferToast({title: editing ? (form.dataset.calendarEditSeries === "true" ? goferT("js.calendar.saved.series_updated") : goferT("js.calendar.saved.event_updated")) : result.data.series_id ? goferT("js.calendar.saved.recurring_created") : goferT("js.calendar.saved.event_created"), description: result.data.teams_unconfirmed ? goferT("js.calendar.saved.teams_unconfirmed") : result.data.google_meet_unconfirmed ? goferT("js.calendar.saved.meet_unconfirmed") : result.data.refresh_pending ? goferT("js.calendar.saved.refresh_pending") : result.data.notify_guests ? goferT("js.calendar.saved.notifying") : result.data.hidden ? goferT("js.calendar.saved.hidden") : goferT("js.calendar.saved.to_calendar"), variant: warning ? "warning" : "success", icon: warning ? "warning" : "success", duration: warning ? 10000 : 4500})
       scheduleCalendarCacheRefresh()
@@ -17436,7 +17666,7 @@ document.addEventListener("change", function (event) {
 })
 
 document.addEventListener("input", function (event) {
-  if (!event.target || !event.target.matches("[data-tui-datepicker-hidden-input], [data-tui-timepicker-hidden-input], [data-tui-selectbox-hidden-input], [data-calendar-repeat-number]")) return
+  if (!event.target || !event.target.matches("[data-templ-calendar-input], [data-calendar-repeat-number]")) return
   var form = event.target.closest("[data-calendar-create-form]")
   if (!form || form._calendarCreateBusy || form._calendarCreateUncertain || form._calendarCreateConflict) return
   setCalendarCreateError(form, "")
@@ -17512,8 +17742,8 @@ document.body.addEventListener("htmx:beforeRequest", function (event) {
 document.body.addEventListener("htmx:beforeSwap", function (event) {
   var form = event.detail && event.detail.xhr && event.detail.xhr.goferCalendarResponseLoader
   if (!form) return
-  var dialog = form.closest("[data-tui-dialog-content]")
-  if (!form.isConnected || form._calendarResponseLoader !== event.detail.xhr || (dialog && (!dialog.open || dialog.hasAttribute("data-tui-dialog-closing")))) event.detail.shouldSwap = false
+  var dialog = dialogOf(form)
+  if (!form.isConnected || form._calendarResponseLoader !== event.detail.xhr || (dialog && !dialogShown(dialog))) event.detail.shouldSwap = false
 })
 
 document.body.addEventListener("htmx:afterRequest", function (event) {
@@ -17547,8 +17777,8 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
         if (result.pending !== true || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(result.delivery_id || "")) throw new Error("Unconfirmed email reply")
         updateCalendarResponseForm(form)
         var deliveryRoot = form.closest("[data-calendar-response-container]")
-        var deliveryDialog = form.closest("[data-tui-dialog]")
-        if (form.isConnected && deliveryRoot && (!deliveryDialog || (deliveryDialog.open && !deliveryDialog.hasAttribute("data-tui-dialog-closing")))) {
+        var deliveryDialog = dialogOf(form)
+        if (form.isConnected && deliveryRoot && (!deliveryDialog || dialogShown(deliveryDialog))) {
           window.htmx.ajax("GET", "/api/calendar/replies/" + result.delivery_id, { target: deliveryRoot, swap: "innerHTML" }).catch(function () {
             setCalendarResponseError(form, goferT("js.calendar.response.queued_check"))
           })
@@ -17556,8 +17786,8 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
         showGoferToast({title: goferT("js.calendar.response.queued"), description: goferT("js.calendar.response.queued_detail"), variant: "info", duration: 5000})
         return
       }
-      var responseDialog = form.closest("[data-tui-dialog]")
-      if (form.isConnected && responseDialog && window.tui && window.tui.dialog) window.tui.dialog.close(responseDialog)
+      var responseDialog = form.closest('[data-slot="dialog-content"]')
+      if (form.isConnected && responseDialog && window.templ && window.templ.dialog) window.templ.dialog.close(responseDialog)
       var mailFooter = form.closest("[data-mail-calendar-footer]")
       var pending = result.pending || result.refresh_pending
       if (mailFooter && form.isConnected) {
@@ -17602,7 +17832,7 @@ function updateCalendarDeleteForm(form) {
   form.querySelector("[data-calendar-delete-spinner]").hidden = !busy
   form.querySelectorAll("[data-calendar-delete-load]").forEach(function (button) { button.disabled = locked })
   form.querySelector("[data-calendar-delete-label]").textContent = busy ? goferT("js.calendar.delete.deleting") : form.dataset.calendarDeleteSeries === "true" ? goferT("js.calendar.delete.series") : goferT("js.calendar.delete.event")
-  var root = form.closest("[data-tui-dialog]")
+  var root = form.closest('[data-slot="dialog-content"]')
   if (root) root.querySelectorAll("[data-calendar-edit-trigger], [data-calendar-delete-trigger]").forEach(function (button) { button.disabled = locked })
 }
 
@@ -17639,8 +17869,7 @@ document.addEventListener("submit", function (event) {
       form._calendarForwardBusy = false
       submit.disabled = false
       form.reset()
-      var root = form.closest("[data-tui-popover-root]")
-      if (root && window.tui && window.tui.popover) window.tui.popover.closeElement(root)
+      closePopoverAround(form)
       showGoferToast({title: goferT("js.calendar.forward.done"), description: result.data.delivery === "email" ? goferT("js.calendar.forward.from_account") : goferT("js.calendar.forward.by_microsoft"), variant: "success", icon: "success", duration: 3500})
     })
     .catch(function () { fail(goferT("js.calendar.forward.offline")) })
@@ -17648,26 +17877,24 @@ document.addEventListener("submit", function (event) {
 
 document.addEventListener("click", function (event) {
   var cancel = event.target.closest && event.target.closest("[data-calendar-forward-cancel]")
-  if (!cancel || !window.tui || !window.tui.popover) return
-  var root = cancel.closest("[data-tui-popover-root]")
-  window.tui.popover.closeElement(root)
-  var trigger = root && root.querySelector("[data-calendar-forward-trigger]")
+  if (!cancel) return
+  closePopoverAround(cancel)
+  var trigger = document.querySelector("[data-calendar-forward-trigger]")
   if (trigger) trigger.focus()
 })
 
 document.addEventListener("click", function (event) {
   var cancel = event.target.closest && event.target.closest("[data-calendar-delete-cancel]")
-  if (!cancel || !window.tui || !window.tui.popover) return
-  var root = cancel.closest("[data-tui-popover-root]")
-  window.tui.popover.closeElement(root)
-  var trigger = root && root.querySelector("[data-calendar-delete-trigger]")
+  if (!cancel) return
+  closePopoverAround(cancel)
+  var trigger = document.querySelector("[data-calendar-delete-trigger]")
   if (trigger) trigger.focus()
 })
 
 document.body.addEventListener("htmx:beforeRequest", function (event) {
   var form = event.detail && event.detail.elt
   if (form && form.matches("[data-calendar-delete-load]")) {
-    form = form.closest("[data-tui-popover-root]").querySelector("[data-calendar-delete-form]")
+    form = document.querySelector("#calendar-event-delete-confirmation [data-calendar-delete-form]")
     if (!form || form._calendarDeleteBusy || form._calendarDeleteBlocked) { event.preventDefault(); return }
     event.detail.xhr.goferCalendarDeleteLoader = form
     form._calendarDeleteLoader = event.detail.xhr
@@ -17721,9 +17948,9 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
       if (form.dataset.calendarDeleteSeries === "true" && (!result.series_id || result.series_id !== form.dataset.calendarDeleteSeriesId)) throw new Error("Unconfirmed series deletion")
       if (form.dataset.calendarDeleteOccurrence === "true" && result.scope !== "occurrence") throw new Error("Unconfirmed occurrence deletion")
       form._calendarDeleteBlocked = true
-      if (form.isConnected && window.tui) {
-        if (window.tui.popover) window.tui.popover.closeElement(form)
-        if (window.tui.dialog) window.tui.dialog.close(form.closest("[data-tui-dialog]"))
+      if (form.isConnected && window.templ) {
+        closePopoverAround(form)
+        if (window.templ.dialog) window.templ.dialog.close(form.closest('[data-slot="dialog-content"]'))
       }
       showGoferToast({title: form.dataset.calendarDeleteSeries === "true" ? goferT("js.calendar.delete.series_done") : goferT("js.calendar.delete.done"), description: form.dataset.calendarDeleteSeries === "true" ? goferT("js.calendar.delete.series_done_detail") : form.dataset.calendarDeleteOccurrence === "true" ? goferT("js.calendar.delete.occurrence_done") : goferT("js.calendar.delete.removed"), variant: "success", icon: "success", duration: 4500})
       scheduleCalendarCacheRefresh()
@@ -17742,8 +17969,9 @@ document.body.addEventListener("htmx:afterRequest", function (event) {
 var _calendarContext = null
 
 function calendarContextClose() {
-  if (!window.tui || !window.tui.popover) return
-  ;["calendar-context-respond", "calendar-context-edit", "calendar-context-delete", "calendar-context-menu"].forEach(function (id) { window.tui.popover.close(id) })
+  if (!window.templ || !window.templ.popover) return
+  ;["calendar-context-respond", "calendar-context-edit", "calendar-context-delete"].forEach(function (id) { window.templ.popover.close(id) })
+  window.templ.popover.close("calendar-context-menu")
 }
 
 function calendarContextEventID(trigger) {
@@ -17790,7 +18018,7 @@ var CALENDAR_CONTEXT_LOADING_DELAY = 400
 // Changes what the menu shows, growing or shrinking it smoothly to its new
 // size and fading in what appears, instead of jumping.
 function animateCalendarContextChange(root, change) {
-  var content = root.querySelector(":scope > [data-tui-popover-content]")
+  var content = root
   if (!content) {
     change()
     return
@@ -17803,7 +18031,7 @@ function animateCalendarContextChange(root, change) {
   var before = content.offsetHeight
   if (content._calendarContextResize) content._calendarContextResize.cancel()
   change()
-  if (!content.animate || !content.matches(":popover-open") || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
+  if (!content.animate || !popoverShown(content) || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
   var after = content.offsetHeight
   if (Math.abs(after - before) > 1) {
     content.style.overflow = "hidden"
@@ -17824,7 +18052,7 @@ function animateCalendarContextChange(root, change) {
 
 document.addEventListener("contextmenu", function (event) {
   var root = document.getElementById("calendar-context-menu")
-  if (!root || !window.tui || !window.tui.popover || !event.target.closest) return
+  if (!root || !window.templ || !window.templ.popover || !event.target.closest) return
   var trigger = event.target.closest("#calendar-main [data-calendar-event-trigger]")
   var eventID = trigger && !window.matchMedia("(max-width: 1023.98px)").matches && !(_calendarDrag && _calendarDrag.started) ? calendarContextEventID(trigger) : ""
   if (!eventID) {
@@ -17843,12 +18071,11 @@ document.addEventListener("contextmenu", function (event) {
   calendarContextClose()
   // Low in the calendar, the menu opens upward from the start, so it grows
   // up as its items arrive instead of opening down and then flipping.
-  var content = root.querySelector(":scope > [data-tui-popover-content]")
   var area = document.getElementById("calendar-main")
   var bounds = area ? area.getBoundingClientRect() : {top: 0, height: window.innerHeight}
-  if (content) content.setAttribute("data-tui-popover-placement", event.clientY > bounds.top + bounds.height * 2 / 3 ? "top-start" : "bottom-start")
+  setPopoverPlacement(root, event.clientY > bounds.top + bounds.height * 2 / 3 ? "top" : "bottom", "start")
   placePointPopover(root, event.clientX, event.clientY)
-  window.tui.popover.open("calendar-context-menu")
+  window.templ.popover.open("calendar-context-menu")
   // A quick answer just grows the menu; a slow one first says it's loading.
   var slow = setTimeout(function () {
     if (_calendarContext !== context || !loading) return
@@ -17873,13 +18100,13 @@ document.addEventListener("contextmenu", function (event) {
 })
 
 document.addEventListener("pointerdown", function (event) {
-  if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("calendar-context-menu")) return
+  if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("calendar-context-menu")) return
   if (event.target && event.target.closest && event.target.closest("#calendar-context-menu")) return
   calendarContextClose()
 }, true)
 
 document.addEventListener("scroll", function (event) {
-  if (!window.tui || !window.tui.popover || !window.tui.popover.isOpen("calendar-context-menu")) return
+  if (!window.templ || !window.templ.popover || !window.templ.popover.isOpen("calendar-context-menu")) return
   if (event.target && event.target.closest && event.target.closest("#calendar-context-menu")) return
   calendarContextClose()
 }, true)
@@ -18170,7 +18397,7 @@ function refreshCalendarSidebar() {
   _calendarSidebarKept = {
     replaced: body,
     scroll: nav ? nav.scrollTop : 0,
-    open: Array.from(body.querySelectorAll('[data-calendar-other-sources][data-tui-collapsible-state="open"]')).map(function (root) { return root.dataset.calendarOtherSources }),
+    open: Array.from(body.querySelectorAll("[data-calendar-other-sources][data-open]")).map(function (root) { return root.dataset.calendarOtherSources }),
   }
   window.htmx.ajax("GET", window.location.pathname + window.location.search, { target: body, select: "#sidebar-app-body", swap: "outerHTML" }).then(updateCalendarSyncPresentation)
 }
@@ -18183,17 +18410,8 @@ document.body.addEventListener("htmx:afterSwap", function () {
   _calendarSidebarKept = null
   kept.open.forEach(function (accountID) {
     var root = body.querySelector('[data-calendar-other-sources="' + CSS.escape(accountID) + '"]')
-    if (!root) return
-    root.setAttribute("data-tui-collapsible-state", "open")
-    var trigger = root.querySelector('[data-tui-collapsible="trigger"]')
-    if (trigger) trigger.setAttribute("aria-expanded", "true")
-    var content = root.querySelector('[data-tui-collapsible="content"]')
-    if (!content) return
     // Already open, without playing the opening again.
-    content.style.transition = "none"
-    content.classList.add("tui-collapsible-open")
-    void content.offsetHeight
-    content.style.transition = ""
+    if (root) openCollapsibleAtOnce(root)
   })
   var nav = body.querySelector("nav")
   if (nav) nav.scrollTop = kept.scroll
@@ -18519,12 +18737,12 @@ document.addEventListener("click", function (event) {
   event.preventDefault()
   var id = item.getAttribute("data-calendar-source-color")
   var found = calendarColorElements(id)
-  if (!found.picker || !found.dot || !window.tui || !window.tui.popover) return
+  if (!found.picker || !found.dot || !window.templ || !window.templ.popover) return
   calendarColorTarget = { id: id, data: Object.assign({}, item.dataset) }
   paintCalendarColorPicker(found.picker, calendarColorTarget.data)
   setColorPickerStatus(found.picker, "")
   // After this click is over, which closes the menu and anything else open.
-  setTimeout(function () { window.tui.popover.open("calendar-color-popover", found.dot) }, 0)
+  setTimeout(function () { window.templ.popover.open("calendar-color-popover", found.dot) }, 0)
 })
 
 document.addEventListener("click", function (event) {
@@ -18543,7 +18761,7 @@ document.addEventListener("click", function (event) {
   }
   if (event.target.closest("[data-calendar-color-allow-access]") && calendarColorTarget) {
     event.preventDefault()
-    if (window.tui && window.tui.popover) window.tui.popover.close("calendar-color-popover")
+    if (window.templ && window.templ.popover) window.templ.popover.close("calendar-color-popover")
     offerFullCalendarAccess(calendarColorTarget.data, "color")
   }
 })
@@ -18615,16 +18833,18 @@ document.addEventListener("click", function (event) {
     var sourceID = button.dataset.calendarImportOpen
     var target = form.querySelector("input[name='target']")
     if (sourceID && target) target.value = "source:" + sourceID
+    // The select shows the target its input was reset or set to.
+    if (target) target.dispatchEvent(new Event("input", { bubbles: true }))
     updateCalendarImportNameField(form)
   }
-  if (window.tui && window.tui.dialog) window.tui.dialog.open("calendar-import-dialog")
+  if (window.templ && window.templ.dialog) window.templ.dialog.open("calendar-import-dialog")
 })
 
 document.addEventListener("click", function (event) {
   var button = event.target.closest && event.target.closest("[data-calendar-export-open]")
   if (!button) return
   event.preventDefault()
-  if (window.tui && window.tui.dialog) window.tui.dialog.open("calendar-export-dialog")
+  if (window.templ && window.templ.dialog) window.templ.dialog.open("calendar-export-dialog")
 })
 
 // Subscribe to a calendar… opens the subscription dialog empty, and a
@@ -18649,12 +18869,15 @@ function openCalendarSubscriptionDialog(data) {
   form.querySelector("[data-calendar-subscription-url]").value = data.url || ""
   form.querySelector("[data-calendar-subscription-name]").value = data.name || ""
   var refresh = form.querySelector("input[name='refresh_minutes']")
-  if (refresh) refresh.value = data.minutes && data.minutes !== "0" ? data.minutes : refresh.dataset.calendarSubscriptionRefresh || "60"
+  if (refresh) {
+    refresh.value = data.minutes && data.minutes !== "0" ? data.minutes : refresh.dataset.calendarSubscriptionRefresh || "60"
+    refresh.dispatchEvent(new Event("input", { bubbles: true }))
+  }
   setCalendarSubscriptionColor(form, data.color || "")
   document.querySelectorAll("#calendar-subscription-dialog [data-calendar-subscription-mode]").forEach(function (part) {
     part.hidden = part.dataset.calendarSubscriptionMode !== (editing ? "edit" : "add")
   })
-  if (window.tui && window.tui.dialog) window.tui.dialog.open("calendar-subscription-dialog")
+  if (window.templ && window.templ.dialog) window.templ.dialog.open("calendar-subscription-dialog")
 }
 
 document.addEventListener("click", function (event) {
@@ -18715,7 +18938,7 @@ document.addEventListener("submit", function (event) {
     return id ? null : response.json()
   }).then(function (added) {
     done()
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("calendar-subscription-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("calendar-subscription-dialog")
     refreshCalendarSidebar()
     scheduleCalendarCacheRefresh()
     showGoferToast({ title: added ? goferT("js.calendar.subscription.added", { calendar: added.name || url }) : goferT("js.calendar.subscription.saved"), variant: "success", icon: "success", position: "bottom-right", duration: 3000, dismissible: true })
@@ -18800,7 +19023,7 @@ document.addEventListener("submit", function (event) {
     var percent = total ? Math.round(done / total * 100) : 0
     if (progressBar) {
       progressBar.setAttribute("aria-valuenow", String(percent))
-      var indicator = progressBar.querySelector("[data-tui-progress-indicator]")
+      var indicator = progressBar.querySelector('[data-slot="progress-indicator"]')
       if (indicator) indicator.style.width = percent + "%"
     }
   }
@@ -18853,7 +19076,7 @@ document.addEventListener("submit", function (event) {
     body: file,
   }).then(readImport).then(function (result) {
     done()
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("calendar-import-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("calendar-import-dialog")
     var added = result.added || 0
     var existing = result.existing || 0
     var failed = result.failed || 0
@@ -18898,8 +19121,14 @@ function contactsImportResetChoice(form) {
 }
 
 function contactsImportValue(form, name) {
-  var input = form.querySelector("input[name='" + name + "']")
+  var input = contactPlacesInput(form, name) || form.querySelector("input[name='" + name + "']")
   return input ? input.value || "" : ""
+}
+
+// The input of a field of several places (Gofer Sync's): a combobox's,
+// which holds them separated by commas.
+function contactPlacesInput(form, name) {
+  return form ? form.querySelector('input[data-contact-places="' + name + '"]') : null
 }
 
 // The places the import uses, as the server reads them.
@@ -18964,16 +19193,16 @@ function contactsImportExcludeStore(form) {
 // named name, and takes it out of the selection: the import's, and the new
 // contact form's.
 function excludeContactHomeFromSyncPlaces(form, store, name) {
-  var input = form.querySelector("input[name='" + name + "']")
-  var container = input && input.closest(".select-container")
-  if (!container) return
-  container.querySelectorAll(".select-item[data-tui-selectbox-value]").forEach(function (item) {
-    item.style.display = item.getAttribute("data-tui-selectbox-value") === store ? "none" : ""
+  var input = contactPlacesInput(form, name)
+  if (!input || !input.parentElement) return
+  // Hidden by style: the list's own filter shows and hides items by hidden.
+  input.parentElement.querySelectorAll('[data-slot="combobox-item"]').forEach(function (item) {
+    item.style.display = item.getAttribute("data-templ-value") === store ? "none" : ""
   })
   var chosen = input.value ? input.value.split(",") : []
   if (chosen.indexOf(store) < 0) return
-  input.value = chosen.filter(function (value) { return value !== store }).join(",")
-  input.dispatchEvent(new Event("input", { bubbles: true }))
+  if (window.templ && window.templ.combobox) window.templ.combobox.showValue(input, chosen.filter(function (value) { return value !== store }))
+  if (form.matches && form.matches("[data-contact-editor-form]")) syncContactSaveLabel(form)
 }
 
 document.addEventListener("change", function (event) {
@@ -19002,8 +19231,8 @@ document.addEventListener("submit", function (event) {
     showGoferToast({ title: failed, description: goferT("js.contacts.place.no_place"), variant: "error", icon: "error", position: "bottom-right", duration: 5000, dismissible: true })
     return
   }
-  var item = form.querySelector('.select-item[data-tui-selectbox-value="' + CSS.escape(place) + '"] .select-item-text')
-  var placeName = item ? item.textContent.trim() : place
+  var item = form.querySelector('[data-slot="select-item"][data-templ-value="' + CSS.escape(place) + '"]')
+  var placeName = item ? (item.querySelector(".select-item-text") || item).textContent.trim() : place
   var submit = form.querySelector("[data-contact-place-submit]")
   var label = form.querySelector("[data-contact-place-submit-label]")
   var labelText = label ? label.textContent : ""
@@ -19025,7 +19254,7 @@ document.addEventListener("submit", function (event) {
   }).then(function (result) {
     done()
     var dialogID = form.getAttribute("data-contact-place-dialog")
-    if (dialogID && window.tui && window.tui.dialog) window.tui.dialog.close(dialogID)
+    if (dialogID && window.templ && window.templ.dialog) window.templ.dialog.close(dialogID)
     showGoferToast({
       title: goferT(move ? "js.contacts.place.moved" : "js.contacts.place.duplicated", { place: placeName }),
       description: result.writing ? goferT("js.contacts.place.writing") : "",
@@ -19072,7 +19301,7 @@ document.addEventListener("submit", function (event) {
     var percent = total ? Math.round(done / total * 100) : 0
     if (progressBar) {
       progressBar.setAttribute("aria-valuenow", String(percent))
-      var indicator = progressBar.querySelector("[data-tui-progress-indicator]")
+      var indicator = progressBar.querySelector('[data-slot="progress-indicator"]')
       if (indicator) indicator.style.width = percent + "%"
     }
   }
@@ -19132,7 +19361,7 @@ document.addEventListener("submit", function (event) {
     body: body,
   }).then(readImport).then(function (result) {
     finish()
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("contacts-import-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("contacts-import-dialog")
     // The places stay chosen for the next file.
     if (fileInput) fileInput.value = ""
     contactsImportResetChoice(form)
@@ -19170,7 +19399,7 @@ document.addEventListener("submit", function (event) {
   var submit = form.querySelector("[data-calendar-export-submit]")
   if (submit) submit.disabled = true
   downloadCalendarExport("/api/calendar/sources/" + encodeURIComponent(sourceID) + "/export").then(function () {
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("calendar-export-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("calendar-export-dialog")
   }).catch(function (error) {
     showGoferToast({ title: goferT("js.calendar.export.failed"), description: error && error.message ? error.message : goferT("js.common.please_try_again"), variant: "error", icon: "error", position: "bottom-right", duration: 6000, dismissible: true })
   }).then(function () {
@@ -19289,8 +19518,7 @@ function handleCalendarSyncStart(event) {
   _calendarSyncRequest = event.detail.xhr
   var button = event.detail.elt
   _calendarSyncRequest.goferCalendarSyncAccount = button && button.getAttribute("data-calendar-account-sync-button") || ""
-  var menu = button && button.closest("[data-tui-popover-content]")
-  if (menu && window.tui && window.tui.popover) window.tui.popover.closeElement(menu)
+  closePopoverAround(button)
   var calendar = document.getElementById("calendar-main")
   _calendarSyncRequest.goferCalendarSyncPeriod = calendar ? calendar.dataset.calendarPeriod : ""
   _setCalendarSyncBusy(true)
@@ -19501,17 +19729,22 @@ function _composeOneTimeForm(el) {
 }
 
 function _composeOneTimeRouteItems(row) {
-  return row ? row.querySelectorAll("[data-compose-send-via] .select-item") : []
+  return row ? row.querySelectorAll('[data-compose-send-via] [data-slot="select-item"]') : []
 }
 
 function _composeOneTimeRouteUsable(item) {
-  return !!item && item.dataset.tuiSelectboxDisabled !== "true"
+  return !!item && !item.hasAttribute("data-disabled")
 }
 
+// _selectedComposeOneTimeRoute is the usable route the Send via input
+// holds, or null.
 function _selectedComposeOneTimeRoute(row) {
+  var input = row ? row.querySelector("input[data-compose-send-via-input]") : null
+  var value = input ? input.value : ""
+  if (!value) return null
   var items = _composeOneTimeRouteItems(row)
   for (var i = 0; i < items.length; i++) {
-    if (items[i].dataset.tuiSelectboxSelected === "true" && _composeOneTimeRouteUsable(items[i])) return items[i]
+    if (items[i].getAttribute("data-templ-value") === value && _composeOneTimeRouteUsable(items[i])) return items[i]
   }
   return null
 }
@@ -19598,10 +19831,10 @@ function setComposeOneTimeRoute(form, accountId, identityId) {
   for (var k = 0; !pick && k < items.length; k++) {
     if (_composeOneTimeRouteUsable(items[k])) pick = items[k]
   }
-  for (var m = 0; m < items.length; m++) items[m].dataset.tuiSelectboxSelected = items[m] === pick ? "true" : "false"
-  var hidden = row.querySelector("[data-compose-send-via] [data-tui-selectbox-hidden-input]")
+  // The select shows the route its input is given.
+  var hidden = row.querySelector("input[data-compose-send-via-input]")
   if (hidden) {
-    hidden.value = pick ? pick.dataset.tuiSelectboxValue : ""
+    hidden.value = pick ? pick.getAttribute("data-templ-value") : ""
     hidden.dispatchEvent(new Event("input", { bubbles: true }))
   }
   _applyComposeOneTimeRoute(form, pick)
@@ -19728,7 +19961,7 @@ function validateComposeOneTimeFrom(form) {
 
 document.addEventListener("change", function (event) {
   var hidden = event.target
-  if (!hidden || !hidden.matches || !hidden.matches("[data-compose-send-via] [data-tui-selectbox-hidden-input]")) return
+  if (!hidden || !hidden.matches || !hidden.matches("input[data-compose-send-via-input]")) return
   var form = _composeOneTimeForm(hidden)
   if (!form) return
   _applyComposeOneTimeRoute(form, _selectedComposeOneTimeRoute(composeOneTimeRow(form)))
@@ -19790,7 +20023,7 @@ function refreshComposeAccountData(reset) {
   var template = document.getElementById("compose-account-data")
   var data = template && template.content.querySelector("[data-compose-default-account]")
   if (!form || !data) return
-  if (!reset && (document.querySelector("#compose-dialog dialog[open]") || _composeHasDraftContent(form) || _composePendingUploads(form) > 0 || form.dataset.composeSending === "true")) return
+  if (!reset && ((window.templ && window.templ.dialog && window.templ.dialog.isOpen("compose-dialog")) || _composeHasDraftContent(form) || _composePendingUploads(form) > 0 || form.dataset.composeSending === "true")) return
   var menu = form.querySelector(".compose-from-menu")
   if (menu) menu.replaceChildren(data.querySelector("[data-compose-from-options]").cloneNode(true))
   var oldRow = form.querySelector("[data-compose-one-time-from]")
@@ -20089,7 +20322,7 @@ function applyDefaultComposeSignatureWhenReady(form, refresh) {
 // its items doesn't remove it before the click; a menu that is already gone
 // leaves a newer one alone.
 function _openComposeMenu(menu, anchor, close) {
-  var host = (anchor && anchor.closest && anchor.closest("dialog")) || document.body
+  var host = (anchor && anchor.closest && anchor.closest("[data-slot='dialog-content']")) || document.body
   menu.popover = "manual"
   host.appendChild(menu)
   if (menu.showPopover) {
@@ -21707,7 +21940,7 @@ function _setComposeMarkdownPreviewPressed(form, pressed) {
 // own keys.
 function toolbarArrowButtons(toolbar) {
   return Array.prototype.filter.call(toolbar.querySelectorAll("button"), function (button) {
-    return !button.closest("[data-tui-popover-content]")
+    return !button.closest('[data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]')
   })
 }
 
@@ -23489,7 +23722,7 @@ function finishComposeSendSuccess(state) {
       _updateComposeBtn(false)
     } else {
       resetComposeForm(false)
-      if (window.tui && window.tui.dialog) window.tui.dialog.close("compose-dialog")
+      if (window.templ && window.templ.dialog) window.templ.dialog.close("compose-dialog")
       _updateComposeBtn(false)
     }
   }, 300)
@@ -23823,7 +24056,9 @@ function _composeDropFormFromEvent(event) {
   if (form) return form
   var pane = event.target.closest("[data-compose-pane]")
   if (pane) return pane.querySelector("#compose-pane-form")
-  var dialog = event.target.closest("#compose-dialog")
+  // The compose window's backdrop sits beside it, in the same portal.
+  var portal = event.target.closest('[data-slot="dialog-portal"]')
+  var dialog = event.target.closest("#compose-dialog") || (portal && portal.querySelector(":scope > #compose-dialog"))
   if (dialog) return dialog.querySelector("#compose-form")
   return null
 }
@@ -23878,25 +24113,8 @@ function _closeComposeDropChoice() {
 
 // placePointPopover moves a point popover's anchor (pointPopover in
 // app_dialogs.templ) to a spot on the screen, so its arrow points there.
-// Dropdowns inside a popup, such as the sort and filter panels' selects,
-// can't be exclusive: that would close the popup they are in. Opening one
-// closes the other dropdowns of the same popup instead, so only one shows.
-document.addEventListener("click", function (event) {
-  var trigger = event.target.closest && event.target.closest("[data-tui-popover-trigger]")
-  var root = trigger && trigger.closest("[data-tui-popover-root]")
-  var content = root && root.querySelector(":scope > [data-tui-popover-content]")
-  if (!content || content.getAttribute("data-tui-popover-exclusive") === "true" || !window.tui || !window.tui.popover) return
-  var host = root.parentElement && root.parentElement.closest("[data-tui-popover-content]")
-  if (!host) return
-  host.querySelectorAll("[data-tui-popover-root]").forEach(function (other) {
-    if (other === root || other.contains(root)) return
-    var otherContent = other.querySelector(":scope > [data-tui-popover-content]")
-    if (otherContent && otherContent.matches(":popover-open")) window.tui.popover.closeElement(other)
-  })
-}, true)
-
 function placePointPopover(root, x, y) {
-  var anchor = root && root.querySelector("[data-point-popover-anchor]")
+  var anchor = root && (root.querySelector("[data-point-popover-anchor]") || (root.id && document.querySelector('[data-point-popover-anchor][data-templ-controls="' + CSS.escape(root.id) + '"]')))
   if (!anchor) return
   anchor.style.left = Math.round(x) + "px"
   anchor.style.top = Math.round(y) + "px"
@@ -23905,6 +24123,8 @@ function placePointPopover(root, x, y) {
   var placed = anchor.getBoundingClientRect()
   anchor.style.left = Math.round(2 * x - placed.left) + "px"
   anchor.style.top = Math.round(2 * y - placed.top) + "px"
+  var id = anchor.getAttribute("data-templ-controls")
+  if (id && window.templ && window.templ.popover) window.templ.popover.update(id)
 }
 
 // Images dropped on a compose form ask, in a popover in the middle of the
@@ -23918,8 +24138,8 @@ function _showComposeImageDropChoice(form, images, event) {
     return
   }
   var root = form.querySelector("[data-compose-drop-choice]")
-  var content = root && root.querySelector("[data-tui-popover-content]")
-  if (!content || !window.tui || !window.tui.popover) {
+  var content = root && root.querySelector('[data-slot="popover-content"]')
+  if (!content || !window.templ || !window.templ.popover) {
     uploadComposeAttachments(images, form)
     return
   }
@@ -23956,9 +24176,10 @@ function _showComposeImageDropChoice(form, images, event) {
   content.addEventListener("click", choose)
   document.addEventListener("pointerdown", outside, true)
   document.addEventListener("keydown", escape, true)
-  window.tui.popover.open(root.id)
+  window.templ.popover.open(content)
   requestAnimationFrame(function () {
-    var offset = parseInt(content.getAttribute("data-tui-popover-offset"), 10) || 0
+    var positioner = popoverPositioner(content)
+    var offset = parseInt(positioner && positioner.getAttribute("data-templ-side-offset"), 10) || 0
     placePointPopover(root, centerX, centerY - content.offsetHeight / 2 - offset)
   })
   _composeDropChoice = {
@@ -23967,7 +24188,7 @@ function _showComposeImageDropChoice(form, images, event) {
       content.removeEventListener("click", choose)
       document.removeEventListener("pointerdown", outside, true)
       document.removeEventListener("keydown", escape, true)
-      window.tui.popover.close(root.id)
+      window.templ.popover.close(content)
     },
   }
 }
@@ -24125,7 +24346,7 @@ function _composeInlineImageFlipped(img) {
 // the compose window: the compose dialog is modal, so a bar outside it would
 // sit under it and take no clicks.
 function _showComposeFloatToolbar(toolbar, target) {
-  var host = (target && target.closest("dialog")) || document.body
+  var host = (target && target.closest("[data-slot='dialog-content']")) || document.body
   if (toolbar.parentNode !== host) {
     _hideComposeFloatToolbar(toolbar)
     host.appendChild(toolbar)
@@ -24419,45 +24640,15 @@ function composeInsertTable(el, rows, cols) {
   updateComposeToolbar(editor)
 }
 
-// A toolbar menu sits inside its tooltip's trigger, and popover.js only
-// answers the trigger nearest the pointer, the menu's, so the menus'
-// tooltips (compose.templ composeMenuTooltip) are opened here.
-var composeMenuTooltipTimer = null
-var composeMenuTooltipCount = 0
-
-function _composeMenuTooltipAt(target, related) {
-  var trigger = target && target.closest ? target.closest("[data-tui-popover-trigger]") : null
-  var tip = trigger && trigger.closest(".compose-menu-tooltip")
-  // The menu's own items are inside the tooltip too, but aren't its button.
-  if (!tip || trigger.parentElement.closest("[data-tui-popover-content]") !== tip.parentElement.closest("[data-tui-popover-content]")) return null
-  if (trigger.closest(".compose-menu-tooltip") !== tip || (related && trigger.contains(related))) return null
-  if (!tip.id) tip.id = "compose-menu-tooltip-" + (++composeMenuTooltipCount)
-  return tip
-}
-
-document.addEventListener("pointerover", function (event) {
-  if (event.pointerType !== "mouse" || !window.tui || !window.tui.popover) return
-  var tip = _composeMenuTooltipAt(event.target, event.relatedTarget)
-  if (!tip) return
-  clearTimeout(composeMenuTooltipTimer)
-  composeMenuTooltipTimer = setTimeout(function () { window.tui.popover.open(tip.id) }, 100)
+// A menu button's tooltip (compose.templ composeMenuTooltip) stays shut
+// while its menu is open: pressing the button puts it away, and the pointer
+// coming back over the button must not bring it over the menu.
+document.addEventListener("tooltip-open-change", function (event) {
+  if (!event.detail || !event.detail.open || !event.target.id) return
+  var trigger = document.querySelector('[data-templ-tooltip-trigger="' + CSS.escape(event.target.id) + '"]')
+  var menu = menuPopupFor(trigger)
+  if (menu && window.templ.dropdownmenu && window.templ.dropdownmenu.isOpen(menu)) event.preventDefault()
 })
-
-document.addEventListener("pointerout", function (event) {
-  if (event.pointerType !== "mouse" || !window.tui || !window.tui.popover) return
-  var tip = _composeMenuTooltipAt(event.target, event.relatedTarget)
-  if (!tip) return
-  clearTimeout(composeMenuTooltipTimer)
-  window.tui.popover.close(tip.id)
-})
-
-// Opening the menu puts its tooltip away.
-document.addEventListener("pointerdown", function (event) {
-  var tip = _composeMenuTooltipAt(event.target, null)
-  if (!tip || !window.tui || !window.tui.popover) return
-  clearTimeout(composeMenuTooltipTimer)
-  window.tui.popover.close(tip.id)
-}, true)
 
 // The size grid marks the rows and columns up to the square pointed at.
 function _markComposeTableGrid(square) {
@@ -25207,16 +25398,15 @@ function _deleteComposeDraft(form) {
 function chooseComposeDialogCloseAction(form) {
   if (!form || !_composeHasDraftContent(form)) return Promise.resolve("discard")
   var root = document.getElementById("compose-close-choice-dialog")
-  if (!root || !window.tui || !window.tui.dialog) return chooseComposeCloseAction(form, null, null)
+  if (!root || !window.templ || !window.templ.dialog) return chooseComposeCloseAction(form, null, null)
   return new Promise(function (resolve) {
     var settled = false
-    var content = root.querySelector("[data-tui-dialog-content]")
     function finish(action) {
       if (settled) return
       settled = true
       root.removeEventListener("click", onClick)
-      if (content) content.removeEventListener("close", onClose)
-      window.tui.dialog.close(root.id)
+      root.removeEventListener("dialog-close", onClose)
+      window.templ.dialog.close(root.id)
       resolve(action)
     }
     function onClick(event) {
@@ -25227,25 +25417,25 @@ function chooseComposeDialogCloseAction(form) {
       finish("cancel")
     }
     root.addEventListener("click", onClick)
-    if (content) content.addEventListener("close", onClose)
-    window.tui.dialog.open(root.id)
+    root.addEventListener("dialog-close", onClose)
+    window.templ.dialog.open(root.id)
   })
 }
 
 function chooseComposeCloseAction(form, anchor, popoverId) {
   if (!form || !_composeHasDraftContent(form)) return Promise.resolve("discard")
   var root = popoverId ? document.getElementById(popoverId) : null
-  if (anchor && root && !root.contains(anchor)) root = null
-  if (root && root.id && window.tui && window.tui.popover) {
+  if (anchor && root && !anchor.closest('[data-templ-controls="' + CSS.escape(popoverId) + '"]')) root = null
+  if (root && root.id && window.templ && window.templ.popover) {
     return new Promise(function (resolve) {
       var settled = false
-      var content = root.querySelector("[data-tui-popover-content]")
+      var content = root
       function finish(action) {
         if (settled) return
         settled = true
         root.removeEventListener("click", onClick)
         if (content) content.removeEventListener("toggle", onToggle)
-        window.tui.popover.close(root.id)
+        window.templ.popover.close(root.id)
         resolve(action)
       }
       function onClick(event) {
@@ -25257,7 +25447,7 @@ function chooseComposeCloseAction(form, anchor, popoverId) {
       }
       root.addEventListener("click", onClick)
       if (content) content.addEventListener("toggle", onToggle)
-      window.tui.popover.open(root.id)
+      window.templ.popover.open(root.id)
     })
   }
   return new Promise(function (resolve) {
@@ -25321,7 +25511,7 @@ function discardComposeDialog() {
       saveComposeDraft(false, false).then(function (saved) {
         if (!saved) return
         resetComposeForm(false, true)
-        if (window.tui && window.tui.dialog) window.tui.dialog.close("compose-dialog")
+        if (window.templ && window.templ.dialog) window.templ.dialog.close("compose-dialog")
         _updateComposeBtn(false)
       })
       return
@@ -25329,7 +25519,7 @@ function discardComposeDialog() {
     cleanupComposeStagedUploads(form)
     _deleteComposeDraft(form)
     resetComposeForm(false, true)
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("compose-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("compose-dialog")
     _updateComposeBtn(false)
   })
 }
@@ -25417,17 +25607,24 @@ function sendCompose(fromPane) {
 function prepareComposeSchedule(button, fromPane) {
   var form = document.getElementById(fromPane ? "compose-pane-form" : "compose-form")
   if (!form) return false
-  var root = button && button.closest ? button.closest("[data-tui-popover-root]") : null
+  var root = button && button.getAttribute ? document.getElementById(button.getAttribute("data-templ-controls") || "") : null
   var panel = root && root.querySelector("[data-compose-schedule-panel]")
   if (!panel) return true
-  var dateInput = panel.querySelector("[data-tui-calendar-hidden-input]")
+  var dateInput = panel.querySelector("[data-templ-calendar-input]")
   var timeInputs = getComposeScheduleTimeInputs(panel)
   var timezone = getGoferTimezone()
   var date = new Date(Date.now() + 60 * 60 * 1000)
   date = new Date(Math.ceil(date.getTime() / (5 * 60 * 1000)) * 5 * 60 * 1000)
   var zoned = datePartsInTimezone(date, timezone)
-  if (timeInputs.hour && !timeInputs.hour.value) timeInputs.hour.value = pad2(zoned.hour)
-  if (timeInputs.minute && !timeInputs.minute.value) timeInputs.minute.value = pad2(zoned.minute)
+  // The dropdowns show the time once told.
+  if (timeInputs.hour && !timeInputs.hour.value) {
+    timeInputs.hour.value = pad2(zoned.hour)
+    timeInputs.hour.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+  if (timeInputs.minute && !timeInputs.minute.value) {
+    timeInputs.minute.value = pad2(zoned.minute)
+    timeInputs.minute.dispatchEvent(new Event("input", { bubbles: true }))
+  }
   updateComposeScheduleTimezone(panel)
   if (dateInput && !dateInput.value) {
     var desiredDate = formatDateFromParts(zoned)
@@ -25437,18 +25634,9 @@ function prepareComposeSchedule(button, fromPane) {
   return true
 }
 
-document.addEventListener("click", function (event) {
-  var button = event.target && event.target.closest ? event.target.closest("[data-tui-calendar-prev], [data-tui-calendar-next], [data-tui-calendar-day]") : null
-  if (!button) return
-  var panel = button.closest("[data-compose-schedule-panel]")
-  if (!panel) return
-  requestAnimationFrame(function () { disableComposeSchedulePastDates(panel) })
-})
-
 function closeComposeSchedulePopover(el) {
-  var content = el && el.closest && el.closest("[data-tui-popover-content]")
-  if (content && content.hidePopover) content.hidePopover()
-  if (content) content.setAttribute("data-tui-popover-open", "false")
+  var content = el && el.closest && el.closest('[data-slot="popover-content"]')
+  if (content && window.templ && window.templ.popover) window.templ.popover.close(content)
 }
 
 function pad2(n) {
@@ -25497,38 +25685,13 @@ function formatDateFromParts(parts) {
   return parts.year + "-" + pad2(parts.month) + "-" + pad2(parts.day)
 }
 
+// selectComposeScheduleDate chooses a day in the scheduled send's calendar,
+// which shows it and its month.
 function selectComposeScheduleDate(panel, dateValue) {
-  var dateInput = panel && panel.querySelector("[data-tui-calendar-hidden-input]")
-  if (dateInput) dateInput.value = dateValue
-
-  var calendar = panel && panel.querySelector("[data-tui-calendar-container]")
-  if (!calendar) return
-
-  var parts = String(dateValue || "").split("-")
-  if (parts.length !== 3) return
-  var year = parseInt(parts[0], 10)
-  var month = parseInt(parts[1], 10) - 1
-  var day = parseInt(parts[2], 10)
-  if ([year, month, day].some(function (value) { return isNaN(value) })) return
-
-  var monthSelect = calendar.querySelector("[data-tui-calendar-month-select]")
-  var yearSelect = calendar.querySelector("[data-tui-calendar-year-select]")
-  if (monthSelect && monthSelect.value !== String(month)) {
-    monthSelect.value = String(month)
-    monthSelect.dispatchEvent(new Event("change", { bubbles: true }))
-  }
-  if (yearSelect && yearSelect.value !== String(year)) {
-    yearSelect.value = String(year)
-    yearSelect.dispatchEvent(new Event("change", { bubbles: true }))
-  }
-
-  var dayButton = calendar.querySelector('[data-tui-calendar-day="' + day + '"]')
-  if (dayButton && !dayButton.disabled) {
-    dayButton.click()
-    return
-  }
-
-  calendar.setAttribute("data-tui-calendar-selected-date", dateValue)
+  var dateInput = panel && panel.querySelector("[data-templ-calendar-input]")
+  if (!dateInput) return
+  dateInput.value = dateValue
+  dateInput.dispatchEvent(new Event("input", { bubbles: true }))
 }
 
 function timezoneOffsetMillis(date, timezone) {
@@ -25582,35 +25745,19 @@ function formatGoferDateTime(date, options) {
   }
 }
 
+// disableComposeSchedulePastDates rules out the days before today in the
+// user's time zone, which the browser's own calendar can't tell.
 function disableComposeSchedulePastDates(panel) {
-  var calendar = panel && panel.querySelector("[data-tui-calendar-container]")
-  if (!calendar) return
-  var month = parseInt(calendar.dataset.tuiCalendarCurrentMonth, 10)
-  var year = parseInt(calendar.dataset.tuiCalendarCurrentYear, 10)
-  if (isNaN(month) || isNaN(year)) return
-
+  var calendar = panel && panel.querySelector('[data-slot="calendar"]')
+  if (!calendar || !window.templ || !window.templ.calendar) return
   var today = datePartsInTimezone(new Date(), getGoferTimezone())
-  var todayKey = today.year * 10000 + today.month * 100 + today.day
-  var days = calendar.querySelectorAll("[data-tui-calendar-day]")
-  for (var i = 0; i < days.length; i++) {
-    var day = parseInt(days[i].dataset.tuiCalendarDay, 10)
-    if (isNaN(day)) continue
-    var dayKey = year * 10000 + (month + 1) * 100 + day
-    var disabled = dayKey < todayKey
-    days[i].disabled = disabled
-    days[i].setAttribute("aria-disabled", disabled ? "true" : "false")
-    days[i].classList.toggle("pointer-events-none", disabled)
-    days[i].classList.toggle("text-muted-foreground/35", disabled)
-    if (disabled) {
-      days[i].classList.remove("hover:bg-accent", "hover:text-accent-foreground")
-    }
-  }
+  window.templ.calendar.setDisabled(calendar, { before: formatDateFromParts(today) })
 }
 
 function getComposeScheduleTimeInputs(panel) {
   return {
-    hour: panel && panel.querySelector('[data-compose-schedule-hour] input[type="hidden"]'),
-    minute: panel && panel.querySelector('[data-compose-schedule-minute] input[type="hidden"]')
+    hour: panel && panel.querySelector('input[data-compose-schedule-hour]'),
+    minute: panel && panel.querySelector('input[data-compose-schedule-minute]')
   }
 }
 
@@ -25646,7 +25793,7 @@ function scheduleCompose(fromPane, trigger) {
   }
 
   var panel = trigger && trigger.closest ? trigger.closest("[data-compose-schedule-panel]") : null
-  var dateInput = panel && panel.querySelector("[data-tui-calendar-hidden-input]")
+  var dateInput = panel && panel.querySelector("[data-templ-calendar-input]")
   var timeInputs = getComposeScheduleTimeInputs(panel)
   var dateValue = dateInput && dateInput.value
   var hourValue = timeInputs.hour && timeInputs.hour.value
@@ -25710,7 +25857,7 @@ function scheduleCompose(fromPane, trigger) {
         _updateComposeBtn(false)
       } else {
         resetComposeForm(false)
-        if (window.tui && window.tui.dialog) window.tui.dialog.close("compose-dialog")
+        if (window.templ && window.templ.dialog) window.templ.dialog.close("compose-dialog")
         _updateComposeBtn(false)
       }
     }, 250)
@@ -26109,11 +26256,15 @@ function writeComposeIntoView(vals, mode) {
 }
 
 // openComposeDialog opens the compose dialog and puts the cursor where the
-// message goes on: To while it is empty, else Subject, else the body. Opening
-// a modal dialog focuses its first button, so the cursor is set after.
+// message goes on: To while it is empty, else Subject, else the body. The
+// dialog chooses its own first focus a moment after opening (a microtask),
+// its first button, and leaves alone a cursor set inside it after that, so
+// the cursor is set then.
 function openComposeDialog(mode) {
-  if (window.tui && window.tui.dialog) window.tui.dialog.open("compose-dialog")
-  focusComposePrefill(document.getElementById("compose-form"), mode)
+  if (window.templ && window.templ.dialog) window.templ.dialog.open("compose-dialog")
+  Promise.resolve().then(function () {
+    focusComposePrefill(document.getElementById("compose-form"), mode)
+  })
 }
 
 function mailtoDecodedPath(pathname) {
@@ -26483,6 +26634,12 @@ function setStarButtonIcon(button, starred) {
     svg.setAttribute('class', size + ' text-amber-500 fill-amber-500 drop-shadow-[0_1px_1px_rgba(180,120,0,0.3)]')
   } else {
     svg.setAttribute('class', size + ' text-muted-foreground')
+    var row = button.closest('.mail-list-item, .thread-sub-item')
+    if (row) row.querySelectorAll('[data-mail-flag-color]').forEach(function (mark) { mark.remove() })
+    var reader = button.closest("[data-mail-view-email]")
+    if (reader && (button.hasAttribute("data-star-thread") || button.getAttribute("data-star-email") === reader.getAttribute("data-mail-view-email"))) {
+      reader.querySelectorAll("[data-mail-flag-color]").forEach(function (badge) { badge.remove() })
+    }
   }
 }
 
@@ -26494,14 +26651,19 @@ function syncThreadStarButtons() {
   for (var i = 0; i < threadStars.length; i++) setStarButtonIcon(threadStars[i], starred)
 }
 
-function toggleStar(emailId) {
-  fetch("/api/messages/" + emailId + "/star", { method: "POST" })
+function toggleStar(emailId, folderID) {
+  var search = window.GoferMailSearch
+  var row = search && search.rowData(emailId)
+  folderID = folderID || (row && row.folderId) || mailActionCurrentFolderID()
+  var folder = folderID ? "?folder_id=" + encodeURIComponent(folderID) : ""
+  fetch("/api/messages/" + encodeURIComponent(emailId) + "/star" + folder, { method: "POST" })
     .then(function (r) { return r.json() })
     .then(function (data) {
       var starBtns = document.querySelectorAll('[data-star-email="' + emailId + '"]')
       for (var i = 0; i < starBtns.length; i++) setStarButtonIcon(starBtns[i], data.is_starred)
       syncThreadStarButtons()
       invalidateMailListItem(emailId)
+      if (typeof window.goferRefreshMailSidebarBody === "function") window.goferRefreshMailSidebarBody()
     })
     .catch(function () {})
 }
@@ -26535,13 +26697,14 @@ function mailDeleteFolderQuery() {
   return folderID ? "?folder_id=" + encodeURIComponent(folderID) : ""
 }
 
-function beginOptimisticMailRemoval(emailId) {
+function beginOptimisticMailRemoval(emailId, keepReader) {
   if (typeof window.applyOptimisticMailRemove === "function") {
     window.applyOptimisticMailRemove([String(emailId)])
   }
-  if (typeof setMailViewEmpty === "function") setMailViewEmpty()
   var container = document.getElementById("mail-list-scroll")
   var vml = container && container._virtualMailList
+  if (keepReader) return vml
+  if (typeof setMailViewEmpty === "function") setMailViewEmpty()
   if (vml && String(vml.selectedEmailId || "") === String(emailId)) {
     vml.selectedEmailId = null
     if (typeof vml.syncSelectionClasses === "function") vml.syncSelectionClasses(vml.itemsContainer || vml.container)
@@ -26553,9 +26716,10 @@ function beginOptimisticMailRemoval(emailId) {
 // finishOptimisticMailRemoval brings the list and the sidebar's counts up to
 // date once the server has done what was asked. The action has worked by
 // then, so nothing here may count as it failing.
-function finishOptimisticMailRemoval(vml) {
+function finishOptimisticMailRemoval(vml, completeRemoval) {
   try {
-    if (vml && typeof vml.refreshCurrentFolder === "function") {
+    if (completeRemoval) completeRemoval(true)
+    else if (vml && typeof vml.refreshCurrentFolder === "function") {
       vml.refreshCurrentFolder({ noAnimation: true }).catch(function () {})
     }
     if (typeof window.refreshSidebarUnread === "function") window.refreshSidebarUnread()
@@ -26581,8 +26745,8 @@ function restoreOptimisticMailRemoval(emailId, vml) {
 // A failed delete puts the message back and says why. The server answers
 // in plain text, such as "This account has no Trash folder."; then it can
 // still be deleted for good at permanentURL.
-function failMailDelete(emailId, vml, err, permanentURL) {
-  restoreOptimisticMailRemoval(emailId, vml)
+function failMailDelete(emailId, vml, err, permanentURL, completeRemoval) {
+  if (!completeRemoval || completeRemoval(false)) restoreOptimisticMailRemoval(emailId, vml)
   if (err && err.missingFolder && err.missingFolder.role === "trash") {
     showMissingFolderToast(err.missingFolder, goferT("js.mail.delete.failed"), {
       secondaryActionLabel: goferT("js.mail.delete.permanently"),
@@ -26602,14 +26766,7 @@ function confirmPermanentMailDelete(emailId, permanentURL) {
     secondaryActionLabel: goferT("js.mail.delete.permanently"),
     onSecondaryAction: function () {
       dismissGoferToast(document.getElementById("mail-missing-folder"))
-      var vml = beginOptimisticMailRemoval(emailId)
-      fetch(permanentURL, { method: "DELETE" })
-        .then(function (response) {
-          if (!response.ok) return mailDeleteResponseError(response)
-          finishOptimisticMailRemoval(vml)
-          showMailDeletedToast(false, true)
-        })
-        .catch(function (err) { failMailDelete(emailId, vml, err, permanentURL) })
+      requestMailDelete(emailId, permanentURL, false, true)
     },
   })
 }
@@ -26627,6 +26784,8 @@ function confirmPermanentSearchDelete(targets) {
     secondaryActionLabel: goferT("js.mail.delete.permanently"),
     onSecondaryAction: function () {
       dismissGoferToast(document.getElementById("mail-search-permanent-delete"))
+      if (targets.some(function (target) { return window.mailRemovalBlocked(target.id) })) return
+      var completeRemoval = one && window.beginMailRemovalSelection(String(targets[0].id), targets[0].thread)
       var run = Promise.resolve()
       for (var start = 0; start < targets.length; start += 200) {
         run = run.then(function (chunk) {
@@ -26639,10 +26798,12 @@ function confirmPermanentSearchDelete(targets) {
       run.then(function () {
         var container = document.getElementById("mail-list-scroll")
         var controller = container && container._virtualMailList
+        if (completeRemoval) return finishOptimisticMailRemoval(controller, completeRemoval)
         if (controller) return controller.refreshCurrentFolder({ noAnimation: true })
       }).then(function () {
-        if (window.goferRefreshSidebarUnread) window.goferRefreshSidebarUnread()
+        if (!completeRemoval && window.goferRefreshSidebarUnread) window.goferRefreshSidebarUnread()
       }).catch(function (err) {
+        if (completeRemoval) completeRemoval(false)
         var reason = err && err.reason ? err.reason : goferT("js.common.try_again")
         showGoferToast({ id: "mail-delete-error", title: goferT("js.mail.delete.failed"), description: reason, variant: "error", icon: "error", position: "bottom-right", duration: 8000, dismissible: true })
       })
@@ -26673,10 +26834,19 @@ function showMailActionSkippedToast(action, totals) {
 }
 
 // missingFolderFromResponse reads which account, and which of its folder
-// roles, held a mail action back: the server names them as "<account> <role>".
+// roles, held a mail action back: the server names them as "<account> <role>",
+// or "<account> <role> shared" when the mail is in a shared mailbox without
+// that folder, followed by the mailbox's address when a folder there can be
+// chosen for the role.
 function missingFolderFromResponse(response) {
   var value = response && response.headers ? response.headers.get("X-Gofer-Missing-Folder") || "" : ""
-  var parts = value.split(" ")
+  return parseMissingFolder(value)
+}
+
+function parseMissingFolder(value) {
+  var parts = String(value || "").split(" ")
+  if (parts.length === 4 && parts[0] && parts[1] && parts[2] === "shared" && parts[3]) return { account: parts[0], role: parts[1], shared: true, mailbox: parts[3] }
+  if (parts.length === 3 && parts[0] && parts[1] && parts[2] === "shared") return { account: parts[0], role: parts[1], shared: true }
   return parts.length === 2 && parts[0] && parts[1] ? { account: parts[0], role: parts[1] } : null
 }
 
@@ -26685,12 +26855,32 @@ var MISSING_FOLDER_ROLES = { sent: true, drafts: true, trash: true, junk: true, 
 // showMissingFolderToast says an account has no folder for a role and offers
 // to choose one. extra adds to the toast, such as a way around it.
 function showMissingFolderToast(missing, title, extra) {
+  // The unified Spam's id names the role Gofer calls junk. Any other role
+  // without a sentence of its own is not named: its id means nothing to
+  // people.
+  if (missing.role === "spam") missing.role = "junk"
   var known = MISSING_FOLDER_ROLES[missing.role]
+  if (missing.shared) {
+    // None of the account's own folders is used instead. Where the server
+    // names the mailbox, one of its folders can be chosen for the role.
+    var sharedToast = {
+      id: "mail-missing-folder", title: title,
+      description: known ? goferT("js.mail.missing_folder.shared_" + missing.role) : goferT("js.mail.missing_folder.shared_other"),
+      variant: "error", icon: "error", position: "bottom-right", duration: 10000, dismissible: true,
+    }
+    if (missing.mailbox) {
+      sharedToast.actionLabel = known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other")
+      sharedToast.onClick = function () { openFolderRolesSettings(missing.account, missing.mailbox) }
+    }
+    for (var sharedKey in extra || {}) if (sharedKey !== "description") sharedToast[sharedKey] = extra[sharedKey]
+    showGoferToast(sharedToast)
+    return
+  }
   var toast = {
     id: "mail-missing-folder", title: title,
-    description: known ? goferT("js.mail.missing_folder." + missing.role) : goferT("js.mail.missing_folder.other", { role: missing.role }),
+    description: known ? goferT("js.mail.missing_folder." + missing.role) : goferT("js.mail.missing_folder.other"),
     variant: "error", icon: "error", position: "bottom-right", duration: 10000, dismissible: true,
-    actionLabel: known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other", { role: missing.role }),
+    actionLabel: known ? goferT("js.mail.missing_folder.choose_" + missing.role) : goferT("js.mail.missing_folder.choose_other"),
     onClick: function () { openFolderRolesSettings(missing.account) },
   }
   for (var key in extra || {}) toast[key] = extra[key]
@@ -26698,23 +26888,33 @@ function showMissingFolderToast(missing, title, extra) {
 }
 
 // openFolderRolesSettings goes to the accounts settings, with the folder roles
-// of accountID open.
-function openFolderRolesSettings(accountID) {
-  window.location.href = "/settings/accounts?folder_roles=" + encodeURIComponent(accountID)
+// of accountID open, at the shared mailbox's when mailbox is given.
+function openFolderRolesSettings(accountID, mailbox) {
+  window.location.href = folderRolesSettingsURL(accountID, mailbox)
+}
+
+function folderRolesSettingsURL(accountID, mailbox) {
+  var url = "/settings/accounts?folder_roles=" + encodeURIComponent(accountID)
+  if (mailbox) url += "&folder_roles_mailbox=" + encodeURIComponent(mailbox)
+  return url
 }
 
 function deleteMessage(emailId) {
   if (window.GoferMailSearch && window.GoferMailSearch.scope()) return runScopedMailAction(emailId, "delete", false)
-  var permanent = mailDeleteIsPermanent()
-  var vml = beginOptimisticMailRemoval(emailId)
-  var url = "/api/messages/" + encodeURIComponent(emailId) + mailDeleteFolderQuery()
+  requestMailDelete(emailId, "/api/messages/" + encodeURIComponent(emailId) + mailDeleteFolderQuery(), false, mailDeleteIsPermanent())
+}
+
+function requestMailDelete(emailId, url, thread, permanent) {
+  if (window.mailRemovalBlocked(emailId)) return
+  var completeRemoval = window.beginMailRemovalSelection(String(emailId), thread, true)
+  var vml = beginOptimisticMailRemoval(emailId, !!completeRemoval)
   fetch(url, { method: "DELETE" })
     .then(function (response) {
       if (!response.ok) return mailDeleteResponseError(response)
-      finishOptimisticMailRemoval(vml)
-      showMailDeletedToast(false, permanent)
+      finishOptimisticMailRemoval(vml, completeRemoval)
+      showMailDeletedToast(thread, permanent)
     })
-    .catch(function (err) { failMailDelete(emailId, vml, err, mailPermanentDeleteURL(url)) })
+    .catch(function (err) { failMailDelete(emailId, vml, err, permanent ? url : mailPermanentDeleteURL(url), completeRemoval) })
 }
 
 // Delete removes mail for good where the list's Delete button says so, as
@@ -26759,8 +26959,8 @@ function markArchiveUnavailable(control, unavailable) {
   if (unavailable) control.setAttribute("aria-disabled", "true")
   else control.removeAttribute("aria-disabled")
   // Its tooltip says so too, and says what it did again once it can.
-  var root = control.closest("[data-tui-popover-root]")
-  var tooltip = root && root.querySelector("[data-mail-archive-tooltip]")
+  var content = tooltipContentOf(control)
+  var tooltip = content && content.querySelector("[data-mail-archive-tooltip]")
   if (!tooltip) return
   var cannot = goferT("js.mail.archive.cannot")
   if (unavailable && tooltip.textContent !== cannot) {
@@ -26794,8 +26994,7 @@ function showArchiveUnavailable(anchor, missing, archiveRest) {
   closeArchiveUnavailable()
   if (!missing || !missing.length) return
   // The button's tooltip would sit under the popover.
-  var tooltipRoot = anchor && anchor.closest && anchor.closest("[data-tui-popover-root]")
-  if (tooltipRoot && window.tui && window.tui.popover) window.tui.popover.closeElement(tooltipRoot)
+  if (anchor && window.templ && window.templ.tooltip) window.templ.tooltip.close(anchor)
   var panel = document.createElement("div")
   panel.id = "archive-unavailable"
   panel.className = "archive-unavailable"
@@ -26894,7 +27093,12 @@ function placeArchiveUnavailable(panel, anchor) {
   panel.style.top = Math.round(top) + "px"
 }
 
-function archiveThread(emailId, button) {
+// archiveThread archives the reader's email, with its conversation's emails
+// in the same folder. thread says it has a conversation, for the wording of
+// a failure. Once done, a toast counts what went and names what stayed,
+// such as replies in Sent; when the server refuses, the email stays open.
+function archiveThread(emailId, button, thread) {
+  if (window.mailRemovalBlocked && window.mailRemovalBlocked(emailId)) return
   var account = button && button.dataset ? button.dataset.mailArchiveAccount : ""
   var withoutArchive = mailAccountsWithoutArchive([account])
   if (withoutArchive.length) {
@@ -26902,37 +27106,61 @@ function archiveThread(emailId, button) {
     return
   }
   if (window.GoferMailSearch && window.GoferMailSearch.scope()) return runScopedMailAction(emailId, "archive", true)
+  var failed = function (reason) {
+    showGoferToast({ title: thread ? goferT("js.mail.archive.thread_failed") : goferT("js.mail.archive.failed"), description: reason || goferT("js.common.please_try_again"), variant: "error", icon: "error", duration: 8000 })
+  }
+  var completeRemoval = window.beginMailRemovalSelection && window.beginMailRemovalSelection(String(emailId), true)
   fetch("/api/messages/" + emailId + "/thread/archive", { method: "POST" })
     .then(function (response) {
-      var missing = missingFolderFromResponse(response)
-      if (missing) showMissingFolderToast(missing, goferT("js.mail.archive.failed"))
-      var mailView = document.getElementById("mail-view")
-      if (mailView) setMailViewEmpty()
-      var container = document.getElementById("mail-list-scroll")
-      if (container && container._virtualMailList) {
-        var vml = container._virtualMailList
-        if (vml.selectedEmailId === emailId) vml.selectedEmailId = null
-        vml.reset()
-        vml.hydrateFromDOM()
-        vml.switchFolder(vml.folderID)
+      if (!response.ok) {
+        if (completeRemoval) completeRemoval(false)
+        var missing = missingFolderFromResponse(response)
+        if (missing) {
+          showMissingFolderToast(missing, goferT("js.mail.archive.failed"))
+          return
+        }
+        return response.text().then(function (text) { failed(String(text || "").trim()) })
       }
-      refreshSidebarUnread()
+      return response.json().catch(function () { return {} }).then(function (result) {
+        showMailArchivedToast(result)
+        archivedFromReader(emailId, completeRemoval)
+      })
     })
-    .catch(function () {})
+    .catch(function () {
+      if (completeRemoval) completeRemoval(false)
+      failed("")
+    })
+}
+
+// showMailArchivedToast counts the emails an archive took and says which of
+// the conversation's stayed where they are, as the server put it.
+function showMailArchivedToast(result) {
+  var count = result && result.count > 0 ? Number(result.count) : 1
+  var toast = { id: "mail-archived", title: goferTn("js.mail.archived", count), variant: "success", icon: "success", position: "bottom-right", duration: 4000, dismissible: true }
+  if (result && result.staying) toast.description = String(result.staying)
+  showGoferToast(toast)
+}
+
+// archivedFromReader clears the reader and refreshes the list once the
+// email it showed is archived.
+function archivedFromReader(emailId, completeRemoval) {
+  var container = document.getElementById("mail-list-scroll")
+  if (completeRemoval) return finishOptimisticMailRemoval(container && container._virtualMailList, completeRemoval)
+  var mailView = document.getElementById("mail-view")
+  if (mailView) setMailViewEmpty()
+  if (container && container._virtualMailList) {
+    var vml = container._virtualMailList
+    if (vml.selectedEmailId === emailId) vml.selectedEmailId = null
+    vml.reset()
+    vml.hydrateFromDOM()
+    vml.switchFolder(vml.folderID)
+  }
+  refreshSidebarUnread()
 }
 
 function deleteThread(emailId) {
   if (window.GoferMailSearch && window.GoferMailSearch.scope()) return runScopedMailAction(emailId, "delete", true)
-  var permanent = mailDeleteIsPermanent()
-  var vml = beginOptimisticMailRemoval(emailId)
-  var url = "/api/messages/" + encodeURIComponent(emailId) + "/thread" + mailDeleteFolderQuery()
-  fetch(url, { method: "DELETE" })
-    .then(function (response) {
-      if (!response.ok) return mailDeleteResponseError(response)
-      finishOptimisticMailRemoval(vml)
-      showMailDeletedToast(true, permanent)
-    })
-    .catch(function (err) { failMailDelete(emailId, vml, err, mailPermanentDeleteURL(url)) })
+  requestMailDelete(emailId, "/api/messages/" + encodeURIComponent(emailId) + "/thread" + mailDeleteFolderQuery(), true, mailDeleteIsPermanent())
 }
 
 function markSpam(emailId) {
@@ -26952,7 +27180,9 @@ function markThreadNotSpam(emailId) {
 }
 
 function runScopedMailAction(emailId, action, thread, extra) {
+  if (window.mailRemovalBlocked(emailId)) return
   var body = Object.assign({ targets: [{ id: String(emailId), thread: !!thread }] }, extra || {})
+  var completeRemoval = (action === "delete" || action === "archive") && window.beginMailRemovalSelection(String(emailId), thread)
   return fetch("/api/messages/" + action, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(mailActionPayload(body))
   }).then(function (response) {
@@ -26968,8 +27198,10 @@ function runScopedMailAction(emailId, action, thread, extra) {
     if (action === "star") syncThreadStarButtons()
     var container = document.getElementById("mail-list-scroll")
     var controller = container && container._virtualMailList
+    if (completeRemoval) return completeRemoval(!!totals.updated)
     if (controller) return controller.refreshCurrentFolder({ noAnimation: true })
   }).then(function () { if (window.goferRefreshSidebarUnread) window.goferRefreshSidebarUnread() }).catch(function () {
+    if (completeRemoval) completeRemoval(false)
     showGoferToast({ title: goferT("js.mail.scoped.failed"), variant: "error", duration: 5000 })
   })
 }
@@ -26995,6 +27227,8 @@ var MAIL_DELETE_ALL = {
     label: goferT("js.mail.delete_all.trash.tooltip"),
     title: goferT("js.mail.delete_all.trash.title"),
     message: goferT("js.mail.delete_all.trash.message"),
+    messageShared: goferT("js.mail.delete_all.trash.message_shared"),
+    messageWithShared: goferT("js.mail.delete_all.trash.message_with_shared"),
     destructive: true,
     confirm: goferT("js.mail.delete_all.trash.confirm"),
     failed: goferT("js.mail.delete_all.trash.failed"),
@@ -27029,30 +27263,45 @@ var mailPermanentDeleteClasses = [
   "dark:hover:text-red-200"
 ]
 
+// mailFolderRoles gives a sidebar folder's role and, for a shared mailbox's
+// folder, its role in that mailbox; null for a folder not in the sidebar.
+function mailFolderRoles(folderID) {
+  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
+  for (var i = 0; i < links.length; i++) {
+    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
+    return { role: String(links[i].dataset.folderRole || "").toLowerCase(), shared: String(links[i].dataset.folderSharedRole || "").toLowerCase() }
+  }
+  return null
+}
+
 function mailFolderIsTrash(folderID) {
   folderID = String(folderID || "").trim()
   if (!folderID) return false
   if (folderID.toLowerCase() === "trash") return true
-  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
-  for (var i = 0; i < links.length; i++) {
-    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
-    return String(links[i].dataset.folderRole || "").toLowerCase() === "trash"
-  }
-  return false
+  var roles = mailFolderRoles(folderID)
+  return !!roles && (roles.role === "trash" || roles.shared === "trash")
 }
 
 function mailFolderIsSpam(folderID) {
   folderID = String(folderID || "").trim()
   if (!folderID) return false
   if (folderID.toLowerCase() === "spam") return true
-  var links = document.querySelectorAll('aside a[hx-get^="/folder/"]')
-  for (var i = 0; i < links.length; i++) {
-    if ((links[i].getAttribute("hx-get") || "") !== "/folder/" + folderID) continue
-    // IMAP servers call their spam folder junk.
-    var role = String(links[i].dataset.folderRole || "").toLowerCase()
-    return role === "spam" || role === "junk"
-  }
-  return false
+  // IMAP servers call their spam folder junk.
+  var roles = mailFolderRoles(folderID)
+  return !!roles && (roles.role === "spam" || roles.role === "junk" || roles.shared === "spam" || roles.shared === "junk")
+}
+
+// mailDeleteAllMessage is what emptying a Trash says it will do: a shared
+// mailbox's Trash, alone or with the unified Trash when the user chose so,
+// is emptied for everyone who uses the mailbox.
+function mailDeleteAllMessage(kind, folderID) {
+  var all = MAIL_DELETE_ALL[kind]
+  if (kind !== "trash") return all.message
+  var roles = mailFolderRoles(folderID)
+  if (roles && roles.shared === "trash") return all.messageShared
+  var setting = function (key) { return !!(window.GoferSettings && GoferSettings.get(key) === "true") }
+  if (folderID === "trash" && setting("shared_mailboxes_in_unified") && setting("shared_mailboxes_empty_with_unified")) return all.messageWithShared
+  return all.message
 }
 
 function mailFolderIsArchive(folderID) {
@@ -27078,8 +27327,8 @@ function syncMailArchiveActionState() {
   var inboxIcon = button.querySelector("[data-mail-unarchive-icon]")
   if (archiveIcon) archiveIcon.classList.toggle("hidden", unarchive)
   if (inboxIcon) inboxIcon.classList.toggle("hidden", !unarchive)
-  var root = button.closest("[data-tui-popover-root]")
-  var tooltip = root && root.querySelector("[data-mail-archive-tooltip]")
+  var tip = tooltipContentOf(button)
+  var tooltip = tip && tip.querySelector("[data-mail-archive-tooltip]")
   if (tooltip) tooltip.textContent = unarchive ? goferT("js.mail.action.move_to_inbox") : goferT("js.mail.action.archive")
 }
 
@@ -27095,7 +27344,46 @@ function sidebarUnreadCount(badge) {
   return isNaN(n) ? 0 : n
 }
 
+// SHARED_UNCOUNTED_ROLES are the folders whose unread mail a shared
+// mailbox's entry leaves out, where unread mail is not news.
+var SHARED_UNCOUNTED_ROLES = { sent: true, drafts: true, junk: true, trash: true }
+
+// syncSharedMailboxUnread keeps each shared mailbox's count, and the folded
+// shared mailboxes' total, in step with its folders' badges as they change.
+function syncSharedMailboxUnread(root) {
+  var groups = root.querySelectorAll("[data-sidebar-shared-mailboxes]")
+  for (var g = 0; g < groups.length; g++) {
+    var total = 0
+    var mailboxes = groups[g].querySelectorAll("[data-sidebar-shared-mailbox]")
+    for (var m = 0; m < mailboxes.length; m++) {
+      var holder = mailboxes[m].querySelector("[data-sidebar-shared-unread-mailbox]")
+      var children = mailboxes[m].querySelector("[data-sidebar-folder-children]")
+      if (!holder || !children) continue
+      var n = 0
+      var badges = children.querySelectorAll("[data-folder-unread]")
+      for (var b = 0; b < badges.length; b++) {
+        var link = badges[b].closest("[data-folder-shared-role]")
+        if (link && SHARED_UNCOUNTED_ROLES[link.getAttribute("data-folder-shared-role")]) continue
+        n += sidebarUnreadCount(badges[b])
+      }
+      // Open, the mailbox's folders show their own counts: its total shows
+      // only while they are folded away, as the account's does.
+      setSharedUnreadBadge(holder, n, n > 0 && mailboxes[m].getAttribute("data-sidebar-folder-collapsed") === "true")
+      total += n
+    }
+    var all = groups[g].querySelector("[data-sidebar-shared-unread-total]")
+    if (all) setSharedUnreadBadge(all, total, total > 0 && groups[g].getAttribute("data-sidebar-folder-collapsed") === "true")
+  }
+}
+
+function setSharedUnreadBadge(holder, n, shown) {
+  var badge = holder.querySelector("[data-sidebar-shared-unread]")
+  if (badge && badge.textContent !== String(n)) badge.textContent = String(n)
+  if (holder.hidden !== !shown) holder.hidden = !shown
+}
+
 function syncSidebarUnreadRollups(root) {
+  syncSharedMailboxUnread(root || document)
   var rollups = (root || document).querySelectorAll("[data-folder-unread-rollup]")
   for (var i = 0; i < rollups.length; i++) {
     var rollup = rollups[i]
@@ -27161,8 +27449,8 @@ function syncMailDeleteActionState(folderID) {
   // Trash and Spam keep Delete in the toolbar to act on the whole folder.
   button.dataset.mailDeleteAllFolder = permanent ? "trash" : mailFolderIsSpam(folderID) ? "spam" : ""
   button.setAttribute("aria-label", permanent ? goferT("js.mail.selection.delete_permanently") : goferT("js.mail.selection.delete"))
-  var root = button.closest("[data-tui-popover-root]")
-  var tooltip = root && root.querySelector("[data-mail-delete-tooltip]")
+  var tip = tooltipContentOf(button)
+  var tooltip = tip && tip.querySelector("[data-mail-delete-tooltip]")
   if (tooltip) tooltip.textContent = permanent ? goferT("js.mail.action.delete_permanently") : goferT("js.mail.action.delete")
   // Entering Trash or Spam with nothing selected turns Delete into a whole-folder action.
   if (typeof window.syncMailDeleteAllAction === "function") window.syncMailDeleteAllAction()
@@ -27183,15 +27471,17 @@ function syncMailSpamActionState(folderID) {
     if (!highlight) continue
     highlight.split(/\s+/).forEach(function (name) { if (name) toggle.classList.toggle(name, spam) })
     toggle.setAttribute("aria-label", spam ? goferT("js.mail.selection.not_spam") : goferT("js.mail.selection.spam"))
-    var root = toggle.closest("[data-tui-popover-root]")
-    var tooltip = root && root.querySelector("[data-mail-spam-tooltip]")
+    var tip = tooltipContentOf(toggle)
+    var tooltip = tip && tip.querySelector("[data-mail-spam-tooltip]")
     if (tooltip) tooltip.textContent = spam ? goferT("js.mail.action.not_spam") : goferT("js.mail.action.report_spam")
   }
 }
 
 function mailViewRequestURL(emailID, single) {
   var params = new URLSearchParams()
-  var folderID = window.GoferMailSearch && window.GoferMailSearch.scope() ? window.GoferMailSearch.folderFor(emailID) : mailActionCurrentFolderID()
+  var search = window.GoferMailSearch
+  var row = search && search.rowData(emailID)
+  var folderID = row && row.folderId || (search && search.scope() ? search.folderFor(emailID) : mailActionCurrentFolderID())
   if (folderID) params.set("folder_id", folderID)
   if (single) params.set("single", "1")
   var query = params.toString()
@@ -27199,6 +27489,7 @@ function mailViewRequestURL(emailID, single) {
 }
 
 function markSpamState(emailId, notSpam, thread) {
+  if (window.mailRemovalBlocked(emailId)) return
   var path = notSpam ? "/api/messages/not-spam" : "/api/messages/spam"
   fetch(path, {
     method: "POST",
@@ -27228,16 +27519,27 @@ function markSpamState(emailId, notSpam, thread) {
 // only what changed, one label at a time.
 var _labelsDialog = null
 
-function openMessageLabels(emailId, thread) {
-  openLabelsDialog([{ id: String(emailId), thread: !!thread }], function () { refreshAfterLabelMutation(emailId) })
+// A message in a thread can sit in another folder than the one being read,
+// so its menu passes that folder along.
+function openMessageLabels(emailId, thread, folderID) {
+  if (!folderID) {
+    var reader = document.querySelector("[data-mail-view-folder]")
+    folderID = reader ? reader.getAttribute("data-mail-view-folder") : ""
+  }
+  openLabelsDialog([{ id: String(emailId), thread: !!thread, folder_id: folderID }], function () { refreshAfterLabelMutation(emailId) })
 }
 
 function openLabelsDialog(targets, done) {
-  var folderID = mailActionCurrentFolderID()
+  var search = window.GoferMailSearch
+  var selection = mailActionPayload({ targets: targets.map(function (target) {
+    if (target.folder_id || !search) return target
+    var row = search.rowData(target.id)
+    return row && row.folderId ? Object.assign({}, target, { folder_id: row.folderId }) : target
+  }), folder_id: mailActionCurrentFolderID() })
   fetch("/mail/labels-dialog", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(mailActionPayload({ targets: targets, folder_id: folderID })),
+    body: JSON.stringify(selection),
   })
     .then(function (response) {
       if (!response.ok) throw new Error("labels dialog unavailable")
@@ -27251,17 +27553,10 @@ function openLabelsDialog(targets, done) {
         document.body.appendChild(host)
       }
       host.innerHTML = html
-      _labelsDialog = { targets: targets, folderID: folderID, done: done }
+      _labelsDialog = { targets: selection.targets, folderID: selection.folder_id, searchScope: selection.search_scope || null, done: done }
       host.querySelectorAll('[data-mail-labels-check][data-state="some"]').forEach(function (check) { check.indeterminate = true })
-      if (window.tui && window.tui.dialog) {
-        window.tui.dialog.open("mail-labels-dialog")
-      } else {
-        var content = host.querySelector("[data-tui-dialog-content]")
-        if (content && !content.open) {
-          try { content.showModal() } catch (_) {}
-        }
-      }
       var search = host.querySelector("[data-mail-labels-search]")
+      window.templ.dialog.open("mail-labels-dialog")
       if (search) setTimeout(function () { search.focus() }, 0)
     })
     .catch(function () {
@@ -27282,10 +27577,35 @@ function cycleLabelOption(check) {
   var next
   if (initial === "some") next = state === "some" ? "all" : state === "all" ? "none" : "some"
   else next = state === "all" ? "none" : "all"
-  check.setAttribute("data-state", next)
-  check.checked = next === "all"
-  check.indeterminate = next === "some"
+  var color = check.closest("[data-mail-flag-color-option]")
+  if (!color) {
+    setLabelOptionState(check, next)
+  } else {
+    var options = Array.from(labelsDialogRoot().querySelectorAll("[data-mail-flag-color-option] [data-mail-labels-check]"))
+    var replacement = options.find(isNewFlagColorChoice)
+    if (replacement && replacement !== check) {
+      setLabelOptionState(replacement, replacement.getAttribute("data-initial"))
+      next = "all"
+    }
+    setLabelOptionState(check, next)
+    replacement = options.find(isNewFlagColorChoice)
+    options.forEach(function (option) {
+      var display = replacement && replacement !== option ? "none" : option.getAttribute("data-state")
+      option.checked = display === "all"
+      option.indeterminate = display === "some"
+    })
+  }
   syncLabelsDialogApply()
+}
+
+function isNewFlagColorChoice(check) {
+  return check.getAttribute("data-state") === "all" && check.getAttribute("data-initial") !== "all"
+}
+
+function setLabelOptionState(check, state) {
+  check.setAttribute("data-state", state)
+  check.checked = state === "all"
+  check.indeterminate = state === "some"
 }
 
 function syncLabelsDialogApply() {
@@ -27318,7 +27638,7 @@ function filterLabelsDialog() {
     if (name) name.textContent = query
   }
   var empty = root.querySelector("[data-mail-labels-empty]")
-  if (empty) empty.classList.toggle("hidden", rows.length > 0 || !!query)
+  if (empty) empty.classList.toggle("hidden", rows.length > 0 || !!query || !!root.querySelector("[data-mail-flag-color-group]"))
 }
 
 // Enter creates the typed label, or toggles the only label left by the search.
@@ -27365,26 +27685,28 @@ function applyLabelsDialog() {
   var state = _labelsDialog
   if (!root || !state) return
   var changes = []
+  var selectedColor = ""
   root.querySelectorAll("[data-mail-labels-check]").forEach(function (check) {
     var row = check.closest("[data-mail-label-option]")
-    var name = row ? row.getAttribute("data-mail-label-option") : ""
+    var colorRow = check.closest("[data-mail-flag-color-option]")
+    var color = colorRow ? colorRow.getAttribute("data-mail-flag-color-option") : ""
+    var name = row ? row.getAttribute("data-mail-label-option") : colorRow ? colorRow.textContent.trim() : ""
     var initial = check.getAttribute("data-initial")
     var next = check.getAttribute("data-state")
     if (!name || next === initial || next === "some") return
-    changes.push({ name: name, add: next === "all" })
+    changes.push({ name: name, color: color, add: next === "all" })
+    if (color && next === "all") selectedColor = color
   })
   _labelsDialog = null
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.close("mail-labels-dialog")
-  } else {
-    var content = root.querySelector("[data-tui-dialog-content]")
-    if (content && content.open) content.close()
-  }
+  if (window.templ && window.templ.dialog) window.templ.dialog.close("mail-labels-dialog")
   var failures = []
   var run = Promise.resolve()
   changes.forEach(function (change) {
+    // Setting a color atomically replaces the old color on each selected
+    // copy. Sending the temporary unchecked states is unnecessary.
+    if (change.color && selectedColor && change.color !== selectedColor) return
     run = run.then(function () {
-      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.name, state.folderID)
+      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.color ? "" : change.name, state.folderID, change.color, state.searchScope)
         .catch(function (err) { failures.push(change.name + ": " + (err && err.reason ? err.reason : goferT("js.common.please_try_again"))) })
     })
   })
@@ -27398,19 +27720,21 @@ function applyLabelsDialog() {
 
 // The server takes a few hundred messages per request, so many emails go in
 // chunks, one after another.
-function postLabelChange(path, targets, label, folderID) {
+function postLabelChange(path, targets, label, folderID, flagColor, searchScope) {
   var run = Promise.resolve()
   for (var start = 0; start < targets.length; start += 200) {
-    run = run.then(postLabelChunk.bind(null, path, targets.slice(start, start + 200), label, folderID))
+    run = run.then(postLabelChunk.bind(null, path, targets.slice(start, start + 200), label, folderID, flagColor, searchScope))
   }
   return run
 }
 
-function postLabelChunk(path, targets, label, folderID) {
+function postLabelChunk(path, targets, label, folderID, flagColor, searchScope) {
+  var body = { targets: targets, label: label, flag_color: flagColor || undefined, folder_id: folderID }
+  if (searchScope !== undefined) body.search_scope = searchScope
   return fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(mailActionPayload({ targets: targets, label: label, folder_id: folderID })),
+    body: JSON.stringify(mailActionPayload(body)),
   }).then(function (response) {
     if (response.ok) return
     return response.text().then(function (text) {
@@ -27434,6 +27758,7 @@ function removeLabelMessage(emailId, labelName, thread) {
 }
 
 function refreshAfterLabelMutation(emailId) {
+  if (typeof window.goferRefreshMailSidebarBody === "function") window.goferRefreshMailSidebarBody()
   invalidateMailListItem(emailId)
   var container = document.getElementById("mail-list-scroll")
   if (container && container._virtualMailList && typeof container._virtualMailList.refreshCurrentFolder === "function") {
@@ -27442,13 +27767,15 @@ function refreshAfterLabelMutation(emailId) {
   if (window.htmx) htmx.ajax("GET", mailViewRequestURL(emailId), { target: "#mail-view", swap: "innerHTML" })
 }
 
-function moveMessage(emailId, folderId, thread) {
+// count, when known, is how many emails the move takes: for a conversation,
+// those in the folder it's moved out of, as the Move dialog says.
+function moveMessage(emailId, folderId, thread, count) {
   closeMoveDialog()
   var targets = [{ id: String(emailId), thread: !!thread }]
   // The source names which copy moves: mail sent to oneself is in Sent and the
   // Inbox, and only the one being looked at should move.
   moveMessagesOutOfFolder(emailId, "/api/messages/move", { targets: targets, folder_id: folderId, source_folder_id: mailActionCurrentFolderID() }, {
-    moved: function () { showMailMovedToast(targets, folderId) },
+    moved: function () { showMailMovedToast(targets, folderId, count) },
     failed: function (reason) {
       showGoferToast({ title: thread ? goferT("js.mail.move.thread_failed") : goferT("js.mail.move.email_failed"), description: reason, variant: "error", icon: "error", duration: 8000 })
     },
@@ -27456,10 +27783,12 @@ function moveMessage(emailId, folderId, thread) {
 }
 
 // showMailMovedToast says where emails moved within their account went.
-function showMailMovedToast(targets, folderID) {
+// emails, when given, counts them, so a conversation's move says how many
+// of its emails went rather than "the conversation".
+function showMailMovedToast(targets, folderID, emails) {
   var link = document.querySelector('[data-mail-drop-folder="' + CSS.escape(folderID) + '"] .flex-1.truncate')
   var folder = link && link.textContent.trim() ? link.textContent.trim() : ""
-  var count = mailToAccountCount(targets)
+  var count = emails > 0 ? emails : mailToAccountCount(targets)
   var key = count > 0 ? "js.mail.moved.emails" : "js.mail.moved.threads"
   var n = count > 0 ? Number(count) : targets.length
   var title = folder ? goferTn(key + "_to", n, { folder: folder }) : goferTn(key, n)
@@ -27473,7 +27802,9 @@ function unarchiveThread(emailId) {
 // report, when given, hears how the move went: moved() once it's done, or
 // failed(reason) after the email is back in the list.
 function moveMessagesOutOfFolder(emailId, path, body, report) {
-  var vml = beginOptimisticMailRemoval(emailId)
+  if (window.mailRemovalBlocked(emailId)) return
+  var completeRemoval = path === "/api/messages/move" && window.beginMailRemovalSelection(String(emailId), body.targets[0].thread)
+  var vml = beginOptimisticMailRemoval(emailId, !!completeRemoval)
   fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -27487,11 +27818,22 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
           throw err
         })
       }
-      finishOptimisticMailRemoval(vml)
+      if (completeRemoval) return response.json()
+    })
+    .then(function (result) {
+      if (completeRemoval && !result.updated) {
+        // The server moved nothing, so the email is back in the list and
+        // the person hears that the move didn't happen.
+        completeRemoval(false)
+        if (report) report.failed(goferT("js.common.please_try_again"))
+        return
+      }
+      finishOptimisticMailRemoval(vml, completeRemoval)
       if (report) report.moved()
     })
     .catch(function (err) {
-      restoreOptimisticMailRemoval(emailId, vml)
+      if (completeRemoval) completeRemoval(false)
+      else restoreOptimisticMailRemoval(emailId, vml)
       if (report) report.failed(err && err.reason ? err.reason : goferT("js.common.please_try_again"))
     })
 }
@@ -27506,10 +27848,13 @@ var moveDialogSelection = null
 var moveDialogURL = ""
 
 function openMoveDialog(emailId, thread, selection) {
+  if (window.mailRemovalBlocked(emailId)) return
   moveDialogSelection = selection || null
   var params = new URLSearchParams()
   var folderID = mailActionCurrentFolderID()
   if (folderID) params.set("folder_id", folderID)
+  // Without it the dialog moves the whole conversation of a message in one.
+  if (typeof thread === "boolean") params.set("thread", thread ? "1" : "0")
   var query = params.toString()
   moveDialogURL = "/email/" + encodeURIComponent(emailId) + "/move" + (query ? "?" + query : "")
   fetch(moveDialogURL)
@@ -27526,18 +27871,11 @@ function openMoveDialog(emailId, thread, selection) {
       }
       host.innerHTML = html
       if (moveDialogSelection) {
-        var title = host.querySelector("[data-tui-dialog-title], h2")
+        var title = host.querySelector('[data-slot="dialog-title"], h2')
         var count = mailToAccountCount(moveDialogSelection.targets)
         if (title) title.textContent = count ? goferTn("js.mail.move.title", Number(count)) : goferT("js.mail.move.title_threads")
       }
-      if (window.tui && window.tui.dialog) {
-        window.tui.dialog.open("mail-move-dialog")
-        return
-      }
-      var content = host.querySelector("[data-tui-dialog-content]")
-      if (content && !content.open) {
-        try { content.showModal() } catch (_) {}
-      }
+      window.templ.dialog.open("mail-move-dialog")
     })
     .catch(function () {})
 }
@@ -27582,14 +27920,7 @@ function openMessageSource(emailId) {
         document.body.appendChild(host)
       }
       host.innerHTML = html
-      if (window.tui && window.tui.dialog) {
-        window.tui.dialog.open("mail-source-dialog")
-        return
-      }
-      var content = host.querySelector("[data-tui-dialog-content]")
-      if (content && !content.open) {
-        try { content.showModal() } catch (_) {}
-      }
+      window.templ.dialog.open("mail-source-dialog")
     })
     .catch(function (err) {
       showGoferToast({ id: "mail-source-error", title: goferT("js.mail.source.failed"), description: err.message, variant: "error", icon: "error", position: "bottom-right", duration: 8000, dismissible: true })
@@ -27634,7 +27965,9 @@ function confirmMoveDialog(emailId, thread) {
     selection.move(selected.getAttribute("data-mail-move-folder"))
     return
   }
-  moveMessage(emailId, selected.getAttribute("data-mail-move-folder"), thread)
+  var confirm = document.querySelector("#mail-move-dialog [data-mail-move-confirm]")
+  var count = confirm ? parseInt(confirm.getAttribute("data-mail-move-count"), 10) || 0 : 0
+  moveMessage(emailId, selected.getAttribute("data-mail-move-folder"), thread, count)
 }
 
 // loadFolderRulesCount shows in badge how many rules move mail into a
@@ -27672,11 +28005,10 @@ function loadFolderRulesCount(badge, folderID) {
 // whether it opened is read once that click is done.
 document.addEventListener("click", function (e) {
   var trigger = e.target && e.target.closest && e.target.closest("[data-folder-actions-trigger]")
-  var root = trigger && trigger.closest("[data-tui-popover-root]")
-  if (!root) return
+  var content = menuPopupFor(trigger)
+  if (!content) return
   setTimeout(function () {
-    var content = Array.prototype.find.call(root.children, function (child) { return child.matches("[data-tui-popover-content]") })
-    var badge = content && content.matches(":popover-open") && content.querySelector("[data-folder-rules-count]")
+    var badge = window.templ.dropdownmenu && window.templ.dropdownmenu.isOpen(content) && content.querySelector("[data-folder-rules-count]")
     var item = badge && badge.closest("[data-folder-id]")
     if (item) loadFolderRulesCount(badge, item.getAttribute("data-folder-id"))
   }, 0)
@@ -27723,6 +28055,7 @@ function syncFilterPills(strip, template, pills, attrs) {
     if (label) label.textContent = pill.text
     var tip = node.querySelector("[" + attrs.tooltip + "]")
     if (tip) tip.textContent = pill.text
+    renewTooltipIds(node)
     visible.appendChild(node)
   })
   strip.replaceChildren(visible)
@@ -27783,7 +28116,7 @@ function confirmFolderMove() {
   var selected = list && list.querySelector('[data-folder-move-parent][aria-selected="true"]')
   if (!selected || !window.goferMoveMailFolder) return
   var parentID = selected.getAttribute("data-folder-move-parent") || ""
-  if (window.tui && window.tui.dialog) window.tui.dialog.close("folder-move-dialog")
+  if (window.templ && window.templ.dialog) window.templ.dialog.close("folder-move-dialog")
   window.goferMoveMailFolder(
     { folderID: list.getAttribute("data-folder-move-id"), accountID: list.getAttribute("data-folder-move-account"), name: list.getAttribute("data-folder-move-name") },
     parentID,
@@ -27822,10 +28155,9 @@ function createMoveLabel(emailId, thread) {
   var many = !!selection
   // The prompt opens once the dialog has closed: closing hands focus back
   // to the page, which would take it from the prompt.
-  var content = dialog.querySelector("[data-tui-dialog-content]")
   new Promise(function (resolve) {
-    if (!content || !content.open) return resolve()
-    content.addEventListener("close", function () { resolve() }, { once: true })
+    if (!window.templ || !window.templ.dialog || !window.templ.dialog.isOpen(dialog)) return resolve()
+    dialog.addEventListener("dialog-close", function () { resolve() }, { once: true })
     closeMoveDialog()
   }).then(function () {
     return window.goferPrompt({
@@ -27926,14 +28258,7 @@ function openMessagesToAccount(pending) {
         document.body.appendChild(host)
       }
       host.innerHTML = html
-      if (window.tui && window.tui.dialog) {
-        window.tui.dialog.open("mail-to-account-dialog")
-        return
-      }
-      var content = host.querySelector("[data-tui-dialog-content]")
-      if (content && !content.open) {
-        try { content.showModal() } catch (_) {}
-      }
+      window.templ.dialog.open("mail-to-account-dialog")
     })
     .catch(function () {
       pendingMessagesToAccount = null
@@ -27943,12 +28268,9 @@ function openMessagesToAccount(pending) {
 
 function closeMessagesToAccountDialog() {
   if (!document.getElementById("mail-to-account-dialog")) return
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.close("mail-to-account-dialog")
-    return
+  if (window.templ && window.templ.dialog) {
+    window.templ.dialog.close("mail-to-account-dialog")
   }
-  var content = document.querySelector("#mail-to-account-dialog [data-tui-dialog-content]")
-  if (content && content.open) content.close()
 }
 
 // chooseMessagesToAccountMode names the confirm button after the choice.
@@ -28051,7 +28373,7 @@ function followMailTransfer(entry, resumed) {
 
   function showToast() {
     if (entry.hidden || onMailTransfersPage()) {
-      if (toast) removeGoferToastNow(toast)
+      if (toast) dismissGoferToast(toast)
       toast = null
       return
     }
@@ -28096,7 +28418,7 @@ function followMailTransfer(entry, resumed) {
   function finish() {
     delete mailTransfersFollowed[entry.key]
     storeMailTransfer(entry, true)
-    if (toast) removeGoferToastNow(toast)
+    if (toast) dismissGoferToast(toast)
     toast = null
   }
 
@@ -28225,12 +28547,9 @@ function filterMoveFolders(input) {
 
 function closeMoveDialog() {
   if (!document.getElementById("mail-move-dialog")) return
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.close("mail-move-dialog")
-    return
+  if (window.templ && window.templ.dialog) {
+    window.templ.dialog.close("mail-move-dialog")
   }
-  var content = document.querySelector("#mail-move-dialog [data-tui-dialog-content]")
-  if (content && content.open) content.close()
 }
 
 function invalidateMailListItem(emailId) {
@@ -28340,8 +28659,9 @@ window.addEventListener("message", function (e) {
     var reportedWidth = Number(e.data.width)
     iframe._bodyMeasuredWidth = isFinite(reportedWidth) && e.data.width !== undefined ? Math.round(reportedWidth) : iframe.clientWidth
     iframe.style.height = Math.ceil(height) + "px"
-    iframe.dispatchEvent(new CustomEvent("gofer:body-measured"))
+    iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
     iframe.classList.remove("opacity-0")
+    showEmailInMailvelope(iframe)
     var loader = document.querySelector('[data-email-body-loading="' + emailId + '"]')
     if (loader) loader.remove()
     clearEmailBodyError(emailId)
@@ -28359,6 +28679,57 @@ window.addEventListener("message", function (e) {
   }
   if (e.data.type === "emailOpenFile") {
     downloadEmailFile(emailId, e.data.href)
+  }
+})
+
+// Mailvelope can't decrypt inside a message's frame: the frame is sandboxed,
+// and Mailvelope's own frame inside it loses its access to the extension and
+// stays blank. When someone has allowed Mailvelope's API for Gofer, an
+// encrypted message is shown in Mailvelope's frame on the page instead, in
+// place of the message frame and the style and translation controls, which
+// would act on the hidden frame. Without the API nothing changes. When the
+// message can't be opened in Mailvelope, the message frame stays and a notice
+// says why.
+function showEmailInMailvelope(iframe) {
+  var mailvelope = window.mailvelope
+  if (iframe._mailvelopeChecked || !mailvelope || typeof mailvelope.createDisplayContainer !== "function") return
+  iframe._mailvelopeChecked = true
+  var emailId = iframe.getAttribute("data-email-id") || ""
+  var scope = iframe.parentNode
+  if (!/^\d+$/.test(emailId) || !scope) return
+  var container = scope.querySelector('[data-email-mailvelope="' + emailId + '"]')
+  var notice = scope.querySelector('[data-email-mailvelope-error="' + emailId + '"]')
+  if (!container || !notice) return
+  var tools = document.querySelectorAll('[data-email-translation-shell="' + emailId + '"], [data-email-body-tools="' + emailId + '"]')
+  var setShown = function (shown) {
+    container.classList.toggle("hidden", !shown)
+    iframe.classList.toggle("hidden", shown)
+    for (var i = 0; i < tools.length; i++) tools[i].classList.toggle("hidden", shown)
+  }
+  var fail = function () {
+    setShown(false)
+    container.textContent = ""
+    notice.classList.remove("hidden")
+  }
+  fetch("/api/messages/" + emailId + "/pgp", { credentials: "same-origin" }).then(function (res) {
+    if (res.status === 204) return ""
+    if (!res.ok) throw new Error("encrypted message unavailable: " + res.status)
+    return res.text()
+  }).then(function (armored) {
+    if (!armored || !iframe.isConnected) return
+    setShown(true)
+    // Mailvelope shows its own errors, such as a missing key, in its frame
+    // and resolves with them. It rejects only when it couldn't start at all.
+    return mailvelope.createDisplayContainer("#" + container.id, armored)
+  }).catch(fail)
+}
+
+// Mailvelope adds its API after the page has loaded, often after the first
+// message is already open.
+window.addEventListener("mailvelope", function () {
+  var frames = document.querySelectorAll("[data-email-body-frame]")
+  for (var i = 0; i < frames.length; i++) {
+    if (frames[i]._bodyReported) showEmailInMailvelope(frames[i])
   }
 })
 
@@ -28766,21 +29137,13 @@ function updateEmailBodySchemeButton(iframe, baseTheme, theme, bodyMode) {
   var label = goferT(mode === "original" ? "js.mail.body_style.showing_original" : (theme === "light" ? "js.mail.body_style.showing_light" : "js.mail.body_style.showing_dark"))
   btn.setAttribute("aria-label", label)
   updateEmailBodyModeToggle(emailId, mode, label)
-  var tooltipEl = btn.closest("[data-tui-popover-root]")
-  if (tooltipEl) {
-    var tipText = tooltipEl.querySelector("[data-email-scheme-tooltip]")
-    if (tipText) tipText.textContent = label
-  }
 }
 
 function updateEmailBodyModeToggle(emailId, mode, label) {
   var toggles = document.querySelectorAll('[data-email-body-style-toggle="' + emailId + '"]')
   for (var i = 0; i < toggles.length; i++) {
     var toggle = toggles[i]
-    var tabsId = toggle.getAttribute("data-tui-tabs-id")
-    if (tabsId && window.tui && window.tui.tabs && typeof window.tui.tabs.setActive === "function") {
-      window.tui.tabs.setActive(tabsId, mode, true)
-    }
+    if (window.templ && window.templ.tabs) window.templ.tabs.setActive(toggle, mode, true)
     if (!label) continue
     var activeButton = toggle.querySelector('[data-email-body-mode-button="' + mode + '"]')
     if (activeButton) activeButton.setAttribute("aria-label", label)
@@ -28843,7 +29206,7 @@ function refetchBody(emailId) {
   var _composeObserver = new MutationObserver(function () {
     var root = document.getElementById("compose-dialog")
     if (!root) return
-    var open = root.getAttribute("data-tui-dialog-open") === "true"
+    var open = root.hasAttribute("data-open")
     if (open) {
       _composeActive = true
       _updateComposeBtn(true)
@@ -28853,19 +29216,42 @@ function refetchBody(emailId) {
   function _observeComposeDialog() {
     var root = document.getElementById("compose-dialog")
     if (!root) return
-    _composeObserver.observe(root, { attributes: true, attributeFilter: ["data-tui-dialog-open"] })
+    _composeObserver.observe(root, { attributes: true, attributeFilter: ["data-open"] })
     // The dialog ignores clicks outside and Esc on its own; both close it the
     // way its close button does, which asks about a draft and frees the
-    // sidebar's Compose button again.
-    var content = root.querySelector("[data-tui-dialog-content]")
-    if (!content) return
-    content.addEventListener("click", function (event) {
-      if (event.target === content && content.open) discardComposeDialog()
-    })
-    content.addEventListener("cancel", function () {
-      if (content.open) discardComposeDialog()
+    // sidebar's Compose button again. Its backdrop sits beside it, in the
+    // portal it moves to the end of the page with.
+    var portal = root.parentElement
+    if (!portal) return
+    portal.addEventListener("click", function (event) {
+      var target = event.target
+      if (target && target.parentElement === portal && target !== root && target.matches('[data-slot="dialog-overlay"], [data-base-ui-inert]') && composeDialogOpen()) discardComposeDialog()
     })
   }
+
+  function composeDialogOpen() {
+    return !!(window.templ && window.templ.dialog && window.templ.dialog.isOpen("compose-dialog"))
+  }
+
+  // goferComposeEscapeAsks says whether Esc asks to close the compose
+  // window: it is open and on top, no menu or popover was open in it (Esc
+  // closes that only, see closeMenusIn), and nothing handled the key.
+  window.goferComposeEscapeAsks = function (event) {
+    if (event.key !== "Escape" || event.defaultPrevented || event.goferComposeMenuOpen || !composeDialogOpen()) return false
+    var root = document.getElementById("compose-dialog")
+    // Dialogs move to the end of the page as they open, so one after the
+    // compose window, or inside its portal, is above it.
+    var above = false
+    document.querySelectorAll('[data-slot="dialog-content"][data-open]').forEach(function (other) {
+      if (other !== root && (root.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING)) above = true
+    })
+    return !above
+  }
+
+  // After every other handler, as the browser's own Esc on a dialog was.
+  window.addEventListener("keydown", function (event) {
+    if (window.goferComposeEscapeAsks(event)) setTimeout(discardComposeDialog, 0)
+  })
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", _observeComposeDialog)
@@ -28933,8 +29319,8 @@ function expandToPane(fullWidth, instantFullWidth) {
   var dialogForm = document.getElementById("compose-form")
   var vals = _readComposeFormValues(dialogForm)
 
-  if (window.tui && window.tui.dialog) {
-    window.tui.dialog.close("compose-dialog")
+  if (window.templ && window.templ.dialog) {
+    window.templ.dialog.close("compose-dialog")
   }
 
   _composeActive = true
@@ -29523,12 +29909,10 @@ function collapseComposeFullWidth() {
     }
   })
 
-  document.addEventListener('close', function (event) {
-    var content = event.target
-    if (!content || !content.matches || !content.matches('[data-tui-dialog-content]')) return
-
-    var root = content.closest('[data-tui-dialog]')
-    if (!root) return
+  // v2 says a dialog has closed with dialog-close, from the dialog itself.
+  document.addEventListener('dialog-close', function (event) {
+    var root = event.target
+    if (!root || !root.matches || !root.matches('[data-slot="dialog-content"]')) return
 
     var preview = root.querySelector('[data-contact-avatar-preview-image]')
     if (!preview) return
@@ -29537,30 +29921,28 @@ function collapseComposeFullWidth() {
   }, true)
 })()
 
-// Escape closes an open menu inside a dialog, and only that menu: the browser
-// would otherwise also cancel the dialog once the menu has closed itself.
-document.addEventListener("keydown", function (event) {
-  if (event.key !== "Escape") return
-  var open = document.querySelector("dialog[open] :popover-open")
-  var dialog = open && open.closest("dialog")
-  if (dialog) dialog._goferEscapeClosesMenu = true
-}, true)
-
-document.addEventListener("cancel", function (event) {
-  var dialog = event.target
-  if (!dialog || !dialog._goferEscapeClosesMenu) return
-  dialog._goferEscapeClosesMenu = false
-  event.preventDefault()
-  event.stopImmediatePropagation()
-  dialog.querySelectorAll(":popover-open").forEach(function (content) {
-    if (window.tui && window.tui.popover && window.tui.popover.closeElement) window.tui.popover.closeElement(content)
+// Escape in the compose window closes its open menus, and only those. The
+// compose window ignores Esc on its own (see its Esc handler), so its menus,
+// those it makes itself among them, close here, and the compose code leaves
+// the window open for this key. Menus of its own controls open beside it,
+// in its portal.
+function closeMenusIn(container) {
+  container.querySelectorAll(":popover-open").forEach(function (content) {
+    if (content.matches('[data-slot="drawer-portal"]') && window.templ && window.templ.phoneSheet) window.templ.phoneSheet.close()
+    else if (content.matches("[data-popover-positioner]") && window.templ && window.templ.popover) window.templ.popover.close(content)
+    else if (content.matches("[data-dropdown-menu-positioner]") && window.templ && window.templ.dropdownmenu) window.templ.dropdownmenu.close(content)
     else if (content.hidePopover) content.hidePopover()
   })
-}, true)
+}
 
-document.addEventListener("keyup", function (event) {
+document.addEventListener("keydown", function (event) {
   if (event.key !== "Escape") return
-  document.querySelectorAll("dialog").forEach(function (dialog) { dialog._goferEscapeClosesMenu = false })
+  var compose = document.getElementById("compose-dialog")
+  var portal = compose && compose.hasAttribute("data-open") && compose.parentElement
+  if (portal && portal.querySelector(":popover-open, [data-popover-positioner][data-open], [data-dropdown-menu-positioner][data-open]")) {
+    event.goferComposeMenuOpen = true
+    closeMenusIn(portal)
+  }
 }, true)
 
 // Calendar drag and drop: drag an event to move it, or the bottom edge of a
@@ -30125,8 +30507,7 @@ function saveCalendarMove(action, fields, undo, back) {
         showGoferToast({title: goferT("js.calendar.move.undone"), description: description, variant: "success", icon: "success", duration: 3500})
       } else {
         var toast = showGoferToast({title: goferT("js.calendar.move.moved"), description: description, variant: "success", icon: "success", duration: 10000, secondaryActionLabel: goferT("js.calendar.undo"), onSecondaryAction: function () {
-          var card = toast && toast.querySelector(".gofer-toast-card")
-          var at = card ? card.getBoundingClientRect() : null
+          var at = toast ? toast.getBoundingClientRect() : null
           if (toast) dismissGoferToast(toast)
           undoCalendarMove(back, at)
         }})
@@ -30175,8 +30556,8 @@ function undoCalendarMove(back, at) {
 function confirmCalendarMove(point, guests, move, cancel) {
   var root = document.getElementById("calendar-move-confirm")
   if (root && root._calendarCancel) root._calendarCancel()
-  var content = root && root.querySelector("[data-tui-popover-content]")
-  if (!content || !window.tui || !window.tui.popover) {
+  var content = root
+  if (!content || !window.templ || !window.templ.popover) {
     cancel()
     return
   }
@@ -30206,7 +30587,7 @@ function confirmCalendarMove(point, guests, move, cancel) {
     cancelButton.onclick = null
     document.removeEventListener("pointerdown", outside, true)
     document.removeEventListener("keydown", escape, true)
-    window.tui.popover.close("calendar-move-confirm")
+    window.templ.popover.close("calendar-move-confirm")
     if (moving) move()
     else cancel()
   }
@@ -30228,7 +30609,7 @@ function confirmCalendarMove(point, guests, move, cancel) {
   confirmButton.onclick = function () { close(true) }
   document.addEventListener("pointerdown", outside, true)
   document.addEventListener("keydown", escape, true)
-  window.tui.popover.open("calendar-move-confirm")
+  window.templ.popover.open("calendar-move-confirm")
   setTimeout(function () { confirmButton.focus() }, 0)
 }
 
@@ -30487,7 +30868,7 @@ function contactsSidebarHasBooks(provider) {
 
 function openContactsSidebarMenu(target, x, y, button) {
   var root = document.getElementById(CONTACTS_SIDEBAR_MENU)
-  if (!root || !window.tui || !window.tui.popover) return false
+  if (!root || !window.templ || !window.templ.popover) return false
   var place = target.kind === "local" || target.kind === "account" || target.kind === "book"
   var shown = {
     "new-here": target.kind === "all" || place,
@@ -30504,13 +30885,12 @@ function openContactsSidebarMenu(target, x, y, button) {
   var title = root.querySelector("[data-sidebar-context-title]")
   if (title) title.textContent = target.name
   root._contactsSidebarTarget = target
-  window.tui.popover.close(CONTACTS_SIDEBAR_MENU)
+  window.templ.popover.close(CONTACTS_SIDEBAR_MENU)
   // From the ⋯ it opens to the left of it, under it; from a right-click,
   // to the right of the pointer.
-  var content = root.querySelector("[data-tui-popover-content]")
-  if (content) content.setAttribute("data-tui-popover-placement", button ? "bottom-end" : "bottom-start")
+  setPopoverPlacement(root, "bottom", button ? "end" : "start")
   placePointPopover(root, x, y)
-  window.tui.popover.open(CONTACTS_SIDEBAR_MENU)
+  window.templ.popover.open(CONTACTS_SIDEBAR_MENU)
   var opened = root._contactsSidebarButton
   if (opened) opened.setAttribute("aria-expanded", "false")
   root._contactsSidebarButton = button || null
@@ -30520,8 +30900,8 @@ function openContactsSidebarMenu(target, x, y, button) {
 
 function closeContactsSidebarMenu() {
   var root = document.getElementById(CONTACTS_SIDEBAR_MENU)
-  if (!root || !window.tui || !window.tui.popover || !window.tui.popover.isOpen(CONTACTS_SIDEBAR_MENU)) return
-  window.tui.popover.close(CONTACTS_SIDEBAR_MENU)
+  if (!root || !window.templ || !window.templ.popover || !window.templ.popover.isOpen(CONTACTS_SIDEBAR_MENU)) return
+  window.templ.popover.close(CONTACTS_SIDEBAR_MENU)
   if (root._contactsSidebarButton) root._contactsSidebarButton.setAttribute("aria-expanded", "false")
   root._contactsSidebarButton = null
 }
@@ -30580,6 +30960,8 @@ function runContactsSidebarAction(action, target) {
 function chooseContactPlace(input, place) {
   if (!input || !place) return
   input.value = place
+  // The select shows the place; the page's listeners hear the change.
+  input.dispatchEvent(new Event("input", { bubbles: true }))
   input.dispatchEvent(new Event("change", { bubbles: true }))
 }
 
@@ -30597,8 +30979,8 @@ function openNewContactIn(place) {
 
 // The vCard import dialog, importing into the place.
 function openContactImportIn(place) {
-  if (!window.tui || !window.tui.dialog) return
-  window.tui.dialog.open("contacts-import-dialog")
+  if (!window.templ || !window.templ.dialog) return
+  window.templ.dialog.open("contacts-import-dialog")
   if (!place) return
   window.setTimeout(function () {
     var dialog = document.getElementById("contacts-import-dialog")
@@ -30673,7 +31055,7 @@ function saveContactAccountBooks(accountID, info, books) {
 function openContactOtherBooks(accountID, refresh) {
   var section = document.querySelector('[data-contact-other-books="' + CSS.escape(accountID) + '"]')
   if (!section) return
-  if (section.getAttribute("data-tui-collapsible-state") !== "open") {
+  if (!section.hasAttribute("data-open")) {
     var trigger = section.querySelector("[data-contact-other-books-toggle]")
     if (trigger) trigger.click()
   }
@@ -30757,7 +31139,7 @@ document.addEventListener("click", function (event) {
   }
   // collapsible.js has opened or closed it by now; opened, it fills in.
   window.setTimeout(function () {
-    if (section.getAttribute("data-tui-collapsible-state") === "open" && section.dataset.contactOtherBooksState === "idle") discoverContactOtherBooks(section, accountID)
+    if (section.hasAttribute("data-open") && section.dataset.contactOtherBooksState === "idle") discoverContactOtherBooks(section, accountID)
   }, 0)
 })
 
@@ -30786,7 +31168,7 @@ function contactBookStopState(dialog) {
 
 function openContactBookStop(target) {
   var dialog = document.getElementById("contacts-book-stop-dialog")
-  if (!dialog || !window.tui || !window.tui.dialog) return
+  if (!dialog || !window.templ || !window.templ.dialog) return
   var state = { target: target, usage: null, movers: [], placed: new Map(), selected: new Set(), anchor: null }
   dialog._contactsBookStop = state
   showContactBookStopStep(dialog, "confirm", false)
@@ -30799,7 +31181,7 @@ function openContactBookStop(target) {
   var remove = dialog.querySelector('input[name="release"][value="remove"]')
   if (remove) remove.checked = true
   syncContactBookStop(dialog)
-  window.tui.dialog.open("contacts-book-stop-dialog")
+  window.templ.dialog.open("contacts-book-stop-dialog")
   var bookPath = "/api/contacts/books/" + encodeURIComponent(target.bookID)
   Promise.all([
     fetch(bookPath + "/usage", { headers: { Accept: "application/json" } }).then(function (response) { if (!response.ok) throw new Error(); return response.json() }),
@@ -30928,6 +31310,7 @@ function buildContactBookPlaces(dialog) {
   state.cards = new Map()
   contactBookPlaces(state).forEach(function (place) {
     var card = template.content.firstElementChild.cloneNode(true)
+    renewTooltipIds(card)
     card.dataset.place = place
     card.querySelector("[data-contacts-book-sort-place-name]").textContent = contactPlaceLabel(place)
     card.querySelector("[data-contacts-book-sort-place-local-note]").hidden = place !== "local"
@@ -30942,6 +31325,7 @@ function buildContactBookPlaces(dialog) {
 function contactBookRow(dialog, mover, place) {
   var template = dialog.querySelector("template[data-contacts-book-sort-row-template]")
   var row = template.content.firstElementChild.cloneNode(true)
+  renewTooltipIds(row)
   row.dataset.id = mover.id
   if (place) row.dataset.place = place
   row.querySelector("[data-contacts-book-sort-row-name]").textContent = mover.name || goferT("js.contacts.no_name")
@@ -31036,11 +31420,11 @@ function renderContactBookSort(dialog, animate) {
 // it can't take the contacts, or, with no text, none at all.
 function setContactBookHint(button, text) {
   var trigger = button.closest("[data-contacts-book-sort-hint]")
-  if (!trigger) return
-  var root = trigger.closest("[data-tui-popover-root]")
-  root.querySelector("[data-contacts-book-sort-hint-text]").textContent = text
-  trigger.setAttribute("data-tui-popover-type", text ? "hover" : "manual")
-  if (!text && window.tui && window.tui.popover) window.tui.popover.closeElement(root)
+  var content = tooltipContentOf(trigger)
+  if (!content) return
+  content.querySelector("[data-contacts-book-sort-hint-text]").textContent = text
+  trigger.toggleAttribute("data-trigger-disabled", !text)
+  if (!text && window.templ && window.templ.tooltip) window.templ.tooltip.close(trigger)
 }
 
 function renderContactBookPlaces(dialog, animate) {
@@ -31198,7 +31582,7 @@ document.addEventListener("dragstart", function (event) {
   if (!row) return
   var dialog = row.closest("#contacts-book-stop-dialog")
   var state = contactBookStopState(dialog)
-  if (window.tui && window.tui.popover) window.tui.popover.closeElement(row.querySelector("[data-tui-popover-root]"))
+  if (window.templ && window.templ.tooltip) window.templ.tooltip.close(row.querySelector("[data-templ-tooltip-trigger]"))
   if (!state.selected.has(row.dataset.id)) {
     state.selected.clear()
     state.selected.add(row.dataset.id)
@@ -31270,7 +31654,7 @@ document.addEventListener("submit", function (event) {
       if (!response.ok) throw new Error(goferT("js.contacts.request_failed"))
     })
   }).then(function () {
-    if (window.tui && window.tui.dialog) window.tui.dialog.close("contacts-book-stop-dialog")
+    if (window.templ && window.templ.dialog) window.templ.dialog.close("contacts-book-stop-dialog")
     showGoferToast({ id: "contacts-book-stop", title: goferT("js.contacts.book_stop.done", { book: target.name }), variant: "success", icon: "success", position: "bottom-right", duration: 4000, dismissible: true })
     refreshContactsSidebar()
     var scroll = document.getElementById("contacts-list-scroll")
@@ -31293,7 +31677,7 @@ function contactSaveOpensSyncSetup(form) {
   if (!toggle || !toggle.checked) return false
   if (form.dataset.contactSyncWas !== "true") return true
   var was = (form.dataset.contactSyncWasPlaces || "").split(",")
-  var input = form.querySelector('input[name="save_targets"]')
+  var input = contactPlacesInput(form, "save_targets")
   return (input ? input.value.split(",") : []).some(function (place) {
     place = place.trim()
     return place && place !== "local" && was.indexOf(place) === -1

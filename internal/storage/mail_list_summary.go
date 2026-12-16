@@ -118,10 +118,12 @@ type mailListScope struct {
 // per row: read, starred and attachment state, size, account and the head
 // message. Such lists then cost the same as the unfiltered list instead of
 // grouping every message in the folder. It reports false for anything else
-// (search, sender, dates, tags, the Starred and Scheduled views), which keep
+// (search, sender, dates, tags, the Starred, Scheduled and All views), which keep
 // the general query.
 func (db *DB) summaryListScope(ctx context.Context, userID, folderID string, filters models.EmailFilters) (mailListScope, bool, error) {
-	if !summaryFiltersOnly(filters) || isStarredFolder(folderID) || folderID == "scheduled" {
+	// All has no summary: its summaries are kept per folder, and a
+	// conversation in several of its folders would be listed once for each.
+	if !summaryFiltersOnly(filters) || isStarredFolder(folderID) || folderID == "scheduled" || folderID == "all" {
 		return mailListScope{}, false, nil
 	}
 	src := mailListSourceFor(filters)

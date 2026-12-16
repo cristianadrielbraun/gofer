@@ -50,6 +50,31 @@ type deliveryError struct {
 func (e *deliveryError) Error() string { return e.err.Error() }
 func (e *deliveryError) Unwrap() error { return e.err }
 
+// mailFromError is the server's answer to MAIL FROM, so a refused sender is
+// told apart from a later refusal whose reply happens to name MAIL FROM.
+type mailFromError struct{ err error }
+
+func (e *mailFromError) Error() string { return "mail from: " + e.err.Error() }
+func (e *mailFromError) Unwrap() error { return e.err }
+
+// authError is the server's answer to AUTH, so a refused sign-in is told
+// apart from a refused greeting or STARTTLS, which can carry the same codes.
+type authError struct{ err error }
+
+func (e *authError) Error() string { return e.err.Error() }
+func (e *authError) Unwrap() error { return e.err }
+
+// IsAuthDisabled reports whether the server refused the sign-in because SMTP
+// sign-in is turned off for the mailbox or its tenant: a permanent reply to
+// AUTH with Microsoft's enhanced code 5.7.139. Nothing was sent, since MAIL
+// FROM comes after it.
+// https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission
+func IsAuthDisabled(err error) bool {
+	var auth *authError
+	var smtpErr *smtp.SMTPError
+	return errors.As(err, &auth) && errors.As(auth.err, &smtpErr) && smtpErr.Code >= 500 && smtpErr.EnhancedCode == smtp.EnhancedCode{5, 7, 139}
+}
+
 func markDeliveryError(err error, retryable bool) error {
 	if err == nil {
 		return nil
@@ -126,6 +151,11 @@ func NewClient(ctx context.Context, cfg *models.AccountConfig, password string) 
 
 	addr := net.JoinHostPort(cfg.SMTPHost, strconv.Itoa(cfg.SMTPPort))
 	dialer := &net.Dialer{Timeout: connectTimeout}
+	tlsConfig := &tls.Config{
+		ServerName: cfg.SMTPHost,
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    cfg.SMTPRootCAs,
+	}
 
 	var conn net.Conn
 	var client *smtp.Client
@@ -136,10 +166,7 @@ func NewClient(ctx context.Context, cfg *models.AccountConfig, password string) 
 		if err != nil {
 			return nil, err
 		}
-		tlsConn := tls.Client(conn, &tls.Config{
-			ServerName: cfg.SMTPHost,
-			MinVersion: tls.VersionTLS12,
-		})
+		tlsConn := tls.Client(conn, tlsConfig)
 		if err := tlsConn.HandshakeContext(setupCtx); err != nil {
 			_ = conn.Close()
 			return nil, markDeliveryError(fmt.Errorf("connect to %s: %w", addr, contextError(setupCtx, err)), true)
@@ -154,10 +181,6 @@ func NewClient(ctx context.Context, cfg *models.AccountConfig, password string) 
 		}
 		stopCancellation := context.AfterFunc(setupCtx, func() { _ = conn.Close() })
 		defer stopCancellation()
-		tlsConfig := &tls.Config{
-			ServerName: cfg.SMTPHost,
-			MinVersion: tls.VersionTLS12,
-		}
 		client, err = startTLS(conn, helloName(conn, cfg.Proxy != nil), tlsConfig)
 		if err != nil {
 			_ = conn.Close()
@@ -198,7 +221,7 @@ func NewClient(ctx context.Context, cfg *models.AccountConfig, password string) 
 
 	if err != nil {
 		_ = conn.Close()
-		return nil, classifyPreAcceptanceError(fmt.Errorf("authenticate: %w", contextError(setupCtx, err)))
+		return nil, classifyPreAcceptanceError(&authError{err: fmt.Errorf("authenticate: %w", contextError(setupCtx, err))})
 	}
 
 	return &Client{
@@ -353,7 +376,7 @@ func (c *Client) SendRaw(ctx context.Context, from string, recipients []string, 
 		UTF8: requiresSMTPUTF8,
 	}
 	if err := c.client.Mail(from, mailOptions); err != nil {
-		mailErr := fmt.Errorf("mail from: %w", contextError(sendCtx, err))
+		mailErr := error(&mailFromError{err: contextError(sendCtx, err)})
 		if requiresSMTPUTF8 && strings.Contains(strings.ToLower(mailErr.Error()), "server does not support smtputf8") {
 			return models.SendFailed, markDeliveryError(fmt.Errorf("SMTPUTF8 is required for %s, but the server does not advertise SMTPUTF8", smtpUTF8RequirementDescription(from, recipients)), false)
 		}

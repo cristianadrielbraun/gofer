@@ -8,7 +8,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
-	"github.com/cristianadrielbraun/gofer/components/radio"
+	"github.com/cristianadrielbraun/gofer/components/radiogroup"
 )
 
 // MailToAccountDialogData describes emails about to go into a folder of
@@ -49,20 +49,18 @@ templ MailToAccountDialog(data MailToAccountDialogData) {
 							{ mailToAccountSummary(ctx, data) }
 						</p>
 					</div>
-					<div class="space-y-2" role="radiogroup" aria-label={ i18n.T(ctx, "mail.to_account.mode_label") } data-mail-to-account-modes>
+					@radiogroup.RadioGroup(radiogroup.Props{Class: "space-y-2", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "mail.to_account.mode_label"), "data-mail-to-account-modes": ""}}) {
 						{{ sources := mailToAccountSources(ctx, data.Sources) }}
 						@mailToAccountMode("move", i18n.T(ctx, "mail.to_account.move"), i18n.T(ctx, "mail.to_account.move_detail", "target", data.Target, "sources", sources), mode)
 						@mailToAccountMode("move-delete", i18n.T(ctx, "mail.to_account.move_delete"), i18n.T(ctx, "mail.to_account.move_delete_detail", "target", data.Target, "sources", sources), mode)
 						@mailToAccountMode("copy", i18n.T(ctx, "mail.to_account.copy"), i18n.T(ctx, "mail.to_account.copy_detail", "target", data.Target, "sources", sources), mode)
-					</div>
+					}
 					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "mail.to_account.background") }</p>
 				</div>
 			}
 			@dialog.Footer() {
-				@dialog.Close() {
-					@button.Button(button.Props{Variant: button.VariantOutline, Class: "h-8 px-3 text-xs"}) {
-						{ i18n.T(ctx, "common.cancel") }
-					}
+				@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline, Class: "h-8 px-3 text-xs"}) {
+					{ i18n.T(ctx, "common.cancel") }
 				}
 				if data.Problem == "" {
 					@button.Button(button.Props{
@@ -80,7 +78,7 @@ templ MailToAccountDialog(data MailToAccountDialogData) {
 templ mailToAccountMode(value, label, detail, selected string) {
 	<label class="flex items-start gap-2.5 text-sm text-foreground">
 		<span class="mt-0.5 flex shrink-0">
-			@radio.Radio(radio.Props{
+			@radiogroup.Item(radiogroup.ItemProps{
 				Name:       "mail-to-account-mode",
 				Value:      value,
 				Checked:    value == selected,

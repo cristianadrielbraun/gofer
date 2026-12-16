@@ -61,8 +61,9 @@ const data = {
 const senderContext = vm.createContext({
   document: {
     getElementById(id) { return {'compose-form': form, 'compose-account-data': {content: {querySelector() { return data }}}, 'compose-from-display': display}[id] },
-    querySelector() { return open },
   },
+  // The compose dialog is a v2 dialog: its script says whether it is open.
+  window: {templ: {dialog: {isOpen(id) { return id === 'compose-dialog' && open }}}},
   _composeHasDraftContent() { return content }, _composePendingUploads() { return uploads }, updateComposeSendState() {},
   setComposeAccount(form, accountId, identityId) { accountsSet.push([accountId, identityId]) },
 })

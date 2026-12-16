@@ -2,6 +2,7 @@ package views
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/a-h/templ"
 
@@ -167,17 +168,48 @@ func mailFolderTargetField(ctx context.Context, id, name, label string, account 
 // Automatic, which leaves it to what the server says. Only the folders the
 // server lets be opened can be chosen, never the Inbox.
 func folderRoleField(ctx context.Context, data models.FolderRolesData, role models.FolderRole) folderField {
-	usable := make(map[string]bool, len(data.Folders))
-	for _, folder := range data.Folders {
+	return folderRoleFieldIn(ctx, data.Account, folderRoleSetView{Index: -1, Folders: data.Folders}, role)
+}
+
+// folderRoleSetView is one set of folders in the folder roles dialog: the
+// account's own, Index -1, or the shared mailbox at Index of
+// FolderRolesData.Shared, whose fields the save reads by that place.
+type folderRoleSetView struct {
+	Index   int
+	Mailbox string
+	Name    string
+	Folders []models.FolderOption
+}
+
+// folderRoleSets are the sets of folders the folder roles dialog gives roles
+// in: the account's own, then each shared mailbox's.
+func folderRoleSets(data models.FolderRolesData) []folderRoleSetView {
+	sets := []folderRoleSetView{{Index: -1, Folders: data.Folders}}
+	for i, shared := range data.Shared {
+		sets = append(sets, folderRoleSetView{Index: i, Mailbox: shared.Mailbox, Name: shared.Name, Folders: shared.Folders})
+	}
+	return sets
+}
+
+// folderRoleFieldIn is folderRoleField for one set of folders: only that
+// set's folders can be chosen, so a shared mailbox's role goes to one of its
+// own folders and the account's to one of the account's.
+func folderRoleFieldIn(ctx context.Context, account models.Account, set folderRoleSetView, role models.FolderRole) folderField {
+	usable := make(map[string]bool, len(set.Folders))
+	for _, folder := range set.Folders {
 		usable[folder.ID] = true
 	}
 	name := folderRoleName(ctx, role.Role)
+	id, field := "folder-role-"+role.Role, "role_"+role.Role
+	if set.Index >= 0 {
+		id, field = fmt.Sprintf("folder-role-%s-%d", role.Role, set.Index), fmt.Sprintf("shared_role_%s_%d", role.Role, set.Index)
+	}
 	f := folderField{
-		ID:       "folder-role-" + role.Role,
-		Name:     "role_" + role.Role,
+		ID:       id,
+		Name:     field,
 		Label:    name,
 		Title:    name,
-		Accounts: []models.Account{data.Account},
+		Accounts: []models.Account{account},
 		Usable:   func(folder models.Folder) bool { return usable[folder.ID] },
 		Extras:   []folderFieldExtra{{Value: "", Label: i18n.T(ctx, "settings.folder_roles.automatic"), Icon: icon.WandSparkles(icon.Props{Class: "size-4"})}},
 	}

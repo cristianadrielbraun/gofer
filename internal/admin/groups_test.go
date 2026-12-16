@@ -1,11 +1,14 @@
 package admin
 
 import (
+	"context"
 	"fmt"
-	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 )
 
 func TestGroupChangesSayWhyTheyWereRefused(t *testing.T) {
@@ -136,5 +139,87 @@ func TestBulkGroupChangesEveryoneItAppliesToAtOnce(t *testing.T) {
 		if err := test.err(); CodeOf(err) != test.want {
 			t.Errorf("%s: %v (%s), want %s", test.name, err, CodeOf(err), test.want)
 		}
+	}
+}
+
+// A long change to a group's members goes in batches recorded under one
+// correlation, can be stopped between them, and is tried as a whole first:
+// one that would take a way to sign in from people is refused before
+// anyone is changed.
+func TestBulkGroupLongTriesFirstThenGoesInBatches(t *testing.T) {
+	service, db, actor := newTestService(t, nil)
+	ctx := t.Context()
+	ids := make([]string, 450)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("crowd-%03d", i)
+		addPerson(t, db, ids[i], auth.UserStatusActive, true)
+	}
+	field, err := service.CreateGroup(ctx, actor, "Field team", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reports []int
+	result, err := service.BulkGroupLong(ctx, actor, BulkAddToGroup, field.ID, append(ids, "gone-person"), LongBulk{Progress: func(done, _ int) { reports = append(reports, done) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Changed() != len(ids) || result.Group != "Field team" || result.Stopped != nil || result.Outcomes[len(ids)].Reason != ReasonGone || reports[len(reports)-1] != len(ids)+1 {
+		t.Fatalf("BulkGroupLong = changed %d, group %q, stopped %v, last %+v, reports %v", result.Changed(), result.Group, result.Stopped, result.Outcomes[len(ids)], reports)
+	}
+	var batches, correlations int
+	if err := db.Read().QueryRow(`SELECT COUNT(*), COUNT(DISTINCT correlation_id) FROM audit_events WHERE action = 'group.members_added' AND correlation_id = ?`, result.Correlation).Scan(&batches, &correlations); err != nil || batches != 3 || correlations != 1 {
+		t.Fatalf("batches %d under %d correlations, %v", batches, correlations, err)
+	}
+
+	// Stopped after the first batch, the rest stay in.
+	stopCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	removed, err := service.BulkGroupLong(stopCtx, actor, BulkRemoveFromGroup, field.ID, ids, LongBulk{Progress: func(done, _ int) {
+		if done == MaxBulkPeople {
+			cancel()
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed.Changed() != MaxBulkPeople || removed.Outcomes[MaxBulkPeople].Reason != ReasonStopped || removed.Outcomes[len(ids)-1].Reason != ReasonStopped {
+		t.Fatalf("stopped removal = changed %d, %+v", removed.Changed(), removed.Outcomes[MaxBulkPeople])
+	}
+
+	// A group whose policy allows passkeys only would take their password.
+	passkeys, err := service.CreatePolicy(ctx, actor, "Passkeys only", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := policy.SignInMethods.Encode([]string{policy.SignInPasskey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if passkeys, err = service.SetPolicyValues(ctx, actor, passkeys.ID, passkeys.Version, []policy.ValueChange{{Key: policy.SignInMethods.Key, JSON: raw}}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{}, auth.PolicyImpactChoice{}); err != nil {
+		t.Fatal(err)
+	}
+	crew, err := service.CreateGroup(ctx, actor, "Passkey crew", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AssignPolicy(ctx, actor, passkeys.ID, []policy.Target{{Kind: policy.TargetGroup, ID: crew.ID}}, auth.TwoFactorChoice{}, auth.SignInMethodsChoice{Confirmed: true}, auth.PolicyImpactChoice{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.TryBulkGroup(ctx, actor, BulkAddToGroup, crew.ID, ids); CodeOf(err) != CodeSignInMethods {
+		t.Fatalf("trying a change that takes passwords = %v", err)
+	}
+	if _, err := service.BulkGroupLong(ctx, actor, BulkAddToGroup, crew.ID, ids, LongBulk{}); CodeOf(err) != CodeSignInMethods {
+		t.Fatalf("a long change that takes passwords = %v", err)
+	}
+	var members int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM directory_group_members WHERE group_id = ?`, crew.ID).Scan(&members); err != nil || members != 0 {
+		t.Fatalf("members after a refused change = %d, %v", members, err)
+	}
+	// Trying a change that would go through leaves it unmade too.
+	if _, err := service.TryBulkGroup(ctx, actor, BulkRemoveFromGroup, field.ID, ids); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM directory_group_members WHERE group_id = ?`, field.ID).Scan(&members); err != nil || members != len(ids)-MaxBulkPeople {
+		t.Fatalf("members after trying a removal = %d, %v", members, err)
 	}
 }

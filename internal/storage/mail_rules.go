@@ -725,6 +725,7 @@ func (db *DB) ListMailRuleFolderChoices(ctx context.Context, userID string) (map
 	rows, err := db.Read().QueryContext(ctx, `
 		SELECT f.account_id, f.id, f.name, COALESCE(f.remote_id, ''), f.role FROM folders f JOIN accounts a ON a.id = f.account_id
 		WHERE a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0 AND COALESCE(f.discovery_state, 'active') = 'active' AND f.selectable = 1
+		  AND `+sharedMailboxOnSQL("f")+`
 		ORDER BY lower(COALESCE(NULLIF(f.remote_id, ''), f.name)), f.id`, userID)
 	if err != nil {
 		return nil, err

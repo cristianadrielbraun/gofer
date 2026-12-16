@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -205,7 +206,10 @@ func (h *Handler) healthEvent(ctx context.Context, event mail.Event) {
 // collectDueHealth refreshes the rows that are missing, older than
 // healthInterval or marked stale, oldest first, and says how many it
 // refreshed. progress logs N/total after each batch, for the first fill.
-func (h *Handler) collectDueHealth(ctx context.Context, progress bool) (int, error) {
+//
+// A run longer than one batch, such as the first fill after an upgrade,
+// shows on the Jobs page while it runs.
+func (h *Handler) collectDueHealth(ctx context.Context, progress bool) (done int, err error) {
 	state := &h.health
 	now := state.clock()
 	people, err := h.db.ListAdminWebmailUsers(ctx)
@@ -238,7 +242,12 @@ func (h *Handler) collectDueHealth(ctx context.Context, progress bool) (int, err
 		}
 	}
 	sort.SliceStable(queue, func(i, j int) bool { return queue[i].since.Before(queue[j].since) })
-	done := 0
+	jobID := ""
+	if len(queue) > healthBatch {
+		jobID = h.jobs.start(models.AdminJobHealthCheck, "", "", "", nil, true)
+		h.jobs.progress(jobID, 0, len(queue))
+		defer func() { h.jobs.finishBackground(ctx, jobID, err) }()
+	}
 	for start := 0; start < len(queue); start += healthBatch {
 		if err := ctx.Err(); err != nil {
 			return done, err
@@ -265,6 +274,7 @@ func (h *Handler) collectDueHealth(ctx context.Context, progress bool) (int, err
 			return done, err
 		}
 		done = end
+		h.jobs.progress(jobID, done, len(queue))
 		if progress && len(queue) > healthBatch {
 			log.Printf("health: checked %d/%d people", done, len(queue))
 		}

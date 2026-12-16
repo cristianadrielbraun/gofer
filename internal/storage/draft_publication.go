@@ -87,7 +87,7 @@ func (db *DB) PublishDraft(ctx context.Context, draft DraftMessageInput, stage f
 			return 0, trackedErr
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET body_text_path=?,body_html_path=?,body_html_original_path='',raw_path=?,has_attachments=? WHERE id=?`, c.TextPath, c.HTMLPath, c.RawPath, len(c.Attachments) > 0, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET body_text_path=?,body_html_path=?,body_html_original_path='',raw_path=?,has_attachments=? WHERE id=?`, c.TextPath, c.HTMLPath, c.RawPath, showsAttachments(c.Attachments), id); err != nil {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE message_id=?`, id); err != nil {

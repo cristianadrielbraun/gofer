@@ -302,6 +302,16 @@ func hasRecentSecurityStepUp(session *Session, policy authenticationPolicy, now 
 	return !stepUpAt.After(now) && !stepUpAt.Before(now.Add(-securityStepUpMaximumAge))
 }
 
+// hasSecurityStepUpSince reports whether the session verified at since or
+// later, by a way the policy still accepts, with no age limit.
+func hasSecurityStepUpSince(session *Session, policy authenticationPolicy, since time.Time) bool {
+	if session == nil || session.StepUpAt == nil || !policy.allowsAssurance(session.AssuranceLevel) ||
+		!policy.allowsStepUpMethod(session.StepUpMethod) {
+		return false
+	}
+	return !session.StepUpAt.UTC().Before(since)
+}
+
 func (m *Manager) sessionHasRecentSecurityStepUp(ctx context.Context, session *Session, now time.Time) (bool, error) {
 	if session == nil {
 		return false, nil

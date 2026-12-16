@@ -153,7 +153,7 @@ func (h *Handler) mailTransferJobViews(ctx context.Context, owner string) ([]vie
 	for _, job := range jobs {
 		processed, total, copied, duplicates, failed, deleted := job.totals()
 		view := views.MailTransferJob{
-			ID: job.ID, Source: job.SourceEmail, Target: job.TargetEmail, Move: job.Move, ForGood: job.ForGood, State: job.State, Error: job.Error,
+			ID: job.ID, Source: job.SourceEmail, Target: job.TargetEmail, Move: job.Move, ForGood: job.ForGood, State: job.State, Error: job.Error, StoppedByAdmin: job.StoppedByAdmin,
 			Processed: processed, Total: total, Copied: copied, Duplicates: duplicates, Failed: failed, Deleted: deleted,
 			Started: i18n.Dates(ctx).ShortDateTime(job.CreatedAt.Local()),
 		}

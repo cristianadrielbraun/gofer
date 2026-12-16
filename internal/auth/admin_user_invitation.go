@@ -96,7 +96,7 @@ func (m *Manager) CreateAdministratorUserInvitation(ctx context.Context, options
 	if actorUserID == "" {
 		return nil, ErrAdministratorRequired
 	}
-	if actorSessionID == "" {
+	if !hasSessionOrToken(ctx, actorSessionID) {
 		return nil, ErrRecentStepUpRequired
 	}
 
@@ -142,7 +142,7 @@ func (m *Manager) CreateAdministratorUserInvitation(ctx context.Context, options
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, actorUserID, invitation.result.User.ID, actorSessionID,
+			eventID, now, actorUserID, invitation.result.User.ID, nullableIdentifier(actorSessionID),
 			AuthEventEnrollmentIssued, AuthEventReasonAdministratorAction, metadata,
 		); err != nil {
 			return fmt.Errorf("record invited user enrollment issuance: %w", err)
@@ -253,7 +253,7 @@ func (m *Manager) CreateAdministratorInvitation(ctx context.Context, options Cre
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, actorUserID, invitation.result.User.ID, actorSessionID,
+			eventID, now, actorUserID, invitation.result.User.ID, nullableIdentifier(actorSessionID),
 			AuthEventEnrollmentIssued, AuthEventReasonAdministratorAction, metadata,
 		); err != nil {
 			return fmt.Errorf("record administrator invitation issuance: %w", err)
@@ -569,7 +569,7 @@ func (m *Manager) RevokeAdministratorUserInvitation(
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, actorUserID, target.ID, actorSessionID,
+			eventID, now, actorUserID, target.ID, nullableIdentifier(actorSessionID),
 			AuthEventEnrollmentRevoked, AuthEventReasonAdministratorAction, string(metadata),
 		); err != nil {
 			return fmt.Errorf("record administrator invitation revocation: %w", err)
@@ -678,7 +678,7 @@ func (m *Manager) RotateAdministratorUserInvitation(
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, actorUserID, target.ID, actorSessionID,
+			eventID, now, actorUserID, target.ID, nullableIdentifier(actorSessionID),
 			AuthEventEnrollmentIssued, AuthEventReasonAdministratorAction, metadata,
 		); err != nil {
 			return fmt.Errorf("record rotated administrator invitation: %w", err)

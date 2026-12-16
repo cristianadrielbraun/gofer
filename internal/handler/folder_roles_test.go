@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFolderRoleRoutes(t *testing.T) {
@@ -95,5 +96,72 @@ func TestFolderRoleRoutes(t *testing.T) {
 	}
 	if rec = identityRequest(t, h, h.handleCreateFolderRoleFolder, http.MethodPost, "/?role=trash", account, nil, true); rec.Code != http.StatusNotFound {
 		t.Fatalf("gmail create = %d, want 404", rec.Code)
+	}
+}
+
+// Each shared mailbox the user has on gets its own roles in the dialog, among
+// its own folders, saved with the account's; the dialog opens at the mailbox
+// asked for. A mailbox turned off isn't shown, and keeps what was chosen.
+func TestFolderRolesForSharedMailboxes(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	ctx := t.Context()
+	if _, err := db.Write().ExecContext(ctx, `
+		INSERT INTO folders (id, account_id, remote_id, name, role, selectable, shared_mailbox, shared_role) VALUES
+		('f-inbox', 'victim-account', 'INBOX', 'Inbox', 'inbox', 1, '', ''),
+		('f-bin', 'victim-account', 'Corbeille', 'Corbeille', 'custom', 1, '', ''),
+		('s-inbox', 'victim-account', 'Shared/support/INBOX', 'Inbox', 'custom', 1, 'support@example.com', 'inbox'),
+		('s-papierkorb', 'victim-account', 'Shared/support/Papierkorb', 'Papierkorb', 'custom', 1, 'support@example.com', 'custom'),
+		('p-bin', 'victim-account', 'Shared/sales/Bin', 'Bin', 'custom', 1, 'sales@example.com', 'custom')`); err != nil {
+		t.Fatalf("insert folders: %v", err)
+	}
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "victim-account", []string{"support@example.com", "sales@example.com"}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	account := map[string]string{"id": "victim-account"}
+
+	rec := identityRequest(t, h, h.handleManageFolderRoles, http.MethodGet, "/api/accounts/victim-account/folder-roles/manage?mailbox=support@example.com", account, nil, true)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `data-folder-roles-mailbox="support@example.com"`) || !strings.Contains(body, `data-folder-roles-mailbox="sales@example.com"`) ||
+		!strings.Contains(body, `data-folder-roles-focus="support@example.com"`) || !strings.Contains(body, `name="shared_role_trash_0"`) {
+		t.Fatalf("manage = %d %q", rec.Code, body)
+	}
+	// Only the account's own roles offer to create their folder.
+	if got := strings.Count(body, "data-folder-role-create="); got != 5 {
+		t.Fatalf("create buttons = %d, want the account's own 5", got)
+	}
+
+	// A shared folder can't be the account's own Trash.
+	rec = identityRequest(t, h, h.handleSaveFolderRoles, http.MethodPost, "/", account, url.Values{"role_trash": {"s-papierkorb"}}, true)
+	if !strings.Contains(rec.Body.String(), "data-folder-roles-error") {
+		t.Fatalf("shared folder as the account's = %d %q", rec.Code, rec.Body.String())
+	}
+	rec = identityRequest(t, h, h.handleSaveFolderRoles, http.MethodPost, "/", account, url.Values{
+		"role_trash":     {"f-bin"},
+		"shared_mailbox": {"support@example.com", "sales@example.com"}, "shared_role_trash_0": {"s-papierkorb"}, "shared_role_trash_1": {"p-bin"},
+	}, true)
+	if body = rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, "data-folder-roles-saved") || strings.Count(body, "Chosen by you") != 3 {
+		t.Fatalf("save = %d %q", rec.Code, body)
+	}
+	want := map[string]string{"Corbeille": "trash", "Shared/support/Papierkorb": "trash", "Shared/sales/Bin": "trash"}
+	if got, _ := db.FolderRoleChoices(ctx, "victim-account"); !maps.Equal(got, want) {
+		t.Fatalf("choices = %v", got)
+	}
+
+	// Sales turned off leaves the dialog and keeps its choice when the rest
+	// is saved.
+	if err := db.SetSharedMailboxEnabled(ctx, "victim-account", "sales@example.com", false); err != nil {
+		t.Fatal(err)
+	}
+	rec = identityRequest(t, h, h.handleManageFolderRoles, http.MethodGet, "/", account, nil, true)
+	if strings.Contains(rec.Body.String(), `data-folder-roles-mailbox="sales@example.com"`) {
+		t.Fatalf("turned-off mailbox shown: %q", rec.Body.String())
+	}
+	rec = identityRequest(t, h, h.handleSaveFolderRoles, http.MethodPost, "/", account, url.Values{"role_trash": {"f-bin"}, "shared_mailbox": {"support@example.com"}}, true)
+	if !strings.Contains(rec.Body.String(), "data-folder-roles-saved") {
+		t.Fatalf("save without sales = %d %q", rec.Code, rec.Body.String())
+	}
+	want = map[string]string{"Corbeille": "trash", "Shared/sales/Bin": "trash"}
+	if got, _ := db.FolderRoleChoices(ctx, "victim-account"); !maps.Equal(got, want) {
+		t.Fatalf("choices after saving without sales = %v", got)
 	}
 }

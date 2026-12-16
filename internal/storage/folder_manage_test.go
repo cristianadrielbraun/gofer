@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -195,7 +196,7 @@ func TestMoveFolderIntoTrash(t *testing.T) {
 	if err := db.UpsertFolders(ctx, []UpsertFolderInput{{ID: "acc_trash", AccountID: "acc", RemoteID: "Trash", Name: "Trash", Role: "trash", Selectable: true}}); err != nil {
 		t.Fatalf("seed Trash: %v", err)
 	}
-	trash, err := db.TrashFolder(ctx, "default", "acc")
+	trash, err := db.TrashFolder(ctx, "default", "acc", "")
 	if err != nil || trash.ID != "acc_trash" {
 		t.Fatalf("TrashFolder() = %+v, %v", trash, err)
 	}
@@ -225,5 +226,51 @@ func TestMoveFolderIntoTrash(t *testing.T) {
 	}
 	if folder, _ := db.ManagedFolderForUser(ctx, "default", "acc_trips"); folder.InTrash || folder.ParentID != "" {
 		t.Fatalf("folder moved out = %+v", folder)
+	}
+}
+
+// A folder of a shared mailbox goes into that mailbox's own Trash, never the
+// account's, and knows when it is in there. Without a Trash in the mailbox
+// there is none to go to. The mailbox's own folders say they have a role,
+// though they are custom folders of the account.
+func TestSharedMailboxFolderUsesItsMailboxTrash(t *testing.T) {
+	ctx := context.Background()
+	db := seedManagedFolders(t)
+	if err := db.UpsertFolders(ctx, []UpsertFolderInput{
+		{ID: "acc_trash", AccountID: "acc", RemoteID: "Trash", Name: "Trash", Role: "trash", Selectable: true},
+		{ID: "acc_team", AccountID: "acc", RemoteID: "Shared/team", Name: "team", Role: "custom", SharedMailbox: "team@example.com", SharedRole: "root"},
+		{ID: "acc_team_sent", AccountID: "acc", ParentID: "acc_team", RemoteID: "Shared/team/Sent", Name: "Sent", Role: "custom", Selectable: true, SharedMailbox: "team@example.com", SharedRole: "sent"},
+		{ID: "acc_team_bin", AccountID: "acc", ParentID: "acc_team", RemoteID: "Shared/team/Deleted Items", Name: "Deleted Items", Role: "custom", Selectable: true, SharedMailbox: "team@example.com", SharedRole: "trash"},
+		{ID: "acc_team_plans", AccountID: "acc", ParentID: "acc_team", RemoteID: "Shared/team/Plans", Name: "Plans", Role: "custom", Selectable: true, SharedMailbox: "team@example.com", SharedRole: "custom"},
+	}); err != nil {
+		t.Fatalf("seed shared mailbox: %v", err)
+	}
+	plans, err := db.ManagedFolderForUser(ctx, "default", "acc_team_plans")
+	if err != nil || plans.SharedMailbox != "team@example.com" || plans.HasRole() || plans.InTrash {
+		t.Fatalf("shared folder = %+v, %v", plans, err)
+	}
+	if sent, err := db.ManagedFolderForUser(ctx, "default", "acc_team_sent"); err != nil || !sent.HasRole() {
+		t.Fatalf("shared Sent = %+v, %v; want it to have a role", sent, err)
+	}
+	trash, err := db.TrashFolder(ctx, "default", "acc", "acc_team_plans")
+	if err != nil || trash.ID != "acc_team_bin" {
+		t.Fatalf("Trash for a shared folder = %+v, %v; want the shared mailbox's", trash, err)
+	}
+	if own, err := db.TrashFolder(ctx, "default", "acc", "acc_trips"); err != nil || own.ID != "acc_trash" {
+		t.Fatalf("Trash for an own folder = %+v, %v; want the account's", own, err)
+	}
+	if err := db.MoveFolder(ctx, "acc", "acc_team_plans", "acc_team_bin", "Shared/team/Plans", "Shared/team/Deleted Items/Plans", "Plans", '/'); err != nil {
+		t.Fatalf("MoveFolder() error = %v", err)
+	}
+	if moved, err := db.ManagedFolderForUser(ctx, "default", "acc_team_plans"); err != nil || !moved.InTrash {
+		t.Fatalf("shared folder in its Trash = %+v, %v; want it in Trash", moved, err)
+	}
+
+	if _, err := db.Write().ExecContext(ctx, `DELETE FROM folders WHERE id = 'acc_team_bin'`); err != nil {
+		t.Fatal(err)
+	}
+	var missing *SharedFolderMissingError
+	if _, err := db.TrashFolder(ctx, "default", "acc", "acc_team_sent"); !errors.As(err, &missing) {
+		t.Fatalf("Trash for a shared mailbox without one: err = %v, want *SharedFolderMissingError", err)
 	}
 }

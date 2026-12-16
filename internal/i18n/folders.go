@@ -10,7 +10,7 @@ import (
 var folderRoleNames = map[string]string{
 	"inbox": "Inbox", "sent": "Sent", "drafts": "Drafts", "trash": "Trash",
 	"junk": "Spam", "spam": "Spam", "archive": "Archive", "starred": "Starred",
-	"scheduled": "Scheduled",
+	"scheduled": "Scheduled", "all": "All",
 }
 
 // FolderName shows a folder's name in the context's language. A special
@@ -35,6 +35,17 @@ func DefaultFolderName(ctx context.Context, role, name string) (string, bool) {
 		role = "spam"
 	}
 	return T(ctx, "folder."+role), true
+}
+
+// SharedFolderName shows a folder of a shared mailbox: by its role there
+// when it has one, such as "Sent" for the server's "Sent Items", or else by
+// its own name.
+func SharedFolderName(ctx context.Context, role, name string) string {
+	role = strings.ToLower(strings.TrimSpace(role))
+	if english, ok := folderRoleNames[role]; ok {
+		return FolderName(ctx, role, english)
+	}
+	return name
 }
 
 // LocalFoldersName is the English name Gofer gives each user's Local folders

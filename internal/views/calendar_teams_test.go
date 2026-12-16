@@ -19,13 +19,17 @@ func TestCalendarTeamsSwitchStates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var attrs map[string]string
+			var attrs, control map[string]string
 			var walk func(*htmlnode.Node)
 			walk = func(n *htmlnode.Node) {
-				if n.Data == "input" && calendarTestAttr(n, "role") == "switch" {
+				if root := calendarTestSwitchRoot(n); root != nil {
 					attrs = map[string]string{}
 					for _, a := range n.Attr {
 						attrs[a.Key] = a.Val
+					}
+					control = map[string]string{}
+					for _, a := range root.Attr {
+						control[a.Key] = a.Val
 					}
 				}
 				for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -33,8 +37,8 @@ func TestCalendarTeamsSwitchStates(t *testing.T) {
 				}
 			}
 			walk(doc)
-			if attrs["role"] != "switch" || attrs["type"] != "checkbox" || attrs["id"] != "calendar-create-teams" {
-				t.Fatal("not an accessible templUI switch")
+			if control["role"] != "switch" || attrs["type"] != "checkbox" || attrs["id"] != "calendar-create-teams" {
+				t.Fatal("not an accessible switch")
 			}
 			_, disabled := attrs["disabled"]
 			_, checked := attrs["checked"]
@@ -48,7 +52,7 @@ func TestCalendarTeamsSwitchStates(t *testing.T) {
 			if available && (attrs["name"] != "teams_meeting" || attrs["value"] != "true") {
 				t.Fatal("missing opt-in field")
 			}
-			if strings.Contains(out.String(), "calendar-teams-help") || attrs["aria-describedby"] != "" {
+			if strings.Contains(out.String(), "calendar-teams-help") || attrs["aria-describedby"] != "" || control["aria-describedby"] != "" {
 				t.Fatal("Teams switch must not show conditional explanatory text or reference removed help")
 			}
 		})
@@ -67,7 +71,7 @@ func TestCalendarExistingGoogleMeetCanBeTurnedOff(t *testing.T) {
 	var toggle, field *htmlnode.Node
 	var walk func(*htmlnode.Node)
 	walk = func(n *htmlnode.Node) {
-		if n.Data == "input" && calendarTestAttr(n, "role") == "switch" {
+		if calendarTestSwitchRoot(n) != nil {
 			toggle = n
 		}
 		if n.Data == "input" && calendarTestAttr(n, "name") == "google_meet_meeting" {
@@ -140,6 +144,22 @@ func TestCalendarGoogleMeetReadyLinkPreviewControls(t *testing.T) {
 			t.Fatal("existing Meet must display its link without allocating a preview")
 		}
 	}
+}
+
+// calendarTestSwitchRoot returns the drawn switch beside n when n is a
+// switch's hidden input, the one that holds its name and state, else nil.
+func calendarTestSwitchRoot(n *htmlnode.Node) *htmlnode.Node {
+	if n.Type != htmlnode.ElementNode || n.Data != "input" {
+		return nil
+	}
+	prev := n.PrevSibling
+	for prev != nil && prev.Type != htmlnode.ElementNode {
+		prev = prev.PrevSibling
+	}
+	if prev == nil || calendarTestAttr(prev, "role") != "switch" {
+		return nil
+	}
+	return prev
 }
 
 func calendarTestAttr(n *htmlnode.Node, name string) string {

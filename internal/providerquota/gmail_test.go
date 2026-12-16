@@ -39,17 +39,27 @@ func TestGmailCostsMatchGmailQuotaUnits(t *testing.T) {
 		{http.MethodGet, "/gmail/v1/users/me/labels", 1},
 		{http.MethodPost, "/gmail/v1/users/me/labels", 5},
 		{http.MethodGet, "/gmail/v1/users/me/messages", 5},
-		{http.MethodGet, "/gmail/v1/users/me/messages/abc", 5},
+		{http.MethodGet, "/gmail/v1/users/me/messages/abc", 60},
+		{http.MethodGet, "/gmail/v1/users/me/messages/abc?format=metadata", 20},
+		{http.MethodGet, "/gmail/v1/users/me/messages/abc?fields=id%2CsizeEstimate&format=minimal", 20},
+		{http.MethodGet, "/gmail/v1/users/me/messages/abc?fields=id&format=full", 60},
+		{http.MethodGet, "/gmail/v1/users/me/messages/abc?format=raw", 60},
 		{http.MethodPost, "/gmail/v1/users/me/messages/abc/modify", 5},
-		{http.MethodGet, "/gmail/v1/users/me/messages/abc/attachments/def", 5},
+		{http.MethodGet, "/gmail/v1/users/me/messages/abc/attachments/def", 20},
 		{http.MethodDelete, "/gmail/v1/users/me/messages/abc", 10},
 		{http.MethodPost, "/gmail/v1/users/me/messages/send", 100},
 		{http.MethodPost, "/gmail/v1/users/me/messages/batchModify", 50},
 		{http.MethodPost, "/gmail/v1/users/me/drafts", 10},
+		{http.MethodGet, "/gmail/v1/users/me/drafts", 5},
+		{http.MethodGet, "/gmail/v1/users/me/drafts/abc?format=raw", 60},
 		{http.MethodPut, "/gmail/v1/users/me/drafts/abc", 15},
 		{http.MethodPost, "/gmail/v1/users/me/drafts/send", 100},
 	} {
-		if got := gmailCost(c.method, c.path); got != c.cost {
+		u, err := url.Parse(c.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := gmailCost(c.method, u); got != c.cost {
 			t.Errorf("%s %s costs %v, want %v", c.method, c.path, got, c.cost)
 		}
 	}

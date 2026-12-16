@@ -9,11 +9,13 @@ let refreshes = 0
 const node = () => ({disabled: false, hidden: true, textContent: '', focus() { this.focused = true }})
 const submit = node(), cancel = node(), spinner = node(), label = node(), error = node(), edit = node(), trigger = node(), check = node()
 const dialog = {querySelectorAll() { return [edit] }}
+// The confirmation's v2 popup.
 const popover = {querySelector() { return trigger }}
+const popoverClosest = selector => selector === '[data-slot="popover-content"]' ? popover : null
 const form = {
   dataset: {calendarEventId: 'event-id'}, isConnected: true,
   matches(selector) { return selector === '[data-calendar-delete-form]' },
-  closest(selector) { return selector === '[data-tui-dialog]' ? dialog : popover },
+  closest(selector) { return selector === '[data-slot="dialog-content"]' ? dialog : popoverClosest(selector) },
   setAttribute(name, value) { this[name] = value },
   querySelectorAll() { return [trigger] },
   querySelector(selector) { return {
@@ -24,11 +26,18 @@ const form = {
   }[selector] },
 }
 const context = vm.createContext({
-  document: {body: {addEventListener(type, handler) { (handlers[type] ||= []).push(handler) }}, addEventListener(type, handler) { (clicks[type] ||= []).push(handler) }},
-  window: {tui: {dialog: {close(root) { closed.push(['dialog', root]) }}, popover: {closeElement(root) { closed.push(['popover', root]) }}}},
+  document: {
+    body: {addEventListener(type, handler) { (handlers[type] ||= []).push(handler) }}, addEventListener(type, handler) { (clicks[type] ||= []).push(handler) },
+    querySelector(selector) { return selector === '[data-calendar-delete-trigger]' ? trigger : selector === '#calendar-event-delete-confirmation [data-calendar-delete-form]' ? form : null },
+  },
+  window: {templ: {dialog: {close(root) { closed.push(['dialog', root]) }}, popover: {close(popup) { closed.push(['popover', popup]) }}}},
   showGoferToast(toast) { toasts.push(toast) }, scheduleCalendarCacheRefresh() { refreshes++ },
 })
 loadI18n(context)
+for (const name of ['popoverPositioner', 'popoverShown', 'closePopoverAround']) {
+  const start = source.indexOf('function ' + name + '('), end = source.indexOf('\n}', start)
+  vm.runInContext(source.slice(start, end + 2), context)
+}
 vm.runInContext(source.slice(source.indexOf('function updateCalendarDeleteForm('), source.indexOf('var _calendarSyncRequest = null')), context)
 
 function fire(type, detail) {
@@ -68,7 +77,7 @@ function finish(detail, data, successful = true) {
 reset()
 const success = begin()
 finish(success, {deleted: true, event_id: 'event-id'})
-assert.deepEqual(closed, [['popover', form], ['dialog', dialog]])
+assert.deepEqual(closed, [['popover', popover], ['dialog', dialog]])
 assert.equal(toasts[0].title, 'Event deleted')
 assert.equal(refreshes, 1, 'Refresh the grid and Upcoming via the existing HTMX cache refresh')
 assert.equal(submit.disabled, true, 'A successful request cannot be resubmitted during the close animation')
@@ -103,7 +112,7 @@ assert.equal(closed.length, 0, 'A delayed deletion must not close a newer dialog
 assert.equal(refreshes, 1)
 
 reset()
-const cancelButton = {closest() { return popover }}
+const cancelButton = {closest: popoverClosest}
 for (const handler of clicks.click) handler({target: {closest(selector) { return selector === '[data-calendar-delete-cancel]' ? cancelButton : null }}, preventDefault() {}})
 assert.deepEqual(closed, [['popover', popover]], 'Cancel dismisses only the confirmation without any request')
 assert.equal(trigger.focused, true)

@@ -1,5 +1,3 @@
-// templui component input - version: v1.10.0 installed by templui v1.10.0
-// 📚 Documentation: https://templui.io/docs/components/input
 package input
 
 import (
@@ -8,57 +6,52 @@ import (
 	"github.com/cristianadrielbraun/gofer/utils"
 )
 
-type Type string
-
-const (
-	TypeText     Type = "text"
-	TypePassword Type = "password"
-	TypeEmail    Type = "email"
-	TypeNumber   Type = "number"
-	TypeTel      Type = "tel"
-	TypeURL      Type = "url"
-	TypeSearch   Type = "search"
-	TypeDate     Type = "date"
-	TypeDateTime Type = "datetime-local"
-	TypeTime     Type = "time"
-	TypeFile     Type = "file"
-	TypeColor    Type = "color"
-	TypeWeek     Type = "week"
-	TypeMonth    Type = "month"
-)
-
 type Props struct {
-	ID               string
-	Class            string
-	Attributes       templ.Attributes
-	Name             string
-	Type             Type
-	Form             string
-	Placeholder      string
-	Value            string
-	Disabled         bool
-	Readonly         bool
-	Required         bool
-	FileAccept       string
-	HasError         bool
-	NoTogglePassword bool
+	ID          string
+	Class       string
+	Attributes  templ.Attributes
+	Name        string
+	Type        string
+	Form        string
+	Placeholder string
+	Value       string
+	Disabled    bool
+	ReadOnly    bool
+	Required    bool
+	Accept      string
+	// Gofer: HasError marks the field invalid (aria-invalid) and draws its
+	// border in the destructive color.
+	HasError bool
 }
 
+// Input renders v2's input.
+//
+// Gofer: the field sits in a relative, full-width wrapper as templUI's did,
+// so layouts built around it stay the same, and a password field gets a
+// button that shows or hides what was typed (input.js). The classes are
+// templUI's, which Gofer's styles were built on; base-vega's have less
+// padding and no tinted background in light mode. A read-only field looks
+// disabled, so it doesn't invite typing, but can still be selected.
 templ Input(props ...Props) {
 	{{ var p Props }}
 	if len(props) > 0 {
 		{{ p = props[0] }}
 	}
-	if p.Type == "" {
-		{{ p.Type = TypeText }}
-	}
 	if p.ID == "" {
 		{{ p.ID = utils.RandomID() }}
 	}
+	{{ togglePassword := p.Type == TypePassword }}
 	<div class="relative w-full">
 		<input
 			id={ p.ID }
-			type={ string(p.Type) }
+			if _, hasSlot := p.Attributes["data-slot"]; !hasSlot {
+				data-slot="input"
+			}
+			if p.Type != "" {
+				type={ p.Type }
+			} else {
+				type="text"
+			}
 			if p.Name != "" {
 				name={ p.Name }
 			}
@@ -68,66 +61,50 @@ templ Input(props ...Props) {
 			if p.Value != "" {
 				value={ p.Value }
 			}
-			if p.Type == TypeFile && p.FileAccept != "" {
-				accept={ p.FileAccept }
+			if p.Type == "file" && p.Accept != "" {
+				accept={ p.Accept }
 			}
 			if p.Form != "" {
 				form={ p.Form }
 			}
 			disabled?={ p.Disabled }
-			readonly?={ p.Readonly }
+			data-disabled?={ p.Disabled }
+			readonly?={ p.ReadOnly }
 			required?={ p.Required }
 			if p.HasError {
 				aria-invalid="true"
 			}
 			class={
-				utils.TwMerge(
-					// Base styles
+				utils.CN(
 					"flex h-9 w-full min-w-0 rounded-md border border-input bg-input/30 px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none md:text-sm",
-					// Selection styles
 					"selection:bg-primary selection:text-primary-foreground",
-					// Placeholder
 					"placeholder:text-muted-foreground",
-					// File input styles
 					"file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground",
-					// Focus styles
 					"focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]",
-					// Disabled styles
 					"disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
-					// Read-only styles: look like disabled, so a field that can't
-					// be changed doesn't invite typing; it can still be selected.
 					"[&[readonly]]:cursor-not-allowed [&[readonly]]:opacity-50 [&[readonly]]:focus-visible:border-input [&[readonly]]:focus-visible:ring-0",
-					// Error/Invalid styles
 					"aria-invalid:ring-destructive/20 aria-invalid:border-destructive dark:aria-invalid:ring-destructive/40",
-					utils.If(p.HasError, "border-destructive ring-destructive/20 dark:ring-destructive/40"),
-					utils.If(p.Type == TypePassword && !p.NoTogglePassword, "pr-8"),
+					utils.IfElse(p.HasError, "border-destructive ring-destructive/20 dark:ring-destructive/40", ""),
+					utils.IfElse(togglePassword, "pr-8", ""),
 					p.Class,
 				),
 			}
 			{ p.Attributes... }
 		/>
-		if p.Type == TypePassword && !p.NoTogglePassword {
+		if togglePassword {
 			@button.Button(button.Props{
 				Size:       button.SizeIcon,
 				Variant:    button.VariantGhost,
 				Class:      "absolute right-0 top-1/2 -translate-y-1/2 opacity-50 cursor-pointer",
-				Attributes: templ.Attributes{"data-tui-input-toggle-password": p.ID},
+				Attributes: templ.Attributes{"data-input-toggle-password": p.ID},
 			}) {
-				<span class="icon-open block">
+				<span class="block" data-input-password-shown="false">
 					@icon.Eye(icon.Props{Class: "size-[18px]"})
 				</span>
-				<span class="icon-closed hidden">
+				<span class="hidden" data-input-password-shown="true">
 					@icon.EyeOff(icon.Props{Class: "size-[18px]"})
 				</span>
 			}
 		}
 	</div>
-}
-
-var scriptOnce = templ.NewOnceHandle()
-
-templ Script() {
-	@scriptOnce.Once() {
-		@utils.ComponentScript("input")
-	}
 }

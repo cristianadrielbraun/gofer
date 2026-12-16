@@ -716,6 +716,7 @@ var GoferSettings;
     columns: [
       { id: "accountMarker", fixed: 24 },
       { id: "starred", fixed: 24 },
+      { id: "flagColor", fixed: 24 },
       { id: "attachment", fixed: 24 },
       { id: "thread", fixed: 28 },
       { id: "from", min: 90 },
@@ -723,8 +724,11 @@ var GoferSettings;
       { id: "subject", min: 140 },
       { id: "date", min: 64 },
     ],
+    legacyColumnIds: ["accountMarker", "starred", "attachment", "thread", "from", "to", "subject", "date"],
+    // The flag color column is off until someone turns it on: most accounts
+    // never have a flag color, and the list keeps looking as it did.
     defaultIds: ["accountMarker", "starred", "attachment", "thread", "from", "to", "subject", "date"],
-    defaultWidths: "0.8,0.8,0.8,1,3,3,5,2",
+    defaultWidths: "0.8,0.8,0.8,0.8,1,3,3,5,2",
     fallbackId: "subject",
     scrollId: "mail-list-scroll",
     // Mail's widths also reach rows drawn outside the list (the move preview).
@@ -1002,6 +1006,10 @@ var GoferSettings;
       applyThemeStyle(value);
       if (typeof applyEmailBodyTheme === "function") applyEmailBodyTheme();
     }
+    if (key === "scrollbars") {
+      if (value === "scrolling" || value === "hide") document.documentElement.setAttribute("data-scrollbars", value);
+      else document.documentElement.removeAttribute("data-scrollbars");
+    }
     // Another Custom theme, or a changed one, has its own mode and look.
     if ((key === "custom_themes" || key === "custom_theme_active") && _cache.theme_style === "custom") {
       applyThemeStyle("custom");
@@ -1218,6 +1226,22 @@ var GoferSettings;
       }, 300);
     },
   };
+
+  // Show while scrolling marks an area while it scrolls, and for a second
+  // after, so the CSS draws its scrollbar; otherwise the bar is clear. The
+  // attribute changes only when scrolling starts and stops.
+  var scrollbarTimers = new WeakMap();
+  document.addEventListener("scroll", function (event) {
+    if (document.documentElement.getAttribute("data-scrollbars") !== "scrolling") return;
+    var area = event.target === document ? document.scrollingElement : event.target;
+    if (!area || area.nodeType !== 1) return;
+    if (!area.hasAttribute("data-scrollbar-active")) area.setAttribute("data-scrollbar-active", "");
+    clearTimeout(scrollbarTimers.get(area));
+    scrollbarTimers.set(area, setTimeout(function () {
+      scrollbarTimers.delete(area);
+      area.removeAttribute("data-scrollbar-active");
+    }, 1000));
+  }, { capture: true, passive: true });
 
   GoferSettings.init();
 })();

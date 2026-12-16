@@ -278,7 +278,7 @@ func TestJMAPCalendarLiveRoundTrip(t *testing.T) {
 	}
 	ctx := context.Background()
 	cfg := &models.AccountConfig{Provider: "jmap", JMAPSessionURL: sessionURL, Username: user, JMAPAllowPlaintext: true, JMAPAllowPrivate: true}
-	calendars, err := JMAPCalendars(ctx, cfg, password)
+	calendars, _, err := JMAPCalendars(ctx, cfg, password)
 	if err != nil || len(calendars) == 0 {
 		t.Fatalf("calendars = %+v, %v", calendars, err)
 	}

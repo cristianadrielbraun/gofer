@@ -295,6 +295,77 @@ func TestUserCalendarCreateNativeProviderReservationPublicationAndRecovery(t *te
 	}
 }
 
+// Radicale names a calendar after the login, so an email login gives a
+// collection path with %40 in it. The new event must keep that escaping, or
+// the managed request check sees it outside the calendar and refuses it.
+func TestUserCalendarCreateCalDAVKeepsEscapedCollectionPath(t *testing.T) {
+	draft := calendarProviderDraft(t, false)
+	collection := "/alex%40example.com/cal/"
+	var mu sync.Mutex
+	var puts []string
+	var stored []byte
+	native := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI != collection+draft.RequestID+".ics" {
+			t.Error("wrong create resource", r.Method, r.RequestURI)
+			w.WriteHeader(400)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("ETag", `"created-v1"`)
+		// Creation reads the event back, so serve what the PUT stored.
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(stored)
+			return
+		}
+		if r.Method == http.MethodPut {
+			puts = append(puts, r.RequestURI)
+			stored, _ = io.ReadAll(r.Body)
+		}
+		w.WriteHeader(201)
+	})
+	f := newUserContactPushFixture(t, "carddav", native)
+	server := httptest.NewTLSServer(native)
+	t.Cleanup(server.Close)
+	previous := davHTTPTransport
+	davHTTPTransport = server.Client().Transport
+	t.Cleanup(func() { davHTTPTransport = previous })
+	base := server.URL + "/"
+	remote := server.URL + collection
+	if err := f.h.userAccounts.WithUser(t.Context(), "alice", func(local *config.AccountStore, db *storage.DB) error {
+		if err := local.SaveCalDAVConfig(t.Context(), "alice", f.accounts["alice"].ID, base, "alice", "alice-calendar-secret", false); err != nil {
+			return err
+		}
+		return db.ReplaceCalendarSources(t.Context(), "alice", f.accounts["alice"].ID, "caldav", []storage.CalendarSource{{ID: "same-source", RemoteID: remote, AccessRole: "owner", IsSelected: true}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	source, err := f.h.userAccounts.SnapshotCalendarSource(t.Context(), "alice", "same-source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &userCalendarRequest{h: f.h, source: source}
+	ctx, err := p.actionContext(t.Context(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.beginCreate(ctx, draft.RequestID, calendarDraftHash(draft)); err != nil {
+		t.Fatal(err)
+	}
+	created, err := f.h.createCalendarProviderEvent(ctx, p.source.Source(), draft)
+	if err != nil {
+		t.Fatal("create on an escaped collection path", err)
+	}
+	if want := remote + draft.RequestID + ".ics"; created.RemoteID != want {
+		t.Fatal("created resource lost its escaping", created.RemoteID, want)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(puts) != 1 {
+		t.Fatal("PUT requests", puts)
+	}
+}
+
 func TestUserCalendarMeetingOwnedOrganizerAndSchedulingAgent(t *testing.T) {
 	for _, mode := range []string{"server", "client", "smtp-missing", "principal-mismatch", "previous-none", "server-capability-lost"} {
 		t.Run(mode, func(t *testing.T) {

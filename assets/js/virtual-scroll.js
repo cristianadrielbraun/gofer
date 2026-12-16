@@ -372,7 +372,7 @@ class VirtualMailList {
 
   setCachedRow(pos, id, html, viewMode) {
     var existing = this.cache.get(pos)
-    if (existing && existing.id && existing.id !== id) this.indexById.delete(existing.id)
+    if (existing && existing.id !== id && this.indexById.get(existing.id) === pos) this.indexById.delete(existing.id)
     var item = existing && existing.id === id ? existing : { id: id, html: "" }
     item.id = id
     item.html = html
@@ -616,6 +616,16 @@ class VirtualMailList {
     }
   }
 
+  // Capture focus just before replacing the rows. A request may have been
+  // in flight while the user moved to a different message or the search box.
+  focusedMailRowId() {
+    var link = document.activeElement
+    if (link && link.matches(".mail-list-item > a[data-mail-selected]") && this.itemsContainer.contains(link)) {
+      return link.parentElement.dataset.emailId
+    }
+    return null
+  }
+
   // While scrolling, only rows coming into view change: they get their selection
   // marks and htmx here, and the toolbar and select-all controls are left alone
   // unless loaded rows were dropped. Syncing those measures the toolbar, which
@@ -685,6 +695,7 @@ class VirtualMailList {
     var height = this.totalHeight() + "px"
     if (this.itemsContainer.style.height !== height) this.itemsContainer.style.height = height
 
+    var focusedId = (options && options.focusedId) || this.focusedMailRowId()
     this._renderDepth = (this._renderDepth || 0) + 1
     var stamped
     try {
@@ -712,6 +723,10 @@ class VirtualMailList {
       if (typeof htmx !== "undefined") htmx.process(this.itemsContainer)
     }
 
+    if (focusedId) {
+      var link = this.itemsContainer.querySelector('.mail-list-item[data-email-id="' + this.cssEscape(focusedId) + '"]:not([hidden] *) > a[data-mail-selected]')
+      if (link && document.activeElement !== link) link.focus({ preventScroll: true })
+    }
     if (this.container.scrollTop !== scrollTop) {
       this.container.scrollTop = scrollTop
     }
@@ -2047,10 +2062,14 @@ class VirtualMailList {
     var scrollAnchor = options.preserveScroll ? this.captureScrollAnchor() : null
     var expandedSnapshot = options.preserveExpandedThreads ? this.captureExpandedThreads() : null
     var selected = options.preserveSelection ? this.selectedEmailId : null
+    var folderID = this.folderID
     this.setPaginationLoading(true)
     try {
       var html = await this.fetchHTML(this.itemsURLForView(targetViewMode, start, this.pageSize, { selected: selected, knownTotal: options.knownTotal !== false }))
       if (options.pendingStartedAt !== undefined) await this.waitForViewSwitchPending(options.pendingStartedAt)
+      if (this.folderID !== folderID) return
+      var focusedId = this.focusedMailRowId()
+      if (options.preserveSelection) selected = this.selectedEmailId
       this.ingestHTML(html)
       if (expandedSnapshot) this.restoreExpandedThreads(expandedSnapshot)
       if (options.preserveScroll) this.restoreScrollAnchor(scrollAnchor)
@@ -2059,7 +2078,7 @@ class VirtualMailList {
       else if (!options.keepSelection) this.selectedEmailId = null
       this.prevFirst = null
       this.prevLast = null
-      this.render()
+      this.render({ focusedId: focusedId })
       this.syncSelectionClasses(this.itemsContainer)
       if (typeof htmx !== "undefined") htmx.process(this.itemsContainer)
       if (typeof window.applyMailTableColumnSettings === "function") window.applyMailTableColumnSettings(this.container)
@@ -2243,12 +2262,13 @@ class VirtualMailList {
     })
     return '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="0" data-mail-table-column-id="accountMarker" data-mail-table-cell="accountMarker" title="' + goferT("js.mail.column.accountMarker") + '"><span class="account-color-marker size-2.5" style="' + accountMarkerStyle + '"></span><span class="mail-list-column-separator"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="1" data-mail-table-column-id="starred" data-mail-table-cell="starred" title="' + goferT("js.mail.column.starred") + '"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="star" class="size-3 mx-auto"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.751a.53.53 0 0 1 .294.904l-3.736 3.643a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.75a2.12 2.12 0 0 0 1.596-1.16z"/></svg><span class="mail-list-column-separator"></span></div>' +
-      '<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title="' + goferT("js.mail.column.attachment") + '"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="paperclip" class="size-3 mx-auto"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg><span class="mail-list-column-separator"></span></div>' +
-      '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="3" data-mail-table-column-id="thread" data-mail-table-cell="thread" title="' + goferT("js.mail.column.thread") + '"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="messages-square" class="size-3"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"></path><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"></path></svg><span class="mail-list-column-separator"></span></div>' +
-      '<div class="mail-list-table-heading pl-1" data-mail-table-column="4" data-mail-table-column-id="from" data-mail-table-cell="from">' + goferT("js.mail.column.from") + '<span class="mail-list-column-resize" data-mail-table-resize="4"></span></div>' +
-      '<div class="mail-list-table-heading" data-mail-table-column="5" data-mail-table-column-id="to" data-mail-table-cell="to">' + goferT("js.mail.column.to") + '<span class="mail-list-column-resize" data-mail-table-resize="5"></span></div>' +
-      '<div class="mail-list-table-heading" data-mail-table-column="6" data-mail-table-column-id="subject" data-mail-table-cell="subject">' + goferT("js.mail.column.subject") + '<span class="mail-list-column-resize" data-mail-table-resize="6"></span></div>' +
-      '<div class="mail-list-table-heading min-w-12 text-right" data-mail-table-column="7" data-mail-table-column-id="date" data-mail-table-cell="date">' + goferT("js.mail.column.date") + '</div>'
+      '<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="flagColor" data-mail-table-cell="flagColor" title="' + goferT("js.mail.flag_color.title") + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-lucide="flag" class="size-3 mx-auto" aria-hidden="true"><path d="M4 22V3c6-4 10 5 16 0v11c-6 4-10-5-16 0"/></svg><span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading text-center" data-mail-table-column="3" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title="' + goferT("js.mail.column.attachment") + '"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="paperclip" class="size-3 mx-auto"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg><span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="4" data-mail-table-column-id="thread" data-mail-table-cell="thread" title="' + goferT("js.mail.column.thread") + '"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="messages-square" class="size-3"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"></path><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"></path></svg><span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading pl-1" data-mail-table-column="5" data-mail-table-column-id="from" data-mail-table-cell="from">' + goferT("js.mail.column.from") + '<span class="mail-list-column-resize" data-mail-table-resize="5"></span></div>' +
+      '<div class="mail-list-table-heading" data-mail-table-column="6" data-mail-table-column-id="to" data-mail-table-cell="to">' + goferT("js.mail.column.to") + '<span class="mail-list-column-resize" data-mail-table-resize="6"></span></div>' +
+      '<div class="mail-list-table-heading" data-mail-table-column="7" data-mail-table-column-id="subject" data-mail-table-cell="subject">' + goferT("js.mail.column.subject") + '<span class="mail-list-column-resize" data-mail-table-resize="7"></span></div>' +
+      '<div class="mail-list-table-heading min-w-12 text-right" data-mail-table-column="8" data-mail-table-column-id="date" data-mail-table-cell="date">' + goferT("js.mail.column.date") + '</div>'
   }
 
   async switchFolder(folderID, pushState) {
@@ -2295,10 +2315,15 @@ class VirtualMailList {
     if (this.refreshInFlight) {
       this.refreshQueued = true
       this.refreshQueuedOptions = this.mergeRefreshOptions(this.refreshQueuedOptions, options)
+      // A removal needs to wait for the queued refresh if the
+      // current request started before the message was removed.
+      if (!options.afterRemoval) return this.refreshInFlight
+      await this.refreshInFlight.catch(function () {})
       return this.refreshInFlight
     }
 
     var self = this
+    var folderID = this.folderID
     this.refreshInFlight = (async function () {
       if (self.navigationMode === "pagination") {
         await self.loadPage(self.pageStart, { preserveSelection: true, preserveExpandedThreads: true, loadSelected: false, preserveScroll: true, knownTotal: false, noAnimation: !!options.noAnimation, animation: { enterFrom: -12, exitTo: 12 } })
@@ -2309,12 +2334,14 @@ class VirtualMailList {
       var transition = options.noAnimation ? null : self.captureListTransition()
       // Rows fetched ahead for this same request (a list kept off screen,
       // see app.js) are applied at once, without waiting on the network.
-      var html = typeof options.html === "string" ? options.html : await self.fetchHTML(self.refreshURL())
+      var html = typeof options.html === "string" ? options.html : await self.fetchHTML(self.refreshURL(options))
+      if (self.folderID !== folderID) return
       var selected = self.selectedEmailId
       var syncState = self.syncState
       var expandedSnapshot = self.captureExpandedThreads()
-      var rebaseTopWindow = !!options.rebase || self.filterCount() > 0 || self.container.scrollTop < self.itemHeight * 2
+      var rebaseTopWindow = !!options.rebase || (!options.afterRemoval && (self.filterCount() > 0 || self.container.scrollTop < self.itemHeight * 2))
       var hardRebaseTopWindow = rebaseTopWindow && (self.windowStart !== 0 || self.frontierUp !== 0)
+      var focusedId = self.focusedMailRowId()
       if (hardRebaseTopWindow) {
         self.reset()
         self.selectedEmailId = selected
@@ -2324,7 +2351,7 @@ class VirtualMailList {
       if (expandedSnapshot) self.restoreExpandedThreads(expandedSnapshot)
       self.prevFirst = null
       self.prevLast = null
-      self.render()
+      self.render({ focusedId: focusedId })
       if (transition) self.animateListTransition(transition, { enterFrom: -12, exitTo: 12 })
       self.updateHeader()
       self.updateSyncHeader()
@@ -2333,19 +2360,31 @@ class VirtualMailList {
 
     try {
       await this.refreshInFlight
+      // A later sync can resolve a failed refresh. Prefetched rows may
+      // predate the mutation, so they cannot confirm that a message stayed.
+      if (this.pendingRemovals && this.folderID === folderID && typeof options.html !== "string") {
+        this.pendingRemovals.forEach(function (pending) {
+          if (pending.folderID === folderID && pending.retry) pending.onRefresh()
+        })
+      }
     } finally {
       this.refreshInFlight = null
       if (this.refreshQueued) {
         var queuedOptions = this.mergeRefreshOptions(options, this.refreshQueuedOptions)
         this.refreshQueued = false
         this.refreshQueuedOptions = null
-        this.refreshCurrentFolder(queuedOptions)
+        this.refreshCurrentFolder(queuedOptions).catch(function () {})
       }
     }
   }
 
-  // The request refreshCurrentFolder makes for the rows at the top.
-  refreshURL() {
+  // A removal shifts the rows where the user is working, which can be
+  // several windows below the first rows a normal refresh requests.
+  refreshURL(options) {
+    if (options && options.afterRemoval && !options.rebase && this.prevLast >= this.mailListFetchLimit()) {
+      var start = Math.max(this.windowStart, this.prevFirst - this.overscan)
+      return this.itemsURLForView(this.viewMode, start, this.chunkSize, { knownTotal: false })
+    }
     var params = "limit=" + this.mailListFetchLimit()
     if (this.selectedEmailId) {
       params += "&selected=" + encodeURIComponent(this.selectedEmailId)
@@ -2359,6 +2398,7 @@ class VirtualMailList {
     return {
       noAnimation: !!(base.noAnimation || next.noAnimation),
       rebase: !!(base.rebase || next.rebase),
+      afterRemoval: !!(base.afterRemoval || next.afterRemoval),
     }
   }
 
@@ -2577,6 +2617,7 @@ class VirtualMailList {
     var filters = this.filters || this.emptyFilters()
     var pairs = [
       ["unread", filters.unread ? "1" : ""],
+      ["flag_color", filters.flagColor || ""],
       ["starred", filters.starred ? "1" : ""],
       ["attachments", filters.attachments ? "1" : ""],
       ["read", filters.read ? "1" : ""],
@@ -2672,6 +2713,7 @@ class VirtualMailList {
       minSizeMB: "",
       maxSizeMB: "",
       tag: "",
+      flagColor: "",
       accountId: "",
       query: "",
       afterDate: "",
@@ -2708,7 +2750,8 @@ class VirtualMailList {
     filters.attachmentExtension = (params.get("attachment_extension") || "").trim()
     filters.minSizeMB = (params.get("min_size_mb") || "").trim()
     filters.maxSizeMB = (params.get("max_size_mb") || "").trim()
-    filters.tag = (params.get("tag") || "").trim()
+    filters.tag = (params.get("tag") || params.get("tag_provider_id") || "").trim()
+    filters.flagColor = params.get("flag_color") || ""
     filters.accountId = (params.get("account_id") || "").trim()
     filters.query = (params.get("q") || "").trim()
     filters.afterDate = (params.get("after_date") || "").trim()
@@ -2742,7 +2785,7 @@ class VirtualMailList {
 
   readSidebarTagFromURL(search) {
     var params = new URLSearchParams(search === undefined ? window.location.search : search)
-    var label = (params.get("tag") || "").trim()
+    var label = (params.get("tag") || params.get("tag_provider_id") || "").trim()
     return {
       label: label,
       accountId: label ? (params.get("tag_account_id") || "").trim() : "",
@@ -2799,6 +2842,7 @@ class VirtualMailList {
     var tag = this.sidebarTag || this.emptySidebarTag()
     var filterTag = (filters.tag || tag.label || "").trim()
     if (filterTag) params.set("tag", filterTag)
+    if (filters.flagColor) params.set("flag_color", filters.flagColor)
     if (filters.accountId) params.set("account_id", filters.accountId)
     if (filters.query) params.set("q", filters.query)
     if (filters.afterDate) params.set("after_date", filters.afterDate)
@@ -2824,7 +2868,7 @@ class VirtualMailList {
       (filters.read ? 1 : 0) + (filters.noAttachments ? 1 : 0) + (filters.hasTags ? 1 : 0) + (filters.noTags ? 1 : 0) +
       (filters.threadsOnly ? 1 : 0) + (filters.noThreads ? 1 : 0) + (filters.participant ? 1 : 0) + (filters.from ? 1 : 0) + (filters.to ? 1 : 0) +
       (filters.recipientType ? 1 : 0) + (filters.recipientDomain ? 1 : 0) + (filters.subject ? 1 : 0) + (filters.body ? 1 : 0) + (filters.fromDomain ? 1 : 0) +
-      (filters.attachment ? 1 : 0) + (filters.attachmentType ? 1 : 0) + (filters.minSizeMB ? 1 : 0) + (filters.maxSizeMB ? 1 : 0) + (filters.tag ? 1 : 0) + (filters.accountId ? 1 : 0) +
+      (filters.attachment ? 1 : 0) + (filters.attachmentType ? 1 : 0) + (filters.minSizeMB ? 1 : 0) + (filters.maxSizeMB ? 1 : 0) + (filters.tag ? 1 : 0) + (filters.flagColor ? 1 : 0) + (filters.accountId ? 1 : 0) +
       (filters.query ? 1 : 0) + (filters.afterDate ? 1 : 0) + (filters.beforeDate ? 1 : 0)
   }
 

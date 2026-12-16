@@ -89,6 +89,8 @@ const (
 	// ReasonFollowUpFailed: the change was made, but what follows it, such
 	// as stopping their mail, failed.
 	ReasonFollowUpFailed Reason = "follow_up_failed"
+	// ReasonStopped: a long change was stopped before it reached them.
+	ReasonStopped Reason = "stopped"
 )
 
 // BulkReason says why action would leave user out, or "" when it would
@@ -184,6 +186,10 @@ type BulkResult struct {
 	// Correlation ties the change's records in the audit log together.
 	Correlation string
 	Outcomes    []BulkOutcome
+	// Stopped is the refusal that stopped a long change to a group's
+	// members partway, such as a group policy that would take something
+	// from the next people. The people before it stay changed.
+	Stopped error
 }
 
 // Changed counts the people the change was made to.
@@ -223,7 +229,46 @@ func (s *Service) Bulk(ctx context.Context, actor Actor, action BulkAction, user
 	if err := s.auth.RequireAdministratorPermission(ctx, actor.UserID, actor.SessionID, action.Permission()); err != nil {
 		return nil, err
 	}
-	people, policy, err := s.bulkPeople(ctx, actor, ids)
+	return s.bulk(ctx, actor, action, ids, LongBulk{})
+}
+
+// LongBulk is how a long bulk change runs (BulkLong).
+type LongBulk struct {
+	// Progress, when set, is told how many people the change has gone
+	// through, after each one.
+	Progress func(done, total int)
+	// PersonContext, when set, is the context each person's change is made
+	// in, such as one with a time limit, and the function that frees it.
+	PersonContext func(context.Context) (context.Context, context.CancelFunc)
+}
+
+// BulkLong makes action to each of the people userIDs name, however many,
+// as Bulk does, for a change that runs in the background. ctx should come
+// from auth's VerifyLongChange, so the change keeps the verification it
+// started with. Ending ctx stops the change: the people not reached yet
+// are left out with ReasonStopped. It fails as a whole only as Bulk does,
+// before any change is made.
+func (s *Service) BulkLong(ctx context.Context, actor Actor, action BulkAction, userIDs []string, run LongBulk) (*BulkResult, error) {
+	if !action.Valid() {
+		return nil, errBulkActionInvalid
+	}
+	if action.ForGroup() {
+		return nil, errBulkNeedsGroup
+	}
+	ids, err := bulkIDsUpTo(userIDs, -1)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.auth.RequireAdministratorPermission(ctx, actor.UserID, actor.SessionID, action.Permission()); err != nil {
+		return nil, err
+	}
+	return s.bulk(ctx, actor, action, ids, run)
+}
+
+// bulk makes action to the people ids name, loading them a page at a time
+// just before their turn, so a long change sees them as they are then.
+func (s *Service) bulk(ctx context.Context, actor Actor, action BulkAction, ids []string, run LongBulk) (*BulkResult, error) {
+	policy, err := s.instanceMFAPolicy(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -235,27 +280,60 @@ func (s *Service) Bulk(ctx context.Context, actor Actor, action BulkAction, user
 
 	result := &BulkResult{Action: action, Correlation: correlation, Outcomes: make([]BulkOutcome, 0, len(ids))}
 	// Losing the permission, or the session's verification, stops the
-	// change for everyone after.
+	// change for everyone after, and so does stopping a long change.
 	var stopped Reason
-	for _, id := range ids {
-		user, found := people[id]
-		outcome := BulkOutcome{UserID: id, Username: user.Username}
-		switch {
-		case !found:
-			outcome.Reason = ReasonGone
-		case stopped != "":
-			outcome.Reason = stopped
-		default:
-			if outcome.Reason = BulkReason(actor.UserID, action, user, policy); outcome.Reason == "" {
-				outcome = s.bulkChange(ctx, actor, action, outcome)
-				if code := Code(outcome.Reason); code == CodeForbidden || code == CodeVerificationRequired {
-					stopped = outcome.Reason
+	for start := 0; start < len(ids); start += MaxBulkPeople {
+		page := ids[start:min(start+MaxBulkPeople, len(ids))]
+		var people map[string]auth.AdministratorUserSummary
+		if stopped == "" && ctx.Err() == nil {
+			if people, err = s.bulkPeople(ctx, actor, page); err != nil && start == 0 {
+				return nil, err
+			} else if err != nil {
+				// The people already changed stay changed; the rest are
+				// told why they weren't.
+				stopped = Reason(CodeOf(err))
+				if ctx.Err() != nil {
+					stopped = ReasonStopped
 				}
 			}
 		}
-		result.Outcomes = append(result.Outcomes, outcome)
+		for _, id := range page {
+			if stopped == "" && ctx.Err() != nil {
+				stopped = ReasonStopped
+			}
+			user, found := people[id]
+			outcome := BulkOutcome{UserID: id, Username: user.Username}
+			switch {
+			case stopped != "":
+				outcome.Reason = stopped
+			case !found:
+				outcome.Reason = ReasonGone
+			default:
+				if outcome.Reason = BulkReason(actor.UserID, action, user, policy); outcome.Reason == "" {
+					outcome = s.bulkChangeIn(ctx, actor, action, outcome, run.PersonContext)
+					if code := Code(outcome.Reason); code == CodeForbidden || code == CodeVerificationRequired {
+						stopped = outcome.Reason
+					}
+				}
+			}
+			result.Outcomes = append(result.Outcomes, outcome)
+			if run.Progress != nil {
+				run.Progress(len(result.Outcomes), len(ids))
+			}
+		}
 	}
 	return result, nil
+}
+
+// bulkChangeIn makes action to the person outcome names, in the context
+// personContext gives when there is one.
+func (s *Service) bulkChangeIn(ctx context.Context, actor Actor, action BulkAction, outcome BulkOutcome, personContext func(context.Context) (context.Context, context.CancelFunc)) BulkOutcome {
+	if personContext == nil {
+		return s.bulkChange(ctx, actor, action, outcome)
+	}
+	personCtx, cancel := personContext(ctx)
+	defer cancel()
+	return s.bulkChange(personCtx, actor, action, outcome)
 }
 
 // BulkGroup adds the people userIDs name to the group with groupID, or
@@ -264,24 +342,175 @@ func (s *Service) Bulk(ctx context.Context, actor Actor, action BulkAction, user
 // already out, is unchanged. It fails as a whole when the change can't be
 // made: the group is gone, or the administrator may not change it.
 func (s *Service) BulkGroup(ctx context.Context, actor Actor, action BulkAction, groupID string, userIDs []string) (*BulkResult, error) {
+	ids, err := s.bulkGroupStart(ctx, actor, action, groupID, userIDs, MaxBulkPeople)
+	if err != nil {
+		return nil, err
+	}
+	people, err := s.bulkPeople(ctx, actor, ids)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := s.instanceMFAPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := &BulkResult{Action: action}
+	outcomes, group, err := s.bulkGroupBatch(ctx, actor, action, groupID, ids, people, policy)
+	if err != nil {
+		return nil, err
+	}
+	result.Group, result.Outcomes = group, outcomes
+	return result, nil
+}
+
+// BulkGroupLong adds the people userIDs name to the group with groupID, or
+// removes them, however many, for a change that runs in the background:
+// MaxBulkPeople at a time, each batch a group change recorded once, all
+// under one correlation ID. Before the first batch it tries the whole
+// change without making it, so a change that would be refused, such as
+// one taking a way to sign in from people, fails as a whole, as BulkGroup
+// does. A batch refused later stops the change there: its people and the
+// rest are left out, with the refusal in Stopped. Ending ctx stops it as
+// BulkLong does.
+func (s *Service) BulkGroupLong(ctx context.Context, actor Actor, action BulkAction, groupID string, userIDs []string, run LongBulk) (*BulkResult, error) {
+	ids, err := s.TryBulkGroup(ctx, actor, action, groupID, userIDs)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := s.instanceMFAPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	correlation, err := newCorrelationID()
+	if err != nil {
+		return nil, err
+	}
+	ctx = audit.WithCorrelation(ctx, correlation)
+
+	result := &BulkResult{Action: action, Correlation: correlation, Outcomes: make([]BulkOutcome, 0, len(ids))}
+	var stopped Reason
+	for start := 0; start < len(ids); start += MaxBulkPeople {
+		page := ids[start:min(start+MaxBulkPeople, len(ids))]
+		if stopped == "" && ctx.Err() != nil {
+			stopped = ReasonStopped
+		}
+		var outcomes []BulkOutcome
+		if stopped == "" {
+			people, err := s.bulkPeople(ctx, actor, page)
+			if err == nil {
+				var group string
+				if outcomes, group, err = s.bulkGroupBatch(ctx, actor, action, groupID, page, people, policy); err == nil {
+					result.Group = group
+				}
+			}
+			if err != nil {
+				outcomes, stopped = nil, Reason(CodeOf(err))
+				if ctx.Err() != nil {
+					stopped = ReasonStopped
+				} else {
+					result.Stopped = err
+				}
+			}
+		}
+		if outcomes == nil {
+			for _, id := range page {
+				outcomes = append(outcomes, BulkOutcome{UserID: id, Reason: stopped})
+			}
+		}
+		result.Outcomes = append(result.Outcomes, outcomes...)
+		if run.Progress != nil {
+			run.Progress(len(result.Outcomes), len(ids))
+		}
+	}
+	if result.Group == "" {
+		if detail, err := s.Group(ctx, actor, groupID); err == nil {
+			result.Group = detail.Group.Name
+		}
+	}
+	return result, nil
+}
+
+// TryBulkGroup checks a change to the members of the group with groupID,
+// however many people userIDs name, without making it: it fails as
+// BulkGroup would, such as for a change that takes a way to sign in from
+// people. It returns the people, each once, for BulkGroupLong, which
+// checks again when it starts.
+func (s *Service) TryBulkGroup(ctx context.Context, actor Actor, action BulkAction, groupID string, userIDs []string) ([]string, error) {
+	ids, err := s.bulkGroupStart(ctx, actor, action, groupID, userIDs, -1)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := s.instanceMFAPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Whom the change applies to now, to try it on them all.
+	var eligible []string
+	for start := 0; start < len(ids); start += MaxBulkPeople {
+		page := ids[start:min(start+MaxBulkPeople, len(ids))]
+		people, err := s.bulkPeople(ctx, actor, page)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range page {
+			if user, found := people[id]; found && BulkReason(actor.UserID, action, user, policy) == "" {
+				eligible = append(eligible, id)
+			}
+		}
+	}
+	if len(eligible) > 0 {
+		if err := s.tryGroupChange(ctx, actor, action, groupID, eligible); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
+// bulkGroupStart checks a change to a group's members before it starts:
+// the change, the group named, at most limit people (any number when
+// limit is negative), and the administrator's permission. It returns the
+// people, each once.
+func (s *Service) bulkGroupStart(ctx context.Context, actor Actor, action BulkAction, groupID string, userIDs []string, limit int) ([]string, error) {
 	if !action.ForGroup() {
 		return nil, errBulkActionInvalid
 	}
 	if strings.TrimSpace(groupID) == "" {
 		return nil, errBulkNeedsGroup
 	}
-	ids, err := bulkIDs(userIDs)
+	ids, err := bulkIDsUpTo(userIDs, limit)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.auth.RequireAdministratorPermission(ctx, actor.UserID, actor.SessionID, action.Permission()); err != nil {
 		return nil, err
 	}
-	people, policy, err := s.bulkPeople(ctx, actor, ids)
-	if err != nil {
-		return nil, err
-	}
-	result := &BulkResult{Action: action, Outcomes: make([]BulkOutcome, 0, len(ids))}
+	return ids, nil
+}
+
+// tryGroupChange tries adding the people ids name to the group, or
+// removing them, without making the change, and returns the refusal the
+// change would meet, as AddToGroup and RemoveFromGroup would.
+func (s *Service) tryGroupChange(ctx context.Context, actor Actor, action BulkAction, groupID string, ids []string) error {
+	return s.withPolicyImpact(ctx, auth.PolicyImpactChoice{}, func(impact auth.PolicyImpactChoice) error {
+		options := auth.ChangeGroupMembersOptions{
+			ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, GroupID: groupID, UserIDs: ids, Impact: impact, DryRun: true,
+		}
+		if action == BulkAddToGroup {
+			options.TwoFactor = auth.TwoFactorChoice{Confirmed: true}
+			_, err := s.auth.AddGroupMembers(ctx, options)
+			return err
+		}
+		_, err := s.auth.RemoveGroupMembers(ctx, options)
+		return err
+	})
+}
+
+// bulkGroupBatch adds the people ids name to the group, or removes them,
+// in one change, people holding those of them that were found. It returns
+// each one's outcome and the group's name. An error is the whole batch's
+// refusal; nobody in it was changed.
+func (s *Service) bulkGroupBatch(ctx context.Context, actor Actor, action BulkAction, groupID string, ids []string, people map[string]auth.AdministratorUserSummary, policy auth.InstanceMFAPolicy) ([]BulkOutcome, string, error) {
+	outcomes := make([]BulkOutcome, 0, len(ids))
 	var eligible []string
 	for _, id := range ids {
 		user, found := people[id]
@@ -291,17 +520,17 @@ func (s *Service) BulkGroup(ctx context.Context, actor Actor, action BulkAction,
 		} else if outcome.Reason = BulkReason(actor.UserID, action, user, policy); outcome.Reason == "" {
 			eligible = append(eligible, id)
 		}
-		result.Outcomes = append(result.Outcomes, outcome)
+		outcomes = append(outcomes, outcome)
 	}
 	if len(eligible) == 0 {
 		detail, err := s.Group(ctx, actor, groupID)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		result.Group = detail.Group.Name
-		return result, nil
+		return outcomes, detail.Group.Name, nil
 	}
 	var change *auth.GroupMembershipChange
+	var err error
 	// The people a group's policies newly require two-factor sign-in of
 	// set it up at their next sign-in. A change that takes a way to sign
 	// in from people who use it is refused: they could be shut out, which
@@ -313,28 +542,33 @@ func (s *Service) BulkGroup(ctx context.Context, actor Actor, action BulkAction,
 		change, err = s.RemoveFromGroup(ctx, actor, groupID, eligible, auth.SignInMethodsChoice{}, auth.PolicyImpactChoice{})
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	result.Group = change.Group.Name
 	changed := make(map[string]bool, len(change.ChangedIDs))
 	for _, id := range change.ChangedIDs {
 		changed[id] = true
 	}
-	for i, outcome := range result.Outcomes {
+	for i, outcome := range outcomes {
 		if outcome.Reason != "" {
 			continue
 		}
 		if changed[outcome.UserID] {
-			result.Outcomes[i].Changed = true
+			outcomes[i].Changed = true
 		} else {
-			result.Outcomes[i].Reason = ReasonUnchanged
+			outcomes[i].Reason = ReasonUnchanged
 		}
 	}
-	return result, nil
+	return outcomes, change.Group.Name, nil
 }
 
 // bulkIDs are the people a bulk change names, each once.
 func bulkIDs(userIDs []string) ([]string, error) {
+	return bulkIDsUpTo(userIDs, MaxBulkPeople)
+}
+
+// bulkIDsUpTo are the people a bulk change names, each once, at most limit
+// of them, or any number when limit is negative.
+func bulkIDsUpTo(userIDs []string, limit int) ([]string, error) {
 	ids := make([]string, 0, len(userIDs))
 	seen := make(map[string]bool, len(userIDs))
 	for _, id := range userIDs {
@@ -346,28 +580,33 @@ func bulkIDs(userIDs []string) ([]string, error) {
 	switch {
 	case len(ids) == 0:
 		return nil, errBulkNobody
-	case len(ids) > MaxBulkPeople:
+	case limit >= 0 && len(ids) > limit:
 		return nil, errBulkTooMany
 	}
 	return ids, nil
 }
 
-// bulkPeople loads the people ids name, by ID, and the instance's
-// two-factor policy their reasons depend on.
-func (s *Service) bulkPeople(ctx context.Context, actor Actor, ids []string) (map[string]auth.AdministratorUserSummary, auth.InstanceMFAPolicy, error) {
+// bulkPeople loads the people ids name, at most MaxBulkPeople, by ID.
+func (s *Service) bulkPeople(ctx context.Context, actor Actor, ids []string) (map[string]auth.AdministratorUserSummary, error) {
 	page, err := s.auth.ListAdministratorUserPage(ctx, actor.UserID, actor.SessionID, auth.AdministratorUserQuery{UserIDs: ids, Limit: MaxBulkPeople})
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	people := make(map[string]auth.AdministratorUserSummary, len(page.Users))
 	for _, user := range page.Users {
 		people[user.ID] = user
 	}
+	return people, nil
+}
+
+// instanceMFAPolicy is the instance's two-factor policy, which bulk
+// changes' reasons depend on.
+func (s *Service) instanceMFAPolicy(ctx context.Context) (auth.InstanceMFAPolicy, error) {
 	policy, err := s.auth.InstanceSecurityPolicy(ctx)
 	if err != nil {
-		return nil, "", fmt.Errorf("load the instance's two-factor policy: %w", err)
+		return "", fmt.Errorf("load the instance's two-factor policy: %w", err)
 	}
-	return people, policy.MFA, nil
+	return policy.MFA, nil
 }
 
 // bulkChange makes action to the person outcome names.

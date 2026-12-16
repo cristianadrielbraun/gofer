@@ -121,12 +121,13 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	if err != nil {
 		return fail(composeSenderError(err))
 	}
-	folder, remote, err := h.db.GetFolderIDByRole(ctx, accountID, "drafts")
+	// A shared mailbox's draft goes in that mailbox's Drafts.
+	folder, remote, err := h.db.DraftsFolderFor(ctx, accountID, sender.Email)
 	if err == nil && (folder == "" || remote == "") {
 		return composeDraftSaveResult{}, noDraftsFolderError(accountID)
 	}
 	if err != nil {
-		return fail(500, "failed to load drafts folder")
+		return composeDraftSaveResult{}, draftsFolderError(accountID, err)
 	}
 	draftID := strings.TrimSpace(r.FormValue("draft_id"))
 	if draftID == "" {
@@ -169,7 +170,8 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 			_ = candidate.DeleteMessage(accountID, stagedID)
 		}
 	}()
-	draft := storage.DraftMessageInput{AccountID: accountID, FolderID: folder, InternetMessageID: draftID, InReplyTo: msg.InReplyTo, References: msg.References, Subject: msg.Subject, FromName: msg.FromName, FromEmail: msg.FromEmail, Snippet: sentSnippet(body, msg.Subject), ToRecipients: draftRecipients(to), CCRecipients: draftRecipients(cc), BCCRecipients: draftRecipients(bcc), Date: msg.Date}
+	previousDraft, _ := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
+	draft := storage.DraftMessageInput{AccountID: accountID, FolderID: folder, InternetMessageID: draftID, InReplyTo: msg.InReplyTo, References: msg.References, Subject: msg.Subject, FromName: msg.FromName, FromEmail: msg.FromEmail, Snippet: sentSnippet(body, msg.Subject), ToRecipients: draftRecipients(to), CCRecipients: draftRecipients(cc), BCCRecipients: draftRecipients(bcc), Date: msg.Date, RefuseWaitingSend: mcpDraftSave(ctx)}
 	id, err := h.db.PublishDraft(ctx, draft, func(id int64) (storage.DraftPublication, error) {
 		stagedID = id
 		c := storage.DraftPublication{}
@@ -254,11 +256,15 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		}
 		return c, nil
 	})
+	if refused := composeDraftWaitingError(err); refused != nil {
+		return composeDraftSaveResult{}, refused
+	}
 	if err != nil {
 		log.Printf("publish user draft: %v", err)
 		return fail(500, "failed to save draft")
 	}
 	success = true
+	h.moveDraftOutOfOldFolder(ctx, account, draftID, id, previousDraft, folder)
 	h.publishMutation(accountID, folder)
 	return composeDraftSaveResult{AccountID: accountID, DraftID: draftID, MessageID: id, DraftFolderID: folder, Sender: &sender}, nil
 }

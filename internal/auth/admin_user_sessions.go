@@ -40,7 +40,7 @@ func (m *Manager) SignOutAdministratorUser(ctx context.Context, options SignOutA
 	if actorUserID == "" {
 		return nil, ErrAdministratorRequired
 	}
-	if actorSessionID == "" {
+	if !hasSessionOrToken(ctx, actorSessionID) {
 		return nil, ErrRecentStepUpRequired
 	}
 	if targetUserID == "" {
@@ -112,7 +112,7 @@ func (m *Manager) SignOutAdministratorUser(ctx context.Context, options SignOutA
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, actorUserID, targetUserID, actorSessionID,
+			eventID, now, actorUserID, targetUserID, nullableIdentifier(actorSessionID),
 			AuthEventSessionRevoked, AuthEventReasonAdministratorAction, string(metadata),
 		); err != nil {
 			return fmt.Errorf("record administrator sign-out: %w", err)
@@ -331,7 +331,7 @@ func (m *Manager) SignOutAdministratorUserSession(ctx context.Context, options S
 				id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
 				success, reason, metadata_json
 			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			eventID, now, actorUserID, targetUserID, actorSessionID,
+			eventID, now, actorUserID, targetUserID, nullableIdentifier(actorSessionID),
 			AuthEventSessionRevoked, AuthEventReasonAdministratorAction, string(metadata),
 		); err != nil {
 			return fmt.Errorf("record administrator session sign-out: %w", err)

@@ -74,6 +74,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		messageFileKey:           h.messageFileKey,
 		providerAvatarHTTPClient: h.providerAvatarHTTPClient,
 		avatarWarmupOwner:        h,
+		jobs:                     h.jobs,
 		userBackfills:            make(map[string]struct{}), contactSyncRunning: make(map[string]struct{}),
 		mailRuleRuns: newMailRuleRuns()}
 	if option.IMAP != nil {
@@ -263,6 +264,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 	private("GET /mail/search/ids", routed.handleMailSearchIDs)
 	private("GET /mail/search/thread/{id}/subitems", routed.handleMailSearchThreadSubItems)
 	private("GET /email/{id}", routed.handleEmailPartial)
+	private("GET /email/{id}/attachments", routed.handleEmailAttachments)
 	private("GET /email/{id}/move", routed.handleMoveDialog)
 	private("POST /mail/labels-dialog", routed.handleLabelsDialog)
 	private("GET /email/{id}/body", routed.handleUserEmailBody)
@@ -358,6 +360,11 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/accounts", routed.handleUserCreateAccount)
 		private("GET /api/settings/contacts/suppressed", routed.handleUserSuppressedContactsSettings)
 		private("GET /api/accounts/{id}/edit", routed.handleUserEditAccount)
+		private("GET /api/accounts/{id}/shared-mailboxes", routed.handleSharedMailboxesPanel)
+		private("GET /api/accounts/{id}/shared-mailboxes/manage", routed.handleManageSharedMailboxes)
+		private("POST /api/accounts/{id}/shared-mailboxes/discover", routed.handleDiscoverSharedMailboxes)
+		private("POST /api/accounts/{id}/shared-mailboxes/enabled", routed.handleSetSharedMailboxEnabled)
+		private("POST /api/accounts/{id}/shared-mailboxes/name", routed.handleSetSharedMailboxName)
 		private("POST /api/accounts/{id}/edit", routed.handleUserUpdateAccount)
 		private("POST /api/accounts/{id}/color", routed.handleUserAccountColor)
 		private("POST /api/accounts/{id}/proxy", routed.handleUserSaveAccountProxy)
@@ -375,6 +382,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/messages/{id}/prefetch-body", routed.handleUserPrefetchBody)
 		private("POST /api/messages/{id}/download-full", routed.handleUserDownloadFullBody)
 		private("GET /api/messages/{id}/source", routed.handleUserMessageSource)
+		private("GET /api/messages/{id}/pgp", routed.handleUserMessagePGP)
 		private("GET /email/{id}/source", routed.handleUserMessageSourceDialog)
 		private("POST /api/messages/{id}/translate", routed.handleUserTranslateMessage)
 		private("GET /email/{id}/body/translated", routed.handleUserTranslatedEmailBody)
@@ -497,6 +505,12 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		}
 	}
 	routed.healthMark = h.markHealthStale
+	if option.IMAP != nil && option.Accounts != nil {
+		// Who may use it is each person's AI access policy (mcpAllowed).
+		routed.registerMCPRoutes(mux)
+		routed.registerMCPSettingsRoutes(mux)
+		routed.registerMCPOAuthRoutes(mux)
+	}
 	h.ownedMailbox = routed
 	return nil
 }
@@ -530,6 +544,8 @@ type userContactBackfillJob struct {
 	userID, sourceKey string
 	owners            []string
 	actor             *storage.DiagnosticsActor
+	// stop ends an administrator's check early, from the Jobs page.
+	stop context.Context
 }
 
 func (h *Handler) ensureUserContactsBackfilled(ctx context.Context) {
@@ -624,7 +640,12 @@ func (h *Handler) runUserContactBackfills(ctx context.Context) {
 			}
 			workCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			if job.actor != nil {
+				stopAfter := func() bool { return false }
+				if job.stop != nil {
+					stopAfter = context.AfterFunc(job.stop, cancel)
+				}
 				h.runAdminContactBackfill(workCtx, job)
+				stopAfter()
 				cancel()
 				continue
 			}

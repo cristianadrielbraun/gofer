@@ -53,11 +53,12 @@ func TestRegionalTabOffersDateAndTimeFormats(t *testing.T) {
 	}
 }
 
-// selectedItem reports whether the menu item with value id is marked selected.
+// selectedItem reports whether the select item with value id is marked
+// selected.
 func selectedItem(html, id string) bool {
-	for _, part := range strings.Split(html, "data-tui-selectbox-value=\""+id+"\"")[1:] {
+	for _, part := range strings.Split(html, `data-templ-value="`+id+`"`)[1:] {
 		end := strings.Index(part, ">")
-		if end > 0 && strings.Contains(part[:end], `data-tui-selectbox-selected="true"`) {
+		if end > 0 && strings.Contains(part[:end], `aria-selected="true"`) {
 			return true
 		}
 	}
@@ -113,7 +114,7 @@ func TestDatePickersAndScriptsFollowTheWeekStart(t *testing.T) {
 			if err := component.Render(ctx, &out); err != nil {
 				t.Fatal(err)
 			}
-			attribute := `data-tui-calendar-start-of-week="` + day + `"`
+			attribute := `data-templ-week-starts-on="` + day + `"`
 			if name == "script date helper" {
 				attribute = `data-week-start="` + day + `"`
 			}

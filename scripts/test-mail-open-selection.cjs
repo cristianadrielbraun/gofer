@@ -43,4 +43,40 @@ const slice = (start, end) => {
   assert.equal(selected.length, 1, 'other requests about the message leave the list alone')
 }
 
+// A message opened for the first time asks for its attachments after it arrived.
+// That request leaves the wait before the message is marked read alone.
+for (const [delay, wait] of [['5', 5000], ['0', null]]) {
+  const handlers = {}
+  const timers = new Map()
+  const posted = []
+  const context = vm.createContext({
+    window: {GoferSettings: true},
+    GoferSettings: {get: () => delay},
+    document: {
+      body: {addEventListener: (name, fn) => { (handlers[name] = handlers[name] || []).push(fn) }},
+      querySelector: () => null,
+    },
+    virtualMailList: null,
+    showMailViewLoading() {},
+    keepMailListItemRead() {},
+    autoMarkReadTimer: null,
+    autoMarkReadEmailId: null,
+    setTimeout: (fn, ms) => { timers.set(timers.size + 1, [fn, ms]); return timers.size },
+    clearTimeout: id => timers.delete(id),
+    fetch: url => { posted.push(url); return new Promise(() => {}) },
+  })
+  vm.runInContext(
+    slice('function scheduleAutoMarkRead(', 'function textFrom(') +
+    slice('function setupEmailSelectionTracking()', 'function setupMailListViewToggle()') + '\nsetupEmailSelectionTracking()', context)
+  const request = requestPath => {
+    const event = {detail: {pathInfo: {requestPath}, elt: {closest: () => null}}}
+    for (const name of ['htmx:beforeRequest', 'htmx:afterRequest']) handlers[name].forEach(fn => fn(event))
+  }
+  request('/email/42?folder_id=inbox')
+  request('/email/42/attachments')
+  assert.deepEqual([...timers.values()].map(timer => timer[1]), wait === null ? [] : [wait], 'the wait goes on')
+  timers.forEach(timer => timer[0]())
+  assert.deepEqual(posted, ['/api/messages/42/read?state=read'], 'only the message is marked read, once')
+}
+
 console.log('Mail open selection tests passed')

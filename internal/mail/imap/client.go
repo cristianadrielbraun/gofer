@@ -30,6 +30,11 @@ type FolderInfo struct {
 	// Status comes with the folder list on servers with LIST-STATUS, so a
 	// poll learns which folders changed without a command per folder.
 	Status *FolderStatus
+	// SharedMailbox is the address of the shared mailbox the folder is in,
+	// and SharedRole the folder's role there (shared.go); both are "" for
+	// the account's own folders.
+	SharedMailbox string
+	SharedRole    string
 }
 
 type Client struct {
@@ -42,6 +47,9 @@ type Client struct {
 	pool        *Pool
 	poolKey     string
 	interrupted bool
+	// namespacesKnown says the last ListFolders had the server's NAMESPACE
+	// answer, so its shared mailboxes are all there are (shared.go).
+	namespacesKnown bool
 }
 
 func NewClient(ctx context.Context, cfg *models.AccountConfig, password string) (*Client, error) {
@@ -105,19 +113,16 @@ func connectWithContext(ctx context.Context, cfg *models.AccountConfig, password
 	// This callback also covers the greeting and STARTTLS handshake, before the
 	// high-level client is available. Closing the underlying connection interrupts
 	// commands without acquiring Client.mu.
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	raw := conn
+	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
-	var c *imapclient.Client
 	if tlsMode == mailtransport.TLSModeStartTLS {
-		c, err = imapclient.NewStartTLS(conn, options)
-	} else {
-		// STARTTLS can't have the filter: go-imap starts its TLS beneath it.
-		c = imapclient.New(newQuirksConn(conn), options)
+		// Gofer starts TLS itself so that the filter sits above it.
+		if conn, err = startTLS(ctx, conn, options.TLSConfig, options.Dialer.Timeout); err != nil {
+			return nil, fmt.Errorf("start TLS with %s: %w", addr, err)
+		}
 	}
-	if err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
+	c := imapclient.New(newQuirksConn(conn), options)
 	if err := c.WaitGreeting(); err != nil {
 		c.Close()
 		return nil, fmt.Errorf("wait for greeting: %w", err)
@@ -260,7 +265,9 @@ func (c *Client) ListFolders(ctx context.Context) ([]FolderInfo, error) {
 		return nil, fmt.Errorf("client is closed")
 	}
 
-	namespaces := c.personalNamespaces()
+	nsSet := c.namespaces()
+	namespaces := nsSet.Personal
+	c.namespacesKnown = false
 
 	cmd := c.client.List("", "%", listOptions(c, false))
 	defer cmd.Close()
@@ -333,24 +340,41 @@ func (c *Client) ListFolders(ctx context.Context) ([]FolderInfo, error) {
 		})
 	}
 
-	return folders, subCmd.Close()
+	if err := subCmd.Close(); err != nil {
+		return folders, err
+	}
+	applySharedPlacement(folders, nsSet.Shared)
+	c.namespacesKnown = nsSet.Known
+	return folders, nil
+}
+
+// SharedMailboxesComplete reports whether the last ListFolders can be
+// trusted to show every shared mailbox the account can open: the server
+// answered NAMESPACE, and the listing finished. Without it a mailbox missing
+// from the listing is not taken for one no longer shared.
+func (c *Client) SharedMailboxesComplete() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.namespacesKnown
 }
 
 // personalNamespaces returns the prefixes of the user's own folders, or nil
 // when the server cannot say. The caller holds c.mu.
 func (c *Client) personalNamespaces() []string {
+	return c.namespaces().Personal
+}
+
+// namespaces returns the server's namespaces; Personal is nil when the
+// server cannot say. The caller holds c.mu.
+func (c *Client) namespaces() namespaceSet {
 	if !c.client.Caps().Has(imap.CapNamespace) {
-		return nil
+		return namespaceSet{}
 	}
 	data, err := c.client.Namespace().Wait()
 	if err != nil {
-		return nil
+		return namespaceSet{}
 	}
-	prefixes := make([]string, 0, len(data.Personal))
-	for _, ns := range data.Personal {
-		prefixes = append(prefixes, ns.Prefix)
-	}
-	return prefixes
+	return namespaceSetFromData(data)
 }
 
 func isSelectableMailbox(attrs []imap.MailboxAttr) bool {

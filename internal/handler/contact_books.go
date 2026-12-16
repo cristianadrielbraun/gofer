@@ -146,7 +146,7 @@ func cardDAVBooksOnServer(ctx context.Context, cfg models.ContactSyncConfig, acc
 // form names them.
 func jmapBooksOnServer(ctx context.Context, cfg *models.AccountConfig, password string) ([]models.ContactAddressBook, error) {
 	var books []jmap.AddressBook
-	books, err := mail.JMAPAddressBooks(ctx, cfg, password)
+	books, _, err := mail.JMAPAddressBooks(ctx, cfg, password)
 	if err != nil {
 		return nil, err
 	}

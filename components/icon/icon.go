@@ -1,11 +1,11 @@
-// templui component icon - version: v1.10.0 installed by templui v1.10.0
-// 📚 Documentation: https://templui.io/docs/components/icon
 package icon
 
 import (
 	"context"
 	"fmt"
 	"io"
+	"sort"
+	"strings"
 	"sync"
 
 	"github.com/a-h/templ"
@@ -21,6 +21,12 @@ var (
 // Props defines the properties that can be set for an icon.
 type Props struct {
 	Class string
+	// Attributes renders extra HTML attributes on the svg element,
+	// e.g. data-icon="inline-start" for the icon spacing inside buttons
+	// and badges.
+	Attributes templ.Attributes
+	// Size is lucide's size prop, the width and height. Defaults to 24.
+	Size int
 }
 
 // Icon returns a function that generates a templ.Component for the specified icon name.
@@ -31,8 +37,9 @@ func Icon(name string) func(...Props) templ.Component {
 			p = props[0]
 		}
 
-		// Cache by icon name and class so repeated renders reuse the generated SVG.
-		cacheKey := fmt.Sprintf("%s|cl:%s", name, p.Class)
+		// Cache by icon name, class and attributes so repeated renders
+		// reuse the generated SVG.
+		cacheKey := fmt.Sprintf("%s|cl:%s|at:%s|sz:%d", name, p.Class, attrString(p.Attributes), p.Size)
 
 		return templ.ComponentFunc(func(ctx context.Context, w io.Writer) (err error) {
 			iconMutex.RLock()
@@ -71,10 +78,42 @@ func generateSVG(name string, props Props) (string, error) {
 		return "", err // Error from getIconContent already includes icon name
 	}
 
-	// Construct the final SVG string.
-	// The data-lucide attribute names the icon, so a theme can restyle or replace it.
-	return fmt.Sprintf("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"%s\" data-lucide=\"%s\">%s</svg>",
-		props.Class, name, content), nil
+	// Construct the final SVG string, the attributes lucide-react renders,
+	// with its "lucide lucide-<name>" classes before the given ones.
+	// Gofer: data-lucide names the icon too, because the Express style
+	// swaps icons by that name and scripts change it on a shown icon.
+	class := strings.TrimSpace("lucide lucide-" + name + " " + props.Class)
+	size := props.Size
+	if size == 0 {
+		size = 24
+	}
+	return fmt.Sprintf("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"%s\" data-lucide=\"%s\"%s>%s</svg>",
+		size, size, templ.EscapeString(class), templ.EscapeString(name), attrString(props.Attributes), content), nil
+}
+
+// attrString renders extra attributes deterministically (sorted by key) so
+// they are stable as part of the cache key and the generated SVG.
+func attrString(attrs templ.Attributes) string {
+	if len(attrs) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(attrs))
+	for k := range attrs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		switch v := attrs[k].(type) {
+		case bool:
+			if v {
+				b.WriteString(" " + templ.EscapeString(k))
+			}
+		default:
+			b.WriteString(fmt.Sprintf(" %s=\"%s\"", templ.EscapeString(k), templ.EscapeString(fmt.Sprint(v))))
+		}
+	}
+	return b.String()
 }
 
 // getIconContent retrieves the raw inner SVG content for a given icon name.

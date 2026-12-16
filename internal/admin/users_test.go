@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,5 +121,23 @@ func TestIssueCredentialResetOnlyForWebmailUsers(t *testing.T) {
 func TestCodeOfUnknownErrorsIsInternal(t *testing.T) {
 	if CodeOf(nil) != "" || CodeOf(errors.New("sample")) != CodeInternal || CodeOf(&HookError{Err: errors.New("sample")}) != CodeInternal {
 		t.Fatal("unexpected codes")
+	}
+}
+
+// Service accounts' and tokens' errors say why in codes every caller
+// knows, like the others.
+func TestCodeOfServiceAccountErrors(t *testing.T) {
+	for err, want := range map[error]Code{
+		&auth.ServiceAccountValidationError{Fields: map[string]string{"name": "taken"}}: CodeInvalid,
+		auth.ErrServiceAccountRoleInvalid:                                               CodeInvalid,
+		auth.ErrAPITokenLifetimeInvalid:                                                 CodeInvalid,
+		auth.ErrServiceAccountNotFound:                                                  CodeUnavailable,
+		auth.ErrAPITokenNotFound:                                                        CodeUnavailable,
+		auth.ErrServiceAccountSignIn:                                                    CodeUnavailable,
+		auth.ErrAPITokenInvalid:                                                         CodeForbidden,
+	} {
+		if got := CodeOf(fmt.Errorf("wrapped: %w", err)); got != want {
+			t.Errorf("CodeOf(%v) = %q, want %q", err, got, want)
+		}
 	}
 }

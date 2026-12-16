@@ -163,6 +163,18 @@ var serverTextPatterns = []struct {
 	{regexp.MustCompile(`^“(.+)”, inside this folder, is one of the account's own folders, so this folder can't be (deleted|moved)\.$`), func(ctx context.Context, m []string) string {
 		return i18n.T(ctx, "server.pattern.own_child_"+m[2], "name", m[1])
 	}},
+	{regexp.MustCompile(`^“(.+)” is one of the shared mailbox's own folders, so it can't be (renamed|deleted|moved)\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_own_folder_"+m[2], "name", m[1])
+	}},
+	{regexp.MustCompile(`^“(.+)”, inside this folder, is one of the shared mailbox's own folders, so this folder can't be (deleted|moved)\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_own_child_"+m[2], "name", m[1])
+	}},
+	{regexp.MustCompile(`^This shared mailbox has no Trash folder to put “(.+)” in\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_no_trash_for", "name", m[1])
+	}},
+	{regexp.MustCompile(`^Gofer can't tell where “(.+)” goes back to in its shared mailbox\.$`), func(ctx context.Context, m []string) string {
+		return i18n.T(ctx, "server.pattern.shared_folder_no_way_back", "name", m[1])
+	}},
 	{regexp.MustCompile(`^“(.+)” is already in Trash\.$`), func(ctx context.Context, m []string) string {
 		return i18n.T(ctx, "server.pattern.folder_in_trash", "name", m[1])
 	}},
@@ -1107,10 +1119,12 @@ var serverTextKeys = map[string]string{
 	"This Meet link has already been used. Toggle Google Meet off and on to generate a new one.":                         "server.text.this_meet_link_has_already_been_used_toggle",
 	"This Outlook calendar is unavailable.":                                                                              "server.text.this_outlook_calendar_is_unavailable",
 	"This Teams draft is no longer available. Toggle Teams off and on to prepare another link.":                          "server.text.this_teams_draft_is_no_longer_available_toggle",
+	"That shared mailbox is turned off, so mail can't be sent from it. Turn it on, or choose another address.":           "server.text.shared_mailbox_off_cannot_send",
 	"This account can't send from that address. Choose another way to send it, or another address.":                      "server.text.this_account_can_t_send_from_that_address",
 	"This account can't write to its calendar. Check it in Accounts.":                                                    "server.text.this_account_can_t_write_to_its_calendar",
 	"This account doesn't sync calendars. Set up its calendars in Accounts first.":                                       "server.text.this_account_doesn_t_sync_calendars_set_up",
 	"This account has no Archive folder.":                                                                                "server.error.this_account_has_no_archive_folder",
+	"This shared mailbox has no Drafts folder.":                                                                          "server.text.this_shared_mailbox_has_no_drafts_folder",
 	"This account has no Drafts folder.":                                                                                 "server.text.this_account_has_no_drafts_folder",
 	"This account has no Spam folder.":                                                                                   "server.text.this_account_has_no_spam_folder",
 	"This account has no Trash folder.":                                                                                  "server.error.this_account_has_no_trash_folder",

@@ -40,7 +40,7 @@ func TestPasswordSecurityLayoutIsLocalAccessibleAndEscapesMessages(t *testing.T)
 	html := output.String()
 	for _, want := range []string{
 		`role="alert"`,
-		`src="/assets/js/popover.min.js?`,
+		`src="/assets/js/shadcn-templ-`,
 		`src="/assets/js/htmx.min.js"`,
 		`src="/assets/js/app.js"`,
 		`src="/assets/js/settings.js"`,
@@ -146,9 +146,9 @@ func TestPasswordSecuritySettingsRendersSessionHistoryWithoutInternalValues(t *t
 	html := output.String()
 	for _, want := range []string{
 		`data-security-sessions`, `aria-label="Current and recent sessions"`,
-		`data-tui-dialog-target="security-sessions-revoke-others"`,
+		`data-templ-controls="security-sessions-revoke-others"`,
 		`id="security-sessions-revoke-others"`,
-		`data-tui-dialog-target="security-session-revoke-1"`,
+		`data-templ-controls="security-session-revoke-1"`,
 		`id="security-session-revoke-1"`,
 		"Firefox on Linux", "Password · With authenticator app (TOTP)", "Current",
 		"Chrome on macOS", "Passkey · Phishing-resistant", "Active",
@@ -185,7 +185,7 @@ func TestPasswordSecuritySettingsRendersCompactLazySecurityActivityCard(t *testi
 	html := output.String()
 	for _, want := range []string{
 		`data-security-events`, "Your security activity", "42 events", "View activity",
-		`data-tui-dialog-target="security-activity-dialog"`,
+		`data-templ-controls="security-activity-dialog"`,
 		`hx-get="/settings/security/activity?page=1"`,
 		`hx-target="#security-activity-dialog-body"`, `hx-swap="innerHTML"`,
 		`id="security-activity-dialog"`, `id="security-activity-dialog-body"`,
@@ -659,16 +659,15 @@ func TestSecurityActionConfirmationDialogKeepsSubmissionInsideConfirmation(t *te
 		t.Fatal(err)
 	}
 	html := output.String()
-	start := strings.Index(html, "<dialog")
-	end := strings.Index(html, "</dialog>")
-	if start < 0 || end <= start {
-		t.Fatal("missing templui confirmation dialog")
+	start := strings.Index(html, `data-slot="dialog-content"`)
+	if start < 0 {
+		t.Fatal("missing the confirmation dialog")
 	}
-	confirmation := html[start:end]
+	confirmation := html[start:]
 	for _, want := range []string{
 		`method="post" action="/settings/security/sessions/reference/revoke"`,
 		`name="_csrf" value="csrf-value"`,
-		`type="submit"`, `data-tui-dialog-close`, `>Cancel</button>`,
+		`type="submit"`, `data-templ-dialog-close`, `>Cancel</button>`,
 		`Sign out &lt;private-client&gt;?`,
 	} {
 		if !strings.Contains(confirmation, want) {
@@ -741,5 +740,27 @@ func TestPasswordSecuritySettingsSetsAdministratorRulesApart(t *testing.T) {
 	}
 	if page := render(PasswordSecurityData{UnusedOwnProxies: 2}); !noted(page, "Your Gofer administrator doesn't let you use proxies of your own now.") {
 		t.Fatalf("unused proxies aren't a policy note: %q", page)
+	}
+}
+
+// Verifying leads back to the page that asked for it: the code form posts
+// the address and the passkey form goes there when done.
+func TestPasswordSecurityVerificationLeadsBack(t *testing.T) {
+	data := PasswordSecurityVerificationData{HasTOTP: true, HasPasskey: true, ReturnTo: "/settings/advanced", CSRFTokens: map[string]string{}}
+	var output bytes.Buffer
+	if err := PasswordSecurityVerification(data).Render(context.Background(), &output); err != nil {
+		t.Fatal(err)
+	}
+	page := output.String()
+	if !strings.Contains(page, `<input type="hidden" name="return_to" value="/settings/advanced">`) || !strings.Contains(page, `data-success-redirect="/settings/advanced"`) {
+		t.Fatalf("verification does not lead back:\n%s", page)
+	}
+	output.Reset()
+	data.ReturnTo = ""
+	if err := PasswordSecurityVerification(data).Render(context.Background(), &output); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), "return_to") || strings.Contains(output.String(), "data-success-redirect") {
+		t.Fatal("verification without a page to go back to names one")
 	}
 }

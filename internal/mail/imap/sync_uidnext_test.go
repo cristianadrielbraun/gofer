@@ -3,6 +3,7 @@ package imap
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -107,6 +108,57 @@ func TestSyncFolderIncrementalFetchesNewMailWithoutUIDNext(t *testing.T) {
 			}
 			if fetched, got := sync(); !slices.Equal(fetched, arrived) || got != arrived[len(arrived)-1] {
 				t.Fatalf("new mail: fetched %v, highest %d; want %v, %d", fetched, got, arrived, arrived[len(arrived)-1])
+			}
+		})
+	}
+}
+
+// Some servers keep reporting an old UIDNEXT for a few minutes after new
+// mail arrives. An incremental sync must still fetch that mail, and say the
+// server's UIDNEXT was stale, while a server that reports it correctly is
+// never taken for one that doesn't.
+func TestSyncFolderIncrementalFetchesMailPastAStaleUIDNext(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stale UIDNEXT %v", stale), func(t *testing.T) {
+			var frozen atomic.Uint32
+			uidNext := regexp.MustCompile(`\[UIDNEXT \d+\]`)
+			cfg, uids, _ := startInboxRewritingProxy(t, 2, func(string, string) (string, bool) { return "", false }, func(line string) string {
+				if n := frozen.Load(); n > 0 {
+					return uidNext.ReplaceAllString(line, fmt.Sprintf("[UIDNEXT %d]", n))
+				}
+				return line
+			})
+			highest := uids[len(uids)-1]
+			client, err := NewClient(context.Background(), cfg, "secret")
+			if err != nil {
+				t.Fatalf("NewClient() error = %v", err)
+			}
+			defer client.Close()
+			validity := inboxUIDValidity(t, client)
+
+			raw := []byte("From: sender@example.com\r\nMessage-ID: <late@example.com>\r\nSubject: Lunch on Friday?\r\n\r\nBody")
+			appended, err := client.AppendMessage(context.Background(), "INBOX", raw, nil, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stale {
+				frozen.Store(highest + 1)
+			}
+			var fetched []uint32
+			result, err := client.SyncFolderIncremental(context.Background(), "inbox", "INBOX", highest, validity, func(msgs []storage.SyncMessage) error {
+				for _, msg := range msgs {
+					fetched = append(fetched, msg.RemoteUID)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("SyncFolderIncremental() error = %v", err)
+			}
+			if !slices.Equal(fetched, []uint32{appended.UID}) || result.HighestUID != appended.UID {
+				t.Fatalf("fetched %v, highest %d; want [%d]", fetched, result.HighestUID, appended.UID)
+			}
+			if result.StaleUIDNext != stale {
+				t.Errorf("StaleUIDNext = %v, want %v", result.StaleUIDNext, stale)
 			}
 		})
 	}

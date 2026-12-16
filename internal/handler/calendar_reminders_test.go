@@ -149,4 +149,8 @@ func TestCalendarReminderTickPublishesOnce(t *testing.T) {
 	if len(got) != 1 || got[0].UserID != "one" || got[0].AccountID != "one-account" || got[0].Payload["event_id"] != "due" || got[0].Payload["title"] != "Planning" || !strings.HasPrefix(got[0].Payload["body"].(string), "In 10 minutes · ") || !strings.HasSuffix(got[0].Payload["body"].(string), " · Room 2") {
 		t.Fatalf("reminders published: %+v", got)
 	}
+	// The push service keeps the reminder until the event starts.
+	if got[0].Payload["starts_at"] != start.Format(time.RFC3339) {
+		t.Fatalf("reminder starts_at %v, want %s", got[0].Payload["starts_at"], start.Format(time.RFC3339))
+	}
 }

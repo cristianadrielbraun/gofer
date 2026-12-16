@@ -19,7 +19,7 @@ const AdminAuditActivityPath = "/admin/activity/administration"
 
 // AdminAuditKinds are the administration tab's filters: each keeps the
 // actions that start with it and a dot.
-var AdminAuditKinds = []string{"user", "group", "policy", "invitation", "security", "instance", "audit", "access"}
+var AdminAuditKinds = []string{"user", "group", "service_account", "policy", "invitation", "security", "instance", "audit", "access"}
 
 // AdminAuditActivityData is the administration tab of the Activity page.
 type AdminAuditActivityData struct {
@@ -83,9 +83,24 @@ func adminAuditSentence(ctx context.Context, record audit.Record) string {
 	case "user.session_signed_out":
 		agent, _ := record.Metadata["user_agent"].(string)
 		args = append(args, "client", ClientLabel(ctx, agent))
+	case "job.stopped":
+		// A job for one person names them; one for everyone doesn't.
+		job, _ := record.Metadata["job"].(string)
+		if record.Target.ID != "" {
+			return i18n.T(ctx, key+"_person", "target", target, "job", AdminJobKindName(ctx, job))
+		}
+		return i18n.T(ctx, key, "job", AdminJobKindName(ctx, job))
 	case "user.list_exported":
 		count, _ := adminAuditCount(record.Metadata["count"])
 		return i18n.N(ctx, key, count, "count", i18n.Number(ctx, count))
+	case "service_account.token_created", "service_account.token_revoked":
+		args = append(args, "token", fmt.Sprint(record.Metadata["token"]))
+	case "service_account.deleted":
+		count, _ := adminAuditCount(record.Metadata["tokens"])
+		if count == 0 {
+			return i18n.T(ctx, key+"_none", "target", target)
+		}
+		return i18n.N(ctx, key, count, "target", target, "count", i18n.Number(ctx, count))
 	case "group.renamed":
 		change := record.Changes["name"]
 		args = append(args, "from", fmt.Sprint(change.From), "to", fmt.Sprint(change.To))

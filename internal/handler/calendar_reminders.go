@@ -83,7 +83,8 @@ func calendarReminderEvent(owner string, due storage.CalendarReminderDue, locati
 	}
 	return mail.Event{Type: mail.EventCalendarReminder, UserID: owner, AccountID: accountID, Payload: map[string]any{
 		"title": title, "body": body, "event_id": event.ID, "tag": "gofer-calendar-reminder-" + event.ID,
-		"url": "/calendar?view=week&date=" + start.Format("2006-01-02"),
+		"url":       "/calendar?view=week&date=" + start.Format("2006-01-02"),
+		"starts_at": event.StartAt.UTC().Format(time.RFC3339),
 	}}
 }
 

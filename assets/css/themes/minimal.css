@@ -283,7 +283,15 @@
   color: var(--foreground);
 }
 
-[data-theme="minimal"]:not(.dark) .settings-select .select-content {
+[data-theme="minimal"]:not(.dark) .settings-select .select-content,
+[data-theme="minimal"]:not(.dark) .settings-select-menu {
+  background: var(--background);
+}
+
+/* On phones a settings list opens in the phone sheet, which is then the
+   panel. */
+[data-theme="minimal"]:not(.dark) [data-slot="drawer-popup"]:has([data-phone-sheet-body] > .settings-select-menu) {
+  --drawer-bleed-background: var(--background);
   background: var(--background);
 }
 
@@ -292,7 +300,8 @@
   background: var(--background);
 }
 
-[data-theme="minimal"]:not(.dark) .settings-select .select-content > .sticky {
+[data-theme="minimal"]:not(.dark) .settings-select .select-content > .sticky,
+[data-theme="minimal"]:not(.dark) .settings-select-menu > .sticky {
   background: var(--background);
 }
 
@@ -312,7 +321,10 @@
 
 [data-theme="minimal"]:not(.dark) .settings-select .select-item:hover,
 [data-theme="minimal"]:not(.dark) .settings-select .select-item:focus-visible,
-[data-theme="minimal"]:not(.dark) .settings-select .select-item[data-tui-selectbox-selected="true"] {
+[data-theme="minimal"]:not(.dark) .settings-select-menu .select-item:hover,
+[data-theme="minimal"]:not(.dark) .settings-select-menu .select-item:focus-visible,
+[data-theme="minimal"]:not(.dark) .settings-select-menu .select-item[data-highlighted],
+[data-theme="minimal"]:not(.dark) .settings-select-menu .select-item[data-selected] {
   background: var(--secondary);
   color: var(--foreground);
 }
@@ -329,7 +341,8 @@
 
 [data-theme="minimal"]:not(.dark) [data-avatar-admin] .select-item:hover,
 [data-theme="minimal"]:not(.dark) [data-avatar-admin] .select-item:focus-visible,
-[data-theme="minimal"]:not(.dark) [data-avatar-admin] .select-item[data-tui-selectbox-selected="true"] {
+[data-theme="minimal"]:not(.dark) [data-avatar-admin] .select-item[data-highlighted],
+[data-theme="minimal"]:not(.dark) [data-avatar-admin] .select-item[data-selected] {
   background: var(--secondary);
   color: var(--foreground);
 }
@@ -337,11 +350,11 @@
 /* === SQUARE CORNERS === */
 /* Controls that are round whatever the radius. */
 
-[data-corners="square"] label:has(input[role="switch"]) > div {
+[data-corners="square"] [data-slot="switch"] {
   border-radius: 0;
 }
 
-[data-corners="square"] label:has(input[role="switch"]) > div::after {
+[data-corners="square"] [data-slot="switch-thumb"] {
   border-radius: 0;
   height: 0.9rem;
   width: 0.9rem;
@@ -349,17 +362,17 @@
   box-shadow: none;
 }
 
-[data-corners="square"] label:has(input[role="switch"]:checked) > div::after {
+[data-corners="square"] [data-slot="switch-thumb"][data-checked] {
   translate: 1.0625rem 0;
 }
 
-[data-corners="square"] label:has(input[data-mail-filter-input][role="switch"]) > div::after {
+[data-corners="square"] [data-slot="switch"]:has(+ input[data-mail-filter-input]) > [data-slot="switch-thumb"] {
   height: 0.75rem;
   width: 0.75rem;
   margin-left: 0;
 }
 
-[data-corners="square"] label:has(input[data-mail-filter-input][role="switch"]:checked) > div::after {
+[data-corners="square"] [data-slot="switch"]:has(+ input[data-mail-filter-input]) > [data-slot="switch-thumb"][data-checked] {
   translate: 1rem 0;
 }
 

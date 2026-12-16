@@ -48,6 +48,7 @@ var adminPolicyChoices = map[string][]adminChoice{
 	policy.MailExport.Key:            adminAllowedChoices,
 	policy.CalendarSubscriptions.Key: adminAllowedChoices,
 	policy.WebPush.Key:               adminAllowedChoices,
+	policy.AIAccess.Key:              adminAllowedChoices,
 	policy.MinSyncInterval.Key:       adminMinSyncIntervalChoices(0, 5, 10, 15, 30),
 	policy.GroupConversations.Key: {
 		{"true", "admin.policies.group_conversations.on", ""},
@@ -264,9 +265,10 @@ func (h *Handler) renderAdminPolicies(w http.ResponseWriter, r *http.Request, ex
 	}
 	data.Verifying = stepUp && verification.Open
 	h.renderAdminPage(w, r, adminStatus(extras.status), views.AdminShellPage{
-		Section: views.AdminSectionPolicies,
-		Content: views.AdminPoliciesPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionPolicies,
+		Content:      views.AdminPoliciesPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminPoliciesPath,
 	})
 }
 
@@ -604,9 +606,10 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 	}
 	data.Verifying = stepUp && verification.Open
 	h.renderAdminPage(w, r, adminStatus(extras.status), views.AdminShellPage{
-		Section: views.AdminSectionPolicies,
-		Content: views.AdminNamedPolicyPage(data, verification),
-		Toasts:  adminErrorToasts(extras.pageError),
+		Section:      views.AdminSectionPolicies,
+		Content:      views.AdminNamedPolicyPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminPolicyPath(found.ID, data.Tab),
 	})
 }
 

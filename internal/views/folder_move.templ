@@ -60,10 +60,8 @@ templ FolderMoveDialog(data models.FolderMoveData) {
 				}
 			}
 			@dialog.Footer(dialog.FooterProps{Class: "shrink-0 px-6 py-4"}) {
-				@dialog.Close() {
-					@button.Button(button.Props{Variant: button.VariantOutline}) {
-						{ i18n.T(ctx, "common.cancel") }
-					}
+				@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+					{ i18n.T(ctx, "common.cancel") }
 				}
 				@button.Button(button.Props{
 					Class:      "gap-1.5",

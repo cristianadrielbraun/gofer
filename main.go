@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/cristianadrielbraun/gofer/internal/adminclient"
 	"github.com/cristianadrielbraun/gofer/internal/auditoperator"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/authoperator"
@@ -53,7 +54,12 @@ Authentication:
   gofer auth recover (--user-id <id> | --username <name>) --confirm <same value>
   gofer auth sessions revoke (--user-id <id> | --username <name>) --confirm <same value>
 
-Administration:
+Administration, through the admin API (gofer admin users --help for its settings):
+  gofer admin users list|show|disable|enable|invite
+  gofer admin groups list
+  gofer admin groups members add|remove <group ID> <ID or username>...
+
+Administration, on this server's database:
   gofer admin audit verify
   gofer admin audit export [--format csv|jsonl] [--since <time>] [--until <time>] [--action <action>]
 
@@ -70,6 +76,9 @@ func runApplication(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 	if handled, exitCode := runAuthCommand(ctx, args, stdout, stderr); handled {
 		return exitCode
+	}
+	if len(args) > 0 && args[0] == "admin" && adminclient.IsCommand(args[1:]) {
+		return adminclient.Run(ctx, args[1:], os.Getenv, nil, os.Stdin, stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "admin" {
 		databasePath := server.ConfiguredDatabasePath()

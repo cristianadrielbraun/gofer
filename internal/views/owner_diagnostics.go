@@ -57,11 +57,7 @@ func adminDiagnosticsRootAttributes(scope models.AdminWebmailScope, marker, tabs
 		attributes["data-diagnostics-events"] = "app"
 	}
 	if tabsPath != "" {
-		attributes["data-tui-tabs-path"] = tabsPath
-	} else {
-		// Tabs that don't follow the address stay out of Settings' own
-		// tab addresses.
-		attributes["data-tui-tabs-local"] = ""
+		attributes["data-tabs-path"] = tabsPath
 	}
 	return attributes
 }

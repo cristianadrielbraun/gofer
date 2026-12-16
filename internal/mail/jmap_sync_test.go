@@ -73,6 +73,13 @@ type fakeJMAPServer struct {
 	mailboxLog       []fakeMailboxChange
 	fullMailboxGets  int
 	noMailboxChanges bool
+	// sharedAccount, when set, lists one more mail account in the session,
+	// shared with the login under this name (id "a2"). The fake answers
+	// every account with the same mailboxes and emails.
+	sharedAccount string
+	// sharedNoSubmission keeps the login from sending from the shared
+	// account.
+	sharedNoSubmission bool
 }
 
 // emailIndex finds an email; the caller holds f.mu.
@@ -164,9 +171,17 @@ func newFakeJMAPServer(t *testing.T) *fakeJMAPServer {
 			if f.contactsAccount != "" {
 				contacts = fmt.Sprintf(`, "urn:ietf:params:jmap:contacts": %q`, f.contactsAccount)
 			}
+			shared := ""
+			if f.sharedAccount != "" {
+				submission := `, "urn:ietf:params:jmap:submission": {}`
+				if f.sharedNoSubmission {
+					submission = ""
+				}
+				shared = fmt.Sprintf(`, "a2": {"name": %q, "isPersonal": false, "accountCapabilities": {"urn:ietf:params:jmap:mail": {}`+submission+`}}`, f.sharedAccount)
+			}
 			f.mu.Unlock()
 			fmt.Fprintf(w, `{"capabilities": {"urn:ietf:params:jmap:core": {"maxCallsInRequest": 16, "maxObjectsInGet": %d}, "urn:ietf:params:jmap:mail": {}},
-				"accounts": {"a1": {"name": "robin@example.test"}}, "primaryAccounts": {"urn:ietf:params:jmap:mail": "a1"`+contacts+`},
+				"accounts": {"a1": {"name": "robin@example.test", "isPersonal": true, "accountCapabilities": {"urn:ietf:params:jmap:mail": {}}}`+shared+`}, "primaryAccounts": {"urn:ietf:params:jmap:mail": "a1"`+contacts+`},
 				"username": "robin@example.test", "apiUrl": "/jmap/", "state": "s1", %s
 				"downloadUrl": "/jmap/download/{accountId}/{blobId}/{name}?accept={type}"}`, max, events)
 		case "/jmap/events":
@@ -1672,6 +1687,95 @@ func TestSyncSendsAFolderMarkedReadToJMAPInOneRequest(t *testing.T) {
 	})
 	if pending != 0 {
 		t.Fatalf("%d changes still queued after replay", pending)
+	}
+}
+
+func TestJMAPFlagColorsBatchTargetsExactEmailsAndPreservesOtherKeywords(t *testing.T) {
+	f := newUserGmailFixture(t)
+	server := newFakeJMAPServer(t)
+	server.emailState = "c0"
+	server.setMailboxes(
+		jmap.Mailbox{ID: "mb-in", Name: "Inbox", Role: "inbox", MyRights: readable()},
+		jmap.Mailbox{ID: "mb-sent", Name: "Sent", Role: "sent", MyRights: readable()},
+	)
+	for i, id := range []string{"copy-a", "copy-b", "sent-copy"} {
+		folder := "mb-in"
+		if i == 2 {
+			folder = "mb-sent"
+		}
+		email := testJMAPEmail(id, "Garden notes", i+1, folder)
+		if i != 1 {
+			email.MessageID = []string{"garden-notes@example.test"}
+		}
+		email.Keywords = map[string]bool{"$flagged": true, "$mailflagbit0": true, "$hasmemo": true, "$vendor": true}
+		server.emails = append(server.emails, email)
+	}
+	useFakeJMAPAccount(t, f, server)
+	ctx := t.Context()
+	account := f.ids["alice"]
+	if err := f.worker.Sync(ctx, "alice", account); err != nil {
+		t.Fatal(err)
+	}
+	inbox := jmapLocalFolderID(account, "mb-in")
+	editColors := func(db *storage.DB, add bool) error {
+		page, err := db.GetEmailsRangeFilteredForUser(ctx, "alice", inbox, 0, 10, models.EmailFilters{ByMessage: true})
+		if err != nil || len(page.Emails) != 2 {
+			return fmt.Errorf("inbox before edit: %+v (%v)", page, err)
+		}
+		for _, email := range page.Emails {
+			var messageID int64
+			if err := db.Read().QueryRow(`SELECT id FROM messages WHERE id=?`, email.ID).Scan(&messageID); err != nil {
+				return err
+			}
+			info, err := db.GetMessageMutationInfoInFolder(ctx, messageID, inbox)
+			if err != nil || info == nil {
+				return fmt.Errorf("look up %s before edit: %v", email.ID, err)
+			}
+			if err := db.SetMessageFlagColorForUser(ctx, "alice", []storage.ThreadMessageMutationInfo{{MessageID: messageID, MessageMutationInfo: *info}}, keywords.FlagColorBlue, add); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	f.local(t, "alice", func(db *storage.DB) error {
+		return editColors(db, true)
+	})
+	if err := f.worker.Sync(ctx, "alice", account); err != nil {
+		t.Fatal(err)
+	}
+	server.mu.Lock()
+	sets := server.emailSets
+	server.mu.Unlock()
+	if sets != 1 {
+		t.Fatalf("JMAP set requests = %d, want a single color batch", sets)
+	}
+	for _, id := range []string{"copy-a", "copy-b", "sent-copy"} {
+		email, _ := server.email(id)
+		want := map[string]bool{"$flagged": true, "$hasmemo": true, "$vendor": true}
+		if id == "sent-copy" {
+			want["$mailflagbit0"] = true
+		} else {
+			want["$mailflagbit2"] = true
+		}
+		if !maps.Equal(email.Keywords, want) {
+			t.Fatalf("%s keywords = %v, want %v", id, email.Keywords, want)
+		}
+	}
+	f.local(t, "alice", func(db *storage.DB) error {
+		return editColors(db, false)
+	})
+	if err := f.worker.Sync(ctx, "alice", account); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"copy-a", "copy-b", "sent-copy"} {
+		email, _ := server.email(id)
+		want := map[string]bool{"$flagged": true, "$hasmemo": true, "$vendor": true}
+		if id == "sent-copy" {
+			want["$mailflagbit0"] = true
+		}
+		if !maps.Equal(email.Keywords, want) {
+			t.Fatalf("%s keywords after removing Blue = %v, want %v", id, email.Keywords, want)
+		}
 	}
 }
 

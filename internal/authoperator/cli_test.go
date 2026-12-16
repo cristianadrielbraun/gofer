@@ -35,6 +35,17 @@ func createOperatorTestDatabase(t *testing.T) string {
 		db.Close()
 		t.Fatalf("insert operator users: %v", err)
 	}
+	// A service account is an administrator nobody signs in as, so it
+	// isn't counted among the active administrators.
+	for _, statement := range []string{
+		`INSERT INTO users (id, username, username_normalized, status, auth_version, is_admin, user_type) VALUES ('hr-sync', 'hr-sync', 'hr-sync', 'active', 1, 1, 'management')`,
+		`INSERT INTO service_accounts (user_id, created_at) VALUES ('hr-sync', CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := db.Write().Exec(statement); err != nil {
+			db.Close()
+			t.Fatalf("insert service account: %v", err)
+		}
+	}
 	if _, err := db.Write().Exec(`
 		INSERT INTO auth_system_state (id, initialized, owner_user_id, initialized_at, cutover_version)
 		VALUES (1, 1, ?, CURRENT_TIMESTAMP, 1)`, ownerID); err != nil {

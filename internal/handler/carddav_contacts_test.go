@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -468,4 +469,66 @@ func allowLocalDAVServers(t *testing.T) {
 	previous := davPlaintextPolicy.Load()
 	setDAVPlaintextPolicy(func(context.Context, string, int) bool { return true })
 	t.Cleanup(func() { davPlaintextPolicy.Store(previous) })
+}
+
+// A server that files a new card under a name of its own, as Aruba files it
+// by its UID: Gofer keeps the card's real name and version, so the next change
+// or delete reaches it.
+func TestCardDAVPushKeepsTheNameTheServerGaveANewCard(t *testing.T) {
+	allowLocalDAVServers(t)
+	ctx := davTestContext(t)
+	db, store := newCardDAVDeleteTestStore(t)
+	if _, err := db.Write().Exec(`INSERT INTO accounts (id, user_id, email_address, display_name) VALUES ('acc', 'default', 'me@example.com', 'Me')`); err != nil {
+		t.Fatalf("insert account: %v", err)
+	}
+	contactID, _, err := db.UpsertSyncedContact(ctx, "default", "acc", "Alex Rivera", "alex@example.com")
+	if err != nil {
+		t.Fatalf("UpsertSyncedContact() error = %v", err)
+	}
+	stored := "/book/urn:uuid:" + contactID
+	var sent string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.Method == http.MethodPut {
+			sent = r.URL.Path
+			w.Header().Set("ETag", `"put"`)
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		w.WriteHeader(http.StatusMultiStatus)
+		switch {
+		case strings.Contains(string(body), "addressbook-multiget"):
+			fmt.Fprint(w, `<d:multistatus xmlns:d="DAV:"><d:response><d:href>`+sent+`</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response></d:multistatus>`)
+		case strings.Contains(string(body), `prop-filter name="UID"`) && strings.Contains(string(body), "urn:uuid:"+contactID):
+			fmt.Fprint(w, `<d:multistatus xmlns:d="DAV:"><d:response><d:href>`+stored+`</d:href><d:propstat><d:prop><d:getetag>"stored"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, body)
+		}
+	}))
+	defer server.Close()
+	if err := store.SaveContactSyncConfig(ctx, "default", "acc", models.ContactSyncConfig{
+		AccountID:      "acc",
+		UserID:         "default",
+		Provider:       providers.ProviderCardDAV,
+		Enabled:        true,
+		AddressBookURL: server.URL + "/book/",
+		AddressBooks:   []models.ContactAddressBook{{Name: "Personal", URL: server.URL + "/book/", Default: true}},
+		Username:       "user",
+	}, "pass"); err != nil {
+		t.Fatalf("SaveContactSyncConfig() error = %v", err)
+	}
+
+	h := &Handler{db: db, accountStore: store}
+	contact := models.Contact{ID: contactID, Name: "Alex Rivera", Email: "alex@example.com"}
+	if err := h.pushContactToCardDAVAccount(ctx, "default", contact, "acc"); err != nil {
+		t.Fatalf("pushContactToCardDAVAccount() error = %v", err)
+	}
+	sources, err := db.GetContactSources(ctx, "default", contactID, providers.ProviderCardDAV)
+	if err != nil || len(sources) != 1 {
+		t.Fatalf("sources = %#v, err = %v", sources, err)
+	}
+	if sources[0].RemoteID != server.URL+stored || sources[0].Etag != `"stored"` {
+		t.Fatalf("card kept as %s %s, want the server's name and version", sources[0].RemoteID, sources[0].Etag)
+	}
 }

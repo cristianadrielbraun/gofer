@@ -16,7 +16,7 @@ templ adminPolicyOptionList(options []AdminPolicyOption, problem, note string) {
 	<div class="space-y-2" data-admin-policy-options>
 		for _, option := range options {
 			<label for={ "admin-policy-option-" + option.Value } class="flex cursor-pointer items-center gap-3 rounded-md border border-border px-3 py-2.5 hover:bg-accent/35">
-				@checkbox.Checkbox(checkbox.Props{ID: "admin-policy-option-" + option.Value, Name: "option", Value: option.Value, Checked: option.Checked, Class: "shrink-0"})
+				@checkbox.Checkbox(checkbox.Props{ID: "admin-policy-option-" + option.Value, Name: "option", Value: option.Value, DefaultChecked: option.Checked, Class: "shrink-0"})
 				<span class="text-sm font-semibold text-foreground">{ option.Label }</span>
 			</label>
 		}

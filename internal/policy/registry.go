@@ -48,6 +48,10 @@ const (
 	CategoryData        Category = "data"
 	CategoryPreferences Category = "preferences"
 	CategoryActivity    Category = "activity"
+	// CategoryBranding is for what people see before they sign in and
+	// where they find help: the server's name, a sign-in message and a
+	// support link.
+	CategoryBranding Category = "branding"
 )
 
 // Spec describes a setting, whatever its type.

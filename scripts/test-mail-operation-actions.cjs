@@ -42,7 +42,7 @@ function setup(response) {
       getElementById(id) { return id === 'mail-operation-undo-dialog' ? dialog : null },
     },
     window: {
-      tui: { dialog: { open(id) { calls.opened.push(id) }, close(id) { calls.closed.push(id) } } },
+      templ: { dialog: { open(id) { calls.opened.push(id) }, close(id) { calls.closed.push(id) } } },
       htmx: { ajax(method, url, options) { calls.reloads.push([method, url, options.target]) } },
       location: { reload() { throw new Error('should reload with htmx') } },
     },

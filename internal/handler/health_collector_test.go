@@ -3,8 +3,11 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -204,4 +208,61 @@ func TestHealthEventsMarkWhoseMailChanged(t *testing.T) {
 	expect("bob's account added", "bob")
 	f.h.healthChanged("alice")
 	expect("alice's account removed", "alice")
+}
+
+// A fill longer than one batch, such as the first after an upgrade, shows
+// on the Jobs page with its progress, and leaves it when it finishes
+// cleanly. A short one isn't listed.
+func TestHealthFillShowsOnTheJobsPage(t *testing.T) {
+	f := newOwnedAdminDiagnosticFixture(t)
+	ctx := t.Context()
+	var published []models.AdminJob
+	f.admin.jobs = newAdminJobs(func(job models.AdminJob) { published = append(published, job) })
+	if _, err := f.admin.collectDueHealth(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(published) != 0 {
+		t.Fatalf("a short fill was listed: %+v", published)
+	}
+	now := time.Now().UTC()
+	for i := range healthBatch + 10 {
+		id := fmt.Sprintf("crowd-%03d", i)
+		if _, err := f.system.Write().Exec(`INSERT INTO users (id, username, username_normalized, name, status, auth_version, user_type, is_admin, created_at, updated_at)
+			VALUES (?, ?, ?, '', 'active', 1, 'webmail', 0, ?, ?)`, id, id, id, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done, err := f.admin.collectDueHealth(ctx, false)
+	if err != nil || done != healthBatch+10 {
+		t.Fatalf("fill = %d, %v", done, err)
+	}
+	var progress []int
+	for i, job := range published {
+		// The total follows the first event at once.
+		if job.Kind != models.AdminJobHealthCheck || (i > 0 && job.Total != done) {
+			t.Fatalf("published %+v", job)
+		}
+		progress = append(progress, job.Done)
+	}
+	last := published[len(published)-1]
+	if last.State != models.AdminJobDone || !slices.Contains(progress, healthBatch) || last.Done != done {
+		t.Fatalf("the fill's job went %v, ending %+v", progress, last)
+	}
+	if listed := f.admin.jobs.list(); len(listed) != 0 {
+		t.Fatalf("a clean fill stayed listed: %+v", listed)
+	}
+
+	// Ended by shutdown, or by an error, it stays listed and says which.
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	shutdown := f.admin.jobs.start(models.AdminJobHealthCheck, "", "", "", nil, true)
+	f.admin.jobs.finishBackground(stopped, shutdown, context.Canceled)
+	broken := f.admin.jobs.start(models.AdminJobHealthCheck, "", "", "", nil, true)
+	f.admin.jobs.finishBackground(ctx, broken, errors.New("database is locked"))
+	if got, _ := f.admin.jobs.get(shutdown); got.State != models.AdminJobStopped {
+		t.Errorf("a fill ended by shutdown = %+v", got)
+	}
+	if got, _ := f.admin.jobs.get(broken); got.State != models.AdminJobFailed || got.Error != "database is locked" {
+		t.Errorf("a fill ended by an error = %+v", got)
+	}
 }

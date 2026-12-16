@@ -323,3 +323,74 @@ func TestManageFoldersDialog(t *testing.T) {
 		t.Errorf("label menu = %v", folderMenuActions(body))
 	}
 }
+
+// A folder in a shared mailbox goes into that mailbox's own Trash and comes
+// back out inside the mailbox, never into or out of the account's own
+// folders, so it stays where everyone who uses the mailbox has it. The
+// mailbox's own folders, such as its Sent, are kept as they are, and a
+// mailbox without a Trash has its folders deleted only when asked to be
+// for good.
+func TestManageSharedMailboxFolders(t *testing.T) {
+	f := newMailExportFixture(t)
+	h, ctx := f.h, t.Context()
+	accountID := f.account.ID
+	for _, name := range []string{"Trash", "Shared", "Shared/team", "Shared/team/Sent", "Shared/team/Deleted Items", "Shared/team/Plans"} {
+		f.createServerFolder(t, name)
+	}
+	shared := func(id, parent, remote, name, role string) storage.UpsertFolderInput {
+		return storage.UpsertFolderInput{ID: id, AccountID: accountID, ParentID: parent, RemoteID: remote, Name: name, Role: "custom", Selectable: true, SharedMailbox: "team@example.test", SharedRole: role}
+	}
+	if err := f.db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+		shared("team", "", "Shared/team", "team", "root"),
+		shared("team-sent", "team", "Shared/team/Sent", "Sent", "sent"),
+		shared("team-bin", "team", "Shared/team/Deleted Items", "Deleted Items", "trash"),
+		shared("team-plans", "team", "Shared/team/Plans", "Plans", "custom"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	folder := func(id string) map[string]string { return map[string]string{"id": id} }
+
+	rec := identityRequest(t, h, h.handleFolderInfo, http.MethodGet, "/", folder("team-plans"), nil, true)
+	var info folderInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil || info.TrashName != "Deleted Items" || !info.Shared || info.Fixed {
+		t.Fatalf("info = %+v, %v; want the shared mailbox's Trash", info, err)
+	}
+	rec = identityRequest(t, h, h.handleFolderInfo, http.MethodGet, "/", folder("team-sent"), nil, true)
+	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil || !info.Fixed {
+		t.Fatalf("shared Sent info = %+v, %v; want it fixed", info, err)
+	}
+	if rec := identityRequest(t, h, h.handleRenameFolder, http.MethodPost, "/", folder("team-sent"), url.Values{"name": {"Outbox"}}, true); rec.Code != http.StatusBadRequest {
+		t.Fatalf("rename shared Sent = %d %q, want 400", rec.Code, rec.Body.String())
+	}
+	if rec := identityRequest(t, h, h.handleDeleteFolder, http.MethodPost, "/", folder("team-sent"), url.Values{"permanent": {"1"}}, true); rec.Code != http.StatusBadRequest {
+		t.Fatalf("delete shared Sent = %d %q, want 400", rec.Code, rec.Body.String())
+	}
+
+	if rec := identityRequest(t, h, h.handleDeleteFolder, http.MethodPost, "/", folder("team-plans"), nil, true); rec.Code != http.StatusOK {
+		t.Fatalf("delete = %d %q", rec.Code, rec.Body.String())
+	}
+	if got, want := f.serverFolders(t), []string{"Archive", "Archive/2024", "INBOX", "Shared", "Shared/team", "Shared/team/Deleted Items", "Shared/team/Deleted Items/Plans", "Shared/team/Sent", "Trash"}; !slices.Equal(got, want) {
+		t.Fatalf("server folders after delete = %v, want %v", got, want)
+	}
+	if moved, err := f.db.ManagedFolderForUser(ctx, "owner", "team-plans"); err != nil || !moved.InTrash || moved.ParentID != "team-bin" {
+		t.Fatalf("folder in the shared Trash = %+v, %v", moved, err)
+	}
+
+	if rec := identityRequest(t, h, h.handleRestoreFolder, http.MethodPost, "/", folder("team-plans"), nil, true); rec.Code != http.StatusOK {
+		t.Fatalf("restore = %d %q", rec.Code, rec.Body.String())
+	}
+	if got, want := f.serverFolders(t), []string{"Archive", "Archive/2024", "INBOX", "Shared", "Shared/team", "Shared/team/Deleted Items", "Shared/team/Plans", "Shared/team/Sent", "Trash"}; !slices.Equal(got, want) {
+		t.Fatalf("server folders after restore = %v, want %v", got, want)
+	}
+
+	if _, err := f.db.Write().ExecContext(ctx, `DELETE FROM folders WHERE id = 'team-bin'`); err != nil {
+		t.Fatal(err)
+	}
+	rec = identityRequest(t, h, h.handleDeleteFolder, http.MethodPost, "/", folder("team-plans"), nil, true)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "shared mailbox has no Trash") {
+		t.Fatalf("delete without a shared Trash = %d %q, want 409", rec.Code, rec.Body.String())
+	}
+	if got := f.serverFolders(t); !slices.Contains(got, "Shared/team/Plans") || slices.Contains(got, "Trash/Plans") {
+		t.Fatalf("server folders = %v; the folder left its shared mailbox", got)
+	}
+}

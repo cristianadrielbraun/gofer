@@ -44,6 +44,9 @@ type JMAPPushWatcher struct {
 	onNotify   func()
 	onContacts func()
 	onStatus   func(imap.IdleWatcherStatus)
+	// mailboxesOff gives the shared mailboxes the user turned off, by
+	// address, whose changes don't start a sync.
+	mailboxesOff func(context.Context) map[string]bool
 
 	mu     sync.Mutex
 	stop   context.CancelFunc
@@ -65,6 +68,15 @@ func NewJMAPPushWatcher(cfg *models.AccountConfig, password string, onNotify fun
 // called before Run.
 func (w *JMAPPushWatcher) WithContacts(onContacts func()) *JMAPPushWatcher {
 	w.onContacts = onContacts
+	return w
+}
+
+// WithSharedMailboxesOff keeps changes in the shared mailboxes off reports as
+// turned off, by address, from starting a sync, which would skip them. It is
+// asked again for each change, so a mailbox turned back on wakes the sync
+// at once. It is called before Run.
+func (w *JMAPPushWatcher) WithSharedMailboxesOff(off func(context.Context) map[string]bool) *JMAPPushWatcher {
+	w.mailboxesOff = off
 	return w
 }
 
@@ -160,15 +172,43 @@ func (w *JMAPPushWatcher) watch(ctx context.Context, onOpen func()) error {
 	if contactsAccount != "" {
 		types = append(types, "ContactCard", "AddressBook")
 	}
+	// Mail in a shared mailbox, a JMAP account of its own, wakes the sync
+	// as the login's own mail does, unless the user turned the mailbox off.
+	sharedMail := map[string]string{}
+	contactAccounts := map[string]bool{contactsAccount: true}
+	for _, shared := range jmapSharedAccountsWith(session, jmap.CapabilityContacts) {
+		contactAccounts[shared] = true
+	}
+	for _, target := range jmapSharedAccounts(session) {
+		sharedMail[target.account] = target.mailbox
+	}
 	err = client.WatchEvents(ctx, session, types, jmapPushPing, onOpen, func(change jmap.StateChange) {
-		mail := change.Changed[account]
-		if mail["Email"] != "" || mail["Mailbox"] != "" {
+		var off map[string]bool
+		for changed, states := range change.Changed {
+			if states["Email"] == "" && states["Mailbox"] == "" {
+				continue
+			}
+			mailbox, shared := sharedMail[changed]
+			if changed != account && !shared {
+				continue
+			}
+			if shared && w.mailboxesOff != nil {
+				if off == nil {
+					off = w.mailboxesOff(ctx)
+				}
+				if off[mailbox] {
+					continue
+				}
+			}
 			w.onNotify()
+			break
 		}
 		if contactsAccount != "" {
-			contacts := change.Changed[contactsAccount]
-			if contacts["ContactCard"] != "" || contacts["AddressBook"] != "" {
-				w.onContacts()
+			for changed, states := range change.Changed {
+				if contactAccounts[changed] && (states["ContactCard"] != "" || states["AddressBook"] != "") {
+					w.onContacts()
+					break
+				}
 			}
 		}
 	})
