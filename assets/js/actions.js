@@ -121,6 +121,7 @@
     "retryCalendarTeams",
     "retryCalendarTeamsPreview",
     "saveComposeDraft",
+    "saveMailLabelScope",
     "saveWizardEmailService",
     "scheduleCompose",
     "selectCalendarGuest",

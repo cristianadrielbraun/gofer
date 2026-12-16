@@ -54,6 +54,13 @@ function mailSearchBandRem(viewMode) {
   return viewMode === "table" ? 1.25 : 1.5
 }
 
+function sidebarTagLinkMatches(link, tag) {
+  var data = link.dataset
+  if ((data.sidebarTagLabel || "") !== tag.label || (data.sidebarTagAccount || "") !== tag.accountId) return false
+  if (tag.providerId) return data.sidebarTagProviderId === tag.providerId && data.sidebarTagProviderType === tag.providerType
+  return data.sidebarTagProviderType !== "user"
+}
+
 // Mail card rows are shorter on small screens, where they use a fixed phone layout
 // (see the small-screen mail list styles).
 function mailCardRowRem() {
@@ -2665,7 +2672,7 @@ class VirtualMailList {
       url += sep + "tag_provider_id=" + encodeURIComponent(tag.providerId)
       sep = "&"
     }
-    if (tag.label === filterTag && tag.providerId && tag.providerType) {
+    if (tag.label === filterTag && tag.providerType) {
       url += sep + "tag_provider_type=" + encodeURIComponent(tag.providerType)
       sep = "&"
     }
@@ -2851,7 +2858,7 @@ class VirtualMailList {
     params.set("sort_order", filters.sortOrder || "desc")
     if (tag.label === filterTag && tag.accountId) params.set("tag_account_id", tag.accountId)
     if (tag.label === filterTag && tag.providerId) params.set("tag_provider_id", tag.providerId)
-    if (tag.label === filterTag && tag.providerId && tag.providerType) params.set("tag_provider_type", tag.providerType)
+    if (tag.label === filterTag && tag.providerType) params.set("tag_provider_type", tag.providerType)
     if (this.searchScope && window.GoferMailSearch) {
       // A search switched to in place knows the folder it started from before
       // the address does (GoferMailSearch.enter).
@@ -3144,7 +3151,7 @@ class VirtualMailList {
       if (tag.label) {
         var tagLinks = document.querySelectorAll("aside a[data-sidebar-tag-filter]")
         for (var i = 0; i < tagLinks.length; i++) {
-          if ((tagLinks[i].dataset.sidebarTagLabel || "") === tag.label && (tagLinks[i].dataset.sidebarTagAccount || "") === tag.accountId) {
+          if (sidebarTagLinkMatches(tagLinks[i], tag)) {
             link = tagLinks[i]
             break
           }
@@ -4775,7 +4782,7 @@ function moveMailListTo(state) {
     if (sidebarTag.label) {
       var tagLinks = sidebar.querySelectorAll("a[data-sidebar-tag-filter]")
       for (var t = 0; t < tagLinks.length; t++) {
-        if ((tagLinks[t].dataset.sidebarTagLabel || "") === sidebarTag.label && (tagLinks[t].dataset.sidebarTagAccount || "") === sidebarTag.accountId) {
+        if (sidebarTagLinkMatches(tagLinks[t], sidebarTag)) {
           activeLink = tagLinks[t]
           break
         }
