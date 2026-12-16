@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -91,16 +91,16 @@ type mailTransferDelete struct {
 
 type mailTransferJob struct {
 	mailJobInfo
-	SourceAccountID string                `json:"source_account_id"`
-	SourceEmail     string                `json:"source_email"`
-	TargetAccountID string                `json:"target_account_id"`
-	TargetEmail     string                `json:"target_email"`
-	TargetProvider  string                `json:"target_provider"`
-	Move            bool                  `json:"move"`
+	SourceAccountID string `json:"source_account_id"`
+	SourceEmail     string `json:"source_email"`
+	TargetAccountID string `json:"target_account_id"`
+	TargetEmail     string `json:"target_email"`
+	TargetProvider  string `json:"target_provider"`
+	Move            bool   `json:"move"`
 	// ForGood deletes moved messages for good instead of putting them in
 	// the first account's Trash.
 	ForGood bool                  `json:"for_good,omitempty"`
-	Folders         []*mailTransferFolder `json:"folders"`
+	Folders []*mailTransferFolder `json:"folders"`
 	// PendingDelete holds moved messages whose copies are saved but which
 	// are not yet deleted from the first account.
 	PendingDelete []mailTransferDelete `json:"pending_delete,omitempty"`

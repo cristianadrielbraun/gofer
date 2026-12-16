@@ -19,7 +19,9 @@ func TestNotificationSettingsSayWhenWebPushIsNotAllowed(t *testing.T) {
 		}
 		return out.String()
 	}
-	offered := func(html string) bool { return strings.Contains(html, `data-value="web_push"`) || strings.Contains(html, `value="web_push"`) }
+	offered := func(html string) bool {
+		return strings.Contains(html, `data-value="web_push"`) || strings.Contains(html, `value="web_push"`)
+	}
 	if html := render(true, "auto"); strings.Contains(html, "data-web-push-not-allowed") || !offered(html) {
 		t.Fatal("allowed: Web Push isn't offered, or a note shows")
 	}

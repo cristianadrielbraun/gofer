@@ -535,8 +535,8 @@ func (s *Service) SendTestPush(ctx context.Context, userID, endpoint string) err
 		"body":     body,
 		"icon":     icon,
 		"initials": newMailNotificationInitials(example, settings),
-		"tag":   "gofer-test-notification",
-		"url":   "/settings/advanced",
+		"tag":      "gofer-test-notification",
+		"url":      "/settings/advanced",
 	})
 	if err != nil {
 		return err
