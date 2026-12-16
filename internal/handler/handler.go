@@ -63,6 +63,7 @@ type Handler struct {
 	userStorage         *storage.AccountRouting
 	settingsRouting     *storage.AccountRouting // users' own settings stores, for the base handler (see withSettingsDB)
 	ownedMailbox        *Handler
+	mcpDispatch         http.Handler // the routes MCP tools run through (mcp_invoke.go)
 	userIMAP            *mail.UserIMAP
 	userCredentials     *mailauth.UserCredentials
 	userMutationState   *userMessageMutationState

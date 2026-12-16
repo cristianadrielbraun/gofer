@@ -48,6 +48,7 @@ var adminPolicyChoices = map[string][]adminChoice{
 	policy.MailExport.Key:            adminAllowedChoices,
 	policy.CalendarSubscriptions.Key: adminAllowedChoices,
 	policy.WebPush.Key:               adminAllowedChoices,
+	policy.AIAccess.Key:              adminAllowedChoices,
 	policy.MinSyncInterval.Key:       adminMinSyncIntervalChoices(0, 5, 10, 15, 30),
 	policy.GroupConversations.Key: {
 		{"true", "admin.policies.group_conversations.on", ""},

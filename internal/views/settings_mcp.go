@@ -11,6 +11,7 @@ import (
 
 // MCPSettingsData is what Settings > Advanced > AI access shows.
 type MCPSettingsData struct {
+	// Enabled is whether the user may use AI access (mcpAllowed).
 	Enabled  bool
 	Endpoint string
 	Scopes   []string
