@@ -25,7 +25,7 @@ templ OutlookMailAccessButton(account models.Account) {
 }
 
 templ outlookMailAccessNote() {
-	<p class="mt-1.5 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-mail-access-needed>
+	<p class="mt-3 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-mail-access-needed>
 		@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
 		<span>{ i18n.T(ctx, "settings.mail_access.outlook_needed") }</span>
 	</p>
