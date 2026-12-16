@@ -15,6 +15,7 @@ import (
 	mailtransport "github.com/cristianadrielbraun/gofer/internal/mail/transport"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/netguard"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -83,21 +84,49 @@ func (p *UserProviderMail) sendOutlookSMTP(ctx context.Context, o *SyncOrchestra
 		result.Error, result.Retryable = err, true
 		return result, true
 	}
-	server := outlookSMTPServer
-	server.SmtpUsername, server.Proxy = strings.TrimSpace(scope.account.Email), scope.config.Proxy
-	client, err := smtpclient.NewClient(ctx, &server, token)
-	if smtpclient.IsAuthDisabled(err) {
+	outcome, sent, err := sendOutlookSMTPData(ctx, scope.account.Email, scope.config.Proxy, token, from, recipients, data)
+	if !sent {
 		log.Printf("outlook send account=%s: SMTP sign-in is turned off (%v), sending through Graph", scope.id, err)
 		return result, false
 	}
+	result.Outcome, result.Error = outcome, err
+	result.Retryable = outcome == models.SendFailed && smtpclient.IsRetryable(err)
+	return result, true
+}
+
+// SendOutlookSMTP sends mime through Microsoft's SMTP server, signed in as
+// the Outlook account's address with token, through proxy. Without its Bcc
+// header, as withoutBcc says. sent is false, with nothing sent, when
+// Microsoft says SMTP sign-in is turned off for the mailbox (5.7.139), and
+// the message should go through Graph instead; err then says so. Otherwise
+// the outcome and err are the send's answer, and a failure once DATA is
+// under way may have sent it.
+func SendOutlookSMTP(ctx context.Context, address string, proxy *netguard.Proxy, token, from string, recipients []string, mime []byte) (outcome models.SendResult, sent bool, err error) {
+	if strings.TrimSpace(address) == "" || strings.TrimSpace(from) == "" || len(recipients) == 0 {
+		return models.SendFailed, true, errors.New("the Outlook account's address, the sender or the recipients are missing")
+	}
+	data, err := withoutBcc(mime)
 	if err != nil {
-		result.Error, result.Retryable = err, smtpclient.IsRetryable(err)
-		return result, true
+		return models.SendFailed, true, err
+	}
+	return sendOutlookSMTPData(ctx, address, proxy, token, from, recipients, data)
+}
+
+// sendOutlookSMTPData is SendOutlookSMTP for a message already without its
+// Bcc header.
+func sendOutlookSMTPData(ctx context.Context, address string, proxy *netguard.Proxy, token, from string, recipients []string, data []byte) (models.SendResult, bool, error) {
+	server := outlookSMTPServer
+	server.SmtpUsername, server.Proxy = strings.TrimSpace(address), proxy
+	client, err := smtpclient.NewClient(ctx, &server, token)
+	if smtpclient.IsAuthDisabled(err) {
+		return models.SendFailed, false, err
+	}
+	if err != nil {
+		return models.SendFailed, true, err
 	}
 	defer client.Close()
-	result.Outcome, result.Error = client.SendRaw(ctx, from, recipients, data)
-	result.Retryable = result.Outcome == models.SendFailed && smtpclient.IsRetryable(result.Error)
-	return result, true
+	outcome, err := client.SendRaw(ctx, from, recipients, data)
+	return outcome, true, err
 }
 
 // withoutBcc is mime without its Bcc header. Graph takes the blind copies

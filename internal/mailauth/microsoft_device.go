@@ -60,8 +60,14 @@ func (m *Service) UsesMicrosoftDeviceCode() bool {
 
 // StartMicrosoftDeviceSignIn asks Microsoft for a user code and keeps the
 // device code under the account OAuth flow state that will consume it.
-func (m *Service) StartMicrosoftDeviceSignIn(ctx context.Context, state, userID, sessionToken string) (*MicrosoftDeviceSignIn, error) {
-	return m.startMicrosoftDeviceSignIn(ctx, microsoftDeviceSignInScopes(), state, userID, sessionToken)
+// sendOverSMTP also asks to allow sending over SMTP
+// (MicrosoftReconnectAsksSMTP).
+func (m *Service) StartMicrosoftDeviceSignIn(ctx context.Context, state, userID, sessionToken string, sendOverSMTP bool) (*MicrosoftDeviceSignIn, error) {
+	scopes := microsoftDeviceSignInScopes()
+	if sendOverSMTP {
+		scopes = microsoftSMTPDeviceSignInScopes()
+	}
+	return m.startMicrosoftDeviceSignIn(ctx, scopes, state, userID, sessionToken)
 }
 
 // startMicrosoftDeviceSignIn is StartMicrosoftDeviceSignIn asking to allow

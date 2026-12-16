@@ -3579,8 +3579,10 @@ func (h *Handler) handleUpdateAccountService(w http.ResponseWriter, r *http.Requ
 		http.Error(w, i18n.T(r.Context(), "server.error.account_not_found"), http.StatusNotFound)
 		return
 	}
+	accounts := []models.Account{*account}
+	h.markOutlookMailAccess(ctx, h.userID(ctx), accounts)
 	w.Header().Set("Content-Type", "text/html")
-	views.SettingsAccountCard(*account).Render(ctx, w)
+	views.SettingsAccountCard(accounts[0]).Render(ctx, w)
 }
 
 func (h *Handler) handleUpdateAccountColor(w http.ResponseWriter, r *http.Request) {
@@ -4098,6 +4100,7 @@ func (h *Handler) handleSettingsTab(w http.ResponseWriter, r *http.Request) {
 		if includingDeleting, err := h.db.GetAccountsIncludingDeleting(ctx, h.userID(ctx)); err == nil {
 			displayAccounts = includingDeleting
 		}
+		h.markOutlookMailAccess(ctx, h.userID(ctx), displayAccounts)
 	}
 	syncSettings := h.buildSyncSettings(ctx, accounts)
 	h.applySyncMinimum(ctx, h.userID(ctx), &syncSettings)
@@ -8380,7 +8383,13 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		authorizeURL = h.mailCredentials().GoogleAccountOAuthURL(state, r.FormValue("calendar_access") == "full")
 	case providers.ProviderOutlook:
 		if h.mailCredentials().UsesMicrosoftDeviceCode() {
-			if _, err := h.mailCredentials().StartMicrosoftDeviceSignIn(proxyCtx, state, user.ID, auth.GetSessionToken(r)); err != nil {
+			sendOverSMTP, err := h.microsoftReconnectAsksSMTP(r.Context(), user.ID, formData["account_id"], r.FormValue("mail_access") == "1")
+			if err != nil {
+				log.Printf("account oauth authorize: %v", err)
+				http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
+				return
+			}
+			if _, err := h.mailCredentials().StartMicrosoftDeviceSignIn(proxyCtx, state, user.ID, auth.GetSessionToken(r), sendOverSMTP); err != nil {
 				log.Printf("account oauth authorize: %v", err)
 				http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
 				return

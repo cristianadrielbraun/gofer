@@ -75,3 +75,57 @@ func grantAllowsSMTP(granted string) bool {
 	}
 	return false
 }
+
+// MicrosoftNeedsSMTPConsentForAccount reports whether the Outlook account
+// has a Microsoft grant that does not allow sending over SMTP yet, as the
+// scopes Microsoft last answered with record it. An account with no grant
+// has nothing to add a permission to. Microsoft is asked nothing.
+func (m *Manager) MicrosoftNeedsSMTPConsentForAccount(ctx context.Context, accountID string) (bool, error) {
+	found, allows, err := m.microsoftSMTPGrant(ctx, accountID)
+	return found && !allows, err
+}
+
+// MicrosoftReconnectAsksSMTP is UserCredentials.MicrosoftReconnectAsksSMTP
+// for an account of the shared database.
+func (m *Manager) MicrosoftReconnectAsksSMTP(ctx context.Context, accountID string, mailAccess bool) (bool, error) {
+	if mailAccess {
+		return true, nil
+	}
+	_, allows, err := m.microsoftSMTPGrant(ctx, accountID)
+	return allows, err
+}
+
+// GetMicrosoftSMTPTokenForAccount returns a token that signs an Outlook
+// account in to Microsoft's SMTP server. A grant that does not allow SMTP
+// sending is ErrMicrosoftSMTPNotGranted, and nothing goes to Microsoft.
+func (m *Manager) GetMicrosoftSMTPTokenForAccount(ctx context.Context, accountID string) (string, error) {
+	_, allows, err := m.microsoftSMTPGrant(ctx, accountID)
+	if err != nil {
+		return "", err
+	}
+	if !allows {
+		return "", ErrMicrosoftSMTPNotGranted
+	}
+	return m.routeAccountToken(ctx, accountID, func(ctx context.Context) (string, error) {
+		// The cached access token is Graph's, which the SMTP server refuses.
+		return m.microsoftToken(ctx, accountID, "SMTP", false, microsoftSMTPScope)
+	})
+}
+
+// microsoftSMTPGrant reads whether the Outlook account has a Microsoft grant,
+// and whether that grant allows sending over SMTP.
+func (m *Manager) microsoftSMTPGrant(ctx context.Context, accountID string) (found, allows bool, err error) {
+	var scopes string
+	err = m.db.Read().QueryRowContext(ctx, `
+		SELECT oa.scopes FROM accounts account
+		JOIN oauth_accounts oa ON oa.account_id = account.id
+		WHERE account.id = ? AND account.provider = ? AND oa.provider = ?`,
+		accountID, providers.ProviderOutlook, providers.OAuthMicrosoft).Scan(&scopes)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("read mailbox grant: %w", err)
+	}
+	return true, grantAllowsSMTP(scopes), nil
+}

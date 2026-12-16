@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"time"
 )
 
 // An SMTP token is refreshed for Outlook's SMTP scope alone, never taken from
@@ -96,5 +98,59 @@ func TestMicrosoftSMTPDeviceSignInAddsOnlySMTPUnderGraph(t *testing.T) {
 		if strings.Contains(scope, "://") && !strings.HasPrefix(scope, "https://graph.microsoft.com/") {
 			t.Errorf("SMTP device scopes name another service's %q", scope)
 		}
+	}
+}
+
+// An account of the shared database sends over SMTP only when its grant
+// allows it. Its SMTP token is refreshed for Outlook's SMTP scope alone, the
+// cached Graph token stays, and a grant without SMTP asks Microsoft nothing.
+func TestMicrosoftSMTPTokenForAccount(t *testing.T) {
+	manager, scopes := microsoftIMAPAccount(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "smtp-token", "refresh_token": "rotated-refresh-token", "token_type": "Bearer", "expires_in": 3600, "scope": microsoftSMTPScope})
+	})
+	ctx := t.Context()
+	grant := func(granted ...string) {
+		t.Helper()
+		expiresAt := time.Now().Add(time.Hour)
+		if err := manager.UpsertOAuthAccount(ctx, "acc", providers.OAuthMicrosoft, "subject-id", "cached-graph-token", "refresh-token", "Bearer", &expiresAt, strings.Join(granted, " ")); err != nil {
+			t.Fatalf("UpsertOAuthAccount() error = %v", err)
+		}
+	}
+	check := func(wantNeeds, wantReconnectAsks bool) {
+		t.Helper()
+		if needs, err := manager.MicrosoftNeedsSMTPConsentForAccount(ctx, "acc"); err != nil || needs != wantNeeds {
+			t.Fatalf("needs SMTP consent = %t, %v; want %t", needs, err, wantNeeds)
+		}
+		if asks, err := manager.MicrosoftReconnectAsksSMTP(ctx, "acc", false); err != nil || asks != wantReconnectAsks {
+			t.Fatalf("a reconnect asks for SMTP = %t, %v; want %t", asks, err, wantReconnectAsks)
+		}
+		if asks, err := manager.MicrosoftReconnectAsksSMTP(ctx, "acc", true); err != nil || !asks {
+			t.Fatalf("the mail access button asks for SMTP = %t, %v", asks, err)
+		}
+	}
+
+	grant(append(microsoftGraphMailScopes(), microsoftGraphIMAPScope)...)
+	check(true, false)
+	if _, err := manager.GetMicrosoftSMTPTokenForAccount(ctx, "acc"); !errors.Is(err, ErrMicrosoftSMTPNotGranted) {
+		t.Fatalf("SMTP token of a grant without SMTP.Send = %v", err)
+	}
+	if len(*scopes) != 0 {
+		t.Fatalf("asked Microsoft for %q for a grant without SMTP.Send", *scopes)
+	}
+
+	grant(append(microsoftGraphMailScopes(), microsoftGraphSMTPScope)...)
+	check(false, true)
+	if token, err := manager.GetMicrosoftSMTPTokenForAccount(ctx, "acc"); err != nil || token != "smtp-token" {
+		t.Fatalf("SMTP token = %q, %v; want a fresh token, not the cached Graph one", token, err)
+	}
+	if len(*scopes) != 1 || (*scopes)[0] != microsoftSMTPScope {
+		t.Fatalf("asked for scopes %q, want only %s", *scopes, microsoftSMTPScope)
+	}
+	if graph, err := manager.GetMicrosoftGraphMailTokenForAccount(ctx, "acc"); err != nil || graph != "cached-graph-token" {
+		t.Fatalf("Graph token = %q, %v; want the cached one kept", graph, err)
+	}
+	if needs, err := manager.MicrosoftNeedsSMTPConsentForAccount(ctx, "missing"); err != nil || needs {
+		t.Fatalf("an account with no grant needs SMTP consent = %t, %v", needs, err)
 	}
 }
