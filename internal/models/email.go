@@ -204,11 +204,11 @@ type Email struct {
 	FlagColor        keywords.FlagColor
 	HasAttachment    bool
 	// AttachmentCount counts this message's attachments, not inline images.
-	AttachmentCount   int
-	Labels            []Label
-	IsSelected        bool
-	ThreadCount       int
-	ThreadID          string
+	AttachmentCount int
+	Labels          []Label
+	IsSelected      bool
+	ThreadCount     int
+	ThreadID        string
 	// ListID is the List-Id of mailing-list mail; empty on personal mail.
 	ListID            string
 	Attachments       []Attachment
