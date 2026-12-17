@@ -23777,6 +23777,7 @@ function saveComposeDraft(fromPane, auto) {
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   var oneTimeError = composeOneTimeFromError(form)
   if (oneTimeError && /valid address|address to send/.test(oneTimeError)) {
     // A draft may keep an address a server would refuse, but not one that
@@ -25827,6 +25828,7 @@ function scheduleCompose(fromPane, trigger) {
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   params.set("schedule_date", dateValue)
   params.set("schedule_hour", hourValue)
   params.set("schedule_minute", minuteValue)
