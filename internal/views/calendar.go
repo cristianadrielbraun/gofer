@@ -710,11 +710,11 @@ func calendarSubscriptions(accounts []models.Account) ([]models.AccountCalendarS
 // with a subscription's settings.
 func calendarSubscriptionEditAttributes(source models.AccountCalendarSource) templ.Attributes {
 	return templ.Attributes{
-		"type":                              "button",
-		"data-calendar-subscription-edit":   source.ID,
-		"data-calendar-subscription-url":    source.SubscriptionURL,
-		"data-calendar-subscription-name":   source.Name,
-		"data-calendar-subscription-color":  source.Color,
+		"type":                               "button",
+		"data-calendar-subscription-edit":    source.ID,
+		"data-calendar-subscription-url":     source.SubscriptionURL,
+		"data-calendar-subscription-name":    source.Name,
+		"data-calendar-subscription-color":   source.Color,
 		"data-calendar-subscription-minutes": strconv.Itoa(source.RefreshMinutes),
 	}
 }

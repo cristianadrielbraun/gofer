@@ -23,12 +23,11 @@ import (
 )
 
 const (
-
 	EnvVar = "GOFER_GOOGLE_FONTS"
 
 	CSSPath    = "/fonts/google/css"
 	FilePrefix = "/fonts/google/file/"
-	
+
 	ListPath = "/api/fonts/google"
 	// ChoicePath serves ChoiceCSS, so Settings can show a new font choice
 	// without a reload.
@@ -64,7 +63,7 @@ type Family struct {
 
 var (
 	ErrUnknownFamily = errors.New("googlefonts: unknown family")
-	ErrBadPath = errors.New("googlefonts: not a font file path")
+	ErrBadPath       = errors.New("googlefonts: not a font file path")
 
 	familyNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ]{0,59}$`)
 	filePathPattern   = regexp.MustCompile(`^s/[a-z0-9]+/v[0-9]+/[A-Za-z0-9_\-]+\.woff2$`)
