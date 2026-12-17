@@ -5625,9 +5625,9 @@ body:has(> #app-shell) {
     display: none;
   }
 
-  /* Back and seven actions share the width, so narrow phones shrink them. */
+  /* Back and eight actions share the width, so narrow phones shrink them. */
   #mail-view[data-mail-reader] .mail-view-toolbar button {
-    width: min(2.75rem, calc((100vw - 0.5rem) / 8));
+    width: min(2.75rem, calc((100vw - 0.5rem) / 9));
     height: 2.75rem;
   }
 

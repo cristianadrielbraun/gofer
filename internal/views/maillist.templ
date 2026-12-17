@@ -111,6 +111,9 @@ templ MailListContextMenu() {
 				@mailContextItem("labels", i18n.T(ctx, "mail.actions.labels")) {
 					@icon.Tag(icon.Props{Class: "size-4"})
 				}
+				@mailContextItem("labelarch", i18n.T(ctx, "mail.actions.labelarch")) {
+					@icon.Tags(icon.Props{Class: "size-4"})
+				}
 				// Several messages have nothing else for More, so spam shows here.
 				<div data-mail-context-group="spam">
 					@mailContextSpamItems()
@@ -540,6 +543,24 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 					}
 				}
 			</div>
+			<div class="mail-toolbar-collapsible" data-mail-overflow-rank="4">
+				@tooltip.Tooltip() {
+					<span class="contents" { tooltip.Trigger(ctx)... }>
+						@button.Button(button.Props{
+							Variant:    button.VariantGhost,
+							Size:       button.SizeIcon,
+							Class:      "h-7 w-7",
+							Disabled:   true,
+							Attributes: templ.Attributes{"data-mail-selection-action": "labelarch", "aria-label": i18n.T(ctx, "mail.actions.labelarch")},
+						}) {
+							@icon.Tags(icon.Props{Class: "size-3.5"})
+						}
+					</span>
+					@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom, ShowArrow: true}) {
+						{ i18n.T(ctx, "mail.actions.labelarch") }
+					}
+				}
+			</div>
 			@mailToolbarSpamButton(mailFolderIDIsSpam(activeFolder, accounts))
 			<div class="mail-toolbar-collapsible" data-mail-collapsed data-mail-overflow-menu>
 				<div class="contents">
@@ -557,6 +578,12 @@ templ MailListToolbar(accounts []models.Account, activeFolder string, viewMode s
 								<span class="flex items-center gap-2">
 									@icon.Star(icon.Props{Class: "size-4"})
 									<span data-mail-star-menu-label>{ i18n.T(ctx, "shortcuts.star") }</span>
+								</span>
+							}
+							@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-mail-selection-action": "labelarch", "data-mail-overflow-rank": "4", "data-mail-overflow-menu-item": ""}}) {
+								<span class="flex items-center gap-2">
+									@icon.Tags(icon.Props{Class: "size-4"})
+									{ i18n.T(ctx, "mail.actions.labelarch") }
 								</span>
 							}
 							@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-mail-selection-action": "labels", "data-mail-overflow-rank": "2", "data-mail-overflow-menu-item": ""}}) {

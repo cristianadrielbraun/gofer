@@ -4957,6 +4957,7 @@
   "mail.actions.delete_permanently": "Șterge definitiv",
   "mail.actions.download": "Descarcă",
   "mail.actions.label": "Acțiuni pentru mesaj",
+  "mail.actions.labelarch": "LabelArch",
   "mail.actions.labels": "Etichete…",
   "mail.actions.labels_short": "Etichete",
   "mail.actions.mark_read": "Marchează ca citit",

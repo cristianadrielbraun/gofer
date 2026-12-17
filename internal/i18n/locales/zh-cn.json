@@ -4968,6 +4968,7 @@
   "mail.actions.delete_permanently": "永久删除",
   "mail.actions.download": "下载",
   "mail.actions.label": "邮件操作",
+  "mail.actions.labelarch": "LabelArch",
   "mail.actions.labels": "标签…",
   "mail.actions.labels_short": "标签",
   "mail.actions.mark_read": "标记为已读",

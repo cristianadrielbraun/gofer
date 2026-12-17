@@ -4967,6 +4967,7 @@
   "mail.actions.delete_permanently": "Elimina definitivamente",
   "mail.actions.download": "Scarica",
   "mail.actions.label": "Azioni sul messaggio",
+  "mail.actions.labelarch": "LabelArch",
   "mail.actions.labels": "Etichette…",
   "mail.actions.labels_short": "Etichette",
   "mail.actions.mark_read": "Segna come letto",

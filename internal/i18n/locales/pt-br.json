@@ -4968,6 +4968,7 @@
   "mail.actions.delete_permanently": "Excluir permanentemente",
   "mail.actions.download": "Baixar",
   "mail.actions.label": "Ações da mensagem",
+  "mail.actions.labelarch": "LabelArch",
   "mail.actions.labels": "Marcadores…",
   "mail.actions.labels_short": "Marcadores",
   "mail.actions.mark_read": "Marcar como lida",
