@@ -8484,6 +8484,7 @@ func (db *DB) SyncGmailInboxMembership(ctx context.Context, messageID int64, acc
 }
 
 type FolderSyncInfo struct {
+	GraphInbox            bool
 	GraphMailbox          string
 	ID                    string
 	AccountID             string
@@ -8627,8 +8628,12 @@ func (db *DB) idleFolderIDsFromEntries(ctx context.Context, accountID string, en
 	folderIDs := make(map[string]bool, len(folders))
 	folderIDsByRole := make(map[string][]string)
 	for _, folder := range folders {
-		// The personal Outlook IMAP connection cannot watch a delegated Graph folder.
+		// Only an explicitly selected, imported shared Inbox can use its
+		// own Outlook connection. Never expand a personal role into one.
 		if folder.GraphMailbox != "" {
+			if folder.GraphInbox && folder.LastFullSyncAt.Valid && folder.SyncCursor != "" {
+				folderIDs[folder.ID] = true
+			}
 			continue
 		}
 		folderIDs[folder.ID] = true
@@ -9175,6 +9180,7 @@ func (db *DB) GetFoldersForAccount(ctx context.Context, accountID string) ([]Fol
 	rows, err := db.Read().QueryContext(ctx,
 		`SELECT f.id, f.account_id, f.remote_id, COALESCE(f.provider_remote_id, ''), f.role,
 		        CASE WHEN a.provider='outlook' THEN f.shared_mailbox ELSE '' END,
+		        a.provider='outlook' AND f.shared_mailbox<>'' AND f.shared_role='inbox',
 		        COALESCE(f.uid_validity, 0), COALESCE(f.highest_seen_uid, 0), CASE WHEN f.flags_metadata_synced = 1 THEN COALESCE(f.highest_modseq, 0) ELSE 0 END,
 		        f.last_full_sync_at, f.last_incremental_sync_at, COALESCE(f.sync_cursor, ''),
 		        COALESCE(f.sync_progress_current, 0), f.sync_progress_started_at,
@@ -9206,7 +9212,7 @@ func (db *DB) GetFoldersForAccount(ctx context.Context, accountID string) ([]Fol
 	var folders []FolderSyncInfo
 	for rows.Next() {
 		var f FolderSyncInfo
-		if err := rows.Scan(&f.ID, &f.AccountID, &f.RemoteID, &f.ProviderRemoteID, &f.Role, &f.GraphMailbox,
+		if err := rows.Scan(&f.ID, &f.AccountID, &f.RemoteID, &f.ProviderRemoteID, &f.Role, &f.GraphMailbox, &f.GraphInbox,
 			&f.UIDValidity, &f.HighestSeenUID, &f.HighestModSeq,
 			&f.LastFullSyncAt, &f.LastIncrementalAt, &f.SyncCursor,
 			&f.SyncProgressCurrent, &f.SyncProgressStartedAt,

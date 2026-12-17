@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/providers"
+	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 )
 
 // The same delivery can reach several Graph mailboxes of one account. Keep
@@ -132,6 +134,29 @@ func (db *DB) MarkOutlookConsentMissing(ctx context.Context, account string) (bo
 func outlookMailboxStatusSQL(account, address string) string {
 	return `LEFT JOIN label_sync_state mailbox_status ON mailbox_status.account_id=` + account +
 		` AND mailbox_status.provider_type='` + outlookSharedSyncProvider + `' AND mailbox_status.scope=` + address
+}
+
+// CheckOutlookMailbox verifies a single mailbox against the account that
+// started the read and returns its Graph retry deadline. A changed account
+// returns sql.ErrNoRows. An unavailable mailbox returns ErrSharedMailboxNotFound.
+func (db *DB) CheckOutlookMailbox(ctx context.Context, account, owner, subject, personal, box string) (time.Time, error) {
+	var enabled bool
+	var retry string
+	err := db.Read().QueryRowContext(ctx, `SELECT sm.email IS NOT NULL, COALESCE(mailbox_status.cursor,'')
+		FROM accounts a LEFT JOIN shared_mailboxes sm ON sm.account_id=a.id AND sm.email=?
+			AND sm.enabled=1 AND sm.state='active' AND sm.last_seen_at>?
+		`+outlookMailboxStatusSQL("a.id", "sm.email")+`
+		WHERE a.id=? AND a.user_id=? AND a.provider_account_id=? AND a.email_address=?
+			AND a.provider='outlook' AND a.email_sync_enabled=1 AND a.is_deleting=0`,
+		box, sharedMailboxNotYetSeen, account, owner, subject, personal).Scan(&enabled, &retry)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !enabled {
+		return time.Time{}, ErrSharedMailboxNotFound
+	}
+	at, _ := time.Parse(time.RFC3339Nano, retry)
+	return at, nil
 }
 
 // SetOutlookMailboxStale stores no Graph response text. The resume point
@@ -299,17 +324,13 @@ func (db *DB) ConfirmOutlookMailbox(ctx context.Context, account, subject, box s
 }
 
 func (db *DB) verifyOutlookMailbox(ctx context.Context, account, subject, box string, manual bool) error {
-	settings, err := db.SharedMailboxSettings(ctx, account)
-	if err != nil {
-		return err
-	}
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var personal string
-	if err := tx.QueryRowContext(ctx, `SELECT email_address FROM accounts WHERE id=? AND provider_account_id=? AND provider='outlook' AND email_sync_enabled=1 AND is_deleting=0`, account, subject).Scan(&personal); err != nil {
+	personal, settings, err := outlookIdentitySettings(ctx, tx, account, subject)
+	if err != nil {
 		return err
 	}
 	if box, err = providers.OutlookSharedAddress(box, personal); err != nil {
@@ -339,6 +360,71 @@ func (db *DB) verifyOutlookMailbox(ctx context.Context, account, subject, box st
 		return err
 	}
 	return tx.Commit()
+}
+
+// Read the owner's opt-in in the same transaction that creates the identity.
+// A settings change during discovery must take effect before we write.
+func outlookIdentitySettings(ctx context.Context, tx sharedMailboxStore, account, subject string) (string, sharedmailbox.Settings, error) {
+	var personal, raw string
+	err := tx.QueryRowContext(ctx, `SELECT a.email_address, COALESCE(s.value,'')
+		FROM accounts a LEFT JOIN app_settings s ON s.user_id=a.user_id AND s.key='ui_settings'
+		WHERE a.id=? AND a.provider_account_id=? AND a.provider='outlook' AND a.email_sync_enabled=1 AND a.is_deleting=0`,
+		account, subject).Scan(&personal, &raw)
+	if err != nil {
+		return "", sharedmailbox.Settings{}, err
+	}
+	var saved map[string]string
+	if raw != "" && json.Unmarshal([]byte(raw), &saved) != nil {
+		return personal, sharedmailbox.DefaultSettings(), nil
+	}
+	return personal, sharedmailbox.SettingsFrom(saved), nil
+}
+
+// BackfillOutlookSenders creates missing From addresses after a later opt-in.
+// Any prior link, even one whose identity was deleted, reserves its address.
+// The caller checks the current shared grant before entering the store.
+func (db *DB) BackfillOutlookSenders(ctx context.Context, account, subject string) (bool, error) {
+	if subject == "" {
+		return false, nil
+	}
+	return withSharedMailboxWrites(ctx, db, func(tx sharedMailboxStore) (bool, error) {
+		personal, settings, err := outlookIdentitySettings(ctx, tx, account, subject)
+		if err != nil || !settings.AutoIdentities {
+			return false, err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT sm.email FROM shared_mailboxes sm `+outlookMailboxStatusSQL("sm.account_id", "sm.email")+`
+			WHERE sm.account_id=? AND sm.enabled=1 AND sm.state='active' AND sm.last_seen_at>?
+			AND COALESCE(mailbox_status.last_error,'')=''
+			AND NOT EXISTS (SELECT 1 FROM shared_mailbox_identities l WHERE l.account_id=sm.account_id AND l.mailbox_email=sm.email)
+			AND NOT EXISTS (SELECT 1 FROM account_identities i WHERE i.account_id=sm.account_id AND i.email=sm.email COLLATE NOCASE)
+			ORDER BY sm.email`, account, sharedMailboxNotYetSeen)
+		if err != nil {
+			return false, err
+		}
+		var missing []string
+		for rows.Next() {
+			var box string
+			if err := rows.Scan(&box); err != nil {
+				rows.Close()
+				return false, err
+			}
+			if address, err := providers.OutlookSharedAddress(box, personal); err == nil && address == box {
+				missing = append(missing, box)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return false, err
+		}
+		for _, box := range missing {
+			if _, err := syncSharedMailboxIdentities(ctx, tx, account, SharedIdentityOptions{
+				onlyMailbox: box, Create: true, Name: settings.IdentityName,
+			}); err != nil {
+				return false, err
+			}
+		}
+		return len(missing) > 0, nil
+	})
 }
 
 // Map Microsoft presets to theme-aware badges. Never put untrusted

@@ -4538,7 +4538,10 @@ func (h *Handler) buildSyncSettings(ctx context.Context, accounts []models.Accou
 
 			configuredIDLE := idleFolderIDs[f.ID]
 			runtime, hasRuntime := idleRuntime[f.ID]
-			if h.userIdleStatuses != nil && configuredIDLE && !hasRuntime {
+			// A selected shared Inbox may have no connection left after
+			// the personal folders take their slots.
+			sharedFallback := f.GraphInbox && !runtime.Healthy && runtime.Reason == ""
+			if configuredIDLE && (sharedFallback || h.userIdleStatuses != nil && !hasRuntime) {
 				runtime.Reason = i18n.T(ctx, "server.msg.real_time_notifications_are_unavailable_periodic_polling")
 				hasRuntime = true
 			}

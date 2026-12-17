@@ -115,6 +115,10 @@ type outlookGraphAttachmentsResponse struct {
 type outlookGraphFolderSyncTarget struct {
 	Folder storage.FolderSyncInfo
 	Graph  outlookGraphFolder
+	// A quick Inbox check already fetched this page. Only the scheduled
+	// poll may start or restart a baseline.
+	firstPage  *outlookGraphMessagesDeltaResponse
+	checkInbox func(context.Context) error
 }
 
 func (o *SyncOrchestrator) shouldUseOutlookGraphMail(cfg *models.AccountConfig) bool {
@@ -720,7 +724,7 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 		return nil
 	}
 	full := outlookGraphFolderNeedsFullReconcile(folder)
-	if !full && (o.db != nil || o.imapScope != nil) {
+	if target.firstPage == nil && !full && (o.db != nil || o.imapScope != nil) {
 		missingHeaders, err := o.outlookRepository().HasProviderFolderMessagesMissingSender(ctx, accountID, folder.ID)
 		if err != nil {
 			return fmt.Errorf("outlook graph metadata completeness check %s/%s: %w", accountID, graphFolder.DisplayName, err)
@@ -785,14 +789,34 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 	fetched := startedCurrent
 	seenProviderIDs := map[string]bool{}
 	var postPageErr error
+	first := target.firstPage
+	request := o.outlookJSON
+	if target.checkInbox != nil {
+		// A continuation or a message detail can arrive after the owner
+		// disabled the mailbox. Recheck before applying its contents.
+		request = func(ctx context.Context, method, endpoint, token string, headers map[string]string, body, out any) error {
+			if err := o.outlookJSON(ctx, method, endpoint, token, headers, body, out); err != nil {
+				return err
+			}
+			return target.checkInbox(ctx)
+		}
+	}
 	seenPages := make(map[string]bool)
 	for endpoint != "" {
 		if err := validateDelta(endpoint); err != nil {
 			return err
 		}
 		var response outlookGraphMessagesDeltaResponse
-		err := o.outlookJSON(ctx, http.MethodGet, endpoint, token, outlookGraphHeaders(outlookGraphMessagePageSize), nil, &response)
+		var err error
+		if first != nil {
+			response, first = *first, nil
+		} else {
+			err = request(ctx, http.MethodGet, endpoint, token, outlookGraphHeaders(outlookGraphMessagePageSize), nil, &response)
+		}
 		if err != nil {
+			if target.firstPage != nil {
+				return err
+			}
 			// A delta URL identifies a folder or a page, not the mailbox.
 			// Recheck the Inbox independently before revoking its sender.
 			if box != "" && graphFolder.Role == "inbox" && o.userGraphRetryErr == nil && outlookAccessDenied(err) {
@@ -851,7 +875,7 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 			if full {
 				seenProviderIDs[msg.ID] = true
 			}
-			hydrated, found, err := fetchOutlookGraphMessageDetailWithRequest(ctx, token, msg, !full && o.imapScope == nil, o.outlookJSON, o.imapScope != nil || box != "")
+			hydrated, found, err := fetchOutlookGraphMessageDetailWithRequest(ctx, token, msg, !full && o.imapScope == nil, request, o.imapScope != nil || box != "")
 			if err != nil {
 				return fmt.Errorf("outlook graph message detail %s/%s message=%s: %w", accountID, graphFolder.DisplayName, msg.ID, err)
 			}
@@ -888,6 +912,10 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 				for _, upsert := range upserts {
 					if !known[upsert.ProviderMessageID] {
 						fresh.AddProvider(upsert, providerNewMail(upsert))
+						// A delegated delta can list the same change twice.
+						if box != "" {
+							known[upsert.ProviderMessageID] = true
+						}
 					}
 				}
 			}
@@ -905,6 +933,13 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 			}
 			if !full && o.imapScope == nil {
 				if err := o.syncOutlookGraphAttachmentMetadata(ctx, token, idsByProvider, bodySources); err != nil {
+					if box != "" {
+						// Attachment reads use the direct Graph client. Honor
+						// their cooldown before asking for another page.
+						if retry := outlookDelegatedError(err); !OutlookMailboxRetryAt(retry).IsZero() {
+							return retry
+						}
+					}
 					if postPageErr == nil {
 						postPageErr = err
 					}
@@ -953,6 +988,11 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 			if err := validateDelta(deltaLink); err != nil {
 				return err
 			}
+			if target.checkInbox != nil {
+				if err := target.checkInbox(ctx); err != nil {
+					return err
+				}
+			}
 			if postPageErr != nil {
 				if err := o.outlookRepository().RefreshFolderThreadState(persistCtx, folder.ID); err != nil {
 					return fmt.Errorf("refresh folder after partial outlook graph sync %s/%s: %w", accountID, graphFolder.DisplayName, err)
@@ -960,6 +1000,23 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 				return postPageErr
 			}
 			if !full {
+				// A well-known lookup can omit either count. Only a completed
+				// baseline plus every page of the delta can fill the gap.
+				if target.firstPage != nil && (graphFolder.TotalItemCount < 0 || graphFolder.UnreadItemCount < 0) {
+					var total, unread int
+					if err := o.withSyncStore(persistCtx, func(db *storage.DB) error {
+						return db.Read().QueryRowContext(persistCtx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE is_read=0)
+							FROM message_folder_state WHERE folder_id=? AND is_deleted=0`, folder.ID).Scan(&total, &unread)
+					}); err != nil {
+						return err
+					}
+					if graphFolder.TotalItemCount < 0 {
+						graphFolder.TotalItemCount = total
+					}
+					if graphFolder.UnreadItemCount < 0 {
+						graphFolder.UnreadItemCount = unread
+					}
+				}
 				if err := o.outlookRepository().UpdateProviderFolderSyncState(persistCtx, folder.ID, deltaLink, graphFolder.TotalItemCount, graphFolder.UnreadItemCount, false); err != nil {
 					return err
 				}

@@ -32,8 +32,12 @@ accounts cannot use this feature.
 Your organization must give you access to the mailbox, typically **Full
 Access**, and **Send As** to send from it. To create a From address
 automatically, turn on **Add a From address for each shared mailbox** in
-Settings → Advanced → Shared mailboxes before adding it. The default is off. You can also add an identity yourself.
-Gofer keeps your edits and does not recreate a deleted identity.
+Settings → Advanced → Shared mailboxes. The default is off. If you turn it
+on later, the next account sync adds missing addresses for enabled,
+verified mailboxes. A mailbox with a sync warning waits for a successful
+full check. You can also add an identity yourself. Gofer keeps existing
+identities, your edits and your default From address. It remembers when
+you delete an address for a shared mailbox and leaves it out on later syncs.
 Checking access to the Inbox sends no mail. If Microsoft refuses a send,
 Gofer shows an error and never retries it as you. Your personal
 Outlook mailbox keeps its normal sending method. A shared mailbox always
@@ -60,11 +64,36 @@ check **Send As** separately. You do not need to enable SMTP AUTH for
 shared mail. See Microsoft's guidance on [shared folders](https://learn.microsoft.com/en-us/graph/outlook-share-messages-folders)
 and [sending from another mailbox](https://learn.microsoft.com/en-us/graph/outlook-send-mail-from-other-user).
 
-Each enabled mailbox is due for a check every five minutes. Gofer uses
-the next account sync after that time, even if personal notifications
-trigger several earlier syncs. A request to wait longer applies only to
-the affected mailbox. After a profile import, Gofer verifies each enabled
-address and its Inbox before allowing it to send. Disabled entries stay off.
+After the first import, Gofer checks each enabled shared Inbox for changes
+while you have Gofer open. With the default active checks, expect about
+30 seconds between checks, plus scheduling and network time. A quiet
+Inbox costs one Graph request per check, about two per minute. A change
+also needs the Inbox details and sometimes more pages or message details.
+The active checks follow the same server settings as personal Outlook
+Inbox checks. Notifications for your personal mailbox cover only that mailbox.
+
+For faster updates, choose **IMAP IDLE** in the account's sync settings
+and select the shared Inbox by its address. If you keep Microsoft webhooks
+for personal mail, the shared Inbox uses active checks. Selecting your
+personal Inbox alone never starts a connection to a shared mailbox.
+
+Gofer uses your existing IMAP permission and the shared address to watch
+that Inbox over a separate encrypted connection. It groups notifications
+for one second and asks Graph for the changes. Only Graph supplies mail,
+read status and counts. Gofer watches at most two shared Inboxes per
+account, subject to the existing connection limits and your personal
+folder selections. Active checks continue even with a working connection
+to cover missed notifications. They also work if IMAP is unavailable,
+refused or reconnecting. No extra permission, mailbox password or public
+notification URL is needed.
+
+The full folder list and other folders are due every five minutes, at
+the next account sync after that time. Personal notifications and quick
+Inbox checks do not advance this deadline. When active checks are off
+and no watch is available, mail waits for that sync. A request to wait
+longer applies only to the affected mailbox. After a profile import, Gofer
+verifies each enabled address and its Inbox before allowing it to send.
+Disabled entries stay off.
 
 Categories use the mailbox’s own colors when Microsoft makes them available
 with the permissions already granted. Otherwise Gofer keeps its last known
@@ -110,6 +139,19 @@ time. Reply headers still refer to the original message when you switch.
 
 Messages and folders can move only within one Outlook mailbox. You can
 import mail or transfer copies from another account into a shared folder.
+
+### Checking updates on Microsoft 365
+
+The following checks still need a work or school tenant. Try both storage
+modes. Add a mailbox with automatic From addresses off, turn them on,
+sync, and check that deleting that address keeps it gone after another
+sync. Confirm the personal default stays the same.
+
+Time delivery to two shared Inboxes with Gofer open, first with IMAP
+IDLE selected and then with IMAP unavailable. Check the unread counts
+in each Inbox and Unified Inbox, including after marking a message read
+elsewhere. Reconnect, turn off one mailbox and withdraw access to it.
+Check that personal mail and the other shared Inbox keep updating.
 
 ### Upgrading and rolling back
 
