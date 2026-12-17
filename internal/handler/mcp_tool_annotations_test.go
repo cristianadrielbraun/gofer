@@ -24,6 +24,7 @@ var (
 var mcpPinnedAnnotations = map[string]mcp.ToolAnnotations{
 	"list_accounts":             {ReadOnlyHint: true, OpenWorldHint: hintFalse},
 	"list_folders":              {ReadOnlyHint: true, OpenWorldHint: hintFalse},
+	"get_keep_mail_locally":     {ReadOnlyHint: true, OpenWorldHint: hintFalse},
 	"get_unread_summary":        {ReadOnlyHint: true, OpenWorldHint: hintFalse},
 	"list_messages":             {ReadOnlyHint: true, OpenWorldHint: hintFalse},
 	"search_messages":           {ReadOnlyHint: true, OpenWorldHint: hintFalse},
@@ -82,6 +83,9 @@ var mcpPinnedAnnotations = map[string]mcp.ToolAnnotations{
 	"set_account_signatures":      {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},
 	"update_settings":             {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},
 	"set_shared_mailbox_enabled":  {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},
+	"set_keep_mail_locally":       {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},
+	"set_folder_kept_locally":     {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},
+	"retry_keep_mail_locally":     {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},
 	"rename_shared_mailbox":       {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},
 	"set_account_color":           {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},
 	"reorder_accounts":            {DestructiveHint: hintFalse, OpenWorldHint: hintFalse},

@@ -219,6 +219,7 @@ func (h *Handler) addMCPTools(server *mcp.Server) {
 	h.addMCPCalendarTools(server)
 	h.addMCPContactTools(server)
 	h.addMCPAccountTools(server)
+	h.addMCPKeepMailTools(server)
 	h.addMCPManageTools(server)
 }
 
