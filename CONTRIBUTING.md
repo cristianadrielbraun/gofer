@@ -143,7 +143,7 @@ Also:
 - **No live services.** Tests must not connect to real mail servers, send real mail or rely on your own network setup. Use the fakes and test servers the other tests in that package use.
 - JavaScript behavior is tested with Node scripts in `scripts/test-*.cjs`. Run them with `node scripts/test-<name>.cjs`. Add or update one when you change behavior in `assets/js/`.
 - With `modernc.org/sqlite`, one `Exec` with several statements binds every statement's `?` from the first argument. In fixtures, give each statement with placeholders its own `Exec`.
-- Run `go test` for every package your change can reach before you push, and `go test ./...` for anything broad. It takes several minutes. `internal/notifications` holds the end-to-end tests for mail, calendar and contacts sync and often catches what package tests miss.
+- Run `go test` for every package your change can reach before you push, and `go test ./...` for anything broad. It takes several minutes. `internal/e2e` holds the end-to-end tests for mail, calendar and contacts sync and often catches what package tests miss.
 - There's no CI that runs the Go tests on pull requests yet, so please say in the PR which tests you ran.
 
 ## Commits and pull requests
