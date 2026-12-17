@@ -700,3 +700,42 @@ func TestUserComposeDraftOpensWhenBodyIsNotDownloaded(t *testing.T) {
 		t.Fatalf("draft = %v", draft)
 	}
 }
+
+func TestUserComposeSendAfterAutosave(t *testing.T) {
+	f, imap, smtp := newUserComposeFixture(t)
+	form := url.Values{"to": {"alex@example.com"}, "subject": {"Lunch"}, "body": {"Friday?"}, "compose_format": {"plain"}}
+	saved := f.compose(t, "alice", "/compose/draft", form)
+	form.Set("draft_id", saved["draft_id"].(string))
+	form.Set("body", "Friday at noon?")
+	saved = f.compose(t, "alice", "/compose/draft", form)
+	waitUserIMAP(t, func() bool {
+		drafts := imap.rawCopies("alice", "Drafts")
+		return len(drafts) == 1 && strings.Contains(drafts[0], "Friday at noon?")
+	})
+	version, _ := saved["draft_version"].(string)
+	form.Set("draft_version", version)
+	form.Set("body", "Friday at one?")
+	sent := f.compose(t, "alice", "/compose", form)
+	waitUserIMAP(t, func() bool {
+		return f.sendStatus(t, "alice", sent["send_id"].(string)).SentCopyStatus == storage.SentCopyComplete
+	})
+	if err := f.imap.Sync(t.Context(), "alice", f.accounts["alice"].ID); err != nil {
+		t.Fatal(err)
+	}
+	copies := imap.rawCopies("alice", "Sent")
+	if smtp.count("alice") != 1 || len(copies) != 1 || !strings.Contains(copies[0], "Friday at one?") {
+		t.Fatal("the last edit was not delivered exactly once")
+	}
+	if len(imap.rawCopies("alice", "Drafts")) != 0 {
+		t.Fatal("the previous autosave is still on the server")
+	}
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		info, err := db.GetDraftProviderInfoInternal(t.Context(), f.accounts["alice"].ID, form.Get("draft_id"))
+		if info != nil {
+			return fmt.Errorf("the previous autosave is still in Drafts")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
