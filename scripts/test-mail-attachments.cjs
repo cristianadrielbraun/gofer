@@ -25,6 +25,8 @@ vm.runInNewContext(source.slice(from, to + 4), {
   emailBodyFrameFor: () => frame,
   clearEmailBodyError() {},
   showEmailBodyError() {},
+  // Mailvelope isn't part of this test; a body only tells it it arrived.
+  showEmailInMailvelope() {},
   CustomEvent: class { constructor(type, options = {}) { this.type = type; this.bubbles = options.bubbles === true } },
 })
 
