@@ -220,7 +220,18 @@ templ KeepContentProgress(data KeepContentData) {
 					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.keep_content.progress_size", "kept", formatMailboxBytes(ctx, p.KeptBytes), "wanted", formatMailboxBytes(ctx, p.WantedBytes)) }</p>
 				}
 				if p.TooBig > 0 {
-					<p class="text-xs text-muted-foreground" data-keep-content-too-big>{ keepContentCount(ctx, "settings.keep_content.too_big", p.TooBig, "size", formatMailboxBytes(ctx, data.MaxBytes)) }</p>
+					<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" data-keep-content-too-big>
+						<p class="text-xs text-muted-foreground">{ keepContentCount(ctx, "settings.keep_content.too_big", p.TooBig, "size", formatMailboxBytes(ctx, data.MaxBytes)) }</p>
+						@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Class: "shrink-0", Attributes: templ.Attributes{
+							"hx-post":                      fmt.Sprintf("/api/accounts/%s/keep-content/over-limit", data.AccountID),
+							"hx-target":                    "#" + keepContentProgressID(data.AccountID),
+							"hx-swap":                      "outerHTML",
+							"data-keep-content-over-limit": "",
+						}}) {
+							@icon.Download(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "settings.keep_content.download_anyway") }
+						}
+					</div>
 				}
 				if p.Failed > 0 {
 					<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" data-keep-content-failed>

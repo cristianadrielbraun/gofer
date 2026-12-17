@@ -118,3 +118,20 @@ func (h *Handler) handleRetryKeepContent(w http.ResponseWriter, r *http.Request)
 	}
 	h.handleKeepContentProgress(w, r)
 }
+
+// handleDownloadKeepContentOverLimit downloads, once, the account's mail its
+// level keeps but that is over the size limit, and redraws the progress.
+func (h *Handler) handleDownloadKeepContentOverLimit(w http.ResponseWriter, r *http.Request) {
+	if h.userIMAP == nil {
+		http.NotFound(w, r)
+		return
+	}
+	accountID := r.PathValue("id")
+	if err := h.userIMAP.DownloadKeptContentOverLimit(r.Context(), h.userID(r.Context()), accountID); errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	} else if err != nil {
+		log.Printf("keep mail account=%s: download over the limit: %v", accountID, err)
+	}
+	h.handleKeepContentProgress(w, r)
+}

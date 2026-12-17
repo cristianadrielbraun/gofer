@@ -44,6 +44,9 @@ func TestManagedMCPKeepsMailLocally(t *testing.T) {
 	if _, result := mcpCall[mcpFolder](t, session, "set_folder_kept_locally", map[string]any{"folder_id": alex + "-trash", "included": true}); !result.IsError {
 		t.Fatal("folder switched while keeping only opened mail")
 	}
+	if _, result := mcpCall[mcpKeepMailOut](t, session, "download_keep_mail_over_limit", map[string]any{"account_id": alex}); !result.IsError {
+		t.Fatal("downloaded over the limit while keeping only opened mail")
+	}
 	for _, level := range []string{"", "days:7", "sometimes"} {
 		if _, result := mcpCall[mcpKeepMailOut](t, session, "set_keep_mail_locally", map[string]any{"account_id": alex, "level": level}); !result.IsError || !strings.Contains(mcpResultText(result), "when_opened, days:30") {
 			t.Fatalf("level %q: %s, want refused", level, mcpResultText(result))
@@ -78,6 +81,9 @@ func TestManagedMCPKeepsMailLocally(t *testing.T) {
 	})
 	if _, result := mcpCall[mcpKeepMailOut](t, session, "retry_keep_mail_locally", map[string]any{"account_id": alex}); result.IsError {
 		t.Fatalf("retry_keep_mail_locally: %s", mcpResultText(result))
+	}
+	if _, result := mcpCall[mcpKeepMailOut](t, session, "download_keep_mail_over_limit", map[string]any{"account_id": alex}); result.IsError {
+		t.Fatalf("download_keep_mail_over_limit: %s", mcpResultText(result))
 	}
 
 	// Sam's account and folders are out of reach.

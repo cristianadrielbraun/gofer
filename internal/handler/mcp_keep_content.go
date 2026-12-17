@@ -47,9 +47,9 @@ type mcpKeepMailOut struct {
 	KeptBytes int64  `json:"kept_bytes"`
 	// WantedBytes is the size of what the level keeps.
 	WantedBytes     int64 `json:"wanted_bytes"`
-	TooBig          int   `json:"too_big,omitempty" jsonschema:"emails larger than max_message_bytes: kept only when opened"`
+	TooBig          int   `json:"too_big,omitempty" jsonschema:"emails that exceed the size limit, max_message_bytes: kept only when opened, or downloaded once with download_keep_mail_over_limit"`
 	Failed          int   `json:"failed,omitempty" jsonschema:"emails that couldn't be downloaded; tried again later, or at once with retry_keep_mail_locally"`
-	MaxMessageBytes int64 `json:"max_message_bytes" jsonschema:"the largest email kept without being opened"`
+	MaxMessageBytes int64 `json:"max_message_bytes" jsonschema:"the size limit: the largest email downloaded on its own"`
 	FolderSwitches  bool  `json:"folder_switches" jsonschema:"whether set_folder_kept_locally applies to this account's folders; Gmail's labels aren't folders"`
 	// Levels is what each level would keep, as the Keep mail dialog shows.
 	Levels []mcpKeepMailLevel `json:"levels" jsonschema:"what each level that keeps mail ahead would keep"`
@@ -289,6 +289,34 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 				return nil, mcpKeepMailOut{}, err
 			}
 			if err := h.userIMAP.RetryKeptContent(ctx, userID, account.ID); err != nil {
+				return nil, mcpKeepMailOut{}, err
+			}
+			out, err := h.mcpKeepMailStatus(ctx, userID, account)
+			return nil, out, err
+		})
+
+	mcp.AddTool(server, &mcp.Tool{Name: "download_keep_mail_over_limit", Title: "Download mail over the size limit", Annotations: changes,
+		Description: "Download, once, an account's emails that its level keeps but that exceed the size limit (get_keep_mail_locally counts them as too_big), as if each were opened. Emails over the limit that arrive later wait to be asked for again. Only for accounts that keep more than the mail that is opened."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in mcpKeepMailIn) (*mcp.CallToolResult, mcpKeepMailOut, error) {
+			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
+			if err != nil {
+				return nil, mcpKeepMailOut{}, err
+			}
+			if h.userIMAP == nil {
+				return nil, mcpKeepMailOut{}, unavailable
+			}
+			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
+			if err != nil {
+				return nil, mcpKeepMailOut{}, err
+			}
+			if err := mcpKeepsMail(account); err != nil {
+				return nil, mcpKeepMailOut{}, err
+			}
+			err = h.userIMAP.DownloadKeptContentOverLimit(ctx, userID, account.ID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, mcpKeepMailOut{}, errors.New("this account keeps only mail that is opened: choose a level with set_keep_mail_locally first")
+			}
+			if err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
 			out, err := h.mcpKeepMailStatus(ctx, userID, account)

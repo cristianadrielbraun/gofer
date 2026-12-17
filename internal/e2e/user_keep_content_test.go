@@ -67,6 +67,9 @@ func TestUserKeepContentDialog(t *testing.T) {
 	if response := f.request("alice", http.MethodPost, "/api/accounts/"+alice+"/keep-content/retry", ""); response.Code != http.StatusOK {
 		t.Fatal("try again", response.Code, response.Body.String())
 	}
+	if response := f.request("alice", http.MethodPost, "/api/accounts/"+alice+"/keep-content/over-limit", ""); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "data-keep-content-progress") {
+		t.Fatal("download over the limit", response.Code, response.Body.String())
+	}
 
 	// Another person's account is not found, and keeps its level.
 	for _, request := range []struct{ method, path, form string }{
@@ -74,6 +77,7 @@ func TestUserKeepContentDialog(t *testing.T) {
 		{http.MethodGet, "/keep-content/progress", ""},
 		{http.MethodPost, "/keep-content", form},
 		{http.MethodPost, "/keep-content/retry", ""},
+		{http.MethodPost, "/keep-content/over-limit", ""},
 	} {
 		if response := f.request("alice", request.method, "/api/accounts/"+bob+request.path, request.form); response.Code != http.StatusNotFound {
 			t.Fatal("foreign account", request.method, request.path, response.Code)

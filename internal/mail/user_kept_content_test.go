@@ -2,6 +2,7 @@ package mail
 
 import (
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -259,6 +260,47 @@ func TestRequestKeptContentForUserSaysWhenDone(t *testing.T) {
 	p := done[0].Payload
 	if done[0].UserID != "alice" || done[0].AccountID != account || p["account_name"] == "" || p["keeps_ahead"] != true || p["kept"] != p["wanted"] || p["failed"] != false {
 		t.Fatalf("done event %+v", done[0])
+	}
+}
+
+// Mail over the size limit waits to be opened, unless the person asks for it
+// once; what that run downloads stays while the level keeps it.
+func TestKeepContentDownloadsMailOverTheLimitWhenAsked(t *testing.T) {
+	f := newUserGmailFixture(t)
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-big": time.Hour})
+	account := f.ids["alice"]
+	f.local(t, "alice", func(db *storage.DB) error {
+		_, err := db.Write().Exec(`UPDATE messages SET size_bytes = ? WHERE id = ?`, f.worker.KeptContentMaxBytes()+1, ids["k-big"])
+		return err
+	})
+	if err := f.worker.DownloadKeptContentOverLimit(t.Context(), "alice", account); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("over the limit while keeping only opened mail: %v, want sql.ErrNoRows", err)
+	}
+	f.setKeepContent(t, models.KeepContentAll)
+	result, err := f.worker.KeepContent(t.Context(), "alice", account)
+	if err != nil || f.kept(t, ids["k-big"]) || result.Progress.TooBig != 1 {
+		t.Fatalf("usual run: %+v (%v), want k-big left over the limit", result, err)
+	}
+	f.worker.mu.Lock()
+	f.worker.startKeptContentLocked()
+	f.worker.mu.Unlock()
+	if err := f.worker.DownloadKeptContentOverLimit(t.Context(), "alice", account); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !f.kept(t, ids["k-big"]) || f.worker.KeptContentRunning("alice", account) {
+		if time.Now().After(deadline) {
+			t.Fatal("the run over the limit never kept k-big")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if result, err = f.worker.KeepContent(t.Context(), "alice", account); err != nil || !f.kept(t, ids["k-big"]) || result.Removed != 0 {
+		t.Fatalf("next usual run: %+v (%v), want k-big still kept", result, err)
+	}
+	// Downloaded on its own, it goes once the level no longer keeps it.
+	f.setKeepContent(t, models.KeepContentWhenOpened)
+	if _, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || f.kept(t, ids["k-big"]) {
+		t.Fatalf("back to when opened: %v, want k-big removed", err)
 	}
 }
 

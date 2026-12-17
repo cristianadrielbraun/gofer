@@ -369,6 +369,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("GET /api/accounts/{id}/keep-content/progress", routed.handleKeepContentProgress)
 		private("POST /api/accounts/{id}/keep-content", routed.handleSetKeepContent)
 		private("POST /api/accounts/{id}/keep-content/retry", routed.handleRetryKeepContent)
+		private("POST /api/accounts/{id}/keep-content/over-limit", routed.handleDownloadKeepContentOverLimit)
 		private("POST /api/accounts/{id}/edit", routed.handleUserUpdateAccount)
 		private("POST /api/accounts/{id}/color", routed.handleUserAccountColor)
 		private("POST /api/accounts/{id}/proxy", routed.handleUserSaveAccountProxy)
