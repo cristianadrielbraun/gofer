@@ -6004,7 +6004,7 @@ func (h *Handler) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "saved", "draft_id": saved.DraftID})
+	json.NewEncoder(w).Encode(map[string]string{"status": "saved", "draft_id": saved.DraftID, "draft_version": saved.Version})
 }
 
 type composeRequestError struct {
@@ -6043,6 +6043,7 @@ func writeComposeRequestError(w http.ResponseWriter, r *http.Request, err *compo
 }
 
 type composeDraftSaveResult struct {
+	Version       string
 	AccountID     string
 	DraftID       string
 	MessageID     int64
@@ -6114,6 +6115,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 	ccAddrs := message.ParseDraftAddressList(r.FormValue("cc"))
 	bccAddrs := message.ParseDraftAddressList(r.FormValue("bcc"))
 	previousDraft, _ := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
+	savedAt := time.Now().UTC()
 	msgID, err := h.db.SaveDraftMessage(ctx, storage.DraftMessageInput{
 		AccountID:         accountID,
 		FolderID:          draftFolderID,
@@ -6127,7 +6129,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		ToRecipients:      draftRecipients(toAddrs),
 		CCRecipients:      draftRecipients(ccAddrs),
 		BCCRecipients:     draftRecipients(bccAddrs),
-		Date:              time.Now().UTC(),
+		Date:              savedAt,
 		RefuseWaitingSend: mcpDraftSave(ctx),
 	})
 	if refused := composeDraftWaitingError(err); refused != nil {
@@ -6196,7 +6198,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 	}
 	h.publishMutation(accountID, draftFolderID)
 
-	return composeDraftSaveResult{AccountID: accountID, DraftID: draftID, MessageID: msgID, DraftFolderID: draftFolderID, Sender: &sender}, nil
+	return composeDraftSaveResult{Version: storage.LocalDraftVersion(msgID, savedAt), AccountID: accountID, DraftID: draftID, MessageID: msgID, DraftFolderID: draftFolderID, Sender: &sender}, nil
 }
 
 func (h *Handler) handleDiscardComposeDraft(w http.ResponseWriter, r *http.Request) {
@@ -6678,8 +6680,27 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	localID, err := strconv.ParseInt(email.ID, 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	// A save between loading the message and reading its provider
+	// revision must not give this editor a version it never saw.
+	version := storage.LocalDraftVersion(localID, email.ReceivedAt)
+	if h.userMutationState != nil {
+		current, err := h.db.DraftVersion(r.Context(), email.AccountID, email.InternetMessageID, localID)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if current.SavedAt.Equal(email.ReceivedAt) {
+			version = current.Token
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
+		"draft_version": version,
 		"account_id":    email.AccountID,
 		"identity_id":   identityID,
 		"one_time_from": oneTime,
@@ -6844,7 +6865,7 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	if draftID != "" {
 		localDraftMessageID, _ = h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, draftID)
 	}
-	queued, err := h.queueOutgoingMessage(ctx, accountID, localDraftMessageID, draftID, msg, time.Now().UTC(), false)
+	queued, err := h.queueComposeMessage(ctx, composeDraftSaveResult{AccountID: accountID, MessageID: localDraftMessageID, DraftID: draftID, Version: r.FormValue("draft_version")}, msg, time.Now().UTC(), false)
 	if err != nil {
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to queue message")
 		return
@@ -6902,7 +6923,7 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 		// The form says how to send it, which the draft alone can't.
 		saved.Sender.apply(msg)
 	}
-	scheduled, err := h.queueOutgoingMessage(r.Context(), saved.AccountID, saved.MessageID, saved.DraftID, msg, scheduledFor, true)
+	scheduled, err := h.queueComposeMessage(r.Context(), saved, msg, scheduledFor, true)
 	if err != nil {
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to schedule message")
 		return

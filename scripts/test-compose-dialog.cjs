@@ -35,6 +35,41 @@ async function main() {
     assert.deepEqual(steps, ['open compose-dialog', 'dialog picks its focus', 'cursor new'], 'the cursor is set once the dialog chose its focus')
   }
 
+  // A last edit can come after the autosave. Send must still identify
+  // the saved version this window saw, even when another tab saved later.
+  {
+    const draft = {name: 'draft_id', value: ''}
+    const account = {name: 'account_id', value: 'primary'}
+    const to = {name: 'to', value: 'alex@example.com'}
+    const body = {name: 'body', value: 'Lunch?'}
+    const form = {
+      id: 'compose-form', dataset: {},
+      querySelectorAll: () => [account, draft, to, body],
+      querySelector: selector => [account, draft, to, body].find(input => selector.includes(`name="${input.name}"`)),
+    }
+    let sent
+    const context = vm.createContext({
+      URLSearchParams, document: {getElementById: () => form},
+      finalizeComposeRecipients: () => true, _composeHasDraftContent: () => true,
+      validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
+      _composeSkipsField: () => false, composeOneTimeFromError: () => '',
+      _composePendingUploads: () => 0, validateComposeOneTimeFrom: () => true,
+      _syncComposeFormEditor() {}, showSendStatus() {}, goferT() {}, _setComposeSending() {},
+      fetch: async (url, options) => {
+        if (url === '/compose') sent = new URLSearchParams(options.body)
+        return {ok: true, json: async () => ({draft_id: 'friday', draft_version: 'first'})}
+      },
+    })
+    vm.runInContext(slice('function handleComposeSendResult(', 'function saveActiveComposeDraft('), context)
+    vm.runInContext(slice('function sendCompose(', 'function prepareComposeSchedule('), context)
+    assert.equal(await context.saveComposeDraft(false, true), true)
+    body.value = 'Lunch at noon?'
+    context.sendCompose(false)
+    assert.equal(sent.get('draft_id'), 'friday')
+    assert.equal(sent.get('draft_version'), 'first')
+    assert.equal(sent.get('body'), 'Lunch at noon?')
+  }
+
   // Esc asks to close the compose window only when it is open and on top
   // and nothing else took the key.
   {
