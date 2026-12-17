@@ -92,14 +92,34 @@ func (s *UserIMAP) ReceiveOutlookNotifications(notifications []OutlookNotificati
 			}
 			return
 		}
+		var activeMail []string
 		for accountID, owner := range owners {
+			enabled := false
+			err := s.Routing().WithAccountForUser(s.ctx, owner, accountID, func(db *storage.DB) error {
+				var err error
+				enabled, err = db.BackgroundSyncEnabled(s.ctx, accountID)
+				return err
+			})
+			if err != nil {
+				if s.ctx.Err() == nil {
+					log.Printf("outlook webhook account=%s: check background sync: %v", accountID, err)
+				}
+				continue
+			}
+			if !enabled {
+				s.outlookSubs.dropAccount(accountID)
+				continue
+			}
 			// A new polling revision makes a running sync schedule another.
 			if err := s.Routing().ResetAccountPolling(s.ctx, owner, accountID); err != nil && s.ctx.Err() == nil {
 				log.Printf("outlook webhook account=%s: %v", accountID, err)
 			}
+			activeMail = append(activeMail, accountID)
 		}
-		s.wakeBackground()
-		for accountID := range owners {
+		if len(activeMail) > 0 {
+			s.wakeBackground()
+		}
+		for _, accountID := range activeMail {
 			if err := s.QueueAccount(s.ctx, accountID); err != nil && s.ctx.Err() == nil {
 				log.Printf("outlook webhook account=%s: queue sync: %v", accountID, err)
 			}
@@ -142,8 +162,11 @@ func (s *UserIMAP) CheckOutlookPushServices(ctx context.Context, owner, accountI
 		if scope.config.Provider != providers.ProviderOutlook || scope.tokens == nil {
 			return errors.New("only Outlook accounts can use change notifications")
 		}
-		var push, calendar, contacts bool
+		var bgEnabled, push, calendar, contacts bool
 		if err := scope.call(ctx, func(db *storage.DB) error {
+			if bgEnabled, err = db.BackgroundSyncEnabled(ctx, accountID); err != nil {
+				return err
+			}
 			if push, err = db.ProviderPushEnabled(ctx, accountID); err != nil {
 				return err
 			}
@@ -151,6 +174,9 @@ func (s *UserIMAP) CheckOutlookPushServices(ctx context.Context, owner, accountI
 			return err
 		}); err != nil {
 			return err
+		}
+		if !bgEnabled {
+			return errOutlookPushPaused
 		}
 		if !push {
 			return errOutlookPushOff
@@ -177,12 +203,18 @@ func (s *UserIMAP) CheckOutlookPush(ctx context.Context, owner, accountID string
 		if scope.config.Provider != providers.ProviderOutlook || scope.tokens == nil {
 			return errors.New("only Outlook accounts can use change notifications")
 		}
-		var push bool
+		var bgEnabled, push bool
 		if err := scope.call(ctx, func(db *storage.DB) error {
+			if bgEnabled, err = db.BackgroundSyncEnabled(ctx, accountID); err != nil {
+				return err
+			}
 			push, err = db.ProviderPushEnabled(ctx, accountID)
 			return err
 		}); err != nil {
 			return err
+		}
+		if !bgEnabled {
+			return errOutlookPushPaused
 		}
 		if !push {
 			return errOutlookPushOff

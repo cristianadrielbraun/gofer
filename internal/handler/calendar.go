@@ -32,7 +32,14 @@ func (h *Handler) handleCalendar(w http.ResponseWriter, r *http.Request) {
 			applyCalendarSyncSummary(r.Context(), &month, sources)
 			windowStart, windowEnd := calendarVisibleWindow(month)
 			if r.URL.Query().Get("cache") != "1" {
+				bgByAccount := make(map[string]bool, len(accounts))
+				for _, acc := range accounts {
+					bgByAccount[acc.ID] = acc.Provider == "local" || acc.BackgroundSyncEnabled
+				}
 				for _, source := range sources {
+					if source.Provider != storage.CalendarSourceProviderICS && source.AccountID != "" && !bgByAccount[source.AccountID] {
+						continue
+					}
 					if calendarSourceNeedsRefresh(source, windowStart, windowEnd, time.Now(), local.calendarSyncInterval(ctx, userID)) {
 						month.AutoSync = true
 						break

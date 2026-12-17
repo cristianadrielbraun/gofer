@@ -60,11 +60,13 @@ func (h *Handler) handleUserSaveAccountContactSync(w http.ResponseWriter, r *htt
 	password := r.FormValue("password")
 	cfg.Enabled = cfg.BaseURL != "" || len(cfg.AddressBooks) > 0 || cfg.Username != "" || password != ""
 	inputMessage := ""
+	bgEnabled := true
 	err := h.userIMAP.RunAccountService(r.Context(), owner, id, mail.AccountServiceContacts, 2*time.Minute, func(ctx context.Context) error {
 		snapshot, err := h.userAccounts.SnapshotServices(ctx, owner, id)
 		if err != nil {
 			return err
 		}
+		bgEnabled = snapshot.BackgroundSyncEnabled()
 		if cfg.Enabled {
 			if cfg.Username == "" || r.FormValue("use_account_credentials") == "1" {
 				identity := snapshot.Identity()
@@ -111,9 +113,11 @@ func (h *Handler) handleUserSaveAccountContactSync(w http.ResponseWriter, r *htt
 			markImportedLoginResolved(w, storage.ImportedLoginContacts, remaining)
 		}
 	}
-	if err := h.WakeUserContactAccount(r.Context(), owner, id); err != nil {
-		htmlStatus(w, r, http.StatusServiceUnavailable, "Contact settings saved; worker refresh failed, retry saving.")
-		return
+	if bgEnabled {
+		if err := h.WakeUserContactAccount(r.Context(), owner, id); err != nil {
+			htmlStatus(w, r, http.StatusServiceUnavailable, "Contact settings saved; worker refresh failed, retry saving.")
+			return
+		}
 	}
 	w.Header().Set("X-Gofer-Contact-Sync-Enabled", strconv.FormatBool(cfg.Enabled))
 	if !cfg.Enabled {

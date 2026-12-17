@@ -42,7 +42,8 @@ func accountRequestFromForm(r *http.Request) models.CreateAccountRequest {
 		Username: r.FormValue("username"), Password: r.FormValue("password"), AuthMethod: r.FormValue("auth_method"),
 		SmtpUsername: r.FormValue("smtp_username"), SmtpPassword: r.FormValue("smtp_password"),
 		JMAPSessionURL: r.FormValue("jmap_session_url"), ProxyID: strings.TrimSpace(r.FormValue("proxy")),
-		SenderName: accountSenderNameFromForm(r),
+		SenderName:             accountSenderNameFromForm(r),
+		BackgroundSyncDisabled: parseBackgroundSyncDisabled(r),
 	}
 	switch r.FormValue("mail_service") {
 	case providers.MailServiceICloud:
@@ -201,12 +202,18 @@ func (h *Handler) handleUserCreateAccount(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.Header().Set("X-Gofer-Account-ID", account.ID)
-	if err := h.userStorage.WithAccountActivityForUser(r.Context(), h.userID(r.Context()), account.ID, func() error {
-		return h.userAccountHooks.Created(r.Context(), account.ID)
-	}); err != nil {
-		log.Printf("routed account %s created but worker start failed: %v", account.ID, err)
-		http.Error(w, i18n.T(r.Context(), "server.error.account_saved_synchronization_could_not_be_started"), http.StatusServiceUnavailable)
-		return
+	owner := h.userID(r.Context())
+	if req.BackgroundSyncDisabled {
+		h.applyAccountBackgroundSync(r.Context(), owner, account.ID, false)
+		h.healthAccountChanged(r.Context(), account.ID)
+	} else {
+		if err := h.userStorage.WithAccountActivityForUser(r.Context(), owner, account.ID, func() error {
+			return h.userAccountHooks.Created(r.Context(), account.ID)
+		}); err != nil {
+			log.Printf("routed account %s created but worker start failed: %v", account.ID, err)
+			http.Error(w, i18n.T(r.Context(), "server.error.account_saved_synchronization_could_not_be_started"), http.StatusServiceUnavailable)
+			return
+		}
 	}
 	data, err := h.userEditData(r.Context(), h.userID(r.Context()), account.ID)
 	if err != nil {
@@ -271,12 +278,19 @@ func (h *Handler) handleUserUpdateAccount(w http.ResponseWriter, r *http.Request
 		log.Printf("routed account %s: turn on imported services: %v", id, err)
 	}
 	w.Header().Set("X-Gofer-Account-ID", id)
-	if err := h.userStorage.WithAccountActivityForUser(r.Context(), owner, id, func() error {
-		return h.userAccountHooks.Updated(r.Context(), id)
-	}); err != nil {
-		log.Printf("routed account %s updated but worker restart failed: %v", id, err)
-		http.Error(w, i18n.T(r.Context(), "server.error.account_saved_synchronization_could_not_be_restarted"), http.StatusServiceUnavailable)
-		return
+	if existing.BackgroundSyncEnabled {
+		if err := h.userStorage.WithAccountActivityForUser(r.Context(), owner, id, func() error {
+			return h.userAccountHooks.Updated(r.Context(), id)
+		}); err != nil {
+			log.Printf("routed account %s updated but worker restart failed: %v", id, err)
+			http.Error(w, i18n.T(r.Context(), "server.error.account_saved_synchronization_could_not_be_restarted"), http.StatusServiceUnavailable)
+			return
+		}
+	} else {
+		if h.userIMAP != nil {
+			h.userIMAP.StopAccount(id)
+		}
+		h.applyAccountBackgroundSync(r.Context(), owner, id, false)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = views.AccountChangesSaved().Render(r.Context(), w)

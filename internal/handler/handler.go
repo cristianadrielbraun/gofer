@@ -607,6 +607,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/contacts/{id}/duplicate", h.handleDuplicateContact)
 	mux.HandleFunc("POST /api/accounts/discover", h.handleDiscoverAccount)
 	mux.HandleFunc("POST /api/accounts/order", h.handleAccountOrder)
+	mux.HandleFunc("POST /api/accounts/{id}/background-sync", h.handleSaveAccountBackgroundSync)
 	mux.HandleFunc("GET /api/accounts/server-check", h.handleAccountServerCheck)
 	mux.HandleFunc("POST /api/accounts/test", h.handleTestNewAccount)
 	mux.HandleFunc("POST /api/accounts/{id}/test-changes", h.handleTestAccountChanges)
@@ -3403,14 +3404,16 @@ func (h *Handler) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.syncer.StartAccount(r.Context(), account.ID)
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if _, err := h.SyncContactAccount(bg, account.ID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
-			log.Printf("contacts sync %s after account create: %v", account.ID, err)
-		}
-	}()
+	if !req.BackgroundSyncDisabled {
+		h.syncer.StartAccount(r.Context(), account.ID)
+		go func() {
+			bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			if _, err := h.syncBackgroundContactAccount(bg, account.ID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
+				log.Printf("contacts sync %s after account create: %v", account.ID, err)
+			}
+		}()
+	}
 
 	editData, err := h.accountStore.GetEditData(r.Context(), account.ID)
 	if err != nil {
@@ -3546,11 +3549,11 @@ func (h *Handler) handleUpdateAccountService(w http.ResponseWriter, r *http.Requ
 			http.Error(w, i18n.T(r.Context(), "server.error.could_not_update_contact_sync"), http.StatusInternalServerError)
 			return
 		}
-		if enabled {
+		if enabled && h.db.IsBackgroundSyncEnabled(ctx, accountID) {
 			go func() {
 				bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 				defer cancel()
-				if _, err := h.SyncContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
+				if _, err := h.syncBackgroundContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
 					log.Printf("contacts sync %s after service enable: %v", accountID, err)
 				}
 			}()
@@ -4053,16 +4056,18 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	accounts, _ := h.db.GetAccounts(ctx, h.userID(ctx))
-	displayAccounts, err := h.db.GetAccountsIncludingDeleting(ctx, h.userID(ctx))
+	userID := h.userID(ctx)
+	accounts, _ := h.db.GetAccounts(ctx, userID)
+	displayAccounts, err := h.db.GetAccountsIncludingDeleting(ctx, userID)
 	if err != nil {
 		displayAccounts = accounts
 	}
+	h.markOutlookMailAccess(ctx, userID, displayAccounts)
 	syncSettings := h.buildSyncSettings(ctx, accounts)
-	h.applySyncMinimum(ctx, h.userID(ctx), &syncSettings)
-	uiSettings := h.db.GetUISettings(ctx, h.userID(ctx))
+	h.applySyncMinimum(ctx, userID, &syncSettings)
+	uiSettings := h.db.GetUISettings(ctx, userID)
 	signatureData := h.buildAccountSignatureData(ctx, accounts)
-	ctx = views.ContextWithAccountAdding(ctx, h.accountAdding(ctx, h.userID(ctx), displayAccounts))
+	ctx = views.ContextWithAccountAdding(ctx, h.accountAdding(ctx, userID, displayAccounts))
 
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("Content-Type", "text/html")
@@ -5817,12 +5822,16 @@ func (h *Handler) handleSidebarAccount(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleSyncMail(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	userID := h.userID(ctx)
-	accountIDs, err := h.db.GetEmailSyncAccountIDs(ctx, userID)
+	accountIDs, err := h.db.GetBackgroundEmailSyncAccountIDs(ctx, userID)
 	if err != nil {
 		htmlStatus(w, r, http.StatusInternalServerError, "Could not find email-sync accounts.")
 		return
 	}
 	if len(accountIDs) == 0 {
+		if allIDs, allErr := h.db.GetEmailSyncAccountIDs(ctx, userID); allErr == nil && len(allIDs) > 0 {
+			htmlStatus(w, r, http.StatusBadRequest, i18n.T(ctx, "mail.sync.all_paused"))
+			return
+		}
 		htmlStatus(w, r, http.StatusBadRequest, "Connect an email account before syncing mail.")
 		return
 	}
@@ -8378,6 +8387,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		formData["account_id"] = strings.TrimSpace(r.FormValue("account_id"))
 	}
 	addProxyChoiceToFlow(r, formData)
+	addBackgroundSyncToFlow(r, formData)
 
 	user := auth.GetCurrentUser(r.Context())
 	if user == nil || strings.TrimSpace(user.ID) == "" {
@@ -8472,6 +8482,7 @@ func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Req
 	req.ProxyID = formData["proxy"]
 	// Only a new account takes it: updating one leaves its sender name.
 	req.SenderName = formData["sender_name"]
+	req.BackgroundSyncDisabled = formData["background_sync"] == "false"
 
 	userID := flow.UserID
 	accountID, err := h.createOrUpdateOAuthMailAccount(r.Context(), userID, req)
@@ -8497,20 +8508,22 @@ func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Req
 
 	h.closeBodyClient(accountID)
 	h.syncer.RestartAccount(accountID)
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if _, err := h.SyncContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
-			log.Printf("contacts sync %s after gmail connect: %v", accountID, err)
-		}
-	}()
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if _, err := h.discoverGoogleCalendarSources(bg, userID, accountID, token.AccessToken, nil); err != nil {
-			log.Printf("calendar discovery %s after gmail connect: %v", accountID, err)
-		}
-	}()
+	if h.db.IsBackgroundSyncEnabled(r.Context(), accountID) {
+		go func() {
+			bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			if _, err := h.syncBackgroundContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
+				log.Printf("contacts sync %s after gmail connect: %v", accountID, err)
+			}
+		}()
+		go func() {
+			bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			if _, err := h.discoverGoogleCalendarSources(bg, userID, accountID, token.AccessToken, nil); err != nil {
+				log.Printf("calendar discovery %s after gmail connect: %v", accountID, err)
+			}
+		}()
+	}
 
 	http.Redirect(w, r, accountOAuthSuccessRedirect(formData), http.StatusSeeOther)
 }
@@ -8573,6 +8586,7 @@ func (h *Handler) finishMicrosoftAccount(ctx context.Context, flow *mailauth.Acc
 	req.ProxyID = formData["proxy"]
 	// Only a new account takes it: updating one leaves its sender name.
 	req.SenderName = formData["sender_name"]
+	req.BackgroundSyncDisabled = formData["background_sync"] == "false"
 
 	userID := flow.UserID
 	accountID, err := h.createOrUpdateOAuthMailAccount(ctx, userID, req)
@@ -8597,13 +8611,15 @@ func (h *Handler) finishMicrosoftAccount(ctx context.Context, flow *mailauth.Acc
 
 	h.closeBodyClient(accountID)
 	h.syncer.RestartAccount(accountID)
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if _, err := h.SyncContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
-			log.Printf("contacts sync %s after outlook connect: %v", accountID, err)
-		}
-	}()
+	if h.db.IsBackgroundSyncEnabled(ctx, accountID) {
+		go func() {
+			bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			if _, err := h.syncBackgroundContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
+				log.Printf("contacts sync %s after outlook connect: %v", accountID, err)
+			}
+		}()
+	}
 	return accountOAuthSuccessRedirect(formData)
 }
 

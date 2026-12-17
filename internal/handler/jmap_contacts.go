@@ -334,13 +334,15 @@ func (h *Handler) saveJMAPContactSync(w http.ResponseWriter, r *http.Request, us
 		htmlStatus(w, r, http.StatusOK, "Contact sync is disabled for this account.")
 		return
 	}
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if _, err := h.SyncContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
-			log.Printf("contacts sync %s after save: %v", accountID, err)
-		}
-	}()
+	if cfg.Enabled {
+		go func() {
+			bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			if _, err := h.syncBackgroundContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
+				log.Printf("contacts sync %s after save: %v", accountID, err)
+			}
+		}()
+	}
 	htmlContactSyncSaved(w, accountID, cfg)
 }
 
@@ -386,11 +388,13 @@ func (h *Handler) discoverUserJMAPContactBooks(w http.ResponseWriter, r *http.Re
 func (h *Handler) saveUserJMAPContactSync(w http.ResponseWriter, r *http.Request, owner, id string) {
 	cfg := models.ContactSyncConfig{AccountID: id, UserID: owner, Provider: providers.ProviderJMAP}
 	inputMessage := ""
+	bgEnabled := true
 	err := h.userIMAP.RunAccountService(r.Context(), owner, id, mail.AccountServiceContacts, 2*time.Minute, func(ctx context.Context) error {
 		snapshot, err := h.userAccounts.SnapshotServices(ctx, owner, id)
 		if err != nil {
 			return err
 		}
+		bgEnabled = snapshot.BackgroundSyncEnabled()
 		if len(contactSyncAddressBooksFromForm(r, "")) > 0 {
 			mailCfg, err := snapshot.JMAPConfig(ctx)
 			if err != nil {
@@ -423,9 +427,11 @@ func (h *Handler) saveUserJMAPContactSync(w http.ResponseWriter, r *http.Request
 		htmlStatus(w, r, http.StatusBadRequest, inputMessage)
 		return
 	}
-	if err := h.WakeUserContactAccount(r.Context(), owner, id); err != nil {
-		htmlStatus(w, r, http.StatusServiceUnavailable, "Contact settings saved; worker refresh failed, retry saving.")
-		return
+	if bgEnabled {
+		if err := h.WakeUserContactAccount(r.Context(), owner, id); err != nil {
+			htmlStatus(w, r, http.StatusServiceUnavailable, "Contact settings saved; worker refresh failed, retry saving.")
+			return
+		}
 	}
 	w.Header().Set("X-Gofer-Contact-Sync-Enabled", strconv.FormatBool(cfg.Enabled))
 	if !cfg.Enabled {

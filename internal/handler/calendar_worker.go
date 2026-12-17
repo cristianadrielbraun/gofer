@@ -188,6 +188,10 @@ func (h *Handler) syncCalendarSource(ctx context.Context, source storage.Calenda
 			}
 		}
 		if scheduled {
+			if source.Provider != storage.CalendarSourceProviderICS && source.AccountID != "" && !h.db.IsBackgroundSyncEnabled(ctx, source.AccountID) {
+				h.calendarSyncMu.Unlock()
+				return 0, nil
+			}
 			// Recheck after queueing: a manual refresh may have just completed.
 			latest, err := h.db.ListSelectedCalendarSources(ctx, source.UserID)
 			if err != nil {

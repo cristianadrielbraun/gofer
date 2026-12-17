@@ -160,7 +160,7 @@ func (o *SyncOrchestrator) pollGmailAPIForUsers(ctx context.Context, userIDs []s
 			if ctx.Err() != nil {
 				return
 			}
-			ids, err := o.db.GetProviderEmailSyncAccountIDs(ctx, userID, provider)
+			ids, err := o.db.GetProviderBackgroundEmailSyncAccountIDs(ctx, userID, provider)
 			if err != nil {
 				log.Printf("%s poll user=%s: list accounts: %v", provider, userID, err)
 				continue
@@ -219,10 +219,13 @@ type activePollAccount struct {
 
 func (o *SyncOrchestrator) pollAccountIfDue(ctx context.Context, account activePollAccount, force bool) {
 	accountID := account.id
+	if !o.db.IsEmailSyncEnabled(ctx, accountID) || !o.db.IsBackgroundSyncEnabled(ctx, accountID) {
+		return
+	}
 	if !o.gmailAPIPollReserve(accountID, force) {
 		return
 	}
-	if o.IsAccountSyncRunning(accountID) {
+	if o.IsAccountSyncRunning(accountID) || !o.db.IsBackgroundSyncEnabled(ctx, accountID) {
 		return
 	}
 
@@ -243,7 +246,7 @@ func (o *SyncOrchestrator) pollAccountIfDue(ctx context.Context, account activeP
 		return
 	}
 	if changed {
-		if o.SyncAccount(context.Background(), accountID) {
+		if o.syncBackgroundAccount(context.Background(), accountID) {
 			log.Printf("%s poll account=%s: changed, starting sync", account.provider, accountID)
 		}
 	}
@@ -260,6 +263,16 @@ func (o *SyncOrchestrator) checkOutlookInbox(ctx context.Context, accountID stri
 		return false, err
 	}
 	return o.outlookInboxChanged(ctx, accountID, token)
+}
+
+func (o *SyncOrchestrator) resetActivePollDeadline(accountID string) {
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return
+	}
+	o.gmailPollMu.Lock()
+	delete(o.gmailPollRuntime, accountID)
+	o.gmailPollMu.Unlock()
 }
 
 func (o *SyncOrchestrator) gmailAPIPollReserve(accountID string, force bool) bool {

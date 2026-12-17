@@ -38,7 +38,8 @@ type DAVAccountDialogData struct {
 	Items                                         []DAVItem
 	// NeedsPassword is set for an account imported from a profile, which
 	// syncs once its password is entered.
-	NeedsPassword bool
+	NeedsPassword         bool
+	BackgroundSyncEnabled bool
 }
 
 // accountHasNoMail reports whether the account is only a CalDAV or CardDAV
@@ -212,6 +213,7 @@ templ DAVAccountDialog(data DAVAccountDialogData) {
 						@input.Input(input.Props{Name: "display_name", Type: input.TypeText, Value: data.Name, Placeholder: i18n.T(ctx, "dav.name_placeholder")})
 					</div>
 					@AccountProxyChoiceLoader(data.AccountID)
+					@AccountBackgroundSyncField(davDialogID(data)+"-background-sync", !editing || data.BackgroundSyncEnabled, !editing)
 					<div>
 						<label class="mb-1.5 block text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "dav.server_url") }</label>
 						@input.Input(input.Props{Name: "server_url", Type: input.TypeURL, Value: data.ServerURL, Placeholder: "https://dav.example.com/", Required: true, Attributes: templ.Attributes{"data-dav-login": ""}})

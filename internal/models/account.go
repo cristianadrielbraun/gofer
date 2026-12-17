@@ -72,9 +72,10 @@ type EditAccountData struct {
 	JMAPSessionURL string
 	// ProxyID is the account's proxy choice: "" for the default, "direct",
 	// or a saved proxy's id.
-	ProxyID          string
-	SameSmtpAuth     bool
-	EmailSyncEnabled bool
+	ProxyID               string
+	SameSmtpAuth          bool
+	BackgroundSyncEnabled bool
+	EmailSyncEnabled      bool
 	// ReconnectPending is set for an account imported from a profile that
 	// still needs its password or sign-in.
 	ReconnectPending bool
@@ -122,6 +123,9 @@ type CreateAccountRequest struct {
 	// the account wizard chose it. Empty sends under DisplayName. Only
 	// creating an account, or adding mail to one, saves it.
 	SenderName string `json:"-"`
+	// BackgroundSyncDisabled creates the account with automatic background
+	// checks turned off, while keeping manual sync available.
+	BackgroundSyncDisabled bool `json:"-"`
 }
 
 type SyncSettings struct {

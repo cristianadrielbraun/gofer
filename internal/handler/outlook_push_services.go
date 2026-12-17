@@ -18,6 +18,21 @@ import (
 // doesn't know yet.
 func (h *Handler) OutlookServiceChanged(ctx context.Context, service mail.OutlookPushService, accountIDs []string) {
 	for _, accountID := range accountIDs {
+		if h.userStorage == nil {
+			if !h.db.IsBackgroundSyncEnabled(ctx, accountID) {
+				continue
+			}
+		} else {
+			enabled := false
+			_ = h.userStorage.WithAccount(ctx, accountID, func(db *storage.DB, _ string) error {
+				var err error
+				enabled, err = db.BackgroundSyncEnabled(ctx, accountID)
+				return err
+			})
+			if !enabled {
+				continue
+			}
+		}
 		var err error
 		switch {
 		case h.userStorage != nil && service == mail.OutlookPushCalendar:

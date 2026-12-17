@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -61,6 +62,10 @@ func (p *userContactPull) validate(ctx context.Context) error {
 // SyncUserContactAccount is the owned request/worker entry point. Only copied
 // snapshots survive a lease, including credentials and each DAV book checkpoint.
 func (h *Handler) SyncUserContactAccount(ctx context.Context, owner, id string) (imported int, err error) {
+	return h.syncUserContactAccount(ctx, owner, id, false)
+}
+
+func (h *Handler) syncUserContactAccount(ctx context.Context, owner, id string, background bool) (imported int, err error) {
 	if h.userIMAP == nil || h.userAccounts == nil || h.userStorage == nil {
 		return 0, errors.New("owned contact services are unavailable")
 	}
@@ -73,7 +78,7 @@ func (h *Handler) SyncUserContactAccount(ctx context.Context, owner, id string) 
 		if err != nil {
 			return err
 		}
-		if !snapshot.ContactConfig().Enabled {
+		if !snapshot.ContactConfig().Enabled || (background && !snapshot.BackgroundSyncEnabled()) {
 			return nil
 		}
 		snapshot, err = h.userAccounts.StartContactPull(ctx, snapshot)
@@ -439,8 +444,9 @@ func (h *Handler) handleUserSyncAccountContacts(w http.ResponseWriter, r *http.R
 		}
 	}
 	var accounts []contactSyncAccount
-	for _, id := range ids {
-		snapshot, err := h.userAccounts.SnapshotServices(r.Context(), owner, id)
+	hasPaused := false
+	for _, accountID := range ids {
+		snapshot, err := h.userAccounts.SnapshotServices(r.Context(), owner, accountID)
 		if err != nil {
 			if r.FormValue("account_id") != "" {
 				userContactSetupError(w, r, err)
@@ -449,10 +455,18 @@ func (h *Handler) handleUserSyncAccountContacts(w http.ResponseWriter, r *http.R
 			continue
 		}
 		if snapshot.ContactConfig().Enabled {
-			accounts = append(accounts, contactSyncAccount{ID: id, Email: snapshot.Identity().EmailAddress, Provider: snapshot.ContactConfig().Provider})
+			if id == "" && !snapshot.BackgroundSyncEnabled() {
+				hasPaused = true
+				continue
+			}
+			accounts = append(accounts, contactSyncAccount{ID: accountID, Email: snapshot.Identity().EmailAddress, Provider: snapshot.ContactConfig().Provider})
 		}
 	}
 	if len(accounts) == 0 {
+		if id == "" && hasPaused {
+			htmlStatus(w, r, http.StatusBadRequest, i18n.T(r.Context(), "contacts.sync.all_paused"))
+			return
+		}
 		htmlStatus(w, r, http.StatusBadRequest, "Connect an account with contact sync before syncing contacts.")
 		return
 	}

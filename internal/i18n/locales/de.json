@@ -8822,5 +8822,13 @@
   "server.pattern.shared_own_folder_deleted": "„{name}“ ist einer der eigenen Ordner des freigegebenen Postfachs und kann daher nicht gelöscht werden.",
   "server.pattern.shared_own_folder_moved": "„{name}“ ist einer der eigenen Ordner des freigegebenen Postfachs und kann daher nicht verschoben werden.",
   "server.pattern.shared_own_folder_renamed": "„{name}“ ist einer der eigenen Ordner des freigegebenen Postfachs und kann daher nicht umbenannt werden.",
-  "server.pattern.shared_folder_no_way_back": "Gofer kann nicht erkennen, wohin „{name}“ in seinem freigegebenen Postfach zurückgehört."
+  "server.pattern.shared_folder_no_way_back": "Gofer kann nicht erkennen, wohin „{name}“ in seinem freigegebenen Postfach zurückgehört.",
+  "settings.account.background_sync.label": "Hintergrundsynchronisierung",
+  "settings.account.background_sync.short": "Auto-Sync",
+  "settings.account.background_sync.aria": "Hintergrundsynchronisierung für {account}",
+  "settings.account.background_sync.description": "Sucht im Hintergrund automatisch nach neuen E-Mails und Änderungen an Kontakten und Kalendern. Wenn ausgeschaltet, wird dieses Konto bei „Alle synchronisieren“ übersprungen, lässt sich aber weiterhin einzeln synchronisieren.",
+  "settings.account.background_sync.wizard_hint": "E-Mails, Kontakte und Kalender automatisch im Hintergrund prüfen",
+  "settings.account.background_sync.paused_badge": "Auto-Sync pausiert",
+  "mail.sync.all_paused": "Die E-Mail-Synchronisierung im Hintergrund ist für alle Konten pausiert. Synchronisiere stattdessen ein einzelnes Konto.",
+  "contacts.sync.all_paused": "Die Kontaktsynchronisierung im Hintergrund ist für alle Konten pausiert. Synchronisiere stattdessen ein einzelnes Konto."
 }

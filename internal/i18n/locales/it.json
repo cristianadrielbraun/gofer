@@ -8822,5 +8822,13 @@
   "server.pattern.shared_own_folder_deleted": "“{name}” è una delle cartelle proprie della casella condivisa, quindi non può essere eliminata.",
   "server.pattern.shared_own_folder_moved": "“{name}” è una delle cartelle proprie della casella condivisa, quindi non può essere spostata.",
   "server.pattern.shared_own_folder_renamed": "“{name}” è una delle cartelle proprie della casella condivisa, quindi non può essere rinominata.",
-  "server.pattern.shared_folder_no_way_back": "Gofer non sa dove torna “{name}” nella sua casella condivisa."
+  "server.pattern.shared_folder_no_way_back": "Gofer non sa dove torna “{name}” nella sua casella condivisa.",
+  "settings.account.background_sync.label": "Sincronizzazione in background",
+  "settings.account.background_sync.short": "Sincronizzazione automatica",
+  "settings.account.background_sync.aria": "Sincronizzazione in background per {account}",
+  "settings.account.background_sync.description": "Controlla automaticamente in background nuovi messaggi e aggiornamenti di contatti e calendari. Se disattivata, Sincronizza tutto salta questo account, ma resta disponibile la sincronizzazione singola.",
+  "settings.account.background_sync.wizard_hint": "Controlla automaticamente posta, contatti e calendari in background",
+  "settings.account.background_sync.paused_badge": "Sincronizzazione automatica in pausa",
+  "mail.sync.all_paused": "La sincronizzazione in background è in pausa per tutti gli account di posta. Sincronizza un account alla volta.",
+  "contacts.sync.all_paused": "La sincronizzazione in background è in pausa per tutti gli account di contatti. Sincronizza un account alla volta."
 }

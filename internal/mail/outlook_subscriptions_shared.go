@@ -59,7 +59,7 @@ func (o *SyncOrchestrator) sweepOutlookSubscriptions(ctx context.Context, now ti
 	if o.outlookSubs == nil {
 		return
 	}
-	ids, err := o.db.GetAllEmailSyncAccountIDs(ctx)
+	ids, err := o.db.GetAllBackgroundEmailSyncAccountIDs(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("outlook webhook: list accounts: %v", err)
@@ -102,7 +102,7 @@ func (o *SyncOrchestrator) ReceiveOutlookNotifications(notifications []OutlookNo
 	ctx := o.accountLifecycleContext(context.Background())
 	go func() {
 		for _, accountID := range changed[OutlookPushMail] {
-			if o.db.IsEmailSyncEnabled(ctx, accountID) {
+			if o.db.IsEmailSyncEnabled(ctx, accountID) && o.db.IsBackgroundSyncEnabled(ctx, accountID) {
 				o.requestPushSync(ctx, accountID)
 			}
 		}
@@ -110,8 +110,14 @@ func (o *SyncOrchestrator) ReceiveOutlookNotifications(notifications []OutlookNo
 			return
 		}
 		for _, service := range outlookPushServices[1:] {
-			if ids := changed[service]; len(ids) > 0 {
-				o.outlookServiceChange(ctx, service, ids)
+			var active []string
+			for _, id := range changed[service] {
+				if o.db.IsBackgroundSyncEnabled(ctx, id) {
+					active = append(active, id)
+				}
+			}
+			if len(active) > 0 {
+				o.outlookServiceChange(ctx, service, active)
 			}
 		}
 	}()
@@ -125,6 +131,11 @@ func (o *SyncOrchestrator) OutlookPushStatus(accountID string) OutlookPushStatus
 // CheckOutlookPush makes a new subscription for the account now, which shows
 // whether Microsoft can reach Gofer.
 func (o *SyncOrchestrator) CheckOutlookPush(ctx context.Context, accountID string) error {
+	if enabled, err := o.db.BackgroundSyncEnabled(ctx, accountID); err != nil {
+		return err
+	} else if !enabled {
+		return errOutlookPushPaused
+	}
 	if push, err := o.db.ProviderPushEnabled(ctx, accountID); err != nil {
 		return err
 	} else if !push {
@@ -145,6 +156,11 @@ func (o *SyncOrchestrator) CheckOutlookPushServices(ctx context.Context, account
 	if o.outlookSubs == nil {
 		return nil, ErrOutlookPushUnavailable
 	}
+	if enabled, err := o.db.BackgroundSyncEnabled(ctx, accountID); err != nil {
+		return nil, err
+	} else if !enabled {
+		return nil, errOutlookPushPaused
+	}
 	if push, err := o.db.ProviderPushEnabled(ctx, accountID); err != nil {
 		return nil, err
 	} else if !push {
@@ -155,6 +171,15 @@ func (o *SyncOrchestrator) CheckOutlookPushServices(ctx context.Context, account
 		return nil, err
 	}
 	return o.outlookSubs.checkServices(ctx, accountID, calendar, contacts, o.tokenProvider, o.outlookSubscriptionRequest(), time.Now().UTC()), nil
+}
+
+// WakeOutlookSubscriptions wakes the personal-mode subscription loop so newly
+// enabled or paused accounts subscribe or drop their subscriptions right away.
+func (o *SyncOrchestrator) WakeOutlookSubscriptions() {
+	if o == nil {
+		return
+	}
+	o.outlookSubs.nudge()
 }
 
 // OutlookPushChanged applies an account's new choice between webhooks and

@@ -8823,5 +8823,13 @@
   "server.pattern.shared_own_folder_deleted": "“{name}”是该共享邮箱自带的文件夹，因此无法删除。",
   "server.pattern.shared_own_folder_moved": "“{name}”是该共享邮箱自带的文件夹，因此无法移动。",
   "server.pattern.shared_own_folder_renamed": "“{name}”是该共享邮箱自带的文件夹，因此无法重命名。",
-  "server.pattern.shared_folder_no_way_back": "Gofer 无法确定“{name}”应放回共享邮箱中的哪个位置。"
+  "server.pattern.shared_folder_no_way_back": "Gofer 无法确定“{name}”应放回共享邮箱中的哪个位置。",
+  "settings.account.background_sync.label": "后台同步",
+  "settings.account.background_sync.short": "后台同步",
+  "settings.account.background_sync.aria": "{account} 的后台同步开关",
+  "settings.account.background_sync.description": "在后台自动检查新邮件、联系人和日历更新。关闭后“同步全部”会跳过此账户，但仍可正常发信及单独手动同步此账户。",
+  "settings.account.background_sync.wizard_hint": "在后台自动检查邮件、联系人和日历更新",
+  "settings.account.background_sync.paused_badge": "后台同步已暂停",
+  "mail.sync.all_paused": "所有邮箱账户均已暂停后台同步，请单独同步具体账户。",
+  "contacts.sync.all_paused": "所有联系人账户均已暂停后台同步，请单独同步具体账户。"
 }

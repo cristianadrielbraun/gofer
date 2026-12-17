@@ -129,6 +129,34 @@ func (h *Handler) wakeUserCalendarOnline(ctx context.Context, owner string) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	var ids []string
+	if h.userAccounts != nil {
+		err := h.userAccounts.WithUser(ctx, owner, func(_ *config.AccountStore, db *storage.DB) error {
+			accounts, err := db.GetAccounts(ctx, owner)
+			if err != nil {
+				return err
+			}
+			for _, acc := range accounts {
+				if acc.Provider == "local" || acc.BackgroundSyncEnabled {
+					ids = append(ids, acc.ID)
+				}
+			}
+			return nil
+		})
+		if err == nil {
+			woken := false
+			now := time.Now()
+			for _, id := range ids {
+				if err := h.userStorage.NudgeServiceAccount(ctx, owner, id, storage.ScheduledCalendar, now); err == nil {
+					woken = true
+				}
+			}
+			if woken {
+				h.signalUserCalendar()
+			}
+			return
+		}
+	}
 	if err := h.userStorage.NudgeServiceAccount(ctx, owner, "", storage.ScheduledCalendar, time.Now()); err != nil {
 		log.Printf("owned calendar: wake for an owner who opened Gofer: %v", err)
 		return
@@ -149,6 +177,10 @@ func calendarInvitationFolderRole(role string) bool {
 func (h *Handler) userAccountHasCalDAVCalendar(ctx context.Context, owner, account string) bool {
 	found := false
 	_ = h.userAccounts.WithAccountForUser(ctx, owner, account, func(_ *config.AccountStore, db *storage.DB) error {
+		enabled, err := db.BackgroundSyncEnabled(ctx, account)
+		if err != nil || !enabled {
+			return err
+		}
 		sources, err := db.ListSelectedCalendarSources(ctx, owner)
 		for _, source := range sources {
 			found = found || (source.AccountID == account && storage.CalendarSourceMailServer(source.Provider))
@@ -381,6 +413,49 @@ func (w *userCalendarWorkers) process(parent context.Context, job userCalendarJo
 	cleanupErr := w.h.runUserCalendarMeetingCleanup(ctx, job.owner, job.account)
 	w.report(ctx, "clean temporary meetings", cleanupErr)
 	if ctx.Err() != nil {
+		return
+	}
+	var bgEnabled bool
+	var hasPendingReplies bool
+	err = w.h.userAccounts.WithAccountForUser(ctx, job.owner, job.account, func(_ *config.AccountStore, db *storage.DB) error {
+		var err error
+		bgEnabled, err = db.BackgroundSyncEnabled(ctx, job.account)
+		if err != nil || bgEnabled {
+			return err
+		}
+		pending, err := db.ListAccountCalendarReplyFollowups(ctx, job.owner, job.account, 1)
+		if err == nil && len(pending) != 0 {
+			hasPendingReplies = true
+		}
+		return err
+	})
+	if err != nil {
+		w.report(ctx, "read background sync setting", err)
+		return
+	}
+	if !bgEnabled {
+		next := time.Now().Add(pausedBackgroundServiceInterval)
+		if hasPendingReplies {
+			next = time.Now().Add(5 * time.Second)
+		} else if candidate, cleanupCheckErr := w.h.userAccounts.NextCalendarMeetingCleanup(ctx, job.owner, job.account); cleanupCheckErr == nil && candidate != nil {
+			next = time.Now().Add(30 * time.Second)
+		}
+		var hint interface{ RetryAfter() (time.Time, bool) }
+		if errors.As(replyErr, &hint) {
+			if at, ok := hint.RetryAfter(); ok && at.Before(next) {
+				next = at
+			}
+		}
+		if errors.As(cleanupErr, &hint) {
+			if at, ok := hint.RetryAfter(); ok && at.Before(next) {
+				next = at
+			}
+		}
+		updated, completeErr := w.h.userStorage.CompleteServiceAccount(ctx, job.owner, job.account, storage.ScheduledCalendar, revision, next)
+		w.report(ctx, "defer paused calendar account", completeErr)
+		if completeErr == nil && !updated {
+			w.signal(true)
+		}
 		return
 	}
 	incomingErr := w.h.runUserCalendarIncoming(ctx, job.owner, job.account)

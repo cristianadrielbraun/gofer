@@ -8822,5 +8822,13 @@
   "server.pattern.shared_own_folder_deleted": "„{name}” este un dosar special al căsuței poștale partajate. Ștergerea este blocată.",
   "server.pattern.shared_own_folder_moved": "„{name}” este un dosar special al căsuței poștale partajate. Mutarea este blocată.",
   "server.pattern.shared_own_folder_renamed": "„{name}” este un dosar special al căsuței poștale partajate. Redenumirea este blocată.",
-  "server.pattern.shared_folder_no_way_back": "Gofer nu poate stabili unde revine „{name}” în căsuța poștală partajată."
+  "server.pattern.shared_folder_no_way_back": "Gofer nu poate stabili unde revine „{name}” în căsuța poștală partajată.",
+  "settings.account.background_sync.label": "Sincronizare în fundal",
+  "settings.account.background_sync.short": "Sincronizare automată",
+  "settings.account.background_sync.aria": "Sincronizare în fundal pentru {account}",
+  "settings.account.background_sync.description": "Verifică automat în fundal mesajele noi și modificările la contacte și calendare. Când este dezactivată, Sincronizează tot omite acest cont, dar îl poți sincroniza în continuare individual.",
+  "settings.account.background_sync.wizard_hint": "Verifică automat în fundal e-mailul, contactele și calendarele",
+  "settings.account.background_sync.paused_badge": "Sincronizare automată în pauză",
+  "mail.sync.all_paused": "Sincronizarea în fundal este în pauză pentru toate conturile de e-mail. Sincronizează în schimb un singur cont.",
+  "contacts.sync.all_paused": "Sincronizarea în fundal este în pauză pentru toate conturile de contacte. Sincronizează în schimb un singur cont."
 }

@@ -263,13 +263,15 @@ func (h *Handler) handleSaveAccountContactSync(w http.ResponseWriter, r *http.Re
 		htmlStatus(w, r, http.StatusOK, "Contact sync is disabled for this account.")
 		return
 	}
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if _, err := h.SyncContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
-			log.Printf("contacts sync %s after save: %v", accountID, err)
-		}
-	}()
+	if cfg.Enabled {
+		go func() {
+			bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			if _, err := h.syncBackgroundContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
+				log.Printf("contacts sync %s after save: %v", accountID, err)
+			}
+		}()
+	}
 	htmlContactSyncSaved(w, accountID, cfg)
 }
 

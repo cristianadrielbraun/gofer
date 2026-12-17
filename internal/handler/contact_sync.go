@@ -57,10 +57,18 @@ func (h *Handler) SyncContactsForAllAccounts(ctx context.Context) {
 			return
 		default:
 		}
-		if _, err := h.SyncContactAccount(ctx, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
+		if _, err := h.syncBackgroundContactAccount(ctx, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
 			log.Printf("contacts sync %s: %v", accountID, err)
 		}
 	}
+}
+
+func (h *Handler) syncBackgroundContactAccount(ctx context.Context, accountID string) (int, error) {
+	enabled, err := h.db.BackgroundSyncEnabled(ctx, accountID)
+	if err != nil || !enabled {
+		return 0, err
+	}
+	return h.SyncContactAccount(ctx, accountID)
 }
 
 func (h *Handler) SyncContactAccount(ctx context.Context, accountID string) (int, error) {
