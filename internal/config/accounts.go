@@ -762,6 +762,7 @@ func (s *AccountStore) prepareAccountCreation(ctx context.Context, owner string,
 		req.SmtpPassword = ""
 		req.AuthMethod = "plain"
 		req.EmailSyncDisabled = true
+		req.SenderName = ""
 	} else if accountProviderUsesJMAP(req.Provider) {
 		sessionURL, err := normalizeJMAPSessionURL(req.JMAPSessionURL)
 		if err != nil {
@@ -839,8 +840,8 @@ func (s *AccountStore) createAccountWithID(ctx context.Context, userID, id strin
 		  imap_host, imap_port, imap_tls_mode,
 		  smtp_host, smtp_port, smtp_tls_mode,
 		  username, encrypted_password, auth_method,
-		  smtp_username, encrypted_smtp_password, jmap_session_url, email_sync_enabled, proxy_id, sort_order)
-		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		  smtp_username, encrypted_smtp_password, jmap_session_url, email_sync_enabled, proxy_id, sender_name, sort_order)
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		        (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM accounts WHERE user_id = ?)`
 	args := []any{
 		id, userID, req.Provider, req.ProviderAccountID, req.EmailAddress, req.DisplayName, color, initials,
@@ -848,7 +849,7 @@ func (s *AccountStore) createAccountWithID(ctx context.Context, userID, id strin
 		req.SMTPHost, req.SMTPPort, req.SMTPTLSMode,
 		req.Username, encrypted, req.AuthMethod,
 		req.SmtpUsername, encryptedSmtpPw, req.JMAPSessionURL, boolInt(!req.EmailSyncDisabled), req.ProxyID,
-		userID}
+		storage.NormalizeAccountSenderName(req.SenderName), userID}
 	var conditions []string
 	if purgeDeleting {
 		// An account being deleted with this ID was purged above, so a row with

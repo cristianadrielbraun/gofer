@@ -118,6 +118,10 @@ type CreateAccountRequest struct {
 	// EmailSyncDisabled creates the account with mail sync off, for accounts
 	// imported without their credentials.
 	EmailSyncDisabled bool `json:"-"`
+	// SenderName is the name a new account's own address sends under, as
+	// the account wizard chose it. Empty sends under DisplayName. Only
+	// creating an account, or adding mail to one, saves it.
+	SenderName string `json:"-"`
 }
 
 type SyncSettings struct {
