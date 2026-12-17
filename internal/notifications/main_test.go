@@ -8,9 +8,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/netguard/netguardtest"
 )
 
-// Tests here serve the Google and Microsoft APIs from local servers by
-// replacing http.DefaultTransport, so provider API requests follow it. Proxy
-// routing is tested in netguard and mailauth.
+// The push tests start the same Gofer as the end-to-end tests in
+// internal/e2e, so they set up the network the same way.
 func TestMain(m *testing.M) {
 	netguardtest.FollowDefaultTransport()
 	handler.RequireDAVProxyChoiceForTests()

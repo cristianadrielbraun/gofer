@@ -2302,6 +2302,19 @@ document.addEventListener('change', function(event) {
     if (root.id === 'edit-account-dialog') setWizardFooter(root, _editWizStep, true);
   }
 });
+// toggleSenderNameChoice shows a new account's own sender name field while
+// "Use as sender name" is off. The hidden field is disabled, so the form
+// doesn't send a name it no longer uses.
+function toggleSenderNameChoice(input, same) {
+  var choice = input && input.closest('[data-sender-name-choice]');
+  var custom = choice && choice.querySelector('[data-sender-name-custom]');
+  if (!custom) return;
+  custom.classList.toggle('hidden', same);
+  var field = custom.querySelector('input[name="sender_name"]');
+  if (!field) return;
+  field.disabled = same;
+  if (!same) field.focus();
+}
 function toggleSmtpAuth(checked) {
   var fields = document.getElementById('smtp-auth-fields');
   var inputs = fields.querySelectorAll('input');

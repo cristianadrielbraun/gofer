@@ -6189,7 +6189,7 @@ func (db *DB) getEmailByID(ctx context.Context, id, userID string) (*models.Emai
 
 	query := `SELECT m.id, m.account_id, a.color, m.subject, m.from_name, m.from_email,
 		        m.date_received, m.snippet, m.has_attachments,
-		        m.body_text_path, m.body_html_path, m.body_html_original_path, m.internet_message_id, m.thread_id, m.in_reply_to, m."references"
+		        m.body_text_path, m.body_html_path, m.body_html_original_path, m.internet_message_id, m.thread_id, m.in_reply_to, m."references", m.list_id
 		 FROM messages m
 		 JOIN accounts a ON m.account_id = a.id
 		 WHERE m.id = ?`
@@ -6199,7 +6199,7 @@ func (db *DB) getEmailByID(ctx context.Context, id, userID string) (*models.Emai
 		args = append(args, userID)
 	}
 	err = db.Read().QueryRowContext(ctx, query, args...).
-		Scan(&msgID, &accountID, &accountColor, &subject, &fromName, &fromEmail, &dateReceived, &snippet, &hasAttach, &bodyTextPath, &bodyHTMLPath, &bodyHTMLOriginalPath, &internetMessageID, &threadID, &inReplyTo, &references)
+		Scan(&msgID, &accountID, &accountColor, &subject, &fromName, &fromEmail, &dateReceived, &snippet, &hasAttach, &bodyTextPath, &bodyHTMLPath, &bodyHTMLOriginalPath, &internetMessageID, &threadID, &inReplyTo, &references, &email.ListID)
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -6754,11 +6754,16 @@ func (db *DB) scanEmailRows(ctx context.Context, rows *sql.Rows) ([]models.Email
 		toMap, _ := db.batchGetRecipients(ctx, msgIDs, "to")
 		ccMap, _ := db.batchGetRecipients(ctx, msgIDs, "cc")
 		attachmentCounts, _ := db.batchCountAttachments(ctx, msgIDs)
+		listIDs, err := db.batchGetListIDs(ctx, msgIDs)
+		if err != nil {
+			return nil, fmt.Errorf("load list ids: %w", err)
+		}
 		for i := range items {
 			items[i].email.Labels = labelsMap[items[i].msgID]
 			items[i].email.To = toMap[items[i].msgID]
 			items[i].email.CC = ccMap[items[i].msgID]
 			items[i].email.AttachmentCount = attachmentCounts[items[i].msgID]
+			items[i].email.ListID = listIDs[items[i].msgID]
 		}
 	}
 
@@ -6984,6 +6989,34 @@ func (db *DB) batchCountAttachments(ctx context.Context, msgIDs []int64) (map[in
 			return nil, err
 		}
 		result[msgID] = count
+	}
+	return result, rows.Err()
+}
+
+// batchGetListIDs returns the List-Id of each of msgIDs that came from a
+// mailing list. Personal mail has none and is left out.
+func (db *DB) batchGetListIDs(ctx context.Context, msgIDs []int64) (map[int64]string, error) {
+	placeholders := make([]string, len(msgIDs))
+	args := make([]any, len(msgIDs))
+	for i, id := range msgIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	rows, err := db.Read().QueryContext(ctx, fmt.Sprintf(
+		`SELECT id, list_id FROM messages WHERE id IN (%s) AND list_id != ''`, strings.Join(placeholders, ",")), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make(map[int64]string)
+	for rows.Next() {
+		var msgID int64
+		var listID string
+		if err := rows.Scan(&msgID, &listID); err != nil {
+			return nil, err
+		}
+		result[msgID] = listID
 	}
 	return result, rows.Err()
 }

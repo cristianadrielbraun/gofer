@@ -42,6 +42,9 @@ func identifyCalDAVInitialOccurrences(ctx context.Context, source storage.Calend
 			return err
 		}
 		for _, response := range multi.Responses {
+			if calDAVHrefIsCollection(source.RemoteID, response.Href) {
+				continue
+			}
 			href, err := calendarSyncDAVResource(ctx, source.RemoteID, response.Href)
 			if err != nil {
 				return err

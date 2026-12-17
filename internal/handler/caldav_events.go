@@ -94,6 +94,23 @@ func calendarSyncDAVResource(ctx context.Context, collection, href string) (stri
 	return resolved, nil
 }
 
+// calDAVHrefIsCollection reports whether a REPORT response's href names the
+// calendar collection itself rather than one of its events. Some servers,
+// such as cPanel's, list the collection beside its events when asked with
+// Depth: 1. A trailing slash and percent-encoding don't matter.
+func calDAVHrefIsCollection(collection, href string) bool {
+	resolved, err := resolveCalDAVHref(collection, href)
+	if err != nil {
+		return false
+	}
+	base, baseErr := url.Parse(collection)
+	remote, remoteErr := url.Parse(resolved)
+	if baseErr != nil || remoteErr != nil || !strings.EqualFold(base.Host, remote.Host) {
+		return false
+	}
+	return path.Clean("/"+base.Path) == path.Clean("/"+remote.Path)
+}
+
 func listCalDAVCalendarEvents(ctx context.Context, source storage.CalendarSource, username, password string, query calendar.EventQuery) (calendar.EventPage, error) {
 	if query.WindowStart.IsZero() || query.WindowEnd.IsZero() || !query.WindowEnd.After(query.WindowStart) {
 		return calendar.EventPage{}, fmt.Errorf("CalDAV event window is invalid")
@@ -128,6 +145,9 @@ func listCalDAVCalendarEvents(ctx context.Context, source storage.CalendarSource
 	for _, response := range multi.Responses {
 		if err := ctx.Err(); err != nil {
 			return calendar.EventPage{}, err
+		}
+		if calDAVHrefIsCollection(source.RemoteID, response.Href) {
+			continue
 		}
 		if response.Status != "" && !strings.Contains(response.Status, " 200 ") {
 			return calendar.EventPage{}, fmt.Errorf("CalDAV returned an incomplete calendar result")

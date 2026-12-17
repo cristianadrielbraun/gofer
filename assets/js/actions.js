@@ -149,6 +149,7 @@
     "toggleEmailBodySchemeById",
     "toggleIdentitySMTP",
     "toggleRead",
+    "toggleSenderNameChoice",
     "toggleSmtpAuth",
     "toggleStar",
     "toggleThreadRead",

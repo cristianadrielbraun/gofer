@@ -4004,6 +4004,43 @@ templ ChooseAccountTypeDialog(adding AccountAdding) {
 	}
 }
 
+// accountSenderNameChoice lets a new account send under the display name
+// typed above it, or under a sender name of its own. Either is saved as the
+// account's sender name, so renaming the account later doesn't change it.
+// prefix keeps the IDs apart between the wizard's forms.
+templ accountSenderNameChoice(prefix string) {
+	<div data-sender-name-choice class="space-y-3">
+		<input type="hidden" name="sender_name_choice" value="1"/>
+		<div class="flex items-center justify-between gap-3">
+			<div class="min-w-0">
+				<label id={ prefix + "-sender-same-label" } for={ prefix + "-sender-same" } class="text-xs font-medium text-foreground">{ i18n.T(ctx, "settings.add_account.sender_same") }</label>
+				<p class="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.add_account.sender_same_hint") }</p>
+			</div>
+			@switchcomp.Switch(switchcomp.Props{
+				ID:             prefix + "-sender-same",
+				Name:           "sender_name_same",
+				Value:          "1",
+				DefaultChecked: true,
+				Attributes: templ.Attributes{
+					"aria-labelledby": prefix + "-sender-same-label",
+					"data-on-change":  onAction("toggleSenderNameChoice", actionElement, actionChecked),
+				},
+			})
+		</div>
+		<div data-sender-name-custom class="hidden">
+			<label for={ prefix + "-sender-name" } class="text-xs font-medium text-muted-foreground mb-1.5 block">{ i18n.T(ctx, "identities.sender_name_label") }</label>
+			@input.Input(input.Props{
+				ID:          prefix + "-sender-name",
+				Name:        "sender_name",
+				Type:        input.TypeText,
+				Placeholder: i18n.T(ctx, "settings.add_account.your_name"),
+				Disabled:    true,
+				Attributes:  templ.Attributes{"autocomplete": "name", "maxlength": "200"},
+			})
+		</div>
+	</div>
+}
+
 templ GmailAccountDialog() {
 	@dialog.Dialog(dialog.Props{ID: "gmail-account-dialog"}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-sm"}) {
@@ -4027,13 +4064,17 @@ templ GmailAccountDialog() {
 					})
 				</div>
 				<div>
-					<label class="text-xs font-medium text-muted-foreground mb-1.5 block">{ i18n.T(ctx, "settings.add_account.display_name") }</label>
+					<div class="mb-1.5 flex items-center gap-1">
+						<label class="text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "settings.add_account.display_name") }</label>
+						@contactInfoTip(i18n.T(ctx, "settings.add_account.display_name_hint"))
+					</div>
 					@input.Input(input.Props{
 						Name:        "display_name",
 						Type:        input.TypeText,
 						Placeholder: i18n.T(ctx, "settings.add_account.your_name"),
 					})
 				</div>
+				@accountSenderNameChoice("gmail-account")
 				@AccountProxyChoiceLoader("")
 				<input type="hidden" name="imap_host" value="imap.gmail.com"/>
 				<input type="hidden" name="imap_port" value="993"/>
@@ -4084,13 +4125,17 @@ templ OutlookAccountDialog() {
 					})
 				</div>
 				<div>
-					<label class="text-xs font-medium text-muted-foreground mb-1.5 block">{ i18n.T(ctx, "settings.add_account.display_name") }</label>
+					<div class="mb-1.5 flex items-center gap-1">
+						<label class="text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "settings.add_account.display_name") }</label>
+						@contactInfoTip(i18n.T(ctx, "settings.add_account.display_name_hint"))
+					</div>
 					@input.Input(input.Props{
 						Name:        "display_name",
 						Type:        input.TypeText,
 						Placeholder: i18n.T(ctx, "settings.add_account.your_name"),
 					})
 				</div>
+				@accountSenderNameChoice("outlook-account")
 				@AccountProxyChoiceLoader("")
 				<input type="hidden" name="provider" value="outlook"/>
 				<hr class="border-border"/>
@@ -4191,13 +4236,17 @@ templ AddAccountDialog() {
 									})
 								</div>
 								<div>
-									<label class="text-xs font-medium text-muted-foreground mb-1.5 block">{ i18n.T(ctx, "settings.add_account.display_name") }</label>
+									<div class="mb-1.5 flex items-center gap-1">
+										<label class="text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "settings.add_account.display_name") }</label>
+										@contactInfoTip(i18n.T(ctx, "settings.add_account.display_name_hint"))
+									</div>
 									@input.Input(input.Props{
 										Name:        "display_name",
 										Type:        input.TypeText,
 										Placeholder: i18n.T(ctx, "settings.add_account.your_name"),
 									})
 								</div>
+								@accountSenderNameChoice("account-form")
 								<div data-add-mode="generic" class="rounded-lg border border-border bg-background/45 p-3">
 									<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 										<div class="min-w-0">

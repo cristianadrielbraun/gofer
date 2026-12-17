@@ -13,7 +13,7 @@ type ContactProfile struct {
 	// "book:<id>". It is never empty once saved.
 	Home        string
 	SyncEnabled bool
-	IsDeleted    bool
+	IsDeleted   bool
 	// TrashedAt is when the profile went to the Trash, while it is there.
 	// A deleted profile out of the Trash is deleted for good.
 	TrashedAt       string

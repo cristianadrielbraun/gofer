@@ -60,10 +60,10 @@ const calendarFeedTestData = "BEGIN:VCALENDAR\r\n" +
 
 func TestNormalizeCalendarFeedURL(t *testing.T) {
 	for raw, want := range map[string]string{
-		"webcal://calendar.example.test/holidays.ics":      "https://calendar.example.test/holidays.ics",
+		"webcal://calendar.example.test/holidays.ics":       "https://calendar.example.test/holidays.ics",
 		" WEBCALS://calendar.example.test/a.ics?key=x#top ": "https://calendar.example.test/a.ics?key=x",
-		"https://calendar.example.test/feed":               "https://calendar.example.test/feed",
-		"HTTP://calendar.example.test/feed":                "http://calendar.example.test/feed",
+		"https://calendar.example.test/feed":                "https://calendar.example.test/feed",
+		"HTTP://calendar.example.test/feed":                 "http://calendar.example.test/feed",
 	} {
 		if got, err := normalizeCalendarFeedURL(raw); err != nil || got != want {
 			t.Errorf("normalize %q = %q, %v; want %q", raw, got, err, want)

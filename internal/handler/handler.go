@@ -6968,6 +6968,7 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{
 		"status":        "scheduled",
+		"send_id":       scheduled.ID,
 		"draft_id":      saved.DraftID,
 		"scheduled_for": scheduled.SendAfter.Format(time.RFC3339),
 	})
@@ -8429,6 +8430,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		"provider":      provider,
 		"email_address": r.FormValue("email_address"),
 		"display_name":  r.FormValue("display_name"),
+		"sender_name":   accountSenderNameFromForm(r),
 		"flow_action":   accountOAuthFlowAction(r.FormValue("flow_action")),
 		"return_to":     accountOAuthReturnPath(r.FormValue("return_to")),
 	}
@@ -8540,6 +8542,8 @@ func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Req
 	req := providers.GmailAccountRequest(info.Email, displayName, info.Sub)
 	req.Password = "_oauth2_"
 	req.ProxyID = formData["proxy"]
+	// Only a new account takes it: updating one leaves its sender name.
+	req.SenderName = formData["sender_name"]
 
 	userID := flow.UserID
 	accountID, err := h.createOrUpdateOAuthMailAccount(r.Context(), userID, req)
@@ -8643,6 +8647,8 @@ func (h *Handler) finishMicrosoftAccount(ctx context.Context, flow *mailauth.Acc
 	req := providers.OutlookAccountRequest(outlookEmail, displayName, providerAccountID)
 	req.Password = "_oauth2_"
 	req.ProxyID = formData["proxy"]
+	// Only a new account takes it: updating one leaves its sender name.
+	req.SenderName = formData["sender_name"]
 
 	userID := flow.UserID
 	accountID, err := h.createOrUpdateOAuthMailAccount(ctx, userID, req)

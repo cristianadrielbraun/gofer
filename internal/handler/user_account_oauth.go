@@ -31,7 +31,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		return
 	}
 	owner := h.userID(r.Context())
-	form := map[string]string{"provider": provider, "email_address": strings.TrimSpace(r.FormValue("email_address")), "display_name": r.FormValue("display_name"), "flow_action": accountOAuthFlowAction(r.FormValue("flow_action")), "return_to": accountOAuthReturnPath(r.FormValue("return_to"))}
+	form := map[string]string{"provider": provider, "email_address": strings.TrimSpace(r.FormValue("email_address")), "display_name": r.FormValue("display_name"), "sender_name": accountSenderNameFromForm(r), "flow_action": accountOAuthFlowAction(r.FormValue("flow_action")), "return_to": accountOAuthReturnPath(r.FormValue("return_to"))}
 	addProxyChoiceToFlow(r, form)
 	// Refuse a provider or address the allowed mail lists leave out before
 	// sending the person to sign in.
@@ -207,6 +207,7 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 			created := id == ""
 			if created {
 				req.ProxyID = flow.FormData["proxy"]
+				req.SenderName = flow.FormData["sender_name"]
 				account, err := h.userAccounts.CreateAccount(ctx, owner, req)
 				if err != nil {
 					var pending *config.PendingAccountCreationError
