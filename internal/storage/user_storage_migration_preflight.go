@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 168
+	return version >= 105 && version <= 169
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -555,6 +555,9 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			}
 			if name == "kept_content_failures" && version < 168 {
 				continue // Added empty by migrateV167ToV168.
+			}
+			if name == "kept_ahead_messages" && version < 169 {
+				continue // Added empty by migrateV168ToV169.
 			}
 			if name == "calendar_invitation_messages" && version < 113 {
 				continue // Added by migrateV112ToV113; destinations rebuild it.

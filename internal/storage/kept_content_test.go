@@ -178,24 +178,24 @@ func TestMessagesToKeep(t *testing.T) {
 	db, ids := keptContentFixture(t, now)
 	ctx := t.Context()
 	limit := int64(25 << 20)
-	got, err := db.MessagesToKeep(ctx, "acct", models.KeepContentDays(30).Since(now), limit, now, 10)
+	got, err := keepIDs(db.MessagesToKeep(ctx, "acct", models.KeepContentDays(30).Since(now), limit, now, 10))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []int64{ids["newest"], ids["recent"]}; !slices.Equal(got, want) {
 		t.Fatalf("last 30 days: %v, want newest then recent %v", got, want)
 	}
-	got, err = db.MessagesToKeep(ctx, "acct", time.Time{}, limit, now, 10)
+	got, err = keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, limit, now, 10))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []int64{ids["newest"], ids["recent"], ids["old"]}; !slices.Equal(got, want) {
 		t.Fatalf("all mail: %v, want %v", got, want)
 	}
-	if got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, 0, now, 1); err != nil || !slices.Equal(got, []int64{ids["newest"]}) {
+	if got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, 0, now, 1)); err != nil || !slices.Equal(got, []int64{ids["newest"]}) {
 		t.Fatalf("no size limit, one at a time: %v (%v)", got, err)
 	}
-	if got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, 0, now, 10); err != nil || !slices.Contains(got, ids["big"]) {
+	if got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, 0, now, 10)); err != nil || !slices.Contains(got, ids["big"]) {
 		t.Fatalf("no size limit leaves out the big message: %v (%v)", got, err)
 	}
 
@@ -206,7 +206,7 @@ func TestMessagesToKeep(t *testing.T) {
 	if err := db.SetFolderKeepContent(ctx, "reader", "box-inbox", models.FolderKeepContentOff); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, limit, now, 10); err != nil || !slices.Equal(got, []int64{ids["trash"]}) {
+	if got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, limit, now, 10)); err != nil || !slices.Equal(got, []int64{ids["trash"]}) {
 		t.Fatalf("Trash on, Inbox off: %v (%v), want only the Trash message", got, err)
 	}
 }
@@ -229,7 +229,7 @@ func TestKeptContentFailuresWaitToBeTriedAgain(t *testing.T) {
 		t.Fatalf("attempts passed on = %v, want 1 then 2", seen)
 	}
 	pick := func(at time.Time) []int64 {
-		got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, 25<<20, at, 10)
+		got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, 25<<20, at, 10))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -283,5 +283,145 @@ func TestKeptContentProgress(t *testing.T) {
 	}
 	if recent.Wanted != 3 || recent.Kept != 1 || recent.TooBig != 1 {
 		t.Fatalf("last 30 days %+v, want 3 wanted with 1 kept and 1 too big", recent)
+	}
+}
+
+// keepIDs is the ids of MessagesToKeep's answer.
+func keepIDs(messages []MessageToKeep, err error) ([]int64, error) {
+	ids := make([]int64, 0, len(messages))
+	for _, m := range messages {
+		ids = append(ids, m.ID)
+	}
+	return ids, err
+}
+
+// stored gives a message of the fixture content on disk, as a download does:
+// bodies, original, an attachment and its text in search.
+func storeKeptContentForTest(t *testing.T, db *DB, id int64) {
+	t.Helper()
+	for _, query := range []string{
+		`UPDATE messages SET body_text_path = '/files/body.txt', body_html_path = '/files/body.html', raw_path = '/files/raw.eml' WHERE id = ?`,
+		`INSERT INTO attachments(message_id, filename, storage_path) VALUES (?, 'menu.pdf', '/files/menu.pdf')`,
+	} {
+		if _, err := db.Write().Exec(query, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Write().Exec(`INSERT OR REPLACE INTO message_search(rowid, account_id, thread_key, subject, sender, recipients, snippet, body, attachment_names) VALUES (?, 'acct', '', '', '', '', '', 'pancakes on friday', 'menu.pdf')`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKeptAheadContentIsRemovedWhenNoLongerKept(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	db, ids := keptContentFixture(t, now)
+	ctx := t.Context()
+	if _, err := db.Write().Exec(`INSERT INTO folders(id, account_id, remote_id, name, role) VALUES ('box-drafts', 'acct', 'Drafts', 'Drafts', 'drafts')`); err != nil {
+		t.Fatal(err)
+	}
+	result, err := db.Write().Exec(`INSERT INTO messages(account_id, subject, date_received) VALUES ('acct', 'draft', ?)`, keptContentTime(now.Add(-90*24*time.Hour)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids["draft"], _ = result.LastInsertId()
+	if _, err := db.Write().Exec(`INSERT INTO message_folder_state(message_id, folder_id, remote_uid) VALUES (?, 'box-drafts', 99)`, ids["draft"]); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"newest", "old", "trash", "draft"} {
+		storeKeptContentForTest(t, db, ids[name])
+		if err := db.MarkKeptAhead(ctx, "acct", ids[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// "recent" was opened by the person: on disk, never listed.
+	storeKeptContentForTest(t, db, ids["recent"])
+	if err := db.MarkKeptAhead(ctx, "other-account", ids["recent"]); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := db.KeptAheadToRemove(ctx, "acct", models.KeepContentDays(30), now, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int64{ids["old"], ids["trash"]}; !slices.Equal(got, want) {
+		t.Fatalf("last 30 days removes %v, want the old and Trash messages %v", got, want)
+	}
+	if got, err := db.KeptAheadToRemove(ctx, "acct", models.KeepContentAll, now, 10); err != nil || !slices.Equal(got, []int64{ids["trash"]}) {
+		t.Fatalf("everything removes %v (%v), want only Trash", got, err)
+	}
+	if got, err := db.KeptAheadToRemove(ctx, "acct", models.KeepContentWhenOpened, now, 10); err != nil || !slices.Equal(got, []int64{ids["newest"], ids["old"], ids["trash"]}) {
+		t.Fatalf("when opened removes %v (%v), want all downloaded ahead but the draft", got, err)
+	}
+
+	// The person opens "old" before the removal runs: it stays.
+	if err := db.ForgetKeptAhead(ctx, ids["old"]); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := db.RemoveKeptAheadContent(ctx, "acct", []int64{ids["old"], ids["trash"], ids["recent"]})
+	if err != nil || removed != 1 {
+		t.Fatalf("removed %d (%v), want only Trash", removed, err)
+	}
+	for name, want := range map[string]bool{"trash": false, "old": true, "recent": true, "newest": true, "draft": true} {
+		var raw, text sql.NullString
+		var attachments, matches int
+		if err := db.Read().QueryRow(`SELECT raw_path, body_text_path, (SELECT COUNT(*) FROM attachments WHERE message_id = messages.id) FROM messages WHERE id = ?`, ids[name]).Scan(&raw, &text, &attachments); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Read().QueryRow(`SELECT COUNT(*) FROM message_search WHERE rowid = ? AND message_search MATCH 'pancakes'`, ids[name]).Scan(&matches); err != nil {
+			t.Fatal(err)
+		}
+		if kept := raw.Valid && text.Valid && attachments == 1 && matches == 1; kept != want {
+			t.Errorf("%s: content kept = %v (raw %v, text %v, %d attachments, %d search matches), want %v", name, kept, raw, text, attachments, matches, want)
+		}
+	}
+	var listed int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM kept_ahead_messages WHERE message_id = ?`, ids["trash"]).Scan(&listed); err != nil || listed != 0 {
+		t.Fatalf("removed message still listed: %d (%v)", listed, err)
+	}
+	// Taken off the disk, Trash mail is wanted again once Trash is kept.
+	if err := db.SetFolderKeepContent(ctx, "reader", "box-trash", models.FolderKeepContentOn); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, 25<<20, now, 10)); err != nil || !slices.Contains(got, ids["trash"]) {
+		t.Fatalf("Trash switched on: %v (%v), want its message downloaded again", got, err)
+	}
+}
+
+func TestKeptAheadMigrationStartsEmpty(t *testing.T) {
+	db := sharedMigrationFixture(t)
+	migrationFixtureSQL(t, db, `DROP TABLE kept_ahead_messages; DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(168)`)
+	for range 2 {
+		if err := migrateV168ToV169(db.Write()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var version, rows int
+	if err := db.Read().QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 169 {
+		t.Fatalf("upgraded schema = %d (%v), want 169", version, err)
+	}
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM kept_ahead_messages`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("listed = %d (%v), want an empty table", rows, err)
+	}
+
+	raw, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	raw.SetMaxOpenConns(1)
+	for _, query := range []string{
+		`CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP)`,
+		`INSERT INTO schema_version (version) VALUES (168)`,
+	} {
+		if _, err := raw.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrateV168ToV169(raw); err != nil {
+		t.Fatal(err)
+	}
+	var tables int
+	if err := raw.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'kept_ahead_messages'`).Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("table created without messages: %d (%v)", tables, err)
 	}
 }

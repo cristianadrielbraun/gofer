@@ -27,6 +27,18 @@ const keptContentFailuresTableSQL = `CREATE TABLE IF NOT EXISTS kept_content_fai
 const keptContentFailuresIndexSQL = `CREATE INDEX IF NOT EXISTS idx_kept_content_failures_account
     ON kept_content_failures(account_id, retry_at)`
 
+// keptAheadTableSQL lists the messages whose content Gofer downloaded on its
+// own because of their account's level, and the person hasn't opened since.
+// Only that content is removed again when the level no longer keeps it;
+// what people open stays, as it always has.
+const keptAheadTableSQL = `CREATE TABLE IF NOT EXISTS kept_ahead_messages (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE
+)`
+
+const keptAheadIndexSQL = `CREATE INDEX IF NOT EXISTS idx_kept_ahead_messages_account
+    ON kept_ahead_messages(account_id)`
+
 // ErrKeepContentInvalid is a level or folder choice Gofer doesn't offer.
 var ErrKeepContentInvalid = errors.New("not a way of keeping mail")
 
@@ -80,6 +92,42 @@ func migrateV167ToV168(db *sql.DB) error {
 		}
 	}
 	if err := markSchemaVersion(tx, 168); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// migrateV168ToV169 adds the list of messages Gofer downloaded on its own to
+// keep them. Nothing was downloaded that way before, so it starts empty.
+func migrateV168ToV169(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version >= 169 {
+		return nil
+	}
+	messages, err := tableExistsTx(tx, "messages")
+	if err != nil {
+		return err
+	}
+	accounts, err := tableExistsTx(tx, "accounts")
+	if err != nil {
+		return err
+	}
+	if messages && accounts {
+		for _, statement := range []string{keptAheadTableSQL, keptAheadIndexSQL} {
+			if _, err := tx.Exec(statement); err != nil {
+				return err
+			}
+		}
+	}
+	if err := markSchemaVersion(tx, 169); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -168,17 +216,26 @@ const keptContentWantedSQL = `m.account_id = ?
 // on disk; its bodies and attachments come from it.
 const keptContentStoredSQL = `COALESCE(m.raw_path, '') != ''`
 
+// MessageToKeep is a message whose content an account's level keeps.
+type MessageToKeep struct {
+	ID int64
+	// Opened is set when part of its content is already on disk, so the
+	// person has read it before: downloading the rest doesn't make it mail
+	// Gofer downloaded on its own.
+	Opened bool
+}
+
 // MessagesToKeep returns up to limit messages of an account that its level
 // keeps but whose content isn't on disk yet, newest first: received since
 // since (all mail when it is zero), at most maxBytes big as the server
 // reported their size (any size when it is 0), and not waiting to be tried
 // again after a failure at now.
-func (db *DB) MessagesToKeep(ctx context.Context, accountID string, since time.Time, maxBytes int64, now time.Time, limit int) ([]int64, error) {
+func (db *DB) MessagesToKeep(ctx context.Context, accountID string, since time.Time, maxBytes int64, now time.Time, limit int) ([]MessageToKeep, error) {
 	from := ""
 	if !since.IsZero() {
 		from = keptContentTime(since)
 	}
-	rows, err := db.Read().QueryContext(ctx, `SELECT m.id FROM messages m
+	rows, err := db.Read().QueryContext(ctx, `SELECT m.id, COALESCE(m.body_text_path, m.body_html_path, '') != '' FROM messages m
 		WHERE `+keptContentWantedSQL+` AND NOT `+keptContentStoredSQL+`
 		AND (? = 0 OR m.size_bytes <= ?)
 		AND NOT EXISTS (SELECT 1 FROM kept_content_failures k WHERE k.message_id = m.id AND k.retry_at > ?)
@@ -188,15 +245,15 @@ func (db *DB) MessagesToKeep(ctx context.Context, accountID string, since time.T
 		return nil, fmt.Errorf("list messages to keep: %w", err)
 	}
 	defer rows.Close()
-	var ids []int64
+	var messages []MessageToKeep
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var m MessageToKeep
+		if err := rows.Scan(&m.ID, &m.Opened); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		messages = append(messages, m)
 	}
-	return ids, rows.Err()
+	return messages, rows.Err()
 }
 
 // KeptContentProgress is how far keeping an account's mail has come.
@@ -273,4 +330,115 @@ func (db *DB) RecordKeptContentFailure(ctx context.Context, accountID string, me
 func (db *DB) ForgetKeptContentFailure(ctx context.Context, messageID int64) error {
 	_, err := db.Write().ExecContext(ctx, `DELETE FROM kept_content_failures WHERE message_id = ?`, messageID)
 	return err
+}
+
+// MarkKeptAhead lists a message of an account as downloaded by Gofer on its
+// own, so its content can be removed again when the level no longer keeps it.
+func (db *DB) MarkKeptAhead(ctx context.Context, accountID string, messageID int64) error {
+	_, err := db.Write().ExecContext(ctx, `INSERT OR IGNORE INTO kept_ahead_messages(message_id, account_id)
+		SELECT id, account_id FROM messages WHERE id = ? AND account_id = ?`, messageID, accountID)
+	if err != nil {
+		return fmt.Errorf("list mail downloaded ahead: %w", err)
+	}
+	return nil
+}
+
+// ForgetKeptAhead takes an opened message off the list of mail Gofer
+// downloaded on its own: from now on it is the person's and stays. It only
+// writes when the message is listed, since it runs on every open.
+func (db *DB) ForgetKeptAhead(ctx context.Context, messageID int64) error {
+	var listed bool
+	if err := db.Read().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM kept_ahead_messages WHERE message_id = ?)`, messageID).Scan(&listed); err != nil {
+		return err
+	}
+	if !listed {
+		return nil
+	}
+	_, err := db.Write().ExecContext(ctx, `DELETE FROM kept_ahead_messages WHERE message_id = ?`, messageID)
+	return err
+}
+
+// keptAheadRemovableSQL leaves out messages, aliased m, whose content must
+// stay whatever the level: drafts, and mail waiting to be sent.
+const keptAheadRemovableSQL = `NOT EXISTS (SELECT 1 FROM message_folder_state ms JOIN folders f ON f.id = ms.folder_id
+		WHERE ms.message_id = m.id AND (ms.is_draft = 1 OR f.role = 'drafts'))
+	AND NOT EXISTS (SELECT 1 FROM outgoing_sends o WHERE o.message_id = m.id)
+	AND NOT EXISTS (SELECT 1 FROM imap_draft_states d WHERE d.local_message_id = m.id)`
+
+// KeptAheadToRemove returns up to limit messages of an account whose content
+// Gofer downloaded on its own and level, at now, no longer keeps: outside
+// its window or in a folder that doesn't keep mail, or all of them when the
+// level keeps mail only when opened. Drafts and mail waiting to be sent are
+// never returned.
+func (db *DB) KeptAheadToRemove(ctx context.Context, accountID string, level models.KeepContent, now time.Time, limit int) ([]int64, error) {
+	query := `SELECT m.id FROM kept_ahead_messages k JOIN messages m ON m.id = k.message_id
+		WHERE k.account_id = ? AND m.account_id = k.account_id AND ` + keptAheadRemovableSQL
+	args := []any{accountID}
+	if level.KeepsAhead() {
+		from := ""
+		if since := level.Since(now); !since.IsZero() {
+			from = keptContentTime(since)
+		}
+		query += ` AND NOT (` + keptContentWantedSQL + `)`
+		args = append(args, accountID, from, from)
+	}
+	rows, err := db.Read().QueryContext(ctx, query+` ORDER BY m.id LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("list mail to remove from disk: %w", err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// RemoveKeptAheadContent takes the content of messages Gofer downloaded on
+// its own off an account: their bodies, original and attachments, and their
+// text from search. The messages stay in their folders as before they were
+// downloaded, and the files go with the next file cleanup. A message that
+// was opened, is a draft or waits to be sent in the meantime is left alone.
+// It returns how many messages it changed.
+func (db *DB) RemoveKeptAheadContent(ctx context.Context, accountID string, messageIDs []int64) (int, error) {
+	if len(messageIDs) == 0 {
+		return 0, nil
+	}
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var removed []int64
+	for _, id := range messageIDs {
+		var listed bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM kept_ahead_messages k JOIN messages m ON m.id = k.message_id
+			WHERE k.message_id = ? AND k.account_id = ? AND m.account_id = k.account_id AND `+keptAheadRemovableSQL+`)`, id, accountID).Scan(&listed); err != nil {
+			return 0, err
+		}
+		if !listed {
+			continue
+		}
+		for _, statement := range []string{
+			`UPDATE messages SET body_text_path = NULL, body_html_path = NULL, body_html_original_path = NULL, raw_path = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			`DELETE FROM attachments WHERE message_id = ?`,
+			`DELETE FROM kept_ahead_messages WHERE message_id = ?`,
+		} {
+			if _, err := tx.ExecContext(ctx, statement, id); err != nil {
+				return 0, fmt.Errorf("remove kept mail: %w", err)
+			}
+		}
+		removed = append(removed, id)
+	}
+	if err := db.reindexMessagesSearchTx(ctx, tx, removed); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(removed), nil
 }

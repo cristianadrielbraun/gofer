@@ -217,4 +217,51 @@ func TestKeepContentCompletesBodiesWithoutTheirOriginal(t *testing.T) {
 	if err != nil || !f.kept(t, ids["k-body"]) || !result.Progress.Done() {
 		t.Fatalf("body without original: %+v (%v), want it downloaded", result, err)
 	}
+	// It was opened before, so it stays when keeping mail is turned off.
+	f.setKeepContent(t, models.KeepContentWhenOpened)
+	if result, err := f.worker.KeepContent(t.Context(), "alice", f.ids["alice"]); err != nil || !f.kept(t, ids["k-body"]) || f.kept(t, ids["m1"]) {
+		t.Fatalf("turned off: %+v (%v), want k-body kept and m1 removed", result, err)
+	}
+}
+
+// Lowering the level removes only what Gofer downloaded on its own; what the
+// person opened stays, as before keeping mail existed.
+func TestKeepContentRemovesOnlyWhatItDownloadedItself(t *testing.T) {
+	f := newUserGmailFixture(t)
+	day := 24 * time.Hour
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-new": day, "k-old": 60 * day, "k-read": 60 * day})
+	account := f.ids["alice"]
+	f.setKeepContent(t, models.KeepContentAll)
+	if result, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || result.Downloaded != 4 {
+		t.Fatalf("everything: %+v (%v), want all four downloaded", result, err)
+	}
+	// The person reads one old message, already on disk.
+	if err := f.worker.EnsureBody(t.Context(), "alice", ids["k-read"]); err != nil {
+		t.Fatal(err)
+	}
+
+	f.setKeepContent(t, models.KeepContentDays(30))
+	result, err := f.worker.KeepContent(t.Context(), "alice", account)
+	if err != nil || result.Removed != 2 || result.Downloaded != 0 {
+		t.Fatalf("last 30 days: %+v (%v), want k-old and m1 removed", result, err)
+	}
+	for name, want := range map[string]bool{"k-new": true, "k-read": true, "k-old": false, "m1": false} {
+		if got := f.kept(t, ids[name]); got != want {
+			t.Errorf("last 30 days: %s kept = %v, want %v", name, got, want)
+		}
+	}
+
+	f.setKeepContent(t, models.KeepContentWhenOpened)
+	result, err = f.worker.KeepContent(t.Context(), "alice", account)
+	if err != nil || result.Removed != 1 || f.kept(t, ids["k-new"]) || !f.kept(t, ids["k-read"]) {
+		t.Fatalf("when opened: %+v (%v), want k-new removed and k-read kept", result, err)
+	}
+
+	// Opening a removed message downloads it again, and it stays.
+	if err := f.worker.EnsureBody(t.Context(), "alice", ids["k-old"]); err != nil || !f.kept(t, ids["k-old"]) {
+		t.Fatalf("opening a removed message: %v", err)
+	}
+	if result, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || result.Removed != 0 || !f.kept(t, ids["k-old"]) {
+		t.Fatalf("after opening: %+v (%v), want it kept", result, err)
+	}
 }

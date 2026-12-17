@@ -20,6 +20,12 @@ import (
 // opening a message. A run goes until everything the level keeps is on disk,
 // or the server keeps failing; it starts after each sync of the account and
 // when its level changes, and picks up from what is still missing.
+//
+// What a run downloads is listed as downloaded ahead until the person opens
+// it. Before downloading, a run removes the listed content the level no
+// longer keeps: older than its window, in a folder that doesn't keep mail,
+// or all of it once the level is back to "when opened". What people open
+// themselves stays, as it always has.
 
 const (
 	// keptContentWorkers bounds the accounts downloading at once across all
@@ -59,9 +65,9 @@ type keptContentState struct {
 	queue   chan keptContentKey
 }
 
-// KeptContentResult is what one run downloaded.
+// KeptContentResult is what one run downloaded and removed.
 type KeptContentResult struct {
-	Downloaded, Failed int
+	Downloaded, Failed, Removed int
 	// Stopped is set when the run ended early after failures in a row.
 	Stopped  bool
 	Progress storage.KeptContentProgress
@@ -153,6 +159,9 @@ func (s *UserIMAP) KeepContent(ctx context.Context, owner, accountID string) (Ke
 	if err != nil {
 		return result, fmt.Errorf("read how much mail to keep: %w", err)
 	}
+	if result.Removed, err = s.removeKeptAhead(ctx, owner, accountID, level); err != nil {
+		return result, err
+	}
 	if !level.KeepsAhead() {
 		return result, nil
 	}
@@ -164,34 +173,35 @@ func (s *UserIMAP) KeepContent(ctx context.Context, owner, accountID string) (Ke
 	started := time.Now()
 	for ctx.Err() == nil && s.ctx.Err() == nil {
 		now := time.Now()
-		var ids []int64
+		var batch []storage.MessageToKeep
 		err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
 			var err error
-			ids, err = db.MessagesToKeep(ctx, accountID, level.Since(now), maxBytes, now, keptContentBatch)
+			batch, err = db.MessagesToKeep(ctx, accountID, level.Since(now), maxBytes, now, keptContentBatch)
 			return err
 		})
 		if err != nil {
 			return result, err
 		}
-		fresh := ids[:0]
-		for _, id := range ids {
-			if !tried[id] {
-				fresh = append(fresh, id)
+		fresh := batch[:0]
+		for _, m := range batch {
+			if !tried[m.ID] {
+				fresh = append(fresh, m)
 			}
 		}
 		if len(fresh) == 0 {
 			break
 		}
-		for _, id := range fresh {
+		for _, m := range fresh {
 			if ctx.Err() != nil || s.ctx.Err() != nil {
 				break
 			}
+			id := m.ID
 			tried[id] = true
 			err := s.keepBody(ctx, owner, id, maxBytes)
 			if err == nil {
 				result.Downloaded++
 				inARow = 0
-				if err := s.forgetKeptContentFailure(ctx, owner, accountID, id); err != nil {
+				if err := s.keptContentDownloaded(ctx, owner, accountID, m); err != nil {
 					return result, err
 				}
 				continue
@@ -272,9 +282,56 @@ func (s *UserIMAP) recordKeptContentFailure(ctx context.Context, owner, accountI
 	})
 }
 
-func (s *UserIMAP) forgetKeptContentFailure(ctx context.Context, owner, accountID string, msgID int64) error {
+// keptContentDownloaded forgets a downloaded message's failures and, unless
+// it was opened before, lists it as downloaded ahead.
+func (s *UserIMAP) keptContentDownloaded(ctx context.Context, owner, accountID string, m storage.MessageToKeep) error {
 	return s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
-		return db.ForgetKeptContentFailure(ctx, msgID)
+		if err := db.ForgetKeptContentFailure(ctx, m.ID); err != nil {
+			return err
+		}
+		if m.Opened {
+			return nil
+		}
+		return db.MarkKeptAhead(ctx, accountID, m.ID)
+	})
+}
+
+// removeKeptAhead removes the content Gofer downloaded on its own that the
+// level no longer keeps, in batches, and returns how many messages it
+// changed.
+func (s *UserIMAP) removeKeptAhead(ctx context.Context, owner, accountID string, level models.KeepContent) (int, error) {
+	removed := 0
+	started := time.Now()
+	for ctx.Err() == nil && s.ctx.Err() == nil {
+		var changed int
+		err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+			ids, err := db.KeptAheadToRemove(ctx, accountID, level, time.Now(), keptContentBatch)
+			if err != nil || len(ids) == 0 {
+				return err
+			}
+			changed, err = db.RemoveKeptAheadContent(ctx, accountID, ids)
+			return err
+		})
+		if err != nil {
+			return removed, fmt.Errorf("remove kept mail: %w", err)
+		}
+		if changed == 0 {
+			break
+		}
+		removed += changed
+		log.Printf("keep mail %s: removed %d no longer kept", accountID, removed)
+	}
+	if removed > 0 {
+		log.Printf("keep mail %s: removed %d no longer kept, done in %s", accountID, removed, time.Since(started).Round(time.Second))
+	}
+	return removed, nil
+}
+
+// forgetKeptAhead takes a message the person opened off the list of mail
+// Gofer downloaded on its own, so it stays whatever the level.
+func (s *UserIMAP) forgetKeptAhead(ctx context.Context, owner string, msgID int64) error {
+	return s.Routing().WithUser(ctx, owner, func(db *storage.DB) error {
+		return db.ForgetKeptAhead(ctx, msgID)
 	})
 }
 

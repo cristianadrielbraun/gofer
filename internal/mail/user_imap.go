@@ -645,21 +645,30 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 // never mistakes a partial cache for success. The account gate coalesces readers.
 func (s *UserIMAP) EnsureBody(ctx context.Context, owner string, msgID int64) error {
 	_, err := s.ensureBody(ctx, owner, msgID, bodyEnsure)
-	return err
+	return s.opened(ctx, owner, msgID, err)
 }
 
 // EnsureFullBody is EnsureBody for a message the reader asked to see although
 // it is larger than Gofer downloads on its own.
 func (s *UserIMAP) EnsureFullBody(ctx context.Context, owner string, msgID int64) error {
 	_, err := s.ensureBody(ctx, owner, msgID, bodyEnsureFull)
-	return err
+	return s.opened(ctx, owner, msgID, err)
 }
 
 // RefetchBody bypasses saved MIME and replaces the cache only after a complete,
 // verified fetch. Failed refreshes leave the readable body and attachments intact.
 func (s *UserIMAP) RefetchBody(ctx context.Context, owner string, msgID int64) error {
 	_, err := s.ensureBody(ctx, owner, msgID, bodyRefetch)
-	return err
+	return s.opened(ctx, owner, msgID, err)
+}
+
+// opened finishes a body the person asked for: once it is on disk, it is
+// theirs and stays, even if Gofer downloaded it on its own before.
+func (s *UserIMAP) opened(ctx context.Context, owner string, msgID int64, err error) error {
+	if err != nil {
+		return err
+	}
+	return s.forgetKeptAhead(ctx, owner, msgID)
 }
 
 // RepairCalendarBody re-parses the saved MIME of a message the old parser

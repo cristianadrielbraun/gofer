@@ -2229,6 +2229,16 @@ CREATE TABLE IF NOT EXISTS kept_content_failures (
 CREATE INDEX IF NOT EXISTS idx_kept_content_failures_account
     ON kept_content_failures(account_id, retry_at);
 
+-- Messages whose content Gofer downloaded on its own to keep them, and that
+-- haven't been opened since; only their content is removed again.
+CREATE TABLE IF NOT EXISTS kept_ahead_messages (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_kept_ahead_messages_account
+    ON kept_ahead_messages(account_id);
+
 CREATE INDEX IF NOT EXISTS idx_folders_shared_mailbox
     ON folders(account_id, shared_mailbox, shared_role) WHERE shared_mailbox != '';
 
@@ -2341,4 +2351,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (168);
+INSERT OR REPLACE INTO schema_version (version) VALUES (169);
