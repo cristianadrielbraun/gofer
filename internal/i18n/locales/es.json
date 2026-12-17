@@ -8823,5 +8823,13 @@
   "server.pattern.shared_own_folder_deleted": "«{name}» es una de las carpetas propias del buzón compartido, así que no se puede eliminar.",
   "server.pattern.shared_own_folder_moved": "«{name}» es una de las carpetas propias del buzón compartido, así que no se puede mover.",
   "server.pattern.shared_own_folder_renamed": "«{name}» es una de las carpetas propias del buzón compartido, así que no se puede cambiar su nombre.",
-  "server.pattern.shared_folder_no_way_back": "Gofer no sabe a dónde vuelve «{name}» dentro de su buzón compartido."
+  "server.pattern.shared_folder_no_way_back": "Gofer no sabe a dónde vuelve «{name}» dentro de su buzón compartido.",
+  "settings.account.background_sync.label": "Sincronización en segundo plano",
+  "settings.account.background_sync.short": "Sincr. auto.",
+  "settings.account.background_sync.aria": "Sincronización en segundo plano para {account}",
+  "settings.account.background_sync.description": "Comprueba automáticamente en segundo plano nuevos correos, contactos y cambios del calendario. Al desactivarla, Sincronizar todo omite esta cuenta, pero sigue disponible la sincronización individual.",
+  "settings.account.background_sync.wizard_hint": "Comprobar correo, contactos y calendarios automáticamente en segundo plano",
+  "settings.account.background_sync.paused_badge": "Sincr. auto. en pausa",
+  "mail.sync.all_paused": "La sincronización en segundo plano está en pausa para todas las cuentas de correo. Sincroniza una cuenta individual.",
+  "contacts.sync.all_paused": "La sincronización en segundo plano está en pausa para todas las cuentas de contactos. Sincroniza una cuenta individual."
 }

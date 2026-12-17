@@ -248,6 +248,10 @@ func (s *UserIMAP) pollActiveGmailAccount(job userActivePollJob) error {
 				interval = gmailAPIPollMaxBackoff
 				return nil
 			}
+			if !scope.account.BackgroundSyncEnabled {
+				interval = pausedBackgroundDeferInterval
+				return nil
+			}
 			switch scope.config.Provider {
 			case providers.ProviderGmail:
 				changed, err = s.checkUserGmailProfile(ctx, scope)
@@ -313,7 +317,7 @@ func (s *UserIMAP) checkUserGmailProfile(ctx context.Context, scope *userIMAPSco
 	if err == nil {
 		err = o.outlookRequest(ctx, token, func(access string) error {
 			if err := scope.call(ctx, func(db *storage.DB) error {
-				if !db.IsEmailSyncEnabled(ctx, scope.id) {
+				if !db.IsEmailSyncEnabled(ctx, scope.id) || !db.IsBackgroundSyncEnabled(ctx, scope.id) {
 					return errors.New("mail receiving was disabled during Gmail polling")
 				}
 				return nil
@@ -336,7 +340,7 @@ func (s *UserIMAP) checkUserGmailProfile(ctx context.Context, scope *userIMAPSco
 	changed := false
 	pollErr := err
 	publishErr := scope.call(ctx, func(db *storage.DB) error {
-		if !db.IsEmailSyncEnabled(ctx, scope.id) {
+		if !db.IsEmailSyncEnabled(ctx, scope.id) || !db.IsBackgroundSyncEnabled(ctx, scope.id) {
 			return errors.New("mail receiving was disabled during Gmail polling")
 		}
 		if pollErr == nil {

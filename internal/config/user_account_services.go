@@ -34,8 +34,9 @@ type AccountServiceSnapshot struct {
 	proxyErr error
 }
 
-func (s *AccountServiceSnapshot) OwnerID() string   { return s.owner }
-func (s *AccountServiceSnapshot) AccountID() string { return s.id }
+func (s *AccountServiceSnapshot) OwnerID() string             { return s.owner }
+func (s *AccountServiceSnapshot) AccountID() string           { return s.id }
+func (s *AccountServiceSnapshot) BackgroundSyncEnabled() bool { return s.data.BackgroundSyncEnabled }
 
 type AccountServiceIdentity struct {
 	Provider, ProviderAccountID, EmailAddress, DisplayName, Username, AuthMethod, IMAPHost, SMTPHost string
@@ -267,15 +268,15 @@ func (s *UserAccountStore) serviceSnapshot(ctx context.Context, tx *sql.Tx, owne
 	snapshot := &AccountServiceSnapshot{repository: s, owner: owner, id: id}
 	data := &snapshot.data
 	data.AccountID = id
-	var emailEnabled int
+	var bgEnabled, emailEnabled int
 	err := tx.QueryRowContext(ctx, `SELECT a.provider,a.provider_account_id,a.email_address,a.display_name,a.sender_name,
- a.username,a.auth_method,a.imap_host,a.smtp_host,a.smtp_port,a.encrypted_password,COALESCE(a.email_sync_enabled,1),
+ a.username,a.auth_method,a.imap_host,a.smtp_host,a.smtp_port,a.encrypted_password,CASE WHEN a.provider='local' THEN 1 ELSE a.background_sync_enabled END,COALESCE(a.email_sync_enabled,1),
  a.smtp_tls_mode,COALESCE(a.smtp_username,''),a.encrypted_smtp_password,COALESCE(a.jmap_session_url,''),a.proxy_id
  FROM accounts a JOIN users u ON u.id=a.user_id
  WHERE a.id=? AND a.user_id=? AND COALESCE(a.is_deleting,0)=0
  AND u.status='active' AND u.deletion_pending=0`, id, owner).Scan(
 		&data.Provider, &data.ProviderAccountID, &data.EmailAddress, &data.DisplayName, &data.SenderName,
-		&data.Username, &data.AuthMethod, &data.IMAPHost, &data.SMTPHost, &data.SMTPPort, &snapshot.password, &emailEnabled,
+		&data.Username, &data.AuthMethod, &data.IMAPHost, &data.SMTPHost, &data.SMTPPort, &snapshot.password, &bgEnabled, &emailEnabled,
 		&data.SMTPTLSMode, &data.SmtpUsername, &snapshot.smtpPassword, &data.JMAPSessionURL, &data.ProxyID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, storage.ErrAccountRoute
@@ -283,6 +284,7 @@ func (s *UserAccountStore) serviceSnapshot(ctx context.Context, tx *sql.Tx, owne
 	if err != nil {
 		return nil, err
 	}
+	data.BackgroundSyncEnabled = bgEnabled == 1
 	data.EmailSyncEnabled = emailEnabled == 1
 	// Display metadata and mail-only sync controls are not service identity.
 	snapshot.connection, err = serviceStateHash([]any{data.Provider, data.ProviderAccountID, data.EmailAddress,

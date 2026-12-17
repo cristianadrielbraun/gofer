@@ -45,7 +45,10 @@ CREATE TABLE IF NOT EXISTS accounts (
     sender_name TEXT NOT NULL DEFAULT '',
     -- The account_identities id new messages start from; '' is the account's
     -- own address.
-    default_identity_id TEXT NOT NULL DEFAULT ''
+    default_identity_id TEXT NOT NULL DEFAULT '',
+    -- 0 pauses automatic background checks and real-time watches while keeping
+    -- the account visible and available for manual sync.
+    background_sync_enabled INTEGER NOT NULL DEFAULT 1 CHECK (background_sync_enabled IN (0, 1))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_local_folders ON accounts(COALESCE(user_id, '')) WHERE provider = 'local';
 
@@ -2323,4 +2326,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (167);
+INSERT OR REPLACE INTO schema_version (version) VALUES (168);

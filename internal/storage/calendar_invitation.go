@@ -80,7 +80,7 @@ func (db *DB) ListCalendarInvitationMessages(ctx context.Context, userID, accoun
  FROM messages m JOIN accounts a ON a.id=m.account_id
  LEFT JOIN calendar_invitation_messages seen ON seen.message_id=m.id
  WHERE (?='' OR a.user_id=?) AND (?='' OR a.id=?)
- AND a.is_deleting=0 AND a.email_sync_enabled=1
+ AND a.is_deleting=0 AND a.email_sync_enabled=1 AND a.background_sync_enabled=1
  AND (seen.message_id IS NULL OR seen.state='retry')
  AND substr(m.date_received,1,19)>=strftime('%Y-%m-%d %H:%M:%S','now','`+CalendarInvitationWindow+`')
  AND m.size_bytes<=? AND lower(m.from_email)<>lower(a.email_address)

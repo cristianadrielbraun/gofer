@@ -3095,6 +3095,13 @@ document.addEventListener("htmx:afterSettle", function (e) {
   }
 })
 
+document.body.addEventListener("accountBackgroundSyncSaved", function () {
+  var section = document.querySelector("#settings-content #settings-accounts-section")
+  if (window.htmx && section && window.templ && window.templ.dialog && window.templ.dialog.isOpen && (window.templ.dialog.isOpen("edit-account-dialog") || window.templ.dialog.isOpen("edit-dav-account-dialog"))) {
+    htmx.ajax("GET", "/settings/accounts", { target: section, select: "#settings-accounts-section", swap: "outerHTML" })
+  }
+})
+
 // focusFolderRolesMailbox brings the shared mailbox the folder roles dialog
 // was opened for into view, as from its row in the shared mailboxes dialog,
 // and moves focus to its first role.

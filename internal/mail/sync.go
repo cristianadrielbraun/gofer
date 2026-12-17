@@ -381,10 +381,64 @@ func (o *SyncOrchestrator) IsAccountSyncRunning(accountID string) bool {
 
 func (o *SyncOrchestrator) StartAccount(ctx context.Context, accountID string) {
 	ctx = o.accountLifecycleContext(ctx)
-	if !o.db.IsEmailSyncEnabled(ctx, accountID) {
+	if !o.db.IsEmailSyncEnabled(ctx, accountID) || !o.db.IsBackgroundSyncEnabled(ctx, accountID) {
 		return
 	}
 	o.startAccount(ctx, accountID)
+}
+
+// PauseBackgroundSync stops automatic background sync, real-time watches, and
+// queued background pushes for accountID without cancelling an active manual
+// sync or dropping connections used by reader actions.
+func (o *SyncOrchestrator) PauseBackgroundSync(accountID string) {
+	if o == nil {
+		return
+	}
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return
+	}
+	o.mu.Lock()
+	worker := o.cancelFuncs[accountID]
+	if worker != nil {
+		delete(o.cancelFuncs, accountID)
+	}
+	delete(o.jmapPushSyncs, accountID)
+	run := o.running[accountID]
+	var bgRun *accountSyncRun
+	if run != nil && run.kind == accountSyncBackground {
+		bgRun = run
+	}
+	o.mu.Unlock()
+
+	if worker != nil {
+		worker.cancel()
+	}
+	if bgRun != nil {
+		bgRun.cancel()
+	}
+	o.stopIDLEWatchers(accountID)
+	_ = o.clearDirtyIMAPFolders(accountID)
+	o.clearIDLEFolderStatuses(accountID)
+	o.resetActivePollDeadline(accountID)
+	o.WakeOutlookSubscriptions()
+}
+
+// ResumeBackgroundSync re-enables automatic background checks, watches, and
+// Outlook webhook subscriptions for accountID without cancelling an active
+// manual sync or reader operation.
+func (o *SyncOrchestrator) ResumeBackgroundSync(ctx context.Context, accountID string) {
+	if o == nil {
+		return
+	}
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return
+	}
+	ctx = o.accountLifecycleContext(ctx)
+	o.resetActivePollDeadline(accountID)
+	o.StartAccount(ctx, accountID)
+	o.WakeOutlookSubscriptions()
 }
 
 func (o *SyncOrchestrator) RestartAccount(accountID string) {
@@ -689,6 +743,9 @@ func (o *SyncOrchestrator) drainDirtyIMAPFolders(accountID string, done chan str
 		if folder.ctx.Err() != nil {
 			continue
 		}
+		if o.db != nil && (!o.db.IsEmailSyncEnabled(folder.ctx, accountID) || !o.db.IsBackgroundSyncEnabled(folder.ctx, accountID)) {
+			continue
+		}
 		if !o.trySyncIncremental(folder.ctx, accountID, folder.folderID, folder.remoteName) && folder.ctx.Err() == nil {
 			o.mu.Lock()
 			folders := o.dirtyIMAPFolders[accountID]
@@ -710,7 +767,7 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 	o.stopIDLEWatchersLocked(accountID)
 	o.clearIDLEFolderStatuses(accountID)
 
-	if !o.db.IsEmailSyncEnabled(ctx, accountID) {
+	if !o.db.IsEmailSyncEnabled(ctx, accountID) || !o.db.IsBackgroundSyncEnabled(ctx, accountID) {
 		return
 	}
 	cfg, err := o.accountStore.GetConfig(ctx, accountID)
@@ -908,6 +965,9 @@ func (o *SyncOrchestrator) requestPushSync(ctx context.Context, accountID string
 // to end and then syncs anyway.
 func (o *SyncOrchestrator) syncAfterPush(ctx context.Context, accountID string) {
 	for ctx.Err() == nil {
+		if o.db != nil && (!o.db.IsEmailSyncEnabled(ctx, accountID) || !o.db.IsBackgroundSyncEnabled(ctx, accountID)) {
+			return
+		}
 		o.mu.Lock()
 		run := o.running[accountID]
 		o.mu.Unlock()
@@ -918,6 +978,9 @@ func (o *SyncOrchestrator) syncAfterPush(ctx context.Context, accountID string) 
 			case <-run.done:
 			}
 			continue
+		}
+		if o.db != nil && (!o.db.IsEmailSyncEnabled(ctx, accountID) || !o.db.IsBackgroundSyncEnabled(ctx, accountID)) {
+			return
 		}
 		syncCtx, finish, ok := o.beginAccountSync(ctx, accountID, accountSyncBackground)
 		if !ok {
@@ -1080,7 +1143,7 @@ func (o *SyncOrchestrator) Start(ctx context.Context) {
 	o.lifecycleCtx = ctx
 	o.mu.Unlock()
 	log.Printf("sync: startup scan started")
-	accounts, err := o.db.GetAllEmailSyncAccountIDs(ctx)
+	accounts, err := o.db.GetAllBackgroundEmailSyncAccountIDs(ctx)
 	if err != nil {
 		log.Printf("sync start: get accounts: %v", err)
 		return
@@ -1114,12 +1177,13 @@ func (o *SyncOrchestrator) Start(ctx context.Context) {
 	}
 	go o.runScheduledSync(ctx)
 	log.Printf("sync: scheduled sync worker started")
+	go o.runQueuedLabelMutationReplay(ctx)
 	log.Printf("sync: startup scan complete")
 }
 
 func (o *SyncOrchestrator) startAccount(ctx context.Context, accountID string) {
-	if !o.db.IsEmailSyncEnabled(ctx, accountID) {
-		log.Printf("sync: account %s email sync disabled", accountID)
+	if !o.db.IsEmailSyncEnabled(ctx, accountID) || !o.db.IsBackgroundSyncEnabled(ctx, accountID) {
+		log.Printf("sync: account %s automatic email sync disabled", accountID)
 		return
 	}
 	accountCtx, cancel := context.WithCancel(ctx)
@@ -1159,6 +1223,9 @@ func (o *SyncOrchestrator) runAccountWorker(ctx context.Context, accountID strin
 }
 
 func (o *SyncOrchestrator) runInitialAccountSync(ctx context.Context, accountID string) {
+	if !o.db.IsEmailSyncEnabled(ctx, accountID) || !o.db.IsBackgroundSyncEnabled(ctx, accountID) {
+		return
+	}
 	log.Printf("sync: account %s initial sync started", accountID)
 	syncCtx, finish, ok := o.beginAccountSync(ctx, accountID, accountSyncBackground)
 	if !ok {
@@ -1213,7 +1280,8 @@ func (o *SyncOrchestrator) runScheduledSync(ctx context.Context) {
 }
 
 func (o *SyncOrchestrator) scheduledSync(ctx context.Context) {
-	accountIDs, err := o.db.GetAllEmailSyncAccountIDs(ctx)
+	o.ReplayAllQueuedLabelMutations(ctx)
+	accountIDs, err := o.db.GetAllBackgroundEmailSyncAccountIDs(ctx)
 	if err != nil {
 		log.Printf("scheduled sync: get accounts: %v", err)
 		return
@@ -1308,26 +1376,47 @@ func (o *SyncOrchestrator) runScheduledSyncForUser(ctx context.Context, userID s
 
 				status := "synced"
 				errorText := ""
-				accountCtx, finish, ok := o.beginAccountSync(accountCtx, job.accountID, accountSyncBackground)
-				if !ok {
+				if enabled, checkErr := o.db.BackgroundSyncEnabled(ctx, job.accountID); checkErr != nil {
+					status = "error"
+					errorText = checkErr.Error()
+					log.Printf("scheduled sync account %s: %v", job.accountID, checkErr)
+				} else if !enabled || !o.db.IsEmailSyncEnabled(ctx, job.accountID) {
 					status = "skipped"
-					errorText = "account is already syncing"
-					log.Printf("scheduled sync: account %s skipped, account already syncing", job.accountID)
+					errorText = "automatic background sync is paused"
 				} else {
-					err := o.syncAccount(accountCtx, job.accountID, false)
-					if err != nil {
-						if ctx.Err() != nil {
-							status = "cancelled"
-						} else {
-							status = "error"
-						}
-						errorText = err.Error()
-						log.Printf("scheduled sync account %s: %v", job.accountID, err)
-						o.markAccountSyncError(accountCtx, job.accountID, err)
+					accountCtx, finish, ok := o.beginAccountSync(accountCtx, job.accountID, accountSyncBackground)
+					if !ok {
+						status = "skipped"
+						errorText = "account is already syncing"
+						log.Printf("scheduled sync: account %s skipped, account already syncing", job.accountID)
 					} else {
-						o.clearAccountSyncError(accountCtx, job.accountID)
+						if enabled, checkErr := o.db.BackgroundSyncEnabled(accountCtx, job.accountID); checkErr != nil {
+							status = "error"
+							errorText = checkErr.Error()
+						} else if !enabled || !o.db.IsEmailSyncEnabled(accountCtx, job.accountID) {
+							status = "skipped"
+							errorText = "automatic background sync is paused"
+						} else {
+							syncAccount := o.syncAccount
+							if o.syncAccountOverride != nil {
+								syncAccount = o.syncAccountOverride
+							}
+							err := syncAccount(accountCtx, job.accountID, false)
+							if err != nil {
+								if ctx.Err() != nil {
+									status = "cancelled"
+								} else {
+									status = "error"
+								}
+								errorText = err.Error()
+								log.Printf("scheduled sync account %s: %v", job.accountID, err)
+								o.markAccountSyncError(accountCtx, job.accountID, err)
+							} else {
+								o.clearAccountSyncError(accountCtx, job.accountID)
+							}
+						}
+						finish()
 					}
-					finish()
 				}
 
 				progressMu.Lock()
@@ -2471,7 +2560,18 @@ func convertFlagUpdates(imapUpdates []imap.FlagUpdate) []storage.FlagUpdate {
 }
 
 func (o *SyncOrchestrator) SyncAccount(ctx context.Context, accountID string) bool {
-	if !o.db.IsEmailSyncEnabled(ctx, accountID) {
+	return o.syncSingleAccount(ctx, accountID, false)
+}
+
+func (o *SyncOrchestrator) syncBackgroundAccount(ctx context.Context, accountID string) bool {
+	return o.syncSingleAccount(ctx, accountID, true)
+}
+
+func (o *SyncOrchestrator) syncSingleAccount(ctx context.Context, accountID string, requireBackground bool) bool {
+	if o.db != nil && !o.db.IsEmailSyncEnabled(ctx, accountID) {
+		return false
+	}
+	if requireBackground && o.db != nil && !o.db.IsBackgroundSyncEnabled(ctx, accountID) {
 		return false
 	}
 	syncCtx, finish, ok := o.beginAccountSync(ctx, accountID, accountSyncBackground)
@@ -2481,8 +2581,14 @@ func (o *SyncOrchestrator) SyncAccount(ctx context.Context, accountID string) bo
 
 	go func() {
 		defer finish()
-
-		if err := o.syncAccount(syncCtx, accountID, false); err != nil {
+		if requireBackground && o.db != nil && !o.db.IsBackgroundSyncEnabled(syncCtx, accountID) {
+			return
+		}
+		syncAccount := o.syncAccount
+		if o.syncAccountOverride != nil {
+			syncAccount = o.syncAccountOverride
+		}
+		if err := syncAccount(syncCtx, accountID, false); err != nil {
 			log.Printf("sync account %s: %v", accountID, err)
 			o.markAccountSyncError(syncCtx, accountID, err)
 		} else {
@@ -2490,6 +2596,89 @@ func (o *SyncOrchestrator) SyncAccount(ctx context.Context, accountID string) bo
 		}
 	}()
 	return true
+}
+
+// ReplayQueuedLabelMutations sends due outbound label changes for accountID
+// without running a full mailbox receive, so user label edits and retries
+// finish even when automatic background sync is paused.
+func (o *SyncOrchestrator) ReplayQueuedLabelMutations(ctx context.Context, accountID string) {
+	if o == nil || o.db == nil || o.accountStore == nil {
+		return
+	}
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return
+	}
+	cfg, err := o.accountStore.GetConfig(ctx, accountID)
+	if err != nil {
+		return
+	}
+	switch strings.TrimSpace(cfg.Provider) {
+	case providers.ProviderJMAP:
+		password, err := o.resolvePassword(ctx, cfg, accountID)
+		if err != nil {
+			return
+		}
+		o.replayJMAPLabelMutationQueue(ctx, accountID, cfg, password)
+	case providers.ProviderGmail:
+		if o.tokenProvider == nil {
+			return
+		}
+		token, err := o.tokenProvider.GetOAuthTokenForAccount(ctx, accountID)
+		if err != nil {
+			return
+		}
+		o.replayGmailLabelMutationQueue(ctx, accountID, token)
+	case providers.ProviderOutlook:
+		graphTokens, ok := o.tokenProvider.(graphMailTokenProvider)
+		if !ok {
+			return
+		}
+		token, err := graphTokens.GetMicrosoftGraphMailTokenForAccount(ctx, accountID)
+		if err != nil {
+			return
+		}
+		o.replayOutlookLabelMutationQueue(ctx, accountID, token)
+	default:
+		o.replayIMAPLabelMutationQueue(ctx, accountID)
+	}
+}
+
+// ReplayAllQueuedLabelMutations drains due outbound label changes across all
+// active accounts, including accounts with automatic background receive paused.
+func (o *SyncOrchestrator) ReplayAllQueuedLabelMutations(ctx context.Context) {
+	if o == nil || o.db == nil {
+		return
+	}
+	ids, err := o.db.ListDueLabelMutationAccountIDs(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("label mutation replay: list accounts: %v", err)
+		}
+		return
+	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		o.ReplayQueuedLabelMutations(runCtx, id)
+		cancel()
+	}
+}
+
+func (o *SyncOrchestrator) runQueuedLabelMutationReplay(ctx context.Context) {
+	o.ReplayAllQueuedLabelMutations(ctx)
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			o.ReplayAllQueuedLabelMutations(ctx)
+		}
+	}
 }
 
 func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, includeIDLEFolders bool) (err error) {
@@ -2759,11 +2948,17 @@ func (o *SyncOrchestrator) syncFolderMessages(ctx context.Context, client folder
 }
 
 func (o *SyncOrchestrator) trySyncIncremental(ctx context.Context, accountID, folderID, remoteName string) bool {
+	if o.db != nil && (!o.db.IsEmailSyncEnabled(ctx, accountID) || !o.db.IsBackgroundSyncEnabled(ctx, accountID)) {
+		return true
+	}
 	syncCtx, finish, ok := o.beginAccountSync(ctx, accountID, accountSyncBackground)
 	if !ok {
 		return false
 	}
 	defer finish()
+	if o.db != nil && (!o.db.IsEmailSyncEnabled(syncCtx, accountID) || !o.db.IsBackgroundSyncEnabled(syncCtx, accountID)) {
+		return true
+	}
 	if o.incrementalOverride != nil {
 		o.incrementalOverride(syncCtx, accountID, folderID, remoteName)
 		return true

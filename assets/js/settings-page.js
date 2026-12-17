@@ -2512,6 +2512,8 @@ function openAddAccountWizard(service) {
   setAddAccountMailService(service);
   var root = document.getElementById('add-account-dialog');
   if (root) delete root.dataset.addMail;
+  var bgSwitch = document.getElementById('add-account-background-sync');
+  if (bgSwitch) bgSwitch.checked = true;
   setAddAccountProxyRow('');
   goferSwitchDialog('choose-account-type-dialog', 'add-account-dialog');
 }
@@ -2571,6 +2573,8 @@ function openDAVAccountDialog(service) {
   var form = root && root.querySelector('[data-dav-account-form]');
   if (!form || !window.templ || !window.templ.dialog) return;
   form.reset();
+  var bgSwitch = form.querySelector('[data-add-account-bg-sync]');
+  if (bgSwitch) bgSwitch.checked = true;
   root.dataset.davService = service === 'contacts' ? 'contacts' : 'calendar';
   form.querySelector('input[name="service"]').value = root.dataset.davService;
   davAccountItems(root, '');

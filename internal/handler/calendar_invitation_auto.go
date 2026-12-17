@@ -124,6 +124,9 @@ func (h *Handler) runCalendarInvitationTick(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if !h.db.IsBackgroundSyncEnabled(ctx, candidate.AccountID) {
+			continue
+		}
 		if held[candidate.AccountID] || (candidate.Retry && !candidate.Due) {
 			held[candidate.AccountID] = true
 			continue

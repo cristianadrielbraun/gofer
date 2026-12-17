@@ -38,6 +38,9 @@ func (h *Handler) runCalendarIncomingTick(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if !h.db.IsBackgroundSyncEnabled(ctx, candidate.AccountID) {
+			continue
+		}
 		jobCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err := h.processCalendarIncomingMessage(jobCtx, candidate)
 		cancel()

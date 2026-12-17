@@ -28,13 +28,14 @@ type Account struct {
 	IsDeleting        bool
 	// Hidden is set when the user hid the account, which so far only Local
 	// folders can be: it leaves the sidebar and the places mail can go.
-	Hidden              bool
-	EmailSyncEnabled    bool
-	EmailSyncError      string
-	EmailSyncErrorAt    string
-	ContactSyncEnabled  bool
-	ContactSyncProvider string
-	CalendarSyncEnabled bool
+	Hidden                bool
+	BackgroundSyncEnabled bool
+	EmailSyncEnabled      bool
+	EmailSyncError        string
+	EmailSyncErrorAt      string
+	ContactSyncEnabled    bool
+	ContactSyncProvider   string
+	CalendarSyncEnabled   bool
 	// DAVService is "calendar" or "contacts" for an account with no mail, the
 	// one service it is for. DAVLogin and DAVServer are its username and the
 	// CalDAV or CardDAV server it signs in to.

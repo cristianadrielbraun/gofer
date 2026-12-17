@@ -8823,5 +8823,13 @@
   "server.pattern.shared_own_folder_deleted": "\"{name}\" é uma das pastas próprias da caixa compartilhada, então não pode ser excluída.",
   "server.pattern.shared_own_folder_moved": "\"{name}\" é uma das pastas próprias da caixa compartilhada, então não pode ser movida.",
   "server.pattern.shared_own_folder_renamed": "\"{name}\" é uma das pastas próprias da caixa compartilhada, então não pode ser renomeada.",
-  "server.pattern.shared_folder_no_way_back": "O Gofer não sabe para onde \"{name}\" volta na caixa compartilhada."
+  "server.pattern.shared_folder_no_way_back": "O Gofer não sabe para onde \"{name}\" volta na caixa compartilhada.",
+  "settings.account.background_sync.label": "Sincronização em segundo plano",
+  "settings.account.background_sync.short": "Sinc. auto.",
+  "settings.account.background_sync.aria": "Sincronização em segundo plano para {account}",
+  "settings.account.background_sync.description": "Verifica automaticamente em segundo plano novos e-mails, contatos e atualizações da agenda. Quando desativada, Sincronizar tudo ignora esta conta, mas a sincronização individual continua disponível.",
+  "settings.account.background_sync.wizard_hint": "Verificar e-mails, contatos e agendas automaticamente em segundo plano",
+  "settings.account.background_sync.paused_badge": "Sinc. auto. pausada",
+  "mail.sync.all_paused": "A sincronização em segundo plano está pausada para todas as contas de e-mail. Sincronize uma conta individual.",
+  "contacts.sync.all_paused": "A sincronização em segundo plano está pausada para todas as contas de contatos. Sincronize uma conta individual."
 }

@@ -85,7 +85,13 @@ type userIMAPKey struct {
 	message int64
 	service AccountService
 }
-type userIMAPOperation struct{ cancel context.CancelFunc }
+
+const pausedBackgroundDeferInterval = 365 * 24 * time.Hour
+
+type userIMAPOperation struct {
+	cancel     context.CancelFunc
+	background bool
+}
 type userIMAPGate struct {
 	token chan struct{}
 	refs  int
@@ -198,6 +204,64 @@ func (s *UserIMAP) StopAccount(id string) {
 	imap.DefaultPool.DropAccount(id)
 }
 
+// PauseBackgroundSync stops real-time watches, drops Outlook webhook
+// subscriptions, parks background and online active polling, and cancels only
+// background receive runs for id. Active manual syncs, message body fetches,
+// and contact or calendar operations continue uninterrupted.
+func (s *UserIMAP) PauseBackgroundSync(ctx context.Context, owner, id string) error {
+	now := time.Now().UTC()
+	until := now.Add(pausedBackgroundDeferInterval)
+	var errs []error
+	if err := s.Routing().ParkAccountPolling(ctx, owner, id, until); err != nil && !errors.Is(err, storage.ErrAccountRoute) {
+		errs = append(errs, err)
+	}
+	if err := s.Routing().ParkActivePolling(ctx, owner, id, now, until); err != nil && !errors.Is(err, storage.ErrAccountRoute) {
+		errs = append(errs, err)
+	}
+	s.mu.Lock()
+	for key, w := range s.watches {
+		if key.account == id {
+			w.suppressResync = true
+		}
+	}
+	s.stopWatchesLocked(id)
+	if state := s.queued[id]; state != nil {
+		state.dirty = false
+	}
+	for key, g := range s.gates {
+		if key.account == id {
+			for run := range g.runs {
+				if run.background {
+					run.cancel()
+				}
+			}
+		}
+	}
+	s.mu.Unlock()
+	if s.outlookSubs != nil {
+		if scope, err := s.snapshotAccount(ctx, owner, id, true); err == nil && scope != nil {
+			s.dropOutlookSubscription(ctx, scope)
+		} else {
+			s.outlookSubs.dropAccount(id)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// ResumeBackgroundSync restores background mail polling and online active
+// polling for id without cancelling any in-flight manual sync or reader work.
+func (s *UserIMAP) ResumeBackgroundSync(ctx context.Context, owner, id string) error {
+	if err := s.Routing().ResetAccountPolling(ctx, owner, id); err != nil {
+		return err
+	}
+	if err := s.Routing().ResetActivePolling(ctx, owner, id); err != nil {
+		return err
+	}
+	s.requestDiscovery()
+	s.wakeActivePoll()
+	return s.QueueAccount(ctx, id)
+}
+
 func (s *UserIMAP) stopAccountLocked(id string, resync bool) {
 	if !resync {
 		for key, w := range s.watches {
@@ -250,7 +314,7 @@ func (s *UserIMAP) work(index int) {
 			s.startJobLocked(job)
 			s.mu.Unlock()
 			s.wakeBackground()
-			if err := s.Sync(s.ctx, job.owner, job.account); err != nil && s.ctx.Err() == nil {
+			if err := s.sync(s.ctx, job.owner, job.account, false, true); err != nil && s.ctx.Err() == nil {
 				log.Printf("user IMAP sync %s: %v", job.account, err)
 			}
 			next := s.finishJob(job)
@@ -271,6 +335,10 @@ func (s *UserIMAP) operation(ctx context.Context, owner, id string, messageID in
 }
 
 func (s *UserIMAP) operationWithSlots(ctx context.Context, owner, id string, messageID int64, service AccountService, timeout time.Duration, slots chan struct{}, fn func(context.Context) error) error {
+	return s.operationWithOptions(ctx, owner, id, messageID, service, timeout, slots, false, fn)
+}
+
+func (s *UserIMAP) operationWithOptions(ctx context.Context, owner, id string, messageID int64, service AccountService, timeout time.Duration, slots chan struct{}, background bool, fn func(context.Context) error) error {
 	if err := s.Routing().ValidateUser(ctx, owner); err != nil {
 		return err
 	}
@@ -299,7 +367,7 @@ func (s *UserIMAP) operationWithSlots(ctx context.Context, owner, id string, mes
 		s.gates[key] = g
 	}
 	g.refs++
-	run := &userIMAPOperation{cancel: cancel}
+	run := &userIMAPOperation{cancel: cancel, background: background}
 	g.runs[run] = struct{}{}
 	s.trackUserRunLocked(run, owner)
 	s.mu.Unlock()
@@ -414,7 +482,7 @@ func (s *UserIMAP) snapshotAccount(ctx context.Context, owner, id string, allowJ
 // by the worker count and the per-server limit rather than the interactive
 // slots, so they never hold up work people are waiting for.
 func (s *UserIMAP) Sync(ctx context.Context, owner, id string) error {
-	return s.sync(ctx, owner, id, false, true)
+	return s.sync(ctx, owner, id, false, false)
 }
 
 func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, background bool) error {
@@ -426,7 +494,7 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 	if background {
 		slots = nil
 	}
-	return s.operationWithSlots(ctx, owner, id, 0, 0, timeout, slots, func(ctx context.Context) error {
+	return s.operationWithOptions(ctx, owner, id, 0, 0, timeout, slots, background, func(ctx context.Context) error {
 		revision, err := s.Routing().PollRevision(ctx, owner, id)
 		if err != nil {
 			return err
@@ -582,14 +650,19 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 				return mutationErr
 			}
 		}
-		var enabled, push int
+		var enabled, bgEnabled, push int
 		if err := scope.call(ctx, func(db *storage.DB) error {
-			return db.Read().QueryRowContext(ctx, `SELECT COALESCE(email_sync_enabled,1),provider_push_enabled FROM accounts WHERE id=?`, id).Scan(&enabled, &push)
+			return db.Read().QueryRowContext(ctx, `SELECT COALESCE(email_sync_enabled,1),background_sync_enabled,provider_push_enabled FROM accounts WHERE id=?`, id).Scan(&enabled, &bgEnabled, &push)
 		}); err != nil {
 			return err
 		}
 		if enabled != 1 {
 			s.mu.Lock()
+			for key, w := range s.watches {
+				if key.account == id {
+					w.suppressResync = true
+				}
+			}
 			s.stopWatchesLocked(id)
 			s.mu.Unlock()
 			s.dropOutlookSubscription(ctx, scope)
@@ -597,6 +670,21 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 				return errUserIMAPDisabled
 			}
 			return mutationErr
+		}
+		if bgEnabled != 1 {
+			s.mu.Lock()
+			for key, w := range s.watches {
+				if key.account == id {
+					w.suppressResync = true
+				}
+			}
+			s.stopWatchesLocked(id)
+			s.mu.Unlock()
+			s.dropOutlookSubscription(ctx, scope)
+			interval = pausedBackgroundDeferInterval
+			if background {
+				return mutationErr
+			}
 		}
 		// Fresh orchestration state for one bounded session, sharing only services.
 		o := NewSyncOrchestrator(nil, nil, s.blobs, scope.tokens)
@@ -608,11 +696,11 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 			err = o.syncAccount(ctx, id, true)
 		}
 		receiveErr = err
-		if err == nil {
+		if err == nil && bgEnabled == 1 {
 			s.keepOutlookSubscription(ctx, o, scope, push == 1)
 			err = s.reconcileWatches(ctx, scope, s.outlookSubs != nil && push == 1)
 		}
-		if (scope.config.Provider == providers.ProviderIMAP || scope.config.Provider == providers.ProviderJMAP) && scope.config.AuthMethod == "plain" {
+		if bgEnabled == 1 && (scope.config.Provider == providers.ProviderIMAP || scope.config.Provider == providers.ProviderJMAP) && scope.config.AuthMethod == "plain" {
 			interval = s.pollIntervalFor(owner, id, interval)
 		}
 		err = errors.Join(err, mutationErr)

@@ -8823,5 +8823,13 @@
   "server.pattern.shared_own_folder_deleted": "“{name}” is one of the shared mailbox's own folders, so it can't be deleted.",
   "server.pattern.shared_own_folder_moved": "“{name}” is one of the shared mailbox's own folders, so it can't be moved.",
   "server.pattern.shared_own_folder_renamed": "“{name}” is one of the shared mailbox's own folders, so it can't be renamed.",
-  "server.pattern.shared_folder_no_way_back": "Gofer can't tell where “{name}” goes back to in its shared mailbox."
+  "server.pattern.shared_folder_no_way_back": "Gofer can't tell where “{name}” goes back to in its shared mailbox.",
+  "settings.account.background_sync.label": "Background sync",
+  "settings.account.background_sync.short": "Auto-sync",
+  "settings.account.background_sync.aria": "Background sync for {account}",
+  "settings.account.background_sync.description": "Automatically check for new mail, contacts, and calendar updates in the background. When off, Sync all skips this account, while syncing this account directly stays available.",
+  "settings.account.background_sync.wizard_hint": "Check mail, contacts, and calendars automatically in the background",
+  "settings.account.background_sync.paused_badge": "Auto-sync paused",
+  "mail.sync.all_paused": "Background sync is paused for all mail accounts. Sync an individual account instead.",
+  "contacts.sync.all_paused": "Background sync is paused for all contact accounts. Sync an individual account instead."
 }

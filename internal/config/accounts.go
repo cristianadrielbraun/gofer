@@ -186,20 +186,21 @@ func (s *AccountStore) applyJMAPTransportPolicy(ctx context.Context, cfg *models
 func (s *AccountStore) GetEditData(ctx context.Context, accountID string) (*models.EditAccountData, error) {
 	var data models.EditAccountData
 	data.AccountID = accountID
-	var emailSyncEnabled int
+	var bgSyncEnabled, emailSyncEnabled int
 	err := s.db.Read().QueryRowContext(ctx,
 		`SELECT provider, provider_account_id, email_address, display_name, sender_name,
 		        imap_host, imap_port, imap_tls_mode,
-		        smtp_host, smtp_port, smtp_tls_mode, COALESCE(email_sync_enabled, 1),
+		        smtp_host, smtp_port, smtp_tls_mode, background_sync_enabled, COALESCE(email_sync_enabled, 1),
 		        username, auth_method, COALESCE(smtp_username, ''), jmap_session_url, proxy_id
 		 FROM accounts WHERE id = ? AND COALESCE(is_deleting, 0) = 0`, accountID,
 	).Scan(&data.Provider, &data.ProviderAccountID, &data.EmailAddress, &data.DisplayName, &data.SenderName,
 		&data.IMAPHost, &data.IMAPPort, &data.IMAPTLSMode,
-		&data.SMTPHost, &data.SMTPPort, &data.SMTPTLSMode, &emailSyncEnabled,
+		&data.SMTPHost, &data.SMTPPort, &data.SMTPTLSMode, &bgSyncEnabled, &emailSyncEnabled,
 		&data.Username, &data.AuthMethod, &data.SmtpUsername, &data.JMAPSessionURL, &data.ProxyID)
 	if err != nil {
 		return nil, fmt.Errorf("query account edit data: %w", err)
 	}
+	data.BackgroundSyncEnabled = bgSyncEnabled == 1
 	data.EmailSyncEnabled = emailSyncEnabled == 1
 	data.SameSmtpAuth = data.SmtpUsername == "" || data.SmtpUsername == data.Username
 	userID, err := s.db.GetAccountUserID(ctx, accountID)
@@ -840,15 +841,15 @@ func (s *AccountStore) createAccountWithID(ctx context.Context, userID, id strin
 		  imap_host, imap_port, imap_tls_mode,
 		  smtp_host, smtp_port, smtp_tls_mode,
 		  username, encrypted_password, auth_method,
-		  smtp_username, encrypted_smtp_password, jmap_session_url, email_sync_enabled, proxy_id, sender_name, sort_order)
-		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		  smtp_username, encrypted_smtp_password, jmap_session_url, email_sync_enabled, background_sync_enabled, proxy_id, sender_name, sort_order)
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		        (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM accounts WHERE user_id = ?)`
 	args := []any{
 		id, userID, req.Provider, req.ProviderAccountID, req.EmailAddress, req.DisplayName, color, initials,
 		req.IMAPHost, req.IMAPPort, req.IMAPTLSMode,
 		req.SMTPHost, req.SMTPPort, req.SMTPTLSMode,
 		req.Username, encrypted, req.AuthMethod,
-		req.SmtpUsername, encryptedSmtpPw, req.JMAPSessionURL, boolInt(!req.EmailSyncDisabled), req.ProxyID,
+		req.SmtpUsername, encryptedSmtpPw, req.JMAPSessionURL, boolInt(!req.EmailSyncDisabled), boolInt(!req.BackgroundSyncDisabled), req.ProxyID,
 		storage.NormalizeAccountSenderName(req.SenderName), userID}
 	var conditions []string
 	if purgeDeleting {
@@ -1226,6 +1227,10 @@ func (s *AccountStore) SetLocalFoldersHidden(ctx context.Context, userID, accoun
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+func (s *AccountStore) SetBackgroundSyncEnabled(ctx context.Context, userID, accountID string, enabled bool) error {
+	return s.db.SetAccountBackgroundSyncEnabled(ctx, userID, accountID, enabled)
 }
 
 func (s *AccountStore) SetEmailSyncEnabled(ctx context.Context, userID, accountID string, enabled bool) error {
@@ -1732,7 +1737,7 @@ func (s *AccountStore) GetAccountByIDForUser(ctx context.Context, userID, accoun
 
 func (s *AccountStore) getAccountByID(ctx context.Context, accountID, userID string) (*models.Account, error) {
 	var a models.Account
-	var emailSyncEnabled, contactSyncEnabled, calendarSyncEnabled int
+	var bgSyncEnabled, emailSyncEnabled, contactSyncEnabled, calendarSyncEnabled int
 	where := "a.id = ?"
 	args := []any{accountID}
 	if userID != "" {
@@ -1740,7 +1745,7 @@ func (s *AccountStore) getAccountByID(ctx context.Context, accountID, userID str
 		args = append(args, userID)
 	}
 	err := s.db.Read().QueryRowContext(ctx,
-		`SELECT a.id, a.provider, a.email_address, a.display_name, a.sender_name, a.default_identity_id, a.color, a.initials, COALESCE(a.email_sync_enabled, 1),
+		`SELECT a.id, a.provider, a.email_address, a.display_name, a.sender_name, a.default_identity_id, a.color, a.initials, a.background_sync_enabled, COALESCE(a.email_sync_enabled, 1),
 		        COALESCE(a.email_sync_error, ''), COALESCE(a.email_sync_error_at, ''),
 		        CASE WHEN a.provider IN ('gmail', 'outlook') THEN COALESCE(acc.enabled, 1) ELSE COALESCE(acc.enabled, 0) END AS contact_sync_enabled,
 		        CASE WHEN a.provider IN ('gmail', 'outlook') THEN a.provider ELSE COALESCE(acc.provider, '') END AS contact_sync_provider,
@@ -1753,13 +1758,14 @@ func (s *AccountStore) getAccountByID(ctx context.Context, accountID, userID str
 		 FROM accounts a
 		 LEFT JOIN account_contact_sync_configs acc ON acc.account_id = a.id AND acc.user_id = a.user_id
 		 WHERE `+where+` AND COALESCE(a.is_deleting, 0) = 0`, args...,
-	).Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &a.SenderName, &a.DefaultIdentityID, &a.Color, &a.Initials, &emailSyncEnabled, &a.EmailSyncError, &a.EmailSyncErrorAt, &contactSyncEnabled, &a.ContactSyncProvider, &calendarSyncEnabled, &a.DAVService, &a.DAVLogin, &a.DAVServer)
+	).Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &a.SenderName, &a.DefaultIdentityID, &a.Color, &a.Initials, &bgSyncEnabled, &emailSyncEnabled, &a.EmailSyncError, &a.EmailSyncErrorAt, &contactSyncEnabled, &a.ContactSyncProvider, &calendarSyncEnabled, &a.DAVService, &a.DAVLogin, &a.DAVServer)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	a.BackgroundSyncEnabled = bgSyncEnabled == 1
 	a.EmailSyncEnabled = emailSyncEnabled == 1
 	a.ContactSyncEnabled = contactSyncEnabled == 1
 	a.CalendarSyncEnabled = calendarSyncEnabled == 1

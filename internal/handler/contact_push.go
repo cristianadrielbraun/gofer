@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // contactPushRetry is how often a pull asked for by a push checks whether
@@ -28,10 +30,30 @@ func (h *Handler) JMAPContactsChanged(ctx context.Context, accountID string) {
 // announced a change, through the owned contact worker in managed mode.
 func (h *Handler) contactsChangedOnProvider(ctx context.Context, accountID string) error {
 	if h.userStorage != nil {
-		return h.wakeUserContactAccountID(ctx, accountID)
+		var owner string
+		var enabled bool
+		err := h.userStorage.WithAccount(ctx, accountID, func(db *storage.DB, user string) error {
+			owner = user
+			var err error
+			enabled, err = db.BackgroundSyncEnabled(ctx, accountID)
+			return err
+		})
+		if err != nil || !enabled {
+			return err
+		}
+		return h.WakeUserContactAccount(ctx, owner, accountID)
+	}
+	if !h.db.IsBackgroundSyncEnabled(ctx, accountID) {
+		return nil
 	}
 	h.syncContactsAfterPush(accountID)
 	return nil
+}
+
+func (h *Handler) cancelQueuedContactPush(accountID string) {
+	h.contactSyncMu.Lock()
+	delete(h.contactPushSyncs, accountID)
+	h.contactSyncMu.Unlock()
 }
 
 // syncContactsAfterPush pulls the shared store account's contacts after its
@@ -70,7 +92,10 @@ func (h *Handler) pullContactsAfterPush(accountID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), contactPushTimeout)
 	defer cancel()
 	for {
-		_, err := h.SyncContactAccount(ctx, accountID)
+		if !h.db.IsBackgroundSyncEnabled(ctx, accountID) {
+			return
+		}
+		_, err := h.syncBackgroundContactAccount(ctx, accountID)
 		if !errors.Is(err, errContactSyncAlreadyRunning) {
 			if err != nil {
 				log.Printf("contacts push account=%s: refresh: %v", accountID, err)

@@ -71,6 +71,9 @@ var ErrOutlookPushUnavailable = errors.New("Outlook change notifications are off
 // errOutlookPushOff refuses a check of an account set to scheduled checks.
 var errOutlookPushOff = errors.New("this account uses scheduled checks")
 
+// errOutlookPushPaused refuses a check while automatic background sync is paused.
+var errOutlookPushPaused = errors.New("background sync is paused for this account")
+
 // errOutlookSubscriptionBusy reports a subscription call already running for
 // the account.
 var errOutlookSubscriptionBusy = errors.New("Gofer is already subscribing this account; try again in a moment")

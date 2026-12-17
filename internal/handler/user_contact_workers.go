@@ -329,21 +329,45 @@ func (w *userContactWorkers) process(parent context.Context, job userContactJob)
 		}
 		return
 	}
-	_, pullErr := w.h.SyncUserContactAccount(ctx, job.owner, job.account)
+	var bgEnabled bool
+	var bgReadErr error
+	err = w.h.userAccounts.WithAccountForUser(ctx, job.owner, job.account, func(_ *config.AccountStore, db *storage.DB) error {
+		bgEnabled, bgReadErr = db.BackgroundSyncEnabled(ctx, job.account)
+		return bgReadErr
+	})
+	if err != nil {
+		w.report(ctx, "read background sync setting", err)
+		return
+	}
+	if !bgEnabled {
+		updated, completeErr := w.h.userStorage.CompleteServiceAccount(ctx, job.owner, job.account, storage.ScheduledContacts, revision, time.Now().Add(pausedBackgroundServiceInterval))
+		w.report(ctx, "defer paused contact pull", completeErr)
+		if completeErr == nil && !updated {
+			w.signal(true)
+		}
+		return
+	}
+	_, pullErr := w.h.syncUserContactAccount(ctx, job.owner, job.account, true)
 	w.report(ctx, "pull provider contacts", pullErr)
 	if ctx.Err() != nil {
 		return
 	}
 	interval := 5 * time.Minute
+	bgEnabled = true
 	err = w.h.userAccounts.WithUser(ctx, job.owner, func(_ *config.AccountStore, db *storage.DB) error {
 		if minutes := w.h.syncMinutes(ctx, job.owner, db.GetSyncInterval(ctx, job.owner)); minutes > 0 {
 			interval = time.Duration(minutes) * time.Minute
 		}
-		return nil
+		var err error
+		bgEnabled, err = db.BackgroundSyncEnabled(ctx, job.account)
+		return err
 	})
 	if err != nil {
 		w.report(ctx, "read contact cadence", err)
 		return
+	}
+	if !bgEnabled {
+		interval = pausedBackgroundServiceInterval
 	}
 	next := time.Now().Add(interval)
 	if pullErr != nil {
