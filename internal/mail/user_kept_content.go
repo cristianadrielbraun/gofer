@@ -356,3 +356,74 @@ func (s *UserIMAP) publishKeptContent(ctx context.Context, owner, accountID stri
 	}})
 	return nil
 }
+
+// KeptContentRunning reports whether keeping an account's mail is running or
+// waiting to run.
+func (s *UserIMAP) KeptContentRunning(owner, accountID string) bool {
+	key := keptContentKey{owner: owner, account: accountID}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.kept != nil && (s.kept.running[key] || s.kept.queued[key])
+}
+
+// KeptContentStatus is what the Keep mail dialog shows of an account.
+type KeptContentStatus struct {
+	Level models.KeepContent
+	// Progress is how much of what Level keeps is on disk; it is empty
+	// when Level keeps only what is opened.
+	Progress storage.KeptContentProgress
+	// Estimates is how much each level that keeps mail ahead would keep.
+	Estimates []storage.KeptContentEstimate
+	Running   bool
+	// MaxBytes is the largest message kept on its own.
+	MaxBytes int64
+}
+
+// KeptContentStatus reads how much of an account is kept and how much each
+// level would keep. An unknown account is sql.ErrNoRows.
+func (s *UserIMAP) KeptContentStatus(ctx context.Context, owner, accountID string) (KeptContentStatus, error) {
+	status := KeptContentStatus{MaxBytes: s.keptContentMaxBytes(), Running: s.KeptContentRunning(owner, accountID)}
+	now := time.Now()
+	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+		var err error
+		if status.Level, err = db.AccountKeepContent(ctx, owner, accountID); err != nil {
+			return err
+		}
+		if status.Estimates, err = db.KeptContentEstimates(ctx, accountID, now, status.MaxBytes); err != nil {
+			return err
+		}
+		if status.Level.KeepsAhead() {
+			status.Progress, err = db.KeptContentProgress(ctx, accountID, status.Level.Since(now), status.MaxBytes)
+		}
+		return err
+	})
+	return status, err
+}
+
+// SetKeepContent sets how much of an account's mail is kept, and starts
+// downloading or removing what the new level asks for. A level Gofer doesn't
+// offer is storage.ErrKeepContentInvalid; an unknown account, or Local
+// folders, is sql.ErrNoRows.
+func (s *UserIMAP) SetKeepContent(ctx context.Context, owner, accountID string, level models.KeepContent) error {
+	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+		return db.SetAccountKeepContentGuarded(ctx, owner, accountID, level, nil)
+	})
+	if err != nil {
+		return err
+	}
+	s.RequestKeptContent(owner, accountID)
+	return nil
+}
+
+// RetryKeptContent tries the messages of an account that couldn't be
+// downloaded again now, instead of when they were due.
+func (s *UserIMAP) RetryKeptContent(ctx context.Context, owner, accountID string) error {
+	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+		return db.ForgetKeptContentFailures(ctx, accountID)
+	})
+	if err != nil {
+		return err
+	}
+	s.RequestKeptContent(owner, accountID)
+	return nil
+}

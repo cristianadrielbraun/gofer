@@ -425,3 +425,37 @@ func TestKeptAheadMigrationStartsEmpty(t *testing.T) {
 		t.Fatalf("table created without messages: %d (%v)", tables, err)
 	}
 }
+
+func TestKeptContentEstimates(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	db, _ := keptContentFixture(t, now)
+	result, err := db.Write().Exec(`INSERT INTO messages(account_id, subject, date_received, size_bytes) VALUES ('acct', 'ancient', ?, 7000)`, keptContentTime(now.Add(-400*24*time.Hour)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := result.LastInsertId()
+	if _, err := db.Write().Exec(`INSERT INTO message_folder_state(message_id, folder_id, remote_uid) VALUES (?, 'box-inbox', ?)`, id, id); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.KeptContentEstimates(t.Context(), "acct", now, 25<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Trash, the deleted copy and the message over the limit never count.
+	want := []KeptContentEstimate{
+		{models.KeepContentDays(30), 3, 8000},
+		{models.KeepContentDays(90), 4, 11000},
+		{models.KeepContentDays(365), 4, 11000},
+		{models.KeepContentAll, 5, 18000},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("estimates = %+v, want %+v", got, want)
+	}
+	// Each level counts what it would download, as MessagesToKeep does.
+	for _, estimate := range got {
+		progress, err := db.KeptContentProgress(t.Context(), "acct", estimate.Level.Since(now), 25<<20)
+		if err != nil || progress.Wanted != estimate.Messages || progress.WantedBytes != estimate.Bytes {
+			t.Fatalf("%s: progress %+v (%v), estimate %+v", estimate.Level, progress, err, estimate)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -441,4 +442,57 @@ func (db *DB) RemoveKeptAheadContent(ctx context.Context, accountID string, mess
 		return 0, err
 	}
 	return len(removed), nil
+}
+
+// KeptContentEstimate is how much mail an account level would keep: the
+// messages up to the size limit and their sizes as the server reported them.
+type KeptContentEstimate struct {
+	Level    models.KeepContent
+	Messages int
+	Bytes    int64
+}
+
+// KeptContentEstimates gives, for each level that keeps mail ahead of time,
+// from the shortest window to everything, how much mail of an account it
+// would keep at now, up to maxBytes a message (any size when it is 0).
+func (db *DB) KeptContentEstimates(ctx context.Context, accountID string, now time.Time, maxBytes int64) ([]KeptContentEstimate, error) {
+	levels := make([]models.KeepContent, 0, len(models.KeepContentDayChoices)+1)
+	for _, days := range models.KeepContentDayChoices {
+		levels = append(levels, models.KeepContentDays(days))
+	}
+	levels = append(levels, models.KeepContentAll)
+	var columns []string
+	var args []any
+	for _, level := range levels {
+		from := ""
+		if since := level.Since(now); !since.IsZero() {
+			from = keptContentTime(since)
+		}
+		columns = append(columns,
+			`COALESCE(SUM(CASE WHEN ? = '' OR received >= ? THEN 1 ELSE 0 END), 0)`,
+			`COALESCE(SUM(CASE WHEN ? = '' OR received >= ? THEN size ELSE 0 END), 0)`)
+		args = append(args, from, from, from, from)
+	}
+	// Every level's window ends now, so the widest one selects the rows.
+	args = append(args, maxBytes, maxBytes, accountID, "", "")
+	row := db.Read().QueryRowContext(ctx, `SELECT `+strings.Join(columns, ", ")+`
+		FROM (SELECT COALESCE(m.date_received, m.date_sent, m.created_at) AS received, m.size_bytes AS size
+			FROM messages m WHERE (? = 0 OR m.size_bytes <= ?) AND `+keptContentWantedSQL+`)`, args...)
+	estimates := make([]KeptContentEstimate, len(levels))
+	targets := make([]any, 0, 2*len(levels))
+	for i, level := range levels {
+		estimates[i].Level = level
+		targets = append(targets, &estimates[i].Messages, &estimates[i].Bytes)
+	}
+	if err := row.Scan(targets...); err != nil {
+		return nil, fmt.Errorf("estimate kept mail: %w", err)
+	}
+	return estimates, nil
+}
+
+// ForgetKeptContentFailures forgets why an account's messages couldn't be
+// downloaded, so the next run tries them all again now.
+func (db *DB) ForgetKeptContentFailures(ctx context.Context, accountID string) error {
+	_, err := db.Write().ExecContext(ctx, `DELETE FROM kept_content_failures WHERE account_id = ?`, accountID)
+	return err
 }

@@ -42,3 +42,37 @@ func TestClassesUseTheImportantSuffix(t *testing.T) {
 		}
 	}
 }
+
+// TestClassesUseArbitraryVariables keeps classes that screens pass to the
+// components in the [var(--name)] form (max-h-[var(--available-height)]),
+// never the shorter (--name) one. TwMerge doesn't know the shorter form, so
+// it keeps the component's own class beside it, and that one may win: the
+// account menu stayed 300px tall with room for more.
+func TestClassesUseArbitraryVariables(t *testing.T) {
+	literal := regexp.MustCompile("\"[^\"\\n]*\"|`[^`]*`")
+	shorthand := regexp.MustCompile(`^(?:[^\s]*:)?[a-z-]+-\(--[^)]*\)!?$`)
+	files, err := filepath.Glob("*.templ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	more, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range append(files, more...) {
+		if strings.HasSuffix(file, "_templ.go") || strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range literal.FindAllString(string(source), -1) {
+			for _, class := range strings.Fields(strings.Trim(text, "\"`")) {
+				if shorthand.MatchString(class) {
+					t.Errorf("%s: %q uses the (--name) form; write [var(--name)]", file, class)
+				}
+			}
+		}
+	}
+}

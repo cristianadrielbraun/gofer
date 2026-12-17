@@ -1633,6 +1633,12 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   opacity: 0.6;
 }
 
+/* Keep mail on this server: saving to disk. */
+[data-theme="express"] svg[data-lucide="hard-drive-download"] {
+  --xp-icon: image-set(url("/assets/icons/express/document-save-16.png") 1x, url("/assets/icons/express/document-save-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
 [data-theme="express"] svg[data-lucide="cloud-upload"] {
   --xp-icon: image-set(url("/assets/icons/express/go-up-16.png") 1x, url("/assets/icons/express/go-up-32.png") 2x);
   --xp-icon-paths: hidden;
