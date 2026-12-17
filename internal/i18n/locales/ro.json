@@ -8861,5 +8861,16 @@
   "settings.folders.not_kept": "Nu se păstrează local",
   "settings.keep_content.choose_folders": "Alege dosarele…",
   "settings.folders.keep_menu_label": "Păstrat pe acest server: {window}",
-  "settings.folders.keep_include": "Include acest dosar"
+  "settings.folders.keep_include": "Include acest dosar",
+  "js.kept_content.done": "E-mailuri păstrate local",
+  "js.kept_content.done_all.one": "E-mailul din {account} este păstrat local.",
+  "js.kept_content.done_all.other": "Toate cele {count} e-mailuri din {account} sunt păstrate local.",
+  "js.kept_content.done_none": "Nu există e-mailuri din {account} de păstrat.",
+  "js.kept_content.done_some": "{kept} din {wanted} e-mailuri din {account} sunt păstrate local. Unele sunt prea mari sau nu au putut fi descărcate.",
+  "js.kept_content.removed": "E-mailurile nu mai sunt păstrate local",
+  "js.kept_content.removed_detail": "Din {account} se păstrează doar e-mailurile pe care le deschizi.",
+  "js.kept_content.stopped": "Nu s-au putut descărca toate e-mailurile",
+  "js.kept_content.stopped_detail": "Serverul {account} nu mai răspunde. Descărcarea continuă după următoarea sincronizare.",
+  "js.kept_content.failed": "E-mailurile nu au putut fi păstrate local",
+  "js.kept_content.failed_detail": "Ceva nu a mers cu {account}. Se încearcă din nou după următoarea sincronizare."
 }

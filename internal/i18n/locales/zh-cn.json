@@ -8862,5 +8862,16 @@
   "settings.folders.not_kept": "不在本地保留",
   "settings.keep_content.choose_folders": "选择文件夹…",
   "settings.folders.keep_menu_label": "在此服务器上保留：{window}",
-  "settings.folders.keep_include": "包含此文件夹"
+  "settings.folders.keep_include": "包含此文件夹",
+  "js.kept_content.done": "邮件已在本地保留",
+  "js.kept_content.done_all.one": "{account} 的邮件已在本地保留。",
+  "js.kept_content.done_all.other": "{account} 的全部 {count} 封邮件已在本地保留。",
+  "js.kept_content.done_none": "{account} 没有需要保留的邮件。",
+  "js.kept_content.done_some": "{account} 的 {wanted} 封邮件中已在本地保留 {kept} 封。有些邮件太大或无法下载。",
+  "js.kept_content.removed": "邮件不再在本地保留",
+  "js.kept_content.removed_detail": "{account} 只保留你打开过的邮件。",
+  "js.kept_content.stopped": "无法下载全部邮件",
+  "js.kept_content.stopped_detail": "{account} 的服务器没有响应。下载将在下次同步后继续。",
+  "js.kept_content.failed": "无法在本地保留邮件",
+  "js.kept_content.failed_detail": "{account} 出了问题。将在下次同步后重试。"
 }

@@ -8861,5 +8861,16 @@
   "settings.folders.not_kept": "Nicht lokal behalten",
   "settings.keep_content.choose_folders": "Ordner auswählen…",
   "settings.folders.keep_menu_label": "Auf diesem Server behalten: {window}",
-  "settings.folders.keep_include": "Diesen Ordner einbeziehen"
+  "settings.folders.keep_include": "Diesen Ordner einbeziehen",
+  "js.kept_content.done": "Mails lokal behalten",
+  "js.kept_content.done_all.one": "Die Mail von {account} wird lokal behalten.",
+  "js.kept_content.done_all.other": "Alle {count} Mails von {account} werden lokal behalten.",
+  "js.kept_content.done_none": "Von {account} gibt es keine Mails zu behalten.",
+  "js.kept_content.done_some": "{kept} von {wanted} Mails von {account} werden lokal behalten. Einige sind zu groß oder konnten nicht heruntergeladen werden.",
+  "js.kept_content.removed": "Mails werden nicht mehr lokal behalten",
+  "js.kept_content.removed_detail": "Von {account} werden nur Mails behalten, die du öffnest.",
+  "js.kept_content.stopped": "Nicht alle Mails konnten heruntergeladen werden",
+  "js.kept_content.stopped_detail": "Der Server von {account} antwortet nicht mehr. Das Herunterladen geht nach der nächsten Synchronisierung weiter.",
+  "js.kept_content.failed": "Mails konnten nicht lokal behalten werden",
+  "js.kept_content.failed_detail": "Bei {account} ist etwas schiefgelaufen. Nach der nächsten Synchronisierung wird es erneut versucht."
 }

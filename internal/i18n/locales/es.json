@@ -8862,5 +8862,16 @@
   "settings.folders.not_kept": "No se guarda localmente",
   "settings.keep_content.choose_folders": "Elegir carpetas…",
   "settings.folders.keep_menu_label": "Guardado en este servidor: {window}",
-  "settings.folders.keep_include": "Incluir esta carpeta"
+  "settings.folders.keep_include": "Incluir esta carpeta",
+  "js.kept_content.done": "Correo guardado localmente",
+  "js.kept_content.done_all.one": "El correo de {account} se guarda localmente.",
+  "js.kept_content.done_all.other": "Los {count} correos de {account} se guardan localmente.",
+  "js.kept_content.done_none": "No hay correo de {account} que guardar.",
+  "js.kept_content.done_some": "{kept} de {wanted} correos de {account} se guardan localmente. Algunos son demasiado grandes o no se pudieron descargar.",
+  "js.kept_content.removed": "El correo ya no se guarda localmente",
+  "js.kept_content.removed_detail": "De {account} solo se guardan los correos que abres.",
+  "js.kept_content.stopped": "No se pudo descargar todo el correo",
+  "js.kept_content.stopped_detail": "El servidor de {account} dejó de responder. La descarga sigue tras la próxima sincronización.",
+  "js.kept_content.failed": "No se pudo guardar el correo localmente",
+  "js.kept_content.failed_detail": "Algo salió mal con {account}. Se vuelve a intentar tras la próxima sincronización."
 }

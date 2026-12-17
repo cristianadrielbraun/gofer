@@ -8862,5 +8862,16 @@
   "settings.folders.not_kept": "Não guardada localmente",
   "settings.keep_content.choose_folders": "Escolher pastas…",
   "settings.folders.keep_menu_label": "Guardado neste servidor: {window}",
-  "settings.folders.keep_include": "Incluir esta pasta"
+  "settings.folders.keep_include": "Incluir esta pasta",
+  "js.kept_content.done": "E-mails guardados localmente",
+  "js.kept_content.done_all.one": "O e-mail de {account} está guardado localmente.",
+  "js.kept_content.done_all.other": "Todos os {count} e-mails de {account} estão guardados localmente.",
+  "js.kept_content.done_none": "Não há e-mails de {account} para guardar.",
+  "js.kept_content.done_some": "{kept} de {wanted} e-mails de {account} estão guardados localmente. Alguns são grandes demais ou não puderam ser baixados.",
+  "js.kept_content.removed": "Os e-mails não são mais guardados localmente",
+  "js.kept_content.removed_detail": "De {account}, só são guardados os e-mails que você abre.",
+  "js.kept_content.stopped": "Não foi possível baixar todos os e-mails",
+  "js.kept_content.stopped_detail": "O servidor de {account} parou de responder. O download continua depois da próxima sincronização.",
+  "js.kept_content.failed": "Não foi possível guardar os e-mails localmente",
+  "js.kept_content.failed_detail": "Algo deu errado com {account}. Será tentado de novo depois da próxima sincronização."
 }

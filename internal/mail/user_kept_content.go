@@ -56,17 +56,29 @@ const (
 // and whether it stopped early after failures in a row.
 const EventKeptContent EventType = "kept-content"
 
+// EventKeptContentDone tells the owner's pages, once, that the runs they
+// asked for, from the Keep mail dialog or a folder's switch, have ended. The
+// payload names the account and says how it went: kept and wanted messages
+// when the level keeps mail ahead, and whether the run stopped after
+// failures in a row or failed.
+const EventKeptContentDone EventType = "kept-content-done"
+
 type keptContentKey struct{ owner, account string }
 
 type keptContentState struct {
 	queued  map[keptContentKey]bool
 	running map[keptContentKey]bool
 	again   map[keptContentKey]bool
-	queue   chan keptContentKey
+	// asked marks accounts whose runs the person asked for; the last of
+	// them publishes EventKeptContentDone.
+	asked map[keptContentKey]bool
+	queue chan keptContentKey
 }
 
 // KeptContentResult is what one run downloaded and removed.
 type KeptContentResult struct {
+	// Level is the account's level when the run started.
+	Level                       models.KeepContent
 	Downloaded, Failed, Removed int
 	// Stopped is set when the run ended early after failures in a row.
 	Stopped  bool
@@ -79,6 +91,7 @@ func (s *UserIMAP) startKeptContentLocked() {
 		queued:  make(map[keptContentKey]bool),
 		running: make(map[keptContentKey]bool),
 		again:   make(map[keptContentKey]bool),
+		asked:   make(map[keptContentKey]bool),
 		queue:   make(chan keptContentKey, keptContentQueueSize),
 	}
 	for range keptContentWorkers {
@@ -92,6 +105,17 @@ func (s *UserIMAP) startKeptContentLocked() {
 // background, after any run already going for the account. Without the
 // background service it does nothing.
 func (s *UserIMAP) RequestKeptContent(owner, accountID string) {
+	s.requestKeptContent(owner, accountID, false)
+}
+
+// RequestKeptContentForUser is RequestKeptContent for a run the person asked
+// for. When it ends, with any run asked for while it went, their pages get
+// one EventKeptContentDone.
+func (s *UserIMAP) RequestKeptContentForUser(owner, accountID string) {
+	s.requestKeptContent(owner, accountID, true)
+}
+
+func (s *UserIMAP) requestKeptContent(owner, accountID string, asked bool) {
 	key := keptContentKey{owner: owner, account: accountID}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -101,14 +125,17 @@ func (s *UserIMAP) RequestKeptContent(owner, accountID string) {
 	}
 	if kept.running[key] {
 		kept.again[key] = true
+		kept.asked[key] = kept.asked[key] || asked
 		return
 	}
 	if kept.queued[key] {
+		kept.asked[key] = kept.asked[key] || asked
 		return
 	}
 	select {
 	case kept.queue <- key:
 		kept.queued[key] = true
+		kept.asked[key] = kept.asked[key] || asked
 	default:
 		// Full: the account's next sync asks again.
 	}
@@ -128,15 +155,27 @@ func (s *UserIMAP) keptContentWorker(kept *keptContentState) {
 			delete(kept.queued, key)
 			kept.running[key] = true
 			s.mu.Unlock()
-			if _, err := s.KeepContent(s.ctx, key.owner, key.account); err != nil && s.ctx.Err() == nil {
+			result, err := s.KeepContent(s.ctx, key.owner, key.account)
+			if err != nil && s.ctx.Err() == nil {
 				log.Printf("keep mail %s: %v", key.account, err)
 			}
 			s.mu.Lock()
 			delete(kept.running, key)
 			again := kept.again[key]
 			delete(kept.again, key)
+			asked := false
+			if !again {
+				asked = kept.asked[key]
+				delete(kept.asked, key)
+			}
 			s.mu.Unlock()
-			if !again || s.ctx.Err() != nil {
+			if s.ctx.Err() != nil {
+				break
+			}
+			if asked {
+				s.publishKeptContentDone(key.owner, key.account, result, err)
+			}
+			if !again {
 				break
 			}
 		}
@@ -159,6 +198,7 @@ func (s *UserIMAP) KeepContent(ctx context.Context, owner, accountID string) (Ke
 	if err != nil {
 		return result, fmt.Errorf("read how much mail to keep: %w", err)
 	}
+	result.Level = level
 	if result.Removed, err = s.removeKeptAhead(ctx, owner, accountID, level); err != nil {
 		return result, err
 	}
@@ -244,7 +284,6 @@ func (s *UserIMAP) KeepContent(ctx context.Context, owner, accountID string) (Ke
 	return result, nil
 }
 
-// keptContentMaxBytes is the largest message downloaded to keep it.
 // KeptContentMaxBytes is the largest message kept on its own; bigger ones
 // are kept only when opened.
 func (s *UserIMAP) KeptContentMaxBytes() int64 {
@@ -359,6 +398,28 @@ func (s *UserIMAP) publishKeptContent(ctx context.Context, owner, accountID stri
 	return nil
 }
 
+// publishKeptContentDone tells the owner's pages how the runs they asked for
+// went, naming the account as they see it.
+func (s *UserIMAP) publishKeptContentDone(owner, accountID string, result KeptContentResult, runErr error) {
+	if s.events == nil {
+		return
+	}
+	var name string
+	err := s.Routing().WithAccountForUser(s.ctx, owner, accountID, func(db *storage.DB) error {
+		return db.Read().QueryRowContext(s.ctx, `SELECT CASE WHEN display_name <> '' THEN display_name ELSE email_address END FROM accounts WHERE id = ?`, accountID).Scan(&name)
+	})
+	if err != nil {
+		// The account is gone; nobody is waiting for it.
+		return
+	}
+	p := result.Progress
+	s.events.Publish(Event{Type: EventKeptContentDone, UserID: owner, AccountID: accountID, Payload: map[string]any{
+		"account_name": name, "keeps_ahead": result.Level.KeepsAhead(),
+		"kept": p.Kept, "wanted": p.Wanted, "removed": result.Removed,
+		"stopped": result.Stopped, "failed": runErr != nil,
+	}})
+}
+
 // KeptContentRunning reports whether keeping an account's mail is running or
 // waiting to run.
 func (s *UserIMAP) KeptContentRunning(owner, accountID string) bool {
@@ -418,7 +479,7 @@ func (s *UserIMAP) SetKeepContent(ctx context.Context, owner, accountID string, 
 	if err != nil {
 		return err
 	}
-	s.RequestKeptContent(owner, accountID)
+	s.RequestKeptContentForUser(owner, accountID)
 	return nil
 }
 
@@ -431,6 +492,6 @@ func (s *UserIMAP) RetryKeptContent(ctx context.Context, owner, accountID string
 	if err != nil {
 		return err
 	}
-	s.RequestKeptContent(owner, accountID)
+	s.RequestKeptContentForUser(owner, accountID)
 	return nil
 }

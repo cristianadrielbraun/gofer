@@ -8955,6 +8955,40 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
+  // Keeping an account's mail on the server runs in the background; when the
+  // runs the person asked for end, one toast says how it went, on every open
+  // page.
+  function showKeptContentDoneToast(data) {
+    if (!data) return
+    var account = data.account_name || ""
+    var toast = { id: "kept-content-done-" + (data.account_id || ""), position: "bottom-right", dismissible: true }
+    if (data.failed || data.stopped) {
+      toast.title = goferT(data.failed ? "js.kept_content.failed" : "js.kept_content.stopped")
+      toast.description = goferT(data.failed ? "js.kept_content.failed_detail" : "js.kept_content.stopped_detail", { account: account })
+      toast.variant = "error"
+      toast.icon = "error"
+    } else if (!data.keeps_ahead) {
+      toast.title = goferT("js.kept_content.removed")
+      toast.description = goferT("js.kept_content.removed_detail", { account: account })
+      toast.variant = "success"
+      toast.icon = "success"
+    } else {
+      var kept = data.kept || 0
+      var wanted = data.wanted || 0
+      toast.title = goferT("js.kept_content.done")
+      if (!wanted) {
+        toast.description = goferT("js.kept_content.done_none", { account: account })
+      } else if (kept >= wanted) {
+        toast.description = goferTn("js.kept_content.done_all", wanted, { count: goferNumber(wanted), account: account })
+      } else {
+        toast.description = goferT("js.kept_content.done_some", { kept: goferNumber(kept), wanted: goferNumber(wanted), account: account })
+      }
+      toast.variant = "success"
+      toast.icon = "success"
+    }
+    showGoferToast(toast)
+  }
+
   function setupSSE() {
     if (appEventSource) return
 
@@ -9017,6 +9051,12 @@ document.addEventListener("DOMContentLoaded", function () {
         toast.dismissible = true
       }
       showGoferToast(toast)
+    })
+
+    source.addEventListener("kept-content-done", function (e) {
+      var data
+      try { data = JSON.parse(e.data) } catch (_) { return }
+      showKeptContentDoneToast(data)
     })
 
     source.addEventListener("calendar-reminder", function (e) {

@@ -203,6 +203,65 @@ func TestRequestKeptContentRunsInTheBackground(t *testing.T) {
 	}
 }
 
+// Runs the person asked for end with one done event for their pages, after
+// the last of them; runs after a sync end without one.
+func TestRequestKeptContentForUserSaysWhenDone(t *testing.T) {
+	f := newUserGmailFixture(t)
+	keptContentMail(t, f, map[string]time.Duration{"k-new": time.Hour})
+	f.setKeepContent(t, models.KeepContentAll)
+	account := f.ids["alice"]
+	events := f.worker.Events().Subscribe()
+	defer f.worker.Events().Unsubscribe(events)
+	f.worker.mu.Lock()
+	f.worker.startKeptContentLocked()
+	f.worker.mu.Unlock()
+	// Waits for a run to end, and returns the done events sent until then.
+	runEnds := func() []Event {
+		t.Helper()
+		var done []Event
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case event := <-events:
+				if event.Type == EventKeptContentDone {
+					done = append(done, event)
+				}
+				if event.Type == EventKeptContent && event.Payload["running"] == false {
+					// The done event follows its run's last progress.
+					time.Sleep(100 * time.Millisecond)
+					for len(events) > 0 {
+						if event := <-events; event.Type == EventKeptContentDone {
+							done = append(done, event)
+						}
+					}
+					return done
+				}
+			case <-deadline:
+				t.Fatal("run never ended")
+			}
+		}
+	}
+
+	f.worker.RequestKeptContent("alice", account)
+	if done := runEnds(); len(done) != 0 {
+		t.Fatalf("a run after a sync sent %d done events, want none", len(done))
+	}
+	for range 3 {
+		f.worker.RequestKeptContentForUser("alice", account)
+	}
+	done := runEnds()
+	for len(done) == 0 || f.worker.KeptContentRunning("alice", account) {
+		done = append(done, runEnds()...)
+	}
+	if len(done) != 1 {
+		t.Fatalf("%d done events, want one", len(done))
+	}
+	p := done[0].Payload
+	if done[0].UserID != "alice" || done[0].AccountID != account || p["account_name"] == "" || p["keeps_ahead"] != true || p["kept"] != p["wanted"] || p["failed"] != false {
+		t.Fatalf("done event %+v", done[0])
+	}
+}
+
 // A message whose body was stored without its original, as older versions
 // sometimes did, is downloaded again so its attachments can be given.
 func TestKeepContentCompletesBodiesWithoutTheirOriginal(t *testing.T) {

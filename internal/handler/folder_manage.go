@@ -293,7 +293,7 @@ func (h *Handler) handleSetFolderKeepContent(w http.ResponseWriter, r *http.Requ
 		writeFolderError(w, r, "change which folders are kept", err)
 		return
 	}
-	h.userIMAP.RequestKeptContent(owner, accountID)
+	h.userIMAP.RequestKeptContentForUser(owner, accountID)
 	r.URL.RawQuery = "panel=1"
 	h.handleManageFolders(w, r)
 }

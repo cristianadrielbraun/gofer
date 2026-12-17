@@ -8861,5 +8861,16 @@
   "settings.folders.not_kept": "Non conservata localmente",
   "settings.keep_content.choose_folders": "Scegli le cartelle…",
   "settings.folders.keep_menu_label": "Conservato su questo server: {window}",
-  "settings.folders.keep_include": "Includi questa cartella"
+  "settings.folders.keep_include": "Includi questa cartella",
+  "js.kept_content.done": "Posta conservata localmente",
+  "js.kept_content.done_all.one": "L'email di {account} è conservata localmente.",
+  "js.kept_content.done_all.other": "Tutte le {count} email di {account} sono conservate localmente.",
+  "js.kept_content.done_none": "Non c'è posta di {account} da conservare.",
+  "js.kept_content.done_some": "{kept} di {wanted} email di {account} sono conservate localmente. Alcune sono troppo grandi o non è stato possibile scaricarle.",
+  "js.kept_content.removed": "La posta non è più conservata localmente",
+  "js.kept_content.removed_detail": "Di {account} vengono conservate solo le email che apri.",
+  "js.kept_content.stopped": "Impossibile scaricare tutta la posta",
+  "js.kept_content.stopped_detail": "Il server di {account} ha smesso di rispondere. Il download riprende dopo la prossima sincronizzazione.",
+  "js.kept_content.failed": "Impossibile conservare la posta localmente",
+  "js.kept_content.failed_detail": "Qualcosa è andato storto con {account}. Si riprova dopo la prossima sincronizzazione."
 }

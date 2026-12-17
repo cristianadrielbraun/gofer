@@ -8862,5 +8862,16 @@
   "settings.folders.not_kept": "Not kept locally",
   "settings.keep_content.choose_folders": "Choose folders…",
   "settings.folders.keep_menu_label": "Kept on this server: {window}",
-  "settings.folders.keep_include": "Include this folder"
+  "settings.folders.keep_include": "Include this folder",
+  "js.kept_content.done": "Mail kept locally",
+  "js.kept_content.done_all.one": "The email from {account} is kept locally.",
+  "js.kept_content.done_all.other": "All {count} emails from {account} are kept locally.",
+  "js.kept_content.done_none": "There's no mail from {account} to keep.",
+  "js.kept_content.done_some": "{kept} of {wanted} emails from {account} are kept locally. Some are too big or couldn't be downloaded.",
+  "js.kept_content.removed": "Mail no longer kept locally",
+  "js.kept_content.removed_detail": "From {account}, only emails you open are kept.",
+  "js.kept_content.stopped": "Couldn't download all mail",
+  "js.kept_content.stopped_detail": "The server of {account} stopped answering. Downloading goes on after its next sync.",
+  "js.kept_content.failed": "Couldn't keep mail locally",
+  "js.kept_content.failed_detail": "Something went wrong with {account}. It's tried again after its next sync."
 }
