@@ -3769,6 +3769,7 @@
   "js.compose.forward.subject": "主题:",
   "js.compose.forward.title": "转发的邮件",
   "js.compose.forward.to": "收件人:",
+  "js.compose.from.choose": "选择发件人",
   "js.compose.from.custom": "自定义发件人",
   "js.compose.from.domains_only": "此服务器只能从 {domains} 下的地址发送。",
   "js.compose.from.invalid": "请输入有效的发件地址。",

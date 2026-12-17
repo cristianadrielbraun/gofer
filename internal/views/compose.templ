@@ -747,9 +747,8 @@ templ ComposeField(label string, name string, placeholder string) {
 	</div>
 }
 
-// composeFromMenuItems lists every account in a From menu as a group headed
-// by its name and color: the account's own address first, marked "main",
-// then its identities.
+// composeFromMenuItems groups each account's main address with its usable
+// identities, including the mailbox links used for new shared messages.
 templ composeFromMenuItems(accounts []models.Account, scope string) {
 	for i, acc := range accounts {
 		if i > 0 {
@@ -790,6 +789,7 @@ templ composeFromMenuItems(accounts []models.Account, scope string) {
 							"data-account-id":               acc.ID,
 							"data-identity-id":              identity.ID,
 							"data-identity-email":           identity.Email,
+							"data-identity-mailbox":         identity.SharedMailbox,
 							"data-identity-name":            identity.Name,
 							"data-on-click":                 onAction("selectComposeAccount", actionElement, scope == "pane"),
 						},
