@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"log"
 	"net/http"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
@@ -94,7 +94,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		form["account_id"], form["provider_account_id"] = id, data.ProviderAccountID
 	}
 	shared := provider == providers.ProviderOutlook && form["account_id"] != "" &&
-		(r.PostFormValue("shared_mail") == "true" || h.userCredentials.MicrosoftSharedEnabled(r.Context(), owner, form["account_id"]))
+		outlookSharedReconnect(r, h.userCredentials.MicrosoftSharedEnabled(r.Context(), owner, form["account_id"]))
 	if shared {
 		form["shared_mail"] = "true"
 	}
@@ -241,6 +241,16 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 					return err
 				}
 				failure = "oauth_metadata_failed"
+				if provider == providers.ProviderOutlook && !shared && !created {
+					// Stop offering the old senders before waking sync. The prior
+					// grant may still be cached in an open compose form.
+					if err := h.userStorage.WithUser(ctx, owner, func(db *storage.DB) error {
+						_, err := db.MarkOutlookConsentMissing(ctx, id)
+						return err
+					}); err != nil {
+						return err
+					}
+				}
 				if err := h.userAccounts.UpdateOAuthSignIn(ctx, owner, id, req); err != nil {
 					return err
 				}

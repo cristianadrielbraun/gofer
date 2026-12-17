@@ -173,3 +173,56 @@ func TestOutlookSharedSenderRequiresVerifiedMailbox(t *testing.T) {
 		t.Error("missing shared mailbox fell back to the signed-in user")
 	}
 }
+
+func TestOutlookSharedTopFolderNames(t *testing.T) {
+	db := newContactsTestDB(t)
+	if _, err := db.Write().Exec(`INSERT INTO accounts(id,user_id,provider,email_address) VALUES('a','default','outlook','alex@example.com');
+ INSERT INTO folders(id,account_id,name,remote_id,shared_mailbox) VALUES ('one','a','Quotes','q','sales@example.com'),('two','a','Work','w','help@example.com'),('three','a','Other','o','sales@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"", "two", "three"} {
+		if taken, err := db.FolderNameTaken(t.Context(), "a", "", "Quotes", id); err != nil || taken != (id == "three") {
+			t.Errorf("id %q taken=%v %v", id, taken, err)
+		}
+	}
+}
+
+func TestOutlookSharedDraftRechecksDestination(t *testing.T) {
+	ctx := t.Context()
+	db, _ := seedUserLabelTest(t, "outlook")
+	const key = "<switch@example.com>"
+	const box = "sales@example.com"
+	if _, err := db.SyncSharedMailboxes(ctx, "acc", []string{box}, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`INSERT INTO folders(id,account_id,remote_id,provider_remote_id,name,role,shared_mailbox,shared_role) VALUES
+		('drafts','acc','drafts','drafts','Drafts','drafts','',''),
+		('sales','acc','sales/Drafts','sales@example.com:d','Drafts','custom','sales@example.com','drafts')`); err != nil {
+		t.Fatal(err)
+	}
+	draft := DraftMessageInput{AccountID: "acc", FolderID: "drafts", InternetMessageID: key, FromEmail: "alex@example.com"}
+	if _, err := db.SaveDraftMessage(ctx, draft); err != nil {
+		t.Fatal(err)
+	}
+	before, err := db.GetDraftProviderInfoInternal(ctx, "acc", key)
+	if err != nil || before == nil {
+		t.Fatal("missing source draft", err)
+	}
+	draft.MoveFrom, draft.FolderID, draft.FromEmail = before, "sales", box
+	if err := db.CheckOutlookDraftReplacement(ctx, draft); err != nil {
+		t.Fatal(err)
+	}
+	// The user reconnects for personal mail only during the provider request.
+	if _, err := db.MarkOutlookConsentMissing(ctx, "acc"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.PublishDraft(ctx, draft, func(id int64) (DraftPublication, error) {
+		t.Error("staged a shared draft after the grant was withdrawn")
+		return DraftPublication{}, nil
+	}); err == nil {
+		t.Error("published without shared access")
+	}
+	if after, err := db.GetDraftProviderInfoInternal(ctx, "acc", key); err != nil || after == nil || after.MessageID != before.MessageID || after.FolderID != "drafts" {
+		t.Error("lost original draft", err)
+	}
+}

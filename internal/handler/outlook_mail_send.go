@@ -54,18 +54,10 @@ func (h *Handler) saveOutlookGraphDraft(ctx context.Context, accountID string, l
 		}
 	}
 
-	raw, err := message.BuildMIMEMessageForGraph(msg)
+	createdID, err := h.createOutlookDraft(ctx, token, box, msg)
 	if err != nil {
 		return err
 	}
-	var created outlookGraphDraftResponse
-	if err := h.doOutlookRaw(ctx, http.MethodPost, outlookGraphBaseURL+providers.GraphRoot(box)+"/messages", token, "text/plain", []byte(base64.StdEncoding.EncodeToString(raw)), &created); err != nil {
-		return err
-	}
-	if strings.TrimSpace(created.ID) == "" {
-		return fmt.Errorf("graph draft response missing id")
-	}
-	createdID := providers.GraphID(box, strings.TrimSpace(created.ID))
 	if err := h.db.SetMessageProviderMessageID(ctx, localMessageID, createdID); err != nil {
 		return err
 	}
@@ -118,7 +110,7 @@ func (h *Handler) sendOutlookGraphRaw(ctx context.Context, cfg *models.AccountCo
 		return "", fmt.Errorf("microsoft oauth not configured")
 	}
 	token, err := h.outlookMailboxToken(ctx, cfg.AccountID, box)
-	if err == errComposeSharedMailboxOff {
+	if err == errComposeSharedMailboxOff || err == storage.ErrOutlookConsent {
 		return "", err
 	}
 	if err != nil {
@@ -219,4 +211,19 @@ func (h *Handler) doOutlookRaw(ctx context.Context, method, endpoint, accessToke
 		return nil
 	}
 	return json.Unmarshal(raw, out)
+}
+
+func (h *Handler) createOutlookDraft(ctx context.Context, token, box string, msg *message.OutgoingMessage) (string, error) {
+	raw, err := message.BuildMIMEMessageForGraph(msg)
+	if err != nil {
+		return "", err
+	}
+	var created outlookGraphDraftResponse
+	if err := h.doOutlookRaw(ctx, http.MethodPost, outlookGraphBaseURL+providers.GraphRoot(box)+"/messages", token, "text/plain", []byte(base64.StdEncoding.EncodeToString(raw)), &created); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(created.ID) == "" {
+		return "", fmt.Errorf("graph draft response missing id")
+	}
+	return providers.GraphID(box, strings.TrimSpace(created.ID)), nil
 }

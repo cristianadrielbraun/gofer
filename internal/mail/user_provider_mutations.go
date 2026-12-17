@@ -260,7 +260,11 @@ func userProviderMutationRequest(ctx context.Context, scope *userIMAPScope, box 
 				}
 				headers = outlookImmutableIDHeaders()
 			}
-			return providerJSON(ctx, method, endpoint, access, headers, body, out)
+			err := providerJSON(ctx, method, endpoint, access, headers, body, out)
+			if provider == "outlook" && box != "" {
+				return outlookDelegatedError(err)
+			}
+			return err
 		})
 	}
 	return request, nil

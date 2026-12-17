@@ -204,17 +204,19 @@ func (h *Handler) queueOutgoingMessage(ctx context.Context, accountID string, lo
 		if err != nil || draft == nil || !draft.IsDraft || draft.AccountID != accountID {
 			return storage.OutgoingSend{}, errors.New("draft not found")
 		}
-		existing, err := h.db.OutgoingSendForMessageInternal(ctx, localMessageID)
-		if err != nil {
-			return storage.OutgoingSend{}, err
-		}
-		if existing != nil && (existing.Status == storage.OutgoingSendSending || existing.Status == storage.OutgoingSendSent || existing.Status == storage.OutgoingSendAmbiguous) {
-			return storage.OutgoingSend{}, errors.New("use outgoing recovery controls for this message")
-		}
 	}
 	cfg, err := h.accountStore.GetConfig(ctx, accountID)
 	if err != nil {
 		return storage.OutgoingSend{}, fmt.Errorf("account not found")
+	}
+	if (h.userMutationState != nil || cfg.Provider == providers.ProviderOutlook) && localMessageID > 0 {
+		existing, err := h.db.OutgoingSendForMessageInternal(ctx, localMessageID)
+		if err != nil {
+			return storage.OutgoingSend{}, err
+		}
+		if existing != nil && (existing.Status == storage.OutgoingSendSent || existing.Status == storage.OutgoingSendSending || existing.Status == storage.OutgoingSendAmbiguous) {
+			return storage.OutgoingSend{}, errors.New("use outgoing recovery controls for this message")
+		}
 	}
 	transport := outgoingTransportForMessage(cfg, msg)
 	raw, err := buildOutgoingMIME(transport, msg)
@@ -376,7 +378,7 @@ func checkOutlookIdentitySMTP(ctx context.Context, db *storage.DB, send storage.
 		return err
 	}
 	if box != "" {
-		return errComposeSharedMailboxOff
+		return errors.New("conflicting Outlook senders")
 	}
 	return nil
 }
@@ -459,6 +461,9 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 		err = fmt.Errorf("unsupported outgoing transport %q", send.Transport)
 	}
 	if err != nil {
+		if errors.Is(err, storage.ErrOutlookLookup) {
+			err = markOutgoingSendRetryable(storage.ErrOutlookLookup)
+		}
 		if errors.Is(err, errOutgoingSendAmbiguous) {
 			status = storage.OutgoingSendAmbiguous
 		} else if errors.Is(err, errOutgoingSendReconnect) {
@@ -1095,8 +1100,8 @@ func (h *Handler) outgoingMessageFromDraft(ctx context.Context, localMessageID i
 }
 
 func (h *Handler) refreshPendingOutgoingSend(ctx context.Context, saved composeDraftSaveResult) error {
-	if h.userMutationState != nil {
-		return nil // The routed draft publication updates its waiting snapshot atomically.
+	if saved.Published || h.userMutationState != nil {
+		return nil // Draft publication updated its waiting snapshot atomically.
 	}
 	if mcpDraftSave(ctx) {
 		// The save refused a draft with a send waiting, so a send waiting

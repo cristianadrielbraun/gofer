@@ -55,6 +55,9 @@ func TestOutlookSharedPartialPollRecovery(t *testing.T) {
 				VALUES('acc','default','outlook','subject','alex@example.com')`); err != nil {
 				t.Fatal(err)
 			}
+			if err := db.SetSetting(ctx, "default", "ui_settings", `{"shared_mailboxes_auto_identities":"true"}`); err != nil {
+				t.Fatal(err)
+			}
 			for _, box := range []string{help, sales} {
 				if err := db.AddOutlookMailbox(ctx, "acc", "subject", box); err != nil {
 					t.Fatal(err)
@@ -256,6 +259,7 @@ func TestOutlookSharedPartialPollRecovery(t *testing.T) {
 			revoked := problem == "inbox-revoked" || problem == "mailbox-revoked" || problem == "mailbox-404" || problem == "revoked-during-delta"
 			var identity string
 			for stage = 0; stage <= 3; stage++ {
+				advanceSharedPoll(t, db)
 				events := o.Events().SubscribeFor(SubscribeOptions{All: true})
 				if err := o.syncOutlookGraphAccount(ctx, "acc", true); err != nil {
 					t.Fatal(err)
@@ -414,7 +418,8 @@ func TestOutlookSharedFirstSyncRecovery(t *testing.T) {
 	defer func() { outlookGraphBaseURL = before }()
 	o := NewSyncOrchestrator(db, nil, nil, &sharedGraphTokens{enabled: true})
 	for stage = 0; stage <= 2; stage++ {
-		o.syncOutlookShared(ctx, "acc", "fixture", nil)
+		advanceSharedPoll(t, db)
+		o.syncOutlookShared(ctx, "acc", "fixture")
 		boxes, err := db.ListSharedMailboxes(ctx, "acc")
 		if err != nil || len(boxes) != 1 || !boxes[0].Enabled || boxes[0].State != storage.SharedMailboxActive {
 			t.Fatalf("poll %d: lost the mailbox: %v", stage, err)
@@ -487,4 +492,83 @@ func TestUserOutlookSharedCachedDenial(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func advanceSharedPoll(t *testing.T, db *storage.DB) {
+	t.Helper()
+	if _, err := db.Write().Exec("DELETE FROM label_sync_state WHERE provider_type='outlook-poll'"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOutlookSharedImportAndRecheck(t *testing.T) {
+	ctx := t.Context()
+	db := newLabelSyncTestDB(t)
+	const box = "sales@example.com"
+	if _, err := db.Write().Exec(`INSERT INTO accounts(id,user_id,provider,provider_account_id,email_address)
+ VALUES('acc','default','outlook','subject','alex@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PresetSharedMailboxes(ctx, "acc", map[string]bool{box: true, "off@example.com": false}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.OutlookSenderMailbox(ctx, "acc", box); err == nil {
+		t.Fatal("unverified import can send")
+	}
+	var calls int
+	denied := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if !strings.HasPrefix(r.URL.Path, "/users/"+box+"/") {
+			t.Errorf("foreign request %s", r.URL.Path)
+		}
+		if denied {
+			http.Error(w, "denied", 403)
+			return
+		}
+		switch strings.TrimPrefix(r.URL.Path, "/users/"+box) {
+		case "/mailFolders/inbox":
+			fmt.Fprint(w, `{"id":"f","displayName":"Inbox"}`)
+		case "/mailFolders":
+			fmt.Fprint(w, `{"value":[{"id":"f","displayName":"Inbox"}]}`)
+		case "/mailFolders/f/messages/delta":
+			fmt.Fprintf(w, `{"value":[],"@odata.deltaLink":"%s%s?$deltatoken=end"}`, outlookGraphBaseURL, r.URL.Path)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	before := outlookGraphBaseURL
+	outlookGraphBaseURL = server.URL
+	defer func() { outlookGraphBaseURL = before }()
+	o := NewSyncOrchestrator(db, nil, nil, &sharedGraphTokens{enabled: true})
+	poll := func() { o.syncOutlookShared(ctx, "acc", "fixture") }
+	poll()
+	if sender, err := db.OutlookSenderMailbox(ctx, "acc", box); err != nil || sender != box {
+		t.Errorf("import not verified: %v", err)
+	}
+	if err := db.AddOutlookMailbox(ctx, "acc", "subject", box); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := db.ListAccountIdentitiesInternal(ctx, "acc"); err != nil || len(ids) != 0 {
+		t.Errorf("created sender despite disabled setting: %v", err)
+	}
+	poll()
+	n := calls
+	poll()
+	if calls != n {
+		t.Error("personal wake polled shared box twice")
+	}
+	denied = true
+	advanceSharedPoll(t, db)
+	poll()
+	if _, err := db.OutlookSenderMailbox(ctx, "acc", box); err == nil {
+		t.Error("denied mailbox can send")
+	}
+	denied = false
+	advanceSharedPoll(t, db)
+	poll()
+	if sender, err := db.OutlookSenderMailbox(ctx, "acc", box); err != nil || sender != box {
+		t.Errorf("temporary denial required re-adding mailbox: %v", err)
+	}
 }

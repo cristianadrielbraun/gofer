@@ -116,6 +116,7 @@ const outlookSharedSyncProvider = "outlook-shared"
 // an individual mailbox. Keep the cached folders and any Retry-After cursor.
 const outlookConsentMissing = "shared consent required"
 
+// MarkOutlookConsentMissing disables shared senders without removing cached mail.
 func (db *DB) MarkOutlookConsentMissing(ctx context.Context, account string) (bool, error) {
 	result, err := db.Write().ExecContext(ctx, `INSERT INTO label_sync_state(account_id,provider_type,scope,last_error,cursor)
 		SELECT account_id,?,email,?,'' FROM shared_mailboxes WHERE account_id=? AND enabled=1 AND state='active'
@@ -155,13 +156,31 @@ func (db *DB) SetOutlookMailboxStale(ctx context.Context, account, box string, s
 // RevokeOutlookMailbox hides one inaccessible mailbox and its sender. Only
 // a new access check can bring them back.
 func (db *DB) RevokeOutlookMailbox(ctx context.Context, account, box string) error {
+	return db.hideOutlookMailbox(ctx, account, box, false)
+}
+
+// SuspendOutlookMailbox hides mail and its sender immediately. The first
+// refusal leaves the box enabled for one verification on the next poll.
+func (db *DB) SuspendOutlookMailbox(ctx context.Context, account, box string) error {
+	return db.hideOutlookMailbox(ctx, account, box, true)
+}
+
+func (db *DB) hideOutlookMailbox(ctx context.Context, account, box string, recheck bool) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE shared_mailboxes SET state='removed',removed_at=CURRENT_TIMESTAMP,enabled=0 WHERE account_id=? AND email=?`, account, box); err != nil {
+	result, err := tx.ExecContext(ctx, `UPDATE shared_mailboxes SET state='removed',removed_at=CURRENT_TIMESTAMP,
+ enabled=CASE WHEN ? AND state='active' THEN enabled ELSE 0 END WHERE account_id=? AND email=?
+ AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND provider='outlook')`, recheck, account, box, account)
+	if err != nil {
 		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return ErrSharedMailboxNotFound
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE shared_mailbox_identities SET state='inactive' WHERE account_id=? AND mailbox_email=? AND state='active'`, account, box); err != nil {
 		return err
@@ -196,33 +215,90 @@ func (db *DB) OutlookDeliveryMailbox(ctx context.Context, account, envelope stri
 	return db.OutlookSenderMailbox(ctx, account, from)
 }
 
+// ErrOutlookUnavailable prevents a disabled or unverified sender using personal mail.
+var ErrOutlookUnavailable = errors.New("shared mailbox unavailable")
+
+// ErrOutlookConsent means the shared grant must be renewed.
+var ErrOutlookConsent = errors.New("shared mail permission required")
+
+// ErrOutlookLookup marks storage failures before submission, safe to retry.
+var ErrOutlookLookup = errors.New("could not check Outlook sender")
+
 // OutlookSenderMailbox checks the saved sender again at delivery time. An
 // address that belongs to a disabled or revoked mailbox must never use /me.
 func (db *DB) OutlookSenderMailbox(ctx context.Context, account, address string) (string, error) {
 	address = strings.ToLower(strings.TrimSpace(address))
 	var personal, box string
-	var active, known bool
-	err := db.Read().QueryRowContext(ctx, `SELECT a.email_address,COALESCE(s.email,''),COALESCE(s.enabled=1 AND s.state='active' AND s.last_seen_at<>?
-		AND COALESCE(mailbox_status.last_error,'')<>'`+outlookConsentMissing+`',0),
+	var active, known, missing bool
+	err := db.Read().QueryRowContext(ctx, `SELECT a.email_address,COALESCE(s.email,''),COALESCE(s.enabled=1 AND s.state='active' AND s.last_seen_at<>?,0),
+		COALESCE(mailbox_status.last_error,'')='`+outlookConsentMissing+`',
 		EXISTS(SELECT 1 FROM shared_mailbox_identities WHERE account_id=a.id AND mailbox_email=?) OR
 		EXISTS(SELECT 1 FROM folders WHERE account_id=a.id AND shared_mailbox=?)
 		FROM accounts a LEFT JOIN shared_mailboxes s ON s.account_id=a.id AND s.email=? `+outlookMailboxStatusSQL("a.id", "s.email")+`
-		WHERE a.id=? AND a.provider='outlook'`, sharedMailboxNotYetSeen, address, address, address, account).Scan(&personal, &box, &active, &known)
+		WHERE a.id=? AND a.provider='outlook'`, sharedMailboxNotYetSeen, address, address, address, account).Scan(&personal, &box, &active, &missing, &known)
 	if err != nil {
-		return "", err
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrOutlookUnavailable
+		}
+		return "", fmt.Errorf("%w: %w", ErrOutlookLookup, err)
+	}
+	if missing {
+		return "", ErrOutlookConsent
 	}
 	if box == "" && !known {
 		return "", nil
 	}
 	if !active {
-		return "", errors.New("shared mailbox unavailable")
+		return "", ErrOutlookUnavailable
 	}
 	return providers.OutlookSharedAddress(box, personal)
+}
+
+// A mailbox restored from a profile has not yet been verified. Compare the
+// stored timestamp with the same Go value used when importing the profile.
+func verifiedOutlookMailboxSQL(mailboxColumn string) string {
+	return `EXISTS (
+	SELECT 1 FROM shared_mailboxes sm
+	LEFT JOIN label_sync_state ls ON ls.account_id=sm.account_id AND ls.scope=sm.email
+		AND ls.provider_type='` + outlookSharedSyncProvider + `'
+	WHERE sm.account_id=m.account_id AND sm.email=` + mailboxColumn + ` AND sm.enabled=1
+		AND sm.state='active' AND sm.last_seen_at<>? AND COALESCE(ls.last_error,'')<>'` + outlookConsentMissing + `')`
+}
+
+// ComposeParentSubjects returns the subjects of accessible copies of the
+// parent within this account. The same delivery can reach several mailboxes.
+func (db *DB) ComposeParentSubjects(ctx context.Context, account, parentID, from string) ([]string, error) {
+	rows, err := db.Read().QueryContext(ctx, `SELECT m.subject FROM messages m
+		WHERE m.account_id=? AND m.message_id_normalized=? AND (m.graph_mailbox='' OR `+verifiedOutlookMailboxSQL("m.graph_mailbox")+`)
+		ORDER BY m.graph_mailbox=? COLLATE NOCASE DESC`, account, parentID, sharedMailboxNotYetSeen, from)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var subjects []string
+	for rows.Next() {
+		var subject string
+		if err := rows.Scan(&subject); err != nil {
+			return nil, err
+		}
+		subjects = append(subjects, subject)
+	}
+	return subjects, rows.Err()
 }
 
 // AddOutlookMailbox records one verified address and its reply identity
 // together. A reconnect to another subject during the probe invalidates it.
 func (db *DB) AddOutlookMailbox(ctx context.Context, account, subject, box string) error {
+	return db.verifyOutlookMailbox(ctx, account, subject, box, true)
+}
+
+// ConfirmOutlookMailbox activates a verified import or suspended mailbox
+// only if the owner still wants it and the account has not changed.
+func (db *DB) ConfirmOutlookMailbox(ctx context.Context, account, subject, box string) error {
+	return db.verifyOutlookMailbox(ctx, account, subject, box, false)
+}
+
+func (db *DB) verifyOutlookMailbox(ctx context.Context, account, subject, box string, manual bool) error {
 	settings, err := db.SharedMailboxSettings(ctx, account)
 	if err != nil {
 		return err
@@ -239,17 +315,58 @@ func (db *DB) AddOutlookMailbox(ctx context.Context, account, subject, box strin
 	if box, err = providers.OutlookSharedAddress(box, personal); err != nil {
 		return err
 	}
+	if !manual {
+		var enabled bool
+		if err := tx.QueryRowContext(ctx, "SELECT enabled FROM shared_mailboxes WHERE account_id=? AND email=?", account, box).Scan(&enabled); err != nil {
+			return err
+		}
+		if !enabled {
+			return ErrSharedMailboxNotFound
+		}
+	} else if _, err := tx.ExecContext(ctx, "DELETE FROM label_sync_state WHERE account_id=? AND provider_type='outlook-poll' AND scope=?", account, box); err != nil {
+		return err
+	}
 	if _, err := syncSharedMailboxes(ctx, tx, account, []string{box}, false, time.Now()); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE shared_mailboxes SET enabled=1 WHERE account_id=? AND email=?`, account, box); err != nil {
 		return err
 	}
-	// Adding the address explicitly also opts in to its reply identity.
+	// A manual check and an import both honor the owner’s identity setting.
 	if _, err := syncSharedMailboxIdentities(ctx, tx, account, SharedIdentityOptions{
-		onlyMailbox: box, Create: true, Name: func(address string) string { return settings.IdentityNameFrom(address, "") },
+		onlyMailbox: box, Create: settings.AutoIdentities, Name: func(address string) string { return settings.IdentityNameFrom(address, "") },
 	}); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// Map Microsoft presets to theme-aware badges. Never put untrusted
+// provider strings directly into the class attribute.
+var outlookCategoryColor = map[string]string{
+	"preset0":  "bg-red-500/10 text-red-700 dark:text-red-300",
+	"preset1":  "bg-orange-500/10 text-orange-700 dark:text-orange-300",
+	"preset2":  "bg-amber-500/10 text-amber-700 dark:text-amber-300",
+	"preset3":  "bg-yellow-500/10 text-yellow-700 dark:text-yellow-300",
+	"preset4":  "bg-green-500/10 text-green-700 dark:text-green-300",
+	"preset5":  "bg-teal-500/10 text-teal-700 dark:text-teal-300",
+	"preset6":  "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+	"preset7":  "bg-blue-500/10 text-blue-700 dark:text-blue-300",
+	"preset8":  "bg-purple-500/10 text-purple-700 dark:text-purple-300",
+	"preset9":  "bg-rose-500/10 text-rose-700 dark:text-rose-300",
+	"preset10": "bg-zinc-500/10 text-zinc-700 dark:text-zinc-300",
+	"preset11": "bg-stone-500/10 text-stone-700 dark:text-stone-300",
+	"preset12": "bg-slate-500/10 text-slate-700 dark:text-slate-300",
+	"preset13": "bg-gray-500/10 text-gray-700 dark:text-gray-300",
+	"preset14": "bg-neutral-500/10 text-neutral-700 dark:text-neutral-300",
+	"preset15": "bg-red-700/20 text-red-900 dark:text-red-300",
+	"preset16": "bg-orange-700/20 text-orange-900 dark:text-orange-300",
+	"preset17": "bg-amber-700/20 text-amber-900 dark:text-amber-300",
+	"preset18": "bg-yellow-700/20 text-yellow-900 dark:text-yellow-300",
+	"preset19": "bg-green-700/20 text-green-900 dark:text-green-300",
+	"preset20": "bg-teal-700/20 text-teal-900 dark:text-teal-300",
+	"preset21": "bg-emerald-700/20 text-emerald-900 dark:text-emerald-300",
+	"preset22": "bg-blue-700/20 text-blue-900 dark:text-blue-300",
+	"preset23": "bg-purple-700/20 text-purple-900 dark:text-purple-300",
+	"preset24": "bg-rose-700/20 text-rose-900 dark:text-rose-300",
 }

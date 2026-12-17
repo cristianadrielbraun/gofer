@@ -113,6 +113,17 @@ func TestMCPOutlookSharedReplyRequiresItsSender(t *testing.T) {
 	}
 }
 
+func TestMCPOutlookSharedBlankFrom(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
+	if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook' WHERE id='victim-account'`); err != nil {
+		t.Fatal(err)
+	}
+	out, failed, _ := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "We are on it.", "from": "  "})
+	if !failed && out["from"] != "support@example.com" {
+		t.Errorf("blank sender defaulted to personal mail: %v", out["from"])
+	}
+}
+
 func TestMCPSendAsASharedMailbox(t *testing.T) {
 	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
 	ctx := t.Context()

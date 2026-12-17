@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
@@ -406,7 +407,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
-			original, account, from, err := h.mcpOriginal(ctx, userID, in.MessageID)
+			original, account, from, err := h.mcpOriginal(ctx, userID, in.MessageID, strings.TrimSpace(in.From))
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
@@ -444,7 +445,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
-			original, account, from, err := h.mcpOriginal(ctx, userID, in.MessageID)
+			original, account, from, err := h.mcpOriginal(ctx, userID, in.MessageID, strings.TrimSpace(in.From))
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
@@ -560,7 +561,7 @@ func mcpForwardHeader(ctx context.Context, e *models.Email) string {
 
 // mcpOriginal loads a message being answered or passed on, its account, and
 // who a reply goes out as by default (replyFrom).
-func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*models.Email, *models.Account, replySender, error) {
+func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID, chosen string) (*models.Email, *models.Account, replySender, error) {
 	id, err := strconv.ParseInt(strings.TrimSpace(messageID), 10, 64)
 	if err != nil || id <= 0 {
 		return nil, nil, replySender{}, errors.New("message_id is a message ID from list_messages or search_messages")
@@ -613,9 +614,9 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 	}
 	account := &accounts[0]
 	from := replyFrom(account, identities, email, folderMailbox, domains)
-	if account.Provider == providers.ProviderOutlook && folderMailbox != "" && from.Identity.ID == "" {
+	if account.Provider == providers.ProviderOutlook && folderMailbox != "" && from.Identity.ID == "" && chosen == "" {
 		// An empty identity otherwise means sending as the personal account.
-		return nil, nil, replySender{}, errComposeSharedMailboxOff
+		return nil, nil, replySender{}, errors.New(i18n.T(ctx, "compose.outlook.identity"))
 	}
 	return email, account, from, nil
 }
@@ -624,7 +625,7 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 // chose a From: as an identity, or from an address at a catch-all domain.
 func mcpReplyFrom(compose *mcpComposeIn, extra url.Values, account *models.Account, from replySender, chosen string) {
 	switch {
-	case chosen != "":
+	case strings.TrimSpace(chosen) != "":
 	case from.Identity.ID != "":
 		extra.Set("identity_id", from.Identity.ID)
 		if account.Provider == providers.ProviderOutlook && from.Identity.SharedMailbox != "" {
@@ -752,6 +753,9 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 	}
 	if in.DraftID != "" {
 		form.Set("draft_id", in.DraftID)
+		if account.Provider == providers.ProviderOutlook && from != "" {
+			form.Set("from_changed", "true")
+		}
 	}
 	for _, a := range in.Attachments {
 		id, err := h.mcpUploadAttachment(ctx, a)

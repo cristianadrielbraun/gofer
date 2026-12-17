@@ -67,7 +67,8 @@ func TestOutlookSharedUnifiedInbox(t *testing.T) {
 		}
 		switch strings.TrimPrefix(path, prefix) {
 		case "/outlook/masterCategories":
-			fmt.Fprint(w, `{"value":[]}`)
+			preset := map[string]string{"personal": "preset0", sales: "preset4", help: "preset7"}[box]
+			fmt.Fprintf(w, `{"value":[{"displayName":"Travel","color":"%s"}]}`, preset)
 		case "/mailFolders":
 			json.NewEncoder(w).Encode(map[string]any{"value": []any{folder}})
 		case "/mailFolders/inbox":
@@ -97,6 +98,7 @@ func TestOutlookSharedUnifiedInbox(t *testing.T) {
 			}
 			read := incremental && box == sales
 			msg := map[string]any{"id": "m", "internetMessageId": "<same@example.com>", "conversationId": "c", "subject": box, "isRead": read, "flag": map[string]string{"flagStatus": "flagged"}, "receivedDateTime": "2026-03-02T12:00:00Z", "from": map[string]any{"emailAddress": map[string]string{"address": "sender@example.com"}}, "toRecipients": []any{map[string]any{"emailAddress": map[string]string{"address": "alex@example.com"}}}}
+			msg["categories"] = []string{"Travel"}
 			if read {
 				msg = map[string]any{"id": "m", "isRead": true}
 			}
@@ -116,6 +118,7 @@ func TestOutlookSharedUnifiedInbox(t *testing.T) {
 	o := NewSyncOrchestrator(db, nil, nil, tokens)
 	syncMail := func() {
 		t.Helper()
+		advanceSharedPoll(t, db)
 		if err := o.syncOutlookGraphAccount(ctx, "acc", true); err != nil {
 			t.Fatal(err)
 		}
@@ -172,6 +175,20 @@ func TestOutlookSharedUnifiedInbox(t *testing.T) {
 		}
 	}
 	syncMail()
+	for box, want := range map[string]string{sales: "green", help: "blue"} {
+		var mid int64
+		if err := db.Read().QueryRow("SELECT id FROM messages WHERE graph_mailbox=?", box).Scan(&mid); err != nil {
+			t.Fatal(err)
+		}
+		opened, err := db.GetEmailByIDForUser(ctx, fmt.Sprint(mid), "default")
+		if err != nil || opened == nil || len(opened.Labels) != 1 || !strings.Contains(opened.Labels[0].Color, want) {
+			t.Errorf("wrong opened message color in %s: %v", box, err)
+		}
+		labels, err := db.GetMessageLabels(ctx, []int64{mid})
+		if err != nil || len(labels[mid]) != 1 || !strings.Contains(labels[mid][0].Color, want) {
+			t.Errorf("wrong shared color %s: %v %v", box, labels, err)
+		}
+	}
 	check(false, true, 1, "personal")
 	check(true, true, 3, "personal", sales, help)
 	check(true, false, 0)
@@ -526,7 +543,11 @@ func TestUserOutlookSharedMailboxIsolation(t *testing.T) {
 					deferredHits++
 					w.Header().Set("Retry-After", "300")
 				}
-				http.Error(w, "private-fixture", http.StatusServiceUnavailable)
+				if retryAfter {
+					http.Error(w, "busy", http.StatusTooManyRequests)
+				} else {
+					http.Error(w, "private-fixture", http.StatusServiceUnavailable)
+				}
 				return
 			}
 			fmt.Fprint(w, `{"value":[{"id":"inbox-id","displayName":"Inbox","totalItemCount":1,"unreadItemCount":1}]}`)
@@ -569,6 +590,7 @@ func TestUserOutlookSharedMailboxIsolation(t *testing.T) {
 	// when Bob has the same address registered in a separate store.
 	for _, failed := range []bool{true, true, false} {
 		unavailable = failed
+		f.local(t, "alice", func(db *storage.DB) error { advanceSharedPoll(t, db); return nil })
 		if err := f.worker.Sync(ctx, "alice", account); err != nil {
 			t.Fatal(err)
 		}
@@ -586,6 +608,7 @@ func TestUserOutlookSharedMailboxIsolation(t *testing.T) {
 	// A mailbox-specific maintenance window must not defer the whole
 	// account. The next poll still reads personal mail and skips this box.
 	unavailable, retryAfter = true, true
+	f.local(t, "alice", func(db *storage.DB) error { advanceSharedPoll(t, db); return nil })
 	beforePersonal := f.api.count("alice", "/me/mailFolders")
 	for range 2 {
 		if err := f.worker.Sync(ctx, "alice", account); err != nil {
@@ -602,6 +625,7 @@ func TestUserOutlookSharedMailboxIsolation(t *testing.T) {
 	unavailable, retryAfter = false, false
 	f.local(t, "alice", func(db *storage.DB) error {
 		// Expire the simulated maintenance window without sleeping.
+		advanceSharedPoll(t, db)
 		return db.SaveLabelSyncCursor(ctx, account, "outlook-shared", box, "")
 	})
 	if err := f.worker.Sync(ctx, "alice", account); err != nil {

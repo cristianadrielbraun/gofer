@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
@@ -65,15 +66,19 @@ var errComposeSharedMailboxOff = errors.New("That shared mailbox is turned off, 
 
 // composeSenderError is the status and message a compose request refused for
 // err, an error of composeSenderFor, gets.
-func composeSenderError(err error) (int, string) {
+func composeSenderError(ctx context.Context, err error) (int, string) {
 	var invalid composeFromAddressError
 	switch {
 	case errors.Is(err, errComposeIdentityNotFound):
-		return http.StatusNotFound, "identity not found"
+		return http.StatusNotFound, i18n.T(ctx, "compose.outlook.identity")
+	case errors.Is(err, storage.ErrOutlookConsent):
+		return 409, i18n.T(ctx, "compose.outlook.consent")
+	case errors.Is(err, storage.ErrOutlookUnavailable):
+		return 409, i18n.T(ctx, "compose.outlook.off")
 	case errors.As(err, &invalid), errors.Is(err, errComposeFromNotAllowed), errors.Is(err, errComposeSendViaUnavailable), errors.Is(err, errComposeSharedMailboxOff):
 		return http.StatusBadRequest, err.Error()
 	}
-	return http.StatusInternalServerError, "failed to load identity"
+	return http.StatusInternalServerError, i18n.T(ctx, "compose.outlook.lookup")
 }
 
 // composeFromAddressError is a one-time From that is not an email address.
@@ -98,11 +103,14 @@ func (h *Handler) composeSenderFor(ctx context.Context, account *models.Account,
 	// Only an explicit change of sender clears its expected mailbox.
 	expected := strings.TrimSpace(r.FormValue("shared_from"))
 	if expected != "" && (account.Provider != providers.ProviderOutlook || sender.IdentityID == "" || !strings.EqualFold(expected, sender.Email)) {
-		return composeSender{}, errComposeSharedMailboxOff
+		return composeSender{}, errComposeIdentityNotFound
 	}
 	if account.Provider == providers.ProviderOutlook {
 		box, err := h.db.OutlookSenderMailbox(ctx, account.ID, sender.Email)
-		if err != nil || (expected != "" && !strings.EqualFold(box, expected)) {
+		if err != nil {
+			return composeSender{}, err
+		}
+		if expected != "" && !strings.EqualFold(box, expected) {
 			return composeSender{}, errComposeSharedMailboxOff
 		}
 		if box != "" {
@@ -138,8 +146,16 @@ func (h *Handler) chosenComposeSender(ctx context.Context, account *models.Accou
 	if err != nil {
 		return composeSender{}, err
 	}
-	if account.Provider == providers.ProviderOutlook && identity.SharedMailbox != "" && (!identity.Usable() || !strings.EqualFold(identity.SharedMailbox, identity.Email)) {
-		return composeSender{}, errComposeSharedMailboxOff
+	if account.Provider == providers.ProviderOutlook && identity.SharedMailbox != "" {
+		if !strings.EqualFold(identity.SharedMailbox, identity.Email) {
+			return composeSender{}, errComposeIdentityNotFound
+		}
+		if !identity.Usable() {
+			if _, err := h.db.OutlookSenderMailbox(ctx, account.ID, identity.Email); err != nil {
+				return composeSender{}, err
+			}
+			return composeSender{}, errComposeIdentityNotFound
+		}
 	}
 	return identityComposeSender(identity), nil
 }

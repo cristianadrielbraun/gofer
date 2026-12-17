@@ -288,3 +288,19 @@ func TestOutlookSharedQueueBypassesSMTP(t *testing.T) {
 		})
 	}
 }
+
+func TestOutlookSharedSenderLookupRetries(t *testing.T) {
+	f := newOutlookSMTPFixture(t, testGraphMailScopes, func() (models.SendResult, bool, error) {
+		t.Fatal("unexpected SMTP")
+		return models.SendFailed, false, nil
+	})
+	// The account and the shared mailbox are readable, but the query checking
+	// sender history fails. No provider submission has been attempted.
+	if _, err := f.db.Write().Exec("ALTER TABLE shared_mailbox_identities RENAME TO unavailable_identities"); err != nil {
+		t.Fatal(err)
+	}
+	send := f.sendFrom(t, "sales@example.com")
+	if send.Status != storage.OutgoingSendPending || f.graphSends != 0 || f.sharedSends != 0 {
+		t.Errorf("lookup failure: %s (%s)", send.Status, send.LastError)
+	}
+}

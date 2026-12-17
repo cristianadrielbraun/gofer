@@ -68,6 +68,9 @@ func (p *UserProviderMail) Send(ctx context.Context, from string, recipients []s
 			return err
 		}); err != nil {
 			result.Error = err
+			if errors.Is(err, storage.ErrOutlookLookup) {
+				result.Error, result.Retryable = storage.ErrOutlookLookup, true
+			}
 			return result
 		}
 		if mailbox == "" {
@@ -136,6 +139,9 @@ func (p *UserProviderMail) Send(ctx context.Context, from string, recipients []s
 		attempted = true
 		token = access
 		accepted, wireErr = providerMailRaw(ctx, http.MethodPost, endpoint, access, contentType, headers, body, &response)
+		if mailbox != "" {
+			return outlookDelegatedError(wireErr)
+		}
 		return wireErr
 	}
 	err = o.outlookRequest(ctx, token, deliver)

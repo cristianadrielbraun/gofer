@@ -30,20 +30,28 @@ accounts cannot use this feature.
    in the sidebar. The account's personal Inbox stays the same either way.
 
 Your organization must give you access to the mailbox, typically **Full
-Access**, and **Send As** to send from it. Adding an address also adds its
-reply identity unless you already have one or previously deleted it. Gofer
-checks access to the Inbox without sending a message. If Graph refuses a
-send, Gofer shows an error and never retries it as you. Your personal
+Access**, and **Send As** to send from it. To create a From address
+automatically, turn on **Add a From address for each shared mailbox** in
+Settings → Advanced → Shared mailboxes before adding it. The default is off. You can also add an identity yourself.
+Gofer keeps your edits and does not recreate a deleted identity.
+Checking access to the Inbox sends no mail. If Microsoft refuses a send,
+Gofer shows an error and never retries it as you. Your personal
 Outlook mailbox keeps its normal sending method. A shared mailbox always
 uses Graph, even when you have allowed SMTP for your own mail.
 
-Signing in again preserves the permissions you selected for this account.
-A new account does not request shared mail access. Gofer uses your sign-in
+An ordinary reconnect keeps your existing choice. Choose **Sign in again
+for personal mail only** in Shared mailboxes to stop requesting shared
+permissions, including when your organization has withdrawn them.
+Completing that sign-in turns off shared access in Gofer. A new account
+does not request shared mail access. Gofer uses your sign-in
 and delegated permissions only. It cannot grant access to a mailbox or
 change your organization's sending permissions. Microsoft grants these
 permissions to the app for the signed-in user, not for just the address
 you type. Turning off a mailbox in Gofer stops syncing it and hides it;
-it does not revoke consent in Microsoft 365.
+it does not revoke consent in Microsoft 365. **Remove from Gofer** also
+takes the mailbox out of this list. It keeps a local record to prevent
+queued mail from using your personal address. Neither action deletes
+messages or folders at Microsoft. To restore it, check and add it again.
 
 If your organization requires approval, ask your administrator about
 the two delegated permissions above. If **Check and add** fails, check
@@ -52,9 +60,15 @@ check **Send As** separately. You do not need to enable SMTP AUTH for
 shared mail. See Microsoft's guidance on [shared folders](https://learn.microsoft.com/en-us/graph/outlook-share-messages-folders)
 and [sending from another mailbox](https://learn.microsoft.com/en-us/graph/outlook-send-mail-from-other-user).
 
-Gofer checks each enabled mailbox during regular syncs and tracks changes
-separately for each folder. Shared mailboxes use polling. The account's
-webhooks and IMAP watches cover personal mail.
+Each enabled mailbox is due for a check every five minutes. Gofer uses
+the next account sync after that time, even if personal notifications
+trigger several earlier syncs. A request to wait longer applies only to
+the affected mailbox. After a profile import, Gofer verifies each enabled
+address and its Inbox before allowing it to send. Disabled entries stay off.
+
+Categories use the mailbox’s own colors when Microsoft makes them available
+with the permissions already granted. Otherwise Gofer keeps its last known
+colors or uses its usual label colors. No additional permission is requested.
 
 If part of a sync fails, **Mail may be out of date** appears under the
 affected mailbox in the sidebar and in **Shared mailboxes**. Check the
@@ -82,13 +96,20 @@ whole mailbox syncs successfully.
 A missing subfolder or an inaccessible Archive does not disable the sender.
 If Microsoft denies access to the mailbox itself or its Inbox, Gofer hides
 that mailbox, disables its sender and continues checking the others.
-Once access is restored, add the address again.
+Gofer checks again on the next poll. Access returns automatically if that
+check succeeds. After a second denial, add the address again once access
+has been restored.
 
-Replies from Unified Inbox use the original mailbox's address. Graph saves
-drafts and sent mail in that mailbox's Drafts and Sent Items. If Gofer
-cannot identify the mailbox or sender, it stops the operation. Moves between
-Outlook mailboxes are unsupported. To change the mailbox of an existing
-draft, start a new draft in the other mailbox.
+Replies from Unified Inbox start with the original mailbox's address.
+If its identity is unavailable, choose a From address before saving or
+sending. Gofer never silently sends a shared reply as you. Outlook saves
+the draft and sent copy in the chosen mailbox’s Drafts and Sent Items.
+Choosing another From in the same Outlook account replaces the draft in
+that mailbox, including attachments. A scheduled draft keeps its delivery
+time. Reply headers still refer to the original message when you switch.
+
+Messages and folders can move only within one Outlook mailbox. You can
+import mail or transfer copies from another account into a shared folder.
 
 ### Upgrading and rolling back
 
@@ -215,12 +236,10 @@ never changed. Both levels fold, and remember whether they were folded.
 
 ## Sending as a shared mailbox
 
-For automatically discovered IMAP and JMAP mailboxes, turn on "Add a From
-address for each shared mailbox" to create a sender identity for each
-mailbox with an address. Adding a Microsoft 365 mailbox manually includes
-its From address. You can choose how to name new identities in Settings →
-Advanced → Shared mailboxes. For example, `support@example.com` can appear
-as "Example Support", "Support", or your own text followed by "Support".
+When "Add a From address for each shared mailbox" is on, Gofer adds a From
+address (identity) to the account for each shared mailbox named by an address. It is named after the mailbox: `support@example.com`
+becomes "Example Support" by default, or "Support", or your own text and
+"Support" (Settings → Advanced → Shared mailboxes).
 
 - IMAP accounts use the account's own SMTP sign-in. The server decides
   whether the account may send as the shared mailbox. Gofer stores no
@@ -252,7 +271,7 @@ itself is sent; for those, the first send tells.
 - A message sent from a shared mailbox's address is filed in that mailbox's
   Sent folder, where its other members can see it.
 - A draft from a shared mailbox's address is kept in that mailbox's Drafts.
-  On IMAP and JMAP, changing its From can move it to another Drafts folder.
+  Changing its From can move it to another Drafts folder.
 
 Gofer finds Sent and Drafts by their role. If the shared mailbox lacks the
 required folder, Gofer cannot save a local copy there.

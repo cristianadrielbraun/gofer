@@ -259,13 +259,8 @@ func (o *SyncOrchestrator) outlookJSON(ctx context.Context, method, endpoint, to
 			return errSharedGraphAccess
 		}
 		err := providerJSON(ctx, method, endpoint, access, headers, body, out)
-		// Keep a delegated poll's service outage local. Authentication
-		// failures and provider throttling retain their account-wide policy.
-		if delegated && method == http.MethodGet {
-			var api *providerAPIError
-			if errors.As(err, &api) && api.StatusCode == http.StatusServiceUnavailable && api.RetryAt.After(time.Now()) {
-				return &outlookMailboxRetry{at: api.RetryAt}
-			}
+		if delegated {
+			return outlookDelegatedError(err)
 		}
 		return err
 	})

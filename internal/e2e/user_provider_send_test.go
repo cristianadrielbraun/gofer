@@ -138,6 +138,9 @@ func TestUserOutlookSharedSentItems(t *testing.T) {
 		if _, err := db.Write().Exec(`UPDATE accounts SET email_sync_enabled=1 WHERE id=?`, account); err != nil {
 			return err
 		}
+		if err := db.SetSetting(ctx, "alice", "ui_settings", `{"shared_mailboxes_auto_identities":"true"}`); err != nil {
+			return err
+		}
 		if err := db.AddOutlookMailbox(ctx, account, "same-subject", box); err != nil {
 			return err
 		}
@@ -235,6 +238,27 @@ func TestUserOutlookSharedSentItems(t *testing.T) {
 			t.Errorf("Sent rows=%d, want one confirmed delivery", rows)
 		}
 		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	api.mu.Lock()
+	api.loseSendAck, api.throttle = false, true
+	api.mu.Unlock()
+	busy := queue("Busy shared sender")
+	waitUserIMAP(t, func() bool {
+		status, _, attempt := f.providerSendStatus(t, "alice", busy)
+		return status == "pending" && attempt == 1
+	})
+	until, err := f.routing.ProviderRetryUntil(ctx, "alice", account)
+	if err != nil || until.After(time.Now()) {
+		t.Errorf("shared send paused the account: %v", err)
+	}
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		send, err := db.GetOutgoingSend(ctx, busy)
+		if err == nil && !send.NextAttemptAt.After(time.Now().Add(time.Minute)) {
+			t.Error("shared send ignored Retry-After")
+		}
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}

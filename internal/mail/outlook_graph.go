@@ -139,7 +139,7 @@ func (o *SyncOrchestrator) syncOutlookGraphAccount(ctx context.Context, accountI
 		return err
 	}
 	if len(targets) == 0 {
-		o.syncOutlookShared(ctx, accountID, token, nil)
+		o.syncOutlookShared(ctx, accountID, token)
 		o.publishEvent(Event{Type: EventAccountSyncStatus, AccountID: accountID, Payload: accountSyncProgressPayload(ctx, accountSyncBackground, map[string]any{
 			"status":                "ok",
 			"account_folders_total": 0,
@@ -175,7 +175,7 @@ func (o *SyncOrchestrator) syncOutlookGraphAccount(ctx context.Context, accountI
 	}
 
 	o.replayOutlookLabelMutationQueue(ctx, accountID, token)
-	o.syncOutlookShared(ctx, accountID, token, categoriesByName)
+	o.syncOutlookShared(ctx, accountID, token)
 	if failedFolders > 0 {
 		return fmt.Errorf("%d Outlook Graph folder sync(s) failed: %w", failedFolders, firstFolderErr)
 	}
@@ -805,7 +805,7 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 					return checkErr
 				}
 			}
-			if !full || resumingFull {
+			if !full || (resumingFull && (box != "" || o.imapScope != nil)) {
 				if status, ok := providerAPIStatus(err); ok && status == http.StatusGone {
 					log.Printf("outlook graph delta cursor expired for %s/%s, restarting full delta", accountID, graphFolder.DisplayName)
 					full = true

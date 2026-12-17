@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 )
 
 // DraftPublication contains immutable candidate files and their delivery jobs.
@@ -18,8 +20,13 @@ type DraftPublication struct {
 	Sync                        QueueIMAPDraftUpsertInput
 	ProviderSync                *QueueUserProviderDraftInput
 	Pending                     *QueueOutgoingSendInput
+	// OutlookID is a confirmed replacement in single-store mode.
+	OutlookID             string
+	ExistingAttachmentIDs []int64
 }
 
+// PublishDraft commits the staged files, delivery snapshot and provider
+// operation together. A failed stage leaves the previous version intact.
 func (db *DB) PublishDraft(ctx context.Context, draft DraftMessageInput, stage func(int64) (DraftPublication, error)) (int64, error) {
 	if draft.Date.IsZero() {
 		draft.Date = time.Now().UTC()
@@ -47,6 +54,11 @@ func (db *DB) PublishDraft(ctx context.Context, draft DraftMessageInput, stage f
 	if !folder {
 		return 0, errors.New("draft folder does not belong to account")
 	}
+	if draft.MoveFrom != nil {
+		if err := db.moveOutlookDraftTx(ctx, tx, draft); err != nil {
+			return 0, err
+		}
+	}
 	id, err := db.saveDraftMessageTx(ctx, tx, draft)
 	if err != nil {
 		return 0, err
@@ -55,7 +67,14 @@ func (db *DB) PublishDraft(ctx context.Context, draft DraftMessageInput, stage f
 	if err != nil {
 		return 0, err
 	}
-	if c.ProviderSync != nil {
+	if c.OutlookID != "" {
+		if db.userMailDelivery || draft.MoveFrom == nil {
+			return 0, ErrMessageMutationSuperseded
+		}
+		if err := replaceProviderCopyIDTx(ctx, tx, id, draft.FolderID, draft.FolderID, c.OutlookID); err != nil {
+			return 0, err
+		}
+	} else if c.ProviderSync != nil {
 		p := c.ProviderSync
 		if !db.userMailDelivery || p.State.AccountID != draft.AccountID || p.State.DraftKey != draft.InternetMessageID || p.State.FolderID != draft.FolderID {
 			return 0, errors.New("provider draft sync identity mismatch")
@@ -66,6 +85,9 @@ func (db *DB) PublishDraft(ctx context.Context, draft DraftMessageInput, stage f
 		}
 		if p.State.Provider == "outlook" || p.State.Provider == "jmap" {
 			// The draft's message is the draft itself.
+			if draft.MoveFrom != nil {
+				p.State.RemoteMessageID = draft.MoveFrom.ProviderMessageID
+			}
 			p.State.RemoteID = p.State.RemoteMessageID
 		}
 	} else {
@@ -91,11 +113,29 @@ func (db *DB) PublishDraft(ctx context.Context, draft DraftMessageInput, stage f
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET body_text_path=?,body_html_path=?,body_html_original_path='',raw_path=?,has_attachments=? WHERE id=?`, c.TextPath, c.HTMLPath, c.RawPath, showsAttachments(c.Attachments), id); err != nil {
 		return 0, err
 	}
+	// Keep the IDs held by an open compose form. An attachment from a
+	// forwarded message must instead receive a new ID of its own.
+	reused := make(map[int64]bool)
+	for _, existing := range c.ExistingAttachmentIDs {
+		if existing == 0 {
+			continue
+		}
+		var own bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=? AND message_id=?)", existing, id).Scan(&own); err != nil {
+			return 0, err
+		}
+		reused[existing] = own
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE message_id=?`, id); err != nil {
 		return 0, err
 	}
-	for _, a := range c.Attachments {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO attachments(message_id,filename,content_type,size_bytes,content_id,inline,storage_path) VALUES(?,?,?,?,?,?,?)`, id, a.Filename, a.ContentType, a.SizeBytes, a.ContentID, a.Inline, a.StoragePath); err != nil {
+	for i, a := range c.Attachments {
+		var attachmentID any
+		if i < len(c.ExistingAttachmentIDs) && reused[c.ExistingAttachmentIDs[i]] {
+			attachmentID = c.ExistingAttachmentIDs[i]
+			delete(reused, c.ExistingAttachmentIDs[i])
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO attachments(id,message_id,filename,content_type,size_bytes,content_id,inline,storage_path) VALUES(?,?,?,?,?,?,?,?)`, attachmentID, id, a.Filename, a.ContentType, a.SizeBytes, a.ContentID, a.Inline, a.StoragePath); err != nil {
 			return 0, err
 		}
 	}
@@ -103,9 +143,19 @@ func (db *DB) PublishDraft(ctx context.Context, draft DraftMessageInput, stage f
 		if err := queueUserProviderDraftTx(ctx, tx, *c.ProviderSync, "upsert"); err != nil {
 			return 0, err
 		}
-	} else {
+	} else if c.OutlookID == "" {
 		if _, err := queueIMAPDraftUpsertTx(ctx, tx, c.Sync); err != nil {
 			return 0, err
+		}
+	}
+	if draft.MoveFrom != nil {
+		var waiting string
+		err := tx.QueryRowContext(ctx, "SELECT id FROM outgoing_sends WHERE message_id=? AND status='pending'", id).Scan(&waiting)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		if (c.Pending == nil && waiting != "") || (c.Pending != nil && waiting != c.Pending.ID) {
+			return 0, ErrMessageMutationSuperseded
 		}
 	}
 	if p := c.Pending; p != nil {
@@ -192,4 +242,69 @@ func (db *DB) DiscardIMAPDraft(ctx context.Context, accountID, draftKey string) 
 	}
 	db.RefreshFolderUnreadCount(ctx, folder)
 	return folder, nil
+}
+
+// CheckOutlookDraftReplacement refuses an ambiguous, inaccessible or busy
+// source before creating a replacement. PublishDraft checks again on commit.
+func (db *DB) CheckOutlookDraftReplacement(ctx context.Context, draft DraftMessageInput) error {
+	_, err := checkOutlookDraftReplacement(ctx, db.Read(), draft)
+	return err
+}
+
+func checkOutlookDraftReplacement(ctx context.Context, q queryRower, draft DraftMessageInput) (string, error) {
+	old := draft.MoveFrom
+	if old == nil {
+		return "", ErrMessageMutationSuperseded
+	}
+	if err := checkDraftKey(ctx, q, draft.AccountID, draft.InternetMessageID); err != nil {
+		return "", err
+	}
+	var source, dest, remote string
+	err := q.QueryRowContext(ctx, `SELECT m.graph_mailbox,d.shared_mailbox,COALESCE(s.remote_message_id,'')
+		FROM messages m JOIN accounts a ON a.id=m.account_id AND a.provider='outlook'
+		JOIN message_folder_state s ON s.message_id=m.id
+		JOIN folders f ON f.id=s.folder_id AND f.account_id=a.id
+		JOIN folders d ON d.id=? AND d.account_id=a.id
+		WHERE m.id=? AND m.account_id=? AND m.internet_message_id=? AND s.folder_id=? AND s.is_draft=1 AND s.is_deleted=0
+		AND f.shared_mailbox=m.graph_mailbox AND `+effectiveFolderRoleSQL("f")+`='drafts'
+		AND (m.graph_mailbox='' OR `+verifiedOutlookMailboxSQL("m.graph_mailbox")+`)
+		AND (d.shared_mailbox='' OR `+verifiedOutlookMailboxSQL("d.shared_mailbox")+`)
+		AND NOT EXISTS(SELECT 1 FROM message_folder_state x WHERE x.message_id=m.id AND x.folder_id<>s.folder_id)
+		AND NOT EXISTS(SELECT 1 FROM outgoing_sends WHERE message_id=m.id AND status IN ('sending','sent','ambiguous'))`,
+		draft.FolderID, old.MessageID, draft.AccountID, draft.InternetMessageID, old.FolderID, sharedMailboxNotYetSeen, sharedMailboxNotYetSeen).Scan(&source, &dest, &remote)
+	if err != nil {
+		return "", fmt.Errorf("check Outlook draft: %w", err)
+	}
+	if box, _ := providers.GraphObject(remote); remote != old.ProviderMessageID || (remote != "" && box != source) ||
+		(source == dest && old.FolderID != draft.FolderID) {
+		return "", ErrMessageMutationSuperseded
+	}
+	return dest, nil
+}
+
+// Keep the local ID and waiting send when the user changes From.
+func (db *DB) moveOutlookDraftTx(ctx context.Context, tx *sql.Tx, draft DraftMessageInput) error {
+	old := draft.MoveFrom
+	dest, err := checkOutlookDraftReplacement(ctx, tx, draft)
+	if err != nil {
+		return err
+	}
+	if old.FolderID == draft.FolderID {
+		return nil
+	}
+	if db.userMailDelivery {
+		var busy bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gofer_provider_draft_operations WHERE account_id=? AND draft_key=?
+ AND (status='syncing' OR create_attempted=1 OR candidate_id<>''))`, draft.AccountID, draft.InternetMessageID).Scan(&busy); err != nil {
+			return err
+		}
+		if busy {
+			return ErrMessageMutationSuperseded
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM message_folder_state WHERE message_id=? AND folder_id=?", old.MessageID, old.FolderID); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE messages SET graph_mailbox=?,thread_id=NULL,thread_parent_id=NULL WHERE id=?", dest, old.MessageID)
+	return err
 }

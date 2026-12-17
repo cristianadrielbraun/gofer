@@ -157,6 +157,9 @@ func (p *UserProviderMail) draftSession(ctx context.Context) (context.Context, c
 			}
 			attempted = true
 			accepted, wireErr = providerMailRaw(ctx, method, endpoint, access, contentType, headers, body, out)
+			if p.draftMailbox != "" {
+				return outlookDelegatedError(wireErr)
+			}
 			return wireErr
 		})
 		if err != nil && attempted && method != http.MethodGet {

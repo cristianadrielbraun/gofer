@@ -433,7 +433,10 @@ func (h *Handler) resolveOutlookMessageID(ctx context.Context, token string, mes
 	values := url.Values{}
 	values.Set("$filter", "internetMessageId eq '"+strings.ReplaceAll(internetMessageID, "'", "''")+"'")
 	values.Set("$select", "id,internetMessageId")
-	values.Set("$top", "2")
+	values.Set("$top", "1")
+	if info.GraphMailbox != "" {
+		values.Set("$top", "2")
+	}
 	var response struct {
 		Value []struct {
 			ID string `json:"id"`
@@ -448,7 +451,7 @@ func (h *Handler) resolveOutlookMessageID(ctx context.Context, token string, mes
 	if err := h.doOutlookJSON(ctx, http.MethodGet, endpoint, token, nil, &response); err != nil {
 		return "", err
 	}
-	if len(response.Value) != 1 || response.Next != "" || strings.TrimSpace(response.Value[0].ID) == "" {
+	if len(response.Value) == 0 || strings.TrimSpace(response.Value[0].ID) == "" || (info.GraphMailbox != "" && (len(response.Value) != 1 || response.Next != "")) {
 		return "", fmt.Errorf("outlook message identity unavailable or ambiguous")
 	}
 

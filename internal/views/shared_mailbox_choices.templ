@@ -49,6 +49,7 @@ type SharedMailboxesPanelData struct {
 	FolderRoles            bool
 	Outlook, SharedConsent bool
 	Email, DisplayName     string
+	Address                string
 }
 
 // sharedMailboxesPollURL asks for the panel again, one poll fewer.
@@ -139,9 +140,16 @@ templ SharedMailboxesPanel(data SharedMailboxesPanelData) {
 				</form>
 			} else {
 				<form hx-post={ fmt.Sprintf("/api/accounts/%s/shared-mailboxes/add", data.AccountID) } hx-target={ "#" + id } hx-swap="outerHTML" class="flex flex-col gap-2 sm:flex-row" data-outlook-shared="add">
-					@input.Input(input.Props{Name: "email", Type: "email", Required: true, Placeholder: i18n.T(ctx, "settings.shared_mailboxes.address"), Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.shared_mailboxes.address"), "maxlength": "254"}})
+					@input.Input(input.Props{Name: "email", Type: "email", Value: data.Address, Required: true, Placeholder: i18n.T(ctx, "settings.shared_mailboxes.address"), Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.shared_mailboxes.address"), "maxlength": "254"}})
 					@button.Button(button.Props{Type: button.TypeSubmit}) {
 						{ i18n.T(ctx, "settings.shared_mailboxes.add") }
+					}
+				</form>
+				<form method="POST" action="/api/accounts/oauth2/authorize" data-outlook-shared="personal">
+					@outlookReauthFields(data.AccountID, data.Email, data.DisplayName)
+					<input type="hidden" name="shared_mail" value="false"/>
+					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "settings.shared_mailboxes.personal") }
 					}
 				</form>
 			}
@@ -213,6 +221,14 @@ templ SharedMailboxesPanel(data SharedMailboxesPanelData) {
 									@icon.FolderCog(icon.Props{Class: "size-3.5"})
 									<span id={ rolesID }>{ i18n.T(ctx, "settings.account.folder_roles") }</span>
 								}
+							}
+							if data.Outlook {
+								<form hx-post={ fmt.Sprintf("/api/accounts/%s/shared-mailboxes/remove", data.AccountID) } hx-target={ "#" + id } hx-swap="outerHTML">
+									<input type="hidden" name="email" value={ mailbox.Email }/>
+									@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.shared_mailboxes.remove_name", "mailbox", mailbox.Name)}}) {
+										{ i18n.T(ctx, "settings.shared_mailboxes.remove") }
+									}
+								</form>
 							}
 						</div>
 						<form

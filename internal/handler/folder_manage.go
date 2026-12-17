@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	imapclient "github.com/cristianadrielbraun/gofer/internal/mail/imap"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -712,12 +713,6 @@ func checkFolderMovable(folder storage.ManagedFolder, provider string) error {
 }
 
 func (h *Handler) moveFolderTo(ctx context.Context, owner string, folder storage.ManagedFolder, provider, parentID string) error {
-	if err := checkFolderMovable(folder, provider); err != nil {
-		return err
-	}
-	if parentID == folder.ParentID {
-		return nil
-	}
 	var target *storage.ManagedFolder
 	if parentID != "" {
 		if parentID == folder.ID {
@@ -735,7 +730,16 @@ func (h *Handler) moveFolderTo(ctx context.Context, owner string, folder storage
 		if parent.AccountID != folder.AccountID {
 			return storage.ErrFolderNotManaged
 		}
+		if provider == providers.ProviderOutlook && folder.SharedMailbox != parent.SharedMailbox {
+			return folderRefusal(i18n.T(ctx, "mail.move.outlook_mailbox"))
+		}
 		target = &parent
+	}
+	if err := checkFolderMovable(folder, provider); err != nil {
+		return err
+	}
+	if parentID == folder.ParentID {
+		return nil
 	}
 	err := h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
 		taken, err := db.FolderNameTaken(ctx, folder.AccountID, parentID, folder.Name, folder.ID)
@@ -771,6 +775,9 @@ func (h *Handler) freeFolderName(ctx context.Context, owner, accountID, parentID
 // there has it already.
 func (h *Handler) moveFolder(ctx context.Context, owner string, folder storage.ManagedFolder, provider string, target *storage.ManagedFolder) error {
 	targetID := ""
+	if provider == providers.ProviderOutlook && target != nil && target.SharedMailbox != folder.SharedMailbox {
+		return folderRefusal(i18n.T(ctx, "mail.move.outlook_mailbox"))
+	}
 	if target != nil {
 		targetID = target.ID
 	}

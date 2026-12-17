@@ -253,3 +253,25 @@ func TestMailRuleOwnValueFindsTheFolderTheRuleUses(t *testing.T) {
 		}
 	}
 }
+
+func TestOutlookSharedMovePickers(t *testing.T) {
+	ctx := t.Context()
+	account := models.Account{Provider: "outlook", ID: "work", Name: "Work", Folders: []models.Folder{
+		{ID: "own", Name: "Personal"}, {ID: "other", Name: "Help", SharedMailbox: "help@example.com"},
+		{ID: "source", Name: "One", SharedMailbox: "sales@example.com"}, {ID: "same", Name: "Two", SharedMailbox: "sales@example.com"},
+	}}
+	var out bytes.Buffer
+	if err := MailMoveDialog(&models.Email{ID: "1", AccountID: "work", FolderID: "source"}, []models.Account{account}, MailThreadScope{}).Render(ctx, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := FolderMoveDialog(models.FolderMoveData{Account: account, FolderID: "source", FolderName: "One", Folders: account.Folders}).Render(ctx, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, attr := range []string{"data-mail-move-folder", "data-folder-move-parent"} {
+		for _, id := range []string{"same", "own", "other"} {
+			if strings.Contains(out.String(), attr+`="`+id+`"`) != (id == "same") {
+				t.Errorf("unexpected availability for %s %s", attr, id)
+			}
+		}
+	}
+}

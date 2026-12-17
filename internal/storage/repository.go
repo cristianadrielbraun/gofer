@@ -1259,6 +1259,9 @@ type DraftMessageInput struct {
 	// the draft has a send waiting: a save that may not change whom that
 	// send reaches.
 	RefuseWaitingSend bool
+	// MoveFrom identifies an Outlook draft being replaced. The transaction
+	// checks the source again before replacing it or changing its mailbox.
+	MoveFrom *DraftProviderInfo
 }
 
 func (db *DB) ReindexMessageSearch(ctx context.Context, messageID int64) error {
@@ -6939,25 +6942,8 @@ func appendUniqueRecipient(contacts []models.Contact, c models.Contact) []models
 }
 
 func (db *DB) getMessageLabels(ctx context.Context, messageID int64) ([]models.Label, error) {
-	rows, err := db.Read().QueryContext(ctx,
-		`SELECT l.id, l.account_id, l.name, l.color, l.provider_id, l.provider_type FROM labels l
-		 JOIN message_labels ml ON l.id = ml.label_id
-		 WHERE ml.message_id = ?
-		 ORDER BY l.name COLLATE NOCASE`, messageID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var labels []models.Label
-	for rows.Next() {
-		var l models.Label
-		if err := rows.Scan(&l.ID, &l.AccountID, &l.Name, &l.Color, &l.ProviderID, &l.ProviderType); err != nil {
-			return nil, err
-		}
-		labels = append(labels, l)
-	}
-	return labels, nil
+	labels, err := db.batchGetLabels(ctx, []int64{messageID})
+	return labels[messageID], err
 }
 
 // batchCountAttachments counts each message's attachments, leaving out inline
@@ -7118,10 +7104,14 @@ func (db *DB) batchGetLabels(ctx context.Context, msgIDs []int64) (map[int64][]m
 	}
 
 	query := fmt.Sprintf(
-		`SELECT ml.message_id, l.id, l.account_id, l.name, l.color, l.provider_id, l.provider_type
-		 FROM message_labels ml
-		 JOIN labels l ON ml.label_id = l.id
-		 WHERE ml.message_id IN (%s)
+		`SELECT ml.message_id, l.id, l.account_id, l.name, l.color, l.provider_id, l.provider_type,
+             COALESCE(c.cursor,'')
+         FROM message_labels ml
+         JOIN labels l ON ml.label_id = l.id
+         JOIN messages m ON m.id=ml.message_id
+         LEFT JOIN label_sync_state c ON m.graph_mailbox!='' AND l.provider_type='outlook'
+           AND c.account_id=m.account_id AND c.provider_type='outlook-colors' AND c.scope=m.graph_mailbox
+         WHERE ml.message_id IN (%s)
 		 ORDER BY l.name COLLATE NOCASE`, strings.Join(placeholders, ","))
 
 	rows, err := db.Read().QueryContext(ctx, query, args...)
@@ -7131,11 +7121,25 @@ func (db *DB) batchGetLabels(ctx context.Context, msgIDs []int64) (map[int64][]m
 	defer rows.Close()
 
 	result := make(map[int64][]models.Label)
+	palettes := make(map[string]map[string]string)
 	for rows.Next() {
 		var msgID int64
 		var l models.Label
-		if err := rows.Scan(&msgID, &l.ID, &l.AccountID, &l.Name, &l.Color, &l.ProviderID, &l.ProviderType); err != nil {
+		var palette string
+		if err := rows.Scan(&msgID, &l.ID, &l.AccountID, &l.Name, &l.Color, &l.ProviderID, &l.ProviderType, &palette); err != nil {
 			return nil, err
+		}
+		if palette != "" {
+			colors, ok := palettes[palette]
+			if !ok {
+				if err := json.Unmarshal([]byte(palette), &colors); err != nil {
+					colors = nil
+				}
+				palettes[palette] = colors
+			}
+			if color := outlookCategoryColor[colors[strings.ToLower(l.ProviderID)]]; color != "" {
+				l.Color = color
+			}
 		}
 		result[msgID] = append(result[msgID], l)
 	}

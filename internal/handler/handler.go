@@ -646,6 +646,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/accounts/{id}/shared-mailboxes", h.handleSharedMailboxesPanel)
 	mux.HandleFunc("GET /api/accounts/{id}/shared-mailboxes/manage", h.handleManageSharedMailboxes)
 	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/add", h.handleAddOutlookSharedMailbox)
+	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/remove", h.handleRemoveOutlookSharedMailbox)
 	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/discover", h.handleDiscoverSharedMailboxes)
 	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/enabled", h.handleSetSharedMailboxEnabled)
 	mux.HandleFunc("POST /api/accounts/{id}/shared-mailboxes/name", h.handleSetSharedMailboxName)
@@ -6048,6 +6049,8 @@ type composeDraftSaveResult struct {
 	DraftID       string
 	MessageID     int64
 	DraftFolderID string
+	// Published means the save already updated any waiting send atomically.
+	Published bool
 	// Sender is who the form sends the draft as, by the way it chose.
 	Sender *composeSender
 }
@@ -6077,7 +6080,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 
 	sender, err := h.composeSenderFor(ctx, account, r, false)
 	if err != nil {
-		status, text := composeSenderError(err)
+		status, text := composeSenderError(ctx, err)
 		return composeDraftSaveResult{}, &composeRequestError{status: status, message: text}
 	}
 
@@ -6114,7 +6117,15 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 	toAddrs := message.ParseDraftAddressList(r.FormValue("to"))
 	ccAddrs := message.ParseDraftAddressList(r.FormValue("cc"))
 	bccAddrs := message.ParseDraftAddressList(r.FormValue("bcc"))
-	previousDraft, _ := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
+	previousDraft, lookupErr := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
+	if account.Provider == providers.ProviderOutlook {
+		if lookupErr != nil {
+			return composeDraftSaveResult{}, &composeRequestError{status: 409, message: i18n.T(ctx, "compose.outlook.draft")}
+		}
+		if previousDraft != nil && (previousDraft.FolderID != draftFolderID || r.FormValue("from_changed") == "true" || len(r.Form["existing_attachment_id"])+len(r.Form["existing_inline_attachment_id"]) > 0) {
+			return h.saveUserComposeDraft(ctx, r)
+		}
+	}
 	msgID, err := h.db.SaveDraftMessage(ctx, storage.DraftMessageInput{
 		AccountID:         accountID,
 		FolderID:          draftFolderID,
@@ -6591,14 +6602,21 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 			}
 			if folderMailbox != "" {
 				active, accessErr := h.db.OutlookSenderMailbox(r.Context(), email.AccountID, folderMailbox)
-				if identityID == "" || accessErr != nil || active != folderMailbox {
-					writeComposeJSONError(w, r, http.StatusConflict, errComposeSharedMailboxOff.Error())
+				if accessErr != nil || active != folderMailbox {
+					if accessErr == nil {
+						accessErr = storage.ErrOutlookUnavailable
+					}
+					status, text := composeSenderError(r.Context(), accessErr)
+					writeComposeJSONError(w, r, status, text)
 					return
 				}
 				sharedFrom = folderMailbox
 			}
 		}
 		ownEmails = append(ownAddresses(account, identities), from.CatchAll...)
+		if sharedFrom != "" {
+			ownEmails = append(ownEmails, sharedFrom)
+		}
 	} else {
 		http.NotFound(w, r)
 		return
@@ -6691,8 +6709,12 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 				if box != "" {
 					identity := replyFrom(account, identities, email, box, nil).Identity
 					active, accessErr := h.db.OutlookSenderMailbox(r.Context(), email.AccountID, box)
-					if identity.ID == "" || accessErr != nil || active != box || (email.From.Email != "" && !strings.EqualFold(box, email.From.Email)) {
-						writeComposeJSONError(w, r, http.StatusConflict, errComposeSharedMailboxOff.Error())
+					if accessErr != nil || active != box || (email.From.Email != "" && !strings.EqualFold(box, email.From.Email)) {
+						if accessErr == nil {
+							accessErr = storage.ErrOutlookUnavailable
+						}
+						status, text := composeSenderError(r.Context(), accessErr)
+						writeComposeJSONError(w, r, status, text)
 						return
 					}
 					sender, isOneTime, sharedFrom = identityComposeSender(identity), false, box
@@ -6863,7 +6885,7 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	}
 	sender, err := h.composeSenderFor(ctx, account, r, true)
 	if err != nil {
-		status, text := composeSenderError(err)
+		status, text := composeSenderError(ctx, err)
 		writeComposeJSONError(w, r, status, text)
 		return
 	}
@@ -6888,15 +6910,35 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	var localDraftMessageID int64
 	if draftID != "" {
 		localDraftMessageID, err = h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, draftID)
-		if err != nil {
-			writeComposeJSONError(w, r, http.StatusConflict, errComposeSharedMailboxOff.Error())
+		if err != nil || (account.Provider == providers.ProviderOutlook && localDraftMessageID == 0) {
+			writeComposeJSONError(w, r, 409, i18n.T(ctx, "compose.outlook.draft"))
 			return
 		}
-		if account.Provider == providers.ProviderOutlook && localDraftMessageID > 0 {
-			var box string
-			if err := h.db.Read().QueryRowContext(ctx, `SELECT graph_mailbox FROM messages WHERE id=? AND account_id=?`, localDraftMessageID, accountID).Scan(&box); err != nil || box != sender.GraphMailbox {
-				writeComposeJSONError(w, r, http.StatusConflict, errComposeSharedMailboxOff.Error())
+		if account.Provider == providers.ProviderOutlook {
+			previous, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
+			if err != nil || previous == nil || previous.MessageID != localDraftMessageID {
+				writeComposeJSONError(w, r, 409, i18n.T(ctx, "compose.outlook.draft"))
 				return
+			}
+			box, err := h.db.FolderSharedMailbox(ctx, previous.FolderID)
+			if err != nil {
+				writeComposeJSONError(w, r, 500, i18n.T(ctx, "compose.outlook.lookup"))
+				return
+			}
+			if box != sender.GraphMailbox {
+				if r.FormValue("from_changed") != "true" {
+					writeComposeJSONError(w, r, 409, i18n.T(ctx, "compose.outlook.draft"))
+					return
+				}
+				saved, failure := h.saveComposeDraftFromForm(ctx, r)
+				if failure != nil {
+					writeComposeRequestError(w, r, failure)
+					return
+				}
+				if saved.MessageID != localDraftMessageID || saved.Sender == nil || saved.Sender.GraphMailbox != sender.GraphMailbox {
+					writeComposeJSONError(w, r, 409, i18n.T(ctx, "compose.outlook.draft"))
+					return
+				}
 			}
 		}
 	}
@@ -6938,7 +6980,7 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 	// refused before the draft is saved.
 	if account, err := h.ownedAccount(r.Context(), r.FormValue("account_id")); err == nil && account != nil {
 		if _, err := h.composeSenderFor(r.Context(), account, r, true); err != nil {
-			status, text := composeSenderError(err)
+			status, text := composeSenderError(r.Context(), err)
 			writeComposeJSONError(w, r, status, text)
 			return
 		}
@@ -7158,21 +7200,18 @@ func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, from
 
 	// The parent's own subject, not its stored normalized_subject: mail
 	// saved before Gofer knew a prefix, such as 答复:, still has it there.
-	var parentSubject string
-	err := h.db.Read().QueryRowContext(ctx,
-		`SELECT subject FROM messages WHERE account_id = ? AND message_id_normalized = ?
-		 AND graph_mailbox = COALESCE((
-			SELECT s.email FROM shared_mailboxes s JOIN accounts a ON a.id=s.account_id
-			WHERE a.id=? AND a.provider='outlook' AND s.email=? COLLATE NOCASE
-		 ), '') LIMIT 1`, accountID, parentID, accountID, from,
-	).Scan(&parentSubject)
-	parentSubject = message.BaseSubject(parentSubject)
-	if err != nil || parentSubject == "" || parentSubject != message.BaseSubject(subject) {
+	parents, err := h.db.ComposeParentSubjects(ctx, accountID, parentID, from)
+	if err != nil {
 		return "", ""
 	}
-
-	inReplyTo := "<" + parentID + ">"
-	return inReplyTo, message.FormatReferences(referencesRaw, inReplyTo)
+	want := message.BaseSubject(subject)
+	for _, parent := range parents {
+		if want != "" && message.BaseSubject(parent) == want {
+			inReplyTo := "<" + parentID + ">"
+			return inReplyTo, message.FormatReferences(referencesRaw, inReplyTo)
+		}
+	}
+	return "", ""
 }
 
 func sentSnippet(body, subject string) string {
@@ -7757,6 +7796,19 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 		destinations[i] = folderID
 	}
 
+	// Validate the full selection before queuing any of its moves.
+	for i, target := range targets {
+		for _, info := range target.Infos {
+			if info.AccountProvider != providers.ProviderOutlook {
+				continue
+			}
+			box, err := h.db.FolderSharedMailbox(ctx, destinations[i])
+			if err != nil || box != info.GraphMailbox {
+				moveRefused(w, r, i18n.T(ctx, "mail.move.outlook_mailbox"), 400)
+				return
+			}
+		}
+	}
 	updated := 0
 	for i, target := range targets {
 		var moving []storage.ThreadMessageMutationInfo
@@ -8081,6 +8133,13 @@ func (h *Handler) handleMoveMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if info.AccountProvider == providers.ProviderOutlook {
+		box, err := h.db.FolderSharedMailbox(ctx, destFolderID)
+		if err != nil || box != info.GraphMailbox {
+			http.Error(w, i18n.T(ctx, "mail.move.outlook_mailbox"), 400)
+			return
+		}
+	}
 	ctx = storage.WithUserMailAction(ctx, storage.MailActionMove)
 	if err := h.db.MoveMessageAndQueueForUser(ctx, msgID, info.FolderID, destFolderID, h.userID(ctx)); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
@@ -8451,7 +8510,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 			http.NotFound(w, r)
 			return
 		}
-		shared = r.PostFormValue("shared_mail") == "true" || h.mailCredentials().MicrosoftSharedEnabled(r.Context(), id)
+		shared = outlookSharedReconnect(r, h.mailCredentials().MicrosoftSharedEnabled(r.Context(), id))
 		if shared {
 			formData["shared_mail"] = "true"
 		}
@@ -8668,8 +8727,15 @@ func (h *Handler) finishMicrosoftAccount(ctx context.Context, flow *mailauth.Acc
 	err = h.mailCredentials().UpsertOAuthAccount(ctx, accountID, providers.OAuthMicrosoft, providerAccountID, token.AccessToken, token.RefreshToken, token.TokenType, expiresAt, scopes)
 	if err != nil {
 		log.Printf("warning: failed to store microsoft oauth tokens for account %s: %v", accountID, err)
-	} else if _, _, err := h.resolveImportedLogin(ctx, userID, accountID, storage.ImportedLoginSignIn); err != nil {
-		log.Printf("microsoft callback: turn on imported services for %s: %v", accountID, err)
+	} else {
+		if !shared && formData["account_id"] != "" {
+			if _, err := h.db.MarkOutlookConsentMissing(ctx, accountID); err != nil {
+				log.Printf("microsoft callback: disable shared senders: %v", err)
+			}
+		}
+		if _, _, err := h.resolveImportedLogin(ctx, userID, accountID, storage.ImportedLoginSignIn); err != nil {
+			log.Printf("microsoft callback: turn on imported services for %s: %v", accountID, err)
+		}
 	}
 
 	h.closeBodyClient(accountID)

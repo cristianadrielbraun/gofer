@@ -37,6 +37,9 @@ func (s *userMailDeliveryScope) sendProvider(ctx context.Context, send storage.O
 	if s.providerMail.RetryAt().After(next) {
 		next = s.providerMail.RetryAt()
 	}
+	if at := mail.OutlookMailboxRetryAt(err); at.After(next) {
+		next = at
+	}
 	if err != nil || result.Outcome != models.SendSuccess {
 		if err == nil {
 			err = errors.New("provider delivery was not confirmed")

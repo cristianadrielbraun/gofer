@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -59,9 +60,11 @@ func outlookMailboxReady(box storage.SharedMailbox) bool {
 		box.LastSeenAt.After(time.Unix(0, 0)) && !box.RetryAt.After(time.Now())
 }
 
-// Shared mail is polled on the regular account sync. A delegated mailbox
-// has no subscription and cannot invalidate the personal delta cursors.
-func (o *SyncOrchestrator) syncOutlookShared(ctx context.Context, accountID, token string, categories map[string]outlookCategory) {
+// A personal push can wake the account many times a minute. Persist each
+// delegated deadline because managed workers are short lived.
+const outlookSharedInterval = 5 * time.Minute
+
+func (o *SyncOrchestrator) syncOutlookShared(ctx context.Context, accountID, token string) {
 	account, boxes, err := o.outlookSharedMailboxes(ctx, accountID)
 	if err != nil {
 		log.Printf("outlook %s: list shared mailboxes: %v", accountID, err)
@@ -93,7 +96,7 @@ func (o *SyncOrchestrator) syncOutlookShared(ctx context.Context, accountID, tok
 		if ctx.Err() != nil || o.userGraphRetryErr != nil {
 			return
 		}
-		if !outlookMailboxReady(box) {
+		if !box.Enabled || box.RetryAt.After(time.Now()) || box.NextPoll.After(time.Now()) {
 			continue
 		}
 		address, err := providers.OutlookSharedAddress(box.Email, account.email)
@@ -101,7 +104,13 @@ func (o *SyncOrchestrator) syncOutlookShared(ctx context.Context, accountID, tok
 			log.Printf("outlook %s: invalid shared address", accountID)
 			continue
 		}
-		err = o.pollOutlookMailbox(ctx, account, token, address, categories)
+		if err := o.withSyncStore(ctx, func(db *storage.DB) error {
+			return db.SaveLabelSyncCursor(ctx, accountID, "outlook-poll", address, time.Now().Add(outlookSharedInterval).UTC().Format(time.RFC3339Nano))
+		}); err != nil {
+			log.Printf("outlook %s: save shared poll time: %v", accountID, err)
+			continue
+		}
+		err = o.pollOutlookMailbox(ctx, account, token, address, !outlookMailboxReady(box))
 		if ctx.Err() == nil && !sharedGraphEnabled(ctx, o.tokenProvider, accountID) {
 			markMissingConsent()
 			return
@@ -111,13 +120,13 @@ func (o *SyncOrchestrator) syncOutlookShared(ctx context.Context, accountID, tok
 		}
 		revoked := errors.Is(err, errOutlookMailboxRevoked)
 		stale := err != nil
-		retryAt := outlookMailboxRetryAt(err)
+		retryAt := OutlookMailboxRetryAt(err)
 		if !revoked && stale == box.SyncStale && retryAt.IsZero() {
 			continue
 		}
 		if saveErr := o.withSyncStore(ctx, func(db *storage.DB) error {
 			if revoked {
-				return db.RevokeOutlookMailbox(ctx, accountID, address)
+				return db.SuspendOutlookMailbox(ctx, accountID, address)
 			}
 			return db.SetOutlookMailboxStale(ctx, accountID, address, stale, retryAt)
 		}); saveErr != nil {
@@ -148,12 +157,29 @@ type outlookMailboxRetry struct{ at time.Time }
 
 func (e *outlookMailboxRetry) Error() string { return "shared Outlook mailbox temporarily unavailable" }
 
-func outlookMailboxRetryAt(err error) time.Time {
+// OutlookMailboxRetryAt returns a delegated request's retry deadline.
+// An unrelated error has no mailbox deadline.
+func OutlookMailboxRetryAt(err error) time.Time {
 	var retry *outlookMailboxRetry
 	if errors.As(err, &retry) {
 		return retry.at
 	}
 	return time.Time{}
+}
+
+// Convert before the managed account gate sees the provider response.
+// A token refresh and personal requests retain the account-wide policy.
+func outlookDelegatedError(err error) error {
+	var api *providerAPIError
+	if errors.As(err, &api) && (api.StatusCode == http.StatusTooManyRequests || api.StatusCode == http.StatusServiceUnavailable) {
+		if api.RetryAt.After(time.Now()) {
+			return &outlookMailboxRetry{at: api.RetryAt}
+		}
+		if api.StatusCode == http.StatusTooManyRequests {
+			return &outlookMailboxRetry{at: time.Now().Add(outlookThrottleFallback)}
+		}
+	}
+	return err
 }
 
 // Only a direct failure of a child collection or an optional well-known
@@ -246,9 +272,27 @@ func (o *SyncOrchestrator) verifiedOutlookInbox(ctx context.Context, account out
 
 // Keep syncing healthy folders. Only a complete poll clears the warning,
 // including when a later folder succeeds after an earlier failure.
-func (o *SyncOrchestrator) pollOutlookMailbox(ctx context.Context, account outlookSharedAccount, token, address string, categories map[string]outlookCategory) error {
+func (o *SyncOrchestrator) pollOutlookMailbox(ctx context.Context, account outlookSharedAccount, token, address string, verify bool) error {
 	accountID := account.id
-	targets, failure := o.syncOutlookMailboxFolders(ctx, accountID, token, address)
+	folders, failure := listOutlookMailboxFolders(ctx, token, address, o.outlookJSON)
+	if verify {
+		// Imports and suspended boxes have no usable sender until the root
+		// listing and its well-known Inbox have both been verified.
+		if failure != nil {
+			return failure
+		}
+		if account.owner == "" || account.subject == "" || !sharedGraphEnabled(ctx, o.tokenProvider, accountID) {
+			return errSharedGraphAccess
+		}
+		if err := o.withSyncStore(ctx, func(db *storage.DB) error { return db.ConfirmOutlookMailbox(ctx, accountID, account.subject, address) }); err != nil {
+			return err
+		}
+		o.publishOutlookMailboxStatus(accountID)
+	}
+	var targets []outlookGraphFolderSyncTarget
+	if failure == nil {
+		targets, failure = o.storeListedOutlookFolders(ctx, accountID, address, folders)
+	}
 	if partial, ok := failure.(*outlookOptionalFolderError); ok {
 		inbox, err := o.verifiedOutlookInbox(ctx, account, token, address, partial)
 		if err != nil {
@@ -266,8 +310,8 @@ func (o *SyncOrchestrator) pollOutlookMailbox(ctx context.Context, account outlo
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := o.syncOutlookGraphFolder(ctx, accountID, token, target, categories, i+1, len(targets)); err != nil {
-			if errors.Is(err, errOutlookMailboxRevoked) || o.userGraphRetryErr != nil || !outlookMailboxRetryAt(err).IsZero() {
+		if err := o.syncOutlookGraphFolder(ctx, accountID, token, target, nil, i+1, len(targets)); err != nil {
+			if errors.Is(err, errOutlookMailboxRevoked) || o.userGraphRetryErr != nil || !OutlookMailboxRetryAt(err).IsZero() {
 				return err
 			}
 			failure = err
@@ -276,7 +320,43 @@ func (o *SyncOrchestrator) pollOutlookMailbox(ctx context.Context, account outlo
 			}
 		}
 	}
+	if failure == nil {
+		return o.syncOutlookSharedColors(ctx, accountID, token, address)
+	}
 	return failure
+}
+
+// Category names belong to the message, but their preset colors live in
+// each mailbox's own catalog. Some delegates can read mail without access
+// to the catalog. In that case keep the last colors or Gofer's defaults.
+func (o *SyncOrchestrator) syncOutlookSharedColors(ctx context.Context, account, token, box string) error {
+	var used bool
+	if err := o.withSyncStore(ctx, func(db *storage.DB) error {
+		return db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m JOIN message_labels ml ON ml.message_id=m.id
+   JOIN labels l ON l.id=ml.label_id WHERE m.account_id=? AND m.graph_mailbox=? AND l.provider_type='outlook')`, account, box).Scan(&used)
+	}); err != nil || !used {
+		return err
+	}
+	var catalog outlookCategoriesResponse
+	if err := o.outlookJSON(ctx, http.MethodGet, outlookGraphBaseURL+providers.GraphRoot(box)+"/outlook/masterCategories", token, outlookImmutableIDHeaders(), nil, &catalog); err != nil {
+		if !OutlookMailboxRetryAt(err).IsZero() || errors.Is(err, errSharedGraphAccess) {
+			return err
+		}
+		return nil
+	}
+	colors := make(map[string]string)
+	for _, c := range catalog.Value {
+		colors[strings.ToLower(strings.TrimSpace(c.DisplayName))] = c.Color
+	}
+	data, err := json.Marshal(colors)
+	if err != nil {
+		return err
+	}
+	return o.withSyncStore(ctx, func(db *storage.DB) error {
+		_, err := db.Write().ExecContext(ctx, `INSERT INTO label_sync_state(account_id,provider_type,scope,cursor) VALUES(?,'outlook-colors',?,?)
+   ON CONFLICT(account_id,provider_type,scope) DO UPDATE SET cursor=excluded.cursor,updated_at=CURRENT_TIMESTAMP WHERE cursor!=excluded.cursor`, account, box, string(data))
+		return err
+	})
 }
 
 // Validate a page before applying even its removals. A missing value is
@@ -362,6 +442,10 @@ func (o *SyncOrchestrator) syncOutlookMailboxFolders(ctx context.Context, accoun
 	if err != nil {
 		return nil, err
 	}
+	return o.storeListedOutlookFolders(ctx, accountID, box, folders)
+}
+
+func (o *SyncOrchestrator) storeListedOutlookFolders(ctx context.Context, accountID, box string, folders []outlookGraphFolder) ([]outlookGraphFolderSyncTarget, error) {
 	if box != "" {
 		for i := range folders {
 			f := &folders[i]

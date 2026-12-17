@@ -69,7 +69,7 @@ func testOutlookSharedDelivery(t *testing.T, mode, problem string) {
 			t.Error("wrong Graph owner")
 		}
 		switch r.URL.Path {
-		case "/me/outlook/masterCategories":
+		case "/me/outlook/masterCategories", "/users/" + help + "/outlook/masterCategories", "/users/" + sales + "/outlook/masterCategories":
 			fmt.Fprint(w, `{"value":[]}`)
 			return
 		case "/$batch":
@@ -176,6 +176,7 @@ func testOutlookSharedDelivery(t *testing.T, mode, problem string) {
 	outlookGraphBaseURL = server.URL
 	defer func() { outlookGraphBaseURL = before }()
 	for stage = 0; stage <= 3; stage++ {
+		withStore(func(db *storage.DB) error { advanceSharedPoll(t, db); return nil })
 		if err := poll(); err != nil {
 			t.Fatal(err)
 		}
@@ -414,7 +415,7 @@ func TestOutlookSharedPartialDiscoveryGuards(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			o.syncOutlookShared(ctx, "acc", "fixture", nil)
+			o.syncOutlookShared(ctx, "acc", "fixture")
 			boxes, err := db.ListSharedMailboxes(ctx, "acc")
 			if problem == "disabled-during-probe" && !siblingChecked {
 				t.Error("disabling a mailbox blocked its sibling")
@@ -452,7 +453,7 @@ func TestOutlookSharedPartialDiscoveryGuards(t *testing.T) {
 					t.Error("missing mailbox cooldown")
 				}
 				previous := requests
-				o.syncOutlookShared(ctx, "acc", "fixture", nil)
+				o.syncOutlookShared(ctx, "acc", "fixture")
 				if requests != previous {
 					t.Error("retried the mailbox during its cooldown")
 				}

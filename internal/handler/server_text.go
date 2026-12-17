@@ -329,6 +329,13 @@ var serverTextPrefixes = []struct{ english, key string }{
 
 // serverTextKeys maps each English text serverText knows to its message.
 var serverTextKeys = map[string]string{
+	"shared Outlook mailbox temporarily unavailable": "compose.outlook.busy",
+	"conflicting Outlook senders":                    "compose.outlook.sender_mismatch",
+	"shared mailbox unavailable":                     "compose.outlook.off",
+	"shared mail permission required":                "compose.outlook.consent",
+	"shared Microsoft mail access is unavailable":    "compose.outlook.consent",
+	"could not check Outlook sender":                 "compose.outlook.lookup",
+
 	"Your Gofer administrator doesn't allow accounts with only calendars or contacts.":                        "server.account_type_dav",
 	"The provider requires consent again.":                                                                    "server.text.the_provider_requires_consent_again_2",
 	"The provider authorization is no longer valid.":                                                          "server.text.the_provider_authorization_is_no_longer_valid_2",

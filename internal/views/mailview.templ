@@ -1364,13 +1364,15 @@ templ MailMoveDialog(email *models.Email, accounts []models.Account, scope MailT
 			@folderPickerList(i18n.T(ctx, "mail.move.no_match"), templ.Attributes{"role": "listbox", "aria-label": i18n.T(ctx, "mail.move.folders"), "data-mail-move-list": "", "data-mail-move-source-account": email.AccountID}) {
 				for _, account := range moveTargetAccounts(accounts, email.AccountID) {
 					{{ own := account.ID == email.AccountID }}
+					{{ source, known := mailFolderByID(accounts, email.FolderID) }}
+					{{ scopeMailbox := own && known && account.Provider == "outlook" }}
 					{{ problem := mailMoveAccountProblem(ctx, account, own) }}
 					{{ makes := problem == "" && account.Provider != "gmail" }}
 					@folderPickerAccount(account, mailMoveAccountNote(ctx, account, own, problem)) {
 						// A new folder can go in any account the email can move to,
 						// at the top or inside a folder. Gmail's labels aren't places
 						// to move to, so its own account offers a new label instead.
-						if makes {
+						if makes && (!scopeMailbox || source.SharedMailbox == "") {
 							@mailMoveNewRow(account)
 						} else if own && account.Provider == "gmail" {
 							<button
@@ -1386,28 +1388,30 @@ templ MailMoveDialog(email *models.Email, accounts []models.Account, scope MailT
 							</button>
 						}
 						for _, entry := range folderPickerEntries(ctx, account, false) {
-							{{ current := entry.Folder.ID == email.FolderID }}
-							<div class="group relative" data-folder-picker-row data-search-text={ entry.Search }>
-								<button
-									type="button"
-									role="option"
-									aria-selected="false"
-									disabled?={ problem != "" || current || (!own && !mailMoveTakesOtherAccounts(account, entry.Folder)) }
-									class={ "flex w-full min-w-0 items-center gap-2.5 py-1.5 text-left enabled:hover:bg-accent/50 aria-selected:bg-primary/10 aria-selected:text-primary disabled:cursor-default disabled:opacity-50", templ.KV("pr-14", makes), templ.KV("pr-6", !makes) }
-									style={ folderPickerIndent(entry.Depth) }
-									data-mail-move-folder={ entry.Folder.ID }
-									data-mail-move-account={ account.ID }
-									data-on-click={ onAction("selectMoveFolder", actionElement) }
-								>
-									@folderPickerName(entry)
-									if current {
-										<span class="shrink-0 text-[11px] text-muted-foreground">{ i18n.T(ctx, "mail.move.current") }</span>
+							if !scopeMailbox || entry.Folder.SharedMailbox == source.SharedMailbox {
+								{{ current := entry.Folder.ID == email.FolderID }}
+								<div class="group relative" data-folder-picker-row data-search-text={ entry.Search }>
+									<button
+										type="button"
+										role="option"
+										aria-selected="false"
+										disabled?={ problem != "" || current || (!own && !mailMoveTakesOtherAccounts(account, entry.Folder)) }
+										class={ "flex w-full min-w-0 items-center gap-2.5 py-1.5 text-left enabled:hover:bg-accent/50 aria-selected:bg-primary/10 aria-selected:text-primary disabled:cursor-default disabled:opacity-50", templ.KV("pr-14", makes), templ.KV("pr-6", !makes) }
+										style={ folderPickerIndent(entry.Depth) }
+										data-mail-move-folder={ entry.Folder.ID }
+										data-mail-move-account={ account.ID }
+										data-on-click={ onAction("selectMoveFolder", actionElement) }
+									>
+										@folderPickerName(entry)
+										if current {
+											<span class="shrink-0 text-[11px] text-muted-foreground">{ i18n.T(ctx, "mail.move.current") }</span>
+										}
+									</button>
+									if makes {
+										@folderPickerSubfolderButton(account.ID, entry, templ.Attributes{"data-on-click": onAction("startMoveFolderCreate", actionElement)})
 									}
-								</button>
-								if makes {
-									@folderPickerSubfolderButton(account.ID, entry, templ.Attributes{"data-on-click": onAction("startMoveFolderCreate", actionElement)})
-								}
-							</div>
+								</div>
+							}
 						}
 					}
 				}

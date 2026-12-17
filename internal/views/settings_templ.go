@@ -13533,8 +13533,8 @@ func accountConnectionTestServices(ctx context.Context, account models.Account) 
 	case "outlook":
 		return []accountConnectionTestService{{
 			ID:          "graph",
-			Label:       "Microsoft Graph",
-			Description: i18n.T(ctx, "settings.account.test.checking_service", "service", "Microsoft Graph"),
+			Label:       "Outlook",
+			Description: i18n.T(ctx, "settings.account.test.checking_service", "service", "Outlook"),
 		}}
 	}
 	return []accountConnectionTestService{
@@ -26191,7 +26191,7 @@ func accountEditUsesProviderAPI(provider string) bool {
 
 func providerAPIMailTransportLabel(provider string) string {
 	if strings.EqualFold(strings.TrimSpace(provider), "outlook") {
-		return "Microsoft Graph"
+		return "Outlook"
 	}
 	return "Gmail API"
 }

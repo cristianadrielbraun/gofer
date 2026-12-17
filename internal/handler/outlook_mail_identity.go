@@ -14,7 +14,7 @@ import (
 func (h *Handler) outlookMailboxToken(ctx context.Context, account, box string) (string, error) {
 	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, account)
 	if err == nil && box != "" && !h.mailCredentials().MicrosoftSharedEnabled(ctx, account) {
-		return "", errComposeSharedMailboxOff
+		return "", storage.ErrOutlookConsent
 	}
 	return token, err
 }

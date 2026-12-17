@@ -62,6 +62,7 @@ type SharedMailbox struct {
 	// unless the mailbox asked the client to wait before polling again.
 	SyncStale bool
 	RetryAt   time.Time
+	NextPoll  time.Time
 	// ServerName is the server's name for the mailbox, CustomName the
 	// user's; Name what Gofer calls it (sharedmailbox.MailboxName).
 	ServerName   string
@@ -213,7 +214,8 @@ func withSharedMailboxWrites[T any](ctx context.Context, db *DB, sync func(share
 func (db *DB) ListSharedMailboxes(ctx context.Context, accountID string) ([]SharedMailbox, error) {
 	rows, err := db.Read().QueryContext(ctx, `
 		SELECT sm.account_id, email, state, enabled, server_name, custom_name, discovered_at, last_seen_at,
-		       COALESCE(mailbox_status.last_error, '') != '', COALESCE(mailbox_status.cursor, '')
+		       COALESCE(mailbox_status.last_error, '') != '', COALESCE(mailbox_status.cursor, ''), COALESCE((SELECT cursor FROM label_sync_state
+            WHERE account_id=sm.account_id AND scope=sm.email AND provider_type='outlook-poll'),'')
 		FROM shared_mailboxes sm `+outlookMailboxStatusSQL("sm.account_id", "sm.email")+`
 		WHERE sm.account_id = ? ORDER BY email`, accountID)
 	if err != nil {
@@ -223,10 +225,11 @@ func (db *DB) ListSharedMailboxes(ctx context.Context, accountID string) ([]Shar
 	var out []SharedMailbox
 	for rows.Next() {
 		var m SharedMailbox
-		var resume string
-		if err := rows.Scan(&m.AccountID, &m.Email, &m.State, &m.Enabled, &m.ServerName, &m.CustomName, &m.DiscoveredAt, &m.LastSeenAt, &m.SyncStale, &resume); err != nil {
+		var resume, next string
+		if err := rows.Scan(&m.AccountID, &m.Email, &m.State, &m.Enabled, &m.ServerName, &m.CustomName, &m.DiscoveredAt, &m.LastSeenAt, &m.SyncStale, &resume, &next); err != nil {
 			return nil, err
 		}
+		m.NextPoll, _ = time.Parse(time.RFC3339Nano, next)
 		if m.SyncStale && resume != "" {
 			m.RetryAt, _ = time.Parse(time.RFC3339Nano, resume)
 		}
@@ -1004,7 +1007,7 @@ func (db *DB) DisabledSharedMailboxes(ctx context.Context, accountID string) (ma
 // sharedMailboxOnSQL is a condition true for a folder (alias) unless it is
 // in a shared mailbox the user turned off.
 func sharedMailboxOnSQL(alias string) string {
-	return `NOT EXISTS (SELECT 1 FROM shared_mailboxes off_mailbox WHERE off_mailbox.account_id = ` + alias + `.account_id AND off_mailbox.email = ` + alias + `.shared_mailbox AND ` + alias + `.shared_mailbox != '' AND (off_mailbox.enabled = 0 OR off_mailbox.state='removed'))`
+	return `NOT EXISTS (SELECT 1 FROM shared_mailboxes off_mailbox WHERE off_mailbox.account_id = ` + alias + `.account_id AND off_mailbox.email = ` + alias + `.shared_mailbox AND ` + alias + `.shared_mailbox != '' AND (off_mailbox.enabled = 0 OR (off_mailbox.state='removed' AND EXISTS (SELECT 1 FROM accounts a_box WHERE a_box.id=off_mailbox.account_id AND a_box.provider='outlook'))))`
 }
 
 // SetSharedMailboxServerNames records the names the server gives an

@@ -14,6 +14,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 const graphSMTPSend = "https://graph.microsoft.com/SMTP.Send"
@@ -261,5 +262,28 @@ func TestOutlookSharedReconnectPreservesSeparateConsent(t *testing.T) {
 	p.finish(t, state)
 	if p.needsConsent(t) {
 		t.Fatal("lost SMTP grant")
+	}
+	const box = "sales@example.com"
+	if err := p.h.userStorage.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		return db.AddOutlookMailbox(t.Context(), p.id, "same-subject", box)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, asked = p.authorize(t, url.Values{"provider": {"outlook"}, "flow_action": {"reconnect"}, "account_id": {p.id}, "email_address": {"shared@mail.test"}, "shared_mail": {"false"}})
+	if strings.Contains(asked, ".Shared") {
+		t.Fatal("personal reconnect still asks for shared permission")
+	}
+	p.finish(t, state)
+	_, asked = p.reconnect(t, false)
+	if strings.Contains(asked, ".Shared") {
+		t.Fatal("opt-out was not saved")
+	}
+	if err := p.h.userStorage.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		if _, err := db.OutlookSenderMailbox(t.Context(), p.id, box); err != storage.ErrOutlookConsent {
+			t.Errorf("opt-out did not stop the sender immediately: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

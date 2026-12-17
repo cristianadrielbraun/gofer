@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	mailservice "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
@@ -50,6 +51,10 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 		switch key {
 		case "GET " + root + "/mailFolders/inbox":
 			fmt.Fprint(w, `{"id":"f"}`)
+		case "GET /users/busy@example.com/mailFolders/inbox":
+			http.Error(w, "busy", 429)
+		case "GET /users/slow@example.com/mailFolders/inbox":
+			http.Error(w, "timeout", 504)
 		case "GET /users/missing@example.com/mailFolders/inbox":
 			http.NotFound(w, r)
 		case "GET " + root + "/messages/m/$value":
@@ -64,6 +69,13 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 				t.Errorf("move: %v %v", payload, err)
 			}
 			fmt.Fprint(w, `{"id":"m"}`)
+		case "DELETE " + root + "/messages/draft":
+			w.WriteHeader(204)
+		case "DELETE /me/messages/old":
+			if hits["POST "+root+"/messages"] == 0 {
+				t.Error("deleted old draft before saving")
+			}
+			w.WriteHeader(204)
 		case "POST " + root + "/messages", "POST " + root + "/sendMail":
 			raw, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, r.Body))
 			if err != nil {
@@ -98,20 +110,32 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 	outlookGraphBaseURL = server.URL
 	defer func() { outlookGraphBaseURL = prior }()
 	add := func(address string) {
-		r := ownerRequest(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(url.Values{"email": {address}}.Encode())))
+		r := ownerRequest(httptest.NewRequest(http.MethodPost, "/api/accounts/"+account+"/shared-mailboxes/add", strings.NewReader(url.Values{"email": {address}}.Encode())))
 		r.SetPathValue("id", account)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
 		h.handleAddOutlookSharedMailbox(w, r)
+		if address == "busy@example.com" && !strings.Contains(w.Body.String(), "later") {
+			t.Error("throttle not explained")
+		}
+		if address == "slow@example.com" && !strings.Contains(w.Body.String(), "timed out") {
+			t.Error("timeout not explained")
+		}
+		if address == "missing@example.com" && !strings.Contains(w.Body.String(), address) {
+			t.Error("lost typed address")
+		}
 		if w.Code != 200 {
 			t.Fatalf("add returned %d", w.Code)
 		}
 	}
-	for _, address := range []string{"owner@example.com", "../me", "missing@example.com"} {
+	for _, address := range []string{"owner@example.com", "../me", "missing@example.com", "busy@example.com", "slow@example.com"} {
 		add(address)
 	}
 	if boxes, err := db.ListSharedMailboxes(ctx, account); err != nil || len(boxes) != 0 {
 		t.Fatalf("invalid mailboxes %v %v", boxes, err)
+	}
+	if err := db.SetSetting(ctx, "owner", "ui_settings", `{"shared_mailboxes_auto_identities":"true"}`); err != nil {
+		t.Fatal(err)
 	}
 	add("Sales@example.com")
 	add(box)
@@ -178,6 +202,25 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 	if email.FolderID != "inbox-sales" {
 		t.Fatal("missing shared message")
 	}
+	// All three endpoints must reject the change before any provider I/O.
+	for _, tc := range []struct {
+		id, body string
+		handle   http.HandlerFunc
+	}{
+		{email.ID, "folder_id=personal", h.handleMoveMessage},
+		{"", `{"folder_id":"personal","targets":[{"id":"` + email.ID + `"}]}`, h.handleMoveMessages},
+		{"custom-sales", "parent=personal", h.handleMoveFolderTo},
+	} {
+		req := ownerRequest(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body)))
+		req = req.WithContext(i18n.WithLocale(req.Context(), "de"))
+		req.SetPathValue("id", tc.id)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		tc.handle(rec, req)
+		if rec.Code != 400 || strings.TrimSpace(rec.Body.String()) != i18n.T(req.Context(), "mail.move.outlook_mailbox") {
+			t.Errorf("cross-mailbox move %s: %d %s", tc.id, rec.Code, rec.Body.String())
+		}
+	}
 	var bar strings.Builder
 	if err := views.MailViewReplyBar(&email).Render(ctx, &bar); err != nil || !strings.Contains(bar.String(), `data-email-id="`+email.ID+`"`) {
 		t.Errorf("reply bar missing local message ID: %v", err)
@@ -231,8 +274,12 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	const personalDraft = "<personal-draft@example.com>"
-	if _, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: account, FolderID: "personal-drafts", InternetMessageID: personalDraft, FromEmail: "owner@example.com"}); err != nil {
+	original, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: account, FolderID: "personal-drafts", InternetMessageID: personalDraft, FromEmail: "owner@example.com"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if parent, _ := h.validComposeThreadHeaders(ctx, account, "owner@example.com", "Re: Quote", "<customer@example.com>", ""); parent == "" {
+		t.Error("lost shared reply parent")
 	}
 	form.Set("draft_id", personalDraft)
 	switched := ownerRequest(httptest.NewRequest(http.MethodPost, "/compose", strings.NewReader(form.Encode())))
@@ -242,13 +289,63 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 	if conflict.Code != http.StatusConflict {
 		t.Fatalf("personal draft accepted for shared sender: %d", conflict.Code)
 	}
-	form.Del("draft_id")
+	if err := db.SetMessageProviderMessageID(ctx, original, "old"); err != nil {
+		t.Fatal(err)
+	}
+	quote := filepath.Join(t.TempDir(), "quote.txt")
+	if err := os.WriteFile(quote, []byte("Lunch"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Write().Exec("INSERT INTO attachments(message_id,filename,content_type,size_bytes,storage_path) VALUES(?,'quote.txt','text/plain',5,?)", original, quote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachment, _ := res.LastInsertId()
+	form.Set("existing_attachment_id", fmt.Sprint(attachment))
+	form.Set("from_changed", "true")
+	if _, err := db.Write().Exec(`CREATE TRIGGER reject_switched_draft BEFORE UPDATE OF graph_mailbox ON messages BEGIN SELECT RAISE(ABORT,'fixture');END`); err != nil {
+		t.Fatal(err)
+	}
+	failed := ownerRequest(httptest.NewRequest(http.MethodPost, "/compose/draft", strings.NewReader(form.Encode())))
+	failed.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	failedResponse := httptest.NewRecorder()
+	h.handleComposeDraft(failedResponse, failed)
+	if failedResponse.Code < 400 || hits["DELETE /me/messages/old"] != 0 || hits["DELETE "+root+"/messages/draft"] != 1 {
+		t.Fatalf("cleaned wrong draft after failed publication: %d %v", failedResponse.Code, hits)
+	}
+	if _, err := db.Write().Exec("DROP TRIGGER reject_switched_draft"); err != nil {
+		t.Fatal(err)
+	}
 	req := ownerRequest(httptest.NewRequest(http.MethodPost, "/compose", strings.NewReader(form.Encode())))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	queued := httptest.NewRecorder()
 	h.handleCompose(queued, req)
 	if queued.Code != http.StatusAccepted {
 		t.Fatalf("compose: %d %s", queued.Code, queued.Body.String())
+	}
+	if moved, err := db.GetDraftProviderInfoInternal(ctx, account, personalDraft); err != nil || moved == nil || moved.MessageID != original || moved.FolderID != "drafts-sales" || hits["DELETE /me/messages/old"] != 1 {
+		t.Errorf("draft was not replaced: %+v %v", moved, err)
+	}
+	if att, err := db.GetAttachmentFetchInfoForUser(ctx, attachment, "owner"); err != nil || att == nil {
+		t.Errorf("attachment unavailable after moving: %v", err)
+	}
+	// A second update outside the save transaction could overwrite another
+	// form's delivery snapshot. Only the atomic update is allowed.
+	if _, err := db.Write().Exec(`CREATE TRIGGER reject_second_snapshot BEFORE UPDATE OF draft_id ON outgoing_sends BEGIN SELECT RAISE(ABORT,'stale refresh'); END`); err != nil {
+		t.Fatal(err)
+	}
+	// An open form keeps the same attachment handles across later autosaves.
+	for range 2 {
+		resave := ownerRequest(httptest.NewRequest(http.MethodPost, "/compose/draft", strings.NewReader(form.Encode())))
+		resave.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		saved := httptest.NewRecorder()
+		h.handleComposeDraft(saved, resave)
+		if saved.Code != 200 {
+			t.Errorf("resave after switch: %d %s", saved.Code, saved.Body.String())
+		}
+	}
+	if _, err := db.Write().Exec("DROP TRIGGER reject_second_snapshot"); err != nil {
+		t.Fatal(err)
 	}
 	h.runDueOutgoingSends(ctx)
 	var status, from, transport, problem string
@@ -324,8 +421,17 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Write().Exec("UPDATE folders SET name='Quotes' WHERE id='personal'"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.renameFolder(ctx, "owner", folder, "outlook", "Quotes"); err != nil || hits["PATCH "+root+"/mailFolders/custom"] != 1 {
 		t.Fatalf("shared folder operation: %v %v", err, hits)
+	}
+	if err := db.DeleteAccountIdentityGuarded(ctx, "owner", account, ids[0].ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rec := reply(); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"shared_from":"sales@example.com"`) {
+		t.Errorf("deleted identity blocked reply or lost guard: %d", rec.Code)
 	}
 	if err := h.mailboxAuth.UpsertOAuthAccount(ctx, account, providers.OAuthMicrosoft, "subject", "personal", "", "Bearer", &expires, testGraphMailScopes+" https://graph.microsoft.com/MailboxSettings.ReadWrite"); err != nil {
 		t.Fatal(err)
@@ -335,6 +441,18 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 	}
 	if _, err := h.renameFolder(ctx, "owner", folder, "outlook", "Offers"); err == nil || hits["PATCH "+root+"/mailFolders/custom"] != 1 {
 		t.Error("folder mutation used a personal grant after shared access was withdrawn")
+	}
+	remove := ownerRequest(httptest.NewRequest(http.MethodPost, "/api/accounts/"+account+"/shared-mailboxes/remove", strings.NewReader(url.Values{"email": {help}}.Encode())))
+	remove.SetPathValue("id", account)
+	remove.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	removed := httptest.NewRecorder()
+	h.syncer = nil
+	h.handleRemoveOutlookSharedMailbox(removed, remove)
+	if removed.Code != 200 || strings.Contains(removed.Body.String(), help) {
+		t.Error("removed mailbox still listed")
+	}
+	if _, err := db.OutlookSenderMailbox(ctx, account, help); err == nil {
+		t.Error("removed address fell back to personal")
 	}
 	if err := db.SetSharedMailboxEnabled(ctx, account, box, false); err != nil {
 		t.Fatal(err)

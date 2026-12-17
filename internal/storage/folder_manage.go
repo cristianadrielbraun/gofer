@@ -126,8 +126,10 @@ func (db *DB) FolderNameTaken(ctx context.Context, accountID, parentID, name, ex
 	err := db.Read().QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM folders
 		WHERE account_id = ? AND COALESCE(parent_id, '') = ? AND id != ?
-		  AND lower(name) = lower(?) AND COALESCE(discovery_state, 'active') = 'active')`,
-		accountID, parentID, exceptID, name).Scan(&taken)
+		  AND lower(name) = lower(?) AND COALESCE(discovery_state, 'active') = 'active'
+          AND (? <> '' OR NOT EXISTS (SELECT 1 FROM accounts WHERE id=? AND provider='outlook')
+               OR shared_mailbox=COALESCE((SELECT shared_mailbox FROM folders WHERE id=? AND account_id=?),'')))`,
+		accountID, parentID, exceptID, name, parentID, accountID, exceptID, accountID).Scan(&taken)
 	return taken, err
 }
 

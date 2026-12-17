@@ -1034,7 +1034,7 @@ func (o *SyncOrchestrator) syncOutlookMessageCategoriesBatchChunk(ctx context.Co
 		}
 		seen[response.ID] = true
 		box, _ := providers.GraphObject(msg.ProviderMessageID)
-		if box != "" && response.Status == http.StatusForbidden {
+		if box != "" && (response.Status == http.StatusForbidden || response.Status == http.StatusTooManyRequests || response.Status == http.StatusServiceUnavailable) {
 			// Only the Inbox probe determines whether the mailbox is lost.
 			result.Skipped++
 			continue
@@ -1070,7 +1070,11 @@ func (o *SyncOrchestrator) syncOutlookMessageCategoriesBatchChunk(ctx context.Co
 				log.Printf("cache outlook message id failed: %v", err)
 			}
 		}
-		labels := outlookCategoryLabelInputs(msg.AccountID, state.Categories, categoriesByName)
+		catalog := categoriesByName
+		if box != "" {
+			catalog = nil
+		}
+		labels := outlookCategoryLabelInputs(msg.AccountID, state.Categories, catalog)
 		if err := o.db.ReplaceMessageLabelsForProvider(ctx, msg.ID, msg.AccountID, storage.LabelProviderOutlook, cmp.Or(strings.TrimSpace(state.ID), strings.TrimSpace(msg.ProviderMessageID)), labels); err != nil {
 			return result, err
 		}

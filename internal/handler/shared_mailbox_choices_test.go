@@ -148,6 +148,9 @@ func TestOutlookSharedMailboxPanel(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.handleManageSharedMailboxes(rec, req)
 	body := rec.Body.String()
+	if !strings.Contains(body, "Personal Microsoft accounts") {
+		t.Error("missing consumer account limitation")
+	}
 	if rec.Code != 200 || strings.Contains(body, "data-shared-mailboxes-discover") || !strings.Contains(body, "data-outlook-shared") || strings.Contains(body, "hx-trigger=\"load delay:2s\"") {
 		t.Fatalf("Outlook panel missing manual setup: %d", rec.Code)
 	}
