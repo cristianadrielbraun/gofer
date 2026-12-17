@@ -6912,6 +6912,7 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{
 		"status":        "scheduled",
+		"send_id":       scheduled.ID,
 		"draft_id":      saved.DraftID,
 		"scheduled_for": scheduled.SendAfter.Format(time.RFC3339),
 	})
