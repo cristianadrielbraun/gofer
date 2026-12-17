@@ -133,7 +133,7 @@ Also:
 - Never fall back to doing something else quietly. For example, don't put mail in another folder when the one asked for doesn't work. Refuse and say why.
 - Each account's credentials are only used for that account and service. Don't reuse one service's password for another unless the account is set up that way.
 - Comments explain why, in full sentences. Exported functions get a doc comment that says what they do, including edge cases ("An unknown account is sql.ErrNoRows").
-- Run `gofmt`. Keep new code in the package and file that already handle that area. Don't create a `utils` package for one helper.
+- Run `gofmt`. Pull requests that change Go files are checked with `gofmt -l .`, and the check fails if it lists a file. Keep new code in the package and file that already handle that area. Don't create a `utils` package for one helper.
 
 ## Tests
 
