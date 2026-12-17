@@ -203,6 +203,9 @@ templ MailViewLoading() {
 								@icon.Tag(icon.Props{Class: "size-4"})
 							}
 							@mailViewLoadingToolbarButton() {
+								@icon.Tags(icon.Props{Class: "size-4"})
+							}
+							@mailViewLoadingToolbarButton() {
 								@icon.Mail(icon.Props{Class: "size-4"})
 							}
 						</div>
@@ -408,9 +411,11 @@ templ MailViewThreadItemSender(email *models.Email, item *models.ThreadItem) {
 				if item.FolderName != "" {
 					<span class="text-[10px] font-medium text-muted-foreground bg-ink/[0.04] px-1.5 py-0.5 rounded shrink-0">{ item.FolderName }</span>
 				}
-				for _, label := range item.Labels {
-					<span class={ "text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0", label.Color }>{ label.Name }</span>
-				}
+				<div class="contents" data-mail-view-labels={ "thread-" + item.ID }>
+					for _, label := range item.Labels {
+						<span class={ "text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0", label.Color }>{ label.Name }</span>
+					}
+				</div>
 				if item.ID == email.ID {
 					<span class="mail-view-current-marker text-[10px] font-medium text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded shrink-0">{ i18n.T(ctx, "mail.thread.current") }</span>
 				}
@@ -810,7 +815,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 				}
 			}
 		</div>
-		<div class="mail-view-meta flex items-center gap-2">
+		<div class="mail-view-meta flex items-center gap-2" data-mail-view-labels="toolbar">
 			@MailFlagColorMark(email.FlagColor, true)
 			if len(email.Labels) > 0 {
 				for _, label := range email.Labels {
@@ -1262,14 +1267,16 @@ templ MailViewEmpty() {
 }
 
 templ MailViewMobileLabels(email *models.Email) {
-	if len(email.Labels) > 0 || email.FlagColor.Valid() {
-		<div class="mail-view-mobile-labels flex flex-wrap gap-1.5">
-			@MailFlagColorMark(email.FlagColor, true)
-			for _, label := range email.Labels {
-				<span class={ "text-[11px] px-2 py-0.5 rounded font-medium", label.Color }>{ label.Name }</span>
-			}
-		</div>
-	}
+	<span class="contents" data-mail-view-labels="mobile">
+		if len(email.Labels) > 0 || email.FlagColor.Valid() {
+			<span class="mail-view-mobile-labels flex flex-wrap gap-1.5">
+				@MailFlagColorMark(email.FlagColor, true)
+				for _, label := range email.Labels {
+					<span class={ "text-[11px] px-2 py-0.5 rounded font-medium", label.Color }>{ label.Name }</span>
+				}
+			</span>
+		}
+	</span>
 }
 
 // MailThreadScope says what a move or archive takes: one email, or its

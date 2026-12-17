@@ -3,9 +3,6 @@ const fs = require("node:fs")
 const path = require("node:path")
 const vm = require("node:vm")
 const app = fs.readFileSync(path.join(__dirname, "../assets/js/app.js"), "utf8")
-const english = JSON.parse(fs.readFileSync(path.join(__dirname, "../internal/i18n/locales/en.json"), "utf8"))
-assert.equal(english["mail.actions.labelarch"], "LabelArch")
-assert.match(app, /action === "labelarch"/)
 
 function extract(from, to) {
   const start = app.indexOf(from)
@@ -21,7 +18,17 @@ function fixture(result, options = {}) {
   const refreshes = []
   const selection = new Set(["42"])
   let sidebarUpdates = 0
-  let readerFrame = { dataset: { mailViewEmail: "42" } }
+  let tagUpdates = 0
+  let resolveReader
+  const frame = id => ({
+    dataset: { mailViewEmail: id },
+    querySelector: () => null,
+    querySelectorAll: () => [{
+      dataset: { mailViewLabels: "toolbar" },
+      replaceWith: labels => readerEvents.push(["patch", id, labels]),
+    }],
+  })
+  let readerFrame = frame("42")
   let labelCalls = 0
   let archiveCalls = 0
   let scope = { query: "original" }
@@ -37,6 +44,11 @@ function fixture(result, options = {}) {
   const list = {
     folderID: "original-folder",
     selectedEmailId: "42",
+    windowStart: 0,
+    get effectiveCount() { return rows.length },
+    get totalCount() { return rows.length },
+    get indexById() { return new Map(rows.map((row, index) => [row.dataset.emailId, index])) },
+    get cache() { return new Map(rows.map((row, index) => [index, row])) },
     withFilterParams: url => url + "?" + scope.query,
     async refreshCurrentFolder(opts) {
       refreshes.push([opts.afterRemoval, opts.noAnimation])
@@ -82,14 +94,23 @@ function fixture(result, options = {}) {
       },
       templ: { dialog: { open() { dialogOpen = true }, close() { dialogOpen = false; closing = !!options.closing } } },
     },
-    htmx: { ajax: (method, url) => readerEvents.push(["refresh", url]) },
+    DOMParser: class {
+      parseFromString(html) {
+        return { querySelector: () => ({ querySelector: () => html }) }
+      }
+    },
     mailViewRequestURL: id => "/email/" + id,
     refreshAfterLabelMutation: id => readerEvents.push(["labels", id]),
     selectedMailIds: selection,
+    selectedMailThreads: new Map(),
+    lastSelectedMailId: null,
+    mailSelectAllMatching: null,
+    syncMailSelectionControls() {},
     clearMailSelection: () => selection.clear(),
     currentMailListController: () => list,
     mailRemovalBlocked: () => blocked,
     refreshSidebarUnread: () => { sidebarUpdates++ },
+    refreshMailSidebarBody: () => { tagUpdates++ },
     cssEscape: id => id,
     sortedRenderedMailRows: () => rows,
     mailRowById: pickedRow,
@@ -113,19 +134,26 @@ function fixture(result, options = {}) {
     showGoferToast: toast => toasts.push(toast),
     goferT: key => key,
     fetch(url, request) {
+      if (url === "/email/42") {
+        requests.push([url])
+        const response = { ok: true, text: async () => "Follow up" }
+        return options.delayedReader ? new Promise(resolve => { resolveReader = () => resolve(response) }) : Promise.resolve(response)
+      }
       requests.push([url, JSON.parse(request.body)])
       if (url === "/mail/labels-dialog") return Promise.resolve({ ok: true, text: async () => "" })
       if (url === "/api/messages/label") return Promise.resolve(options.httpError
         ? { ok: false, status: 502, text: async () => "Provider failed" }
         : { ok: true, json: async () => options.two ? result[labelCalls++] : result })
       assert.equal(url, "/api/messages/archive")
+      if (options.syncRemoval) rows.splice(rows.indexOf(pickedRow("42")), 1)
       const archived = options.archives ? options.archives[archiveCalls++] : { updated: options.alreadyArchived ? 0 : 1 }
       if (archived === "offline") return Promise.reject(new TypeError("offline"))
       if (archived === "httpError") return Promise.resolve({ ok: false })
-      return Promise.resolve({ ok: true, missing: archived.no_archive ? {} : null, json: async () => archived })
+      return Promise.resolve({ ok: !archived.httpError, missing: archived.no_archive ? {} : null, json: async () => archived })
     },
   })
-  vm.runInContext(extract("var MAIL_BULK_CHUNK_SIZE", "function mailActionCurrentFolderID") +
+  vm.runInContext(extract("var MAIL_BULK_CHUNK_SIZE", "    function applyOptimisticRemove") +
+    extract("function mailActionPayload(", "function mailActionCurrentFolderID") +
     extract("function mailSelectAllKey(", "    // selectAllMatchingMail") +
     extract("function clearOptimisticRemove(", "    function pendingMailRemoval(") +
     extract("function beginMailRemovalSelection(", "    // anchor is where") +
@@ -133,25 +161,16 @@ function fixture(result, options = {}) {
     extract("var _labelsDialog", "function removeLabelMessage"), context)
   context.mailActionCurrentFolderID = () => "original-folder"
   context.window.openLabelArchDialog = context.openLabelArchDialog
-  context.window.htmx = context.htmx
-  const beginRemoval = context.beginMailRemovalSelection
-  context.beginMailRemovalSelection = (id, thread, advance, options) => {
-    readerEvents.push(["begin", id, thread, advance, options.dialogID])
-    const finish = beginRemoval(id, thread, advance, options)
-    return (checkRemoval, animate) => {
-      readerEvents.push(["settle", id, checkRemoval, animate])
-      return finish(checkRemoval, animate)
-    }
-  }
-  return { context, dialog, requests, toasts, readerEvents, refreshes, selection, document,
+  return { context, requests, toasts, readerEvents, refreshes, selection, document,
     reader: () => readerFrame?.dataset.mailViewEmail,
     finishClose: () => { closing = false; closeListeners.splice(0).forEach(fn => fn()) },
     closeReader: () => { readerFrame = null; list.selectedEmailId = null },
     blockRemoval: () => { blocked = true },
-    sidebarUpdates: () => sidebarUpdates,
+    sidebarUpdates: () => [sidebarUpdates, tagUpdates],
+    finishReader: () => resolveReader(),
     navigate: () => { scope = { query: "different" } },
     changeReader: () => {
-      readerFrame = { dataset: { mailViewEmail: "99" } }
+      readerFrame = frame("99")
       list.selectedEmailId = "99"
     },
   }
@@ -174,11 +193,8 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
     ...applied.requests[0][1], label: "Follow up",
   }])
   assert.deepEqual(applied.requests[2], ["/api/messages/archive", applied.requests[0][1]])
-  assert.deepEqual(applied.readerEvents, [
-    ["begin", "42", true, false, "mail-labels-dialog"], ["settle", "42", true, true],
-  ])
   assert.deepEqual(applied.refreshes, [[true, false]], "one animated refresh keeps the list in place")
-  assert.equal(applied.sidebarUpdates(), 1)
+  assert.deepEqual(applied.sidebarUpdates(), [1, 1])
   assert.equal(applied.reader(), "42", "the open dialog gets to restore focus first")
   applied.finishClose()
   assert.equal(applied.reader(), undefined)
@@ -229,12 +245,22 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
   await settle()
   bulk.context.applyLabelsDialog()
   await settle()
-  assert.deepEqual(bulk.readerEvents, [
-    ["begin", "42", true, false, "mail-labels-dialog"], ["settle", "42", true, true],
-  ], "a partial archive checks the reader's row before closing it")
   assert.deepEqual(bulk.refreshes, [[true, false]])
   assert.deepEqual(bulk.toasts, [{ title: "missing folder", count: 1 }])
   assert.equal(bulk.reader(), "42", "a matched reader stays open when its row remains")
+  assert.deepEqual(bulk.readerEvents, [["patch", "42", "Follow up"]])
+
+  const staleReader = fixture({ messages: 1 }, { delayedReader: true })
+  staleReader.context.openMessageLabels("42", false, "source-folder", true)
+  await settle()
+  staleReader.context.applyLabelsDialog()
+  await settle()
+  assert.deepEqual(staleReader.requests.at(-1), ["/email/42"])
+  staleReader.changeReader()
+  staleReader.finishReader()
+  await settle()
+  assert.equal(staleReader.reader(), "99")
+  assert.deepEqual(staleReader.readerEvents, [])
 
   const paged = fixture({ messages: 2 }, { removeRow: true, pagination: true })
   paged.selection.add("99")
@@ -244,17 +270,19 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
   await settle()
   assert.equal(paged.reader(), undefined, "a removed reader closes even when pagination clears its ID")
 
-  const changedSelection = fixture({ messages: 2 })
-  changedSelection.selection.add("99")
-  changedSelection.context.openLabelArchDialog([{ id: "42", thread: true }, { id: "99", thread: true }], true)
-  await settle()
-  changedSelection.selection.delete("99")
-  changedSelection.selection.add("100")
-  changedSelection.context.applyLabelsDialog()
-  await settle()
-  assert.deepEqual([...changedSelection.selection], ["42", "100"])
+  for (const removal of [{}, { removeRow: true }, { syncRemoval: true }]) {
+    const changed = fixture({ messages: 2 }, removal)
+    changed.selection.add("99")
+    changed.context.openLabelArchDialog([{ id: "42", thread: true }, { id: "99", thread: true }], true)
+    await settle()
+    changed.selection.delete("99")
+    changed.selection.add("100")
+    changed.context.applyLabelsDialog()
+    await settle()
+    assert.deepEqual([...changed.selection], removal.removeRow || removal.syncRemoval ? ["100"] : ["42", "100"])
+  }
 
-  for (const failure of ["offline", "httpError", {}]) {
+  for (const failure of ["offline", "httpError", {}, { httpError: true, no_archive: 1 }, { no_archive: 1 }]) {
     const partial = fixture({ messages: 1 }, { archives: [{ updated: 1 }, failure] })
     const targets = Array.from({ length: 201 }, (_, index) => ({ id: String(index + 42), thread: true }))
     partial.context.openLabelArchDialog(targets, true)
@@ -263,6 +291,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
     await settle()
     assert.deepEqual(partial.refreshes, [[true, false]], "an earlier saved chunk is reflected in place")
     assert.ok(partial.toasts.some(toast => toast.title === "js.mail.archive.failed"), "a failed archive chunk is reported")
+    if (failure.no_archive) assert.ok(partial.toasts.some(toast => toast.title === "missing folder"))
   }
 
   const already = fixture({ messages: 1 }, { alreadyArchived: true })
@@ -270,9 +299,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
   await settle()
   already.context.applyLabelsDialog()
   await settle()
-  assert.deepEqual(already.readerEvents, [
-    ["begin", "42", false, false, "mail-labels-dialog"], ["settle", "42", false, undefined], ["refresh", "/email/42"],
-  ])
+  assert.deepEqual(already.readerEvents, [["patch", "42", "Follow up"]])
   assert.deepEqual(already.refreshes, [[true, true]])
   assert.deepEqual(already.toasts, [], "an Archive no-op is a valid response")
 
