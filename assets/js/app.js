@@ -5809,7 +5809,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var actionTargets = function () { return only || selectedMailTargets(ids) }
       var finish = only ? function () {} : clearMailSelection
       if (action === "archive" && !mailFolderIsArchive(currentMailListFolderID()) && archiveSelectionBlocked(ids, anchor, only)) return
-      if (action === "labels" || action === "labelize") {
+      if (action === "labels" || action === "labelarch") {
         var labelTargets = actionTargets()
         openLabelsDialog(labelTargets, function (archived) {
           finish()
@@ -5821,7 +5821,7 @@ document.addEventListener("DOMContentLoaded", function () {
             if (archived && ids.length === 1) archivedFromReader(currentEmail)
             else if (!archived && window.htmx) htmx.ajax("GET", mailViewRequestURL(currentEmail), { target: "#mail-view", swap: "innerHTML" })
           }
-        }, action === "labelize")
+        }, action === "labelarch")
         return
       }
       if (action === "read") {
@@ -27522,22 +27522,22 @@ var _labelsDialog = null
 
 // A message in a thread can sit in another folder than the one being read,
 // so its menu passes that folder along.
-function openMessageLabels(emailId, thread, folderID, archiveAfterLabel) {
+function openMessageLabels(emailId, thread, folderID, labelArch) {
   if (!folderID) {
     var reader = document.querySelector("[data-mail-view-folder]")
     folderID = reader ? reader.getAttribute("data-mail-view-folder") : ""
   }
   openLabelsDialog([{ id: String(emailId), thread: !!thread, folder_id: folderID }], function (archived) {
-    if (archiveAfterLabel) {
+    if (labelArch) {
       var reader = document.querySelector("[data-mail-view-email]")
       if (!reader || reader.dataset.mailViewEmail !== String(emailId)) return
       if (archived) return archivedFromReader(emailId)
     }
     refreshAfterLabelMutation(emailId)
-  }, archiveAfterLabel)
+  }, labelArch)
 }
 
-function openLabelsDialog(targets, done, archiveAfterLabel) {
+function openLabelsDialog(targets, done, labelArch) {
   var search = window.GoferMailSearch
   var selection = mailActionPayload({ targets: targets.map(function (target) {
     if (target.folder_id || !search) return target
@@ -27561,7 +27561,7 @@ function openLabelsDialog(targets, done, archiveAfterLabel) {
         document.body.appendChild(host)
       }
       host.innerHTML = html
-      _labelsDialog = { targets: selection.targets, folderID: selection.folder_id, searchScope: selection.search_scope || null, done: done, archiveAfterLabel: archiveAfterLabel }
+      _labelsDialog = { targets: selection.targets, folderID: selection.folder_id, searchScope: selection.search_scope || null, done: done, labelArch: labelArch }
       host.querySelectorAll('[data-mail-labels-check][data-state="some"]').forEach(function (check) { check.indeterminate = true })
       var search = host.querySelector("[data-mail-labels-search]")
       window.templ.dialog.open("mail-labels-dialog")
@@ -27716,7 +27716,7 @@ function applyLabelsDialog() {
     // copy. Sending the temporary unchecked states is unnecessary.
     if (change.color && selectedColor && change.color !== selectedColor) return
     run = run.then(function () {
-      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.color ? "" : change.name, state.folderID, change.color, state.searchScope, state.archiveAfterLabel)
+      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.color ? "" : change.name, state.folderID, change.color, state.searchScope, state.labelArch)
         .then(function (saved) {
           complete = complete && saved
           if (saved && change.add && !change.color) added = true
@@ -27728,7 +27728,7 @@ function applyLabelsDialog() {
     if (failures.length) {
       showGoferToast({ title: goferT("js.mail.labels.some_failed"), description: failures.join(" "), variant: "error", icon: "error", duration: 8000 })
     }
-    if (state.archiveAfterLabel && added && complete && failures.length === 0) {
+    if (state.labelArch && added && complete && failures.length === 0) {
       return sendBulkMessageAction("/api/messages/archive", state.targets, {
         folder_id: state.folderID, search_scope: state.searchScope,
       }).then(function (totals) {

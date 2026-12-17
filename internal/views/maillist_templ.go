@@ -588,7 +588,7 @@ func MailListContextMenu() templ.Component {
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = mailContextItem("labelize", i18n.T(ctx, "mail.actions.labelize")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var22), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = mailContextItem("labelarch", i18n.T(ctx, "mail.actions.labelarch")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var22), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -2909,7 +2909,7 @@ func MailListToolbar(accounts []models.Account, activeFolder string, viewMode st
 				Size:       button.SizeIcon,
 				Class:      "h-7 w-7",
 				Disabled:   true,
-				Attributes: templ.Attributes{"data-mail-selection-action": "labelize", "aria-label": i18n.T(ctx, "mail.actions.labelize")},
+				Attributes: templ.Attributes{"data-mail-selection-action": "labelarch", "aria-label": i18n.T(ctx, "mail.actions.labelarch")},
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var119), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
@@ -2931,9 +2931,9 @@ func MailListToolbar(accounts []models.Account, activeFolder string, viewMode st
 				}
 				ctx = templ.InitializeContext(ctx)
 				var templ_7745c5c3_Var121 string
-				templ_7745c5c3_Var121, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "mail.actions.labelize"))
+				templ_7745c5c3_Var121, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "mail.actions.labelarch"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/maillist.templ`, Line: 560, Col: 44}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/maillist.templ`, Line: 560, Col: 45}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var121))
 				if templ_7745c5c3_Err != nil {
@@ -3082,9 +3082,9 @@ func MailListToolbar(accounts []models.Account, activeFolder string, viewMode st
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var128 string
-					templ_7745c5c3_Var128, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "mail.actions.labelize"))
+					templ_7745c5c3_Var128, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "mail.actions.labelarch"))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/maillist.templ`, Line: 586, Col: 47}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/maillist.templ`, Line: 586, Col: 48}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var128))
 					if templ_7745c5c3_Err != nil {
@@ -3096,7 +3096,7 @@ func MailListToolbar(accounts []models.Account, activeFolder string, viewMode st
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-mail-selection-action": "labelize", "data-mail-overflow-rank": "4", "data-mail-overflow-menu-item": ""}}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var127), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-mail-selection-action": "labelarch", "data-mail-overflow-rank": "4", "data-mail-overflow-menu-item": ""}}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var127), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

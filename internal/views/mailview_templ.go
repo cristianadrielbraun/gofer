@@ -3350,7 +3350,7 @@ func MailViewHeader(email *models.Email, thread []models.ThreadItem) templ.Compo
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = mailViewToolbarButton(onAction("openMessageLabels", email.ID, email.ThreadCount > 1, "", true), i18n.T(ctx, "mail.actions.labelize")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var133), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = mailViewToolbarButton(onAction("openMessageLabels", email.ID, email.ThreadCount > 1, "", true), i18n.T(ctx, "mail.actions.labelarch")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var133), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -4128,9 +4128,9 @@ func mailViewMessageMenu(emailID string, folderID string) templ.Component {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var164 string
-						templ_7745c5c3_Var164, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "mail.actions.labelize"))
+						templ_7745c5c3_Var164, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "mail.actions.labelarch"))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/mailview.templ`, Line: 926, Col: 45}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/mailview.templ`, Line: 926, Col: 46}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var164))
 						if templ_7745c5c3_Err != nil {

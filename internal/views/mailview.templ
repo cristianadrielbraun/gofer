@@ -780,7 +780,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 			@mailViewToolbarButton(onAction("openMessageLabels", email.ID, email.ThreadCount > 1), threadAwareLabel(i18n.T(ctx, "mail.actions.labels"), i18n.T(ctx, "mail.thread.labels"), email)) {
 				@icon.Tag(icon.Props{Class: "size-4"})
 			}
-			@mailViewToolbarButton(onAction("openMessageLabels", email.ID, email.ThreadCount > 1, "", true), i18n.T(ctx, "mail.actions.labelize")) {
+			@mailViewToolbarButton(onAction("openMessageLabels", email.ID, email.ThreadCount > 1, "", true), i18n.T(ctx, "mail.actions.labelarch")) {
 				@icon.Tags(icon.Props{Class: "size-4"})
 			}
 			@tooltip.Tooltip() {
@@ -923,7 +923,7 @@ templ mailViewMessageMenu(emailID string, folderID string) {
 					@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("openMessageLabels", emailID, false, folderID, true)}}) {
 						<span class="flex items-center gap-2">
 							@icon.Tags(icon.Props{Class: "size-4"})
-							{ i18n.T(ctx, "mail.actions.labelize") }
+							{ i18n.T(ctx, "mail.actions.labelarch") }
 						</span>
 					}
 					@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-on-click": onAction("openMoveDialog", emailID, false)}}) {
