@@ -22,7 +22,7 @@ func (s *userMailDeliveryScope) sendProvider(ctx context.Context, send storage.O
 	}
 	if err == nil {
 		work, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		result = s.providerMail.Send(work, send.MIMEData)
+		result = s.providerMail.Send(work, send.EnvelopeFrom, send.EnvelopeRecipients, send.MIMEData)
 		cancel()
 		err = result.Error
 	}

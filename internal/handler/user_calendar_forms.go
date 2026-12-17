@@ -132,9 +132,23 @@ func (p *userCalendarRequest) readSeries(ctx context.Context, deleting bool) (ma
 
 func (h *Handler) handleUserEditCalendarEvent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	var data views.CalendarCreateData
-	err := h.userIMAP.RunUserServiceWork(r.Context(), h.userID(r.Context()), func(ctx context.Context) error {
-		snapshot, err := h.userAccounts.SnapshotCalendarEvent(ctx, h.userID(ctx), r.PathValue("id"))
+	data, err := h.userEventEditData(r.Context(), h.userID(r.Context()), r.PathValue("id"), r.URL.Query()["scope"])
+	if err != nil {
+		userCalendarFormError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := views.CalendarCreateDialog(data).Render(r.Context(), w); err != nil {
+		http.Error(w, i18n.T(r.Context(), "server.error.could_not_open_the_event_editor"), http.StatusInternalServerError)
+	}
+}
+
+// userEventEditData is what the event editor shows for userID's event
+// eventID at scopes, the editor's scope query: the event from the user's own
+// store, and a series read from its calendar.
+func (h *Handler) userEventEditData(ctx context.Context, userID, eventID string, scopes []string) (data views.CalendarCreateData, err error) {
+	err = h.userIMAP.RunUserServiceWork(ctx, userID, func(ctx context.Context) error {
+		snapshot, err := h.userAccounts.SnapshotCalendarEvent(ctx, userID, eventID)
 		if err != nil {
 			return err
 		}
@@ -143,7 +157,6 @@ func (h *Handler) handleUserEditCalendarEvent(w http.ResponseWriter, r *http.Req
 			return err
 		}
 		event, source := snapshot.Event(), snapshot.Source()
-		scopes := r.URL.Query()["scope"]
 		occurrence := len(scopes) == 1 && scopes[0] == "occurrence"
 		series := calendarEventIsSeries(event) && len(scopes) == 1 && scopes[0] == "series"
 		if (len(scopes) != 0 && !series && !occurrence) || (occurrence && event.SeriesRemoteID == "") || (calendarEventIsSeries(event) && !series && !occurrence) {
@@ -186,14 +199,7 @@ func (h *Handler) handleUserEditCalendarEvent(w http.ResponseWriter, r *http.Req
 		}
 		return p.mutationAccess(ctx, false)
 	})
-	if err != nil {
-		userCalendarFormError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := views.CalendarCreateDialog(data).Render(r.Context(), w); err != nil {
-		http.Error(w, i18n.T(r.Context(), "server.error.could_not_open_the_event_editor"), http.StatusInternalServerError)
-	}
+	return data, err
 }
 
 func (h *Handler) handleUserCalendarSeriesDeleteConfirmation(w http.ResponseWriter, r *http.Request) {

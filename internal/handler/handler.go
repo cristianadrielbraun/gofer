@@ -63,6 +63,7 @@ type Handler struct {
 	userStorage         *storage.AccountRouting
 	settingsRouting     *storage.AccountRouting // users' own settings stores, for the base handler (see withSettingsDB)
 	ownedMailbox        *Handler
+	mcpDispatch         http.Handler // the routes MCP tools run through (mcp_invoke.go)
 	userIMAP            *mail.UserIMAP
 	userCredentials     *mailauth.UserCredentials
 	userMutationState   *userMessageMutationState
@@ -653,6 +654,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/accounts/{id}/identities/refresh", h.handleRefreshAccountIdentities)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/smtp-test", h.handleTestIdentitySMTP)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/sender-name", h.handleSaveAccountSenderName)
+	mux.HandleFunc("POST /api/accounts/{id}/identities/catch-all", h.handleSaveAccountCatchAllDomains)
 	mux.HandleFunc("POST /api/accounts/{id}/identities/default", h.handleSetAccountDefaultIdentity)
 	mux.HandleFunc("GET /api/accounts/{id}/folder-roles/manage", h.handleManageFolderRoles)
 	mux.HandleFunc("POST /api/accounts/{id}/folder-roles", h.handleSaveFolderRoles)
@@ -767,6 +769,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/messages/{id}/prefetch-body", h.handlePrefetchBody)
 	mux.HandleFunc("POST /api/messages/{id}/download-full", h.handleDownloadFullBody)
 	mux.HandleFunc("GET /api/messages/{id}/source", h.handleMessageSource)
+	mux.HandleFunc("GET /api/messages/{id}/pgp", h.handleMessagePGP)
 	mux.HandleFunc("GET /api/compose/source", h.handleComposeSource)
 	mux.HandleFunc("GET /compose/pane", h.handleComposePane)
 	mux.HandleFunc("POST /compose", h.handleCompose)
@@ -3578,8 +3581,10 @@ func (h *Handler) handleUpdateAccountService(w http.ResponseWriter, r *http.Requ
 		http.Error(w, i18n.T(r.Context(), "server.error.account_not_found"), http.StatusNotFound)
 		return
 	}
+	accounts := []models.Account{*account}
+	h.markOutlookMailAccess(ctx, h.userID(ctx), accounts)
 	w.Header().Set("Content-Type", "text/html")
-	views.SettingsAccountCard(*account).Render(ctx, w)
+	views.SettingsAccountCard(accounts[0]).Render(ctx, w)
 }
 
 func (h *Handler) handleUpdateAccountColor(w http.ResponseWriter, r *http.Request) {
@@ -4097,6 +4102,7 @@ func (h *Handler) handleSettingsTab(w http.ResponseWriter, r *http.Request) {
 		if includingDeleting, err := h.db.GetAccountsIncludingDeleting(ctx, h.userID(ctx)); err == nil {
 			displayAccounts = includingDeleting
 		}
+		h.markOutlookMailAccess(ctx, h.userID(ctx), displayAccounts)
 	}
 	syncSettings := h.buildSyncSettings(ctx, accounts)
 	h.applySyncMinimum(ctx, h.userID(ctx), &syncSettings)
@@ -5756,9 +5762,9 @@ func (h *Handler) handleFolderUnreadCounts(w http.ResponseWriter, r *http.Reques
 		}
 		// The tab title can count every folder rather than the inboxes,
 		// which the folder counts can't give without counting a message
-		// once per label.
+		// once per label. Its key isn't "all", which is the All folder's.
 		if db.GetUISettings(r.Context(), userID)["title_unread_count"] == "all" {
-			counts["all"], err = db.CountUnreadOutsideSkippedFolders(r.Context(), userID)
+			counts["title_all"], err = db.CountUnreadOutsideSkippedFolders(r.Context(), userID)
 		}
 		return err
 	})
@@ -6122,7 +6128,11 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		CCRecipients:      draftRecipients(ccAddrs),
 		BCCRecipients:     draftRecipients(bccAddrs),
 		Date:              time.Now().UTC(),
+		RefuseWaitingSend: mcpDraftSave(ctx),
 	})
+	if refused := composeDraftWaitingError(err); refused != nil {
+		return composeDraftSaveResult{}, refused
+	}
 	if err != nil {
 		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save draft"}
 	}
@@ -6552,21 +6562,32 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 	}
 	identityID := ""
 	ownEmails := []string{}
+	// A message sent to an address at one of the account's catch-all
+	// domains is answered from that address, typed as a one-time From.
+	var oneTimeFrom map[string]string
 	if account, err := h.ownedAccount(r.Context(), email.AccountID); err == nil && account != nil {
 		identities, err := h.db.ListAccountIdentities(r.Context(), userID, email.AccountID)
 		if err != nil {
 			identities = nil
 		}
-		folderMailbox, _ := h.db.FolderSharedMailbox(r.Context(), email.FolderID)
-		if identity, ok := replyIdentity(account, identities, email, folderMailbox); ok {
-			identityID = identity.ID
+		domains, err := h.db.ReplyCatchAllDomains(r.Context(), userID, email.AccountID)
+		if err != nil {
+			log.Printf("compose source %s: catch-all domains: %v", email.ID, err)
+			domains = nil
 		}
-		ownEmails = ownAddresses(account, identities)
+		folderMailbox, _ := h.db.FolderSharedMailbox(r.Context(), email.FolderID)
+		from := replyFrom(account, identities, email, folderMailbox, domains)
+		identityID = from.Identity.ID
+		if from.Address != "" {
+			oneTimeFrom = map[string]string{"name": account.FromName(), "email": from.Address}
+		}
+		ownEmails = append(ownAddresses(account, identities), from.CatchAll...)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"account_id":     email.AccountID,
 		"identity_id":    identityID,
+		"one_time_from":  oneTimeFrom,
 		"own_emails":     ownEmails,
 		"message_id":     email.InternetMessageID,
 		"references":     email.References,
@@ -6891,6 +6912,7 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{
 		"status":        "scheduled",
+		"send_id":       scheduled.ID,
 		"draft_id":      saved.DraftID,
 		"scheduled_for": scheduled.SendAfter.Format(time.RFC3339),
 	})
@@ -7628,7 +7650,7 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 	switch destFolderID {
 	case "inbox", "archive", "spam", "trash":
 		combinedRole = destFolderID
-	case "starred", "sent", "drafts", "scheduled":
+	case "starred", "sent", "drafts", "scheduled", "all":
 		moveRefused(w, r, "messages cannot be moved to this folder", http.StatusBadRequest)
 		return
 	}
@@ -8348,6 +8370,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		"provider":      provider,
 		"email_address": r.FormValue("email_address"),
 		"display_name":  r.FormValue("display_name"),
+		"sender_name":   accountSenderNameFromForm(r),
 		"flow_action":   accountOAuthFlowAction(r.FormValue("flow_action")),
 		"return_to":     accountOAuthReturnPath(r.FormValue("return_to")),
 	}
@@ -8379,7 +8402,13 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		authorizeURL = h.mailCredentials().GoogleAccountOAuthURL(state, r.FormValue("calendar_access") == "full")
 	case providers.ProviderOutlook:
 		if h.mailCredentials().UsesMicrosoftDeviceCode() {
-			if _, err := h.mailCredentials().StartMicrosoftDeviceSignIn(proxyCtx, state, user.ID, auth.GetSessionToken(r)); err != nil {
+			sendOverSMTP, err := h.microsoftReconnectAsksSMTP(r.Context(), user.ID, formData["account_id"], r.FormValue("mail_access") == "1")
+			if err != nil {
+				log.Printf("account oauth authorize: %v", err)
+				http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
+				return
+			}
+			if _, err := h.mailCredentials().StartMicrosoftDeviceSignIn(proxyCtx, state, user.ID, auth.GetSessionToken(r), sendOverSMTP); err != nil {
 				log.Printf("account oauth authorize: %v", err)
 				http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
 				return
@@ -8441,6 +8470,8 @@ func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Req
 	req := providers.GmailAccountRequest(info.Email, displayName, info.Sub)
 	req.Password = "_oauth2_"
 	req.ProxyID = formData["proxy"]
+	// Only a new account takes it: updating one leaves its sender name.
+	req.SenderName = formData["sender_name"]
 
 	userID := flow.UserID
 	accountID, err := h.createOrUpdateOAuthMailAccount(r.Context(), userID, req)
@@ -8540,6 +8571,8 @@ func (h *Handler) finishMicrosoftAccount(ctx context.Context, flow *mailauth.Acc
 	req := providers.OutlookAccountRequest(outlookEmail, displayName, providerAccountID)
 	req.Password = "_oauth2_"
 	req.ProxyID = formData["proxy"]
+	// Only a new account takes it: updating one leaves its sender name.
+	req.SenderName = formData["sender_name"]
 
 	userID := flow.UserID
 	accountID, err := h.createOrUpdateOAuthMailAccount(ctx, userID, req)

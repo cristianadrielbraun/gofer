@@ -643,7 +643,8 @@ func unifiedFolders(accounts []models.Account, settings map[string]string) []mod
 		if !unifiedFolderEnabled(settings, option.ID) {
 			continue
 		}
-		if option.ID == "starred" {
+		// Starred and All aren't folders of a role an account must have.
+		if option.ID == "starred" || option.ID == "all" {
 			if !hasUnifiedFolderAccount(accounts, settings, option.ID) {
 				continue
 			}

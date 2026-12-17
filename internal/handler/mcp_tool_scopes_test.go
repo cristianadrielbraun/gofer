@@ -56,27 +56,49 @@ func mcpPlaceholderArgs(t *testing.T, tool *mcp.Tool) map[string]any {
 	return args
 }
 
-// Each tool's entry in mcpToolScopes must be the scope the tool itself asks
-// for: a token holding every other scope is refused, naming that scope.
-func TestMCPToolScopesMatchTheTools(t *testing.T) {
-	_, db, srv := mcpTestServer(t)
-	_, all, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "owner", Scopes: MCPScopes})
+// mcpRegisteredTools is every tool the server has, as tools/list would show
+// them without its filter by scope.
+func mcpRegisteredTools(t *testing.T, h *Handler) []*mcp.Tool {
+	t.Helper()
+	server := mcp.NewServer(&mcp.Implementation{Name: "gofer"}, nil)
+	h.addMCPTools(server)
+	serverSide, clientSide := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(t.Context(), serverSide, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(t.Context(), clientSide, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tools := mcpListedTools(t, mcpConnect(t, srv, all))
-	var listed []string
+	t.Cleanup(func() { _ = session.Close() })
+	return mcpListedTools(t, session)
+}
+
+// Each tool has an entry in mcpToolScopes, and it must be the scope the tool
+// itself asks for: a token holding every other scope is refused, naming that
+// scope. A tool without an entry would never be listed.
+func TestMCPToolScopesMatchTheTools(t *testing.T) {
+	h, db, srv := mcpTestServer(t)
+	tools := mcpRegisteredTools(t, h)
+	var registered []string
 	for _, tool := range tools {
-		listed = append(listed, tool.Name)
+		registered = append(registered, tool.Name)
 	}
 	var mapped []string
 	for name := range mcpToolScopes {
 		mapped = append(mapped, name)
 	}
-	slices.Sort(listed)
+	slices.Sort(registered)
 	slices.Sort(mapped)
-	if !slices.Equal(listed, mapped) {
-		t.Fatalf("tools served %v\nmcpToolScopes %v", listed, mapped)
+	if !slices.Equal(registered, mapped) {
+		t.Fatalf("tools registered %v\nmcpToolScopes %v", registered, mapped)
+	}
+	_, all, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "owner", Scopes: MCPScopes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listed := mcpListedTools(t, mcpConnect(t, srv, all)); len(listed) != len(tools) {
+		t.Fatalf("a token with every scope lists %d tools, want all %d", len(listed), len(tools))
 	}
 
 	sessions := map[string]*mcp.ClientSession{}

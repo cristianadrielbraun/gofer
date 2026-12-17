@@ -82,7 +82,7 @@ Gofer 有三种外观。经典（Classic）和极简（Minimal）是中规中矩
 
 ### 你的数据
 
-邮箱可以导出为 mbox。你还可以通过配置文件导出，把整套设置迁移到另一个 Gofer。密码和令牌在磁盘上加密存储。远程图片在你允许之前会一直被屏蔽。登录方面支持通行密钥，以及身份验证器应用（TOTP）验证码。
+邮箱可以导出为 mbox。你还可以通过配置文件导出，把整套设置迁移到另一个 Gofer。密码和令牌在磁盘上加密存储。远程图片在你允许之前会一直被屏蔽。登录方面支持通行密钥，以及身份验证器应用（TOTP）验证码。如果你使用 [Mailvelope](./docs/mailvelope.md)，加密邮件会在其中打开。
 
 ### 多人使用
 
@@ -105,7 +105,7 @@ docker compose logs gofer   # 显示首次运行的设置令牌
 
 **Kubernetes。** 有一个用于单副本部署的 [Helm chart](./charts/gofer/README.md)（英文）。
 
-**从源码构建。** 你需要 Go 1.27.1+、`templ`、`tailwindcss` 和 `task`：
+**从源码构建。** 你需要 Go 1.27.5+、`templ`、`tailwindcss` 和 `task`：
 
 ```sh
 task dev      # 带热重载的开发服务器，地址为 http://local.localhost:8090

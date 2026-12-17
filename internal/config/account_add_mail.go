@@ -100,12 +100,13 @@ func (s *AccountStore) addMail(ctx context.Context, owner, id string, req *model
 	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET provider = ?, email_address = ?, display_name = ?, initials = ?,
 		  imap_host = ?, imap_port = ?, imap_tls_mode = ?, smtp_host = ?, smtp_port = ?, smtp_tls_mode = ?,
 		  username = ?, encrypted_password = ?, auth_method = ?, smtp_username = ?, encrypted_smtp_password = ?,
-		  jmap_session_url = ?, email_sync_enabled = 1, email_sync_error = '', email_sync_error_at = NULL, updated_at = CURRENT_TIMESTAMP
+		  jmap_session_url = ?, email_sync_enabled = 1, email_sync_error = '', email_sync_error_at = NULL,
+		  sender_name = COALESCE(NULLIF(?, ''), sender_name), updated_at = CURRENT_TIMESTAMP
 		WHERE id = ? AND user_id = ?`,
 		req.Provider, req.EmailAddress, req.DisplayName, extractInitials(req.DisplayName),
 		req.IMAPHost, req.IMAPPort, req.IMAPTLSMode, req.SMTPHost, req.SMTPPort, req.SMTPTLSMode,
 		req.Username, password, req.AuthMethod, req.SmtpUsername, smtpPassword,
-		req.JMAPSessionURL, id, owner); err != nil {
+		req.JMAPSessionURL, storage.NormalizeAccountSenderName(req.SenderName), id, owner); err != nil {
 		return err
 	}
 	// The mail added can't be a mailbox another account already connects to.

@@ -304,6 +304,22 @@ func calendarReminderTTL(payload map[string]any, now time.Time) time.Duration {
 	return max(start.Sub(now), webPushShortTTL)
 }
 
+// webPushBodySize is the size every notification is padded to once it is
+// encrypted, so the push service can't tell notifications apart by their
+// length. The library's default pads to 4096 bytes, which Mozilla's push
+// service refuses for Firefox for Android: it forwards those through
+// Google's, base64-encoded, and the result is too long. Bodies of 2048 bytes
+// are known to get through, with room to spare. A notification too long for
+// it is sent without padding.
+const webPushBodySize = 2048
+
+// webPushRecordSize is the record size that pads payload to webPushBodySize.
+// The encrypted body is one record: an 86-byte header, the payload, a
+// delimiter byte, the padding and a 16-byte authentication tag.
+func webPushRecordSize(payload []byte) uint32 {
+	return uint32(max(len(payload)+103, webPushBodySize))
+}
+
 // sendWebPush pushes a notification to each of the user's devices. The push
 // service keeps it for ttl while a device is unreachable, and keeps only the
 // latest one per topic; an empty topic keeps them all.
@@ -355,6 +371,7 @@ func (s *Service) sendWebPush(ctx context.Context, userID, accountID string, pay
 			TTL:             int(ttl / time.Second),
 			Topic:           topic,
 			Urgency:         urgency,
+			RecordSize:      webPushRecordSize(payload),
 		})
 		cancel()
 		if resp != nil {
@@ -535,8 +552,8 @@ func (s *Service) SendTestPush(ctx context.Context, userID, endpoint string) err
 		"body":     body,
 		"icon":     icon,
 		"initials": newMailNotificationInitials(example, settings),
-		"tag":   "gofer-test-notification",
-		"url":   "/settings/advanced",
+		"tag":      "gofer-test-notification",
+		"url":      "/settings/advanced",
 	})
 	if err != nil {
 		return err
@@ -554,6 +571,7 @@ func (s *Service) SendTestPush(ctx context.Context, userID, endpoint string) err
 		TTL:             int(webPushShortTTL / time.Second),
 		Topic:           "gofer-test",
 		Urgency:         webpush.UrgencyHigh,
+		RecordSize:      webPushRecordSize(payload),
 	})
 	if resp != nil {
 		resp.Body.Close()

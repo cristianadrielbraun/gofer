@@ -61,7 +61,7 @@ function fixture(result, options = {}) {
     closest: () => null,
     addEventListener: (event, callback) => closeListeners.push(callback),
   }
-  const row = { getAttribute: () => "Follow up" }
+  const row = { getAttribute: () => "Follow up", hasAttribute: () => !!options.createdLabel }
   const change = {
     closest: selector => selector === "[data-mail-label-option]" ? row : null,
     getAttribute: key => key === "data-initial" ? "none" : options.noop ? "none" : "all",
@@ -110,7 +110,8 @@ function fixture(result, options = {}) {
     currentMailListController: () => list,
     mailRemovalBlocked: () => blocked,
     refreshSidebarUnread: () => { sidebarUpdates++ },
-    refreshMailSidebarBody: () => { tagUpdates++ },
+    refreshMailSidebarBody: preserveScroll => { assert.equal(preserveScroll, true); tagUpdates++ },
+    mailRowAccountID: id => options.accounts?.[id] || "account",
     cssEscape: id => id,
     sortedRenderedMailRows: () => rows,
     mailRowById: pickedRow,
@@ -194,12 +195,19 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
   }])
   assert.deepEqual(applied.requests[2], ["/api/messages/archive", applied.requests[0][1]])
   assert.deepEqual(applied.refreshes, [[true, false]], "one animated refresh keeps the list in place")
-  assert.deepEqual(applied.sidebarUpdates(), [1, 1])
+  assert.deepEqual(applied.sidebarUpdates(), [1, 0])
   assert.equal(applied.reader(), "42", "the open dialog gets to restore focus first")
   applied.finishClose()
   assert.equal(applied.reader(), undefined)
   assert.deepEqual([...applied.selection], ["99"])
   assert.equal(applied.document.activeElement.id, "99", "the adjacent row receives focus")
+
+  const created = fixture({ messages: 1 }, { createdLabel: true })
+  created.context.openMessageLabels("42", false, "source-folder", true)
+  await settle()
+  created.context.applyLabelsDialog()
+  await settle()
+  assert.deepEqual(created.sidebarUpdates(), [1, 1])
 
   const navigated = fixture({ messages: 1 })
   navigated.context.openMessageLabels("42", true, "source-folder", true)
@@ -239,7 +247,10 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
   assert.ok(concurrent.requests.every(([url]) => url !== "/api/messages/archive"))
   assert.ok(concurrent.toasts.some(toast => toast.title === "js.mail.archive.failed"))
 
-  const bulk = fixture({ messages: 2 }, { archives: [{ updated: 1, no_archive: 1 }] })
+  const bulk = fixture({ messages: 2 }, {
+    accounts: { "42": "personal", "99": "work" },
+    archives: [{ updated: 1, no_archive: 1 }],
+  })
   bulk.selection.add("99")
   bulk.context.openLabelArchDialog([{ id: "42", thread: true }, { id: "99", thread: true }], true)
   await settle()
@@ -249,6 +260,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(bulk.toasts, [{ title: "missing folder", count: 1 }])
   assert.equal(bulk.reader(), "42", "a matched reader stays open when its row remains")
   assert.deepEqual(bulk.readerEvents, [["patch", "42", "Follow up"]])
+  assert.deepEqual(bulk.sidebarUpdates(), [1, 1])
 
   const staleReader = fixture({ messages: 1 }, { delayedReader: true })
   staleReader.context.openMessageLabels("42", false, "source-folder", true)

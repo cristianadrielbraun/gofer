@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	goferauth "github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/buildinfo"
 	"github.com/cristianadrielbraun/gofer/internal/httpguard"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -24,17 +26,31 @@ const (
 	MCPScopeMailRead     = "mail.read"
 	MCPScopeMailOrganize = "mail.organize"
 	MCPScopeMailSend     = "mail.send"
-	MCPScopeAccounts     = "accounts.manage"
-	MCPScopeSettings     = "settings.manage"
+	// Calendars read and change apart from mail, so a client can see the
+	// user's day without being able to move it.
+	MCPScopeCalendarRead   = "calendar.read"
+	MCPScopeCalendarManage = "calendar.manage"
+	// Contacts read and change apart from mail, so a client can look someone
+	// up without being able to change the address book.
+	MCPScopeContactsRead   = "contacts.read"
+	MCPScopeContactsManage = "contacts.manage"
+	MCPScopeAccounts       = "accounts.manage"
+	MCPScopeSettings       = "settings.manage"
 )
 
 // MCPScopes are every scope, in the order Settings lists them.
-var MCPScopes = []string{MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeAccounts, MCPScopeSettings}
+var MCPScopes = []string{MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeCalendarRead, MCPScopeCalendarManage,
+	MCPScopeContactsRead, MCPScopeContactsManage, MCPScopeAccounts, MCPScopeSettings}
 
 // mcpScopeReachesEveryMailbox says whether a scope's tools reach past single
-// mailboxes, so a token limited to some mailboxes is refused them.
+// mailboxes: accounts, settings, and contacts, which one address book
+// gathers from every account.
 func mcpScopeReachesEveryMailbox(scope string) bool {
-	return scope == MCPScopeAccounts || scope == MCPScopeSettings
+	switch scope {
+	case MCPScopeAccounts, MCPScopeSettings, MCPScopeContactsRead, MCPScopeContactsManage:
+		return true
+	}
+	return false
 }
 
 // validMCPScopes keeps the known scopes of scopes, each once, in order.
@@ -48,10 +64,25 @@ func validMCPScopes(scopes []string) []string {
 	return out
 }
 
-// mcpEnabled reports whether this Gofer serves the MCP server: for now in
-// its personal and open modes, where one store holds the user's mail.
+// mcpEnabled reports whether this Gofer serves the MCP server, which needs
+// its sign-in to know whose mail a token reaches. Who may use it is
+// mcpAllowed.
 func (h *Handler) mcpEnabled() bool {
-	return h.userStorage == nil && h.auth != nil
+	return h.auth != nil
+}
+
+// errMCPNotAllowed is a user the administrator's policies give no AI access.
+var errMCPNotAllowed = errors.New("the administrator doesn't allow AI access for this account")
+
+// mcpAllowed reports whether the user may use AI access: always in personal
+// and open mode, where one store holds the mail, and in managed mode, where
+// each user has their own, when one of their policies allows it
+// (policy.AIAccess), which is off by default.
+func (h *Handler) mcpAllowed(ctx context.Context, userID string) (bool, error) {
+	if h.userStorage == nil {
+		return true, nil
+	}
+	return policy.AIAccessForUser(ctx, h.mailAllowlistDB(), userID)
 }
 
 // registerMCPRoutes serves the MCP server at httpguard.MCPPath. A client
@@ -64,7 +95,7 @@ func (h *Handler) registerMCPRoutes(mux *http.ServeMux) {
 	if !h.mcpEnabled() {
 		for _, method := range methods {
 			mux.HandleFunc(method+" "+httpguard.MCPPath, func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, "The MCP server is available in personal and open mode.", http.StatusNotFound)
+				http.Error(w, "The MCP server needs Gofer's sign-in.", http.StatusNotFound)
 			})
 		}
 		return
@@ -109,6 +140,15 @@ func (h *Handler) verifyMCPToken(ctx context.Context, secret string, r *http.Req
 	}
 	if user == nil || !user.Status.AllowsAuthentication() {
 		return nil, auth.ErrInvalidToken
+	}
+	allowed, err := h.mcpAllowed(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		// A 401 like any refused token: the client's next sign-in shows
+		// the user why on the consent page.
+		return nil, fmt.Errorf("%w: %w", auth.ErrInvalidToken, errMCPNotAllowed)
 	}
 	info := &auth.TokenInfo{Scopes: token.Scopes, UserID: token.UserID, Extra: map[string]any{"token_id": token.ID, "token_name": token.Name, "mailboxes": token.Mailboxes}}
 	if token.ExpiresAt != nil {
@@ -166,11 +206,20 @@ func (h *Handler) newMCPServer() *mcp.Server {
 		Instructions: mcpInstructions,
 	})
 	server.AddReceivingMiddleware(mcpListOnlyAllowedTools)
+	server.AddReceivingMiddleware(mcpRecoverPanics)
+	h.addMCPTools(server)
+	return server
+}
+
+// addMCPTools adds every tool to server. A tool also needs its scope in
+// mcpToolScopes, or tools/list never shows it.
+func (h *Handler) addMCPTools(server *mcp.Server) {
 	h.addMCPReadTools(server)
 	h.addMCPMailWriteTools(server)
+	h.addMCPCalendarTools(server)
+	h.addMCPContactTools(server)
 	h.addMCPAccountTools(server)
 	h.addMCPManageTools(server)
-	return server
 }
 
 // mcpLimit keeps a requested page size within 1 and most, def when unset.
@@ -191,3 +240,24 @@ func mcpTruncate(text string, n int) (string, bool) {
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+// mcpRecoverPanics turns a panic in a call into that call's error and logs
+// the stack. The MCP SDK recovers nothing, and one process serves every
+// user, so a bug in one tool must fail that call, not end Gofer.
+func mcpRecoverPanics(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (result mcp.Result, err error) {
+		defer func() {
+			recovered := recover()
+			if recovered == nil {
+				return
+			}
+			log.Printf("mcp: %s panicked: %v\n%s", method, recovered, debug.Stack())
+			if method == "tools/call" {
+				result, err = &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "the tool failed unexpectedly; Gofer logged the error"}}}, nil
+				return
+			}
+			result, err = nil, errors.New("internal error")
+		}()
+		return next(ctx, method, req)
+	}
+}

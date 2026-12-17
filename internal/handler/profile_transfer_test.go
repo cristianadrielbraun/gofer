@@ -117,6 +117,9 @@ func seedProfileSource(t *testing.T, h *Handler) (imapID, outlookID string) {
 	if err := h.db.SetAccountSenderNameGuarded(ctx, "default", imap.ID, "Robin Example", nil); err != nil {
 		t.Fatalf("set sender name: %v", err)
 	}
+	if err := h.db.SetChosenCatchAllDomainsGuarded(ctx, "default", imap.ID, []string{"robin.example"}, nil); err != nil {
+		t.Fatalf("set catch-all domains: %v", err)
+	}
 	if err := h.db.SetAccountDefaultIdentityGuarded(ctx, "default", imap.ID, shop.ID, nil); err != nil {
 		t.Fatalf("set default identity: %v", err)
 	}
@@ -284,6 +287,9 @@ func TestProfileImportAddsAccountsWaitingForReconnect(t *testing.T) {
 			}
 			if imported.SenderName != "Robin Example" || imported.DefaultIdentityID != identities[1].ID {
 				t.Fatalf("imported sender name %q, default identity %q, want %q", imported.SenderName, imported.DefaultIdentityID, identities[1].ID)
+			}
+			if domains, err := target.db.ChosenCatchAllDomains(ctx, "default", imported.ID); err != nil || len(domains) != 1 || domains[0] != "robin.example" {
+				t.Fatalf("imported catch-all domains %v, %v; want [robin.example]", domains, err)
 			}
 		}
 	}

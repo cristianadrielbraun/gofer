@@ -87,6 +87,7 @@ func TestSidebarFolderTreeCanHideIndividualUnifiedFolders(t *testing.T) {
 		"unified_folder_sent_enabled":    "false",
 		"unified_folder_drafts_enabled":  "false",
 		"unified_folder_archive_enabled": "false",
+		"unified_folder_all_enabled":     "false",
 		"unified_folder_spam_enabled":    "false",
 		"unified_folder_trash_enabled":   "false",
 	}
@@ -177,7 +178,7 @@ func TestUnifiedFoldersAndTagsFollowTheUsersOrder(t *testing.T) {
 	for _, folder := range unifiedFolders(accounts, settings) {
 		ids = append(ids, folder.ID)
 	}
-	if want := []string{"trash", "archive", "inbox", "starred", "sent"}; strings.Join(ids, ",") != strings.Join(want, ",") {
+	if want := []string{"trash", "archive", "inbox", "starred", "sent", "all"}; strings.Join(ids, ",") != strings.Join(want, ",") {
 		t.Fatalf("unified folders = %v, want %v", ids, want)
 	}
 	var names []string
@@ -579,8 +580,8 @@ func TestVirtualViewAppearancesPreserveVisibilityAndCounts(t *testing.T) {
 	if err := SettingsSyncTab(models.SyncSettings{}, settings, nil).Render(t.Context(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Count(out.String(), `data-folder-action="folder-appearance"`); got != 8 {
-		t.Fatalf("settings appearance controls = %d, want 8", got)
+	if got := strings.Count(out.String(), `data-folder-action="folder-appearance"`); got != 9 {
+		t.Fatalf("settings appearance controls = %d, want 9", got)
 	}
 	if !strings.Contains(out.String(), `data-folder-id="scheduled"`) || !strings.Contains(out.String(), `data-folder-id="inbox"`) {
 		t.Fatal("hidden views must remain configurable in Settings")
@@ -640,5 +641,46 @@ func TestDefaultMailFolderIsTheFirstFolderShown(t *testing.T) {
 		if got := DefaultMailFolder(accounts, settings); got != "a-archive" {
 			t.Fatalf("%s = %q, want the first account's first folder", name, got)
 		}
+	}
+}
+
+// All is a unified folder like the others: below Archive unless put
+// elsewhere, opened at /folder/all, and gone when turned off or when every
+// account it would show is turned off for it.
+func TestSidebarAllIsAUnifiedFolder(t *testing.T) {
+	account := models.Account{ID: "acc", EmailSyncEnabled: true, Folders: []models.Folder{
+		{ID: "acc-inbox", Role: "inbox", Name: "Inbox"},
+		{ID: "acc-archive", Role: "archive", Name: "Archive"},
+		{ID: "acc-spam", Role: "spam", Name: "Spam"},
+	}}
+	ids := func(settings map[string]string) []string {
+		var got []string
+		for _, folder := range unifiedFolders([]models.Account{account}, settings) {
+			got = append(got, folder.ID)
+		}
+		return got
+	}
+	if got := strings.Join(ids(map[string]string{}), " "); got != "inbox starred archive all spam" {
+		t.Fatalf("unified folders = %q, want All after Archive", got)
+	}
+	if got := strings.Join(ids(map[string]string{"virtual_folder_order:all": "0", "virtual_folder_order:inbox": "1"}), " "); !strings.HasPrefix(got, "all inbox") {
+		t.Fatalf("unified folders = %q, want All first as put in order", got)
+	}
+	for _, settings := range []map[string]string{
+		{"unified_folder_all_enabled": "false"},
+		{"unified_folder_all_account_acc_enabled": "false"},
+	} {
+		if got := strings.Join(ids(settings), " "); strings.Contains(got, "all") {
+			t.Fatalf("with %v unified folders = %q, want no All", settings, got)
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := SidebarFolderTree([]models.Account{account}, "all", map[string]string{}, 0, models.EmailFilters{}).Render(t.Context(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	link, _, _ := strings.Cut(buf.String()[strings.Index(buf.String(), `hx-get="/folder/all"`):], "</a>")
+	if !strings.Contains(link, ">All</span>") || !strings.Contains(link, "bg-sidebar-accent text-sidebar-primary") || !strings.Contains(link, `data-lucide="mails"`) {
+		t.Fatalf("All should be a selected sidebar folder named All with its icon: %s", link)
 	}
 }

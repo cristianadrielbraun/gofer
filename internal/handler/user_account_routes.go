@@ -20,6 +20,20 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
+// accountSenderNameFromForm is the sender name the account wizard chose:
+// the display name while "Use as sender name" is on, or else the name typed
+// under it. A form without the wizard's choice, such as an API call, sends
+// under the account name as before, so it is empty.
+func accountSenderNameFromForm(r *http.Request) string {
+	if r.FormValue("sender_name_choice") == "" {
+		return ""
+	}
+	if r.FormValue("sender_name_same") != "" {
+		return strings.TrimSpace(r.FormValue("display_name"))
+	}
+	return strings.TrimSpace(r.FormValue("sender_name"))
+}
+
 func accountRequestFromForm(r *http.Request) models.CreateAccountRequest {
 	req := models.CreateAccountRequest{
 		Provider: r.FormValue("provider"), EmailAddress: r.FormValue("email_address"), DisplayName: r.FormValue("display_name"),
@@ -28,6 +42,7 @@ func accountRequestFromForm(r *http.Request) models.CreateAccountRequest {
 		Username: r.FormValue("username"), Password: r.FormValue("password"), AuthMethod: r.FormValue("auth_method"),
 		SmtpUsername: r.FormValue("smtp_username"), SmtpPassword: r.FormValue("smtp_password"),
 		JMAPSessionURL: r.FormValue("jmap_session_url"), ProxyID: strings.TrimSpace(r.FormValue("proxy")),
+		SenderName: accountSenderNameFromForm(r),
 	}
 	switch r.FormValue("mail_service") {
 	case providers.MailServiceICloud:
@@ -87,6 +102,10 @@ func (h *Handler) handleUserSyncSettingsView(w http.ResponseWriter, r *http.Requ
 		display, err := local.db.GetAccountsIncludingDeleting(ctx, userID)
 		if err != nil {
 			return nil, err
+		}
+		if tab == "accounts" {
+			// Grants are in the central database, which only h reaches.
+			h.markOutlookMailAccess(ctx, userID, display)
 		}
 		settings := local.db.GetUISettings(ctx, userID)
 		syncSettings := local.buildSyncSettings(ctx, accounts)

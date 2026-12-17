@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -319,5 +320,46 @@ func TestCalDAVCalendarRefreshPreservesCacheAndAccountScope(t *testing.T) {
 				t.Fatalf("invalid month status=%d", invalidMonth.Code)
 			}
 		})
+	}
+}
+
+// cPanel's CalDAV server lists the calendar itself beside its events in a
+// Depth: 1 REPORT, with no calendar data, and echoes a calendar-query's
+// filter as a missing property on every response. The fake lists the
+// calendar in the calendar-multiget that follows too.
+func TestCalDAVSyncSkipsTheCalendarListedAmongItsEvents(t *testing.T) {
+	const lunch = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Test//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:lunch\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20261205T100000Z\r\nDTEND:20261205T110000Z\r\nSUMMARY:Lunch on Friday?\r\nEND:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		filter := ""
+		if strings.Contains(string(body), "calendar-query") {
+			filter = `<D:propstat><D:prop><C:comp-filter/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat>`
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusMultiStatus)
+		fmt.Fprint(w, `<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">`+
+			`<D:response><D:href>/calendars/alex%40example.com/calendar</D:href>`+
+			`<D:propstat><D:prop><D:getetag>"c1"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>`+
+			`<D:propstat><D:prop><C:calendar-data/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat>`+filter+`</D:response>`+
+			`<D:response><D:href>/calendars/alex%40example.com/calendar/lunch.ics</D:href>`+
+			`<D:propstat><D:prop><D:getetag>"e1"</D:getetag><C:calendar-data>`+strings.ReplaceAll(lunch, "\r", "&#13;")+`</C:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>`+
+			filter+`</D:response>`+
+			`</D:multistatus>`)
+	}))
+	defer server.Close()
+	prior := davHTTPTransport
+	davHTTPTransport = server.Client().Transport
+	defer func() { davHTTPTransport = prior }()
+	source := storage.CalendarSource{ID: "source", Provider: "caldav", RemoteID: server.URL + "/calendars/alex@example.com/calendar/"}
+	query := calendar.EventQuery{WindowStart: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), WindowEnd: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
+
+	page, err := listCalDAVCalendarEvents(davTestContext(t), source, "user", "pass", query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Events) != 1 || page.Events[0].Summary != "Lunch on Friday?" {
+		t.Fatalf("events = %+v, want only the lunch", page.Events)
 	}
 }

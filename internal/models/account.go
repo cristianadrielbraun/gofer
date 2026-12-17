@@ -1,6 +1,7 @@
 package models
 
 import (
+	"crypto/x509"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
@@ -25,6 +26,9 @@ type AccountConfig struct {
 	Username           string
 	AuthMethod         string
 	SmtpUsername       string
+	// SMTPRootCAs are the authorities the SMTP server's certificate is
+	// checked against, nil for the system's. Only tests set them.
+	SMTPRootCAs *x509.CertPool
 	// JMAPSessionURL is where a JMAP account's session is fetched from; it is
 	// empty for every other provider.
 	JMAPSessionURL string
@@ -114,6 +118,10 @@ type CreateAccountRequest struct {
 	// EmailSyncDisabled creates the account with mail sync off, for accounts
 	// imported without their credentials.
 	EmailSyncDisabled bool `json:"-"`
+	// SenderName is the name a new account's own address sends under, as
+	// the account wizard chose it. Empty sends under DisplayName. Only
+	// creating an account, or adding mail to one, saves it.
+	SenderName string `json:"-"`
 }
 
 type SyncSettings struct {
@@ -121,7 +129,7 @@ type SyncSettings struct {
 	// MinSyncIntervalMinutes is the shortest interval the person's policies
 	// let them choose, 0 for no minimum.
 	MinSyncIntervalMinutes int
-	Accounts            []AccountSyncStatus
+	Accounts               []AccountSyncStatus
 	// UnifiedAccounts are the accounts whose folders the unified folders can
 	// gather: those with mail, Local folders included unless disabled.
 	UnifiedAccounts []AccountSyncStatus
@@ -379,6 +387,14 @@ type AccountIdentitiesData struct {
 	// EditingSender shows the form for the account's sender name in place
 	// of the list.
 	EditingSender bool
+	// CanChooseCatchAll is set when catch-all domains can be chosen for
+	// the account: its way of sending takes any address. ChosenCatchAll
+	// are the ones chosen, and EditingCatchAll shows the form for them in
+	// place of the list, with CatchAllText as it was typed.
+	CanChooseCatchAll bool
+	ChosenCatchAll    []string
+	EditingCatchAll   bool
+	CatchAllText      string
 }
 
 type AccountSignatureData struct {
