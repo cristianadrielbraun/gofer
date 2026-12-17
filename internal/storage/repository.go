@@ -395,6 +395,10 @@ func (db *DB) UpsertFolders(ctx context.Context, folders []UpsertFolderInput) er
 	if err := db.findMissingMailRuleFolders(ctx, accounts); err != nil {
 		log.Printf("upsert folders: %v", err)
 	}
+	// So may folders' choices about keeping their mail.
+	if err := db.applyFolderKeepPresets(ctx, accounts); err != nil {
+		log.Printf("upsert folders: %v", err)
+	}
 	return nil
 }
 

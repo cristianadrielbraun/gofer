@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1313,5 +1314,88 @@ func TestProfileImportMatchesAccountsByMailbox(t *testing.T) {
 	}
 	if got := plan(profileIMAP("hosted", "mail.example.com")); got.ExistingID != hosted.ID {
 		t.Fatalf("IMAP account connected the same way among several = %+v, want %s", got, hosted.ID)
+	}
+}
+
+// A profile keeps how much of an account's mail is kept on the server, and
+// the folders whose switch differs from their role's, which wait for the
+// imported account's first sync to find them.
+func TestProfileKeepContentRoundTrip(t *testing.T) {
+	source := newProfileTestHandler(t)
+	imapID, _ := seedProfileSource(t, source)
+	ctx := t.Context()
+	if err := source.db.SetAccountKeepContentGuarded(ctx, "default", imapID, models.KeepContent("days:90"), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range [][3]string{{"news", "INBOX/Newsletter", ""}, {"trash", "Trash", "trash"}, {"work", "Work", ""}} {
+		if err := source.db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: imapID + "-" + folder[0], AccountID: imapID, RemoteID: folder[1], Name: folder[1], Role: folder[2], Selectable: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for folder, choice := range map[string]models.FolderKeepContent{"news": models.FolderKeepContentOff, "trash": models.FolderKeepContentOn} {
+		if err := source.db.SetFolderKeepContent(ctx, "default", imapID, imapID+"-"+folder, choice); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	file, err := parseProfile(exportProfileForTest(t, source, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exported *profileAccount
+	for i := range file.Accounts {
+		if file.Accounts[i].Provider == providers.ProviderIMAP {
+			exported = &file.Accounts[i]
+		}
+	}
+	want := &profileKeep{Level: "days:90", Folders: []profileFolderKeep{{Folder: "INBOX/Newsletter", Keep: false}, {Folder: "Trash", Keep: true}}}
+	if exported == nil || !reflect.DeepEqual(exported.Keep, want) {
+		t.Fatalf("exported = %+v, want keep %+v", exported, want)
+	}
+
+	target := newProfileTestHandler(t)
+	if _, err := target.importProfile(ctx, "default", file, profileImportOptions{Accounts: map[string]bool{exported.Ref: true}}); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := target.db.GetAccounts(ctx, "default")
+	if err != nil || len(accounts) != 1 {
+		t.Fatalf("GetAccounts() = %v, %v", accounts, err)
+	}
+	accountID := accounts[0].ID
+	if level, err := target.db.AccountKeepContent(ctx, "default", accountID); err != nil || level != "days:90" {
+		t.Fatalf("imported level = %q (%v), want days:90", level, err)
+	}
+	// The first sync finds the folders and gives them their switches.
+	if err := target.db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+		{ID: accountID + "-news", AccountID: accountID, RemoteID: "INBOX/Newsletter", Name: "Newsletter", Selectable: true},
+		{ID: accountID + "-trash", AccountID: accountID, RemoteID: "Trash", Name: "Trash", Role: "trash", Selectable: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for folder, wantChoice := range map[string]models.FolderKeepContent{"news": models.FolderKeepContentOff, "trash": models.FolderKeepContentOn} {
+		if got, err := target.db.FolderKeepContent(ctx, "default", accountID+"-"+folder); err != nil || got != wantChoice {
+			t.Fatalf("%s after the first sync = %q (%v), want %q", folder, got, err, wantChoice)
+		}
+	}
+
+	// An older profile, without keep, leaves the account as it is; a level
+	// edited by hand into one Gofer doesn't offer leaves the level.
+	if err := importProfileKeep(ctx, target.db, "default", accountID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := importProfileKeep(ctx, target.db, "default", accountID, &profileKeep{Level: "days:7"}); err != nil {
+		t.Fatal(err)
+	}
+	if level, err := target.db.AccountKeepContent(ctx, "default", accountID); err != nil || level != "days:90" {
+		t.Fatalf("level after an unknown one = %q (%v), want days:90", level, err)
+	}
+	if got, err := target.db.FolderKeepContent(ctx, "default", accountID+"-trash"); err != nil || got != models.FolderKeepContentAccount {
+		t.Fatalf("Trash after a profile without folders = %q (%v), want its role's", got, err)
+	}
+	if err := importProfileKeep(ctx, target.db, "default", accountID, &profileKeep{Level: "when_opened"}); err != nil {
+		t.Fatal(err)
+	}
+	if level, err := target.db.AccountKeepContent(ctx, "default", accountID); err != nil || level != models.KeepContentWhenOpened {
+		t.Fatalf("level after when_opened = %q (%v)", level, err)
 	}
 }

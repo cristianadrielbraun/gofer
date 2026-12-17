@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -526,5 +527,105 @@ func TestFolderKeptContent(t *testing.T) {
 	}
 	if len(got) != len(want) {
 		t.Fatalf("folders = %+v, want %d", got, len(want))
+	}
+}
+
+// A profile import's folder choices wait for their folders, and are given
+// to each as a sync finds it; until then a new export still has them.
+func TestFolderKeepContentPresetsWaitForTheirFolders(t *testing.T) {
+	ctx := t.Context()
+	db := newFolderThreadTestDB(t)
+	if err := db.PresetFolderKeepContent(ctx, "acct", map[string]models.FolderKeepContent{
+		"Trash":            models.FolderKeepContentOn,  // Here already.
+		"INBOX/Newsletter": models.FolderKeepContentOff, // Not synced yet.
+		"Projects":         "sometimes",                 // Not a choice.
+	}); err != nil {
+		t.Fatal(err)
+	}
+	choice := func(folder string) models.FolderKeepContent {
+		t.Helper()
+		got, err := db.FolderKeepContent(ctx, "reader", folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := choice("box-trash"); got != models.FolderKeepContentOn {
+		t.Fatalf("Trash = %q, want on at once", got)
+	}
+	want := map[string]models.FolderKeepContent{"Trash": models.FolderKeepContentOn, "INBOX/Newsletter": models.FolderKeepContentOff}
+	if got, err := db.FolderKeepContentChoices(ctx, "acct"); err != nil || !maps.Equal(got, want) {
+		t.Fatalf("choices before the sync = %v (%v), want %v", got, err, want)
+	}
+
+	if err := db.UpsertFolders(ctx, []UpsertFolderInput{{ID: "box-news", AccountID: "acct", RemoteID: "INBOX/Newsletter", Name: "Newsletter", Selectable: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := choice("box-news"); got != models.FolderKeepContentOff {
+		t.Fatalf("synced Newsletter = %q, want off", got)
+	}
+	var waiting int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM folder_keep_content_presets`).Scan(&waiting); err != nil || waiting != 0 {
+		t.Fatalf("%d choices still waiting (%v), want none", waiting, err)
+	}
+	if got, err := db.FolderKeepContentChoices(ctx, "acct"); err != nil || !maps.Equal(got, want) {
+		t.Fatalf("choices after the sync = %v (%v), want %v", got, err, want)
+	}
+	// The folder's own choice stays its own on later syncs.
+	if err := db.SetFolderKeepContent(ctx, "reader", "acct", "box-news", models.FolderKeepContentAccount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertFolders(ctx, []UpsertFolderInput{{ID: "box-news", AccountID: "acct", RemoteID: "INBOX/Newsletter", Name: "Newsletter", Selectable: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := choice("box-news"); got != models.FolderKeepContentAccount {
+		t.Fatalf("Newsletter after a later sync = %q, want its own choice", got)
+	}
+	// Another import replaces the choices: Trash goes back to its role's.
+	if err := db.PresetFolderKeepContent(ctx, "acct", map[string]models.FolderKeepContent{"Archive": models.FolderKeepContentOff}); err != nil {
+		t.Fatal(err)
+	}
+	want = map[string]models.FolderKeepContent{"Archive": models.FolderKeepContentOff}
+	if got, err := db.FolderKeepContentChoices(ctx, "acct"); err != nil || !maps.Equal(got, want) {
+		t.Fatalf("choices after another import = %v (%v), want %v", got, err, want)
+	}
+}
+
+func TestFolderKeepPresetsMigrationStartsEmpty(t *testing.T) {
+	db := sharedMigrationFixture(t)
+	migrationFixtureSQL(t, db, `DROP TABLE folder_keep_content_presets; DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(169)`)
+	for range 2 {
+		if err := migrateV169ToV170(db.Write()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var version, rows int
+	if err := db.Read().QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 170 {
+		t.Fatalf("upgraded schema = %d (%v), want 170", version, err)
+	}
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM folder_keep_content_presets`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("waiting = %d (%v), want an empty table", rows, err)
+	}
+
+	raw, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	raw.SetMaxOpenConns(1)
+	for _, query := range []string{
+		`CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP)`,
+		`INSERT INTO schema_version (version) VALUES (169)`,
+	} {
+		if _, err := raw.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrateV169ToV170(raw); err != nil {
+		t.Fatal(err)
+	}
+	var tables int
+	if err := raw.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'folder_keep_content_presets'`).Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("table created without accounts: %d (%v)", tables, err)
 	}
 }

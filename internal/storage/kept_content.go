@@ -40,6 +40,22 @@ const keptAheadTableSQL = `CREATE TABLE IF NOT EXISTS kept_ahead_messages (
 const keptAheadIndexSQL = `CREATE INDEX IF NOT EXISTS idx_kept_ahead_messages_account
     ON kept_ahead_messages(account_id)`
 
+// folderKeepPresetsTableSQL holds folders' choices about keeping their mail
+// that a profile import brought before the account's first sync found the
+// folders. A folder is named as mail rules name it: by its name on the
+// server, or its name in Gofer when it has none. A choice is given to its
+// folder, and removed here, once the folder is synced.
+const folderKeepPresetsTableSQL = `CREATE TABLE IF NOT EXISTS folder_keep_content_presets (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    folder TEXT NOT NULL,
+    keep_content TEXT NOT NULL,
+    PRIMARY KEY (account_id, folder)
+)`
+
+// folderKeepNameSQL is how a folder is named in a profile, as mail rules
+// name it.
+const folderKeepNameSQL = `COALESCE(NULLIF(f.remote_id, ''), f.name)`
+
 // ErrKeepContentInvalid is a level or folder choice Gofer doesn't offer.
 var ErrKeepContentInvalid = errors.New("not a way of keeping mail")
 
@@ -129,6 +145,36 @@ func migrateV168ToV169(db *sql.DB) error {
 		}
 	}
 	if err := markSchemaVersion(tx, 169); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// migrateV169ToV170 adds the folder choices waiting for their folders,
+// none at first.
+func migrateV169ToV170(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version >= 170 {
+		return nil
+	}
+	accounts, err := tableExistsTx(tx, "accounts")
+	if err != nil {
+		return err
+	}
+	if accounts {
+		if _, err := tx.Exec(folderKeepPresetsTableSQL); err != nil {
+			return err
+		}
+	}
+	if err := markSchemaVersion(tx, 170); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -532,4 +578,99 @@ func (db *DB) FolderKeptContent(ctx context.Context, accountID string, since tim
 		kept[id] = k
 	}
 	return kept, rows.Err()
+}
+
+// FolderKeepContentChoices lists the folders of an account whose choice
+// about keeping their mail differs from what their role does anyway, by
+// their name in a profile, with the choices still waiting for their folders
+// after an import.
+func (db *DB) FolderKeepContentChoices(ctx context.Context, accountID string) (map[string]models.FolderKeepContent, error) {
+	rows, err := db.Read().QueryContext(ctx, `SELECT folder, keep_content FROM folder_keep_content_presets WHERE account_id = ?
+		UNION ALL
+		SELECT `+folderKeepNameSQL+`, f.keep_content FROM folders f WHERE f.account_id = ? AND f.keep_content != ''`, accountID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	choices := map[string]models.FolderKeepContent{}
+	for rows.Next() {
+		var folder, stored string
+		if err := rows.Scan(&folder, &stored); err != nil {
+			return nil, err
+		}
+		if choice, ok := models.ParseFolderKeepContent(stored); ok && choice != models.FolderKeepContentAccount {
+			choices[folder] = choice
+		}
+	}
+	return choices, rows.Err()
+}
+
+// PresetFolderKeepContent gives an account the folders' choices about
+// keeping their mail that a profile import brings, by their name in the
+// profile, in place of the ones it had: every other folder goes back to
+// what its role does. Each choice is given to its folder at once, or once a
+// sync finds it. A choice Gofer doesn't offer is left out.
+func (db *DB) PresetFolderKeepContent(ctx context.Context, accountID string, choices map[string]models.FolderKeepContent) error {
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM folder_keep_content_presets WHERE account_id = ?`, accountID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE folders SET keep_content = '' WHERE account_id = ? AND keep_content != ''`, accountID); err != nil {
+		return err
+	}
+	for folder, choice := range choices {
+		if folder == "" || (choice != models.FolderKeepContentOn && choice != models.FolderKeepContentOff) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO folder_keep_content_presets(account_id, folder, keep_content) VALUES (?, ?, ?)
+			ON CONFLICT(account_id, folder) DO UPDATE SET keep_content = excluded.keep_content`, accountID, folder, string(choice)); err != nil {
+			return err
+		}
+	}
+	if err := applyFolderKeepPresetsTx(ctx, tx, accountID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// applyFolderKeepPresets gives synced folders the choices waiting for them.
+// It only reads for an account with none waiting, so it costs a sync
+// almost nothing.
+func (db *DB) applyFolderKeepPresets(ctx context.Context, accountIDs []string) error {
+	for _, accountID := range accountIDs {
+		var waiting bool
+		if err := db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM folder_keep_content_presets WHERE account_id = ?)`, accountID).Scan(&waiting); err != nil {
+			return fmt.Errorf("folder choices waiting in %s: %w", accountID, err)
+		}
+		if !waiting {
+			continue
+		}
+		tx, err := db.Write().BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if err := applyFolderKeepPresetsTx(ctx, tx, accountID); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("give folder choices in %s: %w", accountID, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyFolderKeepPresetsTx(ctx context.Context, tx *sql.Tx, accountID string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE folders AS f SET keep_content = p.keep_content
+		FROM folder_keep_content_presets p
+		WHERE f.account_id = ? AND p.account_id = f.account_id AND p.folder = `+folderKeepNameSQL, accountID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM folder_keep_content_presets
+		WHERE account_id = ? AND folder IN (SELECT `+folderKeepNameSQL+` FROM folders f WHERE f.account_id = ?)`, accountID, accountID)
+	return err
 }

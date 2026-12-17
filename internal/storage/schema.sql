@@ -2239,6 +2239,16 @@ CREATE TABLE IF NOT EXISTS kept_ahead_messages (
 CREATE INDEX IF NOT EXISTS idx_kept_ahead_messages_account
     ON kept_ahead_messages(account_id);
 
+-- Folders' choices about keeping their mail that a profile import brought,
+-- waiting for the account's sync to find the folders, named as mail rules
+-- name them.
+CREATE TABLE IF NOT EXISTS folder_keep_content_presets (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    folder TEXT NOT NULL,
+    keep_content TEXT NOT NULL,
+    PRIMARY KEY (account_id, folder)
+);
+
 CREATE INDEX IF NOT EXISTS idx_folders_shared_mailbox
     ON folders(account_id, shared_mailbox, shared_role) WHERE shared_mailbox != '';
 
@@ -2351,4 +2361,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (169);
+INSERT OR REPLACE INTO schema_version (version) VALUES (170);
