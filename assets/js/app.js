@@ -9034,7 +9034,15 @@ document.addEventListener("DOMContentLoaded", function () {
       refreshSidebarUnread()
       showBrowserTabNewMailNotification(data)
       refreshSearchResultsFor(data)
-      withMailListForFolder(data.folder_id, data.folder_role || "", function (vml) { vml.onNewEmail() })
+      // A shared Inbox has role "custom". Match its arrivals here so the
+      // accompanying sync-complete cannot refresh the unified Inbox twice.
+      var role = data.folder_role || ""
+      var list = virtualMailList
+      if (data.shared_in_unified_inbox === true && list && list.folderID === "inbox" &&
+          !list.searchScope && mailListCanChangeForAccount(list, data.account_id)) {
+        role = "inbox"
+      }
+      withMailListForFolder(data.folder_id, role, function (vml) { vml.onNewEmail() })
     })
 
     source.addEventListener("send-result", function (e) {
