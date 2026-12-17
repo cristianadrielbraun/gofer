@@ -67,16 +67,16 @@ func TestFolderKeepContent(t *testing.T) {
 	if got, err := db.FolderKeepContent(ctx, "reader", "box-trash"); err != nil || got != models.FolderKeepContentAccount {
 		t.Fatalf("new folder: %q (%v), want following the account", got, err)
 	}
-	if err := db.SetFolderKeepContent(ctx, "reader", "box-trash", models.FolderKeepContentOn); err != nil {
+	if err := db.SetFolderKeepContent(ctx, "reader", "acct", "box-trash", models.FolderKeepContentOn); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := db.FolderKeepContent(ctx, "reader", "box-trash"); err != nil || got != models.FolderKeepContentOn {
 		t.Fatalf("after switching on: %q (%v)", got, err)
 	}
-	if err := db.SetFolderKeepContent(ctx, "reader", "box-inbox", "sometimes"); !errors.Is(err, ErrKeepContentInvalid) {
+	if err := db.SetFolderKeepContent(ctx, "reader", "acct", "box-inbox", "sometimes"); !errors.Is(err, ErrKeepContentInvalid) {
 		t.Fatalf("unknown choice: %v, want ErrKeepContentInvalid", err)
 	}
-	if err := db.SetFolderKeepContent(ctx, "other", "box-inbox", models.FolderKeepContentOff); !errors.Is(err, sql.ErrNoRows) {
+	if err := db.SetFolderKeepContent(ctx, "other", "acct", "box-inbox", models.FolderKeepContentOff); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("another owner's folder: %v, want sql.ErrNoRows", err)
 	}
 	if _, err := db.FolderKeepContent(ctx, "other", "box-inbox"); !errors.Is(err, sql.ErrNoRows) {
@@ -200,10 +200,10 @@ func TestMessagesToKeep(t *testing.T) {
 	}
 
 	// Trash switched on is kept like the rest; the Inbox switched off isn't.
-	if err := db.SetFolderKeepContent(ctx, "reader", "box-trash", models.FolderKeepContentOn); err != nil {
+	if err := db.SetFolderKeepContent(ctx, "reader", "acct", "box-trash", models.FolderKeepContentOn); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetFolderKeepContent(ctx, "reader", "box-inbox", models.FolderKeepContentOff); err != nil {
+	if err := db.SetFolderKeepContent(ctx, "reader", "acct", "box-inbox", models.FolderKeepContentOff); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, limit, now, 10)); err != nil || !slices.Equal(got, []int64{ids["trash"]}) {
@@ -379,7 +379,7 @@ func TestKeptAheadContentIsRemovedWhenNoLongerKept(t *testing.T) {
 		t.Fatalf("removed message still listed: %d (%v)", listed, err)
 	}
 	// Taken off the disk, Trash mail is wanted again once Trash is kept.
-	if err := db.SetFolderKeepContent(ctx, "reader", "box-trash", models.FolderKeepContentOn); err != nil {
+	if err := db.SetFolderKeepContent(ctx, "reader", "acct", "box-trash", models.FolderKeepContentOn); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, 25<<20, now, 10)); err != nil || !slices.Contains(got, ids["trash"]) {
@@ -457,5 +457,74 @@ func TestKeptContentEstimates(t *testing.T) {
 		if err != nil || progress.Wanted != estimate.Messages || progress.WantedBytes != estimate.Bytes {
 			t.Fatalf("%s: progress %+v (%v), estimate %+v", estimate.Level, progress, err, estimate)
 		}
+	}
+}
+
+// Spam is "junk" on some servers, and a shared mailbox's Spam and Trash are
+// marked by their shared role: neither is kept without being switched on.
+func TestKeptContentLeavesOutJunkAndSharedTrash(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	db, ids := keptContentFixture(t, now)
+	for _, query := range []string{
+		`INSERT INTO folders(id, account_id, remote_id, name, role) VALUES ('box-junk', 'acct', 'Junk', 'Junk', 'junk')`,
+		`INSERT INTO folders(id, account_id, remote_id, name, role, shared_mailbox, shared_role) VALUES ('box-shared-trash', 'acct', 'Shared/Trash', 'Trash', 'custom', 'team@example.com', 'trash')`,
+	} {
+		if _, err := db.Write().Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, folder := range map[string]string{"junk": "box-junk", "shared trash": "box-shared-trash"} {
+		result, err := db.Write().Exec(`INSERT INTO messages(account_id, subject, date_received, size_bytes) VALUES ('acct', ?, ?, 100)`, name, keptContentTime(now.Add(-time.Hour)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[name], _ = result.LastInsertId()
+		if _, err := db.Write().Exec(`INSERT INTO message_folder_state(message_id, folder_id, remote_uid) VALUES (?, ?, ?)`, ids[name], folder, ids[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := keepIDs(db.MessagesToKeep(t.Context(), "acct", time.Time{}, 25<<20, now, 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(got, ids["junk"]) || slices.Contains(got, ids["shared trash"]) {
+		t.Fatalf("kept %v, want neither junk %d nor the shared Trash %d", got, ids["junk"], ids["shared trash"])
+	}
+	if err := db.SetFolderKeepContent(t.Context(), "reader", "acct", "box-junk", models.FolderKeepContentOn); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := keepIDs(db.MessagesToKeep(t.Context(), "acct", time.Time{}, 25<<20, now, 20)); err != nil || !slices.Contains(got, ids["junk"]) {
+		t.Fatalf("junk switched on: %v (%v)", got, err)
+	}
+}
+
+func TestFolderKeptContent(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	db, _ := keptContentFixture(t, now)
+	ctx := t.Context()
+	if err := db.SetFolderKeepContent(ctx, "reader", "acct", "box-trash", models.FolderKeepContentOn); err != nil {
+		t.Fatal(err)
+	}
+	// The folder has to be in the account named.
+	if err := db.SetFolderKeepContent(ctx, "reader", "other-account", "box-inbox", models.FolderKeepContentOff); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("folder of another account: %v, want sql.ErrNoRows", err)
+	}
+	got, err := db.FolderKeptContent(ctx, "acct", models.KeepContentDays(30).Since(now), 25<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The Inbox's old, big and deleted messages don't count.
+	want := map[string]models.FolderKept{
+		"box-inbox":   {Wanted: 2, WantedBytes: 3000},
+		"box-archive": {Wanted: 1, Kept: 1, WantedBytes: 5000, KeptBytes: 5000},
+		"box-trash":   {Choice: models.FolderKeepContentOn, Wanted: 1, WantedBytes: 4000},
+	}
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("%s = %+v, want %+v", id, got[id], w)
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("folders = %+v, want %d", got, len(want))
 	}
 }

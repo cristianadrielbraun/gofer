@@ -8,6 +8,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -30,6 +31,8 @@ func (h *Handler) keepContentData(w http.ResponseWriter, r *http.Request) (views
 		return data, false
 	}
 	data.Level, data.Estimates, data.Progress, data.Running, data.MaxBytes = status.Level, status.Estimates, status.Progress, status.Running, status.MaxBytes
+	// Gmail's labels aren't folders, so it has none to choose.
+	data.ChooseFolders = status.Provider != providers.ProviderGmail
 	return data, true
 }
 

@@ -165,7 +165,7 @@ func (s *UserIMAP) KeepContent(ctx context.Context, owner, accountID string) (Ke
 	if !level.KeepsAhead() {
 		return result, nil
 	}
-	maxBytes := s.keptContentMaxBytes()
+	maxBytes := s.KeptContentMaxBytes()
 	inARow := 0
 	// A message is tried once per run, so one that downloads without
 	// leaving its original on disk can't keep the run going.
@@ -245,7 +245,9 @@ func (s *UserIMAP) KeepContent(ctx context.Context, owner, accountID string) (Ke
 }
 
 // keptContentMaxBytes is the largest message downloaded to keep it.
-func (s *UserIMAP) keptContentMaxBytes() int64 {
+// KeptContentMaxBytes is the largest message kept on its own; bigger ones
+// are kept only when opened.
+func (s *UserIMAP) KeptContentMaxBytes() int64 {
 	return message.AutoDownloadMaxBytes
 }
 
@@ -377,16 +379,21 @@ type KeptContentStatus struct {
 	Running   bool
 	// MaxBytes is the largest message kept on its own.
 	MaxBytes int64
+	// Provider is the account's kind, such as "imap" or "gmail".
+	Provider string
 }
 
 // KeptContentStatus reads how much of an account is kept and how much each
 // level would keep. An unknown account is sql.ErrNoRows.
 func (s *UserIMAP) KeptContentStatus(ctx context.Context, owner, accountID string) (KeptContentStatus, error) {
-	status := KeptContentStatus{MaxBytes: s.keptContentMaxBytes(), Running: s.KeptContentRunning(owner, accountID)}
+	status := KeptContentStatus{MaxBytes: s.KeptContentMaxBytes(), Running: s.KeptContentRunning(owner, accountID)}
 	now := time.Now()
 	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
 		var err error
 		if status.Level, err = db.AccountKeepContent(ctx, owner, accountID); err != nil {
+			return err
+		}
+		if err := db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&status.Provider); err != nil {
 			return err
 		}
 		if status.Estimates, err = db.KeptContentEstimates(ctx, accountID, now, status.MaxBytes); err != nil {

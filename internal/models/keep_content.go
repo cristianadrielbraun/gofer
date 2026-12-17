@@ -114,14 +114,30 @@ func ParseFolderKeepContent(value string) (FolderKeepContent, bool) {
 	return FolderKeepContentAccount, false
 }
 
-// FolderKeepsContent reports whether a folder with role and choice keeps its
-// mail ahead of time when its account does.
-func FolderKeepsContent(role string, choice FolderKeepContent) bool {
+// FolderKeepsContent reports whether a folder with role, sharedRole (its
+// role in a shared mailbox, "" for the account's own) and choice keeps its
+// mail ahead of time when its account does. Without a choice of its own, a
+// folder keeps its mail unless it is Spam, which some servers call junk, or
+// Trash.
+func FolderKeepsContent(role, sharedRole string, choice FolderKeepContent) bool {
 	switch choice {
 	case FolderKeepContentOn:
 		return true
 	case FolderKeepContentOff:
 		return false
 	}
-	return role != "spam" && role != "trash"
+	return !keepContentSkipsRole(role) && !keepContentSkipsRole(sharedRole)
+}
+
+func keepContentSkipsRole(role string) bool {
+	return role == "spam" || role == "junk" || role == "trash"
+}
+
+// FolderKept is how much of a folder's mail its account's level keeps:
+// Wanted messages, Kept of them on disk, their sizes as the server reported
+// them, and the folder's own Choice.
+type FolderKept struct {
+	Choice                 FolderKeepContent
+	Kept, Wanted           int
+	KeptBytes, WantedBytes int64
 }

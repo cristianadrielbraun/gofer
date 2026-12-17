@@ -11,6 +11,9 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/dropdownmenu"
 	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/progress"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // FoldersDialog lists an account's folders, from its settings, to make,
@@ -70,6 +73,9 @@ templ FoldersPanel(data models.FoldersData) {
 				}
 			}
 		</div>
+		if data.KeepContent.KeepsAhead() {
+			@foldersKeepContentNote(data)
+		}
 		<div class="max-h-[60vh] overflow-y-auto rounded-lg border border-border bg-background/60 p-1" data-folders-list>
 			if data.Account.Provider == "gmail" {
 				if len(data.Labels) == 0 {
@@ -77,7 +83,7 @@ templ FoldersPanel(data models.FoldersData) {
 				}
 				@tagOrderList(data.Account, data.Labels)
 			} else {
-				@foldersOrderList(data.Account, data.Folders, 0, false, false)
+				@foldersOrderList(data.Account, data.Folders, 0, false, false, folderKeepFor(data))
 				if len(data.Labels) > 0 {
 					<p class="px-2.5 pb-1 pt-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "mail.tags") }</p>
 					@tagOrderList(data.Account, data.Labels)
@@ -218,13 +224,13 @@ func newFolderAction(provider string) string {
 // foldersOrderList holds folders next to each other, each with the folders
 // inside it, so each can be put in order among them. inHidden is set inside
 // a folder hidden from the sidebar.
-templ foldersOrderList(account models.Account, folders []models.Folder, depth int, inTrash, inHidden bool) {
+templ foldersOrderList(account models.Account, folders []models.Folder, depth int, inTrash, inHidden bool, keep folderKeep) {
 	<div data-folder-order-list data-account-id={ account.ID }>
 		for _, folder := range folders {
 			<div class="transition-transform duration-200 ease-out" data-folder-order-item data-folder-id={ folder.ID }>
-				@foldersPanelRow(account, folder, depth, inTrash, inHidden)
+				@foldersPanelRow(account, folder, depth, inTrash, inHidden, keep)
 				if len(folder.Children) > 0 {
-					@foldersOrderList(account, folder.Children, depth+1, inTrash || folder.Role == "trash" || folder.SharedRole == "trash", inHidden || folderHiddenInSidebar(folder))
+					@foldersOrderList(account, folder.Children, depth+1, inTrash || folder.Role == "trash" || folder.SharedRole == "trash", inHidden || folderHiddenInSidebar(folder), keep)
 				}
 			</div>
 		}
@@ -235,9 +241,10 @@ templ foldersOrderList(account models.Account, folders []models.Folder, depth in
 // or deleted; one inside Trash can be moved back out. Local folders' own can
 // move anywhere in the account. A folder hidden from the sidebar, or inside
 // one, has its name dimmed and a mark that says so.
-templ foldersPanelRow(account models.Account, folder models.Folder, depth int, inTrash, inHidden bool) {
+templ foldersPanelRow(account models.Account, folder models.Folder, depth int, inTrash, inHidden bool, keep folderKeep) {
 	{{ accountID := account.ID }}
 	{{ actions := folderRowActionsFor(account, folder, inTrash, inHidden) }}
+	{{ kept, keepShown := keep.folder(folder) }}
 	{{ hidden := folderHiddenInSidebar(folder) || (inHidden && folder.Role == "custom") }}
 	{{ name := i18n.FolderName(ctx, folder.Role, folder.Name) }}
 	<div class="flex items-center gap-2 rounded-md bg-background/60 py-1.5 pr-1 hover:bg-accent" style={ mailMoveIndent(depth) } data-folder-order-row>
@@ -256,12 +263,22 @@ templ foldersPanelRow(account models.Account, folder models.Folder, depth int, i
 				</span>
 			}
 		</span>
+		if keepShown {
+			<span
+				class="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+				data-folder-kept-row
+				data-folder-not-kept?={ !models.FolderKeepsContent(folder.Role, folder.SharedRole, kept.Choice) }
+			>
+				@folderKeptMark(folder, kept)
+				{ folderKeptText(ctx, folder, kept) }
+			</span>
+		}
 		if folderHiddenInSidebar(folder) {
 			@folderHiddenMark(i18n.T(ctx, "settings.folders.hidden"))
 		} else if hidden {
 			@folderHiddenMark(i18n.T(ctx, "settings.folders.hidden_by_parent"))
 		}
-		if actions.any() {
+		if actions.any() || keepShown {
 			@folderActionsMenu(folder.ID, name) {
 				if actions.Appearance {
 					@folderActionsItem("folder-appearance", accountID, folder.ID, folder.Name, false, nil) {
@@ -284,6 +301,12 @@ templ foldersPanelRow(account models.Account, folder models.Folder, depth int, i
 						{ i18n.T(ctx, "mail.folder_menu.rules") }
 						@folderRulesCount()
 					}
+				}
+				if keepShown {
+					if actions.any() {
+						@dropdownmenu.Separator()
+					}
+					@folderKeepItem(accountID, folder, kept, keep.Level)
 				}
 				if actions.Rename {
 					@dropdownmenu.Separator()
@@ -319,6 +342,132 @@ templ foldersPanelRow(account models.Account, folder models.Folder, depth int, i
 			<span class="size-7 shrink-0" aria-hidden="true"></span>
 		}
 	</div>
+}
+
+// folderKeep is how much of the account's mail is kept on the server and
+// each folder's share of it, for the Folders dialog's rows. Folders is nil
+// when the level keeps only what is opened.
+type folderKeep struct {
+	Level   models.KeepContent
+	Folders map[string]models.FolderKept
+}
+
+func folderKeepFor(data models.FoldersData) folderKeep {
+	return folderKeep{Level: data.KeepContent, Folders: data.FolderKept}
+}
+
+// folder gives a folder's share, and whether its row shows it: not for a
+// view such as Starred, which keeps nothing of its own.
+func (k folderKeep) folder(folder models.Folder) (models.FolderKept, bool) {
+	kept, ok := k.Folders[folder.ID]
+	return kept, ok && folder.Role != "starred" && folder.Role != "scheduled"
+}
+
+// folderKeptText is how much of a folder's mail is kept, or that it isn't,
+// on its row and in its menu.
+func folderKeptText(ctx context.Context, folder models.Folder, kept models.FolderKept) string {
+	switch {
+	case !models.FolderKeepsContent(folder.Role, folder.SharedRole, kept.Choice):
+		return i18n.T(ctx, "settings.folders.not_kept")
+	case kept.Kept >= kept.Wanted:
+		return i18n.T(ctx, "settings.folders.kept_all")
+	}
+	return i18n.T(ctx, "settings.folders.kept_count", "kept", i18n.Number(ctx, kept.Kept), "wanted", i18n.Number(ctx, kept.Wanted))
+}
+
+// folderKeptPercent is how much of a folder's wanted mail is kept, by size.
+func folderKeptPercent(kept models.FolderKept) int {
+	return keepContentPercent(storage.KeptContentProgress{Kept: kept.Kept, Wanted: kept.Wanted, KeptBytes: kept.KeptBytes, WantedBytes: kept.WantedBytes})
+}
+
+// folderKeptMark marks a folder row's count at a glance: a check when all
+// of its mail is kept, a dash when it is left out, and a dashed circle while
+// some of it is still to be downloaded.
+templ folderKeptMark(folder models.Folder, kept models.FolderKept) {
+	if !models.FolderKeepsContent(folder.Role, folder.SharedRole, kept.Choice) {
+		@icon.Minus(icon.Props{Class: "size-3 shrink-0"})
+	} else if kept.Kept >= kept.Wanted {
+		@icon.Check(icon.Props{Class: "size-3 shrink-0"})
+	} else {
+		@icon.CircleDashed(icon.Props{Class: "size-3 shrink-0"})
+	}
+}
+
+// keepContentWindow names how far back a level keeps mail, for the Folders
+// dialog: "the last 90 days" or "everything".
+func keepContentWindow(ctx context.Context, level models.KeepContent) string {
+	if days := level.Days(); days > 0 {
+		return i18n.T(ctx, "settings.folders.keep_window_days", "days", i18n.Number(ctx, days))
+	}
+	return i18n.T(ctx, "settings.folders.keep_window_all")
+}
+
+// foldersKeepContentNote says, above the folders, how much of the account's
+// mail is kept on the server, which is why the rows show what is kept, with
+// a way to change it. Gmail's labels aren't folders, so on Gmail it says
+// what is left out instead.
+templ foldersKeepContentNote(data models.FoldersData) {
+	<div class="flex flex-col gap-2 rounded-lg border border-border/60 bg-background/40 px-3 py-2 sm:flex-row sm:items-center" data-folders-keep-content>
+		<span class="flex min-w-0 flex-1 items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+			@icon.HardDriveDownload(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
+			if data.Account.Provider == "gmail" {
+				{ i18n.T(ctx, "settings.folders.keep_note_gmail", "window", keepContentWindow(ctx, data.KeepContent)) }
+			} else {
+				{ i18n.T(ctx, "settings.folders.keep_note", "window", keepContentWindow(ctx, data.KeepContent)) }
+			}
+		</span>
+		@button.Button(button.Props{
+			Variant: button.VariantOutline,
+			Class:   "h-7 shrink-0 self-start px-2.5 text-xs sm:self-auto",
+			Attributes: templ.Attributes{
+				"hx-get":    fmt.Sprintf("/api/accounts/%s/keep-content/manage", data.Account.ID),
+				"hx-target": "#edit-account-container",
+				"hx-swap":   "innerHTML",
+			},
+		}) {
+			{ i18n.T(ctx, "settings.folders.keep_change") }
+		}
+	</div>
+}
+
+// folderKeepItem includes a folder's mail in what its account keeps on the
+// server, or leaves it out, under a heading that names how much the account
+// keeps. It is the menu's checkbox item drawn with a switch instead of a
+// check mark; the switch only shows the state, so a click anywhere on the
+// item changes it.
+// Changing it redraws the panel with the new counts.
+templ folderKeepItem(accountID string, folder models.Folder, kept models.FolderKept, level models.KeepContent) {
+	{{ included := models.FolderKeepsContent(folder.Role, folder.SharedRole, kept.Choice) }}
+	{{ next := "on" }}
+	if included {
+		{{ next = "off" }}
+	}
+	@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-[10px] uppercase tracking-wider text-muted-foreground"}) {
+		{ i18n.T(ctx, "settings.folders.keep_menu_label", "window", keepContentWindow(ctx, level)) }
+	}
+	<div class="space-y-1.5 px-2 pb-1.5 text-xs text-muted-foreground" data-folder-kept={ folder.ID }>
+		<p>{ folderKeptText(ctx, folder, kept) }</p>
+		if included && kept.Kept < kept.Wanted {
+			@progress.Progress(progress.Props{Value: folderKeptPercent(kept), Size: progress.SizeSm, Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.keep_content.progress_label")}})
+			<p>{ i18n.T(ctx, "settings.keep_content.progress_size", "kept", formatMailboxBytes(ctx, kept.KeptBytes), "wanted", formatMailboxBytes(ctx, kept.WantedBytes)) }</p>
+		}
+	</div>
+	@dropdownmenu.CheckboxItem(dropdownmenu.CheckboxItemProps{
+		Class:          "justify-between gap-4 whitespace-nowrap pr-2 [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden",
+		DefaultChecked: included,
+		Attributes: templ.Attributes{
+			"hx-post":                  fmt.Sprintf("/api/accounts/%s/folders/%s/keep-content", accountID, folder.ID),
+			"hx-vals":                  fmt.Sprintf(`{"keep": %q}`, next),
+			"hx-target":                "#folders-panel",
+			"hx-swap":                  "outerHTML",
+			"data-folder-keep-content": folder.ID,
+		},
+	}) {
+		{ i18n.T(ctx, "settings.folders.keep_include") }
+		<span class="pointer-events-none flex" aria-hidden="true">
+			@switchcomp.Switch(switchcomp.Props{Size: switchcomp.SizeSm, DefaultChecked: included, Attributes: templ.Attributes{"tabindex": "-1"}})
+		</span>
+	}
 }
 
 // folderHiddenInSidebar reports whether the user hid the folder from the

@@ -27,7 +27,10 @@ type KeepContentData struct {
 	Running  bool
 	// MaxBytes is the largest message kept on its own.
 	MaxBytes int64
-	Error    string
+	// ChooseFolders is set when the account has folders whose mail can be
+	// included or left out, in the Folders dialog.
+	ChooseFolders bool
+	Error         string
 }
 
 // KeepContentWhenOpenedValue is how the form sends "When opened", which is
@@ -105,6 +108,17 @@ templ KeepContentForm(data KeepContentData) {
 				}
 			}
 			<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.keep_content.what_is_kept", "size", formatMailboxBytes(ctx, data.MaxBytes)) }</p>
+			if data.ChooseFolders && data.Level.KeepsAhead() {
+				@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{
+					"hx-get":                    fmt.Sprintf("/api/accounts/%s/folders/manage", data.AccountID),
+					"hx-target":                 "#edit-account-container",
+					"hx-swap":                   "innerHTML",
+					"data-keep-content-folders": "",
+				}}) {
+					@icon.Folders(icon.Props{Class: "size-3.5"})
+					{ i18n.T(ctx, "settings.keep_content.choose_folders") }
+				}
+			}
 			if data.Level.KeepsAhead() {
 				@KeepContentProgress(data)
 			}

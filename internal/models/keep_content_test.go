@@ -49,19 +49,22 @@ func TestKeepContentLevels(t *testing.T) {
 
 func TestFolderKeepsContent(t *testing.T) {
 	for _, c := range []struct {
-		role   string
-		choice FolderKeepContent
-		want   bool
+		role, sharedRole string
+		choice           FolderKeepContent
+		want             bool
 	}{
-		{"inbox", FolderKeepContentAccount, true},
-		{"custom", FolderKeepContentAccount, true},
-		{"spam", FolderKeepContentAccount, false},
-		{"trash", FolderKeepContentAccount, false},
-		{"trash", FolderKeepContentOn, true},
-		{"inbox", FolderKeepContentOff, false},
+		{"inbox", "", FolderKeepContentAccount, true},
+		{"custom", "", FolderKeepContentAccount, true},
+		{"spam", "", FolderKeepContentAccount, false},
+		{"junk", "", FolderKeepContentAccount, false},
+		{"trash", "", FolderKeepContentAccount, false},
+		{"custom", "junk", FolderKeepContentAccount, false},
+		{"custom", "inbox", FolderKeepContentAccount, true},
+		{"trash", "", FolderKeepContentOn, true},
+		{"inbox", "", FolderKeepContentOff, false},
 	} {
-		if got := FolderKeepsContent(c.role, c.choice); got != c.want {
-			t.Errorf("%s with %q keeps: %v, want %v", c.role, c.choice, got, c.want)
+		if got := FolderKeepsContent(c.role, c.sharedRole, c.choice); got != c.want {
+			t.Errorf("%s (%q in a shared mailbox) with %q keeps: %v, want %v", c.role, c.sharedRole, c.choice, got, c.want)
 		}
 	}
 	if _, ok := ParseFolderKeepContent("sometimes"); ok {

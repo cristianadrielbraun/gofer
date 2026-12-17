@@ -8850,5 +8850,17 @@
   "settings.keep_content.confirm_more": "Gofer keeps {count} messages, about {size}, on this server. It downloads the ones it doesn't have yet in the background, and you can keep working meanwhile.",
   "settings.keep_content.confirm_more_one": "Gofer keeps {count} message, about {size}, on this server. It downloads it in the background if it doesn't have it yet, and you can keep working meanwhile.",
   "settings.keep_content.confirm_less": "Mail Gofer downloaded on its own from before the last {days} days is removed from this server. Mail you opened stays, and the rest downloads again when you open it.",
-  "settings.keep_content.confirm_when_opened": "All mail Gofer downloaded on its own is removed from this server. Mail you opened stays, and the rest downloads again when you open it."
+  "settings.keep_content.confirm_when_opened": "All mail Gofer downloaded on its own is removed from this server. Mail you opened stays, and the rest downloads again when you open it.",
+  "server.text.couldnt_change_which_folders_are_kept": "Couldn't change which folders are kept.",
+  "settings.folders.keep_window_days": "the last {days} days",
+  "settings.folders.keep_window_all": "everything",
+  "settings.folders.keep_note": "This account keeps {window} on this server. Each folder's menu chooses whether its mail is included.",
+  "settings.folders.keep_note_gmail": "This account keeps {window} on this server, except Spam and Trash.",
+  "settings.folders.keep_change": "Change…",
+  "settings.folders.kept_count": "{kept} of {wanted} kept locally",
+  "settings.folders.kept_all": "All kept locally",
+  "settings.folders.not_kept": "Not kept locally",
+  "settings.keep_content.choose_folders": "Choose folders…",
+  "settings.folders.keep_menu_label": "Kept on this server: {window}",
+  "settings.folders.keep_include": "Include this folder"
 }

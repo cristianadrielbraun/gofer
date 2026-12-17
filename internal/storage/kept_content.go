@@ -159,17 +159,17 @@ func (db *DB) SetAccountKeepContentGuarded(ctx context.Context, userID, accountI
 		WHERE id = ? AND user_id = ? AND provider != ? AND COALESCE(is_deleting, 0) = 0`, string(level), accountID, userID, localProvider)
 }
 
-// SetFolderKeepContent sets a folder's own choice about keeping its mail. The
-// folder must belong to one of the owner's accounts, other than Local folders;
-// otherwise it is sql.ErrNoRows. A choice Gofer doesn't offer is
+// SetFolderKeepContent sets a folder's own choice about keeping its mail.
+// The folder must belong to the owner's account accountID, other than Local
+// folders; otherwise it is sql.ErrNoRows. A choice Gofer doesn't offer is
 // ErrKeepContentInvalid.
-func (db *DB) SetFolderKeepContent(ctx context.Context, userID, folderID string, choice models.FolderKeepContent) error {
+func (db *DB) SetFolderKeepContent(ctx context.Context, userID, accountID, folderID string, choice models.FolderKeepContent) error {
 	if _, ok := models.ParseFolderKeepContent(string(choice)); !ok {
 		return ErrKeepContentInvalid
 	}
 	result, err := db.Write().ExecContext(ctx, `UPDATE folders SET keep_content = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND account_id IN (SELECT id FROM accounts WHERE user_id = ? AND provider != ? AND COALESCE(is_deleting, 0) = 0)`,
-		string(choice), folderID, userID, localProvider)
+		WHERE id = ? AND account_id = ? AND account_id IN (SELECT id FROM accounts WHERE user_id = ? AND provider != ? AND COALESCE(is_deleting, 0) = 0)`,
+		string(choice), folderID, accountID, userID, localProvider)
 	if err != nil {
 		return err
 	}
@@ -203,7 +203,7 @@ func keptContentTime(at time.Time) string {
 // keptContentFolderSQL selects the folders, aliased f, whose mail is kept
 // when their account keeps mail: those switched on, and those following the
 // account except Spam and Trash.
-const keptContentFolderSQL = `(f.keep_content = 'on' OR (f.keep_content = '' AND f.role NOT IN ('spam', 'trash')))`
+const keptContentFolderSQL = `(f.keep_content = 'on' OR (f.keep_content = '' AND f.role NOT IN ('spam', 'junk', 'trash') AND f.shared_role NOT IN ('spam', 'junk', 'trash')))`
 
 // keptContentWantedSQL selects the messages, aliased m, of account ? that its
 // level keeps: in a folder that keeps mail and received since ?, or any time
@@ -495,4 +495,41 @@ func (db *DB) KeptContentEstimates(ctx context.Context, accountID string, now ti
 func (db *DB) ForgetKeptContentFailures(ctx context.Context, accountID string) error {
 	_, err := db.Write().ExecContext(ctx, `DELETE FROM kept_content_failures WHERE account_id = ?`, accountID)
 	return err
+}
+
+// FolderKeptContent counts, for each folder of an account, its mail received
+// since since (all mail when zero) up to maxBytes a message (any size when
+// it is 0), and how much of that is on disk, by messages and sizes, with
+// the folder's own choice.
+// Folders without mail are listed with zero counts.
+func (db *DB) FolderKeptContent(ctx context.Context, accountID string, since time.Time, maxBytes int64) (map[string]models.FolderKept, error) {
+	from := ""
+	if !since.IsZero() {
+		from = keptContentTime(since)
+	}
+	rows, err := db.Read().QueryContext(ctx, `SELECT f.id, f.keep_content,
+			COUNT(m.id), COALESCE(SUM(CASE WHEN `+keptContentStoredSQL+` THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(m.size_bytes), 0), COALESCE(SUM(CASE WHEN `+keptContentStoredSQL+` THEN m.size_bytes ELSE 0 END), 0)
+		FROM folders f
+		LEFT JOIN message_folder_state ms ON ms.folder_id = f.id AND ms.is_deleted = 0
+		LEFT JOIN messages m ON m.id = ms.message_id AND m.account_id = f.account_id
+			AND (? = 0 OR m.size_bytes <= ?)
+			AND (? = '' OR COALESCE(m.date_received, m.date_sent, m.created_at) >= ?)
+		WHERE f.account_id = ?
+		GROUP BY f.id`, maxBytes, maxBytes, from, from, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("count kept mail by folder: %w", err)
+	}
+	defer rows.Close()
+	kept := make(map[string]models.FolderKept)
+	for rows.Next() {
+		var id, choice string
+		var k models.FolderKept
+		if err := rows.Scan(&id, &choice, &k.Wanted, &k.Kept, &k.WantedBytes, &k.KeptBytes); err != nil {
+			return nil, err
+		}
+		k.Choice, _ = models.ParseFolderKeepContent(choice)
+		kept[id] = k
+	}
+	return kept, rows.Err()
 }

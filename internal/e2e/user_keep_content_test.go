@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
@@ -80,5 +81,85 @@ func TestUserKeepContentDialog(t *testing.T) {
 	}
 	if got := level("bob", bob); got != models.KeepContentWhenOpened {
 		t.Fatalf("bob's level = %q, want unchanged", got)
+	}
+}
+
+func TestUserFolderKeepContent(t *testing.T) {
+	f := newUserStorageFixtureMode(t, true)
+	alice, bob := f.accounts["alice"].ID, f.accounts["bob"].ID
+	for owner, account := range map[string]string{"alice": alice, "bob": bob} {
+		if err := f.routing.WithUser(t.Context(), owner, func(db *storage.DB) error {
+			for _, folder := range [][2]string{{"inbox", "Inbox"}, {"trash", "Trash"}} {
+				if _, err := db.Write().Exec(`INSERT INTO folders(id, account_id, remote_id, name, role) VALUES (?, ?, ?, ?, ?)`, account+"-"+folder[0], account, folder[1], folder[1], folder[0]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	choice := func(folder string) models.FolderKeepContent {
+		t.Helper()
+		var got models.FolderKeepContent
+		if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+			var err error
+			got, err = db.FolderKeepContent(t.Context(), "alice", folder)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// A switch turned off sends no value at all.
+	keep := func(folder, value string) *httptest.ResponseRecorder {
+		form := ""
+		if value == "on" {
+			form = url.Values{"keep": {value}}.Encode()
+		}
+		return f.request("alice", http.MethodPost, "/api/accounts/"+alice+"/folders/"+folder+"/keep-content", form)
+	}
+
+	// Keeping only what's opened, the dialog says nothing about it.
+	if body := f.request("alice", http.MethodGet, "/api/accounts/"+alice+"/folders/manage", "").Body.String(); strings.Contains(body, "data-folders-keep-content") || strings.Contains(body, "data-folder-kept") {
+		t.Fatal("kept mail shown while keeping only what's opened", body)
+	}
+	f.request("alice", http.MethodPost, "/api/accounts/"+alice+"/keep-content", url.Values{"level": {"days:90"}}.Encode())
+	body := f.request("alice", http.MethodGet, "/api/accounts/"+alice+"/folders/manage", "").Body.String()
+	if !strings.Contains(body, "data-folders-keep-content") || !strings.Contains(body, "the last 90 days") || !strings.Contains(body, "Not kept locally") || !strings.Contains(body, "All kept locally") || !strings.Contains(body, `data-folder-keep-content="`+alice+`-trash"`) {
+		t.Fatal("kept mail not shown", body)
+	}
+	// Every folder's row says what is kept (the fixture's own Inbox too),
+	// and only Trash is left out.
+	if n := strings.Count(body, "data-folder-kept-row"); n != 3 {
+		t.Fatalf("%d rows say what is kept, want 3", n)
+	}
+	if n := strings.Count(body, "data-folder-not-kept"); n != 1 {
+		t.Fatalf("%d rows marked not kept, want only Trash", n)
+	}
+
+	inbox, trash := alice+"-inbox", alice+"-trash"
+	for _, step := range []struct {
+		folder, keep string
+		want         models.FolderKeepContent
+	}{
+		{trash, "on", models.FolderKeepContentOn},
+		{trash, "off", models.FolderKeepContentAccount},
+		{inbox, "off", models.FolderKeepContentOff},
+		{inbox, "on", models.FolderKeepContentAccount},
+	} {
+		if response := keep(step.folder, step.keep); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `id="folders-panel"`) {
+			t.Fatal("keep", step.folder, step.keep, response.Code, response.Body.String())
+		}
+		if got := choice(step.folder); got != step.want {
+			t.Fatalf("%s %s: stored %q, want %q", step.folder, step.keep, got, step.want)
+		}
+	}
+
+	// Another person's folder isn't found, under either account.
+	for _, path := range []string{"/api/accounts/" + alice + "/folders/" + bob + "-inbox/keep-content", "/api/accounts/" + bob + "/folders/" + bob + "-inbox/keep-content"} {
+		if response := f.request("alice", http.MethodPost, path, "keep=off"); response.Code != http.StatusNotFound {
+			t.Fatal("foreign folder", path, response.Code)
+		}
 	}
 }

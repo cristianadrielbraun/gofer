@@ -8849,5 +8849,17 @@
   "settings.keep_content.confirm_more": "Gofer păstrează {count} mesaje, aproximativ {size}, pe acest server. Le descarcă în fundal pe cele pe care nu le are încă, iar tu poți lucra în continuare între timp.",
   "settings.keep_content.confirm_more_one": "Gofer păstrează {count} mesaj, aproximativ {size}, pe acest server. Dacă nu îl are încă, îl descarcă în fundal, iar tu poți lucra în continuare între timp.",
   "settings.keep_content.confirm_less": "E-mailurile descărcate de Gofer singur, mai vechi decât ultimele {days} de zile, sunt eliminate de pe acest server. Cele pe care le-ai deschis rămân, iar restul se descarcă din nou când le deschizi.",
-  "settings.keep_content.confirm_when_opened": "Toate e-mailurile descărcate de Gofer singur sunt eliminate de pe acest server. Cele pe care le-ai deschis rămân, iar restul se descarcă din nou când le deschizi."
+  "settings.keep_content.confirm_when_opened": "Toate e-mailurile descărcate de Gofer singur sunt eliminate de pe acest server. Cele pe care le-ai deschis rămân, iar restul se descarcă din nou când le deschizi.",
+  "server.text.couldnt_change_which_folders_are_kept": "Nu s-a putut schimba ce dosare se păstrează.",
+  "settings.folders.keep_window_days": "ultimele {days} de zile",
+  "settings.folders.keep_window_all": "tot",
+  "settings.folders.keep_note": "Acest cont păstrează {window} pe acest server. În meniul fiecărui dosar alegi dacă e-mailurile lui sunt incluse.",
+  "settings.folders.keep_note_gmail": "Acest cont păstrează {window} pe acest server, cu excepția Spam și Coș de gunoi.",
+  "settings.folders.keep_change": "Schimbă…",
+  "settings.folders.kept_count": "{kept} din {wanted} păstrate local",
+  "settings.folders.kept_all": "Toate păstrate local",
+  "settings.folders.not_kept": "Nu se păstrează local",
+  "settings.keep_content.choose_folders": "Alege dosarele…",
+  "settings.folders.keep_menu_label": "Păstrat pe acest server: {window}",
+  "settings.folders.keep_include": "Include acest dosar"
 }

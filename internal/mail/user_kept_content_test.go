@@ -113,7 +113,7 @@ func TestKeepContentDownloadsWhatTheLevelKeeps(t *testing.T) {
 	}
 
 	f.local(t, "alice", func(db *storage.DB) error {
-		return db.SetFolderKeepContent(t.Context(), "alice", account+"-trash", models.FolderKeepContentOn)
+		return db.SetFolderKeepContent(t.Context(), "alice", account, account+"-trash", models.FolderKeepContentOn)
 	})
 	result, err = f.worker.KeepContent(t.Context(), "alice", account)
 	if err != nil || result.Downloaded != 1 || !f.kept(t, ids["trash-new"]) {

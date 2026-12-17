@@ -8850,5 +8850,17 @@
   "settings.keep_content.confirm_more": "Gofer 会在此服务器上保留 {count} 封邮件，约 {size}。尚未下载的邮件会在后台下载，期间你可以继续工作。",
   "settings.keep_content.confirm_more_one": "Gofer 会在此服务器上保留 {count} 封邮件，约 {size}。如果尚未下载，会在后台下载，期间你可以继续工作。",
   "settings.keep_content.confirm_less": "Gofer 自行下载、且早于最近 {days} 天的邮件会从此服务器移除。你打开过的邮件会保留，其余邮件在你打开时会重新下载。",
-  "settings.keep_content.confirm_when_opened": "Gofer 自行下载的所有邮件都会从此服务器移除。你打开过的邮件会保留，其余邮件在你打开时会重新下载。"
+  "settings.keep_content.confirm_when_opened": "Gofer 自行下载的所有邮件都会从此服务器移除。你打开过的邮件会保留，其余邮件在你打开时会重新下载。",
+  "server.text.couldnt_change_which_folders_are_kept": "无法更改保留哪些文件夹。",
+  "settings.folders.keep_window_days": "最近 {days} 天的邮件",
+  "settings.folders.keep_window_all": "全部邮件",
+  "settings.folders.keep_note": "此账户在此服务器上保留{window}。在每个文件夹的菜单中选择是否包含其邮件。",
+  "settings.folders.keep_note_gmail": "此账户在此服务器上保留{window}，垃圾邮件和回收站除外。",
+  "settings.folders.keep_change": "更改…",
+  "settings.folders.kept_count": "已在本地保留 {kept}/{wanted}",
+  "settings.folders.kept_all": "已全部在本地保留",
+  "settings.folders.not_kept": "不在本地保留",
+  "settings.keep_content.choose_folders": "选择文件夹…",
+  "settings.folders.keep_menu_label": "在此服务器上保留：{window}",
+  "settings.folders.keep_include": "包含此文件夹"
 }

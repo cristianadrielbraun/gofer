@@ -8850,5 +8850,17 @@
   "settings.keep_content.confirm_more": "O Gofer guarda {count} mensagens, cerca de {size}, neste servidor. Ele baixa em segundo plano as que ainda não tem, e você pode continuar trabalhando enquanto isso.",
   "settings.keep_content.confirm_more_one": "O Gofer guarda {count} mensagem, cerca de {size}, neste servidor. Se ainda não a tiver, ele a baixa em segundo plano, e você pode continuar trabalhando enquanto isso.",
   "settings.keep_content.confirm_less": "Os e-mails que o Gofer baixou por conta própria e são anteriores aos últimos {days} dias são removidos deste servidor. Os que você abriu ficam, e o resto é baixado de novo quando você o abre.",
-  "settings.keep_content.confirm_when_opened": "Todos os e-mails que o Gofer baixou por conta própria são removidos deste servidor. Os que você abriu ficam, e o resto é baixado de novo quando você o abre."
+  "settings.keep_content.confirm_when_opened": "Todos os e-mails que o Gofer baixou por conta própria são removidos deste servidor. Os que você abriu ficam, e o resto é baixado de novo quando você o abre.",
+  "server.text.couldnt_change_which_folders_are_kept": "Não foi possível alterar quais pastas são guardadas.",
+  "settings.folders.keep_window_days": "os últimos {days} dias",
+  "settings.folders.keep_window_all": "tudo",
+  "settings.folders.keep_note": "Esta conta guarda {window} neste servidor. No menu de cada pasta você escolhe se os e-mails dela entram.",
+  "settings.folders.keep_note_gmail": "Esta conta guarda {window} neste servidor, exceto Spam e Lixeira.",
+  "settings.folders.keep_change": "Alterar…",
+  "settings.folders.kept_count": "{kept} de {wanted} guardados localmente",
+  "settings.folders.kept_all": "Tudo guardado localmente",
+  "settings.folders.not_kept": "Não guardada localmente",
+  "settings.keep_content.choose_folders": "Escolher pastas…",
+  "settings.folders.keep_menu_label": "Guardado neste servidor: {window}",
+  "settings.folders.keep_include": "Incluir esta pasta"
 }

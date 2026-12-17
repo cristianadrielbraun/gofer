@@ -476,6 +476,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/accounts/{id}/folder-roles/create", routed.handleCreateFolderRoleFolder)
 		private("POST /api/accounts/{id}/folders", routed.handleCreateFolder)
 		private("GET /api/accounts/{id}/folders/manage", routed.handleManageFolders)
+		private("POST /api/accounts/{id}/folders/{folder}/keep-content", routed.handleSetFolderKeepContent)
 		private("POST /api/accounts/{id}/folders/order", routed.handleFolderOrder)
 		private("POST /api/accounts/{id}/tags/order", routed.handleTagOrder)
 		private("GET /api/folders/{id}/manage", routed.handleFolderInfo)

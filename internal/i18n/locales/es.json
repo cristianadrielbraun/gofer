@@ -8850,5 +8850,17 @@
   "settings.keep_content.confirm_more": "Gofer guarda {count} mensajes, unos {size}, en este servidor. Descarga en segundo plano los que aún no tiene, y puedes seguir trabajando mientras tanto.",
   "settings.keep_content.confirm_more_one": "Gofer guarda {count} mensaje, unos {size}, en este servidor. Si aún no lo tiene, lo descarga en segundo plano, y puedes seguir trabajando mientras tanto.",
   "settings.keep_content.confirm_less": "El correo que Gofer descargó por su cuenta y es anterior a los últimos {days} días se quita de este servidor. El que abriste se queda, y el resto se vuelve a descargar cuando lo abres.",
-  "settings.keep_content.confirm_when_opened": "Todo el correo que Gofer descargó por su cuenta se quita de este servidor. El que abriste se queda, y el resto se vuelve a descargar cuando lo abres."
+  "settings.keep_content.confirm_when_opened": "Todo el correo que Gofer descargó por su cuenta se quita de este servidor. El que abriste se queda, y el resto se vuelve a descargar cuando lo abres.",
+  "server.text.couldnt_change_which_folders_are_kept": "No se pudo cambiar qué carpetas se guardan.",
+  "settings.folders.keep_window_days": "los últimos {days} días",
+  "settings.folders.keep_window_all": "todo",
+  "settings.folders.keep_note": "Esta cuenta guarda {window} en este servidor. En el menú de cada carpeta eliges si su correo se incluye.",
+  "settings.folders.keep_note_gmail": "Esta cuenta guarda {window} en este servidor, salvo Spam y Papelera.",
+  "settings.folders.keep_change": "Cambiar…",
+  "settings.folders.kept_count": "{kept} de {wanted} guardados localmente",
+  "settings.folders.kept_all": "Todo guardado localmente",
+  "settings.folders.not_kept": "No se guarda localmente",
+  "settings.keep_content.choose_folders": "Elegir carpetas…",
+  "settings.folders.keep_menu_label": "Guardado en este servidor: {window}",
+  "settings.folders.keep_include": "Incluir esta carpeta"
 }

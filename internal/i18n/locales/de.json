@@ -8849,5 +8849,17 @@
   "settings.keep_content.confirm_more": "Gofer behält {count} Nachrichten, etwa {size}, auf diesem Server. Was noch fehlt, lädt es im Hintergrund herunter, und du kannst währenddessen weiterarbeiten.",
   "settings.keep_content.confirm_more_one": "Gofer behält {count} Nachricht, etwa {size}, auf diesem Server. Falls sie noch fehlt, lädt es sie im Hintergrund herunter, und du kannst währenddessen weiterarbeiten.",
   "settings.keep_content.confirm_less": "Mails, die Gofer selbst heruntergeladen hat und die älter als die letzten {days} Tage sind, werden von diesem Server entfernt. Geöffnete Mails bleiben, die übrigen werden beim Öffnen wieder heruntergeladen.",
-  "settings.keep_content.confirm_when_opened": "Alle Mails, die Gofer selbst heruntergeladen hat, werden von diesem Server entfernt. Geöffnete Mails bleiben, die übrigen werden beim Öffnen wieder heruntergeladen."
+  "settings.keep_content.confirm_when_opened": "Alle Mails, die Gofer selbst heruntergeladen hat, werden von diesem Server entfernt. Geöffnete Mails bleiben, die übrigen werden beim Öffnen wieder heruntergeladen.",
+  "server.text.couldnt_change_which_folders_are_kept": "Konnte nicht ändern, welche Ordner behalten werden.",
+  "settings.folders.keep_window_days": "die letzten {days} Tage",
+  "settings.folders.keep_window_all": "alles",
+  "settings.folders.keep_note": "Dieses Konto behält {window} auf diesem Server. Im Menü jedes Ordners wählst du, ob seine Mails dazugehören.",
+  "settings.folders.keep_note_gmail": "Dieses Konto behält {window} auf diesem Server, außer Spam und Papierkorb.",
+  "settings.folders.keep_change": "Ändern…",
+  "settings.folders.kept_count": "{kept} von {wanted} lokal behalten",
+  "settings.folders.kept_all": "Alle lokal behalten",
+  "settings.folders.not_kept": "Nicht lokal behalten",
+  "settings.keep_content.choose_folders": "Ordner auswählen…",
+  "settings.folders.keep_menu_label": "Auf diesem Server behalten: {window}",
+  "settings.folders.keep_include": "Diesen Ordner einbeziehen"
 }

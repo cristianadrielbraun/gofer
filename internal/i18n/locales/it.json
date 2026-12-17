@@ -8849,5 +8849,17 @@
   "settings.keep_content.confirm_more": "Gofer conserva {count} messaggi, circa {size}, su questo server. Scarica in background quelli che non ha ancora, e intanto puoi continuare a lavorare.",
   "settings.keep_content.confirm_more_one": "Gofer conserva {count} messaggio, circa {size}, su questo server. Se non ce l'ha ancora lo scarica in background, e intanto puoi continuare a lavorare.",
   "settings.keep_content.confirm_less": "La posta che Gofer ha scaricato da sé e che precede gli ultimi {days} giorni viene rimossa da questo server. Quella che hai aperto resta, e il resto viene scaricato di nuovo quando lo apri.",
-  "settings.keep_content.confirm_when_opened": "Tutta la posta che Gofer ha scaricato da sé viene rimossa da questo server. Quella che hai aperto resta, e il resto viene scaricato di nuovo quando lo apri."
+  "settings.keep_content.confirm_when_opened": "Tutta la posta che Gofer ha scaricato da sé viene rimossa da questo server. Quella che hai aperto resta, e il resto viene scaricato di nuovo quando lo apri.",
+  "server.text.couldnt_change_which_folders_are_kept": "Impossibile cambiare quali cartelle vengono conservate.",
+  "settings.folders.keep_window_days": "gli ultimi {days} giorni",
+  "settings.folders.keep_window_all": "tutto",
+  "settings.folders.keep_note": "Questo account conserva {window} su questo server. Nel menu di ogni cartella scegli se includerne la posta.",
+  "settings.folders.keep_note_gmail": "Questo account conserva {window} su questo server, tranne Spam e Cestino.",
+  "settings.folders.keep_change": "Cambia…",
+  "settings.folders.kept_count": "{kept} di {wanted} conservati localmente",
+  "settings.folders.kept_all": "Tutto conservato localmente",
+  "settings.folders.not_kept": "Non conservata localmente",
+  "settings.keep_content.choose_folders": "Scegli le cartelle…",
+  "settings.folders.keep_menu_label": "Conservato su questo server: {window}",
+  "settings.folders.keep_include": "Includi questa cartella"
 }
