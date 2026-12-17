@@ -70,28 +70,23 @@ func (h *Handler) ensureAttachmentStorage(ctx context.Context, info *storage.Att
 	if h.mailCredentials() == nil || h.blobStore == nil {
 		return strings.TrimSpace(info.StoragePath), fmt.Errorf("outlook graph attachment fetch is unavailable")
 	}
-	providerMessageID := strings.TrimSpace(info.ProviderMessageID)
-	if providerMessageID == "" {
-		mutationInfo, err := h.db.GetMessageMutationInfoInternal(ctx, info.MessageID)
-		if err != nil {
-			return strings.TrimSpace(info.StoragePath), err
-		}
-		if mutationInfo == nil {
-			return strings.TrimSpace(info.StoragePath), fmt.Errorf("message mutation info not found")
-		}
-		token, resolvedMessageID, ok := h.outlookGraphMessageIdentity(ctx, info.MessageID, *mutationInfo, "attachment fetch")
-		if !ok {
-			return strings.TrimSpace(info.StoragePath), fmt.Errorf("outlook message identity unavailable")
-		}
-		content, err := h.fetchOutlookGraphAttachmentContent(ctx, token, resolvedMessageID, info.ProviderAttachmentID)
-		if err != nil {
-			return strings.TrimSpace(info.StoragePath), err
-		}
-		return h.storeFetchedAttachment(ctx, info, content)
-	}
-	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, info.AccountID)
+	mutationInfo, err := h.db.GetMessageMutationInfoInternal(ctx, info.MessageID)
 	if err != nil {
-		return strings.TrimSpace(info.StoragePath), err
+		return info.StoragePath, err
+	}
+	if mutationInfo == nil || mutationInfo.AccountID != info.AccountID {
+		return info.StoragePath, fmt.Errorf("attachment message identity changed")
+	}
+	if info.ProviderMessageID != "" {
+		box, _ := providers.GraphObject(info.ProviderMessageID)
+		if box != mutationInfo.GraphMailbox {
+			return info.StoragePath, fmt.Errorf("attachment mailbox changed")
+		}
+		mutationInfo.RemoteMessageID = info.ProviderMessageID
+	}
+	token, providerMessageID, ok := h.outlookGraphMessageIdentity(ctx, info.MessageID, *mutationInfo, "attachment fetch")
+	if !ok {
+		return info.StoragePath, fmt.Errorf("outlook message identity unavailable")
 	}
 	content, err := h.fetchOutlookGraphAttachmentContent(ctx, token, providerMessageID, info.ProviderAttachmentID)
 	if err != nil {
@@ -118,7 +113,7 @@ func (h *Handler) fetchOutlookGraphAttachmentContent(ctx context.Context, token,
 	if providerMessageID == "" || providerAttachmentID == "" {
 		return nil, fmt.Errorf("outlook attachment identity unavailable")
 	}
-	endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID) + "/attachments/" + url.PathEscape(providerAttachmentID) + "/$value"
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(providerMessageID) + "/attachments/" + url.PathEscape(providerAttachmentID) + "/$value"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err

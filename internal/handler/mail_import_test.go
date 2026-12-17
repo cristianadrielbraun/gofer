@@ -605,3 +605,27 @@ func TestOutlookImportWriterSendsLargeAttachmentsAfterTheMessage(t *testing.T) {
 		t.Fatalf("the half-made message was kept: %v", steps)
 	}
 }
+
+func TestOutlookSharedImportDestination(t *testing.T) {
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		fmt.Fprint(w, `{"id":"created"}`)
+	}))
+	defer server.Close()
+	previous := outlookGraphBaseURL
+	outlookGraphBaseURL = server.URL
+	defer func() { outlookGraphBaseURL = previous }()
+	writer := &outlookImportWriter{mailImportCaller{shared: func(_ context.Context, box string) error {
+		if box != "sales@example.com" {
+			t.Fatal(box)
+		}
+		return nil
+	}, token: func(context.Context, bool) (string, error) { return "fixture", nil }}}
+	if err := writer.upload(t.Context(), "sales@example.com:f", prepareMailImportMessage([]byte("From: Alex <alex@example.com>\r\nSubject: Lunch\r\n\r\nHello"), "")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(paths, ",") != "/users/sales@example.com/mailFolders/f/messages,/users/sales@example.com/messages/created" {
+		t.Errorf("wrong mailbox: %v", paths)
+	}
+}

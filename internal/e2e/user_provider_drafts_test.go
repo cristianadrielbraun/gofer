@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	gomail "github.com/emersion/go-message/mail"
 )
@@ -32,6 +33,14 @@ func (a *providerActionAPI) serveDraftLocked(w http.ResponseWriter, r *http.Requ
 	base := "/users/me/drafts"
 	if a.provider == "outlook" {
 		base = "/me/messages"
+		for _, box := range []string{"sales@example.com", "help@example.com"} {
+			if path, ok := strings.CutPrefix(r.URL.Path, "/users/"+box+"/"); ok {
+				owner += "/" + box
+				r = r.Clone(r.Context())
+				r.URL.Path = "/me/" + path
+				break
+			}
+		}
 	}
 	creating := r.Method == "POST" && r.URL.Path == base
 	updating := a.provider == "gmail" && r.Method == "PUT" && strings.HasPrefix(r.URL.Path, base+"/")
@@ -872,5 +881,81 @@ func TestUserProviderDraftSendRemovesDraftWhoseBodySyncDropped(t *testing.T) {
 				t.Fatalf("sent draft kept after sync dropped its body: %d, %d left in %s", rec.Code, api.draftCount("alice"), provider)
 			}
 		})
+	}
+}
+
+func TestUserOutlookSharedMoveScheduledDraft(t *testing.T) {
+	f, api := newProviderDraftFixture(t, "outlook")
+	ctx := t.Context()
+	account := f.accounts["alice"].ID
+	expires := time.Now().Add(time.Hour)
+	scopes := mailauth.MicrosoftGrantScopes(userOutlookHTTPScopes+" Mail.ReadWrite.Shared Mail.Send.Shared", true)
+	if err := f.credentials.UpsertForUser(ctx, "alice", account, "microsoft", "same-subject", "alice-access", "alice-refresh", "Bearer", &expires, scopes); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	const sales = "sales@example.com"
+	const help = "help@example.com"
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		if err := db.SetSetting(ctx, "alice", "ui_settings", `{"shared_mailboxes_auto_identities":"true"}`); err != nil {
+			return err
+		}
+		if _, err := db.Write().Exec("UPDATE accounts SET email_sync_enabled=1 WHERE id=?", account); err != nil {
+			return err
+		}
+		for _, box := range []string{sales, help} {
+			if err := db.AddOutlookMailbox(ctx, account, "same-subject", box); err != nil {
+				return err
+			}
+			if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: box, AccountID: account, RemoteID: box + "/Drafts", ProviderRemoteID: box + ":DRAFT", Name: "Drafts", Role: "custom", SharedMailbox: box, SharedRole: "drafts", Selectable: true}}); err != nil {
+				return err
+			}
+			var identity string
+			if err := db.Read().QueryRow("SELECT identity_id FROM shared_mailbox_identities WHERE account_id=? AND mailbox_email=?", account, box).Scan(&identity); err != nil {
+				return err
+			}
+			ids[box] = identity
+		}
+		_, err := db.Write().Exec("UPDATE accounts SET email_sync_enabled=0 WHERE id=?", account)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Hour).UTC().Truncate(5 * time.Minute)
+	form := url.Values{"account_id": {account}, "draft_id": {"<switch@example.com>"}, "body": {"Lunch"}, "subject": {"Plans"}, "to": {"alex@example.com"}, "schedule_at": {at.Format(time.RFC3339)}}
+	f.compose(t, "alice", "/compose/schedule", form)
+	waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
+	var sendID string
+	for _, box := range []string{sales, help, ""} {
+		form.Set("identity_id", ids[box])
+		form.Set("from_changed", "true")
+		f.compose(t, "alice", "/compose/draft", form)
+		waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
+		if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+			var id, from, mailbox string
+			var total int
+			if err := db.Read().QueryRow(`SELECT o.id,o.envelope_from,m.graph_mailbox,COUNT(*) OVER() FROM outgoing_sends o JOIN messages m ON m.id=o.message_id WHERE o.status='pending'`).Scan(&id, &from, &mailbox, &total); err != nil {
+				return err
+			}
+			if total != 1 || (sendID != "" && id != sendID) || mailbox != box || (box != "" && from != box) {
+				return fmt.Errorf("queue changed on switch to %q: %s %s %d", box, from, mailbox, total)
+			}
+			sendID = id
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range []string{"", sales, help} {
+			owner := "alice"
+			if b != "" {
+				owner += "/" + b
+			}
+			if n := api.draftCount(owner); (b == box && n != 1) || (b != box && n != 0) {
+				t.Fatalf("after switch to %q, %d drafts in %q", box, n, b)
+			}
+		}
+		if api.acceptedCount("alice") != 0 {
+			t.Fatal("scheduled draft sent early")
+		}
 	}
 }

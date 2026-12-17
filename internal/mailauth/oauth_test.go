@@ -63,7 +63,7 @@ func TestMicrosoftAccountOAuthURLForcesConsentForContacts(t *testing.T) {
 		},
 	}, nil, testMailboxCredentialKey)
 
-	rawURL := manager.MicrosoftAccountOAuthURL("state-value")
+	rawURL := manager.MicrosoftAccountOAuthURL("state-value", false)
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		t.Fatalf("parse auth url: %v", err)
@@ -116,7 +116,7 @@ func TestExchangeMicrosoftAccountCodeRequestsGraphMailScopes(t *testing.T) {
 		},
 	}, nil, testMailboxCredentialKey)
 
-	token, err := manager.ExchangeMicrosoftAccountCode(ctx, "auth-code")
+	token, err := manager.ExchangeMicrosoftAccountCode(ctx, "auth-code", false)
 	if err != nil {
 		t.Fatalf("ExchangeMicrosoftAccountCode() error = %v", err)
 	}
@@ -139,4 +139,37 @@ func testMicrosoftIDToken(t *testing.T, payload map[string]any) string {
 		t.Fatal(err)
 	}
 	return base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(body) + "."
+}
+
+func TestMicrosoftSharedMailConsentIsBoundToReconnect(t *testing.T) {
+	m := New(&Config{MicrosoftClient: &oauth2.Config{ClientID: "app", Scopes: microsoftAccountTokenScopes(), Endpoint: oauth2.Endpoint{AuthURL: "https://login.example/authorize"}}}, nil, testMailboxCredentialKey)
+	for _, shared := range []bool{false, true, false} {
+		u, err := url.Parse(m.MicrosoftAccountOAuthURL("state", shared))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, scope := range []string{"Mail.ReadWrite.Shared", "Mail.Send.Shared"} {
+			if strings.Contains(u.Query().Get("scope"), scope) != shared {
+				t.Fatalf("shared=%t scopes=%q", shared, u.Query().Get("scope"))
+			}
+		}
+	}
+	for _, test := range []struct {
+		tenant, scopes string
+		ok             bool
+	}{
+		{"", "Mail.ReadWrite.Shared Mail.Send.Shared", false},
+		{"9188040d-6c67-4c5b-b112-36a304b66dad", "Mail.ReadWrite.Shared Mail.Send.Shared", false},
+		{"11111111-2222-4333-8444-555555555555", "Mail.Send.Shared", false},
+		{"11111111-2222-4333-8444-555555555555", "Mail.ReadWrite.Shared Mail.Send.Shared", true},
+	} {
+		token := (&oauth2.Token{AccessToken: "fixture"}).WithExtra(map[string]any{"scope": test.scopes, "id_token": testMicrosoftIDToken(t, map[string]any{"aud": "app", "exp": time.Now().Add(time.Hour).Unix(), "tid": test.tenant, "sub": "subject", "email": "alex@example.com"})})
+		info, err := m.GetMicrosoftAccountInfo(t.Context(), token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.SharedMailGranted(token) != test.ok {
+			t.Fatalf("grant for tenant %q scopes %q", test.tenant, test.scopes)
+		}
+	}
 }

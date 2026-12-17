@@ -252,12 +252,12 @@ func (s *UserIMAP) pollActiveGmailAccount(job userActivePollJob) error {
 			case providers.ProviderGmail:
 				changed, err = s.checkUserGmailProfile(ctx, scope)
 			case providers.ProviderOutlook:
-				if s.outlookSubs.subscribed(scope.id, time.Now()) {
-					// Graph announces the mailbox changes.
+				personal := !s.outlookSubs.subscribed(scope.id, time.Now())
+				if !personal && !sharedGraphEnabled(ctx, scope.tokens, scope.id) {
 					interval = gmailAPIPollMaxBackoff
 					return nil
 				}
-				changed, err = s.checkUserOutlookInbox(ctx, scope)
+				changed, err = s.checkUserOutlookInboxes(ctx, scope, personal, "")
 			default:
 				interval = gmailAPIPollMaxBackoff
 			}
@@ -288,20 +288,11 @@ func (s *UserIMAP) pollActiveGmailAccount(job userActivePollJob) error {
 	return err
 }
 
-func (s *UserIMAP) checkUserOutlookInbox(ctx context.Context, scope *userIMAPScope) (bool, error) {
-	ctx = providerquota.Background(ctx)
-	o := NewSyncOrchestrator(nil, nil, nil, scope.tokens)
+func (s *UserIMAP) checkUserOutlookInboxes(ctx context.Context, scope *userIMAPScope, personal bool, folderID string) (bool, error) {
+	o := NewSyncOrchestrator(nil, nil, s.blobs, scope.tokens)
 	o.imapScope = scope
-	graphTokens, ok := scope.tokens.(graphMailTokenProvider)
-	if !ok {
-		return false, fmt.Errorf("outlook graph mail token provider is unavailable")
-	}
-	token, err := graphTokens.GetMicrosoftGraphMailTokenForAccount(ctx, scope.id)
-	if err != nil {
-		return false, o.recordOutlookRetry(ctx, err)
-	}
-	o.userGraphToken = token
-	return o.outlookInboxChanged(ctx, scope.id, token)
+	o.events = s.events
+	return o.checkOutlookInboxes(ctx, scope.id, personal, folderID)
 }
 
 func (s *UserIMAP) checkUserGmailProfile(ctx context.Context, scope *userIMAPScope) (bool, error) {

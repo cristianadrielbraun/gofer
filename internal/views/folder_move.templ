@@ -17,7 +17,12 @@ templ FolderMoveDialog(data models.FolderMoveData) {
 	{{ inside := folderMoveSubtree(data.Folders, data.FolderID) }}
 	{{ account := data.Account }}
 	{{ account.Folders = data.Folders }}
+	{{ source, known := mailFolderByID([]models.Account{account}, data.FolderID) }}
+	{{ scopeMailbox := known && account.Provider == "outlook" }}
 	{{ accountName := i18n.AccountName(ctx, data.Account.Provider, data.Account.Name) }}
+	if scopeMailbox && source.SharedMailbox != "" {
+		{{ accountName = source.SharedMailbox }}
+	}
 	@dialog.Dialog(dialog.Props{ID: "folder-move-dialog"}) {
 		@dialog.Content(dialog.ContentProps{Class: folderPickerContentClass}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
@@ -33,12 +38,12 @@ templ FolderMoveDialog(data models.FolderMoveData) {
 				})
 			}
 			@folderPickerList(i18n.T(ctx, "mail.move.no_match"), templ.Attributes{
-				"role":                         "listbox",
-				"aria-label":                   i18n.T(ctx, "mail.move.folders"),
-				"data-folder-move-list":        "",
-				"data-folder-move-id":          data.FolderID,
-				"data-folder-move-account":     data.Account.ID,
-				"data-folder-move-name":        data.FolderName,
+				"role":                          "listbox",
+				"aria-label":                    i18n.T(ctx, "mail.move.folders"),
+				"data-folder-move-list":         "",
+				"data-folder-move-id":           data.FolderID,
+				"data-folder-move-account":      data.Account.ID,
+				"data-folder-move-name":         data.FolderName,
 				"data-folder-move-account-name": accountName,
 			}) {
 				@folderPickerAccount(account, "") {
@@ -48,14 +53,22 @@ templ FolderMoveDialog(data models.FolderMoveData) {
 						<span class="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
 							@icon.FolderRoot(icon.Props{Class: "size-4"})
 						</span>
-						<span class="min-w-0 flex-1 truncate text-sm">{ i18n.T(ctx, "folders.move.top") }</span>
+						<span class="min-w-0 flex-1 truncate text-sm">
+							if scopeMailbox && source.SharedMailbox != "" {
+								{ accountName }
+							} else {
+								{ i18n.T(ctx, "folders.move.top") }
+							}
+						</span>
 					}
 					for _, entry := range folderPickerEntries(ctx, account, false) {
-						<div data-folder-picker-row data-search-text={ entry.Search }>
-							@folderMoveRow(entry.Folder.ID, i18n.FolderName(ctx, entry.Folder.Role, entry.Folder.Name), entry.Depth, entry.Folder.ID == data.ParentID, inside[entry.Folder.ID], nil) {
-								@folderPickerName(entry)
-							}
-						</div>
+						if !scopeMailbox || source.SharedMailbox == entry.Folder.SharedMailbox {
+							<div data-folder-picker-row data-search-text={ entry.Search }>
+								@folderMoveRow(entry.Folder.ID, i18n.FolderName(ctx, entry.Folder.Role, entry.Folder.Name), entry.Depth, entry.Folder.ID == data.ParentID, inside[entry.Folder.ID], nil) {
+									@folderPickerName(entry)
+								}
+							</div>
+						}
 					}
 				}
 			}

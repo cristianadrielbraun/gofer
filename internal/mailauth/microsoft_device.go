@@ -58,16 +58,21 @@ func (m *Service) UsesMicrosoftDeviceCode() bool {
 	return m.HasMicrosoftOAuth() && m.config.MicrosoftDeviceCode
 }
 
+// MicrosoftMailAccess contains only the optional permissions selected for
+// this account. A new sign-in starts with neither permission.
+type MicrosoftMailAccess struct {
+	SMTP   bool
+	Shared bool
+}
+
 // StartMicrosoftDeviceSignIn asks Microsoft for a user code and keeps the
 // device code under the account OAuth flow state that will consume it.
-// sendOverSMTP also asks to allow sending over SMTP
-// (MicrosoftReconnectAsksSMTP).
-func (m *Service) StartMicrosoftDeviceSignIn(ctx context.Context, state, userID, sessionToken string, sendOverSMTP bool) (*MicrosoftDeviceSignIn, error) {
+func (m *Service) StartMicrosoftDeviceSignIn(ctx context.Context, state, userID, sessionToken string, access MicrosoftMailAccess) (*MicrosoftDeviceSignIn, error) {
 	scopes := microsoftDeviceSignInScopes()
-	if sendOverSMTP {
+	if access.SMTP {
 		scopes = microsoftSMTPDeviceSignInScopes()
 	}
-	return m.startMicrosoftDeviceSignIn(ctx, scopes, state, userID, sessionToken)
+	return m.startMicrosoftDeviceSignIn(ctx, withSharedMailScopes(scopes, access.Shared), state, userID, sessionToken)
 }
 
 // startMicrosoftDeviceSignIn is StartMicrosoftDeviceSignIn asking to allow

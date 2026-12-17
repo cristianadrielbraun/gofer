@@ -19644,6 +19644,12 @@ function selectComposeAccount(el, fromPane) {
   var display = document.getElementById(prefix + "from-display")
   if (idField) idField.value = accountId
   if (identityField) identityField.value = identityId
+  var sharedField = document.getElementById(prefix + "shared-from")
+  if (sharedField) sharedField.value = ""
+  var changed = document.getElementById(prefix + "from-changed")
+  if (changed) changed.value = "true"
+  var warning = document.getElementById(prefix + "form")?.querySelector?.("[data-compose-missing-from]")
+  if (warning) warning.classList.add("hidden")
   if (display) display.textContent = (name ? name + " <" : "") + email + (name ? ">" : "")
   syncComposeAccountItems(fromPane ? "pane" : "dialog", accountId, identityId)
   _markComposeDirty(document.getElementById(prefix + "form"))
@@ -19761,6 +19767,12 @@ function activateComposeOneTimeFrom(form, animate) {
     row.classList.remove("hidden")
     var identityField = form.querySelector('input[name="identity_id"]')
     if (identityField) identityField.value = ""
+    var sharedField = form.querySelector('input[name="shared_from"]')
+    if (sharedField) sharedField.value = ""
+    var changed = form.querySelector('input[name="from_changed"]')
+    if (changed) changed.value = "true"
+    var warning = form.querySelector("[data-compose-missing-from]")
+    if (warning) warning.classList.add("hidden")
     setComposeOneTimeRoute(form, accountId, "")
   }, animate)
 }
@@ -19990,6 +20002,13 @@ function resetComposeForm(fromPane, skipCleanup) {
   var prefix = fromPane ? "compose-pane-" : "compose-"
   var form = document.getElementById(prefix + "form")
   if (!form) return
+  // A response for the last message must never save or send a new one
+  // that happens to reuse the same compose dialog.
+  form._composeSession = (form._composeSession || 0) + 1
+  form._composeDraftSave = null
+  form._composeManualDraftSave = false
+  var changed = document.getElementById(prefix + "from-changed")
+  if (changed) changed.value = ""
   cancelComposeAutosave(form)
   if (!skipCleanup) cleanupComposeStagedUploads(form)
   var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
@@ -23581,6 +23600,7 @@ function _composeHasDraftContent(form) {
 function _markComposeDirty(form) {
   if (!form) return
   form.dataset.composeDirty = "true"
+  form._composeEditVersion = (form._composeEditVersion || 0) + 1
   var button = _composeDraftButton(form)
   if (button && button.dataset.composeDraftState !== "saving") {
     _setComposeDraftButtonState(form, "default")
@@ -23758,6 +23778,13 @@ function handleComposeSendResult(status, data) {
 
 function saveComposeDraft(fromPane, auto) {
   var form = document.getElementById(fromPane ? "compose-pane-form" : "compose-form")
+  if (form && form.dataset.composeSending === "true") return Promise.resolve(false)
+  var session = form && form._composeSession
+  if (form && form._composeDraftSave) {
+    return form._composeDraftSave.then(function () {
+      return form._composeSession === session && saveComposeDraft(fromPane, auto)
+    })
+  }
   if (form && auto && form._composeManualDraftSave) return Promise.resolve(false)
   finalizeComposeRecipients(form)
   if (!form || !_composeHasDraftContent(form)) {
@@ -23789,7 +23816,8 @@ function saveComposeDraft(fromPane, auto) {
     ;["one_time_from", "from_name", "from_email", "send_via"].forEach(function (name) { params.delete(name) })
   }
 
-  return fetch("/compose/draft", {
+  var savedVersion = form._composeEditVersion
+  form._composeDraftSave = fetch("/compose/draft", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: params.toString()
@@ -23805,19 +23833,25 @@ function saveComposeDraft(fromPane, auto) {
     }
     return r.json()
   }).then(function (data) {
+    if (form._composeSession !== session) return false
     var draftField = form.querySelector('input[name="draft_id"]')
     if (draftField && data.draft_id) draftField.value = data.draft_id
-    form.dataset.composeDirty = "false"
-    _setComposeDraftButtonState(form, "saved")
+    var edited = form._composeEditVersion !== savedVersion
+    form.dataset.composeDirty = edited ? "true" : "false"
+    _setComposeDraftButtonState(form, edited ? "default" : "saved")
     form._composeManualDraftSave = false
     return true
   }).catch(function (err) {
+    if (form._composeSession !== session) return false
     form.dataset.composeDirty = "true"
     _setComposeDraftButtonState(form, "failed")
     form._composeManualDraftSave = false
     if (!(err && err.toastShown)) showSendStatus("failed", err && err.message ? err.message : goferT("js.compose.draft.save_failed"))
     return false
+  }).finally(function () {
+    if (form._composeSession === session) form._composeDraftSave = null
   })
+  return form._composeDraftSave
 }
 
 function saveActiveComposeDraft(auto) {
@@ -25237,6 +25271,7 @@ function _composeValsFromDraft(draft) {
   return {
     account_id: draft.account_id || "",
     identity_id: draft.identity_id || "",
+    shared_from: draft.shared_from || "",
     one_time_from: oneTime ? "1" : "",
     from_name: oneTime ? oneTime.name || "" : "",
     from_email: oneTime ? oneTime.email || "" : "",
@@ -25545,6 +25580,11 @@ function sendCompose(fromPane) {
   var formId = fromPane ? "compose-pane-form" : "compose-form"
   var form = document.getElementById(formId)
   if (!form) return
+  if (form._composeDraftSave) {
+    return form._composeDraftSave.then(function (saved) {
+      if (saved && document.getElementById(formId) === form) sendCompose(fromPane)
+    })
+  }
   if (_composePendingUploads(form) > 0) {
     showSendStatus("failed", goferT("js.compose.send.wait_uploads"))
     updateComposeSendState(form)
@@ -25773,6 +25813,11 @@ function scheduleCompose(fromPane, trigger) {
   var formId = fromPane ? "compose-pane-form" : "compose-form"
   var form = document.getElementById(formId)
   if (!form) return
+  if (form._composeDraftSave) {
+    return form._composeDraftSave.then(function (saved) {
+      if (saved && document.getElementById(formId) === form) scheduleCompose(fromPane, trigger)
+    })
+  }
   if (_composePendingUploads(form) > 0) {
     showSendStatus("failed", goferT("js.compose.schedule.wait_uploads"))
     return
@@ -25901,8 +25946,8 @@ function composeNormalizeMessageID(messageId) {
   return messageId.charAt(0) === "<" ? messageId : "<" + messageId + ">"
 }
 
-// The message list knows a message by its id; an open message's reply bar
-// names it by account and Message-ID.
+// Different mailboxes can hold the same Message-ID. Prefer the selected
+// copy's local ID, including when replying from a thread.
 function composeSourceURL(bar) {
   var params = new URLSearchParams()
   if (bar.dataset.emailId) {
@@ -25942,19 +25987,31 @@ function composeAccountEmail(accountId) {
 
 // setComposeAccount sends as the account, or as its identity identityId when
 // the From menu still offers it.
-function setComposeAccount(form, accountId, identityId) {
+function setComposeAccount(form, accountId, identityId, sharedFrom) {
   if (!form || !accountId) return
   var pane = form.id === "compose-pane-form"
   var prefix = pane ? "compose-pane-" : "compose-"
   var scope = pane ? "pane" : "dialog"
   var identityItem = identityId ? document.querySelector('[data-compose-account-scope="' + scope + '"][data-account-id="' + CSS.escape(accountId) + '"][data-identity-id="' + CSS.escape(identityId) + '"]') : null
-  if (!identityItem) identityId = ""
+  // An open tab may have an older From menu. Keep the server-selected
+  // shared identity so a stale or revoked sender fails the next request.
+  if (!identityItem && !sharedFrom) identityId = ""
   var idField = document.getElementById(prefix + "account-id")
   if (idField) idField.value = accountId
   var identityField = document.getElementById(prefix + "identity-id")
   if (identityField) identityField.value = identityId
+  var sharedField = document.getElementById(prefix + "shared-from")
+  if (sharedField) sharedField.value = sharedFrom || ""
+  var changed = document.getElementById(prefix + "from-changed")
+  if (changed) changed.value = ""
+  var warning = form.querySelector?.("[data-compose-missing-from]")
+  if (warning) warning.classList.toggle("hidden", !sharedFrom || !!identityId)
   syncComposeAccountItems(scope, accountId, identityId)
   var display = document.getElementById(prefix + "from-display")
+  if (sharedFrom && (!identityItem || (identityItem.dataset.identityEmail || "").toLowerCase() !== sharedFrom.toLowerCase())) {
+    if (display) display.textContent = sharedFrom
+    return
+  }
   if (identityItem) {
     if (display) display.textContent = (identityItem.dataset.identityName ? identityItem.dataset.identityName + " <" : "") + identityItem.dataset.identityEmail + (identityItem.dataset.identityName ? ">" : "")
     return
@@ -26139,6 +26196,7 @@ function composeValuesFromSource(source, mode) {
   var vals = {
     account_id: source.account_id || "",
     identity_id: source.identity_id || "",
+    shared_from: source.shared_from || "",
     one_time_from: "",
     from_name: "",
     from_email: "",
@@ -26229,7 +26287,7 @@ function writeComposePrefill(form, vals, prefix, mode) {
   setComposeMode(form, mode === "forward" ? "forward" : (mode === "new" ? "new" : "reply"))
   setComposeKind(form, mode)
   _showComposeOptionalFields(form, vals)
-  setComposeAccount(form, vals.account_id, vals.identity_id)
+  setComposeAccount(form, vals.account_id, vals.identity_id, vals.shared_from)
   syncComposeOneTimeFrom(form)
   applyDefaultComposeSignature(form, true)
   syncComposeRemoteImagesNotice(form)
@@ -29307,8 +29365,10 @@ function _writeComposeFormValues(form, vals, prefix) {
     var display = document.getElementById(prefix + "from-display")
     if (display) display.innerHTML = vals._fromDisplay
   } else if (vals.account_id) {
-    setComposeAccount(form, vals.account_id, vals.identity_id)
+    setComposeAccount(form, vals.account_id, vals.identity_id, vals.shared_from)
   }
+  var warning = form.querySelector("[data-compose-missing-from]")
+  if (warning) warning.classList.toggle("hidden", !vals.shared_from || !!vals.identity_id)
   if (vals.account_id) syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", vals.account_id, vals.identity_id)
   syncComposeOneTimeFrom(form)
   _applyComposeFormat(form, _composeKnownFormat(vals.compose_format) || composeDefaultFormat())

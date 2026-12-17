@@ -98,6 +98,32 @@ func TestMCPOrganizeMail(t *testing.T) {
 	}
 }
 
+func TestMCPOutlookSharedReplyRequiresItsSender(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
+	if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook' WHERE id='victim-account'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`UPDATE shared_mailboxes SET enabled=0 WHERE account_id='victim-account' AND email='support@example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	before := mcpWritten(t, db)
+	_, failed, _ := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "We are on it."})
+	if !failed || mcpWritten(t, db) != before {
+		t.Fatal("reply to a disabled Outlook mailbox fell back to the personal account")
+	}
+}
+
+func TestMCPOutlookSharedBlankFrom(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
+	if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook' WHERE id='victim-account'`); err != nil {
+		t.Fatal(err)
+	}
+	out, failed, _ := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "We are on it.", "from": "  "})
+	if !failed && out["from"] != "support@example.com" {
+		t.Errorf("blank sender defaulted to personal mail: %v", out["from"])
+	}
+}
+
 func TestMCPSendAsASharedMailbox(t *testing.T) {
 	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
 	ctx := t.Context()

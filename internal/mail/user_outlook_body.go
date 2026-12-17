@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/retry"
 )
 
@@ -26,7 +26,13 @@ func (s *UserIMAP) fetchOutlookRaw(ctx context.Context, scope *userIMAPScope, pr
 	if err != nil {
 		return nil, err
 	}
-	raw, err := getUserOutlookRaw(ctx, token, providerID)
+	fetch := func() ([]byte, error) {
+		if err := scope.checkGraphAccess(ctx, providerID); err != nil {
+			return nil, err
+		}
+		return getUserOutlookRaw(ctx, token, providerID)
+	}
+	raw, err := fetch()
 	if !providerAPIUnauthorized(err) {
 		return raw, err
 	}
@@ -38,14 +44,14 @@ func (s *UserIMAP) fetchOutlookRaw(ctx context.Context, scope *userIMAPScope, pr
 	if err != nil {
 		return nil, err
 	}
-	return getUserOutlookRaw(ctx, token, providerID)
+	return fetch()
 }
 
 func getUserOutlookRaw(ctx context.Context, token, providerID string) ([]byte, error) {
 	if strings.TrimSpace(providerID) == "" {
 		return nil, errors.New("Graph message identity is unavailable")
 	}
-	endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerID) + "/$value"
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(providerID) + "/$value"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err

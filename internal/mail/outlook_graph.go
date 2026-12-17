@@ -115,6 +115,10 @@ type outlookGraphAttachmentsResponse struct {
 type outlookGraphFolderSyncTarget struct {
 	Folder storage.FolderSyncInfo
 	Graph  outlookGraphFolder
+	// A quick Inbox check already fetched this page. Only the scheduled
+	// poll may start or restart a baseline.
+	firstPage  *outlookGraphMessagesDeltaResponse
+	checkInbox func(context.Context) error
 }
 
 func (o *SyncOrchestrator) shouldUseOutlookGraphMail(cfg *models.AccountConfig) bool {
@@ -139,6 +143,7 @@ func (o *SyncOrchestrator) syncOutlookGraphAccount(ctx context.Context, accountI
 		return err
 	}
 	if len(targets) == 0 {
+		o.syncOutlookShared(ctx, accountID, token)
 		o.publishEvent(Event{Type: EventAccountSyncStatus, AccountID: accountID, Payload: accountSyncProgressPayload(ctx, accountSyncBackground, map[string]any{
 			"status":                "ok",
 			"account_folders_total": 0,
@@ -174,6 +179,7 @@ func (o *SyncOrchestrator) syncOutlookGraphAccount(ctx context.Context, accountI
 	}
 
 	o.replayOutlookLabelMutationQueue(ctx, accountID, token)
+	o.syncOutlookShared(ctx, accountID, token)
 	if failedFolders > 0 {
 		return fmt.Errorf("%d Outlook Graph folder sync(s) failed: %w", failedFolders, firstFolderErr)
 	}
@@ -249,10 +255,10 @@ func resolveOutlookGraphMessageIDWithRequest(ctx context.Context, token, interne
 }
 
 func (o *SyncOrchestrator) syncOutlookGraphFolders(ctx context.Context, accountID, token string) ([]outlookGraphFolderSyncTarget, error) {
-	folders, err := listOutlookGraphFoldersWithRequest(ctx, token, o.outlookJSON)
-	if err != nil {
-		return nil, err
-	}
+	return o.syncOutlookMailboxFolders(ctx, accountID, token, "")
+}
+
+func (o *SyncOrchestrator) storeOutlookFolders(ctx context.Context, accountID, box string, folders []outlookGraphFolder) ([]outlookGraphFolderSyncTarget, error) {
 	assignOutlookGraphFolderPaths(folders)
 	sortOutlookGraphFolders(folders)
 
@@ -269,20 +275,29 @@ func (o *SyncOrchestrator) syncOutlookGraphFolders(ctx context.Context, accountI
 		role := outlookGraphFolderRole(folder)
 		order := outlookGraphFolderSortOrder(role, i)
 		remoteName := outlookGraphFolderRemoteName(folder)
+		name := displayName(remoteName, role)
+		sharedRole := ""
+		if box != "" {
+			sharedRole, role = role, "custom"
+			remoteName = box + "/" + remoteName
+		}
 		inputs = append(inputs, storage.UpsertFolderInput{
 			ID:               localID,
 			AccountID:        accountID,
 			ParentID:         parentID,
 			RemoteID:         remoteName,
 			ProviderRemoteID: folder.ID,
-			Name:             displayName(remoteName, role),
+			Name:             name,
+			SharedMailbox:    box,
+			SharedRole:       sharedRole,
 			Icon:             imap.RoleIcon(role),
 			Role:             role,
 			Selectable:       true,
 			SortOrder:        order,
-			CountsKnown:      true,
-			TotalCount:       graphFolderCount(folder.TotalItemCount),
-			UnreadCount:      graphFolderCount(folder.UnreadItemCount),
+			// Shared counts advance with the successfully synced delta.
+			CountsKnown: box == "",
+			TotalCount:  graphFolderCount(folder.TotalItemCount),
+			UnreadCount: graphFolderCount(folder.UnreadItemCount),
 		})
 	}
 	if len(inputs) > 0 {
@@ -290,16 +305,18 @@ func (o *SyncOrchestrator) syncOutlookGraphFolders(ctx context.Context, accountI
 			return nil, err
 		}
 	}
-	if err := o.outlookRepository().MarkUnlistedProviderFoldersNonSelectable(ctx, accountID, providerRemoteIDsFromFolderInputs(inputs)); err != nil {
-		return nil, err
-	}
 	seenProviderIDs := make([]string, 0, len(folders))
 	for _, folder := range folders {
 		if strings.TrimSpace(folder.ID) != "" {
 			seenProviderIDs = append(seenProviderIDs, folder.ID)
 		}
 	}
-	reconcileResult, err := o.outlookRepository().ReconcileDiscoveredFolders(ctx, accountID, storage.FolderDiscoveryOutlook, seenProviderIDs, time.Now().UTC())
+	var reconcileResult storage.FolderDiscoveryResult
+	err := o.withSyncStore(ctx, func(db *storage.DB) error {
+		var err error
+		reconcileResult, err = db.ReconcileOutlookFolders(ctx, accountID, box, providerRemoteIDsFromFolderInputs(inputs), seenProviderIDs, time.Now().UTC())
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("reconcile Outlook folders: %w", err)
 	}
@@ -320,7 +337,7 @@ func (o *SyncOrchestrator) syncOutlookGraphFolders(ctx context.Context, accountI
 	}
 	targets := make([]outlookGraphFolderSyncTarget, 0, len(localFolders))
 	for _, folder := range localFolders {
-		if strings.TrimSpace(folder.ProviderRemoteID) == "" {
+		if folder.GraphMailbox != box || strings.TrimSpace(folder.ProviderRemoteID) == "" {
 			continue
 		}
 		graphFolder, ok := graphByID[folder.ProviderRemoteID]
@@ -340,65 +357,104 @@ func listOutlookGraphFolders(ctx context.Context, token string) ([]outlookGraphF
 }
 
 func listOutlookGraphFoldersWithRequest(ctx context.Context, token string, request graphJSONRequest) ([]outlookGraphFolder, error) {
+	return listOutlookMailboxFolders(ctx, token, "", request)
+}
+
+func listOutlookMailboxFolders(ctx context.Context, token, box string, request graphJSONRequest) ([]outlookGraphFolder, error) {
 	foldersByID := map[string]outlookGraphFolder{}
-	queue := []string{outlookGraphMailFoldersEndpoint()}
+	root := outlookGraphMailFoldersEndpoint(box)
+	queue := []string{root}
+	seen := make(map[string]bool)
 	for len(queue) > 0 {
 		endpoint := queue[0]
+		childCollection := endpoint != root
 		queue = queue[1:]
 		for endpoint != "" {
+			if box != "" {
+				if seen[endpoint] {
+					return nil, errOutlookMailboxIncomplete
+				}
+				seen[endpoint] = true
+			}
 			var response outlookGraphFoldersResponse
 			if err := request(ctx, http.MethodGet, endpoint, token, outlookGraphHeaders(0), nil, &response); err != nil {
+				if box != "" && childCollection {
+					return nil, outlookOptionalFolderFailure(err, foldersByID)
+				}
+				if box != "" && endpoint == root && outlookAccessDenied(err) {
+					return nil, errOutlookMailboxRevoked
+				}
 				return nil, err
+			}
+			if box != "" && response.Value == nil {
+				return nil, errOutlookMailboxIncomplete
 			}
 			for _, folder := range response.Value {
 				folder.ID = strings.TrimSpace(folder.ID)
 				folder.DisplayName = strings.TrimSpace(folder.DisplayName)
 				if folder.ID == "" || folder.DisplayName == "" {
+					if box != "" {
+						return nil, errOutlookMailboxIncomplete
+					}
 					continue
 				}
-				if existing, ok := foldersByID[folder.ID]; ok && existing.Role != "" {
-					folder.Role = existing.Role
+				if _, duplicate := foldersByID[folder.ID]; box != "" && duplicate {
+					// A repeated ID may have conflicting visibility or parentage.
+					return nil, errOutlookMailboxIncomplete
 				}
 				foldersByID[folder.ID] = folder
 				if folder.ChildFolderCount > 0 {
-					queue = append(queue, outlookGraphChildFoldersEndpoint(folder.ID))
+					queue = append(queue, outlookGraphChildFoldersEndpoint(providers.GraphID(box, folder.ID)))
+				}
+			}
+			if box != "" && response.NextLink != "" {
+				if err := validateGraphContinuation(response.NextLink, endpoint); err != nil {
+					return nil, err
 				}
 			}
 			endpoint = strings.TrimSpace(response.NextLink)
 		}
 	}
 
-	for wellKnown, role := range outlookGraphWellKnownFolderRoles() {
+	// Check the Inbox last. If an optional lookup fails, the partial poll
+	// can verify the Inbox once, after the failure, in a known order.
+	for _, known := range []struct{ name, role string }{
+		{"sentitems", "sent"}, {"drafts", "drafts"}, {"deleteditems", "trash"},
+		{"junkemail", "junk"}, {"archive", "archive"}, {"inbox", "inbox"},
+	} {
+		wellKnown, role := known.name, known.role
 		var folder outlookGraphFolder
-		err := request(ctx, http.MethodGet, outlookGraphWellKnownFolderEndpoint(wellKnown), token, outlookGraphHeaders(0), nil, &folder)
+		err := request(ctx, http.MethodGet, outlookGraphWellKnownFolderEndpoint(providers.GraphID(box, wellKnown)), token, outlookGraphHeaders(0), nil, &folder)
 		if err != nil {
+			if box != "" && role == "inbox" && outlookAccessDenied(err) {
+				return nil, errOutlookMailboxRevoked
+			}
 			if status, ok := providerAPIStatus(err); ok && status == http.StatusNotFound {
 				continue
+			}
+			if box != "" && role != "inbox" {
+				return nil, outlookOptionalFolderFailure(err, foldersByID)
 			}
 			return nil, err
 		}
 		folder.ID = strings.TrimSpace(folder.ID)
 		if folder.ID == "" {
+			if box != "" {
+				return nil, errOutlookMailboxIncomplete
+			}
 			continue
+		}
+		// An Inbox absent from the listing indicates incomplete discovery.
+		// Never reconcile that partial set against the stored folders.
+		if _, listed := foldersByID[folder.ID]; box != "" && role == "inbox" && !listed {
+			return nil, errOutlookMailboxIncomplete
 		}
 		folder.Role = role
 		if existing, ok := foldersByID[folder.ID]; ok {
-			if strings.TrimSpace(folder.DisplayName) == "" {
-				folder.DisplayName = existing.DisplayName
+			if box != "" && existing.Role != "" && existing.Role != role {
+				return nil, fmt.Errorf("ambiguous shared Outlook folder role")
 			}
-			if strings.TrimSpace(folder.ParentFolderID) == "" {
-				folder.ParentFolderID = existing.ParentFolderID
-			}
-			if folder.ChildFolderCount == 0 {
-				folder.ChildFolderCount = existing.ChildFolderCount
-			}
-			if folder.TotalItemCount == 0 {
-				folder.TotalItemCount = existing.TotalItemCount
-			}
-			if folder.UnreadItemCount == 0 {
-				folder.UnreadItemCount = existing.UnreadItemCount
-			}
-			folder.IsHidden = existing.IsHidden
+			folder.fillFromListing(existing)
 		}
 		foldersByID[folder.ID] = folder
 	}
@@ -410,42 +466,62 @@ func listOutlookGraphFoldersWithRequest(ctx context.Context, token string, reque
 	return folders, nil
 }
 
-func outlookGraphMailFoldersEndpoint() string {
+// A well-known lookup may omit properties returned by the listing.
+func (folder *outlookGraphFolder) fillFromListing(listed outlookGraphFolder) {
+	if strings.TrimSpace(folder.DisplayName) == "" {
+		folder.DisplayName = listed.DisplayName
+	}
+	if strings.TrimSpace(folder.ParentFolderID) == "" {
+		folder.ParentFolderID = listed.ParentFolderID
+	}
+	if folder.ChildFolderCount == 0 {
+		folder.ChildFolderCount = listed.ChildFolderCount
+	}
+	if folder.TotalItemCount == 0 {
+		folder.TotalItemCount = listed.TotalItemCount
+	}
+	if folder.UnreadItemCount == 0 {
+		folder.UnreadItemCount = listed.UnreadItemCount
+	}
+	folder.IsHidden = listed.IsHidden
+}
+
+func outlookGraphMailFoldersEndpoint(box string) string {
 	values := url.Values{}
 	values.Set("$select", "id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount,isHidden")
 	values.Set("$top", "100")
-	return outlookGraphBaseURL + "/me/mailFolders?" + values.Encode()
+	return outlookGraphBaseURL + providers.GraphRoot(box) + "/mailFolders?" + values.Encode()
 }
 
 func outlookGraphChildFoldersEndpoint(folderID string) string {
 	values := url.Values{}
 	values.Set("$select", "id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount,isHidden")
 	values.Set("$top", "100")
-	return outlookGraphBaseURL + "/me/mailFolders/" + url.PathEscape(folderID) + "/childFolders?" + values.Encode()
+	return outlookGraphBaseURL + providers.GraphFolderPath(folderID) + "/childFolders?" + values.Encode()
 }
 
 func outlookGraphWellKnownFolderEndpoint(wellKnown string) string {
 	values := url.Values{}
 	values.Set("$select", "id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount,isHidden")
-	return outlookGraphBaseURL + "/me/mailFolders/" + url.PathEscape(wellKnown) + "?" + values.Encode()
+	return outlookGraphBaseURL + providers.GraphFolderPath(wellKnown) + "?" + values.Encode()
 }
 
 func outlookGraphFolderEndpoint(folderID string) string {
 	values := url.Values{}
 	values.Set("$select", "id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount,isHidden")
-	return outlookGraphBaseURL + "/me/mailFolders/" + url.PathEscape(folderID) + "?" + values.Encode()
+	return outlookGraphBaseURL + providers.GraphFolderPath(folderID) + "?" + values.Encode()
 }
 
 func outlookGraphMessagesDeltaEndpoint(folderID string, includeBody bool) string {
 	values := url.Values{}
 	values.Set("$select", outlookGraphMessageSelect(includeBody))
-	return outlookGraphBaseURL + "/me/mailFolders/" + url.PathEscape(folderID) + "/messages/delta?" + values.Encode()
+	return outlookGraphBaseURL + providers.GraphFolderPath(folderID) + "/messages/delta?" + values.Encode()
 }
 
 func outlookGraphMessageEndpoint(providerMessageID string, includeBody bool) string {
 	values := url.Values{}
 	values.Set("$select", outlookGraphMessageSelect(includeBody))
-	return outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID) + "?" + values.Encode()
+	return outlookGraphBaseURL + providers.GraphMessagePath(providerMessageID) + "?" + values.Encode()
 }
 
 func outlookGraphMessageSelect(includeBody bool) string {
@@ -482,17 +558,6 @@ func outlookGraphHeaders(pageSize int) map[string]string {
 		headers["Prefer"] = fmt.Sprintf(`%s, odata.maxpagesize=%d`, headers["Prefer"], pageSize)
 	}
 	return headers
-}
-
-func outlookGraphWellKnownFolderRoles() map[string]string {
-	return map[string]string{
-		"inbox":        "inbox",
-		"sentitems":    "sent",
-		"drafts":       "drafts",
-		"deleteditems": "trash",
-		"junkemail":    "junk",
-		"archive":      "archive",
-	}
 }
 
 func syncOutlookGraphFolderRoleFromDisplayName(name string) string {
@@ -648,8 +713,18 @@ func sortOutlookGraphFolders(folders []outlookGraphFolder) {
 func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID, token string, target outlookGraphFolderSyncTarget, categoriesByName map[string]outlookCategory, folderIndex, folderTotal int) (syncErr error) {
 	folder := target.Folder
 	graphFolder := target.Graph
+	box, _ := providers.GraphObject(graphFolder.ID)
+	validateDelta := func(endpoint string) error {
+		if box != "" {
+			return validateGraphContinuation(endpoint, outlookGraphMessagesDeltaEndpoint(graphFolder.ID, false))
+		}
+		if o.imapScope != nil {
+			return validateUserGraphEndpoint(endpoint)
+		}
+		return nil
+	}
 	full := outlookGraphFolderNeedsFullReconcile(folder)
-	if !full && (o.db != nil || o.imapScope != nil) {
+	if target.firstPage == nil && !full && (o.db != nil || o.imapScope != nil) {
 		missingHeaders, err := o.outlookRepository().HasProviderFolderMessagesMissingSender(ctx, accountID, folder.ID)
 		if err != nil {
 			return fmt.Errorf("outlook graph metadata completeness check %s/%s: %w", accountID, graphFolder.DisplayName, err)
@@ -697,7 +772,9 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 		}
 		if syncErr != nil {
 			payload["status"] = "error"
-			payload["error"] = syncErr.Error()
+			if box == "" {
+				payload["error"] = syncErr.Error()
+			}
 			if ctx.Err() != nil {
 				payload["status"] = "cancelled"
 			}
@@ -712,11 +789,47 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 	fetched := startedCurrent
 	seenProviderIDs := map[string]bool{}
 	var postPageErr error
+	first := target.firstPage
+	request := o.outlookJSON
+	if target.checkInbox != nil {
+		// A continuation or a message detail can arrive after the owner
+		// disabled the mailbox. Recheck before applying its contents.
+		request = func(ctx context.Context, method, endpoint, token string, headers map[string]string, body, out any) error {
+			if err := o.outlookJSON(ctx, method, endpoint, token, headers, body, out); err != nil {
+				return err
+			}
+			return target.checkInbox(ctx)
+		}
+	}
+	seenPages := make(map[string]bool)
 	for endpoint != "" {
+		if err := validateDelta(endpoint); err != nil {
+			return err
+		}
 		var response outlookGraphMessagesDeltaResponse
-		err := o.outlookJSON(ctx, http.MethodGet, endpoint, token, outlookGraphHeaders(outlookGraphMessagePageSize), nil, &response)
+		var err error
+		if first != nil {
+			response, first = *first, nil
+		} else {
+			err = request(ctx, http.MethodGet, endpoint, token, outlookGraphHeaders(outlookGraphMessagePageSize), nil, &response)
+		}
 		if err != nil {
-			if !full || (o.imapScope != nil && resumingFull) {
+			if target.firstPage != nil {
+				return err
+			}
+			// A delta URL identifies a folder or a page, not the mailbox.
+			// Recheck the Inbox independently before revoking its sender.
+			if box != "" && graphFolder.Role == "inbox" && o.userGraphRetryErr == nil && outlookAccessDenied(err) {
+				var inbox outlookGraphFolder
+				check := outlookGraphWellKnownFolderEndpoint(providers.GraphID(box, "inbox"))
+				if checkErr := o.outlookJSON(ctx, http.MethodGet, check, token, outlookGraphHeaders(0), nil, &inbox); checkErr != nil {
+					if outlookAccessDenied(checkErr) {
+						return errOutlookMailboxRevoked
+					}
+					return checkErr
+				}
+			}
+			if !full || (resumingFull && (box != "" || o.imapScope != nil)) {
 				if status, ok := providerAPIStatus(err); ok && status == http.StatusGone {
 					log.Printf("outlook graph delta cursor expired for %s/%s, restarting full delta", accountID, graphFolder.DisplayName)
 					full = true
@@ -735,6 +848,12 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 			return err
 		}
 
+		if box != "" {
+			seenPages[endpoint] = true
+			if err := validateSharedDeltaPage(response, outlookGraphMessagesDeltaEndpoint(graphFolder.ID, false), seenPages); err != nil {
+				return err
+			}
+		}
 		persistCtx := o.outlookPersistContext(ctx)
 		upserts := make([]storage.ProviderSyncMessage, 0, len(response.Value))
 		bodySources := make([]outlookGraphMessage, 0, len(response.Value))
@@ -744,6 +863,8 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 			if msg.ID == "" {
 				continue
 			}
+			rawID := msg.ID
+			msg.ID = providers.GraphID(box, rawID)
 			if msg.Removed != nil {
 				if err := o.outlookRepository().MarkProviderMessageRemovedFromFolder(persistCtx, accountID, folder.ID, msg.ID); err != nil {
 					return fmt.Errorf("outlook graph delta remove %s/%s message=%s: %w", accountID, graphFolder.DisplayName, msg.ID, err)
@@ -754,17 +875,18 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 			if full {
 				seenProviderIDs[msg.ID] = true
 			}
-			hydrated, found, err := fetchOutlookGraphMessageDetailWithRequest(ctx, token, msg, !full && o.imapScope == nil, o.outlookJSON, o.imapScope != nil)
+			hydrated, found, err := fetchOutlookGraphMessageDetailWithRequest(ctx, token, msg, !full && o.imapScope == nil, request, o.imapScope != nil || box != "")
 			if err != nil {
 				return fmt.Errorf("outlook graph message detail %s/%s message=%s: %w", accountID, graphFolder.DisplayName, msg.ID, err)
 			}
 			if !found {
-				if o.imapScope != nil {
+				if o.imapScope != nil || box != "" {
 					return fmt.Errorf("Graph message %s is unavailable; delta checkpoint retained for retry", msg.ID)
 				}
 				continue
 			}
 			msg = hydrated
+			msg.ConversationID = providers.GraphID(box, msg.ConversationID)
 			upserts = append(upserts, outlookGraphMessageToProviderSync(accountID, folder.ID, msg, categoriesByName))
 			bodySources = append(bodySources, msg)
 		}
@@ -790,6 +912,10 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 				for _, upsert := range upserts {
 					if !known[upsert.ProviderMessageID] {
 						fresh.AddProvider(upsert, providerNewMail(upsert))
+						// A delegated delta can list the same change twice.
+						if box != "" {
+							known[upsert.ProviderMessageID] = true
+						}
 					}
 				}
 			}
@@ -807,16 +933,27 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 			}
 			if !full && o.imapScope == nil {
 				if err := o.syncOutlookGraphAttachmentMetadata(ctx, token, idsByProvider, bodySources); err != nil {
+					if box != "" {
+						// Attachment reads use the direct Graph client. Honor
+						// their cooldown before asking for another page.
+						if retry := outlookDelegatedError(err); !OutlookMailboxRetryAt(retry).IsZero() {
+							return retry
+						}
+					}
 					if postPageErr == nil {
 						postPageErr = err
 					}
-					log.Printf("outlook graph folder metadata side effect %s/%s: %v", accountID, graphFolder.DisplayName, err)
+					if box == "" {
+						log.Printf("outlook graph folder metadata side effect %s/%s: %v", accountID, graphFolder.DisplayName, err)
+					}
 				}
 				if err := o.storeOutlookGraphBodies(ctx, accountID, idsByProvider, bodySources); err != nil {
 					if postPageErr == nil {
 						postPageErr = err
 					}
-					log.Printf("outlook graph folder body side effect %s/%s: %v", accountID, graphFolder.DisplayName, err)
+					if box == "" {
+						log.Printf("outlook graph folder body side effect %s/%s: %v", accountID, graphFolder.DisplayName, err)
+					}
 				}
 			}
 		}
@@ -836,10 +973,8 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 
 		if strings.TrimSpace(response.NextLink) != "" {
 			endpoint = strings.TrimSpace(response.NextLink)
-			if o.imapScope != nil {
-				if err := validateUserGraphEndpoint(endpoint); err != nil {
-					return err
-				}
+			if err := validateDelta(endpoint); err != nil {
+				return err
 			}
 			if full {
 				if err := o.outlookRepository().UpdateProviderFolderPageCursor(persistCtx, folder.ID, endpoint, fetched, graphFolder.TotalItemCount, graphFolder.UnreadItemCount); err != nil {
@@ -850,8 +985,11 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 		}
 		if strings.TrimSpace(response.DeltaLink) != "" {
 			deltaLink := strings.TrimSpace(response.DeltaLink)
-			if o.imapScope != nil {
-				if err := validateUserGraphEndpoint(deltaLink); err != nil {
+			if err := validateDelta(deltaLink); err != nil {
+				return err
+			}
+			if target.checkInbox != nil {
+				if err := target.checkInbox(ctx); err != nil {
 					return err
 				}
 			}
@@ -862,6 +1000,23 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 				return postPageErr
 			}
 			if !full {
+				// A well-known lookup can omit either count. Only a completed
+				// baseline plus every page of the delta can fill the gap.
+				if target.firstPage != nil && (graphFolder.TotalItemCount < 0 || graphFolder.UnreadItemCount < 0) {
+					var total, unread int
+					if err := o.withSyncStore(persistCtx, func(db *storage.DB) error {
+						return db.Read().QueryRowContext(persistCtx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE is_read=0)
+							FROM message_folder_state WHERE folder_id=? AND is_deleted=0`, folder.ID).Scan(&total, &unread)
+					}); err != nil {
+						return err
+					}
+					if graphFolder.TotalItemCount < 0 {
+						graphFolder.TotalItemCount = total
+					}
+					if graphFolder.UnreadItemCount < 0 {
+						graphFolder.UnreadItemCount = unread
+					}
+				}
 				if err := o.outlookRepository().UpdateProviderFolderSyncState(persistCtx, folder.ID, deltaLink, graphFolder.TotalItemCount, graphFolder.UnreadItemCount, false); err != nil {
 					return err
 				}
@@ -877,7 +1032,7 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 			}
 			return o.outlookRepository().UpdateProviderFolderSyncState(persistCtx, folder.ID, deltaLink, graphFolder.TotalItemCount, graphFolder.UnreadItemCount, full)
 		}
-		if o.imapScope != nil {
+		if o.imapScope != nil || box != "" {
 			return fmt.Errorf("Graph delta response has no continuation or completion link")
 		}
 		endpoint = ""
@@ -1007,6 +1162,8 @@ func fetchOutlookGraphMessageDetailWithRequest(ctx context.Context, token string
 		}
 		return msg, false, err
 	}
+	box, _ := providers.GraphObject(providerMessageID)
+	detail.ID = providers.GraphID(box, strings.TrimSpace(detail.ID))
 	if strictIdentity && strings.TrimSpace(detail.ID) != providerMessageID {
 		return msg, false, fmt.Errorf("Graph returned a different message identity")
 	}
@@ -1156,6 +1313,11 @@ func listOutlookGraphMessageAttachments(ctx context.Context, token, providerMess
 			return nil, err
 		}
 		out = append(out, response.Value...)
+		if response.NextLink != "" {
+			if err := validateGraphContinuation(response.NextLink, endpoint); err != nil {
+				return nil, err
+			}
+		}
 		endpoint = strings.TrimSpace(response.NextLink)
 	}
 	if err := enrichOutlookGraphFileAttachmentContentIDs(ctx, token, providerMessageID, out); err != nil {
@@ -1167,7 +1329,7 @@ func listOutlookGraphMessageAttachments(ctx context.Context, token, providerMess
 func outlookGraphMessageAttachmentsEndpoint(providerMessageID string) string {
 	values := url.Values{}
 	values.Set("$select", "id,name,contentType,size,isInline")
-	return outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID) + "/attachments?" + values.Encode()
+	return outlookGraphBaseURL + providers.GraphMessagePath(providerMessageID) + "/attachments?" + values.Encode()
 }
 
 func enrichOutlookGraphFileAttachmentContentIDs(ctx context.Context, token, providerMessageID string, attachments []outlookGraphAttachment) error {
@@ -1195,7 +1357,7 @@ func outlookGraphAttachmentMayHaveContentID(att outlookGraphAttachment) bool {
 func outlookGraphAttachmentContentIDEndpoint(providerMessageID, attachmentID string) string {
 	values := url.Values{}
 	values.Set("$select", "id,contentId")
-	return outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID) + "/attachments/" + url.PathEscape(attachmentID) + "?" + values.Encode()
+	return outlookGraphBaseURL + providers.GraphMessagePath(providerMessageID) + "/attachments/" + url.PathEscape(attachmentID) + "?" + values.Encode()
 }
 
 func outlookGraphHeaderValue(headers []outlookGraphHeader, name string) string {

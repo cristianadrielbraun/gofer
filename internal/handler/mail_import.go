@@ -776,7 +776,21 @@ func (h *Handler) mailAccountWriter(ctx context.Context, owner, accountID string
 	case "gmail":
 		return &gmailImportWriter{mailImportCaller{token: h.mailImportToken(owner, accountID)}}, nil
 	case "outlook":
-		return &outlookImportWriter{mailImportCaller{token: h.mailImportToken(owner, accountID)}}, nil
+		return &outlookImportWriter{mailImportCaller{token: h.mailImportToken(owner, accountID), shared: func(ctx context.Context, box string) error {
+			if !h.outlookSharedConsent(ctx, owner, accountID) {
+				return storage.ErrOutlookConsent
+			}
+			return h.withProfileAccount(ctx, owner, accountID, func(_ *config.AccountStore, db *storage.DB) error {
+				active, err := db.OutlookSenderMailbox(ctx, accountID, box)
+				if err != nil {
+					return err
+				}
+				if active != box {
+					return storage.ErrOutlookUnavailable
+				}
+				return nil
+			})
+		}}}, nil
 	case providers.ProviderJMAP:
 		return &jmapImportWriter{mail.NewJMAPImport(cfg, password)}, nil
 	}
@@ -947,7 +961,8 @@ func (e *mailImportAPIError) Error() string {
 // mailImportCaller sends requests to a provider's API, signing in again
 // once if the token expired.
 type mailImportCaller struct {
-	token func(context.Context, bool) (string, error)
+	shared func(context.Context, string) error
+	token  func(context.Context, bool) (string, error)
 }
 
 type gmailImportWriter struct {

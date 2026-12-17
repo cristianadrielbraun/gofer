@@ -250,8 +250,8 @@ func (db *DB) moveMessagesAndQueue(ctx context.Context, messageIDs []int64, sour
 }
 
 func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64, sourceFolderID, destinationFolderID, userID string) (map[string]struct{}, error) {
-	var destinationAccountID, destinationRemoteID string
-	destinationQuery := `SELECT f.account_id, COALESCE(f.remote_id, '') FROM folders f`
+	var destinationAccountID, destinationRemoteID, destinationMailbox string
+	destinationQuery := `SELECT f.account_id, COALESCE(f.remote_id, ''), f.shared_mailbox FROM folders f`
 	destinationArgs := []any{destinationFolderID}
 	if userID != "" {
 		destinationQuery += ` JOIN accounts a ON a.id = f.account_id`
@@ -261,7 +261,7 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 		destinationQuery += ` AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0`
 		destinationArgs = append(destinationArgs, userID)
 	}
-	if err := tx.QueryRowContext(ctx, destinationQuery, destinationArgs...).Scan(&destinationAccountID, &destinationRemoteID); err != nil {
+	if err := tx.QueryRowContext(ctx, destinationQuery, destinationArgs...).Scan(&destinationAccountID, &destinationRemoteID, &destinationMailbox); err != nil {
 		return nil, fmt.Errorf("load destination folder: %w", err)
 	}
 	if strings.TrimSpace(destinationRemoteID) == "" {
@@ -273,19 +273,23 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 		var accountID, provider string
 		var isRead, isStarred int
 		messageQuery := `
-			SELECT m.account_id, a.provider, mfs.is_read, mfs.is_starred
+			SELECT m.account_id, a.provider, mfs.is_read, mfs.is_starred, m.graph_mailbox
 			FROM messages m
 			JOIN accounts a ON a.id = m.account_id
 			JOIN message_folder_state mfs ON mfs.message_id = m.id
 			WHERE m.id = ? AND mfs.folder_id = ? AND mfs.is_deleted = 0`
+		var mailbox string
 		messageArgs := []any{messageID, sourceFolderID}
 		if userID != "" {
 			messageQuery += ` AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0`
 			messageArgs = append(messageArgs, userID)
 		}
 		if err := tx.QueryRowContext(ctx, messageQuery, messageArgs...).
-			Scan(&accountID, &provider, &isRead, &isStarred); err != nil {
+			Scan(&accountID, &provider, &isRead, &isStarred, &mailbox); err != nil {
 			return nil, fmt.Errorf("load message %d in source folder: %w", messageID, err)
+		}
+		if provider == "outlook" && mailbox != destinationMailbox {
+			return nil, fmt.Errorf("cannot move a message between Outlook mailboxes")
 		}
 		if accountID != destinationAccountID {
 			return nil, fmt.Errorf("message %d and destination folder belong to different accounts", messageID)

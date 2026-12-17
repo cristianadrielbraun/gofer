@@ -56,3 +56,29 @@ func TestDefaultIdentitySkipsAnIdentityPutAside(t *testing.T) {
 		t.Fatal("an active identity is not the default sender")
 	}
 }
+
+func TestOutlookSharedReplyNeverChoosesAnotherAddress(t *testing.T) {
+	account := &models.Account{Provider: "outlook", Email: "alex@example.com"}
+	email := &models.Email{To: []models.Contact{{Email: "other@example.com"}}}
+	identities := []models.Identity{{ID: "other", Email: "other@example.com"}, {ID: "disabled", Email: "help@example.com", SharedState: "disabled"}}
+	if from := replyFrom(account, identities, email, "help@example.com", nil); from.Identity.ID != "" || from.Address != "" {
+		t.Fatal("unavailable shared sender fell back to another identity")
+	}
+}
+
+func TestOutlookSharedReplyTakesPrecedenceOverCatchAll(t *testing.T) {
+	account := &models.Account{Provider: "outlook", Email: "alex@example.com"}
+	email := &models.Email{To: []models.Contact{{Email: "order@example.org"}}}
+	domains := []string{"example.org"}
+	const box = "help@example.com"
+	if from := replyFrom(account, nil, email, "", domains); from.Address != "order@example.org" {
+		t.Fatal("personal reply lost its catch-all address")
+	}
+	if from := replyFrom(account, nil, email, box, domains); from.Identity.ID != "" || from.Address != "" {
+		t.Fatal("unavailable shared sender fell back to the catch-all address")
+	}
+	ids := []models.Identity{{ID: "help", Email: box}}
+	if from := replyFrom(account, ids, email, box, domains); from.Identity.ID != "help" || from.Address != "" || len(from.CatchAll) != 1 {
+		t.Fatal("shared reply must keep the mailbox sender and exclude the catch-all recipient from reply all")
+	}
+}

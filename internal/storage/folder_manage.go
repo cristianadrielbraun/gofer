@@ -5,11 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
+	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 )
 
 // ErrFolderNotManaged means the folder or label isn't one of the owner's,
@@ -51,19 +52,33 @@ func (f ManagedFolder) HasRole() bool {
 func (db *DB) ManagedFolderForUser(ctx context.Context, userID, folderID string) (ManagedFolder, error) {
 	var folder ManagedFolder
 	var parentID sql.NullString
+	var provider string
 	err := db.Read().QueryRowContext(ctx, `
-		SELECT f.id, f.account_id, f.parent_id, COALESCE(f.remote_id, ''), COALESCE(f.provider_remote_id, ''), f.name, f.role, f.shared_mailbox, f.shared_role
+		SELECT a.provider, f.id, f.account_id, f.parent_id, COALESCE(f.remote_id, ''), COALESCE(f.provider_remote_id, ''), f.name, f.role, f.shared_mailbox, f.shared_role
 		FROM folders f
 		JOIN accounts a ON a.id = f.account_id
 		WHERE f.id = ? AND a.user_id = ?
-		  AND COALESCE(f.discovery_state, 'active') = 'active'`,
+		  AND COALESCE(f.discovery_state, 'active') = 'active'
+		  AND (a.provider!='outlook' OR f.shared_mailbox='' OR f.selectable=1)`,
 		strings.TrimSpace(folderID), strings.TrimSpace(userID),
-	).Scan(&folder.ID, &folder.AccountID, &parentID, &folder.RemoteID, &folder.ProviderRemoteID, &folder.Name, &folder.Role, &folder.SharedMailbox, &folder.SharedRole)
+	).Scan(&provider, &folder.ID, &folder.AccountID, &parentID, &folder.RemoteID, &folder.ProviderRemoteID, &folder.Name, &folder.Role, &folder.SharedMailbox, &folder.SharedRole)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ManagedFolder{}, ErrFolderNotManaged
 	}
 	if err != nil {
 		return ManagedFolder{}, err
+	}
+	if provider == providers.ProviderOutlook {
+		box, id := providers.GraphObject(folder.ProviderRemoteID)
+		if box != folder.SharedMailbox {
+			return ManagedFolder{}, ErrFolderNotManaged
+		}
+		if box != "" {
+			active, err := db.OutlookSenderMailbox(ctx, folder.AccountID, box)
+			if err != nil || active != box || id == "" {
+				return ManagedFolder{}, ErrFolderNotManaged
+			}
+		}
 	}
 	folder.ParentID = parentID.String
 	if err := db.Read().QueryRowContext(ctx, `
@@ -111,8 +126,10 @@ func (db *DB) FolderNameTaken(ctx context.Context, accountID, parentID, name, ex
 	err := db.Read().QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM folders
 		WHERE account_id = ? AND COALESCE(parent_id, '') = ? AND id != ?
-		  AND lower(name) = lower(?) AND COALESCE(discovery_state, 'active') = 'active')`,
-		accountID, parentID, exceptID, name).Scan(&taken)
+		  AND lower(name) = lower(?) AND COALESCE(discovery_state, 'active') = 'active'
+          AND (? <> '' OR NOT EXISTS (SELECT 1 FROM accounts WHERE id=? AND provider='outlook')
+               OR shared_mailbox=COALESCE((SELECT shared_mailbox FROM folders WHERE id=? AND account_id=?),'')))`,
+		accountID, parentID, exceptID, name, parentID, accountID, exceptID, accountID).Scan(&taken)
 	return taken, err
 }
 
@@ -144,12 +161,16 @@ func (db *DB) AddIMAPFolder(ctx context.Context, accountID, parentID, mailbox, n
 // provider's id for it, and returns its ID. path is its name after its
 // parents', separated by "/".
 func (db *DB) AddProviderFolder(ctx context.Context, accountID, providerKind, parentID, providerID, path, name string, sortOrder int) (string, error) {
+	var mailbox string
+	if providerKind == FolderDiscoveryOutlook {
+		mailbox, _ = providers.GraphObject(providerID)
+	}
 	id := FolderIDForIdentity(accountID, providerKind, providerID)
 	if id == "" {
 		return "", fmt.Errorf("folder %q has no ID", name)
 	}
 	if err := db.UpsertFolders(ctx, []UpsertFolderInput{{
-		ID: id, AccountID: accountID, ParentID: parentID, RemoteID: path, ProviderRemoteID: providerID,
+		ID: id, AccountID: accountID, ParentID: parentID, RemoteID: path, ProviderRemoteID: providerID, SharedMailbox: mailbox,
 		Name: name, Icon: "folder", Role: "custom", Selectable: true, SortOrder: sortOrder,
 	}}); err != nil {
 		return "", err

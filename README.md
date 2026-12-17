@@ -71,6 +71,8 @@ Shortcuts are inactive while typing in a text field or while a dialog is open.
 
 Outlook webhooks are off until you set `GOFER_OUTLOOK_WEBHOOKS=true`, and they need an install reachable over HTTPS ([details](./docs/setup.md#outlook-change-notifications)). Without them, Outlook watches the folders you choose with IDLE, the way IMAP accounts do. IMAP servers that don't mark their Sent or Trash folders let you pick them yourself.
 
+For [shared mailboxes](./docs/shared-mailboxes.md), open **Settings → Accounts → ⋮ → Shared mailboxes**. IMAP and JMAP can find them during sync. With a Microsoft 365 work or school account, allow shared mail and add each address you use. Gofer checks these mailboxes periodically and can show them in Unified Inbox.
+
 > [!NOTE]
 > Without a mailbox, you can still add a CalDAV or CardDAV server as an account of its own, for calendars or contacts only. You can also subscribe to a calendar by its `.ics` link. It's read-only, and Gofer refreshes it as often as you choose, from every 15 minutes to once a day.
 

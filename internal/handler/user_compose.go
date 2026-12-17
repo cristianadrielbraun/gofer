@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"io"
 	"log"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/google/uuid"
@@ -101,6 +101,8 @@ func (h *Handler) userComposeHandler(selectHandler func(*Handler) http.HandlerFu
 	}
 }
 
+// Managed accounts queue the remote replacement. In a single store the
+// remote candidate is created first, outside the local write transaction.
 func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (composeDraftSaveResult, *composeRequestError) {
 	fail := func(status int, text string) (composeDraftSaveResult, *composeRequestError) {
 		return composeDraftSaveResult{}, &composeRequestError{status: status, message: text}
@@ -119,7 +121,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	}
 	sender, err := h.composeSenderFor(ctx, account, r, false)
 	if err != nil {
-		return fail(composeSenderError(err))
+		return fail(composeSenderError(ctx, err))
 	}
 	// A shared mailbox's draft goes in that mailbox's Drafts.
 	folder, remote, err := h.db.DraftsFolderFor(ctx, accountID, sender.Email)
@@ -151,7 +153,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	bcc := message.ParseDraftAddressList(r.FormValue("bcc"))
 	msg := &message.OutgoingMessage{To: to, CC: cc, Bcc: bcc, Subject: r.FormValue("subject"), TextBody: body, HTMLBody: html, InReplyTo: r.FormValue("in_reply_to"), References: r.FormValue("references"), MessageID: draftID, Date: time.Now().UTC(), Attachments: attachments}
 	sender.apply(msg)
-	reply, references := h.validComposeThreadHeaders(ctx, accountID, msg.Subject, msg.InReplyTo, msg.References)
+	reply, references := h.validComposeThreadHeaders(ctx, accountID, msg.FromEmail, msg.Subject, msg.InReplyTo, msg.References)
 	var pending *storage.OutgoingSend
 	if localID, e := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, draftID); e == nil && localID > 0 {
 		pending, err = h.db.OutgoingSendForMessageInternal(ctx, localID)
@@ -170,11 +172,64 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 			_ = candidate.DeleteMessage(accountID, stagedID)
 		}
 	}()
-	previousDraft, _ := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
+	previousDraft, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
+	if err != nil && account.Provider == "outlook" {
+		return fail(409, i18n.T(ctx, "compose.outlook.draft"))
+	}
 	draft := storage.DraftMessageInput{AccountID: accountID, FolderID: folder, InternetMessageID: draftID, InReplyTo: msg.InReplyTo, References: msg.References, Subject: msg.Subject, FromName: msg.FromName, FromEmail: msg.FromEmail, Snippet: sentSnippet(body, msg.Subject), ToRecipients: draftRecipients(to), CCRecipients: draftRecipients(cc), BCCRecipients: draftRecipients(bcc), Date: msg.Date, RefuseWaitingSend: mcpDraftSave(ctx)}
+	var move *storage.DraftProviderInfo
+	var created string
+	if account.Provider == "outlook" && previousDraft != nil && (previousDraft.FolderID != folder || h.userMutationState == nil) {
+		if (previousDraft.FolderID != folder && r.FormValue("from_changed") != "true") || !previousDraft.InDraftsFolder {
+			return fail(409, i18n.T(ctx, "compose.outlook.draft"))
+		}
+		move = previousDraft
+		draft.MoveFrom = move
+		if h.userMutationState == nil {
+			if err := h.db.CheckOutlookDraftReplacement(ctx, draft); err != nil {
+				return fail(409, i18n.T(ctx, "compose.outlook.draft"))
+			}
+			if pending != nil && pending.Status == storage.OutgoingSendPending && draft.RefuseWaitingSend {
+				return composeDraftSaveResult{}, composeDraftWaitingError(storage.DraftWaitingToSendError{SendID: pending.ID})
+			}
+			if h.mailCredentials() == nil {
+				return fail(500, i18n.T(ctx, "compose.outlook.lookup"))
+			}
+			token, err := h.outlookMailboxToken(ctx, accountID, sender.GraphMailbox)
+			if err != nil {
+				return fail(composeSenderError(ctx, err))
+			}
+			created, err = h.createOutlookDraft(ctx, token, sender.GraphMailbox, msg)
+			if err != nil {
+				return fail(502, i18n.T(ctx, "compose.outlook.save"))
+			}
+			defer func() {
+				if !success && created != move.ProviderMessageID {
+					if err := h.deleteOutlookGraphDraft(ctx, accountID, created); err != nil {
+						log.Printf("remove unused Outlook draft: %v", err)
+					}
+				}
+			}()
+		}
+	}
+	if account.Provider == "outlook" && h.userMutationState == nil && move == nil {
+		return fail(409, i18n.T(ctx, "compose.outlook.draft"))
+	}
 	id, err := h.db.PublishDraft(ctx, draft, func(id int64) (storage.DraftPublication, error) {
 		stagedID = id
-		c := storage.DraftPublication{}
+		c := storage.DraftPublication{OutlookID: created}
+		if account.Provider == "outlook" {
+			c.ExistingAttachmentIDs = make([]int64, len(r.Form["attachment_id"])+len(r.Form["inline_attachment_id"]))
+			for _, field := range []string{"existing_attachment_id", "existing_inline_attachment_id"} {
+				for _, value := range r.Form[field] {
+					v, err := strconv.ParseInt(value, 10, 64)
+					if err != nil {
+						return c, err
+					}
+					c.ExistingAttachmentIDs = append(c.ExistingAttachmentIDs, v)
+				}
+			}
+		}
 		var err error
 		if body != "" {
 			c.TextPath, err = candidate.StoreBodyText(ctx, accountID, id, []byte(body))
@@ -221,7 +276,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		}
 		if account.Provider == "imap" {
 			c.Sync = storage.QueueIMAPDraftUpsertInput{State: storage.IMAPDraftState{AccountID: accountID, DraftKey: draftID, FolderID: folder, FolderRemoteName: remote}, RevisionToken: revision, MIMEData: raw, MessageDate: msg.Date}
-		} else {
+		} else if created == "" {
 			c.ProviderSync = &storage.QueueUserProviderDraftInput{State: storage.UserProviderDraftState{AccountID: accountID, DraftKey: draftID, FolderID: folder, Provider: cfg.Provider, MailboxSubject: cfg.ProviderAccountID}, RevisionToken: revision, MIMEData: raw, MessageDate: msg.Date}
 		}
 		if pending != nil && pending.Status == storage.OutgoingSendPending {
@@ -261,12 +316,26 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	}
 	if err != nil {
 		log.Printf("publish user draft: %v", err)
+		if move != nil {
+			return fail(500, i18n.T(ctx, "compose.outlook.save"))
+		}
 		return fail(500, "failed to save draft")
 	}
 	success = true
-	h.moveDraftOutOfOldFolder(ctx, account, draftID, id, previousDraft, folder)
+	if move != nil {
+		if created != "" && move.ProviderMessageID != "" && move.ProviderMessageID != created {
+			if err := h.deleteOutlookGraphDraft(ctx, accountID, move.ProviderMessageID); err != nil {
+				log.Printf("remove previous Outlook draft: %v", err)
+			}
+		}
+		if move.FolderID != folder {
+			h.publishMutation(accountID, move.FolderID)
+		}
+	} else {
+		h.moveDraftOutOfOldFolder(ctx, account, draftID, id, previousDraft, folder)
+	}
 	h.publishMutation(accountID, folder)
-	return composeDraftSaveResult{AccountID: accountID, DraftID: draftID, MessageID: id, DraftFolderID: folder, Sender: &sender}, nil
+	return composeDraftSaveResult{AccountID: accountID, DraftID: draftID, MessageID: id, DraftFolderID: folder, Sender: &sender, Published: true}, nil
 }
 
 func (h *Handler) handleUserDiscardDraft(w http.ResponseWriter, r *http.Request) {
