@@ -30,14 +30,18 @@ import (
 
 func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 	ctx := t.Context()
-	h, db := newAccountOwnershipTestHandler(t)
+	panel, db := newAccountOwnershipTestHandler(t)
 	const account = "victim-account"
 	const box = "sales@example.com"
 	const root = "/users/" + box
 	if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook',provider_account_id='subject',auth_method='oauth2' WHERE id='victim-account'`); err != nil {
 		t.Fatal(err)
 	}
-	h.mailboxAuth = mailauth.New(&mailauth.Config{MicrosoftClient: &oauth2.Config{}}, db, testMailboxCredentialKey)
+	// Panel changes must not launch a background sync. Keep the handler
+	// observed by the asynchronous storage hooks unchanged throughout.
+	panel.mailboxAuth = mailauth.New(&mailauth.Config{MicrosoftClient: &oauth2.Config{}}, db, testMailboxCredentialKey)
+	syncer := mailservice.NewSyncOrchestrator(db, panel.accountStore, panel.blobStore, panel.mailboxAuth)
+	h := New(db, panel.accountStore, syncer, panel.blobStore, nil, "", panel.mailboxAuth)
 	expires := time.Now().Add(time.Hour)
 	scopes := mailauth.MicrosoftGrantScopes("https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite Mail.ReadWrite.Shared Mail.Send.Shared", true)
 	if err := h.mailboxAuth.UpsertOAuthAccount(ctx, account, providers.OAuthMicrosoft, "subject", "fixture", "", "Bearer", &expires, scopes); err != nil {
@@ -114,7 +118,7 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 		r.SetPathValue("id", account)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
-		h.handleAddOutlookSharedMailbox(w, r)
+		panel.handleAddOutlookSharedMailbox(w, r)
 		if address == "busy@example.com" && !strings.Contains(w.Body.String(), "later") {
 			t.Error("throttle not explained")
 		}
@@ -139,7 +143,6 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 	}
 	add("Sales@example.com")
 	add(box)
-	h.syncer = mailservice.NewSyncOrchestrator(db, h.accountStore, h.blobStore, h.mailboxAuth)
 	ids, err := db.ListAccountIdentitiesInternal(ctx, account)
 	if err != nil || len(ids) != 1 || ids[0].Email != box {
 		t.Fatalf("identities=%v, %v", ids, err)
@@ -446,8 +449,7 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 	remove.SetPathValue("id", account)
 	remove.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	removed := httptest.NewRecorder()
-	h.syncer = nil
-	h.handleRemoveOutlookSharedMailbox(removed, remove)
+	panel.handleRemoveOutlookSharedMailbox(removed, remove)
 	if removed.Code != 200 || strings.Contains(removed.Body.String(), help) {
 		t.Error("removed mailbox still listed")
 	}
