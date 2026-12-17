@@ -62,6 +62,7 @@ type UserIMAP struct {
 	mailQueue         UserMailQueue
 	credentials       *mailauth.UserCredentials
 	fileCleanup       map[string]time.Time
+	kept              *keptContentState
 	watches           map[userIMAPWatchKey]*userIMAPWatch
 	idleCount         int
 	watchRuns         sync.WaitGroup
@@ -250,8 +251,13 @@ func (s *UserIMAP) work(index int) {
 			s.startJobLocked(job)
 			s.mu.Unlock()
 			s.wakeBackground()
-			if err := s.Sync(s.ctx, job.owner, job.account); err != nil && s.ctx.Err() == nil {
-				log.Printf("user IMAP sync %s: %v", job.account, err)
+			if err := s.Sync(s.ctx, job.owner, job.account); err != nil {
+				if s.ctx.Err() == nil {
+					log.Printf("user IMAP sync %s: %v", job.account, err)
+				}
+			} else {
+				// New mail may be mail to keep.
+				s.RequestKeptContent(job.owner, job.account)
 			}
 			next := s.finishJob(job)
 			s.wakeBackground()
@@ -671,6 +677,10 @@ const (
 	bodyEnsureFull
 	bodyRefetch
 	bodyRepairCalendar
+	// bodyKeep downloads a message to keep it on disk: it counts as stored
+	// only once its original is, since bodies cached without it can't
+	// give the attachments again. The caller sets the size limit.
+	bodyKeep
 )
 
 func (s *UserIMAP) ensureBody(ctx context.Context, owner string, msgID int64, mode bodyMode) (repaired bool, err error) {
@@ -721,6 +731,8 @@ func (s *UserIMAP) ensureBody(ctx context.Context, owner string, msgID int64, mo
 					return err
 				}
 				fetched = !legacy
+			} else if mode == bodyKeep {
+				fetched = rawPath != ""
 			} else {
 				fetched = !force && db.IsBodyFetchedInternal(ctx, msgID)
 			}

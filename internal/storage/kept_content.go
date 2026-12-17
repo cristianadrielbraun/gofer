@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
@@ -141,4 +143,134 @@ func (db *DB) FolderKeepContent(ctx context.Context, userID, folderID string) (m
 	}
 	choice, _ := models.ParseFolderKeepContent(stored)
 	return choice, nil
+}
+
+// keptContentTime is how dates are compared with messages.date_received and
+// kept_content_failures.retry_at, which hold UTC text.
+func keptContentTime(at time.Time) string {
+	return at.UTC().Format("2006-01-02 15:04:05")
+}
+
+// keptContentFolderSQL selects the folders, aliased f, whose mail is kept
+// when their account keeps mail: those switched on, and those following the
+// account except Spam and Trash.
+const keptContentFolderSQL = `(f.keep_content = 'on' OR (f.keep_content = '' AND f.role NOT IN ('spam', 'trash')))`
+
+// keptContentWantedSQL selects the messages, aliased m, of account ? that its
+// level keeps: in a folder that keeps mail and received since ?, or any time
+// when that is empty.
+const keptContentWantedSQL = `m.account_id = ?
+	AND EXISTS (SELECT 1 FROM message_folder_state ms JOIN folders f ON f.id = ms.folder_id
+		WHERE ms.message_id = m.id AND ms.is_deleted = 0 AND f.account_id = m.account_id AND ` + keptContentFolderSQL + `)
+	AND (? = '' OR COALESCE(m.date_received, m.date_sent, m.created_at) >= ?)`
+
+// keptContentStoredSQL is true for a message, aliased m, whose original is
+// on disk; its bodies and attachments come from it.
+const keptContentStoredSQL = `COALESCE(m.raw_path, '') != ''`
+
+// MessagesToKeep returns up to limit messages of an account that its level
+// keeps but whose content isn't on disk yet, newest first: received since
+// since (all mail when it is zero), at most maxBytes big as the server
+// reported their size (any size when it is 0), and not waiting to be tried
+// again after a failure at now.
+func (db *DB) MessagesToKeep(ctx context.Context, accountID string, since time.Time, maxBytes int64, now time.Time, limit int) ([]int64, error) {
+	from := ""
+	if !since.IsZero() {
+		from = keptContentTime(since)
+	}
+	rows, err := db.Read().QueryContext(ctx, `SELECT m.id FROM messages m
+		WHERE `+keptContentWantedSQL+` AND NOT `+keptContentStoredSQL+`
+		AND (? = 0 OR m.size_bytes <= ?)
+		AND NOT EXISTS (SELECT 1 FROM kept_content_failures k WHERE k.message_id = m.id AND k.retry_at > ?)
+		ORDER BY COALESCE(m.date_received, m.date_sent, m.created_at) DESC, m.id DESC
+		LIMIT ?`, accountID, from, from, maxBytes, maxBytes, keptContentTime(now), limit)
+	if err != nil {
+		return nil, fmt.Errorf("list messages to keep: %w", err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// KeptContentProgress is how far keeping an account's mail has come.
+type KeptContentProgress struct {
+	// Kept and Wanted count the messages the level keeps that are on disk,
+	// and all of them up to the size limit; the bytes are their sizes as
+	// the server reported them.
+	Kept, Wanted           int
+	KeptBytes, WantedBytes int64
+	// TooBig counts the messages over the size limit, which aren't
+	// downloaded on their own.
+	TooBig int
+	// Failed counts the messages whose download failed and waits to be
+	// tried again.
+	Failed int
+}
+
+// Done reports whether every message the level keeps, up to the size limit,
+// is on disk.
+func (p KeptContentProgress) Done() bool { return p.Kept >= p.Wanted }
+
+// KeptContentProgress counts how much of what an account's level keeps is on
+// disk, for mail received since since (all mail when zero) and a size limit
+// of maxBytes (none when 0).
+func (db *DB) KeptContentProgress(ctx context.Context, accountID string, since time.Time, maxBytes int64) (KeptContentProgress, error) {
+	from := ""
+	if !since.IsZero() {
+		from = keptContentTime(since)
+	}
+	var p KeptContentProgress
+	err := db.Read().QueryRowContext(ctx, `SELECT
+		COALESCE(SUM(CASE WHEN fits AND stored THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN fits THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN fits AND stored THEN size ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN fits THEN size ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN NOT fits AND NOT stored THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN fits AND NOT stored AND failed THEN 1 ELSE 0 END), 0)
+		FROM (SELECT `+keptContentStoredSQL+` AS stored, m.size_bytes AS size,
+			(? = 0 OR m.size_bytes <= ?) AS fits,
+			EXISTS (SELECT 1 FROM kept_content_failures k WHERE k.message_id = m.id) AS failed
+			FROM messages m WHERE `+keptContentWantedSQL+`)`,
+		maxBytes, maxBytes, accountID, from, from).Scan(&p.Kept, &p.Wanted, &p.KeptBytes, &p.WantedBytes, &p.TooBig, &p.Failed)
+	if err != nil {
+		return KeptContentProgress{}, fmt.Errorf("count kept mail: %w", err)
+	}
+	return p, nil
+}
+
+// RecordKeptContentFailure remembers that a message of an account couldn't
+// be downloaded, with why, and when to try it again: retryAt gets how many
+// times it has failed so far, this time included.
+func (db *DB) RecordKeptContentFailure(ctx context.Context, accountID string, messageID int64, reason string, retryAt func(attempts int) time.Time) error {
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var attempts int
+	if err := tx.QueryRowContext(ctx, `SELECT attempts FROM kept_content_failures WHERE message_id = ?`, messageID).Scan(&attempts); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	attempts++
+	if _, err := tx.ExecContext(ctx, `INSERT INTO kept_content_failures(message_id, account_id, attempts, last_error, retry_at)
+		SELECT id, account_id, ?, ?, ? FROM messages WHERE id = ? AND account_id = ?
+		ON CONFLICT(message_id) DO UPDATE SET attempts = excluded.attempts, last_error = excluded.last_error, retry_at = excluded.retry_at`,
+		attempts, reason, keptContentTime(retryAt(attempts)), messageID, accountID); err != nil {
+		return fmt.Errorf("record kept mail failure: %w", err)
+	}
+	return tx.Commit()
+}
+
+// ForgetKeptContentFailure forgets a message's failed downloads, once it is
+// on disk or should be tried again now.
+func (db *DB) ForgetKeptContentFailure(ctx context.Context, messageID int64) error {
+	_, err := db.Write().ExecContext(ctx, `DELETE FROM kept_content_failures WHERE message_id = ?`, messageID)
+	return err
 }

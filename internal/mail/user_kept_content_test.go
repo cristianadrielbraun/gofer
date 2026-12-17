@@ -1,0 +1,220 @@
+package mail
+
+import (
+	"database/sql"
+	"testing"
+	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
+)
+
+// keptContentMail syncs alice's Gmail account and adds, beside the synced
+// message m1, the messages named in ages: each a copy of m1 under its own
+// Gmail id, received that long ago, in the Inbox or, for names starting with
+// "trash", in Trash. It returns the local ids by Gmail id.
+func keptContentMail(t *testing.T, f *userGmailFixture, ages map[string]time.Duration) map[string]int64 {
+	t.Helper()
+	if err := f.worker.Sync(t.Context(), "alice", f.ids["alice"]); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]int64{"m1": f.messageID(t, "alice", "m1")}
+	account := f.ids["alice"]
+	f.local(t, "alice", func(db *storage.DB) error {
+		var inbox string
+		if err := db.Read().QueryRow(`SELECT folder_id FROM message_folder_state WHERE message_id = ? AND folder_id IN (SELECT id FROM folders WHERE role = 'inbox')`, ids["m1"]).Scan(&inbox); err != nil {
+			return err
+		}
+		if _, err := db.Write().Exec(`INSERT INTO folders(id, account_id, remote_id, provider_remote_id, name, role) VALUES (?, ?, 'TRASH', 'TRASH', 'Trash', 'trash')`, account+"-trash", account); err != nil {
+			return err
+		}
+		for name, age := range ages {
+			folder := inbox
+			if len(name) >= 5 && name[:5] == "trash" {
+				folder = account + "-trash"
+			}
+			received := time.Now().Add(-age).UTC().Format("2006-01-02 15:04:05")
+			result, err := db.Write().Exec(`INSERT INTO messages(account_id, internet_message_id, subject, from_email, date_received, size_bytes)
+				VALUES (?, ?, 'Lunch on Friday?', 'sender@mail.test', ?, 2000)`, account, "<"+name+"@mail.test>", received)
+			if err != nil {
+				return err
+			}
+			id, _ := result.LastInsertId()
+			if _, err := db.Write().Exec(`INSERT INTO message_folder_state(message_id, folder_id, remote_message_id) VALUES (?, ?, ?)`, id, folder, name); err != nil {
+				return err
+			}
+			ids[name] = id
+		}
+		return nil
+	})
+	return ids
+}
+
+func (f *userGmailFixture) setKeepContent(t *testing.T, level models.KeepContent) {
+	t.Helper()
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.SetAccountKeepContentGuarded(t.Context(), "alice", f.ids["alice"], level, nil)
+	})
+}
+
+func (f *userGmailFixture) kept(t *testing.T, id int64) bool {
+	t.Helper()
+	var raw sql.NullString
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.Read().QueryRow(`SELECT raw_path FROM messages WHERE id = ?`, id).Scan(&raw)
+	})
+	return raw.String != ""
+}
+
+// The level decides what is downloaded: nothing when opened, the window's
+// mail for "last N days", and all of it otherwise, never Spam or Trash.
+func TestKeepContentDownloadsWhatTheLevelKeeps(t *testing.T) {
+	f := newUserGmailFixture(t)
+	day := 24 * time.Hour
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-new": day, "k-old": 60 * day, "trash-new": day})
+	account := f.ids["alice"]
+
+	result, err := f.worker.KeepContent(t.Context(), "alice", account)
+	if err != nil || result.Downloaded != 0 || f.api.count("alice", "/users/me/messages/k-new", "raw") != 0 {
+		t.Fatalf("when opened: %+v (%v), want nothing downloaded", result, err)
+	}
+
+	f.setKeepContent(t, models.KeepContentDays(30))
+	events := f.worker.events.SubscribeFor(SubscribeOptions{UserID: "alice", Types: []EventType{EventKeptContent}})
+	defer events.Close()
+	result, err = f.worker.KeepContent(t.Context(), "alice", account)
+	if err != nil || result.Downloaded != 1 || !f.kept(t, ids["k-new"]) || f.kept(t, ids["k-old"]) || f.kept(t, ids["trash-new"]) {
+		t.Fatalf("last 30 days: %+v (%v), want only k-new downloaded", result, err)
+	}
+	if !result.Progress.Done() || result.Progress.Kept != 1 {
+		t.Fatalf("last 30 days progress %+v, want 1 of 1", result.Progress)
+	}
+	select {
+	case <-events.Ready():
+		var last Event
+		for _, event := range events.Take() {
+			last = event
+		}
+		if last.AccountID != account || last.Current != 1 || last.Total != 1 || last.Payload["running"] != false {
+			t.Fatalf("last progress event %+v, want 1 of 1 and finished", last)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no progress event")
+	}
+
+	f.setKeepContent(t, models.KeepContentAll)
+	result, err = f.worker.KeepContent(t.Context(), "alice", account)
+	if err != nil || result.Downloaded != 2 || !f.kept(t, ids["k-old"]) || !f.kept(t, ids["m1"]) || f.kept(t, ids["trash-new"]) {
+		t.Fatalf("everything: %+v (%v), want k-old and m1 downloaded, Trash left", result, err)
+	}
+	// Already kept mail isn't downloaded again.
+	if f.api.count("alice", "/users/me/messages/k-new", "raw") != 1 {
+		t.Fatal("kept message downloaded twice")
+	}
+
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.SetFolderKeepContent(t.Context(), "alice", account+"-trash", models.FolderKeepContentOn)
+	})
+	result, err = f.worker.KeepContent(t.Context(), "alice", account)
+	if err != nil || result.Downloaded != 1 || !f.kept(t, ids["trash-new"]) {
+		t.Fatalf("Trash switched on: %+v (%v), want its message downloaded", result, err)
+	}
+}
+
+// A message the server no longer has is tried again after a week, not on
+// every run, and doesn't stop the rest.
+func TestKeepContentRemembersFailures(t *testing.T) {
+	f := newUserGmailFixture(t)
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-new": time.Hour})
+	f.setKeepContent(t, models.KeepContentAll)
+	f.api.change("alice", func(s *routedGmailState) { s.missing = true })
+	result, err := f.worker.KeepContent(t.Context(), "alice", f.ids["alice"])
+	if err != nil || result.Downloaded != 0 || result.Failed != 2 || result.Stopped {
+		t.Fatalf("missing on the server: %+v (%v), want both failed", result, err)
+	}
+	var retryAt time.Time
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.Read().QueryRow(`SELECT retry_at FROM kept_content_failures WHERE message_id = ?`, ids["k-new"]).Scan(&retryAt)
+	})
+	if retryAt.Before(time.Now().Add(6 * 24 * time.Hour)) {
+		t.Fatalf("missing message retried at %v, want in a week", retryAt)
+	}
+	f.api.change("alice", func(s *routedGmailState) { s.missing = false })
+	if result, err := f.worker.KeepContent(t.Context(), "alice", f.ids["alice"]); err != nil || result.Downloaded != 0 || result.Failed != 0 {
+		t.Fatalf("second run: %+v (%v), want failed mail left until its time", result, err)
+	}
+	if f.api.count("alice", "/users/me/messages/k-new", "raw") != 1 {
+		t.Fatal("failed message downloaded again before its time")
+	}
+}
+
+// Temporary failures in a row end the run early, each waiting a while
+// before it is tried again; the next run goes on with what's left.
+func TestKeepContentStopsAfterFailuresInARow(t *testing.T) {
+	f := newUserGmailFixture(t)
+	ages := map[string]time.Duration{}
+	for _, name := range []string{"k1", "k2", "k3", "k4", "k5", "k6", "k7"} {
+		ages[name] = time.Hour
+	}
+	keptContentMail(t, f, ages)
+	f.setKeepContent(t, models.KeepContentAll)
+	f.api.change("alice", func(s *routedGmailState) { s.rawMode = "invalid" })
+	result, err := f.worker.KeepContent(t.Context(), "alice", f.ids["alice"])
+	if err != nil || !result.Stopped || result.Failed != keptContentFailuresInARow {
+		t.Fatalf("failing server: %+v (%v), want stopped after %d", result, err, keptContentFailuresInARow)
+	}
+	var waiting int
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.Read().QueryRow(`SELECT COUNT(*) FROM kept_content_failures WHERE retry_at > ? AND retry_at < ?`,
+			time.Now().UTC().Format("2006-01-02 15:04:05"), time.Now().Add(time.Hour).UTC().Format("2006-01-02 15:04:05")).Scan(&waiting)
+	})
+	if waiting != keptContentFailuresInARow {
+		t.Fatalf("%d failures wait a short while, want %d", waiting, keptContentFailuresInARow)
+	}
+	f.api.change("alice", func(s *routedGmailState) { s.rawMode = "" })
+	result, err = f.worker.KeepContent(t.Context(), "alice", f.ids["alice"])
+	if err != nil || result.Downloaded != 8-keptContentFailuresInARow || result.Progress.Failed != keptContentFailuresInARow {
+		t.Fatalf("next run: %+v (%v), want the rest downloaded", result, err)
+	}
+}
+
+// A request runs in the background, once per account however often it is
+// asked for, and again when asked while running.
+func TestRequestKeptContentRunsInTheBackground(t *testing.T) {
+	f := newUserGmailFixture(t)
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-new": time.Hour})
+	f.setKeepContent(t, models.KeepContentAll)
+	f.worker.RequestKeptContent("alice", f.ids["alice"]) // No background service: nothing.
+	f.worker.mu.Lock()
+	f.worker.startKeptContentLocked()
+	f.worker.mu.Unlock()
+	for range 3 {
+		f.worker.RequestKeptContent("alice", f.ids["alice"])
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !f.kept(t, ids["k-new"]) || !f.kept(t, ids["m1"]) {
+		if time.Now().After(deadline) {
+			t.Fatal("background run never kept the mail")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := f.api.count("alice", "/users/me/messages/k-new", "raw"); n != 1 {
+		t.Fatalf("k-new downloaded %d times, want once", n)
+	}
+}
+
+// A message whose body was stored without its original, as older versions
+// sometimes did, is downloaded again so its attachments can be given.
+func TestKeepContentCompletesBodiesWithoutTheirOriginal(t *testing.T) {
+	f := newUserGmailFixture(t)
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-body": time.Hour})
+	f.local(t, "alice", func(db *storage.DB) error {
+		_, err := db.Write().Exec(`UPDATE messages SET body_text_path = '/files/old-body.txt' WHERE id = ?`, ids["k-body"])
+		return err
+	})
+	f.setKeepContent(t, models.KeepContentAll)
+	result, err := f.worker.KeepContent(t.Context(), "alice", f.ids["alice"])
+	if err != nil || !f.kept(t, ids["k-body"]) || !result.Progress.Done() {
+		t.Fatalf("body without original: %+v (%v), want it downloaded", result, err)
+	}
+}

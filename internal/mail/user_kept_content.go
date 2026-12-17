@@ -1,0 +1,301 @@
+package mail
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/mail/message"
+	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providerquota"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
+)
+
+// An account whose level keeps mail ahead of time (models.KeepContent) has its
+// mail downloaded in the background, newest first, through the same path as
+// opening a message. A run goes until everything the level keeps is on disk,
+// or the server keeps failing; it starts after each sync of the account and
+// when its level changes, and picks up from what is still missing.
+
+const (
+	// keptContentWorkers bounds the accounts downloading at once across all
+	// users. Each downloads one message at a time, so the reader always has
+	// most of the interactive slots.
+	keptContentWorkers = 2
+	// keptContentQueueSize bounds the accounts waiting for a worker; an
+	// account left out is asked for again after its next sync.
+	keptContentQueueSize = 1024
+	// keptContentBatch is how many messages a run asks for at a time.
+	keptContentBatch = 50
+	// keptContentFailuresInARow ends a run after this many temporary
+	// failures in a row: the server is likely down, and the next sync starts
+	// a new run.
+	keptContentFailuresInARow = 5
+	// keptContentRetryLater is when a message that can't be downloaded as it
+	// is, being too big or gone from the server, is tried again.
+	keptContentRetryLater = 7 * 24 * time.Hour
+	// keptContentFirstRetry is the wait after a first temporary failure; it
+	// doubles with each failure, up to keptContentLastRetry.
+	keptContentFirstRetry = 15 * time.Minute
+	keptContentLastRetry  = 24 * time.Hour
+)
+
+// EventKeptContent tells how downloading an account's mail to keep it is
+// going. Current and Total are the messages kept and wanted; the payload has
+// the bytes, the messages too big and failed, whether the run is still going,
+// and whether it stopped early after failures in a row.
+const EventKeptContent EventType = "kept-content"
+
+type keptContentKey struct{ owner, account string }
+
+type keptContentState struct {
+	queued  map[keptContentKey]bool
+	running map[keptContentKey]bool
+	again   map[keptContentKey]bool
+	queue   chan keptContentKey
+}
+
+// KeptContentResult is what one run downloaded.
+type KeptContentResult struct {
+	Downloaded, Failed int
+	// Stopped is set when the run ended early after failures in a row.
+	Stopped  bool
+	Progress storage.KeptContentProgress
+}
+
+// startKeptContentLocked starts the download workers. Caller holds mu.
+func (s *UserIMAP) startKeptContentLocked() {
+	s.kept = &keptContentState{
+		queued:  make(map[keptContentKey]bool),
+		running: make(map[keptContentKey]bool),
+		again:   make(map[keptContentKey]bool),
+		queue:   make(chan keptContentKey, keptContentQueueSize),
+	}
+	for range keptContentWorkers {
+		s.workers.Add(1)
+		go s.keptContentWorker(s.kept)
+	}
+}
+
+// RequestKeptContent asks for an account's mail to be downloaded to keep it,
+// when its level says so. It returns at once; the work happens in the
+// background, after any run already going for the account. Without the
+// background service it does nothing.
+func (s *UserIMAP) RequestKeptContent(owner, accountID string) {
+	key := keptContentKey{owner: owner, account: accountID}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.kept
+	if kept == nil || s.closing || owner == "" || accountID == "" {
+		return
+	}
+	if kept.running[key] {
+		kept.again[key] = true
+		return
+	}
+	if kept.queued[key] {
+		return
+	}
+	select {
+	case kept.queue <- key:
+		kept.queued[key] = true
+	default:
+		// Full: the account's next sync asks again.
+	}
+}
+
+func (s *UserIMAP) keptContentWorker(kept *keptContentState) {
+	defer s.workers.Done()
+	for {
+		var key keptContentKey
+		select {
+		case <-s.ctx.Done():
+			return
+		case key = <-kept.queue:
+		}
+		for {
+			s.mu.Lock()
+			delete(kept.queued, key)
+			kept.running[key] = true
+			s.mu.Unlock()
+			if _, err := s.KeepContent(s.ctx, key.owner, key.account); err != nil && s.ctx.Err() == nil {
+				log.Printf("keep mail %s: %v", key.account, err)
+			}
+			s.mu.Lock()
+			delete(kept.running, key)
+			again := kept.again[key]
+			delete(kept.again, key)
+			s.mu.Unlock()
+			if !again || s.ctx.Err() != nil {
+				break
+			}
+		}
+	}
+}
+
+// KeepContent downloads what an account's level keeps and isn't on disk yet,
+// newest first, and returns when everything up to the size limit is, when
+// failures in a row suggest the server is down, or when ctx ends. An account
+// that keeps mail only when opened downloads nothing. One message failing is
+// remembered and tried again later; it doesn't stop the run.
+func (s *UserIMAP) KeepContent(ctx context.Context, owner, accountID string) (KeptContentResult, error) {
+	var result KeptContentResult
+	var level models.KeepContent
+	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+		var err error
+		level, err = db.AccountKeepContent(ctx, owner, accountID)
+		return err
+	})
+	if err != nil {
+		return result, fmt.Errorf("read how much mail to keep: %w", err)
+	}
+	if !level.KeepsAhead() {
+		return result, nil
+	}
+	maxBytes := s.keptContentMaxBytes()
+	inARow := 0
+	// A message is tried once per run, so one that downloads without
+	// leaving its original on disk can't keep the run going.
+	tried := make(map[int64]bool)
+	started := time.Now()
+	for ctx.Err() == nil && s.ctx.Err() == nil {
+		now := time.Now()
+		var ids []int64
+		err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+			var err error
+			ids, err = db.MessagesToKeep(ctx, accountID, level.Since(now), maxBytes, now, keptContentBatch)
+			return err
+		})
+		if err != nil {
+			return result, err
+		}
+		fresh := ids[:0]
+		for _, id := range ids {
+			if !tried[id] {
+				fresh = append(fresh, id)
+			}
+		}
+		if len(fresh) == 0 {
+			break
+		}
+		for _, id := range fresh {
+			if ctx.Err() != nil || s.ctx.Err() != nil {
+				break
+			}
+			tried[id] = true
+			err := s.keepBody(ctx, owner, id, maxBytes)
+			if err == nil {
+				result.Downloaded++
+				inARow = 0
+				if err := s.forgetKeptContentFailure(ctx, owner, accountID, id); err != nil {
+					return result, err
+				}
+				continue
+			}
+			if ctx.Err() != nil || s.ctx.Err() != nil {
+				break
+			}
+			result.Failed++
+			retry, temporary := keptContentRetry(err)
+			if temporary {
+				inARow++
+			} else {
+				inARow = 0
+			}
+			if err := s.recordKeptContentFailure(ctx, owner, accountID, id, err, retry); err != nil {
+				return result, err
+			}
+			if inARow >= keptContentFailuresInARow {
+				result.Stopped = true
+				break
+			}
+		}
+		if err := s.publishKeptContent(ctx, owner, accountID, level, maxBytes, &result, true); err != nil {
+			return result, err
+		}
+		log.Printf("keep mail %s: %d/%d", accountID, result.Progress.Kept, result.Progress.Wanted)
+		if result.Stopped {
+			break
+		}
+	}
+	if ctx.Err() != nil || s.ctx.Err() != nil {
+		return result, errors.Join(ctx.Err(), s.ctx.Err())
+	}
+	if err := s.publishKeptContent(ctx, owner, accountID, level, maxBytes, &result, false); err != nil {
+		return result, err
+	}
+	if result.Downloaded > 0 || result.Failed > 0 {
+		log.Printf("keep mail %s: %d downloaded, %d failed, done in %s", accountID, result.Downloaded, result.Failed, time.Since(started).Round(time.Second))
+	}
+	return result, nil
+}
+
+// keptContentMaxBytes is the largest message downloaded to keep it.
+func (s *UserIMAP) keptContentMaxBytes() int64 {
+	return message.AutoDownloadMaxBytes
+}
+
+// keepBody downloads one message to keep it, behind the reader.
+func (s *UserIMAP) keepBody(ctx context.Context, owner string, msgID, maxBytes int64) error {
+	ctx = providerquota.Background(ctx)
+	ctx = message.WithDownloadLimit(ctx, maxBytes)
+	_, err := s.ensureBody(ctx, owner, msgID, bodyKeep)
+	return err
+}
+
+// keptContentRetry is when a message that failed is tried again, and whether
+// the failure is likely to pass: a message too big, or one the server no
+// longer has, waits a week; anything else waits longer each time.
+func keptContentRetry(err error) (func(int) time.Time, bool) {
+	now := time.Now()
+	var tooLarge *message.TooLargeError
+	status, api := providerAPIStatus(err)
+	if errors.As(err, &tooLarge) || errors.Is(err, sql.ErrNoRows) || (api && (status == http.StatusNotFound || status == http.StatusGone)) {
+		return func(int) time.Time { return now.Add(keptContentRetryLater) }, false
+	}
+	return func(attempts int) time.Time {
+		wait := keptContentFirstRetry
+		for i := 1; i < attempts && wait < keptContentLastRetry; i++ {
+			wait *= 2
+		}
+		return now.Add(min(wait, keptContentLastRetry))
+	}, true
+}
+
+func (s *UserIMAP) recordKeptContentFailure(ctx context.Context, owner, accountID string, msgID int64, failure error, retry func(int) time.Time) error {
+	return s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+		return db.RecordKeptContentFailure(ctx, accountID, msgID, failure.Error(), retry)
+	})
+}
+
+func (s *UserIMAP) forgetKeptContentFailure(ctx context.Context, owner, accountID string, msgID int64) error {
+	return s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+		return db.ForgetKeptContentFailure(ctx, msgID)
+	})
+}
+
+// publishKeptContent counts how far the account has come into result and
+// tells the owner's pages; running is false once the run has ended.
+func (s *UserIMAP) publishKeptContent(ctx context.Context, owner, accountID string, level models.KeepContent, maxBytes int64, result *KeptContentResult, running bool) error {
+	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+		var err error
+		result.Progress, err = db.KeptContentProgress(ctx, accountID, level.Since(time.Now()), maxBytes)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if s.events == nil {
+		return nil
+	}
+	p := result.Progress
+	s.events.Publish(Event{Type: EventKeptContent, UserID: owner, AccountID: accountID, Current: p.Kept, Total: p.Wanted, Payload: map[string]any{
+		"kept_bytes": p.KeptBytes, "wanted_bytes": p.WantedBytes, "too_big": p.TooBig, "failed": p.Failed,
+		"running": running, "stopped": result.Stopped,
+	}})
+	return nil
+}

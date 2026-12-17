@@ -3,7 +3,9 @@ package storage
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
@@ -138,5 +140,148 @@ func TestKeptContentMigrationWithoutMailTables(t *testing.T) {
 	}
 	if err := raw.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'kept_content_failures'`).Scan(&tables); err != nil || tables != 0 {
 		t.Fatalf("failures table created without accounts: %d (%v)", tables, err)
+	}
+}
+
+// keptContentFixture has, in account acct: new and old mail in the Inbox, new
+// mail in Trash, a big new message, one already on disk, and one deleted. It
+// returns the message ids by name.
+func keptContentFixture(t *testing.T, now time.Time) (*DB, map[string]int64) {
+	t.Helper()
+	db := newFolderThreadTestDB(t)
+	ids := map[string]int64{}
+	add := func(name, folder string, age time.Duration, size int64, raw string, deleted int) {
+		result, err := db.Write().Exec(`INSERT INTO messages(account_id, subject, date_received, size_bytes, raw_path) VALUES ('acct', ?, ?, ?, ?)`,
+			name, keptContentTime(now.Add(-age)), size, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := result.LastInsertId()
+		if _, err := db.Write().Exec(`INSERT INTO message_folder_state(message_id, folder_id, remote_uid, is_deleted) VALUES (?, ?, ?, ?)`, id, folder, id, deleted); err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = id
+	}
+	day := 24 * time.Hour
+	add("recent", "box-inbox", 2*day, 1000, "", 0)
+	add("newest", "box-inbox", day, 2000, "", 0)
+	add("old", "box-inbox", 60*day, 3000, "", 0)
+	add("trash", "box-trash", day, 4000, "", 0)
+	add("big", "box-inbox", day+time.Hour, 50<<20, "", 0)
+	add("stored", "box-archive", 3*day, 5000, "/files/stored.eml", 0)
+	add("deleted", "box-inbox", day, 6000, "", 1)
+	return db, ids
+}
+
+func TestMessagesToKeep(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	db, ids := keptContentFixture(t, now)
+	ctx := t.Context()
+	limit := int64(25 << 20)
+	got, err := db.MessagesToKeep(ctx, "acct", models.KeepContentDays(30).Since(now), limit, now, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int64{ids["newest"], ids["recent"]}; !slices.Equal(got, want) {
+		t.Fatalf("last 30 days: %v, want newest then recent %v", got, want)
+	}
+	got, err = db.MessagesToKeep(ctx, "acct", time.Time{}, limit, now, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int64{ids["newest"], ids["recent"], ids["old"]}; !slices.Equal(got, want) {
+		t.Fatalf("all mail: %v, want %v", got, want)
+	}
+	if got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, 0, now, 1); err != nil || !slices.Equal(got, []int64{ids["newest"]}) {
+		t.Fatalf("no size limit, one at a time: %v (%v)", got, err)
+	}
+	if got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, 0, now, 10); err != nil || !slices.Contains(got, ids["big"]) {
+		t.Fatalf("no size limit leaves out the big message: %v (%v)", got, err)
+	}
+
+	// Trash switched on is kept like the rest; the Inbox switched off isn't.
+	if err := db.SetFolderKeepContent(ctx, "reader", "box-trash", models.FolderKeepContentOn); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetFolderKeepContent(ctx, "reader", "box-inbox", models.FolderKeepContentOff); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, limit, now, 10); err != nil || !slices.Equal(got, []int64{ids["trash"]}) {
+		t.Fatalf("Trash on, Inbox off: %v (%v), want only the Trash message", got, err)
+	}
+}
+
+func TestKeptContentFailuresWaitToBeTriedAgain(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	db, ids := keptContentFixture(t, now)
+	ctx := t.Context()
+	var seen []int
+	retry := func(attempts int) time.Time {
+		seen = append(seen, attempts)
+		return now.Add(time.Duration(attempts) * time.Hour)
+	}
+	for range 2 {
+		if err := db.RecordKeptContentFailure(ctx, "acct", ids["newest"], "server said no", retry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(seen, []int{1, 2}) {
+		t.Fatalf("attempts passed on = %v, want 1 then 2", seen)
+	}
+	pick := func(at time.Time) []int64 {
+		got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, 25<<20, at, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if slices.Contains(pick(now.Add(time.Hour)), ids["newest"]) {
+		t.Fatal("failed message tried again before its time")
+	}
+	if !slices.Contains(pick(now.Add(3*time.Hour)), ids["newest"]) {
+		t.Fatal("failed message not tried again once its time came")
+	}
+	// Another account's message isn't recorded through this one.
+	if err := db.RecordKeptContentFailure(ctx, "other-account", ids["recent"], "no", retry); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM kept_content_failures`).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("failure rows = %d (%v), want only the account's own", rows, err)
+	}
+	if err := db.ForgetKeptContentFailure(ctx, ids["newest"]); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(pick(now), ids["newest"]) {
+		t.Fatal("forgotten failure still waits")
+	}
+}
+
+func TestKeptContentProgress(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	db, ids := keptContentFixture(t, now)
+	ctx := t.Context()
+	if err := db.RecordKeptContentFailure(ctx, "acct", ids["recent"], "no", func(int) time.Time { return now.Add(time.Hour) }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.KeptContentProgress(ctx, "acct", time.Time{}, 25<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Wanted: newest, recent, old and stored; Trash and the deleted message
+	// aren't kept, and the big one is over the limit.
+	want := KeptContentProgress{Kept: 1, Wanted: 4, KeptBytes: 5000, WantedBytes: 11000, TooBig: 1, Failed: 1}
+	if got != want {
+		t.Fatalf("progress %+v, want %+v", got, want)
+	}
+	if got.Done() {
+		t.Fatal("progress with mail missing counted as done")
+	}
+	recent, err := db.KeptContentProgress(ctx, "acct", now.Add(-30*24*time.Hour), 25<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recent.Wanted != 3 || recent.Kept != 1 || recent.TooBig != 1 {
+		t.Fatalf("last 30 days %+v, want 3 wanted with 1 kept and 1 too big", recent)
 	}
 }
