@@ -69,6 +69,8 @@ type mcpMessageSummary struct {
 	HasAttachments bool         `json:"has_attachments,omitempty"`
 	Tags           []string     `json:"tags,omitempty"`
 	ThreadCount    int          `json:"thread_count,omitempty"`
+	ThreadID       string       `json:"thread_id,omitempty" jsonschema:"the conversation's ID, the same for every message of one conversation in an account, Sent included"`
+	ListID         string       `json:"list_id,omitempty" jsonschema:"the List-Id of mail from a mailing list or newsletter; absent on personal mail"`
 	Draft          bool         `json:"draft,omitempty"`
 }
 
@@ -99,7 +101,8 @@ func mcpSummary(e models.Email) mcpMessageSummary {
 		ID: e.ID, AccountID: e.AccountID, FolderID: e.FolderID, Location: e.SearchLocation, Date: date,
 		From: mcpAddress{Name: e.From.Name, Email: e.From.Email}, To: mcpAddresses(e.To),
 		Subject: e.Subject, Preview: e.Preview, Read: e.IsRead, Starred: e.IsStarred,
-		HasAttachments: e.HasAttachment, ThreadCount: e.ThreadCount, Draft: e.IsDraft,
+		HasAttachments: e.HasAttachment, ThreadCount: e.ThreadCount, ThreadID: e.ThreadID, ListID: e.ListID,
+		Draft: e.IsDraft,
 	}
 	if s.ThreadCount <= 1 {
 		s.ThreadCount = 0
