@@ -2301,6 +2301,7 @@ document.addEventListener("DOMContentLoaded", function () {
     window.clearMailSelection = clearMailSelection
     window.applyOptimisticMailRemove = applyOptimisticRemove
     window.beginMailRemovalSelection = beginMailRemovalSelection
+    window.openLabelArchDialog = openLabelArchDialog
 
     var suppressMailRowClickUntil = 0
     var mobileMailList = window.matchMedia("(max-width: 1023.98px)")
@@ -5656,7 +5657,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Capture neighbors before the request. A sync can replace the rows
     // before the response, and the virtual list keeps them in pool order.
-    function beginMailRemovalSelection(emailId, thread, advanceNow) {
+    function beginMailRemovalSelection(emailId, thread, advanceNow, options) {
+      options = options || {}
       var list = currentMailListController()
       if (!list) return
       var rows = sortedRenderedMailRows(true)
@@ -5664,12 +5666,14 @@ document.addEventListener("DOMContentLoaded", function () {
       // The reader can still show B after the user has selected D. Protect
       // B against duplicate requests without taking over D's selection.
       var follow = index >= 0 && selectedMailIds.size === 1 && selectedMailIds.has(emailId) &&
-        (thread || rows[index].dataset.hasThread !== "true")
+        (thread || rows[index].dataset.hasThread !== "true") &&
+        (!options.keepOtherReader || !list.selectedEmailId || list.selectedEmailId === emailId)
       var key = mailSelectAllKey(list)
       var pending = { folderID: list.folderID, optimistic: follow && advanceNow && !list.searchScope }
       if (!list.pendingRemovals) list.pendingRemovals = new Map()
       list.pendingRemovals.set(emailId, pending)
       var reader = list.selectedEmailId
+      var readerFrame = options.keepOtherReader && document.querySelector("[data-mail-view-email]")
       var active = document.activeElement
       var nextId = rows[index + 1] && rows[index + 1].dataset.emailId
       var previousId = rows[index - 1] && rows[index - 1].dataset.emailId
@@ -5728,10 +5732,9 @@ document.addEventListener("DOMContentLoaded", function () {
       // Separate Delete presses can advance immediately. Archive, Move and
       // search results need a fresh list to tell whether the row stayed.
       if (pending.optimistic) advance()
-      // The Move dialog can still be closing. It hands focus back once its
-      // exit animation is over, and says so with dialog-close; a hidden
-      // portal means it has gone already.
-      var dialog = document.getElementById("mail-move-dialog")
+      // The dialog hands focus back once its exit animation is over.
+      // A hidden portal means it has gone already.
+      var dialog = document.getElementById(options.dialogID || "mail-move-dialog")
       if (dialog && dialog.closest("[hidden]")) dialog = null
       if (dialog) dialog.addEventListener("dialog-close", function () {
         dialog = null
@@ -5793,8 +5796,10 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         // Arrow keys may have moved the selection while the old message
         // was still open. Only clear what belonged to the removed row.
-        if (selected) clearMailSelection()
+        if (selected || (options.keepOtherReader && selectedMailIds.size === 1 && selectedMailIds.has(emailId))) clearMailSelection()
         if (reader === emailId && list.selectedEmailId === emailId) clearActiveMailSelection()
+        else if (reader === emailId && !list.selectedEmailId && readerFrame &&
+          readerFrame.dataset.mailViewEmail === emailId && document.querySelector("[data-mail-view-email]") === readerFrame) setMailViewEmpty()
       }
     }
 
@@ -5809,19 +5814,22 @@ document.addEventListener("DOMContentLoaded", function () {
       var actionTargets = function () { return only || selectedMailTargets(ids) }
       var finish = only ? function () {} : clearMailSelection
       if (action === "archive" && !mailFolderIsArchive(currentMailListFolderID()) && archiveSelectionBlocked(ids, anchor, only)) return
-      if (action === "labels" || action === "labelarch") {
+      if (action === "labelarch") {
+        openLabelArchDialog(actionTargets(), !only)
+        return
+      }
+      if (action === "labels") {
         var labelTargets = actionTargets()
-        openLabelsDialog(labelTargets, function (archived) {
+        openLabelsDialog(labelTargets, function () {
           finish()
           if (virtualMailList && typeof virtualMailList.refreshCurrentFolder === "function") {
             virtualMailList.refreshCurrentFolder({ noAnimation: true }).catch(function () {})
           }
           var currentEmail = virtualMailList && virtualMailList.selectedEmailId
-          if (currentEmail && ids.indexOf(currentEmail) !== -1) {
-            if (archived && ids.length === 1) archivedFromReader(currentEmail)
-            else if (!archived && window.htmx) htmx.ajax("GET", mailViewRequestURL(currentEmail), { target: "#mail-view", swap: "innerHTML" })
+          if (currentEmail && ids.indexOf(currentEmail) !== -1 && window.htmx) {
+            htmx.ajax("GET", mailViewRequestURL(currentEmail), { target: "#mail-view", swap: "innerHTML" })
           }
-        }, action === "labelarch")
+        })
         return
       }
       if (action === "read") {
@@ -5896,6 +5904,73 @@ document.addEventListener("DOMContentLoaded", function () {
         mailSelectionBusy = false
         syncMailSelectionControls()
       })
+    }
+
+    // Keep the view that opened LabelArch separate from its captured mail action.
+    function openLabelArchDialog(targets, fromSelection) {
+      if (targets.some(function (target) { return mailRemovalBlocked(target.id) })) return
+
+      var list = currentMailListController()
+      var key = mailSelectAllKey(list)
+      var selected = Array.from(selectedMailIds)
+      var reader = list && list.selectedEmailId
+      var readerFrame = document.querySelector("[data-mail-view-email]")
+      var readerTarget = targets.find(function (target) { return target.id === reader })
+      var single = targets.length === 1 ? targets[0] : null
+
+      function sameList() {
+        return list && currentMailListController() === list && mailSelectAllKey(list) === key
+      }
+
+      function sameReader() {
+        return sameList() && reader && list.selectedEmailId === reader &&
+          document.querySelector("[data-mail-view-email]") === readerFrame
+      }
+
+      openLabelsDialog(targets, null, function (state, canArchive) {
+        if (!canArchive) return refresh({})
+
+        if (targets.some(function (target) { return mailRemovalBlocked(target.id) })) {
+          showGoferToast({ title: goferT("js.mail.archive.failed"), variant: "error", duration: 5000 })
+          return refresh({})
+        }
+        var target = sameList() && ((sameReader() && readerTarget) || single)
+        var completeRemoval = target && beginMailRemovalSelection(target.id, target.thread, false, {
+          dialogID: "mail-labels-dialog", keepOtherReader: true,
+        })
+        return sendBulkMessageAction("/api/messages/archive", state.targets, {
+          folder_id: state.folderID, search_scope: state.searchScope,
+        }, true).then(function (totals) {
+          showMailActionSkippedToast("archive", totals)
+          if (totals.incomplete) {
+            showGoferToast({ title: goferT("js.mail.archive.failed"), variant: "error", duration: 5000 })
+          }
+          return refresh(totals, completeRemoval)
+        })
+      })
+
+      function refresh(totals, completeRemoval) {
+        refreshSidebarUnread()
+        var wasArchived = totals.updated > 0
+        if (!sameList()) {
+          if (completeRemoval) completeRemoval(false)
+          return
+        }
+        if (wasArchived && fromSelection && targets.length > 1 &&
+          selected.length === selectedMailIds.size && selected.every(function (id) { return selectedMailIds.has(id) })) {
+          clearMailSelection()
+        }
+        if (completeRemoval && (wasArchived || totals.incomplete)) return completeRemoval(true, wasArchived)
+        if (completeRemoval) completeRemoval(false)
+        return list.refreshCurrentFolder({ afterRemoval: true, noAnimation: !wasArchived }).catch(function () {
+          showGoferToast({ title: goferT("js.settings.operations.refresh_failed"), variant: "error", duration: 5000 })
+        }).then(function () {
+          // A label may still have saved when Archive made no change.
+          if (!wasArchived && readerTarget && sameReader() && window.htmx) {
+            htmx.ajax("GET", mailViewRequestURL(reader), { target: "#mail-view", swap: "innerHTML" })
+          }
+        })
+      }
     }
 
     // The account a list row belongs to, also for selected rows scrolled out of
@@ -27170,8 +27245,9 @@ var MAIL_BULK_CHUNK_SIZE = 200
 
 // sendBulkMessageAction resolves to the counts the chunks answered with,
 // added up, such as { updated: 3, no_trash: 1 } for a delete. Lists, such
-// as a search delete's kept_trash, are joined.
-function sendBulkMessageAction(path, targets, extra) {
+// as a search delete's kept_trash, are joined. When requested, preserve counts
+// from completed chunks and report that some archive results could not be read.
+function sendBulkMessageAction(path, targets, extra, reportFailures) {
   var captured = mailActionPayload(Object.assign({ targets: targets }, extra || {}))
   targets = captured.targets
   extra = Object.assign({}, captured)
@@ -27181,17 +27257,26 @@ function sendBulkMessageAction(path, targets, extra) {
   var run = Promise.resolve()
   for (var start = 0; start < targets.length; start += MAIL_BULK_CHUNK_SIZE) {
     run = run.then(postBulkMessageChunk.bind(null, path, targets.slice(start, start + MAIL_BULK_CHUNK_SIZE), extra)).then(function (response) {
-      if (!totals.missingFolder) totals.missingFolder = missingFolderFromResponse(response)
-      if (!response.ok) return
+      var missing = missingFolderFromResponse(response)
+      if (!totals.missingFolder) totals.missingFolder = missing
+      if (!response.ok) {
+        if (reportFailures && !missing) totals.incomplete = true
+        return
+      }
       return response.json().then(function (data) {
+        if (reportFailures && (!data || typeof data.updated !== "number") && !missing) totals.incomplete = true
         for (var key in data) {
           if (typeof data[key] === "number") totals[key] = (totals[key] || 0) + data[key]
           else if (Array.isArray(data[key])) totals[key] = (totals[key] || []).concat(data[key])
         }
-      }, function () {})
+      }, function () { if (reportFailures) totals.incomplete = true })
     })
   }
-  return run.then(function () { return totals })
+  return run.then(function () { return totals }, function (err) {
+    if (!reportFailures) throw err
+    totals.incomplete = true
+    return totals
+  })
 }
 
 function postBulkMessageChunk(path, targets, extra) {
@@ -27527,17 +27612,12 @@ function openMessageLabels(emailId, thread, folderID, labelArch) {
     var reader = document.querySelector("[data-mail-view-folder]")
     folderID = reader ? reader.getAttribute("data-mail-view-folder") : ""
   }
-  openLabelsDialog([{ id: String(emailId), thread: !!thread, folder_id: folderID }], function (archived) {
-    if (labelArch) {
-      var reader = document.querySelector("[data-mail-view-email]")
-      if (!reader || reader.dataset.mailViewEmail !== String(emailId)) return
-      if (archived) return archivedFromReader(emailId)
-    }
-    refreshAfterLabelMutation(emailId)
-  }, labelArch)
+  var targets = [{ id: String(emailId), thread: !!thread, folder_id: folderID }]
+  if (labelArch) return window.openLabelArchDialog(targets)
+  openLabelsDialog(targets, function () { refreshAfterLabelMutation(emailId) })
 }
 
-function openLabelsDialog(targets, done, labelArch) {
+function openLabelsDialog(targets, done, afterLabelArch) {
   var search = window.GoferMailSearch
   var selection = mailActionPayload({ targets: targets.map(function (target) {
     if (target.folder_id || !search) return target
@@ -27561,7 +27641,7 @@ function openLabelsDialog(targets, done, labelArch) {
         document.body.appendChild(host)
       }
       host.innerHTML = html
-      _labelsDialog = { targets: selection.targets, folderID: selection.folder_id, searchScope: selection.search_scope || null, done: done, labelArch: labelArch }
+      _labelsDialog = { targets: selection.targets, folderID: selection.folder_id, searchScope: selection.search_scope || null, done: done, afterLabelArch: afterLabelArch }
       host.querySelectorAll('[data-mail-labels-check][data-state="some"]').forEach(function (check) { check.indeterminate = true })
       var search = host.querySelector("[data-mail-labels-search]")
       window.templ.dialog.open("mail-labels-dialog")
@@ -27716,7 +27796,7 @@ function applyLabelsDialog() {
     // copy. Sending the temporary unchecked states is unnecessary.
     if (change.color && selectedColor && change.color !== selectedColor) return
     run = run.then(function () {
-      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.color ? "" : change.name, state.folderID, change.color, state.searchScope, state.labelArch)
+      return postLabelChange(change.add ? "/api/messages/label" : "/api/messages/unlabel", state.targets, change.color ? "" : change.name, state.folderID, change.color, state.searchScope, !!state.afterLabelArch)
         .then(function (saved) {
           complete = complete && saved
           if (saved && change.add && !change.color) added = true
@@ -27728,21 +27808,10 @@ function applyLabelsDialog() {
     if (failures.length) {
       showGoferToast({ title: goferT("js.mail.labels.some_failed"), description: failures.join(" "), variant: "error", icon: "error", duration: 8000 })
     }
-    if (state.labelArch && added && complete && failures.length === 0) {
-      return sendBulkMessageAction("/api/messages/archive", state.targets, {
-        folder_id: state.folderID, search_scope: state.searchScope,
-      }).then(function (totals) {
-        showMailActionSkippedToast("archive", totals)
-        if (!("updated" in totals) && !totals.missingFolder) {
-          showGoferToast({ title: goferT("js.mail.archive.failed"), variant: "error", duration: 5000 })
-        }
-        return totals.updated > 0
-      }, function () {
-        showGoferToast({ title: goferT("js.mail.archive.failed"), variant: "error", duration: 5000 })
-      })
+    if (state.afterLabelArch && changes.length) {
+      return state.afterLabelArch(state, added && complete && failures.length === 0)
     }
-  }).then(function (archived) {
-    if (typeof state.done === "function") state.done(archived)
+    if (typeof state.done === "function") state.done()
   })
 }
 
