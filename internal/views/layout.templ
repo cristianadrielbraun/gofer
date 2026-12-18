@@ -315,9 +315,8 @@ templ ResizeHandle(panel string) {
 	></div>
 }
 
-// ThemeColorsStyle carries each style's changed colors, one block per style
-// so the Settings editor can replace one while previewing. The values come
-// from themecolors.Parse, which only lets known names and hex colors through.
+// ThemeColorsStyle carries each style's changed colors and the installed app's
+// theme-color. The Settings editor can replace the palette blocks in place.
 templ ThemeColorsStyle(uiSettings map[string]string) {
 	// The Custom theme's palette comes first, so its hand edits win.
 	@templ.Raw(`<style data-custom-theme>` + customThemeCSS(uiSettings) + `</style>`)
@@ -328,6 +327,8 @@ templ ThemeColorsStyle(uiSettings map[string]string) {
 	for _, style := range themecolors.Styles {
 		@templ.Raw(`<style data-theme-colors="` + style + `">` + themeColorsCSS(uiSettings, style) + `</style>`)
 	}
+	<meta name="theme-color" content="" media="(display-mode: standalone)"/>
+	<script src={ assetver.URL("/assets/js/app-theme.js") }></script>
 }
 
 templ SavedPanelSizeStyle() {
