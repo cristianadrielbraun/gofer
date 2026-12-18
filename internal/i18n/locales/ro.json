@@ -8815,6 +8815,7 @@
   "mcp.consent.cannot_title": "Acest link nu poate fi folosit",
   "mcp.consent.unknown_client": "Aplicația care cere acces nu este înregistrată la acest Gofer. Adaugă din nou serverul în ea.",
   "mcp.consent.bad_redirect": "Aplicația a cerut să revină la o adresă pe care nu a înregistrat-o, așa că nu a fost lăsată să intre.",
+  "mcp.consent.bad_request": "Aplicația a cerut să se conecteze într-un mod pe care Gofer nu îl acceptă, așa că nu a primit acces. Adaugă din nou serverul în aplicație sau întreabă dezvoltatorul aplicației.",
   "mcp.consent.not_signed_in": "Autentifică-te mai întâi în Gofer.",
   "mcp.consent.not_allowed": "Administratorul tău nu permite accesul AI, așa că nicio aplicație nu poate fi conectată la e-mailul tău.",
   "identities.shared.sender_deferred": "Serverul nu a dat un răspuns definitiv despre această adresă ca expeditor.",

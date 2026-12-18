@@ -8814,6 +8814,7 @@
   "mcp.consent.cannot_title": "This link cannot be used",
   "mcp.consent.unknown_client": "The app asking for access is not registered with this Gofer. Add the server to it again.",
   "mcp.consent.bad_redirect": "The app asked to come back to an address it did not register, so it was not let in.",
+  "mcp.consent.bad_request": "The app asked to connect in a way Gofer doesn't support, so it was not let in. Add the server to the app again, or ask the app's developer.",
   "mcp.consent.not_signed_in": "Sign in to Gofer first.",
   "mcp.consent.not_allowed": "Your administrator doesn't allow AI access, so no app can be connected to your mail.",
   "identities.shared.sender_deferred": "The server gave no final answer on this address as a sender.",

@@ -8814,6 +8814,7 @@
   "mcp.consent.cannot_title": "Este link não pode ser usado",
   "mcp.consent.unknown_client": "O app que pede acesso não está registrado neste Gofer. Adicione o servidor a ele novamente.",
   "mcp.consent.bad_redirect": "O app pediu para voltar a um endereço que não registrou, então não recebeu acesso.",
+  "mcp.consent.bad_request": "O app pediu para se conectar de um jeito que o Gofer não aceita, então não teve acesso. Adicione o servidor ao app de novo ou fale com quem desenvolve o app.",
   "mcp.consent.not_signed_in": "Entre no Gofer primeiro.",
   "mcp.consent.not_allowed": "Seu administrador não permite o acesso de IA, então nenhum app pode ser conectado ao seu e-mail.",
   "identities.shared.sender_deferred": "O servidor não deu uma resposta definitiva sobre este endereço como remetente.",

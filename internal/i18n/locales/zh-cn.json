@@ -8814,6 +8814,7 @@
   "mcp.consent.cannot_title": "此链接无法使用",
   "mcp.consent.unknown_client": "申请访问的应用未在此 Gofer 注册。请在该应用中重新添加服务器。",
   "mcp.consent.bad_redirect": "该应用要求返回一个未注册的地址，因此未授予访问。",
+  "mcp.consent.bad_request": "该应用请求连接的方式 Gofer 不支持，因此未获准接入。请在应用中重新添加服务器，或联系该应用的开发者。",
   "mcp.consent.not_signed_in": "请先登录 Gofer。",
   "mcp.consent.not_allowed": "管理员不允许 AI 访问，因此无法将任何应用连接到你的邮件。",
   "identities.shared.sender_deferred": "服务器尚未明确答复是否允许以此地址发信。",

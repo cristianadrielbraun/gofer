@@ -8813,6 +8813,7 @@
   "mcp.consent.cannot_title": "Questo link non può essere usato",
   "mcp.consent.unknown_client": "L'app che chiede l'accesso non è registrata in questo Gofer. Aggiungi di nuovo il server all'app.",
   "mcp.consent.bad_redirect": "L'app ha chiesto di tornare a un indirizzo che non aveva registrato, quindi non è stata fatta entrare.",
+  "mcp.consent.bad_request": "L'app ha chiesto di collegarsi in un modo che Gofer non supporta, quindi non è stata ammessa. Aggiungi di nuovo il server all'app o rivolgiti a chi sviluppa l'app.",
   "mcp.consent.not_signed_in": "Prima accedi a Gofer.",
   "mcp.consent.not_allowed": "Il tuo amministratore non consente l'accesso IA, quindi nessuna app può essere collegata alla tua posta.",
   "identities.shared.sender_deferred": "Il server non ha dato una risposta definitiva su questo indirizzo come mittente.",
