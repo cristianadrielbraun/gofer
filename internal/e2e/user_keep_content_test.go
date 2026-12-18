@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -209,5 +210,40 @@ func TestUserKeepContentFollowsPolicies(t *testing.T) {
 	response = f.request("bob", http.MethodGet, "/api/accounts/"+bob+"/keep-content/manage", "")
 	if body := response.Body.String(); response.Code != http.StatusOK || strings.Contains(body, "data-keep-content-limit") || strings.Contains(body, "data-keep-content-not-allowed") {
 		t.Fatal("bob's dialog is limited", response.Code, body)
+	}
+}
+
+// Local folders keep all their mail and contacts-and-calendar accounts have
+// none, so neither opens the Keep mail dialog or takes a level.
+func TestUserKeepContentLeavesOutAccountsWithoutAChoice(t *testing.T) {
+	f := newUserStorageFixtureMode(t, true)
+	if err := f.routing.EnsureLocalFolders(t.Context(), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	dav, err := f.accountStore.CreateAccount(t.Context(), "alice", &models.CreateAccountRequest{Provider: providers.ProviderDAV, DisplayName: "Calendars", Username: "alice-dav", Password: "synthetic-only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local string
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		var err error
+		local, err = db.LocalFoldersAccountIDForUser(t.Context(), "alice")
+		return err
+	}); err != nil || local == "" {
+		t.Fatalf("Local folders = %q (%v)", local, err)
+	}
+	for _, account := range []string{local, dav.ID} {
+		if response := f.request("alice", http.MethodGet, "/api/accounts/"+account+"/keep-content/manage", ""); response.Code != http.StatusNotFound {
+			t.Errorf("%s dialog = %d, want not found", account, response.Code)
+		}
+		if response := f.request("alice", http.MethodPost, "/api/accounts/"+account+"/keep-content", url.Values{"level": {"all"}}.Encode()); response.Code != http.StatusNotFound {
+			t.Errorf("%s level = %d, want not found", account, response.Code)
+		}
+		var level string
+		if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+			return db.Read().QueryRow(`SELECT COALESCE(keep_content, '') FROM accounts WHERE id = ?`, account).Scan(&level)
+		}); err != nil || level != "" {
+			t.Errorf("%s stored %q (%v), want nothing", account, level, err)
+		}
 	}
 }

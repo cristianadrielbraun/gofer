@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 )
 
 // An account can have Gofer download its mail ahead of time and keep it on
@@ -195,14 +196,14 @@ func (db *DB) AccountKeepContent(ctx context.Context, userID, accountID string) 
 
 // SetAccountKeepContentGuarded sets how much of one of the owner's accounts is
 // kept on disk. A level Gofer doesn't offer is ErrKeepContentInvalid; an
-// unknown account, or Local folders, whose mail is only on disk, is
-// sql.ErrNoRows.
+// unknown account, Local folders, whose mail is only on disk, or an account
+// with contacts and calendars only, which has no mail, is sql.ErrNoRows.
 func (db *DB) SetAccountKeepContentGuarded(ctx context.Context, userID, accountID string, level models.KeepContent, guard func(*sql.Tx) error) error {
 	if _, ok := models.ParseKeepContent(string(level)); !ok {
 		return ErrKeepContentInvalid
 	}
 	return db.updateAccountGuarded(ctx, guard, `UPDATE accounts SET keep_content = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND user_id = ? AND provider != ? AND COALESCE(is_deleting, 0) = 0`, string(level), accountID, userID, localProvider)
+		WHERE id = ? AND user_id = ? AND provider NOT IN (?, ?) AND COALESCE(is_deleting, 0) = 0`, string(level), accountID, userID, localProvider, providers.ProviderDAV)
 }
 
 // SetFolderKeepContent sets a folder's own choice about keeping its mail.

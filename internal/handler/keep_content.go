@@ -25,6 +25,11 @@ func (h *Handler) keepContentData(w http.ResponseWriter, r *http.Request) (views
 		return data, false
 	}
 	status, err := h.userIMAP.KeptContentStatus(r.Context(), h.userID(r.Context()), accountID)
+	// Local folders keep all their mail, and contacts-and-calendar accounts
+	// have none: neither has a choice to make.
+	if err == nil && (status.Provider == providers.ProviderLocal || status.Provider == providers.ProviderDAV) {
+		err = sql.ErrNoRows
+	}
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			log.Printf("keep mail account=%s: %v", accountID, err)
