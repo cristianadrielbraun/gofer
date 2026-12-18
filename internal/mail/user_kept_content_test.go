@@ -1,11 +1,19 @@
 package mail
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -364,5 +372,56 @@ func TestKeepContentRemovesOnlyWhatItDownloadedItself(t *testing.T) {
 	}
 	if result, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || result.Removed != 0 || !f.kept(t, ids["k-old"]) {
 		t.Fatalf("after opening: %+v (%v), want it kept", result, err)
+	}
+}
+
+func TestMailServerUnreachable(t *testing.T) {
+	refused := fmt.Errorf("fetch body: %w", &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)})
+	for _, test := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"connection refused", refused, true},
+		{"no such host", fmt.Errorf("dial: %w", &net.DNSError{Err: "no such host", Name: "imap.example.test"}), true},
+		{"timeout", fmt.Errorf("read: %w", context.DeadlineExceeded), true},
+		{"connection dropped", fmt.Errorf("read: %w", io.ErrUnexpectedEOF), true},
+		{"Gmail down", &providerAPIError{StatusCode: http.StatusServiceUnavailable}, true},
+		{"Gmail refused", &providerAPIError{StatusCode: http.StatusNotFound}, false},
+		{"JMAP gateway", fmt.Errorf("download: %w", &jmap.HTTPError{StatusCode: http.StatusBadGateway}), true},
+		{"JMAP refused", &jmap.HTTPError{StatusCode: http.StatusForbidden}, false},
+		{"message gone", sql.ErrNoRows, false},
+		{"server said no", errors.New("NO [NONEXISTENT] no such message"), false},
+		{"none", nil, false},
+	} {
+		if got := MailServerUnreachable(test.err); got != test.want {
+			t.Errorf("%s: %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
+// Whether the level keeps a message ahead decides if a failed download
+// suggests keeping mail on the server.
+func TestKeepsMessageAhead(t *testing.T) {
+	f := newUserGmailFixture(t)
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-new": time.Hour, "k-old": 60 * 24 * time.Hour, "trash-new": time.Hour})
+	account := f.ids["alice"]
+	keeps := func(name string) bool {
+		t.Helper()
+		got, err := f.worker.KeepsMessageAhead(t.Context(), "alice", account, ids[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if keeps("k-new") {
+		t.Fatal("kept ahead while keeping only opened mail")
+	}
+	f.setKeepContent(t, models.KeepContent("days:30"))
+	if !keeps("k-new") || keeps("k-old") || keeps("trash-new") {
+		t.Fatalf("last 30 days: new %v, old %v, trash %v; want only the new one", keeps("k-new"), keeps("k-old"), keeps("trash-new"))
+	}
+	if _, err := f.worker.KeepsMessageAhead(t.Context(), "bob", account, ids["k-new"]); err == nil {
+		t.Fatal("another person's account answered")
 	}
 }

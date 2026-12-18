@@ -8873,5 +8873,7 @@
   "js.kept_content.stopped_detail": "Der Server von {account} antwortet nicht mehr. Das Herunterladen geht nach der nächsten Synchronisierung weiter.",
   "js.kept_content.failed": "Mails konnten nicht lokal behalten werden",
   "js.kept_content.failed_detail": "Bei {account} ist etwas schiefgelaufen. Nach der nächsten Synchronisierung wird es erneut versucht.",
-  "settings.keep_content.download_anyway": "Trotzdem herunterladen"
+  "settings.keep_content.download_anyway": "Trotzdem herunterladen",
+  "js.mail.body.keep_hint": "Mails, die auf diesem Server behalten werden, öffnen sich auch, wenn der Mailserver nicht erreichbar ist.",
+  "js.mail.body.keep_mail": "Mails auf diesem Server behalten…"
 }

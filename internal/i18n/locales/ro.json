@@ -8873,5 +8873,7 @@
   "js.kept_content.stopped_detail": "Serverul {account} nu mai răspunde. Descărcarea continuă după următoarea sincronizare.",
   "js.kept_content.failed": "E-mailurile nu au putut fi păstrate local",
   "js.kept_content.failed_detail": "Ceva nu a mers cu {account}. Se încearcă din nou după următoarea sincronizare.",
-  "settings.keep_content.download_anyway": "Descarcă oricum"
+  "settings.keep_content.download_anyway": "Descarcă oricum",
+  "js.mail.body.keep_hint": "E-mailurile păstrate pe acest server se deschid chiar și când serverul de e-mail nu poate fi accesat.",
+  "js.mail.body.keep_mail": "Păstrează e-mailurile pe acest server…"
 }

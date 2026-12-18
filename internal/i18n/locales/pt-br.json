@@ -8874,5 +8874,7 @@
   "js.kept_content.stopped_detail": "O servidor de {account} parou de responder. O download continua depois da próxima sincronização.",
   "js.kept_content.failed": "Não foi possível guardar os e-mails localmente",
   "js.kept_content.failed_detail": "Algo deu errado com {account}. Será tentado de novo depois da próxima sincronização.",
-  "settings.keep_content.download_anyway": "Baixar mesmo assim"
+  "settings.keep_content.download_anyway": "Baixar mesmo assim",
+  "js.mail.body.keep_hint": "Os e-mails guardados neste servidor abrem mesmo quando o servidor de e-mail não pode ser alcançado.",
+  "js.mail.body.keep_mail": "Guardar e-mails neste servidor…"
 }

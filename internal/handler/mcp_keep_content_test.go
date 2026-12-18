@@ -1,8 +1,15 @@
 package handler
 
 import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -101,4 +108,48 @@ func TestManagedMCPKeepsMailLocally(t *testing.T) {
 		}
 		return err
 	})
+}
+
+// A failed download suggests keeping mail on the server only when the mail
+// server couldn't be reached and the account's level doesn't keep the
+// message.
+func TestFailedDownloadSuggestsKeepingMail(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	ctx := t.Context()
+	account, err := f.accounts.CreateAccount(ctx, managedMCPAlex, &models.CreateAccountRequest{Provider: "imap", EmailAddress: "alex@example.com", DisplayName: "Work",
+		IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", Username: "alex", Password: "synthetic"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
+		if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: account.ID + "-inbox", AccountID: account.ID, RemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true}}); err != nil {
+			return err
+		}
+		result, err := db.Write().Exec(`INSERT INTO messages(account_id, subject, date_received, size_bytes) VALUES (?, 'Lunch on Friday?', ?, 2000)`, account.ID, time.Now().UTC().Format("2006-01-02 15:04:05"))
+		if err != nil {
+			return err
+		}
+		id, _ = result.LastInsertId()
+		_, err = db.Write().Exec(`INSERT INTO message_folder_state(message_id, folder_id, remote_uid) VALUES (?, ?, 1)`, id, account.ID+"-inbox")
+		return err
+	})
+	unreachable := fmt.Errorf("fetch body: %w", &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)})
+	email := strconv.FormatInt(id, 10)
+	routed := &Handler{userIMAP: f.imap}
+	if !routed.keepWouldHaveHelped(ctx, managedMCPAlex, email, account.ID, unreachable) {
+		t.Fatal("no suggestion for an unreachable server while keeping only opened mail")
+	}
+	if routed.keepWouldHaveHelped(ctx, managedMCPAlex, email, account.ID, errors.New("NO [NONEXISTENT] no such message")) {
+		t.Fatal("suggested keeping mail for a server that answered")
+	}
+	if routed.keepWouldHaveHelped(ctx, managedMCPSam, email, account.ID, unreachable) {
+		t.Fatal("suggested another person's account")
+	}
+	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
+		return db.SetAccountKeepContentGuarded(ctx, managedMCPAlex, account.ID, models.KeepContentAll, nil)
+	})
+	if routed.keepWouldHaveHelped(ctx, managedMCPAlex, email, account.ID, unreachable) {
+		t.Fatal("suggested keeping mail the level already keeps")
+	}
 }

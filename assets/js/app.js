@@ -28907,6 +28907,23 @@ function showEmailBodyError(failure) {
     })
     actions.appendChild(retry)
   }
+  // The mail server couldn't be reached, and keeping the account's mail on
+  // this server would have shown the message.
+  if (failure.keepAccountId) {
+    var keepNote = document.createElement("p")
+    keepNote.className = "mt-2 text-xs leading-relaxed text-muted-foreground"
+    keepNote.setAttribute("data-email-body-keep-hint", "")
+    keepNote.textContent = goferT("js.mail.body.keep_hint")
+    card.appendChild(keepNote)
+    var keep = document.createElement("button")
+    keep.type = "button"
+    keep.className = buttonClass
+    keep.textContent = goferT("js.mail.body.keep_mail")
+    keep.addEventListener("click", function () {
+      if (window.htmx) htmx.ajax("GET", "/api/accounts/" + encodeURIComponent(failure.keepAccountId) + "/keep-content/manage", { target: "#edit-account-container", swap: "innerHTML" })
+    })
+    actions.appendChild(keep)
+  }
   if (actions.childNodes.length) card.appendChild(actions)
   iframe.parentNode.insertBefore(card, iframe)
 }

@@ -8873,5 +8873,7 @@
   "js.kept_content.stopped_detail": "Il server di {account} ha smesso di rispondere. Il download riprende dopo la prossima sincronizzazione.",
   "js.kept_content.failed": "Impossibile conservare la posta localmente",
   "js.kept_content.failed_detail": "Qualcosa è andato storto con {account}. Si riprova dopo la prossima sincronizzazione.",
-  "settings.keep_content.download_anyway": "Scarica comunque"
+  "settings.keep_content.download_anyway": "Scarica comunque",
+  "js.mail.body.keep_hint": "La posta conservata su questo server si apre anche quando il server di posta non è raggiungibile.",
+  "js.mail.body.keep_mail": "Conserva la posta su questo server…"
 }

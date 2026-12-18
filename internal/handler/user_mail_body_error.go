@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -28,6 +29,10 @@ type emailBodyFailure struct {
 	Provider  string `json:"provider,omitempty"`
 	Email     string `json:"email,omitempty"`
 	Name      string `json:"name,omitempty"`
+	// KeepAccountID names the account whose Keep mail dialog would have
+	// kept this message, when the mail server couldn't be reached and the
+	// account's level doesn't keep it.
+	KeepAccountID string `json:"keepAccountId,omitempty"`
 }
 
 // writeEmailBodyError answers a body iframe with a page that posts the failure
@@ -58,6 +63,9 @@ func (h *Handler) writeEmailBodyError(w http.ResponseWriter, ctx context.Context
 	default:
 		log.Printf("message %s body unavailable: %v", emailID, err)
 		failure.Detail = err.Error()
+		if h.keepWouldHaveHelped(ctx, owner, emailID, accountID, err) {
+			failure.KeepAccountID = accountID
+		}
 	}
 	failure.Message, failure.Detail = serverText(ctx, failure.Message), serverText(ctx, failure.Detail)
 	payload, _ := json.Marshal(failure) // HTML-escaped, safe inside <script>.
@@ -67,6 +75,21 @@ func (h *Handler) writeEmailBodyError(w http.ResponseWriter, ctx context.Context
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script nonce="` + nonce + `">parent.postMessage(` + string(payload) + `,'*')</script></body></html>`))
+}
+
+// keepWouldHaveHelped reports whether keeping the account's mail on this
+// server would have shown the message: the mail server couldn't be reached,
+// and the account's level doesn't keep the message ahead.
+func (h *Handler) keepWouldHaveHelped(ctx context.Context, owner, emailID, accountID string, err error) bool {
+	if h.userIMAP == nil || accountID == "" || !mail.MailServerUnreachable(err) {
+		return false
+	}
+	id, parseErr := strconv.ParseInt(emailID, 10, 64)
+	if parseErr != nil {
+		return false
+	}
+	keeps, keepErr := h.userIMAP.KeepsMessageAhead(ctx, owner, accountID, id)
+	return keepErr == nil && !keeps
 }
 
 // messageTooLargeFailure explains a message that wasn't downloaded because of

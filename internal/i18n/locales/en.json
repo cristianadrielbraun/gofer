@@ -8874,5 +8874,7 @@
   "js.kept_content.stopped_detail": "The server of {account} stopped answering. Downloading goes on after its next sync.",
   "js.kept_content.failed": "Couldn't keep mail locally",
   "js.kept_content.failed_detail": "Something went wrong with {account}. It's tried again after its next sync.",
-  "settings.keep_content.download_anyway": "Download anyway"
+  "settings.keep_content.download_anyway": "Download anyway",
+  "js.mail.body.keep_hint": "Mail kept on this server opens even when the mail server can't be reached.",
+  "js.mail.body.keep_mail": "Keep mail on this server…"
 }

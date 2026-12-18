@@ -5,10 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
+	"syscall"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providerquota"
@@ -360,6 +364,48 @@ func keptContentRetry(err error) (func(int) time.Time, bool) {
 		}
 		return now.Add(min(wait, keptContentLastRetry))
 	}, true
+}
+
+// MailServerUnreachable reports whether err means the mail server couldn't
+// be reached, or answered that it can't serve now: a failed or broken
+// connection, a timeout, or a 5xx answer from Gmail, Outlook or a JMAP
+// server. A refusal, such as a message the server no longer has, is not.
+func MailServerUnreachable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var netErr net.Error
+	var jmapErr *jmap.HTTPError
+	if status, api := providerAPIStatus(err); api {
+		return status >= 500
+	}
+	switch {
+	case errors.As(err, &jmapErr):
+		return jmapErr.StatusCode >= 500
+	case errors.As(err, &netErr), errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF),
+		errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET),
+		errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		return true
+	}
+	return false
+}
+
+// KeepsMessageAhead reports whether an account's level keeps a message on
+// disk before it is opened: in its period, in a folder that keeps mail, and
+// within the size limit. It is false for an account that keeps only what is
+// opened. An unknown account is sql.ErrNoRows.
+func (s *UserIMAP) KeepsMessageAhead(ctx context.Context, owner, accountID string, msgID int64) (bool, error) {
+	keeps := false
+	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+		level, err := db.AccountKeepContent(ctx, owner, accountID)
+		if err != nil || !level.KeepsAhead() {
+			return err
+		}
+		keeps, err = db.KeepContentWantsMessage(ctx, accountID, msgID, level.Since(time.Now()), s.KeptContentMaxBytes())
+		return err
+	})
+	return keeps, err
 }
 
 func (s *UserIMAP) recordKeptContentFailure(ctx context.Context, owner, accountID string, msgID int64, failure error, retry func(int) time.Time) error {

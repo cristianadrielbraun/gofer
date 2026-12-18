@@ -8874,5 +8874,7 @@
   "js.kept_content.stopped_detail": "{account} 的服务器没有响应。下载将在下次同步后继续。",
   "js.kept_content.failed": "无法在本地保留邮件",
   "js.kept_content.failed_detail": "{account} 出了问题。将在下次同步后重试。",
-  "settings.keep_content.download_anyway": "仍然下载"
+  "settings.keep_content.download_anyway": "仍然下载",
+  "js.mail.body.keep_hint": "保留在此服务器上的邮件，即使无法连接邮件服务器也能打开。",
+  "js.mail.body.keep_mail": "在此服务器上保留邮件…"
 }

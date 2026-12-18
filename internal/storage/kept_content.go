@@ -674,3 +674,17 @@ func applyFolderKeepPresetsTx(ctx context.Context, tx *sql.Tx, accountID string)
 		WHERE account_id = ? AND folder IN (SELECT `+folderKeepNameSQL+` FROM folders f WHERE f.account_id = ?)`, accountID, accountID)
 	return err
 }
+
+// KeepContentWantsMessage reports whether an account's level, whose period
+// starts at since (all mail when zero), keeps a message: it is in a folder
+// that keeps mail and at most maxBytes big (any size when 0).
+func (db *DB) KeepContentWantsMessage(ctx context.Context, accountID string, msgID int64, since time.Time, maxBytes int64) (bool, error) {
+	from := ""
+	if !since.IsZero() {
+		from = keptContentTime(since)
+	}
+	var wanted bool
+	err := db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m WHERE m.id = ? AND `+keptContentWantedSQL+`
+		AND (? = 0 OR m.size_bytes <= ?))`, msgID, accountID, from, from, maxBytes, maxBytes).Scan(&wanted)
+	return wanted, err
+}
