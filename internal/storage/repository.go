@@ -7778,6 +7778,28 @@ func (db *DB) GetAttachmentFetchInfoForUser(ctx context.Context, attachmentID in
 	return scanAttachmentFetchInfo(row)
 }
 
+// GetComposeAttachmentForUser returns one of the user's stored attachments
+// that a message being written may send again: one of the message it answers
+// or forwards (sourceMessageID, its local id), or one of the draft it was
+// saved as (draftMessageID, the draft's Message-ID). Any other attachment is
+// nil, as one the HTML of a quoted message named could be anybody's choice.
+func (db *DB) GetComposeAttachmentForUser(ctx context.Context, attachmentID int64, userID string, sourceMessageID int64, draftMessageID string) (*AttachmentFetchInfo, error) {
+	draft := mailmessage.NormalizeMessageID(draftMessageID)
+	if sourceMessageID <= 0 && draft == "" {
+		return nil, nil
+	}
+	row := db.Read().QueryRowContext(ctx, `
+		SELECT att.id, att.message_id, m.account_id, a.provider, `+anyProviderCopyIDSQL("m")+`,
+		       att.provider_remote_id, att.filename, att.content_type, COALESCE(att.content_id, ''), att.size_bytes, att.storage_path
+		FROM attachments att
+		JOIN messages m ON att.message_id = m.id
+		JOIN accounts a ON m.account_id = a.id
+		WHERE att.id = ? AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0
+		  AND (m.id = ? OR (? != '' AND m.message_id_normalized = ?))`, attachmentID, userID, sourceMessageID, draft, draft,
+	)
+	return scanAttachmentFetchInfo(row)
+}
+
 func (db *DB) GetAttachmentFetchInfoByContentID(ctx context.Context, messageID int64, contentID string) (*AttachmentFetchInfo, error) {
 	contentID = strings.Trim(strings.TrimSpace(contentID), "<>")
 	if messageID == 0 || contentID == "" {

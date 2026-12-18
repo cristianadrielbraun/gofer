@@ -20032,7 +20032,7 @@ function resetComposeForm(fromPane, skipCleanup) {
   if (!form) return
   cancelComposeAutosave(form)
   if (!skipCleanup) cleanupComposeStagedUploads(form)
-  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
+  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
   for (var i = 0; i < fields.length; i++) fields[i].value = ""
   var modeField = form.querySelector('input[name="compose_mode"]')
   if (modeField) modeField.value = "new"
@@ -25282,6 +25282,7 @@ function _composeValsFromDraft(draft) {
     from_email: oneTime ? oneTime.email || "" : "",
     send_via: oneTime ? oneTime.send_via || "" : "",
     draft_id: draft.draft_id || "",
+    source_email_id: "",
     to: draft.to || "",
     cc: draft.cc || "",
     bcc: draft.bcc || "",
@@ -26088,8 +26089,24 @@ function _composeQuotedInlineImages(html) {
   return template.innerHTML
 }
 
+// _composeDropImageRefs takes Gofer's compose attributes off the images of a
+// message's own HTML. Compose sets them only for the message's own inline
+// parts, from the list the server sends; ones the sender wrote could name
+// another stored attachment for the reply to send.
+function _composeDropImageRefs(html) {
+  var template = document.createElement("template")
+  template.innerHTML = html || ""
+  var names = ["data-compose-inline-image", "data-attachment-id", "data-existing-attachment-id", "data-content-id", "data-filename", "data-content-type", "data-size", "data-preview-url", "data-compose-inline-quoted", "data-compose-remote-src"]
+  var imgs = template.content.querySelectorAll("img")
+  for (var i = 0; i < imgs.length; i++) {
+    for (var n = 0; n < names.length; n++) imgs[i].removeAttribute(names[n])
+  }
+  return template.innerHTML
+}
+
 function composeSourceBodyHTML(source) {
   var raw = source.html_body || ""
+  if (raw) raw = _composeDropImageRefs(raw)
   if (raw && !composeSourceRemoteAllowed(source)) raw = _composeHoldRemoteImages(raw)
   var html = raw ? _composeQuotedInlineImages(_composeHTMLForEditor(_sanitizeComposeHTML(raw), source.inline_images || [])) : ""
   if (html && html.trim()) return html
@@ -26184,6 +26201,8 @@ function composeValuesFromSource(source, mode) {
     from_email: "",
     send_via: "",
     draft_id: "",
+    // The server sends the source's attachments again only for it.
+    source_email_id: String(source.email_id || ""),
     to: "",
     cc: "",
     bcc: "",
@@ -26352,6 +26371,7 @@ function parseMailtoIntent(raw) {
   var bcc = joinedHeader("bcc")
   return {
     draft_id: "",
+    source_email_id: "",
     to: to,
     cc: cc,
     bcc: bcc,

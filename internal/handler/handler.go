@@ -6412,12 +6412,17 @@ func (h *Handler) collectComposeAttachments(r *http.Request) ([]message.Outgoing
 		rows = append(rows, storage.AttachmentRow{Filename: filename, ContentType: contentType, SizeBytes: size, ContentID: contentID, Inline: true, StoragePath: path})
 	}
 
+	// A stored attachment is sent again only from the message this one
+	// answers or forwards, or from its own draft: a quoted message's HTML
+	// can name any attachment id, and would get it sent back to its sender.
+	sourceID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("source_email_id")), 10, 64)
+	draftID := strings.TrimSpace(r.FormValue("draft_id"))
 	for _, existingID := range r.Form["existing_attachment_id"] {
 		attID, err := strconv.ParseInt(existingID, 10, 64)
 		if err != nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}
-		info, err := h.db.GetAttachmentFetchInfoForUser(ctx, attID, userID)
+		info, err := h.db.GetComposeAttachmentForUser(ctx, attID, userID, sourceID, draftID)
 		if err != nil || info == nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}
@@ -6435,7 +6440,7 @@ func (h *Handler) collectComposeAttachments(r *http.Request) ([]message.Outgoing
 		if err != nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}
-		info, err := h.db.GetAttachmentFetchInfoForUser(ctx, attID, userID)
+		info, err := h.db.GetComposeAttachmentForUser(ctx, attID, userID, sourceID, draftID)
 		if err != nil || info == nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}

@@ -427,3 +427,61 @@ func TestHandlerUsesOnlyExplicitUserIdentity(t *testing.T) {
 		}
 	}
 }
+
+// Compose sends a stored attachment again only from the message it answers
+// or forwards, or from its own draft. A quoted message's HTML can name any of
+// the user's attachments, and the reply would send it to whoever wrote it.
+func TestComposeSendsStoredAttachmentsOnlyFromItsSourceOrDraft(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	secret := insertVictimAttachment(t, db)
+	attach := func(id int64, messageID string) string {
+		t.Helper()
+		if _, err := db.Write().Exec(`INSERT INTO messages (id, account_id, internet_message_id, message_id_normalized, subject, from_email) VALUES (?, 'victim-account', ?, ?, 'Lunch on Friday?', 'sam@example.org')`,
+			id, "<"+messageID+">", messageID); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "menu.txt")
+		if err := os.WriteFile(path, []byte("menu"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		result, err := db.Write().Exec(`INSERT INTO attachments (message_id, filename, content_type, size_bytes, storage_path, content_id) VALUES (?, 'menu.txt', 'text/plain', 4, ?, 'menu@example.org')`, id, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		attID, _ := result.LastInsertId()
+		return strconv.FormatInt(attID, 10)
+	}
+	received := attach(2, "lunch@example.org")
+	draft := attach(3, "draft@example.com")
+	collect := func(form url.Values) error {
+		req := httptest.NewRequest(http.MethodPost, "/compose", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req = ownerRequest(req)
+		if err := req.ParseForm(); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := h.collectComposeAttachments(req)
+		return err
+	}
+	secretID := strconv.FormatInt(secret, 10)
+	for name, form := range map[string]url.Values{
+		"inline image named in a reply":  {"source_email_id": {"2"}, "existing_inline_attachment_id": {secretID}},
+		"attachment named in a forward":  {"source_email_id": {"2"}, "existing_attachment_id": {secretID}},
+		"attachment named in a draft":    {"draft_id": {"<draft@example.com>"}, "existing_attachment_id": {secretID}},
+		"attachment with nothing quoted": {"existing_attachment_id": {received}},
+	} {
+		if err := collect(form); err == nil {
+			t.Errorf("%s: sent another message's attachment", name)
+		}
+	}
+	for name, form := range map[string]url.Values{
+		"the source's inline image": {"source_email_id": {"2"}, "existing_inline_attachment_id": {received}},
+		"the source's attachment":   {"source_email_id": {"2"}, "existing_attachment_id": {received}},
+		"the draft's attachment":    {"draft_id": {"<draft@example.com>"}, "existing_attachment_id": {draft}},
+		"a forward saved as draft":  {"source_email_id": {"2"}, "draft_id": {"draft@example.com"}, "existing_attachment_id": {received, draft}},
+	} {
+		if err := collect(form); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
