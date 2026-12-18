@@ -3,8 +3,6 @@
   if (!themeColor) return
   var root = document.documentElement
 
-  // The head loads this after the palette and saved overrides, before the app
-  // renders. Use the same background as the page for the browser's tint.
   function syncThemeColor() {
     var color = getComputedStyle(root).getPropertyValue("--background").trim()
     if (themeColor.content !== color) themeColor.content = color

@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./shadcn-templ.css";
+@import "./themes/backgrounds.css";
 @import "./themes/classic.css";
 @import "./themes/minimal.css";
 @import "./themes/express.css";
@@ -5464,21 +5465,6 @@ html:has(> body > #app-shell),
 body:has(> #app-shell) {
   height: 100%;
   overflow: hidden;
-}
-
-@media (display-mode: standalone) {
-  html[data-theme] {
-    background-color: var(--background);
-    color-scheme: light;
-  }
-
-  html[data-theme].dark {
-    color-scheme: dark;
-  }
-
-  body.surface-desk {
-    background-color: var(--background);
-  }
 }
 
 .mobile-topbar,
