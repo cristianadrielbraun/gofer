@@ -654,11 +654,11 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, view, err
 		})
 
-	// It can make Gofer sign in with the stored mailbox password to a URL the
-	// call names, and turning the calendar off unselects every calendar, so
-	// which ones were chosen does not come back.
+	// Turning the calendar off unselects every calendar, so which ones were
+	// chosen does not come back. The stored mailbox password only goes to
+	// the servers the account already uses, whatever URL the call names.
 	mcp.AddTool(server, &mcp.Tool{Name: "set_account_services", Title: "Turn mail, contacts or calendar on or off", Annotations: reconfigures,
-		Description: "Turn an account's mail, contacts or calendar sync on or off. Turning contacts or calendars on for the first time finds them on the account's server (CardDAV, CalDAV), signing in as the account."},
+		Description: "Turn an account's mail, contacts or calendar sync on or off. Turning contacts or calendars on for the first time finds them on the account's server (CardDAV, CalDAV), signing in as the account. The account's saved password only goes to servers it already uses, so a carddav_url or caldav_url on another server is refused: set those up in Gofer's settings with their own password."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpServicesIn) (*mcp.CallToolResult, mcpAccount, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
 			if err != nil {

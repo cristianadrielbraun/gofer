@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -233,6 +234,10 @@ func (h *Handler) handleSaveAccountContactSync(w http.ResponseWriter, r *http.Re
 				htmlStatus(w, r, http.StatusBadRequest, i18n.T(r.Context(), "server.msg.carddav_password_is_required"))
 				return
 			}
+			if ctx, err = h.savedPasswordContext(ctx, userID, accountID); err != nil {
+				htmlStatus(w, r, http.StatusInternalServerError, "Could not save contact sync settings.")
+				return
+			}
 		}
 		if err := h.accountStore.BindDAVLogin(ctx, accountID, password, cfg.Username); err != nil {
 			htmlStatus(w, r, http.StatusBadGateway, err.Error())
@@ -379,6 +384,10 @@ func (h *Handler) handleTestAccountContactSync(w http.ResponseWriter, r *http.Re
 			htmlStatus(w, r, http.StatusBadRequest, "Enter the CardDAV password before testing.")
 			return
 		}
+		if ctx, err = h.savedPasswordContext(ctx, userID, accountID); err != nil {
+			htmlStatus(w, r, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	if err := h.accountStore.BindDAVLogin(ctx, accountID, password, cfg.Username); err != nil {
 		htmlStatus(w, r, http.StatusBadGateway, err.Error())
@@ -496,6 +505,10 @@ func (h *Handler) handleDiscoverAccountContactSync(w http.ResponseWriter, r *htt
 		password, err = h.contactSyncPasswordOrAccount(ctx, userID, accountID, "")
 		if err != nil || password == "" {
 			writeJSONError(w, r, http.StatusBadRequest, "enter the CardDAV password before discovery")
+			return
+		}
+		if ctx, err = h.savedPasswordContext(ctx, userID, accountID); err != nil {
+			writeJSONError(w, r, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
@@ -1395,6 +1408,7 @@ func discoverCardDAVAddressBooksCandidates(ctx context.Context, candidates []str
 	}
 	tracker.addTotal(len(attempts))
 	var lastErr error
+	refused := false
 	for _, candidate := range attemptCandidates {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("CardDAV discovery timed out. Tried %s. Enter the provider's exact CardDAV base URL and try again", strings.Join(attempts, ", "))
@@ -1413,9 +1427,15 @@ func discoverCardDAVAddressBooksCandidates(ctx context.Context, candidates []str
 		}
 		log.Printf("contacts carddav discover: %s failed: %v", candidate.baseURL, err)
 		lastErr = err
+		refused = refused || errors.Is(err, config.ErrPasswordForNewServer)
 	}
 	if len(attempts) == 0 && lastErr != nil {
 		return nil, lastErr
+	}
+	// A server a saved password wasn't sent to may be the right one: typing
+	// the password lets discovery try it.
+	if refused {
+		return nil, config.ErrPasswordForNewServer
 	}
 	return nil, fmt.Errorf("Could not auto-discover CardDAV for this account. Tried %s, but none returned CardDAV account details. Enter the provider's CardDAV base URL, such as https://dav.example.com/ or https://mail.example.com/SOGo/dav/, then try again", strings.Join(attempts, ", "))
 }
