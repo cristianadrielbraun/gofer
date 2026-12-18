@@ -1727,6 +1727,27 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 				return fmt.Errorf("query saved message identity: %w", err)
 			}
 		}
+		// A server copy whose Message-ID a different message already has is
+		// kept as a message of its own, like mail without a Message-ID.
+		// Drafts are left out, and so is the copy Gofer saves of mail it
+		// sends, which has no UID and a Message-ID Gofer made.
+		if !m.IsDraft && m.RemoteUID != 0 {
+			stored, err := imapCopyStoredTx(ctx, tx, m.AccountID, m.MessageID, m.FolderID, m.RemoteUID)
+			if err != nil {
+				return err
+			}
+			if !stored {
+				taken, err := messageIDTakenTx(ctx, tx, messageCopy{accountID: m.AccountID, messageID: m.MessageID,
+					fromEmail: m.FromEmail, subject: m.Subject, date: m.DateSent, hasDate: !m.DateSentFallback})
+				if err != nil {
+					return err
+				}
+				if taken {
+					messageIDNorm = mailmessage.NormalizeMessageID(fmt.Sprintf("<%s-%d@sync.gofer>", m.FolderID, m.RemoteUID))
+					m.MessageID = "<" + messageIDNorm + ">"
+				}
+			}
+		}
 		inReplyTo := ""
 		if ids := mailmessage.ParseMessageIDs(m.InReplyTo); len(ids) > 0 {
 			inReplyTo = ids[0]
@@ -2087,6 +2108,29 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 		msgID, err := db.findProviderSyncMessageTx(ctx, tx, m.AccountID, m.ProviderMessageID, m.InternetMessageID, m.OriginalInternetMessageID)
 		if err != nil {
 			return nil, err
+		}
+		// A provider message not stored before, whose Message-ID a different
+		// message already has, is kept as a message of its own: see
+		// messageIDTakenTx.
+		if msgID != 0 && !m.IsDraft && m.ProviderMessageID != "" {
+			known, err := findProviderCopyMessage(ctx, tx, m.AccountID, m.ProviderMessageID)
+			if err != nil {
+				return nil, err
+			}
+			if known == 0 {
+				taken, err := messageIDTakenTx(ctx, tx, messageCopy{accountID: m.AccountID, messageID: m.InternetMessageID,
+					fromEmail: m.FromEmail, subject: m.Subject, date: dateSent, hasDate: hasDateSent})
+				if err != nil {
+					return nil, err
+				}
+				if taken {
+					m.InternetMessageID = syntheticProviderMessageID(m.ProviderMessageID)
+					messageIDNorm = mailmessage.NormalizeMessageID(m.InternetMessageID)
+					if msgID, err = db.findProviderSyncMessageTx(ctx, tx, m.AccountID, "", m.InternetMessageID, ""); err != nil {
+						return nil, err
+					}
+				}
+			}
 		}
 		wasNew := msgID == 0
 		if wasNew {
