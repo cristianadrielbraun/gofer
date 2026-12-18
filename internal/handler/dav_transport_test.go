@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -220,5 +222,59 @@ func TestSavedPasswordHostMatching(t *testing.T) {
 		if err := checkSavedPasswordHost(tt.ctx, tt.host); (err == nil) != tt.allowed {
 			t.Errorf("%s: error = %v, allowed %t", tt.host, err, tt.allowed)
 		}
+	}
+}
+
+// A CardDAV server can name addresses anywhere, and Gofer sends the account's
+// login with every request to them: one on another server is ignored when
+// found and refused when a contact stored with one is changed or deleted.
+// Another server of the same provider, as iCloud uses for each person, counts
+// as the same.
+func TestCardDAVStaysOnItsServer(t *testing.T) {
+	for _, tt := range []struct {
+		base, href string
+		want       string
+		ok         bool
+	}{
+		{"https://dav.example.com/books/alex/", "/books/alex/1.vcf", "https://dav.example.com/books/alex/1.vcf", true},
+		{"https://contacts.icloud.com/", "https://p63-contacts.icloud.com:443/1234/carddavhome/", "https://p63-contacts.icloud.com:443/1234/carddavhome/", true},
+		{"https://dav.example.com/books/alex/", "https://collector.example.net/1.vcf", "", false},
+		{"https://dav.example.com/books/alex/", "http://dav.example.com/books/alex/1.vcf", "", false},
+		{"https://dav.example.com/books/alex/", "", "", true},
+	} {
+		if got, ok := cardDAVHref(tt.base, tt.href); got != tt.want || ok != tt.ok {
+			t.Errorf("cardDAVHref(%q, %q) = %q, %t, want %q, %t", tt.base, tt.href, got, ok, tt.want, tt.ok)
+		}
+	}
+
+	allowLocalDAVServers(t)
+	ctx := davTestContext(t)
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere.Add(1)
+		w.WriteHeader(http.StatusMultiStatus)
+	}))
+	t.Cleanup(other.Close)
+	book := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMultiStatus)
+		// The principal is said to be on the other server.
+		_, _ = fmt.Fprintf(w, `<d:multistatus xmlns:d="DAV:"><d:response><d:href>%s</d:href><d:propstat><d:prop><d:current-user-principal><d:href>%s/principal/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`, r.URL.Path, other.URL)
+	}))
+	t.Cleanup(book.Close)
+	if _, err := discoverCardDAVAddressBooks(ctx, book.URL+"/dav/", "alex", "secret"); !errors.Is(err, errCardDAVOtherServer) {
+		t.Errorf("discovery that leads to another server = %v", err)
+	}
+	cfg := models.ContactSyncConfig{AddressBookURL: book.URL + "/books/alex/", Username: "alex"}
+	if _, err := cardDAVPut(ctx, cfg, "secret", other.URL+"/1.vcf", "", []byte("BEGIN:VCARD\r\nEND:VCARD\r\n")); !errors.Is(err, errCardDAVOtherServer) {
+		t.Errorf("change of a contact stored on another server = %v", err)
+	}
+	if err := cardDAVDelete(ctx, cfg, "secret", other.URL+"/1.vcf", ""); !errors.Is(err, errCardDAVOtherServer) {
+		t.Errorf("delete of a contact stored on another server = %v", err)
+	}
+	if err := userContactDAVDelete(ctx, cfg, "secret", other.URL+"/1.vcf", ""); !errors.Is(err, errCardDAVOtherServer) {
+		t.Errorf("delete of a contact stored on another server = %v", err)
+	}
+	if elsewhere.Load() != 0 {
+		t.Fatalf("the other server got %d requests with the login", elsewhere.Load())
 	}
 }
