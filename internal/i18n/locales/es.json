@@ -8901,5 +8901,6 @@
   "settings.keep_content.not_allowed": "Tu administrador no permite guardar tanto correo.",
   "settings.keep_content.over_limit_not_allowed": "Tu administrador no permite descargar correo que supera el límite de tamaño.",
   "admin.policy_impact.keep_less.one": "{count} cuenta de {people} guarda menos correo en este servidor. Lo que Gofer descargó por encima del límite se elimina; el correo abierto se queda.",
-  "admin.policy_impact.keep_less.other": "{count} cuentas de {people} guardan menos correo en este servidor. Lo que Gofer descargó por encima del límite se elimina; el correo abierto se queda."
+  "admin.policy_impact.keep_less.other": "{count} cuentas de {people} guardan menos correo en este servidor. Lo que Gofer descargó por encima del límite se elimina; el correo abierto se queda.",
+  "admin.jobs.kind.keep_mail": "Guardado del correo en este servidor"
 }

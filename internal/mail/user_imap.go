@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
@@ -27,6 +28,8 @@ import (
 // A session holds an account activity guard, but leases user storage only for
 // snapshots and commits. Background discovery/IDLE require explicit Start.
 type UserIMAP struct {
+	// keptContentRuns hears about keep-mail runs that download mail.
+	keptContentRuns   atomic.Pointer[KeptContentRunReporter]
 	accounts          *config.UserAccountStore
 	blobs             *store.BlobStore
 	events            *EventBus

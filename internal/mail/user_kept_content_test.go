@@ -511,3 +511,34 @@ func TestKeepContentFollowsThePolicies(t *testing.T) {
 		t.Fatalf("bob's limits %+v (%v), want none", bob, err)
 	}
 }
+
+// Only runs that download mail are reported, each once, with its progress
+// and its end; the runs after every sync with nothing to do aren't.
+func TestKeepContentReportsRunsThatDownload(t *testing.T) {
+	f := newUserGmailFixture(t)
+	keptContentMail(t, f, map[string]time.Duration{"k-new": time.Hour})
+	account := f.ids["alice"]
+	var started, progressed, finished int
+	var lastKept, lastWanted int
+	var end error
+	f.worker.OnKeptContentRun(func(owner, accountID string) (func(int, int), func(error)) {
+		if owner != "alice" || accountID != account {
+			t.Errorf("run reported for %s/%s", owner, accountID)
+		}
+		started++
+		return func(kept, wanted int) { progressed++; lastKept, lastWanted = kept, wanted }, func(err error) { finished++; end = err }
+	})
+	if _, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || started != 0 {
+		t.Fatalf("keeping only opened mail: %v, %d runs reported", err, started)
+	}
+	f.setKeepContent(t, models.KeepContentAll)
+	if _, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil {
+		t.Fatal(err)
+	}
+	if started != 1 || finished != 1 || end != nil || progressed == 0 || lastKept != 2 || lastWanted != 2 {
+		t.Fatalf("download run: %d started, %d progress (%d of %d), %d finished (%v), want one run to 2 of 2", started, progressed, lastKept, lastWanted, finished, end)
+	}
+	if _, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || started != 1 {
+		t.Fatalf("a run with everything kept: %v, %d runs reported, want still 1", err, started)
+	}
+}

@@ -8901,5 +8901,6 @@
   "settings.keep_content.not_allowed": "管理员不允许保留这么多邮件。",
   "settings.keep_content.over_limit_not_allowed": "管理员不允许下载超出大小限制的邮件。",
   "admin.policy_impact.keep_less.one": "{people}的 {count} 个账户在此服务器上保留的邮件将减少。Gofer 超出限制自行下载的内容会被移除；打开过的邮件保留。",
-  "admin.policy_impact.keep_less.other": "{people}的 {count} 个账户在此服务器上保留的邮件将减少。Gofer 超出限制自行下载的内容会被移除；打开过的邮件保留。"
+  "admin.policy_impact.keep_less.other": "{people}的 {count} 个账户在此服务器上保留的邮件将减少。Gofer 超出限制自行下载的内容会被移除；打开过的邮件保留。",
+  "admin.jobs.kind.keep_mail": "在此服务器上保留邮件"
 }

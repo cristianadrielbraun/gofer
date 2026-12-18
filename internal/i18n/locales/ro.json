@@ -8900,5 +8900,6 @@
   "settings.keep_content.not_allowed": "Administratorul tău nu permite păstrarea atâtor e-mailuri.",
   "settings.keep_content.over_limit_not_allowed": "Administratorul tău nu permite descărcarea e-mailurilor peste limita de mărime.",
   "admin.policy_impact.keep_less.one": "{count} cont al {people} păstrează mai puține e-mailuri pe acest server. Ce a descărcat Gofer peste limită este eliminat; e-mailurile deschise rămân.",
-  "admin.policy_impact.keep_less.other": "{count} conturi ale {people} păstrează mai puține e-mailuri pe acest server. Ce a descărcat Gofer peste limită este eliminat; e-mailurile deschise rămân."
+  "admin.policy_impact.keep_less.other": "{count} conturi ale {people} păstrează mai puține e-mailuri pe acest server. Ce a descărcat Gofer peste limită este eliminat; e-mailurile deschise rămân.",
+  "admin.jobs.kind.keep_mail": "Păstrarea e-mailurilor pe acest server"
 }

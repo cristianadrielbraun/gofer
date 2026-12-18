@@ -8900,5 +8900,6 @@
   "settings.keep_content.not_allowed": "Il tuo amministratore non consente di conservare così tanta posta.",
   "settings.keep_content.over_limit_not_allowed": "Il tuo amministratore non consente di scaricare posta oltre il limite di dimensione.",
   "admin.policy_impact.keep_less.one": "{count} account di {people} conserva meno posta su questo server. Ciò che Gofer ha scaricato oltre il limite viene rimosso; la posta aperta resta.",
-  "admin.policy_impact.keep_less.other": "{count} account di {people} conservano meno posta su questo server. Ciò che Gofer ha scaricato oltre il limite viene rimosso; la posta aperta resta."
+  "admin.policy_impact.keep_less.other": "{count} account di {people} conservano meno posta su questo server. Ciò che Gofer ha scaricato oltre il limite viene rimosso; la posta aperta resta.",
+  "admin.jobs.kind.keep_mail": "Conservazione della posta su questo server"
 }

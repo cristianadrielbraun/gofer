@@ -8901,5 +8901,6 @@
   "settings.keep_content.not_allowed": "Seu administrador não permite guardar tantos e-mails.",
   "settings.keep_content.over_limit_not_allowed": "Seu administrador não permite baixar e-mails acima do limite de tamanho.",
   "admin.policy_impact.keep_less.one": "{count} conta de {people} guarda menos e-mails neste servidor. O que o Gofer baixou além do limite é removido; os e-mails abertos ficam.",
-  "admin.policy_impact.keep_less.other": "{count} contas de {people} guardam menos e-mails neste servidor. O que o Gofer baixou além do limite é removido; os e-mails abertos ficam."
+  "admin.policy_impact.keep_less.other": "{count} contas de {people} guardam menos e-mails neste servidor. O que o Gofer baixou além do limite é removido; os e-mails abertos ficam.",
+  "admin.jobs.kind.keep_mail": "Guardando e-mails neste servidor"
 }

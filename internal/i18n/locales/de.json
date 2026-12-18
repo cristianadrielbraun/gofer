@@ -8900,5 +8900,6 @@
   "settings.keep_content.not_allowed": "Dein Administrator erlaubt nicht, so viele Mails zu behalten.",
   "settings.keep_content.over_limit_not_allowed": "Dein Administrator erlaubt nicht, Mails über dem Größenlimit herunterzuladen.",
   "admin.policy_impact.keep_less.one": "{count} Konto von {people} behält weniger Mails auf diesem Server. Was Gofer darüber hinaus heruntergeladen hat, wird entfernt; geöffnete Mails bleiben.",
-  "admin.policy_impact.keep_less.other": "{count} Konten von {people} behalten weniger Mails auf diesem Server. Was Gofer darüber hinaus heruntergeladen hat, wird entfernt; geöffnete Mails bleiben."
+  "admin.policy_impact.keep_less.other": "{count} Konten von {people} behalten weniger Mails auf diesem Server. Was Gofer darüber hinaus heruntergeladen hat, wird entfernt; geöffnete Mails bleiben.",
+  "admin.jobs.kind.keep_mail": "Mails auf diesem Server behalten"
 }

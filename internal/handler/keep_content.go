@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"log"
@@ -141,4 +142,28 @@ func (h *Handler) handleDownloadKeepContentOverLimit(w http.ResponseWriter, r *h
 		log.Printf("keep mail account=%s: download over the limit: %v", accountID, err)
 	}
 	h.handleKeepContentProgress(w, r)
+}
+
+// keptContentJob lists a keep-mail run that downloads mail on the Jobs page,
+// for whose account it is, with how much of the level's mail is kept. It
+// leaves the list when it finishes cleanly, as runs follow every sync; one
+// stopped by Gofer shutting down, or failing, stays a day. An administrator
+// who wants less downloaded lowers "Mail kept on this server" in a policy.
+func (h *Handler) keptContentJob(owner, _ string) (func(kept, wanted int), func(error)) {
+	if h.jobs == nil {
+		return nil, nil
+	}
+	id := h.jobs.start(models.AdminJobKeepMail, owner, h.adminJobUsername(context.Background(), owner), "", nil, true)
+	progress := func(kept, wanted int) { h.jobs.progress(id, kept, wanted) }
+	finish := func(err error) {
+		switch {
+		case err == nil:
+			h.jobs.finish(id, models.AdminJobDone, "")
+		case errors.Is(err, context.Canceled):
+			h.jobs.finish(id, models.AdminJobStopped, "")
+		default:
+			h.jobs.finish(id, models.AdminJobFailed, err.Error())
+		}
+	}
+	return progress, finish
 }

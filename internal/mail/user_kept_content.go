@@ -228,9 +228,57 @@ func (s *UserIMAP) KeepContent(ctx context.Context, owner, accountID string) (Ke
 	return s.keepContent(ctx, owner, accountID, false)
 }
 
+// KeptContentRunReporter is told when a keep-mail run starts downloading
+// an account's mail, and returns how to report its progress, as messages
+// kept of those the level keeps, and its end: nil when it finished, ctx's
+// error when it was stopped, or what failed.
+type KeptContentRunReporter func(owner, accountID string) (progress func(kept, wanted int), finish func(error))
+
+// OnKeptContentRun sets what hears about runs that download mail. Runs
+// with nothing to download aren't reported: one follows every sync.
+func (s *UserIMAP) OnKeptContentRun(report KeptContentRunReporter) {
+	s.keptContentRuns.Store(&report)
+}
+
+// keptContentRun reports one run, once it has mail to download.
+type keptContentRun struct {
+	report         *KeptContentRunReporter
+	owner, account string
+	started        bool
+	progress       func(kept, wanted int)
+	finish         func(error)
+}
+
+func (r *keptContentRun) downloading() {
+	if r.report == nil || *r.report == nil || r.started {
+		return
+	}
+	r.started = true
+	r.progress, r.finish = (*r.report)(r.owner, r.account)
+}
+
+func (r *keptContentRun) at(p storage.KeptContentProgress) {
+	if r.progress != nil {
+		r.progress(p.Kept, p.Wanted)
+	}
+}
+
+func (r *keptContentRun) end(err error) {
+	if r.finish != nil {
+		r.finish(err)
+	}
+}
+
 // keepContent is KeepContent, with mail over the size limit too when
 // overLimit is set.
 func (s *UserIMAP) keepContent(ctx context.Context, owner, accountID string, overLimit bool) (KeptContentResult, error) {
+	run := &keptContentRun{report: s.keptContentRuns.Load(), owner: owner, account: accountID}
+	result, err := s.keepContentRun(ctx, owner, accountID, overLimit, run)
+	run.end(err)
+	return result, err
+}
+
+func (s *UserIMAP) keepContentRun(ctx context.Context, owner, accountID string, overLimit bool, run *keptContentRun) (KeptContentResult, error) {
 	var result KeptContentResult
 	level, limits, err := s.KeepLevel(ctx, owner, accountID)
 	if err != nil {
@@ -276,6 +324,7 @@ func (s *UserIMAP) keepContent(ctx context.Context, owner, accountID string, ove
 		if len(fresh) == 0 {
 			break
 		}
+		run.downloading()
 		for _, m := range fresh {
 			if ctx.Err() != nil || s.ctx.Err() != nil {
 				break
@@ -312,6 +361,7 @@ func (s *UserIMAP) keepContent(ctx context.Context, owner, accountID string, ove
 		if err := s.publishKeptContent(ctx, owner, accountID, level, maxBytes, &result, true); err != nil {
 			return result, err
 		}
+		run.at(result.Progress)
 		log.Printf("keep mail %s: %d/%d", accountID, result.Progress.Kept, result.Progress.Wanted)
 		if result.Stopped {
 			break

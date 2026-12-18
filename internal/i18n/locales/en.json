@@ -8901,5 +8901,6 @@
   "settings.keep_content.not_allowed": "Your administrator doesn't allow keeping this much mail.",
   "settings.keep_content.over_limit_not_allowed": "Your administrator doesn't allow downloading mail over the size limit.",
   "admin.policy_impact.keep_less.one": "{count} account of {people} keeps less mail on this server. What Gofer downloaded beyond the limit is removed; mail they opened stays.",
-  "admin.policy_impact.keep_less.other": "{count} accounts of {people} keep less mail on this server. What Gofer downloaded beyond the limit is removed; mail they opened stays."
+  "admin.policy_impact.keep_less.other": "{count} accounts of {people} keep less mail on this server. What Gofer downloaded beyond the limit is removed; mail they opened stays.",
+  "admin.jobs.kind.keep_mail": "Keeping mail on this server"
 }
