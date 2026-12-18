@@ -5644,8 +5644,15 @@ func (h *Handler) handleSSE(w http.ResponseWriter, r *http.Request) {
 		accountSet[id] = true
 	}
 
+	// A stream whose session ends, by signing out or otherwise, stops.
+	signedIn := h.sseSessionAlive(r)
+	stopped := false
 	writeEvent := func(event mail.Event) bool {
-		if !sseEventVisible(event, userID, accountSet, isAdmin) {
+		if stopped || !sseEventVisible(event, userID, accountSet, isAdmin) {
+			return false
+		}
+		if !signedIn() {
+			stopped = true
 			return false
 		}
 		writeSSEEvent(r.Context(), w, flusher, event)
@@ -5684,6 +5691,9 @@ func (h *Handler) handleSSE(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()
 		case <-ticker.C:
+			if !signedIn() {
+				return
+			}
 			if !isAdmin {
 				continue
 			}
@@ -5704,6 +5714,9 @@ func (h *Handler) handleSSE(w http.ResponseWriter, r *http.Request) {
 		case <-events.Ready():
 			for _, event := range events.Take() {
 				writeEvent(event)
+			}
+			if stopped {
+				return
 			}
 		}
 	}

@@ -172,3 +172,60 @@ func TestSSEStreamTellsOnlyTheOwnerThatMailOperationsChanged(t *testing.T) {
 		t.Fatalf("stream carried %v, want %v", got, want)
 	}
 }
+
+// A stream of live updates ends with its session: signing out stops it, so
+// it sends nothing more about new mail.
+func TestSSEStreamEndsWhenItsSessionSignsOut(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	h.syncer = mail.NewSyncOrchestrator(h.db, h.accountStore, nil, nil)
+	manager := auth.NewManager(&auth.Config{Enabled: true, Mode: auth.ModeManaged, BaseURL: "https://gofer.example"}, db)
+	h.auth = manager
+	session, err := manager.CreateSession(t.Context(), "owner", "test browser")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := auth.ContextWithSession(auth.ContextWithUser(r.Context(), &auth.User{ID: "owner", Username: "owner"}), session)
+		h.handleSSE(w, r.WithContext(ctx))
+	}))
+	defer server.Close()
+	req, _ := http.NewRequest(http.MethodGet, server.URL, nil)
+	req.AddCookie(&http.Cookie{Name: "gofer_session", Value: session.Token})
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	// A stream that never ends fails the test instead of hanging it.
+	stop := time.AfterFunc(10*time.Second, func() { response.Body.Close() })
+	defer stop.Stop()
+	lines := bufio.NewScanner(response.Body)
+	next := func() (string, bool) {
+		for lines.Scan() {
+			if name, ok := strings.CutPrefix(lines.Text(), "event: "); ok {
+				return name, true
+			}
+		}
+		return "", false
+	}
+	if got, _ := next(); got != "connected" {
+		t.Fatalf("first event %q", got)
+	}
+	bus := h.syncer.Events()
+	bus.Publish(mail.Event{Type: mail.EventCalendarChanged, UserID: "owner"})
+	if got, _ := next(); got != string(mail.EventCalendarChanged) {
+		t.Fatalf("event before signing out = %q", got)
+	}
+	if _, err := manager.RevokeSession(t.Context(), "owner", session.ID, "owner", auth.SessionRevocationLogout); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(sseSessionRecheck)
+	started := time.Now()
+	bus.Publish(mail.Event{Type: mail.EventNewMail, AccountID: "victim-account", FolderID: "inbox"})
+	if got, ok := next(); ok {
+		t.Fatalf("the stream sent %q after signing out", got)
+	}
+	if time.Since(started) > 5*time.Second {
+		t.Fatal("the stream stayed open after signing out")
+	}
+}
