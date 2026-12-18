@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -108,6 +109,20 @@ func TestManagedMCPKeepsMailLocally(t *testing.T) {
 		}
 		return err
 	})
+
+	// The administrator's limits show, apply and refuse what they don't allow.
+	setTestPolicyValue(t, f.system, policy.MaxKeepContent, `"days:30"`)
+	setTestPolicyValue(t, f.system, policy.KeepContentOverLimit, `false`)
+	status, result = mcpCall[mcpKeepMailOut](t, session, "get_keep_mail_locally", map[string]any{"account_id": alex})
+	if result.IsError || status.Level != "days:30" || status.MaxLevel != "days:30" || status.OverLimit {
+		t.Fatalf("limited get_keep_mail_locally = %+v (%s), want 90 days kept as 30", status, mcpResultText(result))
+	}
+	if _, result := mcpCall[mcpKeepMailOut](t, session, "set_keep_mail_locally", map[string]any{"account_id": alex, "level": "all"}); !result.IsError || !strings.Contains(mcpResultText(result), "the most allowed is days:30") {
+		t.Fatalf("more than allowed: %s, want refused", mcpResultText(result))
+	}
+	if _, result := mcpCall[mcpKeepMailOut](t, session, "download_keep_mail_over_limit", map[string]any{"account_id": alex}); !result.IsError || !strings.Contains(mcpResultText(result), "doesn't allow downloading") {
+		t.Fatalf("over the limit when not allowed: %s, want refused", mcpResultText(result))
+	}
 }
 
 // A failed download suggests keeping mail on the server only when the mail

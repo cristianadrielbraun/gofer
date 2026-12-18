@@ -15,6 +15,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providerquota"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -128,19 +129,18 @@ func (s *UserIMAP) RequestKeptContentForUser(owner, accountID string) {
 // message were opened. Mail over the limit that comes later waits to be
 // asked for again. What it downloads is removed again, like the rest, once
 // the level no longer keeps it. An unknown account, or one that keeps only
-// what is opened, is sql.ErrNoRows.
+// what is opened, is sql.ErrNoRows; ErrKeepContentOverLimitOff when the
+// owner's policies don't allow it.
 func (s *UserIMAP) DownloadKeptContentOverLimit(ctx context.Context, owner, accountID string) error {
-	var level models.KeepContent
-	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
-		var err error
-		level, err = db.AccountKeepContent(ctx, owner, accountID)
-		return err
-	})
+	level, limits, err := s.KeepLevel(ctx, owner, accountID)
 	if err != nil {
 		return err
 	}
 	if !level.KeepsAhead() {
 		return sql.ErrNoRows
+	}
+	if !limits.OverLimit {
+		return ErrKeepContentOverLimitOff
 	}
 	s.requestKeptContent(owner, accountID, true, true)
 	return nil
@@ -232,12 +232,7 @@ func (s *UserIMAP) KeepContent(ctx context.Context, owner, accountID string) (Ke
 // overLimit is set.
 func (s *UserIMAP) keepContent(ctx context.Context, owner, accountID string, overLimit bool) (KeptContentResult, error) {
 	var result KeptContentResult
-	var level models.KeepContent
-	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
-		var err error
-		level, err = db.AccountKeepContent(ctx, owner, accountID)
-		return err
-	})
+	level, limits, err := s.KeepLevel(ctx, owner, accountID)
 	if err != nil {
 		return result, fmt.Errorf("read how much mail to keep: %w", err)
 	}
@@ -248,11 +243,12 @@ func (s *UserIMAP) keepContent(ctx context.Context, owner, accountID string, ove
 	if !level.KeepsAhead() {
 		return result, nil
 	}
-	maxBytes := s.KeptContentMaxBytes()
+	maxBytes := limits.MaxMessageBytes
 	// The run's own limit: none, past the usual one, when asked to download
-	// what is over it; progress still counts against the usual one.
+	// what is over it and the policies still allow it; progress still
+	// counts against the usual one.
 	runMaxBytes := maxBytes
-	if overLimit {
+	if overLimit && limits.OverLimit {
 		runMaxBytes = 0
 	}
 	inARow := 0
@@ -333,10 +329,38 @@ func (s *UserIMAP) keepContent(ctx context.Context, owner, accountID string, ove
 	return result, nil
 }
 
-// KeptContentMaxBytes is the largest message kept on its own; bigger ones
-// are kept only when opened.
-func (s *UserIMAP) KeptContentMaxBytes() int64 {
-	return message.AutoDownloadMaxBytes
+// ErrKeepContentNotAllowed is a level more than the owner's policies let
+// them keep.
+var ErrKeepContentNotAllowed = errors.New("keeping this much mail isn't allowed")
+
+// ErrKeepContentOverLimitOff is a download of mail over the size limit that
+// the owner's policies don't allow.
+var ErrKeepContentOverLimitOff = errors.New("downloading mail over the size limit isn't allowed")
+
+// KeepContentLimits are how much of their mail owner may keep on this
+// server, from their policies.
+func (s *UserIMAP) KeepContentLimits(ctx context.Context, owner string) (policy.KeepContentLimits, error) {
+	return policy.KeepContentForUser(ctx, s.Routing().System(), owner)
+}
+
+// KeepLevel is how much of an account's mail is kept: the level its owner
+// chose, or less when their policies allow less, with those limits. An
+// unknown account is sql.ErrNoRows.
+func (s *UserIMAP) KeepLevel(ctx context.Context, owner, accountID string) (models.KeepContent, policy.KeepContentLimits, error) {
+	var chosen models.KeepContent
+	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+		var err error
+		chosen, err = db.AccountKeepContent(ctx, owner, accountID)
+		return err
+	})
+	if err != nil {
+		return chosen, policy.KeepContentLimits{}, err
+	}
+	limits, err := s.KeepContentLimits(ctx, owner)
+	if err != nil {
+		return chosen, limits, err
+	}
+	return limits.Level(chosen), limits, nil
 }
 
 // keepBody downloads one message to keep it, behind the reader.
@@ -396,13 +420,14 @@ func MailServerUnreachable(err error) bool {
 // within the size limit. It is false for an account that keeps only what is
 // opened. An unknown account is sql.ErrNoRows.
 func (s *UserIMAP) KeepsMessageAhead(ctx context.Context, owner, accountID string, msgID int64) (bool, error) {
+	level, limits, err := s.KeepLevel(ctx, owner, accountID)
+	if err != nil || !level.KeepsAhead() {
+		return false, err
+	}
 	keeps := false
-	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
-		level, err := db.AccountKeepContent(ctx, owner, accountID)
-		if err != nil || !level.KeepsAhead() {
-			return err
-		}
-		keeps, err = db.KeepContentWantsMessage(ctx, accountID, msgID, level.Since(time.Now()), s.KeptContentMaxBytes())
+	err = s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+		var err error
+		keeps, err = db.KeepContentWantsMessage(ctx, accountID, msgID, level.Since(time.Now()), limits.MaxMessageBytes)
 		return err
 	})
 	return keeps, err
@@ -522,7 +547,10 @@ func (s *UserIMAP) KeptContentRunning(owner, accountID string) bool {
 
 // KeptContentStatus is what the Keep mail dialog shows of an account.
 type KeptContentStatus struct {
+	// Level is how much is kept: the level chosen, within Limits.
 	Level models.KeepContent
+	// Limits are how much the owner's policies let them keep.
+	Limits policy.KeepContentLimits
 	// Progress is how much of what Level keeps is on disk; it is empty
 	// when Level keeps only what is opened.
 	Progress storage.KeptContentProgress
@@ -538,13 +566,15 @@ type KeptContentStatus struct {
 // KeptContentStatus reads how much of an account is kept and how much each
 // level would keep. An unknown account is sql.ErrNoRows.
 func (s *UserIMAP) KeptContentStatus(ctx context.Context, owner, accountID string) (KeptContentStatus, error) {
-	status := KeptContentStatus{MaxBytes: s.KeptContentMaxBytes(), Running: s.KeptContentRunning(owner, accountID)}
+	status := KeptContentStatus{Running: s.KeptContentRunning(owner, accountID)}
+	var err error
+	if status.Level, status.Limits, err = s.KeepLevel(ctx, owner, accountID); err != nil {
+		return status, err
+	}
+	status.MaxBytes = status.Limits.MaxMessageBytes
 	now := time.Now()
-	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+	err = s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
 		var err error
-		if status.Level, err = db.AccountKeepContent(ctx, owner, accountID); err != nil {
-			return err
-		}
 		if err := db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&status.Provider); err != nil {
 			return err
 		}
@@ -561,10 +591,18 @@ func (s *UserIMAP) KeptContentStatus(ctx context.Context, owner, accountID strin
 
 // SetKeepContent sets how much of an account's mail is kept, and starts
 // downloading or removing what the new level asks for. A level Gofer doesn't
-// offer is storage.ErrKeepContentInvalid; an unknown account, or Local
+// offer is storage.ErrKeepContentInvalid, and one more than the owner's
+// policies allow ErrKeepContentNotAllowed; an unknown account, or Local
 // folders, is sql.ErrNoRows.
 func (s *UserIMAP) SetKeepContent(ctx context.Context, owner, accountID string, level models.KeepContent) error {
-	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+	limits, err := s.KeepContentLimits(ctx, owner)
+	if err != nil {
+		return err
+	}
+	if !limits.Allows(level) {
+		return ErrKeepContentNotAllowed
+	}
+	err = s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
 		return db.SetAccountKeepContentGuarded(ctx, owner, accountID, level, nil)
 	})
 	if err != nil {

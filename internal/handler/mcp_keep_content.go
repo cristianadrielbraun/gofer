@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -46,11 +47,13 @@ type mcpKeepMailOut struct {
 	Wanted    int    `json:"wanted" jsonschema:"emails the level keeps"`
 	KeptBytes int64  `json:"kept_bytes"`
 	// WantedBytes is the size of what the level keeps.
-	WantedBytes     int64 `json:"wanted_bytes"`
-	TooBig          int   `json:"too_big,omitempty" jsonschema:"emails that exceed the size limit, max_message_bytes: kept only when opened, or downloaded once with download_keep_mail_over_limit"`
-	Failed          int   `json:"failed,omitempty" jsonschema:"emails that couldn't be downloaded; tried again later, or at once with retry_keep_mail_locally"`
-	MaxMessageBytes int64 `json:"max_message_bytes" jsonschema:"the size limit: the largest email downloaded on its own"`
-	FolderSwitches  bool  `json:"folder_switches" jsonschema:"whether set_folder_kept_locally applies to this account's folders; Gmail's labels aren't folders"`
+	WantedBytes     int64  `json:"wanted_bytes"`
+	TooBig          int    `json:"too_big,omitempty" jsonschema:"emails that exceed the size limit, max_message_bytes: kept only when opened, or downloaded once with download_keep_mail_over_limit"`
+	Failed          int    `json:"failed,omitempty" jsonschema:"emails that couldn't be downloaded; tried again later, or at once with retry_keep_mail_locally"`
+	MaxMessageBytes int64  `json:"max_message_bytes" jsonschema:"the size limit: the largest email downloaded on its own"`
+	MaxLevel        string `json:"max_level" jsonschema:"the most the administrator lets this person keep; set_keep_mail_locally refuses more"`
+	OverLimit       bool   `json:"download_over_limit_allowed" jsonschema:"whether download_keep_mail_over_limit is allowed"`
+	FolderSwitches  bool   `json:"folder_switches" jsonschema:"whether set_folder_kept_locally applies to this account's folders; Gmail's labels aren't folders"`
 	// Levels is what each level would keep, as the Keep mail dialog shows.
 	Levels []mcpKeepMailLevel `json:"levels" jsonschema:"what each level that keeps mail ahead would keep"`
 }
@@ -90,7 +93,7 @@ func (h *Handler) mcpKeepMailStatus(ctx context.Context, userID string, account 
 	p := status.Progress
 	out := mcpKeepMailOut{AccountID: account.ID, Level: mcpKeepLevel(status.Level), Running: status.Running,
 		Kept: p.Kept, Wanted: p.Wanted, KeptBytes: p.KeptBytes, WantedBytes: p.WantedBytes, TooBig: p.TooBig, Failed: p.Failed,
-		MaxMessageBytes: status.MaxBytes, FolderSwitches: account.Provider != providers.ProviderGmail, Levels: []mcpKeepMailLevel{}}
+		MaxMessageBytes: status.MaxBytes, MaxLevel: mcpKeepLevel(status.Limits.MaxLevel), OverLimit: status.Limits.OverLimit, FolderSwitches: account.Provider != providers.ProviderGmail, Levels: []mcpKeepMailLevel{}}
 	for _, estimate := range status.Estimates {
 		out.Levels = append(out.Levels, mcpKeepMailLevel{Level: mcpKeepLevel(estimate.Level), Emails: estimate.Messages, Bytes: estimate.Bytes})
 	}
@@ -103,12 +106,7 @@ func (h *Handler) mcpAccountKeepLevel(ctx context.Context, userID string, a mode
 	if h.userIMAP == nil || mcpKeepsMail(a) != nil {
 		return ""
 	}
-	var level models.KeepContent
-	err := h.withMCPStore(ctx, func(db *storage.DB) error {
-		var err error
-		level, err = db.AccountKeepContent(ctx, userID, a.ID)
-		return err
-	})
+	level, _, err := h.userIMAP.KeepLevel(ctx, userID, a.ID)
 	if err != nil {
 		return ""
 	}
@@ -122,13 +120,14 @@ func (h *Handler) mcpAddFolderKept(ctx context.Context, userID string, account m
 	if h.userIMAP == nil || mcpKeepsMail(account) != nil || account.Provider == providers.ProviderGmail {
 		return nil
 	}
+	level, limits, err := h.userIMAP.KeepLevel(ctx, userID, account.ID)
+	if err != nil || !level.KeepsAhead() {
+		return err
+	}
 	var kept map[string]models.FolderKept
-	err := h.withMCPStore(ctx, func(db *storage.DB) error {
-		level, err := db.AccountKeepContent(ctx, userID, account.ID)
-		if err != nil || !level.KeepsAhead() {
-			return err
-		}
-		kept, err = db.FolderKeptContent(ctx, account.ID, level.Since(time.Now()), h.userIMAP.KeptContentMaxBytes())
+	err = h.withMCPStore(ctx, func(db *storage.DB) error {
+		var err error
+		kept, err = db.FolderKeptContent(ctx, account.ID, level.Since(time.Now()), limits.MaxMessageBytes)
 		return err
 	})
 	if err != nil {
@@ -200,6 +199,10 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 				if errors.Is(err, storage.ErrKeepContentInvalid) {
 					return nil, mcpKeepMailOut{}, errors.New("level must be when_opened, days:30, days:90, days:365 or all")
 				}
+				if errors.Is(err, mail.ErrKeepContentNotAllowed) {
+					limits, _ := h.userIMAP.KeepContentLimits(ctx, userID)
+					return nil, mcpKeepMailOut{}, errors.New("the administrator doesn't allow keeping this much mail: the most allowed is " + mcpKeepLevel(limits.MaxLevel))
+				}
 				return nil, mcpKeepMailOut{}, err
 			}
 			out, err := h.mcpKeepMailStatus(ctx, userID, account)
@@ -233,11 +236,8 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if account.Provider == providers.ProviderGmail {
 				return nil, mcpFolder{}, errors.New("Gmail's labels aren't folders: Gmail keeps the level's mail except spam and trash")
 			}
-			var level models.KeepContent
-			if err := h.withMCPStore(ctx, func(db *storage.DB) error {
-				level, err = db.AccountKeepContent(ctx, userID, accountID)
-				return err
-			}); err != nil {
+			level, _, err := h.userIMAP.KeepLevel(ctx, userID, accountID)
+			if err != nil {
 				return nil, mcpFolder{}, err
 			}
 			if !level.KeepsAhead() {
@@ -315,6 +315,9 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			err = h.userIMAP.DownloadKeptContentOverLimit(ctx, userID, account.ID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, mcpKeepMailOut{}, errors.New("this account keeps only mail that is opened: choose a level with set_keep_mail_locally first")
+			}
+			if errors.Is(err, mail.ErrKeepContentOverLimitOff) {
+				return nil, mcpKeepMailOut{}, errors.New("the administrator doesn't allow downloading mail over the size limit")
 			}
 			if err != nil {
 				return nil, mcpKeepMailOut{}, err

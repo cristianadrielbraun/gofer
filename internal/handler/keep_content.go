@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -31,6 +32,7 @@ func (h *Handler) keepContentData(w http.ResponseWriter, r *http.Request) (views
 		return data, false
 	}
 	data.Level, data.Estimates, data.Progress, data.Running, data.MaxBytes = status.Level, status.Estimates, status.Progress, status.Running, status.MaxBytes
+	data.MaxLevel, data.OverLimit = status.Limits.MaxLevel, status.Limits.OverLimit
 	// Gmail's labels aren't folders, so it has none to choose.
 	data.ChooseFolders = status.Provider != providers.ProviderGmail
 	return data, true
@@ -85,6 +87,8 @@ func (h *Handler) handleSetKeepContent(w http.ResponseWriter, r *http.Request) {
 	} else if err := h.userIMAP.SetKeepContent(r.Context(), h.userID(r.Context()), accountID, level); errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
+	} else if errors.Is(err, mail.ErrKeepContentNotAllowed) {
+		failure = i18n.T(r.Context(), "settings.keep_content.not_allowed")
 	} else if err != nil {
 		if !errors.Is(err, storage.ErrKeepContentInvalid) {
 			log.Printf("keep mail account=%s: save %q: %v", accountID, level, err)
@@ -129,6 +133,9 @@ func (h *Handler) handleDownloadKeepContentOverLimit(w http.ResponseWriter, r *h
 	accountID := r.PathValue("id")
 	if err := h.userIMAP.DownloadKeptContentOverLimit(r.Context(), h.userID(r.Context()), accountID); errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
+		return
+	} else if errors.Is(err, mail.ErrKeepContentOverLimitOff) {
+		http.Error(w, i18n.T(r.Context(), "settings.keep_content.over_limit_not_allowed"), http.StatusForbidden)
 		return
 	} else if err != nil {
 		log.Printf("keep mail account=%s: download over the limit: %v", accountID, err)

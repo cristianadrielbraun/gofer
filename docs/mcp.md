@@ -91,7 +91,10 @@ own server: only what is opened, the last 30, 90 or 365 days, or everything.
 level would keep, and `set_keep_mail_locally` changes it, as the account's
 "Keep mail on this server" dialog does. `list_folders` says which folders are
 included, and `set_folder_kept_locally` includes or leaves one out, except on
-Gmail, whose labels aren't folders.
+Gmail, whose labels aren't folders. On a server with policies, an
+administrator can limit how much is kept: `get_keep_mail_locally` gives the
+most allowed (`max_level`) and whether `download_keep_mail_over_limit` is
+allowed, and the tools refuse more than that.
 
 Replies go out as the shared mailbox the message is in, and mail sent or saved
 from a shared mailbox's address goes to that mailbox's Sent or Drafts, as in

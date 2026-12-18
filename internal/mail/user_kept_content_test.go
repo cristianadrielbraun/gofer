@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/directory"
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -278,7 +280,7 @@ func TestKeepContentDownloadsMailOverTheLimitWhenAsked(t *testing.T) {
 	ids := keptContentMail(t, f, map[string]time.Duration{"k-big": time.Hour})
 	account := f.ids["alice"]
 	f.local(t, "alice", func(db *storage.DB) error {
-		_, err := db.Write().Exec(`UPDATE messages SET size_bytes = ? WHERE id = ?`, f.worker.KeptContentMaxBytes()+1, ids["k-big"])
+		_, err := db.Write().Exec(`UPDATE messages SET size_bytes = ? WHERE id = ?`, 25<<20+1, ids["k-big"])
 		return err
 	})
 	if err := f.worker.DownloadKeptContentOverLimit(t.Context(), "alice", account); !errors.Is(err, sql.ErrNoRows) {
@@ -423,5 +425,89 @@ func TestKeepsMessageAhead(t *testing.T) {
 	}
 	if _, err := f.worker.KeepsMessageAhead(t.Context(), "bob", account, ids["k-new"]); err == nil {
 		t.Fatal("another person's account answered")
+	}
+}
+
+// keepPolicy gives alice a policy with values, by setting key, and makes
+// the policies be read again.
+func (f *userGmailFixture) keepPolicy(t *testing.T, values map[string]string) {
+	t.Helper()
+	statements := []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT OR IGNORE INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES (?, 'Default', 'default', 1, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, []any{policy.DefaultID}},
+		{`INSERT OR IGNORE INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES ('p-keep', 'Keep', 'keep', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, nil},
+		{`INSERT OR IGNORE INTO policy_assignments (policy_id, target_kind, target_id, created_at) VALUES ('p-keep', 'user', 'alice', CURRENT_TIMESTAMP)`, nil},
+	}
+	for key, value := range values {
+		statements = append(statements, struct {
+			query string
+			args  []any
+		}{`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES ('p-keep', ?, ?, CURRENT_TIMESTAMP)
+			ON CONFLICT(policy_id, setting_key) DO UPDATE SET value_json = excluded.value_json`, []any{key, value}})
+	}
+	statements = append(statements, struct {
+		query string
+		args  []any
+	}{`INSERT INTO admin_revisions (name, revision) VALUES (?, 1) ON CONFLICT(name) DO UPDATE SET revision = revision + 1`, []any{directory.RevisionPolicy}})
+	for _, statement := range statements {
+		if _, err := f.system.Write().Exec(statement.query, statement.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An administrator's policies limit how much is kept: a level above theirs
+// keeps only as much, what was kept beyond it is removed, a higher level
+// can't be chosen, and their size limit and "download anyway" apply.
+// Someone without the policy isn't limited.
+func TestKeepContentFollowsThePolicies(t *testing.T) {
+	f := newUserGmailFixture(t)
+	day := 24 * time.Hour
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-new": day, "k-old": 60 * day, "k-big": day})
+	account := f.ids["alice"]
+	f.setKeepContent(t, models.KeepContentAll)
+	if _, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || !f.kept(t, ids["k-old"]) {
+		t.Fatalf("everything without a policy: %v, old kept %v", err, f.kept(t, ids["k-old"]))
+	}
+
+	f.keepPolicy(t, map[string]string{
+		policy.MaxKeepContent.Key:            `"days:30"`,
+		policy.KeepContentMaxMessageSize.Key: `1`,
+		policy.KeepContentOverLimit.Key:      `false`,
+	})
+	level, limits, err := f.worker.KeepLevel(t.Context(), "alice", account)
+	if err != nil || level != models.KeepContentDays(30) || limits.MaxMessageBytes != 1<<20 || limits.OverLimit {
+		t.Fatalf("limited level %q %+v (%v), want the last 30 days, 1 MB, no downloads over it", level, limits, err)
+	}
+	result, err := f.worker.KeepContent(t.Context(), "alice", account)
+	// m1 is from before the last 30 days too.
+	if err != nil || result.Removed != 2 || f.kept(t, ids["k-old"]) || f.kept(t, ids["m1"]) || !f.kept(t, ids["k-new"]) {
+		t.Fatalf("limited to 30 days: %+v (%v), want only the older messages removed", result, err)
+	}
+	status, err := f.worker.KeptContentStatus(t.Context(), "alice", account)
+	if err != nil || status.Level != models.KeepContentDays(30) || status.MaxBytes != 1<<20 {
+		t.Fatalf("status %+v (%v), want the last 30 days up to 1 MB", status, err)
+	}
+	// Downloading set the message's real size.
+	f.local(t, "alice", func(db *storage.DB) error {
+		_, err := db.Write().Exec(`UPDATE messages SET size_bytes = ? WHERE id = ?`, 2<<20, ids["k-big"])
+		return err
+	})
+	if keeps, err := f.worker.KeepsMessageAhead(t.Context(), "alice", account, ids["k-big"]); err != nil || keeps {
+		t.Fatalf("a 2 MB message under a 1 MB limit kept ahead: %v (%v)", keeps, err)
+	}
+	if err := f.worker.SetKeepContent(t.Context(), "alice", account, models.KeepContentDays(90)); !errors.Is(err, ErrKeepContentNotAllowed) {
+		t.Fatalf("choosing 90 days over a 30-day limit: %v, want ErrKeepContentNotAllowed", err)
+	}
+	if err := f.worker.DownloadKeptContentOverLimit(t.Context(), "alice", account); !errors.Is(err, ErrKeepContentOverLimitOff) {
+		t.Fatalf("downloading over the limit when not allowed: %v, want ErrKeepContentOverLimitOff", err)
+	}
+	if err := f.worker.SetKeepContent(t.Context(), "alice", account, models.KeepContentWhenOpened); err != nil {
+		t.Fatalf("choosing less than the limit: %v", err)
+	}
+	if bob, err := f.worker.KeepContentLimits(t.Context(), "bob"); err != nil || bob.MaxLevel != models.KeepContentAll || bob.MaxMessageBytes != 25<<20 || !bob.OverLimit {
+		t.Fatalf("bob's limits %+v (%v), want none", bob, err)
 	}
 }

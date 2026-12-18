@@ -27,3 +27,22 @@ func TestKeepContentProgressAsksAgainInPlace(t *testing.T) {
 		t.Fatalf("progress tag = %s, want it to ask again with its own target", tag)
 	}
 }
+
+// "Download anyway" shows beside mail over the size limit only when the
+// owner's policies allow it.
+func TestKeepContentOffersDownloadAnywayWhenAllowed(t *testing.T) {
+	for _, allowed := range []bool{true, false} {
+		data := KeepContentData{AccountID: "acct-1", Level: models.KeepContentAll, MaxLevel: models.KeepContentAll, MaxBytes: 25 << 20, OverLimit: allowed,
+			Progress: storage.KeptContentProgress{Kept: 10, Wanted: 10, TooBig: 2}}
+		var out strings.Builder
+		if err := KeepContentProgress(data).Render(context.Background(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), "data-keep-content-over-limit"); got != allowed {
+			t.Fatalf("allowed %v: Download anyway shown %v", allowed, got)
+		}
+		if !strings.Contains(out.String(), "data-keep-content-too-big") {
+			t.Fatalf("allowed %v: mail over the limit not listed", allowed)
+		}
+	}
+}

@@ -27,6 +27,11 @@ type KeepContentData struct {
 	Running  bool
 	// MaxBytes is the largest message kept on its own.
 	MaxBytes int64
+	// MaxLevel is the most the owner's policies let them keep; levels above
+	// it can't be chosen.
+	MaxLevel models.KeepContent
+	// OverLimit lets them download mail over MaxBytes when they ask.
+	OverLimit bool
 	// ChooseFolders is set when the account has folders whose mail can be
 	// included or left out, in the Folders dialog.
 	ChooseFolders bool
@@ -102,10 +107,20 @@ templ KeepContentForm(data KeepContentData) {
 				<p class="text-xs text-destructive" role="alert">{ data.Error }</p>
 			}
 			@radiogroup.RadioGroup(radiogroup.Props{Name: "level", DefaultValue: keepContentValue(data.Level), Class: "space-y-2", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.account.keep_content")}}) {
-				@keepContentChoice(models.KeepContentWhenOpened, i18n.T(ctx, "settings.keep_content.level_when_opened_detail"))
+				@keepContentChoice(models.KeepContentWhenOpened, i18n.T(ctx, "settings.keep_content.level_when_opened_detail"), false)
 				for _, estimate := range data.Estimates {
-					@keepContentChoice(estimate.Level, keepContentCount(ctx, "settings.keep_content.choice_size", estimate.Messages, "size", formatMailboxBytes(ctx, estimate.Bytes)))
+					@keepContentChoice(estimate.Level, keepContentCount(ctx, "settings.keep_content.choice_size", estimate.Messages, "size", formatMailboxBytes(ctx, estimate.Bytes)), estimate.Level.Rank() > data.MaxLevel.Rank())
 				}
+			}
+			if data.MaxLevel != models.KeepContentAll {
+				<p class="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground" data-keep-content-limit>
+					@icon.Info(icon.Props{Class: "mt-px size-3.5 shrink-0"})
+					if data.MaxLevel.KeepsAhead() {
+						{ i18n.T(ctx, "settings.keep_content.admin_limit", "level", keepContentLevelName(ctx, data.MaxLevel)) }
+					} else {
+						{ i18n.T(ctx, "settings.keep_content.admin_limit_when_opened") }
+					}
+				</p>
 			}
 			<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.keep_content.what_is_kept", "size", formatMailboxBytes(ctx, data.MaxBytes)) }</p>
 			if data.ChooseFolders && data.Level.KeepsAhead() {
@@ -173,10 +188,18 @@ templ keepContentConfirmDialog(data KeepContentData) {
 	}
 }
 
-// keepContentChoice is one level to choose, with what it keeps.
-templ keepContentChoice(level models.KeepContent, detail string) {
-	<label class="flex items-center gap-3 rounded-lg border border-border/60 bg-background/40 p-3" data-keep-content-level={ string(level) }>
-		@radiogroup.Item(radiogroup.ItemProps{Value: keepContentValue(level), Attributes: templ.Attributes{"data-keep-content-choice": ""}})
+// keepContentChoice is one level to choose, with what it keeps. A level the
+// owner's policies don't allow is shown, disabled, so the limit's note has
+// something to point at.
+templ keepContentChoice(level models.KeepContent, detail string, disabled bool) {
+	<label
+		class={ "flex items-center gap-3 rounded-lg border border-border/60 bg-background/40 p-3", templ.KV("opacity-50 cursor-not-allowed", disabled) }
+		data-keep-content-level={ string(level) }
+		if disabled {
+			data-keep-content-not-allowed
+		}
+	>
+		@radiogroup.Item(radiogroup.ItemProps{Value: keepContentValue(level), Disabled: disabled, Attributes: templ.Attributes{"data-keep-content-choice": ""}})
 		<span class="min-w-0">
 			<span class="block text-sm font-medium text-foreground">{ keepContentLevelName(ctx, level) }</span>
 			<span class="block text-xs text-muted-foreground mt-0.5">{ detail }</span>
@@ -222,6 +245,7 @@ templ KeepContentProgress(data KeepContentData) {
 				if p.TooBig > 0 {
 					<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" data-keep-content-too-big>
 						<p class="text-xs text-muted-foreground">{ keepContentCount(ctx, "settings.keep_content.too_big", p.TooBig, "size", formatMailboxBytes(ctx, data.MaxBytes)) }</p>
+						if data.OverLimit {
 						@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Class: "shrink-0", Attributes: templ.Attributes{
 							"hx-post":                      fmt.Sprintf("/api/accounts/%s/keep-content/over-limit", data.AccountID),
 							"hx-target":                    "#" + keepContentProgressID(data.AccountID),
@@ -230,6 +254,7 @@ templ KeepContentProgress(data KeepContentData) {
 						}}) {
 							@icon.Download(icon.Props{Class: "size-3.5"})
 							{ i18n.T(ctx, "settings.keep_content.download_anyway") }
+						}
 						}
 					</div>
 				}

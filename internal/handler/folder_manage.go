@@ -247,14 +247,21 @@ func (h *Handler) loadFolderKeptContent(ctx context.Context, db *storage.DB, own
 		return nil
 	}
 	level, err := db.AccountKeepContent(ctx, owner, data.Account.ID)
-	if err != nil || !level.KeepsAhead() {
+	if err != nil {
 		return err
+	}
+	limits, err := h.userIMAP.KeepContentLimits(ctx, owner)
+	if err != nil {
+		return err
+	}
+	if level = limits.Level(level); !level.KeepsAhead() {
+		return nil
 	}
 	data.KeepContent = level
 	if data.Account.Provider == providers.ProviderGmail {
 		return nil
 	}
-	data.FolderKept, err = db.FolderKeptContent(ctx, data.Account.ID, level.Since(time.Now()), h.userIMAP.KeptContentMaxBytes())
+	data.FolderKept, err = db.FolderKeptContent(ctx, data.Account.ID, level.Since(time.Now()), limits.MaxMessageBytes)
 	return err
 }
 

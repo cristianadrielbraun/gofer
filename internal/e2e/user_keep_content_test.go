@@ -167,3 +167,47 @@ func TestUserFolderKeepContent(t *testing.T) {
 		}
 	}
 }
+
+// An administrator's policy shows in the Keep mail dialog, as levels that
+// can't be chosen and a note, and the routes refuse what it doesn't allow.
+// Someone without the policy isn't limited.
+func TestUserKeepContentFollowsPolicies(t *testing.T) {
+	f := newUserStorageFixtureMode(t, true)
+	alice, bob := f.accounts["alice"].ID, f.accounts["bob"].ID
+	for _, statement := range []string{
+		`INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES ('p-keep', 'Keep', 'keep', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES ('p-keep', 'mail.max_keep_content', '"days:30"', CURRENT_TIMESTAMP)`,
+		`INSERT INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES ('p-keep', 'mail.keep_content_over_limit', 'false', CURRENT_TIMESTAMP)`,
+		`INSERT INTO policy_assignments (policy_id, target_kind, target_id, created_at) VALUES ('p-keep', 'user', 'alice', CURRENT_TIMESTAMP)`,
+		`INSERT INTO admin_revisions (name, revision) VALUES ('policy', 1) ON CONFLICT(name) DO UPDATE SET revision = revision + 1`,
+	} {
+		if _, err := f.system.Write().Exec(statement); err != nil {
+			t.Fatal(statement, err)
+		}
+	}
+
+	response := f.request("alice", http.MethodGet, "/api/accounts/"+alice+"/keep-content/manage", "")
+	body := response.Body.String()
+	if response.Code != http.StatusOK || !strings.Contains(body, "data-keep-content-limit") || !strings.Contains(body, "Your administrator allows keeping up to “Last 30 days”.") {
+		t.Fatal("alice's dialog has no limit note", response.Code, body)
+	}
+	if got := strings.Count(body, "data-keep-content-not-allowed"); got != 3 {
+		t.Fatalf("%d levels can't be chosen, want 90 days, 365 days and everything", got)
+	}
+
+	response = f.request("alice", http.MethodPost, "/api/accounts/"+alice+"/keep-content", url.Values{"level": {"days:90"}}.Encode())
+	if body := response.Body.String(); response.Code != http.StatusOK || !strings.Contains(body, "Your administrator doesn&#39;t allow keeping this much mail.") || !strings.Contains(body, `data-saved-value="when_opened"`) {
+		t.Fatal("choosing more than allowed", response.Code, body)
+	}
+	if response := f.request("alice", http.MethodPost, "/api/accounts/"+alice+"/keep-content", url.Values{"level": {"days:30"}}.Encode()); !strings.Contains(response.Body.String(), `data-saved-value="days:30"`) {
+		t.Fatal("choosing the limit", response.Code, response.Body.String())
+	}
+	if response := f.request("alice", http.MethodPost, "/api/accounts/"+alice+"/keep-content/over-limit", ""); response.Code != http.StatusForbidden {
+		t.Fatal("download over the limit when not allowed", response.Code, response.Body.String())
+	}
+
+	response = f.request("bob", http.MethodGet, "/api/accounts/"+bob+"/keep-content/manage", "")
+	if body := response.Body.String(); response.Code != http.StatusOK || strings.Contains(body, "data-keep-content-limit") || strings.Contains(body, "data-keep-content-not-allowed") {
+		t.Fatal("bob's dialog is limited", response.Code, body)
+	}
+}
