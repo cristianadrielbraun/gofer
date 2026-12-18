@@ -4729,6 +4729,27 @@ func (db *DB) GetFolderRole(ctx context.Context, folderID string) (string, error
 	return role, nil
 }
 
+// NewMailFolderRole returns the folder's own role and whether it is a
+// shared Inbox shown in the unified Inbox. An unknown folder or a folder
+// of another account returns sql.ErrNoRows.
+func (db *DB) NewMailFolderRole(ctx context.Context, accountID, folderID string) (string, bool, error) {
+	var role string
+	var owner sql.NullString
+	err := db.Read().QueryRowContext(ctx, `SELECT f.role, (
+		SELECT a.user_id FROM accounts a
+		JOIN shared_mailboxes m ON m.account_id = a.id AND m.email = f.shared_mailbox
+		WHERE a.id = f.account_id AND a.hidden = 0 AND a.is_deleting = 0 AND a.email_sync_enabled = 1
+		  AND m.state = 'active' AND m.enabled = 1
+		  AND f.shared_role = 'inbox' AND f.selectable = 1 AND f.discovery_state = 'active'
+	) FROM folders f WHERE f.id = ? AND f.account_id = ?`, folderID, accountID).Scan(&role, &owner)
+	if err != nil || !owner.Valid {
+		return role, false, err
+	}
+	settings := db.getStoredUISettings(ctx, owner.String)
+	included := sharedmailbox.SettingsFrom(settings).InUnified && settings[unifiedFolderAccountSettingKey("inbox", accountID)] != "false"
+	return role, included, nil
+}
+
 func (db *DB) RefreshFolderUnreadCount(ctx context.Context, folderID string) (int, error) {
 	if err := db.flushFolderThreadState(ctx, folderID); err != nil {
 		return 0, err
