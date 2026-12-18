@@ -1,11 +1,14 @@
 (function () {
   var themeColor = document.querySelector('meta[name="theme-color"]')
+  var colorScheme = document.querySelector('meta[name="color-scheme"]')
   if (!themeColor) return
   var root = document.documentElement
 
   function syncThemeColor() {
+    var scheme = root.classList.contains("dark") ? "dark" : "light"
+    if (colorScheme && colorScheme.content !== scheme) colorScheme.content = scheme
     var color = getComputedStyle(root).getPropertyValue("--background").trim()
-    if (themeColor.content !== color) themeColor.content = color
+    if (color && themeColor.content !== color) themeColor.content = color
   }
 
   syncThemeColor()

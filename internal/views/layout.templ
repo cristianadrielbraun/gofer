@@ -319,9 +319,13 @@ templ ResizeHandle(panel string) {
 // ThemeColorsStyle paints the installed app before external scripts and styles
 // load. The Settings editor can replace the palette blocks in place.
 templ ThemeColorsStyle(uiSettings map[string]string) {
+	{{ customCSS := customThemeCSS(uiSettings) }}
+	{{ scheme, tint := appLaunchTheme(uiSettings, customCSS) }}
+	<meta name="color-scheme" content={ scheme }/>
+	<meta name="theme-color" content={ tint } media="(display-mode: standalone)"/>
 	@templ.Raw(`<style media="(display-mode: standalone)">` + assets.ThemeBackgrounds + `</style>`)
 	// The Custom theme's palette comes before its hand edits so they win.
-	@templ.Raw(`<style data-custom-theme>` + customThemeCSS(uiSettings) + `</style>`)
+	@templ.Raw(`<style data-custom-theme>` + customCSS + `</style>`)
 	// The chosen fonts follow, for every style but Express.
 	@templ.Raw(`<style data-font-choice>` + googlefonts.ChoiceCSS(uiSettingGet(uiSettings, googlefonts.BodySetting, ""), uiSettingGet(uiSettings, googlefonts.HeadingSetting, "")) + `</style>`)
 	// The text weights' steps, which input.css adds to each role's weights.
@@ -329,7 +333,6 @@ templ ThemeColorsStyle(uiSettings map[string]string) {
 	for _, style := range themecolors.Styles {
 		@templ.Raw(`<style data-theme-colors="` + style + `">` + themeColorsCSS(uiSettings, style) + `</style>`)
 	}
-	<meta name="theme-color" content="" media="(display-mode: standalone)"/>
 	<script defer src={ assetver.URL("/assets/js/app-theme.js") }></script>
 }
 
