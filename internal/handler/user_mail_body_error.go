@@ -16,9 +16,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
-// emailBodyFailure is what the reading pane needs to replace its loader with an
-// explanation. The iframe cannot show the error itself because it stays hidden
-// until the body reports its height.
+// emailBodyFailure gives the reading pane enough information to show a
+// download error and the actions available to the user.
 type emailBodyFailure struct {
 	Type      string `json:"type"`
 	EmailID   string `json:"emailId"`
@@ -36,7 +35,7 @@ type emailBodyFailure struct {
 }
 
 // writeEmailBodyError answers a body iframe with a page that posts the failure
-// to the reading pane. Without it the pane waits for a resize that never comes.
+// to the reading pane so it can end the pending request.
 func (h *Handler) writeEmailBodyError(w http.ResponseWriter, ctx context.Context, owner, emailID, accountID string, err error) {
 	failure := emailBodyFailure{Type: "emailBodyError", EmailID: emailID, Kind: "unavailable", Message: "This message couldn't be downloaded from the mail server."}
 	status := http.StatusServiceUnavailable
@@ -74,7 +73,7 @@ func (h *Handler) writeEmailBodyError(w http.ResponseWriter, ctx context.Context
 		w.Header().Set(accountReconnectHeader, "true")
 	}
 	w.WriteHeader(status)
-	_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script nonce="` + nonce + `">parent.postMessage(` + string(payload) + `,'*')</script></body></html>`))
+	_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script nonce="` + nonce + `">var failure=` + string(payload) + `;failure.requestId=new URLSearchParams(window.location.search).get('body_request');parent.postMessage(failure,'*')</script></body></html>`))
 }
 
 // keepWouldHaveHelped reports whether keeping the account's mail on this

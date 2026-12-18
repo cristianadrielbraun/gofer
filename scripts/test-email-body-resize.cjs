@@ -20,20 +20,28 @@ const script = match[1].replace('%q', '"7"')
 function frame(layout, {width = 600, height = 150} = {}) {
   const tasks = []
   const reports = []
+  const ready = []
   const observers = []
+  const events = {}
   const win = {
     innerWidth: width,
     innerHeight: height,
     scrollY: 0,
-    addEventListener(type, callback) { if (type === 'load') tasks.push(callback) },
+    location: {search: '?body_request=17'},
+    addEventListener(type, callback) {
+      if (type === 'load') tasks.push(callback)
+      else events[type] = callback
+    },
   }
   let content = layout
   const observe = () => observers.forEach(callback => tasks.push(() => callback([])))
   vm.runInNewContext(script, {
+    URLSearchParams,
     window: win,
     document: {
       body: {},
       documentElement: {},
+      addEventListener(type, callback) { events[type] = callback },
       createRange: () => ({selectNodeContents() {}, getBoundingClientRect: () => ({bottom: content(win.innerWidth, win.innerHeight)})}),
       querySelectorAll: () => [],
     },
@@ -43,6 +51,10 @@ function frame(layout, {width = 600, height = 150} = {}) {
     ResizeObserver: class { constructor(callback) { observers.push(callback) } observe() {} },
     parent: {
       postMessage(message) {
+        if (message.type === 'emailBodyReady') {
+          ready.push(message)
+          return
+        }
         reports.push(message)
         tasks.push(() => {
           const next = Math.max(100, Math.ceil(message.height))
@@ -55,6 +67,7 @@ function frame(layout, {width = 600, height = 150} = {}) {
   })
   const result = {
     reports,
+    ready,
     get height() { return win.innerHeight },
     // settle runs the frame until it stops reporting.
     settle(label) {
@@ -69,6 +82,14 @@ function frame(layout, {width = 600, height = 150} = {}) {
     resize(newWidth) {
       win.innerWidth = newWidth
       observe()
+      return result
+    },
+    resume() {
+      events.visibilitychange()
+      return result
+    },
+    restore() {
+      events.pageshow({persisted: true})
       return result
     },
     // change lays the content out differently, as an image that loads does.
@@ -93,6 +114,7 @@ assert.ok(wrapper.height <= 182, 'a min-height:100vh wrapper stops within one st
 const ordinary = frame(() => 900).settle('ordinary body')
 assert.equal(ordinary.height, 916, 'an ordinary body gets its height plus 16px')
 assert.equal(ordinary.reports.length, 1, 'an ordinary body reports once')
+assert.equal(ordinary.reports[0].requestId, '17', 'the report identifies its navigation')
 
 const growing = frame(() => 100).settle('short body')
 assert.equal(growing.height, 116)
@@ -126,5 +148,16 @@ assert.equal(text.height, 616, 'wider text shrinks it again')
 let reloaded = table
 for (let i = 0; i < 3; i++) reloaded = frame(fillingTable(400), {height: reloaded.height}).settle('reload ' + (i + 1))
 assert.equal(reloaded.height, 416, 'loading the body again does not grow a table that fills the frame')
+
+const collapsed = frame(() => 340, {width: 0}).settle('initially collapsed body')
+assert.equal(collapsed.reports.length, 0, 'a zero-width frame does not report geometry')
+assert.equal(collapsed.ready.length, 1, 'ready is delivered regardless of available geometry')
+assert.equal(collapsed.ready[0].requestId, '17')
+collapsed.resize(375).settle('body after expansion')
+assert.equal(collapsed.reports.at(-1).height, 356)
+const reportsBeforeResume = collapsed.reports.length
+collapsed.resume().settle('foreground measurement')
+collapsed.restore().settle('back-forward cache measurement')
+assert.equal(collapsed.reports.length, reportsBeforeResume + 2, 'each restore can resend the current measured size')
 
 console.log('Email body resize tests passed')

@@ -22,12 +22,13 @@ function element(tag) {
 
 let inserted = null
 const iframe = element('iframe')
+iframe.isConnected = true
 iframe.parentNode = {insertBefore(card) { inserted = card }}
 const requests = []
 const context = vm.createContext({
   document: {
     createElement: element,
-    querySelector: selector => selector.startsWith('[data-email-body-frame]') ? iframe : null,
+    querySelector: () => null,
   },
   window: {},
   htmx: {ajax: (method, url, options) => requests.push([method, url, options.target])},
@@ -44,10 +45,11 @@ vm.runInContext(source.slice(from, to), context)
 const texts = node => [node.textContent, ...node.childNodes.flatMap(texts)].filter(Boolean)
 const find = (node, text) => node.textContent === text ? node : node.childNodes.map(child => find(child, text)).find(Boolean)
 
-context.showEmailBodyError({emailId: '42', kind: 'unavailable', message: 'down'})
+context.showEmailBodyError({emailId: '42', kind: 'unavailable', message: 'down'}, iframe, true)
+assert.equal(iframe.hidden, true, 'a reported error replaces the message body')
 assert.ok(!texts(inserted).includes('js.mail.body.keep_hint'), 'no hint unless the server offers it')
 
-context.showEmailBodyError({emailId: '42', kind: 'unavailable', message: 'down', keepAccountId: 'acct 1'})
+context.showEmailBodyError({emailId: '42', kind: 'unavailable', message: 'down', keepAccountId: 'acct 1'}, iframe, true)
 assert.ok(texts(inserted).includes('js.mail.body.keep_hint'))
 const button = find(inserted, 'js.mail.body.keep_mail')
 assert.ok(button, 'the card offers the Keep mail dialog')
