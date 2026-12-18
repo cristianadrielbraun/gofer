@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/cristianadrielbraun/gofer/internal/authz"
 )
 
 var ErrLastActiveAdmin = errors.New("cannot deactivate the last active super administrator")
@@ -50,96 +48,6 @@ func scanUser(row rowScanner) (*User, error) {
 		user.DisabledAt = &disabledAt.Time
 	}
 	return user, nil
-}
-
-func (m *Manager) CreateOrUpdateUser(ctx context.Context, username, name, avatarURL string) (*User, error) {
-	username, usernameNormalized, err := PrepareUsername(username)
-	if err != nil {
-		return nil, err
-	}
-	existing, err := scanUser(m.db.Read().QueryRowContext(ctx,
-		userSelect+` WHERE username_normalized = ?`, usernameNormalized,
-	))
-	if err != nil && err != sql.ErrNoRows {
-		return nil, fmt.Errorf("lookup user: %w", err)
-	}
-
-	if err == nil {
-		now := m.clock.Now()
-		if name != "" {
-			_, err = m.db.Write().ExecContext(ctx,
-				`UPDATE users SET username = ?, name = ?, avatar_url = ?, updated_at = ? WHERE id = ?`,
-				username, name, avatarURL, now, existing.ID,
-			)
-			if err != nil {
-				return nil, fmt.Errorf("update user: %w", err)
-			}
-			existing.Name = name
-			existing.AvatarURL = avatarURL
-		} else if _, err := m.db.Write().ExecContext(ctx,
-			`UPDATE users SET username = ?, updated_at = ? WHERE id = ?`,
-			username, now, existing.ID,
-		); err != nil {
-			return nil, fmt.Errorf("update user spelling: %w", err)
-		}
-		existing.Username = username
-		return existing, nil
-	}
-
-	var id string
-	var now time.Time
-	isAdminVal := 0
-	userType := UserTypeWebmail
-	err = m.runSecurityTransition(ctx, SecurityTransitionLoginCompletion, func(tx *sql.Tx) error {
-		policy, err := readInstanceSecurityPolicy(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if policy.MFA.RequiresAllUsers() {
-			return ErrInstanceMFAEnrollmentNeeded
-		}
-
-		var userCount int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&userCount); err != nil {
-			return fmt.Errorf("count users before creation: %w", err)
-		}
-		if userCount == 0 {
-			isAdminVal = 1
-			userType = UserTypeManagement
-		}
-		id, err = m.tokens.ID()
-		if err != nil {
-			return fmt.Errorf("generate user ID: %w", err)
-		}
-		now = m.clock.Now()
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO users (id, username, username_normalized, name, avatar_url, status, user_type, is_admin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, username, usernameNormalized, name, avatarURL, UserStatusActive, userType, isAdminVal, now, now,
-		); err != nil {
-			return fmt.Errorf("insert user: %w", err)
-		}
-		if userType == UserTypeManagement {
-			return assignAdministratorRole(ctx, tx, id, authz.RoleSuperAdmin, "", now)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return &User{
-		ID:                 id,
-		Username:           username,
-		UsernameNormalized: usernameNormalized,
-		Name:               name,
-		AvatarURL:          avatarURL,
-		Status:             UserStatusActive,
-		AuthVersion:        1,
-		UserType:           userType,
-		IsAdmin:            isAdminVal == 1,
-		CreatedAt:          now,
-		UpdatedAt:          now,
-	}, nil
 }
 
 func (m *Manager) GetUserByUsername(ctx context.Context, username string) (*User, error) {
