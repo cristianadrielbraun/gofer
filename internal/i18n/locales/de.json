@@ -3758,6 +3758,7 @@
   "js.compose.forward.subject": "Betreff:",
   "js.compose.forward.title": "Weitergeleitete Nachricht",
   "js.compose.forward.to": "An:",
+  "js.compose.from.choose": "Absender auswählen",
   "js.compose.from.custom": "Benutzerdefinierter Absender",
   "js.compose.from.domains_only": "Dieser Server sendet nur von Adressen der Domains {domains}.",
   "js.compose.from.invalid": "Gib eine gültige Absenderadresse ein.",
