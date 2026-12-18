@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
@@ -27,6 +28,8 @@ import (
 // A session holds an account activity guard, but leases user storage only for
 // snapshots and commits. Background discovery/IDLE require explicit Start.
 type UserIMAP struct {
+	// keptContentRuns hears about keep-mail runs that download mail.
+	keptContentRuns   atomic.Pointer[KeptContentRunReporter]
 	accounts          *config.UserAccountStore
 	blobs             *store.BlobStore
 	events            *EventBus
@@ -62,6 +65,7 @@ type UserIMAP struct {
 	mailQueue         UserMailQueue
 	credentials       *mailauth.UserCredentials
 	fileCleanup       map[string]time.Time
+	kept              *keptContentState
 	watches           map[userIMAPWatchKey]*userIMAPWatch
 	idleCount         int
 	watchRuns         sync.WaitGroup
@@ -250,8 +254,13 @@ func (s *UserIMAP) work(index int) {
 			s.startJobLocked(job)
 			s.mu.Unlock()
 			s.wakeBackground()
-			if err := s.Sync(s.ctx, job.owner, job.account); err != nil && s.ctx.Err() == nil {
-				log.Printf("user IMAP sync %s: %v", job.account, err)
+			if err := s.Sync(s.ctx, job.owner, job.account); err != nil {
+				if s.ctx.Err() == nil {
+					log.Printf("user IMAP sync %s: %v", job.account, err)
+				}
+			} else {
+				// New mail may be mail to keep.
+				s.RequestKeptContent(job.owner, job.account)
 			}
 			next := s.finishJob(job)
 			s.wakeBackground()
@@ -639,21 +648,30 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 // never mistakes a partial cache for success. The account gate coalesces readers.
 func (s *UserIMAP) EnsureBody(ctx context.Context, owner string, msgID int64) error {
 	_, err := s.ensureBody(ctx, owner, msgID, bodyEnsure)
-	return err
+	return s.opened(ctx, owner, msgID, err)
 }
 
 // EnsureFullBody is EnsureBody for a message the reader asked to see although
 // it is larger than Gofer downloads on its own.
 func (s *UserIMAP) EnsureFullBody(ctx context.Context, owner string, msgID int64) error {
 	_, err := s.ensureBody(ctx, owner, msgID, bodyEnsureFull)
-	return err
+	return s.opened(ctx, owner, msgID, err)
 }
 
 // RefetchBody bypasses saved MIME and replaces the cache only after a complete,
 // verified fetch. Failed refreshes leave the readable body and attachments intact.
 func (s *UserIMAP) RefetchBody(ctx context.Context, owner string, msgID int64) error {
 	_, err := s.ensureBody(ctx, owner, msgID, bodyRefetch)
-	return err
+	return s.opened(ctx, owner, msgID, err)
+}
+
+// opened finishes a body the person asked for: once it is on disk, it is
+// theirs and stays, even if Gofer downloaded it on its own before.
+func (s *UserIMAP) opened(ctx context.Context, owner string, msgID int64, err error) error {
+	if err != nil {
+		return err
+	}
+	return s.forgetKeptAhead(ctx, owner, msgID)
 }
 
 // RepairCalendarBody re-parses the saved MIME of a message the old parser
@@ -671,6 +689,10 @@ const (
 	bodyEnsureFull
 	bodyRefetch
 	bodyRepairCalendar
+	// bodyKeep downloads a message to keep it on disk: it counts as stored
+	// only once its original is, since bodies cached without it can't
+	// give the attachments again. The caller sets the size limit.
+	bodyKeep
 )
 
 func (s *UserIMAP) ensureBody(ctx context.Context, owner string, msgID int64, mode bodyMode) (repaired bool, err error) {
@@ -721,6 +743,8 @@ func (s *UserIMAP) ensureBody(ctx context.Context, owner string, msgID int64, mo
 					return err
 				}
 				fetched = !legacy
+			} else if mode == bodyKeep {
+				fetched = rawPath != ""
 			} else {
 				fetched = !force && db.IsBodyFetchedInternal(ctx, msgID)
 			}

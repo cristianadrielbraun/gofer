@@ -326,6 +326,11 @@ type FoldersData struct {
 	Account Account
 	Folders []Folder
 	Labels  []Label
+	// KeepContent is how much of the account's mail is kept on the server,
+	// and FolderKept each folder's share of it by folder id, set only when
+	// that level keeps mail ahead and the account has folders to choose.
+	KeepContent KeepContent
+	FolderKept  map[string]FolderKept
 }
 
 // FolderMoveData is the dialog that picks where one of an account's

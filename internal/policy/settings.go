@@ -303,3 +303,38 @@ var ProfileTransfer = Bool(Spec{
 	Key: "data.profile_transfer", Category: CategoryData, Kind: KindCapability,
 	Label: "admin.policy.setting.profile_transfer", Help: "admin.policy.setting.profile_transfer.help",
 }, true)
+
+// MaxKeepContent is the most of each account's mail people may keep on
+// this server: "when_opened" for only what they open, "days:N" for the
+// last N days, or "all". A higher level someone already chose keeps this
+// much instead, and what was kept beyond it is removed at the account's
+// next run; their choice comes back if the limit is raised again. What
+// people open is kept whatever this says.
+var MaxKeepContent = Enum(Spec{
+	Key: "mail.max_keep_content", Category: CategoryAccounts, Kind: KindLimit,
+	Label: "admin.policy.setting.max_keep_content", Help: "admin.policy.setting.max_keep_content.help",
+}, KeepContentAll, KeepContentWhenOpened, "days:30", "days:90", "days:365", KeepContentAll)
+
+// MaxKeepContent's first and last choices.
+const (
+	KeepContentWhenOpened = "when_opened"
+	KeepContentAll        = "all"
+)
+
+// KeepContentMaxMessageSize is, in MB, the largest message kept on this
+// server on its own when people keep an account's mail. Bigger ones are
+// listed in the Keep mail dialog, and kept once opened. It can't be more
+// than the largest message Gofer opens.
+var KeepContentMaxMessageSize = Int(Spec{
+	Key: "mail.keep_content_max_message_size", Category: CategoryAccounts, Kind: KindLimit,
+	Label: "admin.policy.setting.keep_content_max_message_size", Help: "admin.policy.setting.keep_content_max_message_size.help",
+}, 25, 1, 64)
+
+// KeepContentOverLimit lets people download, in one go, the mail of an
+// account that is over KeepContentMaxMessageSize, from the Keep mail
+// dialog or an AI app. Turned off, that's refused; opening a big message
+// still works.
+var KeepContentOverLimit = Bool(Spec{
+	Key: "mail.keep_content_over_limit", Category: CategoryAccounts, Kind: KindCapability,
+	Label: "admin.policy.setting.keep_content_over_limit", Help: "admin.policy.setting.keep_content_over_limit.help",
+}, true)

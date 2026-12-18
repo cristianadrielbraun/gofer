@@ -37,6 +37,8 @@ type managedMCPFixture struct {
 	system   *storage.DB
 	accounts *config.UserAccountStore
 	server   *httptest.Server
+	// imap is the routes' mail service, for tests of what they decide.
+	imap *mail.UserIMAP
 }
 
 // newManagedMCPFixture mounts a managed Gofer's routes the way managed
@@ -91,6 +93,7 @@ func newManagedMCPServer(t *testing.T) *managedMCPFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.imap = imap
 	// New installs its database's DAV server check for the whole package;
 	// put the previous one back so later tests don't use a closed database.
 	previousPolicy := davServerPolicy.Load()

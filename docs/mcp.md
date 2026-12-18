@@ -62,14 +62,14 @@ Each tool needs a scope, chosen when you allow a client or make a token:
 
 | Scope | Tools |
 | --- | --- |
-| Read mail (`mail.read`) | `list_accounts`, `list_folders`, `get_unread_summary`, `list_messages`, `search_messages`, `read_message`, `list_tags`, `list_identities`, `list_signatures`, `list_calendars` |
+| Read mail (`mail.read`) | `list_accounts`, `list_folders`, `get_keep_mail_locally`, `get_unread_summary`, `list_messages`, `search_messages`, `read_message`, `list_tags`, `list_identities`, `list_signatures`, `list_calendars` |
 | Organize mail (`mail.organize`) | `mark_messages` (read, unread, starred), `move_messages`, `archive_messages`, `mark_spam`, `tag_messages`, `delete_messages`, `mark_folder_read`, `empty_folder` |
 | Send mail (`mail.send`) | `send_message` (now or later, with attachments), `save_draft`, `discard_draft`, `reply_to_message` (and reply-all), `forward_message`, `get_send_status` |
 | Read calendars (`calendar.read`) | `list_events` (between two days, up to a year), `read_event` (description, organizer, guests and their answers, meeting link) |
 | Manage calendars (`calendar.manage`) | `create_event` (once or repeating, with guests), `update_event` (only the fields given; one date or the whole series), `delete_event`, `respond_to_event` (accept, tentative, decline; one date or the whole series) |
 | Read contacts (`contacts.read`) | `search_contacts` (by name, address, phone number or company), `read_contact` |
 | Manage contacts (`contacts.manage`) | `save_contact` (add one, or change only the fields given; it stays on the accounts that hold it), `delete_contact` (to the contacts' Trash) |
-| Manage accounts (`accounts.manage`) | `discover_account_settings`, `test_account_connection` (IMAP/SMTP or JMAP), `add_account` (IMAP/SMTP or JMAP), `update_account`, `set_account_services` (mail, contacts, calendar), `set_shared_mailbox_enabled`, `rename_shared_mailbox`, `set_account_color`, `reorder_accounts`, `sync_accounts`, `remove_account`, `sync_contacts_and_calendars` |
+| Manage accounts (`accounts.manage`) | `discover_account_settings`, `test_account_connection` (IMAP/SMTP or JMAP), `add_account` (IMAP/SMTP or JMAP), `update_account`, `set_account_services` (mail, contacts, calendar), `set_shared_mailbox_enabled`, `rename_shared_mailbox`, `set_keep_mail_locally`, `set_folder_kept_locally`, `retry_keep_mail_locally`, `download_keep_mail_over_limit`, `set_account_color`, `reorder_accounts`, `sync_accounts`, `remove_account`, `sync_contacts_and_calendars` |
 | Manage folders and settings (`settings.manage`) | `create_folder`, `rename_folder`, `move_folder`, `delete_folder`, `set_appearance` (color and icon of a folder or tag), `reorder_folders`, `set_folder_roles`, `rename_tag`, `delete_tag`, `save_identity`, `delete_identity`, `set_default_identity`, `set_shared_identity_enabled`, `save_signature`, `delete_signature`, `set_account_signatures`, `get_settings`, `update_settings`, `subscribe_calendar` |
 
 Every tool does what the same action in Gofer does, with the same checks, and
@@ -84,6 +84,17 @@ calendars (CardDAV and CalDAV on the same server). Shared mailboxes the login
 can open are found on their own, over IMAP or JMAP ([shared mailboxes](./shared-mailboxes.md)).
 `list_accounts` lists them, and those turned off; `set_shared_mailbox_enabled`
 turns one on or off.
+
+`list_accounts` also says how much of each account's mail Gofer keeps on its
+own server: only what is opened, the last 30, 90 or 365 days, or everything.
+`get_keep_mail_locally` shows how far downloading it has come and what each
+level would keep, and `set_keep_mail_locally` changes it, as the account's
+"Keep mail on this server" dialog does. `list_folders` says which folders are
+included, and `set_folder_kept_locally` includes or leaves one out, except on
+Gmail, whose labels aren't folders. On a server with policies, an
+administrator can limit how much is kept: `get_keep_mail_locally` gives the
+most allowed (`max_level`) and whether `download_keep_mail_over_limit` is
+allowed, and the tools refuse more than that.
 
 Replies go out as the shared mailbox the message is in, and mail sent or saved
 from a shared mailbox's address goes to that mailbox's Sent or Drafts, as in

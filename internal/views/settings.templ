@@ -2594,7 +2594,7 @@ templ SettingsAccountActionsMenu(account models.Account) {
 			}) {
 				@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 			}
-			@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-48 normal-case tracking-normal", Attributes: templ.Attributes{"data-account-actions-menu": account.ID}}) {
+			@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet " + fitMenuWidth + " max-h-[var(--available-height)] normal-case tracking-normal", Attributes: templ.Attributes{"data-account-actions-menu": account.ID}}) {
 				@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-[10px] uppercase tracking-wider text-muted-foreground"}) {
 					{ i18n.T(ctx, "settings.account.actions") }
 				}
@@ -2645,6 +2645,21 @@ templ SettingsAccountActionsMenu(account models.Account) {
 							@icon.Folders(icon.Props{Class: "size-3.5"})
 						}
 						{ foldersDialogName(ctx, account, len(account.Labels) > 0) }
+					}
+					if account.Provider != providers.ProviderLocal {
+						@dropdownmenu.Item(dropdownmenu.ItemProps{
+							Class: "justify-start gap-2",
+							Attributes: templ.Attributes{
+								"type":                    "button",
+								"hx-get":                  fmt.Sprintf("/api/accounts/%s/keep-content/manage", account.ID),
+								"hx-target":               "#edit-account-container",
+								"hx-swap":                 "innerHTML",
+								"data-account-keep-content": account.ID,
+							},
+						}) {
+							@icon.HardDriveDownload(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "settings.account.keep_content") }
+						}
 					}
 				}
 				if accountOpensSharedMailboxes(account) {

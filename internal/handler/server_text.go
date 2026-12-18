@@ -663,6 +663,7 @@ var serverTextKeys = map[string]string{
 	"A folder can't be moved into itself.":                                                                 "server.text.a_folder_cant_be_moved_into_itself",
 	"A folder can't be moved into one of its own subfolders.":                                              "server.text.a_folder_cant_be_moved_into_its_subfolders",
 	"Couldn't create the folder.":                                                                          "server.text.couldnt_create_the_folder",
+	"Couldn't change which folders are kept.":                                                              "server.text.couldnt_change_which_folders_are_kept",
 	"Couldn't load the folders.":                                                                           "server.text.couldnt_load_the_folders",
 	"Couldn't load the folder.":                                                                            "server.text.couldnt_load_the_folder",
 	"Couldn't save view appearance.":                                                                       "server.text.couldnt_save_view_appearance",

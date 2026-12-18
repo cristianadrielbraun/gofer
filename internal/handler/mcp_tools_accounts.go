@@ -302,7 +302,7 @@ func (h *Handler) mcpAccountView(ctx context.Context, userID, accountID string) 
 	if err != nil {
 		return mcpAccount{}, err
 	}
-	return h.mcpAccountDetails(ctx, account), nil
+	return h.mcpAccountDetails(ctx, userID, account), nil
 }
 
 func (h *Handler) mcpSetService(ctx context.Context, accountID, service string, enabled bool) error {
