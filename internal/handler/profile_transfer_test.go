@@ -534,8 +534,8 @@ func TestProfileImportReplacesConnectedAccountSettings(t *testing.T) {
 	ctx := t.Context()
 	current, err := target.accountStore.CreateAccount(ctx, "default", &models.CreateAccountRequest{
 		Provider: "imap", EmailAddress: "robin@mail.example.test", DisplayName: "Old Name",
-		IMAPHost: "old-imap.example.test", IMAPPort: 993, IMAPTLSMode: "tls",
-		SMTPHost: "old-smtp.example.test", SMTPPort: 465, SMTPTLSMode: "tls",
+		IMAPHost: "imap.example.test", IMAPPort: 143, IMAPTLSMode: "starttls",
+		SMTPHost: "smtp.example.test", SMTPPort: 587, SMTPTLSMode: "starttls",
 		Username: "robin", Password: "kept-password", AuthMethod: "plain",
 	})
 	if err != nil {
@@ -556,8 +556,8 @@ func TestProfileImportReplacesConnectedAccountSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.IMAPHost != "imap.example.test" || cfg.SMTPHost != "smtp.example.test" {
-		t.Fatalf("servers were not replaced: %+v", cfg)
+	if cfg.IMAPPort != 993 || cfg.IMAPTLSMode != "tls" || cfg.SMTPPort != 465 || cfg.SMTPTLSMode != "tls" {
+		t.Fatalf("server settings were not replaced: %+v", cfg)
 	}
 	if password, err := target.accountStore.DecryptPassword(ctx, current.ID); err != nil || password != "kept-password" {
 		t.Fatalf("password = %q, %v", password, err)
@@ -587,6 +587,55 @@ func TestProfileImportReplacesConnectedAccountSettings(t *testing.T) {
 	}
 	if edit.ContactSync.BaseURL != "https://dav.example.test/" || !edit.SignatureSettings.NewEnabled {
 		t.Fatalf("contacts = %+v, signatures = %+v", edit.ContactSync, edit.SignatureSettings)
+	}
+}
+
+// A profile can't move a connected account to other servers, since its saved
+// password would go there: the account is left as it was, and the result
+// says so.
+func TestProfileImportKeepsAConnectedAccountsServers(t *testing.T) {
+	source := newProfileTestHandler(t)
+	seedProfileSource(t, source)
+	file, err := parseProfile(exportProfileForTest(t, source, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target := newProfileTestHandler(t)
+	ctx := t.Context()
+	current, err := target.accountStore.CreateAccount(ctx, "default", &models.CreateAccountRequest{
+		Provider: "imap", EmailAddress: "robin@mail.example.test", DisplayName: "Old Name",
+		IMAPHost: "imap.example.test", IMAPPort: 993, IMAPTLSMode: "tls",
+		SMTPHost: "smtp.other.example", SMTPPort: 465, SMTPTLSMode: "tls",
+		Username: "robin", Password: "kept-password", AuthMethod: "plain",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := profileImportOptions{Signatures: true, Accounts: map[string]bool{}, AccountActions: map[string]string{}}
+	for _, account := range file.Accounts {
+		options.AccountActions[account.Ref] = profileConflictReplace
+	}
+	result, err := target.importProfile(ctx, "default", file, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(result.AccountsKeptServers, []string{"robin@mail.example.test"}) || len(result.AccountsReplaced) != 0 || len(result.AccountFailures) != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	cfg, err := target.accountStore.GetConfig(ctx, current.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SMTPHost != "smtp.other.example" {
+		t.Fatalf("SMTP server = %q, want the account's own", cfg.SMTPHost)
+	}
+	accounts, err := target.db.GetAccounts(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accounts[0].Name != "Old Name" {
+		t.Fatalf("the refused account was renamed to %q", accounts[0].Name)
 	}
 }
 

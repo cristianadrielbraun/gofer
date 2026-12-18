@@ -857,12 +857,15 @@ type profileImportResult struct {
 	Accounts         []string
 	AccountsReplaced []string
 	AccountFailures  []string
-	Signatures       int
-	Contacts         int
-	ContactsReplaced int
-	ContactsSkipped  int
-	Preferences      bool
-	Rules            mailRulesImported
+	// AccountsKeptServers are accounts left as they were because the profile
+	// names other servers, which their saved password isn't sent to.
+	AccountsKeptServers []string
+	Signatures          int
+	Contacts            int
+	ContactsReplaced    int
+	ContactsSkipped     int
+	Preferences         bool
+	Rules               mailRulesImported
 	// RulesTooMany is set when the rules would have taken the user past the
 	// most rules one may have, so none were added.
 	RulesTooMany bool
@@ -908,7 +911,12 @@ func (h *Handler) importProfile(ctx context.Context, owner string, file *profile
 			accountIDs[account.Ref] = id
 			result.Accounts = append(result.Accounts, profileAccountName(account))
 		case plan.CanReplace && options.AccountActions[account.Ref] == profileConflictReplace:
-			if err := h.replaceProfileAccount(ctx, owner, plan.ExistingID, account, signatureIDs); err != nil {
+			err := h.replaceProfileAccount(ctx, owner, plan.ExistingID, account, signatureIDs)
+			if errors.Is(err, config.ErrPasswordForNewServer) || errors.Is(err, config.ErrOAuthServersFixed) {
+				result.AccountsKeptServers = append(result.AccountsKeptServers, profileAccountName(account))
+				continue
+			}
+			if err != nil {
 				log.Printf("profile import: replace account %s: %v", profileAccountName(account), err)
 				result.AccountFailures = append(result.AccountFailures, profileAccountName(account))
 				continue
@@ -1549,7 +1557,9 @@ func markImportedLoginResolved(w http.ResponseWriter, login string, remaining []
 // replaceProfileAccount gives an account that is already connected the
 // profile's settings: name, color, servers, contacts, calendars, signatures
 // and which services are on. It keeps the account's password or sign-in, its
-// mail and its identity.
+// mail and its identity. Servers other than the account's are refused, with
+// config.ErrPasswordForNewServer or config.ErrOAuthServersFixed, before
+// anything changes: the saved password only goes to its own servers.
 func (h *Handler) replaceProfileAccount(ctx context.Context, owner, id string, account profileAccount, signatureIDs map[string]string) error {
 	builtin := account.Provider == providers.ProviderGmail || account.Provider == providers.ProviderOutlook
 	name := strings.TrimSpace(account.DisplayName)

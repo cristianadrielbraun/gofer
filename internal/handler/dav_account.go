@@ -67,6 +67,16 @@ func parseDAVAccountForm(w http.ResponseWriter, r *http.Request, saved *models.E
 	return form, ""
 }
 
+// davSavedServer reports whether serverURL is on the server an account with
+// no mail saved its password for, the only one the saved password is sent to.
+func davSavedServer(data models.EditAccountData, serverURL string) bool {
+	saved := data.ContactSync.BaseURL
+	if davAccountService(data) == davServiceCalendar {
+		saved = data.CalendarSync.CalDAVBaseURL
+	}
+	return config.SameServerHost(config.ServerURLHost(serverURL), config.ServerURLHost(saved))
+}
+
 // davAccountService is the service an account with no mail is for: its
 // calendars, once it has a CalDAV server, or else its contacts.
 func davAccountService(data models.EditAccountData) string {
@@ -216,6 +226,10 @@ func (h *Handler) handleFindDAVItems(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if saved != nil && strings.TrimSpace(form.password) == "" {
+		if !davSavedServer(*saved, form.serverURL) {
+			http.Error(w, serverText(r.Context(), config.ErrPasswordForNewServer.Error()), http.StatusBadRequest)
+			return
+		}
 		var err error
 		if form.password, err = h.davAccountPassword(r.Context(), owner, id); err != nil {
 			userAccountError(w, r, err)
@@ -363,6 +377,10 @@ func (h *Handler) handleUpdateDAVAccount(w http.ResponseWriter, r *http.Request)
 	}
 	login := form
 	if strings.TrimSpace(login.password) == "" {
+		if !davSavedServer(*saved, form.serverURL) {
+			http.Error(w, serverText(r.Context(), config.ErrPasswordForNewServer.Error()), http.StatusBadRequest)
+			return
+		}
 		if login.password, err = h.davAccountPassword(r.Context(), owner, id); err != nil {
 			userAccountError(w, r, err)
 			return

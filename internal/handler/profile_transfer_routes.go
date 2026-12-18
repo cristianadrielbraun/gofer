@@ -229,15 +229,16 @@ func profileImportResultView(ctx context.Context, result profileImportResult) vi
 		rules = mailRulesImportNotice(ctx, result.Rules)
 	}
 	return views.ProfileImportResultData{
-		Rules:            rules,
-		Accounts:         result.Accounts,
-		AccountsReplaced: result.AccountsReplaced,
-		AccountFailures:  result.AccountFailures,
-		Signatures:       result.Signatures,
-		Contacts:         result.Contacts,
-		ContactsReplaced: result.ContactsReplaced,
-		ContactsSkipped:  result.ContactsSkipped,
-		Preferences:      result.Preferences,
+		Rules:               rules,
+		Accounts:            result.Accounts,
+		AccountsReplaced:    result.AccountsReplaced,
+		AccountFailures:     result.AccountFailures,
+		AccountsKeptServers: result.AccountsKeptServers,
+		Signatures:          result.Signatures,
+		Contacts:            result.Contacts,
+		ContactsReplaced:    result.ContactsReplaced,
+		ContactsSkipped:     result.ContactsSkipped,
+		Preferences:         result.Preferences,
 	}
 }
 

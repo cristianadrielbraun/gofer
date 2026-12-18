@@ -427,7 +427,7 @@ func (f *Fixture) useIMAPServer(t *testing.T, s *routedIMAPServer) {
 		t.Fatal(err)
 	}
 	for _, owner := range []string{"alice", "bob"} {
-		if err := f.accountStore.UpdateAccount(t.Context(), owner, f.accounts[owner].ID, &models.CreateAccountRequest{Provider: "imap", EmailAddress: owner + "@example.com", DisplayName: owner, IMAPHost: host, IMAPPort: port, IMAPTLSMode: "plaintext", SMTPHost: "smtp.example.com", Username: owner, AuthMethod: "plain"}); err != nil {
+		if err := f.accountStore.UpdateAccount(t.Context(), owner, f.accounts[owner].ID, &models.CreateAccountRequest{Provider: "imap", EmailAddress: owner + "@example.com", DisplayName: owner, IMAPHost: host, IMAPPort: port, IMAPTLSMode: "plaintext", SMTPHost: "smtp.example.com", Username: owner, Password: "synthetic-only", AuthMethod: "plain"}); err != nil {
 			t.Fatal(err)
 		}
 	}

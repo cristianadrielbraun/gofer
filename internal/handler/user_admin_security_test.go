@@ -135,7 +135,7 @@ func TestOwnedAdminSecurityRestartAndNativeRevocation(t *testing.T) {
 			if _, err := f.system.Write().Exec(`UPDATE users SET status='active' WHERE id='bob'; UPDATE sessions SET step_up_at=CURRENT_TIMESTAMP,step_up_method='totp' WHERE user_id='administrator'`); err != nil {
 				t.Fatal(err)
 			}
-			if err := f.h.userAccounts.UpdateAccount(t.Context(), "alice", f.accounts["alice"].ID, &models.CreateAccountRequest{Provider: "imap", EmailAddress: "alice@example.com", DisplayName: "alice", IMAPHost: host, IMAPPort: port, IMAPTLSMode: "plaintext", SMTPHost: "smtp.example.com", Username: "alice", AuthMethod: "plain"}); err != nil {
+			if err := f.h.userAccounts.UpdateAccount(t.Context(), "alice", f.accounts["alice"].ID, &models.CreateAccountRequest{Provider: "imap", EmailAddress: "alice@example.com", DisplayName: "alice", IMAPHost: host, IMAPPort: port, IMAPTLSMode: "plaintext", SMTPHost: "smtp.example.com", Username: "alice", Password: "alice-secret", AuthMethod: "plain"}); err != nil {
 				t.Fatal(err)
 			}
 			if err := f.h.withUserDB(t.Context(), "alice", func(db *storage.DB) error { _, err := db.Write().Exec(`UPDATE folders SET uid_validity=1`); return err }); err != nil {
@@ -346,10 +346,10 @@ func TestOwnedAdminSecurityListsJMAPAccounts(t *testing.T) {
 	if _, err := f.system.Write().Exec(`UPDATE users SET status='active' WHERE id='bob'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.h.userAccounts.UpdateAccount(t.Context(), "alice", f.accounts["alice"].ID, &models.CreateAccountRequest{Provider: "jmap", EmailAddress: "robin@example.test", JMAPSessionURL: "http://jmap.lab.test:8080/.well-known/jmap", Username: "robin@example.test"}); err != nil {
+	if err := f.h.userAccounts.UpdateAccount(t.Context(), "alice", f.accounts["alice"].ID, &models.CreateAccountRequest{Provider: "jmap", EmailAddress: "robin@example.test", JMAPSessionURL: "http://jmap.lab.test:8080/.well-known/jmap", Username: "robin@example.test", Password: "robin-secret"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.h.userAccounts.UpdateAccount(t.Context(), "bob", f.accounts["bob"].ID, &models.CreateAccountRequest{Provider: "imap", EmailAddress: "sam@example.test", IMAPHost: "jmap.lab.test", IMAPPort: 8443, IMAPTLSMode: "tls", Username: "sam", AuthMethod: "plain"}); err != nil {
+	if err := f.h.userAccounts.UpdateAccount(t.Context(), "bob", f.accounts["bob"].ID, &models.CreateAccountRequest{Provider: "imap", EmailAddress: "sam@example.test", IMAPHost: "jmap.lab.test", IMAPPort: 8443, IMAPTLSMode: "tls", Username: "sam", Password: "sam-secret", AuthMethod: "plain"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.system.AddPlaintextTransportException(t.Context(), "http", "jmap.lab.test", 8080, "administrator"); err != nil {

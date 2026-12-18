@@ -31,6 +31,116 @@ const accountDeletionBatchSize int64 = 5000
 
 var ErrMailboxExists = errors.New("mailbox already exists for this user")
 
+// ErrPasswordForNewServer refuses a change that would make Gofer sign in to a
+// server with a password saved for another one. Whoever makes the change
+// has to know the password, so a stolen session or an MCP client can't send
+// it to a server of theirs.
+var ErrPasswordForNewServer = errors.New("Enter the password again to sign in to a different server.")
+
+// ErrOAuthServersFixed refuses a change of server for an account that signs in
+// with Google or Microsoft: its sign-in is only for their own servers.
+var ErrOAuthServersFixed = errors.New("The servers of an account that signs in with Google or Microsoft can't be changed.")
+
+// SavedServers are the servers an account's saved passwords were entered for,
+// and which of those passwords there are.
+type SavedServers struct {
+	IMAPHost, SMTPHost, SMTPUsername, JMAPSessionURL string
+	// OAuth is set for an account that signs in with Google or Microsoft.
+	OAuth                        bool
+	HasPassword, HasSMTPPassword bool
+}
+
+// CheckSavedPasswordServers refuses req when it would send a saved password to
+// a server the password wasn't saved for. A password left blank keeps the
+// saved one, so a new IMAP or JMAP server needs Password, and a new SMTP
+// server the password sending signs in with: SmtpPassword when sending has a
+// login of its own, Password otherwise. Only host names count, since a
+// different port, security or username still signs in to the same server; a
+// server left empty in req is the saved one. An account that signs in with
+// Google or Microsoft can't change its servers at all.
+func CheckSavedPasswordServers(saved SavedServers, req *models.CreateAccountRequest) error {
+	imapMoved := movedServerHost(req.IMAPHost, saved.IMAPHost)
+	smtpMoved := movedServerHost(req.SMTPHost, saved.SMTPHost)
+	if saved.OAuth {
+		if imapMoved || smtpMoved {
+			return ErrOAuthServersFixed
+		}
+		return nil
+	}
+	if !saved.HasPassword && !saved.HasSMTPPassword {
+		return nil
+	}
+	jmapMoved := strings.TrimSpace(req.JMAPSessionURL) != "" && !SameServerHost(ServerURLHost(req.JMAPSessionURL), ServerURLHost(saved.JMAPSessionURL))
+	if (imapMoved || jmapMoved) && req.Password == "" {
+		return ErrPasswordForNewServer
+	}
+	if smtpMoved {
+		smtpPassword := req.Password
+		if strings.TrimSpace(req.SmtpUsername) != "" || strings.TrimSpace(saved.SMTPUsername) != "" {
+			smtpPassword = req.SmtpPassword
+		}
+		if smtpPassword == "" {
+			return ErrPasswordForNewServer
+		}
+	}
+	return nil
+}
+
+// movedServerHost reports whether given names a server other than saved; an
+// empty given keeps the saved server.
+func movedServerHost(given, saved string) bool {
+	return strings.TrimSpace(given) != "" && !SameServerHost(given, saved)
+}
+
+// SameServerHost reports whether two host names name the same server,
+// ignoring case, spaces, brackets around an IPv6 address and a trailing dot.
+// An empty name is no server, so it matches nothing.
+func SameServerHost(a, b string) bool {
+	clean := func(host string) string {
+		host = strings.TrimSpace(host)
+		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+		return strings.ToLower(strings.TrimSuffix(host, "."))
+	}
+	a, b = clean(a), clean(b)
+	return a != "" && a == b
+}
+
+// ServerURLHost returns the host name in a server URL, or in a host name with
+// an optional port and path but no scheme, "" when there is none.
+func ServerURLHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return parsed.Hostname()
+}
+
+// SavedPasswordServers reads the servers an account's saved passwords were
+// entered for. An account that isn't there, or is being deleted, is
+// sql.ErrNoRows.
+func (s *AccountStore) SavedPasswordServers(ctx context.Context, accountID string) (SavedServers, error) {
+	var saved SavedServers
+	var authMethod string
+	err := s.db.Read().QueryRowContext(ctx, `
+		SELECT COALESCE(imap_host, ''), COALESCE(smtp_host, ''), COALESCE(smtp_username, ''), COALESCE(jmap_session_url, ''),
+			COALESCE(auth_method, ''), COALESCE(LENGTH(encrypted_password), 0) > 0, COALESCE(LENGTH(encrypted_smtp_password), 0) > 0
+		FROM accounts WHERE id = ? AND COALESCE(is_deleting, 0) = 0`, accountID).Scan(
+		&saved.IMAPHost, &saved.SMTPHost, &saved.SMTPUsername, &saved.JMAPSessionURL,
+		&authMethod, &saved.HasPassword, &saved.HasSMTPPassword)
+	if err != nil {
+		return SavedServers{}, err
+	}
+	saved.OAuth = authMethod == "oauth2"
+	return saved, nil
+}
+
 type AccountDeletionProgress struct {
 	Step                  string
 	RowsAffected          int64
@@ -922,6 +1032,17 @@ func (s *AccountStore) updateAccount(ctx context.Context, accountID, userID stri
 	}
 	if err := s.checkUpdatedMailbox(ctx, accountID, userID, req); err != nil {
 		return err
+	}
+	if accountProviderKeepsMailTransports(req.Provider) || accountProviderUsesJMAP(req.Provider) {
+		saved, err := s.SavedPasswordServers(ctx, accountID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read the account's servers: %w", err)
+		}
+		if err == nil {
+			if err := CheckSavedPasswordServers(saved, req); err != nil {
+				return err
+			}
+		}
 	}
 	setClauses := []string{}
 	args := []any{}
