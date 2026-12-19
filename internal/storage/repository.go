@@ -4726,23 +4726,31 @@ func (db *DB) GetFolderRole(ctx context.Context, folderID string) (string, error
 }
 
 // NewMailFolderRole returns the folder's own role and whether it is a
-// shared Inbox shown in the unified Inbox. An unknown folder or a folder
-// of another account returns sql.ErrNoRows.
+// shared Inbox shown in the unified Inbox. It asks the same question as the
+// unified Inbox list (unifiedFolderRolePredicate and
+// unifiedFolderAccountFilter), so new mail refreshes that list exactly when
+// the list would show it. An unknown folder or a folder of another account
+// returns sql.ErrNoRows.
 func (db *DB) NewMailFolderRole(ctx context.Context, accountID, folderID string) (string, bool, error) {
-	var role string
-	var owner sql.NullString
-	err := db.Read().QueryRowContext(ctx, `SELECT f.role, (
-		SELECT a.user_id FROM accounts a
-		JOIN shared_mailboxes m ON m.account_id = a.id AND m.email = f.shared_mailbox
-		WHERE a.id = f.account_id AND a.hidden = 0 AND a.is_deleting = 0 AND a.email_sync_enabled = 1
-		  AND m.state = 'active' AND m.enabled = 1
-		  AND f.shared_role = 'inbox' AND f.selectable = 1 AND f.discovery_state = 'active'
-	) FROM folders f WHERE f.id = ? AND f.account_id = ?`, folderID, accountID).Scan(&role, &owner)
-	if err != nil || !owner.Valid {
+	var role, sharedMailbox, owner string
+	err := db.Read().QueryRowContext(ctx, `SELECT f.role, f.shared_mailbox, COALESCE(a.user_id, '')
+		FROM folders f LEFT JOIN accounts a ON a.id = f.account_id
+		WHERE f.id = ? AND f.account_id = ?`, folderID, accountID).Scan(&role, &sharedMailbox, &owner)
+	if err != nil || sharedMailbox == "" {
 		return role, false, err
 	}
-	settings := db.getStoredUISettings(ctx, owner.String)
-	included := sharedmailbox.SettingsFrom(settings).InUnified && settings[unifiedFolderAccountSettingKey("inbox", accountID)] != "false"
+	accounts, accountArgs, err := db.unifiedFolderAccountFilter(ctx, owner, "inbox", "")
+	if err != nil {
+		return role, false, err
+	}
+	inbox, roleArgs := unifiedFolderRolePredicate("f", "inbox")
+	args := append(append([]any{folderID}, roleArgs...), accountArgs...)
+	var included bool
+	err = db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM folders f
+		WHERE f.id = ? AND f.shared_mailbox != '' AND `+inbox+accounts+`)`, args...).Scan(&included)
+	if err != nil {
+		return role, false, err
+	}
 	return role, included, nil
 }
 

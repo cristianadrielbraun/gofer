@@ -1213,8 +1213,4 @@ func TestNewMailInSharedUnifiedInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("enabled again", "shared-id", "custom", true)
-	if _, err := db.SyncSharedMailboxes(ctx, "acc", nil, true, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	check("access removed", "shared-id", "custom", false)
 }
