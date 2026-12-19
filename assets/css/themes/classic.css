@@ -1,9 +1,9 @@
 /* === CLASSIC THEME === */
 
-:root,
+/* The fallback must yield to the saved Custom palette in the page head. */
+:where(:root),
 [data-theme="classic"] {
   --radius: 0.65rem;
-  --background: #d6cfc2;
   --foreground: #2c2418;
   --card: #efe8dc;
   --card-foreground: #2c2418;
@@ -41,7 +41,6 @@
 
 .dark,
 [data-theme="classic"].dark {
-  --background: #141210;
   --foreground: #e0d4c0;
   --card: #1e1a14;
   --card-foreground: #e0d4c0;

@@ -26,7 +26,6 @@
 
 [data-theme="express"] {
   --radius: 0px;
-  --background: #d4d0c8;
   --foreground: #000000;
   --card: #ffffff;
   --card-foreground: #000000;
@@ -91,7 +90,6 @@
 }
 
 [data-theme="express"].dark {
-  --background: #2b2b2b;
   --foreground: #e6e6e6;
   --card: #1c1c1c;
   --card-foreground: #e6e6e6;
