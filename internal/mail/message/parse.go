@@ -75,7 +75,9 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 	}
 
 	msgReader, err := mail.CreateReader(bytes.NewReader(raw))
-	if err != nil {
+	// An unknown charset still leaves a reader that can be used, which
+	// ExtractHTMLBody already relies on.
+	if err != nil && !message.IsUnknownCharset(err) {
 		parsed.ParseError = fmt.Errorf("parse message: %w", err)
 		parsed.TextBody = string(raw)
 		parsed.Snippet = truncate(string(raw), 200)
