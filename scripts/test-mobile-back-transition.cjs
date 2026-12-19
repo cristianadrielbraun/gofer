@@ -110,7 +110,11 @@ async function run() {
 
   const contacts = readerFixture({ contacts: true })
   contacts.close()
-  assert.equal(contacts.timers, 1, 'the shared Contacts reader keeps its original close path')
+  assert.equal(contacts.clears, 0, 'Contacts retains the details during the slide')
+  contacts.motion.finish()
+  await Promise.resolve()
+  assert.equal(contacts.clears, 1, 'Contacts clears once the slide has ended')
+  assert.equal(contacts.timers, 0, 'Contacts closes like Mail, without timers')
 
   const cancelled = readerFixture()
   cancelled.close()
