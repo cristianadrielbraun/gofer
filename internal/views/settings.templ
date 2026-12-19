@@ -4086,7 +4086,7 @@ templ GmailAccountDialog() {
 					@input.Input(input.Props{
 						Name:        "display_name",
 						Type:        input.TypeText,
-						Placeholder: i18n.T(ctx, "settings.add_account.your_name"),
+						Placeholder: i18n.T(ctx, "settings.add_account.display_name"),
 					})
 				</div>
 				@accountSenderNameChoice("gmail-account")
@@ -4147,7 +4147,7 @@ templ OutlookAccountDialog() {
 					@input.Input(input.Props{
 						Name:        "display_name",
 						Type:        input.TypeText,
-						Placeholder: i18n.T(ctx, "settings.add_account.your_name"),
+						Placeholder: i18n.T(ctx, "settings.add_account.display_name"),
 					})
 				</div>
 				@accountSenderNameChoice("outlook-account")
@@ -4258,7 +4258,7 @@ templ AddAccountDialog() {
 									@input.Input(input.Props{
 										Name:        "display_name",
 										Type:        input.TypeText,
-										Placeholder: i18n.T(ctx, "settings.add_account.your_name"),
+										Placeholder: i18n.T(ctx, "settings.add_account.display_name"),
 									})
 								</div>
 								@accountSenderNameChoice("account-form")

@@ -22258,7 +22258,7 @@ func GmailAccountDialog() templ.Component {
 				templ_7745c5c3_Err = input.Input(input.Props{
 					Name:        "display_name",
 					Type:        input.TypeText,
-					Placeholder: i18n.T(ctx, "settings.add_account.your_name"),
+					Placeholder: i18n.T(ctx, "settings.add_account.display_name"),
 				}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -22496,7 +22496,7 @@ func OutlookAccountDialog() templ.Component {
 				templ_7745c5c3_Err = input.Input(input.Props{
 					Name:        "display_name",
 					Type:        input.TypeText,
-					Placeholder: i18n.T(ctx, "settings.add_account.your_name"),
+					Placeholder: i18n.T(ctx, "settings.add_account.display_name"),
 				}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -22810,7 +22810,7 @@ func AddAccountDialog() templ.Component {
 				templ_7745c5c3_Err = input.Input(input.Props{
 					Name:        "display_name",
 					Type:        input.TypeText,
-					Placeholder: i18n.T(ctx, "settings.add_account.your_name"),
+					Placeholder: i18n.T(ctx, "settings.add_account.display_name"),
 				}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
