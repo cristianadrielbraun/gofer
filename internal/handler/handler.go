@@ -6943,11 +6943,13 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	var localDraftMessageID int64
 	if draftID != "" {
 		localDraftMessageID, err = h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, draftID)
-		if err != nil || (account.Provider == providers.ProviderOutlook && localDraftMessageID == 0) {
+		if err != nil {
 			writeComposeJSONError(w, r, 409, i18n.T(ctx, "compose.outlook.draft"))
 			return
 		}
-		if account.Provider == providers.ProviderOutlook {
+		// A draft Gofer no longer has, deleted from another device say, leaves
+		// no copy in another mailbox to mix up, so it is sent as it is.
+		if account.Provider == providers.ProviderOutlook && localDraftMessageID != 0 {
 			previous, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
 			if err != nil || previous == nil || previous.MessageID != localDraftMessageID {
 				writeComposeJSONError(w, r, 409, i18n.T(ctx, "compose.outlook.draft"))
@@ -8872,7 +8874,11 @@ func (h *Handler) readAccountOAuthCallback(w http.ResponseWriter, r *http.Reques
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
 	if code == "" {
 		log.Printf("%s: no code in URL", logPrefix)
-		http.Redirect(w, r, "/settings/accounts?error=oauth_no_code", http.StatusSeeOther)
+		failure := "oauth_no_code"
+		if strings.TrimSpace(r.URL.Query().Get("error")) != "" {
+			failure = outlookSignInRefused(provider, flow)
+		}
+		http.Redirect(w, r, "/settings/accounts?error="+failure, http.StatusSeeOther)
 		return nil, "", false
 	}
 	return flow, code, true

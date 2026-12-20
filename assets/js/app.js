@@ -8752,6 +8752,7 @@ document.addEventListener("DOMContentLoaded", function () {
       oauth_expired_state: goferT("js.accounts.connect_error.oauth_expired_state"),
       oauth_session_mismatch: goferT("js.accounts.connect_error.oauth_session_mismatch"),
       oauth_no_code: goferT("js.accounts.connect_error.oauth_no_code"),
+      outlook_shared_refused: goferT("js.accounts.connect_error.outlook_shared_refused"),
       oauth_exchange_failed: goferT("js.accounts.connect_error.oauth_exchange_failed"),
       oauth_device_failed: goferT("js.accounts.connect_error.oauth_device_failed"),
       oauth_device_declined: goferT("js.accounts.connect_error.oauth_device_declined"),
@@ -23844,6 +23845,11 @@ function saveComposeDraft(fromPane, auto) {
     if (!auto) _setComposeDraftButtonState(form, "failed")
     return Promise.resolve(false)
   }
+  // A shared mailbox's From that is no longer offered already shows its
+  // warning in the form, and the server refuses the draft until another From
+  // is chosen: an autosave waits for that, a manual save says so.
+  var missingFrom = form.querySelector("[data-compose-missing-from]")
+  if (auto && missingFrom && !missingFrom.classList.contains("hidden")) return Promise.resolve(false)
   _setComposeDraftButtonState(form, "saving")
   if (form) form._composeManualDraftSave = !auto
 
@@ -23886,6 +23892,10 @@ function saveComposeDraft(fromPane, auto) {
     var draftField = form.querySelector('input[name="draft_id"]')
     if (draftField && data.draft_id) draftField.value = data.draft_id
     var edited = form._composeEditVersion !== savedVersion
+    // The draft is now in the chosen From's mailbox; a later save moves it
+    // again only after another change of From.
+    var fromChanged = form.querySelector('input[name="from_changed"]')
+    if (!edited && fromChanged && params.get("from_changed")) fromChanged.value = ""
     form.dataset.composeDirty = edited ? "true" : "false"
     _setComposeDraftButtonState(form, edited ? "default" : "saved")
     form._composeManualDraftSave = false
@@ -25631,8 +25641,11 @@ function sendCompose(fromPane) {
   var form = document.getElementById(formId)
   if (!form) return
   if (form._composeDraftSave) {
-    return form._composeDraftSave.then(function (saved) {
-      if (saved && document.getElementById(formId) === form) sendCompose(fromPane)
+    // Send waits for the save's draft ID. A failed save has already said
+    // why, and sending still goes ahead so the click isn't lost.
+    var sendSession = form._composeSession
+    return form._composeDraftSave.then(function () {
+      if (form._composeSession === sendSession && document.getElementById(formId) === form) sendCompose(fromPane)
     })
   }
   if (_composePendingUploads(form) > 0) {
@@ -25864,8 +25877,9 @@ function scheduleCompose(fromPane, trigger) {
   var form = document.getElementById(formId)
   if (!form) return
   if (form._composeDraftSave) {
-    return form._composeDraftSave.then(function (saved) {
-      if (saved && document.getElementById(formId) === form) scheduleCompose(fromPane, trigger)
+    var scheduleSession = form._composeSession
+    return form._composeDraftSave.then(function () {
+      if (form._composeSession === scheduleSession && document.getElementById(formId) === form) scheduleCompose(fromPane, trigger)
     })
   }
   if (_composePendingUploads(form) > 0) {

@@ -456,3 +456,74 @@ var outlookCategoryColor = map[string]string{
 	"preset23": "bg-purple-700/20 text-purple-900 dark:text-purple-300",
 	"preset24": "bg-rose-700/20 text-rose-900 dark:text-rose-300",
 }
+
+// outlookDraftLeftoverProvider marks the label_sync_state rows of Outlook
+// drafts still to be removed from the mailbox they were moved out of.
+const outlookDraftLeftoverProvider = "outlook-draft-leftover"
+
+// OutlookDraftLeftover is an Outlook draft left behind in another mailbox when
+// its From changed, to be removed once Outlook takes the request.
+type OutlookDraftLeftover struct {
+	AccountID         string
+	ProviderMessageID string
+	RetryAt           time.Time
+	Since             time.Time
+}
+
+type outlookDraftLeftoverState struct {
+	RetryAt time.Time `json:"retry_at"`
+	Since   time.Time `json:"since"`
+}
+
+// SaveOutlookDraftLeftover remembers a draft to remove, or when to try again.
+// A draft already remembered keeps the time it was first left behind.
+func (db *DB) SaveOutlookDraftLeftover(ctx context.Context, leftover OutlookDraftLeftover) error {
+	if leftover.Since.IsZero() {
+		leftover.Since = time.Now()
+	}
+	state, err := json.Marshal(outlookDraftLeftoverState{RetryAt: leftover.RetryAt.UTC(), Since: leftover.Since.UTC()})
+	if err != nil {
+		return err
+	}
+	_, err = db.Write().ExecContext(ctx, `INSERT INTO label_sync_state(account_id,provider_type,scope,cursor) VALUES(?,?,?,?)
+		ON CONFLICT(account_id,provider_type,scope) DO UPDATE SET cursor=excluded.cursor,updated_at=CURRENT_TIMESTAMP`,
+		leftover.AccountID, outlookDraftLeftoverProvider, leftover.ProviderMessageID, string(state))
+	if err != nil {
+		return fmt.Errorf("save Outlook draft leftover: %w", err)
+	}
+	return nil
+}
+
+// DueOutlookDraftLeftovers lists the drafts whose next try is due at now.
+func (db *DB) DueOutlookDraftLeftovers(ctx context.Context, now time.Time) ([]OutlookDraftLeftover, error) {
+	rows, err := db.Read().QueryContext(ctx, `SELECT account_id, scope, cursor FROM label_sync_state WHERE provider_type=? ORDER BY account_id, scope`, outlookDraftLeftoverProvider)
+	if err != nil {
+		return nil, fmt.Errorf("list Outlook draft leftovers: %w", err)
+	}
+	defer rows.Close()
+	var due []OutlookDraftLeftover
+	for rows.Next() {
+		var leftover OutlookDraftLeftover
+		var raw string
+		if err := rows.Scan(&leftover.AccountID, &leftover.ProviderMessageID, &raw); err != nil {
+			return nil, fmt.Errorf("scan Outlook draft leftover: %w", err)
+		}
+		var state outlookDraftLeftoverState
+		// An unreadable row is tried now rather than kept forever.
+		_ = json.Unmarshal([]byte(raw), &state)
+		leftover.RetryAt, leftover.Since = state.RetryAt, state.Since
+		if !leftover.RetryAt.After(now) {
+			due = append(due, leftover)
+		}
+	}
+	return due, rows.Err()
+}
+
+// ForgetOutlookDraftLeftover stops trying to remove a draft.
+func (db *DB) ForgetOutlookDraftLeftover(ctx context.Context, accountID, providerMessageID string) error {
+	if _, err := db.Write().ExecContext(ctx, `DELETE FROM label_sync_state WHERE account_id=? AND provider_type=? AND scope=?`,
+		accountID, outlookDraftLeftoverProvider, providerMessageID); err != nil {
+		return fmt.Errorf("forget Outlook draft leftover: %w", err)
+	}
+	return nil
+}

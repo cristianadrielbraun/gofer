@@ -59,6 +59,17 @@ func outlookMailboxVerified(box storage.SharedMailbox) bool {
 	return box.Enabled && box.State == storage.SharedMailboxActive && box.LastSeenAt.After(time.Unix(0, 0))
 }
 
+// outlookInboxShare gives one of the left Inboxes still to check its even
+// share of the time ctx has left. Without a deadline there is nothing to
+// share.
+func outlookInboxShare(ctx context.Context, left int) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok || left <= 1 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(deadline)/time.Duration(left))
+}
+
 func outlookMailboxReady(box storage.SharedMailbox) bool {
 	return outlookMailboxVerified(box) && !box.RetryAt.After(time.Now())
 }
@@ -127,6 +138,34 @@ func (o *SyncOrchestrator) readOutlookShared(ctx context.Context, accountID, tok
 		}
 		inboxes = sharedOutlookInboxes(folders)
 	}
+	due := func(box storage.SharedMailbox) (string, bool) {
+		if !box.Enabled || box.RetryAt.After(time.Now()) || (!inboxOnly && box.NextPoll.After(time.Now())) {
+			return "", false
+		}
+		address, err := providers.OutlookSharedAddress(box.Email, account.email)
+		if err != nil || address != box.Email {
+			log.Printf("outlook %s: invalid shared address", accountID)
+			return "", false
+		}
+		if inboxOnly {
+			if _, ok := inboxes[address]; !ok || !outlookMailboxReady(box) {
+				return "", false
+			}
+		}
+		return address, true
+	}
+	// The active check has a short deadline for all of the account's
+	// Inboxes. Each one gets its share of the time left, so a backlog in one
+	// mailbox is left to its full poll instead of keeping the others from
+	// being checked at all.
+	left := 0
+	if inboxOnly {
+		for _, box := range boxes {
+			if _, ok := due(box); ok {
+				left++
+			}
+		}
+	}
 	checked := false
 	for _, box := range boxes {
 		// A managed cooldown replays an earlier request's error without
@@ -134,20 +173,21 @@ func (o *SyncOrchestrator) readOutlookShared(ctx context.Context, accountID, tok
 		if ctx.Err() != nil || o.userGraphRetryErr != nil {
 			return false
 		}
-		if !box.Enabled || box.RetryAt.After(time.Now()) || (!inboxOnly && box.NextPoll.After(time.Now())) {
+		address, ok := due(box)
+		if !ok {
 			continue
 		}
-		address, err := providers.OutlookSharedAddress(box.Email, account.email)
-		if err != nil || address != box.Email {
-			log.Printf("outlook %s: invalid shared address", accountID)
-			continue
-		}
+		var err error
 		if inboxOnly {
-			inbox, ok := inboxes[address]
-			if !ok || !outlookMailboxReady(box) {
+			boxCtx, cancel := outlookInboxShare(ctx, left)
+			left--
+			err = o.pollOutlookSharedInbox(boxCtx, account, token, inboxes[address])
+			outOfTime := boxCtx.Err() != nil && ctx.Err() == nil
+			cancel()
+			if outOfTime {
+				log.Printf("outlook %s: shared Inbox check ran out of time; the mailbox's full poll reads the rest", accountID)
 				continue
 			}
-			err = o.pollOutlookSharedInbox(ctx, account, token, inbox)
 			if err == nil {
 				checked = true
 			}
@@ -381,31 +421,44 @@ func (o *SyncOrchestrator) currentOutlookMailbox(ctx context.Context, account ou
 	return retry, err
 }
 
+// listedOutlookInbox looks the mailbox's Inbox up by its well-known name and
+// finds it in a listing that stopped at a folder the user can't open. A
+// denied Inbox is errOutlookMailboxRevoked, and one missing from the listing,
+// hidden or listed with another role is errOutlookMailboxIncomplete.
+func (o *SyncOrchestrator) listedOutlookInbox(ctx context.Context, token, address string, partial *outlookOptionalFolderError) (outlookGraphFolder, error) {
+	var inbox outlookGraphFolder
+	endpoint := outlookGraphWellKnownFolderEndpoint(providers.GraphID(address, "inbox"))
+	if err := o.outlookJSON(ctx, http.MethodGet, endpoint, token, outlookGraphHeaders(0), nil, &inbox); err != nil {
+		if outlookAccessDenied(err) {
+			return inbox, errOutlookMailboxRevoked
+		}
+		return inbox, err
+	}
+	// Match the exact opaque ID, never the display name. Graph can omit
+	// counts in a well-known lookup, so keep them from this poll's listing.
+	listed, ok := partial.listed[inbox.ID]
+	if !ok || inbox.IsHidden || listed.IsHidden || (listed.Role != "" && listed.Role != "inbox") {
+		return inbox, errOutlookMailboxIncomplete
+	}
+	inbox.fillFromListing(listed)
+	return inbox, nil
+}
+
 func (o *SyncOrchestrator) verifiedOutlookInbox(ctx context.Context, account outlookSharedAccount, token, address string, partial *outlookOptionalFolderError) (outlookGraphFolderSyncTarget, error) {
 	var target outlookGraphFolderSyncTarget
 	if err := o.checkOutlookInboxScope(ctx, account, address); err != nil {
 		return target, err
 	}
-	var inbox outlookGraphFolder
-	endpoint := outlookGraphWellKnownFolderEndpoint(providers.GraphID(address, "inbox"))
-	err := o.outlookJSON(ctx, http.MethodGet, endpoint, token, outlookGraphHeaders(0), nil, &inbox)
-	if err != nil && !outlookAccessDenied(err) {
+	inbox, err := o.listedOutlookInbox(ctx, token, address, partial)
+	if err != nil && !errors.Is(err, errOutlookMailboxRevoked) && !errors.Is(err, errOutlookMailboxIncomplete) {
 		return target, err
 	}
 	if err := o.checkOutlookInboxScope(ctx, account, address); err != nil {
 		return target, err
 	}
 	if err != nil {
-		return target, errOutlookMailboxRevoked
+		return target, err
 	}
-
-	// Match the exact opaque ID, never the display name. Graph can omit
-	// counts in a well-known lookup, so keep them from this poll's listing.
-	listed, ok := partial.listed[inbox.ID]
-	if !ok || inbox.IsHidden || listed.IsHidden || (listed.Role != "" && listed.Role != "inbox") {
-		return target, errOutlookMailboxIncomplete
-	}
-	inbox.fillFromListing(listed)
 	inbox.ID = providers.GraphID(address, inbox.ID)
 	inbox.ParentFolderID = providers.GraphID(address, inbox.ParentFolderID)
 	inbox.Role = "inbox"
@@ -439,8 +492,14 @@ func (o *SyncOrchestrator) pollOutlookMailbox(ctx context.Context, account outlo
 	folders, failure := listOutlookMailboxFolders(ctx, token, address, o.outlookJSON)
 	if verify {
 		// Imports and suspended boxes have no usable sender until the root
-		// listing and its well-known Inbox have both been verified.
-		if failure != nil {
+		// listing and its well-known Inbox have both been verified. A folder
+		// the user can't open, a private subfolder say, doesn't hold the
+		// mailbox back once its Inbox checks out.
+		if partial, ok := failure.(*outlookOptionalFolderError); ok {
+			if _, err := o.listedOutlookInbox(ctx, token, address, partial); err != nil {
+				return err
+			}
+		} else if failure != nil {
 			return failure
 		}
 		if account.owner == "" || account.subject == "" || !sharedGraphEnabled(ctx, o.tokenProvider, accountID) {

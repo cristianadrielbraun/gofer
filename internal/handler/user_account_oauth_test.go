@@ -687,3 +687,37 @@ func TestUserOAuthKeepsTheWizardsSenderName(t *testing.T) {
 		})
 	}
 }
+
+// A reconnect that asks Microsoft for shared mail and comes back refused, as
+// every one does once an organization withdraws that permission, points to
+// signing in for personal mail only. Any other refusal keeps the usual message.
+func TestUserOAuthSharedMailRefusalPointsToPersonalSignIn(t *testing.T) {
+	f := newUserOAuthFixture(t, nil)
+	assertOAuthSuccess(t, f.callback("alice", "outlook", f.start(t, "alice", "outlook", "add"), "alice-grant"))
+	id := f.accounts(t, "alice")[0].ID
+	refused := func(shared string) string {
+		t.Helper()
+		path := "/api/accounts/oauth2/authorize"
+		form := url.Values{"provider": {"outlook"}, "email_address": {"shared@mail.test"}, "display_name": {"alice mailbox"}, "flow_action": {"reconnect"}, "account_id": {id}, "shared_mail": {shared}, auth.CSRFFormFieldName: {csrfProofForSession(t, f.h.auth, f.sessions["alice"].Token, path)}}
+		rec := httptest.NewRecorder()
+		f.h.auth.Middleware(http.HandlerFunc(f.h.handleUserAccountOAuthAuthorize)).ServeHTTP(rec, f.request("alice", "POST", path, form.Encode()))
+		location, err := url.Parse(rec.Header().Get("Location"))
+		if rec.Code != 303 || err != nil {
+			t.Fatalf("start: %d %v", rec.Code, err)
+		}
+		rec = httptest.NewRecorder()
+		callback := "/auth/microsoft/mailbox/callback?state=" + url.QueryEscape(location.Query().Get("state")) + "&error=access_denied"
+		f.h.auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.h.handleUserAccountOAuthCallback(w, r, "outlook") })).ServeHTTP(rec, f.request("alice", "GET", callback, ""))
+		back, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return back.Query().Get("error")
+	}
+	if got := refused("true"); got != "outlook_shared_refused" {
+		t.Fatalf("shared sign-in refused: error=%q", got)
+	}
+	if got := refused("false"); got != "oauth_no_code" {
+		t.Fatalf("personal sign-in refused: error=%q", got)
+	}
+}

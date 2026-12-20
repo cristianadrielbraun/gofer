@@ -1088,7 +1088,7 @@ func (h *Handler) outlookFolderAPI(owner, accountID, mailbox string) folderAPICa
 		caller.token = func(ctx context.Context, refresh bool) (string, error) {
 			access, err := token(ctx, refresh)
 			if err == nil && !h.outlookSharedConsent(ctx, owner, accountID) {
-				return "", errComposeSharedMailboxOff
+				return "", folderRefusal("Allow shared mail again before changing this mailbox's folders.")
 			}
 			return access, err
 		}

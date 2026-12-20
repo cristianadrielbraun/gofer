@@ -572,3 +572,53 @@ func TestOutlookSharedImportAndRecheck(t *testing.T) {
 		t.Errorf("temporary denial required re-adding mailbox: %v", err)
 	}
 }
+
+// A subfolder the user can't open doesn't keep a new shared mailbox from
+// being confirmed once its Inbox checks out. Its warning stays, since not
+// every folder could be read.
+func TestOutlookSharedImportWithAPrivateFolder(t *testing.T) {
+	ctx := t.Context()
+	db := newLabelSyncTestDB(t)
+	const box = "sales@example.com"
+	if _, err := db.Write().Exec(`INSERT INTO accounts(id,user_id,provider,provider_account_id,email_address)
+ VALUES('acc','default','outlook','subject','alex@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PresetSharedMailboxes(ctx, "acc", map[string]bool{box: true}); err != nil {
+		t.Fatal(err)
+	}
+	inboxDenied := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/users/"+box) {
+		case "/mailFolders/inbox":
+			if inboxDenied {
+				http.Error(w, "denied", 403)
+				return
+			}
+			fmt.Fprint(w, `{"id":"f","displayName":"Inbox"}`)
+		case "/mailFolders":
+			fmt.Fprint(w, `{"value":[{"id":"f","displayName":"Inbox"},{"id":"p","displayName":"Private","childFolderCount":1}]}`)
+		case "/mailFolders/p/childFolders":
+			http.Error(w, "denied", 403)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	before := outlookGraphBaseURL
+	outlookGraphBaseURL = server.URL
+	defer func() { outlookGraphBaseURL = before }()
+	o := NewSyncOrchestrator(db, nil, nil, &sharedGraphTokens{enabled: true})
+
+	inboxDenied = true
+	o.syncOutlookShared(ctx, "acc", "fixture")
+	if _, err := db.OutlookSenderMailbox(ctx, "acc", box); err == nil {
+		t.Fatal("mailbox with a denied Inbox confirmed")
+	}
+	inboxDenied = false
+	advanceSharedPoll(t, db)
+	o.syncOutlookShared(ctx, "acc", "fixture")
+	if sender, err := db.OutlookSenderMailbox(ctx, "acc", box); err != nil || sender != box {
+		t.Fatalf("mailbox not confirmed: %q, %v", sender, err)
+	}
+}

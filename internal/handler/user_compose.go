@@ -324,9 +324,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	success = true
 	if move != nil {
 		if created != "" && move.ProviderMessageID != "" && move.ProviderMessageID != created {
-			if err := h.deleteOutlookGraphDraft(ctx, accountID, move.ProviderMessageID); err != nil {
-				log.Printf("remove previous Outlook draft: %v", err)
-			}
+			h.removeOutlookDraftLeftover(ctx, storage.OutlookDraftLeftover{AccountID: accountID, ProviderMessageID: move.ProviderMessageID})
 		}
 		if move.FolderID != folder {
 			h.publishMutation(accountID, move.FolderID)

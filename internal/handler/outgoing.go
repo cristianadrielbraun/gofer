@@ -286,6 +286,7 @@ func (h *Handler) StartOutgoingSendWorker(ctx context.Context) {
 		h.runDueOutgoingSends(ctx)
 		h.runDueSentCopies(ctx)
 		h.runDueIMAPDraftOperations(ctx)
+		h.runDueOutlookDraftLeftovers(ctx)
 
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
@@ -297,10 +298,12 @@ func (h *Handler) StartOutgoingSendWorker(ctx context.Context) {
 				h.runDueOutgoingSends(ctx)
 				h.runDueSentCopies(ctx)
 				h.runDueIMAPDraftOperations(ctx)
+				h.runDueOutlookDraftLeftovers(ctx)
 			case <-ticker.C:
 				h.runDueOutgoingSends(ctx)
 				h.runDueSentCopies(ctx)
 				h.runDueIMAPDraftOperations(ctx)
+				h.runDueOutlookDraftLeftovers(ctx)
 			}
 		}
 	}()

@@ -959,3 +959,95 @@ func TestUserOutlookSharedMoveScheduledDraft(t *testing.T) {
 		}
 	}
 }
+
+// A draft whose From moves it out of a shared mailbox the user has since
+// turned off is saved in its new mailbox. Gofer no longer reaches into the
+// turned-off mailbox, so the old copy stays there.
+func TestUserOutlookSharedMoveOutOfATurnedOffMailbox(t *testing.T) {
+	f, api := newProviderDraftFixture(t, "outlook")
+	ctx := t.Context()
+	account := f.accounts["alice"].ID
+	expires := time.Now().Add(time.Hour)
+	scopes := mailauth.MicrosoftGrantScopes(userOutlookHTTPScopes+" Mail.ReadWrite.Shared Mail.Send.Shared", true)
+	if err := f.credentials.UpsertForUser(ctx, "alice", account, "microsoft", "same-subject", "alice-access", "alice-refresh", "Bearer", &expires, scopes); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	const sales = "sales@example.com"
+	const help = "help@example.com"
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		if err := db.SetSetting(ctx, "alice", "ui_settings", `{"shared_mailboxes_auto_identities":"true"}`); err != nil {
+			return err
+		}
+		if _, err := db.Write().Exec("UPDATE accounts SET email_sync_enabled=1 WHERE id=?", account); err != nil {
+			return err
+		}
+		for _, box := range []string{sales, help} {
+			if err := db.AddOutlookMailbox(ctx, account, "same-subject", box); err != nil {
+				return err
+			}
+			if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: box, AccountID: account, RemoteID: box + "/Drafts", ProviderRemoteID: box + ":DRAFT", Name: "Drafts", Role: "custom", SharedMailbox: box, SharedRole: "drafts", Selectable: true}}); err != nil {
+				return err
+			}
+			var identity string
+			if err := db.Read().QueryRow("SELECT identity_id FROM shared_mailbox_identities WHERE account_id=? AND mailbox_email=?", account, box).Scan(&identity); err != nil {
+				return err
+			}
+			ids[box] = identity
+		}
+		_, err := db.Write().Exec("UPDATE accounts SET email_sync_enabled=0 WHERE id=?", account)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"account_id": {account}, "draft_id": {"<switch-off@example.com>"}, "body": {"Lunch"}, "subject": {"Plans"}, "to": {"alex@example.com"}, "identity_id": {ids[sales]}}
+	f.compose(t, "alice", "/compose/draft", form)
+	waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
+	if n := api.draftCount("alice/" + sales); n != 1 {
+		t.Fatalf("%d drafts in the first mailbox", n)
+	}
+	// The move waits on Outlook, and meanwhile the mailbox is turned off.
+	api.mu.Lock()
+	api.throttle = true
+	api.mu.Unlock()
+	form.Set("identity_id", ids[help])
+	form.Set("from_changed", "true")
+	f.compose(t, "alice", "/compose/draft", form)
+	waitUserIMAP(t, func() bool {
+		var failed bool
+		if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+			return db.Read().QueryRow(`SELECT EXISTS(SELECT 1 FROM gofer_provider_draft_operations WHERE attempt_count>0)`).Scan(&failed)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return failed
+	})
+	api.mu.Lock()
+	api.throttle = false
+	api.mu.Unlock()
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		if err := db.SetSharedMailboxEnabled(ctx, account, sales, false); err != nil {
+			return err
+		}
+		if err := db.SetOutlookMailboxStale(ctx, account, help, false, time.Time{}); err != nil {
+			return err
+		}
+		_, err := db.Write().Exec(`UPDATE gofer_provider_draft_operations SET next_attempt_at=CURRENT_TIMESTAMP`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.system.Write().Exec(`UPDATE gofer_account_provider_retry SET retry_until_ms=0 WHERE account_id=?`, account); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.imap.Sync(ctx, "alice", account); err != nil {
+		t.Fatal(err)
+	}
+	waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
+	if n := api.draftCount("alice/" + help); n != 1 {
+		t.Fatalf("%d drafts in the new mailbox", n)
+	}
+	if n := api.draftCount("alice/" + sales); n != 1 {
+		t.Fatalf("%d drafts left in the turned-off mailbox", n)
+	}
+}

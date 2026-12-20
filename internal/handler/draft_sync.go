@@ -64,6 +64,57 @@ func (h *Handler) queueIMAPDraftDelete(ctx context.Context, accountID, draftKey 
 	return err
 }
 
+// A draft whose From moved it to another Outlook mailbox is removed from the
+// mailbox it left. While it stays there, sync brings it back as a second draft
+// with the same Message-ID, which Gofer can't tell from the moved one, so a
+// failed removal is tried again for a week.
+const (
+	outlookDraftLeftoverRetry  = 15 * time.Minute
+	outlookDraftLeftoverGiveUp = 7 * 24 * time.Hour
+)
+
+// removeOutlookDraftLeftover removes a draft left behind in another Outlook
+// mailbox, or remembers it to try again later.
+func (h *Handler) removeOutlookDraftLeftover(ctx context.Context, leftover storage.OutlookDraftLeftover) {
+	err := h.deleteOutlookGraphDraft(ctx, leftover.AccountID, leftover.ProviderMessageID)
+	if err == nil {
+		if !leftover.Since.IsZero() {
+			if err := h.db.ForgetOutlookDraftLeftover(ctx, leftover.AccountID, leftover.ProviderMessageID); err != nil {
+				log.Printf("outlook draft leftover account=%s: %v", leftover.AccountID, err)
+			}
+		}
+		return
+	}
+	if !leftover.Since.IsZero() && time.Since(leftover.Since) > outlookDraftLeftoverGiveUp {
+		log.Printf("outlook draft leftover account=%s: giving up: %v", leftover.AccountID, err)
+		if err := h.db.ForgetOutlookDraftLeftover(ctx, leftover.AccountID, leftover.ProviderMessageID); err != nil {
+			log.Printf("outlook draft leftover account=%s: %v", leftover.AccountID, err)
+		}
+		return
+	}
+	log.Printf("outlook draft leftover account=%s: %v; trying again later", leftover.AccountID, err)
+	leftover.RetryAt = time.Now().Add(outlookDraftLeftoverRetry)
+	if err := h.db.SaveOutlookDraftLeftover(ctx, leftover); err != nil {
+		log.Printf("outlook draft leftover account=%s: %v", leftover.AccountID, err)
+	}
+}
+
+func (h *Handler) runDueOutlookDraftLeftovers(ctx context.Context) {
+	leftovers, err := h.db.DueOutlookDraftLeftovers(ctx, time.Now())
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("outlook draft leftovers: %v", err)
+		}
+		return
+	}
+	for _, leftover := range leftovers {
+		if ctx.Err() != nil {
+			return
+		}
+		h.removeOutlookDraftLeftover(ctx, leftover)
+	}
+}
+
 func (h *Handler) runDueIMAPDraftOperations(ctx context.Context) {
 	for {
 		operations, err := h.db.ClaimDueIMAPDraftOperations(ctx, time.Now(), 5)

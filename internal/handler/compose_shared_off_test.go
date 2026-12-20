@@ -67,3 +67,34 @@ func TestNoMailIsSentFromATurnedOffSharedMailbox(t *testing.T) {
 		}
 	}
 }
+
+// A form that expects a shared mailbox's From but names no identity, as a
+// reply opened before its identity was deleted would, is refused rather than
+// sent or saved as the account itself.
+func TestSharedFromWithoutItsIdentityIsRefused(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	ctx := auth.ContextWithUser(t.Context(), &auth.User{ID: "owner", Username: "owner"})
+	for _, provider := range []string{"outlook", "imap"} {
+		if _, err := db.Write().Exec(`UPDATE accounts SET provider = ? WHERE id = 'victim-account'`, provider); err != nil {
+			t.Fatal(err)
+		}
+		account, err := h.ownedAccount(ctx, "victim-account")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, form := range []url.Values{
+			{"shared_from": {"support@example.com"}},
+			// Typing the shared address as a one-time From doesn't stand in
+			// for its identity.
+			{"shared_from": {"support@example.com"}, "from_name": {"Support"}, "from_email": {"support@example.com"}},
+		} {
+			for _, sending := range []bool{true, false} {
+				req := httptest.NewRequest("POST", "/api/compose/send", strings.NewReader(form.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				if _, err := h.composeSenderFor(ctx, account, req.WithContext(ctx), sending); !errors.Is(err, errComposeIdentityNotFound) {
+					t.Errorf("%s, %v, sending %v: %v", provider, form, sending, err)
+				}
+			}
+		}
+	}
+}

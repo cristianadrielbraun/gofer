@@ -121,7 +121,15 @@ func (h *Handler) pollMicrosoftDeviceSignIn(w http.ResponseWriter, r *http.Reque
 		} else {
 			log.Printf("microsoft device sign-in: %v", err)
 		}
-		respond("done", "/settings/accounts?error="+microsoftDeviceErrorCode(err))
+		failure := microsoftDeviceErrorCode(err)
+		if errors.Is(err, mailauth.ErrMicrosoftDeviceDeclined) {
+			// The sign-in is over either way; its flow says whether it
+			// asked for shared mail.
+			if flow, err := signIns.ConsumeAccountOAuthFlow(r.Context(), state, owner, session, providers.ProviderOutlook); err == nil && outlookSignInRefused(providers.ProviderOutlook, flow) != "oauth_no_code" {
+				failure = "outlook_shared_refused"
+			}
+		}
+		respond("done", "/settings/accounts?error="+failure)
 		return
 	}
 	flow, err := signIns.ConsumeAccountOAuthFlow(r.Context(), state, owner, session, providers.ProviderOutlook)

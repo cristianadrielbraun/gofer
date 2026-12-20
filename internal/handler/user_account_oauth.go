@@ -151,7 +151,11 @@ func (h *Handler) handleUserAccountOAuthCallback(w http.ResponseWriter, r *http.
 	}
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
 	if code == "" {
-		http.Redirect(w, r, "/settings/accounts?error=oauth_no_code", http.StatusSeeOther)
+		failure := "oauth_no_code"
+		if strings.TrimSpace(r.URL.Query().Get("error")) != "" {
+			failure = outlookSignInRefused(provider, flow)
+		}
+		http.Redirect(w, r, "/settings/accounts?error="+failure, http.StatusSeeOther)
 		return
 	}
 	ctx, err := h.oauthFlowProxyContext(r.Context(), owner, flow.FormData)

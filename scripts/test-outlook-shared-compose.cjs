@@ -47,14 +47,14 @@ for (const pane of [true, false]) {
 
 // A change made while saving must remain dirty. Send waits for the server
 // to assign a draft ID, even when the user clicks twice.
-async function testDeferredSave(pane, reset = false) {
+async function testDeferredSave(pane, reset = false, fail = false) {
   const draft = {name: "draft_id", value: ""}
   const recipient = {name: "to", value: "lee@example.com"}
   const sender = {name: "identity_id", value: ""}
   const form = {
     id: pane ? "compose-pane-form" : "compose-form", dataset: {},
     querySelectorAll: () => [draft, recipient, sender],
-    querySelector: key => key.includes("draft_id") ? draft : recipient,
+    querySelector: key => key.includes("draft_id") ? draft : (key.includes("missing-from") ? null : recipient),
   }
   let finish
   const sent = []
@@ -66,6 +66,7 @@ async function testDeferredSave(pane, reset = false) {
     _composeDraftButton() {}, scheduleComposeAutosave() {}, _composePendingUploads: () => 0,
     _syncComposeFormEditor() {}, showSendStatus() {}, goferT() {},
     _setComposeSending(f, value) { f.dataset.composeSending = String(value) },
+    missingFolderFromResponse() {},
     fetch(path, request) {
       if (path === "/compose/draft") return new Promise(resolve => {finish = resolve})
       sent.push(new URLSearchParams(request.body))
@@ -82,9 +83,15 @@ async function testDeferredSave(pane, reset = false) {
   const sends = [ctx.sendCompose(pane), ctx.sendCompose(pane)]
   assert.equal(sent.length, 0)
   if (reset) form._composeSession = 1
-  finish({ok: true, json: () => ({draft_id: "persisted"})})
+  if (fail) finish({ok: false, json: () => Promise.resolve({error: "Couldn't save the draft."})})
+  else finish({ok: true, json: () => ({draft_id: "persisted"})})
   await saving
   await Promise.all(sends)
+  if (fail) {
+    // A failed save doesn't swallow the click: Send still goes ahead, once.
+    assert.equal(sent.length, 1)
+    return
+  }
   if (reset) {
     assert.equal(sent.length, 0)
     assert.equal(draft.value, "")
@@ -95,7 +102,57 @@ async function testDeferredSave(pane, reset = false) {
   assert.equal(sent[0].get("identity_id"), "sales")
   assert.equal(sent[0].get("draft_id"), "persisted")
 }
-Promise.all([testDeferredSave(false), testDeferredSave(true), testDeferredSave(false, true)]).catch(error => {
+// While the form says its shared From is no longer offered, an autosave
+// doesn't ask the server, which would refuse it with a pop-up each time. A
+// manual save still does.
+async function testMissingFromAutosave() {
+  const warning = {classList: {contains: name => name !== "hidden"}}
+  const form = {
+    id: "compose-form", dataset: {},
+    querySelectorAll: () => [{name: "to", value: "lee@example.com"}],
+    querySelector: key => key === "[data-compose-missing-from]" ? warning : null,
+  }
+  const requests = []
+  const ctx = {
+    document: {getElementById: () => form}, URLSearchParams,
+    finalizeComposeRecipients: () => true, _composeHasDraftContent: () => true,
+    validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
+    _composeSkipsField() {}, composeOneTimeFromError() {}, showSendStatus() {}, goferT() {},
+    missingFolderFromResponse() {},
+    fetch(path) {
+      requests.push(path)
+      return Promise.resolve({ok: false, json: () => Promise.resolve({error: "That From address is unavailable."})})
+    },
+  }
+  vm.runInNewContext(app.match(/function saveComposeDraft\([\s\S]*?\n}/)[0], ctx)
+  assert.equal(await ctx.saveComposeDraft(false, true), false)
+  assert.equal(requests.length, 0)
+  assert.equal(await ctx.saveComposeDraft(false, false), false)
+  assert.equal(requests.length, 1)
+}
+
+// Once a save has moved the draft to the chosen From's mailbox, later saves
+// don't ask to move it again.
+async function testFromChangedClears() {
+  const changed = {name: "from_changed", value: "true"}
+  const form = {
+    id: "compose-form", dataset: {},
+    querySelectorAll: () => [{name: "to", value: "lee@example.com"}, changed],
+    querySelector: key => key.includes("from_changed") ? changed : null,
+  }
+  const ctx = {
+    document: {getElementById: () => form}, URLSearchParams,
+    finalizeComposeRecipients: () => true, _composeHasDraftContent: () => true,
+    validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
+    _composeSkipsField() {}, composeOneTimeFromError() {}, showSendStatus() {}, goferT() {},
+    fetch: () => Promise.resolve({ok: true, json: () => ({draft_id: "<d@example.com>"})}),
+  }
+  vm.runInNewContext(app.match(/function saveComposeDraft\([\s\S]*?\n}/)[0], ctx)
+  assert.equal(await ctx.saveComposeDraft(false, true), true)
+  assert.equal(changed.value, "")
+}
+
+Promise.all([testFromChangedClears(), testDeferredSave(false), testDeferredSave(true), testDeferredSave(false, true), testDeferredSave(true, false, true), testMissingFromAutosave()]).catch(error => {
   console.error(error)
   process.exitCode = 1
 })

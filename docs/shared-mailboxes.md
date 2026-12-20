@@ -45,7 +45,8 @@ sends through Outlook, even when you have allowed SMTP for your own mail.
 
 An ordinary reconnect keeps your existing choice. Choose **Sign in again
 for personal mail only** in Shared mailboxes to stop requesting shared
-permissions, including when your organization has withdrawn them.
+permissions, including when your organization has withdrawn them. In that
+case an ordinary reconnect is refused, and Gofer points you to this option.
 Completing that sign-in turns off shared access in Gofer. A new account
 does not request shared mail access. Gofer uses your sign-in
 and delegated permissions only. It cannot grant access to a mailbox or
@@ -71,6 +72,9 @@ Inbox costs one request to Outlook per check, about two per minute. A change
 also needs the Inbox details and sometimes more pages or message details.
 The active checks follow the same server settings as personal Outlook
 Inbox checks. Notifications for your personal mailbox cover only that mailbox.
+Each Inbox gets its share of a check's time, so an Inbox with a lot of new
+mail doesn't hold up the others: what doesn't fit waits for that mailbox's
+next full sync.
 
 Shared Inboxes aren't watched with IMAP IDLE and don't appear in the
 account's real-time folder choices.
@@ -111,6 +115,9 @@ until Gofer can finish listing them. The warning stays visible until the
 whole mailbox syncs successfully.
 
 A missing subfolder or an inaccessible Archive does not disable the sender.
+It doesn't keep a new or imported mailbox from being confirmed either: once
+its Inbox checks out, its address can send, and its mail follows at the
+latest when Gofer can list all of its folders.
 If Microsoft denies access to the mailbox itself or its Inbox, Gofer hides
 that mailbox, disables its sender and continues checking the others.
 Gofer checks again on the next poll. Access returns automatically if that
@@ -122,8 +129,10 @@ If its identity is unavailable, choose a From address before saving or
 sending. Gofer never silently sends a shared reply as you. Outlook saves
 the draft and sent copy in the chosen mailbox’s Drafts and Sent Items.
 Choosing another From in the same Outlook account replaces the draft in
-that mailbox, including attachments. A scheduled draft keeps its delivery
-time. Reply headers still refer to the original message when you switch.
+that mailbox, including attachments, and removes it from the mailbox it
+left. If Outlook doesn't take that removal right away, Gofer tries again
+later. A copy in a mailbox you have turned off stays there. A scheduled
+draft keeps its delivery time. Reply headers still refer to the original message when you switch.
 
 Messages and folders can move only within one Outlook mailbox. You can
 import mail or transfer copies from another account into a shared folder.

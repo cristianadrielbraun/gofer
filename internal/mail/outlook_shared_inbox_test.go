@@ -600,3 +600,36 @@ func TestOutlookSharedInboxAttachmentCooldown(t *testing.T) {
 		t.Errorf("retried delegated delta during attachment cooldown, %d requests", hits)
 	}
 }
+
+// One shared Inbox that is slow to answer, with a backlog say, takes only its
+// share of the active check's time: the next Inbox is still checked.
+func TestOutlookSharedInboxCheckSharesItsTime(t *testing.T) {
+	f := newSharedInboxFixture(t, "single")
+	const help, sales = "help@example.com", "sales@example.com"
+	var salesChecked atomic.Bool
+	sharedInboxServer(t, func(w http.ResponseWriter, r *http.Request) {
+		root, path, _ := strings.Cut(r.URL.Path, "/mailFolders")
+		box := strings.TrimPrefix(root, "/users/")
+		if path != "/in/messages/delta" {
+			http.NotFound(w, r)
+			return
+		}
+		if box == help {
+			<-r.Context().Done()
+			return
+		}
+		salesChecked.Store(true)
+		fmt.Fprintf(w, `{"value":[],"@odata.deltaLink":%q}`, outlookGraphBaseURL+r.URL.Path+"?$deltatoken=next")
+	})
+	f.add(t, help, sales)
+	var o *SyncOrchestrator
+	f.store(func(db *storage.DB) error {
+		o = NewSyncOrchestrator(db, nil, nil, &sharedGraphTokens{enabled: true})
+		return nil
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if !o.readOutlookShared(ctx, f.id, "token", true) || !salesChecked.Load() {
+		t.Fatalf("second Inbox checked = %v", salesChecked.Load())
+	}
+}
