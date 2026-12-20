@@ -59,10 +59,7 @@ func (h *Handler) handleUserSaveSyncSettings(w http.ResponseWriter, r *http.Requ
 			if err != nil {
 				return err
 			}
-			// Outlook uses the same folder selections for personal watches
-			// and for the separate connection to a shared Inbox.
-			folderIDLE := cfg.Provider == providers.ProviderIMAP || cfg.Provider == providers.ProviderOutlook
-			if !h.userIMAP.SupportsAccount(cfg) || (!folderIDLE && len(updates[id]) > 0) {
+			if !h.userIMAP.SupportsAccount(cfg) || (cfg.Provider != "imap" && len(updates[id]) > 0) {
 				return storage.ErrAccountRoute
 			}
 			return nil

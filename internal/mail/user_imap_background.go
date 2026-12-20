@@ -408,20 +408,8 @@ func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope, o
 	}); err != nil {
 		return err
 	}
-	var shared map[string]outlookSharedAccount
-	var delegated *SyncOrchestrator
-	if outlook {
-		delegated = &SyncOrchestrator{imapScope: scope, tokenProvider: scope.tokens}
-		shared = delegated.outlookSharedWatchTargets(ctx, scope.id, folders, selected, ranks)
-	}
 	wanted := map[string]storage.FolderSyncInfo{}
 	for _, f := range folders {
-		if outlook && f.GraphMailbox != "" {
-			if _, ok := shared[f.ID]; ok {
-				wanted[f.ID] = f
-			}
-			continue
-		}
 		// One JMAP push connection covers the whole account; it is kept as
 		// the Inbox's watch, whichever folders are chosen for IDLE.
 		if jmapAccount && f.Role == "inbox" || !jmapAccount && selected[f.ID] && f.RemoteID != "" {
@@ -498,7 +486,7 @@ func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope, o
 				w.status.ReasonCode = status.ReasonCode
 				w.status.Reason = status.Reason
 				w.status.RetryAt = status.RetryAt
-				if status.Healthy && !wasHealthy && folder.GraphMailbox == "" {
+				if status.Healthy && !wasHealthy {
 					w.dirty = true
 				}
 			}
@@ -511,21 +499,7 @@ func (s *UserIMAP) reconcileWatches(ctx context.Context, scope *userIMAPScope, o
 				s.wakeBackground()
 			}
 		}
-		if account, ok := shared[folder.ID]; ok {
-			w.watcher = delegated.newOutlookSharedWatch(watchConfig, account, folder.GraphMailbox, func(ctx context.Context) error {
-				return s.operation(ctx, scope.owner, scope.id, 0, gmailAPIPollRequestTimeout, func(ctx context.Context) error {
-					current, err := s.snapshotAccount(ctx, scope.owner, scope.id, true)
-					if err != nil {
-						return err
-					}
-					if current.config.Provider != providers.ProviderOutlook || current.config.ProviderAccountID != account.subject || !current.account.EmailSyncEnabled {
-						return errSharedGraphAccess
-					}
-					_, err = s.checkUserOutlookInboxes(ctx, current, false, folder.ID)
-					return err
-				})
-			}, onStatus)
-		} else if jmapAccount {
+		if jmapAccount {
 			watcher := NewJMAPPushWatcher(scope.config, scope.password, onNotify, onStatus)
 			if change := s.jmapContactsChange; change != nil {
 				account := scope.id

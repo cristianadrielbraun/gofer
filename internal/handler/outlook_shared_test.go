@@ -467,59 +467,10 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 	}
 }
 
-func TestUserOutlookSharedInboxSelection(t *testing.T) {
-	f := newUserContactPushFixture(t, "outlook", http.NotFoundHandler())
-	f.h.db = f.system
-	if err := f.h.userIMAP.SetCredentials(f.h.userCredentials); err != nil {
-		t.Fatal(err)
-	}
-	ctx := t.Context()
-	id := f.accounts["alice"].ID
-	const box = "help@example.com"
-	remote := providers.GraphID(box, "in")
-	folder := storage.FolderIDForIdentity(id, "outlook", remote)
-	if err := f.h.withUserDB(ctx, "alice", func(db *storage.DB) error {
-		if _, err := db.Write().Exec("UPDATE accounts SET email_sync_enabled=1 WHERE id=?", id); err != nil {
-			return err
-		}
-		if err := db.AddOutlookMailbox(ctx, id, "subject", box); err != nil {
-			return err
-		}
-		if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: folder, AccountID: id, ProviderRemoteID: remote, RemoteID: box + "/Inbox", Role: "custom", Name: "Inbox", SharedMailbox: box, SharedRole: "inbox", Selectable: true}}); err != nil {
-			return err
-		}
-		return db.UpdateProviderFolderSyncState(ctx, folder, "synthetic-delta", 0, 0, true)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	save := func(account, selection string) int {
-		form := url.Values{"sync_interval_minutes": {"5"}, "account_ids": {account}, "idle_folders": {account + ":" + selection}}
-		r := ownedContentRequest("alice", "/api/settings/sync", form.Encode())
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		w := httptest.NewRecorder()
-		f.h.handleUserSaveSyncSettings(w, r)
-		return w.Code
-	}
-	if got := save(id, folder); got != http.StatusOK {
-		t.Fatalf("save shared Inbox selection: %d", got)
-	}
-	if got := save(f.accounts["bob"].ID, folder); got < 400 {
-		t.Error("saved another user's account")
-	}
-	if got := save(id, "other"); got < 400 {
-		t.Error("saved an unknown folder")
-	}
-	if err := f.h.withUserDB(ctx, "alice", func(db *storage.DB) error {
-		if !db.GetIdleFolderIDsForAccount(ctx, "alice", id)[folder] {
-			t.Error("lost shared Inbox selection")
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestBuildSyncSettingsOutlookSharedInboxFallback(t *testing.T) {
+// A shared Outlook mailbox is checked on its own schedule and can't be
+// watched with IDLE, so it stays out of the sync folder zones and out of
+// the IDLE selection even when a stored choice names it.
+func TestBuildSyncSettingsLeavesOutSharedOutlookFolders(t *testing.T) {
 	h, _, ctx := newOutlookPushHandler(t)
 	const box = "team@example.com"
 	remote := providers.GraphID(box, "in")
@@ -536,17 +487,13 @@ func TestBuildSyncSettingsOutlookSharedInboxFallback(t *testing.T) {
 	if err := h.db.SetIdleFoldersAll(ctx, "default", map[string][]string{"out": {folder}}); err != nil {
 		t.Fatal(err)
 	}
+	if h.db.GetIdleFolderIDsForAccount(ctx, "default", "out")[folder] {
+		t.Error("a shared Outlook Inbox counts as an IDLE folder")
+	}
 	accounts := []models.Account{{ID: "out", Provider: "outlook", EmailSyncEnabled: true}}
-	settings := h.buildSyncSettings(ctx, accounts)
-	if len(settings.Accounts[0].Folders) != 1 {
-		t.Fatalf("shared Inbox missing from sync settings: %+v", settings.Accounts)
-	}
-	f := settings.Accounts[0].Folders[0]
-	if !f.IsIDLE || f.EffectiveIDLE || f.IDLEFallbackReason == "" {
-		t.Errorf("a selected Inbox with no connection should show polling: %+v", f)
-	}
-	h.userIdleStatuses = map[string]map[string]mailservice.IDLEFolderRuntimeStatus{"out": {folder: {Healthy: true}}}
-	if !h.buildSyncSettings(ctx, accounts).Accounts[0].Folders[0].EffectiveIDLE {
-		t.Error("healthy watch still shows polling")
+	for _, f := range h.buildSyncSettings(ctx, accounts).Accounts[0].Folders {
+		if f.ID == folder {
+			t.Errorf("shared Outlook Inbox in the sync folder zones: %+v", f)
+		}
 	}
 }

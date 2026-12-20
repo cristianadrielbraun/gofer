@@ -775,10 +775,6 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 		}
 	}
 	limitStore := dbIdleLimitStore{db: o.db, accountID: accountID}
-	var shared map[string]outlookSharedAccount
-	if outlook {
-		shared = o.outlookSharedWatchTargets(ctx, accountID, folders, idleFolderIDs, ranks)
-	}
 
 	for _, folder := range folders {
 		if cfg.Provider == providers.ProviderJMAP {
@@ -810,17 +806,6 @@ func (o *SyncOrchestrator) startIDLEWatchers(ctx context.Context, accountID stri
 
 		folderID := folder.ID
 		remoteName := folder.RemoteID
-		if outlook && folder.GraphMailbox != "" {
-			if account, ok := shared[folderID]; ok {
-				watcher := o.newOutlookSharedWatch(cfg, account, folder.GraphMailbox, func(ctx context.Context) error {
-					_, err := o.checkOutlookInboxes(ctx, accountID, false, folderID)
-					return err
-				}, func(status imap.IdleWatcherStatus) { o.updateIDLEFolderStatus(accountID, folderID, remoteName, status) })
-				watchers = append(watchers, watcher)
-				folderIDs[folderID] = true
-			}
-			continue
-		}
 		onNotify := func() { o.markIMAPFolderDirty(watcherCtx, accountID, folderID, remoteName) }
 		if providerAPI {
 			// API mail is synced through the account, not an IMAP folder, so a

@@ -68,14 +68,13 @@ func outlookMailboxReady(box storage.SharedMailbox) bool {
 const outlookSharedInterval = 5 * time.Minute
 
 func (o *SyncOrchestrator) syncOutlookShared(ctx context.Context, accountID, token string) {
-	o.readOutlookShared(ctx, accountID, token, false, "")
+	o.readOutlookShared(ctx, accountID, token, false)
 }
 
-// The active poll and a shared IDLE wake can overlap a scheduled receive in
-// single-store mode. Serialize just the delegated work, before reading any
+// The active poll can overlap a scheduled receive in single-store mode. Serialize just the delegated work, before reading any
 // cursors. Managed receives already hold the owner's account gate.
 // It reports whether at least one active Inbox check succeeded.
-func (o *SyncOrchestrator) readOutlookShared(ctx context.Context, accountID, token string, inboxOnly bool, folderID string) bool {
+func (o *SyncOrchestrator) readOutlookShared(ctx context.Context, accountID, token string, inboxOnly bool) bool {
 	if o.imapScope == nil {
 		done := make(chan struct{})
 		for {
@@ -145,7 +144,7 @@ func (o *SyncOrchestrator) readOutlookShared(ctx context.Context, accountID, tok
 		}
 		if inboxOnly {
 			inbox, ok := inboxes[address]
-			if !ok || !outlookMailboxReady(box) || (folderID != "" && folderID != inbox.ID) {
+			if !ok || !outlookMailboxReady(box) {
 				continue
 			}
 			err = o.pollOutlookSharedInbox(ctx, account, token, inbox)
@@ -209,7 +208,7 @@ func (o *SyncOrchestrator) readOutlookShared(ctx context.Context, accountID, tok
 }
 
 // A display name, an ambiguous role or an unfinished baseline cannot
-// identify a mailbox for an incremental read or an IMAP wake.
+// identify a mailbox for an incremental read.
 func sharedOutlookInboxes(folders []storage.FolderSyncInfo) map[string]storage.FolderSyncInfo {
 	inboxes := make(map[string]storage.FolderSyncInfo)
 	seen := make(map[string]bool)

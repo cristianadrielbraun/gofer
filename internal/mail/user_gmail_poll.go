@@ -257,7 +257,7 @@ func (s *UserIMAP) pollActiveGmailAccount(job userActivePollJob) error {
 					interval = gmailAPIPollMaxBackoff
 					return nil
 				}
-				changed, err = s.checkUserOutlookInboxes(ctx, scope, personal, "")
+				changed, err = s.checkUserOutlookInboxes(ctx, scope, personal)
 			default:
 				interval = gmailAPIPollMaxBackoff
 			}
@@ -288,11 +288,11 @@ func (s *UserIMAP) pollActiveGmailAccount(job userActivePollJob) error {
 	return err
 }
 
-func (s *UserIMAP) checkUserOutlookInboxes(ctx context.Context, scope *userIMAPScope, personal bool, folderID string) (bool, error) {
+func (s *UserIMAP) checkUserOutlookInboxes(ctx context.Context, scope *userIMAPScope, personal bool) (bool, error) {
 	o := NewSyncOrchestrator(nil, nil, s.blobs, scope.tokens)
 	o.imapScope = scope
 	o.events = s.events
-	return o.checkOutlookInboxes(ctx, scope.id, personal, folderID)
+	return o.checkOutlookInboxes(ctx, scope.id, personal)
 }
 
 func (s *UserIMAP) checkUserGmailProfile(ctx context.Context, scope *userIMAPScope) (bool, error) {

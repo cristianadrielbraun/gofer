@@ -41,7 +41,7 @@ you delete an address for a shared mailbox and leaves it out on later syncs.
 Checking access to the Inbox sends no mail. If Microsoft refuses a send,
 Gofer shows an error and never retries it as you. Your personal
 Outlook mailbox keeps its normal sending method. A shared mailbox always
-uses Graph, even when you have allowed SMTP for your own mail.
+sends through Outlook, even when you have allowed SMTP for your own mail.
 
 An ordinary reconnect keeps your existing choice. Choose **Sign in again
 for personal mail only** in Shared mailboxes to stop requesting shared
@@ -67,31 +67,19 @@ and [sending from another mailbox](https://learn.microsoft.com/en-us/graph/outlo
 After the first import, Gofer checks each enabled shared Inbox for changes
 while you have Gofer open. With the default active checks, expect about
 30 seconds between checks, plus scheduling and network time. A quiet
-Inbox costs one Graph request per check, about two per minute. A change
+Inbox costs one request to Outlook per check, about two per minute. A change
 also needs the Inbox details and sometimes more pages or message details.
 The active checks follow the same server settings as personal Outlook
 Inbox checks. Notifications for your personal mailbox cover only that mailbox.
 
-For faster updates, choose **IMAP IDLE** in the account's sync settings
-and select the shared Inbox by its address. If you keep Microsoft webhooks
-for personal mail, the shared Inbox uses active checks. Selecting your
-personal Inbox alone never starts a connection to a shared mailbox.
-
-Gofer uses your existing IMAP permission and the shared address to watch
-that Inbox over a separate encrypted connection. It groups notifications
-for one second and asks Graph for the changes. Only Graph supplies mail,
-read status and counts. Gofer watches at most two shared Inboxes per
-account, subject to the existing connection limits and your personal
-folder selections. Active checks continue even with a working connection
-to cover missed notifications. They also work if IMAP is unavailable,
-refused or reconnecting. No extra permission, mailbox password or public
-notification URL is needed.
+Shared Inboxes aren't watched with IMAP IDLE and don't appear in the
+account's real-time folder choices.
 
 The full folder list and other folders are due every five minutes, at
 the next account sync after that time. Personal notifications and quick
-Inbox checks do not advance this deadline. When active checks are off
-and no watch is available, mail waits for that sync. A request to wait
-longer applies only to the affected mailbox. After a profile import, Gofer
+Inbox checks do not advance this deadline. When active checks are off,
+mail waits for that sync. A request to wait longer applies only to the
+affected mailbox. After a profile import, Gofer
 verifies each enabled address and its Inbox before allowing it to send.
 Disabled entries stay off.
 
@@ -147,8 +135,7 @@ modes. Add a mailbox with automatic From addresses off, turn them on,
 sync, and check that deleting that address keeps it gone after another
 sync. Confirm the personal default stays the same.
 
-Time delivery to two shared Inboxes with Gofer open, first with IMAP
-IDLE selected and then with IMAP unavailable. Check the unread counts
+Time delivery to two shared Inboxes with Gofer open. Check the unread counts
 in each Inbox and Unified Inbox, including after marking a message read
 elsewhere. Reconnect, turn off one mailbox and withdraw access to it.
 Check that personal mail and the other shared Inbox keep updating.
@@ -157,7 +144,7 @@ Check that personal mail and the other shared Inbox keep updating.
 
 Schema 168 adds one column, `messages.graph_mailbox`, and rebuilds the
 unique index on the account and Internet Message-ID to include that column.
-It is empty for existing messages and for all mail outside delegated Graph
+It is empty for existing messages and for all mail outside shared Outlook
 mailboxes. Copies in separate mailboxes can now keep the same original
 Message-ID without sharing read status, threads or attachments. Allow time
 and disk space for SQLite to rebuild the index on large stores.

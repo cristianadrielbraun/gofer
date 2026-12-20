@@ -8628,12 +8628,9 @@ func (db *DB) idleFolderIDsFromEntries(ctx context.Context, accountID string, en
 	folderIDs := make(map[string]bool, len(folders))
 	folderIDsByRole := make(map[string][]string)
 	for _, folder := range folders {
-		// Only an explicitly selected, imported shared Inbox can use its
-		// own Outlook connection. Never expand a personal role into one.
+		// A shared Outlook mailbox is checked through Outlook on its own
+		// schedule and can't be watched with IDLE.
 		if folder.GraphMailbox != "" {
-			if folder.GraphInbox && folder.LastFullSyncAt.Valid && folder.SyncCursor != "" {
-				folderIDs[folder.ID] = true
-			}
 			continue
 		}
 		folderIDs[folder.ID] = true

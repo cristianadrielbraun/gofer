@@ -247,12 +247,12 @@ func (o *SyncOrchestrator) pollAccountIfDue(ctx context.Context, account activeP
 }
 
 func (o *SyncOrchestrator) checkOutlookInbox(ctx context.Context, accountID string) (bool, error) {
-	return o.checkOutlookInboxes(ctx, accountID, !o.outlookSubs.subscribed(accountID, time.Now()), "")
+	return o.checkOutlookInboxes(ctx, accountID, !o.outlookSubs.subscribed(accountID, time.Now()))
 }
 
-// A personal subscription covers /me only. An IDLE wake names one local
-// delegated Inbox, while the active poll checks all eligible Inboxes.
-func (o *SyncOrchestrator) checkOutlookInboxes(ctx context.Context, accountID string, personal bool, folderID string) (bool, error) {
+// A personal subscription covers /me only; the active poll checks every
+// eligible shared Inbox either way.
+func (o *SyncOrchestrator) checkOutlookInboxes(ctx context.Context, accountID string, personal bool) (bool, error) {
 	ctx = providerquota.Background(ctx)
 	if !personal && !sharedGraphEnabled(ctx, o.tokenProvider, accountID) {
 		return false, nil
@@ -286,7 +286,7 @@ func (o *SyncOrchestrator) checkOutlookInboxes(ctx context.Context, accountID st
 			return false, err
 		}
 	}
-	if o.readOutlookShared(ctx, accountID, token, true, folderID) && err != nil {
+	if o.readOutlookShared(ctx, accountID, token, true) && err != nil {
 		// Keep the normal cadence only if a shared Inbox actually synced.
 		// Leave the personal cursor intact for the next regular receive.
 		log.Printf("outlook %s: personal Inbox delta returned 404; shared Inbox still available", accountID)
