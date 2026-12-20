@@ -60,13 +60,26 @@ func TestCSSKeepsModesApart(t *testing.T) {
 // The editor lists every color the editable styles define, and only those.
 func TestGroupsCoverThemeColors(t *testing.T) {
 	defined := regexp.MustCompile(`--([a-z-]+):\s*#[0-9a-fA-F]{6}\s*;`)
+	// Each style's background is in backgrounds.css, which the page reads
+	// before its stylesheets, in rules for that style.
+	backgrounds, err := os.ReadFile("../../assets/css/themes/backgrounds.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(string(backgrounds), -1)
 	for _, style := range BuiltinStyles {
 		data, err := os.ReadFile("../../assets/css/themes/" + style + ".css")
 		if err != nil {
 			t.Fatal(err)
 		}
+		css := string(data)
+		for _, rule := range rules {
+			if strings.Contains(rule[1], `[data-theme="`+style+`"]`) {
+				css += rule[2]
+			}
+		}
 		seen := map[string]bool{}
-		for _, m := range defined.FindAllStringSubmatch(string(data), -1) {
+		for _, m := range defined.FindAllStringSubmatch(css, -1) {
 			seen[m[1]] = true
 		}
 		for name := range seen {
