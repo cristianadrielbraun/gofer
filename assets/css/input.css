@@ -5646,6 +5646,11 @@ body:has(> #app-shell) {
     padding: 1.25rem 1rem 1.5rem;
   }
 
+  #mail-view[data-mail-reader] iframe[data-body-scroll-viewport="true"] {
+    height: max(14rem, 60vh) !important;
+    height: max(14rem, 60dvh) !important;
+  }
+
   /* Subject first, as a page title, with the sender beneath it. */
   #mail-view[data-mail-reader] .mail-view-content > .mail-view-subject-row {
     order: -1;
