@@ -78,12 +78,16 @@
      sunken while latched. */
   --xp-edge-out: inset -1px -1px 0 var(--xp-mid), inset 1px 1px 0 var(--xp-light);
   --xp-edge-in: inset 1px 1px 0 var(--xp-mid), inset -1px -1px 0 var(--xp-light);
-  --xp-hover: color-mix(in srgb, var(--xp-face) 92%, var(--xp-light));
   /* A latched toggle's face, lighter than the buttons around it. */
   --xp-latched: color-mix(in srgb, var(--xp-face), var(--xp-light));
   /* How far a pressed button's label moves. */
   --xp-press-shift: 1px 1px;
+  /* Where the dotted focus rectangle sits: inside a button or field's bevel,
+     around a small control such as a check box, and on the edge of a row
+     in a list. */
   --xp-focus-offset: -3px;
+  --xp-focus-around: 1px;
+  --xp-focus-item: -2px;
   --xp-font: "Express Tahoma", Tahoma, Verdana, "DejaVu Sans", "Segoe UI", sans-serif;
 
   --font-sans: var(--xp-font);
@@ -255,7 +259,7 @@
 [data-theme="express"] [data-slot="tabs"]:not([data-email-body-style-toggle]) [data-slot="tabs-trigger"]:focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
-  outline-offset: -4px;
+  outline-offset: var(--xp-focus-offset);
 }
 
 [data-theme="express"] .empty-icon-box {
@@ -465,6 +469,19 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 
 /* === CONTROLS === */
 
+/* Focus is the dotted rectangle, never Tailwind's ring. A button, link or
+   tab that doesn't place its own rectangle gets one inside its edge; menu
+   items and list options show focus by their highlight instead. */
+[data-theme="express"] :is(:focus, :focus-visible) {
+  --tw-ring-shadow: 0 0 #0000;
+  --tw-ring-offset-shadow: 0 0 #0000;
+}
+
+[data-theme="express"] :where(button, a[href], [role="button"], [role="tab"]):where(:not([role="menuitem"], [role="option"], [data-slot="dropdown-menu-item"], .select-item)):focus-visible {
+  outline: 1px dotted var(--foreground);
+  outline-offset: var(--xp-focus-offset);
+}
+
 [data-theme="express"] .btn-skeuo,
 [data-theme="express"] .account-action-btn,
 [data-theme="express"] button.bg-primary,
@@ -489,7 +506,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 [data-theme="express"] a.border.bg-background:hover,
 [data-theme="express"] .compose-draft-btn:hover,
 [data-theme="express"] .compose-send-btn:hover {
-  background: var(--xp-hover);
+  background: var(--xp-face);
   color: var(--foreground);
   box-shadow: var(--xp-bevel-out);
 }
@@ -503,7 +520,63 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 [data-theme="express"] .compose-draft-btn:active,
 [data-theme="express"] .compose-send-btn:active {
   box-shadow: var(--xp-bevel-pressed);
-  transform: translate(1px, 1px);
+}
+
+/* A pressed push button keeps its frame where it is and moves only its
+   label, as Windows did. A label's text can't be moved on its own, so while
+   pressed it is drawn as its own shadow, one step down and to the right;
+   pictures move. A menu button stays pressed while its menu is open. */
+[data-theme="express"] :is(
+  .btn-skeuo,
+  .account-action-btn,
+  button.bg-primary,
+  button.bg-secondary,
+  button.border.bg-background,
+  a.border.bg-background,
+  .compose-draft-btn,
+  .compose-send-btn,
+  .compose-dialog-corner button,
+  [data-slot="dialog-content"]:not(.bg-transparent) :is(button[data-slot="dialog-close"], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]),
+  [data-email-translation-button] button,
+  [data-slot="calendar"] button[data-selected-single="true"],
+  [data-mail-advanced-filter-clear],
+  [data-mail-filters-close],
+  .mail-view-scroll-top-button,
+  [data-mail-filter-button],
+  [data-mail-scope-trigger],
+  [data-mail-search-help],
+  #contacts-detail :is(button, a).border,
+  #contacts-detail .contact-header-actions :is(a, button).size-9,
+  .gofer-toast-card .gofer-toast-dismiss
+):is(:active:not(:disabled), :is([data-mail-filter-button], [data-mail-scope-trigger], [data-mail-search-help])[data-popup-open]) {
+  -webkit-text-fill-color: transparent;
+  text-shadow: var(--xp-press-shift) 0 currentColor;
+}
+
+[data-theme="express"] :is(
+  .btn-skeuo,
+  .account-action-btn,
+  button.bg-primary,
+  button.bg-secondary,
+  button.border.bg-background,
+  a.border.bg-background,
+  .compose-draft-btn,
+  .compose-send-btn,
+  .compose-dialog-corner button,
+  [data-slot="dialog-content"]:not(.bg-transparent) :is(button[data-slot="dialog-close"], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]),
+  [data-email-translation-button] button,
+  [data-slot="calendar"] button[data-selected-single="true"],
+  [data-mail-advanced-filter-clear],
+  [data-mail-filters-close],
+  .mail-view-scroll-top-button,
+  [data-mail-filter-button],
+  [data-mail-scope-trigger],
+  [data-mail-search-help],
+  #contacts-detail :is(button, a).border,
+  #contacts-detail .contact-header-actions :is(a, button).size-9,
+  .gofer-toast-card .gofer-toast-dismiss
+):is(:active:not(:disabled), :is([data-mail-filter-button], [data-mail-scope-trigger], [data-mail-search-help])[data-popup-open]) :is(svg, img) {
+  translate: var(--xp-press-shift);
 }
 
 /* The message's Translate control is two buttons in one frame. It looks like
@@ -518,7 +591,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] [data-email-translation-button]:hover {
-  background: var(--xp-hover);
+  background: var(--xp-face);
   color: var(--foreground);
 }
 
@@ -567,17 +640,37 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] [data-slot="calendar"] button[data-selected-single="true"]:hover {
-  background: var(--xp-hover);
+  background: var(--xp-face);
   color: var(--foreground);
 }
 
 [data-theme="express"] [data-slot="calendar"] button[data-selected-single="true"]:active {
   box-shadow: var(--xp-bevel-pressed);
-  transform: translate(1px, 1px);
 }
 
 [data-theme="express"] .btn-skeuo:disabled:hover {
   box-shadow: var(--xp-bevel-out);
+}
+
+/* A disabled button keeps its face and shows its label greyed and embossed,
+   as Windows drew it, instead of fading out. Pictures go grey and faint
+   with the same light edge. Switches, check boxes and radio buttons draw
+   their own disabled look. */
+[data-theme="express"] :is(button, a, [role="button"]):is(:disabled, [aria-disabled="true"]):not([role="switch"], [role="checkbox"], [role="radio"], [data-slot="checkbox"], [data-slot="radio-group-item"]) {
+  opacity: 1;
+  filter: none;
+  color: var(--xp-mid);
+  text-shadow: 1px 1px 0 var(--xp-light);
+}
+
+/* Notes inside the button, such as "Current folder" in the Move dialog, go
+   grey with it rather than keep their own color. */
+[data-theme="express"] :is(button, a, [role="button"]):is(:disabled, [aria-disabled="true"]):not([role="switch"], [role="checkbox"], [role="radio"], [data-slot="checkbox"], [data-slot="radio-group-item"]) * {
+  color: inherit;
+}
+
+[data-theme="express"] :is(button, a, [role="button"]):is(:disabled, [aria-disabled="true"]):not([role="switch"], [role="checkbox"], [role="radio"], [data-slot="checkbox"], [data-slot="radio-group-item"]) :is(svg, img) {
+  filter: grayscale(1) opacity(0.55) drop-shadow(1px 1px 0 var(--xp-light));
 }
 
 [data-theme="express"] input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [role="switch"]),
@@ -649,7 +742,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   --tw-ring-shadow: 0 0 #0000;
   --tw-ring-offset-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
-  outline-offset: 1px;
+  outline-offset: var(--xp-focus-around);
 }
 
 /* Check boxes are the classic sunken square: a white well inside two rings
@@ -726,7 +819,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   --tw-ring-shadow: 0 0 #0000;
   --tw-ring-offset-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
-  outline-offset: 1px;
+  outline-offset: var(--xp-focus-around);
 }
 
 [data-theme="express"] input[type="checkbox"].peer:not(.hidden, .sr-only) ~ div.pointer-events-none,
@@ -753,7 +846,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] input[type="file"]::file-selector-button:hover {
-  background: var(--xp-hover);
+  background: var(--xp-face);
   color: var(--foreground);
 }
 
@@ -766,7 +859,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   --tw-ring-shadow: 0 0 #0000;
   box-shadow: var(--xp-bevel-in);
   outline: 1px dotted var(--foreground);
-  outline-offset: -4px;
+  outline-offset: var(--xp-focus-offset);
 }
 
 [data-theme="express"] .compose-field-input,
@@ -938,7 +1031,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   background: var(--xp-select);
   color: var(--xp-select-foreground);
   outline: 1px dotted var(--foreground);
-  outline-offset: 1px;
+  outline-offset: var(--xp-focus-around);
 }
 
 /* Open: a white list in a plain black frame. */
@@ -1076,7 +1169,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 
 [data-theme="express"] [data-mail-filter-panel-button]:focus-visible {
   outline: 1px dotted var(--foreground);
-  outline-offset: -2px;
+  outline-offset: var(--xp-focus-item);
 }
 
 /* The open category's fields sit in an etched group box. */
@@ -1138,7 +1231,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] :is([data-mail-advanced-filter-clear], [data-mail-filters-close]):hover {
-  background: var(--xp-hover);
+  background: var(--xp-face);
   color: var(--foreground);
 }
 
@@ -1158,7 +1251,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] .mail-view-scroll-top-button:hover {
-  background: var(--xp-hover);
+  background: var(--xp-face);
   color: var(--foreground);
 }
 
@@ -1717,7 +1810,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] :is([data-calendar-arrows] > a, [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger):hover:not(:disabled) {
-  background: var(--xp-hover);
+  background: var(--xp-face);
   color: var(--foreground);
 }
 
@@ -1737,16 +1830,10 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: var(--xp-bevel-in);
 }
 
-[data-theme="express"] [data-calendar-week-zoom]:disabled {
-  opacity: 1;
-  color: var(--xp-mid);
-  text-shadow: 1px 1px 0 var(--xp-light);
-}
-
 [data-theme="express"] :is([data-calendar-arrows] > a, [data-calendar-week-zoom], [data-calendar-view-nav] .select-trigger):focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
-  outline-offset: -4px;
+  outline-offset: var(--xp-focus-offset);
 }
 
 /* The zoom slider is a trackbar: a sunken groove with a raised square thumb. */
@@ -1783,7 +1870,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   --tw-ring-shadow: 0 0 #0000;
   --tw-ring-offset-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
-  outline-offset: 2px;
+  outline-offset: var(--xp-focus-around);
 }
 
 /* The grid: white days, days outside the month in silver, square day numbers
@@ -1843,7 +1930,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 [data-theme="express"] :is([data-mail-calendar-day], .mail-calendar-grip):focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
-  outline-offset: -2px;
+  outline-offset: var(--xp-focus-item);
 }
 
 [data-theme="express"] [data-calendar-timed-column] {
@@ -1928,7 +2015,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 [data-theme="express"] :is([data-calendar-event-trigger], [data-calendar-day-overflow]):focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
-  outline-offset: -2px;
+  outline-offset: var(--xp-focus-item);
 }
 
 
@@ -1992,7 +2079,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 }
 
 [data-theme="express"] :is([data-mail-filter-button], [data-mail-scope-trigger], [data-mail-search-help]):hover {
-  background: var(--xp-hover);
+  background: var(--xp-face);
 }
 
 [data-theme="express"] :is([data-mail-filter-button], [data-mail-scope-trigger], [data-mail-search-help]):active,
@@ -2076,18 +2163,12 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 }
 
 [data-theme="express"] #contacts-detail :is(button, a).border:hover:not(:disabled) {
-  background: var(--xp-hover);
+  background: var(--xp-face);
   color: var(--foreground);
 }
 
 [data-theme="express"] #contacts-detail :is(button, a).border:active:not(:disabled) {
   box-shadow: var(--xp-bevel-pressed);
-}
-
-[data-theme="express"] #contacts-detail :is(button, a).border:disabled {
-  opacity: 1;
-  color: var(--xp-mid);
-  text-shadow: 1px 1px 0 var(--xp-light);
 }
 
 [data-theme="express"] #contacts-detail .contact-header-actions :is(a, button).size-9 {
@@ -2565,13 +2646,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 
 [data-theme="express"] [data-mode-picker] [data-mode]:disabled {
   pointer-events: none;
-  color: var(--xp-mid);
-  text-shadow: 1px 1px 0 var(--xp-light);
   cursor: default;
-}
-
-[data-theme="express"] [data-mode-picker] [data-mode]:disabled svg {
-  filter: drop-shadow(1px 1px 0 var(--xp-light));
 }
 
 [data-theme="express"] [data-mode-picker] [data-mode]:focus-visible {
@@ -2723,7 +2798,6 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 }
 
 [data-theme="express"] :is(.mail-view-toolbar, .mail-list-toolbar, .contacts-list-toolbar) button:disabled {
-  color: var(--xp-mid);
   box-shadow: none;
 }
 
@@ -2813,7 +2887,7 @@ html[data-theme="express"] #mail-list .thread-sub-item > .mail-row-check ~ a {
 
 [data-theme="express"] .mail-list-item > a:focus-visible {
   outline: 1px dotted var(--foreground);
-  outline-offset: -2px;
+  outline-offset: var(--xp-focus-item);
   box-shadow: none;
 }
 
