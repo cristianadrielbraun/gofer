@@ -113,7 +113,6 @@ func TestEditingAnAccountChecksItsMailboxNotItsAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	edit := imapAccountTestRequest("mail.example.com", "lena@example.com")
-	edit.Password = ""
 	if err := accounts.UpdateAccount(t.Context(), "alice", other.ID, edit); !errors.Is(err, ErrMailboxExists) {
 		t.Fatalf("moving to a connected mailbox: error = %v, want ErrMailboxExists", err)
 	}

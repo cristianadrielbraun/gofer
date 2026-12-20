@@ -50,6 +50,15 @@ var adminPolicyChoices = map[string][]adminChoice{
 	policy.WebPush.Key:               adminAllowedChoices,
 	policy.AIAccess.Key:              adminAllowedChoices,
 	policy.MinSyncInterval.Key:       adminMinSyncIntervalChoices(0, 5, 10, 15, 30),
+	policy.MaxKeepContent.Key: {
+		{`"` + policy.KeepContentWhenOpened + `"`, "admin.policies.max_keep_content.when_opened", ""},
+		{`"days:30"`, "admin.policies.max_keep_content.days_30", ""},
+		{`"days:90"`, "admin.policies.max_keep_content.days_90", ""},
+		{`"days:365"`, "admin.policies.max_keep_content.days_365", ""},
+		{`"` + policy.KeepContentAll + `"`, "admin.policies.max_keep_content.all", ""},
+	},
+	policy.KeepContentMaxMessageSize.Key: adminKeepContentSizeChoices(5, 10, 25, 50, 64),
+	policy.KeepContentOverLimit.Key:      adminAllowedChoices,
 	policy.GroupConversations.Key: {
 		{"true", "admin.policies.group_conversations.on", ""},
 		{"false", "admin.policies.group_conversations.off", ""},
@@ -87,6 +96,20 @@ func adminMinSyncIntervalChoices(minutes ...int) []adminChoice {
 			panic(fmt.Sprintf("handler: a minimum of %d minutes doesn't encode: %v", m, err))
 		}
 		choices = append(choices, adminChoice{value: string(raw), label: "admin.policies.min_sync_interval." + strconv.Itoa(m)})
+	}
+	return choices
+}
+
+// adminKeepContentSizeChoices are the size limits offered for kept mail, in
+// MB, each named by its size. 64 MB is the largest message Gofer opens.
+func adminKeepContentSizeChoices(sizes ...int) []adminChoice {
+	choices := make([]adminChoice, 0, len(sizes))
+	for _, size := range sizes {
+		raw, err := policy.KeepContentMaxMessageSize.Encode(size)
+		if err != nil {
+			panic(fmt.Sprintf("handler: a size limit of %d MB doesn't encode: %v", size, err))
+		}
+		choices = append(choices, adminChoice{value: string(raw), label: "admin.policies.keep_content_size." + strconv.Itoa(size)})
 	}
 	return choices
 }

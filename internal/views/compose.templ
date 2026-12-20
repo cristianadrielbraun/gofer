@@ -64,6 +64,7 @@ templ ComposeDialog(accounts []models.Account) {
 				<input type="hidden" name="shared_from" id="compose-shared-from" value=""/>
 				<input type="hidden" name="from_changed" id="compose-from-changed" value=""/>
 				<input type="hidden" name="draft_id" id="compose-draft-id" value=""/>
+				<input type="hidden" name="source_email_id" value=""/>
 				<input type="hidden" name="compose_mode" id="compose-mode" value="new"/>
 				<input type="hidden" name="in_reply_to" id="compose-in-reply-to" value=""/>
 				<input type="hidden" name="references" id="compose-references" value=""/>
@@ -968,6 +969,7 @@ templ ComposePane(accounts []models.Account) {
 						<input type="hidden" name="shared_from" id="compose-pane-shared-from" value=""/>
 						<input type="hidden" name="from_changed" id="compose-pane-from-changed" value=""/>
 						<input type="hidden" name="draft_id" id="compose-pane-draft-id" value=""/>
+						<input type="hidden" name="source_email_id" value=""/>
 						<input type="hidden" name="compose_mode" id="compose-pane-mode" value="new"/>
 						<input type="hidden" name="in_reply_to" id="compose-pane-in-reply-to" value=""/>
 						<input type="hidden" name="references" id="compose-pane-references" value=""/>

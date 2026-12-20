@@ -36,7 +36,7 @@ func TestPolicyChangesCountWhatTheyTakeFromEachPerson(t *testing.T) {
 		if _, err := db.Write().Exec(`INSERT INTO calendar_sources (id, user_id, account_id, provider, remote_id, name) VALUES ('holidays', 'alice', ?, 'ics', 'https://calendar.example.test/holidays.ics', 'Holidays')`, f.accounts["alice"].ID); err != nil {
 			return err
 		}
-		if _, err := db.Write().Exec(`INSERT INTO accounts (id, user_id, provider, email_address, display_name, imap_host) VALUES ('alice-second', 'alice', 'imap', 'alice@second.example.com', 'Second', 'imap.second.example.com')`); err != nil {
+		if _, err := db.Write().Exec(`INSERT INTO accounts (id, user_id, provider, email_address, display_name, imap_host, keep_content) VALUES ('alice-second', 'alice', 'imap', 'alice@second.example.com', 'Second', 'imap.second.example.com', 'all')`); err != nil {
 			return err
 		}
 		if err := db.SetSetting(ctx, "alice", "sync_interval_minutes", "2"); err != nil {
@@ -83,6 +83,7 @@ func TestPolicyChangesCountWhatTheyTakeFromEachPerson(t *testing.T) {
 	got := losses(
 		value(policy.WebPush, `false`, false), value(policy.CalendarSubscriptions, `false`, false), value(policy.MailExport, `false`, false),
 		value(policy.MinSyncInterval, `10`, false), value(policy.MailMaxAccounts, `1`, false), value(policy.Language, `"es"`, true),
+		value(policy.MaxKeepContent, `"days:90"`, false),
 	)
 	for _, want := range []struct {
 		what          string
@@ -96,6 +97,8 @@ func TestPolicyChangesCountWhatTheyTakeFromEachPerson(t *testing.T) {
 		// Bob never chose an interval: Gofer's 5 minutes are slower now too.
 		{"sync_slower", 2, 2, ""},
 		{"choice_overridden", 1, 1, ""},
+		// Only Alice's second account keeps more than the last 90 days.
+		{"keep_less", 1, 1, "Second"},
 	} {
 		loss, ok := got[want.what]
 		if !ok {
@@ -108,8 +111,8 @@ func TestPolicyChangesCountWhatTheyTakeFromEachPerson(t *testing.T) {
 			t.Fatalf("%s names %q first, want Alice", want.what, loss.Examples[0].Username)
 		}
 	}
-	if len(got) != 6 {
-		t.Fatalf("losses = %+v, want only the six", got)
+	if len(got) != 7 {
+		t.Fatalf("losses = %+v, want only the seven", got)
 	}
 
 	// A default people can still change takes nothing.

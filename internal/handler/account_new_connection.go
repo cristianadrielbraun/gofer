@@ -44,18 +44,19 @@ func (h *Handler) handleTestNewAccount(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.writeTypedAccountTest(w, r, req)
+	h.writeTypedAccountTest(w, r, req, nil)
 }
 
 // handleTestAccountChanges tests the settings typed into the edit-account
 // wizard before they are saved. A password left blank keeps the saved one, so
-// the test uses it too. Nothing is saved.
+// the test uses it too, as long as the servers are the ones it was saved for.
+// Nothing is saved.
 func (h *Handler) handleTestAccountChanges(w http.ResponseWriter, r *http.Request) {
 	req, ok := parseTypedAccountTest(w, r)
 	if !ok {
 		return
 	}
-	password, smtpPassword, found, err := h.savedAccountPasswords(r, r.PathValue("id"))
+	saved, found, err := h.savedAccountPasswords(r, r.PathValue("id"))
 	switch {
 	case err != nil:
 		userAccountError(w, r, err)
@@ -64,18 +65,28 @@ func (h *Handler) handleTestAccountChanges(w http.ResponseWriter, r *http.Reques
 		http.NotFound(w, r)
 		return
 	}
+	// The saved passwords are only tested against the servers they were
+	// saved for.
+	if req.Provider != providers.ProviderJMAP {
+		if err := config.CheckSavedPasswordServers(saved.servers, &req); err != nil {
+			http.Error(w, serverText(r.Context(), err.Error()), http.StatusBadRequest)
+			return
+		}
+	}
+	var jmapOnly *config.SavedServers
 	if req.Password == "" {
-		req.Password = password
+		req.Password = saved.password
+		jmapOnly = &saved.servers
 	}
 	if req.SmtpUsername != "" && req.SmtpPassword == "" {
-		req.SmtpPassword = smtpPassword
+		req.SmtpPassword = saved.smtpPassword
 	}
 	// The changes are tested the way the account connects.
 	r, ok = h.withAccountProxyFor(w, r, r.PathValue("id"))
 	if !ok {
 		return
 	}
-	h.writeTypedAccountTest(w, r, req)
+	h.writeTypedAccountTest(w, r, req, jmapOnly)
 }
 
 func parseTypedAccountTest(w http.ResponseWriter, r *http.Request) (models.CreateAccountRequest, bool) {
@@ -107,19 +118,30 @@ func parseTypedAccountTest(w http.ResponseWriter, r *http.Request) (models.Creat
 	return req, true
 }
 
+// savedAccountLogin is the saved sign-in of an account that signs in with a
+// password, and the servers it was saved for.
+type savedAccountLogin struct {
+	password, smtpPassword string
+	servers                config.SavedServers
+}
+
 // savedAccountPasswords reads the saved passwords of an account the current
-// person owns and that signs in with a password.
-func (h *Handler) savedAccountPasswords(r *http.Request, id string) (password, smtpPassword string, found bool, err error) {
+// person owns and that signs in with a password. found is false for any
+// other account.
+func (h *Handler) savedAccountPasswords(r *http.Request, id string) (login savedAccountLogin, found bool, err error) {
 	read := func(store *config.AccountStore) error {
 		data, err := store.GetEditData(r.Context(), id)
 		if err != nil || data == nil || (data.Provider != "imap" && data.Provider != providers.ProviderJMAP) || data.AuthMethod != "plain" {
 			return err
 		}
-		if password, err = store.DecryptPassword(r.Context(), id); err != nil {
+		if login.servers, err = store.SavedPasswordServers(r.Context(), id); err != nil {
+			return err
+		}
+		if login.password, err = store.DecryptPassword(r.Context(), id); err != nil {
 			return err
 		}
 		if data.SmtpUsername != "" {
-			if smtpPassword, err = store.DecryptSmtpPassword(r.Context(), id); err != nil {
+			if login.smtpPassword, err = store.DecryptSmtpPassword(r.Context(), id); err != nil {
 				return err
 			}
 		}
@@ -130,16 +152,32 @@ func (h *Handler) savedAccountPasswords(r *http.Request, id string) (password, s
 		err = h.userAccounts.WithAccountForUser(r.Context(), h.userID(r.Context()), id, func(store *config.AccountStore, _ *storage.DB) error {
 			return read(store)
 		})
-		return password, smtpPassword, found, err
+		return login, found, err
 	}
 	if account, ownErr := h.ownedAccount(r.Context(), id); ownErr != nil || account == nil {
-		return "", "", false, nil
+		return savedAccountLogin{}, false, nil
 	}
 	err = read(h.accountStore)
-	return password, smtpPassword, found, err
+	return login, found, err
 }
 
-func (h *Handler) writeTypedAccountTest(w http.ResponseWriter, r *http.Request, req models.CreateAccountRequest) {
+// checkSavedJMAPCandidates refuses to look for a JMAP session with a saved
+// password anywhere but the server it was saved for: candidates found from a
+// typed server or from the address's domain need the password typed again.
+func checkSavedJMAPCandidates(servers config.SavedServers, candidates []string) error {
+	saved := config.ServerURLHost(servers.JMAPSessionURL)
+	for _, candidate := range candidates {
+		if !config.SameServerHost(config.ServerURLHost(candidate), saved) {
+			return config.ErrPasswordForNewServer
+		}
+	}
+	return nil
+}
+
+// writeTypedAccountTest tests the servers and login in req. A JMAP server is
+// only looked for on the servers in savedFor when it is set, because req
+// carries the password saved for them.
+func (h *Handler) writeTypedAccountTest(w http.ResponseWriter, r *http.Request, req models.CreateAccountRequest, savedFor *config.SavedServers) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	// A type of account the person may not have isn't tested at all.
@@ -148,7 +186,7 @@ func (h *Handler) writeTypedAccountTest(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if req.Provider == providers.ProviderJMAP {
-		h.writeJMAPAccountTest(ctx, w, r, req)
+		h.writeJMAPAccountTest(ctx, w, r, req, savedFor)
 		return
 	}
 	cfg := &models.AccountConfig{
@@ -175,7 +213,7 @@ const jmapSessionURLHeader = "X-Gofer-JMAP-Session-URL"
 // writeJMAPAccountTest discovers the session URL from the server address
 // typed into the wizard, or from the email's domain when it is blank, and
 // signs in there. A session URL already known, when editing, is tried as is.
-func (h *Handler) writeJMAPAccountTest(ctx context.Context, w http.ResponseWriter, r *http.Request, req models.CreateAccountRequest) {
+func (h *Handler) writeJMAPAccountTest(ctx context.Context, w http.ResponseWriter, r *http.Request, req models.CreateAccountRequest, savedFor *config.SavedServers) {
 	result := models.ConnectionTestResult{Service: "jmap"}
 	if req.Password == "" {
 		http.Error(w, i18n.T(r.Context(), "server.error.all_required_fields_must_be_filled_in"), http.StatusBadRequest)
@@ -186,6 +224,9 @@ func (h *Handler) writeJMAPAccountTest(ctx context.Context, w http.ResponseWrite
 		server = req.JMAPSessionURL
 	}
 	candidates, err := mailautodiscover.JMAPSessionCandidates(ctx, req.EmailAddress, server, nil)
+	if err == nil && savedFor != nil {
+		err = checkSavedJMAPCandidates(*savedFor, candidates)
+	}
 	if err == nil {
 		var sessionURL string
 		var session *jmap.Session
@@ -236,7 +277,8 @@ func (h *Handler) prepareJMAPAccount(r *http.Request, req *models.CreateAccountR
 
 // resolveJMAPAccountChanges checks the edited settings of a JMAP account. The
 // server field keeps a session URL as entered; a host, or nothing, is looked
-// up with the typed password, or the saved one when it was left blank.
+// up with the typed password, or the saved one when it was left blank, which
+// is only sent to the server it was saved for.
 func (h *Handler) resolveJMAPAccountChanges(r *http.Request, accountID string, req *models.CreateAccountRequest) error {
 	if req.EmailAddress == "" {
 		return errors.New("Email address is required")
@@ -249,15 +291,16 @@ func (h *Handler) resolveJMAPAccountChanges(r *http.Request, accountID string, r
 		return nil
 	}
 	password := req.Password
+	var savedFor *config.SavedServers
 	if password == "" {
-		saved, _, found, err := h.savedAccountPasswords(r, accountID)
+		saved, found, err := h.savedAccountPasswords(r, accountID)
 		if err != nil {
 			return err
 		}
 		if !found {
 			return errors.New("account not found")
 		}
-		password = saved
+		password, savedFor = saved.password, &saved.servers
 	}
 	ctx, err := h.accountProxyContext(r.Context(), h.userID(r.Context()), accountID)
 	if err != nil {
@@ -268,6 +311,11 @@ func (h *Handler) resolveJMAPAccountChanges(r *http.Request, accountID string, r
 	candidates, err := mailautodiscover.JMAPSessionCandidates(ctx, req.EmailAddress, server, nil)
 	if err != nil {
 		return err
+	}
+	if savedFor != nil {
+		if err := checkSavedJMAPCandidates(*savedFor, candidates); err != nil {
+			return err
+		}
 	}
 	sessionURL, _, err := mail.DiscoverJMAPSession(ctx, candidates, req.Username, password, h.jmapEndpointPolicy)
 	if err != nil {

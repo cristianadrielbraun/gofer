@@ -149,4 +149,7 @@ func TestAdminJobKindNamesGofersOwnChecks(t *testing.T) {
 	if got := AdminJobKindName(ctx, models.AdminJobRefusalCheck); got != "Allowed mail servers check" {
 		t.Errorf("refusal check = %q", got)
 	}
+	if got := AdminJobKindName(ctx, models.AdminJobKeepMail); got != "Keeping mail on this server" {
+		t.Errorf("keep mail = %q", got)
+	}
 }

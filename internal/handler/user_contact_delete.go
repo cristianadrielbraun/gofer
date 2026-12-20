@@ -165,6 +165,9 @@ func (h *Handler) deleteUserContactSource(ctx context.Context, snapshot *config.
 }
 
 func userContactDAVDelete(ctx context.Context, cfg models.ContactSyncConfig, password, remote, etag string) error {
+	if err := checkCardDAVContactURL(cfg, remote); err != nil {
+		return err
+	}
 	req, err := newCardDAVRequest(ctx, http.MethodDelete, remote, cfg.Username, password, nil)
 	if err != nil {
 		return err

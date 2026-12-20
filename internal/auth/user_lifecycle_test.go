@@ -20,15 +20,40 @@ func newUserLifecycleManager(t *testing.T) *Manager {
 	return NewManager(&Config{Enabled: true, BaseURL: "https://gofer.example"}, db)
 }
 
+// createLifecycleUser adds an active user with username, spelled as given,
+// and gives an administrator the super administrator role, as setup and
+// invitations do.
+func createLifecycleUser(t *testing.T, manager *Manager, username string, isAdmin bool) (*User, error) {
+	t.Helper()
+	username, normalized, err := PrepareUsername(username)
+	if err != nil {
+		return nil, err
+	}
+	admin, userType := 0, UserTypeWebmail
+	if isAdmin {
+		admin, userType = 1, UserTypeManagement
+	}
+	id := "user-" + normalized
+	if _, err := manager.db.Write().ExecContext(t.Context(), `
+		INSERT INTO users (id, username, username_normalized, name, status, user_type, is_admin, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		id, username, normalized, username, UserStatusActive, userType, admin,
+	); err != nil {
+		return nil, err
+	}
+	giveAdministratorsRoles(t, manager)
+	return manager.GetUserByID(t.Context(), id)
+}
+
 func TestUserLifecycleUsesNormalizedIdentifiersAndRevokesSessions(t *testing.T) {
 	manager := newUserLifecycleManager(t)
-	admin, err := manager.CreateOrUpdateUser(t.Context(), "Admin", "Admin", "")
+	admin, err := createLifecycleUser(t, manager, "Admin", true)
 	if err != nil {
-		t.Fatalf("CreateOrUpdateUser(admin) error = %v", err)
+		t.Fatalf("create admin: %v", err)
 	}
-	user, err := manager.CreateOrUpdateUser(t.Context(), " Person.User ", "Person", "")
+	user, err := createLifecycleUser(t, manager, " Person.User ", false)
 	if err != nil {
-		t.Fatalf("CreateOrUpdateUser(person) error = %v", err)
+		t.Fatalf("create person: %v", err)
 	}
 	found, err := manager.GetUserByUsername(t.Context(), "person.user")
 	if err != nil || found == nil || found.ID != user.ID || found.UsernameNormalized != "person.user" {
@@ -61,9 +86,9 @@ func TestUserLifecycleUsesNormalizedIdentifiersAndRevokesSessions(t *testing.T) 
 
 func TestUserLifecycleProtectsLastActiveAdministrator(t *testing.T) {
 	manager := newUserLifecycleManager(t)
-	admin, err := manager.CreateOrUpdateUser(t.Context(), "admin", "Admin", "")
+	admin, err := createLifecycleUser(t, manager, "admin", true)
 	if err != nil {
-		t.Fatalf("CreateOrUpdateUser() error = %v", err)
+		t.Fatalf("create user: %v", err)
 	}
 	if err := manager.SetUserStatus(t.Context(), admin.ID, UserStatusDisabled, admin.ID); !errors.Is(err, ErrLastActiveAdmin) {
 		t.Fatalf("SetUserStatus(last admin) error = %v, want ErrLastActiveAdmin", err)
@@ -74,11 +99,11 @@ func TestUserLifecycleProtectsLastActiveAdministrator(t *testing.T) {
 // can still be activated: they set it up at their next sign-in.
 func TestUserLifecycleActivatesWithoutAnAppUnderGlobalMFA(t *testing.T) {
 	manager := newUserLifecycleManager(t)
-	admin, err := manager.CreateOrUpdateUser(t.Context(), "admin", "Admin", "")
+	admin, err := createLifecycleUser(t, manager, "admin", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, err := manager.CreateOrUpdateUser(t.Context(), "user", "User", "")
+	user, err := createLifecycleUser(t, manager, "user", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,9 +126,9 @@ func TestUserLifecycleActivatesWithoutAnAppUnderGlobalMFA(t *testing.T) {
 
 func TestMiddlewareRejectsDisabledUserWithExistingSession(t *testing.T) {
 	manager := newUserLifecycleManager(t)
-	user, err := manager.CreateOrUpdateUser(t.Context(), "user", "User", "")
+	user, err := createLifecycleUser(t, manager, "user", false)
 	if err != nil {
-		t.Fatalf("CreateOrUpdateUser() error = %v", err)
+		t.Fatalf("create user: %v", err)
 	}
 	session, err := manager.CreateAuthenticatedSession(t.Context(), user.ID, "test-agent", AuthenticationMethodPassword, AssuranceLevelMultiFactor)
 	if err != nil {

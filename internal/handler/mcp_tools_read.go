@@ -35,6 +35,7 @@ type mcpAccount struct {
 	// SharedMailboxesOff are shared mailboxes the user turned off.
 	SharedMailboxesOff []string `json:"shared_mailboxes_off,omitempty" jsonschema:"shared mailboxes the account can open but the user turned off (set_shared_mailbox_enabled)"`
 	Identities         []string `json:"identities,omitempty" jsonschema:"From addresses besides the account's own"`
+	KeepMailLocally    string   `json:"keep_mail_locally,omitempty" jsonschema:"how much of the account's mail is kept on this server: when_opened, days:30, days:90, days:365 or all (get_keep_mail_locally, set_keep_mail_locally)"`
 }
 
 type mcpFolder struct {
@@ -47,6 +48,8 @@ type mcpFolder struct {
 	SharedMailbox string `json:"shared_mailbox,omitempty" jsonschema:"the shared mailbox the folder is in"`
 	Unread        int    `json:"unread"`
 	Color         string `json:"color,omitempty"`
+	// KeptLocally is set when the account keeps mail ahead on this server.
+	KeptLocally *mcpFolderKept `json:"kept_locally,omitempty" jsonschema:"when the account keeps more than opened mail on this server: whether this folder is included (set_folder_kept_locally) and how many of its emails in the level's period are kept"`
 }
 
 type mcpAddress struct {
@@ -298,13 +301,13 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 				if !policy.AllowsAccount(a.ID) {
 					continue
 				}
-				out.Accounts = append(out.Accounts, h.mcpAccountDetails(ctx, a))
+				out.Accounts = append(out.Accounts, h.mcpAccountDetails(ctx, userID, a))
 			}
 			return nil, out, nil
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "list_folders", Title: "List folders", Annotations: readOnly,
-		Description: "Every folder of the user's accounts, or of one account, with its role, the shared mailbox it is in, and unread count."},
+		Description: "Every folder of the user's accounts, or of one account, with its role, the shared mailbox it is in, unread count, and, for an account that keeps mail on this server, whether the folder is included."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpListFoldersIn) (*mcp.CallToolResult, mcpListFoldersOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailRead)
 			if err != nil {
@@ -316,7 +319,11 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			}
 			out := mcpListFoldersOut{Folders: []mcpFolder{}}
 			for _, a := range accounts {
+				start := len(out.Folders)
 				mcpFlattenFolders(a.ID, a.Folders, "", "", &out.Folders)
+				if err := h.mcpAddFolderKept(ctx, userID, a, out.Folders[start:]); err != nil {
+					return nil, mcpListFoldersOut{}, err
+				}
 			}
 			out.Folders = mcpAllowedFolders(ctx, out.Folders)
 			return nil, out, nil
@@ -612,10 +619,11 @@ func (h *Handler) mcpSearchFolders(ctx context.Context, userID string, asked []s
 
 // mcpAccountDetails is one account as list_accounts shows it, within what the
 // token may reach.
-func (h *Handler) mcpAccountDetails(ctx context.Context, a models.Account) mcpAccount {
+func (h *Handler) mcpAccountDetails(ctx context.Context, userID string, a models.Account) mcpAccount {
 	policy := mcpPolicy(ctx)
 	view := mcpAccount{ID: a.ID, Name: a.Name, Email: a.Email, Provider: a.Provider, Color: a.Color, Hidden: a.Hidden,
-		MailSync: a.EmailSyncEnabled, ContactsSync: a.ContactSyncEnabled, CalendarSync: a.CalendarSyncEnabled, SyncError: a.EmailSyncError}
+		MailSync: a.EmailSyncEnabled, ContactsSync: a.ContactSyncEnabled, CalendarSync: a.CalendarSyncEnabled, SyncError: a.EmailSyncError,
+		KeepMailLocally: h.mcpAccountKeepLevel(ctx, userID, a)}
 	seen := map[string]bool{}
 	for _, f := range a.Folders {
 		if f.SharedMailbox != "" && !seen[f.SharedMailbox] && policy.AllowsFolder(a.ID, f.SharedMailbox) {

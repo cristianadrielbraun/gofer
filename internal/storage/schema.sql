@@ -45,7 +45,10 @@ CREATE TABLE IF NOT EXISTS accounts (
     sender_name TEXT NOT NULL DEFAULT '',
     -- The account_identities id new messages start from; '' is the account's
     -- own address.
-    default_identity_id TEXT NOT NULL DEFAULT ''
+    default_identity_id TEXT NOT NULL DEFAULT '',
+    -- How much mail is downloaded ahead of time and kept on disk: '' when
+    -- opened, 'days:N' the last N days, 'all' everything.
+    keep_content TEXT NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_local_folders ON accounts(COALESCE(user_id, '')) WHERE provider = 'local';
 
@@ -98,7 +101,10 @@ CREATE TABLE IF NOT EXISTS folders (
     -- The folder's role inside that shared mailbox: a folder role, or 'root'
     -- for the mailbox's own folder and 'namespace' for the folder that holds
     -- the shared mailboxes. Its role column stays 'custom'.
-    shared_role TEXT NOT NULL DEFAULT ''
+    shared_role TEXT NOT NULL DEFAULT '',
+    -- The folder's own choice about keeping its mail on disk: '' follows the
+    -- account (Spam and Trash keep nothing), 'on' or 'off'.
+    keep_content TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS folder_id_aliases (
@@ -2212,6 +2218,38 @@ CREATE TABLE IF NOT EXISTS account_catch_all_domains (
     PRIMARY KEY (account_id, domain)
 );
 
+-- Messages Gofer could not download to keep on disk, tried again at retry_at.
+CREATE TABLE IF NOT EXISTS kept_content_failures (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    retry_at DATETIME NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kept_content_failures_account
+    ON kept_content_failures(account_id, retry_at);
+
+-- Messages whose content Gofer downloaded on its own to keep them, and that
+-- haven't been opened since; only their content is removed again.
+CREATE TABLE IF NOT EXISTS kept_ahead_messages (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_kept_ahead_messages_account
+    ON kept_ahead_messages(account_id);
+
+-- Folders' choices about keeping their mail that a profile import brought,
+-- waiting for the account's sync to find the folders, named as mail rules
+-- name them.
+CREATE TABLE IF NOT EXISTS folder_keep_content_presets (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    folder TEXT NOT NULL,
+    keep_content TEXT NOT NULL,
+    PRIMARY KEY (account_id, folder)
+);
+
 CREATE INDEX IF NOT EXISTS idx_folders_shared_mailbox
     ON folders(account_id, shared_mailbox, shared_role) WHERE shared_mailbox != '';
 
@@ -2324,4 +2362,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (168);
+INSERT OR REPLACE INTO schema_version (version) VALUES (171);

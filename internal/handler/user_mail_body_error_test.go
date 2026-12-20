@@ -47,12 +47,13 @@ func TestEmailBodyErrorPostsFailureToReadingPane(t *testing.T) {
 				t.Fatalf("status = %d type=%q, want %d html", rec.Code, rec.Header().Get("Content-Type"), tc.status)
 			}
 			body := rec.Body.String()
-			start, end := strings.Index(body, "parent.postMessage("), strings.LastIndex(body, ",'*')")
-			if start < 0 || end < start {
-				t.Fatalf("body = %q, want postMessage", body)
+			_, script, ok := strings.Cut(body, "var failure=")
+			payload, _, hasReaderAttempt := strings.Cut(script, ";failure.requestId=new URLSearchParams(window.location.search).get('body_request');parent.postMessage(failure,'*')")
+			if !ok || !hasReaderAttempt {
+				t.Fatalf("body = %q, want postMessage with the reader attempt", body)
 			}
 			var failure emailBodyFailure
-			if err := json.Unmarshal([]byte(body[start+len("parent.postMessage("):end]), &failure); err != nil {
+			if err := json.Unmarshal([]byte(payload), &failure); err != nil {
 				t.Fatal(err)
 			}
 			if failure.Type != "emailBodyError" || failure.EmailID != "42" || failure.Kind != tc.kind || failure.Message == "" || (failure.Detail != "") != tc.detail {

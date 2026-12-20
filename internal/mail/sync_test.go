@@ -1155,3 +1155,62 @@ func TestArrivedMessagesLeavesOutMovedMail(t *testing.T) {
 		t.Fatalf("arrived marks = %v %v %v, want only the moved message unmarked", msgs[0].Arrived, msgs[1].Arrived, msgs[2].Arrived)
 	}
 }
+
+func TestNewMailInSharedUnifiedInbox(t *testing.T) {
+	ctx := t.Context()
+	o, db, events := newFolderMessageSyncTestOrchestrator(t)
+	const mailbox = "team@example.com"
+	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+		{ID: "shared-id", AccountID: "acc", RemoteID: "Team/Inbox", Role: "custom", SharedMailbox: mailbox, SharedRole: "inbox", Selectable: true},
+		{ID: "other", AccountID: "acc", RemoteID: "Team/Projects", Role: "custom", SharedMailbox: mailbox, SharedRole: "custom", Selectable: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SyncSharedMailboxes(ctx, "acc", []string{mailbox}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var summary newMailSummary
+	summary.Add([]storage.SyncMessage{{Subject: "Team lunch"}})
+	check := func(name, folder, role string, want bool) {
+		t.Helper()
+		o.publishNewMail(ctx, "acc", folder, "Inbox", summary)
+		got := drainSyncEvents(events)
+		if len(got) != 1 || got[0].Type != EventNewMail || got[0].FolderID != folder || got[0].FolderRole != role {
+			t.Fatalf("%s: unexpected events %+v", name, got)
+		}
+		if included := got[0].Payload["shared_in_unified_inbox"] == true; included != want {
+			t.Errorf("%s: shared_in_unified_inbox = %v, want %v", name, included, want)
+		}
+	}
+	settings := func(value string) {
+		t.Helper()
+		if err := db.SetSetting(ctx, "default", "ui_settings", value); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	check("default", "shared-id", "custom", false)
+	settings(`{"shared_mailboxes_in_unified":"false"}`)
+	check("opted out", "shared-id", "custom", false)
+	settings(`{"shared_mailboxes_in_unified":"true","unified_folder_inbox_account_acc_enabled":"false"}`)
+	check("account excluded", "shared-id", "custom", false)
+	settings(`{"shared_mailboxes_in_unified":"true"}`)
+	check("included", "shared-id", "custom", true)
+	check("other folder", "other", "custom", false)
+	check("personal inbox", "acc_inbox", "inbox", false)
+	if _, err := db.Write().ExecContext(ctx, `UPDATE accounts SET hidden = 1 WHERE id = 'acc'`); err != nil {
+		t.Fatal(err)
+	}
+	check("hidden", "shared-id", "custom", false)
+	if _, err := db.Write().ExecContext(ctx, `UPDATE accounts SET hidden = 0 WHERE id = 'acc'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetSharedMailboxEnabled(ctx, "acc", mailbox, false); err != nil {
+		t.Fatal(err)
+	}
+	check("disabled", "shared-id", "custom", false)
+	if err := db.SetSharedMailboxEnabled(ctx, "acc", mailbox, true); err != nil {
+		t.Fatal(err)
+	}
+	check("enabled again", "shared-id", "custom", true)
+}

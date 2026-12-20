@@ -320,6 +320,13 @@ func (p *userCalendarRequest) discoverDAV(ctx context.Context, form url.Values, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if useAccount || strings.TrimSpace(form.Get("password")) == "" {
+		// A saved password only goes to the servers the account already
+		// uses; another needs the password typed.
+		savedURL, _, _ := service.CalDAVSettings()
+		ctx = withSavedPasswordHosts(ctx, withICloudDAVServers([]string{identity.IMAPHost, identity.SMTPHost,
+			config.ServerURLHost(identity.JMAPSessionURL), config.ServerURLHost(savedURL)}, identity.IMAPHost))
+	}
 	ctx = context.WithValue(ctx, calendarDiscoveryDAVGuardKey{}, calendarDiscoveryDAVCallbacks{ready: p.ready, failure: p.recordRetry})
 	var sources []storage.CalendarSource
 	if autodiscover {

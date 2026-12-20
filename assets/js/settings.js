@@ -2968,6 +2968,14 @@ document.addEventListener("htmx:afterSettle", function (e) {
   }
 })
 
+// Opens an account's Keep mail dialog once it has been loaded. Saving swaps
+// only its form, and its progress swaps itself, so the dialog stays open.
+document.addEventListener("htmx:afterSettle", function (e) {
+  if (e.target && e.target.querySelector && e.target.querySelector("#keep-content-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("keep-content-dialog") }, 20)
+  }
+})
+
 // Opens an account's folders dialog once it has been loaded. Its list loads
 // again after each change made from it, or from the sidebar while it's open.
 document.addEventListener("htmx:afterSettle", function (e) {

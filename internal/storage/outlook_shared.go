@@ -16,7 +16,7 @@ import (
 
 // The same delivery can reach several Graph mailboxes of one account. Keep
 // its real Internet Message-ID for replies, but give each copy its own row.
-func migrateV167ToV168(db *sql.DB) error {
+func migrateV170ToV171(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -26,7 +26,7 @@ func migrateV167ToV168(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 168 {
+	if version >= 171 {
 		return nil
 	}
 	if exists, err := tableExistsTx(tx, "messages"); err != nil {
@@ -58,7 +58,7 @@ func migrateV167ToV168(db *sql.DB) error {
 			log.Printf("storage: message identity index done in %s", time.Since(start))
 		}
 	}
-	if err := markSchemaVersion(tx, 168); err != nil {
+	if err := markSchemaVersion(tx, 171); err != nil {
 		return err
 	}
 	return tx.Commit()

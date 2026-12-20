@@ -201,7 +201,7 @@ func TestResolveJMAPAccountChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	account, err := h.accountStore.CreateAccount(t.Context(), "owner", &models.CreateAccountRequest{
-		Provider: "jmap", EmailAddress: "lena@example.test", JMAPSessionURL: "https://old.example.test/.well-known/jmap",
+		Provider: "jmap", EmailAddress: "lena@example.test", JMAPSessionURL: server.URL + "/old/session",
 		Username: "lena@example.test", Password: "saved-secret",
 	})
 	if err != nil {
@@ -222,6 +222,7 @@ func TestResolveJMAPAccountChanges(t *testing.T) {
 		t.Fatalf("entered URL: %v, url %q, %d requests", err, changes.JMAPSessionURL, hits.Load())
 	}
 
+	// The saved password looks the session up again on its own server.
 	changes, err = resolve(url.Values{"provider": {"jmap"}, "email_address": {"lena@example.test"}, "jmap_session_url": {net.JoinHostPort(host, strconv.Itoa(port))}})
 	if err != nil || changes.JMAPSessionURL != server.URL+"/.well-known/jmap" || changes.Username != "lena@example.test" {
 		t.Fatalf("host with the saved password: %v, url %q user %q", err, changes.JMAPSessionURL, changes.Username)
@@ -230,5 +231,66 @@ func TestResolveJMAPAccountChanges(t *testing.T) {
 	_, err = resolve(url.Values{"provider": {"jmap"}, "email_address": {"lena@example.test"}, "jmap_session_url": {net.JoinHostPort(host, strconv.Itoa(port))}, "password": {"typed-but-wrong"}})
 	if !errors.Is(err, mail.ErrJMAPLoginRejected) {
 		t.Fatalf("typed wrong password: %v", err)
+	}
+}
+
+// A saved JMAP password is only looked up with on the server it was saved
+// for: testing or saving another server with the password left blank is
+// refused before anything connects there.
+func TestSavedJMAPPasswordStaysWithItsServer(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	var savedHits, otherHits atomic.Int32
+	saved, savedHost, savedPort := jmapSessionTestServer(t, "saved-secret", &savedHits)
+	_, otherHost, otherPort := jmapSessionTestServer(t, "saved-secret", &otherHits)
+	// The other server is reached by another name, as someone else's would be.
+	otherAddress := net.JoinHostPort("localhost", strconv.Itoa(otherPort))
+	for _, target := range []struct {
+		host string
+		port int
+	}{{savedHost, savedPort}, {otherHost, otherPort}, {"localhost", otherPort}} {
+		if err := db.AddPlaintextTransportException(t.Context(), "http", target.host, target.port, "administrator"); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.AddPrivateTargetException(t.Context(), "http", target.host, target.port, "administrator"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	account, err := h.accountStore.CreateAccount(t.Context(), "owner", &models.CreateAccountRequest{
+		Provider: "jmap", EmailAddress: "lena@example.test", DisplayName: "Lena",
+		JMAPSessionURL: saved.URL + "/.well-known/jmap", Username: "lena@example.test", Password: "saved-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(path string, form url.Values, handle http.HandlerFunc) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/accounts/"+account.ID+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetPathValue("id", account.ID)
+		rec := httptest.NewRecorder()
+		handle(rec, ownerRequest(req))
+		return rec
+	}
+	form := url.Values{"provider": {"jmap"}, "email_address": {"lena@example.test"}, "display_name": {"Lena"}, "jmap_session_url": {otherAddress}}
+
+	if rec := post("/test-changes", form, h.handleTestAccountChanges); rec.Header().Get(accountConnectionTestResultHeader) != "failed" || !strings.Contains(rec.Body.String(), "Enter the password again") {
+		t.Fatalf("test of another server = %q %s, want it refused", rec.Header().Get(accountConnectionTestResultHeader), rec.Body.String())
+	}
+	if rec := post("/edit", form, h.handleUpdateAccount); !strings.Contains(rec.Body.String(), "Enter the password again") {
+		t.Fatalf("save with another server = %d %s, want it refused", rec.Code, rec.Body.String())
+	}
+	if otherHits.Load() != 0 {
+		t.Fatalf("the other server was asked %d times with the saved password", otherHits.Load())
+	}
+	data, err := h.accountStore.GetEditData(t.Context(), account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.JMAPSessionURL != saved.URL+"/.well-known/jmap" {
+		t.Fatalf("session URL = %q after a refused change", data.JMAPSessionURL)
+	}
+
+	form.Set("password", "saved-secret")
+	if rec := post("/test-changes", form, h.handleTestAccountChanges); rec.Header().Get(accountConnectionTestResultHeader) != "ok" {
+		t.Fatalf("test of another server with the typed password = %q %s", rec.Header().Get(accountConnectionTestResultHeader), rec.Body.String())
 	}
 }

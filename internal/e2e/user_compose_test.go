@@ -186,7 +186,7 @@ func newUserComposeFixture(t *testing.T) (*Fixture, *routedIMAPServer, *routedSM
 		t.Fatal(err)
 	}
 	for _, owner := range []string{"alice", "bob"} {
-		if err := f.accountStore.UpdateAccount(t.Context(), owner, f.accounts[owner].ID, &models.CreateAccountRequest{Provider: "imap", AuthMethod: "plain", SMTPHost: host, SMTPPort: port, SMTPTLSMode: "plaintext"}); err != nil {
+		if err := f.accountStore.UpdateAccount(t.Context(), owner, f.accounts[owner].ID, &models.CreateAccountRequest{Provider: "imap", AuthMethod: "plain", SMTPHost: host, SMTPPort: port, SMTPTLSMode: "plaintext", Password: "synthetic-only"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.imap.Sync(t.Context(), owner, f.accounts[owner].ID); err != nil {

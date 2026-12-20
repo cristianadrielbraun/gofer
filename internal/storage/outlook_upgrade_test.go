@@ -13,24 +13,20 @@ func useSharedSchemaBeforeGraphMailboxes(t *testing.T, db *DB) {
 	migrationFixtureSQL(t, db, `DROP INDEX idx_messages_account_internet_msg_id;
  ALTER TABLE messages DROP COLUMN graph_mailbox;
  CREATE UNIQUE INDEX idx_messages_account_internet_msg_id ON messages(account_id,internet_message_id);
- DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(167)`)
+ DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(170)`)
 }
 
 func TestOutlookSharedUpgrade(t *testing.T) {
-	for _, version := range []int{165, 166, 167, 168} {
+	for _, version := range []int{169, 170, 171} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			ctx := t.Context()
 			db := sharedMigrationFixture(t)
-			if version < 168 {
+			if version < 171 {
 				useSharedSchemaBeforeGraphMailboxes(t, db)
 			}
-			if version < 167 {
-				migrationFixtureSQL(t, db, `DROP TABLE account_catch_all_domains; DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(166)`)
-			} else {
-				migrationFixtureSQL(t, db, `INSERT INTO account_catch_all_domains(account_id, domain) VALUES('alice-mail','example.org')`)
-			}
-			if version == 165 {
-				migrationFixtureSQL(t, db, `DROP TABLE account_stale_uidnext; DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(165)`)
+			if version < 170 {
+				// Before folder choices could wait for their folders.
+				migrationFixtureSQL(t, db, `DROP TABLE folder_keep_content_presets; DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(169)`)
 			} else if err := db.MarkStaleUIDNext(ctx, "alice-mail"); err != nil {
 				t.Fatal(err)
 			}
@@ -60,22 +56,18 @@ func TestOutlookSharedUpgrade(t *testing.T) {
 					t.Fatalf("copied mailboxes=%d want %d: %v", n, want, err)
 				}
 			}
-			if version < 168 {
+			if version < 171 {
 				copyOwner(1)
 			}
 			if err := db.migrate(); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {
-				if err := migrateV167ToV168(db.Write()); err != nil {
+				if err := migrateV170ToV171(db.Write()); err != nil {
 					t.Fatal(err)
 				}
 			}
-			var domains int
-			if err := db.Read().QueryRow(`SELECT count(*) FROM account_catch_all_domains WHERE account_id='alice-mail' AND domain='example.org'`).Scan(&domains); err != nil || (domains == 1) != (version >= 167) {
-				t.Fatalf("catch-all domains=%d: %v", domains, err)
-			}
-			if stale, err := db.HasStaleUIDNext(ctx, "alice-mail"); err != nil || stale != (version >= 166) {
+			if stale, err := db.HasStaleUIDNext(ctx, "alice-mail"); err != nil || stale != (version >= 170) {
 				t.Fatalf("upstream UIDNEXT state=%v: %v", stale, err)
 			}
 			for _, box := range []string{"sales@example.com", "help@example.com"} {
@@ -92,7 +84,7 @@ func TestOutlookSharedUpgrade(t *testing.T) {
 				}
 			}
 			report = migrationCopyReport(t, db)
-			if report.SchemaVersion != 168 {
+			if report.SchemaVersion != 171 {
 				t.Fatalf("upgraded version %d", report.SchemaVersion)
 			}
 			copyOwner(3)

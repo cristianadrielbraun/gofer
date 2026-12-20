@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/assets"
 	"github.com/cristianadrielbraun/gofer/components/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -925,6 +926,47 @@ func customThemeCSS(settings map[string]string) string {
 		return ""
 	}
 	return theme.CSS()
+}
+
+// The browser can use the scheme and tint before it applies CSS. Read the
+// same background we send to the page, including any edits for this mode.
+func appLaunchTheme(settings map[string]string, customCSS string) (scheme, color string) {
+	scheme = "light"
+	if themeClass(settings) == "dark" {
+		scheme = "dark"
+	}
+	style := themeStyle(settings)
+	if tint := styleColors(settings, style)[scheme]["background"]; tint != "" {
+		return scheme, tint
+	}
+
+	if style == themebuilder.StyleName {
+		return scheme, paletteBackground(customCSS)
+	}
+
+	suffix := ""
+	if scheme == "dark" {
+		suffix = ".dark"
+	}
+	selector := `[data-theme="` + style + `"]` + suffix
+	for rule := range strings.SplitSeq(assets.ThemeBackgrounds, "}") {
+		selectors, declarations, _ := strings.Cut(rule, "{")
+		for name := range strings.SplitSeq(selectors, ",") {
+			switch strings.TrimSpace(name) {
+			case selector:
+				return scheme, paletteBackground(declarations)
+			case `[data-theme="classic"]` + suffix:
+				color = paletteBackground(declarations)
+			}
+		}
+	}
+	return scheme, color
+}
+
+func paletteBackground(css string) string {
+	_, value, _ := strings.Cut(css, "--background:")
+	color, _, _ := strings.Cut(value, ";")
+	return strings.TrimSpace(color)
 }
 
 // themeLookAttributes are the page's visual preferences, including the

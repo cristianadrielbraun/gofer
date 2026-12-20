@@ -73,6 +73,9 @@ type AdminMailbox struct {
 	ProxyID   string
 	Hidden    bool
 	CreatedAt time.Time
+	// KeepContent is how much of the account's mail its owner chose to keep
+	// on the server, before any policy limits it.
+	KeepContent models.KeepContent
 }
 
 func (r *AccountRouting) ValidateDiagnosticsAdministrator(ctx context.Context, actor DiagnosticsActor) error {
@@ -219,7 +222,8 @@ func (db *DB) ListAdminMailboxes(ctx context.Context, owner string) ([]AdminMail
 		byID[transport.ID] = transport
 	}
 	rows, err := db.Read().QueryContext(ctx, `SELECT id, COALESCE(display_name,''), COALESCE(email_sync_enabled,1),
- COALESCE(email_sync_error,''), email_sync_error_at, COALESCE(proxy_id,''), COALESCE(hidden,0), created_at
+ COALESCE(email_sync_error,''), email_sync_error_at, COALESCE(proxy_id,''), COALESCE(hidden,0), created_at,
+ COALESCE(keep_content,'')
  FROM accounts WHERE user_id=? AND COALESCE(is_deleting,0)=0 AND provider != 'local'
  ORDER BY sort_order, id`, owner)
 	if err != nil {
@@ -232,7 +236,7 @@ func (db *DB) ListAdminMailboxes(ctx context.Context, owner string) ([]AdminMail
 		var id string
 		var errorAt sql.NullTime
 		if err := rows.Scan(&id, &mailbox.DisplayName, &mailbox.SyncEnabled, &mailbox.SyncError, &errorAt,
-			&mailbox.ProxyID, &mailbox.Hidden, &mailbox.CreatedAt); err != nil {
+			&mailbox.ProxyID, &mailbox.Hidden, &mailbox.CreatedAt, &mailbox.KeepContent); err != nil {
 			return nil, err
 		}
 		transport, ok := byID[id]

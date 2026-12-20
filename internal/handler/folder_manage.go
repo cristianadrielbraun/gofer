@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
@@ -212,6 +214,9 @@ func (h *Handler) handleManageFolders(w http.ResponseWriter, r *http.Request) {
 			return errFolderAccount
 		}
 		data.Account = *account
+		if err := h.loadFolderKeptContent(ctx, db, owner, &data); err != nil {
+			return err
+		}
 		if account.Provider == providers.ProviderGmail {
 			data.Labels, err = db.ProviderLabels(ctx, accountID, storage.LabelProviderGmail)
 			return err
@@ -232,6 +237,73 @@ func (h *Handler) handleManageFolders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	views.FoldersDialog(data).Render(ctx, w)
+}
+
+// loadFolderKeptContent adds how much of the account's mail is kept on the
+// server to the Folders dialog, and each folder's share of it when the level
+// keeps mail ahead. Gmail's labels aren't folders, so Gmail gets the level
+// only; Local folders keep all their mail anyway.
+func (h *Handler) loadFolderKeptContent(ctx context.Context, db *storage.DB, owner string, data *models.FoldersData) error {
+	if h.userIMAP == nil || data.Account.Provider == providers.ProviderLocal {
+		return nil
+	}
+	level, err := db.AccountKeepContent(ctx, owner, data.Account.ID)
+	if err != nil {
+		return err
+	}
+	limits, err := h.userIMAP.KeepContentLimits(ctx, owner)
+	if err != nil {
+		return err
+	}
+	if level = limits.Level(level); !level.KeepsAhead() {
+		return nil
+	}
+	data.KeepContent = level
+	if data.Account.Provider == providers.ProviderGmail {
+		return nil
+	}
+	data.FolderKept, err = db.FolderKeptContent(ctx, data.Account.ID, level.Since(time.Now()), limits.MaxMessageBytes)
+	return err
+}
+
+// handleSetFolderKeepContent includes a folder's mail in what its account
+// keeps on the server ("on") or leaves it out ("off"), starts downloading or
+// removing what that changes, and redraws the Folders dialog's panel. A
+// choice matching what the folder's role does anyway is stored as none, so
+// the folder keeps following it.
+func (h *Handler) handleSetFolderKeepContent(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	owner := h.userID(ctx)
+	accountID, folderID := r.PathValue("id"), r.PathValue("folder")
+	if h.userIMAP == nil {
+		http.NotFound(w, r)
+		return
+	}
+	include := r.FormValue("keep") == "on"
+	err := h.withProfileAccount(ctx, owner, accountID, func(_ *config.AccountStore, db *storage.DB) error {
+		var role, sharedRole string
+		if err := db.Read().QueryRowContext(ctx, `SELECT role, shared_role FROM folders WHERE id = ? AND account_id = ?`, folderID, accountID).Scan(&role, &sharedRole); err != nil {
+			return err
+		}
+		choice := models.FolderKeepContentOff
+		if include {
+			choice = models.FolderKeepContentOn
+		}
+		if include == models.FolderKeepsContent(role, sharedRole, models.FolderKeepContentAccount) {
+			choice = models.FolderKeepContentAccount
+		}
+		return db.SetFolderKeepContent(ctx, owner, accountID, folderID, choice)
+	})
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, storage.ErrAccountRoute) || errors.Is(err, storage.ErrUserStoreOwner) {
+		err = errFolderAccount
+	}
+	if err != nil {
+		writeFolderError(w, r, "change which folders are kept", err)
+		return
+	}
+	h.userIMAP.RequestKeptContentForUser(owner, accountID)
+	r.URL.RawQuery = "panel=1"
+	h.handleManageFolders(w, r)
 }
 
 // handleCreateFolder makes a folder on the server, inside the folder named

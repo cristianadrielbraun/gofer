@@ -16,6 +16,9 @@ const (
 	// Users list, and which mailboxes the allowed mail lists refuse.
 	AdminJobHealthCheck  = "health-check"
 	AdminJobRefusalCheck = "refusal-check"
+	// Downloading an account's mail to keep it on the server, as its level
+	// asks.
+	AdminJobKeepMail = "keep-mail"
 )
 
 // States of a job on the Jobs page. Running, stopping and paused jobs are

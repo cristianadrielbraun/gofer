@@ -2074,9 +2074,10 @@ document.addEventListener("DOMContentLoaded", function () {
       frame.dataset.translationProvider = currentProvider
       frame.dataset.translationTargetLanguage = target
       frame.dataset.translationCacheKey = cacheKey
-      setTranslationLoading(emailId)
-      if (button) button.classList.add("opacity-60")
-      if (typeof applyEmailBodyTheme === "function") applyEmailBodyTheme(frame)
+      if (typeof applyEmailBodyTheme === "function" && applyEmailBodyTheme(frame)) {
+        setTranslationLoading(emailId)
+        if (button) button.classList.add("opacity-60")
+      }
     }
 
     window.goferEmailTranslationFrameLoaded = function (emailId) {
@@ -8955,6 +8956,40 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
+  // Keeping an account's mail on the server runs in the background; when the
+  // runs the person asked for end, one toast says how it went, on every open
+  // page.
+  function showKeptContentDoneToast(data) {
+    if (!data) return
+    var account = data.account_name || ""
+    var toast = { id: "kept-content-done-" + (data.account_id || ""), position: "bottom-right", dismissible: true }
+    if (data.failed || data.stopped) {
+      toast.title = goferT(data.failed ? "js.kept_content.failed" : "js.kept_content.stopped")
+      toast.description = goferT(data.failed ? "js.kept_content.failed_detail" : "js.kept_content.stopped_detail", { account: account })
+      toast.variant = "error"
+      toast.icon = "error"
+    } else if (!data.keeps_ahead) {
+      toast.title = goferT("js.kept_content.removed")
+      toast.description = goferT("js.kept_content.removed_detail", { account: account })
+      toast.variant = "success"
+      toast.icon = "success"
+    } else {
+      var kept = data.kept || 0
+      var wanted = data.wanted || 0
+      toast.title = goferT("js.kept_content.done")
+      if (!wanted) {
+        toast.description = goferT("js.kept_content.done_none", { account: account })
+      } else if (kept >= wanted) {
+        toast.description = goferTn("js.kept_content.done_all", wanted, { count: goferNumber(wanted), account: account })
+      } else {
+        toast.description = goferT("js.kept_content.done_some", { kept: goferNumber(kept), wanted: goferNumber(wanted), account: account })
+      }
+      toast.variant = "success"
+      toast.icon = "success"
+    }
+    showGoferToast(toast)
+  }
+
   function setupSSE() {
     if (appEventSource) return
 
@@ -9019,6 +9054,12 @@ document.addEventListener("DOMContentLoaded", function () {
       showGoferToast(toast)
     })
 
+    source.addEventListener("kept-content-done", function (e) {
+      var data
+      try { data = JSON.parse(e.data) } catch (_) { return }
+      showKeptContentDoneToast(data)
+    })
+
     source.addEventListener("calendar-reminder", function (e) {
       var data
       try { data = JSON.parse(e.data) } catch (_) { return }
@@ -9034,7 +9075,15 @@ document.addEventListener("DOMContentLoaded", function () {
       refreshSidebarUnread()
       showBrowserTabNewMailNotification(data)
       refreshSearchResultsFor(data)
-      withMailListForFolder(data.folder_id, data.folder_role || "", function (vml) { vml.onNewEmail() })
+      // A shared Inbox has role "custom". Match its arrivals here so the
+      // accompanying sync-complete cannot refresh the unified Inbox twice.
+      var role = data.folder_role || ""
+      var list = virtualMailList
+      if (data.shared_in_unified_inbox === true && list && list.folderID === "inbox" &&
+          !list.searchScope && mailListCanChangeForAccount(list, data.account_id)) {
+        role = "inbox"
+      }
+      withMailListForFolder(data.folder_id, role, function (vml) { vml.onNewEmail() })
     })
 
     source.addEventListener("send-result", function (e) {
@@ -20011,7 +20060,7 @@ function resetComposeForm(fromPane, skipCleanup) {
   if (changed) changed.value = ""
   cancelComposeAutosave(form)
   if (!skipCleanup) cleanupComposeStagedUploads(form)
-  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
+  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
   for (var i = 0; i < fields.length; i++) fields[i].value = ""
   var modeField = form.querySelector('input[name="compose_mode"]')
   if (modeField) modeField.value = "new"
@@ -25277,6 +25326,7 @@ function _composeValsFromDraft(draft) {
     from_email: oneTime ? oneTime.email || "" : "",
     send_via: oneTime ? oneTime.send_via || "" : "",
     draft_id: draft.draft_id || "",
+    source_email_id: "",
     to: draft.to || "",
     cc: draft.cc || "",
     bcc: draft.bcc || "",
@@ -26105,8 +26155,24 @@ function _composeQuotedInlineImages(html) {
   return template.innerHTML
 }
 
+// _composeDropImageRefs takes Gofer's compose attributes off the images of a
+// message's own HTML. Compose sets them only for the message's own inline
+// parts, from the list the server sends; ones the sender wrote could name
+// another stored attachment for the reply to send.
+function _composeDropImageRefs(html) {
+  var template = document.createElement("template")
+  template.innerHTML = html || ""
+  var names = ["data-compose-inline-image", "data-attachment-id", "data-existing-attachment-id", "data-content-id", "data-filename", "data-content-type", "data-size", "data-preview-url", "data-compose-inline-quoted", "data-compose-remote-src"]
+  var imgs = template.content.querySelectorAll("img")
+  for (var i = 0; i < imgs.length; i++) {
+    for (var n = 0; n < names.length; n++) imgs[i].removeAttribute(names[n])
+  }
+  return template.innerHTML
+}
+
 function composeSourceBodyHTML(source) {
   var raw = source.html_body || ""
+  if (raw) raw = _composeDropImageRefs(raw)
   if (raw && !composeSourceRemoteAllowed(source)) raw = _composeHoldRemoteImages(raw)
   var html = raw ? _composeQuotedInlineImages(_composeHTMLForEditor(_sanitizeComposeHTML(raw), source.inline_images || [])) : ""
   if (html && html.trim()) return html
@@ -26202,6 +26268,8 @@ function composeValuesFromSource(source, mode) {
     from_email: "",
     send_via: "",
     draft_id: "",
+    // The server sends the source's attachments again only for it.
+    source_email_id: String(source.email_id || ""),
     to: "",
     cc: "",
     bcc: "",
@@ -26370,6 +26438,7 @@ function parseMailtoIntent(raw) {
   var bcc = joinedHeader("bcc")
   return {
     draft_id: "",
+    source_email_id: "",
     to: to,
     cc: cc,
     bcc: bcc,
@@ -28714,34 +28783,50 @@ window.addEventListener("message", function (e) {
   if (!iframe) return
   var emailId = iframe.getAttribute("data-email-id") || ""
   if (!/^\d+$/.test(emailId) || (e.data.emailId !== undefined && String(e.data.emailId) !== emailId)) return
-  if (e.data.type === "emailBodyResize") {
-    var height = Number(e.data.height)
-    if (!isFinite(height) || height < 0) return
+  var attempt = iframe._bodyAttempt
+  // WindowProxy survives a location replacement, and an old frame document
+  // can still have a queued report after the parent starts a new body request.
+  var type = e.data.type
+  if (attempt && (type === "emailBodyReady" || type === "emailBodyResize" || type === "emailBodyError") &&
+    e.data.requestId !== attempt.id) return
+  if (type === "emailBodyReady" && !iframe._bodyReported) {
+    if (attempt) stopEmailBodyWatchdog(attempt)
     iframe._bodyReported = true
-    // A collapsed thread message isn't laid out, so its body reports a height
-    // for no width at all. Expanding it waits for a report at its real width.
-    // The body sends the width it was laid out at; reading the frame's width
-    // here instead laid the page out for every report.
-    var reportedWidth = Number(e.data.width)
-    iframe._bodyMeasuredWidth = isFinite(reportedWidth) && e.data.width !== undefined ? Math.round(reportedWidth) : iframe.clientWidth
-    iframe.style.height = Math.ceil(height) + "px"
-    iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
-    iframe.classList.remove("opacity-0")
-    showEmailInMailvelope(iframe)
+    iframe.hidden = false
     var loader = document.querySelector('[data-email-body-loading="' + emailId + '"]')
-    if (loader) loader.remove()
+    if (loader) loader.classList.add("hidden")
     clearEmailBodyError(emailId)
+    // Attachments wait for this event because they may only be known after
+    // the body arrived. Geometry no longer decides whether it arrived.
+    iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
+    showEmailInMailvelope(iframe)
     if (iframe.dataset.translationActive === "true" && typeof window.goferEmailTranslationFrameLoaded === "function") {
       window.goferEmailTranslationFrameLoaded(emailId)
     }
+  }
+  if (type === "emailBodyResize") {
+    var height = Number(e.data.height)
+    var width = e.data.width === undefined ? iframe.clientWidth : Math.round(Number(e.data.width))
+    if ((attempt && attempt.failed) || !isFinite(height) || height <= 0 || !isFinite(width) || width <= 0) return
+    iframe._bodyMeasuredWidth = width
+    // A narrow reader scrolls within a stable frame. Sender CSS that depends
+    // on the frame's height cannot resize that viewport.
+    if (iframe.dataset.bodyScrollViewport !== "true" || !emailBodyWantsLargeText()) {
+      iframe.style.height = Math.ceil(height) + "px"
+    }
+    if (iframe._bodyReported) iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
   }
   if (e.data.type === "remoteContentBlocked") {
     var banners = document.querySelectorAll('[data-remote-content-banner="' + emailId + '"]')
     for (var b = 0; b < banners.length; b++) banners[b].classList.remove("hidden")
   }
   if (e.data.type === "emailBodyError") {
+    if (attempt) {
+      stopEmailBodyWatchdog(attempt)
+      attempt.failed = true
+    }
     iframe._bodyReported = true
-    showEmailBodyError(Object.assign({}, e.data, { emailId: emailId }))
+    showEmailBodyError(Object.assign({}, e.data, { emailId: emailId }), iframe, true)
   }
   if (e.data.type === "emailOpenFile") {
     downloadEmailFile(emailId, e.data.href)
@@ -28795,33 +28880,76 @@ function showEmailInMailvelope(iframe) {
 window.addEventListener("mailvelope", function () {
   var frames = document.querySelectorAll("[data-email-body-frame]")
   for (var i = 0; i < frames.length; i++) {
-    if (frames[i]._bodyReported) showEmailInMailvelope(frames[i])
+    var attempt = frames[i]._bodyAttempt
+    if (frames[i]._bodyReported && (!attempt || !attempt.failed)) showEmailInMailvelope(frames[i])
   }
 })
 
-// A body that loaded but never reported its height or an error would leave
-// the reader waiting forever. That happens when something keeps the body's own
-// scripts from running, such as a browser extension or a proxy that changes
-// the page's security policy, so after a short wait the pane says so. A report
-// that still arrives later removes the explanation again.
+function stopEmailBodyWatchdog(attempt) {
+  if (attempt.timer === null) return
+  clearTimeout(attempt.timer)
+  attempt.timer = null
+}
+
+// A request may never reach the iframe's load event. Give the request
+// longer than a loaded document, which should report readiness or an error soon.
+function startEmailBodyWatchdog(iframe) {
+  var attempt = iframe._bodyAttempt
+  if (!attempt || attempt.timer !== null || attempt.timedOut || iframe._bodyReported || document.hidden) return
+  var timer = setTimeout(function () {
+    if (iframe._bodyAttempt !== attempt || attempt.timer !== timer) return
+    attempt.timer = null
+    // A background page or closed thread can't give a useful measurement.
+    // Restoring it can restart this check without requesting the body again.
+    if (iframe._bodyReported || !iframe.isConnected || document.hidden || iframe.clientWidth <= 0) return
+    attempt.timedOut = true
+    var message = goferT(attempt.loaded ? "js.mail.body.no_response" : "js.common.please_try_again")
+    showEmailBodyError({ emailId: iframe.dataset.emailId, kind: "failed", message: message }, iframe)
+  }, attempt.loaded ? 2000 : 15000)
+  attempt.timer = timer
+}
+
 document.addEventListener("load", function (e) {
   var iframe = e.target
   if (!iframe || !iframe.matches || !iframe.matches("[data-email-body-frame]")) return
-  if (!iframe.dataset.bodySrc && !iframe.getAttribute("src")) return
-  clearTimeout(iframe._bodySilenceTimer)
-  if (iframe._bodyReported) return
-  iframe._bodySilenceTimer = setTimeout(function () {
-    if (iframe._bodyReported || !iframe.isConnected) return
-    showEmailBodyError({ emailId: iframe.getAttribute("data-email-id"), kind: "failed", message: goferT("js.mail.body.no_response") })
-  }, 2000)
+  var attempt = iframe._bodyAttempt
+  if (!attempt || iframe._bodyReported || attempt.loaded || attempt.timedOut) return
+  attempt.loaded = true
+  stopEmailBodyWatchdog(attempt)
+  startEmailBodyWatchdog(iframe)
 }, true)
 
-// The body iframe stays hidden until it reports a height, so a failed load
-// replaces the loader with an explanation here instead.
-function showEmailBodyError(failure) {
+function updateEmailBodyWatchdogs(root, paused) {
+  var frames = root.querySelectorAll("[data-email-body-frame]")
+  for (var i = 0; i < frames.length; i++) {
+    var frame = frames[i]
+    if (!frame._bodyAttempt) continue
+    if (paused) stopEmailBodyWatchdog(frame._bodyAttempt)
+    else startEmailBodyWatchdog(frame)
+  }
+}
+
+document.addEventListener("visibilitychange", function () {
+  updateEmailBodyWatchdogs(document, document.hidden)
+})
+window.addEventListener("pagehide", function () {
+  updateEmailBodyWatchdogs(document, true)
+})
+window.addEventListener("pageshow", function () {
+  updateEmailBodyWatchdogs(document, document.hidden)
+})
+document.addEventListener("toggle", function (e) {
+  if (e.target.matches && e.target.matches("[data-thread-details]")) {
+    updateEmailBodyWatchdogs(e.target, !e.target.open)
+  }
+}, true)
+
+// A timeout can explain the wait, but only a confirmed frame error
+// replaces the iframe with the retry action.
+function showEmailBodyError(failure, iframe, confirmedFrameError) {
   var emailId = String(failure.emailId)
-  var iframe = document.querySelector('[data-email-body-frame][data-email-id="' + emailId + '"]')
-  if (!iframe) return
+  if (!iframe.isConnected) return
+  if (confirmedFrameError) iframe.hidden = true
   clearEmailBodyError(emailId)
   var loader = document.querySelector('[data-email-body-loading="' + emailId + '"]')
   if (loader) loader.classList.add("hidden")
@@ -28899,7 +29027,7 @@ function showEmailBodyError(failure) {
             if (window.htmx && mailView && mailView.contains(iframe)) {
               htmx.ajax("GET", mailViewRequestURL(emailId), { target: "#mail-view", swap: "innerHTML" })
             } else {
-              applyEmailBodyTheme(iframe)
+              applyEmailBodyTheme(iframe, true)
             }
             return
           }
@@ -28921,9 +29049,26 @@ function showEmailBodyError(failure) {
     retry.textContent = goferT("js.mail.body.retry")
     retry.addEventListener("click", function () {
       if (failure.accountId) delete accountsNeedingReconnect[failure.accountId]
-      applyEmailBodyTheme(iframe)
+      applyEmailBodyTheme(iframe, true)
     })
     actions.appendChild(retry)
+  }
+  // The mail server couldn't be reached, and keeping the account's mail on
+  // this server would have shown the message.
+  if (failure.keepAccountId) {
+    var keepNote = document.createElement("p")
+    keepNote.className = "mt-2 text-xs leading-relaxed text-muted-foreground"
+    keepNote.setAttribute("data-email-body-keep-hint", "")
+    keepNote.textContent = goferT("js.mail.body.keep_hint")
+    card.appendChild(keepNote)
+    var keep = document.createElement("button")
+    keep.type = "button"
+    keep.className = buttonClass
+    keep.textContent = goferT("js.mail.body.keep_mail")
+    keep.addEventListener("click", function () {
+      if (window.htmx) htmx.ajax("GET", "/api/accounts/" + encodeURIComponent(failure.keepAccountId) + "/keep-content/manage", { target: "#edit-account-container", swap: "innerHTML" })
+    })
+    actions.appendChild(keep)
   }
   if (actions.childNodes.length) card.appendChild(actions)
   iframe.parentNode.insertBefore(card, iframe)
@@ -28954,29 +29099,25 @@ function translatedEmailBodyURL(iframe, theme, bg, fg, link, original) {
   if (!original && bg) params.set("bg", bg)
   if (!original && fg) params.set("fg", fg)
   if (!original && link) params.set("link", link)
-  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
   if (emailBodyWantsLargeText()) params.set("text", "large")
   params.set("provider", iframe.dataset.translationProvider || "google_web_basic")
   params.set("target_language", iframe.dataset.translationTargetLanguage || "en")
+  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
   return "/email/" + iframe.dataset.emailId + "/body/translated?" + params.toString()
 }
 
-function applyEmailBodyTheme(targetFrame) {
+function applyEmailBodyTheme(targetFrame, forceReload) {
   if (!targetFrame) {
     var frames = document.querySelectorAll("[data-email-body-frame]")
     if (!frames.length) {
       var single = document.getElementById("email-body-frame")
       if (single) frames = [single]
     }
-    for (var i = 0; i < frames.length; i++) applyEmailBodyTheme(frames[i])
+    for (var i = 0; i < frames.length; i++) applyEmailBodyTheme(frames[i], forceReload)
     return
   }
   var iframe = targetFrame
   if (!iframe || !iframe.dataset.emailId) return
-  iframe.classList.add("opacity-0")
-  clearEmailBodyError(iframe.dataset.emailId)
-  var loader = document.querySelector('[data-email-body-loading="' + iframe.dataset.emailId + '"]')
-  if (loader) loader.classList.remove("hidden")
   var baseTheme = getEmailBodyBaseTheme()
   var bodyMode = iframe.dataset.bodyMode || (iframe.dataset.forceScheme === "opposite" ? oppositeEmailBodyTheme(baseTheme) : defaultEmailBodyMode())
   var original = bodyMode === "original"
@@ -29000,31 +29141,57 @@ function applyEmailBodyTheme(targetFrame) {
   if (!original && bg) params.set("bg", bg)
   if (!original && fg) params.set("fg", fg)
   if (!original && link) params.set("link", link)
-  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
   if (emailBodyWantsLargeText()) params.set("text", "large")
-  setEmailBodyFrameSrc(iframe, iframe.dataset.translationActive === "true" ?
+  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
+  var url = iframe.dataset.translationActive === "true" ?
     translatedEmailBodyURL(iframe, theme, bg, fg, link, original) :
-    "/email/" + iframe.dataset.emailId + "/body?" + params.toString())
+    "/email/" + iframe.dataset.emailId + "/body?" + params.toString()
+  var requested = setEmailBodyFrameSrc(iframe, url, forceReload)
   updateEmailBodySchemeButton(iframe, baseTheme, theme, bodyMode)
+  return requested
 }
+
+var emailBodyRequestID = 0
 
 // Reloading the body by assigning a new src adds an entry to the page's history, so
 // Back would step through every restyle, translation or remote-content load before
 // leaving the message. After the first load the frame's location is replaced instead,
 // and the current address is kept in data-body-src, since src then goes stale.
-function setEmailBodyFrameSrc(iframe, url) {
-  var absolute = new URL(url, window.location.origin).toString()
+function setEmailBodyFrameSrc(iframe, url, forceReload) {
+  if (!iframe.isConnected) return false
+  var address = new URL(url, window.location.origin)
+  address.searchParams.delete("body_request")
+  var absolute = address.toString()
+  if (!forceReload && iframe.dataset.bodySrc === absolute) return false
+
+  if (iframe._bodyAttempt) stopEmailBodyWatchdog(iframe._bodyAttempt)
+  var attempt = { id: String(++emailBodyRequestID), timer: null, loaded: false }
+  iframe._bodyAttempt = attempt
   iframe._bodyReported = false
-  clearTimeout(iframe._bodySilenceTimer)
+  iframe._bodyMeasuredWidth = undefined
+  iframe.dataset.bodySrc = absolute
+  // Fit the loaded document until a narrow request has enabled inner scrolling.
+  // Resizing the parent alone never clips a body loaded at desktop size.
+  iframe.dataset.bodyScrollViewport = String(address.searchParams.get("text") === "large")
+  iframe.hidden = false
+  iframe.classList.remove("opacity-0")
+  clearEmailBodyError(iframe.dataset.emailId)
+  var loader = document.querySelector('[data-email-body-loading="' + iframe.dataset.emailId + '"]')
+  if (loader) loader.classList.remove("hidden")
+  startEmailBodyWatchdog(iframe)
+
+  // Keep data-body-src independent of the attempt, so incidental updates
+  // reuse the requested body and an explicit Retry starts a new document.
+  address.searchParams.set("body_request", attempt.id)
+  var requestURL = address.toString()
   if (iframe.getAttribute("src") && iframe.contentWindow) {
     try {
-      iframe.contentWindow.location.replace(absolute)
-      iframe.dataset.bodySrc = absolute
-      return
+      iframe.contentWindow.location.replace(requestURL)
+      return true
     } catch (e) {}
   }
-  iframe.dataset.bodySrc = absolute
-  iframe.src = absolute
+  iframe.src = requestURL
+  return true
 }
 
 function emailBodyFrameSrc(iframe) {
@@ -29766,9 +29933,8 @@ function collapseComposeFullWidth() {
     var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     var openingContent = opening.map(contentOf)
 
-    // Open the new messages a pixel tall while their bodies measure: Chrome
-    // pauses rendering of a hidden cross-origin frame, and the body can only
-    // report its height while it renders.
+    // Open the new messages a pixel tall to start rendering their bodies
+    // before measuring the animation's target height.
     list._threadBusy = true
     opening.forEach(function (el, i) {
       var ct = openingContent[i]

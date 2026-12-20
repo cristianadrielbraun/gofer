@@ -142,7 +142,7 @@ Check that personal mail and the other shared Inbox keep updating.
 
 ### Upgrading and rolling back
 
-Schema 168 adds one column, `messages.graph_mailbox`, and rebuilds the
+Schema 171 adds one column, `messages.graph_mailbox`, and rebuilds the
 unique index on the account and Internet Message-ID to include that column.
 It is empty for existing messages and for all mail outside shared Outlook
 mailboxes. Copies in separate mailboxes can now keep the same original

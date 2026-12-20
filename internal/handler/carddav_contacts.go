@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -233,6 +234,10 @@ func (h *Handler) handleSaveAccountContactSync(w http.ResponseWriter, r *http.Re
 				htmlStatus(w, r, http.StatusBadRequest, i18n.T(r.Context(), "server.msg.carddav_password_is_required"))
 				return
 			}
+			if ctx, err = h.savedPasswordContext(ctx, userID, accountID); err != nil {
+				htmlStatus(w, r, http.StatusInternalServerError, "Could not save contact sync settings.")
+				return
+			}
 		}
 		if err := h.accountStore.BindDAVLogin(ctx, accountID, password, cfg.Username); err != nil {
 			htmlStatus(w, r, http.StatusBadGateway, err.Error())
@@ -379,6 +384,10 @@ func (h *Handler) handleTestAccountContactSync(w http.ResponseWriter, r *http.Re
 			htmlStatus(w, r, http.StatusBadRequest, "Enter the CardDAV password before testing.")
 			return
 		}
+		if ctx, err = h.savedPasswordContext(ctx, userID, accountID); err != nil {
+			htmlStatus(w, r, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	if err := h.accountStore.BindDAVLogin(ctx, accountID, password, cfg.Username); err != nil {
 		htmlStatus(w, r, http.StatusBadGateway, err.Error())
@@ -496,6 +505,10 @@ func (h *Handler) handleDiscoverAccountContactSync(w http.ResponseWriter, r *htt
 		password, err = h.contactSyncPasswordOrAccount(ctx, userID, accountID, "")
 		if err != nil || password == "" {
 			writeJSONError(w, r, http.StatusBadRequest, "enter the CardDAV password before discovery")
+			return
+		}
+		if ctx, err = h.savedPasswordContext(ctx, userID, accountID); err != nil {
+			writeJSONError(w, r, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
@@ -640,7 +653,10 @@ func (h *Handler) syncCardDAVContacts(ctx context.Context, userID string, accoun
 
 		seenRemoteIDs := make(map[string]bool)
 		for _, response := range result.Responses {
-			remoteID := absoluteDAVHref(bookCfg.AddressBookURL, response.Href)
+			remoteID, sameServer := cardDAVHref(bookCfg.AddressBookURL, response.Href)
+			if !sameServer {
+				continue
+			}
 			if response.deleted() {
 				if remoteID != "" {
 					if err := h.db.RemoveDeletedContactSource(ctx, userID, providers.ProviderCardDAV, account.ID, remoteID); err != nil {
@@ -933,7 +949,7 @@ func (h *Handler) deleteCardDAVContactsByEmail(ctx context.Context, userID, acco
 			return err
 		}
 		for _, response := range responses {
-			remoteID := absoluteDAVHref(bookCfg.AddressBookURL, response.Href)
+			remoteID, _ := cardDAVHref(bookCfg.AddressBookURL, response.Href)
 			if remoteID == "" || response.deleted() {
 				continue
 			}
@@ -1174,7 +1190,10 @@ func cardDAVCreatedCard(ctx context.Context, cfg models.ContactSyncConfig, passw
 	if len(live) != 1 {
 		return remoteID, etag
 	}
-	return absoluteDAVHref(cfg.AddressBookURL, live[0].Href), live[0].etag()
+	if href, sameServer := cardDAVHref(cfg.AddressBookURL, live[0].Href); sameServer && href != "" {
+		return href, live[0].etag()
+	}
+	return remoteID, etag
 }
 
 func cardDAVSyncCollection(ctx context.Context, cfg models.ContactSyncConfig, password string) (cardDAVSyncResult, error) {
@@ -1332,7 +1351,11 @@ func discoverCardDAVAddressBooks(ctx context.Context, rawBaseURL, username, pass
 	if principalURL == "" {
 		return nil, fmt.Errorf("Could not auto-discover CardDAV for this account. Tried %s and %s, but the server did not return CardDAV account details. Enter the provider's CardDAV base URL, such as https://dav.example.com/ or https://mail.example.com/SOGo/dav/, then try again", cardDAVWellKnownURL(baseURL), baseURL)
 	}
-	principalURL = absoluteDAVHref(baseURL, principalURL)
+	resolvedPrincipal, sameServer := cardDAVHref(baseURL, principalURL)
+	if !sameServer {
+		return nil, errCardDAVOtherServer
+	}
+	principalURL = resolvedPrincipal
 
 	homes, err := discoverCardDAVAddressBookHomes(ctx, principalURL, username, password)
 	if err != nil {
@@ -1395,6 +1418,7 @@ func discoverCardDAVAddressBooksCandidates(ctx context.Context, candidates []str
 	}
 	tracker.addTotal(len(attempts))
 	var lastErr error
+	refused := false
 	for _, candidate := range attemptCandidates {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("CardDAV discovery timed out. Tried %s. Enter the provider's exact CardDAV base URL and try again", strings.Join(attempts, ", "))
@@ -1413,9 +1437,15 @@ func discoverCardDAVAddressBooksCandidates(ctx context.Context, candidates []str
 		}
 		log.Printf("contacts carddav discover: %s failed: %v", candidate.baseURL, err)
 		lastErr = err
+		refused = refused || errors.Is(err, config.ErrPasswordForNewServer)
 	}
 	if len(attempts) == 0 && lastErr != nil {
 		return nil, lastErr
+	}
+	// A server a saved password wasn't sent to may be the right one: typing
+	// the password lets discovery try it.
+	if refused {
+		return nil, config.ErrPasswordForNewServer
 	}
 	return nil, fmt.Errorf("Could not auto-discover CardDAV for this account. Tried %s, but none returned CardDAV account details. Enter the provider's CardDAV base URL, such as https://dav.example.com/ or https://mail.example.com/SOGo/dav/, then try again", strings.Join(attempts, ", "))
 }
@@ -1473,7 +1503,11 @@ func discoverCardDAVAddressBooksCandidate(ctx context.Context, rawBaseURL, baseU
 	if principalURL == "" {
 		return nil, used, fmt.Errorf("Could not auto-discover CardDAV for %s. The server did not return CardDAV account details", rawBaseURL)
 	}
-	principalURL = absoluteDAVHref(baseURL, principalURL)
+	resolvedPrincipal, sameServer := cardDAVHref(baseURL, principalURL)
+	if !sameServer {
+		return nil, used, errCardDAVOtherServer
+	}
+	principalURL = resolvedPrincipal
 
 	homes, err := discoverCardDAVAddressBookHomes(ctx, principalURL, username, password)
 	if err != nil {
@@ -1701,7 +1735,9 @@ func discoverCardDAVAddressBookHomes(ctx context.Context, principalURL, username
 		if hrefs := response.okProp().AddressBookHomeSet.list(); len(hrefs) > 0 {
 			homes := make([]string, 0, len(hrefs))
 			for _, href := range hrefs {
-				homes = append(homes, absoluteDAVHref(principalURL, href))
+				if home, sameServer := cardDAVHref(principalURL, href); sameServer && home != "" {
+					homes = append(homes, home)
+				}
 			}
 			return homes, nil
 		}
@@ -1750,7 +1786,7 @@ func listCardDAVAddressBooks(ctx context.Context, homeURL, username, password st
 		if !prop.ResourceType.AddressBook {
 			continue
 		}
-		bookURL := absoluteDAVHref(homeURL, response.Href)
+		bookURL, _ := cardDAVHref(homeURL, response.Href)
 		if bookURL == "" || seen[bookURL] {
 			continue
 		}
@@ -1916,6 +1952,9 @@ func cardDAVAddressBookName(bookURL string) string {
 }
 
 func cardDAVPut(ctx context.Context, cfg models.ContactSyncConfig, password, remoteID, etag string, body []byte) (string, error) {
+	if err := checkCardDAVContactURL(cfg, remoteID); err != nil {
+		return "", err
+	}
 	req, err := newCardDAVRequest(ctx, http.MethodPut, remoteID, cfg.Username, password, bytes.NewReader(body))
 	if err != nil {
 		return "", err
@@ -1967,6 +2006,9 @@ func logCardDAVRefusal(req *http.Request, sent []byte, resp *http.Response, answ
 func cardDAVDelete(ctx context.Context, cfg models.ContactSyncConfig, password, remoteID, etag string) error {
 	if strings.TrimSpace(remoteID) == "" {
 		return nil
+	}
+	if err := checkCardDAVContactURL(cfg, remoteID); err != nil {
+		return err
 	}
 	req, err := newCardDAVRequest(ctx, http.MethodDelete, remoteID, cfg.Username, password, nil)
 	if err != nil {
@@ -2086,6 +2128,42 @@ func xmlEscapeText(value string) string {
 	var b strings.Builder
 	_ = xml.EscapeText(&b, []byte(value))
 	return b.String()
+}
+
+// cardDAVHref resolves an address a CardDAV server returned against the one
+// it answered at. An address on another service is refused (false), as every
+// request to it carries the account's login; servers of one provider that
+// count as the same service are described at sameCalDAVOrigin. An empty href
+// is "" and true.
+func cardDAVHref(baseURL, href string) (string, bool) {
+	resolved := absoluteDAVHref(baseURL, href)
+	if resolved == "" {
+		return "", true
+	}
+	base, baseErr := url.Parse(strings.TrimSpace(baseURL))
+	remote, remoteErr := url.Parse(resolved)
+	if baseErr != nil || remoteErr != nil || remote.Host == "" || !sameCalDAVOrigin(base, remote) {
+		log.Printf("contacts carddav: ignored an address on another server")
+		return "", false
+	}
+	return resolved, true
+}
+
+// errCardDAVOtherServer refuses a contact address on another service than
+// its address book: see cardDAVHref.
+var errCardDAVOtherServer = errors.New("CardDAV server returned an address on a different server")
+
+// checkCardDAVContactURL refuses remoteID when it isn't on the address book's
+// service. Contacts saved before Gofer checked the addresses a server returns
+// may still have one.
+func checkCardDAVContactURL(cfg models.ContactSyncConfig, remoteID string) error {
+	if strings.TrimSpace(cfg.AddressBookURL) == "" || strings.TrimSpace(remoteID) == "" {
+		return nil
+	}
+	if _, ok := cardDAVHref(cfg.AddressBookURL, remoteID); !ok {
+		return errCardDAVOtherServer
+	}
+	return nil
 }
 
 func absoluteDAVHref(baseURL, href string) string {
