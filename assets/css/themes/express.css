@@ -65,12 +65,17 @@
   --xp-dark: #404040;
   --xp-title: linear-gradient(90deg, #0a246a 0%, #3a6ea5 55%, #a6caf0 100%);
   --xp-title-foreground: #ffffff;
+  /* The phone's title bar is solid: its buttons sit at the right end, where
+     the gradient turns pale. */
+  --xp-title-solid: #0a246a;
   --xp-tip: #ffffe1;
   --xp-tip-foreground: #000000;
   --xp-select: #0a246a;
   --xp-select-foreground: #ffffff;
   --xp-frame: #000000;
   --xp-count: #0000ff;
+  /* The line between rows that follow one another in a white pane. */
+  --xp-row-line: color-mix(in srgb, var(--xp-mid) 35%, var(--paper));
   --xp-bevel-out: inset -1px -1px 0 var(--xp-dark), inset 1px 1px 0 var(--xp-light), inset -2px -2px 0 var(--xp-mid), inset 2px 2px 0 var(--xp-face);
   --xp-bevel-in: var(--xp-edge-in), inset 2px 2px 0 var(--xp-dark), inset -2px -2px 0 var(--xp-face);
   --xp-bevel-pressed: inset 1px 1px 0 var(--xp-dark), inset -1px -1px 0 var(--xp-light), inset 2px 2px 0 var(--xp-mid), inset -2px -2px 0 var(--xp-face);
@@ -159,6 +164,84 @@
   background: none;
   border-top: 1px solid var(--xp-mid);
   border-bottom: 1px solid var(--xp-light);
+}
+
+/* === PANES === */
+
+/* The reader is one white, sunken pane in the silver window: no silver
+   margin around it, and a thread's messages follow one another with a line
+   between them instead of floating as separate sheets. The frame keeps its
+   sunken edge in a 2px padding, so messages scrolling past don't cover it. */
+[data-theme="express"] #mail-view[data-mail-reader] .mail-view-frame {
+  --mail-frame-pad: 0;
+}
+
+[data-theme="express"] #mail-view[data-mail-reader] .mail-view-thread-frame {
+  padding: 2px;
+  background: var(--paper);
+  box-shadow: var(--xp-bevel-in);
+}
+
+[data-theme="express"] #mail-view[data-mail-reader] :is(.mail-view-thread-toolbar, .mail-thread-card) {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+[data-theme="express"] #mail-view[data-mail-reader] .mail-view-thread-scroll {
+  gap: 0;
+}
+
+[data-theme="express"] #mail-view[data-mail-reader] .mail-thread-card {
+  border-bottom: 1px solid var(--xp-row-line);
+}
+
+/* With no message open the pane stays white. */
+[data-theme="express"] #mail-view[data-mail-reader]:has(> [data-mail-view-empty]) {
+  background: var(--paper);
+  box-shadow: var(--xp-bevel-in);
+}
+
+/* The calendar's month or week sits in a title bar like the mail folder's,
+   with its buttons in a row under it. */
+@media (min-width: 1024px) {
+  [data-theme="express"] #calendar-main > header [data-calendar-title] {
+    flex: 1 0 100%;
+    padding: 0.25rem 0.625rem;
+    background: var(--xp-title);
+    color: var(--xp-title-foreground);
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+  }
+}
+
+/* The agenda is a white pane with one row per event. html outweighs the
+   phone sheet's own padding (input.css). */
+html[data-theme="express"] :is(#calendar-agenda-list, [data-calendar-agenda-empty]) {
+  padding: 2px;
+  background: var(--paper);
+  box-shadow: var(--xp-bevel-in);
+}
+
+/* On phones the top bar is the window's title bar. */
+@media (max-width: 1023.98px) {
+  [data-theme="express"] .mobile-topbar {
+    border-bottom-color: var(--xp-dark);
+    background: var(--xp-title-solid);
+    box-shadow: none;
+  }
+
+  [data-theme="express"] .mobile-topbar :is(.mobile-topbar-button, .mobile-topbar-brand span, [data-mobile-topbar-title-text], [data-mobile-topbar-title-count]) {
+    color: var(--xp-title-foreground);
+  }
+
+  /* Sync errors and warnings keep their own colours. */
+  [data-theme="express"] .mobile-topbar:not([data-mobile-sync="error"], [data-mobile-sync="warning"]) .mobile-topbar-sync {
+    color: var(--xp-title-foreground);
+  }
+
+  [data-theme="express"] .mobile-topbar .mobile-topbar-button:active {
+    background: color-mix(in srgb, var(--xp-title-foreground) 20%, transparent);
+  }
 }
 
 /* Settings sections are etched group boxes on the dialog's silver, with the
@@ -2265,9 +2348,11 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   color: var(--xp-select);
 }
 
-/* Agenda: flat white panels. */
+/* Agenda: rows in a white pane, a line between each. */
 [data-theme="express"] [data-calendar-agenda-event] {
-  border-color: var(--xp-mid);
+  margin: 0;
+  border-width: 0 0 1px;
+  border-color: var(--xp-row-line);
   border-radius: 0;
   background: var(--card);
   box-shadow: none;
@@ -3084,17 +3169,35 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   box-shadow: inset 0 -1px 0 var(--xp-mid), inset 0 1px 0 var(--xp-light);
 }
 
+/* Messages and contacts are rows in the white pane, a line between each,
+   not cards with gaps. */
+[data-theme="express"] :is(#mail-list-scroll, #contacts-list-scroll) {
+  padding: 0;
+}
+
+[data-theme="express"] :is(#mail-list-scroll, #contacts-list-scroll) .mail-list-item {
+  padding: 0;
+}
+
 [data-theme="express"] .envelope {
   background: var(--card);
-  border: 1px solid var(--border);
+  border: 0 solid var(--xp-row-line);
+  border-bottom-width: 1px;
+  border-radius: 0;
   box-shadow: none;
 }
 
 [data-theme="express"] .envelope:hover {
   background: var(--card);
-  border-color: var(--xp-mid);
+  border-color: var(--xp-row-line);
   box-shadow: none;
   transform: none;
+}
+
+/* Unread rows keep the same line; their bold text already marks them.
+   Table rows keep no line at all (below). */
+[data-theme="express"] :is(#mail-list-scroll, #contacts-list-scroll) .mail-list-item:not([data-mail-selected]) > a.envelope:not(.envelope-active, [data-mail-selected], [data-view-mode="table"] *) {
+  border-color: var(--xp-row-line);
 }
 
 [data-theme="express"] [data-view-mode="table"] .mail-list-item > a.envelope,
