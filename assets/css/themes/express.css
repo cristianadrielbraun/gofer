@@ -1549,7 +1549,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] svg[data-lucide="shield-alert"],
-[data-theme="express"] [data-folder-role] svg[data-lucide="circle-alert"] {
+[data-theme="express"] :is([data-folder-role], [data-folder-appearance-icon]) svg[data-lucide="circle-alert"] {
   --xp-icon: image-set(url("/assets/icons/express/mail-mark-junk-16.png") 1x, url("/assets/icons/express/mail-mark-junk-32.png") 2x);
   --xp-icon-paths: hidden;
 }
@@ -1813,12 +1813,224 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   --xp-icon-paths: hidden;
 }
 
+/* Editing, formatting, view and system actions with a Tango match. */
+[data-theme="express"] svg[data-lucide="undo-2"] {
+  --xp-icon: image-set(url("/assets/icons/express/edit-undo-16.png") 1x, url("/assets/icons/express/edit-undo-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="redo-2"] {
+  --xp-icon: image-set(url("/assets/icons/express/edit-redo-16.png") 1x, url("/assets/icons/express/edit-redo-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="remove-formatting"] {
+  --xp-icon: image-set(url("/assets/icons/express/edit-clear-16.png") 1x, url("/assets/icons/express/edit-clear-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="list-indent-increase"] {
+  --xp-icon: image-set(url("/assets/icons/express/format-indent-more-16.png") 1x, url("/assets/icons/express/format-indent-more-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="list-indent-decrease"] {
+  --xp-icon: image-set(url("/assets/icons/express/format-indent-less-16.png") 1x, url("/assets/icons/express/format-indent-less-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="text-align-center"] {
+  --xp-icon: image-set(url("/assets/icons/express/format-justify-center-16.png") 1x, url("/assets/icons/express/format-justify-center-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="text-align-end"] {
+  --xp-icon: image-set(url("/assets/icons/express/format-justify-right-16.png") 1x, url("/assets/icons/express/format-justify-right-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="copy"] {
+  --xp-icon: image-set(url("/assets/icons/express/edit-copy-16.png") 1x, url("/assets/icons/express/edit-copy-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="clipboard"] {
+  --xp-icon: image-set(url("/assets/icons/express/edit-paste-16.png") 1x, url("/assets/icons/express/edit-paste-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="sun"] {
+  --xp-icon: image-set(url("/assets/icons/express/weather-clear-16.png") 1x, url("/assets/icons/express/weather-clear-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="moon"] {
+  --xp-icon: image-set(url("/assets/icons/express/weather-clear-night-16.png") 1x, url("/assets/icons/express/weather-clear-night-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="server"] {
+  --xp-icon: image-set(url("/assets/icons/express/network-server-16.png") 1x, url("/assets/icons/express/network-server-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="monitor"] {
+  --xp-icon: image-set(url("/assets/icons/express/video-display-16.png") 1x, url("/assets/icons/express/video-display-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="network"] {
+  --xp-icon: image-set(url("/assets/icons/express/network-workgroup-16.png") 1x, url("/assets/icons/express/network-workgroup-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="play"] {
+  --xp-icon: image-set(url("/assets/icons/express/media-playback-start-16.png") 1x, url("/assets/icons/express/media-playback-start-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="maximize-2"] {
+  --xp-icon: image-set(url("/assets/icons/express/view-fullscreen-16.png") 1x, url("/assets/icons/express/view-fullscreen-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="wrench"] {
+  --xp-icon: image-set(url("/assets/icons/express/applications-system-16.png") 1x, url("/assets/icons/express/applications-system-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="type"] {
+  --xp-icon: image-set(url("/assets/icons/express/preferences-desktop-font-16.png") 1x, url("/assets/icons/express/preferences-desktop-font-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="folder-search"] {
+  --xp-icon: image-set(url("/assets/icons/express/folder-saved-search-16.png") 1x, url("/assets/icons/express/folder-saved-search-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="users-round"] {
+  --xp-icon: image-set(url("/assets/icons/express/system-users-16.png") 1x, url("/assets/icons/express/system-users-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="mail-plus"] {
+  --xp-icon: image-set(url("/assets/icons/express/mail-message-new-16.png") 1x, url("/assets/icons/express/mail-message-new-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="life-buoy"] {
+  --xp-icon: image-set(url("/assets/icons/express/help-browser-16.png") 1x, url("/assets/icons/express/help-browser-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="ban"] {
+  --xp-icon: image-set(url("/assets/icons/express/process-stop-16.png") 1x, url("/assets/icons/express/process-stop-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="circle-minus"] {
+  --xp-icon: image-set(url("/assets/icons/express/list-remove-16.png") 1x, url("/assets/icons/express/list-remove-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="table"] {
+  --xp-icon: image-set(url("/assets/icons/express/x-office-spreadsheet-16.png") 1x, url("/assets/icons/express/x-office-spreadsheet-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="bookmark"] {
+  --xp-icon: image-set(url("/assets/icons/express/bookmark-new-16.png") 1x, url("/assets/icons/express/bookmark-new-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="bookmark-plus"] {
+  --xp-icon: image-set(url("/assets/icons/express/bookmark-new-16.png") 1x, url("/assets/icons/express/bookmark-new-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
+[data-theme="express"] svg[data-lucide="arrow-down"] {
+  --xp-icon: image-set(url("/assets/icons/express/go-down-16.png") 1x, url("/assets/icons/express/go-down-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
 [data-theme="express"] svg[data-lucide] {
   background: var(--xp-icon, none) center / contain no-repeat;
 }
 
 [data-theme="express"] svg[data-lucide] > * {
   visibility: var(--xp-icon-paths, visible);
+}
+
+/* Small marks are plain black glyphs, as Windows drew its arrows, check
+   marks, minus and close signs from a symbol font rather than pictures:
+   the line drawing is hidden and the glyph painted in the text color, at
+   its own pixel size whatever the icon's box. Filters is a funnel. The
+   arrow inside a select or a chips field is drawn by its own rules. */
+[data-theme="express"] svg:is([data-lucide="sliders-horizontal"], [data-lucide="chevron-right"], [data-lucide="chevron-left"], [data-lucide="chevron-up"], [data-lucide="chevron-down"], [data-lucide="chevrons-up-down"], [data-lucide="chevrons-down"], [data-lucide="check"], [data-lucide="check-check"], [data-lucide="minus"], [data-lucide="x"], [data-lucide="ellipsis"], [data-lucide="ellipsis-vertical"], [data-lucide="menu"], [data-lucide="grip-vertical"]):where(:not(button.select-trigger > svg, [data-slot="combobox-chips"] > svg)) {
+  --xp-icon-paths: hidden;
+  background: currentColor;
+  mask: var(--xp-glyph) center / 16px 16px no-repeat;
+}
+
+[data-theme="express"] svg[data-lucide="sliders-horizontal"] {
+  --xp-glyph: url("/assets/icons/express/glyph-filter.svg");
+}
+
+[data-theme="express"] svg[data-lucide="chevron-right"] {
+  --xp-glyph: url("/assets/icons/express/glyph-right.svg");
+}
+
+[data-theme="express"] svg[data-lucide="chevron-left"] {
+  --xp-glyph: url("/assets/icons/express/glyph-left.svg");
+}
+
+[data-theme="express"] svg[data-lucide="chevron-up"] {
+  --xp-glyph: url("/assets/icons/express/glyph-up.svg");
+}
+
+[data-theme="express"] svg[data-lucide="chevron-down"] {
+  --xp-glyph: url("/assets/icons/express/glyph-down.svg");
+}
+
+[data-theme="express"] svg[data-lucide="chevrons-up-down"] {
+  --xp-glyph: url("/assets/icons/express/glyph-up-down.svg");
+}
+
+[data-theme="express"] svg[data-lucide="chevrons-down"] {
+  --xp-glyph: url("/assets/icons/express/glyph-down-double.svg");
+}
+
+[data-theme="express"] svg[data-lucide="check"] {
+  --xp-glyph: url("/assets/icons/express/glyph-check.svg");
+}
+
+[data-theme="express"] svg[data-lucide="check-check"] {
+  --xp-glyph: url("/assets/icons/express/glyph-check-double.svg");
+}
+
+[data-theme="express"] svg[data-lucide="minus"] {
+  --xp-glyph: url("/assets/icons/express/glyph-minus.svg");
+}
+
+[data-theme="express"] svg[data-lucide="x"] {
+  --xp-glyph: url("/assets/icons/express/glyph-close.svg");
+}
+
+[data-theme="express"] svg[data-lucide="ellipsis"] {
+  --xp-glyph: url("/assets/icons/express/glyph-dots.svg");
+}
+
+[data-theme="express"] svg[data-lucide="ellipsis-vertical"] {
+  --xp-glyph: url("/assets/icons/express/glyph-dots-vertical.svg");
+}
+
+[data-theme="express"] svg[data-lucide="menu"] {
+  --xp-glyph: url("/assets/icons/express/glyph-menu.svg");
+}
+
+[data-theme="express"] svg[data-lucide="grip-vertical"] {
+  --xp-glyph: url("/assets/icons/express/glyph-grip.svg");
 }
 
 /* Sorting is Tango's up and down arrows side by side. It comes after the
