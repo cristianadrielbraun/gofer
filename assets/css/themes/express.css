@@ -3231,6 +3231,106 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   border-color: transparent;
 }
 
+/* --- The table as a classic mail list --- */
+
+/* Rows about as short as a classic mail list's, on desktops. */
+@media (min-width: 1024px) {
+  html[data-theme="express"] {
+    --list-table-row: 1.625rem;
+    --list-table-sub-row: 1.625rem;
+  }
+
+  [data-theme="express"] [data-view-mode="table"] :is(.mail-list-item, .thread-sub-item) > a {
+    padding-block: 0;
+  }
+}
+
+/* No lines between rows, as in a classic mail list. */
+[data-theme="express"] [data-view-mode="table"] :is(.mail-list-item, .thread-sub-item) {
+  border-bottom: 0;
+}
+
+/* The column headers are one raised bar, each column etched off from the
+   next, in plain text. The scrolling list has no side padding here, so the
+   header needs none of its own to line up with the rows. */
+[data-theme="express"] [data-view-mode="table"] .mail-list-table-header {
+  margin-inline: 0;
+  padding-block: 0.1875rem;
+  padding-inline: 0.75rem;
+  border-bottom: 0;
+  background: var(--xp-face);
+  box-shadow: var(--xp-bevel-out);
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+/* Headings fill the bar's height, so every divider runs from edge to edge. */
+[data-theme="express"] .mail-list-table-header .mail-list-table-heading {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+}
+
+[data-theme="express"] .mail-list-table-header .mail-list-table-heading.text-center {
+  justify-content: center;
+}
+
+[data-theme="express"] .mail-list-table-header .mail-list-table-heading.text-right {
+  justify-content: flex-end;
+}
+
+[data-theme="express"] .mail-list-table-header .mail-list-column-separator,
+[data-theme="express"] .mail-list-table-header .mail-list-column-resize::after {
+  top: calc(2px - 0.1875rem);
+  bottom: calc(2px - 0.1875rem);
+  background: var(--xp-mid);
+  box-shadow: 1px 0 0 var(--xp-light);
+}
+
+/* The resize handle reaches past the header; its line stays inside. */
+[data-theme="express"] .mail-list-table-header .mail-list-column-resize::after {
+  top: calc(0.375rem - 0.1875rem + 2px);
+  bottom: calc(0.375rem - 0.1875rem + 2px);
+}
+
+/* Every message is in black, unread ones in bold, as in a classic mail
+   list; the accent colour stays for the open message. */
+[data-theme="express"] [data-view-mode="table"] .mail-list-table-row:not([data-mail-selected]) > a:not(.envelope-active, [data-mail-selected]) :is([data-mail-table-cell="from"], [data-mail-table-cell="to"], [data-mail-table-cell="subject"], [data-mail-table-cell="date"]) span,
+[data-theme="express"] [data-view-mode="table"] .mail-list-table-row:not([data-mail-selected]) > a:not(.envelope-active, [data-mail-selected]) [data-thread-toggle],
+[data-theme="express"] .mail-list-item[data-is-read="false"]:not([data-mail-selected]) > a.mail-list-card:not(.envelope-active, [data-mail-selected]) .text-primary {
+  color: var(--foreground);
+}
+
+/* A closed envelope beside an unread message's sender, an open one beside a
+   read message's; they take the place of the unread dot. The From heading
+   leaves the same room. */
+[data-theme="express"] [data-view-mode="table"] :is(.mail-list-table-row, .mail-list-table-header) [data-mail-table-cell="from"]::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 0.375rem;
+}
+
+[data-theme="express"] [data-view-mode="table"] .mail-list-table-header [data-mail-table-cell="from"] {
+  display: flex;
+  align-items: center;
+  padding-left: 0;
+}
+
+[data-theme="express"] [data-view-mode="table"] .mail-list-table-row [data-mail-table-cell="from"]::before {
+  background: url("/assets/icons/express/mail-read.svg") center / 16px 16px no-repeat;
+}
+
+[data-theme="express"] [data-view-mode="table"] .mail-list-table-row[data-is-read="false"] [data-mail-table-cell="from"]::before {
+  background-image: url("/assets/icons/express/mail-unread.svg");
+}
+
+[data-theme="express"] [data-view-mode="table"] .mail-list-table-row [data-mail-table-cell="date"] > .rounded-full {
+  display: none;
+}
+
 /* Rows turn blue, and back, almost at once, as in the original; only the
    slide that makes room for the checkboxes keeps its pace. The second
    selector outweighs the thread rows' own list of properties (input.css). */

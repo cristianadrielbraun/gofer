@@ -2138,10 +2138,18 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
   overflow: hidden;
 }
 
+/* Table rows, and the rows of a thread opened in the table. A style can make
+   them shorter (Express); virtual-scroll.js reads both to space the rows, so
+   they stay in rem. */
+:root {
+  --list-table-row: 2.75rem;
+  --list-table-sub-row: 2rem;
+}
+
 [data-view-mode="table"] .mail-list-item {
-  height: 2.75rem;
-  min-height: 2.75rem;
-  max-height: 2.75rem;
+  height: var(--list-table-row);
+  min-height: var(--list-table-row);
+  max-height: var(--list-table-row);
   padding: 0;
   border-bottom: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
 }
@@ -3772,9 +3780,9 @@ body.mail-list-column-resizing {
 }
 
 [data-view-mode="table"] .mail-list-thread-main {
-  height: 2.75rem;
-  min-height: 2.75rem;
-  max-height: 2.75rem;
+  height: var(--list-table-row);
+  min-height: var(--list-table-row);
+  max-height: var(--list-table-row);
 }
 
 [data-view-mode="table"] .mail-list-thread-slot {
@@ -3853,7 +3861,7 @@ body.mail-list-column-resizing {
 }
 
 [data-view-mode="table"] .thread-sub-item {
-  height: 2rem;
+  height: var(--list-table-sub-row);
   border-bottom: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
   position: relative;
 }
@@ -4073,9 +4081,9 @@ body.mail-list-column-resizing {
 }
 
 .mail-list-table-skeleton {
-  height: 2.75rem;
-  min-height: 2.75rem;
-  max-height: 2.75rem;
+  height: var(--list-table-row);
+  min-height: var(--list-table-row);
+  max-height: var(--list-table-row);
   align-items: center;
   gap: 0;
   margin: 0;
