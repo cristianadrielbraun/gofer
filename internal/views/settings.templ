@@ -2195,7 +2195,7 @@ templ SettingsAccountCard(account models.Account) {
 							@AccountServiceIndicator(account, "calendar", i18n.T(ctx, "settings.account.service.calendar"), accountCalendarSyncStatusDescription(ctx, account), account.CalendarSyncEnabled)
 						}
 					</div>
-					<span class="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 bg-muted/35 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+					<span class="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 bg-muted/35 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground" data-chip>
 						@AccountProviderIcon(accountDisplayProvider(account), "size-3.5 shrink-0")
 						{ accountProviderName(accountDisplayProvider(account)) }
 					</span>
@@ -2732,6 +2732,8 @@ templ SettingsAccountActionsMenu(account models.Account) {
 		<div
 			title={ description }
 			aria-label={ i18n.T(ctx, "settings.account.service.aria", "service", label, "state", serviceStateLabel(ctx, enabled), "description", description) }
+			data-chip
+			data-service-enabled={ fmt.Sprint(enabled) }
 			class={
 				"inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium",
 				templ.KV("border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300", enabled),

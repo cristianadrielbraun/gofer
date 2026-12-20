@@ -213,6 +213,60 @@
   border-radius: 0;
 }
 
+/* Colour dots are small framed squares, like a legend swatch in a Windows
+   chart: account colours, calendar colours, the unread and sync markers. */
+[data-theme="express"] :is(.account-color-marker, .rounded-full:is(.size-1\.5, .size-2, .size-2\.5, .size-3):empty) {
+  border-radius: 0;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
+}
+
+/* The colour pickers' swatches are square too, as in the Windows colour
+   dialog. */
+[data-theme="express"] .account-color-swatch {
+  border-radius: 0;
+}
+
+/* === LABELS === */
+
+/* Windows never set labels in spaced capitals: small headings, column
+   headers, weekday names and chips keep the case they are written in, with
+   normal spacing. */
+[data-theme="express"] :is(.uppercase, .mail-list-table-heading, .mail-card-layout-field-group-label, .compose-field-label) {
+  text-transform: none;
+}
+
+[data-theme="express"] :is([class*="tracking-"], .mail-list-table-heading, .mail-card-layout-field-group-label, .compose-field-label) {
+  letter-spacing: normal;
+}
+
+/* Tags are all one kind: a small silver box in a thin grey frame with plain
+   black text, whatever color each one has in the other styles. That covers
+   the reader's folder and Current tags, an account's services and server
+   type, the calendar's Today, the cards' account tag and the plain badges.
+   Colored labels keep their colors. */
+[data-theme="express"] :is([data-chip], .mail-list-card-account, [data-slot="badge"]:where([data-variant="outline"], [data-variant="secondary"]):where(:not([class*="destructive"]))) {
+  border: 1px solid var(--xp-mid);
+  border-radius: 0;
+  background: var(--xp-face);
+  color: var(--foreground);
+  font-weight: 400;
+}
+
+[data-theme="express"] [data-chip] > * {
+  opacity: 1;
+}
+
+/* A service that is off reads like a disabled control: grey embossed text
+   and a greyed picture. */
+[data-theme="express"] [data-chip][data-service-enabled="false"] {
+  color: var(--xp-mid);
+  text-shadow: 1px 1px 0 var(--xp-light);
+}
+
+[data-theme="express"] [data-chip][data-service-enabled="false"] svg {
+  filter: grayscale(1) opacity(0.55) drop-shadow(1px 1px 0 var(--xp-light));
+}
+
 /* === TABS === */
 
 /* Silver tabs on a highlight line; the selected one stands taller and covers it. */

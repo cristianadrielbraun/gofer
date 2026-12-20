@@ -406,13 +406,13 @@ templ MailViewThreadItemSender(email *models.Email, item *models.ThreadItem) {
 				<span class="font-semibold text-ink">{ item.From.Name }</span>
 				<span class="mail-view-address text-xs text-muted-foreground">&lt;{ item.From.Email }&gt;</span>
 				if item.FolderName != "" {
-					<span class="text-[10px] font-medium text-muted-foreground bg-ink/[0.04] px-1.5 py-0.5 rounded shrink-0">{ item.FolderName }</span>
+					<span class="text-[10px] font-medium text-muted-foreground bg-ink/[0.04] px-1.5 py-0.5 rounded shrink-0" data-chip>{ item.FolderName }</span>
 				}
 				for _, label := range item.Labels {
 					<span class={ "text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0", label.Color }>{ label.Name }</span>
 				}
 				if item.ID == email.ID {
-					<span class="mail-view-current-marker text-[10px] font-medium text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded shrink-0">{ i18n.T(ctx, "mail.thread.current") }</span>
+					<span class="mail-view-current-marker text-[10px] font-medium text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded shrink-0" data-chip>{ i18n.T(ctx, "mail.thread.current") }</span>
 				}
 			</div>
 			@mailViewRecipients(item.To, item.CC, item.BCC)
