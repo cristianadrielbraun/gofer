@@ -76,6 +76,12 @@
   --xp-count: #0000ff;
   /* The line between rows that follow one another in a white pane. */
   --xp-row-line: color-mix(in srgb, var(--xp-mid) 35%, var(--paper));
+  /* A dialog's title strip and its caption buttons. Phones keep these touch
+     sizes; desktops use the tighter ones below. */
+  --xp-caption-strip: 36px;
+  --xp-caption-font: 1.125rem;
+  --xp-caption-button-width: 28px;
+  --xp-caption-button-height: 26px;
   --xp-bevel-out: inset -1px -1px 0 var(--xp-dark), inset 1px 1px 0 var(--xp-light), inset -2px -2px 0 var(--xp-mid), inset 2px 2px 0 var(--xp-face);
   --xp-bevel-in: var(--xp-edge-in), inset 2px 2px 0 var(--xp-dark), inset -2px -2px 0 var(--xp-face);
   --xp-bevel-pressed: inset 1px 1px 0 var(--xp-dark), inset -1px -1px 0 var(--xp-light), inset 2px 2px 0 var(--xp-mid), inset -2px -2px 0 var(--xp-face);
@@ -127,6 +133,26 @@
 [data-theme="express"] ::selection {
   background-color: var(--xp-select);
   color: var(--xp-select-foreground);
+}
+
+/* === DENSITY === */
+
+/* On desktops Express is about as compact as the classic look it follows,
+   though not as small: a 14px root size shrinks everything sized in rem
+   together (text, spacing, buttons, list rows), and the title strips and
+   menus are tighter still. Phones keep their larger touch sizes. */
+@media (min-width: 1024px) {
+  html[data-theme="express"] {
+    font-size: 87.5%;
+    --xp-caption-strip: 26px;
+    --xp-caption-font: 0.9375rem;
+    --xp-caption-button-width: 22px;
+    --xp-caption-button-height: 20px;
+  }
+
+  [data-theme="express"] :is([data-slot="select-item"], [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"], [data-slot="dropdown-menu-radio-item"], [data-slot="dropdown-menu-sub-trigger"], [data-slot="combobox-item"]) {
+    padding-block: 0.1875rem;
+  }
 }
 
 /* === SURFACES === */
@@ -417,8 +443,8 @@ html[data-theme="express"] :is(#calendar-agenda-list, [data-calendar-agenda-empt
    without the dialog's overflow clipping them. A dialog that scrolls takes
    the strip along with its title. */
 [data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) {
-  padding-top: 36px;
-  background: var(--xp-title) top / 100% 36px no-repeat local, var(--background);
+  padding-top: var(--xp-caption-strip);
+  background: var(--xp-title) top / 100% var(--xp-caption-strip) no-repeat local, var(--background);
 }
 
 /* A calendar dialog, a data dialog and the theme builder cap their panel at
@@ -427,7 +453,7 @@ html[data-theme="express"] :is(#calendar-agenda-list, [data-calendar-agenda-empt
 [data-theme="express"] [data-slot="dialog-content"].calendar-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
 [data-theme="express"] [data-slot="dialog-content"].custom-theme-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
 [data-theme="express"] [data-slot="dialog-content"].data-dialog:not(.bg-transparent) > [data-slot="dialog-panel"] {
-  max-height: calc(100dvh - 2rem - 36px);
+  max-height: calc(100dvh - 2rem - var(--xp-caption-strip));
 }
 
 /* The title of a dialog with a scrolling part sits in the strip, so that part
@@ -457,10 +483,10 @@ html[data-theme="express"] :is(#calendar-agenda-list, [data-calendar-agenda-empt
   overflow: hidden;
   color: var(--xp-title-foreground);
   font-family: var(--xp-font) !important;
-  font-size: 1.125rem;
+  font-size: var(--xp-caption-font);
   font-weight: 700;
   letter-spacing: normal;
-  line-height: 36px;
+  line-height: var(--xp-caption-strip);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -518,7 +544,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 /* Window buttons: small silver caption buttons at the bar's right end. */
 [data-theme="express"] [data-slot="dialog-content"]:not(.bg-transparent) :is(button[data-slot="dialog-close"], button[data-contact-editor-cancel], button[data-contact-sync-setup-cancel]):has(> svg[data-lucide="x"]) {
   position: absolute;
-  top: 5px;
+  top: calc((var(--xp-caption-strip) - var(--xp-caption-button-height)) / 2);
   right: 5px;
   margin: 0;
 }
@@ -526,7 +552,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 [data-theme="express"] .compose-dialog-corner {
   top: 0;
   right: 5px;
-  height: 36px;
+  height: var(--xp-caption-strip);
   gap: 2px;
 }
 
@@ -535,8 +561,8 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 26px;
+  width: var(--xp-caption-button-width);
+  height: var(--xp-caption-button-height);
   padding: 0;
   border: none;
   border-radius: 0;
