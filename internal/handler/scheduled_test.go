@@ -1,8 +1,15 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/mail"
+	"net/url"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -59,5 +66,46 @@ func TestParseScheduledSendWallTimeRejectsNonDropdownMinute(t *testing.T) {
 	_, err := parseScheduledSendWallTime("2026-05-20", "09", "31", time.UTC)
 	if err == nil {
 		t.Fatal("expected invalid minute error")
+	}
+}
+
+// A scheduled message is dated when it goes out, as Gmail and Outlook date
+// theirs, not when it was written: the recipient sees the time it arrived.
+func TestScheduledMailIsDatedWhenItGoesOut(t *testing.T) {
+	h, db := newDraftTestHandler(t)
+	at := time.Now().UTC().Add(24 * time.Hour).Truncate(5 * time.Minute)
+	rec := httptest.NewRecorder()
+	h.handleComposeSchedule(rec, composeIdentityRequest(t, "/compose/schedule", url.Values{
+		"account_id": {"victim-account"}, "to": {"recipient@example.com"}, "subject": {"Dated later"}, "body": {"See you tomorrow"},
+		"schedule_timezone": {"UTC"}, "schedule_date": {at.Format("2006-01-02")}, "schedule_hour": {strconv.Itoa(at.Hour())}, "schedule_minute": {strconv.Itoa(at.Minute())},
+	}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("schedule status = %d body = %q", rec.Code, rec.Body.String())
+	}
+	var localID int64
+	if err := db.Read().QueryRow(`SELECT id FROM messages WHERE account_id = 'victim-account' AND subject = 'Dated later'`).Scan(&localID); err != nil {
+		t.Fatalf("draft row: %v", err)
+	}
+	queued, err := db.OutgoingSendForMessageInternal(t.Context(), localID)
+	if err != nil || queued == nil {
+		t.Fatalf("queued = %v, %v", queued, err)
+	}
+	parsed, err := mail.ReadMessage(bytes.NewReader(queued.MIMEData))
+	if err != nil {
+		t.Fatalf("read queued MIME: %v", err)
+	}
+	dated, err := parsed.Header.Date()
+	if err != nil {
+		t.Fatalf("queued Date header: %v", err)
+	}
+	if !dated.Equal(at) {
+		t.Fatalf("queued Date = %v, want the scheduled %v", dated.UTC(), at)
+	}
+	var snapshot outgoingMessageSnapshot
+	if err := json.Unmarshal(queued.MessageJSON, &snapshot); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if !snapshot.Date.Equal(at) {
+		t.Fatalf("snapshot Date = %v, want the scheduled %v, which dates the Sent copy", snapshot.Date, at)
 	}
 }
