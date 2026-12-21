@@ -756,6 +756,9 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 		form.Set("draft_id", in.DraftID)
 		if account.Provider == providers.ProviderOutlook && from != "" {
 			form.Set("from_changed", "true")
+			if strings.EqualFold(from, account.Email) && form.Get("identity_id") == "" && form.Get("from_email") == "" {
+				form.Set("from_changed", "account")
+			}
 		}
 	}
 	for _, a := range in.Attachments {

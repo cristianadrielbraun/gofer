@@ -42,7 +42,7 @@ for (const pane of [true, false]) {
   }
   vm.runInNewContext(app.match(/function selectComposeAccount\([\s\S]*?\n}/)[0], context)
   context.selectComposeAccount({dataset: {accountId: "work", accountEmail: "alex@example.com"}}, pane)
-  assert.equal(fields[prefix + "from-changed"]?.value, "true")
+  assert.equal(fields[prefix + "from-changed"]?.value, "account")
 }
 
 // A change made while saving must remain dirty. Send waits for the server
@@ -152,7 +152,41 @@ async function testFromChangedClears() {
   assert.equal(changed.value, "")
 }
 
-Promise.all([testFromChangedClears(), testDeferredSave(false), testDeferredSave(true), testDeferredSave(false, true), testDeferredSave(true, false, true), testMissingFromAutosave()]).catch(error => {
+// Translated errors must not turn a blank custom address into a personal send.
+async function testUncommittedSender(pane) {
+  const changed = {name: "from_changed", value: "true"}
+  const inputs = [changed, {name: "one_time_from", value: "1"}, {name: "account_id", value: "work"}]
+  const form = {
+    id: pane ? "compose-pane-form" : "compose-form", dataset: {composeDirty: "true"},
+    querySelectorAll: () => inputs,
+    querySelector: key => inputs.find(input => key.includes('name="' + input.name + '"')),
+  }
+  let requests = 0
+  const ctx = {
+    document: {getElementById: () => form}, URLSearchParams,
+    finalizeComposeRecipients: () => true, _composeHasDraftContent: () => true,
+    validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
+    _composeSkipsField: () => false, composeOneTimeFromError: () => "Adresse eingeben",
+    validateComposeOneTimeFrom: () => false, _composePendingUploads: () => 0,
+    fetch() { requests++; throw new Error("unexpected request") },
+  }
+  for (const name of ["composeAutosaveEligible", "saveComposeDraft", "sendCompose", "scheduleCompose"]) {
+    vm.runInNewContext(app.match(new RegExp("function " + name + "\\([\\s\\S]*?\\n}"))[0], ctx)
+  }
+  assert.equal(ctx.composeAutosaveEligible(form), false)
+  assert.equal(await ctx.saveComposeDraft(pane, true), false)
+  assert.equal(await ctx.saveComposeDraft(pane, false), false)
+  assert.equal(requests, 0)
+  const {sendCompose, scheduleCompose} = ctx
+  ctx.sendCompose = ctx.scheduleCompose = () => { throw new Error("retried after failed sender change") }
+  for (const choice of ["true", "account"]) {
+    changed.value = choice
+    form._composeDraftSave = Promise.resolve(false)
+    await Promise.all([sendCompose(pane), scheduleCompose(pane)])
+  }
+}
+
+Promise.all([testUncommittedSender(false), testUncommittedSender(true), testFromChangedClears(), testDeferredSave(false), testDeferredSave(true), testDeferredSave(false, true), testDeferredSave(true, false, true), testMissingFromAutosave()]).catch(error => {
   console.error(error)
   process.exitCode = 1
 })

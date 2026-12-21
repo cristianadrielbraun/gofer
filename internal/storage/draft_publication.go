@@ -282,6 +282,10 @@ func checkOutlookDraftReplacement(ctx context.Context, q queryRower, draft Draft
 	return dest, nil
 }
 
+// ErrOutlookDraftBusy means the previous provider save must finish
+// before this editor can move the same version to another mailbox.
+var ErrOutlookDraftBusy = errors.New("Outlook draft is still syncing")
+
 // Keep the local ID and waiting send when the user changes From.
 func (db *DB) moveOutlookDraftTx(ctx context.Context, tx *sql.Tx, draft DraftMessageInput) error {
 	old := draft.MoveFrom
@@ -299,7 +303,7 @@ func (db *DB) moveOutlookDraftTx(ctx context.Context, tx *sql.Tx, draft DraftMes
 			return err
 		}
 		if busy {
-			return ErrMessageMutationSuperseded
+			return ErrOutlookDraftBusy
 		}
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM message_folder_state WHERE message_id=? AND folder_id=?", old.MessageID, old.FolderID); err != nil {

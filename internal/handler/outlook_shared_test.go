@@ -73,9 +73,18 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 				t.Errorf("move: %v %v", payload, err)
 			}
 			fmt.Fprint(w, `{"id":"m"}`)
+		case "GET " + root + "/messages/draft", "GET /me/messages/old":
+			w.Header().Set("ETag", `"original"`)
+			fmt.Fprintf(w, `{"id":%q,"internetMessageId":"<personal-draft@example.com>","isDraft":true,"changeKey":"original"}`, filepath.Base(r.URL.Path))
 		case "DELETE " + root + "/messages/draft":
+			if r.Header.Get("If-Match") != `"original"` {
+				t.Error("discarded an unverified candidate")
+			}
 			w.WriteHeader(204)
 		case "DELETE /me/messages/old":
+			if r.Header.Get("If-Match") != `"original"` {
+				t.Error("discarded the original without checking the version")
+			}
 			if hits["POST "+root+"/messages"] == 0 {
 				t.Error("deleted old draft before saving")
 			}
@@ -94,7 +103,8 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 				t.Error("shared draft or sent message lost its attachment")
 			}
 			if strings.HasSuffix(r.URL.Path, "/messages") {
-				fmt.Fprint(w, `{"id":"draft"}`)
+				w.Header().Set("ETag", `"original"`)
+				fmt.Fprintf(w, `{"id":"draft","internetMessageId":%q,"isDraft":true,"changeKey":"original"}`, m.Header.Get("Message-ID"))
 				return
 			}
 			if deny {
@@ -293,6 +303,11 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 		t.Fatalf("personal draft accepted for shared sender: %d", conflict.Code)
 	}
 	if err := db.SetMessageProviderMessageID(ctx, original, "old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RememberOutlookDraftVersion(ctx, account, storage.OutlookDraftVersion{
+		Subject: "subject", ID: "old", InternetMessageID: personalDraft, ChangeKey: "original", ETag: `"original"`,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	quote := filepath.Join(t.TempDir(), "quote.txt")

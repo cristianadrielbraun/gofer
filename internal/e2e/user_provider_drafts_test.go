@@ -927,8 +927,57 @@ func TestUserOutlookSharedMoveScheduledDraft(t *testing.T) {
 	waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
 	var sendID string
 	for _, box := range []string{sales, help, ""} {
+		if box == help {
+			// Opening Custom From clears the menu's identity before an
+			// address has been supplied. It must not change a waiting send.
+			form.Del("identity_id")
+			form.Set("from_changed", "true")
+			for _, active := range []string{"1", ""} {
+				form.Set("one_time_from", active)
+				for _, path := range []string{"/compose/draft", "/compose/schedule", "/compose"} {
+					if rec := f.request("alice", http.MethodPost, path, form.Encode()); rec.Code != http.StatusBadRequest {
+						t.Fatalf("incomplete sender at %s returned HTTP %d", path, rec.Code)
+					}
+				}
+			}
+			form.Del("one_time_from")
+			if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+				var ok bool
+				err := db.Read().QueryRow(`SELECT EXISTS(SELECT 1 FROM outgoing_sends o JOIN messages m ON m.id=o.message_id
+					WHERE o.id=? AND o.status='pending' AND o.envelope_from=? AND m.graph_mailbox=? AND o.is_scheduled=1)`, sendID, sales, sales).Scan(&ok)
+				if err != nil || !ok {
+					return fmt.Errorf("scheduled sender changed: %v", err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		form.Set("identity_id", ids[box])
 		form.Set("from_changed", "true")
+		if box == "" {
+			form.Set("from_changed", "account")
+		}
+		if box == help {
+			// A provider operation in flight may refuse a move temporarily.
+			// It is safe to retry the same editor once that operation ends.
+			if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+				_, err := db.Write().Exec(`INSERT INTO gofer_provider_draft_operations(account_id,draft_key,kind,status)
+					VALUES(?,?,'upsert','syncing')`, account, form.Get("draft_id"))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if rec := f.request("alice", http.MethodPost, "/compose/draft", form.Encode()); rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("temporary refusal returned HTTP %d", rec.Code)
+			}
+			if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+				_, err := db.Write().Exec("DELETE FROM gofer_provider_draft_operations WHERE account_id=? AND draft_key=? AND status='syncing'", account, form.Get("draft_id"))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		f.compose(t, "alice", "/compose/draft", form)
 		waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
 		if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
@@ -1014,9 +1063,11 @@ func TestUserOutlookSharedMoveOutOfATurnedOffMailbox(t *testing.T) {
 	form.Set("from_changed", "true")
 	f.compose(t, "alice", "/compose/draft", form)
 	waitUserIMAP(t, func() bool {
+		// Claiming the operation increments the counter before the request.
+		// Keep the fake throttled until the worker has recorded the failure.
 		var failed bool
 		if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
-			return db.Read().QueryRow(`SELECT EXISTS(SELECT 1 FROM gofer_provider_draft_operations WHERE attempt_count>0)`).Scan(&failed)
+			return db.Read().QueryRow(`SELECT EXISTS(SELECT 1 FROM gofer_provider_draft_operations WHERE attempt_count>0 AND status IN ('failed','ambiguous'))`).Scan(&failed)
 		}); err != nil {
 			t.Fatal(err)
 		}

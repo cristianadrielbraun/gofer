@@ -334,20 +334,19 @@ func (h *Handler) handleAddOutlookSharedMailbox(w http.ResponseWriter, r *http.R
 	h.finishSharedMailboxChange(w, r, id, err)
 }
 
-// Only the explicit personal-only reconnect drops a previous opt-in.
-// An ordinary reconnect or SMTP upgrade preserves the account's choice.
 // outlookSignInRefused is the account page's error for a sign-in that asked
 // Microsoft for shared mail and came back refused. An organization that
 // withdrew that permission refuses every such sign-in, so the message points
 // to signing in again for personal mail only. Any other refusal is
 // oauth_no_code, as before shared mail.
 func outlookSignInRefused(provider string, flow *mailauth.AccountOAuthFlow) string {
-	if provider == providers.ProviderOutlook && flow != nil && flow.FormData["shared_mail"] == "true" {
+	if provider == providers.ProviderOutlook && flow != nil && flow.FormData["shared_mail"] == "true" && flow.FormData["shared_mail_enabled"] == "true" {
 		return "outlook_shared_refused"
 	}
 	return "oauth_no_code"
 }
 
+// Only an explicit personal-only reconnect drops a previous opt-in.
 func outlookSharedReconnect(r *http.Request, enabled bool) bool {
 	switch r.PostFormValue("shared_mail") {
 	case "true":

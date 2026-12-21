@@ -18,6 +18,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
+var errComposeSenderIncomplete = errors.New("incomplete sender choice")
+
 var errComposeIdentityNotFound = errors.New("identity not found")
 
 // composeSender is who a message is sent as: an account's own address or one
@@ -69,6 +71,8 @@ var errComposeSharedMailboxOff = errors.New("That shared mailbox is turned off, 
 func composeSenderError(ctx context.Context, err error) (int, string) {
 	var invalid composeFromAddressError
 	switch {
+	case errors.Is(err, errComposeSenderIncomplete):
+		return http.StatusBadRequest, i18n.T(ctx, "js.compose.from.need_address")
 	case errors.Is(err, errComposeIdentityNotFound):
 		return http.StatusNotFound, i18n.T(ctx, "compose.outlook.identity")
 	case errors.Is(err, storage.ErrOutlookConsent):
@@ -88,6 +92,11 @@ func (e composeFromAddressError) Error() string {
 	return fmt.Sprintf("%q is not an email address.", e.email)
 }
 
+func composeFromChanged(r *http.Request) bool {
+	changed := r.FormValue("from_changed")
+	return changed == "true" || changed == "account"
+}
+
 // composeSenderFor returns who a compose form sends as: a one-time From
 // typed into it (from_name, from_email), the identity named by identity_id,
 // which must be one of the account's, or else the account. Only a message
@@ -95,6 +104,18 @@ func (e composeFromAddressError) Error() string {
 // draft may keep an address that can't be sent yet. Nothing is sent from a
 // shared mailbox that is turned off.
 func (h *Handler) composeSenderFor(ctx context.Context, account *models.Account, r *http.Request, sending bool) (composeSender, error) {
+	// Older editors dropped the empty custom fields on autosave but
+	// still posted from_changed=true. Only an explicit account choice
+	// may switch a shared draft back to its personal sender.
+	changed := r.FormValue("from_changed")
+	custom := strings.TrimSpace(r.FormValue("from_email")) != ""
+	identity := strings.TrimSpace(r.FormValue("identity_id")) != ""
+	if (!custom && (r.FormValue("one_time_from") != "" || r.FormValue("send_via") != "" || r.FormValue("from_name") != "")) ||
+		(changed == "true" && !identity && !custom) ||
+		(changed == "account" && (identity || custom)) ||
+		(changed != "" && r.FormValue("account_id") == "") {
+		return composeSender{}, errComposeSenderIncomplete
+	}
 	sender, err := h.chosenComposeSender(ctx, account, r, sending)
 	if err != nil {
 		return sender, err

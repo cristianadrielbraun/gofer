@@ -714,6 +714,14 @@ func TestUserOAuthSharedMailRefusalPointsToPersonalSignIn(t *testing.T) {
 		}
 		return back.Query().Get("error")
 	}
+	if got := refused("true"); got != "oauth_no_code" {
+		t.Fatalf("first refusal offered a personal-only reconnect: %q", got)
+	}
+	expires := time.Now().Add(time.Hour)
+	scopes := mailauth.MicrosoftGrantScopes("https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite Mail.ReadWrite.Shared Mail.Send.Shared", true)
+	if err := f.h.userCredentials.UpsertForUser(t.Context(), "alice", id, "microsoft", "same-subject", "fake", "", "Bearer", &expires, scopes); err != nil {
+		t.Fatal(err)
+	}
 	if got := refused("true"); got != "outlook_shared_refused" {
 		t.Fatalf("shared sign-in refused: error=%q", got)
 	}

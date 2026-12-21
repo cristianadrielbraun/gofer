@@ -6150,7 +6150,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		if lookupErr != nil {
 			return composeDraftSaveResult{}, &composeRequestError{status: 409, message: i18n.T(ctx, "compose.outlook.draft")}
 		}
-		if previousDraft != nil && (previousDraft.FolderID != draftFolderID || r.FormValue("from_changed") == "true" || len(r.Form["existing_attachment_id"])+len(r.Form["existing_inline_attachment_id"]) > 0) {
+		if previousDraft != nil && (previousDraft.FolderID != draftFolderID || composeFromChanged(r) || len(r.Form["existing_attachment_id"])+len(r.Form["existing_inline_attachment_id"]) > 0) {
 			return h.saveUserComposeDraft(ctx, r)
 		}
 	}
@@ -6272,9 +6272,7 @@ func (h *Handler) handleDiscardComposeDraft(w http.ResponseWriter, r *http.Reque
 		h.publishMutation(accountID, folderID)
 	}
 	if draftProvider != nil && strings.TrimSpace(draftProvider.AccountProvider) == providers.ProviderOutlook {
-		if err := h.deleteOutlookGraphDraft(ctx, accountID, draftProvider.ProviderMessageID); err != nil {
-			log.Printf("outlook draft discard account=%s draft=%s: %v", accountID, draftID, err)
-		}
+		h.retireOutlookDraft(ctx, accountID, draftProvider.ProviderMessageID, draftID)
 	}
 	if draftProvider != nil && strings.TrimSpace(draftProvider.AccountProvider) == providers.ProviderGmail {
 		if err := h.deleteGmailAPIDraft(ctx, accountID, draftProvider.ProviderMessageID); err != nil {
@@ -6825,9 +6823,7 @@ func (h *Handler) handleDeleteDraft(w http.ResponseWriter, r *http.Request) {
 		h.publishMutation(email.AccountID, folderID)
 	}
 	if draftProvider != nil && strings.TrimSpace(draftProvider.AccountProvider) == providers.ProviderOutlook {
-		if err := h.deleteOutlookGraphDraft(r.Context(), email.AccountID, draftProvider.ProviderMessageID); err != nil {
-			log.Printf("outlook draft delete account=%s draft=%s: %v", email.AccountID, email.InternetMessageID, err)
-		}
+		h.retireOutlookDraft(r.Context(), email.AccountID, draftProvider.ProviderMessageID, email.InternetMessageID)
 	}
 	if draftProvider != nil && strings.TrimSpace(draftProvider.AccountProvider) == providers.ProviderGmail {
 		if err := h.deleteGmailAPIDraft(r.Context(), email.AccountID, draftProvider.ProviderMessageID); err != nil {
@@ -6961,7 +6957,7 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if box != sender.GraphMailbox {
-				if r.FormValue("from_changed") != "true" {
+				if !composeFromChanged(r) {
 					writeComposeJSONError(w, r, 409, i18n.T(ctx, "compose.outlook.draft"))
 					return
 				}
@@ -8545,7 +8541,11 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 			http.NotFound(w, r)
 			return
 		}
-		shared = outlookSharedReconnect(r, h.mailCredentials().MicrosoftSharedEnabled(r.Context(), id))
+		enabled := h.mailCredentials().MicrosoftSharedEnabled(r.Context(), id)
+		shared = outlookSharedReconnect(r, enabled)
+		if enabled {
+			formData["shared_mail_enabled"] = "true"
+		}
 		if shared {
 			formData["shared_mail"] = "true"
 		}

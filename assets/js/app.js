@@ -19697,7 +19697,9 @@ function selectComposeAccount(el, fromPane) {
   var sharedField = document.getElementById(prefix + "shared-from")
   if (sharedField) sharedField.value = ""
   var changed = document.getElementById(prefix + "from-changed")
-  if (changed) changed.value = "true"
+  // A deliberate choice of the account has no identity ID. Keep it
+  // distinct from an unfinished custom address with that same empty ID.
+  if (changed) changed.value = identityId ? "true" : "account"
   var warning = document.getElementById(prefix + "form")?.querySelector?.("[data-compose-missing-from]")
   if (warning) warning.classList.add("hidden")
   if (display) display.textContent = (name ? name + " <" : "") + email + (name ? ">" : "")
@@ -23659,7 +23661,7 @@ function _markComposeDirty(form) {
 }
 
 function composeAutosaveEligible(form) {
-  if (!form || form.dataset.composeDirty !== "true") return false
+  if (!form || form.dataset.composeDirty !== "true" || composeOneTimeFromError(form)) return false
   if (composeAutosaveSetting("compose_autosave_enabled", "true") === "false") return false
   if (_composePendingUploads(form) > 0 || form.dataset.composeSending === "true") return false
   _syncComposeFormEditor(form)
@@ -23850,6 +23852,11 @@ function saveComposeDraft(fromPane, auto) {
   // is chosen: an autosave waits for that, a manual save says so.
   var missingFrom = form.querySelector("[data-compose-missing-from]")
   if (auto && missingFrom && !missingFrom.classList.contains("hidden")) return Promise.resolve(false)
+  // Never strip a partial sender and save as the account instead.
+  if (composeOneTimeFromError(form)) {
+    if (!auto) validateComposeOneTimeFrom(form)
+    return Promise.resolve(false)
+  }
   _setComposeDraftButtonState(form, "saving")
   if (form) form._composeManualDraftSave = !auto
 
@@ -23857,18 +23864,6 @@ function saveComposeDraft(fromPane, auto) {
   var inputs = form.querySelectorAll("input, textarea")
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
-  }
-  var oneTimeError = composeOneTimeFromError(form)
-  if (oneTimeError && /valid address|address to send/.test(oneTimeError)) {
-    // A draft may keep an address a server would refuse, but not one that
-    // isn't an address: an autosave waits for it, a manual save says so.
-    if (!auto) {
-      form._composeManualDraftSave = false
-      _setComposeDraftButtonState(form, "failed")
-      validateComposeOneTimeFrom(form)
-      return Promise.resolve(false)
-    }
-    ;["one_time_from", "from_name", "from_email", "send_via"].forEach(function (name) { params.delete(name) })
   }
 
   var savedVersion = form._composeEditVersion
@@ -25641,10 +25636,11 @@ function sendCompose(fromPane) {
   var form = document.getElementById(formId)
   if (!form) return
   if (form._composeDraftSave) {
-    // Send waits for the save's draft ID. A failed save has already said
-    // why, and sending still goes ahead so the click isn't lost.
+    // Keep the usual send fallback unless the sender change failed.
     var sendSession = form._composeSession
-    return form._composeDraftSave.then(function () {
+    return form._composeDraftSave.then(function (saved) {
+      var change = form.querySelector('input[name="from_changed"]')?.value
+      if (!saved && (change === "true" || change === "account")) return
       if (form._composeSession === sendSession && document.getElementById(formId) === form) sendCompose(fromPane)
     })
   }
@@ -25878,7 +25874,9 @@ function scheduleCompose(fromPane, trigger) {
   if (!form) return
   if (form._composeDraftSave) {
     var scheduleSession = form._composeSession
-    return form._composeDraftSave.then(function () {
+    return form._composeDraftSave.then(function (saved) {
+      var change = form.querySelector('input[name="from_changed"]')?.value
+      if (!saved && (change === "true" || change === "account")) return
       if (form._composeSession === scheduleSession && document.getElementById(formId) === form) scheduleCompose(fromPane, trigger)
     })
   }

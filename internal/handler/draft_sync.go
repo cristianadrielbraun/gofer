@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -64,39 +67,89 @@ func (h *Handler) queueIMAPDraftDelete(ctx context.Context, accountID, draftKey 
 	return err
 }
 
-// A draft whose From moved it to another Outlook mailbox is removed from the
-// mailbox it left. While it stays there, sync brings it back as a second draft
-// with the same Message-ID, which Gofer can't tell from the moved one, so a
-// failed removal is tried again for a week.
 const (
 	outlookDraftLeftoverRetry  = 15 * time.Minute
 	outlookDraftLeftoverGiveUp = 7 * 24 * time.Hour
 )
 
-// removeOutlookDraftLeftover removes a draft left behind in another Outlook
-// mailbox, or remembers it to try again later.
-func (h *Handler) removeOutlookDraftLeftover(ctx context.Context, leftover storage.OutlookDraftLeftover) {
-	err := h.deleteOutlookGraphDraft(ctx, leftover.AccountID, leftover.ProviderMessageID)
-	if err == nil {
-		if !leftover.Since.IsZero() {
-			if err := h.db.ForgetOutlookDraftLeftover(ctx, leftover.AccountID, leftover.ProviderMessageID); err != nil {
-				log.Printf("outlook draft leftover account=%s: %v", leftover.AccountID, err)
-			}
+// Only a draft whose original revision was recorded may be cleaned up.
+// Copies imported from another client are left for their owner to review.
+func (h *Handler) retireOutlookDraft(ctx context.Context, account, providerID, key string) {
+	version, err := h.db.OutlookDraftVersionFor(ctx, account, providerID)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("outlook draft: cannot verify original version: %v", err)
 		}
 		return
 	}
-	if !leftover.Since.IsZero() && time.Since(leftover.Since) > outlookDraftLeftoverGiveUp {
-		log.Printf("outlook draft leftover account=%s: giving up: %v", leftover.AccountID, err)
-		if err := h.db.ForgetOutlookDraftLeftover(ctx, leftover.AccountID, leftover.ProviderMessageID); err != nil {
-			log.Printf("outlook draft leftover account=%s: %v", leftover.AccountID, err)
+	if version.InternetMessageID == key {
+		h.removeOutlookDraftLeftover(ctx, storage.OutlookDraftLeftover{
+			AccountID: account, ProviderMessageID: providerID, Version: version, Since: time.Now(),
+		})
+	}
+}
+
+func (h *Handler) outlookDraftCleanupAllowed(ctx context.Context, job storage.OutlookDraftLeftover) bool {
+	v := job.Version
+	box, id := providers.GraphObject(job.ProviderMessageID)
+	age := time.Since(job.Since)
+	if age < 0 || age >= outlookDraftLeftoverGiveUp || v.Subject == "" || id == "" || id == "." || id == ".." ||
+		id != v.ID || box != v.Mailbox || v.InternetMessageID == "" || v.ChangeKey == "" ||
+		!calendarUpdateValidETag(v.ETag, false) || h.mailCredentials() == nil {
+		return false
+	}
+	subject, err := h.db.OutlookDraftAccount(ctx, job.AccountID)
+	if err != nil || subject != v.Subject {
+		return false
+	}
+	if box != "" {
+		active, err := h.db.OutlookSenderMailbox(ctx, job.AccountID, box)
+		return err == nil && box == active && h.mailCredentials().MicrosoftSharedEnabled(ctx, job.AccountID)
+	}
+	return true
+}
+
+// Expired, unverifiable and changed copies are terminal. Only provider
+// failures can retry, always against the original identity and validator.
+func (h *Handler) removeOutlookDraftLeftover(ctx context.Context, job storage.OutlookDraftLeftover) {
+	err := h.deleteUnchangedOutlookDraft(ctx, job)
+	if err == nil || outlookAPIStatus(err, http.StatusNotFound) || outlookAPIStatus(err, http.StatusPreconditionFailed) ||
+		outlookAPIStatus(err, http.StatusForbidden) || outlookAPIStatus(err, http.StatusConflict) || time.Since(job.Since) >= outlookDraftLeftoverGiveUp {
+		if err := h.db.ForgetOutlookDraftLeftover(ctx, job.AccountID, job.ProviderMessageID); err != nil {
+			log.Printf("outlook draft: cannot forget cleanup: %v", err)
 		}
 		return
 	}
-	log.Printf("outlook draft leftover account=%s: %v; trying again later", leftover.AccountID, err)
-	leftover.RetryAt = time.Now().Add(outlookDraftLeftoverRetry)
-	if err := h.db.SaveOutlookDraftLeftover(ctx, leftover); err != nil {
-		log.Printf("outlook draft leftover account=%s: %v", leftover.AccountID, err)
+	job.RetryAt = time.Now().Add(outlookDraftLeftoverRetry)
+	if err := h.db.SaveOutlookDraftLeftover(ctx, job); err != nil {
+		log.Printf("outlook draft: cannot schedule cleanup: %v", err)
 	}
+}
+
+func (h *Handler) deleteUnchangedOutlookDraft(ctx context.Context, job storage.OutlookDraftLeftover) error {
+	if !h.outlookDraftCleanupAllowed(ctx, job) {
+		return nil
+	}
+	v := job.Version
+	token, err := h.outlookMailboxToken(ctx, job.AccountID, v.Mailbox)
+	if err != nil {
+		return err
+	}
+	if !h.outlookDraftCleanupAllowed(ctx, job) {
+		return nil
+	}
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(job.ProviderMessageID)
+	var current outlookGraphDraftResponse
+	if err := h.doOutlookRaw(ctx, http.MethodGet, endpoint+"?$select=id,isDraft,internetMessageId,changeKey", token, "", nil, &current); err != nil {
+		return err
+	}
+	if !current.IsDraft || current.ID != v.ID || current.InternetMessageID != v.InternetMessageID ||
+		current.ChangeKey != v.ChangeKey || current.ETag != v.ETag || !h.outlookDraftCleanupAllowed(ctx, job) {
+		return nil
+	}
+	// The GET alone cannot protect against a concurrent edit. Use only a
+	// strong HTTP entity tag and never retry without the precondition.
+	return h.outlookRequest(ctx, http.MethodDelete, endpoint, token, "", nil, nil, v.ETag)
 }
 
 func (h *Handler) runDueOutlookDraftLeftovers(ctx context.Context) {

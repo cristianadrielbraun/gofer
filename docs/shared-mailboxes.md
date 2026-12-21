@@ -128,11 +128,18 @@ Replies from Unified Inbox start with the original mailbox's address.
 If its identity is unavailable, choose a From address before saving or
 sending. Gofer never silently sends a shared reply as you. Outlook saves
 the draft and sent copy in the chosen mailbox’s Drafts and Sent Items.
-Choosing another From in the same Outlook account replaces the draft in
-that mailbox, including attachments, and removes it from the mailbox it
-left. If Outlook doesn't take that removal right away, Gofer tries again
-later. A copy in a mailbox you have turned off stays there. A scheduled
-draft keeps its delivery time. Reply headers still refer to the original message when you switch.
+Choosing another From in the same Outlook account saves the draft and
+its attachments in the chosen mailbox. A scheduled draft keeps its delivery
+time. Opening **Custom From** leaves the scheduled sender unchanged until
+you enter a valid address and save it. A temporary refusal leaves your
+changes in the editor. Wait for Outlook to finish syncing, then try again.
+
+A copy in a mailbox you have turned off stays there. With one database for
+all users, Gofer only requests removal when it can verify the original
+Outlook draft and its revision. It uses a strong HTTP entity tag to make
+the request conditional. A missing or weak tag leaves the copy in Outlook.
+Temporary failures can be retried for up to a week. Reply headers still
+refer to the original message when you switch.
 
 Messages and folders can move only within one Outlook mailbox. You can
 import mail or transfer copies from another account into a shared folder.
@@ -159,7 +166,7 @@ Message-ID without sharing read status, threads or attachments. Allow time
 and disk space for SQLite to rebuild the index on large stores.
 
 Back up the complete data directory before upgrading, including the system
-database, each user store and message files. Versions using schema 167 or
+database, each user store and message files. Versions using schema 170 or
 earlier cannot open an upgraded store. To roll back, restore a consistent
 pre-upgrade backup with the older version. Lowering the schema number
 cannot restore the old uniqueness rule. Local changes since the backup

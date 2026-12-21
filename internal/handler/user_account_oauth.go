@@ -93,8 +93,12 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		}
 		form["account_id"], form["provider_account_id"] = id, data.ProviderAccountID
 	}
-	shared := provider == providers.ProviderOutlook && form["account_id"] != "" &&
-		outlookSharedReconnect(r, h.userCredentials.MicrosoftSharedEnabled(r.Context(), owner, form["account_id"]))
+	outlook := provider == providers.ProviderOutlook && form["account_id"] != ""
+	enabled := outlook && h.userCredentials.MicrosoftSharedEnabled(r.Context(), owner, form["account_id"])
+	if enabled {
+		form["shared_mail_enabled"] = "true"
+	}
+	shared := outlook && outlookSharedReconnect(r, enabled)
 	if shared {
 		form["shared_mail"] = "true"
 	}

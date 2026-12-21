@@ -180,7 +180,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	var move *storage.DraftProviderInfo
 	var created string
 	if account.Provider == "outlook" && previousDraft != nil && (previousDraft.FolderID != folder || h.userMutationState == nil) {
-		if (previousDraft.FolderID != folder && r.FormValue("from_changed") != "true") || !previousDraft.InDraftsFolder {
+		if (previousDraft.FolderID != folder && !composeFromChanged(r)) || !previousDraft.InDraftsFolder {
 			return fail(409, i18n.T(ctx, "compose.outlook.draft"))
 		}
 		move = previousDraft
@@ -199,15 +199,13 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 			if err != nil {
 				return fail(composeSenderError(ctx, err))
 			}
-			created, err = h.createOutlookDraft(ctx, token, sender.GraphMailbox, msg)
+			created, err = h.createOutlookDraft(ctx, accountID, token, sender.GraphMailbox, msg)
 			if err != nil {
 				return fail(502, i18n.T(ctx, "compose.outlook.save"))
 			}
 			defer func() {
 				if !success && created != move.ProviderMessageID {
-					if err := h.deleteOutlookGraphDraft(ctx, accountID, created); err != nil {
-						log.Printf("remove unused Outlook draft: %v", err)
-					}
+					h.retireOutlookDraft(ctx, accountID, created, draftID)
 				}
 			}()
 		}
@@ -311,6 +309,9 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		}
 		return c, nil
 	})
+	if errors.Is(err, storage.ErrOutlookDraftBusy) {
+		return fail(http.StatusServiceUnavailable, i18n.T(ctx, "compose.outlook.busy"))
+	}
 	if refused := composeDraftWaitingError(err); refused != nil {
 		return composeDraftSaveResult{}, refused
 	}
@@ -324,7 +325,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	success = true
 	if move != nil {
 		if created != "" && move.ProviderMessageID != "" && move.ProviderMessageID != created {
-			h.removeOutlookDraftLeftover(ctx, storage.OutlookDraftLeftover{AccountID: accountID, ProviderMessageID: move.ProviderMessageID})
+			h.retireOutlookDraft(ctx, accountID, move.ProviderMessageID, draftID)
 		}
 		if move.FolderID != folder {
 			h.publishMutation(accountID, move.FolderID)
