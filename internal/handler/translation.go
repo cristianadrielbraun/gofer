@@ -411,7 +411,7 @@ func (h *Handler) messageTranslationSource(ctx context.Context, emailID string, 
 				h.persistParsedBodyAsync(msgID, info.AccountID, parsed)
 				htmlSource := ""
 				if len(parsed.HTMLBody) > 0 {
-					htmlSource = string(bodyFromParsedMessage(parsed, msgID))
+					htmlSource = string(bodyFromParsedMessage(parsed.ParsedMessage, msgID))
 				}
 				if text := strings.TrimSpace(parsed.TextBody); text != "" {
 					return text, htmlSource, nil

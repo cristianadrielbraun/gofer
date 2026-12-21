@@ -845,14 +845,19 @@ func TestReplaceAttachmentsPreservesProviderStoragePath(t *testing.T) {
 		t.Fatal("provider message was not inserted")
 	}
 
+	const cachedPath = "/tmp/gofer-downloaded-old.pdf"
 	if err := db.ReplaceAttachmentsInternal(ctx, msgID, []AttachmentRow{{
 		Filename:         "old.pdf",
 		ContentType:      "application/pdf",
 		SizeBytes:        10,
-		StoragePath:      "/tmp/gofer-downloaded-old.pdf",
+		StoragePath:      cachedPath,
 		ProviderRemoteID: "graph-attachment-1",
 	}}); err != nil {
 		t.Fatalf("ReplaceAttachmentsInternal(initial) error = %v", err)
+	}
+	before, err := db.GetAttachmentsInternal(ctx, msgID)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("initial attachments = %+v, %v", before, err)
 	}
 	if err := db.ReplaceAttachmentsInternal(ctx, msgID, []AttachmentRow{{
 		Filename:         "new.pdf",
@@ -863,15 +868,96 @@ func TestReplaceAttachmentsPreservesProviderStoragePath(t *testing.T) {
 		t.Fatalf("ReplaceAttachmentsInternal(refresh) error = %v", err)
 	}
 
-	var filename, storagePath string
-	if err := db.Read().QueryRowContext(ctx, `SELECT filename, storage_path FROM attachments WHERE message_id = ?`, msgID).Scan(&filename, &storagePath); err != nil {
-		t.Fatalf("query attachment: %v", err)
+	info, err := db.GetAttachmentFetchInfo(ctx, before[0].ID)
+	if err != nil || info == nil || info.Filename != "new.pdf" || info.SizeBytes != 12 || info.StoragePath != cachedPath {
+		t.Fatalf("original attachment = %+v, %v, want refreshed metadata and the cached path", info, err)
 	}
-	if filename != "new.pdf" {
-		t.Fatalf("filename = %q, want refreshed metadata", filename)
+	if searchMatches(t, db, "attachment_names:new") != 1 || searchMatches(t, db, "attachment_names:old") != 0 {
+		t.Fatal("the search index did not follow the renamed attachment")
 	}
-	if storagePath != "/tmp/gofer-downloaded-old.pdf" {
-		t.Fatalf("storage_path = %q, want preserved downloaded path", storagePath)
+	if err := db.ReplaceAttachmentsInternal(ctx, msgID, []AttachmentRow{{
+		ProviderRemoteID: "graph-attachment-1", Filename: "logo.png", ContentType: "image/png",
+		ContentID: "logo", Inline: true, StoragePath: "updated.png",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := db.GetAttachmentsInternal(ctx, msgID)
+	if err != nil || len(after) != 1 || after[0].ID != before[0].ID || !after[0].Inline || after[0].ContentID != "logo" ||
+		after[0].ContentType != "image/png" || after[0].StoragePath != "updated.png" {
+		t.Fatalf("refreshed attachments = %+v, %v, want just the inline image at its new path", after, err)
+	}
+	if hasAttachmentFlag(t, db, msgID) || searchMatches(t, db, "attachment_names:new OR attachment_names:logo") != 0 {
+		t.Fatal("the inline image should leave no attachment flag or indexed filename")
+	}
+}
+
+func TestReplaceAttachmentsKeepsChecksumOnlyForSameCachedFile(t *testing.T) {
+	ctx := t.Context()
+	db, ids := seedGmailMessages(t, "message")
+	id := ids["message"]
+	replace := func(remote, path, want string) {
+		t.Helper()
+		if err := db.ReplaceAttachmentsInternal(ctx, id, []AttachmentRow{{
+			ProviderRemoteID: remote, Filename: "report.pdf", StoragePath: path,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := db.Read().QueryRow(`SELECT COALESCE(sha256, '') FROM attachments WHERE message_id = ?`, id).Scan(&got); err != nil || got != want {
+			t.Errorf("remote %q, path %q: checksum = %q, %v, want %q", remote, path, got, err, want)
+		}
+	}
+	cache := func() {
+		t.Helper()
+		if _, err := db.Write().Exec(`UPDATE attachments SET sha256 = 'cached-hash' WHERE message_id = ?`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace("a", "cached.pdf", "")
+	cache()
+	replace("a", "", "cached-hash")
+	replace("a", "cached.pdf", "cached-hash")
+	replace("a", "changed.pdf", "")
+	cache()
+	replace("b", "changed.pdf", "")
+}
+
+func TestReplaceAttachmentsRequiresUniqueProviderIDOnSameMessage(t *testing.T) {
+	ctx := t.Context()
+	db, ids := seedGmailMessages(t, "target", "other")
+	replace := func(message string, files ...AttachmentRow) []models.Attachment {
+		t.Helper()
+		if err := db.ReplaceAttachmentsInternal(ctx, ids[message], files); err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.GetAttachmentsInternal(ctx, ids[message])
+		if err != nil || len(got) != len(files) {
+			t.Fatalf("%s attachments = %+v, %v, want %d", message, got, err, len(files))
+		}
+		return got
+	}
+	file := func(remote, path string) AttachmentRow {
+		return AttachmentRow{Filename: "report.pdf", ProviderRemoteID: remote, StoragePath: path}
+	}
+	other := replace("other", file("foreign", "other.pdf"))[0]
+	before := replace("target",
+		file("", "local.pdf"), file(" ", "blank.pdf"), file("removed", "removed.pdf"),
+		file("old-duplicate", "cached.pdf"), file("old-duplicate", ""), file("new-duplicate", "one.pdf"))
+	after := replace("target",
+		file("", ""), file(" ", ""), file("foreign", ""),
+		file("old-duplicate", ""), file("new-duplicate", ""), file("new-duplicate", ""))
+	for _, old := range before {
+		if got, err := db.GetAttachmentFetchInfo(ctx, old.ID); err != nil || got != nil {
+			t.Errorf("stale attachment %d = %+v, %v, want no match", old.ID, got, err)
+		}
+	}
+	for _, current := range after {
+		if current.StoragePath != "" {
+			t.Errorf("new attachment %d inherited %q", current.ID, current.StoragePath)
+		}
+	}
+	if got, err := db.GetAttachmentFetchInfo(ctx, other.ID); err != nil || got == nil || got.MessageID != ids["other"] || got.StoragePath != other.StoragePath {
+		t.Errorf("other message's attachment changed: %+v, %v", got, err)
 	}
 }
 
