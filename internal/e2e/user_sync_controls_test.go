@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -453,5 +454,34 @@ func TestUserGmailActivePollingIsStartedByOwnedHTTPEventStream(t *testing.T) {
 	var count int
 	if err := f.system.Read().QueryRow(`SELECT COUNT(*) FROM gofer_account_active_poll WHERE account_id=?`, f.accounts["bob"].ID).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("idle owner's active schedule: %d %v", count, err)
+	}
+}
+
+// A person's stream of live updates ends with its session: once signed out,
+// it sends nothing more about new mail.
+func TestUserEventStreamEndsWhenItsSessionSignsOut(t *testing.T) {
+	f := newUserStorageFixtureMode(t, true)
+	events := openUserEventStream(t, f, "alice")
+	f.events.Publish(mail.Event{Type: mail.EventCalendarChanged, UserID: f.sessions["alice"].UserID})
+	awaitUserEvent(t, events, func(event map[string]any) bool { return event["type"] == string(mail.EventCalendarChanged) })
+	session := f.sessions["alice"]
+	if _, err := f.auth.RevokeSession(t.Context(), session.UserID, session.ID, session.UserID, auth.SessionRevocationLogout); err != nil {
+		t.Fatal(err)
+	}
+	// The stream looks at its session every two seconds.
+	time.Sleep(2500 * time.Millisecond)
+	f.events.Publish(mail.Event{Type: mail.EventNewMail, UserID: session.UserID, AccountID: f.accounts["alice"].ID, FolderID: "inbox"})
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case event, open := <-events:
+			if !open {
+				return
+			}
+			t.Fatalf("the stream sent %v after signing out", event)
+		case <-deadline.C:
+			t.Fatal("the stream stayed open after signing out")
+		}
 	}
 }

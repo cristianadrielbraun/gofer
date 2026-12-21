@@ -77,7 +77,7 @@ func isAdminAPI(path string) bool {
 }
 
 func requiresSameOrigin(r *http.Request) bool {
-	if r.URL.Path == "/api/events" || r.URL.Path == "/api/admin/events" {
+	if r.URL.Path == "/api/events" || r.URL.Path == "/api/admin/events" || isTranslatedBodyPath(r.URL.Path) {
 		return true
 	}
 	switch r.Method {
@@ -86,6 +86,18 @@ func requiresSameOrigin(r *http.Request) bool {
 	default:
 		return true
 	}
+}
+
+// isTranslatedBodyPath reports whether path asks for a message translated.
+// Opening it sends the message to a translation service, so a link on
+// another site must not do it with the reader's session.
+func isTranslatedBodyPath(path string) bool {
+	id, ok := strings.CutPrefix(path, "/email/")
+	if !ok {
+		return false
+	}
+	id, ok = strings.CutSuffix(id, "/body/translated")
+	return ok && id != "" && !strings.Contains(id, "/")
 }
 
 func (c *Config) isSameOriginRequest(r *http.Request) bool {

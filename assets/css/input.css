@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./shadcn-templ.css";
+@import "./themes/backgrounds.css";
 @import "./themes/classic.css";
 @import "./themes/minimal.css";
 @import "./themes/express.css";
@@ -5646,6 +5647,11 @@ body:has(> #app-shell) {
     padding: 1.25rem 1rem 1.5rem;
   }
 
+  #mail-view[data-mail-reader] iframe[data-body-scroll-viewport="true"] {
+    height: max(14rem, 60vh) !important;
+    height: max(14rem, 60dvh) !important;
+  }
+
   /* Subject first, as a page title, with the sender beneath it. */
   #mail-view[data-mail-reader] .mail-view-content > .mail-view-subject-row {
     order: -1;
@@ -6475,6 +6481,16 @@ body:has(> #app-shell) {
 @media (max-width: 1023.98px) {
   .mobile-topbar {
     position: relative;
+  }
+
+  @media (display-mode: standalone) {
+    /* iOS can use an opaque fixed or sticky top element for the status bar.
+       Give the list header a solid color beneath its usual surface. */
+    .mobile-topbar {
+      position: sticky;
+      top: 0;
+      background-color: var(--sidebar);
+    }
   }
 
   .mobile-topbar[data-mobile-sync] [data-mobile-topbar-title-count] {

@@ -205,6 +205,31 @@ func TestMCPForwardHTMLOnlyMessage(t *testing.T) {
 	}
 }
 
+// A forward sends the message's attachments along: they are the forwarded
+// message's own, which compose sends again.
+func TestMCPForwardKeepsTheMessagesAttachments(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "agenda.txt")
+	if err := os.WriteFile(path, []byte("Agenda for Friday"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `INSERT INTO attachments (message_id, filename, content_type, size_bytes, storage_path, content_id) VALUES (?, 'agenda.txt', 'text/plain', 17, ?, '')`, ticket, path); err != nil {
+		t.Fatal(err)
+	}
+	out, isErr, text := call("forward_message", map[string]any{"message_id": ticket, "to": []string{"sam@example.net"}, "body": "See below."})
+	if isErr {
+		t.Fatalf("forward: %s", text)
+	}
+	send, err := db.GetOutgoingSend(ctx, out["send_id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(send.MIMEData), "agenda.txt") {
+		t.Fatalf("forward lacks the attachment:\n%s", send.MIMEData)
+	}
+}
+
 // Tools never act on the first account in place of one they weren't told:
 // a From address of no account needs the account that sends it, and a tool
 // that changes one account needs its ID.

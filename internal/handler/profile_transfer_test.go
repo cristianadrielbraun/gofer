@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -533,8 +534,8 @@ func TestProfileImportReplacesConnectedAccountSettings(t *testing.T) {
 	ctx := t.Context()
 	current, err := target.accountStore.CreateAccount(ctx, "default", &models.CreateAccountRequest{
 		Provider: "imap", EmailAddress: "robin@mail.example.test", DisplayName: "Old Name",
-		IMAPHost: "old-imap.example.test", IMAPPort: 993, IMAPTLSMode: "tls",
-		SMTPHost: "old-smtp.example.test", SMTPPort: 465, SMTPTLSMode: "tls",
+		IMAPHost: "imap.example.test", IMAPPort: 143, IMAPTLSMode: "starttls",
+		SMTPHost: "smtp.example.test", SMTPPort: 587, SMTPTLSMode: "starttls",
 		Username: "robin", Password: "kept-password", AuthMethod: "plain",
 	})
 	if err != nil {
@@ -555,8 +556,8 @@ func TestProfileImportReplacesConnectedAccountSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.IMAPHost != "imap.example.test" || cfg.SMTPHost != "smtp.example.test" {
-		t.Fatalf("servers were not replaced: %+v", cfg)
+	if cfg.IMAPPort != 993 || cfg.IMAPTLSMode != "tls" || cfg.SMTPPort != 465 || cfg.SMTPTLSMode != "tls" {
+		t.Fatalf("server settings were not replaced: %+v", cfg)
 	}
 	if password, err := target.accountStore.DecryptPassword(ctx, current.ID); err != nil || password != "kept-password" {
 		t.Fatalf("password = %q, %v", password, err)
@@ -586,6 +587,55 @@ func TestProfileImportReplacesConnectedAccountSettings(t *testing.T) {
 	}
 	if edit.ContactSync.BaseURL != "https://dav.example.test/" || !edit.SignatureSettings.NewEnabled {
 		t.Fatalf("contacts = %+v, signatures = %+v", edit.ContactSync, edit.SignatureSettings)
+	}
+}
+
+// A profile can't move a connected account to other servers, since its saved
+// password would go there: the account is left as it was, and the result
+// says so.
+func TestProfileImportKeepsAConnectedAccountsServers(t *testing.T) {
+	source := newProfileTestHandler(t)
+	seedProfileSource(t, source)
+	file, err := parseProfile(exportProfileForTest(t, source, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target := newProfileTestHandler(t)
+	ctx := t.Context()
+	current, err := target.accountStore.CreateAccount(ctx, "default", &models.CreateAccountRequest{
+		Provider: "imap", EmailAddress: "robin@mail.example.test", DisplayName: "Old Name",
+		IMAPHost: "imap.example.test", IMAPPort: 993, IMAPTLSMode: "tls",
+		SMTPHost: "smtp.other.example", SMTPPort: 465, SMTPTLSMode: "tls",
+		Username: "robin", Password: "kept-password", AuthMethod: "plain",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := profileImportOptions{Signatures: true, Accounts: map[string]bool{}, AccountActions: map[string]string{}}
+	for _, account := range file.Accounts {
+		options.AccountActions[account.Ref] = profileConflictReplace
+	}
+	result, err := target.importProfile(ctx, "default", file, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(result.AccountsKeptServers, []string{"robin@mail.example.test"}) || len(result.AccountsReplaced) != 0 || len(result.AccountFailures) != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	cfg, err := target.accountStore.GetConfig(ctx, current.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SMTPHost != "smtp.other.example" {
+		t.Fatalf("SMTP server = %q, want the account's own", cfg.SMTPHost)
+	}
+	accounts, err := target.db.GetAccounts(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accounts[0].Name != "Old Name" {
+		t.Fatalf("the refused account was renamed to %q", accounts[0].Name)
 	}
 }
 
@@ -1313,5 +1363,88 @@ func TestProfileImportMatchesAccountsByMailbox(t *testing.T) {
 	}
 	if got := plan(profileIMAP("hosted", "mail.example.com")); got.ExistingID != hosted.ID {
 		t.Fatalf("IMAP account connected the same way among several = %+v, want %s", got, hosted.ID)
+	}
+}
+
+// A profile keeps how much of an account's mail is kept on the server, and
+// the folders whose switch differs from their role's, which wait for the
+// imported account's first sync to find them.
+func TestProfileKeepContentRoundTrip(t *testing.T) {
+	source := newProfileTestHandler(t)
+	imapID, _ := seedProfileSource(t, source)
+	ctx := t.Context()
+	if err := source.db.SetAccountKeepContentGuarded(ctx, "default", imapID, models.KeepContent("days:90"), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range [][3]string{{"news", "INBOX/Newsletter", ""}, {"trash", "Trash", "trash"}, {"work", "Work", ""}} {
+		if err := source.db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: imapID + "-" + folder[0], AccountID: imapID, RemoteID: folder[1], Name: folder[1], Role: folder[2], Selectable: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for folder, choice := range map[string]models.FolderKeepContent{"news": models.FolderKeepContentOff, "trash": models.FolderKeepContentOn} {
+		if err := source.db.SetFolderKeepContent(ctx, "default", imapID, imapID+"-"+folder, choice); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	file, err := parseProfile(exportProfileForTest(t, source, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exported *profileAccount
+	for i := range file.Accounts {
+		if file.Accounts[i].Provider == providers.ProviderIMAP {
+			exported = &file.Accounts[i]
+		}
+	}
+	want := &profileKeep{Level: "days:90", Folders: []profileFolderKeep{{Folder: "INBOX/Newsletter", Keep: false}, {Folder: "Trash", Keep: true}}}
+	if exported == nil || !reflect.DeepEqual(exported.Keep, want) {
+		t.Fatalf("exported = %+v, want keep %+v", exported, want)
+	}
+
+	target := newProfileTestHandler(t)
+	if _, err := target.importProfile(ctx, "default", file, profileImportOptions{Accounts: map[string]bool{exported.Ref: true}}); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := target.db.GetAccounts(ctx, "default")
+	if err != nil || len(accounts) != 1 {
+		t.Fatalf("GetAccounts() = %v, %v", accounts, err)
+	}
+	accountID := accounts[0].ID
+	if level, err := target.db.AccountKeepContent(ctx, "default", accountID); err != nil || level != "days:90" {
+		t.Fatalf("imported level = %q (%v), want days:90", level, err)
+	}
+	// The first sync finds the folders and gives them their switches.
+	if err := target.db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+		{ID: accountID + "-news", AccountID: accountID, RemoteID: "INBOX/Newsletter", Name: "Newsletter", Selectable: true},
+		{ID: accountID + "-trash", AccountID: accountID, RemoteID: "Trash", Name: "Trash", Role: "trash", Selectable: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for folder, wantChoice := range map[string]models.FolderKeepContent{"news": models.FolderKeepContentOff, "trash": models.FolderKeepContentOn} {
+		if got, err := target.db.FolderKeepContent(ctx, "default", accountID+"-"+folder); err != nil || got != wantChoice {
+			t.Fatalf("%s after the first sync = %q (%v), want %q", folder, got, err, wantChoice)
+		}
+	}
+
+	// An older profile, without keep, leaves the account as it is; a level
+	// edited by hand into one Gofer doesn't offer leaves the level.
+	if err := importProfileKeep(ctx, target.db, "default", accountID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := importProfileKeep(ctx, target.db, "default", accountID, &profileKeep{Level: "days:7"}); err != nil {
+		t.Fatal(err)
+	}
+	if level, err := target.db.AccountKeepContent(ctx, "default", accountID); err != nil || level != "days:90" {
+		t.Fatalf("level after an unknown one = %q (%v), want days:90", level, err)
+	}
+	if got, err := target.db.FolderKeepContent(ctx, "default", accountID+"-trash"); err != nil || got != models.FolderKeepContentAccount {
+		t.Fatalf("Trash after a profile without folders = %q (%v), want its role's", got, err)
+	}
+	if err := importProfileKeep(ctx, target.db, "default", accountID, &profileKeep{Level: "when_opened"}); err != nil {
+		t.Fatal(err)
+	}
+	if level, err := target.db.AccountKeepContent(ctx, "default", accountID); err != nil || level != models.KeepContentWhenOpened {
+		t.Fatalf("level after when_opened = %q (%v)", level, err)
 	}
 }

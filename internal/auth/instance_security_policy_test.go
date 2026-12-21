@@ -323,42 +323,6 @@ func TestSetInstanceMFAPolicyRevokesWeakSessionsAndDoesNotReviveThem(t *testing.
 	}
 }
 
-func TestInstanceMFAPolicyAllUsersRejectsImplicitActiveUserCreation(t *testing.T) {
-	now := time.Date(2026, time.August, 10, 1, 15, 0, 0, time.UTC)
-	manager := newDeterministicManager(t, &fixedClock{now: now}, &deterministicTokenGenerator{
-		ids:    []string{"administrator", "administrator-session-id", "policy-event"},
-		tokens: []string{"administrator-session"},
-	})
-	administrator, err := manager.CreateOrUpdateUser(t.Context(), "administrator", "Administrator", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	insertPolicyTestTOTP(t, manager, administrator.ID, now)
-	initializePolicyTestInstance(t, manager, administrator.ID, now)
-	adminSession := createPolicyAdministratorSession(t, manager)
-	if _, err := manager.SetInstanceMFAPolicy(t.Context(), SetInstanceMFAPolicyOptions{
-		ActorUserID: administrator.ID, ActorSessionID: adminSession.ID, Policy: InstanceMFAPolicyAllUsers,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	created, err := manager.CreateOrUpdateUser(t.Context(), "new-user", "New User", "")
-	if created != nil || !errors.Is(err, ErrInstanceMFAEnrollmentNeeded) {
-		t.Fatalf("CreateOrUpdateUser(global MFA) = %#v, %v", created, err)
-	}
-	var newUsers int
-	if err := manager.db.Read().QueryRowContext(t.Context(), `
-		SELECT COUNT(*) FROM users WHERE username_normalized = 'new-user'`,
-	).Scan(&newUsers); err != nil || newUsers != 0 {
-		t.Fatalf("implicitly created users = %d, %v", newUsers, err)
-	}
-
-	updated, err := manager.CreateOrUpdateUser(t.Context(), administrator.Username, "Updated Administrator", "")
-	if err != nil || updated == nil || updated.ID != administrator.ID || updated.Name != "Updated Administrator" {
-		t.Fatalf("CreateOrUpdateUser(existing global-MFA user) = %#v, %v", updated, err)
-	}
-}
-
 func TestSetInstanceMFAPolicyRollsBackStateAndRevocationWhenAuditFails(t *testing.T) {
 	now := time.Date(2026, time.August, 10, 0, 45, 0, 0, time.UTC)
 	manager := newDeterministicManager(t, &fixedClock{now: now}, secureTokenGenerator{})

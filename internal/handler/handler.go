@@ -1972,6 +1972,7 @@ func (h *Handler) handleContactSearch(w http.ResponseWriter, r *http.Request) {
 // collapsed thread message opens and its body is laid out for the first time.
 // It sends its width too, so the page knows the width the height is for
 // without measuring the frame, which laid the page out for every report.
+// Readiness is sent separately, even when the layout has no usable size.
 //
 // Some emails size themselves to the frame, with height:100% on a table or
 // min-height:100vh, so a taller frame makes their content taller too, and
@@ -1985,19 +1986,21 @@ func (h *Handler) handleContactSearch(w http.ResponseWriter, r *http.Request) {
 // with the frame's last height and settles on it, so switching the message's
 // colors doesn't add one either.
 func emailResizeScript(emailID string) []byte {
-	return []byte(fmt.Sprintf(`<script>(function(){var id=%q,last=-1,sent=-1,pf=-1,pg=0,hold=null;function r(){var b=document.body;if(!b)return;var rg=document.createRange();rg.selectNodeContents(b);var cs=getComputedStyle(b);var end=Math.ceil(rg.getBoundingClientRect().bottom+(window.scrollY||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0));var w=window.innerWidth,f=window.innerHeight,g=f-end,h=end+16;if(pf>0&&f-pf>1&&Math.abs(g-pg)<=1){hold=g;h=pf}else if(hold!==null&&Math.abs(g-hold)>1)hold=null;else if(hold!==null&&h>sent)h=sent;pf=f;pg=g;var k=h+'x'+w;if(k===last)return;last=k;sent=h;parent.postMessage({type:'emailBodyResize',emailId:id,height:h,width:w},'*')}requestAnimationFrame(function(){requestAnimationFrame(r)});window.addEventListener('load',r);document.querySelectorAll('img').forEach(function(i){i.onload=r});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(r);if(typeof MutationObserver!=='undefined'){new MutationObserver(function(){setTimeout(r,0)}).observe(document.body,{childList:true,subtree:true,attributes:true})}if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(){r()});ro.observe(document.documentElement);ro.observe(document.body)}setTimeout(r,300)})();</script>`, emailID))
+	return []byte(fmt.Sprintf(`<script>(function(){var id=%q,requestId=new URLSearchParams(window.location.search).get('body_request'),last=-1,sent=-1,pf=-1,pg=0,hold=null;parent.postMessage({type:'emailBodyReady',emailId:id,requestId:requestId},'*');function r(){var b=document.body;if(!b)return;var rg=document.createRange();rg.selectNodeContents(b);var cs=getComputedStyle(b);var end=Math.ceil(rg.getBoundingClientRect().bottom+(window.scrollY||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0));var w=window.innerWidth,f=window.innerHeight,g=f-end,h=end+16;if(!isFinite(w)||w<=0||!isFinite(f)||f<=0||!isFinite(h)||h<=0)return;if(pf>0&&f-pf>1&&Math.abs(g-pg)<=1){hold=g;h=pf}else if(hold!==null&&Math.abs(g-hold)>1)hold=null;else if(hold!==null&&h>sent)h=sent;pf=f;pg=g;var k=h+'x'+w;if(k===last)return;last=k;sent=h;parent.postMessage({type:'emailBodyResize',emailId:id,requestId:requestId,height:h,width:w},'*')}requestAnimationFrame(function(){requestAnimationFrame(r)});window.addEventListener('load',r);window.addEventListener('resize',r);window.addEventListener('pageshow',function(e){if(e.persisted){last=-1;r()}});document.addEventListener('visibilitychange',function(){if(!document.hidden){last=-1;r()}});document.querySelectorAll('img').forEach(function(i){i.onload=r});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(r);if(typeof MutationObserver!=='undefined'){new MutationObserver(function(){setTimeout(r,0)}).observe(document.body,{childList:true,subtree:true,attributes:true})}if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(){r()});ro.observe(document.documentElement);ro.observe(document.body)}setTimeout(r,300)})();</script>`, emailID))
 }
 
 func remoteImagesDetectScript(emailID string) []byte {
 	return []byte(fmt.Sprintf(`<script>(function(){var id=%q;if(document.querySelector('[data-remote-src],[data-gofer-remote]')){parent.postMessage({type:'remoteContentBlocked',emailId:id},'*')}})();</script>`, emailID))
 }
 
-// emailExternalLinksScript opens links in a new tab. A link to one of the
+// emailExternalLinksScript opens links, and image map areas, in a new tab: a
+// link opened in the message's frame would show the page it leads to there,
+// inside Gofer. A link to one of the
 // message's own files is handed to Gofer's page instead, which downloads it:
 // browsers refuse downloads started inside the sandboxed frame, and a new tab
 // would be left blank.
 func emailExternalLinksScript() []byte {
-	return []byte(`<script>(function(){function ownFile(link){try{var u=new URL(link.href);return u.host===location.host&&u.pathname.indexOf('/api/message-file/')===0}catch(e){return false}}function secureLink(link){if(!link)return;var href=(link.getAttribute('href')||'').trim();if(!href||href.charAt(0)==='#'||/^(?:javascript|data):/i.test(href))return;link.setAttribute('target','_blank');if(link.relList){link.relList.add('noopener','noreferrer')}else{link.setAttribute('rel','noopener noreferrer')}}document.querySelectorAll('a[href]').forEach(secureLink);document.addEventListener('click',function(event){var target=event.target;var link=target&&target.closest?target.closest('a[href]'):null;if(link&&ownFile(link)){event.preventDefault();parent.postMessage({type:'emailOpenFile',href:link.href},'*');return}secureLink(link)},true)})();</script>`)
+	return []byte(`<script>(function(){function ownFile(link){try{var u=new URL(link.href);return u.host===location.host&&u.pathname.indexOf('/api/message-file/')===0}catch(e){return false}}function secureLink(link){if(!link)return;var href=(link.getAttribute('href')||'').trim();if(!href||href.charAt(0)==='#'||/^(?:javascript|data):/i.test(href))return;link.setAttribute('target','_blank');if(link.relList){link.relList.add('noopener','noreferrer')}else{link.setAttribute('rel','noopener noreferrer')}}document.querySelectorAll('a[href],area[href]').forEach(secureLink);document.addEventListener('click',function(event){var target=event.target;var link=target&&target.closest?target.closest('a[href],area[href]'):null;if(link&&ownFile(link)){event.preventDefault();parent.postMessage({type:'emailOpenFile',href:link.href},'*');return}secureLink(link)},true)})();</script>`)
 }
 
 func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
@@ -2249,12 +2252,14 @@ var oc=p(cs.outlineColor);if(oc&&bw(cs.outlineWidth)>0&&(!nbg||cr(oc,nbg)<2.2||d
 })();</script>`, bgColor, fgColor, linkColor))
 }
 
+const narrowEmailBodyTextSize = 16
+
 // emailBodyTextSize returns the base text size, in pixels, for a message body document.
 // Small screens ask for larger text with text=large; message HTML that sets its own
 // sizes keeps them.
 func emailBodyTextSize(r *http.Request) int {
 	if r.URL.Query().Get("text") == "large" {
-		return 16
+		return narrowEmailBodyTextSize
 	}
 	return 14
 }
@@ -2283,7 +2288,12 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 		lower = strings.ToLower(s)
 	}
 	isDark := theme == "dark"
+	// Narrow frames use their own scrollable viewport. Place this after
+	// the sender's styles so their page overflow does not clip the message.
 	injection := nonced(emailExternalLinksScript()) + nonced(emailQuoteScript(ctx)) + nonced(resizeScript)
+	if textSize == narrowEmailBodyTextSize {
+		injection = "<style>@media screen{html{overflow:auto!important}body{overflow:visible!important}}</style>" + injection
+	}
 
 	if original {
 		if strings.Contains(lower, "<html") {
@@ -5644,8 +5654,15 @@ func (h *Handler) handleSSE(w http.ResponseWriter, r *http.Request) {
 		accountSet[id] = true
 	}
 
+	// A stream whose session ends, by signing out or otherwise, stops.
+	signedIn := h.sseSessionAlive(r)
+	stopped := false
 	writeEvent := func(event mail.Event) bool {
-		if !sseEventVisible(event, userID, accountSet, isAdmin) {
+		if stopped || !sseEventVisible(event, userID, accountSet, isAdmin) {
+			return false
+		}
+		if !signedIn() {
+			stopped = true
 			return false
 		}
 		writeSSEEvent(r.Context(), w, flusher, event)
@@ -5684,6 +5701,9 @@ func (h *Handler) handleSSE(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()
 		case <-ticker.C:
+			if !signedIn() {
+				return
+			}
 			if !isAdmin {
 				continue
 			}
@@ -5704,6 +5724,9 @@ func (h *Handler) handleSSE(w http.ResponseWriter, r *http.Request) {
 		case <-events.Ready():
 			for _, event := range events.Take() {
 				writeEvent(event)
+			}
+			if stopped {
+				return
 			}
 		}
 	}
@@ -6414,12 +6437,17 @@ func (h *Handler) collectComposeAttachments(r *http.Request) ([]message.Outgoing
 		rows = append(rows, storage.AttachmentRow{Filename: filename, ContentType: contentType, SizeBytes: size, ContentID: contentID, Inline: true, StoragePath: path})
 	}
 
+	// A stored attachment is sent again only from the message this one
+	// answers or forwards, or from its own draft: a quoted message's HTML
+	// can name any attachment id, and would get it sent back to its sender.
+	sourceID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("source_email_id")), 10, 64)
+	draftID := strings.TrimSpace(r.FormValue("draft_id"))
 	for _, existingID := range r.Form["existing_attachment_id"] {
 		attID, err := strconv.ParseInt(existingID, 10, 64)
 		if err != nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}
-		info, err := h.db.GetAttachmentFetchInfoForUser(ctx, attID, userID)
+		info, err := h.db.GetComposeAttachmentForUser(ctx, attID, userID, sourceID, draftID)
 		if err != nil || info == nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}
@@ -6437,7 +6465,7 @@ func (h *Handler) collectComposeAttachments(r *http.Request) ([]message.Outgoing
 		if err != nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}
-		info, err := h.db.GetAttachmentFetchInfoForUser(ctx, attID, userID)
+		info, err := h.db.GetComposeAttachmentForUser(ctx, attID, userID, sourceID, draftID)
 		if err != nil || info == nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}

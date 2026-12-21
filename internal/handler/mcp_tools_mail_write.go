@@ -455,6 +455,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			extra := url.Values{}
 			mcpReplyFrom(&compose, extra, account, from, in.From)
 			if !in.WithoutAttachments {
+				extra.Set("source_email_id", original.ID)
 				for _, a := range original.Attachments {
 					if !a.Inline {
 						extra.Add("existing_attachment_id", strconv.FormatInt(a.ID, 10))

@@ -8,7 +8,7 @@ const vm = require('node:vm')
 
 const source = fs.readFileSync(path.join(__dirname, '../assets/js/app.js'), 'utf8')
 const start = source.indexOf('function showEmailInMailvelope(')
-const end = source.indexOf('// A body that loaded but never reported its height')
+const end = source.indexOf('function stopEmailBodyWatchdog(', start)
 assert.ok(start > 0 && end > start, 'showEmailInMailvelope is found in app.js')
 const armored = '-----BEGIN PGP MESSAGE-----\n\nhQEMA0xh\n-----END PGP MESSAGE-----'
 
