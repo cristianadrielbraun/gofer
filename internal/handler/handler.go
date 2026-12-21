@@ -2298,9 +2298,8 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 		layout += `
 :where(table[width]){max-width:100%}
 :where(table[width]:not(:has(> thead,> tfoot,> tbody > tr > th,> tbody > tr > :nth-child(2)))){table-layout:fixed}
-:where(table[width] > tbody > tr > td > img[width],table[width] > tbody > tr > td > a > img[width]){max-width:100%}
-:where(table[width] > tbody > tr > td > img[width][src]:not([src=""]),table[width] > tbody > tr > td > a > img[width][src]:not([src=""])){height:auto}
-:where(img[data-remote-src][alt]){white-space:normal;overflow-wrap:anywhere}
+:where(img[width]:not([height])){max-width:100%}
+:where(img[data-remote-src][alt]){max-width:100%;white-space:normal;overflow-wrap:anywhere}
 `
 	}
 	injection := "<style>@media screen{" + layout + "}</style>" +
