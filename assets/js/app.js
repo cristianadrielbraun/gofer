@@ -4,7 +4,6 @@ if (window.htmx) window.htmx.config.allowEval = false
 // localStorage, written on every pushed address, would never be read.
 if (window.htmx) window.htmx.config.historyCacheSize = 0
 
-// Read the reader preference before assigning any message body frame's URL.
 var emailBodyMarkdown = false
 try { emailBodyMarkdown = window.localStorage.getItem("gofer:email_body_markdown") === "1" } catch (_) {}
 

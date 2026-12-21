@@ -49,3 +49,25 @@ func TestTranslateHTMLTextNodesPreservesStructure(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteTranslatedBodyMarkdownMode(t *testing.T) {
+	r := ownedContentRequest("alice", "/email/1/body/translated?mode=markdown", "")
+	w := httptest.NewRecorder()
+	const translated = `<div class="message"><h2>Hola</h2><img data-remote-src="https://example.test/pixel" alt="Foto"></div>`
+	(&Handler{}).writeTranslatedBody(w, r, translation.Result{}, translated, false)
+
+	body := w.Body.String()
+	if w.Code != http.StatusOK {
+		t.Fatalf("translated Markdown status = %d", w.Code)
+	}
+	for _, want := range []string{`<h2>Hola</h2>`, `data-remote-src="https://example.test/pixel"`, "remoteContentBlocked"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("translated Markdown missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{`class="message"`, ` src="https://example.test/pixel"`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("translated Markdown contains %q", unwanted)
+		}
+	}
+}
