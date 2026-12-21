@@ -9153,6 +9153,7 @@ func defaultUISettings() map[string]string {
 		"subject_threading_late_replies":    "true",
 		"thread_order":                      "newest",
 		"email_body_style":                  "theme",
+		"attachment_position":               "top",
 		"translation_button_enabled":        "true",
 		"translation_provider":              "google_web_basic",
 		"translation_target_language":       "en",

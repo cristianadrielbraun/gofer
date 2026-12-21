@@ -99,6 +99,10 @@
     if (emailBodyStyle && typeof GoferSettings !== 'undefined') {
       GoferSettings.set('email_body_style', emailBodyStyle.value);
     }
+    var attachmentPosition = e.target.closest('input[name="attachment_position"]');
+    if (attachmentPosition && typeof GoferSettings !== 'undefined') {
+      GoferSettings.set('attachment_position', attachmentPosition.value);
+    }
     var groupConversations = e.target.closest('[data-group-conversations-setting]');
     if (groupConversations && typeof GoferSettings !== 'undefined') {
       GoferSettings.set('group_conversations', groupConversations.checked ? 'true' : 'false');

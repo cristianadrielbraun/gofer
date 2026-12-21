@@ -710,7 +710,7 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 				@paneLayoutSettingRow("contacts_pane_layout", i18n.T(ctx, "settings.panes.contacts"), i18n.T(ctx, "settings.panes.contacts_description"), PaneLayout(uiSettings, "contacts"))
 				@paneLayoutSettingRow("calendar_pane_layout", i18n.T(ctx, "settings.panes.calendar"), i18n.T(ctx, "settings.panes.calendar_description"), PaneLayout(uiSettings, "calendar"))
 				@mailCalendarSidebarSetting(uiSettings)
-				@scrollbarsSetting(uiSettings)
+				@templ.Join(scrollbarsSetting(uiSettings), attachmentPositionSettingRow(uiSettings))
 			</div>
 		</div>
 }
@@ -7598,6 +7598,31 @@ templ scrollbarsSetting(uiSettings map[string]string) {
 					@selectcomp.Item(selectcomp.ItemProps{Value: "show"}) { { i18n.T(ctx, "settings.panes.scrollbars.show") } }
 					@selectcomp.Item(selectcomp.ItemProps{Value: "scrolling"}) { { i18n.T(ctx, "settings.panes.scrollbars.scrolling") } }
 					@selectcomp.Item(selectcomp.ItemProps{Value: "hide"}) { { i18n.T(ctx, "settings.panes.scrollbars.hide") } }
+				}
+			}
+		</div>
+	</div>
+}
+
+templ attachmentPositionSettingRow(uiSettings map[string]string) {
+	{{
+		attachmentPosition := "top"
+		if uiSettingGet(uiSettings, "attachment_position", "top") == "bottom" {
+			attachmentPosition = "bottom"
+		}
+	}}
+	<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+		<h4 id="attachment-position-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.messages.attachment_position.title") }</h4>
+		<div class="w-full sm:w-44 shrink-0">
+			@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "attachment_position", DefaultValue: attachmentPosition}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-labelledby": "attachment-position-label"}}) {
+					@selectcomp.Value(selectcomp.ValueProps{}) {
+						{ i18n.T(ctx, "settings.messages.attachment_position."+attachmentPosition) }
+					}
+				}
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: "top"}) { { i18n.T(ctx, "settings.messages.attachment_position.top") } }
+					@selectcomp.Item(selectcomp.ItemProps{Value: "bottom"}) { { i18n.T(ctx, "settings.messages.attachment_position.bottom") } }
 				}
 			}
 		</div>
