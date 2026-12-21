@@ -4987,6 +4987,7 @@
   "mail.body_style.dark_label": "使用深色邮件正文",
   "mail.body_style.light": "浅色",
   "mail.body_style.light_label": "使用浅色邮件正文",
+  "mail.body_style.markdown_label": "显示 Markdown 视图",
   "mail.body_style.original": "原始",
   "mail.body_style.original_label": "查看邮件的原始样式",
   "mail.calendar_only_body": "附有日历文件。",

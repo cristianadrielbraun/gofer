@@ -114,6 +114,11 @@ load:
 		h.writeEmailBodyError(w, ctx, owner, id, accountID, errors.New("message body is not cached yet"))
 		return
 	}
+	body, err = renderReaderBody(r, body)
+	if err != nil {
+		h.writeEmailBodyError(w, ctx, owner, id, accountID, err)
+		return
+	}
 	if remote {
 		body = message.RestoreRemoteContent(body, h.remoteContentLinks(r.Context(), owner, number))
 	}

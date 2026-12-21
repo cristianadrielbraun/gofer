@@ -183,6 +183,11 @@ func (h *Handler) writeTranslatedBody(w http.ResponseWriter, r *http.Request, re
 	} else {
 		body = []byte(`<pre style="white-space:pre-wrap;word-wrap:break-word;font-family:inherit;margin:0;padding:8px">` + stdhtml.EscapeString(result.Text) + `</pre>`)
 	}
+	body, err := renderReaderBody(r, body)
+	if err != nil {
+		h.writeTranslatedEmailError(w, emailID, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	id, _ := strconv.ParseInt(emailID, 10, 64)
 	if loadRemote {
 		body = mailmessage.RestoreRemoteContent(body, h.remoteContentLinks(r.Context(), h.userID(r.Context()), id))

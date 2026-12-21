@@ -1058,7 +1058,7 @@ templ mailViewBodyTools(emailID string) {
 	<div data-email-body-tools={ emailID } class="mail-view-body-tools mail-view-message-actions -mx-1 mb-3 flex items-center gap-0.5 lg:hidden">
 		@RemoteContentIconButton(emailID)
 		<div class="ml-auto flex items-center gap-0.5">
-			@EmailBodyStyleCycleButton(emailID)
+			@mailViewMobileBodyStyles(emailID)
 			@EmailTranslateIconButton(emailID)
 		</div>
 	</div>
@@ -1132,7 +1132,7 @@ templ MailViewBodyByID(emailID string) {
 	}
 	<div data-email-translation-shell={ emailID } class="mb-3">
 		<div class="flex flex-wrap items-center justify-between gap-2">
-			@EmailBodyStyleTabs(emailID, false, "h-7", "h-6")
+			@mailViewDesktopBodyStyles(emailID)
 			// Only for people whose policies let them translate.
 			if TranslationAllowed(ctx) {
 				<div data-email-translation-control>
@@ -1598,4 +1598,27 @@ templ mailLabelsDialogRow(name string, state string) {
 		@icon.Tag(icon.Props{Class: "size-3.5 shrink-0 text-muted-foreground"})
 		<span class="min-w-0 flex-1 truncate" data-mail-labels-name>{ name }</span>
 	</label>
+}
+
+templ mailViewDesktopBodyStyles(emailID string) {
+	<div class="flex min-w-0 flex-wrap items-center gap-0.5">
+		@EmailBodyStyleTabs(emailID, false, "h-7", "h-6")
+		@mailViewMarkdownButton(emailID)
+	</div>
+}
+
+templ mailViewMobileBodyStyles(emailID string) {
+	@EmailBodyStyleCycleButton(emailID)
+	@mailViewMarkdownButton(emailID)
+}
+
+templ mailViewMarkdownButton(emailID string) {
+	@button.Button(button.Props{
+		Variant:    button.VariantGhost,
+		Size:       button.SizeSm,
+		Class:      "h-7 px-1.5 text-[11px] aria-pressed:bg-accent aria-pressed:text-accent-foreground",
+		Attributes: templ.Attributes{"data-email-markdown-mode": emailID, "aria-pressed": "false", "aria-label": i18n.T(ctx, "mail.body_style.markdown_label")},
+	}) {
+		MD
+	}
 }

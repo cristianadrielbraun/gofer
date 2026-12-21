@@ -3,6 +3,7 @@ module github.com/cristianadrielbraun/gofer
 go 1.27.5
 
 require (
+	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.3
 	github.com/Oudwins/tailwind-merge-go v0.2.2
 	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/a-h/templ v0.3.1100
@@ -33,7 +34,9 @@ require (
 
 require (
 	cloud.google.com/go/compute/metadata v0.3.0 // indirect
+	github.com/JohannesKaufmann/dom v0.3.2 // indirect
 	github.com/a-h/parse v0.0.0-20250122154542-74294addb73e // indirect
+	github.com/andybalholm/cascadia v1.3.5 // indirect
 	github.com/axadrn/shadcn-templ/v2 v2.0.2 // indirect
 	github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect

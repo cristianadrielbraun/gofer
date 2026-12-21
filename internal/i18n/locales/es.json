@@ -4987,6 +4987,7 @@
   "mail.body_style.dark_label": "Usar el cuerpo del correo oscuro",
   "mail.body_style.light": "Claro",
   "mail.body_style.light_label": "Usar el cuerpo del correo claro",
+  "mail.body_style.markdown_label": "Mostrar vista Markdown",
   "mail.body_style.original": "Original",
   "mail.body_style.original_label": "Ver el estilo original del correo",
   "mail.calendar_only_body": "Archivo de calendario adjunto.",

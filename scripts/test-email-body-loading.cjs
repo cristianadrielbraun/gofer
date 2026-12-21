@@ -59,6 +59,7 @@ let nextTimer = 0
 let narrow = true
 const context = vm.createContext({
   URL, URLSearchParams,
+  emailBodyMarkdown: false,
   window: {addEventListener: listen, location: {origin: 'https://example.test'}, matchMedia: () => ({matches: narrow})},
   document: {
     addEventListener: listen,

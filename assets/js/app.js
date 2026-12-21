@@ -4,6 +4,20 @@ if (window.htmx) window.htmx.config.allowEval = false
 // localStorage, written on every pushed address, would never be read.
 if (window.htmx) window.htmx.config.historyCacheSize = 0
 
+// Read the reader preference before assigning any message body frame's URL.
+var emailBodyMarkdown = false
+try { emailBodyMarkdown = window.localStorage.getItem("gofer:email_body_markdown") === "1" } catch (_) {}
+
+function setEmailBodyMarkdown(enabled) {
+  if (emailBodyMarkdown === enabled) return false
+  emailBodyMarkdown = enabled
+  try {
+    if (enabled) window.localStorage.setItem("gofer:email_body_markdown", "1")
+    else window.localStorage.removeItem("gofer:email_body_markdown")
+  } catch (_) {}
+  return true
+}
+
 function setupPageRequestOwnership() {
   if (window._goferPageRequestOwnershipReady) return
   window._goferPageRequestOwnershipReady = true
@@ -1827,6 +1841,13 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function setupEmailBodyModeTabs() {
     document.addEventListener("click", function (e) {
+      if (e.target.closest("[data-email-markdown-mode]")) {
+        var toggles = document.querySelectorAll("[data-email-body-style-toggle]")
+        for (var i = 0; i < toggles.length; i++) clearTimeout(toggles[i]._emailBodyModeTimer)
+        setEmailBodyMarkdown(!emailBodyMarkdown)
+        applyEmailBodyTheme()
+        return
+      }
       var btn = e.target.closest("[data-email-body-mode-button]")
       if (!btn) return
       var toggle = btn.closest("[data-email-body-style-toggle]")
@@ -1856,6 +1877,10 @@ document.addEventListener("DOMContentLoaded", function () {
       return
     }
     for (var i = 0; i < frames.length; i++) setEmailBodyModeOnFrame(frames[i], mode)
+    if (setEmailBodyMarkdown(false)) {
+      applyEmailBodyTheme()
+      return
+    }
     for (var j = 0; j < frames.length; j++) applyEmailBodyTheme(frames[j])
   }
 
@@ -29034,14 +29059,7 @@ function emailBodyWantsLargeText() {
   return !!(window.matchMedia && window.matchMedia("(max-width: 1023.98px)").matches)
 }
 
-function translatedEmailBodyURL(iframe, theme, bg, fg, link, original) {
-  var params = new URLSearchParams()
-  params.set("theme", theme)
-  if (original) params.set("mode", "original")
-  if (!original && bg) params.set("bg", bg)
-  if (!original && fg) params.set("fg", fg)
-  if (!original && link) params.set("link", link)
-  if (emailBodyWantsLargeText()) params.set("text", "large")
+function translatedEmailBodyURL(iframe, params) {
   params.set("provider", iframe.dataset.translationProvider || "google_web_basic")
   params.set("target_language", iframe.dataset.translationTargetLanguage || "en")
   if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
@@ -29062,7 +29080,7 @@ function applyEmailBodyTheme(targetFrame, forceReload) {
   if (!iframe || !iframe.dataset.emailId) return
   var baseTheme = getEmailBodyBaseTheme()
   var bodyMode = iframe.dataset.bodyMode || (iframe.dataset.forceScheme === "opposite" ? oppositeEmailBodyTheme(baseTheme) : defaultEmailBodyMode())
-  var original = bodyMode === "original"
+  var original = !emailBodyMarkdown && bodyMode === "original"
   var theme = bodyMode === "dark" || bodyMode === "light" ? bodyMode : baseTheme
   var palette = readEmailBodyPalette(theme)
   var bg = palette.bg
@@ -29079,17 +29097,20 @@ function applyEmailBodyTheme(targetFrame, forceReload) {
   }
   var params = new URLSearchParams()
   params.set("theme", theme)
-  if (original) params.set("mode", "original")
+  if (emailBodyMarkdown || original) params.set("mode", emailBodyMarkdown ? "markdown" : "original")
   if (!original && bg) params.set("bg", bg)
   if (!original && fg) params.set("fg", fg)
   if (!original && link) params.set("link", link)
   if (emailBodyWantsLargeText()) params.set("text", "large")
-  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
-  var url = iframe.dataset.translationActive === "true" ?
-    translatedEmailBodyURL(iframe, theme, bg, fg, link, original) :
-    "/email/" + iframe.dataset.emailId + "/body?" + params.toString()
+  var url
+  if (iframe.dataset.translationActive === "true") {
+    url = translatedEmailBodyURL(iframe, params)
+  } else {
+    if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
+    url = "/email/" + iframe.dataset.emailId + "/body?" + params.toString()
+  }
   var requested = setEmailBodyFrameSrc(iframe, url, forceReload)
-  updateEmailBodySchemeButton(iframe, baseTheme, theme, bodyMode)
+  updateEmailBodySchemeButton(iframe, baseTheme, theme, emailBodyMarkdown ? theme : bodyMode)
   return requested
 }
 
@@ -29244,6 +29265,7 @@ function probeEmailBodyPalette(themeStyle, theme) {
 }
 
 function toggleEmailBodyScheme() {
+  setEmailBodyMarkdown(false)
   var frames = document.querySelectorAll("[data-email-body-frame]")
   if (!frames.length) {
     var single = document.getElementById("email-body-frame")
@@ -29256,6 +29278,7 @@ function toggleEmailBodyScheme() {
 }
 
 function setEmailBodyMode(mode) {
+  setEmailBodyMarkdown(false)
   var frames = document.querySelectorAll("[data-email-body-frame]")
   if (!frames.length) {
     var single = document.getElementById("email-body-frame")
@@ -29269,7 +29292,7 @@ function setEmailBodyModeById(emailId, mode) {
   var frame = document.querySelector('[data-email-body-frame][data-email-id="' + emailId + '"]')
   if (!frame) return
   setEmailBodyModeOnFrame(frame, mode)
-  applyEmailBodyTheme(frame)
+  applyEmailBodyTheme(setEmailBodyMarkdown(false) ? undefined : frame)
 }
 
 function setEmailBodyModeOnFrame(frame, mode) {
@@ -29295,7 +29318,7 @@ function toggleEmailBodySchemeById(emailId) {
   var frame = document.querySelector('[data-email-body-frame][data-email-id="' + emailId + '"]')
   if (!frame) return
   advanceEmailBodyMode(frame)
-  applyEmailBodyTheme(frame)
+  applyEmailBodyTheme(setEmailBodyMarkdown(false) ? undefined : frame)
 }
 
 function updateEmailBodySchemeButton(iframe, baseTheme, theme, bodyMode) {
@@ -29304,6 +29327,10 @@ function updateEmailBodySchemeButton(iframe, baseTheme, theme, bodyMode) {
   var mode = bodyMode || iframe.dataset.bodyMode || (iframe.dataset.forceScheme === "opposite" ? oppositeEmailBodyTheme(baseTheme) : defaultEmailBodyMode())
   if (mode !== "dark" && mode !== "light" && mode !== "original") mode = baseTheme
   if (emailId) {
+    var markdownButtons = document.querySelectorAll('[data-email-markdown-mode="' + emailId + '"]')
+    for (var i = 0; i < markdownButtons.length; i++) {
+      markdownButtons[i].setAttribute("aria-pressed", emailBodyMarkdown ? "true" : "false")
+    }
     var cycleButtons = document.querySelectorAll('[data-email-body-mode-cycle="' + emailId + '"]')
     for (var c = 0; c < cycleButtons.length; c++) cycleButtons[c].setAttribute("data-email-body-mode", mode)
   }

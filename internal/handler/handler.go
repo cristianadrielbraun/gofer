@@ -2090,6 +2090,11 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	body, err = renderReaderBody(r, body)
+	if err != nil {
+		h.writeEmailBodyError(w, ctx, userID, emailID, fetchAccountID, err)
+		return
+	}
 	if loadRemote {
 		body = message.RestoreRemoteContent(body, h.remoteContentLinks(r.Context(), userID, msgID))
 	}
@@ -2105,6 +2110,19 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 		doc = h.printBodyDocument(ctx, w, userID, emailID, doc, nonce)
 	}
 	w.Write(doc)
+}
+
+// renderReaderBody applies the reader's Markdown presentation before remote
+// content and message file links are resolved.
+func renderReaderBody(r *http.Request, body []byte) ([]byte, error) {
+	if r.URL.Query().Get("mode") != "markdown" {
+		return body, nil
+	}
+	rendered, err := message.RenderReaderMarkdown(string(body))
+	if err != nil {
+		return nil, fmt.Errorf("render message Markdown: %w", err)
+	}
+	return message.SanitizeHTML([]byte(rendered)), nil
 }
 
 // emailCSSColorPattern matches the theme colors the reader sends: hex, or

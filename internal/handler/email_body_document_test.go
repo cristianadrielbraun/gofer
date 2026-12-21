@@ -15,6 +15,32 @@ import (
 
 const injectedColor = `rgb(</style><script>alert(document.domain)</script><x)`
 
+func TestRenderReaderBodyMarkdownSanitizesAndHoldsRemoteImages(t *testing.T) {
+	const imageURL = "https://example.test/image.png"
+	const source = `<h2>Update</h2><script>alert(1)</script><a href="javascript:alert(1)">Open</a>` +
+		`<img src="` + imageURL + `" onerror="alert(1)" alt="Photo">`
+	for _, query := range []string{"", "?mode=original"} {
+		body, err := renderReaderBody(httptest.NewRequest(http.MethodGet, "/email/1/body"+query, nil), []byte(source))
+		if err != nil || string(body) != source {
+			t.Fatalf("query %q changed the body: %q, %v", query, body, err)
+		}
+	}
+
+	body, err := renderReaderBody(httptest.NewRequest(http.MethodGet, "/email/1/body?mode=markdown", nil), []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(body)
+	if !strings.Contains(got, "<h2>Update</h2>") || !strings.Contains(got, `data-remote-src="`+imageURL+`"`) {
+		t.Fatalf("Markdown output lost content or remote image marker: %s", got)
+	}
+	for _, unwanted := range []string{"<script", `href="javascript:`, "onerror=", ` src="` + imageURL + `"`} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("Markdown output contains %q: %s", unwanted, got)
+		}
+	}
+}
+
 func TestSafeEmailCSSColorAcceptsOnlyPlainColors(t *testing.T) {
 	for _, value := range []string{"#f8f2e6", "#ABC", "rgb(42, 37, 32)", "rgba(42,37,32,0.5)", "rgba(42, 37, 32, .5)", " #2a2520 "} {
 		if got := safeEmailCSSColor(value, "fallback"); got != strings.TrimSpace(value) {
