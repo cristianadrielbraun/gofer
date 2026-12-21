@@ -6252,14 +6252,21 @@ func (h *Handler) handleDiscardComposeDraft(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	draftID := r.FormValue("draft_id")
+	draftProvider, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
+	if err != nil {
+		writeComposeJSONError(w, r, http.StatusConflict, i18n.T(ctx, "server.msg.failed_to_discard_draft"))
+		return
+	}
 	draftPaths := h.composeDraftAttachmentPaths(ctx, accountID, draftID)
-	draftProvider, _ := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
 	if err := h.queueIMAPDraftDelete(ctx, accountID, draftID, draftProvider); err != nil {
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to queue remote draft deletion")
 		return
 	}
-	if messageID, _ := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, draftID); messageID > 0 {
-		_ = h.db.CancelOutgoingSendForMessage(ctx, messageID)
+	if draftProvider != nil {
+		if err := h.db.CancelOutgoingSendForMessage(ctx, draftProvider.MessageID); err != nil {
+			writeComposeJSONError(w, r, http.StatusInternalServerError, i18n.T(ctx, "server.msg.failed_to_discard_draft"))
+			return
+		}
 	}
 	folderID, err := h.db.DeleteDraftMessage(ctx, accountID, draftID)
 	if err != nil {

@@ -2173,6 +2173,21 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 		if err != nil {
 			return nil, err
 		}
+		if m.IsDraft && !db.userMailDelivery && boxes[[2]string{m.AccountID, m.FolderID}].provider == providers.ProviderOutlook {
+			// Only remap the exact mailbox-qualified Graph copy left behind by
+			// a move. Its Message-ID alone cannot identify the editor's draft.
+			var local string
+			err := tx.QueryRowContext(ctx, `SELECT json_extract(cursor,'$.local') FROM label_sync_state
+				WHERE account_id=? AND provider_type='outlook-moved-draft' AND scope=?
+				AND json_extract(cursor,'$.original')=?`, m.AccountID, m.ProviderMessageID, m.InternetMessageID).Scan(&local)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, fmt.Errorf("look up moved Outlook draft: %w", err)
+			}
+			if local != "" {
+				m.InternetMessageID, m.OriginalInternetMessageID = local, ""
+				messageIDNorm = mailmessage.NormalizeMessageID(local)
+			}
+		}
 		msgID, err := db.findProviderSyncMessageTx(ctx, tx, m.AccountID, m.ProviderMessageID, m.InternetMessageID, m.OriginalInternetMessageID, box)
 		if err != nil {
 			return nil, err

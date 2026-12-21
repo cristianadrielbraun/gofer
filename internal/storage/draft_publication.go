@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	mailmessage "github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 )
 
@@ -304,6 +305,16 @@ func (db *DB) moveOutlookDraftTx(ctx context.Context, tx *sql.Tx, draft DraftMes
 		}
 		if busy {
 			return ErrOutlookDraftBusy
+		}
+	} else if old.ProviderMessageID != "" {
+		// The moved draft keeps its key and any scheduled send. If Outlook
+		// returns the source copy again, it needs a separate, stable local
+		// key. Record this with the move, not with best-effort cleanup.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO label_sync_state(account_id,provider_type,scope,cursor)
+			VALUES(?,'outlook-moved-draft',?,json_object('original',?,'local',?))
+			ON CONFLICT(account_id,provider_type,scope) DO UPDATE SET cursor=excluded.cursor,updated_at=CURRENT_TIMESTAMP`,
+			draft.AccountID, old.ProviderMessageID, draft.InternetMessageID, mailmessage.NewMessageID()); err != nil {
+			return err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM message_folder_state WHERE message_id=? AND folder_id=?", old.MessageID, old.FolderID); err != nil {

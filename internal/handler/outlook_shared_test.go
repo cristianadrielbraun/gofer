@@ -29,6 +29,14 @@ import (
 )
 
 func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
+	testOutlookSharedActions(t, false)
+}
+
+func TestOutlookSharedDiscardAfterRetainedDraftSync(t *testing.T) {
+	testOutlookSharedActions(t, true)
+}
+
+func testOutlookSharedActions(t *testing.T, retainOriginal bool) {
 	ctx := t.Context()
 	panel, db := newAccountOwnershipTestHandler(t)
 	const account = "victim-account"
@@ -333,6 +341,59 @@ func TestOutlookSharedActionsFromUnifiedInbox(t *testing.T) {
 	}
 	if _, err := db.Write().Exec("DROP TRIGGER reject_switched_draft"); err != nil {
 		t.Fatal(err)
+	}
+	if retainOriginal {
+		// An older client saved the original without a strong validator.
+		if err := db.ForgetOutlookDraftLeftover(ctx, account, "old"); err != nil {
+			t.Fatal(err)
+		}
+		post := func(path string, handler http.HandlerFunc) int {
+			r := ownerRequest(httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode())))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			w := httptest.NewRecorder()
+			handler(w, r)
+			return w.Code
+		}
+		form.Set("schedule_at", time.Now().UTC().Add(time.Hour).Truncate(5*time.Minute).Format(time.RFC3339))
+		if code := post("/compose/schedule", h.handleComposeSchedule); code != 200 {
+			t.Fatalf("schedule returned %d", code)
+		}
+		var retained int64
+		for range 2 {
+			copies, err := db.UpsertProviderSyncMessages(ctx, []storage.ProviderSyncMessage{{
+				AccountID: account, FolderID: "personal-drafts", ProviderMessageID: "old", IsDraft: true,
+				InternetMessageID: personalDraft, Subject: "Original", FromEmail: "owner@example.com",
+			}})
+			if err != nil || copies["old"] == 0 || copies["old"] == original || (retained != 0 && retained != copies["old"]) {
+				t.Fatalf("retained copy: %v %v", copies, err)
+			}
+			retained = copies["old"]
+		}
+		form.Del("from_changed")
+		form.Del("schedule_at")
+		form.Set("body", "Updated")
+		if code := post("/compose/draft", h.handleComposeDraft); code != 200 {
+			t.Errorf("resave after sync returned %d", code)
+		}
+		count := func() int {
+			var pending int
+			if err := db.Read().QueryRow(`SELECT COUNT(*) FROM outgoing_sends WHERE message_id=? AND is_scheduled=1 AND status='pending'`, original).Scan(&pending); err != nil {
+				t.Fatal(err)
+			}
+			return pending
+		}
+		if count() != 1 {
+			t.Fatal("lost the scheduled send before discard")
+		}
+		code := post("/compose/draft/discard", h.handleDiscardComposeDraft)
+		if pending := count(); code != 200 || pending != 0 {
+			t.Errorf("discard returned %d with %d pending", code, pending)
+		}
+		var subject string
+		if err := db.Read().QueryRow(`SELECT subject FROM messages WHERE id=? AND graph_mailbox=''`, retained).Scan(&subject); err != nil || subject != "Original" || hits["DELETE /me/messages/old"] != 0 {
+			t.Fatal("discard touched the retained original")
+		}
+		return
 	}
 	req := ownerRequest(httptest.NewRequest(http.MethodPost, "/compose", strings.NewReader(form.Encode())))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
