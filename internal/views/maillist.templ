@@ -958,7 +958,7 @@ templ MailListPagination(totalCount int, windowStart int, itemCount int, pageSiz
 
 templ MailListItem(accounts []models.Account, email models.Email, position int, selectedEmail *models.Email, senderDisplayMode string, viewMode string) {
 	if mailListViewMode(viewMode) == "table" {
-		@MailListTableItem(email, position, selectedEmail, senderDisplayMode)
+		@MailListTableItem(accounts, email, position, selectedEmail, senderDisplayMode)
 	} else {
 		@MailListCardItem(accounts, email, position, selectedEmail, senderDisplayMode)
 	}
@@ -969,6 +969,7 @@ templ MailListTableHeader(markerStyle string) {
 		<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="0" data-mail-table-column-id="accountMarker" data-mail-table-cell="accountMarker" title={ i18n.T(ctx, "mail.column.accountMarker") }>
 			<span class="account-color-marker size-2.5" style={ markerStyle }></span><span class="mail-list-column-separator"></span>
 		</div>
+		<div class="mail-list-table-heading" data-mail-table-column="9" data-mail-table-column-id="account" data-mail-table-cell="account">{ i18n.T(ctx, "mail.column.account") }<span class="mail-list-column-resize" data-mail-table-resize="9"></span></div>
 		<div class="mail-list-table-heading text-center" data-mail-table-column="1" data-mail-table-column-id="starred" data-mail-table-cell="starred" title={ i18n.T(ctx, "mail.column.starred") }>
 			@icon.Star(icon.Props{Class: "size-3 mx-auto"})
 			<span class="mail-list-column-separator"></span>
@@ -995,6 +996,7 @@ templ MailListTableHeader(markerStyle string) {
 templ MailListColumnSelector() {
 	@ListLayoutSelector("data-mail-card-layout-dialog-open", "mail", []ListColumnOption{
 		{ID: "accountMarker", Label: i18n.T(ctx, "mail.column.accountMarker")},
+		{ID: "account", Label: i18n.T(ctx, "mail.column.account")},
 		{ID: "starred", Label: i18n.T(ctx, "mail.column.starred")},
 		{ID: "flagColor", Label: i18n.T(ctx, "mail.flag_color.title")},
 		{ID: "attachment", Label: i18n.T(ctx, "mail.column.attachment")},
@@ -1341,23 +1343,7 @@ templ MailListCardItem(accounts []models.Account, email models.Email, position i
 				>
 					@mailListDate(email.Date, email.DateWithTime)
 				</span>
-				{{ sharedMailbox, sharedMailboxName := mailListSharedMailbox(ctx, accounts, email) }}
-				<span
-					data-mail-card-field="account"
-					class="mail-list-card-account inline-flex min-w-0 max-w-[42%] items-center gap-1 rounded-lg border border-border/70 bg-background/40 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
-					if sharedMailbox != "" {
-						title={ mailListAccountDisplay(accounts, email.AccountID) + " · " + sharedMailbox }
-						data-mail-card-shared-mailbox={ sharedMailbox }
-					}
-				>
-					<span class="mail-list-card-account-marker account-color-marker size-2 shrink-0" style={ accountColorStyle(email.AccountColor) }></span>
-					if sharedMailbox != "" {
-						@icon.Users(icon.Props{Class: "size-3 shrink-0"})
-						<span class="truncate">{ sharedMailboxName }</span>
-					} else {
-						<span class="truncate">{ mailListAccountDisplay(accounts, email.AccountID) }</span>
-					}
-				</span>
+				@mailListAccount(accounts, email, false)
 			</div>
 			<div class="mail-list-card-zone mail-list-card-zone-meta" data-mail-card-zone="meta">
 				if email.HasAttachment {
@@ -1474,7 +1460,67 @@ templ mailCardActionButton(field string, action string, label string) {
 	</button>
 }
 
-templ MailListTableItem(email models.Email, position int, selectedEmail *models.Email, senderDisplayMode string) {
+// Cards and table rows name the mailbox the message belongs to, independent
+// of the sender and recipients. A table row can also stand for a conversation.
+templ mailListAccount(accounts []models.Account, email models.Email, table bool) {
+	{{ parent := mailListAccountDisplay(accounts, email.AccountID) }}
+	{{ address, name := mailListSharedMailbox(ctx, accounts, email) }}
+	{{ shared := address != "" }}
+	if table && email.ThreadCount > 1 && email.MultipleMailboxes {
+		{{ address, name, shared = "", i18n.T(ctx, "mail.column.multiple_mailboxes"), false }}
+	} else if table && email.InSharedMailbox && address == "" {
+		// A cached message can outlive the shared folder in the sidebar.
+		// Keep its identity private without attributing it to the owner.
+		{{ name, shared = i18n.T(ctx, "identities.shared.badge"), true }}
+	} else if address == "" {
+		{{ name = parent }}
+	}
+	if table && address != "" {
+		@tooltip.Tooltip() {
+			@mailListAccountPill(email.AccountColor, name, address, parent, table, shared, tooltip.Trigger(ctx))
+			@tooltip.Content() {
+				{ parent + " · " + address }
+			}
+		}
+	} else {
+		@mailListAccountPill(email.AccountColor, name, address, parent, table, shared, nil)
+	}
+}
+
+templ mailListAccountPill(color, name, address, parent string, table, shared bool, attrs templ.Attributes) {
+	<span
+		class={
+			"inline-flex min-w-0 items-center gap-1 rounded-lg border border-border/70 bg-background/40 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground",
+			templ.KV("mail-list-card-account max-w-[42%]", !table),
+			templ.KV("mail-list-table-account max-w-full justify-self-start", table),
+		}
+		if table {
+			data-mail-table-cell="account"
+			role="img"
+			if address != "" {
+				aria-label={ name + " · " + parent + " · " + address }
+			} else {
+				aria-label={ name }
+				title={ name }
+			}
+		} else {
+			data-mail-card-field="account"
+			if address != "" {
+				title={ parent + " · " + address }
+				data-mail-card-shared-mailbox={ address }
+			}
+		}
+		{ attrs... }
+	>
+		<span class={ "account-color-marker size-2 shrink-0", templ.KV("mail-list-card-account-marker", !table) } style={ accountColorStyle(color) }></span>
+		if shared {
+			@icon.Users(icon.Props{Class: "size-3 shrink-0"})
+		}
+		<span class="truncate">{ name }</span>
+	</span>
+}
+
+templ MailListTableItem(accounts []models.Account, email models.Email, position int, selectedEmail *models.Email, senderDisplayMode string) {
 	<div class="mail-list-item mail-list-table-row" data-email-id={ email.ID } data-account-id={ email.AccountID } data-folder-id={ email.FolderID } data-position={ fmt.Sprintf("%d", position) } data-thread-id={ email.ThreadID } data-has-thread={ fmt.Sprintf("%t", email.ThreadCount > 1) } data-thread-count={ fmt.Sprintf("%d", email.ThreadCount) } data-is-read={ fmt.Sprintf("%t", email.IsRead) } data-starred={ fmt.Sprintf("%t", email.IsStarred) } data-is-draft={ fmt.Sprintf("%t", email.IsDraft) }
 		if email.SearchLocation != "" {
 			data-search-location={ email.SearchLocation }
@@ -1502,9 +1548,7 @@ templ MailListTableItem(email models.Email, position int, selectedEmail *models.
 					<span class="truncate">{ email.SearchLocation }</span>
 				</div>
 			}
-			<div class="flex items-center justify-center" data-mail-table-cell="accountMarker">
-				<span class="account-color-marker size-2.5 shrink-0" style={ accountColorStyle(email.AccountColor) }></span>
-			</div>
+			@mailListAccount(accounts, email, true)
 			<div class="flex items-center justify-center text-muted-foreground" data-mail-table-cell="starred">
 				if email.IsStarred {
 					<button class="star-btn" data-email-id={ email.ID } aria-label={ i18n.T(ctx, "mail.actions.unstar") }>
@@ -1610,7 +1654,13 @@ templ MailListItemsFragment(accounts []models.Account, emails []models.Email, fo
 	</div>
 }
 
-templ MailListThreadSubItems(items []models.ThreadItem, senderDisplayMode string) {
+templ MailListThreadSubItems(accounts []models.Account, items []models.ThreadItem, senderDisplayMode string) {
+	@mailListSharedMailboxes(accounts) {
+		@mailListThreadRows(accounts, items, senderDisplayMode)
+	}
+}
+
+templ mailListThreadRows(accounts []models.Account, items []models.ThreadItem, senderDisplayMode string) {
 	<div>
 		for _, item := range items {
 			<div class="thread-sub-item" data-sub-email-id={ item.ID }>
@@ -1622,9 +1672,7 @@ templ MailListThreadSubItems(items []models.ThreadItem, senderDisplayMode string
 					hx-swap="innerHTML"
 					class="flex items-start gap-2.5 px-3 py-1.5 cursor-pointer transition-colors hover:bg-muted/50"
 				>
-					<div class="flex items-center justify-center shrink-0" data-mail-table-cell="accountMarker">
-						<span class="account-color-marker size-2.5 shrink-0" style={ accountColorStyle(item.AccountColor) }></span>
-					</div>
+					@mailListAccount(accounts, models.Email{AccountID: item.AccountID, FolderID: item.FolderID, AccountColor: item.AccountColor, InSharedMailbox: item.InSharedMailbox}, true)
 					<div data-mail-table-cell="thread">
 						@ContactAvatar(item.From, "size-5 rounded-full text-[9px] font-semibold shrink-0 mt-0.5", contactAvatarListFallback(item.IsRead))
 					</div>

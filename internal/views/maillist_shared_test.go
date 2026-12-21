@@ -57,3 +57,43 @@ func TestMailListLooksSharedMailboxesUpOncePerList(t *testing.T) {
 		t.Fatalf("%d cards marked with the shared mailbox, want 1", got)
 	}
 }
+
+func TestMailTableAccountColumn(t *testing.T) {
+	var menu, header bytes.Buffer
+	if err := MailListColumnSelector().Render(t.Context(), &menu); err != nil {
+		t.Fatal(err)
+	}
+	items := strings.Split(menu.String(), `data-mail-table-column-item="`)
+	if len(items) < 4 || !strings.HasPrefix(items[1], `accountMarker"`) || !strings.HasPrefix(items[2], `account"`) || !strings.HasPrefix(items[3], `starred"`) {
+		t.Error("Account must immediately follow Account Marker")
+	}
+	if err := MailListTableHeader("").Render(t.Context(), &header); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(header.String(), `data-mail-table-column-id="account"`) || !strings.Contains(header.String(), ">Account<") {
+		t.Error("missing Account heading")
+	}
+
+	accounts := sharedListAccounts()
+	accounts[0].Name = "Studio"
+	accounts = append(accounts, models.Account{ID: "home", Email: "alex@example.org"})
+	for _, tt := range []struct{ account, folder, label string }{
+		{"work", "own-inbox", "Studio"},
+		{"home", "home-inbox", "alex@example.org"},
+		{"work", "support-inbox", "Support desk"},
+	} {
+		email := models.Email{ID: "1", AccountID: tt.account, FolderID: tt.folder, To: []models.Contact{{Name: "Project", Email: "list@example.org"}}}
+		var out bytes.Buffer
+		if err := MailListItemsFragment(accounts, []models.Email{email}, "inbox", 0, 1, 1, 1, "", false, "", "name", "table").Render(t.Context(), &out); err != nil {
+			t.Fatal(err)
+		}
+		row := out.String()
+		if strings.Count(row, `data-mail-table-cell="account"`) != 1 || strings.Count(row, "account-color-marker") != 1 ||
+			!strings.Contains(row, `aria-label="`+tt.label) || !strings.Contains(row, ">"+tt.label+"<") || !strings.Contains(row, ">Project<") {
+			t.Errorf("%s: want one accessible account cell and independent recipient", tt.label)
+		}
+		if tt.folder == "support-inbox" && (!strings.Contains(row, `data-lucide="users"`) || !strings.Contains(row, "Studio · support@example.com")) {
+			t.Error("shared mailbox lacks its icon or parent")
+		}
+	}
+}

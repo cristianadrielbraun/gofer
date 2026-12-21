@@ -3251,16 +3251,26 @@ func (h *Handler) handleThreadSubItems(w http.ResponseWriter, r *http.Request) {
 		if len(items) == 0 {
 			return nil, sql.ErrNoRows
 		}
-		if err := h.nameThreadItemsElsewhere(ctx, userID, r.URL.Query().Get("folder"), items); err != nil {
-			return nil, err
-		}
-		settings := h.db.GetUISettings(ctx, userID)
-		// Expanded in the list, a conversation keeps the reading pane's order.
-		if views.ThreadNewestFirst(settings) {
-			slices.Reverse(items)
-		}
-		return views.MailListThreadSubItems(items, settings["sender_display"]), nil
+		return h.mailListThreadSubItems(ctx, userID, r.URL.Query().Get("folder"), items)
 	})
+}
+
+// mailListThreadSubItems labels each expanded message by its own mailbox
+// and folder, in the reading pane's order. Search supplies only the items
+// and folders within its scope.
+func (h *Handler) mailListThreadSubItems(ctx context.Context, userID, folderID string, items []models.ThreadItem) (templ.Component, error) {
+	if err := h.nameThreadItemsElsewhere(ctx, userID, folderID, items); err != nil {
+		return nil, err
+	}
+	accounts, err := h.db.GetAccountNames(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	settings := h.db.GetUISettings(ctx, userID)
+	if views.ThreadNewestFirst(settings) {
+		slices.Reverse(items)
+	}
+	return views.MailListThreadSubItems(accounts, items, settings["sender_display"]), nil
 }
 
 // nameThreadItemsElsewhere names, on each message of an expanded

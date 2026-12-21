@@ -1325,7 +1325,7 @@ func (db *DB) RecentContactEmails(ctx context.Context, userID, email string, lim
 		WITH matches AS (
 			SELECT m.id, m.account_id, a.color AS account_color, m.subject, m.from_name, m.from_email,
 			       m.date_received, m.snippet, m.has_attachments, m.body_text_path, m.body_html_path,
-			       mfs.folder_id, mfs.is_read, mfs.is_starred, m.thread_id,
+			       mfs.folder_id, mfs.is_read, mfs.is_starred, m.thread_id, f.shared_mailbox != '' AS is_shared,
 			       ROW_NUMBER() OVER (
 			         PARTITION BY m.id
 			         ORDER BY CASE f.role WHEN 'inbox' THEN 0 WHEN 'sent' THEN 1 WHEN 'archive' THEN 2 ELSE 3 END, f.sort_order, f.name
@@ -1333,7 +1333,7 @@ func (db *DB) RecentContactEmails(ctx context.Context, userID, email string, lim
 			FROM messages m
 			JOIN accounts a ON m.account_id = a.id
 			JOIN message_folder_state mfs ON m.id = mfs.message_id
-			JOIN folders f ON mfs.folder_id = f.id
+			JOIN folders f ON mfs.folder_id = f.id AND f.account_id = m.account_id
 			WHERE a.user_id = ?
 			  AND mfs.is_deleted = 0
 			  AND (
@@ -1345,7 +1345,7 @@ func (db *DB) RecentContactEmails(ctx context.Context, userID, email string, lim
 			  )
 		)
 		SELECT id, account_id, account_color, subject, from_name, from_email, date_received, snippet, has_attachments, body_text_path, body_html_path,
-		       has_attachments AS thread_has_attachments, folder_id, is_read, is_starred, thread_id, 1 AS thread_count
+		       has_attachments AS thread_has_attachments, folder_id, is_read, is_starred, thread_id, 1 AS thread_count, 0 AS multiple_mailboxes, is_shared
 		FROM matches
 		WHERE folder_rank = 1
 		ORDER BY date_received DESC, id DESC
