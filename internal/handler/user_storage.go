@@ -92,6 +92,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		}
 		// Provider pushes reach the handler that routes to the owners' stores.
 		option.IMAP.OnOutlookServiceChange(routed.OutlookServiceChanged)
+		option.IMAP.OnKeptContentRun(routed.keptContentJob)
 		option.IMAP.OnJMAPContactsChange(routed.JMAPContactsChanged)
 		created, updated := routed.userAccountHooks.Created, routed.userAccountHooks.Updated
 		routed.userAccountHooks.Created = func(ctx context.Context, id string) error {
@@ -365,6 +366,11 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/accounts/{id}/shared-mailboxes/discover", routed.handleDiscoverSharedMailboxes)
 		private("POST /api/accounts/{id}/shared-mailboxes/enabled", routed.handleSetSharedMailboxEnabled)
 		private("POST /api/accounts/{id}/shared-mailboxes/name", routed.handleSetSharedMailboxName)
+		private("GET /api/accounts/{id}/keep-content/manage", routed.handleManageKeepContent)
+		private("GET /api/accounts/{id}/keep-content/progress", routed.handleKeepContentProgress)
+		private("POST /api/accounts/{id}/keep-content", routed.handleSetKeepContent)
+		private("POST /api/accounts/{id}/keep-content/retry", routed.handleRetryKeepContent)
+		private("POST /api/accounts/{id}/keep-content/over-limit", routed.handleDownloadKeepContentOverLimit)
 		private("POST /api/accounts/{id}/edit", routed.handleUserUpdateAccount)
 		private("POST /api/accounts/{id}/color", routed.handleUserAccountColor)
 		private("POST /api/accounts/{id}/proxy", routed.handleUserSaveAccountProxy)
@@ -472,6 +478,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/accounts/{id}/folder-roles/create", routed.handleCreateFolderRoleFolder)
 		private("POST /api/accounts/{id}/folders", routed.handleCreateFolder)
 		private("GET /api/accounts/{id}/folders/manage", routed.handleManageFolders)
+		private("POST /api/accounts/{id}/folders/{folder}/keep-content", routed.handleSetFolderKeepContent)
 		private("POST /api/accounts/{id}/folders/order", routed.handleFolderOrder)
 		private("POST /api/accounts/{id}/tags/order", routed.handleTagOrder)
 		private("GET /api/folders/{id}/manage", routed.handleFolderInfo)

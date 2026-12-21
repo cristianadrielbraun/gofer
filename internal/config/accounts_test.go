@@ -840,3 +840,95 @@ func TestCreateAccountGoesLast(t *testing.T) {
 		t.Fatalf("accounts = %v, want %v", got, want)
 	}
 }
+
+func TestUpdateAccountNeedsPasswordForNewServer(t *testing.T) {
+	tests := []struct {
+		name string
+		// separate gives the account a sending login of its own.
+		separate bool
+		req      models.CreateAccountRequest
+		wantErr  error
+	}{
+		{name: "new IMAP server", req: models.CreateAccountRequest{Provider: "imap", IMAPHost: "imap.other.example"}, wantErr: ErrPasswordForNewServer},
+		{name: "new SMTP server", req: models.CreateAccountRequest{Provider: "imap", SMTPHost: "smtp.other.example"}, wantErr: ErrPasswordForNewServer},
+		{name: "new SMTP server with its own login", separate: true, req: models.CreateAccountRequest{Provider: "imap", SMTPHost: "smtp.other.example", Password: "secret"}, wantErr: ErrPasswordForNewServer},
+		{name: "new IMAP server with the password", req: models.CreateAccountRequest{Provider: "imap", IMAPHost: "imap.other.example", Password: "secret"}},
+		{name: "new SMTP server with the password", req: models.CreateAccountRequest{Provider: "imap", SMTPHost: "smtp.other.example", Password: "secret"}},
+		{name: "new SMTP server with its own password", separate: true, req: models.CreateAccountRequest{Provider: "imap", SMTPHost: "smtp.other.example", SmtpPassword: "sending secret"}},
+		{name: "same servers in other case", req: models.CreateAccountRequest{Provider: "imap", IMAPHost: "IMAP.example.com.", SMTPHost: " smtp.EXAMPLE.com"}},
+		{name: "other port and login", req: models.CreateAccountRequest{Provider: "imap", IMAPHost: "imap.example.com", IMAPPort: 143, IMAPTLSMode: "starttls", Username: "alex.other@example.com"}},
+		{name: "name only", req: models.CreateAccountRequest{DisplayName: "Alex at work"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			db, store := newAccountStoreTestStore(t)
+			seedAccountStoreTestUser(t, ctx, db)
+			create := secureAccountStoreTestRequest("alex@example.com")
+			if tt.separate {
+				create.SmtpUsername, create.SmtpPassword = "alex.sending@example.com", "sending secret"
+			}
+			account, err := store.CreateAccount(ctx, "default", create)
+			if err != nil {
+				t.Fatalf("CreateAccount() error = %v", err)
+			}
+			req := tt.req
+
+			err = store.UpdateAccount(ctx, account.ID, &req)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("UpdateAccount() error = %v, want %v", err, tt.wantErr)
+			}
+			var imapHost, smtpHost string
+			if err := db.Read().QueryRowContext(ctx, `SELECT imap_host, smtp_host FROM accounts WHERE id = ?`, account.ID).Scan(&imapHost, &smtpHost); err != nil {
+				t.Fatalf("query servers: %v", err)
+			}
+			if tt.wantErr != nil && (imapHost != "imap.example.com" || smtpHost != "smtp.example.com") {
+				t.Fatalf("servers = %q, %q after a refused change, want the saved ones", imapHost, smtpHost)
+			}
+		})
+	}
+}
+
+func TestUpdateJMAPAccountNeedsPasswordForNewServer(t *testing.T) {
+	ctx := context.Background()
+	db, store := newAccountStoreTestStore(t)
+	seedAccountStoreTestUser(t, ctx, db)
+	account, err := store.CreateAccount(ctx, "default", &models.CreateAccountRequest{
+		Provider: "jmap", EmailAddress: "robin@example.test", DisplayName: "Robin", Username: "robin@example.test",
+		JMAPSessionURL: "https://mail.example.test/.well-known/jmap", Password: "secret", AuthMethod: "plain",
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount() error = %v", err)
+	}
+
+	moved := &models.CreateAccountRequest{Provider: "jmap", EmailAddress: "robin@example.test", JMAPSessionURL: "https://jmap.other.example/.well-known/jmap"}
+	if err := store.UpdateAccount(ctx, account.ID, moved); !errors.Is(err, ErrPasswordForNewServer) {
+		t.Fatalf("UpdateAccount(new server) error = %v, want %v", err, ErrPasswordForNewServer)
+	}
+	samePath := &models.CreateAccountRequest{Provider: "jmap", EmailAddress: "robin@example.test", JMAPSessionURL: "https://mail.example.test:8443/jmap/session"}
+	if err := store.UpdateAccount(ctx, account.ID, samePath); err != nil {
+		t.Fatalf("UpdateAccount(same server) error = %v", err)
+	}
+	moved.Password = "secret"
+	if err := store.UpdateAccount(ctx, account.ID, moved); err != nil {
+		t.Fatalf("UpdateAccount(new server with the password) error = %v", err)
+	}
+}
+
+func TestUpdateOAuthAccountKeepsItsServers(t *testing.T) {
+	ctx := context.Background()
+	db, store := newAccountStoreTestStore(t)
+	seedAccountStoreTestUser(t, ctx, db)
+	account, err := store.CreateAccount(ctx, "default", providers.GmailAccountRequest("alex@gmail.com", "Alex", "1234"))
+	if err != nil {
+		t.Fatalf("CreateAccount() error = %v", err)
+	}
+
+	err = store.UpdateAccount(ctx, account.ID, &models.CreateAccountRequest{Provider: "gmail", IMAPHost: "imap.other.example", Password: "_oauth2_"})
+	if !errors.Is(err, ErrOAuthServersFixed) {
+		t.Fatalf("UpdateAccount() error = %v, want %v", err, ErrOAuthServersFixed)
+	}
+	if err := store.UpdateAccount(ctx, account.ID, &models.CreateAccountRequest{Provider: "gmail", IMAPHost: providers.GmailIMAPHost, DisplayName: "Alex G"}); err != nil {
+		t.Fatalf("UpdateAccount(same server) error = %v", err)
+	}
+}

@@ -140,3 +140,56 @@ func TestAccountChangesTestUsesTheSavedPasswordAndSavesNothing(t *testing.T) {
 		t.Fatalf("testing changed the account: name %q, password changed %t", data.DisplayName, saved != "saved-secret")
 	}
 }
+
+// A blank password keeps the saved one only for the servers it was saved for,
+// so testing other servers with it is refused before anything connects,
+// and typing the password again tests them.
+func TestAccountChangesTestRefusesTheSavedPasswordForOtherServers(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	imapPort, smtpPort := startPasswordMailServers(t, "lena@example.test", "saved-secret")
+	// The same servers under another name stand in for someone else's.
+	for _, host := range []string{"127.0.0.1", "localhost"} {
+		for protocol, port := range map[string]int{"imap": imapPort, "smtp": smtpPort} {
+			if err := db.AddPrivateTargetException(t.Context(), protocol, host, port, "administrator"); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.AddPlaintextTransportException(t.Context(), protocol, host, port, "administrator"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	account, err := h.accountStore.CreateAccount(t.Context(), "owner", &models.CreateAccountRequest{
+		Provider: "imap", AuthMethod: "plain", EmailAddress: "lena@example.test", DisplayName: "Lena",
+		IMAPHost: "127.0.0.1", IMAPPort: imapPort, IMAPTLSMode: "plaintext",
+		SMTPHost: "127.0.0.1", SMTPPort: smtpPort, SMTPTLSMode: "plaintext",
+		Username: "lena@example.test", Password: "saved-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	test := func(imapHost, smtpHost, password string) *httptest.ResponseRecorder {
+		values := url.Values{
+			"email_address": {"lena@example.test"}, "username": {"lena@example.test"}, "password": {password},
+			"imap_host": {imapHost}, "imap_port": {strconv.Itoa(imapPort)}, "imap_tls_mode": {"plaintext"},
+			"smtp_host": {smtpHost}, "smtp_port": {strconv.Itoa(smtpPort)}, "smtp_tls_mode": {"plaintext"},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/accounts/"+account.ID+"/test-changes", strings.NewReader(values.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetPathValue("id", account.ID)
+		rec := httptest.NewRecorder()
+		h.handleTestAccountChanges(rec, ownerRequest(req))
+		return rec
+	}
+
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"IMAP": test("localhost", "127.0.0.1", ""),
+		"SMTP": test("127.0.0.1", "localhost", ""),
+	} {
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Enter the password again") || rec.Header().Get(accountConnectionTestResultHeader) != "" {
+			t.Fatalf("%s server changed with a blank password = %d %q %q, want it refused", name, rec.Code, rec.Header().Get(accountConnectionTestResultHeader), rec.Body.String())
+		}
+	}
+	if rec := test("localhost", "localhost", "saved-secret"); rec.Header().Get(accountConnectionTestResultHeader) != "ok" {
+		t.Fatalf("other servers with the typed password = %d %q %q, want ok", rec.Code, rec.Header().Get(accountConnectionTestResultHeader), rec.Body.String())
+	}
+}

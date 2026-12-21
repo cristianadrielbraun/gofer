@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -21,6 +22,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 // A profile file carries a user's preferences, signatures, accounts and
@@ -107,6 +109,24 @@ type profileAccount struct {
 	SharedMailboxes []profileSharedMailbox `json:"shared_mailboxes,omitempty"`
 	// CatchAllDomains are the account's catch-all domains chosen in Gofer.
 	CatchAllDomains []string `json:"catch_all_domains,omitempty"`
+	// Keep is how much of the account's mail is kept on the server. Older
+	// exports and accounts without mail have none, and an import then leaves
+	// it as it is.
+	Keep *profileKeep `json:"keep,omitempty"`
+}
+
+type profileKeep struct {
+	// Level is "when_opened", "days:N" or "all", as the Keep mail dialog
+	// offers them.
+	Level string `json:"level"`
+	// Folders are the folders whose switch differs from what their role
+	// does anyway, by their name on the server, as rules name them.
+	Folders []profileFolderKeep `json:"folders,omitempty"`
+}
+
+type profileFolderKeep struct {
+	Folder string `json:"folder"`
+	Keep   bool   `json:"keep"`
 }
 
 type profileSharedMailbox struct {
@@ -330,6 +350,63 @@ func importProfileCatchAllDomains(ctx context.Context, db *storage.DB, owner, ac
 	return db.SetChosenCatchAllDomainsGuarded(ctx, owner, accountID, parsed, nil)
 }
 
+// exportProfileKeep reads how much of an account's mail is kept on the
+// server, for the profile; nil for accounts without mail, and for Local
+// folders, whose mail is only here.
+func exportProfileKeep(ctx context.Context, db *storage.DB, owner, provider, accountID string) (*profileKeep, error) {
+	if provider == providers.ProviderLocal || provider == providers.ProviderDAV {
+		return nil, nil
+	}
+	level, err := db.AccountKeepContent(ctx, owner, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("read how much mail is kept: %w", err)
+	}
+	keep := &profileKeep{Level: string(level)}
+	if level == models.KeepContentWhenOpened {
+		keep.Level = views.KeepContentWhenOpenedValue
+	}
+	choices, err := db.FolderKeepContentChoices(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("read which folders are kept: %w", err)
+	}
+	for _, folder := range slices.Sorted(maps.Keys(choices)) {
+		keep.Folders = append(keep.Folders, profileFolderKeep{Folder: folder, Keep: choices[folder] == models.FolderKeepContentOn})
+	}
+	return keep, nil
+}
+
+// importProfileKeep gives an account how much of its mail the profile keeps
+// on the server, and its folders' switches, in place of its own. A level
+// Gofer doesn't offer, as from a file edited by hand, leaves the account's
+// level as it is; Local folders have none.
+func importProfileKeep(ctx context.Context, db *storage.DB, owner, accountID string, keep *profileKeep) error {
+	if keep == nil {
+		return nil
+	}
+	value := keep.Level
+	if value == views.KeepContentWhenOpenedValue {
+		value = ""
+	}
+	if level, ok := models.ParseKeepContent(value); ok {
+		err := db.SetAccountKeepContentGuarded(ctx, owner, accountID, level, nil)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("import how much mail is kept: %w", err)
+		}
+	}
+	choices := make(map[string]models.FolderKeepContent, len(keep.Folders))
+	for _, folder := range keep.Folders {
+		choice := models.FolderKeepContentOff
+		if folder.Keep {
+			choice = models.FolderKeepContentOn
+		}
+		choices[strings.TrimSpace(folder.Folder)] = choice
+	}
+	if err := db.PresetFolderKeepContent(ctx, accountID, choices); err != nil {
+		return fmt.Errorf("import which folders are kept: %w", err)
+	}
+	return nil
+}
+
 func exportProfileAccount(ctx context.Context, store *config.AccountStore, db *storage.DB, owner string, account models.Account, ref string, signatureRefs map[string]string) (profileAccount, error) {
 	data, err := store.GetEditData(ctx, account.ID)
 	if err != nil {
@@ -365,6 +442,9 @@ func exportProfileAccount(ctx context.Context, store *config.AccountStore, db *s
 	}
 	if len(exported.CatchAllDomains) == 0 {
 		exported.CatchAllDomains = nil
+	}
+	if exported.Keep, err = exportProfileKeep(ctx, db, owner, data.Provider, account.ID); err != nil {
+		return profileAccount{}, err
 	}
 
 	contacts := data.ContactSync
@@ -777,12 +857,15 @@ type profileImportResult struct {
 	Accounts         []string
 	AccountsReplaced []string
 	AccountFailures  []string
-	Signatures       int
-	Contacts         int
-	ContactsReplaced int
-	ContactsSkipped  int
-	Preferences      bool
-	Rules            mailRulesImported
+	// AccountsKeptServers are accounts left as they were because the profile
+	// names other servers, which their saved password isn't sent to.
+	AccountsKeptServers []string
+	Signatures          int
+	Contacts            int
+	ContactsReplaced    int
+	ContactsSkipped     int
+	Preferences         bool
+	Rules               mailRulesImported
 	// RulesTooMany is set when the rules would have taken the user past the
 	// most rules one may have, so none were added.
 	RulesTooMany bool
@@ -828,7 +911,12 @@ func (h *Handler) importProfile(ctx context.Context, owner string, file *profile
 			accountIDs[account.Ref] = id
 			result.Accounts = append(result.Accounts, profileAccountName(account))
 		case plan.CanReplace && options.AccountActions[account.Ref] == profileConflictReplace:
-			if err := h.replaceProfileAccount(ctx, owner, plan.ExistingID, account, signatureIDs); err != nil {
+			err := h.replaceProfileAccount(ctx, owner, plan.ExistingID, account, signatureIDs)
+			if errors.Is(err, config.ErrPasswordForNewServer) || errors.Is(err, config.ErrOAuthServersFixed) {
+				result.AccountsKeptServers = append(result.AccountsKeptServers, profileAccountName(account))
+				continue
+			}
+			if err != nil {
 				log.Printf("profile import: replace account %s: %v", profileAccountName(account), err)
 				result.AccountFailures = append(result.AccountFailures, profileAccountName(account))
 				continue
@@ -1042,6 +1130,9 @@ func (h *Handler) importProfileAccount(ctx context.Context, owner string, accoun
 			return err
 		}
 		if err := importProfileSharedMailboxes(ctx, db, id, account.SharedMailboxes); err != nil {
+			return err
+		}
+		if err := importProfileKeep(ctx, db, owner, id, account.Keep); err != nil {
 			return err
 		}
 		if err := importProfileIdentities(ctx, db, owner, id, account.Identities, signatureIDs); err != nil {
@@ -1466,7 +1557,9 @@ func markImportedLoginResolved(w http.ResponseWriter, login string, remaining []
 // replaceProfileAccount gives an account that is already connected the
 // profile's settings: name, color, servers, contacts, calendars, signatures
 // and which services are on. It keeps the account's password or sign-in, its
-// mail and its identity.
+// mail and its identity. Servers other than the account's are refused, with
+// config.ErrPasswordForNewServer or config.ErrOAuthServersFixed, before
+// anything changes: the saved password only goes to its own servers.
 func (h *Handler) replaceProfileAccount(ctx context.Context, owner, id string, account profileAccount, signatureIDs map[string]string) error {
 	builtin := account.Provider == providers.ProviderGmail || account.Provider == providers.ProviderOutlook
 	name := strings.TrimSpace(account.DisplayName)
@@ -1534,6 +1627,9 @@ func (h *Handler) replaceProfileAccount(ctx context.Context, owner, id string, a
 			return err
 		}
 		if err := importProfileSharedMailboxes(ctx, db, id, account.SharedMailboxes); err != nil {
+			return err
+		}
+		if err := importProfileKeep(ctx, db, owner, id, account.Keep); err != nil {
 			return err
 		}
 		if err := importProfileIdentities(ctx, db, owner, id, account.Identities, signatureIDs); err != nil {

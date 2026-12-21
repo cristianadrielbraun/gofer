@@ -469,3 +469,37 @@ func TestRequestBlockedFollowsTheBrowserLanguage(t *testing.T) {
 		t.Fatalf("trigger = %q (%v)", trigger, err)
 	}
 }
+
+// Opening a translated message sends it to a translation service, so a link
+// on another site can't do it with the reader's session; the reading pane,
+// on Gofer's own page, still can.
+func TestTranslatedBodyNeedsGofersOwnPage(t *testing.T) {
+	cfg, err := newConfig("0.0.0.0:8090", "https://mail.example.test", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := cfg.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	get := func(path, fetchSite, referer string) int {
+		request := httptest.NewRequest(http.MethodGet, "https://mail.example.test"+path, nil)
+		if fetchSite != "" {
+			request.Header.Set("Sec-Fetch-Site", fetchSite)
+		}
+		if referer != "" {
+			request.Header.Set("Referer", referer)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response.Code
+	}
+	for _, site := range []string{"cross-site", "same-site", ""} {
+		if code := get("/email/42/body/translated?provider=deepl", site, "https://other.example/page"); code != http.StatusForbidden {
+			t.Errorf("translation opened from another site (%q) = %d", site, code)
+		}
+	}
+	if code := get("/email/42/body/translated?provider=deepl", "same-origin", "https://mail.example.test/"); code != http.StatusNoContent {
+		t.Errorf("translation in the reading pane = %d", code)
+	}
+	if code := get("/email/42/body", "cross-site", ""); code != http.StatusNoContent {
+		t.Errorf("the plain body, which sends nothing anywhere = %d", code)
+	}
+}

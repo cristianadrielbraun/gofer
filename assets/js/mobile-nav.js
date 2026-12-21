@@ -129,9 +129,19 @@
   var paneOpen = null
   var paneTimer = 0
   var paneClosing = false
+  var paneCloseWait = null
+  function isCurrentPaneClose(close, reader) {
+    return reader === close.reader && reader.firstElementChild === close.content &&
+      close.content.hasAttribute("aria-busy") === close.wasBusy
+  }
+
   function checkPaneState() {
-    var open = !!document.querySelector("#main-content > [data-mail-reader] > :not([data-mail-view-empty])")
-    if (paneOpen === null || !document.querySelector("#main-content > [data-mail-reader]")) {
+    var reader = document.querySelector("#main-content > [data-mail-reader]")
+    if (paneCloseWait && !isCurrentPaneClose(paneCloseWait, reader)) {
+      paneCloseWait.finish()
+    }
+    var open = !!(reader && reader.querySelector(":scope > :not([data-mail-view-empty])"))
+    if (paneOpen === null || !reader) {
       paneOpen = open
       return
     }
@@ -178,6 +188,32 @@
     if (root.getAttribute("data-pane-anim") === "closing") return
     clearTimeout(paneTimer)
     root.setAttribute("data-pane-anim", "closing")
+    // On a phone, Mail and Contacts clear the reader once its slide has ended.
+    if (!desktop.matches) {
+      var close = {
+        reader: reader,
+        content: content,
+        wasBusy: content.hasAttribute("aria-busy"),
+        finish: function () {
+          if (paneCloseWait !== close) return
+          paneCloseWait = null
+          if (root.getAttribute("data-pane-anim") !== "closing") return
+          var currentReader = document.querySelector("#main-content > [data-mail-reader]")
+          if (isCurrentPaneClose(close, currentReader)) clear()
+          // The observer should not start a second list animation after this one.
+          paneOpen = !!document.querySelector("#main-content > [data-mail-reader] > :not([data-mail-view-empty])")
+          root.removeAttribute("data-pane-anim")
+        },
+      }
+      paneCloseWait = close
+      // The CSS animation starts at paint, independently of a JS timer.
+      var motion = reader.getAnimations && reader.getAnimations().find(function (animation) {
+        return animation.animationName === "pane-push-out"
+      })
+      if (motion) motion.finished.then(close.finish, close.finish)
+      else close.finish()
+      return
+    }
     paneTimer = setTimeout(function () {
       if (reader.isConnected && reader.firstElementChild === content) {
         paneClosing = true

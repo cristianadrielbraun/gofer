@@ -1761,7 +1761,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-github.com/go-jose/go-jose/v4 v4.1.4
+github.com/go-jose/go-jose/v4 v4.1.9
 License: Apache-2.0
 https://pkg.go.dev/github.com/go-jose/go-jose/v4
 
@@ -1970,7 +1970,7 @@ https://pkg.go.dev/github.com/go-jose/go-jose/v4
 
 
 ================================================================================
-github.com/go-jose/go-jose/v4/json v4.1.4
+github.com/go-jose/go-jose/v4/json v4.1.9
 License: BSD-3-Clause
 https://pkg.go.dev/github.com/go-jose/go-jose/v4/json
 
@@ -2439,7 +2439,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ================================================================================
-github.com/klauspost/compress v1.20.1
+github.com/klauspost/compress v1.21.0
 License: Apache-2.0, BSD-3-Clause, MIT
 https://pkg.go.dev/github.com/klauspost/compress
 
@@ -2750,7 +2750,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ================================================================================
-github.com/klauspost/compress/internal/snapref v1.20.1
+github.com/klauspost/compress/internal/snapref v1.21.0
 License: BSD-3-Clause
 https://pkg.go.dev/github.com/klauspost/compress/internal/snapref
 
@@ -2784,7 +2784,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================================
-github.com/klauspost/compress/zstd/internal/xxhash v1.20.1
+github.com/klauspost/compress/zstd/internal/xxhash v1.21.0
 License: MIT
 https://pkg.go.dev/github.com/klauspost/compress/zstd/internal/xxhash
 
@@ -3485,7 +3485,7 @@ SOFTWARE.
 
 
 ================================================================================
-golang.org/x/crypto v0.57.0
+golang.org/x/crypto v0.61.0
 License: BSD-3-Clause
 https://pkg.go.dev/golang.org/x/crypto
 
@@ -3519,7 +3519,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================================
-golang.org/x/net v0.59.0
+golang.org/x/net v0.65.0
 License: BSD-3-Clause
 https://pkg.go.dev/golang.org/x/net
 
@@ -3587,7 +3587,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================================
-golang.org/x/sync/errgroup v0.24.0
+golang.org/x/sync/errgroup v0.25.0
 License: BSD-3-Clause
 https://pkg.go.dev/golang.org/x/sync/errgroup
 
@@ -3621,7 +3621,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================================
-golang.org/x/sys v0.49.0
+golang.org/x/sys v0.51.0
 License: BSD-3-Clause
 https://pkg.go.dev/golang.org/x/sys
 
@@ -3655,7 +3655,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================================
-golang.org/x/text v0.42.0
+golang.org/x/text v0.45.0
 License: BSD-3-Clause
 https://pkg.go.dev/golang.org/x/text
 

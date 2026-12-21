@@ -1490,7 +1490,16 @@ func (o *SyncOrchestrator) publishNewMail(ctx context.Context, accountID, folder
 		}
 	}
 
-	folderRole, _ := o.imapRepository().GetFolderRole(ctx, folderID)
+	var folderRole string
+	var sharedInUnifiedInbox bool
+	err := o.withSyncStore(ctx, func(db *storage.DB) error {
+		var err error
+		folderRole, sharedInUnifiedInbox, err = db.NewMailFolderRole(ctx, accountID, folderID)
+		return err
+	})
+	if err != nil {
+		log.Printf("new mail %s/%s: read folder role: %v", accountID, folderID, err)
+	}
 	payload := map[string]any{
 		"count":        len(summary.arrivals),
 		"unread_count": unread,
@@ -1499,6 +1508,9 @@ func (o *SyncOrchestrator) publishNewMail(ctx context.Context, accountID, folder
 		"preview":      latest.Snippet,
 		"from_name":    latest.FromName,
 		"from_email":   latest.FromEmail,
+	}
+	if sharedInUnifiedInbox {
+		payload["shared_in_unified_inbox"] = true
 	}
 	if avatarURL := o.imapSenderAvatarURL(ctx, latest.FromEmail); avatarURL != "" {
 		payload["avatar_url"] = avatarURL

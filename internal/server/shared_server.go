@@ -18,6 +18,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/store"
 	"github.com/cristianadrielbraun/gofer/internal/views"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -337,21 +338,48 @@ func loadOrGenerateSecretKey(path string) []byte {
 		return key
 	}
 
+	key, err := secretKeyAt(path)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	return key
+}
+
+// secretKeyAt reads the 32-byte key at path, or makes one when there is no
+// file there yet. Saved mailbox passwords can be read only with the key they
+// were saved with, so a file that is there but can't be read, or isn't 32
+// bytes, is an error: replacing it would lose them all.
+func secretKeyAt(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
-	if err == nil && len(data) == 32 {
-		return data
+	if err == nil {
+		if len(data) != 32 {
+			return nil, fmt.Errorf("secret key %s is %d bytes, not 32. Gofer needs the original file to read saved passwords: restore it from a backup, or set GOFER_SECRET_KEY to the key in hex", path, len(data))
+		}
+		return data, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read secret key: %w", err)
 	}
 
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
-		log.Fatalf("generate secret key: %v", err)
+		return nil, fmt.Errorf("generate secret key: %w", err)
 	}
-
-	os.MkdirAll(filepath.Dir(path), 0755)
-	if err := os.WriteFile(path, key, 0600); err != nil {
-		log.Fatalf("write secret key: %v", err)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return nil, fmt.Errorf("create the folder for the secret key: %w", err)
 	}
-
+	// O_EXCL: a key that appeared meanwhile is kept, never overwritten.
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("write secret key: %w", err)
+	}
+	if _, err := file.Write(key); err != nil {
+		file.Close()
+		return nil, fmt.Errorf("write secret key: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return nil, fmt.Errorf("write secret key: %w", err)
+	}
 	log.Printf("generated new secret key at %s", path)
-	return key
+	return key, nil
 }

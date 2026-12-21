@@ -59,8 +59,13 @@ func (h *Handler) handleUserSaveAccountContactSync(w http.ResponseWriter, r *htt
 	cfg := contactTestConfig(r, owner, id)
 	password := r.FormValue("password")
 	cfg.Enabled = cfg.BaseURL != "" || len(cfg.AddressBooks) > 0 || cfg.Username != "" || password != ""
+	savedHosts, err := h.accountServerHostsFor(r.Context(), owner, id)
+	if err != nil {
+		userContactSetupError(w, r, err)
+		return
+	}
 	inputMessage := ""
-	err := h.userIMAP.RunAccountService(r.Context(), owner, id, mail.AccountServiceContacts, 2*time.Minute, func(ctx context.Context) error {
+	err = h.userIMAP.RunAccountService(r.Context(), owner, id, mail.AccountServiceContacts, 2*time.Minute, func(ctx context.Context) error {
 		snapshot, err := h.userAccounts.SnapshotServices(ctx, owner, id)
 		if err != nil {
 			return err
@@ -76,6 +81,11 @@ func (h *Handler) handleUserSaveAccountContactSync(w http.ResponseWriter, r *htt
 			if len(cfg.AddressBooks) == 0 || cfg.Username == "" {
 				inputMessage = i18n.T(ctx, "server.msg.choose_at_least_one_carddav_address_book")
 				return nil
+			}
+			if password == "" {
+				// The saved password only goes to the servers the account
+				// already uses.
+				ctx = withSavedPasswordHosts(ctx, savedHosts)
 			}
 			password, err = snapshot.ContactSyncPassword(password)
 			if err != nil || password == "" {
@@ -129,14 +139,22 @@ func (h *Handler) handleUserTestAccountContactSync(w http.ResponseWriter, r *htt
 		return
 	}
 	owner, id := h.userID(r.Context()), r.PathValue("id")
+	savedHosts, err := h.accountServerHostsFor(r.Context(), owner, id)
+	if err != nil {
+		userContactSetupError(w, r, err)
+		return
+	}
 	var result string
 	inputStatus := 0
-	err := h.userIMAP.RunAccountService(r.Context(), owner, id, mail.AccountServiceContacts, cardDAVDiscoveryOverallTimeout, func(ctx context.Context) error {
+	err = h.userIMAP.RunAccountService(r.Context(), owner, id, mail.AccountServiceContacts, cardDAVDiscoveryOverallTimeout, func(ctx context.Context) error {
 		snapshot, err := h.userAccounts.SnapshotServices(ctx, owner, id)
 		if err != nil {
 			return err
 		}
 		cfg := contactTestConfig(r, owner, id)
+		if r.FormValue("password") == "" {
+			ctx = withSavedPasswordHosts(ctx, savedHosts)
+		}
 		password, err := snapshot.ContactSyncPassword(r.FormValue("password"))
 		if err != nil || password == "" {
 			inputStatus = http.StatusBadRequest
@@ -185,7 +203,12 @@ func (h *Handler) handleUserDiscoverAccountContactSync(w http.ResponseWriter, r 
 	}
 	streaming := strings.Contains(r.Header.Get("Accept"), "application/x-ndjson")
 	streamed := false
-	err := h.userIMAP.RunAccountService(r.Context(), owner, id, mail.AccountServiceContacts, cardDAVDiscoveryOverallTimeout, func(ctx context.Context) error {
+	savedHosts, err := h.accountServerHostsFor(r.Context(), owner, id)
+	if err != nil {
+		userContactSetupError(w, r, err)
+		return
+	}
+	err = h.userIMAP.RunAccountService(r.Context(), owner, id, mail.AccountServiceContacts, cardDAVDiscoveryOverallTimeout, func(ctx context.Context) error {
 		snapshot, err := h.userAccounts.SnapshotServices(ctx, owner, id)
 		if err != nil {
 			return err
@@ -209,6 +232,9 @@ func (h *Handler) handleUserDiscoverAccountContactSync(w http.ResponseWriter, r 
 		} else if len(candidates) == 0 {
 			writeJSONError(w, r, http.StatusBadRequest, "enter a CardDAV base URL, or use Attempt URL autodiscover")
 			return nil
+		}
+		if r.FormValue("password") == "" {
+			ctx = withSavedPasswordHosts(ctx, savedHosts)
 		}
 		password, err := snapshot.ContactSyncPassword(r.FormValue("password"))
 		if err != nil || password == "" {

@@ -302,7 +302,7 @@ func (h *Handler) mcpAccountView(ctx context.Context, userID, accountID string) 
 	if err != nil {
 		return mcpAccount{}, err
 	}
-	return h.mcpAccountDetails(ctx, account), nil
+	return h.mcpAccountDetails(ctx, userID, account), nil
 }
 
 func (h *Handler) mcpSetService(ctx context.Context, accountID, service string, enabled bool) error {
@@ -524,10 +524,11 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	// It can make Gofer sign in with the stored mailbox password to a host the
-	// call names, and the old hosts, ports and sender name do not come back.
+	// The old hosts, ports and sender name do not come back. A new server
+	// needs the password in the call: the saved one only goes to the servers
+	// it was saved for.
 	mcp.AddTool(server, mcpSecretTool[mcpUpdateAccountIn](&mcp.Tool{Name: "update_account", Title: "Change an account", Annotations: reconfigures,
-		Description: "Change an account's name, address, sender name, server settings or password. Only what is given changes. What can change depends on the account, as in Gofer's settings: Gmail and Outlook accounts take only the name, address and sender name; iCloud ones no server settings; JMAP ones no IMAP or SMTP settings; accounts with only contacts and calendars only their name; Local folders nothing."}),
+		Description: "Change an account's name, address, sender name, server settings or password. Only what is given changes. What can change depends on the account, as in Gofer's settings: Gmail and Outlook accounts take only the name, address and sender name; iCloud ones no server settings; JMAP ones no IMAP or SMTP settings; accounts with only contacts and calendars only their name; Local folders nothing. A new server needs password too (smtp_password for a new SMTP server when sending has its own login): a saved password is only used with the servers it was saved for."}),
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpUpdateAccountIn) (*mcp.CallToolResult, mcpAccount, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
 			if err != nil {
@@ -653,11 +654,11 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, view, err
 		})
 
-	// It can make Gofer sign in with the stored mailbox password to a URL the
-	// call names, and turning the calendar off unselects every calendar, so
-	// which ones were chosen does not come back.
+	// Turning the calendar off unselects every calendar, so which ones were
+	// chosen does not come back. The stored mailbox password only goes to
+	// the servers the account already uses, whatever URL the call names.
 	mcp.AddTool(server, &mcp.Tool{Name: "set_account_services", Title: "Turn mail, contacts or calendar on or off", Annotations: reconfigures,
-		Description: "Turn an account's mail, contacts or calendar sync on or off. Turning contacts or calendars on for the first time finds them on the account's server (CardDAV, CalDAV), signing in as the account."},
+		Description: "Turn an account's mail, contacts or calendar sync on or off. Turning contacts or calendars on for the first time finds them on the account's server (CardDAV, CalDAV), signing in as the account. The account's saved password only goes to servers it already uses, so a carddav_url or caldav_url on another server is refused: set those up in Gofer's settings with their own password."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpServicesIn) (*mcp.CallToolResult, mcpAccount, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
 			if err != nil {

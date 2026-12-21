@@ -770,6 +770,8 @@ func AdminJobKindName(ctx context.Context, kind string) string {
 		return i18n.T(ctx, "admin.jobs.kind.health_check")
 	case models.AdminJobRefusalCheck:
 		return i18n.T(ctx, "admin.jobs.kind.refusal_check")
+	case models.AdminJobKeepMail:
+		return i18n.T(ctx, "admin.jobs.kind.keep_mail")
 	}
 	return kind
 }

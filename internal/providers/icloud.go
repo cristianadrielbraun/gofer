@@ -21,6 +21,10 @@ const (
 	ICloudSMTPTLSMode = "starttls"
 	ICloudCardDAVURL  = "https://contacts.icloud.com"
 	ICloudCalDAVURL   = "https://caldav.icloud.com"
+	// ICloudDAVDomain holds every CardDAV and CalDAV server of iCloud: Apple
+	// moves each person from the two above to servers of their own, such as
+	// p63-caldav.icloud.com.
+	ICloudDAVDomain = "icloud.com"
 
 	ICloudAppPasswordURL = "https://account.apple.com"
 )

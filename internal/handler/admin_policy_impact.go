@@ -11,6 +11,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/admin"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -85,7 +86,7 @@ func (hooks adminRuntimeHooks) PolicyLosses(ctx context.Context, impact policy.I
 	counter := &adminLossCounter{h: h, ctx: ctx, actor: actor, impact: impact, uses: map[string]storage.PolicyUse{}}
 	for _, count := range []func() (*admin.PolicyLoss, error){
 		counter.mailboxesThatStop, counter.overAccountLimit, counter.exportsThatPause, counter.importsThatPause,
-		counter.subscriptionsThatStop, counter.devicesThatStop, counter.slowerSync,
+		counter.subscriptionsThatStop, counter.devicesThatStop, counter.slowerSync, counter.lessKeptMail,
 	} {
 		loss, err := count()
 		if err != nil {
@@ -348,6 +349,28 @@ func (c *adminLossCounter) slowerSync() (*admin.PolicyLoss, error) {
 			return []string{""}, nil
 		}
 		return nil, nil
+	})
+}
+
+// lessKeptMail counts the accounts a lower limit on mail kept on the server
+// keeps less of than before: what Gofer downloaded on its own beyond it is
+// removed. Each is named, as people know their accounts by name.
+func (c *adminLossCounter) lessKeptMail() (*admin.PolicyLoss, error) {
+	level := func(resolved policy.Resolved) models.KeepContent {
+		value, _ := resolved.Value.(string)
+		return policy.KeepContentLevel(value)
+	}
+	changes := c.people(policy.MaxKeepContent, func(before, after policy.Resolved) bool { return level(after).Rank() < level(before).Rank() })
+	return c.loss(policy.MaxKeepContent, "keep_less", views.AdminUserTabMailboxes, changes, func(change policy.Change, use storage.PolicyUse) ([]string, error) {
+		before := policy.KeepContentLimits{MaxLevel: level(change.Before)}
+		after := policy.KeepContentLimits{MaxLevel: level(change.After)}
+		var less []string
+		for _, mailbox := range use.Mailboxes {
+			if before.Level(mailbox.KeepContent).Rank() > after.Level(mailbox.KeepContent).Rank() {
+				less = append(less, adminMailboxName(mailbox))
+			}
+		}
+		return less, nil
 	})
 }
 

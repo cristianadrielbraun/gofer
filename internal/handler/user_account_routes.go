@@ -419,6 +419,10 @@ func userAccountError(w http.ResponseWriter, r *http.Request, err error) {
 		http.Error(w, i18n.T(r.Context(), "server.error.this_mailbox_is_already_connected_to_gofer"), http.StatusConflict)
 		return
 	}
+	if errors.Is(err, config.ErrPasswordForNewServer) || errors.Is(err, config.ErrOAuthServersFixed) {
+		http.Error(w, serverText(r.Context(), err.Error()), http.StatusBadRequest)
+		return
+	}
 	if storage.IsMailAllowlistError(err) || config.IsAccountLimitError(err) {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusForbidden)
 		return

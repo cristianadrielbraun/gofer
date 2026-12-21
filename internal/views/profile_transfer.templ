@@ -60,6 +60,9 @@ type ProfileImportResultData struct {
 	Accounts         []string
 	AccountsReplaced []string
 	AccountFailures  []string
+	// AccountsKeptServers are accounts whose settings weren't replaced
+	// because the profile names other servers.
+	AccountsKeptServers []string
 	Signatures       int
 	Contacts         int
 	ContactsReplaced int
@@ -388,6 +391,12 @@ templ ProfileImportResult(result ProfileImportResultData) {
 				<div class="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive" role="alert">
 					@icon.TriangleAlert(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
 					<p>{ profileAccountFailureMessage(ctx, result.AccountFailures) }</p>
+				</div>
+			}
+			if len(result.AccountsKeptServers) > 0 {
+				<div class="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive" role="alert">
+					@icon.TriangleAlert(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
+					<p>{ i18n.N(ctx, "transfer.profile.result.servers_kept", len(result.AccountsKeptServers), "accounts", settingsJoinAnd(ctx, result.AccountsKeptServers)) }</p>
 				</div>
 			}
 		}

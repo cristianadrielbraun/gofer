@@ -100,6 +100,23 @@ func assertInert(t *testing.T, name, output string) {
 	}
 }
 
+// An SVG link can lead only to a place in the message: anywhere else would
+// open inside the message's frame, as only HTML links open in a new tab. An
+// image map's links stay, and open in a new tab like other links.
+func TestSanitizeHTMLKeepsSVGLinksInsideTheMessage(t *testing.T) {
+	for input, want := range map[string]string{
+		`<svg><a xlink:href="https://example.com/"><text>x</text></a></svg>`:      `<svg><a><text>x</text></a></svg>`,
+		`<svg><a href="https://example.com/"><text>x</text></a></svg>`:            `<svg><a><text>x</text></a></svg>`,
+		`<svg><a href="data:image/svg+xml,&lt;svg/&gt;"><text>x</text></a></svg>`: `<svg><a><text>x</text></a></svg>`,
+		`<svg><a xlink:href="#part"><text>x</text></a></svg>`:                     `<svg><a href="#part"><text>x</text></a></svg>`,
+		`<map name="m"><area href="https://example.com/" shape="rect"></map>`:     `<map name="m"><area href="https://example.com/" shape="rect"/></map>`,
+	} {
+		if got := string(SanitizeHTML([]byte(input))); got != want {
+			t.Errorf("SanitizeHTML(%s) = %s, want %s", input, got, want)
+		}
+	}
+}
+
 func TestSanitizeHTMLRemovesCode(t *testing.T) {
 	for name, input := range sanitizerAttacks {
 		out := string(SanitizeHTML([]byte(input)))

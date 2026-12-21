@@ -350,3 +350,47 @@ func TestMCPOAuthLimitsEachAddress(t *testing.T) {
 		t.Fatalf("third refused try in a minute = %d", status)
 	}
 }
+
+// Any app can register with any address, so a request Gofer can't answer
+// shows an error page instead of sending the person to that address: a link
+// to Gofer would otherwise lead straight to a page of the link's maker.
+func TestMCPOAuthRequestErrorsDoNotRedirect(t *testing.T) {
+	h, _, srv := mcpTestServer(t)
+	reg, err := http.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(`{"client_name":"Notes","redirect_uris":["https://notes.example/callback"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registered map[string]any
+	_ = json.NewDecoder(reg.Body).Decode(&registered)
+	reg.Body.Close()
+	clientID, _ := registered["client_id"].(string)
+	_, challenge := oauthPKCE()
+	user, err := h.auth.GetUserByID(t.Context(), "owner")
+	if err != nil || user == nil {
+		t.Fatal(err)
+	}
+	good := url.Values{"client_id": {clientID}, "redirect_uri": {"https://notes.example/callback"}, "response_type": {"code"},
+		"state": {"s"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}, "scope": {"mail.read"}}
+	for name, change := range map[string]func(url.Values){
+		"response type": func(v url.Values) { v.Set("response_type", "token") },
+		"no PKCE":       func(v url.Values) { v.Del("code_challenge") },
+		"resource":      func(v url.Values) { v.Set("resource", "https://other.example/mcp") },
+	} {
+		values := url.Values{}
+		for k, v := range good {
+			values[k] = v
+		}
+		change(values)
+		for _, signedIn := range []bool{false, true} {
+			req := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+values.Encode(), nil)
+			if signedIn {
+				req = req.WithContext(goferauth.ContextWithUser(req.Context(), user))
+			}
+			rec := httptest.NewRecorder()
+			h.handleOAuthAuthorize(rec, req)
+			if rec.Code != http.StatusBadRequest || rec.Header().Get("Location") != "" {
+				t.Errorf("%s (signed in: %t) = %d to %q, want an error page", name, signedIn, rec.Code, rec.Header().Get("Location"))
+			}
+		}
+	}
+}

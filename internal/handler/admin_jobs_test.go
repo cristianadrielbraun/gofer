@@ -409,3 +409,46 @@ func TestAdminUsersBulkJobState(t *testing.T) {
 		t.Errorf("a failure says %q", got)
 	}
 }
+
+// A keep-mail run that downloads is listed for its owner with its progress,
+// leaves the list when it finishes cleanly, and stays when Gofer stopped it
+// or it failed.
+func TestAdminJobsFollowKeepMailRuns(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	h := &Handler{jobs: newAdminJobs(nil), db: f.system}
+	listed := func() []models.AdminJob {
+		var jobs []models.AdminJob
+		for _, job := range h.jobs.list() {
+			if job.Kind == models.AdminJobKeepMail {
+				jobs = append(jobs, job)
+			}
+		}
+		return jobs
+	}
+
+	progress, finish := h.keptContentJob(managedMCPAlex, "acct-1")
+	progress(423, 738)
+	if jobs := listed(); len(jobs) != 1 || jobs[0].ForUserID != managedMCPAlex || jobs[0].ForUsername == managedMCPAlex || jobs[0].Done != 423 || jobs[0].Total != 738 || jobs[0].CanStop {
+		t.Fatalf("running = %+v, want Alex's run at 423 of 738 without Stop", jobs)
+	}
+	finish(nil)
+	if jobs := listed(); len(jobs) != 0 {
+		t.Fatalf("finished cleanly = %+v, want it gone", jobs)
+	}
+
+	_, finish = h.keptContentJob(managedMCPAlex, "acct-1")
+	finish(errors.Join(context.Canceled))
+	_, finish = h.keptContentJob(managedMCPAlex, "acct-1")
+	finish(errors.New("read how much mail to keep: the database is busy"))
+	states := map[string]string{}
+	for _, job := range listed() {
+		states[job.State] = job.Error
+	}
+	if len(states) != 2 || states[models.AdminJobStopped] != "" || states[models.AdminJobFailed] != "read how much mail to keep: the database is busy" {
+		t.Fatalf("stopped and failed runs = %v", states)
+	}
+
+	if progress, finish := (&Handler{}).keptContentJob(managedMCPAlex, "acct-1"); progress != nil || finish != nil {
+		t.Fatal("reported without a Jobs list")
+	}
+}

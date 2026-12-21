@@ -368,7 +368,7 @@ func (p *userContactPull) dav(ctx context.Context) (int, error) {
 		}
 		page := storage.InboundContactBookPage{Full: result.Fallback, SyncToken: result.SyncToken}
 		for _, response := range result.Responses {
-			remote := absoluteDAVHref(book.URL, response.Href)
+			remote, _ := cardDAVHref(book.URL, response.Href)
 			if remote == "" {
 				continue
 			}

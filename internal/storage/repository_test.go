@@ -306,14 +306,15 @@ func TestUpsertProviderSyncMessagesHydratesExistingIMAPMessage(t *testing.T) {
 	if err := db.UpsertFolders(ctx, []UpsertFolderInput{{ID: "acc_inbox", AccountID: "acc", RemoteID: "INBOX", ProviderRemoteID: "graph-inbox", Name: "Inbox", Role: "inbox", Selectable: true}}); err != nil {
 		t.Fatalf("UpsertFolders() error = %v", err)
 	}
+	sent := time.Date(2026, 6, 22, 10, 0, 0, 0, time.UTC)
 	if err := db.UpsertSyncMessages(ctx, []SyncMessage{{
 		AccountID: "acc",
 		FolderID:  "acc_inbox",
 		RemoteUID: 7,
 		MessageID: "<shared@example.com>",
-		Subject:   "IMAP version",
+		Subject:   "Shared message",
 		FromEmail: "sender@example.com",
-		DateSent:  time.Now(),
+		DateSent:  sent,
 		IsRead:    false,
 	}}); err != nil {
 		t.Fatalf("UpsertSyncMessages() error = %v", err)
@@ -329,10 +330,10 @@ func TestUpsertProviderSyncMessagesHydratesExistingIMAPMessage(t *testing.T) {
 		ProviderMessageID: "graph-message-1",
 		InternetMessageID: "<shared@example.com>",
 		ProviderThreadID:  "conversation-1",
-		Subject:           "Graph version",
+		Subject:           "Shared message",
 		FromEmail:         "sender@example.com",
-		DateSent:          time.Now(),
-		DateReceived:      time.Now(),
+		DateSent:          sent,
+		DateReceived:      sent,
 		IsRead:            true,
 		ToRecipients:      []Recipient{{Name: "To", Email: "to@example.com"}},
 		CCRecipients:      []Recipient{{Name: "Cc", Email: "cc@example.com"}},
