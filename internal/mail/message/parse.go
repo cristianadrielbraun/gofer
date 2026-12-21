@@ -6,6 +6,7 @@ import (
 	"fmt"
 	stdhtml "html"
 	"io"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -364,11 +365,31 @@ func TextFromHTML(raw []byte) string {
 		return ""
 	}
 	var buf strings.Builder
-	appendHTMLText(doc, &buf)
+	appendHTMLText(doc, &buf, false)
 	return strings.TrimSpace(buf.String())
 }
 
-func appendHTMLText(n *xhtml.Node, buf *strings.Builder) {
+// TextForReading returns an escaped, wrapping text body for the reader frame.
+func TextForReading(plain string, rich []byte) []byte {
+	if strings.TrimSpace(plain) == "" && len(rich) != 0 {
+		doc, err := xhtml.Parse(bytes.NewReader(rich))
+		if err == nil {
+			var buf strings.Builder
+			appendHTMLText(doc, &buf, true)
+			var lines []string
+			for _, line := range strings.Split(buf.String(), "\n") {
+				if line = strings.TrimSpace(line); line != "" {
+					lines = append(lines, line)
+				}
+			}
+			plain = strings.Join(lines, "\n")
+		}
+	}
+	return []byte(`<pre style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0">` +
+		stdhtml.EscapeString(plain) + "</pre>")
+}
+
+func appendHTMLText(n *xhtml.Node, buf *strings.Builder, reader bool) {
 	if n == nil {
 		return
 	}
@@ -378,13 +399,17 @@ func appendHTMLText(n *xhtml.Node, buf *strings.Builder) {
 		return
 	}
 
+	separator := byte(' ')
+	if reader {
+		separator = '\n'
+	}
 	if n.Type == xhtml.ElementNode {
 		name := strings.ToLower(n.Data)
 		if shouldSkipPreviewElement(name) || elementHiddenFromPreview(n) {
 			return
 		}
 		if name == "br" {
-			writePreviewSpace(buf)
+			buf.WriteByte(separator)
 			return
 		}
 		if name == "img" {
@@ -392,16 +417,29 @@ func appendHTMLText(n *xhtml.Node, buf *strings.Builder) {
 			writePreviewToken(buf, alt)
 		}
 		if isPreviewBlockElement(name) {
-			writePreviewSpace(buf)
+			buf.WriteByte(separator)
+		}
+		if reader && name == "li" {
+			buf.WriteString("-")
 		}
 	}
 
+	start := buf.Len()
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		appendHTMLText(c, buf)
+		appendHTMLText(c, buf, reader)
+	}
+	if reader && n.Type == xhtml.ElementNode && n.Data == "a" {
+		href, _ := htmlAttr(n, "href")
+		href = strings.TrimSpace(href)
+		target, err := url.Parse(href)
+		if err == nil && ((target.Scheme == "http" || target.Scheme == "https") && target.Host != "" || target.Scheme == "mailto" && target.Opaque != "") &&
+			strings.TrimSpace(buf.String()[start:]) != href {
+			buf.WriteString(" <" + href + ">")
+		}
 	}
 
 	if n.Type == xhtml.ElementNode && isPreviewBlockElement(strings.ToLower(n.Data)) {
-		writePreviewSpace(buf)
+		buf.WriteByte(separator)
 	}
 }
 
@@ -426,12 +464,6 @@ func startsWithPunctuation(s string) bool {
 		}
 	}
 	return false
-}
-
-func writePreviewSpace(buf *strings.Builder) {
-	if buf.Len() > 0 {
-		buf.WriteByte(' ')
-	}
 }
 
 func shouldSkipPreviewElement(name string) bool {

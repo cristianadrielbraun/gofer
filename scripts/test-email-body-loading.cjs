@@ -74,6 +74,7 @@ const context = vm.createContext({
   CustomEvent: class {},
   getEmailBodyBaseTheme: () => 'light',
   defaultEmailBodyMode: () => 'light',
+  emailBodyTextOnly: false,
   readEmailBodyPalette: () => ({}),
   updateEmailBodySchemeButton() {},
   goferT: key => key,
@@ -268,5 +269,29 @@ bodyReady()
 context.translateEmail('7', translateButton, 'fr')
 assert.equal(navigations.length, requestsBeforeResize + 3, 'a different language starts a new request')
 assert.equal(translateButton.disabled, true)
+
+const previousNavigationCount = navigations.length
+context.emailBodyTextOnly = true
+frame.dataset.translationActive = 'true'
+frame.dataset.translationProvider = 'deepl'
+frame.dataset.translationTargetLanguage = 'tr'
+frame.dataset.remoteLoaded = 'true'
+assert.equal(context.applyEmailBodyTheme(frame), true)
+assert.equal(navigations.length, previousNavigationCount + 1, 'translated TXT requests a new body')
+const translatedText = new URL(navigations.at(-1))
+assert.equal(translatedText.pathname, '/email/7/body/translated')
+assert.equal(translatedText.searchParams.get('mode'), 'text')
+assert.equal(translatedText.searchParams.get('text'), 'large')
+assert.equal(translatedText.searchParams.get('provider'), 'deepl')
+assert.equal(translatedText.searchParams.get('target_language'), 'tr')
+assert.equal(translatedText.searchParams.has('remote'), false, 'TXT suppresses remote images')
+assert.equal(context.applyEmailBodyTheme(frame), false, 'a pending translated TXT URL is reused')
+assert.equal(loading(), true)
+bodyReady()
+assert.equal(loading(), false)
+const withRemote = new URL(translatedText)
+withRemote.searchParams.set('remote', 'true')
+assert.equal(context.setEmailBodyFrameSrc(frame, withRemote), false)
+assert.equal(navigations.length, previousNavigationCount + 1, 'TXT prevents a remote-image reload even when requested')
 
 console.log('Email body loading tests passed')

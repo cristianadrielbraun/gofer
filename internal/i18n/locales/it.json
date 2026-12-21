@@ -4988,6 +4988,7 @@
   "mail.body_style.light_label": "Usa il corpo dell'email chiaro",
   "mail.body_style.original": "Originale",
   "mail.body_style.original_label": "Mostra lo stile originale dell'email",
+  "mail.body_style.text_label": "Mostra testo semplice",
   "mail.calendar_only_body": "File di calendario allegato.",
   "mail.card_action.archive": "Archivia",
   "mail.card_action.delete": "Elimina",

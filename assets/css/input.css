@@ -5800,6 +5800,12 @@ body:has(> #app-shell) {
   display: none;
 }
 
+[data-email-text-only] :is([data-remote-content-banner], [data-email-body-style-toggle] [data-tabs-indicator]),
+[data-mail-attachments]:not([data-email-text-only]) > [data-mail-inline-image],
+[data-mail-attachments]:not([data-email-text-only]):not(:has(> :not([data-mail-inline-image]))) {
+  display: none;
+}
+
 .mail-view-mobile-date,
 .mail-view-mobile-labels {
   display: none;

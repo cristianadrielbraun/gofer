@@ -88,3 +88,22 @@ func TestParseListID(t *testing.T) {
 		}
 	}
 }
+
+func TestTextForReading(t *testing.T) {
+	html := []byte(`<p>First &amp; second<br>Next line</p><ul><li>A list item</li></ul>
+		<div hidden>Hidden</div><img src="https://example.test/pixel" alt="Chart">
+		<script>ignore()</script><p><a href="https://example.test/confirm">Confirm</a></p>`)
+	plain := string(TextForReading("Plain <text>\n  indented", html))
+	if !strings.Contains(plain, "Plain &lt;text&gt;\n  indented") || strings.Contains(plain, "Next line") {
+		t.Fatalf("plain body = %q", plain)
+	}
+	fallback := string(TextForReading("", html))
+	if !strings.Contains(fallback, "First &amp; second\nNext line\n- A list item\nChart\nConfirm &lt;https://example.test/confirm&gt;") {
+		t.Fatalf("HTML fallback lost readable text: %q", fallback)
+	}
+	for _, excluded := range []string{"Hidden", "ignore()", "<img", "https://example.test/pixel", "<a"} {
+		if strings.Contains(fallback, excluded) {
+			t.Errorf("HTML fallback includes %q: %q", excluded, fallback)
+		}
+	}
+}
