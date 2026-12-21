@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -47,5 +49,39 @@ func TestTranslateHTMLTextNodesPreservesStructure(t *testing.T) {
 		if strings.Contains(translated, notWant) {
 			t.Fatalf("translated html = %q, did not want %q", translated, notWant)
 		}
+	}
+}
+
+func TestWriteTranslatedBodyTextMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, rich, want string
+	}{
+		{
+			name: "HTML translation",
+			text: "Unused fallback",
+			rich: `<p>Hola &lt;mundo&gt;</p><p>Segunda línea</p><img data-remote-src="https://example.test/pixel">`,
+			want: "Hola &lt;mundo&gt;\nSegunda línea",
+		},
+		{
+			name: "Plain translation",
+			text: "Hola <mundo>\n  Segunda línea",
+			want: "Hola &lt;mundo&gt;\n  Segunda línea",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := ownedContentRequest("alice", "/email/1/body/translated?mode=text&remote=true", "")
+			w := httptest.NewRecorder()
+			(&Handler{}).writeTranslatedBody(w, r, translation.Result{Text: tc.text}, tc.rich, true)
+
+			body := w.Body.String()
+			if w.Code != http.StatusOK || !strings.Contains(body, tc.want+"</pre>") {
+				t.Fatalf("translated text document = %d %q, want escaped text %q", w.Code, body, tc.want)
+			}
+			for _, unwanted := range []string{"<p>", "<img", "example.test/pixel", "remoteContentBlocked"} {
+				if strings.Contains(body, unwanted) {
+					t.Errorf("translated text document contains %q", unwanted)
+				}
+			}
+		})
 	}
 }

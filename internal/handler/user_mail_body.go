@@ -22,8 +22,10 @@ func (h *Handler) handleUserEmailBody(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	original := r.URL.Query().Get("mode") == "original"
-	requestedRemote := r.URL.Query().Get("remote") == "true"
+	mode := r.URL.Query().Get("mode")
+	original := mode == "original"
+	textOnly := mode == "text"
+	requestedRemote := !textOnly && r.URL.Query().Get("remote") == "true"
 	remote := requestedRemote
 	var body, cached []byte
 	var rawPath, accountID string
@@ -46,7 +48,11 @@ load:
 		// Resolve the copied account before using its message paths, and keep its
 		// scope pinned until the local reads finish. No provider network call occurs.
 		return h.userStorage.WithAccountForUser(ctx, owner, info.AccountID, func(*storage.DB) error {
-			cached, err = db.GetEmailBodyForUser(ctx, id, owner)
+			if textOnly {
+				cached, err = db.GetEmailTextViewForUser(ctx, id, owner)
+			} else {
+				cached, err = db.GetEmailBodyForUser(ctx, id, owner)
+			}
 			if err != nil {
 				return err
 			}
@@ -67,7 +73,7 @@ load:
 					}
 				}
 			}
-			if !remote {
+			if !textOnly && !remote {
 				remote = db.IsRemoteContentAllowedForMessageForUser(ctx, number, owner)
 				if !remote {
 					sender, err := db.GetMessageSenderEmailForUser(ctx, number, owner)
@@ -121,7 +127,7 @@ load:
 	body = h.signMessageFileLinks(r.Context(), body, owner, number)
 	nonce := setEmailBodyDocumentHeaders(w)
 	doc := buildBodyDocument(r.Context(), body, emailResizeScript(id), r.URL.Query().Get("theme"), r.URL.Query().Get("bg"), r.URL.Query().Get("fg"), r.URL.Query().Get("link"), original, emailBodyTextSize(r), nonce)
-	if !remote {
+	if !textOnly && !remote {
 		doc = append(doc, scriptWithNonce(remoteImagesDetectScript(id), nonce)...)
 	}
 	if emailBodyPrinting(r) {

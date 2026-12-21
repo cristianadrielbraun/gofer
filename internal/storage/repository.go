@@ -7346,7 +7346,7 @@ func (db *DB) IsBodyFetchedInternal(ctx context.Context, messageID int64) bool {
 }
 
 func (db *DB) GetEmailBody(ctx context.Context, id string) ([]byte, error) {
-	return db.getEmailBody(ctx, id, "")
+	return db.getEmailBody(ctx, id, "", false)
 }
 
 func (db *DB) GetEmailBodyForUser(ctx context.Context, id, userID string) ([]byte, error) {
@@ -7354,10 +7354,19 @@ func (db *DB) GetEmailBodyForUser(ctx context.Context, id, userID string) ([]byt
 	if userID == "" {
 		return nil, nil
 	}
-	return db.getEmailBody(ctx, id, userID)
+	return db.getEmailBody(ctx, id, userID, false)
 }
 
-func (db *DB) getEmailBody(ctx context.Context, id, userID string) ([]byte, error) {
+// GetEmailTextViewForUser reads the text part or reduces the cached HTML to
+// text when there is no text part. The result is escaped for the body frame.
+func (db *DB) GetEmailTextViewForUser(ctx context.Context, id, userID string) ([]byte, error) {
+	if strings.TrimSpace(userID) == "" {
+		return nil, nil
+	}
+	return db.getEmailBody(ctx, id, userID, true)
+}
+
+func (db *DB) getEmailBody(ctx context.Context, id, userID string, textOnly bool) ([]byte, error) {
 	msgID, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return nil, nil
@@ -7382,10 +7391,23 @@ func (db *DB) getEmailBody(ctx context.Context, id, userID string) ([]byte, erro
 		return nil, fmt.Errorf("query body paths: %w", err)
 	}
 
+	if textOnly && bodyTextPath.Valid && bodyTextPath.String != "" {
+		data, err := store.ReadMessageFile(bodyTextPath.String)
+		if err != nil {
+			return nil, fmt.Errorf("read text body: %w", err)
+		}
+		if strings.TrimSpace(string(data)) != "" || !bodyHTMLPath.Valid || bodyHTMLPath.String == "" {
+			return mailmessage.TextForReading(string(data), nil), nil
+		}
+	}
+
 	if bodyHTMLPath.Valid && bodyHTMLPath.String != "" {
 		data, err := store.ReadMessageFile(bodyHTMLPath.String)
 		if err != nil {
 			return nil, fmt.Errorf("read html body: %w", err)
+		}
+		if textOnly {
+			return mailmessage.TextForReading("", data), nil
 		}
 		return data, nil
 	}

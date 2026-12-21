@@ -2028,8 +2028,10 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 	bg := r.URL.Query().Get("bg")
 	fg := r.URL.Query().Get("fg")
 	link := r.URL.Query().Get("link")
-	original := r.URL.Query().Get("mode") == "original"
-	loadRemote := r.URL.Query().Get("remote") == "true"
+	mode := r.URL.Query().Get("mode")
+	original := mode == "original"
+	textOnly := mode == "text"
+	loadRemote := !textOnly && r.URL.Query().Get("remote") == "true"
 	var body []byte
 	// A failed download is kept so that, when nothing is saved either, the
 	// reading pane is told why. A bare 404 would leave it waiting for a body
@@ -2049,7 +2051,9 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				fetchErr = err
 			} else {
-				if original {
+				if textOnly && parsed != nil {
+					body = message.TextForReading(parsed.TextBody, parsed.HTMLBody)
+				} else if original {
 					body = originalBodyFromParsedMessage(parsed, msgID)
 				} else {
 					body = bodyFromParsedMessage(parsed, msgID)
@@ -2065,7 +2069,11 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			body, err = h.originalBodyFromStoredMessage(ctx, emailID, msgID, userID)
 		}
 		if err == nil && body == nil {
-			body, err = h.db.GetEmailBodyForUser(ctx, emailID, userID)
+			if textOnly {
+				body, err = h.db.GetEmailTextViewForUser(ctx, emailID, userID)
+			} else {
+				body, err = h.db.GetEmailBodyForUser(ctx, emailID, userID)
+			}
 		}
 		if err != nil || body == nil {
 			switch {
@@ -2079,7 +2087,7 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if !loadRemote && msgID > 0 {
+	if !textOnly && !loadRemote && msgID > 0 {
 		if h.db.IsRemoteContentAllowedForMessageForUser(ctx, msgID, userID) {
 			loadRemote = true
 		} else {
@@ -2098,7 +2106,7 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 
 	nonce := setEmailBodyDocumentHeaders(w)
 	doc := buildBodyDocument(r.Context(), body, emailResizeScript(emailID), theme, bg, fg, link, original, emailBodyTextSize(r), nonce)
-	if !loadRemote {
+	if !textOnly && !loadRemote {
 		doc = append(doc, scriptWithNonce(remoteImagesDetectScript(emailID), nonce)...)
 	}
 	if emailBodyPrinting(r) {
