@@ -17,7 +17,7 @@ const script = match[1].replace('%q', '"7"')
 // says where the body's content ends at that frame size. Like the reader, the
 // page sets the frame to each reported height, with a 100px minimum, and the
 // frame's resize observer hears every change of size.
-function frame(layout, {width = 600, height = 150} = {}) {
+function frame(layout, {width = 600, height = 150, scrollbar = () => 0, quirks = false} = {}) {
   const tasks = []
   const reports = []
   const ready = []
@@ -34,13 +34,15 @@ function frame(layout, {width = 600, height = 150} = {}) {
     },
   }
   let content = layout
+  const viewport = {get clientHeight() { return win.innerHeight - scrollbar(win.innerWidth) }}
   const observe = () => observers.forEach(callback => tasks.push(() => callback([])))
   vm.runInNewContext(script, {
     URLSearchParams,
     window: win,
     document: {
-      body: {},
-      documentElement: {},
+      body: quirks ? viewport : {},
+      documentElement: quirks ? {} : viewport,
+      compatMode: quirks ? 'BackCompat' : 'CSS1Compat',
       addEventListener(type, callback) { events[type] = callback },
       createRange: () => ({selectNodeContents() {}, getBoundingClientRect: () => ({bottom: content(win.innerWidth, win.innerHeight)})}),
       querySelectorAll: () => [],
@@ -142,6 +144,16 @@ text.resize(400).settle('narrow text')
 assert.equal(text.height, 916, 'narrower text grows the frame')
 text.resize(600).settle('wide text')
 assert.equal(text.height, 616, 'wider text shrinks it again')
+
+// An intrinsically wide message can scroll without covering its last line.
+for (const quirks of [false, true]) {
+  const wide = frame(() => 400, {scrollbar: width => width < 600 ? 15 : 0, quirks}).settle('wide pane')
+  assert.equal(wide.height, 416)
+  wide.resize(430).settle('horizontal scrollbar appears')
+  assert.equal(wide.height, 431)
+  wide.resize(600).settle('horizontal scrollbar disappears')
+  assert.equal(wide.height, 416)
+}
 
 // Switching the message's colors loads the body again into a frame that keeps
 // its height.
