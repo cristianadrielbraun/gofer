@@ -187,3 +187,51 @@ func TestCopiesWithoutASubjectJoin(t *testing.T) {
 		t.Fatalf("stored messages = %#v, want one message", got)
 	}
 }
+
+func TestIMAPSyncLinksTheRenamedSentCopy(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		folder   string
+		uid      uint32
+		sender   string
+		wantRows int
+	}{
+		{"waiting for a UID", "sent", 0, "alex@example.com", 1},
+		{"already linked", "sent", 7, "alex@example.com", 1},
+		{"different UID", "sent", 8, "alex@example.com", 2},
+		{"outside Sent", "inbox", 0, "alex@example.com", 2},
+		{"different sender", "sent", 0, "other@example.com", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newMessageIDCollisionDB(t, "imap")
+			local := SyncMessage{AccountID: "acc", FolderID: tc.folder, RemoteUID: tc.uid,
+				MessageID: "<sent-1@gofer>", Subject: "Lunch", FromEmail: "alex@example.com", DateSent: invoiceDate}
+			upsertSync(t, db, local)
+			var id int64
+			var thread string
+			if err := db.Read().QueryRow("SELECT id, thread_id FROM messages").Scan(&id, &thread); err != nil || thread == "" {
+				t.Fatalf("local thread = %q, %v", thread, err)
+			}
+			remote := local
+			remote.RemoteUID, remote.FromEmail = 7, tc.sender
+			remote.OriginalMessageID, remote.MessageID = local.MessageID, "tencent_example@qq.com"
+			upsertSync(t, db, remote)
+			upsertSync(t, db, remote)
+			var rows int
+			var uid uint32
+			var normalized string
+			if err := db.Read().QueryRow(`SELECT (SELECT COUNT(*) FROM messages), COALESCE(s.remote_uid, 0), m.message_id_normalized
+				FROM messages m JOIN message_folder_state s ON s.message_id = m.id
+				WHERE m.id = ? AND m.internet_message_id = ? AND s.folder_id = ? AND m.thread_id = ?`, id, local.MessageID, tc.folder, thread).Scan(&rows, &uid, &normalized); err != nil {
+				t.Fatal(err)
+			}
+			wantUID, wantID := tc.uid, "sent-1@gofer"
+			if tc.wantRows == 1 {
+				wantUID, wantID = remote.RemoteUID, remote.MessageID
+			}
+			if rows != tc.wantRows || uid != wantUID || normalized != wantID {
+				t.Fatalf("rows, UID, normalized ID = %d, %d, %q; want %d, %d, %q", rows, uid, normalized, tc.wantRows, wantUID, wantID)
+			}
+		})
+	}
+}
