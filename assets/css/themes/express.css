@@ -770,6 +770,159 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: inset 0 1px 0 var(--xp-light);
 }
 
+/* A section's name has no edge to keep its focus rectangle in. */
+[data-theme="express"] .account-wizard-section-title:focus-visible {
+  outline-offset: 2px;
+}
+
+/* On desktops the account wizard is laid out like a Windows wizard: a white
+   band under the title bar with the open step's name, what it is for and its
+   picture, and Back, Next and Cancel together at the bottom right. Phones
+   keep the steps' own headings, under their step bar. */
+@media (min-width: 1024px) {
+  /* Windows turned a wizard's page at once, where the other styles slide it
+     and fade the buttons. */
+  html:root[data-theme="express"] :is(.account-wizard-viewport > .flex, .account-wizard-card-footer) {
+    transition: none;
+  }
+
+  /* The band says what the dialog's description and the steps' headings say.
+     Contacts and Calendar keep the rest of theirs: a sentence and a status. */
+  html:root[data-theme="express"] .account-wizard-dialog :is([data-slot="dialog-description"], h4.account-wizard-sticky-header, .account-wizard-sticky-header h4) {
+    display: none;
+  }
+
+  [data-theme="express"] .account-wizard-dialog .account-wizard-sticky-header p {
+    margin-top: 0;
+  }
+
+  /* With its title in the title bar the header is empty, and the band takes
+     its row. */
+  [data-theme="express"] .account-wizard-dialog [data-slot="dialog-header"] {
+    display: contents;
+  }
+
+  /* From edge to edge, inside the window's frame. */
+  [data-theme="express"] .account-wizard-band {
+    display: block;
+    margin: -1.5rem calc(2px - 1.5rem) 0;
+    border-bottom: 1px solid var(--xp-mid);
+    background: var(--xp-light);
+    color: var(--foreground);
+    box-shadow: 0 1px 0 var(--xp-light);
+  }
+
+  [data-theme="express"] .account-wizard-band-step {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 5px 1.25rem 5px 1.5rem;
+  }
+
+  [data-theme="express"] .account-wizard-band-step[data-active="false"] {
+    display: none;
+  }
+
+  [data-theme="express"] .account-wizard-band-step h4 {
+    font-size: 0.9375rem;
+    font-weight: 700;
+    line-height: 1.25rem;
+  }
+
+  [data-theme="express"] .account-wizard-band-step p {
+    padding-left: 1.25rem;
+    font-size: 0.875rem;
+    line-height: 1.125rem;
+  }
+
+  [data-theme="express"] .account-wizard-band-step > svg {
+    flex-shrink: 0;
+    width: 48px;
+    height: 48px;
+  }
+
+  /* The pictures the icons have elsewhere are 16 and 32 pixels. */
+  [data-theme="express"] .account-wizard-band-step > svg[data-lucide="user"] {
+    --xp-icon: image-set(url("/assets/icons/express/user-48.png") 1x, url("/assets/icons/express/user-96.png") 2x);
+  }
+
+  [data-theme="express"] .account-wizard-band-step > svg[data-lucide="inbox"] {
+    --xp-icon: image-set(url("/assets/icons/express/internet-mail-48.png") 1x, url("/assets/icons/express/internet-mail-96.png") 2x);
+  }
+
+  [data-theme="express"] .account-wizard-band-step > svg[data-lucide="send"] {
+    --xp-icon: image-set(url("/assets/icons/express/mail-forward-48.png") 1x, url("/assets/icons/express/mail-forward-96.png") 2x);
+  }
+
+  [data-theme="express"] .account-wizard-band-step > svg[data-lucide="mail-check"] {
+    --xp-icon: image-set(url("/assets/icons/express/mail-send-receive-48.png") 1x, url("/assets/icons/express/mail-send-receive-96.png") 2x);
+    --xp-icon-paths: hidden;
+  }
+
+  [data-theme="express"] .account-wizard-band-step > svg[data-lucide="server"] {
+    --xp-icon: image-set(url("/assets/icons/express/network-server-48.png") 1x, url("/assets/icons/express/network-server-96.png") 2x);
+  }
+
+  [data-theme="express"] .account-wizard-band-step > svg[data-lucide="plug-zap"] {
+    --xp-icon: image-set(url("/assets/icons/express/network-transmit-receive-48.png") 1x, url("/assets/icons/express/network-transmit-receive-96.png") 2x);
+  }
+
+  [data-theme="express"] .account-wizard-band-step > svg[data-lucide="book-user"] {
+    --xp-icon: image-set(url("/assets/icons/express/x-office-address-book-48.png") 1x, url("/assets/icons/express/x-office-address-book-96.png") 2x);
+  }
+
+  [data-theme="express"] .account-wizard-band-step > svg[data-lucide="calendar-days"] {
+    --xp-icon: image-set(url("/assets/icons/express/x-office-calendar-48.png") 1x, url("/assets/icons/express/x-office-calendar-96.png") 2x);
+  }
+
+  html:root[data-theme="express"] .account-wizard-card-footer {
+    display: flex;
+    justify-content: flex-end;
+    min-height: 0;
+    margin: 0 calc(2px - 1.5rem) calc(0.75rem - 1.5rem);
+    border-top-width: 1px;
+    padding: 0.75rem 1.25rem 0;
+  }
+
+  /* Back is joined to the button after it, as Windows' Back and Next were,
+     and stands apart when there is a choice of several. The add wizard's
+     Contacts step has no Back. */
+  [data-theme="express"] .account-wizard-card-footer > [data-wizard-footer-step]:not(#add-wizard-footer-step-4) {
+    gap: 0;
+  }
+
+  [data-theme="express"] .account-wizard-card-footer > [data-wizard-footer-step] > div {
+    gap: 0.5rem;
+    margin: 0;
+  }
+
+  [data-theme="express"] .account-wizard-card-footer > [data-wizard-footer-step] > button + div:has(> button:not([hidden]) ~ button:not([hidden])) {
+    margin-left: 0.5rem;
+  }
+
+  [data-theme="express"] .account-wizard-dialog .account-wizard-card-footer button {
+    justify-content: center;
+    min-width: 5.5rem;
+    height: 1.6875rem;
+    padding: 0 0.625rem;
+    font-size: 0.875rem;
+    font-weight: 400;
+  }
+
+  /* Cancel closes the wizard without saving. When the account was just made or
+     saved there is nothing left to cancel, and Done ends the wizard. */
+  [data-theme="express"] .account-wizard-cancel {
+    display: block;
+    margin-left: 0.75rem;
+  }
+
+  [data-theme="express"] .account-wizard-card-footer:has(> [data-active="true"]:is([data-wizard-footer-step="email-off"], #add-wizard-footer-step-4, #add-wizard-footer-step-5)) > .account-wizard-cancel,
+  [data-theme="express"] .account-wizard-card-footer:has(> [data-active="true"] [data-account-test-close]:not([hidden])) > .account-wizard-cancel {
+    display: none;
+  }
+}
+
 /* Full-screen compose on small screens has its own top bar instead. */
 @media (max-width: 1023.98px) {
   [data-theme="express"] .compose-dialog-content[data-slot="dialog-content"] {
@@ -899,6 +1052,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 [data-theme="express"] button.bg-secondary,
 [data-theme="express"] button.border.bg-background,
 [data-theme="express"] a.border.bg-background,
+[data-theme="express"] .account-wizard-card-footer button,
 [data-theme="express"] .compose-draft-btn,
 [data-theme="express"] .compose-send-btn {
   background: var(--xp-face);
@@ -915,6 +1069,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 [data-theme="express"] button.bg-secondary:hover,
 [data-theme="express"] button.border.bg-background:hover,
 [data-theme="express"] a.border.bg-background:hover,
+[data-theme="express"] .account-wizard-card-footer button:hover,
 [data-theme="express"] .compose-draft-btn:hover,
 [data-theme="express"] .compose-send-btn:hover {
   background: var(--xp-face);
@@ -928,6 +1083,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 [data-theme="express"] button.bg-secondary:active,
 [data-theme="express"] button.border.bg-background:active,
 [data-theme="express"] a.border.bg-background:active,
+[data-theme="express"] .account-wizard-card-footer button:active,
 [data-theme="express"] .compose-draft-btn:active,
 [data-theme="express"] .compose-send-btn:active {
   box-shadow: var(--xp-bevel-pressed);
@@ -944,6 +1100,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   button.bg-secondary,
   button.border.bg-background,
   a.border.bg-background,
+  .account-wizard-card-footer button,
   .compose-draft-btn,
   .compose-send-btn,
   .compose-dialog-corner button,
@@ -971,6 +1128,7 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   button.bg-secondary,
   button.border.bg-background,
   a.border.bg-background,
+  .account-wizard-card-footer button,
   .compose-draft-btn,
   .compose-send-btn,
   .compose-dialog-corner button,
