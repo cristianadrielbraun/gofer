@@ -2195,7 +2195,7 @@ templ SettingsAccountCard(account models.Account) {
 							@AccountServiceIndicator(account, "calendar", i18n.T(ctx, "settings.account.service.calendar"), accountCalendarSyncStatusDescription(ctx, account), account.CalendarSyncEnabled)
 						}
 					</div>
-					<span class="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 bg-muted/35 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+					<span class="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 bg-muted/35 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground" data-chip>
 						@AccountProviderIcon(accountDisplayProvider(account), "size-3.5 shrink-0")
 						{ accountProviderName(accountDisplayProvider(account)) }
 					</span>
@@ -2732,6 +2732,8 @@ templ SettingsAccountActionsMenu(account models.Account) {
 		<div
 			title={ description }
 			aria-label={ i18n.T(ctx, "settings.account.service.aria", "service", label, "state", serviceStateLabel(ctx, enabled), "description", description) }
+			data-chip
+			data-service-enabled={ fmt.Sprint(enabled) }
 			class={
 				"inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium",
 				templ.KV("border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300", enabled),
@@ -4185,6 +4187,7 @@ templ AddAccountDialog() {
 					{ i18n.T(ctx, "settings.wizard.description") }
 				}
 			}
+			@accountWizardAddBand()
 			<style>
 				.account-wizard-section { border:1px solid var(--border); border-radius:var(--radius); background:color-mix(in srgb, var(--background) 55%, transparent); padding:.4rem; transition:background .16s ease,border-color .16s ease,box-shadow .16s ease; }
 				.account-wizard-section[data-active="true"] { border-color:color-mix(in srgb, var(--primary) 38%, var(--border)); background:var(--card); box-shadow:0 1px 0 var(--border); }
@@ -4548,6 +4551,115 @@ templ AddAccountDialog() {
 		}
 }
 
+// accountWizardAddBand is the add wizard's band: a white strip across the top
+// with the open step's name, what it is for and its picture, as Windows
+// wizards had. Only Express shows it (the account wizard, in express.css), and
+// hides the steps' own headings for it. It says the same as the sidebar, so
+// each step there has an entry here, one per kind of account where the
+// sidebar's words differ.
+templ accountWizardAddBand() {
+	<div class="account-wizard-band hidden">
+		@accountWizardBandStep(0, "", i18n.T(ctx, "settings.wizard.account_details"), i18n.T(ctx, "settings.wizard.name_email")) {
+			@icon.User()
+		}
+		@accountWizardBandStep(1, "generic", i18n.T(ctx, "settings.wizard.incoming"), i18n.T(ctx, "settings.wizard.imap_settings")) {
+			@icon.Inbox()
+		}
+		@accountWizardBandStep(1, "icloud", i18n.T(ctx, "settings.wizard.mail_sync"), i18n.T(ctx, "settings.wizard.app_password")) {
+			@icon.MailCheck()
+		}
+		@accountWizardBandStep(1, "jmap", i18n.T(ctx, "settings.wizard.server_login"), "JMAP") {
+			@icon.Server()
+		}
+		@accountWizardBandStep(2, "generic", i18n.T(ctx, "settings.wizard.outgoing"), i18n.T(ctx, "settings.wizard.smtp_settings")) {
+			@icon.Send()
+		}
+		@accountWizardBandStep(3, "generic icloud", i18n.T(ctx, "settings.wizard.test_create"), i18n.T(ctx, "settings.wizard.check_connection")) {
+			@icon.PlugZap()
+		}
+		@accountWizardBandStep(3, "jmap", i18n.T(ctx, "settings.wizard.test_create"), i18n.T(ctx, "settings.wizard.find_server")) {
+			@icon.PlugZap()
+		}
+		@accountWizardBandServices()
+	</div>
+}
+
+// accountWizardEditBand is the edit wizard's band, see accountWizardAddBand.
+templ accountWizardEditBand(data models.EditAccountData) {
+	<div class="account-wizard-band hidden">
+		@accountWizardBandStep(0, "", i18n.T(ctx, "settings.wizard.account_details"), i18n.T(ctx, "settings.wizard.name_email")) {
+			@icon.User()
+		}
+		{{ checks := i18n.T(ctx, "settings.wizard.check_connection") }}
+		if accountEditUsesProviderAPI(data.Provider) {
+			@accountWizardBandStep(1, "", i18n.T(ctx, "settings.wizard.mail_sync"), providerAPIMailTransportLabel(data.Provider)) {
+				@icon.MailCheck()
+			}
+		} else if editAccountIsICloud(data) {
+			@accountWizardBandStep(1, "", i18n.T(ctx, "settings.wizard.mail_sync"), i18n.T(ctx, "settings.wizard.app_password")) {
+				@icon.MailCheck()
+			}
+		} else if editAccountIsJMAP(data) {
+			{{ checks = i18n.T(ctx, "settings.wizard.find_server") }}
+			@accountWizardBandStep(1, "", i18n.T(ctx, "settings.wizard.server_login"), "JMAP") {
+				@icon.Server()
+			}
+		} else {
+			@accountWizardBandStep(1, "", i18n.T(ctx, "settings.wizard.incoming"), i18n.T(ctx, "settings.wizard.imap_settings")) {
+				@icon.Inbox()
+			}
+			@accountWizardBandStep(2, "", i18n.T(ctx, "settings.wizard.outgoing"), i18n.T(ctx, "settings.wizard.smtp_settings")) {
+				@icon.Send()
+			}
+		}
+		@accountWizardBandStep(3, "", i18n.T(ctx, "settings.wizard.test_save"), checks) {
+			@icon.PlugZap()
+		}
+		@accountWizardBandServices()
+	</div>
+}
+
+// accountWizardBandServices are the band's entries for the steps every
+// account has after its mail.
+templ accountWizardBandServices() {
+	@accountWizardBandStep(4, "", i18n.T(ctx, "settings.wizard.contacts"), i18n.T(ctx, "settings.wizard.contacts_description")) {
+		@icon.BookUser()
+	}
+	@accountWizardBandStep(5, "", i18n.T(ctx, "settings.wizard.calendar"), i18n.T(ctx, "settings.wizard.calendar_description")) {
+		@icon.CalendarDays()
+	}
+}
+
+// accountWizardBandStep is one step's entry in the band, with its picture as
+// the content. The wizards' scripts mark the open step's one active, as they
+// do the sidebar's sections. mode limits it to the kinds of account the add
+// wizard shows it for (data-add-mode).
+templ accountWizardBandStep(step int, mode string, title string, description string) {
+	<div class="account-wizard-band-step" data-wizard-section-steps={ strconv.Itoa(step) } data-active={ strconv.FormatBool(step == 0) }
+		if mode != "" {
+			data-add-mode={ mode }
+		}
+	>
+		<div class="min-w-0">
+			<h4>{ title }</h4>
+			<p>{ description }</p>
+		</div>
+		{ children... }
+	</div>
+}
+
+// accountWizardCancel closes the wizard and drops what wasn't saved. Express
+// shows it beside Back and Next for as long as that is true (the account
+// wizard, in express.css); in the other styles that is what the dialog's
+// close button is for, so its wrapper hides it.
+templ accountWizardCancel() {
+	<div class="account-wizard-cancel hidden">
+		@button.Button(button.Props{Variant: button.VariantOutline, Attributes: utils.MergeAttributes(dialog.Close(ctx), templ.Attributes{"data-wizard-cancel": ""})}) {
+			{ i18n.T(ctx, "common.cancel") }
+		}
+	</div>
+}
+
 templ AccountWizardAddSidebar() {
 	<aside class="rounded-lg border border-border bg-muted/25 p-2 md:min-h-[28rem]">
 		<div class="mb-2 px-2">
@@ -4830,6 +4942,7 @@ templ AddAccountWizardFooter() {
 		</div>
 		<div id="add-wizard-footer-step-4" data-wizard-footer-step="4" data-active="false" class="hidden"></div>
 		<div id="add-wizard-footer-step-5" data-wizard-footer-step="5" data-active="false" class="hidden"></div>
+		@accountWizardCancel()
 	</div>
 }
 
@@ -5004,6 +5117,7 @@ templ EditAccountDialog(data models.EditAccountData) {
 					{ i18n.T(ctx, "settings.edit_account.description") }
 				}
 			}
+			@accountWizardEditBand(data)
 			if data.ReconnectPending {
 				<p class="flex items-start gap-2 rounded-lg border border-amber-300/50 bg-amber-100/50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300" data-edit-account-reconnect-pending>
 					@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
@@ -5434,6 +5548,7 @@ templ EditAccountWizardFooter(data models.EditAccountData) {
 				{ i18n.T(ctx, "common.done") }
 			</button>
 		</div>
+		@accountWizardCancel()
 	</div>
 }
 

@@ -1783,6 +1783,9 @@ function setWizardFooter(root, step, immediate) {
   if (!root) return;
   var footer = root.querySelector('.account-wizard-card-footer');
   if (!footer) return;
+  // The buttons change behind a short fade. Express has none on desktops, so
+  // there they change along with the step.
+  if (window.getComputedStyle(footer).transitionDuration === '0s') immediate = true;
   root.querySelectorAll('[data-wizard-footer-step]').forEach(function(item) {
     if (item.parentElement !== footer) item.remove();
   });
@@ -1907,6 +1910,9 @@ function accountWizardTest(options) {
     footer.querySelectorAll('[data-account-test-action]').forEach(function(button) {
       button.disabled = state === 'saving';
     });
+    // Closing the wizard now would not stop the save.
+    var cancel = footer.parentElement.querySelector('[data-wizard-cancel]');
+    if (cancel) cancel.disabled = state === 'saving';
     if (options.onState) options.onState(state);
   }
   function showError(message) {
