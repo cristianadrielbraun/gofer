@@ -37,7 +37,7 @@ templ ComposeDialog(accounts []models.Account) {
 				}
 			}
 			<div class="compose-dialog-corner absolute top-4 right-4 flex items-center gap-1">
-				<button type="button" data-on-click='["expandToPane"]' class="hidden lg:inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors px-3 py-1.5 rounded-md hover:bg-accent" aria-label={ i18n.T(ctx, "compose.inline") }>
+				<button type="button" data-on-click='["expandToPane"]' data-compose-inline class="hidden lg:inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors px-3 py-1.5 rounded-md hover:bg-accent" aria-label={ i18n.T(ctx, "compose.inline") }>
 					@icon.PanelLeftOpen(icon.Props{Class: "size-3.5"})
 					{ i18n.T(ctx, "compose.inline") }
 				</button>
