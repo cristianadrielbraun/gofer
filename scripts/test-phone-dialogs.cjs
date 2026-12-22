@@ -71,4 +71,14 @@ const header = '.mobile-page-dialog > [data-slot="dialog-panel"] > :first-child'
 assert.equal(valueOf(phone, header, 'position'), 'sticky', 'the header stays at the top')
 assert.equal(valueOf(phoneRules('assets/css/themes/express.css'), 'html:root[data-theme="express"] ' + header, 'position'), 'static', "Express's title is placed against the dialog")
 
+// Only the dialog's own close button goes in the corner. A Cancel or Close in
+// the footer has the same data-slot, and was drawn on top of it.
+const panel = '.mobile-page-dialog > [data-slot="dialog-panel"]'
+const corner = phone.filter(({ values }) => values.position === 'fixed').flatMap(rule => rule.selectors).filter(s => s.includes('.mobile-page-dialog') && s.endsWith('[data-slot="dialog-close"]'))
+assert.deepEqual(corner, [panel + ' > [data-slot="dialog-close"]'], "only the dialog's own close button is in the corner")
+
+// A dialog taller than the screen scrolls, or its last buttons are out of reach.
+assert.equal(valueOf(phone, panel, 'max-height'), '100%', 'the dialog ends where the screen does')
+assert.equal(valueOf(phone, panel, 'overflow-y'), 'auto', 'and scrolls')
+
 console.log('phone dialog tests passed')
