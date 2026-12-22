@@ -315,8 +315,8 @@ html[data-theme="express"] :is(#calendar-agenda-list, [data-calendar-agenda-empt
 
 /* Everything is square. The theme's radius is zero, but some corner sizes are
    fixed, so those are squared here too. Badges and pills (rounded-full with
-   side padding) go square; true circles such as avatars, colour dots,
-   spinners and switch knobs stay round. */
+   side padding) go square; true circles such as spinners stay round.
+   Avatars and colour dots are squared below. */
 [data-theme="express"] :is(.rounded, [class*="rounded-"]:not(.rounded-full, .rounded-none)),
 [data-theme="express"] .rounded-full:is([class*=" px-"], [class^="px-"], [class*=" sm:px-"]) {
   border-radius: 0;
@@ -327,6 +327,20 @@ html[data-theme="express"] :is(#calendar-agenda-list, [data-calendar-agenda-empt
 [data-theme="express"] :is(.account-color-marker, .rounded-full:is(.size-1\.5, .size-2, .size-2\.5, .size-3):empty) {
   border-radius: 0;
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
+}
+
+/* Avatars are square pictures in a thin sunken frame, like an account
+   picture in the classic look. The frame is a border: an inset shadow would
+   sit under the picture. */
+[data-theme="express"] [data-contact-avatar],
+[data-theme="express"] [data-contact-avatar] :is([data-avatar-fallback], img) {
+  border-radius: 0;
+}
+
+[data-theme="express"] [data-contact-avatar] {
+  border: 1px solid;
+  border-color: var(--xp-mid) var(--xp-light) var(--xp-light) var(--xp-mid);
+  box-shadow: 0 0 0 1px var(--xp-face);
 }
 
 /* The colour pickers' swatches are square too, as in the Windows colour
@@ -914,9 +928,11 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
    silver well. The component's own tick and dash icons step aside. Hidden
    inputs, such as the one behind a switch or a drawn check box, are left
    alone. Each rule covers a native check box and the drawn one, the drawn
-   one's selector as specific as the native one's, so the same rules win. */
+   one's selector as specific as the native one's, so the same rules win.
+   Switches are drawn the same way. */
 [data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]),
-[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only) {
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only),
+[data-theme="express"] span[data-slot="switch"] {
   appearance: none;
   position: relative;
   flex-shrink: 0;
@@ -933,13 +949,15 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):is(:checked, :indeterminate),
-[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):is([data-checked], [data-indeterminate]) {
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):is([data-checked], [data-indeterminate]),
+[data-theme="express"] span[data-slot="switch"][data-checked] {
   border-color: var(--xp-mid) var(--xp-light) var(--xp-light) var(--xp-mid);
   background: var(--card);
 }
 
 [data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"])::after,
-[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)::after {
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)::after,
+[data-theme="express"] span[data-slot="switch"]::after {
   content: "";
   position: absolute;
   top: 1px;
@@ -953,7 +971,8 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):is(:checked, :indeterminate)::after,
-[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):is([data-checked], [data-indeterminate])::after {
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):is([data-checked], [data-indeterminate])::after,
+[data-theme="express"] span[data-slot="switch"][data-checked]::after {
   visibility: visible;
 }
 
@@ -968,17 +987,21 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 }
 
 [data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):disabled,
-[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-disabled] {
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-disabled],
+[data-theme="express"] span[data-slot="switch"][data-disabled] {
+  opacity: 1;
   background: var(--xp-face);
 }
 
 [data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):disabled::after,
-[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-disabled]::after {
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only)[data-disabled]::after,
+[data-theme="express"] span[data-slot="switch"][data-disabled]::after {
   background: var(--xp-mid);
 }
 
 [data-theme="express"] input[type="checkbox"]:not(.hidden, .sr-only, [role="switch"], [aria-hidden="true"]):focus-visible,
-[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):focus-visible {
+[data-theme="express"] span[data-slot="checkbox"]:not(.hidden, .sr-only):focus-visible,
+[data-theme="express"] span[data-slot="switch"]:focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   --tw-ring-offset-shadow: 0 0 #0000;
   outline: 1px dotted var(--foreground);
@@ -1067,13 +1090,11 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   box-shadow: none;
 }
 
-[data-theme="express"] [data-slot="switch"],
+/* Windows had no on/off switch: a switch is drawn as a check box (see the
+   check box rules), so its sliding thumb is not shown. It is still a
+   switch to the keyboard and to screen readers. */
 [data-theme="express"] [data-slot="switch-thumb"] {
-  border-radius: 0;
-}
-
-[data-theme="express"] [data-slot="switch-thumb"] {
-  box-shadow: var(--xp-bevel-out);
+  display: none;
 }
 
 /* === DROPDOWNS === */
@@ -2823,6 +2844,137 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
 
 [data-theme="express"] .app-drawer a:has(> [data-folder-unread]:not([style*="none"]):not(:empty)) > span.truncate {
   font-weight: 700;
+}
+
+/* --- The folder tree --- */
+
+/* Folders hang from their account, and subfolders from their folder, on
+   dotted lines, and a +/- box folds each branch, as in a classic folder
+   tree. The lines are drawn in the left padding of each folder list: the
+   lists clip their contents while they fold. --xp-tree-x is where an
+   account's line runs (under its box), --xp-tree-stub how far each row
+   starts from its line. */
+[data-theme="express"] .app-drawer {
+  --xp-tree-x: calc(0.5rem + 4px);
+  --xp-tree-stub: 10px;
+  --xp-tree-dots-y: linear-gradient(var(--xp-mid) 50%, transparent 50%) 0 0 / 1px 2px repeat-y;
+  --xp-tree-dots-x: linear-gradient(90deg, var(--xp-mid) 50%, transparent 50%) 0 50% / 2px 1px repeat-x;
+}
+
+/* The box takes the place of the chevron, at the start of the account's row
+   and, for a folder with subfolders, on the line it hangs from. */
+[data-theme="express"] .app-drawer :is(.sidebar-account-chevron, .sidebar-folder-chevron) {
+  --xp-icon-paths: hidden;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9' shape-rendering='crispEdges'%3E%3Crect x='.5' y='.5' width='8' height='8' fill='%23fff' stroke='%23808080'/%3E%3Cpath d='M2 4.5h5' stroke='%23000'/%3E%3C/svg%3E") center / 9px 9px no-repeat;
+  -webkit-mask: none;
+  mask: none;
+  transform: none;
+  transition: none;
+}
+
+[data-theme="express"] .app-drawer :is([data-sidebar-account-collapsed="true"] .sidebar-account-chevron, [data-sidebar-folder-collapsed="true"] > [data-sidebar-folder-row] .sidebar-folder-chevron) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9' shape-rendering='crispEdges'%3E%3Crect x='.5' y='.5' width='8' height='8' fill='%23fff' stroke='%23808080'/%3E%3Cpath d='M2 4.5h5M4.5 2v5' stroke='%23000'/%3E%3C/svg%3E");
+}
+
+[data-theme="express"] .app-drawer .sidebar-account-chevron {
+  order: -1;
+}
+
+[data-theme="express"] .app-drawer .sidebar-account-toggle {
+  position: relative;
+}
+
+/* The account's line starts under its box. */
+[data-theme="express"] .app-drawer [data-sidebar-account-collapsed="false"] > .sidebar-account-toggle::after {
+  content: "";
+  position: absolute;
+  left: var(--xp-tree-x);
+  top: calc(50% + 5px);
+  bottom: 0;
+  width: 1px;
+  background: var(--xp-tree-dots-y);
+}
+
+[data-theme="express"] .app-drawer .sidebar-account-folders-inner {
+  margin-top: 0;
+  padding-top: 0.125rem;
+  padding-left: calc(var(--xp-tree-x) + var(--xp-tree-stub));
+}
+
+/* A folder's subfolders hang from under its icon. */
+[data-theme="express"] .app-drawer .sidebar-folder-children-inner {
+  padding-top: 1px;
+  padding-left: calc(2px + 0.625rem + var(--xp-tree-stub));
+}
+
+[data-theme="express"] .app-drawer :is(.sidebar-account-folders-inner, .sidebar-folder-children-inner) > a,
+[data-theme="express"] .app-drawer :is(.sidebar-account-folders-inner, .sidebar-folder-children-inner) > [data-sidebar-folder] > [data-sidebar-folder-row] {
+  position: relative;
+  padding-left: 2px;
+}
+
+/* Each row's piece of its line, down its whole height, and the stub across
+   to its icon. The last row's line stops at its stub. */
+[data-theme="express"] .app-drawer :is(.sidebar-account-folders-inner, .sidebar-folder-children-inner) > a::before,
+[data-theme="express"] .app-drawer :is(.sidebar-account-folders-inner, .sidebar-folder-children-inner) > [data-sidebar-folder] > [data-sidebar-folder-row]::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  bottom: 0;
+  left: calc(-1 * var(--xp-tree-stub));
+  width: calc(var(--xp-tree-stub) + 2px);
+  background: var(--xp-tree-dots-y), var(--xp-tree-dots-x);
+  pointer-events: none;
+}
+
+[data-theme="express"] .app-drawer .sidebar-account-folders-inner > :first-child:is(a, [data-sidebar-folder] > [data-sidebar-folder-row])::before,
+[data-theme="express"] .app-drawer .sidebar-account-folders-inner > [data-sidebar-folder]:first-child > [data-sidebar-folder-row]::before {
+  top: -0.125rem;
+}
+
+[data-theme="express"] .app-drawer :is(.sidebar-account-folders-inner, .sidebar-folder-children-inner) > a:last-child::before,
+[data-theme="express"] .app-drawer :is(.sidebar-account-folders-inner, .sidebar-folder-children-inner) > [data-sidebar-folder]:last-child > [data-sidebar-folder-row]::before {
+  bottom: 50%;
+  background-position: 0 0, 0 100%;
+}
+
+/* A folder with subfolders: its box sits on the line it hangs from, its own
+   line runs down from under its icon, and past its subfolders the line it
+   hangs from carries on to the next row. */
+[data-theme="express"] .app-drawer [data-sidebar-folder-row] .sidebar-folder-chevron {
+  position: absolute;
+  z-index: 1;
+  top: calc(50% - 4.5px);
+  left: calc(-1 * var(--xp-tree-stub) - 4px);
+}
+
+[data-theme="express"] .app-drawer [data-sidebar-folder-collapsed="false"] > [data-sidebar-folder-row]::after {
+  content: "";
+  position: absolute;
+  left: calc(2px + 0.625rem);
+  top: calc(50% + 0.625rem);
+  bottom: 0;
+  width: 1px;
+  background: var(--xp-tree-dots-y);
+  pointer-events: none;
+}
+
+[data-theme="express"] .app-drawer :is(.sidebar-account-folders-inner, .sidebar-folder-children-inner) > [data-sidebar-folder]:not(:last-child) > .sidebar-folder-children {
+  position: relative;
+}
+
+[data-theme="express"] .app-drawer :is(.sidebar-account-folders-inner, .sidebar-folder-children-inner) > [data-sidebar-folder]:not(:last-child) > .sidebar-folder-children::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  bottom: 0;
+  left: calc(-1 * var(--xp-tree-stub));
+  width: 1px;
+  background: var(--xp-tree-dots-y);
+  pointer-events: none;
 }
 
 /* === TOGGLE GROUPS === */
