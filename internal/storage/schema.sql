@@ -2121,6 +2121,8 @@ CREATE TABLE IF NOT EXISTS mail_rule_transfers (
     source_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     source_folder_id TEXT NOT NULL,
     target_folder_id TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    -- What happens to the original: 0 puts it in its account's Trash, 1
+    -- deletes it for good, and 2 leaves it where it is, for a copy.
     for_good INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (message_id, target_folder_id)

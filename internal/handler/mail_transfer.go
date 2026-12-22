@@ -41,12 +41,16 @@ type mailTransferFolder struct {
 	RemoteID string `json:"remote_id"`
 	Total    int    `json:"total"`
 
-	// Target, NewName, TargetRemote, TargetFolderID and TargetName say where
-	// the messages go, as for an import.
 	// MessageIDs, when set, are the only messages of the folder to transfer,
 	// as chosen in the message list.
 	MessageIDs []int64 `json:"message_ids,omitempty"`
+	// Anywhere transfers those messages from whichever folder they are in by
+	// then. A rule can copy a message and also archive it, or put it in
+	// Trash, before the copy is made.
+	Anywhere bool `json:"anywhere,omitempty"`
 
+	// Target, NewName, TargetRemote, TargetFolderID and TargetName say where
+	// the messages go, as for an import.
 	Target         string `json:"target"`
 	NewName        string `json:"new_name,omitempty"`
 	TargetRemote   string `json:"target_remote,omitempty"`
@@ -288,9 +292,12 @@ func (h *Handler) transferMailFolder(ctx context.Context, job *mailTransferJob, 
 		}
 		err := h.withMailExportAccount(ctx, job.Owner, job.SourceAccountID, func(db *storage.DB) error {
 			var err error
-			if len(folder.MessageIDs) > 0 {
+			switch {
+			case folder.Anywhere:
+				batch, err = db.MailExportMessagesAnywhere(ctx, job.SourceAccountID, chosen)
+			case len(folder.MessageIDs) > 0:
 				batch, err = db.MailExportMessagesByID(ctx, job.SourceAccountID, folder.FolderID, chosen)
-			} else {
+			default:
 				batch, err = db.MailExportMessages(ctx, job.SourceAccountID, folder.FolderID, folder.LastMessageID, mailTransferBatch)
 			}
 			return err
@@ -361,10 +368,14 @@ func (h *Handler) transferMailFolder(ctx context.Context, job *mailTransferJob, 
 // transferMailMessage copies one message unless the folder has it already.
 // saved is set when the destination has the message afterwards.
 func (h *Handler) transferMailMessage(ctx context.Context, job *mailTransferJob, folder *mailTransferFolder, source storage.MailExportMessage, writer mailImportWriter, existing map[string]bool) (saved bool, subject string, err error) {
+	remoteID := folder.RemoteID
+	if folder.Anywhere {
+		remoteID = source.FolderRemoteID
+	}
 	var raw []byte
 	err = retryMailJobStep(ctx, func() error {
 		var err error
-		raw, err = h.readAccountMessage(ctx, job.Owner, job.SourceAccountID, folder.RemoteID, source, true)
+		raw, err = h.readAccountMessage(ctx, job.Owner, job.SourceAccountID, remoteID, source, true)
 		return err
 	}, func(err error) bool {
 		var tooLarge *message.TooLargeError
@@ -492,9 +503,11 @@ func mailTransferNextIDs(ids []int64, afterID int64, limit int) []int64 {
 }
 
 // mailTransferMessages starts a transfer of messages chosen in the message
-// list into one folder of another account. ids maps each of the first
-// account's folders to the messages chosen in it.
-func (h *Handler) mailTransferMessages(ctx context.Context, owner string, source, target models.Account, destination storage.MailExportFolder, ids map[string][]int64, mode mailTransferMode) (*mailTransferJob, error) {
+// list, or by a rule, into one folder of another account. ids maps each of
+// the first account's folders to the messages chosen in it. With anywhere
+// set, a message that left its folder since is found where it is now; it is
+// only for copies, as a move deletes messages from the folder named.
+func (h *Handler) mailTransferMessages(ctx context.Context, owner string, source, target models.Account, destination storage.MailExportFolder, ids map[string][]int64, mode mailTransferMode, anywhere bool) (*mailTransferJob, error) {
 	if source.ID == target.ID {
 		return nil, errMailTransferSameAccount
 	}
@@ -519,7 +532,7 @@ func (h *Handler) mailTransferMessages(ctx context.Context, owner string, source
 		chosen = slices.Compact(chosen)
 		job.Folders = append(job.Folders, &mailTransferFolder{
 			FolderID: folder.ID, Path: folder.Path, Role: folder.Role, RemoteID: folder.RemoteID, Total: len(chosen), MessageIDs: chosen,
-			Target: destination.ID, TargetFolderID: destination.ID, TargetRemote: targetRemote, TargetName: destination.Path,
+			Anywhere: anywhere && mode == mailTransferCopy, Target: destination.ID, TargetFolderID: destination.ID, TargetRemote: targetRemote, TargetName: destination.Path,
 		})
 	}
 	if len(job.Folders) == 0 {

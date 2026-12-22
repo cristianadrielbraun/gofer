@@ -470,7 +470,7 @@ func (h *Handler) handleMessagesToAccount(w http.ResponseWriter, r *http.Request
 	}
 	var started []string
 	for accountID, ids := range bySource {
-		job, err := h.mailTransferMessages(ctx, owner, sources[accountID], target, destination, ids, mode)
+		job, err := h.mailTransferMessages(ctx, owner, sources[accountID], target, destination, ids, mode, false)
 		if err != nil {
 			log.Printf("mail transfer: start from the message list: %v", err)
 			http.Error(w, i18n.T(r.Context(), "server.error.the_emails_could_not_be_sent_to"), http.StatusInternalServerError)

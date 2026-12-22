@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -402,5 +403,129 @@ func TestQueuedMailRuleMoveBecomesTransfer(t *testing.T) {
 	_ = f.db.Read().QueryRow(`SELECT COUNT(*) FROM message_folder_state WHERE folder_id = ? AND is_deleted = 0`, archive).Scan(&inArchive)
 	if left != 0 || inArchive != 1 {
 		t.Fatalf("queue %d, in Local folders %d", left, inArchive)
+	}
+}
+
+// queueMailRuleTransfer queues a message as a rule does; original is 0 to
+// move it, 1 to move it for good and 2 to copy it.
+func (f *mailExportFixture) queueMailRuleTransfer(t *testing.T, message, folder, target string, original int) {
+	t.Helper()
+	if _, err := f.db.Write().Exec(`INSERT INTO mail_rule_transfers (user_id, message_id, source_account_id, source_folder_id, target_folder_id, for_good)
+		VALUES ('owner', ?, ?, ?, ?, ?)`, f.ids[message], f.account.ID, f.folders[folder], target, original); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startQueued starts what is queued and returns the transfers there are
+// then, newest first, and whether some mail stays in the queue.
+func (f *mailExportFixture) startQueued(t *testing.T) ([]*mailTransferJob, bool) {
+	t.Helper()
+	left, err := f.h.startQueuedMailRuleTransfers(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := f.h.mailTransfers.jobs("owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return jobs, left
+}
+
+func (f *mailExportFixture) subjectsIn(t *testing.T, folderID string) []string {
+	t.Helper()
+	rows, err := f.db.Read().Query(`SELECT m.subject FROM messages m JOIN message_folder_state s ON s.message_id = m.id WHERE s.folder_id = ? AND s.is_deleted = 0 ORDER BY m.subject`, folderID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var subjects []string
+	for rows.Next() {
+		var subject string
+		if err := rows.Scan(&subject); err != nil {
+			t.Fatal(err)
+		}
+		subjects = append(subjects, subject)
+	}
+	return subjects
+}
+
+// A copy a rule queued puts the message in Local folders and leaves the
+// original alone. It is found when it has left the folder it arrived in,
+// as when the same rule also archives it.
+func TestQueuedMailRuleCopyKeepsTheOriginal(t *testing.T) {
+	f := newMailExportFixture(t)
+	f.h.syncer = mail.NewSyncOrchestrator(f.db, f.h.accountStore, f.h.blobStore, nil)
+	f.holdBackgroundSync(t)
+	local, err := f.db.EnsureLocalFoldersAccount(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := storage.LocalFolderID(local, "archive")
+	f.queueMailRuleTransfer(t, "garden", "inbox", archive, 2)
+	// The receipt arrived in the Inbox and is in Archive/2024 by now.
+	f.queueMailRuleTransfer(t, "receipt", "inbox", archive, 2)
+	jobs, left := f.startQueued(t)
+	if len(jobs) != 1 || left {
+		t.Fatalf("transfers = %d, left %t", len(jobs), left)
+	}
+	job := f.waitTransferFinished(t, jobs[0].ID)
+	_, total, copied, _, failed, deleted := job.totals()
+	if job.State != mailJobDone || job.Move || job.ForGood || total != 2 || copied != 2 || failed != 0 || deleted != 0 {
+		t.Fatalf("state %s: move %t, total %d, copied %d, failed %d, deleted %d (%s)", job.State, job.Move, total, copied, failed, deleted, job.Error)
+	}
+	if subjects := f.subjectsIn(t, archive); !slices.Equal(subjects, []string{"Garden plans", "Old receipt"}) {
+		t.Fatalf("in Local folders: %q", subjects)
+	}
+	if !slices.Contains(f.subjectsIn(t, f.folders["inbox"]), "Garden plans") || !slices.Contains(f.subjectsIn(t, f.folders["archive-2024"]), "Old receipt") {
+		t.Fatal("an original is gone")
+	}
+}
+
+// Transfers run side by side, so a move of a message for good starts only
+// once the message's copy is made: from the queue, and from a copy that
+// runs or is paused.
+func TestQueuedMailRuleMoveWaitsForTheCopy(t *testing.T) {
+	f := newMailExportFixture(t)
+	f.h.syncer = mail.NewSyncOrchestrator(f.db, f.h.accountStore, f.h.blobStore, nil)
+	_, targetInbox := f.addMailTransferTarget(t)
+	f.holdBackgroundSync(t)
+	local, err := f.db.EnsureLocalFoldersAccount(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := storage.LocalFolderID(local, "archive")
+	f.queueMailRuleTransfer(t, "quoted", "inbox", targetInbox, 1)
+	f.queueMailRuleTransfer(t, "quoted", "inbox", archive, 2)
+	jobs, left := f.startQueued(t)
+	if len(jobs) != 1 || jobs[0].Move || !left {
+		t.Fatalf("first: %d transfers, left %t", len(jobs), left)
+	}
+	copied := f.waitTransferFinished(t, jobs[0].ID)
+	if copied.State != mailJobDone || !slices.Equal(f.subjectsIn(t, archive), []string{"Quoted line"}) {
+		t.Fatalf("copy: %s (%s), in Local folders %q", copied.State, copied.Error, f.subjectsIn(t, archive))
+	}
+
+	// A paused copy that hasn't read the message yet holds the move too.
+	copied.State, copied.Folders[0].LastMessageID = mailJobPaused, 0
+	if err := f.h.mailTransfers.save(copied); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, left = f.startQueued(t); len(jobs) != 1 || !left {
+		t.Fatalf("with the copy paused: %d transfers, left %t", len(jobs), left)
+	}
+	copied.State = mailJobCanceled
+	if err := f.h.mailTransfers.save(copied); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, left = f.startQueued(t); len(jobs) != 2 || left {
+		t.Fatalf("after the copy: %d transfers, left %t", len(jobs), left)
+	}
+	moving := jobs[slices.IndexFunc(jobs, func(job *mailTransferJob) bool { return job.Move })]
+	moved := f.waitTransferFinished(t, moving.ID)
+	if _, _, count, _, _, deleted := moved.totals(); moved.State != mailJobDone || !moved.ForGood || count != 1 || deleted != 1 {
+		t.Fatalf("move: %s, copied %d, deleted %d (%s)", moved.State, count, deleted, moved.Error)
+	}
+	if slices.Contains(f.subjectsIn(t, f.folders["inbox"]), "Quoted line") {
+		t.Fatal("the moved original is still in the Inbox")
 	}
 }

@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"time"
 
@@ -33,6 +34,9 @@ type MailExportMessage struct {
 	Read      bool
 	Flagged   bool
 	Draft     bool
+	// FolderRemoteID is the server's name for the folder RemoteUID is in.
+	// Only MailExportMessagesAnywhere sets it.
+	FolderRemoteID string
 }
 
 // MailExportFolders lists an account's folders with the number of messages
@@ -176,6 +180,40 @@ func (db *DB) FolderMessageIDs(ctx context.Context, accountID, folderID string) 
 		}
 	}
 	return ids, rows.Err()
+}
+
+// MailExportMessagesAnywhere returns the messages of an account among ids, in
+// ID order, from whichever folder each is in now. Messages in no folder any
+// more are left out.
+func (db *DB) MailExportMessagesAnywhere(ctx context.Context, accountID string, ids []int64) ([]MailExportMessage, error) {
+	var messages []MailExportMessage
+	for _, id := range ids {
+		var folderID, remoteID string
+		// A message in several folders is read from the same one each time,
+		// the one rawMessageSnapshotTx reads it from.
+		err := db.Read().QueryRowContext(ctx, `
+			SELECT f.id, COALESCE(f.remote_id, '')
+			FROM message_folder_state s
+			JOIN messages m ON m.id = s.message_id
+			JOIN folders f ON f.id = s.folder_id AND f.account_id = m.account_id
+			WHERE m.id = ? AND m.account_id = ? AND s.is_deleted = 0
+			ORDER BY f.id LIMIT 1`, id, accountID).Scan(&folderID, &remoteID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		found, err := db.MailExportMessagesByID(ctx, accountID, folderID, []int64{id})
+		if err != nil {
+			return nil, err
+		}
+		for _, message := range found {
+			message.FolderRemoteID = remoteID
+			messages = append(messages, message)
+		}
+	}
+	return messages, nil
 }
 
 // MailExportMessagesByID returns the messages of a folder among ids, in ID

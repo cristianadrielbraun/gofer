@@ -361,6 +361,8 @@ var serverTextKeys = map[string]string{
 	"Enter the label to add.":                                                                                 "server.text.enter_the_label_to_add",
 	"Mail can't be moved to Sent or Drafts.":                                                                  "server.text.mail_cant_be_moved_to_sent_or_drafts",
 	"Choose the folder to move mail to.":                                                                      "server.text.choose_the_folder_to_move_mail_to",
+	"Choose the folder to copy mail to.":                                                                      "server.text.choose_the_folder_to_copy_mail_to",
+	"Choose a folder of another account to copy mail to.":                                                     "server.text.choose_a_folder_of_another_account_to_copy",
 	"A condition can be at most 500 characters.":                                                              "server.text.a_condition_can_be_at_most_500_characters",
 	"Every condition needs something to compare with.":                                                        "server.text.every_condition_needs_something_to_compare_with",
 	"A folder condition can only be \"is\" or \"is not\".":                                                    "server.text.a_folder_condition_can_only_be_is_or",

@@ -433,6 +433,9 @@ func saveMailRuleTx(ctx context.Context, tx *sql.Tx, userID string, rule models.
 		}
 		target.Path, target.AccountID = path, accountID
 	}
+	if mailrules.CopiesWithinAccount(rule) {
+		return models.MailRule{}, mailrules.ErrCopyFolder
+	}
 	conditions, err := json.Marshal(rule.Conditions)
 	if err != nil {
 		return models.MailRule{}, err

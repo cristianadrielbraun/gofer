@@ -974,6 +974,11 @@ templ mailRuleActionRow(data models.MailRulesData, rule models.MailRule, index i
 					} else {
 						<input type="hidden" name="act_for_good" value=""/>
 					}
+				case models.MailRuleActionCopy:
+					<input type="hidden" name="act_label" value=""/>
+					<input type="hidden" name="act_for_good" value=""/>
+					@folderFieldView(mailRuleCopyFolders(ctx, index, rule, action.Folder, data.Accounts))
+					<p class="mt-1 text-xs text-muted-foreground">{ mailRuleCopyHint(ctx, rule, action.Folder, data.Accounts) }</p>
 				case models.MailRuleActionLabel:
 					<input type="hidden" name="act_folder" value=""/>
 					<input type="hidden" name="act_for_good" value=""/>

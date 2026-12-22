@@ -44,6 +44,7 @@ var MailRuleTextOperators = []string{
 // offers them. Each one's label is the message "rules.action.<kind>".
 var mailRuleActionKinds = []string{
 	models.MailRuleActionMove,
+	models.MailRuleActionCopy,
 	models.MailRuleActionArchive,
 	models.MailRuleActionTrash,
 	models.MailRuleActionSpam,
@@ -174,7 +175,8 @@ func mailRuleAccountTitle(account models.MailRuleAccount) string {
 }
 
 // mailRuleWatchable reports whether a rule can run on an account's mail.
-// Mail never arrives in Local folders, so rules only move mail there.
+// Mail never arrives in Local folders, so rules only move or copy mail
+// there.
 func mailRuleWatchable(account models.MailRuleAccount) bool {
 	return account.Provider != "local"
 }
@@ -412,6 +414,8 @@ func mailRuleActionText(ctx context.Context, action models.MailRuleAction, accou
 	switch action.Kind {
 	case models.MailRuleActionMove:
 		return i18n.T(ctx, "rules.action_text.move", "folder", mailRuleFolderName(ctx, action.Folder, accounts))
+	case models.MailRuleActionCopy:
+		return i18n.T(ctx, "rules.action_text.copy", "folder", mailRuleFolderName(ctx, action.Folder, accounts))
 	case models.MailRuleActionLabel:
 		return i18n.T(ctx, "rules.action_text.label", "label", action.Label)
 	case models.MailRuleActionSetFlagColor, models.MailRuleActionRemoveFlagColor:
@@ -619,8 +623,8 @@ func MailRuleRunDoneNotice(ctx context.Context, run models.MailRuleRunData) stri
 
 // MailRuleActionOffered reports whether the action at index may become kind:
 // mail goes to one place only, so once another action moves it, no further
-// move is offered, and an action already there isn't offered twice. Labels
-// can be added more than once.
+// move is offered, and an action already there isn't offered twice. A rule
+// can add several labels, and copy mail to several folders.
 func MailRuleActionOffered(actions []models.MailRuleAction, index int, kind string) bool {
 	for i, other := range actions {
 		if i == index {
@@ -629,7 +633,7 @@ func MailRuleActionOffered(actions []models.MailRuleAction, index int, kind stri
 		if mailrules.MovesMessage(kind) && mailrules.MovesMessage(other.Kind) {
 			return false
 		}
-		if kind != models.MailRuleActionLabel && other.Kind == kind {
+		if kind != models.MailRuleActionLabel && kind != models.MailRuleActionCopy && other.Kind == kind {
 			return false
 		}
 	}
@@ -806,6 +810,9 @@ func mailRuleOperatorChoices(ctx context.Context, condition models.MailRuleCondi
 func mailRuleActionChoices(ctx context.Context, data models.MailRulesData, rule models.MailRule, index int, action models.MailRuleAction) []selectChoice {
 	var choices []selectChoice
 	for _, kind := range mailRuleActionKinds {
+		if kind == models.MailRuleActionCopy && kind != action.Kind && !mailRuleOffersCopy(rule, data.Accounts) {
+			continue
+		}
 		if MailRuleActionOffered(rule.Actions, index, kind) && (kind == action.Kind || kind != models.MailRuleActionSetFlagColor && kind != models.MailRuleActionRemoveFlagColor || mailRuleOffersFlagColors(rule, data.Accounts)) {
 			choices = append(choices, selectChoice{Value: kind, Label: mailRuleActionLabel(ctx, kind)})
 		}
