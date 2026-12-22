@@ -8141,15 +8141,14 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     gap: 0.5rem;
   }
 
-  /* Back stays compact; the buttons after it share the rest of the row. */
+  /* Back stays compact; the buttons after it share the rest of the row. Those
+     that don't fit on it, as three with long names don't, go on one below. */
   .account-wizard-dialog .account-wizard-card-footer > [data-wizard-footer-step] {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
 
   .account-wizard-dialog .account-wizard-card-footer > [data-wizard-footer-step] > div {
-    display: flex;
-    flex: 1 1 0;
-    flex-wrap: nowrap;
+    display: contents;
   }
 
   .account-wizard-dialog .account-wizard-card-footer > [data-wizard-footer-step] :is(button, a) {

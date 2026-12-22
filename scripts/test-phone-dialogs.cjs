@@ -57,4 +57,10 @@ for (const { selectors, values } of phone) {
   }
 }
 
+// The wizard's buttons go on a second line when they don't fit beside Back, as
+// three with long names don't. They used to run off the screen.
+const buttons = '.account-wizard-dialog .account-wizard-card-footer > [data-wizard-footer-step]'
+assert.equal(valueOf(phone, buttons, 'flex-wrap'), 'wrap', 'the row of buttons wraps')
+assert.equal(valueOf(phone, buttons + ' > div', 'display'), 'contents', 'and each button of the group beside Back can move on its own')
+
 console.log('phone dialog tests passed')
