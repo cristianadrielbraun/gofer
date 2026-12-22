@@ -4212,6 +4212,8 @@ templ AddAccountDialog() {
 				.account-wizard-viewport > .flex { height:100%; align-items:stretch; }
 				.account-wizard-viewport [data-wizard-step] { min-height:0; height:100%; }
 				.account-wizard-dialog [data-slot="dialog-panel"] { height:fit-content; max-height:calc(100dvh - 2rem); grid-template-rows:auto minmax(0,1fr) auto; }
+				/* The missing-passwords notice is a row above the steps, which stay the part that gives way in a low window. */
+				.account-wizard-dialog [data-slot="dialog-panel"]:has(> [data-edit-account-reconnect-pending]:not([hidden])) { grid-template-rows:auto auto minmax(0,1fr) auto; }
 				.account-wizard-shell { min-height:0; height:auto; grid-template-rows:auto minmax(0,1fr); }
 				@media (min-width: 768px) { .account-wizard-shell { grid-template-rows:minmax(0,1fr); } }
 				.account-wizard-shell > aside { min-height:0; height:auto; overflow-y:auto; }
@@ -4649,8 +4651,7 @@ templ accountWizardBandStep(step int, mode string, title string, description str
 // accountWizardCancel closes the wizard and drops what wasn't saved. Express
 // shows it beside Back and Next for as long as that is true (the account
 // wizard, in express.css); in the other styles that is what the dialog's
-// close button is for. It is hidden by its wrapper because on phones a rule
-// for full-screen dialogs shows every close button.
+// close button is for, so its wrapper hides it.
 templ accountWizardCancel() {
 	<div class="account-wizard-cancel hidden">
 		@button.Button(button.Props{Variant: button.VariantOutline, Attributes: utils.MergeAttributes(dialog.Close(ctx), templ.Attributes{"data-wizard-cancel": ""})}) {
