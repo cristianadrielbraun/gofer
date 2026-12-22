@@ -3347,6 +3347,63 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
   box-shadow: inset 0 -1px 0 var(--xp-mid), inset 0 1px 0 var(--xp-light);
 }
 
+/* On desktops the reader's toolbar has bigger icons with their names
+   underneath, and a line between what files a message away and what marks it.
+   A narrow reader has no room for the names and keeps the small icons. */
+@media (min-width: 1024px) {
+  @container (min-width: 480px) {
+    [data-theme="express"] .mail-view-toolbar {
+      padding-block: 3px;
+    }
+
+    [data-theme="express"] .mail-view-actions {
+      flex-wrap: nowrap;
+      gap: 1px;
+    }
+
+    [data-theme="express"] .mail-view-actions button:has(> .mail-view-action-label) {
+      flex-direction: column;
+      gap: 2px;
+      width: auto;
+      min-width: 46px;
+      height: 42px;
+      padding: 3px 6px 2px;
+    }
+
+    [data-theme="express"] .mail-view-actions button:has(> .mail-view-action-label) > svg {
+      width: 20px;
+      height: 20px;
+    }
+
+    [data-theme="express"] .mail-view-action-label {
+      position: static;
+      width: auto;
+      height: auto;
+      margin: 0;
+      overflow: visible;
+      clip-path: none;
+      font-size: 11px;
+      font-weight: 400;
+      line-height: 13px;
+    }
+
+    [data-theme="express"] .mail-view-actions button:has(> svg[data-lucide="star"]) {
+      position: relative;
+      margin-left: 8px;
+    }
+
+    [data-theme="express"] .mail-view-actions button:has(> svg[data-lucide="star"])::before {
+      content: "";
+      position: absolute;
+      top: 2px;
+      bottom: 2px;
+      left: -6px;
+      width: 2px;
+      background: linear-gradient(to right, var(--xp-mid) 50%, var(--xp-light) 50%);
+    }
+  }
+}
+
 /* Messages and contacts are rows in the white pane, a line between each,
    not cards with gaps. */
 [data-theme="express"] :is(#mail-list-scroll, #contacts-list-scroll) {

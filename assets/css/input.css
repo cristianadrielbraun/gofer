@@ -4475,6 +4475,13 @@ body.mail-list-column-resizing {
   flex-wrap: wrap;
 }
 
+/* The read button holds the names of both its states, and shows the one it
+   would change to. */
+[data-is-read="true"] > .mail-view-action-label[data-when-read="false"],
+[data-is-read="false"] > .mail-view-action-label[data-when-read="true"] {
+  display: none;
+}
+
 .mail-view-meta {
   justify-content: flex-end;
   min-width: 0;

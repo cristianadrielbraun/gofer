@@ -12062,8 +12062,9 @@ document.addEventListener("DOMContentLoaded", function () {
     return '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="' + name + '" class="' + (className || "size-4") + '" aria-hidden="true">' + (MAIL_VIEW_SKELETON_ICONS[name] || "") + '</svg>'
   }
 
-  function mailViewSkeletonToolbarButton(name, className) {
-    return '<button type="button" disabled tabindex="-1" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink opacity-25">' + mailViewSkeletonIcon(name, className) + '</button>'
+  function mailViewSkeletonToolbarButton(name, label) {
+    return '<button type="button" disabled tabindex="-1" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink opacity-25">' + mailViewSkeletonIcon(name) +
+      '<span class="mail-view-action-label sr-only">' + escapeHTML(label) + '</span></button>'
   }
 
   function mailViewSkeletonReplyButton(name, label) {
@@ -12120,13 +12121,13 @@ document.addEventListener("DOMContentLoaded", function () {
       '<div class="mail-view-toolbar flex items-center justify-between px-6 py-2.5">' +
         '<div class="mail-view-actions flex items-center gap-1 min-w-0">' +
           '<button type="button" class="mobile-back-button h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-ink/5" data-on-click=\'["closeMobileMailView"]\' aria-label="' + goferT("js.mail.view.back") + '">' + mailViewSkeletonIcon("arrow-left", "size-5") + '</button>' +
-          mailViewSkeletonToolbarButton("archive") +
-          mailViewSkeletonToolbarButton("trash-2") +
-          mailViewSkeletonToolbarButton("folder-input") +
-          '<div>' + mailViewSkeletonToolbarButton("shield-alert").replace('<button ', '<button data-mail-action="spam" ') + '</div>' +
-          mailViewSkeletonToolbarButton("star", "size-4") +
-          mailViewSkeletonToolbarButton("tag") +
-          mailViewSkeletonToolbarButton("mail") +
+          mailViewSkeletonToolbarButton("trash-2", goferT("js.mail.action.delete")) +
+          mailViewSkeletonToolbarButton("archive", goferT("js.mail.action.archive")) +
+          mailViewSkeletonToolbarButton("folder-input", goferT("js.mail.move.confirm")) +
+          '<div>' + mailViewSkeletonToolbarButton("shield-alert", goferT("js.mail.card_field.spamAction")).replace('<button ', '<button data-mail-action="spam" ') + '</div>' +
+          mailViewSkeletonToolbarButton("star", goferT("js.mail.toolbar.star")) +
+          mailViewSkeletonToolbarButton("tag", goferT("js.mail.toolbar.tags")) +
+          mailViewSkeletonToolbarButton("mail", goferT("js.mail.toolbar.unread")) +
         '</div>' +
         '<div class="mail-view-meta flex items-center gap-2">' +
           (time ? '<span class="mail-view-date text-xs text-muted-foreground tabular-nums">' + time + '</span>' : '<span class="mail-view-date h-3 w-32 rounded bg-ink/5 animate-pulse"></span>') +

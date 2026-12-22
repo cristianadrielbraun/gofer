@@ -184,26 +184,33 @@ templ MailViewLoading() {
 							</button>
 							@mailViewLoadingToolbarButton() {
 								@icon.Trash2(icon.Props{Class: "size-4"})
+								@mailViewActionLabel(i18n.T(ctx, "shortcuts.delete"))
 							}
 							@mailViewLoadingToolbarButton() {
 								@icon.Archive(icon.Props{Class: "size-4"})
+								@mailViewActionLabel(i18n.T(ctx, "shortcuts.archive"))
 							}
 							@mailViewLoadingToolbarButton() {
 								@icon.FolderInput(icon.Props{Class: "size-4"})
+								@mailViewActionLabel(i18n.T(ctx, "mail.move.confirm"))
 							}
 							<div>
 								<button type="button" disabled tabindex="-1" data-mail-action="spam" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink opacity-25">
 									@icon.ShieldAlert(icon.Props{Class: "size-4"})
+									@mailViewActionLabel(i18n.T(ctx, "folder.spam"))
 								</button>
 							</div>
 							@mailViewLoadingToolbarButton() {
 								@icon.Star(icon.Props{Class: "size-4"})
+								@mailViewActionLabel(i18n.T(ctx, "mail.toolbar.star"))
 							}
 							@mailViewLoadingToolbarButton() {
 								@icon.Tag(icon.Props{Class: "size-4"})
+								@mailViewActionLabel(i18n.T(ctx, "mail.tags"))
 							}
 							@mailViewLoadingToolbarButton() {
 								@icon.Mail(icon.Props{Class: "size-4"})
+								@mailViewActionLabel(i18n.T(ctx, "mail.toolbar.unread"))
 							}
 						</div>
 						<div class="mail-view-meta flex items-center gap-2">
@@ -673,6 +680,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 						Attributes: templ.Attributes{"data-on-click": threadAwareAction("deleteMessage", "deleteThread", email)},
 					}) {
 						@icon.Trash2(icon.Props{Class: "size-4"})
+						@mailViewActionLabel(i18n.T(ctx, "shortcuts.delete"))
 					}
 				</span>
 				@tooltip.Content(tooltip.ContentProps{
@@ -696,6 +704,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 							Attributes: templ.Attributes{"data-on-click": onAction("unarchiveThread", email.ID)},
 						}) {
 							@icon.ArchiveRestore(icon.Props{Class: "size-4"})
+							@mailViewActionLabel(i18n.T(ctx, "folder.inbox"))
 						}
 					} else {
 						@button.Button(button.Props{
@@ -705,6 +714,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 							Attributes: templ.Attributes{"data-on-click": onAction("archiveThread", email.ID, actionElement, email.ThreadCount > 1), "data-mail-archive-account": email.AccountID},
 						}) {
 							@icon.Archive(icon.Props{Class: "size-4"})
+							@mailViewActionLabel(i18n.T(ctx, "shortcuts.archive"))
 						}
 					}
 				</span>
@@ -721,6 +731,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 			}
 			@mailViewToolbarButton(onAction("openMoveDialog", email.ID, email.ThreadCount > 1), threadAwareLabel(i18n.T(ctx, "mail.actions.move"), i18n.T(ctx, "mail.thread.move"), email)) {
 				@icon.FolderInput(icon.Props{Class: "size-4"})
+				@mailViewActionLabel(i18n.T(ctx, "mail.move.confirm"))
 			}
 				@tooltip.Tooltip() {
 					<span class="contents" { tooltip.Trigger(ctx)... }>
@@ -732,6 +743,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 								Attributes: templ.Attributes{"data-on-click": threadAwareAction("markNotSpam", "markThreadNotSpam", email), "data-mail-action": "spam"},
 							}) {
 								@icon.ShieldCheck(icon.Props{Class: "size-4"})
+								@mailViewActionLabel(i18n.T(ctx, "mail.toolbar.not_spam"))
 							}
 						} else {
 							@button.Button(button.Props{
@@ -741,6 +753,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 								Attributes: templ.Attributes{"data-on-click": threadAwareAction("markSpam", "markThreadSpam", email), "data-mail-action": "spam"},
 							}) {
 								@icon.ShieldAlert(icon.Props{Class: "size-4"})
+								@mailViewActionLabel(i18n.T(ctx, "folder.spam"))
 							}
 						}
 					</span>
@@ -768,6 +781,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 						} else {
 							@icon.Star(icon.Props{Class: "size-4 text-icon"})
 						}
+						@mailViewActionLabel(i18n.T(ctx, "mail.toolbar.star"))
 					}
 				</span>
 				@tooltip.Content(tooltip.ContentProps{
@@ -779,6 +793,7 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 			}
 			@mailViewToolbarButton(onAction("openMessageLabels", email.ID, email.ThreadCount > 1), threadAwareLabel(i18n.T(ctx, "mail.actions.labels"), i18n.T(ctx, "mail.thread.labels"), email)) {
 				@icon.Tag(icon.Props{Class: "size-4"})
+				@mailViewActionLabel(i18n.T(ctx, "mail.tags"))
 			}
 			@tooltip.Tooltip() {
 				<span class="contents" { tooltip.Trigger(ctx)... }>
@@ -793,6 +808,8 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 						} else {
 							@icon.MailOpen(icon.Props{Class: "size-4"})
 						}
+						<span class="mail-view-action-label sr-only" data-when-read="true">{ i18n.T(ctx, "mail.toolbar.unread") }</span>
+						<span class="mail-view-action-label sr-only" data-when-read="false">{ i18n.T(ctx, "mail.toolbar.read") }</span>
 					}
 				</span>
 				@tooltip.Content(tooltip.ContentProps{
@@ -827,6 +844,13 @@ templ MailViewHeader(email *models.Email, thread []models.ThreadItem) {
 			<span class="mail-view-date text-xs text-muted-foreground tabular-nums">{ email.DateFull }</span>
 		</div>
 	</div>
+}
+
+// mailViewActionLabel is a toolbar button's short name. Express shows it under
+// the icon on desktops; elsewhere only screen readers get it. The read button
+// has two, and its data-is-read picks one (see input.css).
+templ mailViewActionLabel(text string) {
+	<span class="mail-view-action-label sr-only">{ text }</span>
 }
 
 // mailViewToolbarButton is one of the reader toolbar's plain icon buttons,
