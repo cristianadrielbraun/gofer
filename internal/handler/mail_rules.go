@@ -331,8 +331,9 @@ func nextMailRuleAction(actions []models.MailRuleAction) string {
 
 // fitMailRuleForm makes each condition and action of a rule in the form
 // fit what it has become: a folder condition compares with is, a move has a
-// folder that is still there, and a move to Local folders starts out
-// deleting mail it moves from another account for good.
+// folder that is still there, a copy has one of another account, and a move
+// to Local folders starts out deleting mail it moves from another account
+// for good.
 // forGoodChosen says, by action, whether the form already showed the choice
 // of what happens to mail from another account, which is then kept.
 func fitMailRuleForm(rule *models.MailRule, accounts []models.MailRuleAccount, forGoodChosen []bool) {
@@ -379,7 +380,8 @@ func fitMailRuleForm(rule *models.MailRule, accounts []models.MailRuleAccount, f
 	}
 	for i := range rule.Actions {
 		action := &rule.Actions[i]
-		if action.Kind == models.MailRuleActionMove {
+		switch action.Kind {
+		case models.MailRuleActionMove:
 			if action.Folder != nil && !ownFolder(action.Folder) {
 				action.Folder = nil
 			}
@@ -389,7 +391,17 @@ func fitMailRuleForm(rule *models.MailRule, accounts []models.MailRuleAccount, f
 				account, _ := folderAccount(action.Folder)
 				action.ForGood = account.Provider == providers.ProviderLocal
 			}
-		} else {
+		case models.MailRuleActionCopy:
+			action.ForGood = false
+			if action.Folder == nil || action.Folder.Missing() {
+				continue
+			}
+			// A folder every account has is in the message's own account.
+			account, ok := folderAccount(action.Folder)
+			if !ok || !views.MailRuleCopiesTo(*rule, account, accounts) {
+				action.Folder = nil
+			}
+		default:
 			action.Folder = nil
 		}
 	}
@@ -452,6 +464,8 @@ func mailRuleFromForm(r *http.Request) (models.MailRule, []bool) {
 		case models.MailRuleActionMove:
 			action.Folder = mailRuleFolderFromValue(at(actionFolders, i))
 			action.ForGood = at(forGood, i) == "1"
+		case models.MailRuleActionCopy:
+			action.Folder = mailRuleFolderFromValue(at(actionFolders, i))
 		case models.MailRuleActionLabel:
 			action.Label = at(labels, i)
 		case models.MailRuleActionSetFlagColor, models.MailRuleActionRemoveFlagColor:
@@ -519,7 +533,7 @@ func (h *Handler) handleSaveMailRule(w http.ResponseWriter, r *http.Request) {
 			data.Error = i18n.T(r.Context(), "server.msg.that_account_is_no_longer_here_choose")
 		case errors.Is(saveErr, storage.ErrMailRuleFolder):
 			data.Error = i18n.T(r.Context(), "server.msg.a_folder_condition_names_a_folder_of")
-		case errors.Is(saveErr, storage.ErrTooManyMailRules):
+		case errors.Is(saveErr, storage.ErrTooManyMailRules), errors.Is(saveErr, mailrules.ErrCopyFolder):
 			data.Error = serverText(r.Context(), sentence(saveErr.Error()))
 		case errors.Is(saveErr, mailrules.ErrFlagColor):
 			data.Error = i18n.T(r.Context(), "mail.flag_color.choose")

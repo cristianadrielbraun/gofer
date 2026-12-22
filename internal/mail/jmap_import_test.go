@@ -36,6 +36,15 @@ type jmapImportServer struct {
 	// receivedAt given, as servers may.
 	noHeaderSearch, redate bool
 	queries                int
+	// existing is an email the server answers every import with, instead of
+	// storing another, and downloads counts how often its original is read.
+	existing  *jmapImportExisting
+	downloads int
+}
+
+type jmapImportExisting struct {
+	blobID, raw string
+	mailboxes   map[string]bool
 }
 
 type jmapImportStored struct {
@@ -56,9 +65,9 @@ func newJMAPImportServer(t *testing.T, maxUpload int, mailboxes ...jmap.Mailbox)
 			_, _ = fmt.Fprintf(w, `{"capabilities": {%q: {"maxSizeUpload": %d}, %q: {}},
 				"accounts": {"a1": {"name": "robin@example.test", "isPersonal": true}},
 				"primaryAccounts": {%q: "a1"}, "username": "robin@example.test",
-				"apiUrl": %q, "uploadUrl": %q, "state": "s1"}`,
+				"apiUrl": %q, "uploadUrl": %q, "downloadUrl": %q, "state": "s1"}`,
 				jmap.CapabilityCore, maxUpload, jmap.CapabilityMail, jmap.CapabilityMail,
-				server.URL+"/jmap/", server.URL+"/upload/{accountId}/")
+				server.URL+"/jmap/", server.URL+"/upload/{accountId}/", server.URL+"/download/{accountId}/{blobId}/{name}?accept={type}")
 		case "/upload/a1/":
 			body, _ := io.ReadAll(r.Body)
 			blob := fmt.Sprintf("blob-%d", len(f.blobs))
@@ -72,6 +81,11 @@ func newJMAPImportServer(t *testing.T, maxUpload int, mailboxes ...jmap.Mailbox)
 			}
 			f.answer(t, w, decodeJMAPCalls(t, r))
 		default:
+			if f.existing != nil && strings.HasPrefix(r.URL.Path, "/download/a1/"+f.existing.blobID+"/") {
+				f.downloads++
+				_, _ = io.WriteString(w, f.existing.raw)
+				return
+			}
 			http.NotFound(w, r)
 		}
 	}))
@@ -125,6 +139,11 @@ func (f *jmapImportServer) answer(t *testing.T, w http.ResponseWriter, calls [][
 				Emails map[string]map[string]any `json:"emails"`
 			}
 			_ = json.Unmarshal(call[1], &args)
+			if f.existing != nil {
+				response = map[string]any{"accountId": "a1", "notCreated": map[string]any{
+					"email": map[string]string{"type": "alreadyExists", "existingId": "old"}}}
+				break
+			}
 			created := map[string]any{}
 			for key, email := range args.Emails {
 				f.imported = append(f.imported, email)
@@ -174,9 +193,15 @@ func (f *jmapImportServer) answer(t *testing.T, w http.ResponseWriter, calls [][
 			response = map[string]any{"accountId": "a1", "ids": ids}
 		case "Email/get":
 			var args struct {
-				IDs jmap.ResultReference `json:"#ids"`
+				IDs   jmap.ResultReference `json:"#ids"`
+				Named []string             `json:"ids"`
 			}
 			_ = json.Unmarshal(call[1], &args)
+			if f.existing != nil && slices.Equal(args.Named, []string{"old"}) {
+				response = map[string]any{"accountId": "a1", "state": "s1", "list": []map[string]any{{
+					"id": "old", "blobId": f.existing.blobID, "size": len(f.existing.raw), "mailboxIds": f.existing.mailboxes}}}
+				break
+			}
 			ids, ok := queried[args.IDs.ResultOf]
 			if !ok {
 				name, response = "error", map[string]string{"type": "invalidResultReference"}
@@ -189,6 +214,15 @@ func (f *jmapImportServer) answer(t *testing.T, w http.ResponseWriter, calls [][
 				}
 			}
 			response = map[string]any{"accountId": "a1", "state": "s1", "list": list}
+		case "Email/set":
+			var args struct {
+				Update map[string]map[string]bool `json:"update"`
+			}
+			_ = json.Unmarshal(call[1], &args)
+			for path, in := range args.Update["old"] {
+				f.existing.mailboxes[strings.TrimPrefix(path, "mailboxIds/")] = in
+			}
+			response = map[string]any{"accountId": "a1", "updated": map[string]any{"old": nil}}
 		default:
 			t.Errorf("unexpected call %s", name)
 		}
@@ -318,4 +352,46 @@ func TestJMAPImportRetriesAnUnansweredImportOnce(t *testing.T) {
 			t.Fatalf("imported %d times after %d searches, want 1", len(f.imported), f.queries)
 		}
 	})
+}
+
+// A server that answers with an email it has already is believed only when
+// that email is the same message, which is then put in the mailbox asked
+// for. A different one with the same Message-ID fails the import.
+func TestJMAPImportComparesTheEmailTheServerHas(t *testing.T) {
+	raw := "Message-ID: <m1@example.test>\r\nSubject: hi\r\n\r\nhello\r\n"
+	for _, test := range []struct {
+		name      string
+		existing  jmapImportExisting
+		want      error
+		mailboxes map[string]bool
+		downloads int
+	}{
+		{name: "same blob", existing: jmapImportExisting{blobID: "blob-0", mailboxes: map[string]bool{"mb-inbox": true}},
+			mailboxes: map[string]bool{"mb-inbox": true}},
+		{name: "same message in Trash", existing: jmapImportExisting{blobID: "blob-old", raw: "Received: by mail.example.test\r\n" + raw, mailboxes: map[string]bool{"mb-trash": true}},
+			mailboxes: map[string]bool{"mb-trash": true, "mb-inbox": true}, downloads: 1},
+		{name: "different message", existing: jmapImportExisting{blobID: "blob-old", raw: strings.Replace(raw, "hello", "goodbye", 1), mailboxes: map[string]bool{"mb-trash": true}},
+			want: ErrImportKeptOther, mailboxes: map[string]bool{"mb-trash": true}, downloads: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f, server := newJMAPImportServer(t, 0)
+			f.existing = &test.existing
+			imports := NewJMAPImport(jmapTestConfig(server.URL+"/.well-known/jmap", true, true), "secret")
+			for range 2 {
+				f.blobs = map[string][]byte{}
+				f.downloads = 0
+				err := imports.Import(context.Background(), "mb-inbox", []byte(raw), "m1@example.test", nil, time.Time{})
+				if !errors.Is(err, test.want) || (test.want == nil && err != nil) {
+					t.Fatalf("import = %v, want %v", err, test.want)
+				}
+				if !reflect.DeepEqual(f.existing.mailboxes, test.mailboxes) || f.downloads != test.downloads {
+					t.Fatalf("the email is in %v after %d downloads", f.existing.mailboxes, f.downloads)
+				}
+			}
+			// A refusal keeps the session.
+			if f.sessions != 1 {
+				t.Fatalf("signed in %d times", f.sessions)
+			}
+		})
+	}
 }

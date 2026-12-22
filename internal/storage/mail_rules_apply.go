@@ -135,8 +135,11 @@ type mailRuleRunner struct {
 	folders           map[string]mailRuleFolder
 	retiredFlagLabels map[string]bool
 	recorded          bool
-	// transfers is set once a rule queued a move to another account.
+	// transfers is set once a rule queued a move or copy to another account.
 	transfers bool
+	// copyFolders are the folders of this account that the owner's rules
+	// copy mail to, once takesCopies has looked them up.
+	copyFolders map[string]bool
 	// quiet records only what failed: a run by hand over many messages
 	// records one summary instead.
 	quiet  bool
@@ -315,6 +318,10 @@ type mailRuleMessage struct {
 	subject      string
 	fromEmail    string
 	normalizedID string
+	// hasMessageID is false for a message Gofer had to make an ID up for,
+	// which has another one in every account.
+	hasMessageID bool
+	dateSent     sqliteNullTime
 	draft        bool
 	isRead       bool
 	isStarred    bool
@@ -328,8 +335,8 @@ func (r *mailRuleRunner) loadMessage(ctx context.Context, messageID int64) (*mai
 	m := &mailRuleMessage{id: messageID, labels: map[string]bool{}, flagColors: map[string]keywords.FlagColor{}}
 	m.facts.SupportsFlagColor = SupportsFlagColors(r.provider)
 	err := r.db.Read().QueryRowContext(ctx, `
-		SELECT subject, from_name, from_email, list_id, message_id_normalized FROM messages WHERE id = ? AND account_id = ?`,
-		messageID, r.accountID).Scan(&m.subject, &m.facts.FromName, &m.fromEmail, &m.facts.ListID, &m.normalizedID)
+		SELECT subject, from_name, from_email, list_id, message_id_normalized, date_sent FROM messages WHERE id = ? AND account_id = ?`,
+		messageID, r.accountID).Scan(&m.subject, &m.facts.FromName, &m.fromEmail, &m.facts.ListID, &m.normalizedID, &m.dateSent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -337,6 +344,7 @@ func (r *mailRuleRunner) loadMessage(ctx context.Context, messageID int64) (*mai
 		return nil, err
 	}
 	m.facts.FromEmail, m.facts.Subject = m.fromEmail, m.subject
+	m.hasMessageID = m.normalizedID != "" && !strings.HasSuffix(m.normalizedID, "@sync.gofer")
 
 	rows, err := r.db.Read().QueryContext(ctx, `
 		SELECT mfs.folder_id, mfs.is_read, mfs.is_starred, mfs.is_draft, `+flagColorSQL("mfs", "a.provider")+`
@@ -440,8 +448,8 @@ func (r *mailRuleRunner) run(ctx context.Context, messageID int64, arrival, trig
 			continue
 		}
 		done, skipped, failures := []mailrules.Note{}, []mailrules.Note{}, []mailrules.Note{}
-		// Flags and labels go first, while the message is still where it
-		// arrived; a move carries them along.
+		// Flags, labels and copies go first, while the message is still
+		// where it arrived; a move carries flags and labels along.
 		for _, action := range orderedMailRuleActions(rule.Actions) {
 			if mailrules.MovesMessage(action.Kind) && moved != "" {
 				skipped = append(skipped, mailrules.NewNote("already_moved_by", "rule", moved))
@@ -620,10 +628,10 @@ func (r *mailRuleRunner) apply(ctx context.Context, m *mailRuleMessage, arrival 
 	return mailrules.NewNote("moved_to", "folder", destination.name, "role", destination.role), nil
 }
 
-// moveTarget is the folder an action that moves mail moves it to.
+// moveTarget is the folder an action moves or copies mail to.
 func moveTarget(action models.MailRuleAction) models.MailRuleFolderTarget {
 	switch action.Kind {
-	case models.MailRuleActionMove:
+	case models.MailRuleActionMove, models.MailRuleActionCopy:
 		if action.Folder != nil {
 			return *action.Folder
 		}
@@ -637,19 +645,20 @@ func moveTarget(action models.MailRuleAction) models.MailRuleFolderTarget {
 	return models.MailRuleFolderTarget{}
 }
 
-// MailRuleDestinations returns the folders each of a user's rules moves mail
-// into, by rule ID, so the rules list can show those of one folder. They are
-// the folders a rule finds when it runs on each account it is for: Archive,
-// Trash, Spam and a move to a folder every account has are that folder of
-// each of those accounts, and a move to one folder is that folder, found by
-// its saved name if its ID changed, in another account too. Rules turned
-// off count as well. A rule that moves no mail, or whose folders are gone,
-// has none.
+// MailRuleDestinations returns the folders each of a user's rules moves or
+// copies mail into, by rule ID, so the rules list can show those of one
+// folder. They are the folders a rule finds when it runs on each account it
+// is for: Archive, Trash, Spam and a move to a folder every account has are
+// that folder of each of those accounts, and a move to one folder is that
+// folder, found by its saved name if its ID changed, in another account too.
+// A copy counts for accounts other than its folder's, whose own mail it
+// doesn't copy. Rules turned off count as well. A rule that puts mail in no
+// folder, or whose folders are gone, has none.
 func (db *DB) MailRuleDestinations(ctx context.Context, userID string, rules []models.MailRule) (map[string][]string, error) {
 	destinations := map[string][]string{}
 	var moving []models.MailRule
 	for _, rule := range rules {
-		if slices.ContainsFunc(rule.Actions, func(action models.MailRuleAction) bool { return mailrules.MovesMessage(action.Kind) }) {
+		if slices.ContainsFunc(rule.Actions, func(action models.MailRuleAction) bool { return mailrules.PutsMessage(action.Kind) }) {
 			moving = append(moving, rule)
 		}
 	}
@@ -690,11 +699,14 @@ func (db *DB) MailRuleDestinations(ctx context.Context, userID string, rules []m
 				continue
 			}
 			for _, action := range rule.Actions {
-				if !mailrules.MovesMessage(action.Kind) {
+				if !mailrules.PutsMessage(action.Kind) {
 					continue
 				}
 				target := moveTarget(action)
 				id := ""
+				if action.Kind == models.MailRuleActionCopy && !runner.otherAccount(target) {
+					continue
+				}
 				if runner.otherAccount(target) {
 					found, seen := others[target]
 					if !seen {
@@ -738,13 +750,16 @@ func (r *mailRuleRunner) needless(m *mailRuleMessage, arrival string, action mod
 		}
 		same := m.flagColors[r.flagColorFolder(m, arrival)] == keywords.ParseFlagColor(action.FlagColor)
 		return mailrules.NewNote("flag_color_unchanged"), same == (action.Kind == models.MailRuleActionSetFlagColor)
-	case models.MailRuleActionMove, models.MailRuleActionArchive, models.MailRuleActionTrash, models.MailRuleActionSpam:
+	case models.MailRuleActionMove, models.MailRuleActionArchive, models.MailRuleActionTrash, models.MailRuleActionSpam, models.MailRuleActionCopy:
 	default:
 		return mailrules.NewNote("unknown_action", "action", action.Kind), true
 	}
 	target := moveTarget(action)
 	if r.otherAccount(target) {
-		return r.transferNeedless(m, arrival, target)
+		return r.transferNeedless(m, arrival, action.Kind, target)
+	}
+	if action.Kind == models.MailRuleActionCopy {
+		return mailrules.NewNote("copy_own_account"), true
 	}
 	destination, ok := r.findFolder(target)
 	if !ok {

@@ -44,8 +44,9 @@ type MailRuleCondition struct {
 }
 
 // MailRuleAction is one thing a rule does to a message it matched. Folder is
-// set for MailRuleActionMove, Label for MailRuleActionLabel, and FlagColor
-// for the actions that set or remove a flag color.
+// set for MailRuleActionMove and MailRuleActionCopy, Label for
+// MailRuleActionLabel, and FlagColor for the actions that set or remove a
+// flag color.
 type MailRuleAction struct {
 	Kind      string                `json:"kind"`
 	Folder    *MailRuleFolderTarget `json:"folder,omitempty"`
@@ -142,9 +143,12 @@ const (
 )
 
 // The things a rule can do. Trash moves to the Trash folder; nothing a rule
-// does deletes mail for good.
+// does deletes mail for good, but a move to another account when it says so
+// (MailRuleAction.ForGood). Copy leaves the message where it is and puts a
+// copy in a folder of another account, such as Local folders.
 const (
 	MailRuleActionMove            = "move"
+	MailRuleActionCopy            = "copy"
 	MailRuleActionArchive         = "archive"
 	MailRuleActionTrash           = "trash"
 	MailRuleActionSpam            = "spam"

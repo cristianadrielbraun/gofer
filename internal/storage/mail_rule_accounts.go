@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"github.com/cristianadrielbraun/gofer/internal/mailrules"
+	"log"
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -20,9 +21,10 @@ const mailRuleAccountsTableSQL = `CREATE TABLE IF NOT EXISTS mail_rule_accounts 
 );
 CREATE INDEX IF NOT EXISTS idx_mail_rule_accounts_account ON mail_rule_accounts(account_id)`
 
-// mail_rule_transfers holds messages a rule moves to a folder of another
-// account. A move between accounts copies the message first, which a mail
-// transfer does in the background; the rule only queues it here.
+// mail_rule_transfers holds messages a rule moves or copies to a folder of
+// another account. Both copy the message first, which a mail transfer does
+// in the background; the rule only queues it here. for_good says what
+// happens to the original (mailRuleTransferTrash and those after it).
 const mailRuleTransfersTableSQL = `CREATE TABLE IF NOT EXISTS mail_rule_transfers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -118,8 +120,16 @@ func splitMailRuleAccounts(list string) []string {
 	return strings.Split(list, ",")
 }
 
+// What happens to the original of a queued message once it is copied, as
+// mail_rule_transfers.for_good holds it.
+const (
+	mailRuleTransferTrash   = 0
+	mailRuleTransferForGood = 1
+	mailRuleTransferCopy    = 2
+)
+
 // MailRuleTransfersQueued, when set, is told the owner whose rules queued
-// moves to another account, for them to start.
+// moves or copies to another account, for them to start.
 var MailRuleTransfersQueued func(owner string)
 
 // otherAccount reports whether a move's folder is in another account than
@@ -129,20 +139,93 @@ func (r *mailRuleRunner) otherAccount(target models.MailRuleFolderTarget) bool {
 	return target.FolderID != "" && target.AccountID != "" && target.AccountID != r.accountID
 }
 
-// transferNeedless is needless for a move to another account's folder.
-func (r *mailRuleRunner) transferNeedless(m *mailRuleMessage, arrival string, target models.MailRuleFolderTarget) (mailrules.Note, bool) {
+// transferNeedless is needless for a move or a copy to another account's
+// folder.
+func (r *mailRuleRunner) transferNeedless(m *mailRuleMessage, arrival string, kind string, target models.MailRuleFolderTarget) (mailrules.Note, bool) {
+	copies := kind == models.MailRuleActionCopy
 	folder, _, err := r.otherFolder(context.Background(), target)
 	if err != nil {
-		if target.Path == "" {
+		switch {
+		case copies && target.Path == "":
+			return mailrules.NewNote("copy_chosen_folder_gone"), true
+		case copies:
+			return mailrules.NewNote("copy_folder_gone", "folder", target.Path), true
+		case target.Path == "":
 			return mailrules.NewNote("chosen_folder_gone"), true
 		}
 		return mailrules.NewNote("folder_gone", "folder", target.Path), true
 	}
+	// A move is still to be done when only a copy is on its way there.
 	var queued bool
-	if err := r.db.Read().QueryRow(`SELECT EXISTS(SELECT 1 FROM mail_rule_transfers WHERE message_id = ? AND target_folder_id = ?)`, m.id, folder.id).Scan(&queued); err == nil && queued {
+	if err := r.db.Read().QueryRow(`SELECT EXISTS(SELECT 1 FROM mail_rule_transfers WHERE message_id = ? AND target_folder_id = ? AND (? OR for_good != ?))`,
+		m.id, folder.id, copies, mailRuleTransferCopy).Scan(&queued); err == nil && queued {
 		return mailrules.NewNote("on_its_way", "folder", folder.name, "role", folder.role), true
 	}
+	if copies {
+		// A transfer leaves out a message the folder has already, so a
+		// run by hand doesn't count it either.
+		if r.copyIsIn(m, target.AccountID, folder.id) {
+			return mailrules.NewNote("already_in", "folder", folder.name, "role", folder.role), true
+		}
+		if !m.hasMessageID && r.takesCopies(arrival) {
+			return mailrules.NewNote("copy_of_copy"), true
+		}
+		return mailrules.Note{}, false
+	}
 	return mailrules.NewNote("in_no_folder"), r.source(m, arrival) == ""
+}
+
+// copyIsIn reports whether another account's folder has a message with this
+// one's Message-ID, sender, subject and date. A message with only its
+// Message-ID is a different one.
+func (r *mailRuleRunner) copyIsIn(m *mailRuleMessage, accountID, folderID string) bool {
+	rows, err := r.db.Read().Query(`SELECT COALESCE(m.from_email, ''), COALESCE(m.subject, ''), m.date_sent
+		FROM messages m JOIN message_folder_state s ON s.message_id = m.id
+		WHERE m.account_id = ? AND s.folder_id = ? AND s.is_deleted = 0 AND m.message_id_normalized = ?`,
+		accountID, folderID, m.normalizedID)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	c := messageCopy{fromEmail: m.fromEmail, subject: m.subject, date: m.dateSent.Time, hasDate: m.dateSent.Valid}
+	for rows.Next() {
+		var fromEmail, subject string
+		var date sqliteNullTime
+		if err := rows.Scan(&fromEmail, &subject, &date); err != nil {
+			return false
+		}
+		if c.sameHeaders(fromEmail, subject, date) {
+			return true
+		}
+	}
+	return false
+}
+
+// takesCopies reports whether one of the owner's rules copies mail to a
+// folder of this account. Rules that copy the mail of two accounts to each
+// other stop at the message the other account has already, by its Message-ID;
+// one without a Message-ID isn't known again, so it isn't copied on from a
+// folder that takes copies, or it would go back and forth for good.
+func (r *mailRuleRunner) takesCopies(folderID string) bool {
+	if r.copyFolders == nil {
+		r.copyFolders = map[string]bool{}
+		rules, err := queryMailRules(context.Background(), r.db.Read(), `
+			SELECT `+mailRuleColumns+` FROM mail_rules WHERE user_id = ? AND enabled = 1`, r.owner)
+		if err != nil {
+			log.Printf("mail rules: folders %s copies mail to: %v", r.owner, err)
+		}
+		for _, rule := range rules {
+			for _, action := range rule.Actions {
+				if action.Kind != models.MailRuleActionCopy || action.Folder == nil || action.Folder.AccountID != r.accountID {
+					continue
+				}
+				if folder, ok := r.findFolder(*action.Folder); ok {
+					r.copyFolders[folder.id] = true
+				}
+			}
+		}
+	}
+	return r.copyFolders[folderID]
 }
 
 // otherFolder finds a folder of another of the owner's accounts, by ID or by
@@ -163,38 +246,69 @@ func (r *mailRuleRunner) otherFolder(ctx context.Context, target models.MailRule
 	return folder, account, err
 }
 
-// queueTransfer sets a message aside to be moved to another account's
-// folder, which copies it there and then deletes it here.
+// queueTransfer sets a message aside to be moved or copied to another
+// account's folder. A move copies it there and then deletes it here.
 func (r *mailRuleRunner) queueTransfer(ctx context.Context, m *mailRuleMessage, arrival string, action models.MailRuleAction, target models.MailRuleFolderTarget) (mailrules.Note, error) {
+	verb, doing, original := "move", "moving_to", mailRuleTransferTrash
+	switch {
+	case action.Kind == models.MailRuleActionCopy:
+		verb, doing, original = "copy", "copying_to", mailRuleTransferCopy
+	case action.ForGood:
+		original = mailRuleTransferForGood
+	}
 	folder, account, err := r.otherFolder(ctx, target)
 	if err != nil {
-		return mailrules.NewNote("move"), err
+		return mailrules.NewNote(verb), err
 	}
+	// A move to a folder an earlier rule copies the message to takes the
+	// copy's place: it copies the message there too.
 	if _, err := r.db.Write().ExecContext(ctx, `
-		INSERT OR IGNORE INTO mail_rule_transfers (user_id, message_id, source_account_id, source_folder_id, target_folder_id, for_good)
-		VALUES (?, ?, ?, ?, ?, ?)`, r.owner, m.id, r.accountID, r.source(m, arrival), folder.id, action.ForGood); err != nil {
-		return mailrules.NewNote("move"), err
+		INSERT INTO mail_rule_transfers (user_id, message_id, source_account_id, source_folder_id, target_folder_id, for_good)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(message_id, target_folder_id) DO UPDATE SET for_good = excluded.for_good
+			WHERE mail_rule_transfers.for_good = ? AND excluded.for_good != ?`,
+		r.owner, m.id, r.accountID, r.source(m, arrival), folder.id, original, mailRuleTransferCopy, mailRuleTransferCopy); err != nil {
+		return mailrules.NewNote(verb), err
 	}
 	r.transfers = true
-	return mailrules.NewNote("moving_to", "folder", folder.name, "role", folder.role, "account", account), nil
+	return mailrules.NewNote(doing, "folder", folder.name, "role", folder.role, "account", account), nil
 }
 
-// MailRuleTransfer is a message a rule moves to another account's folder.
+// MailRuleTransfer is a message a rule moves or copies to another account's
+// folder.
 type MailRuleTransfer struct {
 	ID              int64
 	MessageID       int64
 	SourceAccountID string
 	SourceFolderID  string
 	TargetFolderID  string
-	ForGood         bool
+	// Copy leaves the original where it is; otherwise it goes once it is
+	// copied, for good when ForGood is set and to its account's Trash when
+	// not.
+	Copy    bool
+	ForGood bool
+	// Waits is set on a message that can't start yet: a copy of a message
+	// a rule also moved within its IMAP account, which can't be read until
+	// the server has moved it, or a move of a message that is still to be
+	// copied elsewhere, which would take the original away first. A copy
+	// waits a day at most; it then starts, and the transfer says what is
+	// wrong with it.
+	Waits bool
 }
 
-// ListMailRuleTransfers returns the owner's queued moves to another
-// account, oldest first.
-func (db *DB) ListMailRuleTransfers(ctx context.Context, owner string, limit int) ([]MailRuleTransfer, error) {
+// ListMailRuleTransfers returns up to limit of the owner's queued moves and
+// copies to another account, oldest first, after the one with ID after (0
+// for the first).
+func (db *DB) ListMailRuleTransfers(ctx context.Context, owner string, after int64, limit int) ([]MailRuleTransfer, error) {
 	rows, err := db.Read().QueryContext(ctx, `
-		SELECT id, message_id, source_account_id, source_folder_id, target_folder_id, for_good
-		FROM mail_rule_transfers WHERE user_id = ? ORDER BY id LIMIT ?`, owner, limit)
+		SELECT t.id, t.message_id, t.source_account_id, t.source_folder_id, t.target_folder_id, t.for_good,
+			CASE WHEN t.for_good = ? THEN
+				a.provider = 'imap' AND COALESCE(m.raw_path, '') = '' AND t.created_at > datetime('now', '-1 day')
+				AND COALESCE((SELECT s.remote_uid FROM message_folder_state s JOIN folders f ON f.id = s.folder_id AND f.account_id = m.account_id
+					WHERE s.message_id = m.id AND s.is_deleted = 0 ORDER BY f.id LIMIT 1), 0) = 0
+			ELSE EXISTS (SELECT 1 FROM mail_rule_transfers c WHERE c.message_id = t.message_id AND c.for_good = ?) END
+		FROM mail_rule_transfers t JOIN messages m ON m.id = t.message_id JOIN accounts a ON a.id = t.source_account_id
+		WHERE t.user_id = ? AND t.id > ? ORDER BY t.id LIMIT ?`, mailRuleTransferCopy, mailRuleTransferCopy, owner, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -202,9 +316,11 @@ func (db *DB) ListMailRuleTransfers(ctx context.Context, owner string, limit int
 	var transfers []MailRuleTransfer
 	for rows.Next() {
 		var t MailRuleTransfer
-		if err := rows.Scan(&t.ID, &t.MessageID, &t.SourceAccountID, &t.SourceFolderID, &t.TargetFolderID, &t.ForGood); err != nil {
+		var original int
+		if err := rows.Scan(&t.ID, &t.MessageID, &t.SourceAccountID, &t.SourceFolderID, &t.TargetFolderID, &original, &t.Waits); err != nil {
 			return nil, err
 		}
+		t.Copy, t.ForGood = original == mailRuleTransferCopy, original == mailRuleTransferForGood
 		transfers = append(transfers, t)
 	}
 	return transfers, rows.Err()
@@ -220,8 +336,8 @@ func (db *DB) DeleteMailRuleTransfers(ctx context.Context, owner string, ids []i
 	return nil
 }
 
-// MailRuleTransferOwners returns the users with queued moves to another
-// account.
+// MailRuleTransferOwners returns the users with queued moves or copies to
+// another account.
 func (db *DB) MailRuleTransferOwners(ctx context.Context) ([]string, error) {
 	rows, err := db.Read().QueryContext(ctx, `SELECT DISTINCT user_id FROM mail_rule_transfers`)
 	if err != nil {
@@ -246,7 +362,7 @@ func announceMailRuleTransfers(owner string) {
 }
 
 // MailRuleTransferOwners returns the users whose own stores hold queued moves
-// to another account.
+// or copies to another account.
 func (r *AccountRouting) MailRuleTransferOwners(ctx context.Context) ([]string, error) {
 	rows, err := r.System().Read().QueryContext(ctx, `
 		SELECT DISTINCT d.user_id FROM gofer_account_directory d JOIN users u ON u.id = d.user_id

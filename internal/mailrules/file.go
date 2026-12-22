@@ -396,6 +396,9 @@ func PlanImport(file *File, accounts []models.MailRuleAccount, existing []models
 		if plan.Err == nil {
 			plan.Err = checkImportedFolderConditions(rule)
 		}
+		if plan.Err == nil && CopiesWithinAccount(rule) {
+			plan.Err = ErrCopyFolder
+		}
 		plan.Rule = rule
 		for _, current := range existing {
 			if strings.EqualFold(strings.TrimSpace(current.Name), rule.Name) {

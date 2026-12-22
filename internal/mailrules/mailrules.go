@@ -261,6 +261,14 @@ func validate(rule *models.MailRule, imported bool) error {
 			location = action.Kind
 		}
 		key := action.Kind + "\x00" + strings.ToLower(action.Label)
+		if action.Kind == models.MailRuleActionCopy {
+			// Copies can go to several folders, but once to each. One an
+			// import didn't find is known by its account and path.
+			key += action.Folder.FolderID
+			if action.Folder.Missing() {
+				key += "\x00" + action.Folder.AccountName + "\x00" + action.Folder.Path
+			}
+		}
 		if seen[key] {
 			return errors.New("the rule has the same action twice")
 		}
@@ -275,6 +283,30 @@ func MovesMessage(kind string) bool {
 	switch kind {
 	case models.MailRuleActionMove, models.MailRuleActionArchive, models.MailRuleActionTrash, models.MailRuleActionSpam:
 		return true
+	}
+	return false
+}
+
+// PutsMessage reports whether an action puts a message, or a copy of it, in
+// a folder.
+func PutsMessage(kind string) bool {
+	return MovesMessage(kind) || kind == models.MailRuleActionCopy
+}
+
+// ErrCopyFolder is a copy to a folder of the account the message is in. A
+// rule only copies mail to other accounts.
+var ErrCopyFolder = errors.New("choose a folder of another account to copy mail to")
+
+// CopiesWithinAccount reports whether a rule is for one account and copies
+// its mail to a folder of that same account, so it could never copy any.
+func CopiesWithinAccount(rule models.MailRule) bool {
+	if !rule.AccountsChosen || len(rule.AccountIDs) != 1 {
+		return false
+	}
+	for _, action := range rule.Actions {
+		if action.Kind == models.MailRuleActionCopy && action.Folder != nil && action.Folder.AccountID == rule.AccountIDs[0] {
+			return true
+		}
 	}
 	return false
 }
@@ -348,6 +380,16 @@ func validateAction(action *models.MailRuleAction, imported bool) error {
 			action.ForGood = false
 		}
 		return nil
+	case models.MailRuleActionCopy:
+		action.Label = ""
+		if action.Folder == nil {
+			return errors.New("choose the folder to copy mail to")
+		}
+		// A folder named by role is in the message's own account.
+		if action.Folder.Role != "" {
+			return ErrCopyFolder
+		}
+		return validateFolderTarget(action.Folder, imported)
 	case models.MailRuleActionLabel:
 		action.Folder = nil
 		action.Label = strings.TrimSpace(action.Label)
