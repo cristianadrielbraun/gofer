@@ -12067,6 +12067,20 @@ document.addEventListener("DOMContentLoaded", function () {
       '<span class="mail-view-action-label sr-only">' + escapeHTML(label) + '</span></button>'
   }
 
+  // The names Express gives the lines of a message's header, as
+  // mailViewFieldLabel writes them. With them in place the header keeps its
+  // height, and its columns, when the message arrives.
+  function mailViewSkeletonFieldLabel(field, label) {
+    return '<span class="mail-view-field-label hidden" data-mail-field="' + field + '">' + escapeHTML(label) + '</span>'
+  }
+
+  // A line of the header with a bar where its text goes. The date and folder
+  // have lines of their own only in Express, so they pass "hidden".
+  function mailViewSkeletonField(field, label, className, barWidth) {
+    return mailViewSkeletonFieldLabel(field, label) +
+      '<div class="mail-view-field ' + className + '" data-mail-field="' + field + '"><div class="h-3 ' + barWidth + ' rounded bg-ink/5 animate-pulse"></div></div>'
+  }
+
   function mailViewSkeletonReplyButton(name, label) {
     return '<button type="button" disabled tabindex="-1" class="inline-flex flex-1 h-9 items-center justify-center rounded-md border border-ink/10 text-ink/35">' +
       '<span class="flex items-center gap-2 text-[13px]">' + mailViewSkeletonIcon(name) + label + '</span>' +
@@ -12094,15 +12108,21 @@ document.addEventListener("DOMContentLoaded", function () {
     var avatar = avatarSrc
       ? '<img src="' + avatarSrc + '" alt="" class="mail-view-avatar size-11 rounded-full object-cover shrink-0 shadow-[0_2px_6px_rgba(0,0,0,0.2)]">'
       : '<div class="mail-view-avatar size-11 rounded-full bg-gradient-to-b from-amber-700/70 to-amber-900/70 flex items-center justify-center text-sm font-bold text-amber-100 shrink-0 shadow-[0_2px_6px_rgba(0,0,0,0.2)]' + (initials ? '' : ' animate-pulse') + '">' + initials + '</div>'
+    var inThread = mailViewTriggerOpensThread(trigger)
     var senderHTML =
-      '<div class="mail-view-sender flex items-start gap-4">' +
+      '<div class="' + (inThread ? 'mail-view-thread-sender' : 'mail-view-sender') + ' flex items-start gap-4">' +
         avatar +
-        '<div class="flex-1 min-w-0">' +
-          '<div class="flex items-center gap-2 flex-wrap min-h-6">' +
-            (sender ? '<span class="font-semibold text-ink">' + sender + '</span>' : '<span class="h-4 w-40 rounded bg-ink/5 animate-pulse"></span>') +
-            '<span class="mail-view-address h-3 w-48 rounded bg-ink/5 animate-pulse"></span>' +
+        '<div class="mail-view-fields flex-1 min-w-0">' +
+          '<div class="mail-view-fields flex items-center gap-2 flex-wrap min-h-6">' +
+            mailViewSkeletonFieldLabel("from", goferT("js.mail.header.from")) +
+            '<span class="mail-view-field contents" data-mail-field="from">' +
+              (sender ? '<span class="font-semibold text-ink">' + sender + '</span>' : '<span class="h-4 w-40 rounded bg-ink/5 animate-pulse"></span>') +
+              '<span class="mail-view-address h-3 w-48 rounded bg-ink/5 animate-pulse"></span>' +
+            '</span>' +
           '</div>' +
-          '<div class="mt-1.5 h-3 w-28 rounded bg-ink/5 animate-pulse"></div>' +
+          mailViewSkeletonField("to", goferT("js.mail.header.to"), "mt-1.5", "w-28") +
+          mailViewSkeletonField("date", goferT("js.mail.header.date"), "hidden", "w-[12em]") +
+          (inThread ? mailViewSkeletonField("folder", goferT("js.mail.header.folder"), "hidden", "w-16") : '') +
         '</div>' +
       '</div>'
     var bodyHTML =
@@ -12182,9 +12202,10 @@ document.addEventListener("DOMContentLoaded", function () {
   // subject is already escaped.
   function mailViewSkeletonSubject(subject) {
     return '<div class="mail-view-subject-row flex items-start justify-between gap-4 mt-5">' +
+      mailViewSkeletonFieldLabel("subject", goferT("js.mail.header.subject")) +
       (subject
-        ? '<h1 class="text-xl font-bold tracking-tight text-ink min-w-0" style="font-family: var(--font-serif)">' + subject + '</h1>'
-        : '<div class="h-6 w-2/3 rounded bg-ink/5 animate-pulse"></div>') +
+        ? '<h1 class="mail-view-field text-xl font-bold tracking-tight text-ink min-w-0" data-mail-field="subject" style="font-family: var(--font-serif)">' + subject + '</h1>'
+        : '<div class="mail-view-field w-2/3" data-mail-field="subject"><div class="h-6 rounded bg-ink/5 animate-pulse"></div></div>') +
       '</div>'
   }
 
@@ -12211,9 +12232,14 @@ document.addEventListener("DOMContentLoaded", function () {
     var closedSender =
       '<div class="mail-view-thread-sender flex items-start gap-4">' +
         '<div class="mail-view-avatar size-11 rounded-full bg-ink/5 shrink-0 animate-pulse"></div>' +
-        '<div class="flex-1 min-w-0">' +
-          '<div class="flex items-center gap-2 min-h-6"><span class="h-4 w-36 rounded bg-ink/5 animate-pulse"></span><span class="mail-view-address h-3 w-44 rounded bg-ink/5 animate-pulse"></span></div>' +
-          '<div class="mt-1 h-3 w-28 rounded bg-ink/5 animate-pulse"></div>' +
+        '<div class="mail-view-fields flex-1 min-w-0">' +
+          '<div class="mail-view-fields flex items-center gap-2 min-h-6">' +
+            mailViewSkeletonFieldLabel("from", goferT("js.mail.header.from")) +
+            '<span class="mail-view-field contents" data-mail-field="from"><span class="h-4 w-36 rounded bg-ink/5 animate-pulse"></span><span class="mail-view-address h-3 w-44 rounded bg-ink/5 animate-pulse"></span></span>' +
+          '</div>' +
+          mailViewSkeletonField("to", goferT("js.mail.header.to"), "mt-1", "w-28") +
+          mailViewSkeletonField("date", goferT("js.mail.header.date"), "hidden", "w-[12em]") +
+          mailViewSkeletonField("folder", goferT("js.mail.header.folder"), "hidden", "w-16") +
         '</div>' +
       '</div>'
     var html = ""
@@ -12221,7 +12247,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var open = i === openIndex
       html += '<div class="shrink-0"' + (open ? ' data-thread-skeleton-open' : '') + '><article class="mail-thread-card surface-paper rounded-md">' +
         '<div class="mail-view-content mx-auto px-8 py-6">' +
-          (open ? senderHTML.replace("mail-view-sender", "mail-view-thread-sender") : closedSender) +
+          (open ? senderHTML : closedSender) +
           actions +
           '<div class="mt-4 flex items-center gap-1.5 text-xs text-muted-foreground/60 select-none"><span class="size-3.5"></span>' + (open ? goferT("js.mail.thread.hide") : goferT("js.mail.thread.show")) + '</div>' +
           (open ? '<div class="mt-3">' + bodyHTML + '</div>' : '') +

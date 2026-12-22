@@ -311,6 +311,231 @@ html[data-theme="express"] :is(#calendar-agenda-list, [data-calendar-agenda-empt
   box-shadow: var(--xp-bevel-in);
 }
 
+/* === MESSAGE HEADER === */
+
+/* Over its white body a message has a silver band that names each line in
+   bold, "From:", "To:" and so on, as classic mail programs did. The markup is
+   the other styles' too: here its wrappers drop out (display: contents), so
+   the names and what they name share one grid, and the names take the place
+   of the words those styles start the recipients with ("to Robin"). A
+   thread's subject has a band of its own above its messages. */
+[data-theme="express"] #mail-view .mail-view-fields,
+[data-theme="express"] #mail-view .mail-view-message-header :is(.mail-view-sender, .mail-view-subject-row) {
+  display: contents;
+}
+
+[data-theme="express"] #mail-view[data-mail-reader] :is(.mail-view-thread-sender, .mail-view-message-header > .mail-view-content, .mail-view-thread-toolbar > .mail-view-content) {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) minmax(1.75rem, auto);
+  align-items: baseline;
+  gap: 0 0.5rem;
+  padding: 0.375rem 0.75rem;
+  background: var(--xp-face);
+  box-shadow: inset 0 1px 0 var(--xp-light), inset 0 -1px 0 var(--xp-mid);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+/* Every line has a row of its own, so the ones a message doesn't have leave
+   no gap; the space between lines is theirs, not the grid's. */
+[data-theme="express"] #mail-view .mail-view-field-label {
+  display: block;
+  grid-column: 2;
+  padding: 1px 0;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+[data-theme="express"] #mail-view .mail-view-field {
+  display: block;
+  grid-column: 3;
+  min-width: 0;
+  margin: 0;
+  padding: 1px 0;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  font-size: inherit;
+  font-weight: 400;
+  line-height: inherit;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+
+[data-theme="express"] #mail-view [data-mail-field="to"] { grid-row: 2; }
+[data-theme="express"] #mail-view [data-mail-field="cc"] { grid-row: 3; }
+[data-theme="express"] #mail-view [data-mail-field="bcc"] { grid-row: 4; }
+[data-theme="express"] #mail-view [data-mail-field="date"] { grid-row: 5; }
+[data-theme="express"] #mail-view [data-mail-field="folder"] { grid-row: 6; }
+[data-theme="express"] #mail-view [data-mail-field="tags"] { grid-row: 7; }
+[data-theme="express"] #mail-view [data-mail-field="subject"] { grid-row: 8; }
+
+[data-theme="express"] #mail-view .mail-view-field:is([data-mail-field="from"], [data-mail-field="tags"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.25rem;
+}
+
+[data-theme="express"] #mail-view .mail-view-field[data-mail-field="from"] > :not(.mail-view-current-marker) {
+  min-width: 0;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+
+[data-theme="express"] #mail-view .mail-view-recipient-word {
+  display: none;
+}
+
+/* While a message loads, every line has a bar as tall as its text. The
+   sender's takes the room left on its line, so it never wraps to another. */
+[data-theme="express"] #mail-view .mail-view-field .animate-pulse {
+  height: 0.75rem;
+}
+
+[data-theme="express"] #mail-view [data-mail-field="from"] > .animate-pulse {
+  flex: 1 1 0;
+  max-width: 12rem;
+}
+
+/* The picture and the message's menu stand beside the first two lines, in
+   cells as tall as the band so they don't stretch any line. */
+[data-theme="express"] #mail-view :is(.mail-view-sender, .mail-view-thread-sender) > :is(.mail-view-avatar, [data-contact-avatar-preview-trigger]) {
+  grid-column: 1;
+  grid-row: 1 / span 9;
+  align-self: start;
+  margin-top: 1px;
+}
+
+[data-theme="express"] #mail-view :is(.mail-view-sender, .mail-view-thread-sender) .mail-view-avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+[data-theme="express"] #mail-view [data-mail-message-menu] {
+  grid-column: -2 / -1;
+  grid-row: 1 / span 9;
+  align-self: start;
+  margin: calc(0.375rem + 2px) 0 0;
+}
+
+/* The message a thread was opened at is marked the way a selected item is. */
+[data-theme="express"] #mail-view .mail-view-current-marker {
+  align-self: center;
+  padding: 0 0.25rem;
+  border-color: var(--xp-select);
+  background: var(--xp-select);
+  color: var(--xp-select-foreground);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+/* With room for it, the date and folder go to the right of From and To. */
+@container (min-width: 560.02px) {
+  [data-theme="express"] #mail-view[data-mail-reader] :is(.mail-view-thread-sender, .mail-view-message-header > .mail-view-content) {
+    grid-template-columns: auto auto minmax(0, 1fr) auto fit-content(16rem) minmax(1.75rem, auto);
+  }
+
+  [data-theme="express"] #mail-view .mail-view-field-label:is([data-mail-field="date"], [data-mail-field="folder"]) {
+    grid-column: 4;
+  }
+
+  [data-theme="express"] #mail-view .mail-view-field:is([data-mail-field="date"], [data-mail-field="folder"]) {
+    grid-column: 5;
+  }
+
+  [data-theme="express"] #mail-view [data-mail-field="date"] { grid-row: 1; }
+  [data-theme="express"] #mail-view [data-mail-field="folder"] { grid-row: 2; }
+
+  /* The lines below those two, and To where there is no folder, can use the
+     whole width. */
+  [data-theme="express"] #mail-view .mail-view-field:is([data-mail-field="cc"], [data-mail-field="bcc"], [data-mail-field="tags"], [data-mail-field="subject"]),
+  [data-theme="express"] #mail-view .mail-view-message-header .mail-view-field[data-mail-field="to"] {
+    grid-column: 3 / 6;
+  }
+}
+
+/* The date is in the band, so the toolbar doesn't repeat it. */
+[data-theme="express"] #mail-view :is(.mail-view-date, .mail-view-meta:has(> .mail-view-date:only-child)) {
+  display: none;
+}
+
+/* The bands have edges of their own. */
+[data-theme="express"] #mail-view .mail-view-toolbar + .h-px {
+  display: none;
+}
+
+[data-theme="express"] #mail-view :is(.mail-view-message-header, .mail-view-thread-toolbar) {
+  border-bottom: 0;
+}
+
+/* A thread's subject band: the subject on one line with its name, and the
+   count of messages under it. */
+[data-theme="express"] #mail-view[data-mail-reader] .mail-view-thread-toolbar > .mail-view-content {
+  display: block;
+}
+
+[data-theme="express"] #mail-view[data-mail-reader] .mail-view-thread-toolbar .mail-view-subject-row {
+  flex-flow: row wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+  margin: 0;
+}
+
+[data-theme="express"] #mail-view .mail-view-thread-toolbar .mail-view-field {
+  flex: 1 1 0;
+}
+
+/* In a thread a message's band reaches the edges of its sheet, over the
+   padding that keeps the rest of the message in from them. */
+[data-theme="express"] #mail-view[data-mail-reader] .mail-thread-card > .mail-view-content {
+  --mail-band-inset: 2rem;
+  padding: 0 var(--mail-band-inset) 1.5rem;
+}
+
+[data-theme="express"] #mail-view[data-mail-reader] .mail-view-thread-sender {
+  margin-inline: calc(-1 * var(--mail-band-inset));
+}
+
+@container (max-width: 560px) {
+  [data-theme="express"] #mail-view[data-mail-reader] .mail-thread-card > .mail-view-content {
+    --mail-band-inset: 1.25rem;
+  }
+
+  /* The lines under the menu can use its column too. Cc, Bcc and the date
+     only when there is a To above them; without one they are beside it. */
+  [data-theme="express"] #mail-view .mail-view-field[data-mail-field="to"] ~ .mail-view-field,
+  [data-theme="express"] #mail-view .mail-view-field:is([data-mail-field="folder"], [data-mail-field="tags"], [data-mail-field="subject"]) {
+    grid-column: 3 / -1;
+  }
+}
+
+@media (max-width: 1023.98px) {
+  [data-theme="express"] #mail-view[data-mail-reader] .mail-thread-card > .mail-view-content {
+    --mail-band-inset: 1rem;
+  }
+
+  /* Text is larger on phones, so the small size keeps most lines on one row. */
+  [data-theme="express"] #mail-view[data-mail-reader] :is(.mail-view-thread-sender, .mail-view-message-header > .mail-view-content, .mail-view-thread-toolbar > .mail-view-content) {
+    font-size: 0.75rem;
+    line-height: 1.125rem;
+  }
+
+  /* A phone shows the tags with the subject. */
+  [data-theme="express"] #mail-view .mail-view-message-header .mail-view-mobile-labels {
+    grid-column: 3 / -1;
+    grid-row: 9;
+    padding: 2px 0;
+  }
+
+  [data-theme="express"] #mail-view .mail-view-thread-toolbar .mail-view-mobile-labels {
+    flex-basis: 100%;
+    padding: 2px 0;
+  }
+}
+
 /* === CORNERS === */
 
 /* Everything is square. The theme's radius is zero, but some corner sizes are
@@ -332,12 +557,14 @@ html[data-theme="express"] :is(#calendar-agenda-list, [data-calendar-agenda-empt
 /* Avatars are square pictures in a thin sunken frame, like an account
    picture in the classic look. The frame is a border: an inset shadow would
    sit under the picture. */
-[data-theme="express"] [data-contact-avatar],
-[data-theme="express"] [data-contact-avatar] :is([data-avatar-fallback], img) {
+[data-theme="express"] :is([data-contact-avatar], .mail-view-avatar),
+[data-theme="express"] [data-contact-avatar] :is([data-avatar-fallback], img),
+[data-theme="express"] [data-contact-avatar-preview-trigger],
+[data-theme="express"] [data-contact-avatar-preview-trigger] > span {
   border-radius: 0;
 }
 
-[data-theme="express"] [data-contact-avatar] {
+[data-theme="express"] :is([data-contact-avatar], .mail-view-avatar) {
   border: 1px solid;
   border-color: var(--xp-mid) var(--xp-light) var(--xp-light) var(--xp-mid);
   box-shadow: 0 0 0 1px var(--xp-face);
@@ -657,6 +884,13 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 [data-theme="express"] :where(button, a[href], [role="button"], [role="tab"]):where(:not([role="menuitem"], [role="option"], [data-slot="dropdown-menu-item"], .select-item)):focus-visible {
   outline: 1px dotted var(--foreground);
   outline-offset: var(--xp-focus-offset);
+}
+
+/* A line that opens in place, such as a message's recipients, has no edge
+   to stay inside, so its rectangle goes around it. */
+[data-theme="express"] summary:focus-visible {
+  outline: 1px dotted var(--foreground);
+  outline-offset: 0;
 }
 
 [data-theme="express"] .btn-skeuo,
