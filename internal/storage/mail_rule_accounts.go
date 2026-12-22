@@ -164,10 +164,7 @@ func (r *mailRuleRunner) transferNeedless(m *mailRuleMessage, arrival string, ki
 	if copies {
 		// A transfer leaves out a message the folder has already, so a
 		// run by hand doesn't count it either.
-		var there bool
-		if err := r.db.Read().QueryRow(`SELECT EXISTS(SELECT 1 FROM messages m JOIN message_folder_state s ON s.message_id = m.id
-			WHERE m.account_id = ? AND s.folder_id = ? AND s.is_deleted = 0 AND m.message_id_normalized = ?)`,
-			target.AccountID, folder.id, m.normalizedID).Scan(&there); err == nil && there {
+		if r.copyIsIn(m, target.AccountID, folder.id) {
 			return mailrules.NewNote("already_in", "folder", folder.name, "role", folder.role), true
 		}
 		if !m.hasMessageID && r.takesCopies(arrival) {
@@ -176,6 +173,32 @@ func (r *mailRuleRunner) transferNeedless(m *mailRuleMessage, arrival string, ki
 		return mailrules.Note{}, false
 	}
 	return mailrules.NewNote("in_no_folder"), r.source(m, arrival) == ""
+}
+
+// copyIsIn reports whether another account's folder has a message with this
+// one's Message-ID, sender, subject and date. A message with only its
+// Message-ID is a different one.
+func (r *mailRuleRunner) copyIsIn(m *mailRuleMessage, accountID, folderID string) bool {
+	rows, err := r.db.Read().Query(`SELECT COALESCE(m.from_email, ''), COALESCE(m.subject, ''), m.date_sent
+		FROM messages m JOIN message_folder_state s ON s.message_id = m.id
+		WHERE m.account_id = ? AND s.folder_id = ? AND s.is_deleted = 0 AND m.message_id_normalized = ?`,
+		accountID, folderID, m.normalizedID)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	c := messageCopy{fromEmail: m.fromEmail, subject: m.subject, date: m.dateSent.Time, hasDate: m.dateSent.Valid}
+	for rows.Next() {
+		var fromEmail, subject string
+		var date sqliteNullTime
+		if err := rows.Scan(&fromEmail, &subject, &date); err != nil {
+			return false
+		}
+		if c.sameHeaders(fromEmail, subject, date) {
+			return true
+		}
+	}
+	return false
 }
 
 // takesCopies reports whether one of the owner's rules copies mail to a

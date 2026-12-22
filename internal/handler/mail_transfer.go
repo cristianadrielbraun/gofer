@@ -248,18 +248,30 @@ func (h *Handler) transferMail(ctx context.Context, job *mailTransferJob) error 
 		return errMailImportAccount
 	}
 	defer writer.close()
+	uploads := mailTransferUploads{}
 	for {
 		folder := job.current()
 		if folder == nil {
 			return nil
 		}
-		if err := h.transferMailFolder(ctx, job, folder, writer); err != nil {
+		if err := h.transferMailFolder(ctx, job, folder, writer, uploads); err != nil {
 			return err
 		}
 	}
 }
 
-func (h *Handler) transferMailFolder(ctx context.Context, job *mailTransferJob, folder *mailTransferFolder, writer mailImportWriter) error {
+// mailTransferUploads are the messages a transfer saved in the destination
+// account since it started or continued, by Message-ID. Gofer may not have
+// synced them yet.
+type mailTransferUploads map[string][]mailTransferUpload
+
+type mailTransferUpload struct {
+	// remote is the folder it went to, and digest its
+	// message.ContentDigest.
+	remote, digest string
+}
+
+func (h *Handler) transferMailFolder(ctx context.Context, job *mailTransferJob, folder *mailTransferFolder, writer mailImportWriter, uploads mailTransferUploads) error {
 	m := h.mailTransfers
 	if folder.Target == mailImportTargetNew && folder.TargetRemote == "" {
 		remote, err := writer.ensureFolder(ctx, folder.NewName)
@@ -309,13 +321,13 @@ func (h *Handler) transferMailFolder(ctx context.Context, job *mailTransferJob, 
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			saved, subject, err := h.transferMailMessage(ctx, job, folder, source, writer, existing)
+			saved, subject, err := h.transferMailMessage(ctx, job, folder, source, writer, existing, uploads)
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
 				var tooLarge *message.TooLargeError
-				if !errors.As(err, &tooLarge) && !errors.Is(err, errMailImportTooLarge) {
+				if !errors.As(err, &tooLarge) && !errors.Is(err, errMailImportTooLarge) && !errors.Is(err, mail.ErrImportKeptOther) {
 					streak++
 					if streak >= mailImportFailureStreak {
 						return err
@@ -366,8 +378,10 @@ func (h *Handler) transferMailFolder(ctx context.Context, job *mailTransferJob, 
 }
 
 // transferMailMessage copies one message unless the folder has it already.
-// saved is set when the destination has the message afterwards.
-func (h *Handler) transferMailMessage(ctx context.Context, job *mailTransferJob, folder *mailTransferFolder, source storage.MailExportMessage, writer mailImportWriter, existing map[string]bool) (saved bool, subject string, err error) {
+// existing are the Message-IDs of the folder's messages. saved is set when
+// the destination has the message afterwards, so a move can delete the
+// original.
+func (h *Handler) transferMailMessage(ctx context.Context, job *mailTransferJob, folder *mailTransferFolder, source storage.MailExportMessage, writer mailImportWriter, existing map[string]bool, uploads mailTransferUploads) (saved bool, subject string, err error) {
 	remoteID := folder.RemoteID
 	if folder.Anywhere {
 		remoteID = source.FolderRemoteID
@@ -389,9 +403,28 @@ func (h *Handler) transferMailMessage(ctx context.Context, job *mailTransferJob,
 	if msg.Date.IsZero() {
 		msg.Date = source.Date
 	}
-	if msg.MessageID != "" && existing[msg.MessageID] {
-		folder.Duplicates++
-		return true, msg.Subject, nil
+	var digest string
+	if msg.MessageID != "" {
+		digest = message.ContentDigest(msg.Raw)
+		copied, err := h.mailTransferHasCopy(ctx, job, folder, msg, digest, existing[msg.MessageID], uploads)
+		if err != nil {
+			return false, msg.Subject, err
+		}
+		if copied {
+			folder.Duplicates++
+			return true, msg.Subject, nil
+		}
+		msg.IDTaken = len(uploads[msg.MessageID]) > 0
+		if !msg.IDTaken {
+			err := h.withMailExportAccount(ctx, job.Owner, job.TargetAccountID, func(db *storage.DB) error {
+				var err error
+				msg.IDTaken, err = db.HasMessageID(ctx, job.TargetAccountID, msg.MessageID)
+				return err
+			})
+			if err != nil {
+				return false, msg.Subject, err
+			}
+		}
 	}
 	if len(msg.Raw) > mailImportMaxMessageBytes {
 		return false, msg.Subject, errMailImportTooLarge
@@ -402,9 +435,54 @@ func (h *Handler) transferMailMessage(ctx context.Context, job *mailTransferJob,
 	}
 	folder.Copied++
 	if msg.MessageID != "" {
-		existing[msg.MessageID] = true
+		uploads[msg.MessageID] = append(uploads[msg.MessageID], mailTransferUpload{remote: folder.TargetRemote, digest: digest})
 	}
 	return true, msg.Subject, nil
+}
+
+// mailTransferHasCopy reports whether the destination folder has this very
+// message. Different messages can have the same Message-ID, so the messages
+// under it are read and compared: a move deletes the original of a message
+// the folder has. One that can't be read counts as different, as a second
+// copy is better than none. known says that the folder has a message with
+// this Message-ID.
+func (h *Handler) mailTransferHasCopy(ctx context.Context, job *mailTransferJob, folder *mailTransferFolder, msg mailImportMessage, digest string, known bool, uploads mailTransferUploads) (bool, error) {
+	if slices.Contains(uploads[msg.MessageID], mailTransferUpload{remote: folder.TargetRemote, digest: digest}) {
+		return true, nil
+	}
+	if !known {
+		return false, nil
+	}
+	for _, find := range []func(*storage.DB) ([]storage.MailExportMessage, error){
+		func(db *storage.DB) ([]storage.MailExportMessage, error) {
+			return db.FolderMessagesUnderID(ctx, job.TargetAccountID, folder.TargetFolderID, msg.MessageID)
+		},
+		// Only one message of an account is stored under a Message-ID, so
+		// an earlier copy of this one may be under an ID Gofer made up.
+		func(db *storage.DB) ([]storage.MailExportMessage, error) {
+			return db.FolderMessagesUnderMadeUpID(ctx, job.TargetAccountID, folder.TargetFolderID, msg.Subject, msg.Date)
+		},
+	} {
+		var found []storage.MailExportMessage
+		err := h.withMailExportAccount(ctx, job.Owner, job.TargetAccountID, func(db *storage.DB) error {
+			var err error
+			found, err = find(db)
+			return err
+		})
+		if err != nil {
+			return false, err
+		}
+		for _, candidate := range found {
+			raw, err := h.readAccountMessage(ctx, job.Owner, job.TargetAccountID, candidate.FolderRemoteID, candidate, true)
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			if err == nil && message.ContentDigest(raw) == digest {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // deleteTransferredMessages deletes moved messages from the first account,

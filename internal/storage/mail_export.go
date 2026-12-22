@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	mailmessage "github.com/cristianadrielbraun/gofer/internal/mail/message"
 )
 
@@ -35,7 +37,7 @@ type MailExportMessage struct {
 	Flagged   bool
 	Draft     bool
 	// FolderRemoteID is the server's name for the folder RemoteUID is in.
-	// Only MailExportMessagesAnywhere sets it.
+	// Only MailExportMessagesAnywhere and the lookups by Message-ID set it.
 	FolderRemoteID string
 }
 
@@ -180,6 +182,70 @@ func (db *DB) FolderMessageIDs(ctx context.Context, accountID, folderID string) 
 		}
 	}
 	return ids, rows.Err()
+}
+
+// HasMessageID reports whether an account has a message under a Message-ID,
+// given as message.NormalizeMessageID writes it, in whichever folder.
+func (db *DB) HasMessageID(ctx context.Context, accountID, messageID string) (bool, error) {
+	var found bool
+	err := db.Read().QueryRowContext(ctx, `
+		SELECT EXISTS(SELECT 1 FROM messages WHERE account_id = ? AND message_id_normalized = ?)
+		    OR EXISTS(SELECT 1 FROM messages WHERE account_id = ? AND internet_message_id IN (?, ?))`,
+		accountID, messageID, accountID, messageID, "<"+messageID+">").Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("look for a Message-ID: %w", err)
+	}
+	return found, nil
+}
+
+// FolderMessagesUnderID returns the messages Gofer has in a folder under a
+// Message-ID, given as message.NormalizeMessageID writes it.
+func (db *DB) FolderMessagesUnderID(ctx context.Context, accountID, folderID, messageID string) ([]MailExportMessage, error) {
+	return db.folderMessagesWhere(ctx, accountID, folderID,
+		`(m.message_id_normalized = ? OR (COALESCE(m.message_id_normalized, '') = '' AND m.internet_message_id IN (?, ?)))`,
+		messageID, messageID, "<"+messageID+">")
+}
+
+// folderMadeUpIDLimit is how many messages FolderMessagesUnderMadeUpID
+// returns at most.
+const folderMadeUpIDLimit = 50
+
+// FolderMessagesUnderMadeUpID returns the messages Gofer has in a folder with
+// a subject and date, under an ID it made up. A message whose Message-ID a
+// different message of the account already had is one of those: see
+// messageIDTakenTx. It reads the whole folder, so it is for the few messages
+// that need it.
+func (db *DB) FolderMessagesUnderMadeUpID(ctx context.Context, accountID, folderID, subject string, date time.Time) ([]MailExportMessage, error) {
+	return db.folderMessagesWhere(ctx, accountID, folderID,
+		`m.message_id_normalized LIKE '%@sync.gofer' AND TRIM(CASE WHEN m.subject = ? THEN '' ELSE COALESCE(m.subject, '') END) = ?
+		 AND substr(CAST(m.date_sent AS TEXT), 1, 19) = ? LIMIT ?`,
+		i18n.NoSubject, storedSubject(subject), date.UTC().Format("2006-01-02 15:04:05"), folderMadeUpIDLimit)
+}
+
+func (db *DB) folderMessagesWhere(ctx context.Context, accountID, folderID, where string, args ...any) ([]MailExportMessage, error) {
+	var remoteID string
+	err := db.Read().QueryRowContext(ctx, `SELECT COALESCE(remote_id, '') FROM folders WHERE id = ? AND account_id = ?`, folderID, accountID).Scan(&remoteID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Read().QueryContext(ctx, `
+		SELECT m.id, COALESCE(m.raw_path, ''), m.from_email, CAST(COALESCE(m.date_received, m.date_sent, '') AS TEXT),
+		       COALESCE(s.remote_uid, 0), s.is_read, MAX(s.is_flagged, s.is_starred), s.is_draft
+		FROM messages m
+		JOIN message_folder_state s ON s.message_id = m.id
+		WHERE m.account_id = ? AND s.folder_id = ? AND s.is_deleted = 0 AND `+where, append([]any{accountID, folderID}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	messages, err := scanMailExportMessages(rows)
+	for i := range messages {
+		messages[i].FolderRemoteID = remoteID
+	}
+	return messages, err
 }
 
 // MailExportMessagesAnywhere returns the messages of an account among ids, in

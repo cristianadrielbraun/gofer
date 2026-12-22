@@ -6,6 +6,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mailrules"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
@@ -158,7 +159,8 @@ func TestMailRuleQueuesCopyToAnotherAccount(t *testing.T) {
 	addSecondMailRulesAccount(t, db)
 	ctx := t.Context()
 	rule := saveTestRule(t, db, models.MailRule{Name: "Keep a copy", Conditions: fromBakery(), Actions: []models.MailRuleAction{copyTo("keep2")}})
-	id := arrive(t, db, "inbox", SyncMessage{MessageID: "<rolls@example.org>", Subject: "Fresh rolls", FromEmail: "orders@harbor-bakery.example"})
+	sent := time.Date(2025, 3, 3, 10, 0, 0, 0, time.UTC)
+	id := arrive(t, db, "inbox", SyncMessage{MessageID: "<rolls@example.org>", Subject: "Fresh rolls", FromEmail: "orders@harbor-bakery.example", DateSent: sent})
 	if _, err := db.ApplyPendingMailRules(ctx, "acc"); err != nil {
 		t.Fatal(err)
 	}
@@ -185,11 +187,30 @@ func TestMailRuleQueuesCopyToAnotherAccount(t *testing.T) {
 		t.Fatalf("before the copy is there: %v, %v", matches, err)
 	}
 	if err := db.UpsertSyncMessages(ctx, []SyncMessage{{AccountID: "acc2", FolderID: "keep2", RemoteUID: 7, MessageID: "<rolls@example.org>", Subject: "Fresh rolls",
-		FromEmail: "orders@harbor-bakery.example", Arrived: true}}); err != nil {
+		FromEmail: "orders@harbor-bakery.example", DateSent: sent, Arrived: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if matches, _, _, err := scanAll(t, db, rule.ID, inboxScope(), nil); err != nil || len(matches) != 0 {
 		t.Fatalf("with the copy there: %v, %v", matches, err)
+	}
+	// A different message that only has the same Message-ID is no copy.
+	for _, change := range []struct{ column, other, own string }{
+		{"subject", "Stale rolls", "Fresh rolls"},
+		{"from_email", "orders@other-bakery.example", "orders@harbor-bakery.example"},
+		{"date_sent", "2025-03-04 10:00:00", "2025-03-03 10:00:00"},
+	} {
+		for _, value := range []string{change.other, change.own} {
+			if _, err := db.Write().Exec(`UPDATE messages SET `+change.column+` = ? WHERE account_id = 'acc2'`, value); err != nil {
+				t.Fatal(err)
+			}
+			var want []int64
+			if value == change.other {
+				want = []int64{id}
+			}
+			if matches, _, _, err := scanAll(t, db, rule.ID, inboxScope(), nil); err != nil || !slices.Equal(matches, want) {
+				t.Fatalf("with %s %q there: %v, %v; want %v", change.column, value, matches, err, want)
+			}
+		}
 	}
 
 	// The copy arriving in the folder's account isn't copied in turn.

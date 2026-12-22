@@ -321,6 +321,7 @@ type mailRuleMessage struct {
 	// hasMessageID is false for a message Gofer had to make an ID up for,
 	// which has another one in every account.
 	hasMessageID bool
+	dateSent     sqliteNullTime
 	draft        bool
 	isRead       bool
 	isStarred    bool
@@ -334,8 +335,8 @@ func (r *mailRuleRunner) loadMessage(ctx context.Context, messageID int64) (*mai
 	m := &mailRuleMessage{id: messageID, labels: map[string]bool{}, flagColors: map[string]keywords.FlagColor{}}
 	m.facts.SupportsFlagColor = SupportsFlagColors(r.provider)
 	err := r.db.Read().QueryRowContext(ctx, `
-		SELECT subject, from_name, from_email, list_id, message_id_normalized FROM messages WHERE id = ? AND account_id = ?`,
-		messageID, r.accountID).Scan(&m.subject, &m.facts.FromName, &m.fromEmail, &m.facts.ListID, &m.normalizedID)
+		SELECT subject, from_name, from_email, list_id, message_id_normalized, date_sent FROM messages WHERE id = ? AND account_id = ?`,
+		messageID, r.accountID).Scan(&m.subject, &m.facts.FromName, &m.fromEmail, &m.facts.ListID, &m.normalizedID, &m.dateSent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

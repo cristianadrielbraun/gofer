@@ -1117,6 +1117,8 @@ var serverTextKeys = map[string]string{
 	"The series must be a resource inside this calendar.":                                                                "server.text.the_series_must_be_a_resource_inside_this",
 	"The submitted verification was not accepted.":                                                                       "server.text.the_submitted_verification_was_not_accepted",
 	"The transfer could not be started.":                                                                                 "server.text.the_transfer_could_not_be_started",
+	"Gofer couldn't check that the account saved this email":                                                             "server.msg.gofer_couldn_t_check_that_the_account",
+	"The account already has a different email with the same ID and doesn't keep both":                                   "server.msg.the_account_already_has_a_different_email",
 	"These emails are already in that account.":                                                                          "server.msg.these_emails_are_already_in_that_account",
 	"This Google calendar is unavailable.":                                                                               "server.text.this_google_calendar_is_unavailable",
 	"This Meet link has already been used. Toggle Google Meet off and on to generate a new one.":                         "server.text.this_meet_link_has_already_been_used_toggle",
