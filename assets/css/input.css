@@ -7895,6 +7895,14 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     max-height: none !important;
   }
 
+  /* The missing-passwords notice scrolls on a short screen, down to its first
+     line, so the form under it keeps room for a field. The rest of the wizard
+     takes 30.5rem with that field. */
+  .account-wizard-dialog [data-edit-account-reconnect-pending] {
+    max-height: max(2.25rem, 100dvh - 30.5rem);
+    overflow-y: auto;
+  }
+
   .account-wizard-dialog .account-wizard-shell {
     gap: 0.75rem;
     padding-top: 0;
@@ -8012,6 +8020,7 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
   }
 
   .account-wizard-shell .account-wizard-step {
+    position: relative;
     min-height: 2.5rem;
     align-items: center;
     justify-content: center;
@@ -8035,8 +8044,16 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     white-space: nowrap;
   }
 
-  .account-wizard-shell .account-wizard-step .text-\[11px\] {
+  .account-wizard-shell .account-wizard-step > .min-w-0 .text-\[11px\] {
     display: none;
+  }
+
+  /* The mark on a step that needs a password sits on the cell's corner, which
+     leaves the name its room. */
+  .account-wizard-shell .account-wizard-step > [data-reconnect-mark] {
+    position: absolute;
+    top: -0.375rem;
+    right: -0.25rem;
   }
 
   .account-wizard-shell .account-wizard-step[data-active="true"] {

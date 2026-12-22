@@ -4209,6 +4209,8 @@ templ AddAccountDialog() {
 				.account-wizard-viewport > .flex { height:100%; align-items:stretch; }
 				.account-wizard-viewport [data-wizard-step] { min-height:0; height:100%; }
 				.account-wizard-dialog [data-slot="dialog-panel"] { height:fit-content; max-height:calc(100dvh - 2rem); grid-template-rows:auto minmax(0,1fr) auto; }
+				/* The missing-passwords notice is a row above the steps, which stay the part that gives way in a low window. */
+				.account-wizard-dialog [data-slot="dialog-panel"]:has(> [data-edit-account-reconnect-pending]:not([hidden])) { grid-template-rows:auto auto minmax(0,1fr) auto; }
 				.account-wizard-shell { min-height:0; height:auto; grid-template-rows:auto minmax(0,1fr); }
 				@media (min-width: 768px) { .account-wizard-shell { grid-template-rows:minmax(0,1fr); } }
 				.account-wizard-shell > aside { min-height:0; height:auto; overflow-y:auto; }
