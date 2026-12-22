@@ -742,7 +742,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 								@icon.RefreshCw(icon.Props{Class: "size-4"})
 							</button>
 						} else {
-							<button type="button" disabled class="inline-flex h-8 w-8 items-center justify-center text-sidebar-foreground opacity-45 disabled:cursor-not-allowed" aria-label={ i18n.T(ctx, "calendar.sync.none_selected") }>
+							<button type="button" disabled data-calendar-sync-none class="inline-flex h-8 w-8 items-center justify-center text-sidebar-foreground opacity-45 disabled:cursor-not-allowed" aria-label={ i18n.T(ctx, "calendar.sync.none_selected") }>
 								@icon.RefreshCw(icon.Props{Class: "size-4"})
 							</button>
 						}
@@ -760,6 +760,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 						<button { popover.Trigger(ctx)... }
 							disabled?={ len(calendarConfiguredAccounts(accounts)) == 0 }
 							class="inline-flex h-8 w-7 items-center justify-center rounded-r-md border-l border-sidebar-border/70 text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:cursor-not-allowed disabled:opacity-50"
+							data-sync-account-menu
 							aria-label={ i18n.T(ctx, "sync.choose_account") }
 						>
 							@icon.ChevronDown(icon.Props{Class: "size-3.5"})
@@ -843,6 +844,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 					@popover.Popover() {
 						<button { popover.Trigger(ctx)... }
 							class="inline-flex h-8 w-7 items-center justify-center rounded-r-md border-l border-sidebar-border/70 text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+							data-sync-account-menu
 							aria-label={ i18n.T(ctx, "sync.choose_account") }
 						>
 							@icon.ChevronDown(icon.Props{Class: "size-3.5"})
