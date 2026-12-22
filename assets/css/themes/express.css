@@ -386,9 +386,25 @@ html:root[data-theme="express"] .account-wizard-sticky-header {
   box-shadow: 0 1px 0 var(--xp-mid), 0 2px 0 var(--xp-light);
 }
 
+/* A dialog that fills a phone's screen gives its header a row and a frame of
+   its own. The title belongs in the strip there too, and nothing else is left
+   in the header, so it gives both up. */
 @media (max-width: 1023.98px) {
   html:root[data-theme="express"] .mobile-page-dialog > [data-slot="dialog-panel"] > :first-child {
-    background: var(--background);
+    position: static;
+    min-height: 0;
+    padding: 0;
+    background: none;
+  }
+
+  /* The signatures dialog has no gaps between its parts, so the header leaves
+     the one below the strip, and its panel fills all that the strip leaves. */
+  html:root[data-theme="express"] .signatures-dialog > [data-slot="dialog-panel"] > :first-child {
+    padding-bottom: 0.75rem;
+  }
+
+  html:root[data-theme="express"] .signatures-dialog.data-dialog:not(.bg-transparent) > [data-slot="dialog-panel"] {
+    max-height: 100%;
   }
 }
 

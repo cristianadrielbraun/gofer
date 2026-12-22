@@ -63,4 +63,12 @@ const buttons = '.account-wizard-dialog .account-wizard-card-footer > [data-wiza
 assert.equal(valueOf(phone, buttons, 'flex-wrap'), 'wrap', 'the row of buttons wraps')
 assert.equal(valueOf(phone, buttons + ' > div', 'display'), 'contents', 'and each button of the group beside Back can move on its own')
 
+// Express puts a dialog's title in the bar across its top, by placing it
+// against the dialog. These dialogs keep their header at the top while they
+// scroll, which made the header what the title was placed against: it ended
+// up below the bar, white on grey.
+const header = '.mobile-page-dialog > [data-slot="dialog-panel"] > :first-child'
+assert.equal(valueOf(phone, header, 'position'), 'sticky', 'the header stays at the top')
+assert.equal(valueOf(phoneRules('assets/css/themes/express.css'), 'html:root[data-theme="express"] ' + header, 'position'), 'static', "Express's title is placed against the dialog")
+
 console.log('phone dialog tests passed')
