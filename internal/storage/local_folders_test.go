@@ -120,6 +120,21 @@ func addLocalTestMessage(t *testing.T, db *DB, accountID, folderID, subject stri
 	return id
 }
 
+// addLocalTestFolder makes a Local folder inside parent, "" for none, after
+// the others, as New folder does.
+func addLocalTestFolder(t *testing.T, db *DB, accountID, parent, name string) string {
+	t.Helper()
+	order, err := db.NextFolderSortOrder(t.Context(), accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := accountID + "/" + name
+	if err := db.UpsertFolders(t.Context(), []UpsertFolderInput{{ID: id, AccountID: accountID, ParentID: parent, RemoteID: name, Name: name, Icon: "folder", Role: "custom", Selectable: true, SortOrder: order, CountsKnown: true}}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // hideLocalFolders turns Local folders off or on, as their switch in the
 // Accounts settings does.
 func hideLocalFolders(t *testing.T, db *DB, accountID string, hidden bool) {

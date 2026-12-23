@@ -26931,6 +26931,9 @@ function showMailActionSkippedToast(action, totals) {
   if (totals && totals.kept_trash && totals.kept_trash.length) confirmPermanentSearchDelete(totals.kept_trash)
   var missing = totals && totals.missingFolder
   if (!missing) return
+  // Not spam and Move to inbox put mail back in the Inbox, which Local
+  // folders may not have.
+  if (action === "not-spam" || action === "unarchive") return showMissingFolderToast(missing, goferT("js.mail.move_failed"))
   var count = action === "delete" ? totals.no_trash : (action === "archive" ? totals.no_archive : totals.failed)
   var verb = action === "delete" ? "deleted" : (action === "archive" ? "archived" : "spam")
   var title = count ? goferTn("js.mail.skipped." + verb, Number(count)) : goferT("js.mail.skipped." + verb + ".some")
@@ -26954,7 +26957,7 @@ function parseMissingFolder(value) {
   return parts.length === 2 && parts[0] && parts[1] ? { account: parts[0], role: parts[1] } : null
 }
 
-var MISSING_FOLDER_ROLES = { sent: true, drafts: true, trash: true, junk: true, archive: true }
+var MISSING_FOLDER_ROLES = { inbox: true, sent: true, drafts: true, trash: true, junk: true, archive: true }
 
 // showMissingFolderToast says an account has no folder for a role and offers
 // to choose one. extra adds to the toast, such as a way around it.
@@ -26963,7 +26966,9 @@ function showMissingFolderToast(missing, title, extra) {
   // without a sentence of its own is not named: its id means nothing to
   // people.
   if (missing.role === "spam") missing.role = "junk"
-  var known = MISSING_FOLDER_ROLES[missing.role]
+  // Only Local folders can lack an Inbox that can be chosen; a shared
+  // mailbox's is the server's.
+  var known = MISSING_FOLDER_ROLES[missing.role] && !(missing.shared && missing.role === "inbox")
   if (missing.shared) {
     // None of the account's own folders is used instead. Where the server
     // names the mailbox, one of its folders can be chosen for the role.
@@ -27602,7 +27607,7 @@ function markSpamState(emailId, notSpam, thread) {
   })
     .then(function (response) {
       var missing = missingFolderFromResponse(response)
-      if (missing) showMissingFolderToast(missing, goferT("js.mail.spam.failed"))
+      if (missing) showMissingFolderToast(missing, goferT(notSpam ? "js.mail.move.email_failed" : "js.mail.spam.failed"))
       var mailView = document.getElementById("mail-view")
       if (mailView) setMailViewEmpty()
       var container = document.getElementById("mail-list-scroll")
@@ -27922,6 +27927,14 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
           throw err
         })
       }
+      // Local folders may have no Inbox to move the email to. It stayed where
+      // it was, so it goes back in the list.
+      var missing = missingFolderFromResponse(response)
+      if (missing) {
+        var err = new Error("no folder to move to")
+        err.missingFolder = missing
+        throw err
+      }
       if (completeRemoval) return response.json()
     })
     .then(function (result) {
@@ -27938,7 +27951,8 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
     .catch(function (err) {
       if (completeRemoval) completeRemoval(false)
       else restoreOptimisticMailRemoval(emailId, vml)
-      if (report) report.failed(err && err.reason ? err.reason : goferT("js.common.please_try_again"))
+      if (err && err.missingFolder) showMissingFolderToast(err.missingFolder, goferT("js.mail.move.email_failed"))
+      else if (report) report.failed(err && err.reason ? err.reason : goferT("js.common.please_try_again"))
     })
 }
 

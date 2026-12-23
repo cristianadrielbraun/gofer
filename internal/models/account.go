@@ -290,11 +290,11 @@ type AccountSignatureSettings struct {
 	ForwardPlacement   string `json:"forward_placement"`
 }
 
-// FolderRolesData is what the folder roles dialog of an IMAP account shows:
-// each role and its folder, and the folders a role can be given. Error says
-// why the last change failed; Saved is set right after a change, and Created
-// names a folder just made for a role. The account's folders follow either
-// at its next sync.
+// FolderRolesData is what the folder roles dialog of an IMAP account, or of
+// Local folders, shows: each role and its folder, and the folders a role can
+// be given. Error says why the last change failed; Saved is set right after a
+// change, and Created names a folder just made for a role. An IMAP account's
+// folders follow either at its next sync.
 type FolderRolesData struct {
 	Account Account
 	Roles   []FolderRole
