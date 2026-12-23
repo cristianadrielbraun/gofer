@@ -416,3 +416,56 @@ func TestMessageFileCleanupRemovesMessagesNoLongerKept(t *testing.T) {
 		}
 	}
 }
+
+// A message whose content was removed from disk leaves nothing behind, also
+// not the files saved straight into its directory; one that is still kept
+// loses only the ones newer files replaced.
+func TestMessageFileCleanupRemovesReplacedFiles(t *testing.T) {
+	base := t.TempDir()
+	s := NewBlobStore(base)
+	ctx := t.Context()
+	must := func(path string, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	removedBody := must(s.StoreBodyText(ctx, "account", 1, []byte("Lunch on Friday?")))
+	removedImage := must(s.StoreRemoteAsset("account", 1, "logo.png", []byte("logo")))
+
+	oldRaw := must(s.StoreRaw(ctx, "account", 2, []byte("first copy")))
+	oldFile := must(s.StoreAttachment(ctx, "account", 2, 1, "menu.txt", strings.NewReader("soup")))
+	keptBody := must(s.StoreBodyText(ctx, "account", 2, []byte("Lunch on Friday?")))
+	keptFile := must(s.StoreAttachment(ctx, "account", 2, 2, "map.txt", strings.NewReader("north")))
+	image := must(s.StoreRemoteAsset("account", 2, "logo.png", []byte("logo")))
+	other := must(filepath.Join(filepath.Dir(oldRaw), "notes.txt"), nil)
+	if err := os.WriteFile(other, []byte("not Gofer's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	version, _ := s.NewMessageVersion()
+	keptRaw := must(version.StoreRaw(ctx, "account", 2, []byte("second copy")))
+
+	unlistedRaw := must(s.StoreRaw(ctx, "unlisted", 3, []byte("first copy")))
+	unlistedKept := must(version.StoreRaw(ctx, "unlisted", 3, []byte("second copy")))
+	recentKept := must(version.StoreRaw(ctx, "account", 4, []byte("second copy")))
+	ageCleanupTree(t, base)
+	recentRaw := must(s.StoreRaw(ctx, "account", 4, []byte("being saved")))
+
+	result, err := s.CleanupMessageFiles(ctx, []string{"account", "unlisted"},
+		map[string]bool{keptBody: true, keptFile: true, keptRaw: true, unlistedKept: true, recentKept: true},
+		map[string]map[int64]bool{"account": {2: true, 4: true}}, 24*time.Hour)
+	if err != nil || result != (UserFileCleanupResult{Messages: 1, Replaced: 2}) {
+		t.Fatalf("cleanup: %+v %v, want one message and two replaced files", result, err)
+	}
+	for _, path := range []string{keptBody, keptFile, image, other, keptRaw, unlistedRaw, unlistedKept, recentKept, recentRaw} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("removed: %v", err)
+		}
+	}
+	for _, path := range []string{removedBody, removedImage, filepath.Dir(removedBody), oldRaw, oldFile} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s was kept: %v", path, err)
+		}
+	}
+}

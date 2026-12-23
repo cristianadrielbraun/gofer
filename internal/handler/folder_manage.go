@@ -244,14 +244,14 @@ func (h *Handler) handleManageFolders(w http.ResponseWriter, r *http.Request) {
 // keeps mail ahead. Gmail's labels aren't folders, so Gmail gets the level
 // only; Local folders keep all their mail anyway.
 func (h *Handler) loadFolderKeptContent(ctx context.Context, db *storage.DB, owner string, data *models.FoldersData) error {
-	if h.userIMAP == nil || data.Account.Provider == providers.ProviderLocal {
+	if h.contentKeeper() == nil || data.Account.Provider == providers.ProviderLocal {
 		return nil
 	}
 	level, err := db.AccountKeepContent(ctx, owner, data.Account.ID)
 	if err != nil {
 		return err
 	}
-	limits, err := h.userIMAP.KeepContentLimits(ctx, owner)
+	limits, err := h.contentKeeper().KeepContentLimits(ctx, owner)
 	if err != nil {
 		return err
 	}
@@ -275,7 +275,7 @@ func (h *Handler) handleSetFolderKeepContent(w http.ResponseWriter, r *http.Requ
 	ctx := r.Context()
 	owner := h.userID(ctx)
 	accountID, folderID := r.PathValue("id"), r.PathValue("folder")
-	if h.userIMAP == nil {
+	if h.contentKeeper() == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -301,7 +301,7 @@ func (h *Handler) handleSetFolderKeepContent(w http.ResponseWriter, r *http.Requ
 		writeFolderError(w, r, "change which folders are kept", err)
 		return
 	}
-	h.userIMAP.RequestKeptContentForUser(owner, accountID)
+	h.contentKeeper().RequestKeptContentForUser(owner, accountID)
 	r.URL.RawQuery = "panel=1"
 	h.handleManageFolders(w, r)
 }

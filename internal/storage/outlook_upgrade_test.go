@@ -7,22 +7,29 @@ import (
 )
 
 // useSharedSchemaBeforeGraphMailboxes restores the exact message table
-// and uniqueness constraint used by upstream schema 167.
+// and uniqueness constraint used by upstream schema 171.
 func useSharedSchemaBeforeGraphMailboxes(t *testing.T, db *DB) {
 	t.Helper()
 	migrationFixtureSQL(t, db, `DROP INDEX idx_messages_account_internet_msg_id;
  ALTER TABLE messages DROP COLUMN graph_mailbox;
  CREATE UNIQUE INDEX idx_messages_account_internet_msg_id ON messages(account_id,internet_message_id);
- DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(170)`)
+ DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(171)`)
 }
 
 func TestOutlookSharedUpgrade(t *testing.T) {
-	for _, version := range []int{169, 170, 171} {
+	for _, version := range []int{169, 170, 171, 172} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			ctx := t.Context()
 			db := sharedMigrationFixture(t)
-			if version < 171 {
+			if version < 172 {
 				useSharedSchemaBeforeGraphMailboxes(t, db)
+			}
+			if version < 171 {
+				migrationFixtureSQL(t, db, `DROP TABLE opened_messages; ALTER TABLE accounts DROP COLUMN keep_opened; DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(170)`)
+			} else {
+				migrationFixtureSQL(t, db, `UPDATE accounts SET keep_opened='days:30' WHERE id='alice-mail';
+ INSERT INTO opened_messages(message_id,account_id,opened_at)
+ SELECT id,account_id,'2026-01-02 12:00:00' FROM messages WHERE account_id='alice-mail'`)
 			}
 			if version < 170 {
 				// Before folder choices could wait for their folders.
@@ -55,15 +62,21 @@ func TestOutlookSharedUpgrade(t *testing.T) {
 				if err := dest.Read().QueryRow(`SELECT count(DISTINCT graph_mailbox) FROM messages WHERE internet_message_id='<alice@test>'`).Scan(&n); err != nil || n != want {
 					t.Fatalf("copied mailboxes=%d want %d: %v", n, want, err)
 				}
+				if version >= 171 {
+					if err := dest.Read().QueryRow(`SELECT COUNT(*) FROM opened_messages o JOIN accounts a ON o.account_id=a.id
+ WHERE o.message_id=? AND a.id='alice-mail' AND a.keep_opened='days:30' AND o.opened_at='2026-01-02 12:00:00'`, personal).Scan(&n); err != nil || n != 1 {
+						t.Fatalf("lost opened mail or its retention period: %v", err)
+					}
+				}
 			}
-			if version < 171 {
+			if version < 172 {
 				copyOwner(1)
 			}
 			if err := db.migrate(); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {
-				if err := migrateV170ToV171(db.Write()); err != nil {
+				if err := migrateV171ToV172(db.Write()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -84,11 +97,42 @@ func TestOutlookSharedUpgrade(t *testing.T) {
 				}
 			}
 			report = migrationCopyReport(t, db)
-			if report.SchemaVersion != 171 {
+			if report.SchemaVersion != 172 {
 				t.Fatalf("upgraded version %d", report.SchemaVersion)
 			}
 			copyOwner(3)
 		})
+	}
+}
+
+// An earlier shared Outlook build used version 171 before Gofer recorded
+// when mail was opened. It can already have several copies of one delivery.
+func TestOutlookSharedUpgradeFromPreview(t *testing.T) {
+	db := sharedMigrationFixture(t)
+	migrationFixtureSQL(t, db, `DROP TABLE opened_messages;
+ ALTER TABLE accounts DROP COLUMN keep_opened;
+ DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(171);
+ UPDATE accounts SET provider='outlook' WHERE id='alice-mail';
+ INSERT INTO messages(account_id,internet_message_id,graph_mailbox,raw_path)
+ VALUES('alice-mail','<alice@test>','sales@example.com','/files/sales/raw.eml')`)
+	for range 2 {
+		if err := db.migrate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var copies, dated int
+	if err := db.Read().QueryRow(`SELECT COUNT(*), COUNT(o.message_id)
+ FROM messages m JOIN accounts a ON a.id=m.account_id
+ LEFT JOIN opened_messages o ON o.message_id=m.id AND o.account_id=a.id
+   AND m.graph_mailbox='sales@example.com' AND o.found=0
+ WHERE a.id='alice-mail' AND a.keep_opened='' AND m.internet_message_id='<alice@test>'`).Scan(&copies, &dated); err != nil {
+		t.Fatal(err)
+	}
+	if copies != 2 || dated != 1 {
+		t.Fatalf("got %d copies and %d dated shared messages, want 2 and 1", copies, dated)
+	}
+	if got := migrationCopyReport(t, db).SchemaVersion; got != 172 {
+		t.Fatalf("upgraded version %d, want 172", got)
 	}
 }
 

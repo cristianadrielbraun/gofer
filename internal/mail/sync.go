@@ -180,6 +180,8 @@ type SyncOrchestrator struct {
 	intervalMu          sync.RWMutex
 	intervalChanged     chan struct{}
 	mutationWake        func()
+	// accountSynced hears about each account sync that went well.
+	accountSynced func(accountID string)
 
 	// outlookServiceChange refreshes the calendars and contacts Microsoft
 	// announced changes for.
@@ -932,7 +934,7 @@ func (o *SyncOrchestrator) syncAfterPush(ctx context.Context, accountID string) 
 			log.Printf("sync account %s after a push: %v", accountID, err)
 			o.markAccountSyncError(syncCtx, accountID, err)
 		} else {
-			o.clearAccountSyncError(syncCtx, accountID)
+			o.accountSyncSucceeded(syncCtx, accountID)
 		}
 		finish()
 		return
@@ -990,7 +992,16 @@ func (o *SyncOrchestrator) markAccountSyncError(ctx context.Context, accountID s
 	})})
 }
 
-func (o *SyncOrchestrator) clearAccountSyncError(ctx context.Context, accountID string) {
+// OnAccountSynced sets what hears about each account sync that went well, so
+// new mail can be kept on this server. It is called before Start.
+func (o *SyncOrchestrator) OnAccountSynced(synced func(accountID string)) {
+	o.accountSynced = synced
+}
+
+// accountSyncSucceeded ends an account sync that went well: it clears the
+// error an earlier one left, tells the open pages, and passes the account on
+// to OnAccountSynced.
+func (o *SyncOrchestrator) accountSyncSucceeded(ctx context.Context, accountID string) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -1000,6 +1011,9 @@ func (o *SyncOrchestrator) clearAccountSyncError(ctx context.Context, accountID 
 	o.publishEvent(Event{Type: EventAccountSyncStatus, AccountID: accountID, Payload: o.accountSyncStatusPayload(ctx, accountID, "", map[string]any{
 		"status": "ok",
 	})})
+	if o.accountSynced != nil {
+		o.accountSynced(accountID)
+	}
 }
 
 func (o *SyncOrchestrator) getIdleFolderIDsForAccount(ctx context.Context, accountID string) map[string]bool {
@@ -1180,7 +1194,7 @@ func (o *SyncOrchestrator) runInitialAccountSync(ctx context.Context, accountID 
 		log.Printf("sync account %s: %v", accountID, err)
 		o.markAccountSyncError(syncCtx, accountID, err)
 	} else {
-		o.clearAccountSyncError(syncCtx, accountID)
+		o.accountSyncSucceeded(syncCtx, accountID)
 		log.Printf("sync: account %s initial sync finished", accountID)
 	}
 }
@@ -1326,7 +1340,7 @@ func (o *SyncOrchestrator) runScheduledSyncForUser(ctx context.Context, userID s
 						log.Printf("scheduled sync account %s: %v", job.accountID, err)
 						o.markAccountSyncError(accountCtx, job.accountID, err)
 					} else {
-						o.clearAccountSyncError(accountCtx, job.accountID)
+						o.accountSyncSucceeded(accountCtx, job.accountID)
 					}
 					finish()
 				}
@@ -2375,7 +2389,7 @@ func (o *SyncOrchestrator) syncAccountsWithOperation(ctx context.Context, userID
 							log.Printf("manual %s account %s: %v", mode, job.accountID, err)
 							o.markAccountSyncError(accountCtx, job.accountID, err)
 						} else {
-							o.clearAccountSyncError(accountCtx, job.accountID)
+							o.accountSyncSucceeded(accountCtx, job.accountID)
 						}
 						finish()
 					}
@@ -2499,7 +2513,7 @@ func (o *SyncOrchestrator) SyncAccount(ctx context.Context, accountID string) bo
 			log.Printf("sync account %s: %v", accountID, err)
 			o.markAccountSyncError(syncCtx, accountID, err)
 		} else {
-			o.clearAccountSyncError(syncCtx, accountID)
+			o.accountSyncSucceeded(syncCtx, accountID)
 		}
 	}()
 	return true
@@ -2874,7 +2888,6 @@ func (o *SyncOrchestrator) syncIncremental(syncCtx context.Context, accountID, f
 		}
 		return
 	}
-	o.clearAccountSyncError(syncCtx, accountID)
 	o.noteStaleUIDNext(syncCtx, o.db, accountID, result)
 
 	if result.TotalFetched > 0 {
@@ -2894,6 +2907,9 @@ func (o *SyncOrchestrator) syncIncremental(syncCtx context.Context, accountID, f
 	}
 
 	summary.ApplyRules(o.runMailRules(syncCtx, accountID))
+	// The rules come first: what keeps new mail on this server must find it
+	// in the folder they moved it to.
+	o.accountSyncSucceeded(syncCtx, accountID)
 	unread, _ := o.db.RefreshFolderUnreadCount(syncCtx, folderID)
 
 	o.publishNewMail(syncCtx, accountID, folderID, remoteName, summary)

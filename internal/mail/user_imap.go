@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
@@ -28,8 +27,8 @@ import (
 // A session holds an account activity guard, but leases user storage only for
 // snapshots and commits. Background discovery/IDLE require explicit Start.
 type UserIMAP struct {
-	// keptContentRuns hears about keep-mail runs that download mail.
-	keptContentRuns   atomic.Pointer[KeptContentRunReporter]
+	// ContentKeeper keeps people's mail on this server.
+	*ContentKeeper
 	accounts          *config.UserAccountStore
 	blobs             *store.BlobStore
 	events            *EventBus
@@ -65,7 +64,6 @@ type UserIMAP struct {
 	mailQueue         UserMailQueue
 	credentials       *mailauth.UserCredentials
 	fileCleanup       map[string]time.Time
-	kept              *keptContentState
 	watches           map[userIMAPWatchKey]*userIMAPWatch
 	idleCount         int
 	watchRuns         sync.WaitGroup
@@ -125,6 +123,17 @@ func NewUserIMAP(ctx context.Context, accounts *config.UserAccountStore, blobs *
 		return nil, errors.New("user IMAP requires lifecycle context, accounts, blobs and events")
 	}
 	s := &UserIMAP{accounts: accounts, blobs: blobs, events: events, ctx: ctx, slots: make(chan struct{}, interactiveSlots), contactSlots: make(chan struct{}, 2), calendarSlots: make(chan struct{}, calendarServiceSlots), queue: make(chan userIMAPJob, syncQueueSize), queueOnline: make(chan userIMAPJob, syncQueueSize), onlineUsers: make(map[string]int), offlineTimers: make(map[string]*time.Timer), idleByHost: make(map[string]int), maxIdlePerServer: defaultIdlePerServer, serverSlots: make(map[string]*serverSlot), maxPerServer: defaultSyncsPerServer, queueLimit: syncQueueSize, gates: make(map[userIMAPKey]*userIMAPGate), queued: make(map[string]*userIMAPQueueState), backgroundWake: make(chan struct{}, 1), activePollQueue: make(chan userActivePollJob, 32), activePollWake: make(chan struct{}, 1), activePollUsers: make(map[string]*userActivePollSession), activePollPending: make(map[string]*userActivePollSession), watches: make(map[userIMAPWatchKey]*userIMAPWatch)}
+	s.ContentKeeper = NewContentKeeper(ctx, KeptContentSource{
+		WithAccount: accounts.Routing().WithAccountForUser,
+		Limits: func(ctx context.Context, owner string) (policy.KeepContentLimits, error) {
+			return policy.KeepContentForUser(ctx, accounts.Routing().System(), owner)
+		},
+		Download: func(ctx context.Context, owner, _ string, msgID int64) error {
+			_, err := s.ensureBody(ctx, owner, msgID, bodyKeep)
+			return err
+		},
+		Events: events,
+	})
 	s.mu.Lock()
 	s.setSyncWorkersLocked(syncWorkersBeforeStart)
 	s.mu.Unlock()
@@ -156,6 +165,7 @@ func (s *UserIMAP) Wait() {
 	s.closing = true
 	s.mu.Unlock()
 	s.workers.Wait()
+	s.waitKeptContent()
 	s.operations.Wait()
 	s.watchRuns.Wait()
 }
@@ -665,13 +675,40 @@ func (s *UserIMAP) RefetchBody(ctx context.Context, owner string, msgID int64) e
 	return s.opened(ctx, owner, msgID, err)
 }
 
+// PrefetchBody downloads a message the person may open next, as EnsureBody
+// does. It doesn't count as opening it.
+func (s *UserIMAP) PrefetchBody(ctx context.Context, owner string, msgID int64) error {
+	var accountID string
+	var fetched bool
+	err := s.Routing().WithUser(ctx, owner, func(db *storage.DB) error {
+		info, err := db.GetMessageStorageInfoForUser(ctx, msgID, owner)
+		if err != nil {
+			return err
+		}
+		if info == nil {
+			return sql.ErrNoRows
+		}
+		accountID, fetched = info.AccountID, db.IsBodyFetchedInternal(ctx, msgID)
+		return nil
+	})
+	if err != nil || fetched {
+		return err
+	}
+	if _, err := s.ensureBody(ctx, owner, msgID, bodyEnsure); err != nil {
+		return err
+	}
+	return s.Prefetched(ctx, owner, accountID, msgID)
+}
+
 // opened finishes a body the person asked for: once it is on disk, it is
-// theirs and stays, even if Gofer downloaded it on its own before.
+// theirs, even if Gofer downloaded it on its own before.
 func (s *UserIMAP) opened(ctx context.Context, owner string, msgID int64, err error) error {
 	if err != nil {
 		return err
 	}
-	return s.forgetKeptAhead(ctx, owner, msgID)
+	return s.Routing().WithUser(ctx, owner, func(db *storage.DB) error {
+		return db.MarkOpened(ctx, msgID, time.Now())
+	})
 }
 
 // RepairCalendarBody re-parses the saved MIME of a message the old parser
@@ -792,34 +829,9 @@ func (s *UserIMAP) ensureBody(ctx context.Context, owner string, msgID int64, mo
 			return nil // Repair only uses the saved original.
 		}
 		if len(raw) == 0 {
-			if scope.config.Provider == providers.ProviderOutlook {
-				raw, err = s.fetchOutlookRaw(ctx, scope, providerID)
-				if err != nil {
-					return err
-				}
-			} else if scope.config.Provider == providers.ProviderGmail {
-				raw, err = s.fetchGmailRaw(ctx, scope, providerID)
-				if err != nil {
-					return err
-				}
-			} else if scope.config.Provider == providers.ProviderJMAP {
-				raw, err = FetchJMAPRawMessage(ctx, scope.config, scope.password, providerID)
-				if err != nil {
-					return err
-				}
-			} else {
-				if info == nil || validity == 0 || info.RemoteUID == 0 {
-					return errors.New("message has no verified IMAP body identity")
-				}
-				client, err := imap.DefaultPool.Get(ctx, scope.config, scope.password)
-				if err != nil {
-					return err
-				}
-				defer client.Close()
-				raw, err = client.FetchBodyWithValidity(ctx, info.FolderRemoteID, info.RemoteUID, validity)
-				if err != nil {
-					return err
-				}
+			raw, err = fetchOriginal(ctx, scope, providerID, info, validity)
+			if err != nil {
+				return err
 			}
 		}
 		if ctx.Err() != nil {
@@ -877,6 +889,29 @@ func (s *UserIMAP) ensureBody(ctx context.Context, owner string, msgID int64, mo
 		return err
 	})
 	return repaired, err
+}
+
+// fetchOriginal downloads a message from its account's server as it was
+// received: by providerID from Gmail, Outlook and JMAP, and by its folder and
+// UID in info from IMAP, where validity tells a folder that was rebuilt.
+func fetchOriginal(ctx context.Context, scope *userIMAPScope, providerID string, info *storage.MessageFetchInfo, validity uint32) ([]byte, error) {
+	switch scope.config.Provider {
+	case providers.ProviderOutlook:
+		return fetchOutlookRaw(ctx, scope, providerID)
+	case providers.ProviderGmail:
+		return fetchGmailRaw(ctx, scope, providerID)
+	case providers.ProviderJMAP:
+		return FetchJMAPRawMessage(ctx, scope.config, scope.password, providerID)
+	}
+	if info == nil || validity == 0 || info.RemoteUID == 0 {
+		return nil, errors.New("message has no verified IMAP body identity")
+	}
+	client, err := imap.DefaultPool.Get(ctx, scope.config, scope.password)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.FetchBodyWithValidity(ctx, info.FolderRemoteID, info.RemoteUID, validity)
 }
 
 func hasCalendarPart(parsed *message.ParsedMessage) bool {

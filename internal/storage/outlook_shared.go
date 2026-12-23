@@ -16,7 +16,7 @@ import (
 
 // The same delivery can reach several Graph mailboxes of one account. Keep
 // its real Internet Message-ID for replies, but give each copy its own row.
-func migrateV170ToV171(db *sql.DB) error {
+func migrateV171ToV172(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -26,7 +26,7 @@ func migrateV170ToV171(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 171 {
+	if version >= 172 {
 		return nil
 	}
 	if exists, err := tableExistsTx(tx, "messages"); err != nil {
@@ -34,10 +34,14 @@ func migrateV170ToV171(db *sql.DB) error {
 	} else if exists {
 		if has, err := columnExistsTx(tx, "messages", "graph_mailbox"); err != nil {
 			return err
-		} else if !has {
-			if _, err := tx.Exec(`ALTER TABLE messages ADD COLUMN graph_mailbox TEXT NOT NULL DEFAULT ''`); err != nil {
-				return fmt.Errorf("add Graph mailbox: %w", err)
+		} else if has {
+			// Earlier shared Outlook builds used 171 for this column
+			// instead of recording when mail was opened.
+			if err := addOpenedMailTx(tx); err != nil {
+				return fmt.Errorf("add opened mail to shared Outlook store: %w", err)
 			}
+		} else if _, err := tx.Exec(`ALTER TABLE messages ADD COLUMN graph_mailbox TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("add Graph mailbox: %w", err)
 		}
 		// Some early layouts only have a placeholder messages table.
 		hasAccount, err := columnExistsTx(tx, "messages", "account_id")
@@ -58,7 +62,7 @@ func migrateV170ToV171(db *sql.DB) error {
 			log.Printf("storage: message identity index done in %s", time.Since(start))
 		}
 	}
-	if err := markSchemaVersion(tx, 171); err != nil {
+	if err := markSchemaVersion(tx, 172); err != nil {
 		return err
 	}
 	return tx.Commit()

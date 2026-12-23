@@ -48,7 +48,10 @@ CREATE TABLE IF NOT EXISTS accounts (
     default_identity_id TEXT NOT NULL DEFAULT '',
     -- How much mail is downloaded ahead of time and kept on disk: '' when
     -- opened, 'days:N' the last N days, 'all' everything.
-    keep_content TEXT NOT NULL DEFAULT ''
+    keep_content TEXT NOT NULL DEFAULT '',
+    -- How long mail stays on disk after it was last opened: '' always,
+    -- 'days:N' N days.
+    keep_opened TEXT NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_local_folders ON accounts(COALESCE(user_id, '')) WHERE provider = 'local';
 
@@ -2243,6 +2246,19 @@ CREATE TABLE IF NOT EXISTS kept_ahead_messages (
 CREATE INDEX IF NOT EXISTS idx_kept_ahead_messages_account
     ON kept_ahead_messages(account_id);
 
+-- When the messages whose content is on disk for another reason were last
+-- opened. With found set nobody opened the message as far as Gofer knows, and
+-- opened_at is when Gofer first noticed its content.
+CREATE TABLE IF NOT EXISTS opened_messages (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    opened_at DATETIME NOT NULL,
+    found INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_opened_messages_account
+    ON opened_messages(account_id, opened_at);
+
 -- Folders' choices about keeping their mail that a profile import brought,
 -- waiting for the account's sync to find the folders, named as mail rules
 -- name them.
@@ -2365,4 +2381,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (171);
+INSERT OR REPLACE INTO schema_version (version) VALUES (172);

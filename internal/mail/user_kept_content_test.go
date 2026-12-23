@@ -64,7 +64,7 @@ func keptContentMail(t *testing.T, f *userGmailFixture, ages map[string]time.Dur
 func (f *userGmailFixture) setKeepContent(t *testing.T, level models.KeepContent) {
 	t.Helper()
 	f.local(t, "alice", func(db *storage.DB) error {
-		return db.SetAccountKeepContentGuarded(t.Context(), "alice", f.ids["alice"], level, nil)
+		return db.SetAccountKeepMailGuarded(t.Context(), "alice", f.ids["alice"], storage.KeepMailChange{Level: new(level)}, nil)
 	})
 }
 
@@ -196,9 +196,7 @@ func TestRequestKeptContentRunsInTheBackground(t *testing.T) {
 	ids := keptContentMail(t, f, map[string]time.Duration{"k-new": time.Hour})
 	f.setKeepContent(t, models.KeepContentAll)
 	f.worker.RequestKeptContent("alice", f.ids["alice"]) // No background service: nothing.
-	f.worker.mu.Lock()
-	f.worker.startKeptContentLocked()
-	f.worker.mu.Unlock()
+	f.worker.StartKeptContent()
 	for range 3 {
 		f.worker.RequestKeptContent("alice", f.ids["alice"])
 	}
@@ -223,9 +221,7 @@ func TestRequestKeptContentForUserSaysWhenDone(t *testing.T) {
 	account := f.ids["alice"]
 	events := f.worker.Events().Subscribe()
 	defer f.worker.Events().Unsubscribe(events)
-	f.worker.mu.Lock()
-	f.worker.startKeptContentLocked()
-	f.worker.mu.Unlock()
+	f.worker.StartKeptContent()
 	// Waits for a run to end, and returns the done events sent until then.
 	runEnds := func() []Event {
 		t.Helper()
@@ -291,9 +287,7 @@ func TestKeepContentDownloadsMailOverTheLimitWhenAsked(t *testing.T) {
 	if err != nil || f.kept(t, ids["k-big"]) || result.Progress.TooBig != 1 {
 		t.Fatalf("usual run: %+v (%v), want k-big left over the limit", result, err)
 	}
-	f.worker.mu.Lock()
-	f.worker.startKeptContentLocked()
-	f.worker.mu.Unlock()
+	f.worker.StartKeptContent()
 	if err := f.worker.DownloadKeptContentOverLimit(t.Context(), "alice", account); err != nil {
 		t.Fatal(err)
 	}
@@ -315,23 +309,28 @@ func TestKeepContentDownloadsMailOverTheLimitWhenAsked(t *testing.T) {
 }
 
 // A message whose body was stored without its original, as older versions
-// sometimes did, is downloaded again so its attachments can be given.
+// sometimes did, is downloaded again so its attachments can be given. What
+// happens to it when the level is lowered depends on who had opened it, not
+// on the body having been there.
 func TestKeepContentCompletesBodiesWithoutTheirOriginal(t *testing.T) {
 	f := newUserGmailFixture(t)
-	ids := keptContentMail(t, f, map[string]time.Duration{"k-body": time.Hour})
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-opened": time.Hour, "k-body": time.Hour})
 	f.local(t, "alice", func(db *storage.DB) error {
-		_, err := db.Write().Exec(`UPDATE messages SET body_text_path = '/files/old-body.txt' WHERE id = ?`, ids["k-body"])
-		return err
+		for _, name := range []string{"k-opened", "k-body"} {
+			if _, err := db.Write().Exec(`UPDATE messages SET body_text_path = '/files/old-body.txt' WHERE id = ?`, ids[name]); err != nil {
+				return err
+			}
+		}
+		return db.MarkOpened(t.Context(), ids["k-opened"], time.Now())
 	})
 	f.setKeepContent(t, models.KeepContentAll)
 	result, err := f.worker.KeepContent(t.Context(), "alice", f.ids["alice"])
-	if err != nil || !f.kept(t, ids["k-body"]) || !result.Progress.Done() {
-		t.Fatalf("body without original: %+v (%v), want it downloaded", result, err)
+	if err != nil || !f.kept(t, ids["k-opened"]) || !f.kept(t, ids["k-body"]) || !result.Progress.Done() {
+		t.Fatalf("bodies without original: %+v (%v), want them downloaded", result, err)
 	}
-	// It was opened before, so it stays when keeping mail is turned off.
 	f.setKeepContent(t, models.KeepContentWhenOpened)
-	if result, err := f.worker.KeepContent(t.Context(), "alice", f.ids["alice"]); err != nil || !f.kept(t, ids["k-body"]) || f.kept(t, ids["m1"]) {
-		t.Fatalf("turned off: %+v (%v), want k-body kept and m1 removed", result, err)
+	if result, err := f.worker.KeepContent(t.Context(), "alice", f.ids["alice"]); err != nil || !f.kept(t, ids["k-opened"]) || f.kept(t, ids["k-body"]) || f.kept(t, ids["m1"]) {
+		t.Fatalf("turned off: %+v (%v), want only k-opened kept", result, err)
 	}
 }
 
@@ -498,13 +497,13 @@ func TestKeepContentFollowsThePolicies(t *testing.T) {
 	if keeps, err := f.worker.KeepsMessageAhead(t.Context(), "alice", account, ids["k-big"]); err != nil || keeps {
 		t.Fatalf("a 2 MB message under a 1 MB limit kept ahead: %v (%v)", keeps, err)
 	}
-	if err := f.worker.SetKeepContent(t.Context(), "alice", account, models.KeepContentDays(90)); !errors.Is(err, ErrKeepContentNotAllowed) {
+	if err := f.worker.SetKeepMail(t.Context(), "alice", account, storage.KeepMailChange{Level: new(models.KeepContentDays(90))}); !errors.Is(err, ErrKeepContentNotAllowed) {
 		t.Fatalf("choosing 90 days over a 30-day limit: %v, want ErrKeepContentNotAllowed", err)
 	}
 	if err := f.worker.DownloadKeptContentOverLimit(t.Context(), "alice", account); !errors.Is(err, ErrKeepContentOverLimitOff) {
 		t.Fatalf("downloading over the limit when not allowed: %v, want ErrKeepContentOverLimitOff", err)
 	}
-	if err := f.worker.SetKeepContent(t.Context(), "alice", account, models.KeepContentWhenOpened); err != nil {
+	if err := f.worker.SetKeepMail(t.Context(), "alice", account, storage.KeepMailChange{Level: new(models.KeepContentWhenOpened)}); err != nil {
 		t.Fatalf("choosing less than the limit: %v", err)
 	}
 	if bob, err := f.worker.KeepContentLimits(t.Context(), "bob"); err != nil || bob.MaxLevel != models.KeepContentAll || bob.MaxMessageBytes != 25<<20 || !bob.OverLimit {
@@ -540,5 +539,230 @@ func TestKeepContentReportsRunsThatDownload(t *testing.T) {
 	}
 	if _, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || started != 1 {
 		t.Fatalf("a run with everything kept: %v, %d runs reported, want still 1", err, started)
+	}
+}
+
+func (f *userGmailFixture) setKeepOpened(t *testing.T, choice models.KeepOpened) {
+	t.Helper()
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.SetAccountKeepMailGuarded(t.Context(), "alice", f.ids["alice"], storage.KeepMailChange{Opened: new(choice)}, nil)
+	})
+}
+
+// openedAgo makes alice's message count as last opened that long ago.
+func (f *userGmailFixture) openedAgo(t *testing.T, id int64, ago time.Duration) {
+	t.Helper()
+	f.local(t, "alice", func(db *storage.DB) error {
+		result, err := db.Write().Exec(`UPDATE opened_messages SET opened_at = ? WHERE message_id = ?`, time.Now().Add(-ago).UTC().Format("2006-01-02 15:04:05"), id)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("message %d has no date (%v)", id, err)
+		}
+		return nil
+	})
+}
+
+// listed is where a message's content on disk is listed: "opened", "found",
+// "ahead" or, for one without content, nowhere.
+func (f *userGmailFixture) listed(t *testing.T, id int64) string {
+	t.Helper()
+	var where string
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.Read().QueryRow(`SELECT COALESCE((SELECT 'ahead' FROM kept_ahead_messages WHERE message_id = m.id), '')
+			|| COALESCE((SELECT CASE found WHEN 1 THEN 'found' ELSE 'opened' END FROM opened_messages WHERE message_id = m.id), '')
+			FROM messages m WHERE m.id = ?`, id).Scan(&where)
+	})
+	return where
+}
+
+// Mail the person opened goes from disk once they haven't opened it for
+// longer than the account keeps it, and downloads again when they do. By
+// default it always stays.
+func TestKeepContentRemovesMailNotOpenedForAWhile(t *testing.T) {
+	f := newUserGmailFixture(t)
+	day := 24 * time.Hour
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-long-ago": 90 * day, "k-lately": 90 * day})
+	account := f.ids["alice"]
+	for _, name := range []string{"k-long-ago", "k-lately"} {
+		if err := f.worker.EnsureBody(t.Context(), "alice", ids[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.openedAgo(t, ids["k-long-ago"], 31*day)
+	f.openedAgo(t, ids["k-lately"], 29*day)
+	if result, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || result.Removed != 0 {
+		t.Fatalf("always kept: %+v (%v), want nothing removed", result, err)
+	}
+
+	f.setKeepOpened(t, models.KeepOpenedDays(30))
+	result, err := f.worker.KeepContent(t.Context(), "alice", account)
+	if err != nil || result.Removed != 1 || f.kept(t, ids["k-long-ago"]) || !f.kept(t, ids["k-lately"]) {
+		t.Fatalf("30 days: %+v (%v), want only k-long-ago removed", result, err)
+	}
+	if err := f.worker.EnsureBody(t.Context(), "alice", ids["k-long-ago"]); err != nil || !f.kept(t, ids["k-long-ago"]) {
+		t.Fatalf("opening a removed message: %v", err)
+	}
+	if result, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || result.Removed != 0 || !f.kept(t, ids["k-long-ago"]) {
+		t.Fatalf("after opening it again: %+v (%v), want it kept", result, err)
+	}
+}
+
+// A level that keeps mail ahead keeps it however long ago it was opened, and
+// doesn't download again and again what the other choice removes.
+func TestKeepContentLevelKeepsMailNotOpenedForAWhile(t *testing.T) {
+	f := newUserGmailFixture(t)
+	day := 24 * time.Hour
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-new": 40 * day, "k-old": 100 * day})
+	account := f.ids["alice"]
+	for _, name := range []string{"k-new", "k-old"} {
+		if err := f.worker.EnsureBody(t.Context(), "alice", ids[name]); err != nil {
+			t.Fatal(err)
+		}
+		f.openedAgo(t, ids[name], 35*day)
+	}
+	f.setKeepContent(t, models.KeepContentDays(90))
+	f.setKeepOpened(t, models.KeepOpenedDays(30))
+	result, err := f.worker.KeepContent(t.Context(), "alice", account)
+	// m1, which was never opened, is from the last 90 days too.
+	if err != nil || result.Removed != 1 || result.Downloaded != 1 || !f.kept(t, ids["k-new"]) || f.kept(t, ids["k-old"]) || !f.kept(t, ids["m1"]) {
+		t.Fatalf("last 90 days: %+v (%v), want k-old removed and m1 downloaded", result, err)
+	}
+	if result, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || result.Removed != 0 || result.Downloaded != 0 {
+		t.Fatalf("next run: %+v (%v), want nothing to do", result, err)
+	}
+}
+
+// Resting the pointer on a message downloads it without counting as opening
+// it: it goes with the level that keeps it, or else some time after.
+func TestPrefetchedMailDoesNotCountAsOpened(t *testing.T) {
+	f := newUserGmailFixture(t)
+	day := 24 * time.Hour
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-new": day, "k-old": 60 * day, "k-read": 60 * day})
+	account := f.ids["alice"]
+	f.setKeepContent(t, models.KeepContentDays(30))
+	for _, name := range []string{"k-new", "k-old", "k-read"} {
+		if err := f.worker.PrefetchBody(t.Context(), "alice", ids[name]); err != nil || !f.kept(t, ids[name]) {
+			t.Fatalf("prefetch %s: %v", name, err)
+		}
+	}
+	if got := [2]string{f.listed(t, ids["k-new"]), f.listed(t, ids["k-old"])}; got != [2]string{"ahead", ""} {
+		t.Fatalf("listed %q, want only the one the level keeps, as downloaded ahead", got)
+	}
+	// Then they read one, already on disk, and point at it again.
+	if err := f.worker.EnsureBody(t.Context(), "alice", ids["k-read"]); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.worker.PrefetchBody(t.Context(), "alice", ids["k-read"]); err != nil {
+		t.Fatal(err)
+	}
+
+	f.setKeepContent(t, models.KeepContentWhenOpened)
+	f.setKeepOpened(t, models.KeepOpenedDays(30))
+	result, err := f.worker.KeepContent(t.Context(), "alice", account)
+	if err != nil || result.Removed != 1 || f.kept(t, ids["k-new"]) || !f.kept(t, ids["k-old"]) || !f.kept(t, ids["k-read"]) {
+		t.Fatalf("when opened: %+v (%v), want only k-new removed", result, err)
+	}
+	if got := [2]string{f.listed(t, ids["k-old"]), f.listed(t, ids["k-read"])}; got != [2]string{"found", "opened"} {
+		t.Fatalf("listed %q, want k-old found and k-read opened", got)
+	}
+	f.openedAgo(t, ids["k-old"], 31*day)
+	if result, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || result.Removed != 1 || f.kept(t, ids["k-old"]) || !f.kept(t, ids["k-read"]) {
+		t.Fatalf("a month after it was found: %+v (%v), want k-old removed", result, err)
+	}
+}
+
+// Opening a message while Gofer is downloading it to keep it makes it the
+// person's, though the download that saves it is Gofer's.
+func TestMailOpenedDuringItsDownloadIsOpened(t *testing.T) {
+	f := newUserGmailFixture(t)
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-new": time.Hour})
+	account := f.ids["alice"]
+	f.local(t, "alice", func(db *storage.DB) error {
+		return db.MarkOpened(t.Context(), ids["k-new"], time.Now())
+	})
+	f.setKeepContent(t, models.KeepContentAll)
+	if result, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || result.Downloaded != 2 {
+		t.Fatalf("everything: %+v (%v), want both downloaded", result, err)
+	}
+	if got := [2]string{f.listed(t, ids["k-new"]), f.listed(t, ids["m1"])}; got != [2]string{"opened", "ahead"} {
+		t.Fatalf("listed %q, want k-new opened and m1 downloaded ahead", got)
+	}
+	f.setKeepContent(t, models.KeepContentWhenOpened)
+	if result, err := f.worker.KeepContent(t.Context(), "alice", account); err != nil || result.Removed != 1 || !f.kept(t, ids["k-new"]) {
+		t.Fatalf("when opened: %+v (%v), want k-new kept", result, err)
+	}
+}
+
+// The runs that follow syncs look for mail not opened for a while once an
+// hour; changing how long it stays looks at once. That change alone ends
+// without a notice, which would say how much of the level's mail is kept.
+func TestMailNotOpenedForAWhileIsLookedForHourly(t *testing.T) {
+	f := newUserGmailFixture(t)
+	day := 24 * time.Hour
+	ids := keptContentMail(t, f, map[string]time.Duration{"k-one": day, "k-two": day})
+	account := f.ids["alice"]
+	for _, name := range []string{"k-one", "k-two"} {
+		if err := f.worker.EnsureBody(t.Context(), "alice", ids[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events := f.worker.events.SubscribeFor(SubscribeOptions{UserID: "alice", Types: []EventType{EventKeptContentDone}})
+	defer events.Close()
+	f.worker.StartKeptContent()
+	idle := func() {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); f.worker.KeptContentRunning("alice", account); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("run never ended")
+			}
+		}
+	}
+	change := func(days int) {
+		t.Helper()
+		if err := f.worker.SetKeepMail(t.Context(), "alice", account, storage.KeepMailChange{Opened: new(models.KeepOpenedDays(days))}); err != nil {
+			t.Fatal(err)
+		}
+		idle()
+	}
+
+	change(90)
+	f.openedAgo(t, ids["k-one"], 100*day)
+	f.worker.RequestKeptContent("alice", account)
+	idle()
+	if !f.kept(t, ids["k-one"]) {
+		t.Fatal("looked again right after the last time")
+	}
+	f.worker.mu.Lock()
+	key := keptContentKey{owner: "alice", account: account}
+	f.worker.kept.openedRemovedAt[key] = time.Now().Add(-removeOpenedEvery)
+	f.worker.mu.Unlock()
+	f.worker.RequestKeptContent("alice", account)
+	idle()
+	if f.kept(t, ids["k-one"]) {
+		t.Fatal("an hour later the mail is still on disk")
+	}
+
+	f.openedAgo(t, ids["k-two"], 40*day)
+	change(30)
+	if f.kept(t, ids["k-two"]) {
+		t.Fatal("changing how long opened mail stays didn't look at once")
+	}
+	select {
+	case <-events.Ready():
+		t.Fatalf("notice %+v, want none", events.Take())
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := f.worker.SetKeepMail(t.Context(), "alice", account, storage.KeepMailChange{Level: new(models.KeepContentDays(30))}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-events.Ready():
+	case <-time.After(10 * time.Second):
+		t.Fatal("no notice after changing the level")
+	}
+	if err := f.worker.SetKeepMail(t.Context(), "bob", account, storage.KeepMailChange{Opened: new(models.KeepOpenedDays(30))}); err == nil {
+		t.Fatal("changed another person's account")
 	}
 }

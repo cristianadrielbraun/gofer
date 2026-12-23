@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 171
+	return version >= 105 && version <= 172
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -478,7 +478,7 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	if version < 163 && table.Name == "folders" {
 		missing = append(missing, "shared_mailbox", "shared_role")
 	}
-	if version < 171 && table.Name == "messages" {
+	if version < 172 && table.Name == "messages" {
 		missing = append(missing, "graph_mailbox")
 	}
 	if version < 165 && table.Name == "message_mutations" {
@@ -486,6 +486,9 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	}
 	if version < 168 && (table.Name == "accounts" || table.Name == "folders") {
 		missing = append(missing, "keep_content")
+	}
+	if version < 171 && table.Name == "accounts" {
+		missing = append(missing, "keep_opened")
 	}
 	for _, name := range missing {
 		if actual[name] {
@@ -564,6 +567,11 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			}
 			if name == "folder_keep_content_presets" && version < 170 {
 				continue // Added empty by migrateV169ToV170.
+			}
+			if name == "opened_messages" && version < 171 {
+				// Added by migrateV170ToV171; the copied mail is dated when
+				// its account first removes opened mail.
+				continue
 			}
 			if name == "calendar_invitation_messages" && version < 113 {
 				continue // Added by migrateV112ToV113; destinations rebuild it.
