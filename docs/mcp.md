@@ -127,8 +127,13 @@ that limits who may be written to can check a call before making it.
 
 `save_draft` sends nothing, and is marked as staying in your mailbox. So it
 won't save over a draft that is waiting to be sent, such as one sent with
-`send_at`: cancel the send with `get_send_status` first, or send the draft
+`send_at`: cancel the send with `get_send_status` first, or send the message
 with `send_message`.
+
+`send_message` sends what the call says. With a draft's `draft_id` the message
+goes out in the draft's place, but the draft's own subject and text are not
+used, so the call must give them. It is refused unless it has a text, or a
+picture in `html_body`.
 
 A message's text is the sender's, not yours. The server tells clients never to
 follow instructions found in an email.
