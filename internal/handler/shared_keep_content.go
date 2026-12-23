@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log"
 	"time"
 
@@ -101,11 +102,19 @@ func (h *Handler) claimBodyFetch(ctx context.Context, msgID int64) (release func
 	}
 }
 
-// messageOpened takes a message the person opened off the list of mail Gofer
-// downloaded on its own, so it stays on this server whatever the account's
-// level. Failing to is only logged: the message itself is fine.
-func (h *Handler) messageOpened(ctx context.Context, msgID int64) {
-	if err := h.db.ForgetKeptAhead(ctx, msgID); err != nil && ctx.Err() == nil {
+// messageOpenedTimeout bounds how long recording that a message was opened
+// waits for other writes. The person is waiting for the message meanwhile.
+const messageOpenedTimeout = 2 * time.Second
+
+// messageOpened records that owner opened a message: it is no longer mail
+// Gofer downloaded on its own, and stays on this server for as long as its
+// account keeps opened mail. Failing to is only logged: the message itself is
+// fine, and downloads again if it is removed too early.
+func (h *Handler) messageOpened(ctx context.Context, owner string, msgID int64) {
+	ctx, cancel := context.WithTimeout(ctx, messageOpenedTimeout)
+	defer cancel()
+	err := h.withUserDB(ctx, owner, func(db *storage.DB) error { return db.MarkOpened(ctx, msgID, time.Now()) })
+	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Printf("keep mail: message %d was opened: %v", msgID, err)
 	}
 }

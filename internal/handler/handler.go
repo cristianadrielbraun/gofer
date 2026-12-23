@@ -2100,7 +2100,7 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.messageOpened(ctx, msgID)
+	h.messageOpened(ctx, userID, msgID)
 
 	if loadRemote {
 		body = message.RestoreRemoteContent(body, h.remoteContentLinks(r.Context(), userID, msgID))
@@ -2529,16 +2529,16 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMes
 }
 
 // ensureBodyFetched downloads and saves a message's body unless it is
-// saved already. The error says why it couldn't be, such as a
-// *message.TooLargeError; callers that show the body another way may
-// ignore it.
+// saved already, for a person who opens the message. The error says why it
+// couldn't be, such as a *message.TooLargeError; callers that show the body
+// another way may ignore it.
 func (h *Handler) ensureBodyFetched(ctx context.Context, msgID int64, accountID string) error {
 	if !h.db.IsBodyFetchedInternal(ctx, msgID) {
 		if err := h.fetchAndStoreBody(ctx, msgID, accountID); err != nil {
 			return err
 		}
 	}
-	h.messageOpened(ctx, msgID)
+	h.messageOpened(ctx, h.userID(ctx), msgID)
 	return nil
 }
 
@@ -8119,8 +8119,14 @@ func (h *Handler) handlePrefetchBody(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Downloading a message ahead of the reader doesn't count as opening it.
 	if !h.db.IsBodyFetchedInternal(ctx, msgID) {
-		h.ensureBodyFetched(message.WithDownloadLimit(ctx, message.AutoDownloadMaxBytes), msgID, info.AccountID)
+		err := h.fetchAndStoreBody(message.WithDownloadLimit(ctx, message.AutoDownloadMaxBytes), msgID, info.AccountID)
+		if err == nil && h.sharedKeeper != nil {
+			if err := h.sharedKeeper.Prefetched(ctx, h.userID(ctx), info.AccountID, msgID); err != nil && ctx.Err() == nil {
+				log.Printf("keep mail: message %d was downloaded early: %v", msgID, err)
+			}
+		}
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -8146,6 +8152,7 @@ func (h *Handler) handleDownloadFullBody(w http.ResponseWriter, r *http.Request)
 		}
 		h.storeParsedBody(ctx, parsed, msgID, info.AccountID)
 	}
+	h.messageOpened(ctx, h.userID(ctx), msgID)
 	w.WriteHeader(http.StatusNoContent)
 }
 

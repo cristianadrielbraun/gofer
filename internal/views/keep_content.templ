@@ -3,11 +3,13 @@ package views
 import (
 	"context"
 	"fmt"
+	"slices"
 	"github.com/cristianadrielbraun/gofer/components/button"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/popover"
 	"github.com/cristianadrielbraun/gofer/components/progress"
-	"github.com/cristianadrielbraun/gofer/components/radiogroup"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -19,6 +21,8 @@ import (
 type KeepContentData struct {
 	AccountID string
 	Level     models.KeepContent
+	// Opened is how long mail stays after it was last opened.
+	Opened models.KeepOpened
 	// Estimates is how much each level that keeps mail ahead would keep,
 	// from the shortest window to everything.
 	Estimates []storage.KeptContentEstimate
@@ -39,7 +43,7 @@ type KeepContentData struct {
 }
 
 // KeepContentWhenOpenedValue is how the form sends "When opened", which is
-// stored empty: a radio group with an empty value has nothing chosen.
+// stored empty: a select with an empty value has nothing chosen.
 const KeepContentWhenOpenedValue = "when_opened"
 
 // keepContentValue is how the form sends a level.
@@ -48,6 +52,56 @@ func keepContentValue(level models.KeepContent) string {
 		return KeepContentWhenOpenedValue
 	}
 	return string(level)
+}
+
+// ParseKeepContentValue reads a level the form sent. A level Gofer doesn't
+// offer, and an empty value, is not valid.
+func ParseKeepContentValue(value string) (models.KeepContent, bool) {
+	if value == KeepContentWhenOpenedValue {
+		return models.KeepContentWhenOpened, true
+	}
+	level, ok := models.ParseKeepContent(value)
+	return level, ok && level != models.KeepContentWhenOpened
+}
+
+// KeepOpenedAlwaysValue is how the form sends "Always keep", which is stored
+// empty: a select with an empty value has nothing chosen.
+const KeepOpenedAlwaysValue = "always"
+
+// KeepOpenedValue is how the form sends how long opened mail stays.
+func KeepOpenedValue(opened models.KeepOpened) string {
+	if opened == models.KeepOpenedAlways {
+		return KeepOpenedAlwaysValue
+	}
+	return string(opened)
+}
+
+// ParseKeepOpenedValue reads how long opened mail stays from what the form
+// sent. A choice Gofer doesn't offer, and an empty value, is not valid.
+func ParseKeepOpenedValue(value string) (models.KeepOpened, bool) {
+	if value == KeepOpenedAlwaysValue {
+		return models.KeepOpenedAlways, true
+	}
+	opened, ok := models.ParseKeepOpened(value)
+	return opened, ok && opened != models.KeepOpenedAlways
+}
+
+// keepOpenedChoices are the choices for mail that was opened, from keeping it
+// longest to shortest.
+func keepOpenedChoices() []models.KeepOpened {
+	choices := []models.KeepOpened{models.KeepOpenedAlways}
+	for _, days := range slices.Backward(models.KeepContentDayChoices) {
+		choices = append(choices, models.KeepOpenedDays(days))
+	}
+	return choices
+}
+
+// keepOpenedName is how a choice for opened mail reads in the dialog.
+func keepOpenedName(ctx context.Context, opened models.KeepOpened) string {
+	if days := opened.Days(); days > 0 {
+		return i18n.T(ctx, "settings.keep_content.opened_days", "days", i18n.Number(ctx, days))
+	}
+	return i18n.T(ctx, "settings.keep_content.opened_always")
 }
 
 // keepContentDialogID names the dialog an account's menu opens.
@@ -83,14 +137,15 @@ func keepContentLevelName(ctx context.Context, level models.KeepContent) string 
 // KeepContentDialog lets the owner choose how much of an account's mail Gofer
 // keeps on its server, opened from the account's menu in Settings → Accounts.
 templ KeepContentDialog(data KeepContentData) {
-	@dataActionDialog(keepContentDialogID, "", i18n.T(ctx, "settings.account.keep_content"), "sm:max-w-xl") {
+	@dataActionDialog(keepContentDialogID, "", i18n.T(ctx, "settings.account.keep_content"), "sm:max-w-2xl") {
 		@KeepContentForm(data)
 	}
 }
 
 // KeepContentForm is the dialog's body and footer. "Confirm change" only
-// works once another level is chosen, and asks first in a dialog that says
-// what the change will do; saving redraws the form with the new level.
+// works once another level, or another choice for opened mail, is chosen, and
+// asks first in a dialog that says what the change will do; saving redraws the
+// form with the new choices.
 templ KeepContentForm(data KeepContentData) {
 	<form
 		id={ keepContentFormID(data.AccountID) }
@@ -100,16 +155,29 @@ templ KeepContentForm(data KeepContentData) {
 		hx-swap="outerHTML"
 		data-keep-content-form
 		data-saved-value={ keepContentValue(data.Level) }
+		data-saved-opened={ KeepOpenedValue(data.Opened) }
 	>
 		@dataDialogScroll("space-y-4 pb-4") {
-			<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.keep_content.description") }</p>
+			<div class="text-xs leading-relaxed text-muted-foreground">
+				{ i18n.T(ctx, "settings.keep_content.description") }
+				@keepContentInfo("keep-content-info", i18n.T(ctx, "settings.account.keep_content"), i18n.T(ctx, "settings.keep_content.description_more"))
+			</div>
 			if data.Error != "" {
 				<p class="text-xs text-destructive" role="alert">{ data.Error }</p>
 			}
-			@radiogroup.RadioGroup(radiogroup.Props{Name: "level", DefaultValue: keepContentValue(data.Level), Class: "space-y-2", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.account.keep_content")}}) {
-				@keepContentChoice(models.KeepContentWhenOpened, i18n.T(ctx, "settings.keep_content.level_when_opened_detail"), false)
-				for _, estimate := range data.Estimates {
-					@keepContentChoice(estimate.Level, keepContentCount(ctx, "settings.keep_content.choice_size", estimate.Messages, "size", formatMailboxBytes(ctx, estimate.Bytes)), estimate.Level.Rank() > data.MaxLevel.Rank())
+			@keepContentRow("keep-content-level-title", i18n.T(ctx, "settings.keep_content.level_title"), i18n.T(ctx, "settings.keep_content.what_is_kept", "size", formatMailboxBytes(ctx, data.MaxBytes)), "") {
+				@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "level", DefaultValue: keepContentValue(data.Level), InputAttributes: templ.Attributes{"data-keep-content-choice": ""}}) {
+					@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-labelledby": "keep-content-level-title"}}) {
+						@selectcomp.Value() {
+							{ keepContentLevelName(ctx, data.Level) }
+						}
+					}
+					@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu", Align: selectcomp.AlignEnd, FitItems: true}) {
+						@keepContentChoice(models.KeepContentWhenOpened, i18n.T(ctx, "settings.keep_content.level_when_opened_detail"), false)
+						for _, estimate := range data.Estimates {
+							@keepContentChoice(estimate.Level, keepContentCount(ctx, "settings.keep_content.choice_size", estimate.Messages, "size", formatMailboxBytes(ctx, estimate.Bytes)), estimate.Level.Rank() > data.MaxLevel.Rank())
+						}
+					}
 				}
 			}
 			if data.MaxLevel != models.KeepContentAll {
@@ -122,21 +190,25 @@ templ KeepContentForm(data KeepContentData) {
 					}
 				</p>
 			}
-			<p class="text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.keep_content.what_is_kept", "size", formatMailboxBytes(ctx, data.MaxBytes)) }</p>
 			if data.ChooseFolders && data.Level.KeepsAhead() {
-				@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{
-					"hx-get":                    fmt.Sprintf("/api/accounts/%s/folders/manage", data.AccountID),
-					"hx-target":                 "#edit-account-container",
-					"hx-swap":                   "innerHTML",
-					"data-keep-content-folders": "",
-				}}) {
-					@icon.Folders(icon.Props{Class: "size-3.5"})
-					{ i18n.T(ctx, "settings.keep_content.choose_folders") }
+				@keepContentRow("keep-content-folders-title", i18n.T(ctx, "settings.account.folders"), i18n.T(ctx, "settings.keep_content.folders_description"), "") {
+					<div class="flex sm:justify-end">
+						@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Class: "w-full sm:w-auto", Attributes: templ.Attributes{
+							"hx-get":                    fmt.Sprintf("/api/accounts/%s/folders/manage", data.AccountID),
+							"hx-target":                 "#edit-account-container",
+							"hx-swap":                   "innerHTML",
+							"data-keep-content-folders": "",
+						}}) {
+							@icon.Folders(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "settings.keep_content.choose_folders") }
+						}
+					</div>
 				}
 			}
 			if data.Level.KeepsAhead() {
 				@KeepContentProgress(data)
 			}
+			@keepOpenedChoice(data.Opened)
 		}
 		@dataDialogFooter() {
 			@button.Button(button.Props{Variant: button.VariantOutline, Attributes: dialog.CloseFor(keepContentDialogID)}) {
@@ -150,12 +222,73 @@ templ KeepContentForm(data KeepContentData) {
 	</form>
 }
 
+// keepContentInfo is the ⓘ after a short text of the dialog, with the rest of
+// what to know about subject. It opens under the mouse, and by a tap as a sheet
+// on phones.
+templ keepContentInfo(id, subject, more string) {
+	<span class="contents">
+		@popover.Popover(popover.Props{ID: id}) {
+			<button { popover.HoverTrigger(ctx)... }
+				type="button"
+				class="ml-0.5 inline-flex size-4 translate-y-0.5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				aria-label={ i18n.T(ctx, "settings.outlook_push.about", "option", subject) }
+			>
+				@icon.Info(icon.Props{Class: "size-3.5"})
+			</button>
+			@popover.Content(popover.ContentProps{Side: popover.SideBottom, SideOffset: 8, ShowArrow: true, Class: "mobile-sheet w-80 p-3"}) {
+				<p class="text-xs leading-relaxed text-muted-foreground">{ more }</p>
+			}
+		}
+	</span>
+}
+
+// keepContentRow is one of the dialog's choices: its title and text on the
+// left and its control on the right, or below on phones. more, if any, is what
+// the ⓘ after the text shows.
+templ keepContentRow(titleID, title, description, more string) {
+	<div class="flex flex-col gap-3 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+		<div class="min-w-0">
+			<h4 id={ titleID } class="text-sm font-medium text-foreground">{ title }</h4>
+			<div class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+				{ description }
+				if more != "" {
+					@keepContentInfo(titleID+"-info", title, more)
+				}
+			</div>
+		</div>
+		<div class="w-full shrink-0 sm:w-48">
+			{ children... }
+		</div>
+	</div>
+}
+
+// keepOpenedChoice is how long mail that was opened stays on the server.
+templ keepOpenedChoice(opened models.KeepOpened) {
+	@keepContentRow("keep-opened-title", i18n.T(ctx, "settings.keep_content.opened_title"), i18n.T(ctx, "settings.keep_content.opened_description"), i18n.T(ctx, "settings.keep_content.opened_description_more")) {
+		@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "opened", DefaultValue: KeepOpenedValue(opened), InputAttributes: templ.Attributes{"data-keep-opened-choice": ""}}) {
+			@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-labelledby": "keep-opened-title"}}) {
+				@selectcomp.Value() {
+					{ keepOpenedName(ctx, opened) }
+				}
+			}
+			@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+				for _, choice := range keepOpenedChoices() {
+					@selectcomp.Item(selectcomp.ItemProps{Value: KeepOpenedValue(choice)}) {
+						{ keepOpenedName(ctx, choice) }
+					}
+				}
+			}
+		}
+	}
+}
+
 // keepContentConfirmID names the dialog "Confirm change" opens.
 const keepContentConfirmID = "keep-content-confirm"
 
-// keepContentConfirmDialog says what changing to the chosen level will do,
-// with one text for each level that the form shows for the choice, and
-// saves it.
+// keepContentConfirmDialog says what the chosen changes will do, and saves
+// them. It has one text for each level and for each choice for opened mail,
+// and the form shows those of what changes. A level that keeps less also
+// shows what happens to opened mail, as it no longer keeps that either.
 templ keepContentConfirmDialog(data KeepContentData) {
 	@dialog.Dialog(dialog.Props{ID: keepContentConfirmID}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-md"}) {
@@ -163,14 +296,23 @@ templ keepContentConfirmDialog(data KeepContentData) {
 				@dialog.Title() {
 					{ i18n.T(ctx, "settings.keep_content.confirm_title") }
 				}
-				@dialog.Description() {
-					<span data-keep-content-confirm-for={ keepContentValue(models.KeepContentWhenOpened) } hidden>{ i18n.T(ctx, "settings.keep_content.confirm_when_opened") }</span>
+				@dialog.Description(dialog.DescriptionProps{Class: "flex flex-col gap-2"}) {
+					<span data-keep-content-confirm-for={ keepContentValue(models.KeepContentWhenOpened) } data-keeps-less hidden>{ i18n.T(ctx, "settings.keep_content.confirm_when_opened") }</span>
 					for _, estimate := range data.Estimates {
-						<span data-keep-content-confirm-for={ keepContentValue(estimate.Level) } hidden>
+						<span data-keep-content-confirm-for={ keepContentValue(estimate.Level) } data-keeps-less?={ estimate.Level.Rank() < data.Level.Rank() } hidden>
 							if estimate.Level.Rank() > data.Level.Rank() {
 								{ keepContentCount(ctx, "settings.keep_content.confirm_more", estimate.Messages, "size", formatMailboxBytes(ctx, estimate.Bytes)) }
 							} else {
 								{ i18n.T(ctx, "settings.keep_content.confirm_less", "days", i18n.Number(ctx, estimate.Level.Days())) }
+							}
+						</span>
+					}
+					for _, choice := range keepOpenedChoices() {
+						<span data-keep-opened-confirm-for={ KeepOpenedValue(choice) } hidden>
+							if choice.Days() > 0 {
+								{ i18n.T(ctx, "settings.keep_content.confirm_opened_days", "days", i18n.Number(ctx, choice.Days())) }
+							} else {
+								{ i18n.T(ctx, "settings.keep_content.confirm_opened_always") }
 							}
 						</span>
 					}
@@ -188,23 +330,23 @@ templ keepContentConfirmDialog(data KeepContentData) {
 	}
 }
 
-// keepContentChoice is one level to choose, with what it keeps. A level the
-// owner's policies don't allow is shown, disabled, so the limit's note has
-// something to point at.
+// keepContentChoice is one level to choose, with what it keeps below its name.
+// A level the owner's policies don't allow is shown, disabled, so the limit's
+// note has something to point at.
 templ keepContentChoice(level models.KeepContent, detail string, disabled bool) {
-	<label
-		class={ "flex items-center gap-3 rounded-lg border border-border/60 bg-background/40 p-3", templ.KV("opacity-50 cursor-not-allowed", disabled) }
-		data-keep-content-level={ string(level) }
-		if disabled {
-			data-keep-content-not-allowed
-		}
-	>
-		@radiogroup.Item(radiogroup.ItemProps{Value: keepContentValue(level), Disabled: disabled, Attributes: templ.Attributes{"data-keep-content-choice": ""}})
-		<span class="min-w-0">
-			<span class="block text-sm font-medium text-foreground">{ keepContentLevelName(ctx, level) }</span>
-			<span class="block text-xs text-muted-foreground mt-0.5">{ detail }</span>
+	@selectcomp.Item(selectcomp.ItemProps{Value: keepContentValue(level), Label: keepContentLevelName(ctx, level), Disabled: disabled, Class: "items-start py-2 pr-8", Attributes: keepContentChoiceAttributes(disabled)}) {
+		<span class="flex min-w-0 flex-col whitespace-normal">
+			<span class="font-medium leading-tight">{ keepContentLevelName(ctx, level) }</span>
+			<span class="mt-0.5 text-[11px] leading-snug text-muted-foreground group-hover:text-accent-foreground/75">{ detail }</span>
 		</span>
-	</label>
+	}
+}
+
+func keepContentChoiceAttributes(disabled bool) templ.Attributes {
+	if !disabled {
+		return nil
+	}
+	return templ.Attributes{"data-keep-content-not-allowed": ""}
 }
 
 // KeepContentProgress says how far keeping the account's mail at its level

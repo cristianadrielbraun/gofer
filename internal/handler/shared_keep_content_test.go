@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -381,4 +382,116 @@ func TestSharedModeMCPKeepsMail(t *testing.T) {
 		t.Fatalf("get_keep_mail_locally = %+v (%s)", status, mcpResultText(result))
 	}
 	f.waitKept(t, "Garden plans", "Thrown away")
+}
+
+// listed is where a message's content is listed: "opened", "found", "ahead",
+// or nowhere.
+func (f *sharedKeepMail) listed(t *testing.T, subject string) string {
+	t.Helper()
+	var where string
+	if err := f.db.Read().QueryRow(`SELECT COALESCE((SELECT 'ahead' FROM kept_ahead_messages WHERE message_id = m.id), '')
+		|| COALESCE((SELECT CASE found WHEN 1 THEN 'found' ELSE 'opened' END FROM opened_messages WHERE message_id = m.id), '')
+		FROM messages m WHERE m.account_id = ? AND m.subject = ?`, f.account, subject).Scan(&where); err != nil {
+		t.Fatal(err)
+	}
+	return where
+}
+
+// Mail not opened for a while leaves the disk in open and personal mode: the
+// dialog's second choice says after how long, resting the pointer on a
+// message doesn't count as opening it, and what was removed downloads again
+// when it is opened.
+func TestSharedModeRemovesMailNotOpenedForAWhile(t *testing.T) {
+	f := newSharedKeepMail(t)
+	for _, subject := range []string{"Garden plans", "Lunch on Friday", "New seeds"} {
+		f.deliver(t, "INBOX", subject, time.Hour)
+	}
+	f.sync(t)
+	read := func(subject string) {
+		t.Helper()
+		if w := f.request("owner", http.MethodGet, fmt.Sprintf("/email/%d/body", f.id(t, subject)), nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "About "+subject) {
+			t.Fatalf("read %s: %d %s", subject, w.Code, w.Body.String())
+		}
+	}
+	prefetch := func(subject string) {
+		t.Helper()
+		if w := f.request("owner", http.MethodPost, fmt.Sprintf("/api/messages/%d/prefetch-body", f.id(t, subject)), nil); w.Code != http.StatusNoContent {
+			t.Fatalf("prefetch %s: %d %s", subject, w.Code, w.Body.String())
+		}
+	}
+	read("Garden plans")
+	prefetch("Lunch on Friday")
+	prefetch("New seeds")
+	read("New seeds") // Already on disk.
+	f.waitKept(t, "Garden plans", "Lunch on Friday", "New seeds")
+	if got := [3]string{f.listed(t, "Garden plans"), f.listed(t, "Lunch on Friday"), f.listed(t, "New seeds")}; got != [3]string{"opened", "", "opened"} {
+		t.Fatalf("listed %q, want the two that were read as opened", got)
+	}
+
+	// As the dialog sends it, with the level that is already in effect.
+	path := "/api/accounts/" + f.account + "/keep-content"
+	form := url.Values{"level": {views.KeepContentWhenOpenedValue}, "opened": {"days:30"}}
+	if w := f.request("attacker", http.MethodPost, path, form); w.Code != http.StatusNotFound {
+		t.Fatalf("another person's choice: %d, want 404", w.Code)
+	}
+	if w := f.request("owner", http.MethodPost, path, url.Values{"opened": {"days:7"}}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="alert"`) || !strings.Contains(w.Body.String(), `data-saved-opened="always"`) {
+		t.Fatalf("a choice Gofer doesn't offer: %d %s", w.Code, w.Body.String())
+	}
+	if w := f.request("owner", http.MethodPost, path, form); w.Code != http.StatusOK || strings.Contains(w.Body.String(), `role="alert"`) || !strings.Contains(w.Body.String(), `data-saved-opened="days:30"`) {
+		t.Fatalf("30 days: %d %s", w.Code, w.Body.String())
+	}
+	f.waitKept(t, "Garden plans", "Lunch on Friday", "New seeds")
+	if got := f.listed(t, "Lunch on Friday"); got != "found" {
+		t.Fatalf("the one never opened is listed %q, want found", got)
+	}
+
+	var raw string
+	if err := f.db.Read().QueryRow(`SELECT raw_path FROM messages WHERE id = ?`, f.id(t, "Garden plans")).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Write().Exec(`UPDATE opened_messages SET opened_at = ? WHERE message_id != ?`, time.Now().AddDate(0, 0, -31).UTC().Format("2006-01-02 15:04:05"), f.id(t, "New seeds")); err != nil {
+		t.Fatal(err)
+	}
+	f.h.contentKeeper().RequestKeptContentForUser("owner", f.account)
+	f.waitKept(t, "New seeds")
+
+	// The daily cleanup then removes the files, once they are a day old.
+	dir := filepath.Dir(raw)
+	old := time.Now().Add(-48 * time.Hour)
+	if err := filepath.WalkDir(filepath.Dir(dir), func(path string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(path, old, old)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.h.cleanupMessageFiles(t.Context())
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the removed message's files are still there: %v", err)
+	}
+	read("Garden plans")
+	f.waitKept(t, "Garden plans", "New seeds")
+}
+
+// Changing only how long opened mail stays leaves the level its owner chose
+// alone, though their policies keep less than that for now.
+func TestKeepMailChangeLeavesALimitedLevelAlone(t *testing.T) {
+	chosen := func(value string) url.Values { return url.Values{"level": {value}, "opened": {"days:90"}} }
+	inEffect := models.KeepContentDays(30)
+	change, ok := keepMailChange(chosen("days:30"), inEffect)
+	if !ok || change.Level != nil || change.Opened == nil || *change.Opened != models.KeepOpenedDays(90) {
+		t.Fatalf("the level in effect: %+v %v, want only the choice for opened mail", change, ok)
+	}
+	if change, ok := keepMailChange(chosen(views.KeepContentWhenOpenedValue), inEffect); !ok || change.Level == nil || *change.Level != models.KeepContentWhenOpened {
+		t.Fatalf("another level: %+v %v, want it changed", change, ok)
+	}
+	if change, ok := keepMailChange(url.Values{"level": {"all"}}, inEffect); !ok || change.Opened != nil {
+		t.Fatalf("only a level: %+v %v, want opened mail left as it is", change, ok)
+	}
+	for _, form := range []url.Values{{"level": {"days:7"}}, {"opened": {"days:7"}}, {"opened": {""}}} {
+		if change, ok := keepMailChange(form, inEffect); ok {
+			t.Errorf("%v: %+v, want refused", form, change)
+		}
+	}
 }

@@ -89,7 +89,9 @@ turns one on or off.
 own server: only what is opened, the last 30, 90 or 365 days, or everything.
 `get_keep_mail_locally` shows how far downloading it has come and what each
 level would keep, and `set_keep_mail_locally` changes it, as the account's
-"Keep mail on this server" dialog does. `list_folders` says which folders are
+"Keep mail on this server" dialog does. The same two tools show and change how
+long mail that was opened stays there: always, or 30, 90 or 365 days after it
+was last opened. `list_folders` says which folders are
 included, and `set_folder_kept_locally` includes or leaves one out, except on
 Gmail, whose labels aren't folders. On a server with policies, an
 administrator can limit how much is kept: `get_keep_mail_locally` gives the

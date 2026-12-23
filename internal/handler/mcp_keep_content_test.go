@@ -65,6 +65,22 @@ func TestManagedMCPKeepsMailLocally(t *testing.T) {
 		t.Fatalf("set_keep_mail_locally = %+v (%s)", status, mcpResultText(result))
 	}
 
+	// How long opened mail stays is its own choice: each leaves the other.
+	if status.Opened != "always" {
+		t.Fatalf("opened mail stays %q by default, want always", status.Opened)
+	}
+	status, result = mcpCall[mcpKeepMailOut](t, session, "set_keep_mail_locally", map[string]any{"account_id": alex, "opened": "days:365"})
+	if result.IsError || status.Level != "days:90" || status.Opened != "days:365" {
+		t.Fatalf("set_keep_mail_locally opened = %+v (%s)", status, mcpResultText(result))
+	}
+	status, result = mcpCall[mcpKeepMailOut](t, session, "set_keep_mail_locally", map[string]any{"account_id": alex, "level": "days:90"})
+	if result.IsError || status.Opened != "days:365" {
+		t.Fatalf("set_keep_mail_locally level = %+v (%s), want opened left alone", status, mcpResultText(result))
+	}
+	if _, result := mcpCall[mcpKeepMailOut](t, session, "set_keep_mail_locally", map[string]any{"account_id": alex, "opened": "days:7"}); !result.IsError || !strings.Contains(mcpResultText(result), "always, days:30") {
+		t.Fatalf("opened days:7: %s, want refused", mcpResultText(result))
+	}
+
 	folders, _ := mcpCall[mcpListFoldersOut](t, session, "list_folders", map[string]any{"account_id": alex})
 	included := map[string]bool{}
 	for _, folder := range folders.Folders {
@@ -162,7 +178,7 @@ func TestFailedDownloadSuggestsKeepingMail(t *testing.T) {
 		t.Fatal("suggested another person's account")
 	}
 	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
-		return db.SetAccountKeepContentGuarded(ctx, managedMCPAlex, account.ID, models.KeepContentAll, nil)
+		return db.SetAccountKeepMailGuarded(ctx, managedMCPAlex, account.ID, storage.KeepMailChange{Level: new(models.KeepContentAll)}, nil)
 	})
 	if routed.keepWouldHaveHelped(ctx, managedMCPAlex, email, account.ID, unreachable) {
 		t.Fatal("suggested keeping mail the level already keeps")

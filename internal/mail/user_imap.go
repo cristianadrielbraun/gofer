@@ -675,14 +675,39 @@ func (s *UserIMAP) RefetchBody(ctx context.Context, owner string, msgID int64) e
 	return s.opened(ctx, owner, msgID, err)
 }
 
+// PrefetchBody downloads a message the person may open next, as EnsureBody
+// does. It doesn't count as opening it.
+func (s *UserIMAP) PrefetchBody(ctx context.Context, owner string, msgID int64) error {
+	var accountID string
+	var fetched bool
+	err := s.Routing().WithUser(ctx, owner, func(db *storage.DB) error {
+		info, err := db.GetMessageStorageInfoForUser(ctx, msgID, owner)
+		if err != nil {
+			return err
+		}
+		if info == nil {
+			return sql.ErrNoRows
+		}
+		accountID, fetched = info.AccountID, db.IsBodyFetchedInternal(ctx, msgID)
+		return nil
+	})
+	if err != nil || fetched {
+		return err
+	}
+	if _, err := s.ensureBody(ctx, owner, msgID, bodyEnsure); err != nil {
+		return err
+	}
+	return s.Prefetched(ctx, owner, accountID, msgID)
+}
+
 // opened finishes a body the person asked for: once it is on disk, it is
-// theirs and stays, even if Gofer downloaded it on its own before.
+// theirs, even if Gofer downloaded it on its own before.
 func (s *UserIMAP) opened(ctx context.Context, owner string, msgID int64, err error) error {
 	if err != nil {
 		return err
 	}
 	return s.Routing().WithUser(ctx, owner, func(db *storage.DB) error {
-		return db.ForgetKeptAhead(ctx, msgID)
+		return db.MarkOpened(ctx, msgID, time.Now())
 	})
 }
 
