@@ -177,12 +177,17 @@ func (r *mailRuleRunner) transferNeedless(m *mailRuleMessage, arrival string, ki
 
 // copyIsIn reports whether another account's folder has a message with this
 // one's Message-ID, sender, subject and date. A message with only its
-// Message-ID is a different one.
+// Message-ID is a different one. The daily check finds the same mail again
+// every day, so there a message without a Message-ID is known by the rest.
 func (r *mailRuleRunner) copyIsIn(m *mailRuleMessage, accountID, folderID string) bool {
+	where, id := `m.message_id_normalized = ?`, m.normalizedID
+	if r.aged && !m.hasMessageID {
+		where, id = `lower(m.from_email) = lower(?) AND (m.message_id_normalized = '' OR m.message_id_normalized LIKE '%@sync.gofer')`, m.fromEmail
+	}
 	rows, err := r.db.Read().Query(`SELECT COALESCE(m.from_email, ''), COALESCE(m.subject, ''), m.date_sent
 		FROM messages m JOIN message_folder_state s ON s.message_id = m.id
-		WHERE m.account_id = ? AND s.folder_id = ? AND s.is_deleted = 0 AND m.message_id_normalized = ?`,
-		accountID, folderID, m.normalizedID)
+		WHERE m.account_id = ? AND s.folder_id = ? AND s.is_deleted = 0 AND `+where,
+		accountID, folderID, id)
 	if err != nil {
 		return false
 	}

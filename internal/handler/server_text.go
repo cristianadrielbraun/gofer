@@ -375,6 +375,7 @@ var serverTextKeys = map[string]string{
 	"The name can be at most 120 characters.":                                                                 "server.text.the_name_can_be_at_most_120_characters",
 	"Give the rule a name.":                                                                                   "server.text.give_the_rule_a_name",
 	"Choose the accounts the rule is for.":                                                                    "server.text.choose_the_accounts_the_rule_is_for",
+	"Choose how old mail has to be, up to 100 years.":                                                         "server.text.choose_how_old_mail_has_to_be",
 	"Enter the tag to add.":                                                                                   "server.text.enter_the_category_to_add",
 	"A tag can't contain a comma.":                                                                            "server.text.a_category_cant_contain_a_comma",
 	"A tag can be at most 40 characters.":                                                                     "server.text.a_category_can_be_at_most_40_characters",

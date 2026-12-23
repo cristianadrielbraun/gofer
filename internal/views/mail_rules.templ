@@ -138,7 +138,9 @@ templ MailRuleDialog(data models.MailRulesData) {
 		@dialog.Content(dialog.ContentProps{Class: mailRuleDialogWidth(data) + " max-h-[calc(100dvh-2rem)] [&>[data-slot=dialog-panel]]:flex [&>[data-slot=dialog-panel]]:max-h-[calc(100dvh-2rem)] [&>[data-slot=dialog-panel]]:min-h-0 [&>[data-slot=dialog-panel]]:flex-col [&>[data-slot=dialog-panel]]:gap-0 [&>[data-slot=dialog-panel]]:p-0"}) {
 			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
 				@dialog.Title() {
-					if data.Run != nil {
+					if data.Run != nil && data.Run.TurnOn {
+						{ i18n.T(ctx, "rules.turn_on.title", "name", data.Run.Rule.Name) }
+					} else if data.Run != nil {
 						{ i18n.T(ctx, "rules.run.title", "name", data.Run.Rule.Name) }
 					} else if data.Import != nil {
 						{ i18n.T(ctx, "rules.import.title") }
@@ -643,7 +645,13 @@ templ mailRuleForm(data models.MailRulesData, rule models.MailRule) {
 				</div>
 				<fieldset class="min-w-0 space-y-3" data-mail-rule-conditions>
 					<legend class="space-y-1">
-						<span class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "rules.when") }</span>
+						<span class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+							if rule.HasAge() {
+								{ i18n.T(ctx, "rules.when_age") }
+							} else {
+								{ i18n.T(ctx, "rules.when") }
+							}
+						</span>
 						<span class="block text-xs text-muted-foreground">{ i18n.T(ctx, "rules.groups_note") }</span>
 					</legend>
 					<div>
@@ -667,6 +675,12 @@ templ mailRuleForm(data models.MailRulesData, rule models.MailRule) {
 					</div>
 					if mailRuleCanAddCondition(&rule) {
 						@mailRuleAddConditionButton(-1, i18n.T(ctx, "rules.or_condition"))
+					}
+					if rule.HasAge() {
+						<div class="text-xs text-muted-foreground" data-mail-rule-age-note>
+							{ i18n.T(ctx, "rules.age.note") }
+							@settingInfo("mail-rule-age-info", i18n.T(ctx, "rules.field.age"), i18n.T(ctx, "rules.age.note_more"))
+						</div>
 					}
 				</fieldset>
 				<fieldset class="min-w-0 space-y-3" data-mail-rule-actions>
@@ -702,7 +716,13 @@ templ mailRuleForm(data models.MailRulesData, rule models.MailRule) {
 			if data.Error != "" {
 				<p class="text-xs text-destructive sm:mr-auto sm:self-center" role="alert" data-mail-rule-error>{ data.Error }</p>
 			} else {
-				<p class="text-xs text-muted-foreground sm:mr-auto sm:self-center">{ i18n.T(ctx, "rules.save_note") }</p>
+				<p class="text-xs text-muted-foreground sm:mr-auto sm:self-center">
+					if rule.HasAge() {
+						{ i18n.T(ctx, "rules.save_note_age") }
+					} else {
+						{ i18n.T(ctx, "rules.save_note") }
+					}
+				</p>
 			}
 			@mailRuleFooterButtons() {
 				<button { dialog.Close(ctx)... } class={ mailRuleCancelButton }>{ i18n.T(ctx, "common.cancel") }</button>
@@ -848,10 +868,29 @@ templ mailRuleConditionRow(data models.MailRulesData, rule models.MailRule, inde
 			@mailRuleSelect("cond_field", condition.Field, i18n.T(ctx, "rules.what_to_test"), templ.Attributes{"data-mail-rule-rerender": ""}, mailRuleFieldChoices(ctx, rule, condition, data.Accounts))
 		</div>
 		<div class="w-full sm:w-36 sm:shrink-0">
-			@mailRuleSelect("cond_op", condition.Operator, i18n.T(ctx, "rules.how_to_compare"), nil, mailRuleOperatorChoices(ctx, condition))
+			if condition.Field == models.MailRuleFieldAge {
+				<input type="hidden" name="cond_op" value={ models.MailRuleOpOlderThan }/>
+				<span class="block px-1 text-xs text-foreground sm:px-3">{ mailRuleOperatorLabel(ctx, models.MailRuleOpOlderThan) }</span>
+			} else {
+				@mailRuleSelect("cond_op", condition.Operator, i18n.T(ctx, "rules.how_to_compare"), nil, mailRuleOperatorChoices(ctx, condition))
+			}
 		</div>
 		<div class="min-w-0 flex-1">
-			if condition.Field == models.MailRuleFieldFolder {
+			if condition.Field != models.MailRuleFieldAge {
+				<input type="hidden" name="cond_unit" value=""/>
+			}
+			if condition.Field == models.MailRuleFieldAge {
+				{{ unit, count, _ := strings.Cut(condition.Value, ":") }}
+				<input type="hidden" name="cond_folder" value=""/>
+				<div class="flex items-center gap-1.5">
+					<div class="w-20 shrink-0">
+						@input.Input(input.Props{Name: "cond_value", Type: input.TypeNumber, Class: mailRuleCompactControl, Value: count, Required: true, Attributes: templ.Attributes{"min": "1", "step": "1", "inputmode": "numeric", "autocomplete": "off", "aria-label": i18n.T(ctx, "rules.age.count_label")}})
+					</div>
+					<div class="min-w-0 flex-1 sm:max-w-36">
+						@mailRuleSelect("cond_unit", unit, i18n.T(ctx, "rules.age.unit_label"), nil, mailRuleAgeUnitChoices(ctx))
+					</div>
+				</div>
+			} else if condition.Field == models.MailRuleFieldFolder {
 				<input type="hidden" name="cond_value" value=""/>
 				@folderFieldView(mailRuleConditionFolders(ctx, index, rule, condition.Folder, data.Accounts))
 			} else if condition.Field == models.MailRuleFieldFlagColor {
@@ -1019,29 +1058,30 @@ func mailRuleActionHint(ctx context.Context, kind string) string {
 	return ""
 }
 
-// mailRuleRunView previews running a rule on the mail already in a folder,
-// and runs it once that is confirmed.
 // mailRuleRunView runs a rule on the mail in a folder: it counts what the
-// rule would change, then, once confirmed, changes it. Both go on in the
-// background; settings.js follows them and draws this again when the state
-// changes.
+// rule would change, then, once confirmed, changes it. Turning on a rule on the
+// age of mail (TurnOn) does the same with all the mail that is old enough, and
+// has no folder to choose. Both go on in the background; settings.js follows
+// them and draws this again when the state changes.
 templ mailRuleRunView(data models.MailRulesData) {
 	{{ run := data.Run }}
 	<div class={ dataDialogFormClass } data-mail-rule-run={ run.JobID } data-mail-rule-run-state={ run.State } data-mail-rule-run-seq={ strconv.Itoa(run.Seq) }>
 		@dataDialogScroll("space-y-5 pb-5") {
-			<form
-				class="flex flex-col gap-2 sm:flex-row sm:items-center"
-				hx-post={ mailRulePath("/" + run.Rule.ID + "/run/scope") }
-				hx-trigger="change"
-				hx-target="#mail-rule-dialog-panel"
-				hx-swap="outerHTML"
-				data-mail-rule-run-scope
-			>
-				<label class="text-sm text-muted-foreground sm:shrink-0">{ i18n.T(ctx, "rules.run.on_mail_in") }</label>
-				<div class="w-full min-w-0 sm:flex-1">
-					@folderFieldView(mailRuleRunFolders(ctx, run, data.Accounts))
-				</div>
-			</form>
+			if !run.TurnOn {
+				<form
+					class="flex flex-col gap-2 sm:flex-row sm:items-center"
+					hx-post={ mailRulePath("/" + run.Rule.ID + "/run/scope") }
+					hx-trigger="change"
+					hx-target="#mail-rule-dialog-panel"
+					hx-swap="outerHTML"
+					data-mail-rule-run-scope
+				>
+					<label class="text-sm text-muted-foreground sm:shrink-0">{ i18n.T(ctx, "rules.run.on_mail_in") }</label>
+					<div class="w-full min-w-0 sm:flex-1">
+						@folderFieldView(mailRuleRunFolders(ctx, run, data.Accounts))
+					</div>
+				</form>
+			}
 			<div class="space-y-2" aria-live="polite" data-mail-rule-run-status>
 				switch run.State {
 					case models.MailRuleRunCounting:
@@ -1051,7 +1091,21 @@ templ mailRuleRunView(data models.MailRulesData) {
 						</p>
 						<p class="text-xs text-muted-foreground"><span data-mail-rule-run-field="matches">{ mailRuleCount(ctx, run.Matches) }</span> { i18n.T(ctx, "rules.run.so_far") }</p>
 					case models.MailRuleRunCounted:
-						if run.Matches == 0 {
+						if run.TurnOn && run.Matches == 0 {
+							<p class="text-sm text-muted-foreground" data-mail-rule-run-total="0">{ i18n.T(ctx, "rules.turn_on.nothing") }</p>
+						} else if run.TurnOn {
+							<p class="text-sm" data-mail-rule-run-total={ strconv.Itoa(run.Matches) }>
+								<span class="text-2xl font-semibold tabular-nums">{ mailRuleCount(ctx, run.Matches) }</span>
+								<span class="block text-foreground">{ i18n.N(ctx, "rules.turn_on.would_change", run.Matches) }</span>
+							</p>
+							if mailRuleDeletesForGood(run.Rule) {
+								<p class="flex items-start gap-1.5 text-xs text-foreground" data-mail-rule-turn-on-for-good>
+									@icon.TriangleAlert(icon.Props{Class: "mt-0.5 size-3.5 shrink-0 text-destructive"})
+									{ i18n.T(ctx, "rules.turn_on.for_good") }
+								</p>
+							}
+							<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "rules.turn_on.after") }</p>
+						} else if run.Matches == 0 {
 							<p class="text-sm text-muted-foreground" data-mail-rule-run-total="0">{ i18n.T(ctx, "rules.run.nothing", "scope", run.ScopeName, "messages", MailRuleMessages(ctx, run.Scanned)) }</p>
 						} else {
 							<p class="text-sm" data-mail-rule-run-total={ strconv.Itoa(run.Matches) }>
@@ -1072,7 +1126,9 @@ templ mailRuleRunView(data models.MailRulesData) {
 						</p>
 					case models.MailRuleRunStopped:
 						<p class="text-sm text-muted-foreground" data-mail-rule-run-stopped>
-							if run.Processed > 0 || run.Changed > 0 {
+							if run.TurnOn && run.Matches > 0 {
+								{ i18n.T(ctx, "rules.turn_on.stopped", "messages", MailRuleMessages(ctx, run.Processed), "total", mailRuleCount(ctx, run.Matches)) }
+							} else if run.Processed > 0 || run.Changed > 0 {
 								{ i18n.T(ctx, "rules.run.stopped_after", "messages", MailRuleMessages(ctx, run.Processed), "total", mailRuleCount(ctx, run.Matches)) }
 							} else {
 								{ i18n.T(ctx, "rules.run.stopped") }
@@ -1086,6 +1142,28 @@ templ mailRuleRunView(data models.MailRulesData) {
 		@dataDialogFooter() {
 			@mailRuleFooterButtons() {
 				switch  {
+					case run.TurnOn && (run.State == models.MailRuleRunCounting || run.State == models.MailRuleRunCounted):
+						<button
+							type="button"
+							{ dialog.Close(ctx)... }
+							class={ mailRuleCancelButton }
+							hx-post={ "/api/settings/rule-runs/" + run.JobID + "/stop" }
+							hx-swap="none"
+							data-mail-rule-turn-on-cancel
+						>{ i18n.T(ctx, "common.cancel") }</button>
+						<button
+							type="button"
+							class={ mailRulePrimaryButton }
+							hx-post={ "/api/settings/rule-runs/" + run.JobID + "/start" }
+							hx-target="#mail-rule-dialog-panel"
+							hx-swap="outerHTML"
+							hx-disabled-elt="this"
+							disabled?={ run.State == models.MailRuleRunCounting }
+							data-mail-rule-turn-on
+						>
+							@icon.ToggleRight(icon.Props{Class: "size-3.5"})
+							{ i18n.T(ctx, "rules.bulk.turn_on") }
+						</button>
 					case run.State == models.MailRuleRunCounted && run.Matches > 0:
 						<button { dialog.Close(ctx)... } class={ mailRuleCancelButton }>{ i18n.T(ctx, "common.cancel") }</button>
 						<button

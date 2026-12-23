@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -101,6 +102,11 @@ var ErrFlagColor = errors.New("choose a flag color")
 // Message is what rules see of a message: its headers as synced, and the
 // folders it shows in.
 type Message struct {
+	// Now and Newest are what age conditions compare: the time of the check,
+	// and the date of the newest message in the conversation. Mail that just
+	// arrived has neither, so an age condition never holds for it.
+	Now               time.Time
+	Newest            time.Time
 	FromName          string
 	FromEmail         string
 	To                []Address
@@ -150,6 +156,7 @@ func sameRole(a, b string) bool {
 type Rule struct {
 	models.MailRule
 	patterns []*regexp.Regexp
+	ages     []Age
 }
 
 // Compile checks a rule and prepares it for matching.
@@ -157,10 +164,17 @@ func Compile(rule models.MailRule) (*Rule, error) {
 	if err := Validate(&rule); err != nil {
 		return nil, err
 	}
-	compiled := &Rule{MailRule: rule, patterns: make([]*regexp.Regexp, len(rule.Conditions))}
+	compiled := &Rule{MailRule: rule, patterns: make([]*regexp.Regexp, len(rule.Conditions)), ages: make([]Age, len(rule.Conditions))}
 	for i, condition := range rule.Conditions {
 		if condition.Operator == models.MailRuleOpMatches {
 			compiled.patterns[i] = regexp.MustCompile("(?i)" + condition.Value)
+		}
+		if condition.Field == models.MailRuleFieldAge {
+			age, err := ParseAge(condition.Value)
+			if err != nil {
+				return nil, err
+			}
+			compiled.ages[i] = age
 		}
 	}
 	return compiled, nil
@@ -322,6 +336,17 @@ func validateCondition(condition *models.MailRuleCondition, imported bool) error
 		return validateFolderTarget(condition.Folder, imported)
 	}
 	condition.Folder = nil
+	if condition.Field == models.MailRuleFieldAge {
+		if condition.Operator != models.MailRuleOpOlderThan {
+			return fmt.Errorf("unknown comparison %q", condition.Operator)
+		}
+		age, err := ParseAge(condition.Value)
+		if err != nil {
+			return err
+		}
+		condition.Value = age.String()
+		return nil
+	}
 	if condition.Field == models.MailRuleFieldFlagColor {
 		if !keywords.ParseFlagColor(condition.Value).Valid() || (condition.Operator != models.MailRuleOpIs && condition.Operator != models.MailRuleOpIsNot) {
 			return ErrFlagColor
@@ -450,24 +475,145 @@ func validateFolderTarget(target *models.MailRuleFolderTarget, imported bool) er
 	return nil
 }
 
-// Match reports whether the rule's conditions hold for the message. A rule
-// that doesn't name Sent or Drafts in a folder condition never matches mail
-// in those folders: it is mail the owner wrote.
+// Match reports whether the rule's conditions hold for the message. Mail in
+// Sent and Drafts is mail the owner wrote, and only matches a rule that names
+// that folder in a folder condition, or, in Sent, a group that tests how old
+// mail is.
 func (r *Rule) Match(m Message) bool {
-	if !r.namesOwnMail() && (m.InFolderRole("sent") || m.InFolderRole("drafts")) {
-		return false
-	}
-	// Conditions come grouped, so a group is a run of them.
-	for start := 0; start < len(r.Conditions); {
-		end, held := start, true
-		for end < len(r.Conditions) && r.Conditions[end].Group == r.Conditions[start].Group {
-			held = held && r.holds(end, r.Conditions[end], m)
-			end++
-		}
-		if held {
+	for _, group := range r.groups() {
+		if r.reaches(group, m) && r.groupHolds(group, m) {
 			return true
 		}
-		start = end
+	}
+	return false
+}
+
+// MatchAged is Match for the daily check of old mail: only groups with an age
+// condition count, and mail in Spam and Trash is left alone unless the group
+// names that folder.
+func (r *Rule) MatchAged(m Message) bool {
+	for _, group := range r.groups() {
+		if r.tests(group, models.MailRuleFieldAge) && r.reaches(group, m) && !r.throwsAway(group, m) && r.groupHolds(group, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// AgedIn reports whether the daily check looks at a folder for the rule, and
+// how old mail there has to be at least: only mail from before the time it
+// returns can match. The check looks in the folder a group names, or for a
+// group that names none, in every folder but Spam, Trash and Drafts.
+func (r *Rule) AgedIn(folder Folder, now time.Time) (before time.Time, ok bool) {
+	alone := Message{Folders: []Folder{folder}}
+	for _, group := range r.groups() {
+		if !r.tests(group, models.MailRuleFieldAge) {
+			continue
+		}
+		// Mail can be in several folders, so a group that names two is
+		// looked for in the first.
+		named, in, left := false, true, false
+		oldest := time.Time{}
+		for i := group.start; i < group.end; i++ {
+			condition := r.Conditions[i]
+			switch {
+			case condition.Field == models.MailRuleFieldAge:
+				if cutoff := r.ages[i].Before(now); oldest.IsZero() || cutoff.Before(oldest) {
+					oldest = cutoff
+				}
+			case condition.Field == models.MailRuleFieldFolder && condition.Operator == models.MailRuleOpIs:
+				if !named {
+					named, in = true, inFolder(alone, *condition.Folder)
+				}
+			case condition.Field == models.MailRuleFieldFolder:
+				left = left || inFolder(alone, *condition.Folder)
+			}
+		}
+		if !named {
+			in = !alone.InFolderRole("junk") && !alone.InFolderRole("trash")
+		}
+		if !in || left || alone.InFolderRole("drafts") {
+			continue
+		}
+		if !ok || oldest.After(before) {
+			before, ok = oldest, true
+		}
+	}
+	return before, ok
+}
+
+// AgedNames reports whether a group with an age condition asks for mail to be
+// in the folder.
+func (r *Rule) AgedNames(folder Folder) bool {
+	for _, group := range r.groups() {
+		if r.tests(group, models.MailRuleFieldAge) && r.groupNames(group, folder) {
+			return true
+		}
+	}
+	return false
+}
+
+// conditionGroup is a group of a rule's conditions, from start up to end.
+type conditionGroup struct{ start, end int }
+
+// groups are the rule's groups; conditions come grouped, so each is a run of
+// them.
+func (r *Rule) groups() []conditionGroup {
+	var groups []conditionGroup
+	for i, condition := range r.Conditions {
+		if i == 0 || condition.Group != r.Conditions[i-1].Group {
+			groups = append(groups, conditionGroup{i, i})
+		}
+		groups[len(groups)-1].end = i + 1
+	}
+	return groups
+}
+
+func (r *Rule) groupHolds(group conditionGroup, m Message) bool {
+	for i := group.start; i < group.end; i++ {
+		if !r.holds(i, r.Conditions[i], m) {
+			return false
+		}
+	}
+	return true
+}
+
+// tests reports whether a condition of the group is on field.
+func (r *Rule) tests(group conditionGroup, field string) bool {
+	for i := group.start; i < group.end; i++ {
+		if r.Conditions[i].Field == field {
+			return true
+		}
+	}
+	return false
+}
+
+// reaches reports whether the group may match mail in the message's folders:
+// not mail the owner wrote, as Match says.
+func (r *Rule) reaches(group conditionGroup, m Message) bool {
+	if r.namesOwnMail() {
+		return true
+	}
+	return !m.InFolderRole("drafts") && (!m.InFolderRole("sent") || r.tests(group, models.MailRuleFieldAge))
+}
+
+// throwsAway reports whether the message is in Spam or Trash without the
+// group naming that folder.
+func (r *Rule) throwsAway(group conditionGroup, m Message) bool {
+	for _, folder := range m.Folders {
+		if (sameRole(folder.Role, "junk") || sameRole(folder.Role, "trash")) && !r.groupNames(group, folder) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Rule) groupNames(group conditionGroup, folder Folder) bool {
+	for i := group.start; i < group.end; i++ {
+		condition := r.Conditions[i]
+		if condition.Field == models.MailRuleFieldFolder && condition.Operator == models.MailRuleOpIs && inFolder(Message{Folders: []Folder{folder}}, *condition.Folder) {
+			return true
+		}
 	}
 	return false
 }
@@ -483,6 +629,9 @@ func (r *Rule) namesOwnMail() bool {
 }
 
 func (r *Rule) holds(i int, condition models.MailRuleCondition, m Message) bool {
+	if condition.Field == models.MailRuleFieldAge {
+		return !m.Now.IsZero() && !m.Newest.IsZero() && m.Newest.Before(r.ages[i].Before(m.Now))
+	}
 	if condition.Field == models.MailRuleFieldFlagColor {
 		if !m.SupportsFlagColor {
 			return false

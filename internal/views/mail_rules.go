@@ -32,6 +32,7 @@ var mailRuleFields = []string{
 	models.MailRuleFieldListID,
 	models.MailRuleFieldFolder,
 	models.MailRuleFieldFlagColor,
+	models.MailRuleFieldAge,
 }
 
 // MailRuleTextOperators are the comparisons a condition on text can make.
@@ -79,10 +80,36 @@ func mailRuleFieldLabel(ctx context.Context, field string) string {
 }
 
 func mailRuleOperatorLabel(ctx context.Context, operator string) string {
-	if slices.Contains(MailRuleTextOperators, operator) {
+	if slices.Contains(MailRuleTextOperators, operator) || operator == models.MailRuleOpOlderThan {
 		return i18n.T(ctx, "rules.op."+operator)
 	}
 	return operator
+}
+
+// mailRuleAgeText writes the value of a condition on age in words: "12 months".
+func mailRuleAgeText(ctx context.Context, value string) string {
+	age, err := mailrules.ParseAge(value)
+	if err != nil {
+		return value
+	}
+	return mailRuleCountOf(ctx, "rules.age."+age.Unit, age.Count)
+}
+
+// mailRuleAgeUnitChoices are the units of a condition on age.
+func mailRuleAgeUnitChoices(ctx context.Context) []selectChoice {
+	choices := make([]selectChoice, 0, len(mailrules.AgeUnits))
+	for _, unit := range mailrules.AgeUnits {
+		choices = append(choices, selectChoice{Value: unit, Label: i18n.T(ctx, "rules.age.unit."+unit)})
+	}
+	return choices
+}
+
+// mailRuleDeletesForGood reports whether a rule moves mail to another account
+// and deletes the original for good.
+func mailRuleDeletesForGood(rule models.MailRule) bool {
+	return slices.ContainsFunc(rule.Actions, func(action models.MailRuleAction) bool {
+		return action.Kind == models.MailRuleActionMove && action.ForGood
+	})
 }
 
 // MailRuleActionKnown reports whether kind is a kind of action a rule can
@@ -468,7 +495,11 @@ func mailRuleSearchText(ctx context.Context, rule models.MailRule, accounts []mo
 			parts = append(parts, mailRuleFieldLabel(ctx, condition.Field), mailRuleFolderName(ctx, condition.Folder, accounts), condition.Folder.Path)
 			continue
 		}
-		parts = append(parts, mailRuleFieldLabel(ctx, condition.Field), mailRuleOperatorLabel(ctx, condition.Operator), condition.Value)
+		value := condition.Value
+		if condition.Field == models.MailRuleFieldAge {
+			value = mailRuleAgeText(ctx, value)
+		}
+		parts = append(parts, mailRuleFieldLabel(ctx, condition.Field), mailRuleOperatorLabel(ctx, condition.Operator), value)
 	}
 	for _, action := range rule.Actions {
 		if action.Folder != nil {
@@ -606,8 +637,19 @@ func mailRuleDialogWidth(data models.MailRulesData) string {
 	return "sm:max-w-3xl"
 }
 
-// MailRuleRunDoneNotice says what a finished run by hand did.
+// MailRuleRunDoneNotice says what a finished run by hand did, or the run that
+// turning on a rule on the age of mail started.
 func MailRuleRunDoneNotice(ctx context.Context, run models.MailRuleRunData) string {
+	if run.TurnOn {
+		notice := i18n.T(ctx, "rules.turn_on.done.nothing")
+		if run.Changed > 0 {
+			notice = mailRuleCountOf(ctx, "rules.turn_on.done.changed", run.Changed)
+		}
+		if run.Failed > 0 {
+			notice += " " + mailRuleCountOf(ctx, "rules.run.done.failed", run.Failed)
+		}
+		return notice
+	}
 	if run.Changed == 0 {
 		return i18n.T(ctx, "rules.run.done.nothing")
 	}
@@ -679,8 +721,11 @@ func mailRuleActivityDetail(ctx context.Context, run models.MailRuleRun) string 
 	if run.FromEmail != "" {
 		parts = append(parts, i18n.T(ctx, "rules.activity.from", "email", run.FromEmail))
 	}
-	if run.Trigger == models.MailRuleTriggerManual {
+	switch run.Trigger {
+	case models.MailRuleTriggerManual:
 		parts = append(parts, i18n.T(ctx, "rules.activity.by_hand"))
+	case models.MailRuleTriggerSchedule:
+		parts = append(parts, i18n.T(ctx, "rules.activity.daily"))
 	}
 	if run.Detail != "" {
 		parts = append(parts, mailRuleSentence(mailrules.DetailText(ctx, run.Detail)))

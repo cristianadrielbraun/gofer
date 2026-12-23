@@ -27,8 +27,9 @@ func (h *Handler) contentKeeper() *mail.ContentKeeper {
 
 // StartKeepMail starts keeping mail on this server for the open and personal
 // modes, until ctx ends: accounts' levels can be chosen, and what they keep
-// is downloaded after each sync. It is called once, before the routes are
-// registered and before sync starts.
+// is downloaded after each sync. After a sync, the account's mail may also be
+// due for its check against rules on its age (StartMailRuleAgeChecks). It is
+// called once, before the routes are registered and before sync starts.
 func (h *Handler) StartKeepMail(ctx context.Context) {
 	h.sharedKeeper = mail.NewContentKeeper(ctx, mail.KeptContentSource{
 		WithAccount: h.withSharedAccount,
@@ -42,10 +43,11 @@ func (h *Handler) StartKeepMail(ctx context.Context) {
 	h.syncer.OnAccountSynced(func(accountID string) {
 		owner, err := h.db.GetAccountUserID(ctx, accountID)
 		if err != nil {
-			log.Printf("keep mail %s: find its owner: %v", accountID, err)
+			log.Printf("account %s synced: find its owner: %v", accountID, err)
 			return
 		}
 		h.sharedKeeper.RequestKeptContent(owner, accountID)
+		h.mailRuleAges.add(owner, accountID)
 	})
 }
 
