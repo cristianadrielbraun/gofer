@@ -293,6 +293,31 @@ func TestMCPReplyToASentMessageNamesTheProvidersMessageID(t *testing.T) {
 	}
 }
 
+// Every send and every save of a reply's draft looks its parent up, so that
+// must not read all of the account's mail.
+func TestReplyParentLookupsUseIndexes(t *testing.T) {
+	_, db := newDraftTestHandler(t)
+	for query, column := range map[string]string{replyParentByProviderID: "message_id_normalized", replyParentBySubmittedID: "internet_message_id"} {
+		rows, err := db.Read().QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+query, "victim-account", "parent@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		if text := strings.Join(plan, "\n"); !strings.Contains(text, "(account_id=? AND "+column+"=?)") {
+			t.Errorf("query plan for\n%s\n%s", query, text)
+		}
+	}
+}
+
 // Syncing contacts and calendars says what happened to each, and is an
 // error when nothing synced, rather than reporting success with the
 // failures inside it.
