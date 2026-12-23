@@ -1,6 +1,6 @@
 // Checks the hover popover in components/popover/popover.js
-// (listenForHover): a mouse resting on the trigger opens it, and on a touch
-// screen, which has no hover, a tap on the trigger opens and closes it.
+// (listenForHover): a mouse resting on the trigger opens it, and a tap on a
+// touch screen, which has no hover, or a key opens and closes it.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -47,7 +47,7 @@ function setup() {
 
 const tap = (t, pointerType) => {
   t.trigger.fire('pointerdown', { pointerType })
-  t.trigger.fire('click', { target: t.icon })
+  t.trigger.fire('click', { target: t.icon, detail: 1 })
 }
 
 let t = setup()
@@ -66,9 +66,14 @@ console.log('ok - a tap opens and closes it')
 t = setup()
 tap(t, 'mouse')
 assert.equal(t.content.open, false, 'a mouse click leaves it to the hover')
-t.trigger.fire('click', { target: t.icon })
-assert.equal(t.content.open, false, 'a click without a press, such as from the keyboard, does nothing')
 console.log('ok - a mouse click does not toggle it')
+
+t = setup()
+t.trigger.fire('click', { target: t.trigger, detail: 0 })
+assert.equal(t.content.open, true, 'Enter opens it')
+t.trigger.fire('click', { target: t.trigger, detail: 0 })
+assert.equal(t.content.open, false, 'Enter again closes it')
+console.log('ok - the keyboard opens and closes it')
 
 t = setup()
 t.cleanup()
