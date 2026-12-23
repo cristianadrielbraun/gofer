@@ -188,6 +188,10 @@ type Handler struct {
 	// refresh on the handler whose collector keeps the rows.
 	healthMark func(owner string)
 
+	// sharedKeeper keeps mail on this server in the open and personal modes;
+	// see contentKeeper.
+	sharedKeeper *mail.ContentKeeper
+
 	// calendarListRead is when each account's calendar list was last read
 	// in the background.
 	calendarListRead sync.Map
@@ -661,6 +665,12 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/accounts/{id}/folder-roles/create", h.handleCreateFolderRoleFolder)
 	mux.HandleFunc("POST /api/accounts/{id}/folders", h.handleCreateFolder)
 	mux.HandleFunc("GET /api/accounts/{id}/folders/manage", h.handleManageFolders)
+	mux.HandleFunc("POST /api/accounts/{id}/folders/{folder}/keep-content", h.handleSetFolderKeepContent)
+	mux.HandleFunc("GET /api/accounts/{id}/keep-content/manage", h.handleManageKeepContent)
+	mux.HandleFunc("GET /api/accounts/{id}/keep-content/progress", h.handleKeepContentProgress)
+	mux.HandleFunc("POST /api/accounts/{id}/keep-content", h.handleSetKeepContent)
+	mux.HandleFunc("POST /api/accounts/{id}/keep-content/retry", h.handleRetryKeepContent)
+	mux.HandleFunc("POST /api/accounts/{id}/keep-content/over-limit", h.handleDownloadKeepContentOverLimit)
 	mux.HandleFunc("POST /api/accounts/{id}/folders/order", h.handleFolderOrder)
 	mux.HandleFunc("POST /api/accounts/{id}/tags/order", h.handleTagOrder)
 	mux.HandleFunc("POST /api/unified-folders/order", h.handleUnifiedFolderOrder)
@@ -2090,6 +2100,8 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.messageOpened(ctx, msgID)
+
 	if loadRemote {
 		body = message.RestoreRemoteContent(body, h.remoteContentLinks(r.Context(), userID, msgID))
 	}
@@ -2521,10 +2533,13 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMes
 // *message.TooLargeError; callers that show the body another way may
 // ignore it.
 func (h *Handler) ensureBodyFetched(ctx context.Context, msgID int64, accountID string) error {
-	if h.db.IsBodyFetchedInternal(ctx, msgID) {
-		return nil
+	if !h.db.IsBodyFetchedInternal(ctx, msgID) {
+		if err := h.fetchAndStoreBody(ctx, msgID, accountID); err != nil {
+			return err
+		}
 	}
-	return h.fetchAndStoreBody(ctx, msgID, accountID)
+	h.messageOpened(ctx, msgID)
+	return nil
 }
 
 // errBodyNotFetched: another download of the same body, which this one

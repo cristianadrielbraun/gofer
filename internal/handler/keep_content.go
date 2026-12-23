@@ -20,11 +20,11 @@ import (
 func (h *Handler) keepContentData(w http.ResponseWriter, r *http.Request) (views.KeepContentData, bool) {
 	accountID := r.PathValue("id")
 	data := views.KeepContentData{AccountID: accountID}
-	if h.userIMAP == nil {
+	if h.contentKeeper() == nil {
 		http.NotFound(w, r)
 		return data, false
 	}
-	status, err := h.userIMAP.KeptContentStatus(r.Context(), h.userID(r.Context()), accountID)
+	status, err := h.contentKeeper().KeptContentStatus(r.Context(), h.userID(r.Context()), accountID)
 	// Local folders keep all their mail, and contacts-and-calendar accounts
 	// have none: neither has a choice to make.
 	if err == nil && (status.Provider == providers.ProviderLocal || status.Provider == providers.ProviderDAV) {
@@ -77,7 +77,7 @@ func (h *Handler) handleSetKeepContent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_form_data"), http.StatusBadRequest)
 		return
 	}
-	if h.userIMAP == nil {
+	if h.contentKeeper() == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -90,7 +90,7 @@ func (h *Handler) handleSetKeepContent(w http.ResponseWriter, r *http.Request) {
 	var failure string
 	if !valid {
 		failure = i18n.T(r.Context(), "settings.keep_content.save_failed")
-	} else if err := h.userIMAP.SetKeepContent(r.Context(), h.userID(r.Context()), accountID, level); errors.Is(err, sql.ErrNoRows) {
+	} else if err := h.contentKeeper().SetKeepContent(r.Context(), h.userID(r.Context()), accountID, level); errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
 	} else if errors.Is(err, mail.ErrKeepContentNotAllowed) {
@@ -115,12 +115,12 @@ func (h *Handler) handleSetKeepContent(w http.ResponseWriter, r *http.Request) {
 // handleRetryKeepContent tries the messages of an account that couldn't be
 // downloaded again now, and redraws the progress.
 func (h *Handler) handleRetryKeepContent(w http.ResponseWriter, r *http.Request) {
-	if h.userIMAP == nil {
+	if h.contentKeeper() == nil {
 		http.NotFound(w, r)
 		return
 	}
 	accountID := r.PathValue("id")
-	if err := h.userIMAP.RetryKeptContent(r.Context(), h.userID(r.Context()), accountID); errors.Is(err, sql.ErrNoRows) {
+	if err := h.contentKeeper().RetryKeptContent(r.Context(), h.userID(r.Context()), accountID); errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
 	} else if err != nil {
@@ -132,12 +132,12 @@ func (h *Handler) handleRetryKeepContent(w http.ResponseWriter, r *http.Request)
 // handleDownloadKeepContentOverLimit downloads, once, the account's mail its
 // level keeps but that is over the size limit, and redraws the progress.
 func (h *Handler) handleDownloadKeepContentOverLimit(w http.ResponseWriter, r *http.Request) {
-	if h.userIMAP == nil {
+	if h.contentKeeper() == nil {
 		http.NotFound(w, r)
 		return
 	}
 	accountID := r.PathValue("id")
-	if err := h.userIMAP.DownloadKeptContentOverLimit(r.Context(), h.userID(r.Context()), accountID); errors.Is(err, sql.ErrNoRows) {
+	if err := h.contentKeeper().DownloadKeptContentOverLimit(r.Context(), h.userID(r.Context()), accountID); errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
 	} else if errors.Is(err, mail.ErrKeepContentOverLimitOff) {

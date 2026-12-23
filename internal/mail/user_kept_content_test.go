@@ -196,9 +196,7 @@ func TestRequestKeptContentRunsInTheBackground(t *testing.T) {
 	ids := keptContentMail(t, f, map[string]time.Duration{"k-new": time.Hour})
 	f.setKeepContent(t, models.KeepContentAll)
 	f.worker.RequestKeptContent("alice", f.ids["alice"]) // No background service: nothing.
-	f.worker.mu.Lock()
-	f.worker.startKeptContentLocked()
-	f.worker.mu.Unlock()
+	f.worker.StartKeptContent()
 	for range 3 {
 		f.worker.RequestKeptContent("alice", f.ids["alice"])
 	}
@@ -223,9 +221,7 @@ func TestRequestKeptContentForUserSaysWhenDone(t *testing.T) {
 	account := f.ids["alice"]
 	events := f.worker.Events().Subscribe()
 	defer f.worker.Events().Unsubscribe(events)
-	f.worker.mu.Lock()
-	f.worker.startKeptContentLocked()
-	f.worker.mu.Unlock()
+	f.worker.StartKeptContent()
 	// Waits for a run to end, and returns the done events sent until then.
 	runEnds := func() []Event {
 		t.Helper()
@@ -291,9 +287,7 @@ func TestKeepContentDownloadsMailOverTheLimitWhenAsked(t *testing.T) {
 	if err != nil || f.kept(t, ids["k-big"]) || result.Progress.TooBig != 1 {
 		t.Fatalf("usual run: %+v (%v), want k-big left over the limit", result, err)
 	}
-	f.worker.mu.Lock()
-	f.worker.startKeptContentLocked()
-	f.worker.mu.Unlock()
+	f.worker.StartKeptContent()
 	if err := f.worker.DownloadKeptContentOverLimit(t.Context(), "alice", account); err != nil {
 		t.Fatal(err)
 	}

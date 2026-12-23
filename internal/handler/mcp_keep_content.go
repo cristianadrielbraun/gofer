@@ -86,7 +86,7 @@ func mcpKeepsMail(account models.Account) error {
 }
 
 func (h *Handler) mcpKeepMailStatus(ctx context.Context, userID string, account models.Account) (mcpKeepMailOut, error) {
-	status, err := h.userIMAP.KeptContentStatus(ctx, userID, account.ID)
+	status, err := h.contentKeeper().KeptContentStatus(ctx, userID, account.ID)
 	if err != nil {
 		return mcpKeepMailOut{}, err
 	}
@@ -103,10 +103,10 @@ func (h *Handler) mcpKeepMailStatus(ctx context.Context, userID string, account 
 // mcpAccountKeepLevel is how much of an account's mail is kept on the
 // server, for list_accounts; "" for accounts without a choice.
 func (h *Handler) mcpAccountKeepLevel(ctx context.Context, userID string, a models.Account) string {
-	if h.userIMAP == nil || mcpKeepsMail(a) != nil {
+	if h.contentKeeper() == nil || mcpKeepsMail(a) != nil {
 		return ""
 	}
-	level, _, err := h.userIMAP.KeepLevel(ctx, userID, a.ID)
+	level, _, err := h.contentKeeper().KeepLevel(ctx, userID, a.ID)
 	if err != nil {
 		return ""
 	}
@@ -117,10 +117,10 @@ func (h *Handler) mcpAccountKeepLevel(ctx context.Context, userID string, a mode
 // kept, when the account keeps mail ahead and has folders to choose, as the
 // Folders dialog shows it.
 func (h *Handler) mcpAddFolderKept(ctx context.Context, userID string, account models.Account, folders []mcpFolder) error {
-	if h.userIMAP == nil || mcpKeepsMail(account) != nil || account.Provider == providers.ProviderGmail {
+	if h.contentKeeper() == nil || mcpKeepsMail(account) != nil || account.Provider == providers.ProviderGmail {
 		return nil
 	}
-	level, limits, err := h.userIMAP.KeepLevel(ctx, userID, account.ID)
+	level, limits, err := h.contentKeeper().KeepLevel(ctx, userID, account.ID)
 	if err != nil || !level.KeepsAhead() {
 		return err
 	}
@@ -156,7 +156,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			if h.userIMAP == nil {
+			if h.contentKeeper() == nil {
 				return nil, mcpKeepMailOut{}, unavailable
 			}
 			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
@@ -177,7 +177,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			if h.userIMAP == nil {
+			if h.contentKeeper() == nil {
 				return nil, mcpKeepMailOut{}, unavailable
 			}
 			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
@@ -195,12 +195,12 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if !ok || (value == "" && in.Level == "") {
 				return nil, mcpKeepMailOut{}, errors.New("level must be when_opened, days:30, days:90, days:365 or all")
 			}
-			if err := h.userIMAP.SetKeepContent(ctx, userID, account.ID, level); err != nil {
+			if err := h.contentKeeper().SetKeepContent(ctx, userID, account.ID, level); err != nil {
 				if errors.Is(err, storage.ErrKeepContentInvalid) {
 					return nil, mcpKeepMailOut{}, errors.New("level must be when_opened, days:30, days:90, days:365 or all")
 				}
 				if errors.Is(err, mail.ErrKeepContentNotAllowed) {
-					limits, _ := h.userIMAP.KeepContentLimits(ctx, userID)
+					limits, _ := h.contentKeeper().KeepContentLimits(ctx, userID)
 					return nil, mcpKeepMailOut{}, errors.New("the administrator doesn't allow keeping this much mail: the most allowed is " + mcpKeepLevel(limits.MaxLevel))
 				}
 				return nil, mcpKeepMailOut{}, err
@@ -216,7 +216,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpFolder{}, err
 			}
-			if h.userIMAP == nil {
+			if h.contentKeeper() == nil {
 				return nil, mcpFolder{}, unavailable
 			}
 			accountID, err := h.mcpFolderAccount(ctx, userID, in.FolderID)
@@ -236,7 +236,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if account.Provider == providers.ProviderGmail {
 				return nil, mcpFolder{}, errors.New("Gmail's labels aren't folders: Gmail keeps the level's mail except spam and trash")
 			}
-			level, _, err := h.userIMAP.KeepLevel(ctx, userID, accountID)
+			level, _, err := h.contentKeeper().KeepLevel(ctx, userID, accountID)
 			if err != nil {
 				return nil, mcpFolder{}, err
 			}
@@ -278,7 +278,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			if h.userIMAP == nil {
+			if h.contentKeeper() == nil {
 				return nil, mcpKeepMailOut{}, unavailable
 			}
 			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
@@ -288,7 +288,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err := mcpKeepsMail(account); err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			if err := h.userIMAP.RetryKeptContent(ctx, userID, account.ID); err != nil {
+			if err := h.contentKeeper().RetryKeptContent(ctx, userID, account.ID); err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
 			out, err := h.mcpKeepMailStatus(ctx, userID, account)
@@ -302,7 +302,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			if h.userIMAP == nil {
+			if h.contentKeeper() == nil {
 				return nil, mcpKeepMailOut{}, unavailable
 			}
 			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
@@ -312,7 +312,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err := mcpKeepsMail(account); err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			err = h.userIMAP.DownloadKeptContentOverLimit(ctx, userID, account.ID)
+			err = h.contentKeeper().DownloadKeptContentOverLimit(ctx, userID, account.ID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, mcpKeepMailOut{}, errors.New("this account keeps only mail that is opened: choose a level with set_keep_mail_locally first")
 			}

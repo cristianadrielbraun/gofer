@@ -80,14 +80,14 @@ func (h *Handler) writeEmailBodyError(w http.ResponseWriter, ctx context.Context
 // server would have shown the message: the mail server couldn't be reached,
 // and the account's level doesn't keep the message ahead.
 func (h *Handler) keepWouldHaveHelped(ctx context.Context, owner, emailID, accountID string, err error) bool {
-	if h.userIMAP == nil || accountID == "" || !mail.MailServerUnreachable(err) {
+	if h.contentKeeper() == nil || accountID == "" || !mail.MailServerUnreachable(err) {
 		return false
 	}
 	id, parseErr := strconv.ParseInt(emailID, 10, 64)
 	if parseErr != nil {
 		return false
 	}
-	keeps, keepErr := h.userIMAP.KeepsMessageAhead(ctx, owner, accountID, id)
+	keeps, keepErr := h.contentKeeper().KeepsMessageAhead(ctx, owner, accountID, id)
 	return keepErr == nil && !keeps
 }
 
