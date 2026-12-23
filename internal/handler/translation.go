@@ -92,7 +92,7 @@ func (h *Handler) handleTranslateMessage(w http.ResponseWriter, r *http.Request)
 
 	result, translatedHTML, err := translateMessageBody(ctx, provider, sourceLanguage, targetLanguage, text, htmlSource)
 	if err != nil {
-		http.Error(w, serverText(r.Context(), err.Error()), http.StatusBadGateway)
+		http.Error(w, serverText(r.Context(), err.Error()), http.StatusServiceUnavailable)
 		return
 	}
 	translatedText := result.Text
@@ -157,7 +157,7 @@ func (h *Handler) handleTranslatedEmailBody(w http.ResponseWriter, r *http.Reque
 
 	result, translatedHTML, err := translateMessageBody(ctx, provider, sourceLanguage, targetLanguage, text, htmlSource)
 	if err != nil {
-		h.writeTranslatedEmailError(w, emailID, err.Error(), http.StatusBadGateway)
+		h.writeTranslatedEmailError(w, emailID, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
 
