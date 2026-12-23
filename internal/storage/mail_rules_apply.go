@@ -144,6 +144,8 @@ type mailRuleRunner struct {
 	// records one summary instead.
 	quiet  bool
 	failed int
+	// applied counts what each rule changed, by ID, when it is set.
+	applied map[string]int
 	// actions are the actions this run queued changes under, one per rule
 	// and kind of action, so a rule's changes in one run stay together.
 	actions map[string]MailAction
@@ -482,6 +484,9 @@ func (r *mailRuleRunner) run(ctx context.Context, messageID int64, arrival, trig
 		detail := mailrules.EncodeNotes(append(append(failures, done...), skipped...)...)
 		if status == models.MailRuleRunFailed {
 			r.failed++
+		}
+		if status == models.MailRuleRunApplied && r.applied != nil {
+			r.applied[rule.ID]++
 		}
 		if !r.quiet || status == models.MailRuleRunFailed {
 			if err := recordMailRuleRun(ctx, r.db.Write(), r.owner, models.MailRuleRun{

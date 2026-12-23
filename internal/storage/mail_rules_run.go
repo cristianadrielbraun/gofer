@@ -224,7 +224,7 @@ func (db *DB) RunMailRuleNow(ctx context.Context, userID, ruleID string, scope M
 		return result, err
 	}
 	for _, target := range targets {
-		target.runner.quiet = true
+		target.runner.quiet, target.runner.applied = true, map[string]int{}
 	}
 	if len(messageIDs) > MailRuleRunApplyBatch {
 		messageIDs = messageIDs[:MailRuleRunApplyBatch]
@@ -260,11 +260,14 @@ func (db *DB) RunMailRuleNow(ctx context.Context, userID, ruleID string, scope M
 			result.Unchanged++
 			continue
 		}
+		clear(target.runner.applied)
 		outcome, err := target.runner.run(ctx, messageID, target.folder.id, models.MailRuleTriggerManual)
 		if err != nil {
 			return result, err
 		}
-		if !outcome.Changed() {
+		// A move or copy to another account is only queued here, so no
+		// folder has changed yet.
+		if !outcome.Changed() && len(target.runner.applied) == 0 {
 			result.Unchanged++
 			continue
 		}
