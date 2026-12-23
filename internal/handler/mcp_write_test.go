@@ -269,6 +269,37 @@ func TestMCPToolsDoNotFallBackToTheFirstAccount(t *testing.T) {
 	}
 }
 
+// A message that names no account goes out from the first account that can
+// send: Local folders and a calendar account come first here and have no
+// address to send from. Named, either is refused in words.
+func TestMCPSendsFromAnAccountThatCanSend(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	ctx := t.Context()
+	for _, insert := range []string{
+		`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username, sort_order) VALUES ('owner-local', 'owner', 'local', '', 'Local folders', '', -2)`,
+		`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username, sort_order) VALUES ('owner-calendar', 'owner', 'dav', '', 'Family calendar', 'owner', -1)`,
+	} {
+		if _, err := db.Write().ExecContext(ctx, insert); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accounts, err := db.GetAccounts(ctx, "owner")
+	if err != nil || accounts[0].ID != "owner-local" {
+		t.Fatalf("Local folders is not the first account: %+v, %v", accounts, err)
+	}
+	message := map[string]any{"to": []string{"sam@example.net"}, "subject": "Lunch on Friday?", "body": "Are you free?"}
+	out, isErr, text := call("send_message", message)
+	if isErr || out["from"] != "owner@example.com" {
+		t.Fatalf("send without an account: %+v %s", out, text)
+	}
+	for _, id := range []string{"owner-local", "owner-calendar"} {
+		message["account_id"] = id
+		if _, isErr, text := call("send_message", message); !isErr || !strings.Contains(text, "no address to send from") {
+			t.Errorf("send from %s: %v %s", id, isErr, text)
+		}
+	}
+}
+
 // Syncing contacts and calendars says what happened to each, and is an
 // error when nothing synced, rather than reporting success with the
 // failures inside it.
