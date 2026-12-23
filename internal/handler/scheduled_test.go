@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 )
 
 func TestOutgoingSendContextIsBoundedAndKeepsParentCancellation(t *testing.T) {
@@ -107,5 +109,64 @@ func TestScheduledMailIsDatedWhenItGoesOut(t *testing.T) {
 	}
 	if !snapshot.Date.Equal(at) {
 		t.Fatalf("snapshot Date = %v, want the scheduled %v, which dates the Sent copy", snapshot.Date, at)
+	}
+}
+
+// "Send now" sends a scheduled message days before its time, dated when it
+// goes out, not in the future. One whose time has passed keeps its date,
+// since an earlier attempt may have delivered it.
+func TestScheduledMailSentNowIsDatedNow(t *testing.T) {
+	h, db := newDraftTestHandler(t)
+	start := time.Now().UTC().Truncate(time.Second)
+	for _, test := range []struct {
+		subject string
+		at      time.Time
+		now     bool
+	}{
+		{"Before its time", start.Add(72 * time.Hour), true},
+		{"Waiting for another attempt", start.Add(-time.Hour), false},
+	} {
+		msg := &message.OutgoingMessage{
+			FromEmail: "victim@example.com", To: []*mail.Address{{Address: "recipient@example.com"}},
+			Subject: test.subject, TextBody: "See you on Friday", MessageID: message.NewMessageID(), Date: test.at,
+		}
+		queued, err := h.queueOutgoingMessage(t.Context(), "victim-account", 0, "", msg, test.at, true)
+		if err != nil {
+			t.Fatalf("%s: queue: %v", test.subject, err)
+		}
+		req := composeIdentityRequest(t, "/api/outgoing-sends/"+queued.ID+"/retry-now", url.Values{})
+		req.SetPathValue("id", queued.ID)
+		rec := httptest.NewRecorder()
+		h.handleOutgoingSendRetryNow(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: send now status = %d body = %q", test.subject, rec.Code, rec.Body.String())
+		}
+		released, err := db.GetOutgoingSend(t.Context(), queued.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := mail.ReadMessage(bytes.NewReader(released.MIMEData))
+		if err != nil {
+			t.Fatalf("%s: read MIME: %v", test.subject, err)
+		}
+		dated, err := parsed.Header.Date()
+		if err != nil {
+			t.Fatalf("%s: Date header: %v", test.subject, err)
+		}
+		var snapshot outgoingMessageSnapshot
+		if err := json.Unmarshal(released.MessageJSON, &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		for name, date := range map[string]time.Time{"Date header": dated, "date of the Sent copy": snapshot.Date} {
+			if test.now && (date.Before(start) || date.After(time.Now())) {
+				t.Errorf("%s: %s = %v, want now", test.subject, name, date)
+			}
+			if !test.now && !date.Equal(test.at) {
+				t.Errorf("%s: %s = %v, want %v as before", test.subject, name, date, test.at)
+			}
+		}
+		if snapshot.MessageID != msg.MessageID || parsed.Header.Get("Message-ID") != msg.MessageID {
+			t.Errorf("%s: Message-ID changed to %q, %q", test.subject, snapshot.MessageID, parsed.Header.Get("Message-ID"))
+		}
 	}
 }

@@ -234,25 +234,45 @@ func (db *DB) RetryOutgoingSend(ctx context.Context, userID, id string, confirmA
 	return db.GetOutgoingSend(ctx, id)
 }
 
-func (db *DB) RetryOutgoingSendNow(ctx context.Context, userID, id string) (OutgoingSend, error) {
-	result, err := db.Write().ExecContext(ctx, `
-		UPDATE outgoing_sends
-		SET send_after = CASE WHEN send_after > CURRENT_TIMESTAMP THEN CURRENT_TIMESTAMP ELSE send_after END,
-			is_scheduled = 0, next_attempt_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND status = ? AND account_id IN (SELECT id FROM accounts WHERE user_id = ?)`, id, OutgoingSendPending, userID)
+// RetryOutgoingSendNow sends a waiting message of the user's as soon as
+// possible: one between two attempts, or a scheduled one before its time.
+// redate gives a scheduled message's MIME data and snapshot dated for sending
+// now. It runs inside the write transaction, so that a save of the draft at
+// the same moment isn't lost, and must only do quick local work. An unknown
+// send is sql.ErrNoRows, and one that isn't waiting ErrOutgoingSendNotRetryable.
+func (db *DB) RetryOutgoingSendNow(ctx context.Context, userID, id string, redate func(OutgoingSend) (mimeData, messageJSON []byte, err error)) (OutgoingSend, error) {
+	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
 		return OutgoingSend{}, err
 	}
-	if changed, _ := result.RowsAffected(); changed != 1 {
-		var status string
-		if err := db.Read().QueryRowContext(ctx, `
-			SELECT os.status
-			FROM outgoing_sends os
-			JOIN accounts a ON a.id = os.account_id
-			WHERE os.id = ? AND a.user_id = ?`, id, userID).Scan(&status); err != nil {
+	defer tx.Rollback()
+
+	send, err := scanOutgoingSend(tx.QueryRowContext(ctx, outgoingSendSelect+`
+		WHERE id = ? AND account_id IN (SELECT id FROM accounts WHERE user_id = ?)`, id, userID))
+	if err != nil {
+		return OutgoingSend{}, err
+	}
+	if send.Status != OutgoingSendPending {
+		return OutgoingSend{}, ErrOutgoingSendNotRetryable
+	}
+	if send.IsScheduled {
+		mimeData, messageJSON, err := redate(send)
+		if err != nil {
+			return OutgoingSend{}, fmt.Errorf("date outgoing send: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE outgoing_sends SET mime_data = ?, message_json = ? WHERE id = ?`, mimeData, string(messageJSON), id); err != nil {
 			return OutgoingSend{}, err
 		}
-		return OutgoingSend{}, ErrOutgoingSendNotRetryable
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE outgoing_sends
+		SET send_after = CASE WHEN send_after > CURRENT_TIMESTAMP THEN CURRENT_TIMESTAMP ELSE send_after END,
+			is_scheduled = 0, next_attempt_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?`, id); err != nil {
+		return OutgoingSend{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return OutgoingSend{}, err
 	}
 	return db.GetOutgoingSend(ctx, id)
 }
