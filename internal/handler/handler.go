@@ -7147,13 +7147,22 @@ func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subj
 
 	// The parent's own subject, not its stored normalized_subject: mail
 	// saved before Gofer knew a prefix, such as 答复:, still has it there.
-	var parentSubject string
+	// A provider that renames what it sends, as Gmail does, leaves the ID
+	// Gofer submitted in internet_message_id, and its own, the one the
+	// recipients have, in message_id_normalized.
+	var parentSubject, sentID string
 	err := h.db.Read().QueryRowContext(ctx,
-		`SELECT subject FROM messages WHERE account_id = ? AND message_id_normalized = ? LIMIT 1`, accountID, parentID,
-	).Scan(&parentSubject)
+		`SELECT subject, message_id_normalized FROM messages
+		WHERE account_id = ? AND (message_id_normalized = ? OR internet_message_id = ?)
+		ORDER BY message_id_normalized = ? DESC LIMIT 1`, accountID, parentID, "<"+parentID+">", parentID,
+	).Scan(&parentSubject, &sentID)
 	parentSubject = message.BaseSubject(parentSubject)
 	if err != nil || parentSubject == "" || parentSubject != message.BaseSubject(subject) {
 		return "", ""
+	}
+	if sentID != "" && sentID != parentID {
+		referencesRaw = strings.ReplaceAll(referencesRaw, "<"+parentID+">", "<"+sentID+">")
+		parentID = sentID
 	}
 
 	inReplyTo := "<" + parentID + ">"
