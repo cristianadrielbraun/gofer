@@ -87,7 +87,7 @@ func RunShared(rootCtx context.Context) error {
 	log.Printf("boot: database path resolved to %s", dbPath)
 
 	dataDir := filepath.Dir(dbPath)
-	if err := os.MkdirAll(dataDir, 0755); err != nil {
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		log.Fatalf("failed to create database directory: %v", err)
 	}
 	runtimeLock, err := runtimeguard.Acquire(dbPath)
@@ -99,6 +99,7 @@ func RunShared(rootCtx context.Context) error {
 	if err := storage.VerifySharedStorageRuntime(context.Background(), dbPath); err != nil {
 		log.Fatalf("incompatible storage layout: %v", err)
 	}
+	closeDataToOtherUsers(dbPath, filepath.Join(dataDir, "accounts"))
 
 	db, err := storage.New(dbPath)
 	if err != nil {
@@ -317,7 +318,7 @@ func loadVAPIDKeys(privatePath, publicPath string) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("generate VAPID keys: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(privatePath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(privatePath), 0700); err != nil {
 		return "", "", err
 	}
 	if err := os.WriteFile(privatePath, []byte(privateKey), 0600); err != nil {
@@ -366,7 +367,7 @@ func secretKeyAt(path string) ([]byte, error) {
 	if _, err := rand.Read(key); err != nil {
 		return nil, fmt.Errorf("generate secret key: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, fmt.Errorf("create the folder for the secret key: %w", err)
 	}
 	// O_EXCL: a key that appeared meanwhile is kept, never overwritten.
