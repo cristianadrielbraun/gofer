@@ -7658,7 +7658,9 @@ func (h *Handler) handleArchiveMessages(w http.ResponseWriter, r *http.Request) 
 }
 
 // handleUnarchiveMessages moves archived messages back to their account's Inbox.
-// Messages of a thread that sit in other folders, such as Sent, stay put.
+// Messages of a thread that sit in other folders, such as Sent, stay put. In
+// Local folders with no Inbox chosen they stay in Archive, and the answer
+// names the missing folder so the page offers to choose one.
 func (h *Handler) handleUnarchiveMessages(w http.ResponseWriter, r *http.Request) {
 	payload, err := decodeMessageBulkRequest(r)
 	if err != nil {
@@ -7685,6 +7687,9 @@ func (h *Handler) handleUnarchiveMessages(w http.ResponseWriter, r *http.Request
 		}
 		accountID := archived[0].AccountID
 		inboxFolderID, _, err := h.db.FolderIDByRoleNear(ctx, accountID, archived[0].FolderID, "inbox")
+		if err == nil && inboxFolderID == "" && archived[0].AccountProvider == providers.ProviderLocal {
+			noteMissingFolder(w, accountID, "inbox")
+		}
 		if err != nil || inboxFolderID == "" {
 			continue
 		}

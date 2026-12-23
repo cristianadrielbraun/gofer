@@ -3092,8 +3092,8 @@ document.addEventListener("htmx:afterSettle", function (e) {
   })
 })()
 
-// Opens an IMAP account's folder roles dialog once it has been loaded. Saving
-// swaps only its panel, so it stays open.
+// Opens the folder roles dialog of an IMAP account, or of Local folders, once
+// it has been loaded. Saving swaps only its panel, so it stays open.
 document.addEventListener("htmx:afterSettle", function (e) {
   if (e.target && e.target.querySelector && e.target.querySelector("#folder-roles-dialog") && window.templ && window.templ.dialog) {
     setTimeout(function () {

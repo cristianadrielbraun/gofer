@@ -5067,7 +5067,7 @@ func (db *DB) GetAllFolderUnreadCounts(ctx context.Context, userID string) (map[
 		 FROM folders f
 		 JOIN accounts a ON f.account_id = a.id
 		 WHERE a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0 AND COALESCE(a.email_sync_enabled, 1) = 1
-		   AND a.hidden=0
+		   AND COALESCE(a.hidden, 0) = 0
 		   AND ((f.shared_mailbox='' AND f.role IN ('inbox', 'sent', 'drafts', 'archive', 'spam', 'junk', 'trash'))
 		     OR (f.shared_role IN ('inbox', 'sent', 'drafts', 'archive', 'spam', 'junk', 'trash') AND `+sharedFolderInUnifiedSQL("f")+`))`, userID)
 	if err != nil {
@@ -5117,7 +5117,9 @@ func (db *DB) GetAllFolderUnreadCounts(ctx context.Context, userID string) (map[
 		 JOIN messages m ON mfs.message_id = m.id
 		 JOIN accounts a ON m.account_id = a.id
 		 WHERE a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0 AND COALESCE(a.email_sync_enabled, 1) = 1
-		 AND mfs.is_starred = 1 AND mfs.is_read = 0 AND mfs.is_deleted = 0 AND a.hidden=0 AND `+unifiedStarredMailboxSQL()+`
+		 AND COALESCE(a.hidden, 0) = 0
+		 AND mfs.is_starred = 1 AND mfs.is_read = 0 AND mfs.is_deleted = 0
+		 AND `+unifiedStarredMailboxSQL()+`
 		 GROUP BY a.id`, userID)
 	if err != nil {
 		return nil, err
@@ -5164,7 +5166,8 @@ func (db *DB) GetAllFolderUnreadCounts(ctx context.Context, userID string) (map[
 
 // CountUnreadOutsideSkippedFolders counts the user's unread messages in every
 // folder but Sent, Drafts, Spam and Trash, for the tab title. A message in
-// several folders, such as a Gmail label and All Mail, counts once.
+// several folders, such as a Gmail label and All Mail, counts once. Local
+// folders count only while they're enabled.
 func (db *DB) CountUnreadOutsideSkippedFolders(ctx context.Context, userID string) (int, error) {
 	var count int
 	err := db.Read().QueryRowContext(ctx,
@@ -5173,6 +5176,7 @@ func (db *DB) CountUnreadOutsideSkippedFolders(ctx context.Context, userID strin
 		 JOIN folders f ON mfs.folder_id = f.id
 		 JOIN accounts a ON f.account_id = a.id
 		 WHERE a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0 AND COALESCE(a.email_sync_enabled, 1) = 1
+		   AND COALESCE(a.hidden, 0) = 0
 		   AND COALESCE(f.role, '') NOT IN ('sent', 'drafts', 'spam', 'junk', 'trash')
 		   AND mfs.is_deleted = 0 AND mfs.is_read = 0`, userID).Scan(&count)
 	return count, err

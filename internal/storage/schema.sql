@@ -91,7 +91,8 @@ CREATE TABLE IF NOT EXISTS folders (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- A role the user gave an IMAP folder by hand, which the folder sync puts
-    -- before the one the server reports; '' for none.
+    -- before the one the server reports, or gave a Local folder, which has no
+    -- server to report one; '' for none.
     role_choice TEXT NOT NULL DEFAULT '',
     mailbox_attributes TEXT,
     flags_metadata_synced INTEGER NOT NULL DEFAULT 0,

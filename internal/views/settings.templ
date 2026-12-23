@@ -2377,6 +2377,24 @@ templ SettingsAccountMissingFolderRoles(account models.Account, oob bool) {
 	</span>
 }
 
+// settingsAccountFolderRolesItem opens the folder roles dialog from the menu
+// of an IMAP account, or of Local folders.
+templ settingsAccountFolderRolesItem(account models.Account) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{
+		Class: "justify-start gap-2",
+		Attributes: templ.Attributes{
+			"type":      "button",
+			"hx-get":    fmt.Sprintf("/api/accounts/%s/folder-roles/manage", account.ID),
+			"hx-target": "#edit-account-container",
+			"hx-swap":   "innerHTML",
+		},
+	}) {
+		@icon.FolderCog(icon.Props{Class: "size-3.5"})
+		{ i18n.T(ctx, "settings.account.folder_roles") }
+		@FolderRolesMenuAlert(account, false)
+	}
+}
+
 // FolderRolesMenuAlert marks the Folder roles item of an account's menu
 // while roles of its folders weren't found.
 templ FolderRolesMenuAlert(account models.Account, oob bool) {
@@ -2678,19 +2696,7 @@ templ SettingsAccountActionsMenu(account models.Account) {
 					}
 				}
 				if account.Provider == "imap" {
-					@dropdownmenu.Item(dropdownmenu.ItemProps{
-						Class: "justify-start gap-2",
-						Attributes: templ.Attributes{
-							"type":      "button",
-							"hx-get":    fmt.Sprintf("/api/accounts/%s/folder-roles/manage", account.ID),
-							"hx-target": "#edit-account-container",
-							"hx-swap":   "innerHTML",
-						},
-					}) {
-						@icon.FolderCog(icon.Props{Class: "size-3.5"})
-						{ i18n.T(ctx, "settings.account.folder_roles") }
-						@FolderRolesMenuAlert(account, false)
-					}
+					@settingsAccountFolderRolesItem(account)
 				}
 				if account.Provider == "gmail" {
 					@GmailReauthForm(account)
