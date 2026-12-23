@@ -273,6 +273,11 @@ type MessageToKeep struct {
 	Opened bool
 }
 
+// contentOnDiskSQL is true for a message, aliased m, with any of its content
+// on disk: its original, or only its body, as a message opened without
+// downloading its original has.
+const contentOnDiskSQL = `(COALESCE(m.raw_path, '') != '' OR COALESCE(m.body_text_path, '') != '' OR COALESCE(m.body_html_path, '') != '')`
+
 // MessagesToKeep returns up to limit messages of an account that its level
 // keeps but whose content isn't on disk yet, newest first: received since
 // since (all mail when it is zero), at most maxBytes big as the server

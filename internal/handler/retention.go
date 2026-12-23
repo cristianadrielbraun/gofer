@@ -92,8 +92,8 @@ func (h *Handler) cleanupMessageFiles(ctx context.Context) {
 	defer cancel()
 	err := h.db.WithBlobReferences(work, func(refs storage.BlobReferences) error {
 		result, err := h.blobStore.CleanupMessageFiles(work, refs.Accounts, refs.Paths, refs.Messages, messageFileRetention)
-		if result.Versions+result.Messages > 0 {
-			log.Printf("mail-retention: removed files of %d messages and %d old versions", result.Messages, result.Versions)
+		if result.Versions+result.Messages+result.Replaced > 0 {
+			log.Printf("mail-retention: removed files of %d messages, %d old versions and %d replaced files", result.Messages, result.Versions, result.Replaced)
 		}
 		return err
 	})
