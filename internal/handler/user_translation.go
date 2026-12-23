@@ -109,7 +109,7 @@ func (h *Handler) handleUserTranslation(w http.ResponseWriter, r *http.Request, 
 			return err
 		}
 		status = http.StatusBadGateway
-		result, translatedHTML, err = translateMessageBody(ctx, provider, normalizeTranslationLanguage(request.SourceLanguage, "auto"), normalizeTranslationLanguage(firstNonEmptyString(request.TargetLanguage, settings["translation_target_language"]), "en"), text, sourceHTML)
+		result, translatedHTML, err = translateMessageBody(ctx, provider, normalizeTranslationLanguage(request.SourceLanguage, "auto"), normalizeTranslationLanguage(i18n.TranslationTarget(ctx, firstNonEmptyString(request.TargetLanguage, settings["translation_target_language"])), "en"), text, sourceHTML)
 		if err != nil {
 			return err
 		}

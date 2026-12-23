@@ -81,7 +81,7 @@ func (h *Handler) handleTranslateMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	targetLanguage := normalizeTranslationLanguage(firstNonEmptyString(req.TargetLanguage, settings["translation_target_language"]), "en")
+	targetLanguage := normalizeTranslationLanguage(i18n.TranslationTarget(ctx, firstNonEmptyString(req.TargetLanguage, settings["translation_target_language"])), "en")
 	sourceLanguage := normalizeTranslationLanguage(req.SourceLanguage, "auto")
 
 	text, htmlSource, err := h.messageTranslationSource(ctx, emailID, msgID)
@@ -146,7 +146,7 @@ func (h *Handler) handleTranslatedEmailBody(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	targetLanguage := normalizeTranslationLanguage(firstNonEmptyString(r.URL.Query().Get("target_language"), settings["translation_target_language"]), "en")
+	targetLanguage := normalizeTranslationLanguage(i18n.TranslationTarget(ctx, firstNonEmptyString(r.URL.Query().Get("target_language"), settings["translation_target_language"])), "en")
 	sourceLanguage := normalizeTranslationLanguage(r.URL.Query().Get("source_language"), "auto")
 
 	text, htmlSource, err := h.messageTranslationSource(ctx, emailID, msgID)
@@ -502,7 +502,7 @@ func translationProviderLabel(ctx context.Context, provider string) string {
 
 func translationLanguageLabel(ctx context.Context, code string) string {
 	switch strings.ToLower(code) {
-	case "ar", "cs", "de", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "ru", "uk", "zh-cn", "zh":
+	case "ar", "cs", "de", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "ro", "ru", "uk", "zh-cn", "zh":
 		return i18n.LanguageName(ctx, strings.TrimSuffix(strings.ToLower(code), "-cn"))
 	default:
 		if strings.TrimSpace(code) == "" {

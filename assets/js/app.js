@@ -1870,7 +1870,11 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function targetLanguage() {
-      return setting("translation_target_language", "en") || "en"
+      var chosen = setting("translation_target_language", "auto")
+      if (chosen !== "auto") return chosen
+      // As i18n.TranslationTarget does on the server.
+      var locale = window.goferLocale || "en"
+      return locale === "zh-cn" ? "zh-CN" : locale.split("-")[0]
     }
 
     var translationLanguages = [
@@ -1883,6 +1887,7 @@ document.addEventListener("DOMContentLoaded", function () {
       { code: "nl", label: "Dutch" },
       { code: "pl", label: "Polish" },
       { code: "pt", label: "Portuguese" },
+      { code: "ro", label: "Romanian" },
       { code: "uk", label: "Ukrainian" },
       { code: "zh-cn", label: "Chinese" },
       { code: "ja", label: "Japanese" },

@@ -9159,7 +9159,7 @@ func defaultUISettings() map[string]string {
 		"email_body_style":                  "theme",
 		"translation_button_enabled":        "true",
 		"translation_provider":              "google_web_basic",
-		"translation_target_language":       "en",
+		"translation_target_language":       "auto",
 		"desktop_notifications":             "false",
 		"notification_mode":                 "auto",
 		"notification_title":                "auto",
