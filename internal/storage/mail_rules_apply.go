@@ -10,6 +10,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 	mailmessage "github.com/cristianadrielbraun/gofer/internal/mail/message"
@@ -144,6 +145,16 @@ type mailRuleRunner struct {
 	// records one summary instead.
 	quiet  bool
 	failed int
+	// quietFailures keeps failures out of the activity too, while quiet.
+	quietFailures bool
+	// now is the time age conditions compare with. It is zero for mail that
+	// just arrived, which they never hold for.
+	now time.Time
+	// aged makes this the daily check of rules on age, which looks for mail
+	// that is old enough (mailrules.Rule.MatchAged).
+	aged bool
+	// applied counts what each rule changed, by ID, when it is set.
+	applied map[string]int
 	// actions are the actions this run queued changes under, one per rule
 	// and kind of action, so a rule's changes in one run stay together.
 	actions map[string]MailAction
@@ -179,6 +190,8 @@ func (r *mailRuleRunner) ruleAction(ruleID, kind string) MailAction {
 
 type mailRuleFolder struct {
 	id, name, role, remoteID string
+	// shared is set on a folder of a shared mailbox.
+	shared bool
 }
 
 // newMailRuleRunner prepares the owner's enabled rules for an account, or
@@ -256,7 +269,7 @@ func (db *DB) newMailRuleRunner(ctx context.Context, accountID string, only []mo
 
 func (r *mailRuleRunner) loadFolders(ctx context.Context) error {
 	rows, err := r.db.Read().QueryContext(ctx, `
-		SELECT id, name, role, COALESCE(remote_id, '') FROM folders
+		SELECT id, name, role, COALESCE(remote_id, ''), shared_mailbox != '' FROM folders
 		WHERE account_id = ? AND COALESCE(discovery_state, 'active') = 'active'`, r.accountID)
 	if err != nil {
 		return err
@@ -265,7 +278,7 @@ func (r *mailRuleRunner) loadFolders(ctx context.Context) error {
 	r.folders = map[string]mailRuleFolder{}
 	for rows.Next() {
 		var folder mailRuleFolder
-		if err := rows.Scan(&folder.id, &folder.name, &folder.role, &folder.remoteID); err != nil {
+		if err := rows.Scan(&folder.id, &folder.name, &folder.role, &folder.remoteID, &folder.shared); err != nil {
 			return err
 		}
 		r.folders[folder.id] = folder
@@ -322,44 +335,85 @@ type mailRuleMessage struct {
 	// which has another one in every account.
 	hasMessageID bool
 	dateSent     sqliteNullTime
-	draft        bool
-	isRead       bool
-	isStarred    bool
-	flagColors   map[string]keywords.FlagColor
+	// date is when the message came, and thread its conversation.
+	date       sqliteNullTime
+	thread     string
+	draft      bool
+	isRead     bool
+	isStarred  bool
+	flagColors map[string]keywords.FlagColor
 	// labels are the names of the message's labels, in lower case.
 	labels map[string]bool
 	facts  mailrules.Message
 }
 
+// loadMessage loads one message; it is nil when the account has no such
+// message.
 func (r *mailRuleRunner) loadMessage(ctx context.Context, messageID int64) (*mailRuleMessage, error) {
-	m := &mailRuleMessage{id: messageID, labels: map[string]bool{}, flagColors: map[string]keywords.FlagColor{}}
-	m.facts.SupportsFlagColor = SupportsFlagColors(r.provider)
-	err := r.db.Read().QueryRowContext(ctx, `
-		SELECT subject, from_name, from_email, list_id, message_id_normalized, date_sent FROM messages WHERE id = ? AND account_id = ?`,
-		messageID, r.accountID).Scan(&m.subject, &m.facts.FromName, &m.fromEmail, &m.facts.ListID, &m.normalizedID, &m.dateSent)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	m.facts.FromEmail, m.facts.Subject = m.fromEmail, m.subject
-	m.hasMessageID = m.normalizedID != "" && !strings.HasSuffix(m.normalizedID, "@sync.gofer")
+	messages, err := r.loadMessages(ctx, []int64{messageID})
+	return messages[messageID], err
+}
 
-	rows, err := r.db.Read().QueryContext(ctx, `
-		SELECT mfs.folder_id, mfs.is_read, mfs.is_starred, mfs.is_draft, `+flagColorSQL("mfs", "a.provider")+`
-		FROM message_folder_state mfs JOIN accounts a ON a.id = ?
-		WHERE mfs.message_id = ? AND mfs.is_deleted = 0`, r.accountID, messageID)
+// loadMessages loads messages of the account by ID, leaving out those it
+// doesn't have.
+func (r *mailRuleRunner) loadMessages(ctx context.Context, messageIDs []int64) (map[int64]*mailRuleMessage, error) {
+	messages := make(map[int64]*mailRuleMessage, len(messageIDs))
+	if len(messageIDs) == 0 {
+		return messages, nil
+	}
+	ids := make([]any, len(messageIDs))
+	for i, id := range messageIDs {
+		ids[i] = id
+	}
+	in := sqlPlaceholders(len(ids))
+	// each runs a query and calls scan for its rows.
+	each := func(query string, args []any, scan func(*sql.Rows) error) error {
+		rows, err := r.db.Read().QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if err := scan(rows); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	}
+
+	err := each(`
+		SELECT id, subject, from_name, from_email, list_id, message_id_normalized, date_sent,
+			COALESCE(NULLIF(date_received, ''), NULLIF(date_sent, ''), created_at), COALESCE(thread_id, '')
+		FROM messages WHERE account_id = ? AND id IN (`+in+`)`, append([]any{r.accountID}, ids...), func(rows *sql.Rows) error {
+		m := &mailRuleMessage{labels: map[string]bool{}, flagColors: map[string]keywords.FlagColor{}}
+		m.facts.SupportsFlagColor = SupportsFlagColors(r.provider)
+		if err := rows.Scan(&m.id, &m.subject, &m.facts.FromName, &m.fromEmail, &m.facts.ListID, &m.normalizedID, &m.dateSent, &m.date, &m.thread); err != nil {
+			return err
+		}
+		m.facts.FromEmail, m.facts.Subject = m.fromEmail, m.subject
+		m.hasMessageID = m.normalizedID != "" && !strings.HasSuffix(m.normalizedID, "@sync.gofer")
+		messages[m.id] = m
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
+
+	err = each(`
+		SELECT mfs.message_id, mfs.folder_id, mfs.is_read, mfs.is_starred, mfs.is_draft, `+flagColorSQL("mfs", "a.provider")+`
+		FROM message_folder_state mfs JOIN accounts a ON a.id = ?
+		WHERE mfs.message_id IN (`+in+`) AND mfs.is_deleted = 0
+		ORDER BY mfs.message_id, mfs.folder_id`, append([]any{r.accountID}, ids...), func(rows *sql.Rows) error {
+		var messageID int64
 		var folderID string
 		var read, starred, draft bool
 		var color keywords.FlagColor
-		if err := rows.Scan(&folderID, &read, &starred, &draft, &color); err != nil {
-			rows.Close()
-			return nil, err
+		if err := rows.Scan(&messageID, &folderID, &read, &starred, &draft, &color); err != nil {
+			return err
+		}
+		m := messages[messageID]
+		if m == nil {
+			return nil
 		}
 		m.flagColors[folderID] = color
 		m.isRead = m.isRead || read
@@ -368,49 +422,67 @@ func (r *mailRuleRunner) loadMessage(ctx context.Context, messageID int64) (*mai
 		if folder, ok := r.folders[folderID]; ok {
 			m.facts.Folders = append(m.facts.Folders, mailrules.Folder{ID: folder.id, Role: folder.role})
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	rows, err = r.db.Read().QueryContext(ctx, `
-		SELECT lower(l.name) FROM message_labels ml JOIN labels l ON l.id = ml.label_id WHERE ml.message_id = ?`, messageID)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
+
+	err = each(`
+		SELECT ml.message_id, lower(l.name) FROM message_labels ml JOIN labels l ON l.id = ml.label_id
+		WHERE ml.message_id IN (`+in+`)`, ids, func(rows *sql.Rows) error {
+		var messageID int64
 		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return nil, err
+		if err := rows.Scan(&messageID, &name); err != nil {
+			return err
 		}
-		m.labels[strings.TrimSpace(name)] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	rows, err = r.db.Read().QueryContext(ctx, `SELECT kind, name, email FROM message_recipients WHERE message_id = ? ORDER BY id`, messageID)
+		if m := messages[messageID]; m != nil {
+			m.labels[strings.TrimSpace(name)] = true
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
+
+	err = each(`
+		SELECT message_id, kind, name, email FROM message_recipients WHERE message_id IN (`+in+`) ORDER BY id`, ids, func(rows *sql.Rows) error {
+		var messageID int64
 		var kind string
 		var address mailrules.Address
-		if err := rows.Scan(&kind, &address.Name, &address.Email); err != nil {
-			return nil, err
+		if err := rows.Scan(&messageID, &kind, &address.Name, &address.Email); err != nil {
+			return err
 		}
-		switch kind {
-		case "to":
+		m := messages[messageID]
+		switch {
+		case m == nil:
+		case kind == "to":
 			m.facts.To = append(m.facts.To, address)
-		case "cc":
+		case kind == "cc":
 			m.facts.CC = append(m.facts.CC, address)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return m, rows.Err()
+
+	if !r.now.IsZero() && slices.ContainsFunc(r.rules, func(rule *mailrules.Rule) bool { return rule.HasAge() }) {
+		if err := r.loadNewest(ctx, messages); err != nil {
+			return nil, err
+		}
+	}
+	return messages, nil
+}
+
+// matches reports whether a rule matches the message, as if it had arrived in
+// arrival.
+func (r *mailRuleRunner) matches(rule *mailrules.Rule, m *mailRuleMessage, arrival string) bool {
+	m.facts.FlagColor = m.flagColors[r.flagColorFolder(m, arrival)]
+	if r.aged {
+		return rule.MatchAged(m.facts)
+	}
+	return rule.Match(m.facts)
 }
 
 // source is the folder a rule moves a message out of: its inbox copy, else
@@ -443,8 +515,18 @@ func (r *mailRuleRunner) run(ctx context.Context, messageID int64, arrival, trig
 	}
 	moved := ""
 	for _, rule := range r.rules {
-		m.facts.FlagColor = m.flagColors[r.flagColorFolder(m, arrival)]
-		if !rule.Match(m.facts) {
+		if r.aged {
+			arrival = r.agedArrival(rule, m)
+		}
+		if !r.matches(rule, m, arrival) {
+			continue
+		}
+		// The daily check finds the same mail again every day; what needs
+		// nothing isn't recorded.
+		if r.aged && !r.wouldChange(rule, m, arrival) {
+			if rule.StopProcessing {
+				break
+			}
 			continue
 		}
 		done, skipped, failures := []mailrules.Note{}, []mailrules.Note{}, []mailrules.Note{}
@@ -483,7 +565,10 @@ func (r *mailRuleRunner) run(ctx context.Context, messageID int64, arrival, trig
 		if status == models.MailRuleRunFailed {
 			r.failed++
 		}
-		if !r.quiet || status == models.MailRuleRunFailed {
+		if status == models.MailRuleRunApplied && r.applied != nil {
+			r.applied[rule.ID]++
+		}
+		if !r.quiet || (status == models.MailRuleRunFailed && !r.quietFailures) {
 			if err := recordMailRuleRun(ctx, r.db.Write(), r.owner, models.MailRuleRun{
 				RuleID: rule.ID, RuleName: rule.Name, AccountID: r.accountID, MessageID: m.id,
 				Subject: m.subject, FromEmail: m.fromEmail, Trigger: trigger, Status: status, Detail: detail,

@@ -2151,12 +2151,19 @@ CREATE TABLE IF NOT EXISTS mail_rule_runs (
     message_id INTEGER NOT NULL DEFAULT 0,
     subject TEXT NOT NULL DEFAULT '',
     from_email TEXT NOT NULL DEFAULT '',
-    source TEXT NOT NULL CHECK (source IN ('arrival', 'manual')),
+    source TEXT NOT NULL CHECK (source IN ('arrival', 'manual', 'schedule')),
     status TEXT NOT NULL CHECK (status IN ('applied', 'skipped', 'failed')),
     detail TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_mail_rule_runs_user ON mail_rule_runs(user_id, id);
+
+-- When Gofer last checked an account's mail against its owner's rules on how
+-- old mail is, which it does once a day.
+CREATE TABLE IF NOT EXISTS mail_rule_age_checks (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    checked_at DATETIME NOT NULL
+);
 
 -- Outbound proxies accounts connect through: an administrator's, which
 -- policies offer to people (mail.proxies, mail.default_proxy), or a
@@ -2381,4 +2388,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (172);
+INSERT OR REPLACE INTO schema_version (version) VALUES (173);

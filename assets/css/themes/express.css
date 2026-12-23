@@ -688,11 +688,12 @@ html[data-theme="express"] :is(#calendar-agenda-list, [data-calendar-agenda-empt
   background: var(--xp-title) top / 100% var(--xp-caption-strip) no-repeat local, var(--background);
 }
 
-/* A calendar dialog, a data dialog and the theme builder cap their panel at
-   the screen's height; the strip above it takes part of that, or the footer
-   would end below the screen. */
+/* A calendar dialog, a data dialog, the theme builder and the rule dialog cap
+   their panel at the screen's height; the strip above it takes part of that,
+   or the footer would end below the screen. */
 [data-theme="express"] [data-slot="dialog-content"].calendar-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
 [data-theme="express"] [data-slot="dialog-content"].custom-theme-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
+[data-theme="express"] #mail-rule-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
 [data-theme="express"] [data-slot="dialog-content"].data-dialog:not(.bg-transparent) > [data-slot="dialog-panel"] {
   max-height: calc(100dvh - 2rem - var(--xp-caption-strip));
 }

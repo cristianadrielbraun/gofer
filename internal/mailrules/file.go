@@ -258,7 +258,8 @@ type ImportRule struct {
 	// Index is the rule's place in the file.
 	Index int
 	// Rule is the rule to add, with the accounts and folders found here.
-	// It is turned off when something it names wasn't found.
+	// It is turned off when something it names wasn't found, or it is on the
+	// age of mail.
 	Rule models.MailRule
 	// MissingAccounts name the accounts the rule was for that aren't here,
 	// by address, or name for one with none. The rule is left for the
@@ -270,6 +271,10 @@ type ImportRule struct {
 	// accounts that are here: it turns on again once they are found there,
 	// as when such an account first syncs its folders.
 	TurnsOn bool
+	// StaysOff is set on a rule on the age of mail that was on, with all it
+	// names found: it comes in turned off, for the person importing it to turn
+	// on once they see what it would change of the mail that is here.
+	StaysOff bool
 	// Err says why the rule can't be imported: it isn't one this Gofer can
 	// run. It is shown to the person importing.
 	Err error
@@ -387,10 +392,12 @@ func PlanImport(file *File, accounts []models.MailRuleAccount, existing []models
 		}
 		if plan.Missing() {
 			rule.Enabled = false
-			plan.TurnsOn = fileRule.Enabled && len(plan.MissingAccounts) == 0 && everyMissingFolderInAccount(rule)
+			plan.TurnsOn = fileRule.Enabled && !rule.HasAge() && len(plan.MissingAccounts) == 0 && everyMissingFolderInAccount(rule)
 			if plan.TurnsOn {
 				markTurnOnWhenFound(&rule)
 			}
+		} else if rule.HasAge() {
+			plan.StaysOff, rule.Enabled = rule.Enabled, false
 		}
 		plan.Err = ValidateImported(&rule)
 		if plan.Err == nil {
@@ -485,6 +492,15 @@ func checkImportedFolderConditions(rule models.MailRule) error {
 // count.
 func sameRule(a, b models.MailRule) bool {
 	return ruleKey(a) == ruleKey(b)
+}
+
+// ChangesSameMail reports whether two rules do the same to the same mail: on
+// the same accounts, with the same conditions and actions. Their categories,
+// and whether they stop later rules, don't count either.
+func ChangesSameMail(a, b models.MailRule) bool {
+	a.Tags, b.Tags = nil, nil
+	a.StopProcessing, b.StopProcessing = false, false
+	return sameRule(a, b)
 }
 
 func ruleKey(rule models.MailRule) string {

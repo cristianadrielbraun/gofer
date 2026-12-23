@@ -159,6 +159,7 @@ type Handler struct {
 	sentCopyIMAPFactory        sentCopyIMAPClientFactory
 	messageMutationWake        chan struct{}
 	mailRuleRuns               *mailRuleRuns
+	mailRuleAges               *mailRuleAgeChecks
 	messageMutationIMAPFactory messageMutationIMAPClientFactory
 	remoteResourceDownloader   func(context.Context, string) ([]byte, error)
 	// messageFileKey signs the image addresses in message pages; see
@@ -243,6 +244,7 @@ func New(db *storage.DB, accountStore *config.AccountStore, syncer *mail.SyncOrc
 		outgoingRandom:         rand.Float64,
 		messageMutationWake:    make(chan struct{}, 1),
 		mailRuleRuns:           newMailRuleRuns(),
+		mailRuleAges:           newMailRuleAgeChecks(),
 		jobs:                   newAdminJobs(adminJobsPublisher(syncer)),
 		authEventRetentionWake: make(chan struct{}, 1),
 		sentCopyIMAPFactory: func(ctx context.Context, cfg *models.AccountConfig, password string) (sentCopyIMAPClient, error) {

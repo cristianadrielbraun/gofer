@@ -6,7 +6,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -132,5 +134,78 @@ func TestUserMailRulesHTTPRunAndIsolation(t *testing.T) {
 	var central int
 	if err := f.system.Read().QueryRow(`SELECT COUNT(*) FROM mail_rules`).Scan(&central); err != nil || central != 0 {
 		t.Fatalf("central rules = %d, %v", central, err)
+	}
+}
+
+// A rule on the age of mail turns on through its own dialog, and once on, an
+// account's sync has its mail checked, in each owner's own store.
+func TestUserMailRuleOnAge(t *testing.T) {
+	f, _ := newUserMutationFixture(t)
+	for _, owner := range []string{"alice", "bob"} {
+		form := url.Values{
+			"name": {owner + " old mail"}, "account_ids": {f.accounts[owner].ID}, "match": {"all"}, "enabled": {"true"},
+			"cond_group": {"0", "0"}, "cond_field": {"age", "subject"}, "cond_op": {"older_than", "contains"}, "cond_value": {"1", "private subject 1"},
+			"cond_unit": {"days", ""}, "cond_folder": {"", ""}, "act_kind": {"archive"}, "act_folder": {""}, "act_label": {""},
+		}
+		if rec := f.request(owner, http.MethodPost, "/api/settings/rules", form.Encode()); rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("HX-Trigger"), "mail-rule-turn-on") {
+			t.Fatalf("save %s: %d %q %s", owner, rec.Code, rec.Header().Get("HX-Trigger"), rec.Body.String())
+		}
+		if rules := f.mailRules(t, owner); len(rules) != 1 || rules[0].Enabled {
+			t.Fatalf("%s's rules once saved = %+v", owner, rules)
+		}
+	}
+	archived := func(owner string) (count int) {
+		if err := f.routing.WithUser(t.Context(), owner, func(db *storage.DB) error {
+			return db.Read().QueryRow(`SELECT COUNT(*) FROM message_folder_state s JOIN folders f ON f.id = s.folder_id WHERE f.role = 'archive' AND s.is_deleted = 0`).Scan(&count)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+
+	bob := f.mailRules(t, "bob")[0]
+	if rec := f.request("alice", http.MethodGet, "/api/settings/rules/"+bob.ID+"/run?turn_on=1", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("alice opened the dialog of bob's rule: %d", rec.Code)
+	}
+	rec := f.request("bob", http.MethodGet, "/api/settings/rules/"+bob.ID+"/run?turn_on=1", "")
+	job := userMailRuleRunJob.FindStringSubmatch(rec.Body.String())
+	if rec.Code != http.StatusOK || job == nil {
+		t.Fatalf("turn-on dialog: %d %s", rec.Code, rec.Body.String())
+	}
+	if body := f.waitUserMailRuleRun(t, "bob", job[1], "counted"); !strings.Contains(body, `data-mail-rule-run-total="1"`) || archived("bob") != 0 {
+		t.Fatalf("counted: %s", body)
+	}
+	if rec := f.request("bob", http.MethodPost, "/api/settings/rule-runs/"+job[1]+"/start", ""); rec.Code != http.StatusOK || rec.Header().Get("HX-Trigger") != "mail-rules-refresh" {
+		t.Fatalf("turn on: %d %q %s", rec.Code, rec.Header().Get("HX-Trigger"), rec.Body.String())
+	}
+	if body := f.waitUserMailRuleRun(t, "bob", job[1], "done"); !strings.Contains(body, "The rule is on. It changed 1 message.") {
+		t.Fatalf("done: %s", body)
+	}
+	if rules := f.mailRules(t, "bob"); !rules[0].Enabled || archived("bob") != 1 || archived("alice") != 0 {
+		t.Fatalf("turned on: enabled %t, bob has %d archived and alice %d", rules[0].Enabled, archived("bob"), archived("alice"))
+	}
+
+	// Alice's rule is on already, and her account was last checked long ago.
+	alice := f.mailRules(t, "alice")[0]
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		if err := db.SetMailRuleEnabledGuarded(t.Context(), "alice", alice.ID, true, nil); err != nil {
+			return err
+		}
+		_, err := db.Write().Exec(`INSERT INTO mail_rule_age_checks (account_id, checked_at) VALUES (?, '2026-01-04 08:00:00')`, f.accounts["alice"].ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.imap.Start(mail.UserIMAPBackgroundOptions{PollInterval: time.Hour, DisableIDLE: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.imap.QueueAccount(t.Context(), f.accounts["alice"].ID); err != nil {
+		t.Fatal(err)
+	}
+	waitUserIMAP(t, func() bool { return archived("alice") == 1 })
+	for owner, want := range map[string]string{"alice": "Daily check", "bob": "Changed 1 message when it was turned on"} {
+		if rec := f.request(owner, http.MethodGet, "/api/settings/rules/activity", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("%s's activity: %d %s", owner, rec.Code, rec.Body.String())
+		}
 	}
 }

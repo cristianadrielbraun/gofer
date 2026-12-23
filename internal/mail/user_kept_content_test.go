@@ -766,3 +766,45 @@ func TestMailNotOpenedForAWhileIsLookedForHourly(t *testing.T) {
 		t.Fatal("changed another person's account")
 	}
 }
+
+// Only a sync that went well is passed on, with the account's owner.
+func TestUserOnAccountSyncedSkipsFailedSyncs(t *testing.T) {
+	f := newUserGmailFixture(t)
+	type pass struct{ owner, account string }
+	synced := make(chan pass, 10)
+	f.worker.OnAccountSynced(func(owner, accountID string) { synced <- pass{owner, accountID} })
+	f.api.change("bob", func(state *routedGmailState) { state.profileStatus = http.StatusForbidden })
+	if err := f.worker.Start(UserIMAPBackgroundOptions{PollInterval: time.Hour, ScanInterval: time.Hour, DisableIDLE: true, MaxConcurrentSyncs: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []string{"alice", "bob"} {
+		if err := f.worker.QueueAccount(t.Context(), f.ids[owner]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for f.api.count("bob", "/users/me/profile", "") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("bob's account never synced")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// The one worker is with bob's account or done with it, so that sync is
+	// over once alice's account is passed on again.
+	for len(synced) > 0 {
+		if got := <-synced; got.owner != "alice" {
+			t.Fatalf("a failed sync was passed on: %+v", got)
+		}
+	}
+	if err := f.worker.QueueAccount(t.Context(), f.ids["alice"]); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-synced:
+		if want := (pass{"alice", f.ids["alice"]}); got != want {
+			t.Fatalf("passed on %+v, want %+v", got, want)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("a sync that went well was not passed on")
+	}
+}

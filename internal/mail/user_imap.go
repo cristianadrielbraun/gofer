@@ -80,6 +80,8 @@ type UserIMAP struct {
 	// jmapContactsChange refreshes the contacts a JMAP server pushed changes
 	// for.
 	jmapContactsChange JMAPContactsChange
+	// accountSynced hears about each account sync that went well.
+	accountSynced func(owner, accountID string)
 }
 type userIMAPJob struct{ owner, account string }
 type userIMAPKey struct {
@@ -249,6 +251,12 @@ func (s *UserIMAP) StopMailSecuritySessions() {
 	}
 }
 
+// OnAccountSynced sets what hears about each account sync that went well. It
+// is called before the background service starts.
+func (s *UserIMAP) OnAccountSynced(synced func(owner, accountID string)) {
+	s.accountSynced = synced
+}
+
 func (s *UserIMAP) work(index int) {
 	defer s.workers.Done()
 	for {
@@ -271,6 +279,9 @@ func (s *UserIMAP) work(index int) {
 			} else {
 				// New mail may be mail to keep.
 				s.RequestKeptContent(job.owner, job.account)
+				if s.accountSynced != nil {
+					s.accountSynced(job.owner, job.account)
+				}
 			}
 			next := s.finishJob(job)
 			s.wakeBackground()

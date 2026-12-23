@@ -89,7 +89,7 @@ const mailRuleRunsTableSQL = `CREATE TABLE IF NOT EXISTS mail_rule_runs (
     message_id INTEGER NOT NULL DEFAULT 0,
     subject TEXT NOT NULL DEFAULT '',
     from_email TEXT NOT NULL DEFAULT '',
-    source TEXT NOT NULL CHECK (source IN ('arrival', 'manual')),
+    source TEXT NOT NULL CHECK (source IN ('arrival', 'manual', 'schedule')),
     status TEXT NOT NULL CHECK (status IN ('applied', 'skipped', 'failed')),
     detail TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -240,6 +240,8 @@ func (db *DB) SaveMailRuleGuarded(ctx context.Context, userID string, rule model
 // the folders and accounts it does name must be the owner's, as when a rule
 // is saved. Nothing is added when one rule is refused, or when they would
 // take the owner past the most rules one may have (ErrTooManyMailRules).
+// A rule on the age of mail is added turned off: it could change a lot of the
+// mail that is here, so its owner turns it on once they see how much.
 func (db *DB) ImportMailRulesGuarded(ctx context.Context, userID string, rules []models.MailRule, guard func(*sql.Tx) error) ([]models.MailRule, error) {
 	rules = slices.Clone(rules)
 	for i := range rules {
@@ -247,6 +249,7 @@ func (db *DB) ImportMailRulesGuarded(ctx context.Context, userID string, rules [
 		if err := mailrules.ValidateImported(&rules[i]); err != nil {
 			return nil, fmt.Errorf("rule %q: %w", rules[i].Name, err)
 		}
+		rules[i].Enabled = rules[i].Enabled && !rules[i].HasAge()
 	}
 	var saved []models.MailRule
 	err := db.mailRuleWrite(ctx, guard, func(tx *sql.Tx) error {
@@ -360,7 +363,7 @@ func findMissingMailRuleFoldersTx(ctx context.Context, tx *sql.Tx, accountID str
 		if !changed {
 			continue
 		}
-		turnOn = turnOn && !rule.MissingFolders()
+		turnOn = turnOn && !rule.MissingFolders() && !rule.HasAge()
 		conditions, err := json.Marshal(rule.Conditions)
 		if err != nil {
 			return err
@@ -515,11 +518,12 @@ func (db *DB) DeleteMailRuleGuarded(ctx context.Context, userID, ruleID string, 
 // all in one change, and reports how many it turned on or off. An ID that
 // names none of the owner's rules, such as one deleted meanwhile, is
 // skipped, and so is a rule to turn on that names a folder an import didn't
-// find.
+// find, or one on the age of mail, which is turned on by itself, after seeing
+// what it would change.
 func (db *DB) SetMailRulesEnabledGuarded(ctx context.Context, userID string, ids []string, enabled bool, guard func(*sql.Tx) error) (int, error) {
 	return db.mailRulesWrite(ctx, guard, ids, func(tx *sql.Tx, id string) (sql.Result, error) {
 		return tx.ExecContext(ctx, `UPDATE mail_rules SET enabled = ?, updated_at = CURRENT_TIMESTAMP
-			WHERE id = ? AND user_id = ? AND (? = 0 OR NOT `+mailRuleMissingSQL("mail_rules")+`)`, enabled, id, userID, enabled)
+			WHERE id = ? AND user_id = ? AND (? = 0 OR enabled = 1 OR NOT (`+mailRuleMissingSQL("mail_rules")+` OR `+mailRuleAgeSQL("mail_rules")+`))`, enabled, id, userID, enabled)
 	})
 }
 

@@ -838,7 +838,7 @@ function saveMailRuleOrder(list, previous) {
     if (res.ok) return
     if (res.status === 409) {
       showGoferToast({ title: goferT("js.settings.order.rules_changed"), description: goferT("js.settings.order.rules_reloaded"), variant: "error", icon: "error", duration: 6000 })
-      if (window.htmx) window.htmx.ajax("GET", "/api/settings/rules/panel", { target: "#mail-rules-panel", swap: "outerHTML" })
+      refreshMailRules()
       return
     }
     throw new Error("save rule order: " + res.status)
@@ -1021,6 +1021,27 @@ document.addEventListener("htmx:afterSettle", function (e) {
 
 document.body.addEventListener("mail-rule-dialog-done", function () {
   if (window.templ && window.templ.dialog && document.getElementById("mail-rule-dialog")) window.templ.dialog.close("mail-rule-dialog")
+})
+
+// Draws the list of rules again, after a change made in a dialog.
+function refreshMailRules() {
+  if (window.htmx) window.htmx.ajax("GET", "/api/settings/rules/panel", { target: "#mail-rules-panel", swap: "outerHTML" })
+}
+document.body.addEventListener("mail-rules-refresh", refreshMailRules)
+
+// A rule on the age of mail turns on in a dialog that first counts what it
+// would change (handler mailRuleTurnOn). After saving such a rule, it waits
+// for the rule's own dialog to be gone.
+document.body.addEventListener("mail-rule-turn-on", function (e) {
+  var id = e.detail && e.detail.id
+  if (!id || !window.htmx) return
+  function open() {
+    window.htmx.ajax("GET", "/api/settings/rules/" + encodeURIComponent(id) + "/run?turn_on=1", { target: "#mail-rule-dialog-container", swap: "innerHTML" })
+  }
+  var panel = document.getElementById("mail-rule-dialog-panel")
+  var dialog = panel && panel.closest('[data-slot="dialog-content"]')
+  if (dialog && !dialog.closest("[hidden]")) dialog.addEventListener("dialog-close", open, { once: true })
+  else open()
 })
 
 // Conditions, groups and actions added to a rule's form grow and fade in;

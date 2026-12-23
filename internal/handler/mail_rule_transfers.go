@@ -154,25 +154,10 @@ func (h *Handler) mailBeingCopied(owner string, queued []storage.MailRuleTransfe
 	for _, t := range queued {
 		moves = moves || !t.Copy
 	}
-	if !moves || h.mailTransfers == nil {
+	if !moves {
 		return nil, nil
 	}
-	jobs, err := h.mailTransfers.jobs(owner)
-	if err != nil {
-		return nil, err
-	}
-	copying := map[int64]bool{}
-	for _, job := range jobs {
-		if job.Move || (job.State != mailJobRunning && job.State != mailJobPaused) {
-			continue
-		}
-		for _, folder := range job.Folders {
-			for _, id := range mailTransferNextIDs(folder.MessageIDs, folder.LastMessageID, len(folder.MessageIDs)) {
-				copying[id] = true
-			}
-		}
-	}
-	return copying, nil
+	return h.mailInTransfers(owner, func(job *mailTransferJob) bool { return !job.Move })
 }
 
 func (h *Handler) startMailRuleTransfer(ctx context.Context, owner, sourceID, targetFolderID string, mode mailTransferMode, ids map[string][]int64) error {

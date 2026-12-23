@@ -119,7 +119,19 @@ func (r MailRule) WatchesAccount(accountID string) bool {
 	return false
 }
 
-// The parts of a message a condition can test.
+// HasAge reports whether a condition of the rule tests how old mail is. Gofer
+// checks such a rule against the mail that is already there, once a day.
+func (r MailRule) HasAge() bool {
+	for _, condition := range r.Conditions {
+		if condition.Field == MailRuleFieldAge {
+			return true
+		}
+	}
+	return false
+}
+
+// The parts of a message a condition can test. MailRuleFieldAge is how old
+// the newest message of its conversation is.
 const (
 	MailRuleFieldFrom       = "from"
 	MailRuleFieldTo         = "to"
@@ -129,9 +141,11 @@ const (
 	MailRuleFieldListID     = "list_id"
 	MailRuleFieldFolder     = "folder"
 	MailRuleFieldFlagColor  = "flag_color"
+	MailRuleFieldAge        = "age"
 )
 
-// The ways a condition compares. Folder conditions take only is and is_not.
+// The ways a condition compares. Folder conditions take only is and is_not,
+// and age conditions only older_than.
 const (
 	MailRuleOpContains    = "contains"
 	MailRuleOpNotContains = "not_contains"
@@ -140,6 +154,7 @@ const (
 	MailRuleOpStartsWith  = "starts_with"
 	MailRuleOpEndsWith    = "ends_with"
 	MailRuleOpMatches     = "matches"
+	MailRuleOpOlderThan   = "older_than"
 )
 
 // The things a rule can do. Trash moves to the Trash folder; nothing a rule
@@ -170,6 +185,8 @@ const (
 const (
 	MailRuleTriggerArrival = "arrival"
 	MailRuleTriggerManual  = "manual"
+	// MailRuleTriggerSchedule is the daily check of rules on the age of mail.
+	MailRuleTriggerSchedule = "schedule"
 )
 
 // MailRuleRun records what a rule did to one message.
@@ -269,6 +286,9 @@ type MailRuleImportRule struct {
 	// TurnsOn is set when the rule turns on again once the folders it is
 	// missing are found in their accounts, which are here.
 	TurnsOn bool
+	// StaysOff is set on a rule on the age of mail that was on: it is for the
+	// person importing it to turn on, once they see what it would change.
+	StaysOff bool
 	// SameName is set when a rule here has the same name, and Same when it
 	// also does the same. Choice is then what to do: skip the rule from the
 	// file, or add it beside the other, under a name of its own.
@@ -337,6 +357,10 @@ type MailRuleFolderChoice struct {
 type MailRuleRunData struct {
 	Rule  MailRule
 	JobID string
+	// TurnOn is set on the run that turns on a rule on the age of mail: it
+	// looks at all the mail the daily check would, and turns the rule on once
+	// that is confirmed. It has no folder.
+	TurnOn bool
 	// Scope is the folder chosen: "role:inbox", or "id:" and a folder ID;
 	// ScopeName names it.
 	Scope     string

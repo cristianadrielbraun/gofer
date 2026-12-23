@@ -16,7 +16,7 @@ import (
 
 // The same delivery can reach several Graph mailboxes of one account. Keep
 // its real Internet Message-ID for replies, but give each copy its own row.
-func migrateV171ToV172(db *sql.DB) error {
+func migrateV172ToV173(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -26,7 +26,7 @@ func migrateV171ToV172(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 172 {
+	if version >= 173 {
 		return nil
 	}
 	if exists, err := tableExistsTx(tx, "messages"); err != nil {
@@ -35,10 +35,17 @@ func migrateV171ToV172(db *sql.DB) error {
 		if has, err := columnExistsTx(tx, "messages", "graph_mailbox"); err != nil {
 			return err
 		} else if has {
-			// Earlier shared Outlook builds used 171 for this column
-			// instead of recording when mail was opened.
-			if err := addOpenedMailTx(tx); err != nil {
-				return fmt.Errorf("add opened mail to shared Outlook store: %w", err)
+			// Preview 171 lacked opened mail. Preview 172 already tracked it
+			// but lacked daily rule checks. Don't date mail a second time.
+			if opened, err := tableExistsTx(tx, "opened_messages"); err != nil {
+				return err
+			} else if !opened {
+				if err := addOpenedMailTx(tx); err != nil {
+					return fmt.Errorf("add opened mail to shared Outlook store: %w", err)
+				}
+			}
+			if err := addMailRuleAgesTx(tx); err != nil {
+				return fmt.Errorf("add daily rules to shared Outlook store: %w", err)
 			}
 		} else if _, err := tx.Exec(`ALTER TABLE messages ADD COLUMN graph_mailbox TEXT NOT NULL DEFAULT ''`); err != nil {
 			return fmt.Errorf("add Graph mailbox: %w", err)
@@ -62,7 +69,7 @@ func migrateV171ToV172(db *sql.DB) error {
 			log.Printf("storage: message identity index done in %s", time.Since(start))
 		}
 	}
-	if err := markSchemaVersion(tx, 172); err != nil {
+	if err := markSchemaVersion(tx, 173); err != nil {
 		return err
 	}
 	return tx.Commit()

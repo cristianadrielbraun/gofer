@@ -160,7 +160,7 @@ templ KeepContentForm(data KeepContentData) {
 		@dataDialogScroll("space-y-4 pb-4") {
 			<div class="text-xs leading-relaxed text-muted-foreground">
 				{ i18n.T(ctx, "settings.keep_content.description") }
-				@keepContentInfo("keep-content-info", i18n.T(ctx, "settings.account.keep_content"), i18n.T(ctx, "settings.keep_content.description_more"))
+				@settingInfo("keep-content-info", i18n.T(ctx, "settings.account.keep_content"), i18n.T(ctx, "settings.keep_content.description_more"))
 			</div>
 			if data.Error != "" {
 				<p class="text-xs text-destructive" role="alert">{ data.Error }</p>
@@ -222,10 +222,10 @@ templ KeepContentForm(data KeepContentData) {
 	</form>
 }
 
-// keepContentInfo is the ⓘ after a short text of the dialog, with the rest of
+// settingInfo is the ⓘ after a short text about a setting, with the rest of
 // what to know about subject. It opens under the mouse, and by a tap as a sheet
 // on phones.
-templ keepContentInfo(id, subject, more string) {
+templ settingInfo(id, subject, more string) {
 	<span class="contents">
 		@popover.Popover(popover.Props{ID: id}) {
 			<button { popover.HoverTrigger(ctx)... }
@@ -252,7 +252,7 @@ templ keepContentRow(titleID, title, description, more string) {
 			<div class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
 				{ description }
 				if more != "" {
-					@keepContentInfo(titleID+"-info", title, more)
+					@settingInfo(titleID+"-info", title, more)
 				}
 			</div>
 		</div>

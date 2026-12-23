@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/cristianadrielbraun/gofer/internal/mailrules"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -126,6 +127,26 @@ func TestMailRuleQueuesMoveToAnotherAccount(t *testing.T) {
 	}
 	if owners, err := db.MailRuleTransferOwners(ctx); err != nil || len(owners) != 0 {
 		t.Fatalf("owners after = %v, %v", owners, err)
+	}
+}
+
+// Running a rule by hand counts the messages it queued a move or a copy to
+// another account of, though they are still in their folder.
+func TestRunMailRuleCountsMailForAnotherAccount(t *testing.T) {
+	for _, action := range []models.MailRuleAction{{Kind: "move", Folder: &models.MailRuleFolderTarget{FolderID: "keep2"}}, copyTo("keep2")} {
+		t.Run(action.Kind, func(t *testing.T) {
+			db := newMailRulesTestDB(t, "imap")
+			addSecondMailRulesAccount(t, db)
+			rolls := arrive(t, db, "inbox", SyncMessage{MessageID: "<rolls@example.org>", Subject: "Fresh rolls", FromEmail: "orders@harbor-bakery.example"})
+			other := arrive(t, db, "inbox", SyncMessage{MessageID: "<choir@example.org>", Subject: "Choir on Tuesday", FromEmail: "alex@example.com"})
+			rule := saveTestRule(t, db, models.MailRule{Name: "Keep elsewhere", Conditions: fromBakery(), Actions: []models.MailRuleAction{action}})
+			for _, want := range []MailRuleRunResult{{Changed: map[string]int{"acc": 1}, Unchanged: 1}, {Changed: map[string]int{}, Unchanged: 2}} {
+				got, err := db.RunMailRuleNow(t.Context(), "default", rule.ID, MailRuleRunScope{AccountID: "acc", Folder: models.MailRuleFolderTarget{Role: "inbox"}}, []int64{rolls, other}, nil)
+				if err != nil || !maps.Equal(got.Changed, want.Changed) || got.Unchanged != want.Unchanged || got.Failed != 0 {
+					t.Fatalf("run = %+v, %v, want %+v", got, err, want)
+				}
+			}
+		})
 	}
 }
 
