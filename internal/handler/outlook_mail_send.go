@@ -20,9 +20,6 @@ import (
 )
 
 type outlookGraphDraftResponse struct {
-	IsDraft           bool   `json:"isDraft"`
-	ChangeKey         string `json:"changeKey"`
-	ETag              string `json:"-"`
 	ID                string `json:"id"`
 	InternetMessageID string `json:"internetMessageId"`
 }
@@ -57,7 +54,7 @@ func (h *Handler) saveOutlookGraphDraft(ctx context.Context, accountID string, l
 		}
 	}
 
-	createdID, err := h.createOutlookDraft(ctx, accountID, token, box, msg)
+	createdID, err := h.createOutlookDraft(ctx, token, box, msg)
 	if err != nil {
 		return err
 	}
@@ -65,7 +62,7 @@ func (h *Handler) saveOutlookGraphDraft(ctx context.Context, accountID string, l
 		return err
 	}
 	if previousID != "" && previousID != createdID {
-		h.retireOutlookDraft(ctx, accountID, previousID, msg.MessageID)
+		h.retireOutlookDraft(ctx, accountID, previousID)
 	}
 	return nil
 }
@@ -98,7 +95,7 @@ func (h *Handler) sendOutlookGraphMessage(ctx context.Context, cfg *models.Accou
 			h.publishMutation(cfg.AccountID, folderID)
 		}
 		if draftProvider != nil {
-			h.retireOutlookDraft(ctx, cfg.AccountID, draftProvider.ProviderMessageID, draftID)
+			h.retireOutlookDraft(ctx, cfg.AccountID, draftProvider.ProviderMessageID)
 		}
 	}
 	return true, "sent", ""
@@ -156,19 +153,12 @@ func outlookAPIStatus(err error, status int) bool {
 }
 
 func (h *Handler) doOutlookRaw(ctx context.Context, method, endpoint, accessToken, contentType string, payload []byte, out any) error {
-	return h.outlookRequest(ctx, method, endpoint, accessToken, contentType, payload, out, "")
-}
-
-func (h *Handler) outlookRequest(ctx context.Context, method, endpoint, accessToken, contentType string, payload []byte, out any, match string) error {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Prefer", `IdType="ImmutableId"`)
-	if match != "" {
-		req.Header.Set("If-Match", match)
-	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
@@ -176,11 +166,7 @@ func (h *Handler) outlookRequest(ctx context.Context, method, endpoint, accessTo
 		req.Header.Set("Accept", "application/json")
 	}
 
-	client := &http.Client{Transport: netguard.APITransport, Timeout: 30 * time.Second}
-	if _, draft := out.(*outlookGraphDraftResponse); draft || match != "" {
-		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	}
-	resp, err := client.Do(req)
+	resp, err := (&http.Client{Transport: netguard.APITransport, Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return err
 	}
@@ -199,14 +185,10 @@ func (h *Handler) outlookRequest(ctx context.Context, method, endpoint, accessTo
 	if out == nil || len(strings.TrimSpace(string(raw))) == 0 {
 		return nil
 	}
-	if draft, ok := out.(*outlookGraphDraftResponse); ok {
-		draft.ETag = resp.Header.Get("ETag")
-	}
 	return json.Unmarshal(raw, out)
 }
 
-func (h *Handler) createOutlookDraft(ctx context.Context, account, token, box string, msg *message.OutgoingMessage) (string, error) {
-	subject, subjectErr := h.db.OutlookDraftAccount(ctx, account)
+func (h *Handler) createOutlookDraft(ctx context.Context, token, box string, msg *message.OutgoingMessage) (string, error) {
 	raw, err := message.BuildMIMEMessageForGraph(msg)
 	if err != nil {
 		return "", err
@@ -217,16 +199,6 @@ func (h *Handler) createOutlookDraft(ctx context.Context, account, token, box st
 	}
 	if strings.TrimSpace(created.ID) == "" {
 		return "", fmt.Errorf("graph draft response missing id")
-	}
-	// Only the creation response can vouch for the initial version.
-	// An OData change key is not an HTTP validator.
-	if subjectErr == nil && created.IsDraft && created.InternetMessageID == msg.MessageID &&
-		created.ChangeKey != "" && calendarUpdateValidETag(created.ETag, false) {
-		version := storage.OutlookDraftVersion{Subject: subject, Mailbox: box, ID: created.ID,
-			InternetMessageID: msg.MessageID, ChangeKey: created.ChangeKey, ETag: created.ETag}
-		if err := h.db.RememberOutlookDraftVersion(ctx, account, version); err != nil {
-			log.Printf("outlook draft: cannot record version for cleanup: %v", err)
-		}
 	}
 	return providers.GraphID(box, strings.TrimSpace(created.ID)), nil
 }

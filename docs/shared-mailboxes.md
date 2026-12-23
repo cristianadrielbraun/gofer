@@ -134,12 +134,11 @@ time. Opening **Custom From** leaves the scheduled sender unchanged until
 you enter a valid address and save it. A temporary refusal leaves your
 changes in the editor. Wait for Outlook to finish syncing, then try again.
 
-A copy in a mailbox you have turned off stays there. With one database for
-all users, Gofer only requests removal when it can verify the original
-Outlook draft and its revision. It uses a strong HTTP entity tag to make
-the request conditional. A missing or weak tag leaves the copy in Outlook.
-Temporary failures can be retried for up to a week. Reply headers still
-refer to the original message when you switch.
+The old copy is then removed from the mailbox it was in. If Outlook
+doesn't take that removal right away, Gofer tries again for up to a week,
+unless the copy was edited in Outlook since. A copy in a mailbox you have
+turned off stays there. Reply headers still refer to the original message
+when you switch.
 
 Messages and folders can move only within one Outlook mailbox. You can
 import mail or transfer copies from another account into a shared folder.

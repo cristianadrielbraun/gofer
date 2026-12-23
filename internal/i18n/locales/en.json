@@ -3778,6 +3778,7 @@
   "js.compose.from.invalid": "Enter a valid address to send from.",
   "js.compose.from.need_address": "Enter the address to send from.",
   "js.compose.from.need_server": "Choose a server to send it.",
+  "js.compose.from.not_saved": "Enter a valid address to save this draft.",
   "js.compose.image.attach": "Attach",
   "js.compose.image.flip": "Flip",
   "js.compose.image.inline": "Inline image",

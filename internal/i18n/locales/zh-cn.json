@@ -3778,6 +3778,7 @@
   "js.compose.from.invalid": "请输入有效的发件地址。",
   "js.compose.from.need_address": "请输入发件地址。",
   "js.compose.from.need_server": "请选择用于发送的服务器。",
+  "js.compose.from.not_saved": "请输入有效的地址以保存此草稿。",
   "js.compose.image.attach": "作为附件",
   "js.compose.image.flip": "翻转",
   "js.compose.image.inline": "正文图片",

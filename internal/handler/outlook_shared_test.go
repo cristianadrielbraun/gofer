@@ -82,19 +82,16 @@ func testOutlookSharedActions(t *testing.T, retainOriginal bool) {
 			}
 			fmt.Fprint(w, `{"id":"m"}`)
 		case "GET " + root + "/messages/draft", "GET /me/messages/old":
-			w.Header().Set("ETag", `"original"`)
-			fmt.Fprintf(w, `{"id":%q,"internetMessageId":"<personal-draft@example.com>","isDraft":true,"changeKey":"original"}`, filepath.Base(r.URL.Path))
+			fmt.Fprintf(w, `{"@odata.etag":"W/\"CQAAABYA\"","id":%q,"isDraft":true}`, filepath.Base(r.URL.Path))
 		case "DELETE " + root + "/messages/draft":
-			if r.Header.Get("If-Match") != `"original"` {
-				t.Error("discarded an unverified candidate")
-			}
 			w.WriteHeader(204)
 		case "DELETE /me/messages/old":
-			if r.Header.Get("If-Match") != `"original"` {
-				t.Error("discarded the original without checking the version")
-			}
 			if hits["POST "+root+"/messages"] == 0 {
 				t.Error("deleted old draft before saving")
+			}
+			if retainOriginal {
+				http.Error(w, "busy", 503)
+				return
 			}
 			w.WriteHeader(204)
 		case "POST " + root + "/messages", "POST " + root + "/sendMail":
@@ -111,8 +108,7 @@ func testOutlookSharedActions(t *testing.T, retainOriginal bool) {
 				t.Error("shared draft or sent message lost its attachment")
 			}
 			if strings.HasSuffix(r.URL.Path, "/messages") {
-				w.Header().Set("ETag", `"original"`)
-				fmt.Fprintf(w, `{"id":"draft","internetMessageId":%q,"isDraft":true,"changeKey":"original"}`, m.Header.Get("Message-ID"))
+				fmt.Fprintf(w, `{"@odata.etag":"W/\"CQAAABYA\"","id":"draft","internetMessageId":%q,"isDraft":true}`, m.Header.Get("Message-ID"))
 				return
 			}
 			if deny {
@@ -313,11 +309,6 @@ func testOutlookSharedActions(t *testing.T, retainOriginal bool) {
 	if err := db.SetMessageProviderMessageID(ctx, original, "old"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RememberOutlookDraftVersion(ctx, account, storage.OutlookDraftVersion{
-		Subject: "subject", ID: "old", InternetMessageID: personalDraft, ChangeKey: "original", ETag: `"original"`,
-	}); err != nil {
-		t.Fatal(err)
-	}
 	quote := filepath.Join(t.TempDir(), "quote.txt")
 	if err := os.WriteFile(quote, []byte("Lunch"), 0600); err != nil {
 		t.Fatal(err)
@@ -343,10 +334,8 @@ func testOutlookSharedActions(t *testing.T, retainOriginal bool) {
 		t.Fatal(err)
 	}
 	if retainOriginal {
-		// An older client saved the original without a strong validator.
-		if err := db.ForgetOutlookDraftLeftover(ctx, account, "old"); err != nil {
-			t.Fatal(err)
-		}
+		// Outlook is busy when the original is to be removed, so it stays
+		// for now and sync brings it back.
 		post := func(path string, handler http.HandlerFunc) int {
 			r := ownerRequest(httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode())))
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -385,12 +374,16 @@ func testOutlookSharedActions(t *testing.T, retainOriginal bool) {
 		if count() != 1 {
 			t.Fatal("lost the scheduled send before discard")
 		}
+		tries := hits["DELETE /me/messages/old"]
+		if tries == 0 {
+			t.Fatal("never tried to remove the original")
+		}
 		code := post("/compose/draft/discard", h.handleDiscardComposeDraft)
 		if pending := count(); code != 200 || pending != 0 {
 			t.Errorf("discard returned %d with %d pending", code, pending)
 		}
 		var subject string
-		if err := db.Read().QueryRow(`SELECT subject FROM messages WHERE id=? AND graph_mailbox=''`, retained).Scan(&subject); err != nil || subject != "Original" || hits["DELETE /me/messages/old"] != 0 {
+		if err := db.Read().QueryRow(`SELECT subject FROM messages WHERE id=? AND graph_mailbox=''`, retained).Scan(&subject); err != nil || subject != "Original" || hits["DELETE /me/messages/old"] != tries {
 			t.Fatal("discard touched the retained original")
 		}
 		return

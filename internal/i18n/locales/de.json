@@ -3767,6 +3767,7 @@
   "js.compose.from.invalid": "Gib eine gültige Absenderadresse ein.",
   "js.compose.from.need_address": "Gib die Absenderadresse ein.",
   "js.compose.from.need_server": "Wähle einen Server zum Senden aus.",
+  "js.compose.from.not_saved": "Gib eine gültige Adresse ein, um diesen Entwurf zu speichern.",
   "js.compose.image.attach": "Anhängen",
   "js.compose.image.flip": "Spiegeln",
   "js.compose.image.inline": "Inline-Bild",

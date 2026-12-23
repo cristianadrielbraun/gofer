@@ -199,13 +199,13 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 			if err != nil {
 				return fail(composeSenderError(ctx, err))
 			}
-			created, err = h.createOutlookDraft(ctx, accountID, token, sender.GraphMailbox, msg)
+			created, err = h.createOutlookDraft(ctx, token, sender.GraphMailbox, msg)
 			if err != nil {
 				return fail(502, i18n.T(ctx, "compose.outlook.save"))
 			}
 			defer func() {
 				if !success && created != move.ProviderMessageID {
-					h.retireOutlookDraft(ctx, accountID, created, draftID)
+					h.retireOutlookDraft(ctx, accountID, created)
 				}
 			}()
 		}
@@ -325,7 +325,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	success = true
 	if move != nil {
 		if created != "" && move.ProviderMessageID != "" && move.ProviderMessageID != created {
-			h.retireOutlookDraft(ctx, accountID, move.ProviderMessageID, draftID)
+			h.retireOutlookDraft(ctx, accountID, move.ProviderMessageID)
 		}
 		if move.FolderID != folder {
 			h.publishMutation(accountID, move.FolderID)

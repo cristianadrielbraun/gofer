@@ -997,7 +997,7 @@ func (h *Handler) cleanupDeliveredDraft(ctx context.Context, send storage.Outgoi
 	case storage.OutgoingTransportGmail:
 		deleteErr = h.deleteGmailAPIDraft(ctx, send.AccountID, draftProvider.ProviderMessageID)
 	case storage.OutgoingTransportOutlook:
-		h.retireOutlookDraft(ctx, send.AccountID, draftProvider.ProviderMessageID, send.DraftID)
+		h.retireOutlookDraft(ctx, send.AccountID, draftProvider.ProviderMessageID)
 	case storage.OutgoingTransportJMAP:
 		deleteErr = h.deleteJMAPDraft(ctx, send.AccountID, send.DraftID, draftProvider.ProviderMessageID)
 	}

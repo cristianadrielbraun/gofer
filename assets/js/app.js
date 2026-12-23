@@ -19961,10 +19961,10 @@ function _renderComposeOneTimeDisplay(form) {
 // sent, or is empty when nothing does or the row is off.
 function composeOneTimeFromError(form) {
   if (!composeOneTimeActive(form)) return ""
+  var addressError = composeOneTimeAddressError(form)
+  if (addressError) return addressError
   var row = composeOneTimeRow(form)
   var email = String(row.querySelector("[data-compose-one-time-email]").value || "").trim()
-  if (!email) return goferT("js.compose.from.need_address")
-  if (!_isComposeRecipientValid(email) || email.indexOf("*") >= 0) return goferT("js.compose.from.invalid")
   var route = _selectedComposeOneTimeRoute(row)
   if (!route) return goferT("js.compose.from.need_server")
   if (route.dataset.fromKind === "domains") {
@@ -19975,14 +19975,25 @@ function composeOneTimeFromError(form) {
   return ""
 }
 
+// composeOneTimeAddressError says what is wrong with the one-time From's
+// address itself, whichever server sends it.
+function composeOneTimeAddressError(form) {
+  if (!composeOneTimeActive(form)) return ""
+  var email = String(composeOneTimeRow(form).querySelector("[data-compose-one-time-email]").value || "").trim()
+  if (!email) return goferT("js.compose.from.need_address")
+  if (!_isComposeRecipientValid(email) || email.indexOf("*") >= 0) return goferT("js.compose.from.invalid")
+  return ""
+}
+
 // _renderComposeOneTimeNote shows what is wrong with the address once it
-// has been checked, and otherwise what the chosen server does with it.
-function _renderComposeOneTimeNote(form, showError) {
+// has been checked, and otherwise what the chosen server does with it. An
+// errorText takes the place of the usual words for what is wrong.
+function _renderComposeOneTimeNote(form, showError, errorText) {
   var row = composeOneTimeRow(form)
   var note = row && row.querySelector("[data-compose-one-time-note]")
   if (!note) return
   var email = row.querySelector("[data-compose-one-time-email]")
-  var error = showError ? composeOneTimeFromError(form) : ""
+  var error = showError ? errorText || composeOneTimeFromError(form) : ""
   var route = _selectedComposeOneTimeRoute(row)
   var text = error || (composeOneTimeActive(form) && route ? route.dataset.fromNote || "" : "")
   var warns = !error && !!route && route.dataset.fromWarns === "true"
@@ -23688,7 +23699,7 @@ function _markComposeDirty(form) {
 }
 
 function composeAutosaveEligible(form) {
-  if (!form || form.dataset.composeDirty !== "true" || composeOneTimeFromError(form)) return false
+  if (!form || form.dataset.composeDirty !== "true") return false
   if (composeAutosaveSetting("compose_autosave_enabled", "true") === "false") return false
   if (_composePendingUploads(form) > 0 || form.dataset.composeSending === "true") return false
   _syncComposeFormEditor(form)
@@ -23879,9 +23890,16 @@ function saveComposeDraft(fromPane, auto) {
   // is chosen: an autosave waits for that, a manual save says so.
   var missingFrom = form.querySelector("[data-compose-missing-from]")
   if (auto && missingFrom && !missingFrom.classList.contains("hidden")) return Promise.resolve(false)
-  // Never strip a partial sender and save as the account instead.
-  if (composeOneTimeFromError(form)) {
-    if (!auto) validateComposeOneTimeFrom(form)
+  // A Custom From without a whole address would save the draft as from the
+  // account, and change who a scheduled message is from. A draft may keep an
+  // address that its server doesn't take: only sending refuses that.
+  if (composeOneTimeAddressError(form)) {
+    if (auto) {
+      _renderComposeOneTimeNote(form, true, goferT("js.compose.from.not_saved"))
+    } else {
+      validateComposeOneTimeFrom(form)
+      _setComposeDraftButtonState(form, "failed")
+    }
     return Promise.resolve(false)
   }
   _setComposeDraftButtonState(form, "saving")

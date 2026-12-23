@@ -6279,8 +6279,14 @@ func (h *Handler) handleDiscardComposeDraft(w http.ResponseWriter, r *http.Reque
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to queue remote draft deletion")
 		return
 	}
-	if draftProvider != nil {
-		if err := h.db.CancelOutgoingSendForMessage(ctx, draftProvider.MessageID); err != nil {
+	if draftID != "" {
+		// The message is looked up on its own: a draft that another mail
+		// program removed is in no folder, but its send still waits here.
+		messageID, err := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, draftID)
+		if err == nil {
+			err = h.db.CancelOutgoingSendForMessage(ctx, messageID)
+		}
+		if err != nil {
 			writeComposeJSONError(w, r, http.StatusInternalServerError, i18n.T(ctx, "server.msg.failed_to_discard_draft"))
 			return
 		}
@@ -6296,7 +6302,7 @@ func (h *Handler) handleDiscardComposeDraft(w http.ResponseWriter, r *http.Reque
 		h.publishMutation(accountID, folderID)
 	}
 	if draftProvider != nil && strings.TrimSpace(draftProvider.AccountProvider) == providers.ProviderOutlook {
-		h.retireOutlookDraft(ctx, accountID, draftProvider.ProviderMessageID, draftID)
+		h.retireOutlookDraft(ctx, accountID, draftProvider.ProviderMessageID)
 	}
 	if draftProvider != nil && strings.TrimSpace(draftProvider.AccountProvider) == providers.ProviderGmail {
 		if err := h.deleteGmailAPIDraft(ctx, accountID, draftProvider.ProviderMessageID); err != nil {
@@ -6847,7 +6853,7 @@ func (h *Handler) handleDeleteDraft(w http.ResponseWriter, r *http.Request) {
 		h.publishMutation(email.AccountID, folderID)
 	}
 	if draftProvider != nil && strings.TrimSpace(draftProvider.AccountProvider) == providers.ProviderOutlook {
-		h.retireOutlookDraft(r.Context(), email.AccountID, draftProvider.ProviderMessageID, email.InternetMessageID)
+		h.retireOutlookDraft(r.Context(), email.AccountID, draftProvider.ProviderMessageID)
 	}
 	if draftProvider != nil && strings.TrimSpace(draftProvider.AccountProvider) == providers.ProviderGmail {
 		if err := h.deleteGmailAPIDraft(r.Context(), email.AccountID, draftProvider.ProviderMessageID); err != nil {

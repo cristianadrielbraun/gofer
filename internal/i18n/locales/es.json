@@ -3778,6 +3778,7 @@
   "js.compose.from.invalid": "Escribe una dirección válida desde la que enviar.",
   "js.compose.from.need_address": "Escribe la dirección desde la que se envía.",
   "js.compose.from.need_server": "Elige un servidor para enviarlo.",
+  "js.compose.from.not_saved": "Escribe una dirección válida para guardar este borrador.",
   "js.compose.image.attach": "Adjuntar",
   "js.compose.image.flip": "Voltear",
   "js.compose.image.inline": "Imagen en el mensaje",

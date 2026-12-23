@@ -3767,6 +3767,7 @@
   "js.compose.from.invalid": "Introdu o adresă de expediere validă.",
   "js.compose.from.need_address": "Introdu adresa de expediere.",
   "js.compose.from.need_server": "Alege un server de trimitere.",
+  "js.compose.from.not_saved": "Introdu o adresă validă pentru a salva această ciornă.",
   "js.compose.image.attach": "Atașează",
   "js.compose.image.flip": "Oglindește",
   "js.compose.image.inline": "Imagine în corpul mesajului",

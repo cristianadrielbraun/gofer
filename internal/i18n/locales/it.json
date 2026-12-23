@@ -3777,6 +3777,7 @@
   "js.compose.from.invalid": "Inserisci un indirizzo valido da cui inviare.",
   "js.compose.from.need_address": "Inserisci l'indirizzo da cui inviare.",
   "js.compose.from.need_server": "Scegli un server per l'invio.",
+  "js.compose.from.not_saved": "Inserisci un indirizzo valido per salvare questa bozza.",
   "js.compose.image.attach": "Allega",
   "js.compose.image.flip": "Capovolgi",
   "js.compose.image.inline": "Immagine nel testo",

@@ -469,66 +469,35 @@ var outlookCategoryColor = map[string]string{
 }
 
 // outlookDraftLeftoverProvider marks the label_sync_state rows of Outlook
-// drafts still to be removed from the mailbox they were moved out of.
+// drafts that Gofer is done with but Outlook still has.
 const outlookDraftLeftoverProvider = "outlook-draft-leftover"
 
-// OutlookDraftVersion records the identity returned by Graph when Gofer
-// created this copy. A later GET cannot establish what was originally saved.
-type OutlookDraftVersion struct {
-	Subject, Mailbox, ID, InternetMessageID, ChangeKey, ETag string
-}
-
-// OutlookDraftAccount returns the current Microsoft subject for an active
-// account. A disconnected account cannot authorize cleanup of an old copy.
+// OutlookDraftAccount returns the Microsoft account that an Outlook account is
+// signed in to. An account that is turned off, being deleted or of a blocked
+// user is sql.ErrNoRows.
 func (db *DB) OutlookDraftAccount(ctx context.Context, account string) (string, error) {
 	var subject string
 	err := db.Read().QueryRowContext(ctx, `SELECT a.provider_account_id FROM accounts a
 		JOIN users u ON u.id=a.user_id AND u.status='active'
-		WHERE a.id=? AND a.provider='outlook' AND a.is_deleting=0 AND a.email_sync_enabled=1 AND a.provider_account_id<>''`, account).Scan(&subject)
+		WHERE a.id=? AND a.provider='outlook' AND a.is_deleting=0 AND a.email_sync_enabled=1`, account).Scan(&subject)
 	return subject, err
 }
 
-// RememberOutlookDraftVersion binds the original validator to one mailbox
-// and immutable Graph ID. Copies without evidence are never auto-deleted.
-func (db *DB) RememberOutlookDraftVersion(ctx context.Context, account string, version OutlookDraftVersion) error {
-	data, err := json.Marshal(version)
-	if err != nil {
-		return err
-	}
-	_, err = db.Write().ExecContext(ctx, `INSERT INTO label_sync_state(account_id,provider_type,scope,cursor)
-		VALUES(?,'outlook-draft-version',?,?)
-		ON CONFLICT(account_id,provider_type,scope) DO UPDATE SET cursor=excluded.cursor, updated_at=CURRENT_TIMESTAMP`,
-		account, providers.GraphID(version.Mailbox, version.ID), string(data))
-	return err
-}
-
-// OutlookDraftVersionFor returns the evidence saved at creation. A draft
-// imported by sync or created by an older version has no such record.
-func (db *DB) OutlookDraftVersionFor(ctx context.Context, account, providerID string) (OutlookDraftVersion, error) {
-	var version OutlookDraftVersion
-	var raw string
-	err := db.Read().QueryRowContext(ctx, `SELECT cursor FROM label_sync_state
-		WHERE account_id=? AND provider_type='outlook-draft-version' AND scope=?`, account, providerID).Scan(&raw)
-	if err == nil {
-		err = json.Unmarshal([]byte(raw), &version)
-	}
-	return version, err
-}
-
-// OutlookDraftLeftover is an Outlook draft left behind in another mailbox when
-// its From changed, to be removed once Outlook takes the request.
+// OutlookDraftLeftover is an Outlook draft that Gofer is done with, to be
+// removed once Outlook takes the request. Subject is the Microsoft account it
+// is in.
 type OutlookDraftLeftover struct {
 	AccountID         string
 	ProviderMessageID string
-	Version           OutlookDraftVersion
+	Subject           string
 	RetryAt           time.Time
 	Since             time.Time
 }
 
 type outlookDraftLeftoverState struct {
-	Version OutlookDraftVersion `json:"version"`
-	RetryAt time.Time           `json:"retry_at"`
-	Since   time.Time           `json:"since"`
+	Subject string    `json:"subject"`
+	RetryAt time.Time `json:"retry_at"`
+	Since   time.Time `json:"since"`
 }
 
 // SaveOutlookDraftLeftover remembers a draft to remove, or when to try again.
@@ -537,7 +506,7 @@ func (db *DB) SaveOutlookDraftLeftover(ctx context.Context, leftover OutlookDraf
 	if leftover.Since.IsZero() {
 		leftover.Since = time.Now()
 	}
-	state, err := json.Marshal(outlookDraftLeftoverState{Version: leftover.Version, RetryAt: leftover.RetryAt.UTC(), Since: leftover.Since.UTC()})
+	state, err := json.Marshal(outlookDraftLeftoverState{Subject: leftover.Subject, RetryAt: leftover.RetryAt.UTC(), Since: leftover.Since.UTC()})
 	if err != nil {
 		return err
 	}
@@ -565,11 +534,12 @@ func (db *DB) DueOutlookDraftLeftovers(ctx context.Context, now time.Time) ([]Ou
 			return nil, fmt.Errorf("scan Outlook draft leftover: %w", err)
 		}
 		var state outlookDraftLeftoverState
-		// Never use a partially decoded identity or timestamp.
+		// A row that can't be read is due with no account and no time, so it
+		// is dropped and nothing is removed for it.
 		if err := json.Unmarshal([]byte(raw), &state); err != nil {
 			state = outlookDraftLeftoverState{}
 		}
-		leftover.Version, leftover.RetryAt, leftover.Since = state.Version, state.RetryAt, state.Since
+		leftover.Subject, leftover.RetryAt, leftover.Since = state.Subject, state.RetryAt, state.Since
 		if !leftover.RetryAt.After(now) {
 			due = append(due, leftover)
 		}
@@ -579,7 +549,7 @@ func (db *DB) DueOutlookDraftLeftovers(ctx context.Context, now time.Time) ([]Ou
 
 // ForgetOutlookDraftLeftover stops trying to remove a draft.
 func (db *DB) ForgetOutlookDraftLeftover(ctx context.Context, accountID, providerMessageID string) error {
-	if _, err := db.Write().ExecContext(ctx, `DELETE FROM label_sync_state WHERE account_id=? AND provider_type IN (?, 'outlook-draft-version') AND scope=?`,
+	if _, err := db.Write().ExecContext(ctx, `DELETE FROM label_sync_state WHERE account_id=? AND provider_type=? AND scope=?`,
 		accountID, outlookDraftLeftoverProvider, providerMessageID); err != nil {
 		return fmt.Errorf("forget Outlook draft leftover: %w", err)
 	}

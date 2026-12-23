@@ -62,7 +62,7 @@ async function testDeferredSave(pane, reset = false, fail = false) {
     document: {getElementById: () => form}, URLSearchParams,
     finalizeComposeRecipients: () => true, _composeHasDraftContent: () => true,
     validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true,
-    _setComposeDraftButtonState() {}, _composeSkipsField() {}, composeOneTimeFromError() {},
+    _setComposeDraftButtonState() {}, _composeSkipsField() {}, composeOneTimeAddressError() {},
     _composeDraftButton() {}, scheduleComposeAutosave() {}, _composePendingUploads: () => 0,
     _syncComposeFormEditor() {}, showSendStatus() {}, goferT() {},
     _setComposeSending(f, value) { f.dataset.composeSending = String(value) },
@@ -117,7 +117,7 @@ async function testMissingFromAutosave() {
     document: {getElementById: () => form}, URLSearchParams,
     finalizeComposeRecipients: () => true, _composeHasDraftContent: () => true,
     validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
-    _composeSkipsField() {}, composeOneTimeFromError() {}, showSendStatus() {}, goferT() {},
+    _composeSkipsField() {}, composeOneTimeAddressError() {}, showSendStatus() {}, goferT() {},
     missingFolderFromResponse() {},
     fetch(path) {
       requests.push(path)
@@ -144,7 +144,7 @@ async function testFromChangedClears() {
     document: {getElementById: () => form}, URLSearchParams,
     finalizeComposeRecipients: () => true, _composeHasDraftContent: () => true,
     validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
-    _composeSkipsField() {}, composeOneTimeFromError() {}, showSendStatus() {}, goferT() {},
+    _composeSkipsField() {}, composeOneTimeAddressError() {}, showSendStatus() {}, goferT() {},
     fetch: () => Promise.resolve({ok: true, json: () => ({draft_id: "<d@example.com>"})}),
   }
   vm.runInNewContext(app.match(/function saveComposeDraft\([\s\S]*?\n}/)[0], ctx)
@@ -162,20 +162,30 @@ async function testUncommittedSender(pane) {
     querySelector: key => inputs.find(input => key.includes('name="' + input.name + '"')),
   }
   let requests = 0
+  let asked = 0
+  const notes = []
+  const states = []
   const ctx = {
     document: {getElementById: () => form}, URLSearchParams,
     finalizeComposeRecipients: () => true, _composeHasDraftContent: () => true,
-    validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
-    _composeSkipsField: () => false, composeOneTimeFromError: () => "Adresse eingeben",
-    validateComposeOneTimeFrom: () => false, _composePendingUploads: () => 0,
+    validateComposeMessageSize: () => true, _setComposeDraftButtonState(f, state) { states.push(state) },
+    _composeSkipsField: () => false, composeOneTimeAddressError: () => "Adresse eingeben",
+    validateComposeOneTimeFrom: () => { asked++; return false }, _composePendingUploads: () => 0,
+    _renderComposeOneTimeNote: (f, show, text) => { notes.push(text) }, goferT: key => key,
     fetch() { requests++; throw new Error("unexpected request") },
   }
-  for (const name of ["composeAutosaveEligible", "saveComposeDraft", "sendCompose", "scheduleCompose"]) {
+  for (const name of ["saveComposeDraft", "sendCompose", "scheduleCompose"]) {
     vm.runInNewContext(app.match(new RegExp("function " + name + "\\([\\s\\S]*?\\n}"))[0], ctx)
   }
-  assert.equal(ctx.composeAutosaveEligible(form), false)
+  // An autosave says in the form that it waits for the address, and only a
+  // manual save says so in a pop-up.
   assert.equal(await ctx.saveComposeDraft(pane, true), false)
+  assert.deepEqual(notes, ["js.compose.from.not_saved"])
+  assert.equal(asked, 0)
+  assert.deepEqual(states, [])
   assert.equal(await ctx.saveComposeDraft(pane, false), false)
+  assert.equal(asked, 1)
+  assert.deepEqual(states, ["failed"])
   assert.equal(requests, 0)
   const {sendCompose, scheduleCompose} = ctx
   ctx.sendCompose = ctx.scheduleCompose = () => { throw new Error("retried after failed sender change") }

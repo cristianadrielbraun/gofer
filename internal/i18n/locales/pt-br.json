@@ -3778,6 +3778,7 @@
   "js.compose.from.invalid": "Digite um endereço válido para enviar.",
   "js.compose.from.need_address": "Digite o endereço de onde enviar.",
   "js.compose.from.need_server": "Escolha um servidor para enviar.",
+  "js.compose.from.not_saved": "Digite um endereço válido para salvar este rascunho.",
   "js.compose.image.attach": "Anexar",
   "js.compose.image.flip": "Espelhar",
   "js.compose.image.inline": "Imagem no texto",
