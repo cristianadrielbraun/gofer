@@ -6494,6 +6494,7 @@
   "server.error.password_for_new_server": "Enter the password again to sign in to a different server.",
   "server.error.oauth_servers_fixed": "The servers of an account that signs in with Google or Microsoft can't be changed.",
   "server.error.this_message_couldn_t_be_downloaded_from": "This message couldn't be downloaded from the mail server.",
+  "server.error.this_message_was_downloaded_but_unreadable": "This message was downloaded, but Gofer couldn't read its content.",
   "server.error.this_notice_is_not_ready_to_dismiss": "This notice is not ready to dismiss.",
   "server.error.this_occurrence_cannot_be_deleted_refresh_the": "This occurrence cannot be deleted. Refresh the calendar and check its write access.",
   "server.error.this_outgoing_send_cannot_be_canceled_in_its": "this outgoing send cannot be canceled in its current state",

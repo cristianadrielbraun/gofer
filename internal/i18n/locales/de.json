@@ -6482,6 +6482,7 @@
   "server.error.password_for_new_server": "Gib das Passwort erneut ein, um dich bei einem anderen Server anzumelden.",
   "server.error.oauth_servers_fixed": "Die Server eines Kontos, das sich mit Google oder Microsoft anmeldet, können nicht geändert werden.",
   "server.error.this_message_couldn_t_be_downloaded_from": "Diese Nachricht konnte nicht vom Mailserver heruntergeladen werden.",
+  "server.error.this_message_was_downloaded_but_unreadable": "Diese Nachricht wurde heruntergeladen, aber Gofer konnte ihren Inhalt nicht lesen.",
   "server.error.this_notice_is_not_ready_to_dismiss": "Diese Benachrichtigung kann noch nicht ausgeblendet werden.",
   "server.error.this_occurrence_cannot_be_deleted_refresh_the": "Dieser Termin kann nicht gelöscht werden. Aktualisiere den Kalender und prüfe den Schreibzugriff.",
   "server.error.this_outgoing_send_cannot_be_canceled_in_its": "Der ausgehende Versand kann in seinem aktuellen Status nicht abgebrochen werden",

@@ -6494,6 +6494,7 @@
   "server.error.password_for_new_server": "Escribe la contraseña de nuevo para iniciar sesión en otro servidor.",
   "server.error.oauth_servers_fixed": "Los servidores de una cuenta que inicia sesión con Google o Microsoft no se pueden cambiar.",
   "server.error.this_message_couldn_t_be_downloaded_from": "No se pudo descargar este mensaje del servidor de correo.",
+  "server.error.this_message_was_downloaded_but_unreadable": "Este mensaje se descargó, pero Gofer no pudo leer su contenido.",
   "server.error.this_notice_is_not_ready_to_dismiss": "Este aviso todavía no se puede descartar.",
   "server.error.this_occurrence_cannot_be_deleted_refresh_the": "Esta repetición no se puede eliminar. Actualiza el calendario y revisa su acceso de escritura.",
   "server.error.this_outgoing_send_cannot_be_canceled_in_its": "este envío no se puede cancelar en su estado actual",

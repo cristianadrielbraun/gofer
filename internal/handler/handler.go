@@ -2048,6 +2048,9 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 	// that never reports its height.
 	var fetchErr error
 	var fetchAccountID string
+	// Set once the message itself was obtained, so that text that can't be
+	// read is not blamed on the download.
+	var parsedNow bool
 	if msgID > 0 && !h.db.IsBodyFetchedInternal(ctx, msgID) {
 		info, err := h.db.GetMessageFetchInfoForUser(ctx, msgID, userID)
 		if err == nil && info != nil {
@@ -2061,6 +2064,7 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				fetchErr = err
 			} else if parsed != nil {
+				parsedNow = true
 				if original {
 					body = originalBodyFromParsedMessage(parsed.ParsedMessage, msgID)
 				} else {
@@ -2088,6 +2092,8 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case fetchErr != nil:
 				err = fetchErr
+			case err == nil && parsedNow:
+				err = errMessageBodyUnreadable
 			case err == nil:
 				err = errors.New("message body is not saved yet")
 			}
