@@ -289,3 +289,52 @@ func TestIMAPDraftVersionSurvivesItsOwnSync(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderDraftVersionSurvivesItsOwnSync(t *testing.T) {
+	for _, change := range []string{"same copy", "new copy", "saved here again"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			db, id, state := seedIMAPDraftSyncTest(t)
+			if _, err := db.Write().Exec("UPDATE accounts SET provider='outlook' WHERE id='acc'"); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.SetMessageProviderMessageID(ctx, id, "copy-1"); err != nil {
+				t.Fatal(err)
+			}
+			before, err := db.DraftVersion(ctx, state.AccountID, state.DraftKey, id)
+			if err != nil || before.Token != ProviderDraftVersion(id, before.SavedAt, "copy-1") || !before.Provider {
+				t.Fatalf("version of the saved draft = %+v, %v", before, err)
+			}
+			if queued := LocalDraftVersion(id, before.SavedAt); !before.Is(queued) || before.Is(LocalDraftVersion(id, before.SavedAt.Add(time.Microsecond))) {
+				t.Fatalf("%+v must be the save %q and no other", before, queued)
+			}
+			m := ProviderSyncMessage{
+				AccountID: state.AccountID, FolderID: state.FolderID, ProviderMessageID: "copy-1", InternetMessageID: state.DraftKey,
+				Subject: "Local draft", FromEmail: "user@example.com", IsDraft: true, DateReceived: before.SavedAt.Truncate(time.Second),
+			}
+			if change == "new copy" {
+				m.ProviderMessageID = "copy-2"
+			}
+			if _, err := db.UpsertProviderSyncMessages(ctx, []ProviderSyncMessage{m}); err != nil {
+				t.Fatal(err)
+			}
+			if change == "saved here again" {
+				if _, err := db.SaveDraftMessage(ctx, DraftMessageInput{
+					AccountID: "acc", FolderID: "drafts", InternetMessageID: state.DraftKey, Subject: "Local draft", FromEmail: "user@example.com", Date: time.Now().UTC(),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			same := change == "same copy"
+			if after, err := db.DraftVersion(ctx, state.AccountID, state.DraftKey, id); err != nil || after.Is(before.Token) != same {
+				t.Fatalf("version after sync = %+v, %v", after, err)
+			}
+			// The sync can also come between checking a sent draft and
+			// removing it.
+			send := OutgoingSend{AccountID: state.AccountID, DraftID: state.DraftKey, MessageID: id}
+			if folder, err := db.DiscardDeliveredDraft(ctx, send, before.Token); err != nil || (folder != "") != same {
+				t.Fatalf("removed from folder %q, %v", folder, err)
+			}
+		})
+	}
+}
