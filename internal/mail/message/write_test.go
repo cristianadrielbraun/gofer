@@ -44,6 +44,34 @@ func TestBuildMIMEMessageOmitsBccForSMTPEnvelope(t *testing.T) {
 	}
 }
 
+// Mail with only a Bcc says in To that it leaves its recipients out. With a Cc,
+// or where the provider reads the Bcc from the message, nothing is added.
+func TestBuildMIMEMessageWithoutTo(t *testing.T) {
+	list, _ := ParseAddressList("sam@example.com")
+	for _, tc := range []struct {
+		name  string
+		msg   OutgoingMessage
+		build func(*OutgoingMessage) ([]byte, error)
+		to    string
+	}{
+		{"only Bcc", OutgoingMessage{Bcc: list}, BuildMIMEMessage, "undisclosed-recipients:;"},
+		{"only Cc", OutgoingMessage{CC: list}, BuildMIMEMessage, ""},
+		{"only Bcc for Gmail and Outlook", OutgoingMessage{Bcc: list}, BuildMIMEMessageForGraph, ""},
+	} {
+		msg := tc.msg
+		msg.FromEmail, msg.Subject, msg.TextBody, msg.MessageID = "alex@example.com", "Lunch on Friday?", "See you there", "<lunch@example.com>"
+		raw, err := tc.build(&msg)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		reader := readBuiltMail(t, raw)
+		to, err := reader.Header.AddressList("To")
+		if got := reader.Header.Get("To"); got != tc.to || err != nil || len(to) != 0 {
+			t.Fatalf("%s: To = %q, read as %v, %v", tc.name, got, to, err)
+		}
+	}
+}
+
 func TestBuildMIMEMessageForGraphIncludesBcc(t *testing.T) {
 	to, _ := ParseAddressList("to@example.com")
 	bcc, _ := ParseAddressList("hidden@example.com")

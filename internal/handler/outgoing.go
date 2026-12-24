@@ -1064,12 +1064,12 @@ func (h *Handler) outgoingMessageFromDraft(ctx context.Context, localMessageID i
 	if email == nil || !email.IsDraft {
 		return nil, fmt.Errorf("scheduled draft no longer exists")
 	}
-	to, err := message.ParseAddressList(contactsToAddressList(email.To))
-	if err != nil || len(to) == 0 {
+	to, toErr := message.ParseAddressList(contactsToAddressList(email.To))
+	cc, ccErr := message.ParseAddressList(contactsToAddressList(email.CC))
+	bcc, bccErr := message.ParseAddressList(contactsToAddressList(email.BCC))
+	if errors.Join(toErr, ccErr, bccErr) != nil || len(to)+len(cc)+len(bcc) == 0 {
 		return nil, fmt.Errorf("scheduled draft has no valid recipients")
 	}
-	cc, _ := message.ParseAddressList(contactsToAddressList(email.CC))
-	bcc, _ := message.ParseAddressList(contactsToAddressList(email.BCC))
 	htmlBody := strings.TrimSpace(email.HTMLBody)
 	if htmlBody != "" && !strings.Contains(strings.ToLower(htmlBody), "<html") {
 		htmlBody = "<html><body>" + htmlBody + "</body></html>"

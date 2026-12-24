@@ -12,6 +12,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -378,6 +379,31 @@ func TestUserComposeSentCopyKeepsBcc(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A message with only a Bcc, or only a Cc, is sent now or later like any
+// other.
+func TestUserComposeSendsWithoutTo(t *testing.T) {
+	f, imap, smtp := newUserComposeFixture(t)
+	sent := f.compose(t, "alice", "/compose", url.Values{"bcc": {"casey@example.com"}, "subject": {"Lunch on Friday?"}, "body": {"See you there"}})
+	waitUserIMAP(t, func() bool {
+		return f.sendStatus(t, "alice", sent["send_id"].(string)).SentCopyStatus == storage.SentCopyComplete
+	})
+	smtp.mu.Lock()
+	delivered := append([]string(nil), smtp.accepted["alice"]...)
+	smtp.mu.Unlock()
+	if len(delivered) != 1 || strings.Contains(delivered[0], "casey@example.com") {
+		t.Fatalf("delivered = %q, want one message that doesn't name its Bcc", delivered)
+	}
+	if copies := imap.rawCopies("alice", "Sent"); len(copies) != 1 || !strings.Contains(copies[0], "Bcc: <casey@example.com>\r\n") {
+		t.Fatalf("Sent copies = %q, want one with its Bcc", copies)
+	}
+
+	at := time.Now().UTC().Add(time.Hour).Truncate(5 * time.Minute)
+	later := f.compose(t, "alice", "/compose/schedule", url.Values{"draft_id": {"<later@example.com>"}, "cc": {"sam@example.com"}, "subject": {"Plans"}, "body": {"Free on Saturday?"}, "schedule_timezone": {"UTC"}, "schedule_date": {at.Format("2006-01-02")}, "schedule_hour": {at.Format("15")}, "schedule_minute": {at.Format("04")}})
+	if send := f.sendStatus(t, "alice", later["send_id"].(string)); send.Status != storage.OutgoingSendPending || !slices.Equal(send.EnvelopeRecipients, []string{"sam@example.com"}) {
+		t.Fatalf("scheduled = %s to %q", send.Status, send.EnvelopeRecipients)
 	}
 }
 

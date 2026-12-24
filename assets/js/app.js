@@ -20995,6 +20995,15 @@ function finalizeComposeRecipients(form) {
   return valid
 }
 
+// composeHasRecipients says whether the message goes to anyone: one address is
+// enough, in To, Cc or Bcc.
+function composeHasRecipients(form) {
+  return ["to", "cc", "bcc"].some(function (name) {
+    var field = form.querySelector('input[name="' + name + '"]')
+    return !!field && !!field.value.trim()
+  })
+}
+
 function _composeFormFrom(el) {
   if (el && el.closest) {
     var form = el.closest("#compose-form, #compose-pane-form")
@@ -25641,8 +25650,7 @@ function sendCompose(fromPane) {
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
-  var toField = form.querySelector('input[name="to"]')
-  if (!toField || !toField.value.trim()) {
+  if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }
@@ -25868,8 +25876,7 @@ function scheduleCompose(fromPane, trigger) {
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
-  var toField = form.querySelector('input[name="to"]')
-  if (!toField || !toField.value.trim()) {
+  if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }

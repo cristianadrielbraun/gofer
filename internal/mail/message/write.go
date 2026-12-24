@@ -188,6 +188,11 @@ func outgoingMIMEHeader(msg *OutgoingMessage, includeBcc bool, extraHeaders map[
 	}
 	if includeBcc {
 		header.SetAddressList("Bcc", msg.Bcc)
+	} else if len(msg.To) == 0 && len(msg.CC) == 0 && len(msg.Bcc) > 0 {
+		// Mail with only Bcc would say nothing about who it is for, which
+		// some spam filters count against it. This is the usual way to say
+		// that it leaves its recipients out.
+		header.Set("To", "undisclosed-recipients:;")
 	}
 	header.SetSubject(msg.Subject)
 	header.SetDate(msg.Date)

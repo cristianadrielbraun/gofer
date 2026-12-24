@@ -82,6 +82,50 @@ func (c *fakeSentCopyIMAPClient) DeleteMessagesIfUIDValidity(_ context.Context, 
 
 func (c *fakeSentCopyIMAPClient) Close() error { return nil }
 
+// One recipient is enough, in any of the three fields. Without one, or with
+// something in a field that isn't an address, nothing is sent: the message
+// must not go out to only some of the people it was written to.
+func TestHandleComposeTakesARecipientInAnyField(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	for _, tc := range []struct {
+		name string
+		form url.Values
+		want []string
+		text string
+	}{
+		{"only Cc", url.Values{"cc": {"sam@example.com"}}, []string{"sam@example.com"}, ""},
+		{"only Bcc", url.Values{"bcc": {"Casey Moore <casey@example.com>"}}, []string{"casey@example.com"}, ""},
+		{"nobody", url.Values{"to": {" "}, "cc": {""}}, nil, "Please enter at least one recipient."},
+		{"bad To", url.Values{"to": {"sam"}, "cc": {"casey@example.com"}}, nil, "Fix invalid recipient addresses before sending"},
+		{"bad Cc", url.Values{"to": {"sam@example.com"}, "cc": {"casey"}}, nil, "Fix invalid recipient addresses before sending"},
+		{"bad Bcc", url.Values{"to": {"sam@example.com"}, "bcc": {"casey"}}, nil, "Fix invalid recipient addresses before sending"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.form.Set("account_id", "victim-account")
+			tc.form.Set("body", "See you there")
+			rec := httptest.NewRecorder()
+			h.handleCompose(rec, composeIdentityRequest(t, "/compose", tc.form))
+			var response map[string]string
+			if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == nil {
+				if rec.Code != http.StatusBadRequest || response["error"] != tc.text {
+					t.Fatalf("response = %d %v, want 400 %q", rec.Code, response, tc.text)
+				}
+				return
+			}
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("response = %d %v", rec.Code, response)
+			}
+			queued, err := db.GetOutgoingSend(t.Context(), response["send_id"])
+			if err != nil || !slices.Equal(queued.EnvelopeRecipients, tc.want) {
+				t.Fatalf("envelope = %q, %v, want %q", queued.EnvelopeRecipients, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestHandleComposePersistsMIMEBeforeReturningAccepted(t *testing.T) {
 	h, db := newAccountOwnershipTestHandler(t)
 	form := url.Values{
