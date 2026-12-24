@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -171,6 +173,76 @@ func TestOutlookSharedSenderRequiresVerifiedMailbox(t *testing.T) {
 	}
 	if _, err := db.OutlookSenderMailbox(ctx, "a", box); err == nil {
 		t.Error("missing shared mailbox fell back to the signed-in user")
+	}
+}
+
+// A reply finds the message it answers by the ID its recipients have and by
+// the one Gofer submitted, in the mailbox it is sent from first, and never in
+// a shared mailbox that is turned off.
+func TestComposeParentsByEitherMessageID(t *testing.T) {
+	ctx := t.Context()
+	db := newContactsTestDB(t)
+	if _, err := db.Write().Exec(`INSERT INTO accounts(id,user_id,provider,email_address) VALUES('a','default','outlook','alex@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	const box = "sales@example.com"
+	if _, _, err := db.ApplySharedMailboxDiscovery(ctx, "a", []string{box}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertFolders(ctx, []UpsertFolderInput{
+		{ID: "personal", AccountID: "a", RemoteID: "Sent", ProviderRemoteID: "f", Name: "Sent", Role: "sent", Selectable: true},
+		{ID: "shared", AccountID: "a", RemoteID: "sales/Sent", ProviderRemoteID: box + ":f", Name: "Sent", Role: "custom", SharedMailbox: box, SharedRole: "sent", Selectable: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.UpsertProviderSyncMessages(ctx, []ProviderSyncMessage{
+		{AccountID: "a", FolderID: "personal", ProviderMessageID: "m", InternetMessageID: "<submitted@example.com>", Subject: "Personal"},
+		{AccountID: "a", FolderID: "shared", ProviderMessageID: box + ":m", InternetMessageID: "<submitted@example.com>", Subject: "Shared"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`UPDATE messages SET message_id_normalized='renamed@example.net'`); err != nil {
+		t.Fatal(err)
+	}
+	personal, shared := ComposeParent{"Personal", "renamed@example.net"}, ComposeParent{"Shared", "renamed@example.net"}
+	check := func(from string, want ...ComposeParent) {
+		t.Helper()
+		for _, id := range []string{"renamed@example.net", "submitted@example.com"} {
+			if got, err := db.ComposeParents(ctx, "a", id, from); err != nil || !slices.Equal(got, want) {
+				t.Errorf("parents of a reply from %s to %s = %v, %v; want %v", from, id, got, err, want)
+			}
+		}
+	}
+	check("alex@example.com", personal, shared)
+	check(box, shared, personal)
+	if err := db.SetSharedMailboxEnabled(ctx, "a", box, false); err != nil {
+		t.Fatal(err)
+	}
+	check(box, personal)
+}
+
+// Every send and every save of a reply's draft looks its parent up, so that
+// must not read all of the account's mail.
+func TestComposeParentLookupsUseIndexes(t *testing.T) {
+	db := newContactsTestDB(t)
+	for query, column := range map[string]string{composeParentsByProviderID: "message_id_normalized", composeParentsBySubmittedID: "internet_message_id"} {
+		rows, err := db.Read().Query(`EXPLAIN QUERY PLAN `+query, "a", "parent@example.com", sharedMailboxNotYetSeen, "alex@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		if text := strings.Join(plan, "\n"); !strings.Contains(text, "(account_id=? AND "+column+"=?)") {
+			t.Errorf("query plan for\n%s\n%s", query, text)
+		}
 	}
 }
 

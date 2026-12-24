@@ -301,25 +301,55 @@ func verifiedOutlookMailboxSQL(mailboxColumn string) string {
 		AND sm.state='active' AND sm.last_seen_at<>? AND COALESCE(ls.last_error,'')<>'` + outlookConsentMissing + `')`
 }
 
-// ComposeParentSubjects returns the subjects of accessible copies of the
-// parent within this account. The same delivery can reach several mailboxes.
-func (db *DB) ComposeParentSubjects(ctx context.Context, account, parentID, from string) ([]string, error) {
-	rows, err := db.Read().QueryContext(ctx, `SELECT m.subject FROM messages m
-		WHERE m.account_id=? AND m.message_id_normalized=? AND (m.graph_mailbox='' OR `+verifiedOutlookMailboxSQL("m.graph_mailbox")+`)
-		ORDER BY m.graph_mailbox=? COLLATE NOCASE DESC`, account, parentID, sharedMailboxNotYetSeen, from)
+// ComposeParent is a stored copy of the message a reply answers.
+type ComposeParent struct {
+	Subject string
+	// MessageID is the ID its recipients know it by, without the brackets.
+	MessageID string
+}
+
+// How ComposeParents finds the message a reply answers, in this order. A
+// provider that renames what it sends, as Gmail does, leaves the ID Gofer
+// submitted in internet_message_id, and its own, the one the recipients have,
+// in message_id_normalized. They are two queries because SQLite reads all of
+// an account's messages for one that asks for either ID.
+var (
+	composeParentsByProviderID  = composeParentsSQL("message_id_normalized")
+	composeParentsBySubmittedID = composeParentsSQL("internet_message_id")
+)
+
+func composeParentsSQL(idColumn string) string {
+	return `SELECT m.subject, m.message_id_normalized FROM messages m
+		WHERE m.account_id=? AND m.` + idColumn + `=? AND (m.graph_mailbox='' OR ` + verifiedOutlookMailboxSQL("m.graph_mailbox") + `)
+		ORDER BY m.graph_mailbox=? COLLATE NOCASE DESC`
+}
+
+// ComposeParents returns the accessible copies of the message with parentID,
+// a normalized Message-ID, within this account, those in the mailbox of from
+// first. The same delivery can reach several mailboxes.
+func (db *DB) ComposeParents(ctx context.Context, account, parentID, from string) ([]ComposeParent, error) {
+	parents, err := db.composeParents(ctx, composeParentsByProviderID, account, parentID, from)
+	if err != nil || len(parents) > 0 {
+		return parents, err
+	}
+	return db.composeParents(ctx, composeParentsBySubmittedID, account, "<"+parentID+">", from)
+}
+
+func (db *DB) composeParents(ctx context.Context, query, account, id, from string) ([]ComposeParent, error) {
+	rows, err := db.Read().QueryContext(ctx, query, account, id, sharedMailboxNotYetSeen, from)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("find the message a reply answers: %w", err)
 	}
 	defer rows.Close()
-	var subjects []string
+	var parents []ComposeParent
 	for rows.Next() {
-		var subject string
-		if err := rows.Scan(&subject); err != nil {
-			return nil, err
+		var parent ComposeParent
+		if err := rows.Scan(&parent.Subject, &parent.MessageID); err != nil {
+			return nil, fmt.Errorf("scan the message a reply answers: %w", err)
 		}
-		subjects = append(subjects, subject)
+		parents = append(parents, parent)
 	}
-	return subjects, rows.Err()
+	return parents, rows.Err()
 }
 
 // AddOutlookMailbox records one verified address and its reply identity

@@ -124,6 +124,29 @@ func (snapshot outgoingMessageSnapshot) outgoingMessage() *message.OutgoingMessa
 	}
 }
 
+// datedForSendingNow returns a scheduled send's MIME data and snapshot with
+// the date it goes out when it is sent before its time. One whose time has
+// passed keeps its date, as every retry does: an earlier attempt may already
+// have delivered it.
+func datedForSendingNow(send storage.OutgoingSend) (mimeData, messageJSON []byte, err error) {
+	var snapshot outgoingMessageSnapshot
+	if err := json.Unmarshal(send.MessageJSON, &snapshot); err != nil {
+		return nil, nil, fmt.Errorf("decode outgoing message: %w", err)
+	}
+	now := time.Now().UTC()
+	if !snapshot.Date.After(now) {
+		return send.MIMEData, send.MessageJSON, nil
+	}
+	snapshot.Date = now
+	if mimeData, err = message.WithDate(send.MIMEData, now); err != nil {
+		return nil, nil, err
+	}
+	if messageJSON, err = json.Marshal(snapshot); err != nil {
+		return nil, nil, fmt.Errorf("encode outgoing message: %w", err)
+	}
+	return mimeData, messageJSON, nil
+}
+
 func snapshotOutgoingAddresses(addresses []*mail.Address) []outgoingAddressSnapshot {
 	out := make([]outgoingAddressSnapshot, 0, len(addresses))
 	for _, address := range addresses {

@@ -7005,6 +7005,7 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	}
 	queued, err := h.queueOutgoingMessage(ctx, accountID, localDraftMessageID, draftID, msg, time.Now().UTC(), false)
 	if err != nil {
+		log.Printf("compose: queue account=%s: %v", accountID, err)
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to queue message")
 		return
 	}
@@ -7061,6 +7062,9 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 		// The form says how to send it, which the draft alone can't.
 		saved.Sender.apply(msg)
 	}
+	// Dated when it goes out, as Gmail and Outlook date a scheduled message:
+	// the MIME is built now and sent unchanged, Date header included.
+	msg.Date = scheduledFor.UTC()
 	scheduled, err := h.queueOutgoingMessage(r.Context(), saved.AccountID, saved.MessageID, saved.DraftID, msg, scheduledFor, true)
 	if err != nil {
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to schedule message")
@@ -7259,18 +7263,23 @@ func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, from
 	}
 	parentID := ids[0]
 
-	// The parent's own subject, not its stored normalized_subject: mail
-	// saved before Gofer knew a prefix, such as 答复:, still has it there.
-	parents, err := h.db.ComposeParentSubjects(ctx, accountID, parentID, from)
+	parents, err := h.db.ComposeParents(ctx, accountID, parentID, from)
 	if err != nil {
 		return "", ""
 	}
+	// The parent's own subject, not its stored normalized_subject: mail
+	// saved before Gofer knew a prefix, such as 答复:, still has it there.
 	want := message.BaseSubject(subject)
 	for _, parent := range parents {
-		if want != "" && message.BaseSubject(parent) == want {
-			inReplyTo := "<" + parentID + ">"
-			return inReplyTo, message.FormatReferences(referencesRaw, inReplyTo)
+		if want == "" || message.BaseSubject(parent.Subject) != want {
+			continue
 		}
+		if parent.MessageID != "" && parent.MessageID != parentID {
+			referencesRaw = strings.ReplaceAll(referencesRaw, "<"+parentID+">", "<"+parent.MessageID+">")
+			parentID = parent.MessageID
+		}
+		inReplyTo := "<" + parentID + ">"
+		return inReplyTo, message.FormatReferences(referencesRaw, inReplyTo)
 	}
 	return "", ""
 }
