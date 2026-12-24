@@ -70,6 +70,8 @@ func (h *Handler) handleMarkMessagesSpamState(w http.ResponseWriter, r *http.Req
 		if err != nil {
 			if errors.Is(err, errNoSpamFolder) {
 				noteMissingFolder(w, infos[0].AccountID, "junk")
+			} else if errors.Is(err, errNoLocalInbox) {
+				noteMissingFolder(w, infos[0].AccountID, "inbox")
 			} else {
 				missingFolder(w, infos[0].AccountID, "junk", "", err)
 			}
@@ -80,9 +82,11 @@ func (h *Handler) handleMarkMessagesSpamState(w http.ResponseWriter, r *http.Req
 			continue
 		}
 
-		if strings.EqualFold(h.spamAccountProvider(ctx, infos[0].MessageMutationInfo), providers.ProviderJMAP) {
+		provider := h.spamAccountProvider(ctx, infos[0].MessageMutationInfo)
+		if jmap := strings.EqualFold(provider, providers.ProviderJMAP); jmap || provider == providers.ProviderLocal {
 			// On JMAP, spam is a move into Junk, or back to the inbox, sent to
-			// the server through the queued changes like any other move.
+			// the server through the queued changes like any other move. In
+			// Local folders it is only the move: no server learns from it.
 			var moving []storage.ThreadMessageMutationInfo
 			for _, info := range infos {
 				if info.FolderID != destFolderID {
@@ -98,7 +102,9 @@ func (h *Handler) handleMarkMessagesSpamState(w http.ResponseWriter, r *http.Req
 					continue
 				}
 			}
-			h.queueJMAPSpamKeywords(ctx, infos, destFolderID, disposition)
+			if jmap {
+				h.queueJMAPSpamKeywords(ctx, infos, destFolderID, disposition)
+			}
 			updatedTargets++
 			updatedMessages += len(infos)
 			h.publishSpamMutation(infos, destFolderID)
@@ -141,6 +147,10 @@ func (h *Handler) handleMarkMessagesSpamState(w http.ResponseWriter, r *http.Req
 	if updatedMessages == 0 && firstErr != nil {
 		if errors.Is(firstErr, errNoSpamFolder) {
 			http.Error(w, serverText(r.Context(), noSpamFolderMessage), http.StatusBadRequest)
+			return
+		}
+		if errors.Is(firstErr, errNoLocalInbox) {
+			http.Error(w, serverText(r.Context(), firstErr.Error()), http.StatusBadRequest)
 			return
 		}
 		var shared *storage.SharedFolderMissingError
@@ -191,6 +201,9 @@ func (h *Handler) spamDestinationFolder(ctx context.Context, accountID, fromFold
 			return "", "", err
 		}
 		if folderID == "" {
+			if provider, err := h.db.GetAccountProvider(ctx, accountID); err == nil && provider == providers.ProviderLocal {
+				return "", "", errNoLocalInbox
+			}
 			return "", "", fmt.Errorf("no inbox folder found")
 		}
 		return folderID, remoteID, nil
@@ -216,6 +229,10 @@ func (h *Handler) spamDestinationFolder(ctx context.Context, accountID, fromFold
 	}
 	return "", "", errNoSpamFolder
 }
+
+// errNoLocalInbox means none of the Local folders is the Inbox yet. The page
+// offers to choose one, which an account's inbox on a server never needs.
+var errNoLocalInbox = errors.New("no inbox folder found")
 
 // errNoSpamFolder means the account has no folder for spam to go to;
 // noSpamFolderMessage says so to the user.

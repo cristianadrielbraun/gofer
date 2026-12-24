@@ -13,9 +13,29 @@ import (
 // for servers that report none, or the wrong one. The inbox is always INBOX.
 var ChoosableFolderRoles = []string{"sent", "drafts", "trash", "junk", "archive"}
 
+// LocalChoosableFolderRoles are the roles people can give one of their Local
+// folders. No server says which folder is the Inbox there, so none is until
+// one is chosen. Archive and Trash are the folders Gofer made for them, and
+// Local folders send no mail, so they need no Sent or Drafts.
+var LocalChoosableFolderRoles = []string{"inbox", "junk"}
+
+// FolderRolesFor returns the roles people can give the folders of an account
+// of provider: ChoosableFolderRoles on IMAP, LocalChoosableFolderRoles in
+// Local folders, and none elsewhere, where the provider decides.
+func FolderRolesFor(provider string) []string {
+	switch provider {
+	case providers.ProviderIMAP:
+		return ChoosableFolderRoles
+	case providers.ProviderLocal:
+		return LocalChoosableFolderRoles
+	}
+	return nil
+}
+
 // ErrFolderRoleChoice means the roles chosen are not ones that can be chosen,
-// name a folder twice, or name the inbox or a folder the account doesn't
-// have.
+// name a folder twice, or name a folder that can't take a role: the inbox of
+// an IMAP account, Archive, Trash or a folder inside Trash of Local folders,
+// or one the account doesn't have.
 var ErrFolderRoleChoice = errors.New("those folders cannot be given those roles")
 
 // migrateV129ToV130 lets people choose an IMAP account's Sent, Drafts, Trash,
@@ -76,13 +96,15 @@ func (db *DB) FolderRoleChoices(ctx context.Context, accountID string) (map[stri
 	return choices, rows.Err()
 }
 
-// SetFolderRoleChoices replaces the roles chosen by hand for one of the
-// owner's IMAP accounts' own folders. choices maps a role from
-// ChoosableFolderRoles to the ID of the folder given it; a role left out goes
-// back to the folder the server reports. A chosen role moves to its folder at
-// once; the next folder sync renames the folders and gives a role left out
-// back to the server's. A shared mailbox's folder can't be chosen: it never
-// stands for the account's own Sent or Trash.
+// SetFolderRoleChoices replaces the roles chosen by hand for the own folders
+// of one of the owner's IMAP accounts, or for their Local folders. choices
+// maps a role from FolderRolesFor to the ID of the folder given it. On IMAP a
+// role left out goes back to the folder the server reports. A chosen role
+// moves to its folder at once; the next folder sync renames the folders and
+// gives a role left out back to the server's. A shared mailbox's folder can't
+// be chosen: it never stands for the account's own Sent or Trash. In Local
+// folders, which nothing syncs, the change is complete at once and a role
+// left out is no folder's.
 func (db *DB) SetFolderRoleChoices(ctx context.Context, userID, accountID string, choices map[string]string) error {
 	return db.SetFolderRoleChoicesIn(ctx, userID, accountID, map[string]map[string]string{"": choices})
 }
@@ -100,11 +122,18 @@ func (db *DB) SetFolderRoleChoicesIn(ctx context.Context, userID, accountID stri
 	defer tx.Rollback()
 	var provider string
 	err = tx.QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ? AND user_id = ? AND COALESCE(is_deleting, 0) = 0`, accountID, userID).Scan(&provider)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && provider != providers.ProviderIMAP) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(FolderRolesFor(provider)) == 0) {
 		return ErrFolderRoleChoice
 	}
 	if err != nil {
 		return err
+	}
+	if provider == providers.ProviderLocal {
+		// Local folders have no shared mailboxes.
+		if err := setLocalFolderRolesTx(ctx, tx, accountID, choices[""]); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	for mailbox, set := range choices {
 		if err := setFolderRoleChoicesTx(ctx, tx, accountID, mailbox, set); err != nil {
@@ -152,6 +181,59 @@ func setFolderRoleChoicesTx(ctx context.Context, tx *sql.Tx, accountID, mailbox 
 		}
 	}
 	return nil
+}
+
+// localFolderRoleIcons are the icons of the roles a Local folder can be
+// given, as sync gives them to other accounts' folders.
+var localFolderRoleIcons = map[string]string{"inbox": "inbox", "junk": "alert-circle"}
+
+// setLocalFolderRolesTx gives the roles in choices to Local folders, and
+// takes them from the folders that had them before. With no sync to do it
+// later, it also sets what follows from a role: the folder's icon, and its
+// place, with the special folders first as in other accounts. A folder that
+// loses its role goes after the others, like a new one.
+func setLocalFolderRolesTx(ctx context.Context, tx *sql.Tx, accountID string, choices map[string]string) error {
+	chosen := map[string]bool{}
+	for role, folderID := range choices {
+		if !slices.Contains(LocalChoosableFolderRoles, role) || chosen[folderID] {
+			return ErrFolderRoleChoice
+		}
+		chosen[folderID] = true
+	}
+	for _, role := range LocalChoosableFolderRoles {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE folders SET role = 'custom', role_choice = '', icon = 'folder', updated_at = CURRENT_TIMESTAMP,
+			  sort_order = (SELECT MAX(sort_order) + 1 FROM folders WHERE account_id = ?)
+			WHERE account_id = ? AND role = ? AND id != ?`, accountID, accountID, role, choices[role]); err != nil {
+			return err
+		}
+	}
+	for role, folderID := range choices {
+		// A folder in Trash is on its way out: emptying Trash deletes it.
+		result, err := tx.ExecContext(ctx, `
+			WITH RECURSIVE above(id, parent_id, role) AS (
+				SELECT id, parent_id, role FROM folders WHERE id = ?
+				UNION
+				SELECT f.id, f.parent_id, f.role FROM folders f JOIN above ON f.id = above.parent_id
+			)
+			UPDATE folders SET role = ?, role_choice = ?, icon = ?, updated_at = CURRENT_TIMESTAMP
+			WHERE id = ? AND account_id = ? AND role IN ('custom', ?) AND selectable = 1
+			  AND COALESCE(discovery_state, 'active') = 'active'
+			  AND NOT EXISTS (SELECT 1 FROM above WHERE role = 'trash')`,
+			folderID, role, role, localFolderRoleIcons[role], folderID, accountID, role)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return ErrFolderRoleChoice
+		}
+	}
+	_, err := tx.ExecContext(ctx, `
+		UPDATE folders SET sort_order = CASE role WHEN 'inbox' THEN -4 WHEN 'archive' THEN -3 WHEN 'junk' THEN -2 ELSE -1 END
+		WHERE account_id = ? AND role IN ('inbox', 'archive', 'junk', 'trash')`, accountID)
+	return err
 }
 
 // FolderRoleFolder is a folder of an account as the folder roles dialog

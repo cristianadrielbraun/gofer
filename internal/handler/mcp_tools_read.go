@@ -545,8 +545,12 @@ func (h *Handler) mcpFetchBody(ctx context.Context, userID string, msgID int64) 
 		}
 		return nil
 	})
-	if err != nil || fetched {
+	if err != nil {
 		return err
+	}
+	if fetched {
+		h.messageOpened(ctx, userID, msgID)
+		return nil
 	}
 	if info == nil {
 		return errors.New("no message with that ID")

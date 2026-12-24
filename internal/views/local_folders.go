@@ -13,9 +13,9 @@ func accountIsLocalFolders(account models.Account) bool {
 	return account.Provider == providers.ProviderLocal
 }
 
-// sendingAccounts returns the accounts mail can be sent from: those with
+// SendingAccounts returns the accounts mail can be sent from: those with
 // mail, other than Local folders.
-func sendingAccounts(accounts []models.Account) []models.Account {
+func SendingAccounts(accounts []models.Account) []models.Account {
 	out := make([]models.Account, 0, len(accounts))
 	for _, account := range mailAccounts(accounts) {
 		if !accountIsLocalFolders(account) {

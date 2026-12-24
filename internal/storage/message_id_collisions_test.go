@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -185,5 +186,46 @@ func TestCopiesWithoutASubjectJoin(t *testing.T) {
 	}
 	if got := storedMessages(t, db); len(got) != 1 {
 		t.Fatalf("stored messages = %#v, want one message", got)
+	}
+}
+
+// The messages of a folder under a Message-ID are found, and so is the one
+// kept under an ID of Gofer's own because another had its Message-ID.
+func TestFindMessagesThatShareAMessageID(t *testing.T) {
+	db := newMessageIDCollisionDB(t, "imap")
+	ctx := t.Context()
+	other := invoiceCopy("archive", 12)
+	other.Subject = "Invoice 7731, corrected"
+	later := invoiceCopy("archive", 13)
+	later.Subject, later.DateSent = other.Subject, invoiceDate.Add(time.Hour)
+	upsertSync(t, db, invoiceCopy("archive", 11), other, later)
+
+	uids := func(messages []MailExportMessage, err error) []uint32 {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []uint32
+		for _, message := range messages {
+			if message.FolderRemoteID != "Archive" {
+				t.Fatalf("message %d is in %q", message.RemoteUID, message.FolderRemoteID)
+			}
+			found = append(found, message.RemoteUID)
+		}
+		return found
+	}
+	if found := uids(db.FolderMessagesUnderID(ctx, "acc", "archive", "invoice-7731@example.com")); !slices.Equal(found, []uint32{11}) {
+		t.Fatalf("under the Message-ID: %v", found)
+	}
+	if found := uids(db.FolderMessagesUnderID(ctx, "acc", "inbox", "invoice-7731@example.com")); len(found) != 0 {
+		t.Fatalf("in another folder: %v", found)
+	}
+	if found := uids(db.FolderMessagesUnderMadeUpID(ctx, "acc", "archive", " "+other.Subject, invoiceDate)); !slices.Equal(found, []uint32{12}) {
+		t.Fatalf("under an ID made up: %v", found)
+	}
+	for id, want := range map[string]bool{"invoice-7731@example.com": true, "invoice-7732@example.com": false} {
+		if found, err := db.HasMessageID(ctx, "acc", id); err != nil || found != want {
+			t.Fatalf("has %s = %v, %v", id, found, err)
+		}
 	}
 }

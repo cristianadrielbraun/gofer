@@ -3,6 +3,8 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +66,12 @@ type outgoingMessageSnapshot struct {
 	// such a draft's stored body, so after sending, this version tells whether
 	// the draft was saved again since, not the body.
 	DraftRevision string `json:"draft_revision,omitempty"`
+	// DraftVersion ties the send to the editor's last save. DraftContent
+	// fingerprints that saved draft, which can differ from what the user
+	// submitted before the next autosave.
+	DraftVersion string `json:"draft_version,omitempty"`
+	DraftContent string `json:"draft_content,omitempty"`
+	KeepDraft    bool   `json:"keep_draft,omitempty"`
 }
 
 type sentCopyIMAPClient interface {
@@ -122,6 +130,39 @@ func (snapshot outgoingMessageSnapshot) outgoingMessage() *message.OutgoingMessa
 		IdentityID:           snapshot.IdentityID,
 		IdentitySMTP:         snapshot.IdentitySMTP,
 	}
+}
+
+// sentCopyMIME returns send's MIME data as the sender keeps it in Sent, with
+// the Bcc that mail sent over SMTP leaves out.
+func (snapshot outgoingMessageSnapshot) sentCopyMIME(send storage.OutgoingSend) ([]byte, error) {
+	raw, err := message.WithBcc(send.MIMEData, restoreOutgoingAddresses(snapshot.BCC))
+	if err != nil {
+		return nil, fmt.Errorf("add Bcc to Sent copy: %w", err)
+	}
+	return raw, nil
+}
+
+// datedForSendingNow returns a scheduled send's MIME data and snapshot with
+// the date it goes out when it is sent before its time. One whose time has
+// passed keeps its date, as every retry does: an earlier attempt may already
+// have delivered it.
+func datedForSendingNow(send storage.OutgoingSend) (mimeData, messageJSON []byte, err error) {
+	var snapshot outgoingMessageSnapshot
+	if err := json.Unmarshal(send.MessageJSON, &snapshot); err != nil {
+		return nil, nil, fmt.Errorf("decode outgoing message: %w", err)
+	}
+	now := time.Now().UTC()
+	if !snapshot.Date.After(now) {
+		return send.MIMEData, send.MessageJSON, nil
+	}
+	snapshot.Date = now
+	if mimeData, err = message.WithDate(send.MIMEData, now); err != nil {
+		return nil, nil, err
+	}
+	if messageJSON, err = json.Marshal(snapshot); err != nil {
+		return nil, nil, fmt.Errorf("encode outgoing message: %w", err)
+	}
+	return mimeData, messageJSON, nil
 }
 
 func snapshotOutgoingAddresses(addresses []*mail.Address) []outgoingAddressSnapshot {
@@ -199,6 +240,11 @@ func buildOutgoingMIME(transport string, msg *message.OutgoingMessage) ([]byte, 
 }
 
 func (h *Handler) queueOutgoingMessage(ctx context.Context, accountID string, localMessageID int64, draftID string, msg *message.OutgoingMessage, sendAfter time.Time, scheduled bool) (storage.OutgoingSend, error) {
+	return h.queueComposeMessage(ctx, composeDraftSaveResult{AccountID: accountID, MessageID: localMessageID, DraftID: draftID}, msg, sendAfter, scheduled)
+}
+
+func (h *Handler) queueComposeMessage(ctx context.Context, draft composeDraftSaveResult, msg *message.OutgoingMessage, sendAfter time.Time, scheduled bool) (storage.OutgoingSend, error) {
+	accountID, localMessageID, draftID := draft.AccountID, draft.MessageID, strings.TrimSpace(draft.DraftID)
 	if h.userMutationState != nil && localMessageID > 0 {
 		draft, err := h.db.GetEmailByIDForUser(ctx, fmt.Sprint(localMessageID), h.userMutationState.owner)
 		if err != nil || draft == nil || !draft.IsDraft || draft.AccountID != accountID {
@@ -222,9 +268,29 @@ func (h *Handler) queueOutgoingMessage(ctx context.Context, accountID string, lo
 		return storage.OutgoingSend{}, fmt.Errorf("build outgoing message: %w", err)
 	}
 	snapshot := snapshotOutgoingMessage(msg)
-	if localMessageID > 0 && strings.TrimSpace(draftID) != "" {
-		if snapshot.DraftRevision, err = h.db.UserProviderDraftLocalRevision(ctx, accountID, strings.TrimSpace(draftID)); err != nil {
-			return storage.OutgoingSend{}, err
+	if localMessageID > 0 && draftID != "" {
+		version, err := h.db.DraftVersion(ctx, accountID, draftID, localMessageID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return storage.OutgoingSend{}, fmt.Errorf("load outgoing draft: %w", err)
+		}
+		// A send from another tab can be behind a save already in the
+		// database. A client with just the draft ID can vouch only for
+		// the initial save. Otherwise require the usual content match,
+		// except where sync drops the stored body: nothing would match.
+		switch {
+		case version.Token == "" || draft.Version != "" && draft.Version != version.Token:
+			snapshot.KeepDraft = true
+		case version.Provider:
+			snapshot.DraftRevision = version.Token
+		default:
+			snapshot.DraftVersion = version.Token
+			if !scheduled && (draft.Version != "" || version.First) {
+				if snapshot.DraftContent, err = h.savedDraftContent(ctx, localMessageID); err != nil {
+					// The form can still be sent, but leave that draft alone.
+					log.Printf("outgoing-send: keeping unreadable draft account=%s draft=%s: %v", accountID, draftID, err)
+					snapshot.KeepDraft = true
+				}
+			}
 		}
 	}
 	snapshotJSON, err := json.Marshal(snapshot)
@@ -238,7 +304,7 @@ func (h *Handler) queueOutgoingMessage(ctx context.Context, accountID string, lo
 	queued, err := h.db.QueueOutgoingSend(ctx, storage.QueueOutgoingSendInput{
 		AccountID:          accountID,
 		MessageID:          localMessageID,
-		DraftID:            strings.TrimSpace(draftID),
+		DraftID:            draftID,
 		Transport:          transport,
 		EnvelopeFrom:       msg.FromEmail,
 		EnvelopeRecipients: recipients,
@@ -587,7 +653,12 @@ func (h *Handler) reconcileSentCopy(parent context.Context, send storage.Outgoin
 		}
 	}
 
-	result, err := client.AppendMessage(parent, remoteName, send.MIMEData, []goimap.Flag{goimap.FlagSeen}, snapshot.Date)
+	raw, err := snapshot.sentCopyMIME(send)
+	if err != nil {
+		h.finishSentCopy(send, storage.SentCopyFailed, err)
+		return
+	}
+	result, err := client.AppendMessage(parent, remoteName, raw, []goimap.Flag{goimap.FlagSeen}, snapshot.Date)
 	if err != nil {
 		status := storage.SentCopyFailed
 		if imapclient.IsAppendAmbiguous(err) {
@@ -618,8 +689,12 @@ func (h *Handler) fileProviderSentCopy(ctx context.Context, send storage.Outgoin
 		h.finishSentCopy(send, storage.SentCopyFailed, fmt.Errorf("decode Sent copy message: %w", err))
 		return
 	}
+	raw, err := snapshot.sentCopyMIME(send)
+	if err != nil {
+		h.finishSentCopy(send, storage.SentCopyFailed, err)
+		return
+	}
 	var providerID string
-	var err error
 	switch cfg.Provider {
 	case providers.ProviderGmail:
 		var token string
@@ -630,12 +705,12 @@ func (h *Handler) fileProviderSentCopy(ctx context.Context, send storage.Outgoin
 				return doGoogleJSON(ctx, method, endpoint, token, body, out)
 			}
 			threadID := mailpkg.GmailReplyThreadID(ctx, h.db, send.AccountID, send.MIMEData)
-			providerID, err = mailpkg.FileGmailSentCopy(ctx, gmailAPIBaseURL, request, send.MIMEData, snapshot.MessageID, threadID)
+			providerID, err = mailpkg.FileGmailSentCopy(ctx, gmailAPIBaseURL, request, raw, snapshot.MessageID, threadID)
 		}
 	case providers.ProviderJMAP:
 		var password string
 		if password, err = h.accountStore.DecryptPassword(ctx, send.AccountID); err == nil {
-			providerID, err = mailpkg.FileJMAPSentCopy(ctx, cfg, password, send.MIMEData, snapshot.MessageID, snapshot.Date)
+			providerID, err = mailpkg.FileJMAPSentCopy(ctx, cfg, password, raw, snapshot.MessageID, snapshot.Date)
 		}
 	default:
 		err = fmt.Errorf("Gofer can't keep a Sent copy in a %s account", cfg.Provider)
@@ -921,26 +996,24 @@ func (h *Handler) cleanupDeliveredDraft(ctx context.Context, send storage.Outgoi
 	if strings.TrimSpace(send.DraftID) == "" {
 		return
 	}
-	if !h.deliveredSnapshotMatchesDraft(ctx, send) {
-		log.Printf("outgoing-send: keeping draft changed during delivery account=%s draft=%s", send.AccountID, send.DraftID)
-		return
-	}
-	draftProvider, _ := h.db.GetDraftProviderInfoInternal(ctx, send.AccountID, send.DraftID)
-	if send.Transport == storage.OutgoingTransportSMTP {
-		if err := h.queueIMAPDraftDelete(ctx, send.AccountID, send.DraftID, draftProvider); err != nil {
-			log.Printf("outgoing-send: queue remote draft delete account=%s draft=%s: %v", send.AccountID, send.DraftID, err)
-			return
-		}
-	}
-	folderID, err := h.db.DeleteDraftMessage(ctx, send.AccountID, send.DraftID)
+	draftProvider, err := h.db.GetDraftProviderInfoInternal(ctx, send.AccountID, send.DraftID)
 	if err != nil {
-		log.Printf("outgoing-send: delete local draft account=%s draft=%s: %v", send.AccountID, send.DraftID, err)
+		log.Printf("outgoing-send: read draft account=%s draft=%s: %v", send.AccountID, send.DraftID, err)
 		return
 	}
-	if folderID != "" {
-		h.publishMutation(send.AccountID, folderID)
+	folderID, err := h.discardDeliveredDraft(ctx, send)
+	if err != nil {
+		log.Printf("outgoing-send: delete delivered draft account=%s draft=%s: %v", send.AccountID, send.DraftID, err)
+		return
 	}
-	if draftProvider == nil || strings.TrimSpace(draftProvider.ProviderMessageID) == "" {
+	if folderID == "" {
+		return
+	}
+	h.publishMutation(send.AccountID, folderID)
+	if send.Transport == storage.OutgoingTransportSMTP {
+		h.signalOutgoingWorker()
+	}
+	if draftProvider == nil || draftProvider.MessageID != send.MessageID || strings.TrimSpace(draftProvider.ProviderMessageID) == "" {
 		return
 	}
 	var deleteErr error
@@ -957,27 +1030,70 @@ func (h *Handler) cleanupDeliveredDraft(ctx context.Context, send storage.Outgoi
 	}
 }
 
-func (h *Handler) deliveredSnapshotMatchesDraft(ctx context.Context, send storage.OutgoingSend) bool {
-	if send.MessageID <= 0 || len(send.MessageJSON) == 0 {
-		return true
+// savedDraftContent fingerprints everything a saved draft holds, so that a
+// change to it that came without a new version still shows. The draft may be
+// unfinished: unlike a message to send, it needs no recipients.
+func (h *Handler) savedDraftContent(ctx context.Context, localMessageID int64) (string, error) {
+	email, err := h.db.GetEmailByIDInternal(ctx, fmt.Sprint(localMessageID))
+	if err != nil {
+		return "", fmt.Errorf("load saved draft: %w", err)
 	}
+	if email == nil || !email.IsDraft {
+		return "", errors.New("saved draft no longer exists")
+	}
+	data, err := json.Marshal([]any{
+		contactsToAddressList([]models.Contact{email.From}),
+		contactsToAddressList(email.To), contactsToAddressList(email.CC), contactsToAddressList(email.BCC),
+		email.Subject, email.InReplyTo, email.References,
+		unixLineBreaks(email.TextBody), unixLineBreaks(email.HTMLBody),
+		snapshotOutgoingAttachments(outgoingAttachmentsFromStored(email.Attachments)),
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode saved draft: %w", err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+func (h *Handler) discardDeliveredDraft(ctx context.Context, send storage.OutgoingSend) (string, error) {
+	if send.DraftID == "" || send.MessageID <= 0 {
+		return "", nil
+	}
+	version, err := h.db.DraftVersion(ctx, send.AccountID, send.DraftID, send.MessageID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read delivered draft: %w", err)
+	}
+	if !h.matchesDraftVersion(ctx, send, version) {
+		return "", nil
+	}
+	return h.db.DiscardDeliveredDraft(ctx, send, version.Token)
+}
+
+func (h *Handler) deliveredSnapshotMatchesDraft(ctx context.Context, send storage.OutgoingSend) bool {
+	version, err := h.db.DraftVersion(ctx, send.AccountID, send.DraftID, send.MessageID)
+	return err == nil && h.matchesDraftVersion(ctx, send, version)
+}
+
+func (h *Handler) matchesDraftVersion(ctx context.Context, send storage.OutgoingSend, version storage.DraftVersion) bool {
 	var delivered outgoingMessageSnapshot
-	if err := json.Unmarshal(send.MessageJSON, &delivered); err != nil {
+	if err := json.Unmarshal(send.MessageJSON, &delivered); err != nil || delivered.KeepDraft {
 		return false
 	}
 	if delivered.DraftRevision != "" {
-		// Gofer still keeps the version that was sent unless the draft was
-		// saved again since. Its stored body can't tell: sync may have dropped
-		// it, to fetch it again when the draft is opened.
-		revision, err := h.db.UserProviderDraftLocalRevision(ctx, send.AccountID, send.DraftID)
-		if err != nil {
-			return false
-		}
-		if revision != "" {
-			return revision == delivered.DraftRevision
-		}
-		delivered.DraftRevision = ""
+		return version.Provider && version.Token == delivered.DraftRevision
 	}
+	if delivered.DraftVersion != "" && delivered.DraftVersion != version.Token {
+		return false
+	}
+	if delivered.DraftContent != "" {
+		// What was sent may be ahead of the draft in any field, so the
+		// draft is compared with itself as it was saved, not with the send.
+		content, err := h.savedDraftContent(ctx, send.MessageID)
+		return err == nil && content == delivered.DraftContent
+	}
+	delivered.DraftVersion = ""
 	current, err := h.outgoingMessageFromDraft(ctx, send.MessageID)
 	if err != nil {
 		return false
@@ -1022,12 +1138,12 @@ func (h *Handler) outgoingMessageFromDraft(ctx context.Context, localMessageID i
 	if email == nil || !email.IsDraft {
 		return nil, fmt.Errorf("scheduled draft no longer exists")
 	}
-	to, err := message.ParseAddressList(contactsToAddressList(email.To))
-	if err != nil || len(to) == 0 {
+	to, toErr := message.ParseAddressList(contactsToAddressList(email.To))
+	cc, ccErr := message.ParseAddressList(contactsToAddressList(email.CC))
+	bcc, bccErr := message.ParseAddressList(contactsToAddressList(email.BCC))
+	if errors.Join(toErr, ccErr, bccErr) != nil || len(to)+len(cc)+len(bcc) == 0 {
 		return nil, fmt.Errorf("scheduled draft has no valid recipients")
 	}
-	cc, _ := message.ParseAddressList(contactsToAddressList(email.CC))
-	bcc, _ := message.ParseAddressList(contactsToAddressList(email.BCC))
 	htmlBody := strings.TrimSpace(email.HTMLBody)
 	if htmlBody != "" && !strings.Contains(strings.ToLower(htmlBody), "<html") {
 		htmlBody = "<html><body>" + htmlBody + "</body></html>"
@@ -1096,7 +1212,9 @@ func (h *Handler) refreshPendingOutgoingSend(ctx context.Context, saved composeD
 	if err != nil {
 		return fmt.Errorf("build outgoing message: %w", err)
 	}
-	snapshotJSON, err := json.Marshal(snapshotOutgoingMessage(msg))
+	waiting := snapshotOutgoingMessage(msg)
+	waiting.DraftVersion = saved.Version
+	snapshotJSON, err := json.Marshal(waiting)
 	if err != nil {
 		return fmt.Errorf("encode outgoing message: %w", err)
 	}
@@ -1118,7 +1236,8 @@ func (h *Handler) saveSentMessageSnapshot(ctx context.Context, accountID string,
 	h.saveSentMessageSnapshotIn(ctx, accountID, sentFolderID, msg, raw)
 }
 
-// saveSentMessageSnapshotIn is saveSentMessageSnapshot in sentFolderID.
+// saveSentMessageSnapshotIn is saveSentMessageSnapshot in sentFolderID. raw
+// may be the message as it went out, without its Bcc: the copy has it.
 func (h *Handler) saveSentMessageSnapshotIn(ctx context.Context, accountID, sentFolderID string, msg *message.OutgoingMessage, raw []byte) {
 	if sentFolderID == "" {
 		return
@@ -1126,6 +1245,11 @@ func (h *Handler) saveSentMessageSnapshotIn(ctx context.Context, accountID, sent
 	h.saveSentMessageRecordIn(ctx, accountID, sentFolderID, msg)
 	localID, err := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, msg.MessageID)
 	if err != nil || localID == 0 {
+		return
+	}
+	raw, err = message.WithBcc(raw, msg.Bcc)
+	if err != nil {
+		log.Printf("outgoing-send: add Bcc to sent MIME account=%s message=%s: %v", accountID, msg.MessageID, err)
 		return
 	}
 	parsed, err := message.ParseMessage(ctx, bytes.NewReader(raw), h.blobStore, accountID, localID)

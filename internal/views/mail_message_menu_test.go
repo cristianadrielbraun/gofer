@@ -3,6 +3,7 @@ package views
 import (
 	"bytes"
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -193,6 +194,9 @@ func nodeText(n *html.Node) string {
 // address, and counts the rest. Only then does the row open, in place, to
 // show them all; a lone recipient has nothing more to show.
 func TestMessageRecipientsOpenOnlyWhenSomeAreHidden(t *testing.T) {
+	// The word a row starts with is in a span of its own, which Express hides.
+	// The checks below read the row as the other styles show it.
+	word := regexp.MustCompile(`<span class="mail-view-recipient-word">([^<]*)</span>`)
 	render := func(to, cc, bcc []models.Contact) string {
 		t.Helper()
 		email := &models.Email{ID: "1001", FolderID: "acc-inbox", Subject: "Lunch on Friday?", From: models.Contact{Name: "Alex Rivera", Email: "alex@example.com"}, To: to, CC: cc, BCC: bcc}
@@ -200,7 +204,7 @@ func TestMessageRecipientsOpenOnlyWhenSomeAreHidden(t *testing.T) {
 		if err := MailViewSender(email).Render(context.Background(), &out); err != nil {
 			t.Fatalf("MailViewSender.Render() error = %v", err)
 		}
-		return out.String()
+		return word.ReplaceAllString(out.String(), "$1")
 	}
 	sam := models.Contact{Name: "Sam Lee", Email: "sam@example.com"}
 	jordan := models.Contact{Name: "Jordan Park", Email: "jordan@example.com"}
@@ -212,9 +216,9 @@ func TestMessageRecipientsOpenOnlyWhenSomeAreHidden(t *testing.T) {
 		t.Fatalf("lone recipients have nothing to open: %s", lone)
 	}
 	for _, row := range []string{
-		`<div class="mt-0.5 text-xs text-muted-foreground">to Sam Lee &lt;sam@example.com&gt;</div>`,
-		`<div class="mt-0.5 text-xs text-muted-foreground">cc team@example.com</div>`,
-		`<div class="mt-0.5 text-xs text-muted-foreground">bcc Casey Moore &lt;casey@example.com&gt;</div>`,
+		`data-mail-field="to">to Sam Lee &lt;sam@example.com&gt;</div>`,
+		`data-mail-field="cc">cc team@example.com</div>`,
+		`data-mail-field="bcc">bcc Casey Moore &lt;casey@example.com&gt;</div>`,
 	} {
 		if !strings.Contains(lone, row) {
 			t.Fatalf("missing the row %s: %s", row, lone)

@@ -88,6 +88,8 @@ templ mailRulesImportRow(data models.MailRulesData, item models.MailRuleImportRu
 							@icon.TriangleAlert(icon.Props{Class: "mt-0.5 size-3.5 shrink-0 text-destructive"})
 							<span>{ missing }</span>
 						</p>
+					} else if item.StaysOff {
+						<p class="text-xs text-muted-foreground" data-mail-rules-import-stays-off>{ i18n.T(ctx, "rules.import.age_off") }</p>
 					} else if !item.Rule.Enabled {
 						<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "rules.import.off") }</p>
 					}

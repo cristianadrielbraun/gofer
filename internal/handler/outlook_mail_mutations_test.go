@@ -3,17 +3,21 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/netguard"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/store"
@@ -356,6 +360,446 @@ func TestOutlookGraphBodyFetchUsesProviderMessageID(t *testing.T) {
 	}
 	if string(body) != rawMIME {
 		t.Fatalf("body = %q, want %q", string(body), rawMIME)
+	}
+}
+
+type outlookAttachmentReader struct {
+	h           *Handler
+	mux         *http.ServeMux
+	read        bool
+	mimeFiles   string
+	files       string
+	downloads   []string
+	listErr     bool
+	beforeReply func(string) error
+}
+
+func newOutlookAttachmentReader(t *testing.T) *outlookAttachmentReader {
+	t.Helper()
+	ctx := t.Context()
+	h, db := newAccountOwnershipTestHandler(t)
+	const account = "victim-account"
+	if _, err := db.Write().Exec(`UPDATE accounts SET provider = 'outlook', provider_account_id = 'subject', auth_method = 'oauth2' WHERE id = ?`, account); err != nil {
+		t.Fatal(err)
+	}
+	h.mailboxAuth = mailauth.New(&mailauth.Config{}, db, testMailboxCredentialKey)
+	expires := time.Now().Add(time.Hour)
+	const scopes = testGraphMailScopes + " https://graph.microsoft.com/MailboxSettings.ReadWrite"
+	if err := h.mailboxAuth.UpsertOAuthAccount(ctx, account, providers.OAuthMicrosoft, "subject", "graph-token", "", "Bearer", &expires, scopes); err != nil {
+		t.Fatal(err)
+	}
+	h.syncer = mail.NewSyncOrchestrator(db, h.accountStore, h.blobStore, h.mailboxAuth)
+	f := &outlookAttachmentReader{h: h, mux: http.NewServeMux(), mimeFiles: "a", files: "a"}
+	h.RegisterRoutes(f.mux)
+	t.Cleanup(netguard.UseAPITransportForTests(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		switch r.URL.Path {
+		case "/v1.0/$batch":
+			var batch struct {
+				Requests []struct {
+					Method, URL string
+					Body        map[string]bool
+				}
+			}
+			if err := json.NewDecoder(r.Body).Decode(&batch); err != nil {
+				return nil, err
+			}
+			for _, req := range batch.Requests {
+				if req.Method == "PATCH" && req.URL == "/me/messages/m" && req.Body["isRead"] {
+					f.read = true
+				}
+			}
+			fmt.Fprint(w, `{"responses":[{"id":"0","status":200}]}`)
+		case "/v1.0/me/mailFolders", "/v1.0/me/outlook/masterCategories":
+			fmt.Fprint(w, `{"value":[]}`)
+		case "/v1.0/me/mailFolders/inbox":
+			fmt.Fprint(w, `{"id":"inbox","displayName":"Inbox","totalItemCount":1}`)
+		case "/v1.0/me/mailFolders/inbox/messages/delta", "/v1.0/delta/current":
+			next := "current"
+			if r.URL.Path == "/v1.0/delta/current" {
+				next = "next"
+			}
+			fmt.Fprintf(w, `{"value":[{"id":"m","isRead":%t,"hasAttachments":%t,"internetMessageId":"<m@example.com>",
+				"subject":"Reports","receivedDateTime":"2026-01-02T03:04:05Z","from":{"emailAddress":{"address":"alex@example.com"}},
+				"toRecipients":[{"emailAddress":{"address":"owner@example.com"}}]}],"@odata.deltaLink":"https://graph.microsoft.com/v1.0/delta/%s"}`, f.read, f.files != "", next)
+		case "/v1.0/me/messages/m/$value":
+			fmt.Fprint(w, "Message-ID: <m@example.com>\r\nFrom: alex@example.com\r\nTo: owner@example.com\r\nSubject: Reports\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=report\r\n\r\n--report\r\nContent-Type: text/plain\r\n\r\nSee attached.\r\n")
+			for _, file := range f.mimeFiles {
+				fmt.Fprintf(w, "--report\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=report.pdf\r\n\r\nPDF %c\r\n", file)
+			}
+			fmt.Fprint(w, "--report--\r\n")
+		case "/v1.0/me/messages/m/attachments":
+			if f.listErr {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				break
+			}
+			var files []map[string]any
+			for _, file := range f.files {
+				files = append(files, map[string]any{"@odata.type": "#microsoft.graph.fileAttachment", "id": string(file), "name": "report.pdf", "contentType": "application/pdf", "size": 5})
+			}
+			if err := json.NewEncoder(w).Encode(map[string]any{"value": files}); err != nil {
+				return nil, err
+			}
+		case "/v1.0/me/messages/m/attachments/a/$value", "/v1.0/me/messages/m/attachments/b/$value":
+			file := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1.0/me/messages/m/attachments/"), "/$value")
+			f.downloads = append(f.downloads, file)
+			fmt.Fprint(w, "PDF "+file)
+		default:
+			if !strings.HasPrefix(r.URL.Path, "/v1.0/me/mailFolders/") {
+				t.Errorf("unexpected Graph request %s %s", r.Method, r.URL)
+			}
+			http.NotFound(w, r)
+		}
+		if f.beforeReply != nil {
+			if err := f.beforeReply(r.URL.Path); err != nil {
+				return nil, err
+			}
+		}
+		return w.Result(), nil
+	})))
+	return f
+}
+
+func (f *outlookAttachmentReader) request(method, path string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, ownerRequest(httptest.NewRequest(method, path, nil)))
+	return w
+}
+
+func (f *outlookAttachmentReader) sync(t *testing.T, want string) {
+	t.Helper()
+	if !f.h.syncer.SyncAccount(t.Context(), "victim-account") {
+		t.Fatal("Outlook sync did not start")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for f.h.syncer.IsAccountSyncRunning("victim-account") {
+		if time.Now().After(deadline) {
+			t.Fatal("Outlook sync timed out")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	var cursor string
+	if err := f.h.db.Read().QueryRow(`SELECT sync_cursor FROM folders WHERE account_id='victim-account' AND role='inbox'`).Scan(&cursor); err != nil || cursor != "https://graph.microsoft.com/v1.0/delta/"+want {
+		t.Fatalf("sync cursor = %q, %v, want %s", cursor, err, want)
+	}
+}
+
+func (f *outlookAttachmentReader) markRead(t *testing.T, id int64) {
+	t.Helper()
+	if w := f.request("POST", fmt.Sprintf("/api/messages/%d/read?state=read", id)); w.Code != http.StatusOK {
+		t.Fatalf("mark read = %d %s", w.Code, w.Body)
+	}
+	f.h.runDueMessageMutations(t.Context())
+	if !f.read {
+		t.Fatal("missing Graph read update")
+	}
+}
+
+func (f *outlookAttachmentReader) receive(t *testing.T) int64 {
+	t.Helper()
+	f.sync(t, "current")
+	id, err := f.h.db.GetMessageLocalIDByInternetIDInternal(t.Context(), "victim-account", "<m@example.com>")
+	if err != nil || id == 0 {
+		t.Fatalf("message from full sync = %d, %v", id, err)
+	}
+	path := fmt.Sprintf("/email/%d", id)
+	if page := f.request("GET", path+"?single=1"); page.Code != 200 || strings.Contains(page.Body.String(), "/api/attachments/") {
+		t.Fatalf("expected unopened mail without attachment rows, status %d", page.Code)
+	}
+	return id
+}
+
+func (f *outlookAttachmentReader) open(t *testing.T, id int64, want int) []string {
+	t.Helper()
+	path := fmt.Sprintf("/email/%d", id)
+	if body := f.request("GET", path+"/body"); body.Code != 200 || !strings.Contains(body.Body.String(), "See attached.") {
+		t.Fatalf("MIME body = %d %s", body.Code, body.Body)
+	}
+	list := f.request("GET", path+"/attachments")
+	links := regexp.MustCompile(`/api/attachments/[0-9]+/download`).FindAllString(list.Body.String(), -1)
+	if list.Code != 200 || len(links) != want {
+		t.Fatalf("rendered attachment links = %v, status %d", links, list.Code)
+	}
+	return links
+}
+
+func TestOutlookMIMEAttachmentDownloadSurvivesReadSync(t *testing.T) {
+	f := newOutlookAttachmentReader(t)
+	id := f.receive(t)
+	links := f.open(t, id, 1)
+	download := func(stage string) {
+		t.Helper()
+		w := f.request("GET", links[0])
+		if w.Code != 200 || w.Body.String() != "PDF a" {
+			t.Fatalf("%s: %s = %d %q, want 200 with the original PDF", stage, links[0], w.Code, w.Body.String())
+		}
+	}
+	download("opened")
+	f.markRead(t, id)
+	download("marked read")
+	f.sync(t, "next")
+	download("read delta")
+	if len(f.downloads) > 1 {
+		t.Errorf("cached file downloaded again: %v", f.downloads)
+	}
+}
+
+func TestOutlookMIMEAttachmentsWithIdenticalNamesAndSizes(t *testing.T) {
+	f := newOutlookAttachmentReader(t)
+	f.mimeFiles, f.files = "ab", "ba"
+	id := f.receive(t)
+	links := f.open(t, id, 2)
+	byProvider := map[string]string{}
+	for _, link := range links {
+		var localID int64
+		if _, err := fmt.Sscanf(link, "/api/attachments/%d/download", &localID); err != nil {
+			t.Fatal(err)
+		}
+		info, err := f.h.db.GetAttachmentFetchInfoForUser(t.Context(), localID, "owner")
+		if err != nil || info == nil || info.MessageID != id || info.ProviderAttachmentID == "" {
+			t.Fatalf("unidentified attachment at first opening: %+v, %v", info, err)
+		}
+		byProvider[info.ProviderAttachmentID] = link
+	}
+	if byProvider["a"] == "" || byProvider["b"] == "" {
+		t.Fatalf("links = %v, want distinct Graph identities", byProvider)
+	}
+	check := func(file string) {
+		t.Helper()
+		if w := f.request("GET", byProvider[file]); w.Code != 200 || w.Body.String() != "PDF "+file {
+			t.Fatalf("file %s = %d %q", file, w.Code, w.Body.String())
+		}
+	}
+	check("a")
+	f.markRead(t, id)
+	f.files = "ab"
+	f.sync(t, "next")
+	check("a")
+	check("b")
+	if got := strings.Join(f.downloads, ","); got != "a,b" {
+		t.Errorf("downloads = %q, want each requested file once", got)
+	}
+}
+
+func TestOutlookMIMEAttachmentListFailureKeepsLocalFileUnbound(t *testing.T) {
+	f := newOutlookAttachmentReader(t)
+	f.listErr = true
+	id := f.receive(t)
+	link := f.open(t, id, 1)[0]
+	if w := f.request("GET", link); w.Code != 200 || w.Body.String() != "PDF a" {
+		t.Fatalf("local download = %d %q", w.Code, w.Body.String())
+	}
+	f.markRead(t, id)
+	f.files, f.listErr = "b", false
+	f.sync(t, "next")
+	if w := f.request("GET", link); w.Code != 404 || len(f.downloads) != 0 {
+		t.Fatalf("unbound link after replacement = %d, Graph downloads %v", w.Code, f.downloads)
+	}
+}
+
+func TestOutlookMIMEAttachmentListSkipsAmbiguousIDs(t *testing.T) {
+	f := newOutlookAttachmentReader(t)
+	f.files = "aa "
+	id := f.receive(t)
+	f.open(t, id, 0)
+	var flagged bool
+	if err := f.h.db.Read().QueryRow("SELECT has_attachments FROM messages WHERE id = ?", id).Scan(&flagged); err != nil || flagged {
+		t.Fatalf("attachment flag with no addressable files = %t, %v", flagged, err)
+	}
+}
+
+func TestOutlookMIMEAttachmentOpeningKeepsExistingCache(t *testing.T) {
+	f := newOutlookAttachmentReader(t)
+	f.files = "b"
+	id := f.receive(t)
+	// Older downloads use the same path that the parser would pick for
+	// the first MIME part. Its bytes and its provider ID must stay together.
+	path, err := f.h.blobStore.StoreAttachment(t.Context(), "victim-account", id, 1, "report.pdf", strings.NewReader("PDF b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.db.ReplaceAttachmentsInternal(t.Context(), id, []storage.AttachmentRow{{
+		ProviderRemoteID: "b", Filename: "report.pdf", ContentType: "application/pdf", StoragePath: path,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	link := f.open(t, id, 1)[0]
+	if w := f.request("GET", link); w.Code != 200 || w.Body.String() != "PDF b" || len(f.downloads) != 0 {
+		t.Fatalf("cached file = %d %q, Graph downloads %v", w.Code, w.Body.String(), f.downloads)
+	}
+}
+
+func TestOutlookMIMEAttachmentDeltaDiscardsUnmatchedLinks(t *testing.T) {
+	for _, tt := range []struct {
+		name, files string
+		wantLinks   int
+	}{
+		{"removed", "", 0},
+		{"replaced", "b", 1},
+		{"missing ID", " ", 0},
+		{"duplicate ID", "aa", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newOutlookAttachmentReader(t)
+			id := f.receive(t)
+			link := f.open(t, id, 1)[0]
+			if w := f.request("GET", link); w.Code != 200 || w.Body.String() != "PDF a" {
+				t.Fatalf("initial download = %d %q", w.Code, w.Body.String())
+			}
+			f.markRead(t, id)
+			f.files = tt.files
+			f.sync(t, "next")
+			if w := f.request("GET", link); w.Code != 404 || len(f.downloads) != 1 {
+				t.Fatalf("stale link = %d, Graph downloads %v", w.Code, f.downloads)
+			}
+			if tt.files == "" {
+				// Parsing a saved MIME original must not undo the removal.
+				if err := f.h.db.ClearEmailBody(t.Context(), id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			links := f.open(t, id, tt.wantLinks)
+			if len(links) != 0 {
+				if w := f.request("GET", links[0]); w.Code != 200 || w.Body.String() != "PDF b" {
+					t.Fatalf("replacement = %d %q", w.Code, w.Body.String())
+				}
+			}
+		})
+	}
+}
+
+func TestOutlookMIMEAttachmentRemovalDuringBodyFetch(t *testing.T) {
+	f := newOutlookAttachmentReader(t)
+	id := f.receive(t)
+	f.beforeReply = func(path string) error {
+		if path == "/v1.0/me/messages/m/$value" {
+			return f.h.db.ReplaceAttachmentsInternal(t.Context(), id, nil)
+		}
+		return nil
+	}
+	f.open(t, id, 0)
+}
+
+func TestOutlookMIMEAttachmentRemovalDuringListing(t *testing.T) {
+	f := newOutlookAttachmentReader(t)
+	id := f.receive(t)
+	f.beforeReply = func(path string) error {
+		if path == "/v1.0/me/messages/m/attachments" {
+			return f.h.db.ReplaceAttachmentsInternal(t.Context(), id, nil)
+		}
+		return nil
+	}
+	f.open(t, id, 0)
+}
+
+func TestOutlookMIMEAttachmentRemovalDuringDownload(t *testing.T) {
+	f := newOutlookAttachmentReader(t)
+	id := f.receive(t)
+	link := f.open(t, id, 1)[0]
+	f.beforeReply = func(path string) error {
+		if path == "/v1.0/me/messages/m/attachments/a/$value" {
+			return f.h.db.ReplaceAttachmentsInternal(t.Context(), id, nil)
+		}
+		return nil
+	}
+	if w := f.request("GET", link); w.Code != 404 {
+		t.Fatalf("download completed after removal: %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestOutlookMIMEAttachmentMailboxChangeDuringDownload(t *testing.T) {
+	f := newOutlookAttachmentReader(t)
+	id := f.receive(t)
+	link := f.open(t, id, 1)[0]
+	f.beforeReply = func(path string) error {
+		if path == "/v1.0/me/messages/m/attachments/a/$value" {
+			_, err := f.h.db.Write().Exec("UPDATE accounts SET provider_account_id = 'other' WHERE id = 'victim-account'")
+			return err
+		}
+		return nil
+	}
+	if w := f.request("GET", link); w.Code != 404 {
+		t.Fatalf("download completed after mailbox change: %d %q", w.Code, w.Body.String())
+	}
+	rows, err := f.h.db.GetAttachmentsInternal(t.Context(), id)
+	if err != nil || len(rows) != 1 || rows[0].StoragePath != "" {
+		t.Fatalf("late download published in another mailbox: %+v, %v", rows, err)
+	}
+}
+
+// The open message keeps both links while Graph reports the read change.
+// Graph lists two files with the same name in reverse order. Only one is cached.
+func TestOutlookAttachmentDownloadsSurviveReadSync(t *testing.T) {
+	ctx := t.Context()
+	f := newOutlookAttachmentReader(t)
+	f.files = "ba"
+	db := f.h.db
+	const account = "victim-account"
+	folder := storage.FolderIDForIdentity(account, "outlook", "inbox")
+	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{
+		ID: folder, AccountID: account, RemoteID: "Inbox", ProviderRemoteID: "inbox", Name: "Inbox", Role: "inbox", Selectable: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateProviderFolderSyncState(ctx, folder, "https://graph.microsoft.com/v1.0/delta/current", 1, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := db.UpsertProviderSyncMessages(ctx, []storage.ProviderSyncMessage{{
+		AccountID: account, FolderID: folder, ProviderMessageID: "m", InternetMessageID: "<m@example.com>",
+		Subject: "Reports", FromEmail: "alex@example.com", ToRecipients: []storage.Recipient{{Email: "owner@example.com"}},
+		DateReceived: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), HasAttachments: true, SizeBytes: 1024,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ids["m"]
+	if _, err := db.Write().Exec(`INSERT INTO attachments (id, message_id, filename, content_type, content_id, storage_path, provider_remote_id)
+		VALUES (17, ?, 'report.pdf', 'application/pdf', '', '', 'a'), (18, ?, 'report.pdf', 'application/pdf', '', '', 'b')`, id, id); err != nil {
+		t.Fatal(err)
+	}
+
+	const cached = "/api/attachments/17/download"
+	const uncached = "/api/attachments/18/download"
+	list := f.request("GET", fmt.Sprintf("/email/%d/attachments", id))
+	for _, path := range []string{cached, uncached} {
+		if !strings.Contains(list.Body.String(), `href="`+path+`"`) {
+			t.Fatalf("attachment list %d lacks %s", list.Code, path)
+		}
+	}
+	checkDownload := func(path, want string) {
+		t.Helper()
+		w := f.request("GET", path)
+		if w.Code != http.StatusOK || w.Body.String() != want {
+			t.Errorf("%s = %d %q, want 200 %q", path, w.Code, w.Body.String(), want)
+		}
+	}
+	checkDownload(cached, "PDF a")
+
+	f.markRead(t, id)
+	f.sync(t, "next")
+	denied := httptest.NewRecorder()
+	f.mux.ServeHTTP(denied, attackerRequest(httptest.NewRequest("GET", cached, nil)))
+	if denied.Code != http.StatusNotFound {
+		t.Errorf("another user's download = %d, want 404", denied.Code)
+	}
+	checkDownload(cached, "PDF a")
+	if got := strings.Join(f.downloads, ","); got != "a" {
+		t.Errorf("Graph downloads before the second file was opened = %q, want only a", got)
+	}
+	checkDownload(uncached, "PDF b")
+
+	if err := db.ReplaceAttachmentsInternal(ctx, id, []storage.AttachmentRow{{
+		Filename: "report.pdf", ContentType: "application/pdf", ProviderRemoteID: "replacement",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{cached, uncached} {
+		if w := f.request("GET", path); w.Code != http.StatusNotFound {
+			t.Errorf("%s after replacement = %d, want 404", path, w.Code)
+		}
+	}
+	if got := strings.Join(f.downloads, ","); got != "a,b" {
+		t.Errorf("Graph downloads = %q, want each file fetched once", got)
 	}
 }
 
