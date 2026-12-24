@@ -261,6 +261,21 @@ func TestSyncOutlookGraphFoldersImportsNestedFolders(t *testing.T) {
 	if len(targets) != 2 {
 		t.Fatalf("targets = %#v, want parent and child targets", targets)
 	}
+	// The tree above the folder shows its path: its name is its own.
+	var childName string
+	if err := db.Read().QueryRowContext(ctx, `SELECT name FROM folders WHERE id = ?`, child.ID).Scan(&childName); err != nil || childName != "Client A" {
+		t.Fatalf("child folder name = %q, %v, want Client A", childName, err)
+	}
+	// One saved with the path as its name is put right by the next sync.
+	if _, err := db.Write().ExecContext(ctx, `UPDATE folders SET name = 'Projects/Client A' WHERE id = ?`, child.ID); err != nil {
+		t.Fatalf("save the path as the name: %v", err)
+	}
+	if _, err := orchestrator.syncOutlookGraphFolders(ctx, "acc", "graph-token"); err != nil {
+		t.Fatalf("second syncOutlookGraphFolders() error = %v", err)
+	}
+	if err := db.Read().QueryRowContext(ctx, `SELECT name FROM folders WHERE id = ?`, child.ID).Scan(&childName); err != nil || childName != "Client A" {
+		t.Fatalf("child folder name after another sync = %q, %v, want Client A", childName, err)
+	}
 }
 
 func TestSyncOutlookGraphAccountDoesNotFailOnCategoryCatalogError(t *testing.T) {
