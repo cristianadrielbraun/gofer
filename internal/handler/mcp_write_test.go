@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -296,6 +297,54 @@ func TestMCPSendsFromAnAccountThatCanSend(t *testing.T) {
 		message["account_id"] = id
 		if _, isErr, text := call("send_message", message); !isErr || !strings.Contains(text, "no address to send from") {
 			t.Errorf("send from %s: %v %s", id, isErr, text)
+		}
+	}
+}
+
+// Gmail gives a sent message a Message-ID of its own. Answering that message,
+// as a reminder to someone who did not write back does, names the ID the
+// recipient has, not the one Gofer submitted.
+func TestMCPReplyToASentMessageNamesTheProvidersMessageID(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	ctx := t.Context()
+	id := mcpSaveMessage(t, db, "<submitted@gofer.local>", "owner@example.com", []string{"sam@example.net"}, nil)
+	if _, err := db.Write().ExecContext(ctx, `UPDATE messages SET message_id_normalized = 'CAx+1=renamed@mail.example.com', "references" = '<earlier@example.net>' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "recipients": []string{"sam@example.net"}, "body": "Any news?"}); isErr {
+		t.Fatalf("reply: %s", text)
+	}
+	var raw []byte
+	if err := db.Read().QueryRowContext(ctx, `SELECT mime_data FROM outgoing_sends`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	inReplyTo, references := message.ParseThreadHeaders(raw)
+	if inReplyTo != "CAx+1=renamed@mail.example.com" || references != "<earlier@example.net> <CAx+1=renamed@mail.example.com>" {
+		t.Fatalf("In-Reply-To %q, References %q", inReplyTo, references)
+	}
+}
+
+// Every send and every save of a reply's draft looks its parent up, so that
+// must not read all of the account's mail.
+func TestReplyParentLookupsUseIndexes(t *testing.T) {
+	_, db := newDraftTestHandler(t)
+	for query, column := range map[string]string{replyParentByProviderID: "message_id_normalized", replyParentBySubmittedID: "internet_message_id"} {
+		rows, err := db.Read().QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+query, "victim-account", "parent@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		if text := strings.Join(plan, "\n"); !strings.Contains(text, "(account_id=? AND "+column+"=?)") {
+			t.Errorf("query plan for\n%s\n%s", query, text)
 		}
 	}
 }

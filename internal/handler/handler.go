@@ -7139,6 +7139,14 @@ func (h *Handler) deleteComposeAttachmentPaths(paths []string) {
 	}
 }
 
+// How validComposeThreadHeaders finds the message a reply answers, in this
+// order. They are two queries because SQLite reads all of an account's
+// messages for one that asks for either ID.
+const (
+	replyParentByProviderID  = `SELECT subject, message_id_normalized FROM messages WHERE account_id = ? AND message_id_normalized = ? LIMIT 1`
+	replyParentBySubmittedID = `SELECT subject, message_id_normalized FROM messages WHERE account_id = ? AND internet_message_id = ? LIMIT 1`
+)
+
 func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subject, inReplyToRaw, referencesRaw string) (string, string) {
 	if !message.IsReplyOrForwardSubject(subject) {
 		return "", ""
@@ -7151,13 +7159,21 @@ func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subj
 
 	// The parent's own subject, not its stored normalized_subject: mail
 	// saved before Gofer knew a prefix, such as 答复:, still has it there.
-	var parentSubject string
-	err := h.db.Read().QueryRowContext(ctx,
-		`SELECT subject FROM messages WHERE account_id = ? AND message_id_normalized = ? LIMIT 1`, accountID, parentID,
-	).Scan(&parentSubject)
+	// A provider that renames what it sends, as Gmail does, leaves the ID
+	// Gofer submitted in internet_message_id, and its own, the one the
+	// recipients have, in message_id_normalized.
+	var parentSubject, sentID string
+	err := h.db.Read().QueryRowContext(ctx, replyParentByProviderID, accountID, parentID).Scan(&parentSubject, &sentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = h.db.Read().QueryRowContext(ctx, replyParentBySubmittedID, accountID, "<"+parentID+">").Scan(&parentSubject, &sentID)
+	}
 	parentSubject = message.BaseSubject(parentSubject)
 	if err != nil || parentSubject == "" || parentSubject != message.BaseSubject(subject) {
 		return "", ""
+	}
+	if sentID != "" && sentID != parentID {
+		referencesRaw = strings.ReplaceAll(referencesRaw, "<"+parentID+">", "<"+sentID+">")
+		parentID = sentID
 	}
 
 	inReplyTo := "<" + parentID + ">"
