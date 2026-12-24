@@ -29,10 +29,13 @@ func findRenamedProviderCopyTx(ctx context.Context, tx *sql.Tx, accountID, origi
 	return msgID, nil
 }
 
-// renamedIMAPSentCopyTx only considers a copy in this Sent folder, before
-// its UID is known or when reading that same UID again. A header alone
-// must never move a link from another UID. The caller checks collisions
-// just as it does for a copy that kept its Message-ID.
+// renamedIMAPSentCopyTx finds the message Gofer sent that a renamed server
+// copy stands for. The first copy is looked for only in this Sent folder, before
+// its UID is known or when reading that same UID again: a header alone must
+// never move a link from another UID. Once linked, the message has the server's
+// ID as its normalized one, so a copy with both IDs is found in every folder,
+// such as after it was moved to Trash. The caller checks collisions just as it
+// does for a copy that kept its Message-ID.
 func renamedIMAPSentCopyTx(ctx context.Context, tx *sql.Tx, m *SyncMessage) (string, error) {
 	original := mailmessage.NormalizeMessageID(m.OriginalMessageID)
 	if original == "" {
@@ -41,12 +44,11 @@ func renamedIMAPSentCopyTx(ctx context.Context, tx *sql.Tx, m *SyncMessage) (str
 	var saved string
 	err := tx.QueryRowContext(ctx, `
 		SELECT m.internet_message_id FROM messages m
-		JOIN message_folder_state s ON s.message_id = m.id
-		JOIN folders f ON f.id = s.folder_id
-		WHERE m.account_id = ? AND m.internet_message_id = ? AND s.folder_id = ?
-		  AND (f.role = 'sent' OR f.shared_role = 'sent') AND s.is_draft = 0
-		  AND (s.remote_uid IS NULL OR s.remote_uid = ?)`,
-		m.AccountID, "<"+original+">", m.FolderID, m.RemoteUID).Scan(&saved)
+		WHERE m.account_id = ? AND m.internet_message_id = ? AND (m.message_id_normalized = ? OR EXISTS (
+			SELECT 1 FROM message_folder_state s JOIN folders f ON f.id = s.folder_id
+			WHERE s.message_id = m.id AND s.folder_id = ? AND (f.role = 'sent' OR f.shared_role = 'sent')
+			  AND s.is_draft = 0 AND (s.remote_uid IS NULL OR s.remote_uid = ?)))`,
+		m.AccountID, "<"+original+">", mailmessage.NormalizeMessageID(m.MessageID), m.FolderID, m.RemoteUID).Scan(&saved)
 	if err != nil && err != sql.ErrNoRows {
 		return "", fmt.Errorf("query renamed IMAP Sent copy: %w", err)
 	}

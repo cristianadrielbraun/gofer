@@ -277,3 +277,35 @@ func TestIMAPSyncLinksTheRenamedSentCopy(t *testing.T) {
 		})
 	}
 }
+
+// A renamed Sent copy stays the message Gofer sent after it goes to another
+// folder: moved in Gofer, when the server tells its new UID or doesn't, or in
+// another mail app.
+func TestRenamedSentCopyStaysOneMessageAfterAMove(t *testing.T) {
+	for name, move := range map[string]string{
+		"new UID known":       `UPDATE message_folder_state SET folder_id = 'archive', remote_uid = 20`,
+		"new UID not known":   `UPDATE message_folder_state SET folder_id = 'archive', remote_uid = NULL`,
+		"in another mail app": `DELETE FROM message_folder_state`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newMessageIDCollisionDB(t, "imap")
+			local := SyncMessage{AccountID: "acc", FolderID: "sent", MessageID: "<sent-1@gofer>",
+				Subject: "Lunch", FromEmail: "alex@example.com", DateSent: invoiceDate}
+			upsertSync(t, db, local)
+			remote := local
+			remote.RemoteUID, remote.OriginalMessageID, remote.MessageID = 7, local.MessageID, "tencent_example@qq.com"
+			upsertSync(t, db, remote)
+			if _, err := db.Write().Exec(move); err != nil {
+				t.Fatal(err)
+			}
+			remote.FolderID, remote.RemoteUID = "archive", 20
+			upsertSync(t, db, remote)
+			var rows, uid int
+			if err := db.Read().QueryRow(`SELECT (SELECT COUNT(*) FROM messages), s.remote_uid
+				FROM messages m JOIN message_folder_state s ON s.message_id = m.id
+				WHERE m.internet_message_id = ? AND s.folder_id = 'archive'`, local.MessageID).Scan(&rows, &uid); err != nil || rows != 1 || uid != 20 {
+				t.Fatalf("messages, UID = %d, %d, %v; want one message with UID 20", rows, uid, err)
+			}
+		})
+	}
+}
