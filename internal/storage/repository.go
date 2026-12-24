@@ -7736,6 +7736,21 @@ func (db *DB) insertAttachments(ctx context.Context, messageID int64, atts []Att
 	defer stmt.Close()
 
 	for _, a := range atts {
+		if a.StoragePath != "" {
+			// A message whose text isn't saved is stored each time it is
+			// opened. Its files keep one row, with the same download link, and
+			// lose the ones earlier openings added.
+			var kept sql.NullInt64
+			if err := tx.QueryRowContext(ctx, `SELECT MIN(id) FROM attachments WHERE message_id = ? AND storage_path = ?`, messageID, a.StoragePath).Scan(&kept); err != nil {
+				return fmt.Errorf("find stored attachment: %w", err)
+			}
+			if kept.Valid {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE message_id = ? AND storage_path = ? AND id != ?`, messageID, a.StoragePath, kept.Int64); err != nil {
+					return fmt.Errorf("remove repeated attachment: %w", err)
+				}
+				continue
+			}
+		}
 		var inline int
 		if a.Inline {
 			inline = 1

@@ -3,6 +3,7 @@ package message
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	stdhtml "html"
 	"io"
@@ -41,7 +42,20 @@ type ParsedMessage struct {
 	Attachments []AttachmentMeta
 	Size        int64
 	ParseError  error
-	RawPath     string
+	// TextError is why a part with text couldn't be read. It is apart from
+	// ParseError because the other parts, such as attachments, are fine.
+	TextError error
+	RawPath   string
+}
+
+// Unreadable returns why none of the message's text could be read. It is nil
+// when some could, and when the message has no text, such as one that is only
+// a file: nothing is wrong with that one.
+func (p *ParsedMessage) Unreadable() error {
+	if p.TextBody != "" || len(p.HTMLBody) > 0 {
+		return nil
+	}
+	return errors.Join(p.ParseError, p.TextError)
 }
 
 type Recipient struct {
@@ -144,6 +158,9 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 			ct, _, _ := h.ContentType()
 			content, readErr := io.ReadAll(part.Body)
 			if readErr != nil {
+				if strings.HasPrefix(ct, "text/") {
+					parsed.TextError = fmt.Errorf("read text part: %w", readErr)
+				}
 				continue
 			}
 

@@ -2066,6 +2066,11 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 				} else {
 					body = bodyFromParsedMessage(parsed.ParsedMessage, msgID)
 				}
+				if body == nil && parsed.Unreadable() == nil {
+					// A message without text, such as one that is only a file,
+					// opens empty.
+					body = []byte{}
+				}
 				h.persistParsedBodyAsync(msgID, info.AccountID, parsed)
 			}
 		}
@@ -2488,7 +2493,9 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *fetchedBody, msgI
 	}
 
 	var textPath, htmlPath, originalHTMLPath string
-	if parsed.TextBody != "" {
+	// A message without text is saved with an empty one, so that opening it
+	// again doesn't download it again.
+	if parsed.TextBody != "" || (len(parsed.HTMLBody) == 0 && parsed.Unreadable() == nil) {
 		p, err := h.blobStore.StoreBodyText(ctx, accountID, msgID, []byte(parsed.TextBody))
 		if err == nil {
 			textPath = p
