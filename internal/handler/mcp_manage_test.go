@@ -7,15 +7,13 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/directory"
-	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMCPManageFoldersIdentitiesSettings(t *testing.T) {
-	h, db, srv := mcpTestServer(t)
-	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
+	_, db, srv := mcpTestServer(t)
 	ctx := t.Context()
 	// From addresses for shared mailboxes are made only once chosen.
 	if err := db.MergeUISettings(ctx, "owner", map[string]string{sharedmailbox.KeyAutoIdentities: "true"}); err != nil {
@@ -155,11 +153,10 @@ func TestMCPSyncIntervalFollowsTheMinimum(t *testing.T) {
 // update_account takes for each kind of account only what Gofer's settings
 // let people change, and changes nothing when any part doesn't fit.
 func TestMCPUpdateAccountFollowsTheAccountKind(t *testing.T) {
-	h, db, srv := mcpTestServer(t)
+	_, db, srv := mcpTestServer(t)
+	ctx := t.Context()
 	// Saving an account restarts its sync; these have mail sync off, so
 	// nothing tries to reach their servers.
-	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
-	ctx := t.Context()
 	for _, insert := range []string{
 		`INSERT INTO accounts (email_sync_enabled, id, user_id, provider, email_address, display_name, auth_method) VALUES (0, 'gmail-account', 'owner', 'gmail', 'sam@gmail.example', 'Sam', 'oauth2')`,
 		`INSERT INTO accounts (email_sync_enabled, id, user_id, provider, email_address, display_name, auth_method) VALUES (0, 'outlook-account', 'owner', 'outlook', 'sam@outlook.example', 'Sam', 'oauth2')`,
@@ -231,7 +228,6 @@ func TestMCPUpdateAccountFollowsTheAccountKind(t *testing.T) {
 // new server needs the password in the same call.
 func TestMCPUpdateAccountNeedsThePasswordForANewServer(t *testing.T) {
 	h, db, srv := mcpTestServer(t)
-	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
 	ctx := t.Context()
 	account, err := h.accountStore.CreateAccount(ctx, "owner", &models.CreateAccountRequest{
 		Provider: "imap", AuthMethod: "plain", EmailAddress: "alex@example.com", DisplayName: "Alex",

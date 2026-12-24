@@ -274,8 +274,10 @@ func (o *SyncOrchestrator) storeOutlookFolders(ctx context.Context, accountID, b
 		}
 		role := outlookGraphFolderRole(folder)
 		order := outlookGraphFolderSortOrder(role, i)
+		// The stored name is the folder's own: remoteName is its path, which the
+		// tree of parents already shows.
 		remoteName := outlookGraphFolderRemoteName(folder)
-		name := displayName(remoteName, role)
+		name := displayName(folder.DisplayName, role)
 		sharedRole := ""
 		if box != "" {
 			sharedRole, role = role, "custom"

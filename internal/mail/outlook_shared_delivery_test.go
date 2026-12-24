@@ -232,12 +232,15 @@ func testOutlookSharedDelivery(t *testing.T, mode, problem string) {
 			}
 			check("inbox", "", help, sales)
 			for _, id := range []string{"in", "a", "p"} {
-				var cursor string
+				var name, remote, cursor string
 				var copies int
-				if err := db.Read().QueryRow(`SELECT f.sync_cursor,(SELECT COUNT(*) FROM message_folder_state s WHERE s.folder_id=f.id AND s.is_deleted=0)
+				if err := db.Read().QueryRow(`SELECT f.name,f.remote_id,f.sync_cursor,(SELECT COUNT(*) FROM message_folder_state s WHERE s.folder_id=f.id AND s.is_deleted=0)
                     FROM folders f WHERE f.account_id=? AND f.shared_mailbox=? AND f.provider_remote_id=? AND f.selectable=1 AND f.discovery_state='active'`,
-					account, help, providers.GraphID(help, id)).Scan(&cursor, &copies); err != nil {
+					account, help, providers.GraphID(help, id)).Scan(&name, &remote, &cursor, &copies); err != nil {
 					return err
+				}
+				if id == "p" && (name != "Projects" || remote != help+"/Archive/Projects") {
+					t.Errorf("poll %d: shared child name=%q remote=%q", stage, name, remote)
 				}
 				token := stage + 1
 				if stale != "" && id != "in" {

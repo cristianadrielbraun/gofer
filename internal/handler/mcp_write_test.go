@@ -14,7 +14,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -29,7 +28,6 @@ func mcpWriteSession(t *testing.T, scopes ...string) (*Handler, *storage.DB, str
 func mcpWriteSessionFor(t *testing.T, mailboxes []string, scopes ...string) (*Handler, *storage.DB, string, func(string, map[string]any) (map[string]any, bool, string)) {
 	t.Helper()
 	h, db, srv := mcpTestServer(t)
-	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
 	ctx := t.Context()
 	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
 		{ID: "own-sent", AccountID: "victim-account", RemoteID: "Sent", Name: "Sent", Role: "sent", Selectable: true},
