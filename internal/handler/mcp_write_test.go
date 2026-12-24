@@ -579,7 +579,7 @@ func TestMCPSendDraftNeedsItsText(t *testing.T) {
 		{"subject": "Lunch", "send_at": "2126-12-01T10:00:00Z"},
 	} {
 		_, isErr, text, written := send(more)
-		if !isErr || !strings.Contains(text, "the draft's subject and text are not used, so give both") {
+		if !isErr || !strings.Contains(text, "the draft's subject, text and attachments are not used, so give them") {
 			t.Errorf("a draft sent with %v: %v %s", more, isErr, text)
 		}
 		if written != 0 {
@@ -607,6 +607,31 @@ func TestMCPSendDraftNeedsItsText(t *testing.T) {
 		parts := mimeParts(t, queued.MIMEData)
 		if all := parts["text/plain"] + parts["text/html"]; !strings.Contains(all, want) || strings.Contains(all, "Noon") {
 			t.Errorf("a draft sent with %v is queued as %q", more, all)
+		}
+	}
+
+	// A draft's attachments are not sent either, so the tools say to give them
+	// again.
+	menu := []map[string]any{{"filename": "menu.txt", "content_base64": "aGVsbG8="}}
+	for _, again := range []bool{false, true} {
+		draft, isErr, text := call("save_draft", map[string]any{"to": to, "subject": "Lunch", "body": "See the menu.", "attachments": menu})
+		if isErr {
+			t.Fatal(text)
+		}
+		args := map[string]any{"draft_id": draft["draft_id"], "to": to, "subject": "Lunch", "body": "See the menu."}
+		if again {
+			args["attachments"] = menu
+		}
+		out, isErr, text := call("send_message", args)
+		if isErr {
+			t.Fatal(text)
+		}
+		queued, err := db.GetOutgoingSend(t.Context(), out["send_id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(queued.MIMEData), "menu.txt"); got != again {
+			t.Errorf("the draft's attachment given again: %v, sent: %v", again, got)
 		}
 	}
 
