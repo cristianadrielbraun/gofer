@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/translation"
 )
@@ -128,6 +129,38 @@ func TestAFailedTranslationKeepsItsReasonBehindAProxy(t *testing.T) {
 		if r.Code != http.StatusServiceUnavailable || !strings.Contains(r.Body.String(), "translation key unavailable") {
 			t.Errorf("%s = %d %s", name, r.Code, r.Body.String())
 		}
+	}
+}
+
+func TestTranslationFollowsTheInterfaceLanguageUntilOneIsChosen(t *testing.T) {
+	f := newOwnedMessageContentFixture(t)
+	f.h.googleTranslator = contentTranslationConnector(t, nil)
+	for _, c := range []struct {
+		locale        i18n.Locale
+		setting, want string
+	}{{"it", "auto", "it"}, {"pt-br", "auto", "pt"}, {"zh-cn", "auto", "zh-CN"}, {"en", "auto", "en"}, {"it", "de", "de"}, {"it", "en", "en"}} {
+		if err := f.h.withUserDB(t.Context(), "alice", func(db *storage.DB) error {
+			return db.SetUISettings(t.Context(), "alice", map[string]string{"translation_target_language": c.setting})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		request := ownedContentRequest("alice", "/api/messages/1/translate", `{}`)
+		r := httptest.NewRecorder()
+		f.h.handleUserTranslateMessage(r, request.WithContext(i18n.WithLocale(request.Context(), c.locale)))
+		if r.Code != 200 || !strings.Contains(r.Body.String(), `"text":"translated-`+c.want+`\n`) {
+			t.Errorf("interface %s, setting %q: %d %s, want %s", c.locale, c.setting, r.Code, r.Body.String(), c.want)
+		}
+	}
+	if err := f.h.withUserDB(t.Context(), "bob", func(db *storage.DB) error {
+		if err := db.SetUISettings(t.Context(), "bob", map[string]string{}); err != nil {
+			return err
+		}
+		if got := db.GetUISettings(t.Context(), "bob")["translation_target_language"]; got != "auto" {
+			return fmt.Errorf("a person who never chose has %q", got)
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
 	}
 }
 

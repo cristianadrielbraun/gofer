@@ -472,13 +472,14 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.translation.target_description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0" data-translation-language-picker>
-					@combobox.Combobox(combobox.Props{Name: "translation_target_language", DefaultValue: uiSettingGet(uiSettings, "translation_target_language", "en"), Disabled: !translationOn, Class: "settings-select"}) {
+					@combobox.Combobox(combobox.Props{Name: "translation_target_language", DefaultValue: uiSettingGet(uiSettings, "translation_target_language", "auto"), Disabled: !translationOn, Class: "settings-select"}) {
 						@combobox.SelectTrigger(combobox.SelectTriggerProps{Class: "bg-background"}) {
-							{ translationLanguageSettingLabel(ctx, uiSettingGet(uiSettings, "translation_target_language", "en")) }
+							{ translationLanguageSettingLabel(ctx, uiSettingGet(uiSettings, "translation_target_language", "auto")) }
 						}
 						@combobox.Content(combobox.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
 							@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "settings.translation.search_languages")})
 							@combobox.List() {
+								@combobox.Item(combobox.ItemProps{Value: "auto"}) { { translationLanguageSettingLabel(ctx, "auto") } }
 								for _, language := range translationLanguageOptions(ctx) {
 									@combobox.Item(combobox.ItemProps{Value: language.Value}) { { language.Label } }
 								}
