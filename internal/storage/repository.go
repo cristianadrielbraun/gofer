@@ -1411,10 +1411,12 @@ func (db *DB) saveDraftMessageTx(ctx context.Context, tx *sql.Tx, draft DraftMes
 	}
 	normalizedSubject := normalizeSubject(draft.Subject)
 
+	// Keep the full time of the first save. A subsequent save changes
+	// date_received but leaves created_at alone, even within the same second.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO messages (account_id, internet_message_id, message_id_normalized, in_reply_to, "references", normalized_subject, subject, from_name, from_email,
-			date_sent, date_received, snippet, preview_text)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			date_sent, date_received, snippet, preview_text, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(account_id, internet_message_id) DO UPDATE SET
 			message_id_normalized = excluded.message_id_normalized,
 			subject = excluded.subject,
@@ -1428,7 +1430,7 @@ func (db *DB) saveDraftMessageTx(ctx context.Context, tx *sql.Tx, draft DraftMes
 			snippet = excluded.snippet,
 			preview_text = excluded.preview_text,
 			updated_at = CURRENT_TIMESTAMP`, draft.AccountID, draft.InternetMessageID, messageIDNorm, inReplyTo, draft.References, normalizedSubject, draft.Subject,
-		draft.FromName, draft.FromEmail, draftDBDate, draftDBDate, draft.Snippet, draft.Snippet); err != nil {
+		draft.FromName, draft.FromEmail, draftDBDate, draftDBDate, draft.Snippet, draft.Snippet, draftDBDate); err != nil {
 		return 0, fmt.Errorf("upsert draft message: %w", err)
 	}
 
@@ -1817,9 +1819,27 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 				}
 			}
 		} else if !preserveLocalDraft {
+			// IMAP returns the Date header rounded to seconds. Reading back
+			// our own APPEND must not change the editor's saved version.
+			// A replacement UID or a reset mailbox is a different copy.
+			keepReceived := m.DateSentFallback
+			if m.IsDraft && m.RemoteUID != 0 {
+				// Even without a Date, a different UID must invalidate the
+				// local save. Later reads of that undated copy keep its date.
+				err := tx.QueryRowContext(ctx, `SELECT d.folder_id=? AND d.uid_validity>0
+					AND d.uid_validity=COALESCE(f.uid_validity,0)
+					AND (d.remote_uid=? OR (? AND COALESCE(s.remote_uid,0)=?))
+					FROM imap_draft_states d JOIN folders f ON f.id=d.folder_id
+					LEFT JOIN message_folder_state s ON s.message_id=d.local_message_id AND s.folder_id=d.folder_id
+					WHERE d.account_id=? AND d.draft_key=? AND d.local_message_id=?`,
+					m.FolderID, m.RemoteUID, m.DateSentFallback, m.RemoteUID, m.AccountID, m.MessageID, msgID).Scan(&keepReceived)
+				if err != nil && err != sql.ErrNoRows {
+					return fmt.Errorf("check saved IMAP draft copy: %w", err)
+				}
+			}
 			if _, err := msgStmt.ExecContext(ctx, m.AccountID, m.MessageID, messageIDNorm, inReplyTo, m.References, normalizedSubject, m.Subject,
 				m.FromName, m.FromEmail, messageDBDate, messageDBDate, m.Snippet, m.Snippet, m.SizeBytes, m.ListID,
-				boolInt(m.DateSentFallback), boolInt(m.DateSentFallback)); err != nil {
+				boolInt(m.DateSentFallback), boolInt(keepReceived)); err != nil {
 				return fmt.Errorf("upsert message: %w", err)
 			}
 		}

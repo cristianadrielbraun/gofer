@@ -412,8 +412,8 @@ func (s *userMailDeliveryScope) copySent(ctx context.Context, send storage.Outgo
 			}
 		}
 		local := &Handler{db: db, accountStore: accounts, auth: s.runner.h.auth, blobStore: s.runner.h.blobStore}
-		if send.DraftID != "" && local.deliveredSnapshotMatchesDraft(ctx, send) {
-			drafts, err := db.DiscardIMAPDraft(ctx, s.id, send.DraftID)
+		if send.DraftID != "" {
+			drafts, err := local.discardDeliveredDraft(ctx, send)
 			if err != nil {
 				return err
 			}
@@ -478,10 +478,8 @@ func (s *userMailDeliveryScope) fileProviderSent(ctx context.Context, send stora
 		}
 		if send.DraftID != "" {
 			local := &Handler{db: db, accountStore: accounts, auth: s.runner.h.auth, blobStore: s.runner.h.blobStore}
-			if local.deliveredSnapshotMatchesDraft(ctx, send) {
-				if drafts, err = db.DiscardIMAPDraft(ctx, s.id, send.DraftID); err != nil {
-					return err
-				}
+			if drafts, err = local.discardDeliveredDraft(ctx, send); err != nil {
+				return err
 			}
 		}
 		return db.CompleteSentCopy(ctx, send.ID, 0, 0)

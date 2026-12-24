@@ -234,3 +234,58 @@ func TestExpungedDraftUIDKeepsDraftWhileItIsSaved(t *testing.T) {
 		t.Fatalf("draft removed from the server kept locally: count %d, %v", count, err)
 	}
 }
+
+func TestIMAPDraftVersionSurvivesItsOwnSync(t *testing.T) {
+	for _, change := range []string{"same copy", "new UID", "new UID without date", "new validity"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			db, id, state := seedIMAPDraftSyncTest(t)
+			if _, err := db.Write().Exec("UPDATE folders SET uid_validity=99 WHERE id=?", state.FolderID); err != nil {
+				t.Fatal(err)
+			}
+			before, err := db.DraftVersion(ctx, state.AccountID, state.DraftKey, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			op := queueDraftRevision(t, db, state, "revision", []byte("draft"))
+			if claimed, err := db.ClaimDueIMAPDraftOperations(ctx, time.Now(), 1); err != nil || len(claimed) != 1 {
+				t.Fatalf("claim draft: %v", err)
+			}
+			if _, err := db.CompleteIMAPDraftUpsert(ctx, op.ID, 42, 99); err != nil {
+				t.Fatal(err)
+			}
+			m := SyncMessage{
+				AccountID: state.AccountID, FolderID: state.FolderID, MessageID: state.DraftKey,
+				IsDraft: true, RemoteUID: 42, Subject: "Local draft", FromEmail: "user@example.com",
+				DateSent: before.SavedAt.Truncate(time.Second),
+			}
+			switch change {
+			case "new UID", "new UID without date":
+				m.RemoteUID++
+				m.Subject = "Updated elsewhere"
+				m.DateSentFallback = change == "new UID without date"
+			case "new validity":
+				if _, err := db.Write().Exec("UPDATE folders SET uid_validity=100 WHERE id=?", state.FolderID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.UpsertSyncMessages(ctx, []SyncMessage{m}); err != nil {
+				t.Fatal(err)
+			}
+			after, err := db.DraftVersion(ctx, state.AccountID, state.DraftKey, id)
+			if err != nil || (before.Token == after.Token) != (change == "same copy") {
+				t.Fatalf("unexpected draft version after sync: %v", err)
+			}
+			if change == "same copy" {
+				return
+			}
+			send := OutgoingSend{AccountID: state.AccountID, DraftID: state.DraftKey, MessageID: id}
+			if folder, err := db.DiscardDeliveredDraft(ctx, send, before.Token); err != nil || folder != "" {
+				t.Fatalf("cleanup removed a different server copy: %q, %v", folder, err)
+			}
+			if current, err := db.DraftVersion(ctx, state.AccountID, state.DraftKey, id); err != nil || current.Token != after.Token {
+				t.Fatalf("the new server copy was lost: %v", err)
+			}
+		})
+	}
+}

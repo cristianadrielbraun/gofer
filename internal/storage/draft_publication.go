@@ -130,9 +130,70 @@ func (db *DB) PublishDraft(ctx context.Context, draft DraftMessageInput, stage f
 	return id, nil
 }
 
+// DraftVersion identifies one saved draft. A provider revision survives
+// sync replacing the cached body and dates. Other drafts use the row and
+// the full time of the save, which also changes on an identical resave.
+type DraftVersion struct {
+	Token    string
+	SavedAt  time.Time
+	Provider bool
+	First    bool
+}
+
+// LocalDraftVersion returns the version of a locally saved message without
+// a provider revision. A missing date cannot identify a save.
+func LocalDraftVersion(id int64, date time.Time) string {
+	if date.IsZero() {
+		return ""
+	}
+	return fmt.Sprintf("%d:%s", id, date.UTC().Format(time.RFC3339Nano))
+}
+
+// DraftVersion returns the version of this exact draft, or sql.ErrNoRows
+// when the message no longer belongs to the draft.
+func (db *DB) DraftVersion(ctx context.Context, accountID, key string, id int64) (DraftVersion, error) {
+	return db.draftVersion(ctx, db.Read(), accountID, key, id)
+}
+
+func (db *DB) draftVersion(ctx context.Context, q queryRower, accountID, key string, id int64) (DraftVersion, error) {
+	revision := "''"
+	if db.userMailDelivery {
+		revision = `COALESCE((SELECT local_revision FROM gofer_provider_draft_states
+			WHERE account_id=m.account_id AND draft_key=m.internet_message_id AND local_message_id=m.id), '')`
+	}
+	var saved sqliteNullTime
+	var v DraftVersion
+	err := q.QueryRowContext(ctx, `SELECT m.date_received, COALESCE(m.created_at=m.date_received,0), `+revision+`
+		FROM messages m WHERE m.id=? AND m.account_id=? AND m.internet_message_id=?
+		AND EXISTS (SELECT 1 FROM message_folder_state WHERE message_id=m.id AND is_draft=1 AND is_deleted=0)`,
+		id, accountID, key).Scan(&saved, &v.First, &v.Token)
+	if err != nil {
+		return DraftVersion{}, err
+	}
+	// Older rows used a creation time rounded to seconds. Equality there
+	// cannot distinguish two saves made in that second.
+	v.SavedAt = saved.Time
+	v.First = v.First && saved.Time.Nanosecond() != 0
+	v.Provider = v.Token != ""
+	if !v.Provider {
+		v.Token = LocalDraftVersion(id, saved.Time)
+	}
+	return v, nil
+}
+
 // DiscardIMAPDraft cancels waiting delivery and retains remote deletion even
 // after the local row is gone. An in-flight send keeps its immutable snapshot.
 func (db *DB) DiscardIMAPDraft(ctx context.Context, accountID, draftKey string) (string, error) {
+	return db.discardDraft(ctx, accountID, draftKey, nil, "")
+}
+
+// DiscardDeliveredDraft removes the matched draft and queues remote cleanup
+// together. A save since the caller checked the body leaves both untouched.
+func (db *DB) DiscardDeliveredDraft(ctx context.Context, send OutgoingSend, version string) (string, error) {
+	return db.discardDraft(ctx, send.AccountID, send.DraftID, &send, version)
+}
+
+func (db *DB) discardDraft(ctx context.Context, accountID, draftKey string, delivered *OutgoingSend, version string) (string, error) {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -149,10 +210,34 @@ func (db *DB) DiscardIMAPDraft(ctx context.Context, accountID, draftKey string) 
 	if err != nil {
 		return "", err
 	}
-	if provider != "imap" {
-		if !db.userMailDelivery {
+	if delivered != nil {
+		if id != delivered.MessageID || version == "" {
+			return "", nil
+		}
+		current, err := db.draftVersion(ctx, tx, accountID, draftKey, id)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && current.Token != version) {
+			return "", nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("check delivered draft: %w", err)
+		}
+		// A later send or an unresolved attempt still owns this draft.
+		var keep bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM outgoing_sends
+			WHERE message_id=? AND (id<>? OR status IN ('failed','ambiguous','canceled')))`, id, delivered.ID).Scan(&keep); err != nil {
+			return "", fmt.Errorf("check draft delivery: %w", err)
+		}
+		if keep {
+			return "", nil
+		}
+	}
+	if provider != "imap" && !db.userMailDelivery {
+		// In the shared store the delivery worker removes the provider
+		// copy by its recorded remote ID after the local transaction.
+		if delivered == nil {
 			return "", errors.New("provider draft discard requires a marked user store")
 		}
+	} else if provider != "imap" {
 		state := UserProviderDraftState{AccountID: accountID, DraftKey: draftKey, LocalMessageID: id, FolderID: folder, Provider: provider, MailboxSubject: subject, RemoteMessageID: providerID}
 		if provider == "outlook" || provider == "jmap" {
 			state.RemoteID = providerID
@@ -172,8 +257,10 @@ func (db *DB) DiscardIMAPDraft(ctx context.Context, accountID, draftKey string) 
 			return "", err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE outgoing_sends SET status='canceled',locked_at=NULL,envelope_recipients='[]',mime_data=NULL,message_json='',updated_at=CURRENT_TIMESTAMP WHERE message_id=? AND status IN ('pending','failed','ambiguous')`, id); err != nil {
-		return "", err
+	if delivered == nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE outgoing_sends SET status='canceled',locked_at=NULL,envelope_recipients='[]',mime_data=NULL,message_json='',updated_at=CURRENT_TIMESTAMP WHERE message_id=? AND status IN ('pending','failed','ambiguous')`, id); err != nil {
+			return "", err
+		}
 	}
 	for _, q := range []string{`DELETE FROM message_folder_state WHERE message_id=?`, `DELETE FROM message_recipients WHERE message_id=?`, `DELETE FROM message_references WHERE message_id=?`, `DELETE FROM unresolved_references WHERE child_message_id=?`, `DELETE FROM messages WHERE id=?`} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {

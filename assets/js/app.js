@@ -20072,6 +20072,7 @@ function resetComposeForm(fromPane, skipCleanup) {
   var form = document.getElementById(prefix + "form")
   if (!form) return
   cancelComposeAutosave(form)
+  delete form.dataset.draftVersion
   if (!skipCleanup) cleanupComposeStagedUploads(form)
   var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
   for (var i = 0; i < fields.length; i++) fields[i].value = ""
@@ -23866,6 +23867,7 @@ function saveComposeDraft(fromPane, auto) {
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   var oneTimeError = composeOneTimeFromError(form)
   if (oneTimeError && /valid address|address to send/.test(oneTimeError)) {
     // A draft may keep an address a server would refuse, but not one that
@@ -23896,7 +23898,10 @@ function saveComposeDraft(fromPane, auto) {
     return r.json()
   }).then(function (data) {
     var draftField = form.querySelector('input[name="draft_id"]')
-    if (draftField && data.draft_id) draftField.value = data.draft_id
+    if (draftField && data.draft_id) {
+      draftField.value = data.draft_id
+      form.dataset.draftVersion = data.draft_version || ""
+    }
     form.dataset.composeDirty = "false"
     _setComposeDraftButtonState(form, "saved")
     form._composeManualDraftSave = false
@@ -25333,6 +25338,7 @@ function _composeValsFromDraft(draft) {
     send_via: oneTime ? oneTime.send_via || "" : "",
     draft_id: draft.draft_id || "",
     source_email_id: "",
+    draft_version: draft.draft_version || "",
     to: draft.to || "",
     cc: draft.cc || "",
     bcc: draft.bcc || "",
@@ -25661,6 +25667,7 @@ function sendCompose(fromPane) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
 
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   showSendStatus("sending", goferT("js.compose.sending"))
   _setComposeSending(form, true)
   delete form.dataset.composeOutgoingStatus
@@ -25910,6 +25917,7 @@ function scheduleCompose(fromPane, trigger) {
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   params.set("schedule_date", dateValue)
   params.set("schedule_hour", hourValue)
   params.set("schedule_minute", minuteValue)
@@ -29507,6 +29515,7 @@ function _readComposeFormValues(form) {
   }
   vals._ccVisible = ccVisible
   vals._bccVisible = bccVisible
+  vals.draft_version = form.dataset.draftVersion || ""
   vals._composeDirty = form.dataset.composeDirty || "false"
   vals._kind = form.dataset.composeKind || ""
   vals.attachments = readComposeAttachments(form)
@@ -29516,6 +29525,7 @@ function _readComposeFormValues(form) {
 
 function _writeComposeFormValues(form, vals, prefix) {
   if (!form || !vals) return
+  form.dataset.draftVersion = vals.draft_version || ""
   var inputs = form.querySelectorAll("input, textarea")
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && vals[inputs[i].name] !== undefined) {
