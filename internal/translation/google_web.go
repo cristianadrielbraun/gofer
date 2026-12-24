@@ -26,6 +26,9 @@ const (
 	maxInputRunes = 50000
 	chunkRunes    = 1200
 	batchSize     = 16
+
+	// keyMissPause spares Google repeated requests, and is short enough for a person to try again.
+	keyMissPause = 30 * time.Second
 )
 
 var (
@@ -270,7 +273,7 @@ func (c *GoogleWebConnector) googleAPIKey(ctx context.Context) (string, error) {
 		c.mu.Unlock()
 		return key, nil
 	}
-	shouldFetch := c.keyMissAt.IsZero() || time.Since(c.keyMissAt) > 5*time.Minute
+	shouldFetch := c.keyMissAt.IsZero() || time.Since(c.keyMissAt) > keyMissPause
 	c.mu.Unlock()
 
 	if !shouldFetch {
@@ -279,6 +282,10 @@ func (c *GoogleWebConnector) googleAPIKey(ctx context.Context) (string, error) {
 
 	key := c.fetchGoogleAPIKey(ctx)
 	if key == "" {
+		// The person closed the message or asked again: that says nothing about the key.
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		c.mu.Lock()
 		c.keyMissAt = time.Now()
 		c.mu.Unlock()

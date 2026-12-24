@@ -23,17 +23,17 @@ func (h *Handler) jmapDrafts(ctx context.Context, accountID string) (*mail.JMAPD
 }
 
 // saveJMAPDraft saves a draft to the JMAP account's Drafts mailbox, replacing
-// the version saved before, and records the new version's id on the local
-// draft. A version that could not be removed stays on the server; the draft
-// itself is saved, and the error says so.
-func (h *Handler) saveJMAPDraft(ctx context.Context, accountID string, localMessageID int64, msg *message.OutgoingMessage) error {
+// the version saved before, and records and returns the new version's id. A
+// version that could not be removed stays on the server; the draft itself is
+// saved, and the error says so.
+func (h *Handler) saveJMAPDraft(ctx context.Context, accountID string, localMessageID int64, msg *message.OutgoingMessage) (string, error) {
 	drafts, err := h.jmapDrafts(ctx, accountID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	raw, err := message.BuildMIMEMessageForIMAPDraft(msg, uuid.NewString())
 	if err != nil {
-		return err
+		return "", err
 	}
 	previous := ""
 	if existing, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, msg.MessageID); err == nil && existing != nil {
@@ -41,12 +41,12 @@ func (h *Handler) saveJMAPDraft(ctx context.Context, accountID string, localMess
 	}
 	id, saveErr := drafts.ReplaceDraft(ctx, previous, raw)
 	if id == "" {
-		return saveErr
+		return "", saveErr
 	}
 	if err := h.db.SetMessageProviderMessageID(ctx, localMessageID, id); err != nil {
-		return err
+		return "", err
 	}
-	return saveErr
+	return id, saveErr
 }
 
 // deleteJMAPDraft removes a draft from the JMAP server, provided it is still

@@ -159,6 +159,7 @@ type Handler struct {
 	sentCopyIMAPFactory        sentCopyIMAPClientFactory
 	messageMutationWake        chan struct{}
 	mailRuleRuns               *mailRuleRuns
+	mailRuleAges               *mailRuleAgeChecks
 	messageMutationIMAPFactory messageMutationIMAPClientFactory
 	remoteResourceDownloader   func(context.Context, string) ([]byte, error)
 	// messageFileKey signs the image addresses in message pages; see
@@ -187,6 +188,10 @@ type Handler struct {
 	// healthMark, on the handler of people's own stores, marks a person to
 	// refresh on the handler whose collector keeps the rows.
 	healthMark func(owner string)
+
+	// sharedKeeper keeps mail on this server in the open and personal modes;
+	// see contentKeeper.
+	sharedKeeper *mail.ContentKeeper
 
 	// calendarListRead is when each account's calendar list was last read
 	// in the background.
@@ -239,6 +244,7 @@ func New(db *storage.DB, accountStore *config.AccountStore, syncer *mail.SyncOrc
 		outgoingRandom:         rand.Float64,
 		messageMutationWake:    make(chan struct{}, 1),
 		mailRuleRuns:           newMailRuleRuns(),
+		mailRuleAges:           newMailRuleAgeChecks(),
 		jobs:                   newAdminJobs(adminJobsPublisher(syncer)),
 		authEventRetentionWake: make(chan struct{}, 1),
 		sentCopyIMAPFactory: func(ctx context.Context, cfg *models.AccountConfig, password string) (sentCopyIMAPClient, error) {
@@ -661,6 +667,12 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/accounts/{id}/folder-roles/create", h.handleCreateFolderRoleFolder)
 	mux.HandleFunc("POST /api/accounts/{id}/folders", h.handleCreateFolder)
 	mux.HandleFunc("GET /api/accounts/{id}/folders/manage", h.handleManageFolders)
+	mux.HandleFunc("POST /api/accounts/{id}/folders/{folder}/keep-content", h.handleSetFolderKeepContent)
+	mux.HandleFunc("GET /api/accounts/{id}/keep-content/manage", h.handleManageKeepContent)
+	mux.HandleFunc("GET /api/accounts/{id}/keep-content/progress", h.handleKeepContentProgress)
+	mux.HandleFunc("POST /api/accounts/{id}/keep-content", h.handleSetKeepContent)
+	mux.HandleFunc("POST /api/accounts/{id}/keep-content/retry", h.handleRetryKeepContent)
+	mux.HandleFunc("POST /api/accounts/{id}/keep-content/over-limit", h.handleDownloadKeepContentOverLimit)
 	mux.HandleFunc("POST /api/accounts/{id}/folders/order", h.handleFolderOrder)
 	mux.HandleFunc("POST /api/accounts/{id}/tags/order", h.handleTagOrder)
 	mux.HandleFunc("POST /api/unified-folders/order", h.handleUnifiedFolderOrder)
@@ -2036,6 +2048,9 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 	// that never reports its height.
 	var fetchErr error
 	var fetchAccountID string
+	// Set once the message itself was obtained, so that text that can't be
+	// read is not blamed on the download.
+	var parsedNow bool
 	if msgID > 0 && !h.db.IsBodyFetchedInternal(ctx, msgID) {
 		info, err := h.db.GetMessageFetchInfoForUser(ctx, msgID, userID)
 		if err == nil && info != nil {
@@ -2048,11 +2063,17 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			}
 			if err != nil {
 				fetchErr = err
-			} else {
+			} else if parsed != nil {
+				parsedNow = true
 				if original {
-					body = originalBodyFromParsedMessage(parsed, msgID)
+					body = originalBodyFromParsedMessage(parsed.ParsedMessage, msgID)
 				} else {
-					body = bodyFromParsedMessage(parsed, msgID)
+					body = bodyFromParsedMessage(parsed.ParsedMessage, msgID)
+				}
+				if body == nil && parsed.Unreadable() == nil {
+					// A message without text, such as one that is only a file,
+					// opens empty.
+					body = []byte{}
 				}
 				h.persistParsedBodyAsync(msgID, info.AccountID, parsed)
 			}
@@ -2071,6 +2092,8 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case fetchErr != nil:
 				err = fetchErr
+			case err == nil && parsedNow:
+				err = errMessageBodyUnreadable
 			case err == nil:
 				err = errors.New("message body is not saved yet")
 			}
@@ -2089,6 +2112,8 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+
+	h.messageOpened(ctx, userID, msgID)
 
 	if loadRemote {
 		body = message.RestoreRemoteContent(body, h.remoteContentLinks(r.Context(), userID, msgID))
@@ -2448,7 +2473,7 @@ func (h *Handler) originalBodyFromStoredMessage(ctx context.Context, emailID str
 	return body, nil
 }
 
-func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMessage, msgID int64, accountID string) {
+func (h *Handler) storeParsedBody(ctx context.Context, parsed *fetchedBody, msgID int64, accountID string) {
 	if len(parsed.Attachments) > 0 {
 		var attRows []storage.AttachmentRow
 		for _, a := range parsed.Attachments {
@@ -2461,7 +2486,9 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMes
 				StoragePath: a.BlobPath,
 			})
 		}
-		h.db.InsertAttachmentsInternal(ctx, msgID, attRows)
+		if err := h.storeBodyAttachments(ctx, msgID, accountID, parsed.outlookSource, attRows); err != nil {
+			log.Printf("store body attachments account=%s message=%d: %v", accountID, msgID, err)
+		}
 	}
 
 	cidToURL := make(map[string]string)
@@ -2472,7 +2499,9 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMes
 	}
 
 	var textPath, htmlPath, originalHTMLPath string
-	if parsed.TextBody != "" {
+	// A message without text is saved with an empty one, so that opening it
+	// again doesn't download it again.
+	if parsed.TextBody != "" || (len(parsed.HTMLBody) == 0 && parsed.Unreadable() == nil) {
 		p, err := h.blobStore.StoreBodyText(ctx, accountID, msgID, []byte(parsed.TextBody))
 		if err == nil {
 			textPath = p
@@ -2517,14 +2546,17 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMes
 }
 
 // ensureBodyFetched downloads and saves a message's body unless it is
-// saved already. The error says why it couldn't be, such as a
-// *message.TooLargeError; callers that show the body another way may
-// ignore it.
+// saved already, for a person who opens the message. The error says why it
+// couldn't be, such as a *message.TooLargeError; callers that show the body
+// another way may ignore it.
 func (h *Handler) ensureBodyFetched(ctx context.Context, msgID int64, accountID string) error {
-	if h.db.IsBodyFetchedInternal(ctx, msgID) {
-		return nil
+	if !h.db.IsBodyFetchedInternal(ctx, msgID) {
+		if err := h.fetchAndStoreBody(ctx, msgID, accountID); err != nil {
+			return err
+		}
 	}
-	return h.fetchAndStoreBody(ctx, msgID, accountID)
+	h.messageOpened(ctx, h.userID(ctx), msgID)
+	return nil
 }
 
 // errBodyNotFetched: another download of the same body, which this one
@@ -2570,7 +2602,7 @@ func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID 
 	return nil
 }
 
-func (h *Handler) persistParsedBodyAsync(msgID int64, accountID string, parsed *message.ParsedMessage) {
+func (h *Handler) persistParsedBodyAsync(msgID int64, accountID string, parsed *fetchedBody) {
 	id, saved := strconv.FormatInt(msgID, 10), make(chan struct{})
 	h.bodySaves.Store(id, saved)
 	go func() {
@@ -2580,7 +2612,7 @@ func (h *Handler) persistParsedBodyAsync(msgID int64, accountID string, parsed *
 	}()
 }
 
-func (h *Handler) persistParsedBody(ctx context.Context, msgID int64, accountID string, parsed *message.ParsedMessage) {
+func (h *Handler) persistParsedBody(ctx context.Context, msgID int64, accountID string, parsed *fetchedBody) {
 	if parsed == nil || h.db.IsBodyFetchedInternal(ctx, msgID) {
 		return
 	}
@@ -2613,17 +2645,41 @@ func (h *Handler) persistParsedBody(ctx context.Context, msgID int64, accountID 
 	}
 }
 
-func (h *Handler) fetchParsedBody(ctx context.Context, msgID int64, accountID string) (*message.ParsedMessage, error) {
+// A delta can remove a file while the MIME request or the asynchronous
+// body save is in flight. Keep the original source until publication.
+type fetchedBody struct {
+	*message.ParsedMessage
+	outlookSource *storage.BodyAttachmentSource
+}
+
+func (h *Handler) fetchParsedBody(ctx context.Context, msgID int64, accountID string) (*fetchedBody, error) {
+	var body fetchedBody
+	blobs := h.blobStore
+	if h.mailCredentials() != nil {
+		source, err := h.db.GetBodyAttachmentSource(ctx, msgID, accountID)
+		if err != nil {
+			return nil, fmt.Errorf("get attachment source: %w", err)
+		}
+		if source.Provider == providers.ProviderOutlook && source.RemoteID != "" {
+			body.outlookSource = &source
+			// A MIME part number can coincide with a previously cached Graph
+			// attachment ID. Parsing must never overwrite that cache entry.
+			blobs, err = blobs.NewMessageVersion()
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	bodyData, err := h.fetchRawMessage(ctx, msgID)
 	if err != nil || bodyData == nil {
 		return nil, err
 	}
 
-	parsed, err := message.ParseMessage(ctx, bytes.NewReader(bodyData), h.blobStore, accountID, msgID)
+	body.ParsedMessage, err = message.ParseMessage(ctx, bytes.NewReader(bodyData), blobs, accountID, msgID)
 	if err != nil {
 		return nil, err
 	}
-	return parsed, nil
+	return &body, nil
 }
 
 // fetchRawMessage returns the message as it was received: the saved copy when
@@ -6027,7 +6083,7 @@ func (h *Handler) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "saved", "draft_id": saved.DraftID})
+	json.NewEncoder(w).Encode(map[string]string{"status": "saved", "draft_id": saved.DraftID, "draft_version": saved.Version})
 }
 
 type composeRequestError struct {
@@ -6066,6 +6122,7 @@ func writeComposeRequestError(w http.ResponseWriter, r *http.Request, err *compo
 }
 
 type composeDraftSaveResult struct {
+	Version       string
 	AccountID     string
 	DraftID       string
 	MessageID     int64
@@ -6137,6 +6194,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 	ccAddrs := message.ParseDraftAddressList(r.FormValue("cc"))
 	bccAddrs := message.ParseDraftAddressList(r.FormValue("bcc"))
 	previousDraft, _ := h.db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
+	savedAt := time.Now().UTC()
 	msgID, err := h.db.SaveDraftMessage(ctx, storage.DraftMessageInput{
 		AccountID:         accountID,
 		FolderID:          draftFolderID,
@@ -6150,7 +6208,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		ToRecipients:      draftRecipients(toAddrs),
 		CCRecipients:      draftRecipients(ccAddrs),
 		BCCRecipients:     draftRecipients(bccAddrs),
-		Date:              time.Now().UTC(),
+		Date:              savedAt,
 		RefuseWaitingSend: mcpDraftSave(ctx),
 	})
 	if refused := composeDraftWaitingError(err); refused != nil {
@@ -6188,20 +6246,21 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		Attachments: outgoingAttachments,
 	}
 	sender.apply(providerDraft)
+	var copyID string
 	switch strings.TrimSpace(account.Provider) {
 	case providers.ProviderOutlook:
-		if err := h.saveOutlookGraphDraft(ctx, accountID, msgID, providerDraft); err != nil {
+		if copyID, err = h.saveOutlookGraphDraft(ctx, accountID, msgID, providerDraft); err != nil {
 			log.Printf("outlook draft save account=%s message=%d: %v", accountID, msgID, err)
 			return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save Outlook draft"}
 		}
 	case providers.ProviderJMAP:
-		if err := h.saveJMAPDraft(ctx, accountID, msgID, providerDraft); err != nil {
+		if copyID, err = h.saveJMAPDraft(ctx, accountID, msgID, providerDraft); err != nil {
 			log.Printf("jmap draft save account=%s message=%d: %v", accountID, msgID, err)
 			return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save JMAP draft"}
 		}
 	case providers.ProviderGmail:
 		if gmailAPIMailRuntimeEnabled() {
-			if err := h.saveGmailAPIDraft(ctx, accountID, msgID, providerDraft); err != nil {
+			if copyID, err = h.saveGmailAPIDraft(ctx, accountID, msgID, providerDraft); err != nil {
 				log.Printf("gmail draft save account=%s message=%d: %v", accountID, msgID, err)
 				return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save Gmail draft"}
 			}
@@ -6219,7 +6278,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 	}
 	h.publishMutation(accountID, draftFolderID)
 
-	return composeDraftSaveResult{AccountID: accountID, DraftID: draftID, MessageID: msgID, DraftFolderID: draftFolderID, Sender: &sender}, nil
+	return composeDraftSaveResult{Version: storage.ProviderDraftVersion(msgID, savedAt, copyID), AccountID: accountID, DraftID: draftID, MessageID: msgID, DraftFolderID: draftFolderID, Sender: &sender}, nil
 }
 
 func (h *Handler) handleDiscardComposeDraft(w http.ResponseWriter, r *http.Request) {
@@ -6646,6 +6705,37 @@ func composeSourceCIDReferences(body string, messageID int64, inlineImages []com
 	return body
 }
 
+// copyDraftAttachment copies an attachment of a saved draft for the compose
+// window that opens the draft, and returns the copy's ID and size. The window
+// then has the file as if it had been uploaded there. The draft's own
+// attachments get new IDs with every save and every sync, so the window can't
+// keep naming those.
+func (h *Handler) copyDraftAttachment(ctx context.Context, attachmentID int64) (string, int64, error) {
+	userID := h.userID(ctx)
+	info, err := h.db.GetAttachmentFetchInfoForUser(ctx, attachmentID, userID)
+	if err != nil {
+		return "", 0, fmt.Errorf("load attachment: %w", err)
+	}
+	path, err := h.ensureAttachmentStorage(ctx, info)
+	if err != nil {
+		return "", 0, fmt.Errorf("get file: %w", err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", 0, fmt.Errorf("open file: %w", err)
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil {
+		return "", 0, fmt.Errorf("read file size: %w", err)
+	}
+	id, _, err := h.blobStore.StoreComposeAttachment(ctx, userID, info.Filename, file)
+	if err != nil {
+		return "", 0, fmt.Errorf("copy file: %w", err)
+	}
+	return id, stat.Size(), nil
+}
+
 func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 	email, err := h.db.GetEmailByIDForUser(r.Context(), r.PathValue("id"), h.userID(r.Context()))
 	if err != nil || email == nil || !email.IsDraft {
@@ -6663,7 +6753,7 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	type draftAttachment struct {
-		ID          int64  `json:"id"`
+		ID          string `json:"id"`
 		Filename    string `json:"filename"`
 		ContentType string `json:"content_type"`
 		Size        int64  `json:"size"`
@@ -6673,13 +6763,25 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	attachments := make([]draftAttachment, 0, len(email.Attachments))
 	inlineImages := make([]draftAttachment, 0)
+	if len(email.Attachments) > 0 && h.userMutationState == nil {
+		h.cleanupUnreferencedComposeAttachments(r.Context())
+	}
 	for _, att := range email.Attachments {
+		file := draftAttachment{ID: strconv.FormatInt(att.ID, 10), Filename: att.Filename, ContentType: att.ContentType, Size: att.SizeBytes, Existing: true, PreviewURL: attachmentPreviewURL(att.ID, att.ContentType, att.Filename)}
+		if id, size, err := h.copyDraftAttachment(r.Context(), att.ID); err != nil {
+			// The draft still opens. Its first save tries to get the file again,
+			// and says so if it can't.
+			log.Printf("open draft message=%s: copy attachment %d: %v", email.ID, att.ID, err)
+		} else {
+			file.ID, file.Size, file.Existing = id, size, false
+			file.PreviewURL = composeAttachmentPreviewURL(id, att.ContentType, att.Filename)
+		}
 		if att.Inline {
-			inlineImages = append(inlineImages, draftAttachment{ID: att.ID, Filename: att.Filename, ContentType: att.ContentType, Size: att.SizeBytes, Existing: true, PreviewURL: attachmentPreviewURL(att.ID, att.ContentType, att.Filename), ContentID: att.ContentID})
+			file.ContentID = att.ContentID
+			inlineImages = append(inlineImages, file)
 			continue
 		}
-		attachments = append(attachments, draftAttachment{ID: att.ID, Filename: att.Filename, ContentType: att.ContentType, Size: att.SizeBytes, Existing: true})
-		attachments[len(attachments)-1].PreviewURL = attachmentPreviewURL(att.ID, att.ContentType, att.Filename)
+		attachments = append(attachments, file)
 	}
 	// A one-time From comes back with its way of sending: the one a waiting
 	// send has, or else the one draftSender picks.
@@ -6706,8 +6808,25 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	localID, err := strconv.ParseInt(email.ID, 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	// A save between loading the message and reading its version must not
+	// give this editor a version it never saw.
+	version := storage.LocalDraftVersion(localID, email.ReceivedAt)
+	current, err := h.db.DraftVersion(r.Context(), email.AccountID, email.InternetMessageID, localID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if current.SavedAt.Equal(email.ReceivedAt) {
+		version = current.Token
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
+		"draft_version": version,
 		"account_id":    email.AccountID,
 		"identity_id":   identityID,
 		"one_time_from": oneTime,
@@ -6783,6 +6902,23 @@ func contactsToAddressList(contacts []models.Contact) string {
 	return strings.Join(parts, ", ")
 }
 
+// composeRecipients reads who the message in the compose form goes to. One
+// recipient is enough, in To, Cc or Bcc. A list with an entry that isn't an
+// address is refused, rather than sending the message without that list. The
+// error is text for the person sending.
+func composeRecipients(r *http.Request) (to, cc, bcc []*netmail.Address, err error) {
+	to, toErr := message.ParseAddressList(r.FormValue("to"))
+	cc, ccErr := message.ParseAddressList(r.FormValue("cc"))
+	bcc, bccErr := message.ParseAddressList(r.FormValue("bcc"))
+	if errors.Join(toErr, ccErr, bccErr) != nil {
+		return nil, nil, nil, errors.New(i18n.T(r.Context(), "js.compose.send.invalid_recipients"))
+	}
+	if len(to)+len(cc)+len(bcc) == 0 {
+		return nil, nil, nil, errors.New("Please enter at least one recipient.")
+	}
+	return to, cc, bcc, nil
+}
+
 func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		writeComposeJSONError(w, r, http.StatusBadRequest, "invalid form data")
@@ -6805,13 +6941,11 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	toAddrs, err := message.ParseAddressList(r.FormValue("to"))
-	if err != nil || len(toAddrs) == 0 {
-		writeComposeJSONError(w, r, http.StatusBadRequest, "Please enter at least one recipient.")
+	toAddrs, ccAddrs, bccAddrs, err := composeRecipients(r)
+	if err != nil {
+		writeComposeJSONError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	ccAddrs, _ := message.ParseAddressList(r.FormValue("cc"))
-	bccAddrs, _ := message.ParseAddressList(r.FormValue("bcc"))
 	attachments, _, err := h.collectComposeAttachments(r)
 	if err != nil {
 		writeComposeJSONError(w, r, http.StatusNotFound, err.Error())
@@ -6872,8 +7006,9 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	if draftID != "" {
 		localDraftMessageID, _ = h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, draftID)
 	}
-	queued, err := h.queueOutgoingMessage(ctx, accountID, localDraftMessageID, draftID, msg, time.Now().UTC(), false)
+	queued, err := h.queueComposeMessage(ctx, composeDraftSaveResult{AccountID: accountID, MessageID: localDraftMessageID, DraftID: draftID, Version: r.FormValue("draft_version")}, msg, time.Now().UTC(), false)
 	if err != nil {
+		log.Printf("compose: queue account=%s: %v", accountID, err)
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to queue message")
 		return
 	}
@@ -6901,8 +7036,8 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if toAddrs, err := message.ParseAddressList(r.FormValue("to")); err != nil || len(toAddrs) == 0 {
-		writeComposeJSONError(w, r, http.StatusBadRequest, "Please enter at least one recipient.")
+	if _, _, _, err := composeRecipients(r); err != nil {
+		writeComposeJSONError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -6930,7 +7065,10 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 		// The form says how to send it, which the draft alone can't.
 		saved.Sender.apply(msg)
 	}
-	scheduled, err := h.queueOutgoingMessage(r.Context(), saved.AccountID, saved.MessageID, saved.DraftID, msg, scheduledFor, true)
+	// Dated when it goes out, as Gmail and Outlook date a scheduled message:
+	// the MIME is built now and sent unchanged, Date header included.
+	msg.Date = scheduledFor.UTC()
+	scheduled, err := h.queueComposeMessage(r.Context(), saved, msg, scheduledFor, true)
 	if err != nil {
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to schedule message")
 		return
@@ -7035,31 +7173,22 @@ func (h *Handler) saveSentMessage(ctx context.Context, accountID string, msg *me
 
 // saveSentMessageRecordIn records a sent message in sentFolderID.
 func (h *Handler) saveSentMessageRecordIn(ctx context.Context, accountID, sentFolderID string, msg *message.OutgoingMessage) {
-
-	toRecipients := make([]storage.Recipient, 0, len(msg.To))
-	for _, addr := range msg.To {
-		toRecipients = append(toRecipients, storage.Recipient{Name: addr.Name, Email: addr.Address})
-	}
-	ccRecipients := make([]storage.Recipient, 0, len(msg.CC))
-	for _, addr := range msg.CC {
-		ccRecipients = append(ccRecipients, storage.Recipient{Name: addr.Name, Email: addr.Address})
-	}
-
 	snippet := sentSnippet(msg.TextBody, msg.Subject)
 	if err := h.db.UpsertSyncMessages(ctx, []storage.SyncMessage{{
-		AccountID:    accountID,
-		FolderID:     sentFolderID,
-		MessageID:    msg.MessageID,
-		InReplyTo:    msg.InReplyTo,
-		References:   msg.References,
-		Subject:      msg.Subject,
-		FromName:     msg.FromName,
-		FromEmail:    msg.FromEmail,
-		DateSent:     msg.Date,
-		Snippet:      snippet,
-		IsRead:       true,
-		ToRecipients: toRecipients,
-		CCRecipients: ccRecipients,
+		AccountID:     accountID,
+		FolderID:      sentFolderID,
+		MessageID:     msg.MessageID,
+		InReplyTo:     msg.InReplyTo,
+		References:    msg.References,
+		Subject:       msg.Subject,
+		FromName:      msg.FromName,
+		FromEmail:     msg.FromEmail,
+		DateSent:      msg.Date,
+		Snippet:       snippet,
+		IsRead:        true,
+		ToRecipients:  draftRecipients(msg.To),
+		CCRecipients:  draftRecipients(msg.CC),
+		BCCRecipients: draftRecipients(msg.Bcc),
 	}}); err != nil {
 		return
 	}
@@ -7118,6 +7247,14 @@ func (h *Handler) deleteComposeAttachmentPaths(paths []string) {
 	}
 }
 
+// How validComposeThreadHeaders finds the message a reply answers, in this
+// order. They are two queries because SQLite reads all of an account's
+// messages for one that asks for either ID.
+const (
+	replyParentByProviderID  = `SELECT subject, message_id_normalized FROM messages WHERE account_id = ? AND message_id_normalized = ? LIMIT 1`
+	replyParentBySubmittedID = `SELECT subject, message_id_normalized FROM messages WHERE account_id = ? AND internet_message_id = ? LIMIT 1`
+)
+
 func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subject, inReplyToRaw, referencesRaw string) (string, string) {
 	if !message.IsReplyOrForwardSubject(subject) {
 		return "", ""
@@ -7130,13 +7267,21 @@ func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subj
 
 	// The parent's own subject, not its stored normalized_subject: mail
 	// saved before Gofer knew a prefix, such as 答复:, still has it there.
-	var parentSubject string
-	err := h.db.Read().QueryRowContext(ctx,
-		`SELECT subject FROM messages WHERE account_id = ? AND message_id_normalized = ? LIMIT 1`, accountID, parentID,
-	).Scan(&parentSubject)
+	// A provider that renames what it sends, as Gmail does, leaves the ID
+	// Gofer submitted in internet_message_id, and its own, the one the
+	// recipients have, in message_id_normalized.
+	var parentSubject, sentID string
+	err := h.db.Read().QueryRowContext(ctx, replyParentByProviderID, accountID, parentID).Scan(&parentSubject, &sentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = h.db.Read().QueryRowContext(ctx, replyParentBySubmittedID, accountID, "<"+parentID+">").Scan(&parentSubject, &sentID)
+	}
 	parentSubject = message.BaseSubject(parentSubject)
 	if err != nil || parentSubject == "" || parentSubject != message.BaseSubject(subject) {
 		return "", ""
+	}
+	if sentID != "" && sentID != parentID {
+		referencesRaw = strings.ReplaceAll(referencesRaw, "<"+parentID+">", "<"+sentID+">")
+		parentID = sentID
 	}
 
 	inReplyTo := "<" + parentID + ">"
@@ -7549,7 +7694,9 @@ func (h *Handler) handleArchiveMessages(w http.ResponseWriter, r *http.Request) 
 }
 
 // handleUnarchiveMessages moves archived messages back to their account's Inbox.
-// Messages of a thread that sit in other folders, such as Sent, stay put.
+// Messages of a thread that sit in other folders, such as Sent, stay put. In
+// Local folders with no Inbox chosen they stay in Archive, and the answer
+// names the missing folder so the page offers to choose one.
 func (h *Handler) handleUnarchiveMessages(w http.ResponseWriter, r *http.Request) {
 	payload, err := decodeMessageBulkRequest(r)
 	if err != nil {
@@ -7576,6 +7723,9 @@ func (h *Handler) handleUnarchiveMessages(w http.ResponseWriter, r *http.Request
 		}
 		accountID := archived[0].AccountID
 		inboxFolderID, _, err := h.db.FolderIDByRoleNear(ctx, accountID, archived[0].FolderID, "inbox")
+		if err == nil && inboxFolderID == "" && archived[0].AccountProvider == providers.ProviderLocal {
+			noteMissingFolder(w, accountID, "inbox")
+		}
 		if err != nil || inboxFolderID == "" {
 			continue
 		}
@@ -8099,8 +8249,14 @@ func (h *Handler) handlePrefetchBody(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Downloading a message ahead of the reader doesn't count as opening it.
 	if !h.db.IsBodyFetchedInternal(ctx, msgID) {
-		h.ensureBodyFetched(message.WithDownloadLimit(ctx, message.AutoDownloadMaxBytes), msgID, info.AccountID)
+		err := h.fetchAndStoreBody(message.WithDownloadLimit(ctx, message.AutoDownloadMaxBytes), msgID, info.AccountID)
+		if err == nil && h.sharedKeeper != nil {
+			if err := h.sharedKeeper.Prefetched(ctx, h.userID(ctx), info.AccountID, msgID); err != nil && ctx.Err() == nil {
+				log.Printf("keep mail: message %d was downloaded early: %v", msgID, err)
+			}
+		}
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -8126,6 +8282,7 @@ func (h *Handler) handleDownloadFullBody(w http.ResponseWriter, r *http.Request)
 		}
 		h.storeParsedBody(ctx, parsed, msgID, info.AccountID)
 	}
+	h.messageOpened(ctx, h.userID(ctx), msgID)
 	w.WriteHeader(http.StatusNoContent)
 }
 

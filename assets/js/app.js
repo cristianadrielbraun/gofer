@@ -1870,7 +1870,11 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function targetLanguage() {
-      return setting("translation_target_language", "en") || "en"
+      var chosen = setting("translation_target_language", "auto")
+      if (chosen !== "auto") return chosen
+      // As i18n.TranslationTarget does on the server.
+      var locale = window.goferLocale || "en"
+      return locale === "zh-cn" ? "zh-CN" : locale.split("-")[0]
     }
 
     var translationLanguages = [
@@ -1883,6 +1887,7 @@ document.addEventListener("DOMContentLoaded", function () {
       { code: "nl", label: "Dutch" },
       { code: "pl", label: "Polish" },
       { code: "pt", label: "Portuguese" },
+      { code: "ro", label: "Romanian" },
       { code: "uk", label: "Ukrainian" },
       { code: "zh-cn", label: "Chinese" },
       { code: "ja", label: "Japanese" },
@@ -12062,8 +12067,23 @@ document.addEventListener("DOMContentLoaded", function () {
     return '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="' + name + '" class="' + (className || "size-4") + '" aria-hidden="true">' + (MAIL_VIEW_SKELETON_ICONS[name] || "") + '</svg>'
   }
 
-  function mailViewSkeletonToolbarButton(name, className) {
-    return '<button type="button" disabled tabindex="-1" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink opacity-25">' + mailViewSkeletonIcon(name, className) + '</button>'
+  function mailViewSkeletonToolbarButton(name, label) {
+    return '<button type="button" disabled tabindex="-1" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink opacity-25">' + mailViewSkeletonIcon(name) +
+      '<span class="mail-view-action-label sr-only">' + escapeHTML(label) + '</span></button>'
+  }
+
+  // The names Express gives the lines of a message's header, as
+  // mailViewFieldLabel writes them. With them in place the header keeps its
+  // height, and its columns, when the message arrives.
+  function mailViewSkeletonFieldLabel(field, label) {
+    return '<span class="mail-view-field-label hidden" data-mail-field="' + field + '">' + escapeHTML(label) + '</span>'
+  }
+
+  // A line of the header with a bar where its text goes. The date and folder
+  // have lines of their own only in Express, so they pass "hidden".
+  function mailViewSkeletonField(field, label, className, barWidth) {
+    return mailViewSkeletonFieldLabel(field, label) +
+      '<div class="mail-view-field ' + className + '" data-mail-field="' + field + '"><div class="h-3 ' + barWidth + ' rounded bg-ink/5 animate-pulse"></div></div>'
   }
 
   function mailViewSkeletonReplyButton(name, label) {
@@ -12093,15 +12113,21 @@ document.addEventListener("DOMContentLoaded", function () {
     var avatar = avatarSrc
       ? '<img src="' + avatarSrc + '" alt="" class="mail-view-avatar size-11 rounded-full object-cover shrink-0 shadow-[0_2px_6px_rgba(0,0,0,0.2)]">'
       : '<div class="mail-view-avatar size-11 rounded-full bg-gradient-to-b from-amber-700/70 to-amber-900/70 flex items-center justify-center text-sm font-bold text-amber-100 shrink-0 shadow-[0_2px_6px_rgba(0,0,0,0.2)]' + (initials ? '' : ' animate-pulse') + '">' + initials + '</div>'
+    var inThread = mailViewTriggerOpensThread(trigger)
     var senderHTML =
-      '<div class="mail-view-sender flex items-start gap-4">' +
+      '<div class="' + (inThread ? 'mail-view-thread-sender' : 'mail-view-sender') + ' flex items-start gap-4">' +
         avatar +
-        '<div class="flex-1 min-w-0">' +
-          '<div class="flex items-center gap-2 flex-wrap min-h-6">' +
-            (sender ? '<span class="font-semibold text-ink">' + sender + '</span>' : '<span class="h-4 w-40 rounded bg-ink/5 animate-pulse"></span>') +
-            '<span class="mail-view-address h-3 w-48 rounded bg-ink/5 animate-pulse"></span>' +
+        '<div class="mail-view-fields flex-1 min-w-0">' +
+          '<div class="mail-view-fields flex items-center gap-2 flex-wrap min-h-6">' +
+            mailViewSkeletonFieldLabel("from", goferT("js.mail.header.from")) +
+            '<span class="mail-view-field contents" data-mail-field="from">' +
+              (sender ? '<span class="font-semibold text-ink">' + sender + '</span>' : '<span class="h-4 w-40 rounded bg-ink/5 animate-pulse"></span>') +
+              '<span class="mail-view-address h-3 w-48 rounded bg-ink/5 animate-pulse"></span>' +
+            '</span>' +
           '</div>' +
-          '<div class="mt-1.5 h-3 w-28 rounded bg-ink/5 animate-pulse"></div>' +
+          mailViewSkeletonField("to", goferT("js.mail.header.to"), "mt-1.5", "w-28") +
+          mailViewSkeletonField("date", goferT("js.mail.header.date"), "hidden", "w-[12em]") +
+          (inThread ? mailViewSkeletonField("folder", goferT("js.mail.header.folder"), "hidden", "w-16") : '') +
         '</div>' +
       '</div>'
     var bodyHTML =
@@ -12120,13 +12146,13 @@ document.addEventListener("DOMContentLoaded", function () {
       '<div class="mail-view-toolbar flex items-center justify-between px-6 py-2.5">' +
         '<div class="mail-view-actions flex items-center gap-1 min-w-0">' +
           '<button type="button" class="mobile-back-button h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-ink/5" data-on-click=\'["closeMobileMailView"]\' aria-label="' + goferT("js.mail.view.back") + '">' + mailViewSkeletonIcon("arrow-left", "size-5") + '</button>' +
-          mailViewSkeletonToolbarButton("archive") +
-          mailViewSkeletonToolbarButton("trash-2") +
-          mailViewSkeletonToolbarButton("folder-input") +
-          '<div>' + mailViewSkeletonToolbarButton("shield-alert").replace('<button ', '<button data-mail-action="spam" ') + '</div>' +
-          mailViewSkeletonToolbarButton("star", "size-4") +
-          mailViewSkeletonToolbarButton("tag") +
-          mailViewSkeletonToolbarButton("mail") +
+          mailViewSkeletonToolbarButton("trash-2", goferT("js.mail.action.delete")) +
+          mailViewSkeletonToolbarButton("archive", goferT("js.mail.action.archive")) +
+          mailViewSkeletonToolbarButton("folder-input", goferT("js.mail.move.confirm")) +
+          '<div>' + mailViewSkeletonToolbarButton("shield-alert", goferT("js.mail.card_field.spamAction")).replace('<button ', '<button data-mail-action="spam" ') + '</div>' +
+          mailViewSkeletonToolbarButton("star", goferT("js.mail.toolbar.star")) +
+          mailViewSkeletonToolbarButton("tag", goferT("js.mail.toolbar.tags")) +
+          mailViewSkeletonToolbarButton("mail", goferT("js.mail.toolbar.unread")) +
         '</div>' +
         '<div class="mail-view-meta flex items-center gap-2">' +
           (time ? '<span class="mail-view-date text-xs text-muted-foreground tabular-nums">' + time + '</span>' : '<span class="mail-view-date h-3 w-32 rounded bg-ink/5 animate-pulse"></span>') +
@@ -12181,9 +12207,10 @@ document.addEventListener("DOMContentLoaded", function () {
   // subject is already escaped.
   function mailViewSkeletonSubject(subject) {
     return '<div class="mail-view-subject-row flex items-start justify-between gap-4 mt-5">' +
+      mailViewSkeletonFieldLabel("subject", goferT("js.mail.header.subject")) +
       (subject
-        ? '<h1 class="text-xl font-bold tracking-tight text-ink min-w-0" style="font-family: var(--font-serif)">' + subject + '</h1>'
-        : '<div class="h-6 w-2/3 rounded bg-ink/5 animate-pulse"></div>') +
+        ? '<h1 class="mail-view-field text-xl font-bold tracking-tight text-ink min-w-0" data-mail-field="subject" style="font-family: var(--font-serif)">' + subject + '</h1>'
+        : '<div class="mail-view-field w-2/3" data-mail-field="subject"><div class="h-6 rounded bg-ink/5 animate-pulse"></div></div>') +
       '</div>'
   }
 
@@ -12210,9 +12237,14 @@ document.addEventListener("DOMContentLoaded", function () {
     var closedSender =
       '<div class="mail-view-thread-sender flex items-start gap-4">' +
         '<div class="mail-view-avatar size-11 rounded-full bg-ink/5 shrink-0 animate-pulse"></div>' +
-        '<div class="flex-1 min-w-0">' +
-          '<div class="flex items-center gap-2 min-h-6"><span class="h-4 w-36 rounded bg-ink/5 animate-pulse"></span><span class="mail-view-address h-3 w-44 rounded bg-ink/5 animate-pulse"></span></div>' +
-          '<div class="mt-1 h-3 w-28 rounded bg-ink/5 animate-pulse"></div>' +
+        '<div class="mail-view-fields flex-1 min-w-0">' +
+          '<div class="mail-view-fields flex items-center gap-2 min-h-6">' +
+            mailViewSkeletonFieldLabel("from", goferT("js.mail.header.from")) +
+            '<span class="mail-view-field contents" data-mail-field="from"><span class="h-4 w-36 rounded bg-ink/5 animate-pulse"></span><span class="mail-view-address h-3 w-44 rounded bg-ink/5 animate-pulse"></span></span>' +
+          '</div>' +
+          mailViewSkeletonField("to", goferT("js.mail.header.to"), "mt-1", "w-28") +
+          mailViewSkeletonField("date", goferT("js.mail.header.date"), "hidden", "w-[12em]") +
+          mailViewSkeletonField("folder", goferT("js.mail.header.folder"), "hidden", "w-16") +
         '</div>' +
       '</div>'
     var html = ""
@@ -12220,7 +12252,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var open = i === openIndex
       html += '<div class="shrink-0"' + (open ? ' data-thread-skeleton-open' : '') + '><article class="mail-thread-card surface-paper rounded-md">' +
         '<div class="mail-view-content mx-auto px-8 py-6">' +
-          (open ? senderHTML.replace("mail-view-sender", "mail-view-thread-sender") : closedSender) +
+          (open ? senderHTML : closedSender) +
           actions +
           '<div class="mt-4 flex items-center gap-1.5 text-xs text-muted-foreground/60 select-none"><span class="size-3.5"></span>' + (open ? goferT("js.mail.thread.hide") : goferT("js.mail.thread.show")) + '</div>' +
           (open ? '<div class="mt-3">' + bodyHTML + '</div>' : '') +
@@ -19695,8 +19727,23 @@ function selectComposeAccount(el, fromPane) {
   if (identityField) identityField.value = identityId
   if (display) display.textContent = (name ? name + " <" : "") + email + (name ? ">" : "")
   syncComposeAccountItems(fromPane ? "pane" : "dialog", accountId, identityId)
-  _markComposeDirty(document.getElementById(prefix + "form"))
-  applyDefaultComposeSignature(document.getElementById(prefix + "form"), true)
+  var form = document.getElementById(prefix + "form")
+  clearSharedComposeFrom(form)
+  _markComposeDirty(form)
+  applyDefaultComposeSignature(form, true)
+}
+
+// A sender chosen by hand stays chosen when the message moves between
+// views. It may have no signature, so remove only the untouched shared one.
+function clearSharedComposeFrom(form) {
+  if (!form._composeSharedFrom) return
+  delete form._composeSharedFrom
+  var editor = form.querySelector("[data-compose-editor]")
+  var signature = existingComposeSignature(editor)
+  if (signature && signature.getAttribute("data-gofer-signature") === "auto" && !autoComposeSignatureWasEdited(signature)) {
+    signature.remove()
+    syncComposeEditor(editor)
+  }
 }
 
 function syncComposeAccountItems(scope, accountId, identityId) {
@@ -19968,6 +20015,7 @@ function _renderComposeOneTimeNote(form, showError) {
 function selectComposeOneTimeFrom(el, fromPane) {
   var form = document.getElementById(fromPane ? "compose-pane-form" : "compose-form")
   if (!form) return
+  clearSharedComposeFrom(form)
   var wasActive = composeOneTimeActive(form)
   if (!wasActive) activateComposeOneTimeFrom(form, true)
   var accountField = form.querySelector('input[name="account_id"]')
@@ -20039,7 +20087,9 @@ function resetComposeForm(fromPane, skipCleanup) {
   var prefix = fromPane ? "compose-pane-" : "compose-"
   var form = document.getElementById(prefix + "form")
   if (!form) return
+  delete form._composeSharedFrom
   cancelComposeAutosave(form)
+  delete form.dataset.draftVersion
   if (!skipCleanup) cleanupComposeStagedUploads(form)
   var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
   for (var i = 0; i < fields.length; i++) fields[i].value = ""
@@ -20071,7 +20121,14 @@ function refreshComposeAccountData(reset) {
   var form = document.getElementById("compose-form")
   var template = document.getElementById("compose-account-data")
   var data = template && template.content.querySelector("[data-compose-default-account]")
-  if (!form || !data) return
+  if (!form) return
+  // Before the first page switch the template is empty. Restore the
+  // original menu's default even after composing in a shared folder.
+  if (!data) {
+    var first = reset && form.querySelector("[data-compose-account-item][data-account-email]")
+    if (first) setComposeAccount(form, first.dataset.accountId, first.dataset.accountDefaultIdentity || "")
+    return
+  }
   if (!reset && ((window.templ && window.templ.dialog && window.templ.dialog.isOpen("compose-dialog")) || _composeHasDraftContent(form) || _composePendingUploads(form) > 0 || form.dataset.composeSending === "true")) return
   var menu = form.querySelector(".compose-from-menu")
   if (menu) menu.replaceChildren(data.querySelector("[data-compose-from-options]").cloneNode(true))
@@ -20351,8 +20408,9 @@ function composeSignaturePlacement(form, data) {
 
 function applyDefaultComposeSignature(form, refresh) {
   if (!form) return Promise.resolve(false)
+  var key = composeSignatureCacheKey(form)
   return loadComposeSignatures(form, refresh).then(function (data) {
-    if (!data || !data.default_signature) return
+    if (key !== composeSignatureCacheKey(form) || !data || !data.default_signature) return
     return insertComposeSignatureWithPlacement(form, data.default_signature, "auto", composeSignaturePlacement(form, data))
   })
 }
@@ -20961,6 +21019,15 @@ function finalizeComposeRecipients(form) {
     }
   }
   return valid
+}
+
+// composeHasRecipients says whether the message goes to anyone: one address is
+// enough, in To, Cc or Bcc.
+function composeHasRecipients(form) {
+  return ["to", "cc", "bcc"].some(function (name) {
+    var field = form.querySelector('input[name="' + name + '"]')
+    return !!field && !!field.value.trim()
+  })
 }
 
 function _composeFormFrom(el) {
@@ -23825,6 +23892,7 @@ function saveComposeDraft(fromPane, auto) {
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   var oneTimeError = composeOneTimeFromError(form)
   if (oneTimeError && /valid address|address to send/.test(oneTimeError)) {
     // A draft may keep an address a server would refuse, but not one that
@@ -23855,7 +23923,10 @@ function saveComposeDraft(fromPane, auto) {
     return r.json()
   }).then(function (data) {
     var draftField = form.querySelector('input[name="draft_id"]')
-    if (draftField && data.draft_id) draftField.value = data.draft_id
+    if (draftField && data.draft_id) {
+      draftField.value = data.draft_id
+      form.dataset.draftVersion = data.draft_version || ""
+    }
     form.dataset.composeDirty = "false"
     _setComposeDraftButtonState(form, "saved")
     form._composeManualDraftSave = false
@@ -25292,6 +25363,7 @@ function _composeValsFromDraft(draft) {
     send_via: oneTime ? oneTime.send_via || "" : "",
     draft_id: draft.draft_id || "",
     source_email_id: "",
+    draft_version: draft.draft_version || "",
     to: draft.to || "",
     cc: draft.cc || "",
     bcc: draft.bcc || "",
@@ -25609,8 +25681,7 @@ function sendCompose(fromPane) {
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
-  var toField = form.querySelector('input[name="to"]')
-  if (!toField || !toField.value.trim()) {
+  if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }
@@ -25621,6 +25692,7 @@ function sendCompose(fromPane) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
 
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   showSendStatus("sending", goferT("js.compose.sending"))
   _setComposeSending(form, true)
   delete form.dataset.composeOutgoingStatus
@@ -25836,8 +25908,7 @@ function scheduleCompose(fromPane, trigger) {
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
-  var toField = form.querySelector('input[name="to"]')
-  if (!toField || !toField.value.trim()) {
+  if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }
@@ -25871,6 +25942,7 @@ function scheduleCompose(fromPane, trigger) {
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   params.set("schedule_date", dateValue)
   params.set("schedule_hour", hourValue)
   params.set("schedule_minute", minuteValue)
@@ -26481,15 +26553,47 @@ function handleReply(el, mode) {
     })
 }
 
+// Only a concrete folder in a shared mailbox supplies a sender. Capture
+// it when Compose opens, since the list can change while the pane loads.
+function newComposeSharedFolder() {
+  var id = mailActionCurrentFolderID()
+  var link = id && document.querySelector('aside [data-sidebar-shared-mailbox] [data-mail-drop-folder="' + CSS.escape(id) + '"]')
+  if (!link) return null
+  return { accountId: link.dataset.mailDropAccount, mailbox: link.closest("[data-sidebar-shared-mailbox]").dataset.sidebarSharedMailbox }
+}
+
+// A new message in a shared folder goes out as a reply there does (see
+// replyFrom): by the identity made for the mailbox, or by one of the
+// account's with its address. With neither, the usual sender stays. The menu
+// lists only identities that can be used.
+function setSharedComposeFrom(form, folder) {
+  var mailbox = (folder.mailbox || "").trim().toLowerCase()
+  var items = Array.from(form.querySelectorAll("[data-compose-account-item][data-identity-id]"))
+  function identityBy(field) {
+    return items.find(function (item) {
+      return item.dataset.accountId === folder.accountId && item.dataset.identityId &&
+        mailbox && (item.dataset[field] || "").trim().toLowerCase() === mailbox
+    })
+  }
+  var match = identityBy("identityMailbox") || identityBy("identityEmail")
+  form._composeSharedFrom = match ? folder : null
+  if (match) setComposeAccount(form, match.dataset.accountId, match.dataset.identityId)
+}
+
 function openNewCompose() {
+  if (composeDialogOpen() || document.getElementById("compose-pane-form")) return
   resetComposeForm(false)
+  var form = document.getElementById("compose-form")
+  if (!form) return
+  form._composeSharedFrom = newComposeSharedFolder()
   var view = composeViewPreference("new")
   if (view === "pane" || view === "full") {
     openComposeInMain(view === "full", view === "full")
     return
   }
+  if (form._composeSharedFrom) setSharedComposeFrom(form, form._composeSharedFrom)
   openComposeDialog("new")
-  applyDefaultComposeSignatureWhenReady(document.getElementById("compose-form"), true)
+  applyDefaultComposeSignatureWhenReady(form, true)
 }
 
 function composeOpeningHTML() {
@@ -26904,6 +27008,9 @@ function showMailActionSkippedToast(action, totals) {
   if (totals && totals.kept_trash && totals.kept_trash.length) confirmPermanentSearchDelete(totals.kept_trash)
   var missing = totals && totals.missingFolder
   if (!missing) return
+  // Not spam and Move to inbox put mail back in the Inbox, which Local
+  // folders may not have.
+  if (action === "not-spam" || action === "unarchive") return showMissingFolderToast(missing, goferT("js.mail.move_failed"))
   var count = action === "delete" ? totals.no_trash : (action === "archive" ? totals.no_archive : totals.failed)
   var verb = action === "delete" ? "deleted" : (action === "archive" ? "archived" : "spam")
   var title = count ? goferTn("js.mail.skipped." + verb, Number(count)) : goferT("js.mail.skipped." + verb + ".some")
@@ -26927,7 +27034,7 @@ function parseMissingFolder(value) {
   return parts.length === 2 && parts[0] && parts[1] ? { account: parts[0], role: parts[1] } : null
 }
 
-var MISSING_FOLDER_ROLES = { sent: true, drafts: true, trash: true, junk: true, archive: true }
+var MISSING_FOLDER_ROLES = { inbox: true, sent: true, drafts: true, trash: true, junk: true, archive: true }
 
 // showMissingFolderToast says an account has no folder for a role and offers
 // to choose one. extra adds to the toast, such as a way around it.
@@ -26936,7 +27043,9 @@ function showMissingFolderToast(missing, title, extra) {
   // without a sentence of its own is not named: its id means nothing to
   // people.
   if (missing.role === "spam") missing.role = "junk"
-  var known = MISSING_FOLDER_ROLES[missing.role]
+  // Only Local folders can lack an Inbox that can be chosen; a shared
+  // mailbox's is the server's.
+  var known = MISSING_FOLDER_ROLES[missing.role] && !(missing.shared && missing.role === "inbox")
   if (missing.shared) {
     // None of the account's own folders is used instead. Where the server
     // names the mailbox, one of its folders can be chosen for the role.
@@ -27575,7 +27684,7 @@ function markSpamState(emailId, notSpam, thread) {
   })
     .then(function (response) {
       var missing = missingFolderFromResponse(response)
-      if (missing) showMissingFolderToast(missing, goferT("js.mail.spam.failed"))
+      if (missing) showMissingFolderToast(missing, goferT(notSpam ? "js.mail.move.email_failed" : "js.mail.spam.failed"))
       var mailView = document.getElementById("mail-view")
       if (mailView) setMailViewEmpty()
       var container = document.getElementById("mail-list-scroll")
@@ -27895,6 +28004,14 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
           throw err
         })
       }
+      // Local folders may have no Inbox to move the email to. It stayed where
+      // it was, so it goes back in the list.
+      var missing = missingFolderFromResponse(response)
+      if (missing) {
+        var err = new Error("no folder to move to")
+        err.missingFolder = missing
+        throw err
+      }
       if (completeRemoval) return response.json()
     })
     .then(function (result) {
@@ -27911,7 +28028,8 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
     .catch(function (err) {
       if (completeRemoval) completeRemoval(false)
       else restoreOptimisticMailRemoval(emailId, vml)
-      if (report) report.failed(err && err.reason ? err.reason : goferT("js.common.please_try_again"))
+      if (err && err.missingFolder) showMissingFolderToast(err.missingFolder, goferT("js.mail.move.email_failed"))
+      else if (report) report.failed(err && err.reason ? err.reason : goferT("js.common.please_try_again"))
     })
 }
 
@@ -29454,8 +29572,10 @@ function _readComposeFormValues(form) {
   }
   vals._ccVisible = ccVisible
   vals._bccVisible = bccVisible
+  vals.draft_version = form.dataset.draftVersion || ""
   vals._composeDirty = form.dataset.composeDirty || "false"
   vals._kind = form.dataset.composeKind || ""
+  vals._sharedFrom = form._composeSharedFrom
   vals.attachments = readComposeAttachments(form)
   vals.inline_images = readComposeInlineImages(form)
   return vals
@@ -29463,6 +29583,7 @@ function _readComposeFormValues(form) {
 
 function _writeComposeFormValues(form, vals, prefix) {
   if (!form || !vals) return
+  form.dataset.draftVersion = vals.draft_version || ""
   var inputs = form.querySelectorAll("input, textarea")
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && vals[inputs[i].name] !== undefined) {
@@ -29477,6 +29598,10 @@ function _writeComposeFormValues(form, vals, prefix) {
     setComposeAccount(form, vals.account_id, vals.identity_id)
   }
   if (vals.account_id) syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", vals.account_id, vals.identity_id)
+  // The pane's menu was just rendered, so it can know the shared sender when
+  // the window's older one didn't.
+  form._composeSharedFrom = null
+  if (vals._sharedFrom) setSharedComposeFrom(form, vals._sharedFrom)
   syncComposeOneTimeFrom(form)
   _applyComposeFormat(form, _composeKnownFormat(vals.compose_format) || composeDefaultFormat())
   _setComposeEditorValue(form, vals.body || "", vals.html_body || "", vals.inline_images || [])
@@ -29517,7 +29642,7 @@ function writeComposePane(html, vals, fullWidth, instantFullWidth) {
 
   var paneForm = document.getElementById("compose-pane-form")
   _writeComposeFormValues(paneForm, vals, "compose-pane-")
-  if (!vals || !vals._skipDefaultSignature) applyDefaultComposeSignatureWhenReady(paneForm, false)
+  if (!vals || !vals._skipDefaultSignature) applyDefaultComposeSignatureWhenReady(paneForm, !!(vals && vals._sharedFrom))
 
   if (vals._ccVisible) {
     var ccField = document.getElementById("pane-cc-field")
