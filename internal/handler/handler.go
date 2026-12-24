@@ -2060,11 +2060,11 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			}
 			if err != nil {
 				fetchErr = err
-			} else {
+			} else if parsed != nil {
 				if original {
-					body = originalBodyFromParsedMessage(parsed, msgID)
+					body = originalBodyFromParsedMessage(parsed.ParsedMessage, msgID)
 				} else {
-					body = bodyFromParsedMessage(parsed, msgID)
+					body = bodyFromParsedMessage(parsed.ParsedMessage, msgID)
 				}
 				h.persistParsedBodyAsync(msgID, info.AccountID, parsed)
 			}
@@ -2462,7 +2462,7 @@ func (h *Handler) originalBodyFromStoredMessage(ctx context.Context, emailID str
 	return body, nil
 }
 
-func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMessage, msgID int64, accountID string) {
+func (h *Handler) storeParsedBody(ctx context.Context, parsed *fetchedBody, msgID int64, accountID string) {
 	if len(parsed.Attachments) > 0 {
 		var attRows []storage.AttachmentRow
 		for _, a := range parsed.Attachments {
@@ -2475,7 +2475,9 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMes
 				StoragePath: a.BlobPath,
 			})
 		}
-		h.db.InsertAttachmentsInternal(ctx, msgID, attRows)
+		if err := h.storeBodyAttachments(ctx, msgID, accountID, parsed.outlookSource, attRows); err != nil {
+			log.Printf("store body attachments account=%s message=%d: %v", accountID, msgID, err)
+		}
 	}
 
 	cidToURL := make(map[string]string)
@@ -2587,7 +2589,7 @@ func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID 
 	return nil
 }
 
-func (h *Handler) persistParsedBodyAsync(msgID int64, accountID string, parsed *message.ParsedMessage) {
+func (h *Handler) persistParsedBodyAsync(msgID int64, accountID string, parsed *fetchedBody) {
 	id, saved := strconv.FormatInt(msgID, 10), make(chan struct{})
 	h.bodySaves.Store(id, saved)
 	go func() {
@@ -2597,7 +2599,7 @@ func (h *Handler) persistParsedBodyAsync(msgID int64, accountID string, parsed *
 	}()
 }
 
-func (h *Handler) persistParsedBody(ctx context.Context, msgID int64, accountID string, parsed *message.ParsedMessage) {
+func (h *Handler) persistParsedBody(ctx context.Context, msgID int64, accountID string, parsed *fetchedBody) {
 	if parsed == nil || h.db.IsBodyFetchedInternal(ctx, msgID) {
 		return
 	}
@@ -2630,17 +2632,41 @@ func (h *Handler) persistParsedBody(ctx context.Context, msgID int64, accountID 
 	}
 }
 
-func (h *Handler) fetchParsedBody(ctx context.Context, msgID int64, accountID string) (*message.ParsedMessage, error) {
+// A delta can remove a file while the MIME request or the asynchronous
+// body save is in flight. Keep the original source until publication.
+type fetchedBody struct {
+	*message.ParsedMessage
+	outlookSource *storage.BodyAttachmentSource
+}
+
+func (h *Handler) fetchParsedBody(ctx context.Context, msgID int64, accountID string) (*fetchedBody, error) {
+	var body fetchedBody
+	blobs := h.blobStore
+	if h.mailCredentials() != nil {
+		source, err := h.db.GetBodyAttachmentSource(ctx, msgID, accountID)
+		if err != nil {
+			return nil, fmt.Errorf("get attachment source: %w", err)
+		}
+		if source.Provider == providers.ProviderOutlook && source.RemoteID != "" {
+			body.outlookSource = &source
+			// A MIME part number can coincide with a previously cached Graph
+			// attachment ID. Parsing must never overwrite that cache entry.
+			blobs, err = blobs.NewMessageVersion()
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	bodyData, err := h.fetchRawMessage(ctx, msgID)
 	if err != nil || bodyData == nil {
 		return nil, err
 	}
 
-	parsed, err := message.ParseMessage(ctx, bytes.NewReader(bodyData), h.blobStore, accountID, msgID)
+	body.ParsedMessage, err = message.ParseMessage(ctx, bytes.NewReader(bodyData), blobs, accountID, msgID)
 	if err != nil {
 		return nil, err
 	}
-	return parsed, nil
+	return &body, nil
 }
 
 // fetchRawMessage returns the message as it was received: the saved copy when
