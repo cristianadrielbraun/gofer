@@ -213,6 +213,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	if account.Provider == "outlook" && h.userMutationState == nil && move == nil {
 		return fail(409, i18n.T(ctx, "compose.outlook.draft"))
 	}
+	var version string
 	id, err := h.db.PublishDraft(ctx, draft, func(id int64) (storage.DraftPublication, error) {
 		stagedID = id
 		c := storage.DraftPublication{OutlookID: created}
@@ -272,7 +273,9 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		if err != nil {
 			return c, err
 		}
+		version = revision
 		if account.Provider == "imap" {
+			version = storage.LocalDraftVersion(id, msg.Date)
 			c.Sync = storage.QueueIMAPDraftUpsertInput{State: storage.IMAPDraftState{AccountID: accountID, DraftKey: draftID, FolderID: folder, FolderRemoteName: remote}, RevisionToken: revision, MIMEData: raw, MessageDate: msg.Date}
 		} else if created == "" {
 			c.ProviderSync = &storage.QueueUserProviderDraftInput{State: storage.UserProviderDraftState{AccountID: accountID, DraftKey: draftID, FolderID: folder, Provider: cfg.Provider, MailboxSubject: cfg.ProviderAccountID}, RevisionToken: revision, MIMEData: raw, MessageDate: msg.Date}
@@ -300,6 +303,8 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 			waiting := snapshotOutgoingMessage(&delivery)
 			if c.ProviderSync != nil {
 				waiting.DraftRevision = revision
+			} else {
+				waiting.DraftVersion = version
 			}
 			snapshot, err := json.Marshal(waiting)
 			if err != nil {
@@ -334,7 +339,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		h.moveDraftOutOfOldFolder(ctx, account, draftID, id, previousDraft, folder)
 	}
 	h.publishMutation(accountID, folder)
-	return composeDraftSaveResult{AccountID: accountID, DraftID: draftID, MessageID: id, DraftFolderID: folder, Sender: &sender, Published: true}, nil
+	return composeDraftSaveResult{Version: version, AccountID: accountID, DraftID: draftID, MessageID: id, DraftFolderID: folder, Sender: &sender, Published: true}, nil
 }
 
 func (h *Handler) handleUserDiscardDraft(w http.ResponseWriter, r *http.Request) {

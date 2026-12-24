@@ -1247,11 +1247,11 @@ func translationProviderSettingValue(value string) string {
 }
 
 func translationLanguageSettingLabel(ctx context.Context, value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		value = "en"
+	name := i18n.LanguageName(ctx, i18n.TranslationTarget(ctx, value))
+	if value = strings.TrimSpace(value); value == "" || value == "auto" {
+		return i18n.T(ctx, "settings.regional.language.auto") + " (" + name + ")"
 	}
-	return i18n.LanguageName(ctx, value)
+	return name
 }
 
 type translationLanguageOption struct {
@@ -1270,6 +1270,7 @@ func translationLanguageOptions(ctx context.Context) []translationLanguageOption
 		{Value: "nl", Label: "Dutch"},
 		{Value: "pl", Label: "Polish"},
 		{Value: "pt", Label: "Portuguese"},
+		{Value: "ro", Label: "Romanian"},
 		{Value: "uk", Label: "Ukrainian"},
 		{Value: "zh-CN", Label: "Chinese"},
 		{Value: "ja", Label: "Japanese"},

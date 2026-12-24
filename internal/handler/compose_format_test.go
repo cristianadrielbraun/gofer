@@ -463,3 +463,136 @@ func TestComposeDraftInMarkdownKeepsItsImages(t *testing.T) {
 		t.Fatalf("draft MIME = %q, want the text, its HTML and the image", operationMIME)
 	}
 }
+
+// Send uses the form, which can be ahead of the last autosave.
+func TestDeliveredDraftAfterLastSave(t *testing.T) {
+	for _, change := range []string{"none", "body", "subject", "to", "cc", "first recipient", "attachment", "reopened"} {
+		t.Run(change, func(t *testing.T) {
+			h, db := newDraftTestHandler(t)
+			form := url.Values{"account_id": {"victim-account"}, "to": {"alex@example.com"}, "subject": {"Friday"}, "body": {"Lunch?"}, "compose_format": {"plain"}}
+			if change == "first recipient" {
+				form.Del("to")
+			}
+			form.Set("draft_id", saveTestDraft(t, h, form))
+			switch change {
+			case "body":
+				form.Set("body", "Lunch at noon?")
+			case "subject":
+				form.Set("subject", "Friday at noon")
+			case "to":
+				form.Set("to", "alex@example.com, sam@example.com")
+			case "cc":
+				form.Set("cc", "sam@example.com")
+			case "first recipient":
+				form.Set("to", "alex@example.com")
+			case "attachment":
+				id, _, err := h.blobStore.StoreComposeAttachment(t.Context(), "owner", "menu.txt", strings.NewReader("Soup"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				form.Set("attachment_id", id)
+				form.Set("attachment_filename", "menu.txt")
+			case "reopened":
+				form.Set("body", "Lunch at noon?")
+				saveTestDraft(t, h, form)
+				reopened := openTestDraft(t, h, db, "Friday")
+				if version, _ := reopened["draft_version"].(string); version != "" {
+					form.Set("draft_version", version)
+				}
+				form.Set("body", "Lunch at one?")
+			}
+			send, snapshot := queuedComposeSend(t, h, db, form)
+			if send.MessageID <= 0 || snapshot.TextBody != form.Get("body") || (len(snapshot.Attachments) == 1) != (change == "attachment") {
+				t.Fatal("the queued message did not keep the form")
+			}
+			h.cleanupDeliveredDraft(t.Context(), send)
+			if info, err := db.GetDraftProviderInfoInternal(t.Context(), send.AccountID, send.DraftID); err != nil || info != nil {
+				t.Fatalf("delivered draft still present: %+v, %v", info, err)
+			}
+			var kind string
+			if err := db.Read().QueryRow("SELECT kind FROM imap_draft_operations WHERE account_id=? AND draft_key=?", send.AccountID, send.DraftID).Scan(&kind); err != nil || kind != "delete" {
+				t.Fatalf("remote draft operation = %q, %v", kind, err)
+			}
+		})
+	}
+}
+
+func TestDeliveryKeepsAnotherDraftSave(t *testing.T) {
+	for _, when := range []string{"before send", "same before send", "without version", "during send", "same as sent", "changed file"} {
+		t.Run(when, func(t *testing.T) {
+			h, db := newDraftTestHandler(t)
+			ctx := t.Context()
+			form := url.Values{"account_id": {"victim-account"}, "to": {"alex@example.com"}, "subject": {"Friday"}, "body": {"Lunch?"}, "compose_format": {"plain"}}
+			form.Set("draft_id", saveTestDraft(t, h, form))
+			if when != "without version" {
+				version, _ := openTestDraft(t, h, db, "Friday")["draft_version"].(string)
+				form.Set("draft_version", version)
+			}
+			other := url.Values{"account_id": {"victim-account"}, "draft_id": {form.Get("draft_id")}, "to": {"alex@example.com"}, "subject": {"Friday"}, "body": {"Dinner?"}, "compose_format": {"plain"}}
+			form.Set("body", "Lunch at noon?")
+			if when == "same before send" || when == "same as sent" {
+				other.Set("body", form.Get("body"))
+			}
+			if when == "before send" || when == "same before send" || when == "without version" {
+				saveTestDraft(t, h, other)
+			}
+			send, _ := queuedComposeSend(t, h, db, form)
+			claimed, err := db.ClaimDueOutgoingSends(ctx, time.Now().Add(time.Minute), 1)
+			if err != nil || len(claimed) != 1 || claimed[0].ID != send.ID {
+				t.Fatalf("claim send: %v", err)
+			}
+			switch when {
+			case "during send", "same as sent":
+				saveTestDraft(t, h, other)
+			case "changed file":
+				var path string
+				if err := db.Read().QueryRow("SELECT body_text_path FROM messages WHERE id=?", send.MessageID).Scan(&path); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(other.Get("body")), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.cleanupDeliveredDraft(ctx, claimed[0])
+			current, err := h.outgoingMessageFromDraft(ctx, send.MessageID)
+			if err != nil || current.TextBody != other.Get("body") {
+				t.Fatalf("the other edit was lost: %v", err)
+			}
+			var kind string
+			if err := db.Read().QueryRow("SELECT kind FROM imap_draft_operations WHERE account_id=? AND draft_key=?", send.AccountID, send.DraftID).Scan(&kind); err != nil || kind != "upsert" {
+				t.Fatalf("remote draft operation = %q, %v", kind, err)
+			}
+		})
+	}
+}
+
+func TestDraftCleanupAfterConfirmedRetry(t *testing.T) {
+	for _, status := range []string{storage.OutgoingSendFailed, storage.OutgoingSendAmbiguous} {
+		t.Run(status, func(t *testing.T) {
+			h, db := newDraftTestHandler(t)
+			ctx := t.Context()
+			form := url.Values{"account_id": {"victim-account"}, "to": {"alex@example.com"}, "subject": {"Friday"}, "body": {"Lunch?"}, "compose_format": {"plain"}}
+			form.Set("draft_id", saveTestDraft(t, h, form))
+			form.Set("body", "Lunch at noon?")
+			send, _ := queuedComposeSend(t, h, db, form)
+			claimed, err := db.ClaimDueOutgoingSends(ctx, time.Now().Add(time.Minute), 1)
+			if err != nil || len(claimed) != 1 {
+				t.Fatalf("claim send: %v", err)
+			}
+			h.finishOutgoingSend(claimed[0], status, nil)
+			// Even a late cleanup for this attempt must keep the draft.
+			h.cleanupDeliveredDraft(ctx, claimed[0])
+			if draft, err := h.outgoingMessageFromDraft(ctx, send.MessageID); err != nil || draft.TextBody != "Lunch?" {
+				t.Fatalf("unconfirmed delivery changed the saved draft: %v", err)
+			}
+			retry, err := db.RetryOutgoingSend(ctx, "owner", send.ID, true)
+			if err != nil || !bytes.Equal(retry.MessageJSON, send.MessageJSON) {
+				t.Fatalf("retry changed the snapshot: %v", err)
+			}
+			h.cleanupDeliveredDraft(ctx, retry)
+			if info, err := db.GetDraftProviderInfoInternal(ctx, send.AccountID, send.DraftID); err != nil || info != nil {
+				t.Fatalf("draft left after successful retry: %+v, %v", info, err)
+			}
+		})
+	}
+}

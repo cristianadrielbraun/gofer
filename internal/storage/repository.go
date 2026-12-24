@@ -1450,10 +1450,12 @@ func (db *DB) saveDraftMessageTx(ctx context.Context, tx *sql.Tx, draft DraftMes
 	}
 	normalizedSubject := normalizeSubject(draft.Subject)
 
+	// Keep the full time of the first save. A subsequent save changes
+	// date_received but leaves created_at alone, even within the same second.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO messages (graph_mailbox, account_id, internet_message_id, message_id_normalized, in_reply_to, "references", normalized_subject, subject, from_name, from_email,
-			date_sent, date_received, snippet, preview_text)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			date_sent, date_received, snippet, preview_text, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(account_id, internet_message_id, graph_mailbox) DO UPDATE SET
 			message_id_normalized = excluded.message_id_normalized,
 			subject = excluded.subject,
@@ -1467,7 +1469,7 @@ func (db *DB) saveDraftMessageTx(ctx context.Context, tx *sql.Tx, draft DraftMes
 			snippet = excluded.snippet,
 			preview_text = excluded.preview_text,
 			updated_at = CURRENT_TIMESTAMP`, box, draft.AccountID, draft.InternetMessageID, messageIDNorm, inReplyTo, draft.References, normalizedSubject, draft.Subject,
-		draft.FromName, draft.FromEmail, draftDBDate, draftDBDate, draft.Snippet, draft.Snippet); err != nil {
+		draft.FromName, draft.FromEmail, draftDBDate, draftDBDate, draft.Snippet, draft.Snippet, draftDBDate); err != nil {
 		return 0, fmt.Errorf("upsert draft message: %w", err)
 	}
 
@@ -1684,6 +1686,18 @@ func (db *DB) DeleteDraftMessage(ctx context.Context, accountID, internetMessage
 	return folderID, nil
 }
 
+// clearSyncedRecipientsSQL removes the recipients a synced copy of a message
+// replaces. A copy without Bcc leaves the Bcc saved before: Gofer knows who a
+// message it sent was blind-copied to, while the copy a server files itself,
+// or the one that arrives in the Inbox of someone who wrote to themselves,
+// doesn't say. A draft's copy is the whole draft, so a Bcc taken out of it
+// goes, also when the draft has since been sent. Its second value is whether
+// the copy says who the Bcc is: 1 for a draft or a copy with Bcc.
+const clearSyncedRecipientsSQL = `
+	DELETE FROM message_recipients
+	WHERE message_id = ? AND (kind != 'bcc' OR ? = 1 OR EXISTS (
+		SELECT 1 FROM message_folder_state s WHERE s.message_id = message_recipients.message_id AND s.is_draft = 1))`
+
 func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
@@ -1747,7 +1761,7 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 	}
 	defer recipStmt.Close()
 
-	delRecipStmt, err := tx.PrepareContext(ctx, `DELETE FROM message_recipients WHERE message_id = ?`)
+	delRecipStmt, err := tx.PrepareContext(ctx, clearSyncedRecipientsSQL)
 	if err != nil {
 		return fmt.Errorf("prepare recip delete: %w", err)
 	}
@@ -1868,9 +1882,27 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 				}
 			}
 		} else if !preserveLocalDraft {
+			// IMAP returns the Date header rounded to seconds. Reading back
+			// our own APPEND must not change the editor's saved version.
+			// A replacement UID or a reset mailbox is a different copy.
+			keepReceived := m.DateSentFallback
+			if m.IsDraft && m.RemoteUID != 0 {
+				// Even without a Date, a different UID must invalidate the
+				// local save. Later reads of that undated copy keep its date.
+				err := tx.QueryRowContext(ctx, `SELECT d.folder_id=? AND d.uid_validity>0
+					AND d.uid_validity=COALESCE(f.uid_validity,0)
+					AND (d.remote_uid=? OR (? AND COALESCE(s.remote_uid,0)=?))
+					FROM imap_draft_states d JOIN folders f ON f.id=d.folder_id
+					LEFT JOIN message_folder_state s ON s.message_id=d.local_message_id AND s.folder_id=d.folder_id
+					WHERE d.account_id=? AND d.draft_key=? AND d.local_message_id=?`,
+					m.FolderID, m.RemoteUID, m.DateSentFallback, m.RemoteUID, m.AccountID, m.MessageID, msgID).Scan(&keepReceived)
+				if err != nil && err != sql.ErrNoRows {
+					return fmt.Errorf("check saved IMAP draft copy: %w", err)
+				}
+			}
 			if _, err := msgStmt.ExecContext(ctx, box, m.AccountID, m.MessageID, messageIDNorm, inReplyTo, m.References, normalizedSubject, m.Subject,
 				m.FromName, m.FromEmail, messageDBDate, messageDBDate, m.Snippet, m.Snippet, m.SizeBytes, m.ListID,
-				boolInt(m.DateSentFallback), boolInt(m.DateSentFallback)); err != nil {
+				boolInt(m.DateSentFallback), boolInt(keepReceived)); err != nil {
 				return fmt.Errorf("upsert message: %w", err)
 			}
 		}
@@ -1897,7 +1929,7 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 		// being moved there from a conversation of its own.
 		if !preserveLocalDraft {
 			if !isNew {
-				if _, err := delRecipStmt.ExecContext(ctx, msgID); err != nil {
+				if _, err := delRecipStmt.ExecContext(ctx, msgID, boolInt(m.IsDraft || len(m.BCCRecipients) > 0)); err != nil {
 					return fmt.Errorf("delete recipients: %w", err)
 				}
 			}
@@ -2085,7 +2117,7 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 	}
 	defer recipStmt.Close()
 
-	delRecipStmt, err := tx.PrepareContext(ctx, `DELETE FROM message_recipients WHERE message_id = ?`)
+	delRecipStmt, err := tx.PrepareContext(ctx, clearSyncedRecipientsSQL)
 	if err != nil {
 		return nil, fmt.Errorf("prepare provider recip delete: %w", err)
 	}
@@ -2304,7 +2336,7 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 
 		hasRecipients := len(m.ToRecipients) > 0 || len(m.CCRecipients) > 0 || len(m.BCCRecipients) > 0
 		if wasNew || hasRecipients {
-			if _, err := delRecipStmt.ExecContext(ctx, msgID); err != nil {
+			if _, err := delRecipStmt.ExecContext(ctx, msgID, boolInt(m.IsDraft || len(m.BCCRecipients) > 0)); err != nil {
 				return nil, fmt.Errorf("delete provider recipients: %w", err)
 			}
 			for _, r := range m.ToRecipients {
@@ -7726,8 +7758,45 @@ func (db *DB) UpsertRecipientsInternal(ctx context.Context, messageID int64, to,
 	return tx.Commit()
 }
 
+// BodyAttachmentSource identifies the mailbox and message whose attachment
+// list is being fetched while opening its MIME body.
+type BodyAttachmentSource struct {
+	Provider, RemoteID        string
+	HasAttachments, Listed    bool
+	messageID                 int64
+	accountID, owner, subject string
+}
+
+func bodyAttachmentSource(ctx context.Context, q rowQueryer, messageID int64, accountID string) (BodyAttachmentSource, error) {
+	s := BodyAttachmentSource{messageID: messageID, accountID: accountID}
+	err := q.QueryRowContext(ctx, `
+		SELECT a.provider, COALESCE(a.user_id, ''), COALESCE(a.provider_account_id, ''), `+anyProviderCopyIDSQL("m")+`,
+		       m.has_attachments, EXISTS(SELECT 1 FROM attachments WHERE message_id = m.id)
+		FROM messages m JOIN accounts a ON m.account_id = a.id
+		WHERE m.id = ? AND m.account_id = ? AND COALESCE(a.is_deleting, 0) = 0`, messageID, accountID).
+		Scan(&s.Provider, &s.owner, &s.subject, &s.RemoteID, &s.HasAttachments, &s.Listed)
+	return s, err
+}
+
+// GetBodyAttachmentSource returns sql.ErrNoRows for a missing message or an
+// account being deleted.
+func (db *DB) GetBodyAttachmentSource(ctx context.Context, messageID int64, accountID string) (BodyAttachmentSource, error) {
+	return bodyAttachmentSource(ctx, db.Read(), messageID, accountID)
+}
+
+// InsertBodyAttachments publishes the first list only if the same mailbox
+// still owns the message and a sync hasn't listed or removed its files.
+func (db *DB) InsertBodyAttachments(ctx context.Context, source BodyAttachmentSource, atts []AttachmentRow) error {
+	return db.insertAttachments(ctx, source.messageID, atts, &source)
+}
+
 func (db *DB) InsertAttachmentsInternal(ctx context.Context, messageID int64, atts []AttachmentRow) error {
-	if len(atts) == 0 {
+	return db.insertAttachments(ctx, messageID, atts, nil)
+}
+
+func (db *DB) insertAttachments(ctx context.Context, messageID int64, atts []AttachmentRow, source *BodyAttachmentSource) error {
+	// An authoritative empty list must still clear a provisional attachment flag.
+	if len(atts) == 0 && (source == nil || !source.HasAttachments) {
 		return nil
 	}
 
@@ -7736,6 +7805,16 @@ func (db *DB) InsertAttachmentsInternal(ctx context.Context, messageID int64, at
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
+
+	if source != nil {
+		current, err := bodyAttachmentSource(ctx, tx, messageID, source.accountID)
+		if err != nil {
+			return fmt.Errorf("check attachment source: %w", err)
+		}
+		if current.Listed || current != *source {
+			return ErrMessageMutationSuperseded
+		}
+	}
 
 	stmt, err := tx.PrepareContext(ctx,
 		`INSERT INTO attachments (message_id, filename, content_type, size_bytes, content_id, inline, storage_path, provider_remote_id)
@@ -7765,39 +7844,61 @@ func (db *DB) InsertAttachmentsInternal(ctx context.Context, messageID int64, at
 	return tx.Commit()
 }
 
+// ReplaceAttachmentsInternal replaces a message's attachments. A nonempty
+// provider ID unique in both lists keeps its download URL and, unless a new
+// path is supplied, its cached file.
 func (db *DB) ReplaceAttachmentsInternal(ctx context.Context, messageID int64, atts []AttachmentRow) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
-	if len(atts) > 0 {
-		existingPaths := map[string]string{}
+
+	type attachmentMatch struct {
+		id               int64
+		path             string
+		checksum         sql.NullString
+		incoming, stored int
+	}
+	matches := make(map[string]*attachmentMatch)
+	for _, a := range atts {
+		providerID := strings.TrimSpace(a.ProviderRemoteID)
+		if providerID == "" {
+			continue
+		}
+		if matches[providerID] == nil {
+			matches[providerID] = &attachmentMatch{}
+		}
+		matches[providerID].incoming++
+	}
+	if len(matches) > 0 {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT provider_remote_id, storage_path
+			SELECT id, provider_remote_id, storage_path, sha256
 			FROM attachments
-			WHERE message_id = ?
-			  AND provider_remote_id != ''
-			  AND storage_path != ''`, messageID)
+			WHERE message_id = ? AND provider_remote_id != ''`, messageID)
 		if err != nil {
-			return fmt.Errorf("query existing attachment paths: %w", err)
+			return fmt.Errorf("query existing attachments: %w", err)
 		}
 		for rows.Next() {
+			var id int64
 			var providerID, storagePath string
-			if err := rows.Scan(&providerID, &storagePath); err != nil {
+			var checksum sql.NullString
+			if err := rows.Scan(&id, &providerID, &storagePath, &checksum); err != nil {
 				rows.Close()
-				return fmt.Errorf("scan existing attachment path: %w", err)
+				return fmt.Errorf("scan existing attachment: %w", err)
 			}
-			existingPaths[providerID] = storagePath
+			if match := matches[strings.TrimSpace(providerID)]; match != nil {
+				match.stored++
+				match.id = id
+				match.path = storagePath
+				match.checksum = checksum
+			}
 		}
 		if err := rows.Close(); err != nil {
-			return fmt.Errorf("close existing attachment paths: %w", err)
+			return fmt.Errorf("close existing attachments: %w", err)
 		}
-		for i := range atts {
-			providerID := strings.TrimSpace(atts[i].ProviderRemoteID)
-			if strings.TrimSpace(atts[i].StoragePath) == "" && providerID != "" {
-				atts[i].StoragePath = existingPaths[providerID]
-			}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read existing attachments: %w", err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE message_id = ?`, messageID); err != nil {
@@ -7805,18 +7906,26 @@ func (db *DB) ReplaceAttachmentsInternal(ctx context.Context, messageID int64, a
 	}
 	if len(atts) > 0 {
 		stmt, err := tx.PrepareContext(ctx,
-			`INSERT INTO attachments (message_id, filename, content_type, size_bytes, content_id, inline, storage_path, provider_remote_id)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+			`INSERT INTO attachments (id, message_id, filename, content_type, size_bytes, content_id, inline, storage_path, provider_remote_id, sha256)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return fmt.Errorf("prepare: %w", err)
 		}
 		defer stmt.Close()
 		for _, a := range atts {
-			var inline int
-			if a.Inline {
-				inline = 1
+			// A NULL id lets SQLite allocate a fresh download URL for every other file.
+			var id any
+			var checksum sql.NullString
+			if match := matches[strings.TrimSpace(a.ProviderRemoteID)]; match != nil && match.incoming == 1 && match.stored == 1 {
+				id = match.id
+				if strings.TrimSpace(a.StoragePath) == "" {
+					a.StoragePath = match.path
+				}
+				if match.path != "" && a.StoragePath == match.path {
+					checksum = match.checksum
+				}
 			}
-			if _, err := stmt.ExecContext(ctx, messageID, a.Filename, a.ContentType, a.SizeBytes, a.ContentID, inline, a.StoragePath, a.ProviderRemoteID); err != nil {
+			if _, err := stmt.ExecContext(ctx, id, messageID, a.Filename, a.ContentType, a.SizeBytes, a.ContentID, boolInt(a.Inline), a.StoragePath, a.ProviderRemoteID, checksum); err != nil {
 				return fmt.Errorf("insert attachment: %w", err)
 			}
 		}
@@ -7985,6 +8094,37 @@ func (db *DB) UpdateAttachmentStoragePathInternal(ctx context.Context, attachmen
 	_, err := db.Write().ExecContext(ctx,
 		`UPDATE attachments SET storage_path = ? WHERE id = ?`, strings.TrimSpace(storagePath), attachmentID)
 	return err
+}
+
+// PublishOutlookAttachment saves a download only while its message and file
+// still belong to the same mailbox. If another reader got there first, both
+// use that reader's file. A removed attachment cannot be published.
+func (db *DB) PublishOutlookAttachment(ctx context.Context, source BodyAttachmentSource, info *AttachmentFetchInfo, path string) (string, error) {
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	current, err := bodyAttachmentSource(ctx, tx, info.MessageID, info.AccountID)
+	if err != nil {
+		return "", fmt.Errorf("check download source: %w", err)
+	}
+	if current != source {
+		return "", ErrMessageMutationSuperseded
+	}
+	var stored string
+	if err := tx.QueryRowContext(ctx, `SELECT storage_path FROM attachments
+		WHERE id = ? AND message_id = ? AND provider_remote_id = ?`,
+		info.ID, info.MessageID, info.ProviderAttachmentID).Scan(&stored); err != nil {
+		return "", fmt.Errorf("check downloaded attachment: %w", err)
+	}
+	if stored != info.StoragePath {
+		return stored, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE attachments SET storage_path = ?, sha256 = NULL WHERE id = ?`, path, info.ID); err != nil {
+		return "", fmt.Errorf("save downloaded attachment: %w", err)
+	}
+	return path, tx.Commit()
 }
 
 func (db *DB) GetMessageBodyPaths(ctx context.Context, messageID int64) (textPath, htmlPath sql.NullString, err error) {
@@ -9267,7 +9407,7 @@ func defaultUISettings() map[string]string {
 		"email_body_style":                  "theme",
 		"translation_button_enabled":        "true",
 		"translation_provider":              "google_web_basic",
-		"translation_target_language":       "en",
+		"translation_target_language":       "auto",
 		"desktop_notifications":             "false",
 		"notification_mode":                 "auto",
 		"notification_title":                "auto",

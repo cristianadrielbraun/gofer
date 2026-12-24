@@ -3,6 +3,7 @@ package views
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -180,6 +181,48 @@ func TestAccountWizardFootersEndWithCancel(t *testing.T) {
 		// Its box hides it in the other styles and on phones.
 		if box := cancel.Parent; !wizardHasClass(box, "hidden") || !wizardHasClass(box.Parent, "account-wizard-card-footer") {
 			t.Errorf("%s: Cancel is not in a hidden box of its own in the footer", id)
+		}
+	}
+}
+
+// The Next buttons of the add wizard always work, so pressing one can say what
+// is missing, and its password fields start out empty: dots in one look like a
+// password that is already there.
+func TestAddAccountWizardSaysWhatIsMissing(t *testing.T) {
+	ctx := i18n.WithLocale(context.Background(), "en")
+	var out bytes.Buffer
+	if err := AddAccountDialog().Render(ctx, &out); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := html.Parse(&out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	footers := wizardFind(doc, "generic", func(n *html.Node) bool {
+		return slices.Contains([]string{"0", "1", "2"}, wizardAttr(n, "data-wizard-footer-step"))
+	})
+	if len(footers) != 3 {
+		t.Fatalf("%d footers for the account's own steps, want 3", len(footers))
+	}
+	for i, footer := range footers {
+		buttons := wizardFind(footer, "generic", func(n *html.Node) bool { return n.Data == "button" })
+		next := buttons[len(buttons)-1]
+		if got, want := wizardAttr(next, "data-on-click"), fmt.Sprintf(`["wizardNext",%d]`, i+1); got != want {
+			t.Errorf("Next of step %d runs %s, want %s", i, got, want)
+		}
+		if slices.ContainsFunc(next.Attr, func(a html.Attribute) bool { return a.Key == "disabled" }) {
+			t.Errorf("Next of step %d is disabled", i)
+		}
+	}
+	passwords := wizardFind(doc, "generic", func(n *html.Node) bool {
+		return n.Data == "input" && wizardAttr(n, "type") == "password"
+	})
+	if len(passwords) != 2 {
+		t.Fatalf("%d password fields, want IMAP's and SMTP's", len(passwords))
+	}
+	for _, field := range passwords {
+		if hint := wizardAttr(field, "placeholder"); hint != "" {
+			t.Errorf("%s has the placeholder %q", wizardAttr(field, "name"), hint)
 		}
 	}
 }
