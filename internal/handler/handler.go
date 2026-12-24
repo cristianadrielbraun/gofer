@@ -6692,6 +6692,37 @@ func composeSourceCIDReferences(body string, messageID int64, inlineImages []com
 	return body
 }
 
+// copyDraftAttachment copies an attachment of a saved draft for the compose
+// window that opens the draft, and returns the copy's ID and size. The window
+// then has the file as if it had been uploaded there. The draft's own
+// attachments get new IDs with every save and every sync, so the window can't
+// keep naming those.
+func (h *Handler) copyDraftAttachment(ctx context.Context, attachmentID int64) (string, int64, error) {
+	userID := h.userID(ctx)
+	info, err := h.db.GetAttachmentFetchInfoForUser(ctx, attachmentID, userID)
+	if err != nil {
+		return "", 0, fmt.Errorf("load attachment: %w", err)
+	}
+	path, err := h.ensureAttachmentStorage(ctx, info)
+	if err != nil {
+		return "", 0, fmt.Errorf("get file: %w", err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", 0, fmt.Errorf("open file: %w", err)
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil {
+		return "", 0, fmt.Errorf("read file size: %w", err)
+	}
+	id, _, err := h.blobStore.StoreComposeAttachment(ctx, userID, info.Filename, file)
+	if err != nil {
+		return "", 0, fmt.Errorf("copy file: %w", err)
+	}
+	return id, stat.Size(), nil
+}
+
 func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 	email, err := h.db.GetEmailByIDForUser(r.Context(), r.PathValue("id"), h.userID(r.Context()))
 	if err != nil || email == nil || !email.IsDraft {
@@ -6709,7 +6740,7 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	type draftAttachment struct {
-		ID          int64  `json:"id"`
+		ID          string `json:"id"`
 		Filename    string `json:"filename"`
 		ContentType string `json:"content_type"`
 		Size        int64  `json:"size"`
@@ -6719,13 +6750,25 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	attachments := make([]draftAttachment, 0, len(email.Attachments))
 	inlineImages := make([]draftAttachment, 0)
+	if len(email.Attachments) > 0 && h.userMutationState == nil {
+		h.cleanupUnreferencedComposeAttachments(r.Context())
+	}
 	for _, att := range email.Attachments {
+		file := draftAttachment{ID: strconv.FormatInt(att.ID, 10), Filename: att.Filename, ContentType: att.ContentType, Size: att.SizeBytes, Existing: true, PreviewURL: attachmentPreviewURL(att.ID, att.ContentType, att.Filename)}
+		if id, size, err := h.copyDraftAttachment(r.Context(), att.ID); err != nil {
+			// The draft still opens. Its first save tries to get the file again,
+			// and says so if it can't.
+			log.Printf("open draft message=%s: copy attachment %d: %v", email.ID, att.ID, err)
+		} else {
+			file.ID, file.Size, file.Existing = id, size, false
+			file.PreviewURL = composeAttachmentPreviewURL(id, att.ContentType, att.Filename)
+		}
 		if att.Inline {
-			inlineImages = append(inlineImages, draftAttachment{ID: att.ID, Filename: att.Filename, ContentType: att.ContentType, Size: att.SizeBytes, Existing: true, PreviewURL: attachmentPreviewURL(att.ID, att.ContentType, att.Filename), ContentID: att.ContentID})
+			file.ContentID = att.ContentID
+			inlineImages = append(inlineImages, file)
 			continue
 		}
-		attachments = append(attachments, draftAttachment{ID: att.ID, Filename: att.Filename, ContentType: att.ContentType, Size: att.SizeBytes, Existing: true})
-		attachments[len(attachments)-1].PreviewURL = attachmentPreviewURL(att.ID, att.ContentType, att.Filename)
+		attachments = append(attachments, file)
 	}
 	// A one-time From comes back with its way of sending: the one a waiting
 	// send has, or else the one draftSender picks.

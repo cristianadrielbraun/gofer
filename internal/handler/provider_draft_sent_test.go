@@ -22,6 +22,7 @@ import (
 
 // providerDrafts is a mailbox at Gmail, Outlook or a JMAP server that keeps
 // drafts. As at all three, each save makes a new copy with an ID of its own.
+// An IMAP account only queues its drafts, so it needs no server.
 type providerDrafts struct {
 	h        *Handler
 	db       *storage.DB
@@ -38,6 +39,9 @@ func newProviderDrafts(t *testing.T, provider string) *providerDrafts {
 	ctx := t.Context()
 	h, db := newDraftTestHandler(t)
 	f := &providerDrafts{h: h, db: db, provider: provider, copies: map[string][]byte{}}
+	if provider == providers.ProviderIMAP {
+		return f
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.serve(t, w, r) }))
 	t.Cleanup(server.Close)
 	if provider == providers.ProviderJMAP {
@@ -110,6 +114,13 @@ func (f *providerDrafts) serve(t *testing.T, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && r.URL.Query().Get("format") == "raw":
 		_ = json.NewEncoder(w).Encode(map[string]string{"raw": base64.RawURLEncoding.EncodeToString(f.copies[strings.TrimPrefix(path, messages)])})
+	case r.Method == http.MethodGet && strings.Contains(path, "/attachments/"):
+		id, file, _ := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(path, messages), "/$value"), "/attachments/")
+		if f.copies[id] == nil {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, testDraftFiles[file])
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/$value"):
 		_, _ = w.Write(f.copies[strings.TrimSuffix(strings.TrimPrefix(path, messages), "/$value")])
 	case strings.HasPrefix(path, "/download/"):
