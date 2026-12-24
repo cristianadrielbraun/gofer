@@ -229,13 +229,13 @@ func (v DraftVersion) SavedSince(version string) bool {
 	if version == "" || v.Is(version) {
 		return false
 	}
-	// Only a draft with local timestamps on both sides still needs the
-	// whole-second sync exception. Don't ignore a missing or changed copy.
+	// Outlook can replace the precise time of a Gofer save on first sync.
+	// If both times came from Outlook, a different time means another edit.
 	if !v.Provider && v.SavedAt.Nanosecond() == 0 {
 		row, _, _ := strings.Cut(v.Token, ":")
 		previous, stamp, _ := strings.Cut(version, ":")
-		_, err := time.Parse(time.RFC3339Nano, stamp)
-		return row != previous || err != nil
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		return row != previous || err != nil || providerDate(at)
 	}
 	return true
 }

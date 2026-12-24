@@ -300,7 +300,7 @@ func TestOutlookSharedDraftRechecksDestination(t *testing.T) {
 	}
 }
 
-// A window that is behind another one's save doesn't move the draft to
+// A window that is behind a save in Gofer or Outlook doesn't move the draft to
 // another mailbox: not in what is checked before Outlook gets a copy, and not
 // when the save came after that. A sync alone is no other save.
 func TestOutlookSharedMoveKeepsANewerSave(t *testing.T) {
@@ -322,6 +322,15 @@ func TestOutlookSharedMoveKeepsANewerSave(t *testing.T) {
 		}},
 		{"provider revision", func(db *DB, draft DraftMessageInput) error {
 			_, err := db.PublishDraft(ctx, draft, stage(draft.Subject))
+			return err
+		}},
+		{"edited in Outlook", func(db *DB, draft DraftMessageInput) error {
+			// Outlook edits the same copy. Neither save has a Gofer revision.
+			_, err := db.UpsertProviderSyncMessages(ctx, []ProviderSyncMessage{{
+				AccountID: draft.AccountID, FolderID: draft.FolderID, ProviderMessageID: "outlook-draft",
+				InternetMessageID: key, IsDraft: true, FromEmail: draft.FromEmail,
+				Subject: draft.Subject, DateReceived: draft.Date.Truncate(time.Second),
+			}})
 			return err
 		}},
 	} {
@@ -350,9 +359,11 @@ func TestOutlookSharedMoveKeepsANewerSave(t *testing.T) {
 			}
 			move := draft
 			move.MoveFrom, move.FolderID, move.FromEmail, move.EditedVersion = before, "sales", box, opened.Token
-			// Outlook's own time for the draft, as a sync brings it.
-			if _, err := db.Write().Exec(`UPDATE messages SET date_received='2026-01-02 12:00:03' WHERE id=?`, before.MessageID); err != nil {
-				t.Fatal(err)
+			// A draft saved in Gofer gets Outlook's time on its first sync.
+			if !providerDate(opened.SavedAt) {
+				if _, err := db.Write().Exec(`UPDATE messages SET date_received='2026-01-02 12:00:03' WHERE id=?`, before.MessageID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := db.CheckOutlookDraftReplacement(ctx, move); err != nil {
 				t.Fatalf("refused after a sync: %v", err)
