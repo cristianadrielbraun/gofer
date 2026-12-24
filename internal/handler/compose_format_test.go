@@ -466,14 +466,25 @@ func TestComposeDraftInMarkdownKeepsItsImages(t *testing.T) {
 
 // Send uses the form, which can be ahead of the last autosave.
 func TestDeliveredDraftAfterLastSave(t *testing.T) {
-	for _, change := range []string{"none", "body", "attachment", "reopened"} {
+	for _, change := range []string{"none", "body", "subject", "to", "cc", "first recipient", "attachment", "reopened"} {
 		t.Run(change, func(t *testing.T) {
 			h, db := newDraftTestHandler(t)
 			form := url.Values{"account_id": {"victim-account"}, "to": {"alex@example.com"}, "subject": {"Friday"}, "body": {"Lunch?"}, "compose_format": {"plain"}}
+			if change == "first recipient" {
+				form.Del("to")
+			}
 			form.Set("draft_id", saveTestDraft(t, h, form))
 			switch change {
 			case "body":
 				form.Set("body", "Lunch at noon?")
+			case "subject":
+				form.Set("subject", "Friday at noon")
+			case "to":
+				form.Set("to", "alex@example.com, sam@example.com")
+			case "cc":
+				form.Set("cc", "sam@example.com")
+			case "first recipient":
+				form.Set("to", "alex@example.com")
 			case "attachment":
 				id, _, err := h.blobStore.StoreComposeAttachment(t.Context(), "owner", "menu.txt", strings.NewReader("Soup"))
 				if err != nil {

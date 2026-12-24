@@ -67,8 +67,8 @@ type outgoingMessageSnapshot struct {
 	// the draft was saved again since, not the body.
 	DraftRevision string `json:"draft_revision,omitempty"`
 	// DraftVersion ties the send to the editor's last save. DraftContent
-	// fingerprints the saved body and attachments, which can differ from
-	// what the user submitted before the next autosave.
+	// fingerprints that saved draft, which can differ from what the user
+	// submitted before the next autosave.
 	DraftVersion string `json:"draft_version,omitempty"`
 	DraftContent string `json:"draft_content,omitempty"`
 	KeepDraft    bool   `json:"keep_draft,omitempty"`
@@ -275,22 +275,20 @@ func (h *Handler) queueComposeMessage(ctx context.Context, draft composeDraftSav
 		}
 		// A send from another tab can be behind a save already in the
 		// database. A client with just the draft ID can vouch only for
-		// the initial save. Otherwise require the usual content match.
+		// the initial save. Otherwise require the usual content match,
+		// except where sync drops the stored body: nothing would match.
 		switch {
 		case version.Token == "" || draft.Version != "" && draft.Version != version.Token:
 			snapshot.KeepDraft = true
-		case version.Provider && (scheduled || draft.Version != "" || version.First):
+		case version.Provider:
 			snapshot.DraftRevision = version.Token
 		default:
 			snapshot.DraftVersion = version.Token
 			if !scheduled && (draft.Version != "" || version.First) {
-				saved, err := h.outgoingMessageFromDraft(ctx, localMessageID)
-				if err != nil {
-					// A partial draft may not yet have valid recipients.
+				if snapshot.DraftContent, err = h.savedDraftContent(ctx, localMessageID); err != nil {
 					// The form can still be sent, but leave that draft alone.
+					log.Printf("outgoing-send: keeping unreadable draft account=%s draft=%s: %v", accountID, draftID, err)
 					snapshot.KeepDraft = true
-				} else if snapshot.DraftContent, err = draftContent(saved); err != nil {
-					return storage.OutgoingSend{}, fmt.Errorf("encode saved draft: %w", err)
 				}
 			}
 		}
@@ -1032,13 +1030,26 @@ func (h *Handler) cleanupDeliveredDraft(ctx context.Context, send storage.Outgoi
 	}
 }
 
-func draftContent(msg *message.OutgoingMessage) (string, error) {
-	data, err := json.Marshal(outgoingMessageSnapshot{
-		TextBody: unixLineBreaks(msg.TextBody), HTMLBody: unixLineBreaks(msg.HTMLBody),
-		Attachments: snapshotOutgoingAttachments(msg.Attachments),
+// savedDraftContent fingerprints everything a saved draft holds, so that a
+// change to it that came without a new version still shows. The draft may be
+// unfinished: unlike a message to send, it needs no recipients.
+func (h *Handler) savedDraftContent(ctx context.Context, localMessageID int64) (string, error) {
+	email, err := h.db.GetEmailByIDInternal(ctx, fmt.Sprint(localMessageID))
+	if err != nil {
+		return "", fmt.Errorf("load saved draft: %w", err)
+	}
+	if email == nil || !email.IsDraft {
+		return "", errors.New("saved draft no longer exists")
+	}
+	data, err := json.Marshal([]any{
+		contactsToAddressList([]models.Contact{email.From}),
+		contactsToAddressList(email.To), contactsToAddressList(email.CC), contactsToAddressList(email.BCC),
+		email.Subject, email.InReplyTo, email.References,
+		unixLineBreaks(email.TextBody), unixLineBreaks(email.HTMLBody),
+		snapshotOutgoingAttachments(outgoingAttachmentsFromStored(email.Attachments)),
 	})
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("encode saved draft: %w", err)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
@@ -1076,21 +1087,16 @@ func (h *Handler) matchesDraftVersion(ctx context.Context, send storage.Outgoing
 	if delivered.DraftVersion != "" && delivered.DraftVersion != version.Token {
 		return false
 	}
+	if delivered.DraftContent != "" {
+		// What was sent may be ahead of the draft in any field, so the
+		// draft is compared with itself as it was saved, not with the send.
+		content, err := h.savedDraftContent(ctx, send.MessageID)
+		return err == nil && content == delivered.DraftContent
+	}
 	delivered.DraftVersion = ""
 	current, err := h.outgoingMessageFromDraft(ctx, send.MessageID)
 	if err != nil {
 		return false
-	}
-	if delivered.DraftContent != "" {
-		content, err := draftContent(current)
-		if err != nil || content != delivered.DraftContent {
-			return false
-		}
-		// Only the saved body and attachments have been checked. The
-		// addresses, subject and thread must still match the send.
-		delivered.DraftContent = ""
-		delivered.TextBody, delivered.HTMLBody, delivered.Attachments = "", "", nil
-		current.TextBody, current.HTMLBody, current.Attachments = "", "", nil
 	}
 	current.MessageID = delivered.MessageID
 	current.Date = delivered.Date

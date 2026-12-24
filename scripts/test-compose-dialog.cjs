@@ -51,7 +51,7 @@ async function main() {
     const saves = []
     const context = vm.createContext({
       URLSearchParams, document: {getElementById: () => form},
-      finalizeComposeRecipients: () => true, _composeHasDraftContent: () => true,
+      finalizeComposeRecipients: () => true, composeHasRecipients: () => true, _composeHasDraftContent: () => true,
       validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
       _composeSkipsField: () => false, composeOneTimeFromError: () => '',
       _composePendingUploads: () => 0, validateComposeOneTimeFrom: () => true,
