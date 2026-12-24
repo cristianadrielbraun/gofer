@@ -103,6 +103,83 @@ func TestOutlookDraftLeftoverIsRemovedLater(t *testing.T) {
 	}
 }
 
+// Outlook's changeKey tells whether a draft whose removal failed was edited
+// there before the next try, also when the two clocks disagree: one edited is
+// left alone however soon that was, and one nobody touched is removed.
+func TestOutlookDraftEditedAfterAFailedRemovalIsKept(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		edited  bool
+		clock   time.Duration
+		deletes int
+	}{
+		{"edited, Outlook's clock behind", true, -time.Hour, 1},
+		{"unchanged, Outlook's clock ahead", false, time.Hour, 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := outlookTokenTestDB(t)
+			key, tries, deletes := "first", 0, 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/me/messages/old-draft" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+					return
+				}
+				if r.Method == http.MethodDelete {
+					deletes++
+					if deletes == 1 {
+						http.Error(w, "busy", http.StatusServiceUnavailable)
+						return
+					}
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				tries++
+				if tries == 2 {
+					// Outlook can't be read either, which must not lose
+					// the version seen before the failed removal.
+					http.Error(w, "busy", http.StatusServiceUnavailable)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": "old-draft", "changeKey": key, "isDraft": true, "lastModifiedDateTime": time.Now().Add(test.clock).UTC().Format(time.RFC3339)})
+			}))
+			defer server.Close()
+			previous := outlookGraphBaseURL
+			outlookGraphBaseURL = server.URL
+			defer func() { outlookGraphBaseURL = previous }()
+			h := &Handler{db: db, mailboxAuth: mailauth.New(&mailauth.Config{MicrosoftClient: &oauth2.Config{}}, db, testMailboxCredentialKey)}
+			expires := time.Now().Add(time.Hour)
+			scopes := mailauth.MicrosoftGrantScopes("https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite", false)
+			if err := h.mailboxAuth.UpsertOAuthAccount(ctx, "acc", providers.OAuthMicrosoft, "subject-id", "fixture", "", "Bearer", &expires, scopes); err != nil {
+				t.Fatal(err)
+			}
+
+			h.retireOutlookDraft(ctx, "acc", "old-draft")
+			if test.edited {
+				key = "second"
+			}
+			for range 2 {
+				due, err := db.DueOutlookDraftLeftovers(ctx, time.Now().Add(outlookDraftLeftoverRetry+time.Minute))
+				if err != nil || len(due) != 1 || due[0].ChangeKey != "first" {
+					t.Fatalf("remembered leftover = %+v, %v", due, err)
+				}
+				due[0].RetryAt = time.Now().Add(-time.Second)
+				if err := db.SaveOutlookDraftLeftover(ctx, due[0]); err != nil {
+					t.Fatal(err)
+				}
+				h.runDueOutlookDraftLeftovers(ctx)
+			}
+			if tries != 3 || deletes != test.deletes {
+				t.Fatalf("read %d times, tried to delete %d times, want 3 and %d", tries, deletes, test.deletes)
+			}
+			if due, err := db.DueOutlookDraftLeftovers(ctx, time.Now().Add(24*time.Hour)); err != nil || len(due) != 0 {
+				t.Fatalf("a settled leftover is still remembered: %v, %v", due, err)
+			}
+		})
+	}
+}
+
 // A draft left behind is checked again before each try, and only removed when
 // it is still the one Gofer left, in a mailbox Gofer may still change.
 func TestOutlookDraftLeftoverIsCheckedBeforeRemoval(t *testing.T) {
@@ -171,7 +248,7 @@ func TestOutlookDraftLeftoverIsCheckedBeforeRemoval(t *testing.T) {
 				case "no longer a draft":
 					item["isDraft"] = false
 				case "edited in Outlook since":
-					item["lastModifiedDateTime"] = left.Add(30 * time.Minute).UTC().Format(time.RFC3339)
+					item["lastModifiedDateTime"] = left.Add(30 * time.Second).UTC().Format(time.RFC3339)
 				case "mailbox turned off while reading":
 					turnOff()
 				case "permission withdrawn while reading":

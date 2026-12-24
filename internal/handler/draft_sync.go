@@ -73,9 +73,6 @@ func (h *Handler) queueIMAPDraftDelete(ctx context.Context, accountID, draftKey 
 const (
 	outlookDraftLeftoverRetry  = 15 * time.Minute
 	outlookDraftLeftoverGiveUp = 7 * 24 * time.Hour
-	// outlookDraftClockMargin is how far Outlook's clock may be ahead of
-	// Gofer's before a draft left behind counts as edited since.
-	outlookDraftClockMargin = time.Minute
 )
 
 // retireOutlookDraft removes a draft Gofer is done with from Outlook, or
@@ -102,7 +99,7 @@ func (h *Handler) retireOutlookDraft(ctx context.Context, account, providerID st
 // says whether that is settled: it is gone, it may no longer be removed, or
 // Outlook refused for good. Any other failure is remembered to try again later.
 func (h *Handler) removeOutlookDraftLeftover(ctx context.Context, leftover storage.OutlookDraftLeftover) bool {
-	err := h.deleteOutlookDraft(ctx, leftover)
+	err := h.deleteOutlookDraft(ctx, &leftover)
 	if err == nil || outlookAPIStatus(err, http.StatusNotFound) {
 		return true
 	}
@@ -121,9 +118,10 @@ func (h *Handler) removeOutlookDraftLeftover(ctx context.Context, leftover stora
 // deleteOutlookDraft deletes a draft left behind in Outlook. It leaves alone
 // one that may no longer be removed, one that was sent from Outlook meanwhile,
 // which keeps its ID, and, on a later try, one that was edited there since it
-// was left behind.
-func (h *Handler) deleteOutlookDraft(ctx context.Context, leftover storage.OutlookDraftLeftover) error {
-	if !h.outlookDraftRemovable(ctx, leftover) {
+// was left behind. It notes in leftover which version of the draft it tried to
+// delete, for that later try to compare.
+func (h *Handler) deleteOutlookDraft(ctx context.Context, leftover *storage.OutlookDraftLeftover) error {
+	if !h.outlookDraftRemovable(ctx, *leftover) {
 		return nil
 	}
 	box, _ := providers.GraphObject(leftover.ProviderMessageID)
@@ -133,20 +131,29 @@ func (h *Handler) deleteOutlookDraft(ctx context.Context, leftover storage.Outlo
 	}
 	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(leftover.ProviderMessageID)
 	var current struct {
-		IsDraft  bool      `json:"isDraft"`
-		Modified time.Time `json:"lastModifiedDateTime"`
+		IsDraft   bool      `json:"isDraft"`
+		ChangeKey string    `json:"changeKey"`
+		Modified  time.Time `json:"lastModifiedDateTime"`
 	}
-	if err := h.doOutlookJSON(ctx, http.MethodGet, endpoint+"?$select=isDraft,lastModifiedDateTime", token, nil, &current); err != nil {
+	if err := h.doOutlookJSON(ctx, http.MethodGet, endpoint+"?$select=isDraft,changeKey,lastModifiedDateTime", token, nil, &current); err != nil {
 		return err
 	}
 	if !current.IsDraft {
 		return nil
 	}
-	if !leftover.RetryAt.IsZero() && current.Modified.After(leftover.Since.Add(outlookDraftClockMargin)) {
+	if leftover.ChangeKey != "" {
+		if current.ChangeKey != leftover.ChangeKey {
+			return nil
+		}
+	} else if !leftover.RetryAt.IsZero() && current.Modified.After(leftover.Since) {
+		// No try has read the draft yet, so only the time tells. When
+		// Outlook's clock is ahead of Gofer's, this can keep an old copy
+		// nobody edited, which is better than deleting somebody's edit.
 		return nil
 	}
+	leftover.ChangeKey = current.ChangeKey
 	// The mailbox may have been turned off while Outlook answered.
-	if !h.outlookDraftRemovable(ctx, leftover) {
+	if !h.outlookDraftRemovable(ctx, *leftover) {
 		return nil
 	}
 	return h.doOutlookJSON(ctx, http.MethodDelete, endpoint, token, nil, nil)

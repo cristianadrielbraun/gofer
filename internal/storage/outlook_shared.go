@@ -515,19 +515,22 @@ func (db *DB) OutlookDraftAccount(ctx context.Context, account string) (string, 
 
 // OutlookDraftLeftover is an Outlook draft that Gofer is done with, to be
 // removed once Outlook takes the request. Subject is the Microsoft account it
-// is in.
+// is in. ChangeKey is Outlook's version of the draft at the last failed try, or
+// empty when no try has read it.
 type OutlookDraftLeftover struct {
 	AccountID         string
 	ProviderMessageID string
 	Subject           string
+	ChangeKey         string
 	RetryAt           time.Time
 	Since             time.Time
 }
 
 type outlookDraftLeftoverState struct {
-	Subject string    `json:"subject"`
-	RetryAt time.Time `json:"retry_at"`
-	Since   time.Time `json:"since"`
+	Subject   string    `json:"subject"`
+	ChangeKey string    `json:"change_key,omitempty"`
+	RetryAt   time.Time `json:"retry_at"`
+	Since     time.Time `json:"since"`
 }
 
 // SaveOutlookDraftLeftover remembers a draft to remove, or when to try again.
@@ -536,7 +539,7 @@ func (db *DB) SaveOutlookDraftLeftover(ctx context.Context, leftover OutlookDraf
 	if leftover.Since.IsZero() {
 		leftover.Since = time.Now()
 	}
-	state, err := json.Marshal(outlookDraftLeftoverState{Subject: leftover.Subject, RetryAt: leftover.RetryAt.UTC(), Since: leftover.Since.UTC()})
+	state, err := json.Marshal(outlookDraftLeftoverState{Subject: leftover.Subject, ChangeKey: leftover.ChangeKey, RetryAt: leftover.RetryAt.UTC(), Since: leftover.Since.UTC()})
 	if err != nil {
 		return err
 	}
@@ -569,7 +572,7 @@ func (db *DB) DueOutlookDraftLeftovers(ctx context.Context, now time.Time) ([]Ou
 		if err := json.Unmarshal([]byte(raw), &state); err != nil {
 			state = outlookDraftLeftoverState{}
 		}
-		leftover.Subject, leftover.RetryAt, leftover.Since = state.Subject, state.RetryAt, state.Since
+		leftover.Subject, leftover.ChangeKey, leftover.RetryAt, leftover.Since = state.Subject, state.ChangeKey, state.RetryAt, state.Since
 		if !leftover.RetryAt.After(now) {
 			due = append(due, leftover)
 		}
