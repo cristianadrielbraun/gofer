@@ -1323,9 +1323,6 @@ func listOutlookGraphMessageAttachments(ctx context.Context, token, providerMess
 	endpoint := outlookGraphMessageAttachmentsEndpoint(providerMessageID)
 	var out []outlookGraphAttachment
 	for endpoint != "" {
-		if err := validateUserGraphEndpoint(endpoint); err != nil {
-			return nil, err
-		}
 		var response outlookGraphAttachmentsResponse
 		if err := providerJSON(ctx, http.MethodGet, endpoint, token, outlookGraphHeaders(0), nil, &response); err != nil {
 			return nil, err

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -296,5 +297,92 @@ func TestOutlookSharedDraftRechecksDestination(t *testing.T) {
 	}
 	if after, err := db.GetDraftProviderInfoInternal(ctx, "acc", key); err != nil || after == nil || after.MessageID != before.MessageID || after.FolderID != "drafts" {
 		t.Error("lost original draft", err)
+	}
+}
+
+// A window that is behind another one's save doesn't move the draft to
+// another mailbox: not in what is checked before Outlook gets a copy, and not
+// when the save came after that. A sync alone is no other save.
+func TestOutlookSharedMoveKeepsANewerSave(t *testing.T) {
+	ctx := t.Context()
+	const key = "<switch@example.com>"
+	const box = "sales@example.com"
+	stage := func(revision string) func(int64) (DraftPublication, error) {
+		return func(int64) (DraftPublication, error) {
+			return DraftPublication{ProviderSync: &QueueUserProviderDraftInput{State: UserProviderDraftState{AccountID: "acc", DraftKey: key, FolderID: "drafts", Provider: "outlook", MailboxSubject: "subject"}, RevisionToken: revision, MIMEData: []byte("mime"), MessageDate: time.Now()}}, nil
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		save func(*DB, DraftMessageInput) error
+	}{
+		{"local version", func(db *DB, draft DraftMessageInput) error {
+			_, err := db.SaveDraftMessage(ctx, draft)
+			return err
+		}},
+		{"provider revision", func(db *DB, draft DraftMessageInput) error {
+			_, err := db.PublishDraft(ctx, draft, stage(draft.Subject))
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, _ := seedUserLabelTest(t, "outlook")
+			if _, err := db.SyncSharedMailboxes(ctx, "acc", []string{box}, false, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Write().Exec(`INSERT INTO folders(id,account_id,remote_id,provider_remote_id,name,role,shared_mailbox,shared_role) VALUES
+				('drafts','acc','drafts','drafts','Drafts','drafts','',''),
+				('sales','acc','sales/Drafts','sales@example.com:d','Drafts','custom','sales@example.com','drafts')`); err != nil {
+				t.Fatal(err)
+			}
+			day := time.Date(2026, 1, 2, 12, 0, 0, 5000, time.UTC)
+			draft := DraftMessageInput{AccountID: "acc", FolderID: "drafts", InternetMessageID: key, FromEmail: "alex@example.com", Subject: "Lunch", Date: day}
+			if err := tc.save(db, draft); err != nil {
+				t.Fatal(err)
+			}
+			before, err := db.GetDraftProviderInfoInternal(ctx, "acc", key)
+			if err != nil || before == nil {
+				t.Fatalf("draft = %+v, %v", before, err)
+			}
+			opened, err := db.DraftVersion(ctx, "acc", key, before.MessageID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			move := draft
+			move.MoveFrom, move.FolderID, move.FromEmail, move.EditedVersion = before, "sales", box, opened.Token
+			// Outlook's own time for the draft, as a sync brings it.
+			if _, err := db.Write().Exec(`UPDATE messages SET date_received='2026-01-02 12:00:03' WHERE id=?`, before.MessageID); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.CheckOutlookDraftReplacement(ctx, move); err != nil {
+				t.Fatalf("refused after a sync: %v", err)
+			}
+
+			draft.Subject, draft.Date = "Dinner", day.Add(time.Minute)
+			if err := tc.save(db, draft); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.CheckOutlookDraftReplacement(ctx, move); !errors.Is(err, ErrMessageMutationSuperseded) {
+				t.Errorf("check before the copy = %v", err)
+			}
+			if _, err := db.PublishDraft(ctx, move, func(int64) (DraftPublication, error) {
+				t.Error("staged the older version")
+				return DraftPublication{}, nil
+			}); !errors.Is(err, ErrMessageMutationSuperseded) {
+				t.Errorf("publication = %v", err)
+			}
+			after, err := db.GetDraftProviderInfoInternal(ctx, "acc", key)
+			if err != nil || after == nil || after.FolderID != "drafts" {
+				t.Fatalf("draft = %+v, %v", after, err)
+			}
+			var subject string
+			if err := db.Read().QueryRow(`SELECT subject FROM messages WHERE id=?`, after.MessageID).Scan(&subject); err != nil || subject != "Dinner" {
+				t.Fatalf("subject = %q, %v", subject, err)
+			}
+			move.EditedVersion = ""
+			if err := db.CheckOutlookDraftReplacement(ctx, move); err != nil {
+				t.Errorf("refused an editor that names no version: %v", err)
+			}
+		})
 	}
 }

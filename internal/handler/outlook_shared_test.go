@@ -12,8 +12,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -534,6 +536,201 @@ func testOutlookSharedActions(t *testing.T, retainOriginal bool) {
 	if rec := reply(); rec.Code == 200 {
 		t.Fatal("disabled mailbox returned a reply sender")
 	}
+}
+
+// Changing From moves a draft to another mailbox, which saves it as a new
+// version. The compose window gets that version, sending removes the draft
+// whatever was changed last, and a window with an older version can't move
+// the draft and lose what another one saved.
+func TestOutlookSharedFromChangeAndDraftVersions(t *testing.T) {
+	const account, box, draft = "victim-account", "sales@example.com", "<lunch@example.com>"
+	type fixture struct {
+		h    *Handler
+		db   *storage.DB
+		form url.Values
+		post func(t *testing.T, handler http.HandlerFunc, want int) map[string]any
+		held func() []string
+	}
+	setup := func(t *testing.T) *fixture {
+		ctx := t.Context()
+		panel, db := newAccountOwnershipTestHandler(t)
+		if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook',provider_account_id='subject',auth_method='oauth2' WHERE id='victim-account'`); err != nil {
+			t.Fatal(err)
+		}
+		auth := mailauth.New(&mailauth.Config{MicrosoftClient: &oauth2.Config{}}, db, testMailboxCredentialKey)
+		expires := time.Now().Add(time.Hour)
+		scopes := mailauth.MicrosoftGrantScopes("https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite Mail.ReadWrite.Shared Mail.Send.Shared", true)
+		if err := auth.UpsertOAuthAccount(ctx, account, providers.OAuthMicrosoft, "subject", "fixture", "", "Bearer", &expires, scopes); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetSetting(ctx, "owner", "ui_settings", `{"shared_mailboxes_auto_identities":"true"}`); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.AddOutlookMailbox(ctx, account, "subject", box); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+			{ID: "drafts", AccountID: account, RemoteID: "Drafts", ProviderRemoteID: "drafts", Name: "Drafts", Role: "drafts", Selectable: true},
+			{ID: "drafts-sales", AccountID: account, RemoteID: box + "/Drafts", ProviderRemoteID: providers.GraphID(box, "drafts"), Name: "Drafts", Role: "custom", SharedMailbox: box, SharedRole: "drafts", Selectable: true},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		identities, err := db.ListAccountIdentitiesInternal(ctx, account)
+		if err != nil || len(identities) != 1 {
+			t.Fatalf("identities = %v, %v", identities, err)
+		}
+		h := New(db, panel.accountStore, mailservice.NewSyncOrchestrator(db, panel.accountStore, panel.blobStore, auth), panel.blobStore, nil, "", auth)
+
+		var mu sync.Mutex
+		drafts, created := map[string]string{}, 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			mailbox, id, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/messages")
+			mailbox, id = strings.TrimPrefix(mailbox, "users/"), strings.TrimPrefix(id, "/")
+			switch key := mailbox + " " + id; {
+			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sendMail"):
+				w.WriteHeader(http.StatusAccepted)
+				return
+			case r.Method == http.MethodGet && id == "":
+				_, _ = io.WriteString(w, `{"value":[]}`)
+				return
+			case r.Method == http.MethodPost && id == "":
+				m, err := mail.ReadMessage(base64.NewDecoder(base64.StdEncoding, r.Body))
+				if err != nil {
+					t.Error(err)
+					http.Error(w, "bad MIME", http.StatusBadRequest)
+					return
+				}
+				created++
+				id = fmt.Sprintf("draft-%d", created)
+				drafts[mailbox+" "+id] = m.Header.Get("Subject")
+				w.WriteHeader(http.StatusCreated)
+			case drafts[key] == "":
+				http.NotFound(w, r)
+				return
+			case r.Method == http.MethodDelete:
+				delete(drafts, key)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"changeKey": id, "id": id, "isDraft": true, "lastModifiedDateTime": time.Now().UTC().Format(time.RFC3339)})
+		}))
+		t.Cleanup(server.Close)
+		previous := outlookGraphBaseURL
+		outlookGraphBaseURL = server.URL
+		t.Cleanup(func() { outlookGraphBaseURL = previous })
+		f := &fixture{h: h, db: db, form: url.Values{"account_id": {account}, "draft_id": {draft}, "to": {"alex@example.com"}, "subject": {"Lunch"}, "body": {"Noon?"}}}
+		f.held = func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			list := []string{}
+			for key, subject := range drafts {
+				mailbox, _, _ := strings.Cut(key, " ")
+				list = append(list, mailbox+": "+subject)
+			}
+			return list
+		}
+		f.post = func(t *testing.T, handler http.HandlerFunc, want int) map[string]any {
+			t.Helper()
+			r := ownerRequest(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(f.form.Encode())))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			w := httptest.NewRecorder()
+			handler(w, r)
+			var answer map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || w.Code != want {
+				t.Fatalf("answered %d, want %d: %s", w.Code, want, w.Body)
+			}
+			return answer
+		}
+		first, _ := f.post(t, h.handleComposeDraft, http.StatusOK)["draft_version"].(string)
+		f.form.Set("draft_version", first)
+		f.form.Set("identity_id", identities[0].ID)
+		f.form.Set("from_changed", "true")
+		return f
+	}
+	want := func(t *testing.T, f *fixture, drafts ...string) {
+		t.Helper()
+		if list := f.held(); !slices.Equal(list, drafts) {
+			t.Fatalf("Outlook has %q, want %q", list, drafts)
+		}
+	}
+	send := func(t *testing.T, f *fixture) {
+		t.Helper()
+		f.form.Set("subject", "Lunch on Friday")
+		f.post(t, f.h.handleCompose, http.StatusAccepted)
+		f.h.runDueOutgoingSends(t.Context())
+		want(t, f)
+		if left, err := f.db.GetDraftProviderInfoInternal(t.Context(), account, draft); err != nil || left != nil {
+			t.Fatalf("the sent draft is still in Gofer: %+v, %v", left, err)
+		}
+	}
+	// Outlook gives its own time, in whole seconds, to a draft it is sent.
+	readBack := func(t *testing.T, f *fixture) {
+		t.Helper()
+		info, err := f.db.GetDraftProviderInfoInternal(t.Context(), account, draft)
+		if err != nil || info == nil {
+			t.Fatalf("draft = %+v, %v", info, err)
+		}
+		if _, err := f.db.UpsertProviderSyncMessages(t.Context(), []storage.ProviderSyncMessage{{
+			AccountID: account, FolderID: info.FolderID, ProviderMessageID: info.ProviderMessageID, InternetMessageID: draft, IsDraft: true,
+			Subject: "Lunch", FromEmail: "owner@example.com", DateReceived: time.Now().UTC().Truncate(time.Second),
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		version, err := f.db.DraftVersion(t.Context(), account, draft, info.MessageID)
+		if err != nil || version.Token == f.form.Get("draft_version") {
+			t.Fatalf("the sync left the version at %q, %v, so this test checks nothing", version.Token, err)
+		}
+	}
+
+	t.Run("save, then send", func(t *testing.T) {
+		f := setup(t)
+		moved, _ := f.post(t, f.h.handleComposeDraft, http.StatusOK)["draft_version"].(string)
+		info, err := f.db.GetDraftProviderInfoInternal(t.Context(), account, draft)
+		if err != nil || info == nil || info.FolderID != "drafts-sales" {
+			t.Fatalf("draft = %+v, %v", info, err)
+		}
+		if version, err := f.db.DraftVersion(t.Context(), account, draft, info.MessageID); err != nil || moved == "" || version.Token != moved {
+			t.Fatalf("the window got version %q of a draft at %q, %v", moved, version.Token, err)
+		}
+		want(t, f, box+": Lunch")
+		f.form.Set("draft_version", moved)
+		f.form.Del("from_changed")
+		send(t, f)
+	})
+	t.Run("send right away", func(t *testing.T) {
+		send(t, setup(t))
+	})
+	t.Run("read back by a sync first", func(t *testing.T) {
+		f := setup(t)
+		readBack(t, f)
+		f.post(t, f.h.handleComposeDraft, http.StatusOK)
+		want(t, f, box+": Lunch")
+		f = setup(t)
+		readBack(t, f)
+		send(t, f)
+	})
+	t.Run("saved again in another window", func(t *testing.T) {
+		f := setup(t)
+		other := url.Values{"account_id": {account}, "draft_id": {draft}, "to": {"alex@example.com"}, "subject": {"Dinner"}, "body": {"At eight?"}, "draft_version": {f.form.Get("draft_version")}}
+		older := f.form
+		f.form = other
+		newer, _ := f.post(t, f.h.handleComposeDraft, http.StatusOK)["draft_version"].(string)
+		f.form = older
+		f.form.Set("schedule_at", time.Now().UTC().Add(time.Hour).Truncate(5*time.Minute).Format(time.RFC3339))
+		for _, handler := range []http.HandlerFunc{f.h.handleComposeDraft, f.h.handleComposeSchedule, f.h.handleCompose} {
+			f.post(t, handler, http.StatusConflict)
+			want(t, f, "me: Dinner")
+		}
+		var queued int
+		if err := f.db.Read().QueryRow(`SELECT COUNT(*) FROM outgoing_sends`).Scan(&queued); err != nil || queued != 0 {
+			t.Fatalf("%d messages queued, %v", queued, err)
+		}
+		f.form.Set("draft_version", newer)
+		f.post(t, f.h.handleComposeDraft, http.StatusOK)
+		want(t, f, box+": Lunch")
+	})
 }
 
 // A shared Outlook mailbox is checked on its own schedule and can't be

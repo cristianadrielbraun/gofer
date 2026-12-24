@@ -176,7 +176,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	if err != nil && account.Provider == "outlook" {
 		return fail(409, i18n.T(ctx, "compose.outlook.draft"))
 	}
-	draft := storage.DraftMessageInput{AccountID: accountID, FolderID: folder, InternetMessageID: draftID, InReplyTo: msg.InReplyTo, References: msg.References, Subject: msg.Subject, FromName: msg.FromName, FromEmail: msg.FromEmail, Snippet: sentSnippet(body, msg.Subject), ToRecipients: draftRecipients(to), CCRecipients: draftRecipients(cc), BCCRecipients: draftRecipients(bcc), Date: msg.Date, RefuseWaitingSend: mcpDraftSave(ctx)}
+	draft := storage.DraftMessageInput{AccountID: accountID, FolderID: folder, InternetMessageID: draftID, InReplyTo: msg.InReplyTo, References: msg.References, Subject: msg.Subject, FromName: msg.FromName, FromEmail: msg.FromEmail, Snippet: sentSnippet(body, msg.Subject), ToRecipients: draftRecipients(to), CCRecipients: draftRecipients(cc), BCCRecipients: draftRecipients(bcc), Date: msg.Date, RefuseWaitingSend: mcpDraftSave(ctx), EditedVersion: r.FormValue("draft_version")}
 	var move *storage.DraftProviderInfo
 	var created string
 	if account.Provider == "outlook" && previousDraft != nil && (previousDraft.FolderID != folder || h.userMutationState == nil) {
@@ -273,11 +273,11 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		if err != nil {
 			return c, err
 		}
-		version = revision
+		version = storage.LocalDraftVersion(id, msg.Date)
 		if account.Provider == "imap" {
-			version = storage.LocalDraftVersion(id, msg.Date)
 			c.Sync = storage.QueueIMAPDraftUpsertInput{State: storage.IMAPDraftState{AccountID: accountID, DraftKey: draftID, FolderID: folder, FolderRemoteName: remote}, RevisionToken: revision, MIMEData: raw, MessageDate: msg.Date}
 		} else if created == "" {
+			version = revision
 			c.ProviderSync = &storage.QueueUserProviderDraftInput{State: storage.UserProviderDraftState{AccountID: accountID, DraftKey: draftID, FolderID: folder, Provider: cfg.Provider, MailboxSubject: cfg.ProviderAccountID}, RevisionToken: revision, MIMEData: raw, MessageDate: msg.Date}
 		}
 		if pending != nil && pending.Status == storage.OutgoingSendPending {
@@ -319,6 +319,9 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 	}
 	if refused := composeDraftWaitingError(err); refused != nil {
 		return composeDraftSaveResult{}, refused
+	}
+	if move != nil && errors.Is(err, storage.ErrMessageMutationSuperseded) {
+		return fail(409, i18n.T(ctx, "compose.outlook.draft"))
 	}
 	if err != nil {
 		log.Printf("publish user draft: %v", err)

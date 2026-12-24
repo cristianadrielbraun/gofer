@@ -1266,6 +1266,9 @@ type DraftMessageInput struct {
 	// MoveFrom identifies an Outlook draft being replaced. The transaction
 	// checks the source again before replacing it or changing its mailbox.
 	MoveFrom *DraftProviderInfo
+	// EditedVersion is the version of the draft the editor had, if it says.
+	// An Outlook draft saved again since is not moved to another mailbox.
+	EditedVersion string
 }
 
 func (db *DB) ReindexMessageSearch(ctx context.Context, messageID int64) error {

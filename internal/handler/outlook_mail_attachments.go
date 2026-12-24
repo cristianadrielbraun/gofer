@@ -35,7 +35,8 @@ func (h *Handler) storeBodyAttachments(ctx context.Context, id int64, accountID 
 	if !source.Listed && source.HasAttachments {
 		lookup, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(lookup, accountID)
+		box, _ := providers.GraphObject(source.RemoteID)
+		token, err := h.outlookMailboxToken(lookup, accountID, box)
 		var rows []storage.AttachmentRow
 		if err == nil {
 			rows, err = mail.OutlookGraphAttachmentRows(lookup, token, source.RemoteID)

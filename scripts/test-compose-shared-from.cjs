@@ -29,7 +29,7 @@ function fixture({view = 'dialog', folder = 'orders', options = senders, initial
   ids['bcc-field'] = ids['cc-field']
   function makeForm(prefix, choices) {
     const fields = {}, editor = {}
-    for (const name of ['account_id', 'identity_id', 'compose_mode', 'draft_id', 'to']) {
+    for (const name of ['account_id', 'identity_id', 'shared_from', 'from_changed', 'compose_mode', 'draft_id', 'to']) {
       fields[name] = ids[prefix + name.replace('_', '-')] = {name, value: name === 'account_id' ? 'home' : ''}
     }
     const display = ids[prefix + 'from-display'] = {
@@ -86,7 +86,7 @@ function fixture({view = 'dialog', folder = 'orders', options = senders, initial
     _setComposeDraftButtonState: noop, updateComposeSendState: noop, _updateComposeBtn: noop, _showComposeOptionalFields: noop,
     _markComposeDirty(form) { form.dataset.composeDirty = 'true' }, _setComposeSending: noop,
     finalizeComposeRecipients: () => true, composeHasRecipients: () => true, validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true,
-    composeOneTimeFromError: () => '', syncComposeOneTimeFrom: noop, syncComposeEditor: noop,
+    composeOneTimeAddressError: () => '', syncComposeOneTimeFrom: noop, syncComposeEditor: noop,
     mailListOnlyReaderOpen: () => false, composeOpeningHTML: () => '', focusComposePrefill: noop, applyComposeFullWidthInstant: noop,
     requestAnimationFrame: fn => fn(), openComposeDialog() { open = true }, composeDialogOpen: () => open,
     showSendStatus: (state, error) => errors.push(state === 'sending' ? state : error),
@@ -104,6 +104,7 @@ function fixture({view = 'dialog', folder = 'orders', options = senders, initial
         return Promise.resolve({text: () => ''})
       }
       requests.push(init ? [url, init.body] : url)
+      if (url === '/compose/draft') return Promise.resolve({ok: true, json: () => ({draft_id: 'd', draft_version: 'v'})})
       if (init) return new Promise(noop)
       const id = new URL(url, 'https://example.com').searchParams.get('identity')
       return Promise.resolve({ok: true, json: () => ({default_signature: id ? {id} : null})})
@@ -150,6 +151,8 @@ async function main() {
     assert.equal(form.display.textContent, 'Support <support@example.com>', 'Compose from the shared folder should use Support')
     assert.equal(form.fields.account_id.value, 'work')
     assert.equal(form.fields.identity_id.value, 'support')
+    // It is where the message starts, not a reply's sender or a change of From.
+    assert.equal(form.fields.shared_from.value + form.fields.from_changed.value, '')
     assert.equal(form.dataset.composeDirty, 'false')
     assert.deepEqual(test.requests, ['/api/accounts/work/signatures?mode=new&identity=support'])
     assert.deepEqual(test.signatures, ['support'])
@@ -161,6 +164,7 @@ async function main() {
     assert.equal(form.editor.signature, undefined, 'an unsigned account must not keep the shared signature')
     assert.equal(form.display.textContent, personal.accountEmail)
     assert.equal(form.fields.identity_id.value, '')
+    assert.equal(form.fields.from_changed.value, 'account')
   }
 
   // Without an identity made for the mailbox, one the person added with its
@@ -192,7 +196,7 @@ async function main() {
     assert.equal(form.fields.account_id.value, 'home')
     assert.equal(form.fields.identity_id.value, '')
     form.fields.to.value = 'sam@example.org'
-    test.context.saveComposeDraft(inPane, true)
+    assert.equal(await test.context.saveComposeDraft(inPane, true), true)
     test.context.sendCompose(inPane)
     assert.deepEqual(test.errors, ['sending'])
     assert.deepEqual(test.requests.slice(-2).map(request => request[0]), ['/compose/draft', '/compose'])
@@ -234,6 +238,7 @@ async function main() {
   const vals = test.context._readComposeFormValues(test.dialog)
   test.context._writeComposeFormValues(test.dialog, vals, 'compose-')
   assert.equal(test.dialog.fields.identity_id.value, 'alias')
+  assert.equal(test.dialog.fields.from_changed.value, 'true', 'a change of From must survive a move between views')
   for (const mode of ['reply', 'reply-all', 'forward']) {
     test.context.writeComposePrefill(test.dialog, {account_id: 'home', identity_id: 'other'}, 'compose-', mode)
     assert.equal(test.dialog.fields.identity_id.value, 'other', mode)

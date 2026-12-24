@@ -53,7 +53,7 @@ async function main() {
       URLSearchParams, document: {getElementById: () => form},
       finalizeComposeRecipients: () => true, composeHasRecipients: () => true, _composeHasDraftContent: () => true,
       validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
-      _composeSkipsField: () => false, composeOneTimeFromError: () => '',
+      _composeSkipsField: () => false, composeOneTimeAddressError: () => '',
       _composePendingUploads: () => 0, validateComposeOneTimeFrom: () => true,
       _syncComposeFormEditor() {}, showSendStatus() {}, goferT() {}, _setComposeSending() {},
       getGoferTimezone: () => 'UTC', closeComposeSchedulePopover() {},

@@ -192,6 +192,14 @@ type DraftVersion struct {
 	First    bool
 }
 
+// SavedSince reports whether the draft was saved again after an editor got
+// version. Reading a provider's copy back can also change the version, but it
+// leaves a date in whole seconds, which is no sign of another save. Neither is
+// an editor that doesn't say its version.
+func (v DraftVersion) SavedSince(version string) bool {
+	return version != "" && v.Token != version && (v.Provider || v.SavedAt.Nanosecond() != 0)
+}
+
 // LocalDraftVersion returns the version of a locally saved message without
 // a provider revision. A missing date cannot identify a save.
 func LocalDraftVersion(id int64, date time.Time) string {
@@ -333,13 +341,14 @@ func (db *DB) discardDraft(ctx context.Context, accountID, draftKey string, deli
 }
 
 // CheckOutlookDraftReplacement refuses an ambiguous, inaccessible or busy
-// source before creating a replacement. PublishDraft checks again on commit.
+// source before creating a replacement, and a move of a draft that was saved
+// again since the editor got it. PublishDraft checks again on commit.
 func (db *DB) CheckOutlookDraftReplacement(ctx context.Context, draft DraftMessageInput) error {
-	_, err := checkOutlookDraftReplacement(ctx, db.Read(), draft)
+	_, err := db.checkOutlookDraftReplacement(ctx, db.Read(), draft)
 	return err
 }
 
-func checkOutlookDraftReplacement(ctx context.Context, q queryRower, draft DraftMessageInput) (string, error) {
+func (db *DB) checkOutlookDraftReplacement(ctx context.Context, q queryRower, draft DraftMessageInput) (string, error) {
 	old := draft.MoveFrom
 	if old == nil {
 		return "", ErrMessageMutationSuperseded
@@ -367,6 +376,15 @@ func checkOutlookDraftReplacement(ctx context.Context, q queryRower, draft Draft
 		(source == dest && old.FolderID != draft.FolderID) {
 		return "", ErrMessageMutationSuperseded
 	}
+	if old.FolderID != draft.FolderID {
+		current, err := db.draftVersion(ctx, q, draft.AccountID, draft.InternetMessageID, old.MessageID)
+		if err != nil {
+			return "", fmt.Errorf("check Outlook draft version: %w", err)
+		}
+		if current.SavedSince(draft.EditedVersion) {
+			return "", ErrMessageMutationSuperseded
+		}
+	}
 	return dest, nil
 }
 
@@ -377,7 +395,7 @@ var ErrOutlookDraftBusy = errors.New("Outlook draft is still syncing")
 // Keep the local ID and waiting send when the user changes From.
 func (db *DB) moveOutlookDraftTx(ctx context.Context, tx *sql.Tx, draft DraftMessageInput) error {
 	old := draft.MoveFrom
-	dest, err := checkOutlookDraftReplacement(ctx, tx, draft)
+	dest, err := db.checkOutlookDraftReplacement(ctx, tx, draft)
 	if err != nil {
 		return err
 	}

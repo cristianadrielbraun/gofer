@@ -38,7 +38,7 @@ for (const pane of [true, false]) {
   const context = {
     document: { getElementById(id) { return fields[id] ||= {} } },
     deactivateComposeOneTimeFrom() {}, syncComposeAccountItems() {},
-    _markComposeDirty() {}, applyDefaultComposeSignature() {},
+    _markComposeDirty() {}, applyDefaultComposeSignature() {}, clearSharedComposeFrom() {},
   }
   vm.runInNewContext(app.match(/function selectComposeAccount\([\s\S]*?\n}/)[0], context)
   context.selectComposeAccount({dataset: {accountId: "work", accountEmail: "alex@example.com"}}, pane)
@@ -64,6 +64,7 @@ async function testDeferredSave(pane, reset = false, fail = false) {
     validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true,
     _setComposeDraftButtonState() {}, _composeSkipsField() {}, composeOneTimeAddressError() {},
     _composeDraftButton() {}, scheduleComposeAutosave() {}, _composePendingUploads: () => 0,
+    composeHasRecipients: () => true,
     _syncComposeFormEditor() {}, showSendStatus() {}, goferT() {},
     _setComposeSending(f, value) { f.dataset.composeSending = String(value) },
     missingFolderFromResponse() {},
@@ -84,7 +85,7 @@ async function testDeferredSave(pane, reset = false, fail = false) {
   assert.equal(sent.length, 0)
   if (reset) form._composeSession = 1
   if (fail) finish({ok: false, json: () => Promise.resolve({error: "Couldn't save the draft."})})
-  else finish({ok: true, json: () => ({draft_id: "persisted"})})
+  else finish({ok: true, json: () => ({draft_id: "persisted", draft_version: "saved"})})
   await saving
   await Promise.all(sends)
   if (fail) {
@@ -101,6 +102,7 @@ async function testDeferredSave(pane, reset = false, fail = false) {
   assert.equal(sent.length, 1)
   assert.equal(sent[0].get("identity_id"), "sales")
   assert.equal(sent[0].get("draft_id"), "persisted")
+  assert.equal(sent[0].get("draft_version"), "saved")
 }
 // While the form says its shared From is no longer offered, an autosave
 // doesn't ask the server, which would refuse it with a pop-up each time. A
@@ -132,24 +134,26 @@ async function testMissingFromAutosave() {
 }
 
 // Once a save has moved the draft to the chosen From's mailbox, later saves
-// don't ask to move it again.
+// don't ask to move it again, and name the version it has there.
 async function testFromChangedClears() {
   const changed = {name: "from_changed", value: "true"}
+  const draft = {name: "draft_id", value: "<d@example.com>"}
   const form = {
-    id: "compose-form", dataset: {},
-    querySelectorAll: () => [{name: "to", value: "lee@example.com"}, changed],
-    querySelector: key => key.includes("from_changed") ? changed : null,
+    id: "compose-form", dataset: {draftVersion: "opened"},
+    querySelectorAll: () => [{name: "to", value: "lee@example.com"}, changed, draft],
+    querySelector: key => [changed, draft].find(input => key.includes('name="' + input.name + '"')),
   }
   const ctx = {
     document: {getElementById: () => form}, URLSearchParams,
     finalizeComposeRecipients: () => true, _composeHasDraftContent: () => true,
     validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
     _composeSkipsField() {}, composeOneTimeAddressError() {}, showSendStatus() {}, goferT() {},
-    fetch: () => Promise.resolve({ok: true, json: () => ({draft_id: "<d@example.com>"})}),
+    fetch: () => Promise.resolve({ok: true, json: () => ({draft_id: "<d@example.com>", draft_version: "moved"})}),
   }
   vm.runInNewContext(app.match(/function saveComposeDraft\([\s\S]*?\n}/)[0], ctx)
   assert.equal(await ctx.saveComposeDraft(false, true), true)
   assert.equal(changed.value, "")
+  assert.equal(form.dataset.draftVersion, "moved")
 }
 
 // Translated errors must not turn a blank custom address into a personal send.

@@ -7027,6 +7027,7 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	}
 	sender.apply(msg)
 	draftID := strings.TrimSpace(r.FormValue("draft_id"))
+	draftVersion := r.FormValue("draft_version")
 
 	var localDraftMessageID int64
 	if draftID != "" {
@@ -7062,10 +7063,13 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 					writeComposeJSONError(w, r, 409, i18n.T(ctx, "compose.outlook.draft"))
 					return
 				}
+				// What goes out is the version just saved, not the one the
+				// form came with.
+				draftVersion = saved.Version
 			}
 		}
 	}
-	queued, err := h.queueComposeMessage(ctx, composeDraftSaveResult{AccountID: accountID, MessageID: localDraftMessageID, DraftID: draftID, Version: r.FormValue("draft_version")}, msg, time.Now().UTC(), false)
+	queued, err := h.queueComposeMessage(ctx, composeDraftSaveResult{AccountID: accountID, MessageID: localDraftMessageID, DraftID: draftID, Version: draftVersion}, msg, time.Now().UTC(), false)
 	if err != nil {
 		log.Printf("compose: queue account=%s: %v", accountID, err)
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to queue message")
