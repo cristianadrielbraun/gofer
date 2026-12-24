@@ -115,6 +115,22 @@ func TestOwnedMessageTranslationResultsAndConsent(t *testing.T) {
 	}
 }
 
+// A proxy such as Cloudflare puts its own page in place of a 502 or a 504, and the reason is lost.
+func TestAFailedTranslationKeepsItsReasonBehindAProxy(t *testing.T) {
+	f := newOwnedMessageContentFixture(t)
+	f.h.googleTranslator = translation.NewGoogleWebConnector(&http.Client{Transport: calendarActionTransportFunc(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("no route")
+	})})
+	document, answer := httptest.NewRecorder(), httptest.NewRecorder()
+	f.h.handleUserTranslatedEmailBody(document, ownedContentRequest("alice", "/email/1/body/translated", ""))
+	f.h.handleUserTranslateMessage(answer, ownedContentRequest("alice", "/api/messages/1/translate", `{}`))
+	for name, r := range map[string]*httptest.ResponseRecorder{"document": document, "answer": answer} {
+		if r.Code != http.StatusServiceUnavailable || !strings.Contains(r.Body.String(), "translation key unavailable") {
+			t.Errorf("%s = %d %s", name, r.Code, r.Body.String())
+		}
+	}
+}
+
 func TestOwnedMessageTranslationNetworkReleaseAndStaleResult(t *testing.T) {
 	for _, mode := range []string{"body-change", "owner-disable", "shutdown"} {
 		t.Run(mode, func(t *testing.T) {
