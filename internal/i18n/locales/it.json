@@ -6493,6 +6493,7 @@
   "server.error.password_for_new_server": "Inserisci di nuovo la password per accedere a un altro server.",
   "server.error.oauth_servers_fixed": "I server di un account che accede con Google o Microsoft non possono essere cambiati.",
   "server.error.this_message_couldn_t_be_downloaded_from": "Non è stato possibile scaricare questo messaggio dal server di posta.",
+  "server.error.this_message_was_downloaded_but_unreadable": "Questo messaggio è stato scaricato, ma Gofer non è riuscito a leggerne il contenuto.",
   "server.error.this_notice_is_not_ready_to_dismiss": "Questo avviso non può ancora essere chiuso.",
   "server.error.this_occurrence_cannot_be_deleted_refresh_the": "Questa occorrenza non può essere eliminata. Aggiorna il calendario e controlla l'accesso in scrittura.",
   "server.error.this_outgoing_send_cannot_be_canceled_in_its": "questo invio in uscita non può essere annullato nello stato attuale",

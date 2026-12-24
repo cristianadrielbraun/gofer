@@ -6494,6 +6494,7 @@
   "server.error.password_for_new_server": "请再次输入密码以登录其他服务器。",
   "server.error.oauth_servers_fixed": "使用 Google 或 Microsoft 登录的账户无法更改服务器。",
   "server.error.this_message_couldn_t_be_downloaded_from": "无法从邮件服务器下载此邮件。",
+  "server.error.this_message_was_downloaded_but_unreadable": "此邮件已下载，但 Gofer 无法读取其内容。",
   "server.error.this_notice_is_not_ready_to_dismiss": "此通知暂时还不能关闭。",
   "server.error.this_occurrence_cannot_be_deleted_refresh_the": "无法删除此单次日程。请刷新日历并检查其写入权限。",
   "server.error.this_outgoing_send_cannot_be_canceled_in_its": "此发送任务在当前状态下无法取消",

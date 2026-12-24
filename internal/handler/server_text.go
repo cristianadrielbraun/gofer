@@ -1202,6 +1202,7 @@ var serverTextKeys = map[string]string{
 	"This mailbox is already connected to Gofer.":                                                                                          "server.error.this_mailbox_is_already_connected_to_gofer",
 	"This meeting has an unsupported participant.":                                                                                         "server.text.this_meeting_has_an_unsupported_participant",
 	"This message couldn't be downloaded from the mail server.":                                                                            "server.error.this_message_couldn_t_be_downloaded_from",
+	"This message was downloaded, but Gofer couldn't read its content.":                                                                    "server.error.this_message_was_downloaded_but_unreadable",
 	"This message is no longer available.":                                                                                                 "server.text.this_message_is_no_longer_available",
 	"This notice is not ready to dismiss.":                                                                                                 "server.error.this_notice_is_not_ready_to_dismiss",
 	"This occurrence cannot be deleted. Refresh the calendar and check its write access.":                                                  "server.error.this_occurrence_cannot_be_deleted_refresh_the",

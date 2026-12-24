@@ -6482,6 +6482,7 @@
   "server.error.password_for_new_server": "Introdu din nou parola pentru a te autentifica pe alt server.",
   "server.error.oauth_servers_fixed": "Serverele unui cont care se autentifică cu Google sau Microsoft nu pot fi schimbate.",
   "server.error.this_message_couldn_t_be_downloaded_from": "Mesajul nu a putut fi descărcat de pe serverul de e-mail.",
+  "server.error.this_message_was_downloaded_but_unreadable": "Mesajul a fost descărcat, dar Gofer nu i-a putut citi conținutul.",
   "server.error.this_notice_is_not_ready_to_dismiss": "Această notificare nu poate fi închisă încă.",
   "server.error.this_occurrence_cannot_be_deleted_refresh_the": "Apariția nu poate fi ștearsă. Actualizează calendarul și verifică accesul la scriere.",
   "server.error.this_outgoing_send_cannot_be_canceled_in_its": "trimiterea acestui mesaj nu poate fi anulată în starea curentă",
