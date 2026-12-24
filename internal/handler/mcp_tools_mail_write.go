@@ -429,7 +429,13 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				Subject: mcpPrefixedSubject("Re:", original.Subject), Body: in.Body, HTMLBody: in.HTMLBody, Attachments: in.Attachments,
 			}
 			if !in.NoQuote {
-				compose.Body = in.Body + "\n\n" + mcpQuote(ctx, original)
+				// The quote makes a text part, which is all that a reader of
+				// plain text and Gofer's own list see, so it needs the answer.
+				answer := in.Body
+				if strings.TrimSpace(answer) == "" {
+					answer = message.TextFromHTML([]byte(in.HTMLBody))
+				}
+				compose.Body = answer + "\n\n" + mcpQuote(ctx, original)
 			}
 			thread := url.Values{"in_reply_to": {original.InternetMessageID}, "references": {strings.TrimSpace(original.References + " " + original.InternetMessageID)}}
 			mcpReplyFrom(&compose, thread, account, from, in.From)
@@ -746,6 +752,9 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 	form.Set("body", in.Body)
 	if strings.TrimSpace(in.HTMLBody) != "" {
 		form.Set("html_body", in.HTMLBody)
+		if strings.TrimSpace(in.Body) == "" {
+			form.Set("body", "") // or the message would carry an empty text part
+		}
 	} else {
 		form.Set("compose_format", "plain")
 	}
