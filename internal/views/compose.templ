@@ -19,7 +19,7 @@ import (
 )
 
 templ ComposeDialog(accounts []models.Account) {
-	{{ accounts = sendingAccounts(accounts) }}
+	{{ accounts = SendingAccounts(accounts) }}
 	@dialog.Dialog(dialog.Props{
 		ID: "compose-dialog",
 		// A click outside or Esc goes through discardComposeDialog, like the
@@ -912,7 +912,7 @@ templ composeFromAddressText(name, email string) {
 }
 
 templ ComposePane(accounts []models.Account) {
-	{{ accounts = sendingAccounts(accounts) }}
+	{{ accounts = SendingAccounts(accounts) }}
 	<div class="flex flex-col h-full p-2" data-compose-pane>
 		<div class="surface-paper rounded-md flex flex-col h-full overflow-hidden">
 			<div class="flex items-center justify-between px-6 py-2.5">

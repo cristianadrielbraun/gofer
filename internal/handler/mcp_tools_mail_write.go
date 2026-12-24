@@ -18,6 +18,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 type mcpMessagesIn struct {
@@ -80,7 +81,7 @@ type mcpComposeIn struct {
 	HTMLBody    string            `json:"html_body,omitempty" jsonschema:"the message as HTML, instead of or besides body"`
 	Attachments []mcpAttachmentIn `json:"attachments,omitempty"`
 	// Set by the tools that answer or pass on a message.
-	DraftID string `json:"draft_id,omitempty" jsonschema:"a draft's ID from save_draft, to send or update that draft"`
+	DraftID string `json:"draft_id,omitempty" jsonschema:"a draft's ID from save_draft: the message given here is sent or saved in its place, with only the attachments given here"`
 }
 
 type mcpSendIn struct {
@@ -363,12 +364,17 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
+			// The draft's own text is not sent, and whoever approves this call
+			// couldn't see it either. A picture may have no text of its own.
+			if in.DraftID != "" && strings.TrimSpace(in.Body+message.TextFromHTML([]byte(in.HTMLBody))) == "" && !strings.Contains(strings.ToLower(in.HTMLBody), "<img") {
+				return nil, mcpSendOut{}, errors.New("this would send a message without a text: the draft's subject, text and attachments are not used, so give them in this call")
+			}
 			out, err := h.mcpCompose(ctx, userID, in.mcpComposeIn, nil, in.SendAt, false)
 			return nil, out, err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "save_draft", Title: "Save a draft", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(false)},
-		Description: "Save a message as a draft, in the Drafts folder of the mailbox it is from, to send later with send_message and its draft_id. With draft_id, update that draft."},
+		Description: "Save a message as a draft, in the Drafts folder of the mailbox it is from, to send later: send_message then takes its draft_id and the whole message again, attachments included, as it sends what the call says and not what the draft holds. With draft_id, replace that draft."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpComposeIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {
@@ -428,7 +434,13 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				Subject: mcpPrefixedSubject("Re:", original.Subject), Body: in.Body, HTMLBody: in.HTMLBody, Attachments: in.Attachments,
 			}
 			if !in.NoQuote {
-				compose.Body = in.Body + "\n\n" + mcpQuote(ctx, original)
+				// The quote makes a text part, which is all that a reader of
+				// plain text and Gofer's own list see, so it needs the answer.
+				answer := in.Body
+				if strings.TrimSpace(answer) == "" {
+					answer = message.TextFromHTML([]byte(in.HTMLBody))
+				}
+				compose.Body = answer + "\n\n" + mcpQuote(ctx, original)
 			}
 			thread := url.Values{"in_reply_to": {original.InternetMessageID}, "references": {strings.TrimSpace(original.References + " " + original.InternetMessageID)}}
 			mcpReplyFrom(&compose, thread, account, from, in.From)
@@ -636,6 +648,9 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 	if err != nil {
 		return mcpSendOut{}, err
 	}
+	if in.AccountID == "" {
+		accounts = views.SendingAccounts(accounts)
+	}
 	from := strings.ToLower(strings.TrimSpace(in.From))
 	var account *models.Account
 	for i := range accounts {
@@ -685,6 +700,9 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 		if account == nil {
 			return mcpSendOut{}, errors.New("say which address to send from (from): this token may send only as its shared mailboxes")
 		}
+	}
+	if len(views.SendingAccounts([]models.Account{*account})) == 0 {
+		return mcpSendOut{}, fmt.Errorf("the account %s has no address to send from (see list_accounts)", account.Name)
 	}
 	form.Set("account_id", account.ID)
 	sender := account.Email
@@ -739,6 +757,9 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 	form.Set("body", in.Body)
 	if strings.TrimSpace(in.HTMLBody) != "" {
 		form.Set("html_body", in.HTMLBody)
+		if strings.TrimSpace(in.Body) == "" {
+			form.Set("body", "") // or the message would carry an empty text part
+		}
 	} else {
 		form.Set("compose_format", "plain")
 	}
