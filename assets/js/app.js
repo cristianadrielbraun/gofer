@@ -19747,7 +19747,7 @@ function clearSharedComposeFrom(form) {
 }
 
 function syncComposeAccountItems(scope, accountId, identityId) {
-  if (!scope) return
+  if (!scope || !accountId) return
   identityId = identityId || ""
   var form = document.getElementById(scope === "pane" ? "compose-pane-form" : "compose-form")
   var oneTime = composeOneTimeActive(form)
@@ -23872,20 +23872,8 @@ function handleComposeSendResult(status, data) {
   _composeSendState = null
 }
 
-// With no unambiguous shared sender, even a draft must wait for a choice.
-function validateComposeSender(form, auto) {
-  if (form.querySelector('input[name="account_id"]').value) return true
-  if (!auto) {
-    showSendStatus("failed", goferT("js.compose.from.choose"))
-    var trigger = document.getElementById(form.id === "compose-pane-form" ? "compose-pane-from-trigger" : "compose-from-trigger")
-    if (trigger) trigger.focus()
-  }
-  return false
-}
-
 function saveComposeDraft(fromPane, auto) {
   var form = document.getElementById(fromPane ? "compose-pane-form" : "compose-form")
-  if (form && !validateComposeSender(form, auto)) return Promise.resolve(false)
   if (form && auto && form._composeManualDraftSave) return Promise.resolve(false)
   finalizeComposeRecipients(form)
   if (!form || !_composeHasDraftContent(form)) {
@@ -25689,7 +25677,7 @@ function sendCompose(fromPane) {
     showSendStatus("failed", goferT("js.compose.send.invalid_recipients"))
     return
   }
-  if (!validateComposeSender(form) || !validateComposeOneTimeFrom(form)) return
+  if (!validateComposeOneTimeFrom(form)) return
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
@@ -25916,7 +25904,7 @@ function scheduleCompose(fromPane, trigger) {
     showSendStatus("failed", goferT("js.compose.schedule.invalid_recipients"))
     return
   }
-  if (!validateComposeSender(form) || !validateComposeOneTimeFrom(form)) return
+  if (!validateComposeOneTimeFrom(form)) return
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
@@ -26574,26 +26562,22 @@ function newComposeSharedFolder() {
   return { accountId: link.dataset.mailDropAccount, mailbox: link.closest("[data-sidebar-shared-mailbox]").dataset.sidebarSharedMailbox }
 }
 
-// The menu contains only usable identities. A matching address alone
-// doesn't link a manual identity to this account's shared mailbox.
+// A new message in a shared folder goes out as a reply there does (see
+// replyFrom): by the identity made for the mailbox, or by one of the
+// account's with its address. With neither, the usual sender stays. The menu
+// lists only identities that can be used.
 function setSharedComposeFrom(form, folder) {
   var mailbox = (folder.mailbox || "").trim().toLowerCase()
-  var items = form.querySelectorAll("[data-compose-account-item][data-identity-mailbox]")
-  var matches = Array.from(items).filter(function (item) {
-    return folder.accountId && item.dataset.accountId === folder.accountId &&
-      mailbox && (item.dataset.identityMailbox || "").trim().toLowerCase() === mailbox
-  })
-  var match = matches.length === 1 && matches[0].dataset
-  if (match && match.identityId && (match.identityEmail || "").trim().toLowerCase() === mailbox) {
-    setComposeAccount(form, match.accountId, match.identityId)
-    if (composeIdentityID(form) === match.identityId) return
+  var items = Array.from(form.querySelectorAll("[data-compose-account-item][data-identity-id]"))
+  function identityBy(field) {
+    return items.find(function (item) {
+      return item.dataset.accountId === folder.accountId && item.dataset.identityId &&
+        mailbox && (item.dataset[field] || "").trim().toLowerCase() === mailbox
+    })
   }
-  // An older menu must not restore a choice the newer one didn't offer.
-  delete form._composeSharedFrom
-  form.querySelector('input[name="account_id"]').value = ""
-  form.querySelector('input[name="identity_id"]').value = ""
-  form.querySelector("[id$='-from-display']").textContent = goferT("js.compose.from.choose")
-  syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", "", "")
+  var match = identityBy("identityMailbox") || identityBy("identityEmail")
+  form._composeSharedFrom = match ? folder : null
+  if (match) setComposeAccount(form, match.dataset.accountId, match.dataset.identityId)
 }
 
 function openNewCompose() {
@@ -29607,17 +29591,17 @@ function _writeComposeFormValues(form, vals, prefix) {
     }
   }
   renderComposeRecipientFields(form)
-  form._composeSharedFrom = vals._sharedFrom
-  if (vals._sharedFrom) {
-    // The pane has a freshly rendered menu. The identity may be gone.
-    setSharedComposeFrom(form, vals._sharedFrom)
-  } else if (vals._fromDisplay) {
+  if (vals._fromDisplay) {
     var display = document.getElementById(prefix + "from-display")
     if (display) display.innerHTML = vals._fromDisplay
-    syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", vals.account_id, vals.identity_id)
   } else if (vals.account_id) {
     setComposeAccount(form, vals.account_id, vals.identity_id)
   }
+  if (vals.account_id) syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", vals.account_id, vals.identity_id)
+  // The pane's menu was just rendered, so it can know the shared sender when
+  // the window's older one didn't.
+  form._composeSharedFrom = null
+  if (vals._sharedFrom) setSharedComposeFrom(form, vals._sharedFrom)
   syncComposeOneTimeFrom(form)
   _applyComposeFormat(form, _composeKnownFormat(vals.compose_format) || composeDefaultFormat())
   _setComposeEditorValue(form, vals.body || "", vals.html_body || "", vals.inline_images || [])

@@ -17,6 +17,8 @@ const shared = {accountId: 'work', identityId: 'support', identityMailbox: mailb
 const other = {...shared, accountId: 'home', identityId: 'other'}
 const manual = {...shared, identityId: 'alias', identityMailbox: ''}
 const senders = [personal, other, {accountId: 'work', accountEmail: 'robin@example.org'}, manual, shared]
+const missing = senders.filter(sender => sender !== shared)
+const without = missing.filter(sender => sender !== manual)
 const noop = () => {}
 
 function fixture({view = 'dialog', folder = 'orders', options = senders, initial = false, pane = options, phone = false} = {}) {
@@ -83,11 +85,11 @@ function fixture({view = 'dialog', folder = 'orders', options = senders, initial
     renderComposeAttachments: noop, renderComposeRecipientFields: noop, readComposeAttachments: noop, readComposeInlineImages: noop,
     _setComposeDraftButtonState: noop, updateComposeSendState: noop, _updateComposeBtn: noop, _showComposeOptionalFields: noop,
     _markComposeDirty(form) { form.dataset.composeDirty = 'true' }, _setComposeSending: noop,
-    finalizeComposeRecipients: () => true, validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true,
+    finalizeComposeRecipients: () => true, composeHasRecipients: () => true, validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true,
     composeOneTimeFromError: () => '', syncComposeOneTimeFrom: noop, syncComposeEditor: noop,
     mailListOnlyReaderOpen: () => false, composeOpeningHTML: () => '', focusComposePrefill: noop, applyComposeFullWidthInstant: noop,
     requestAnimationFrame: fn => fn(), openComposeDialog() { open = true }, composeDialogOpen: () => open,
-    showSendStatus: (state, error) => errors.push(error),
+    showSendStatus: (state, error) => errors.push(state === 'sending' ? state : error),
     existingComposeSignature: editor => editor.signature,
     insertComposeSignatureWithPlacement(form, sig) {
       signatures.push(sig.id)
@@ -138,7 +140,6 @@ function fixture({view = 'dialog', folder = 'orders', options = senders, initial
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
 async function main() {
-  const missing = senders.slice(0, -1)
   for (const settings of [{}, {initial: true}, {view: 'pane'}, {view: 'full'}, {view: 'full', phone: true},
     {view: 'pane', options: missing, pane: senders}]) {
     const test = fixture(settings)
@@ -162,34 +163,40 @@ async function main() {
     assert.equal(form.fields.identity_id.value, '')
   }
 
-  // A stale dialog may still offer an identity the freshly loaded pane no longer has.
-  for (const settings of [{options: missing}, {options: [...senders, {...shared, identityId: 'duplicate'}]},
-    {options: [...missing, {...shared, identityEmail: 'old@example.com'}]}, {view: 'pane', pane: missing}]) {
+  // Without an identity made for the mailbox, one the person added with its
+  // address is used, as in a reply. The menu that opens decides, not an older one.
+  for (const settings of [{options: missing}, {view: 'pane', options: missing}, {view: 'pane', options: [personal], pane: missing}]) {
+    const test = fixture(settings)
+    test.context.openNewCompose()
+    await tick()
+    const form = settings.view ? test.ids['compose-pane-form'] : test.dialog
+    assert.equal(form.fields.account_id.value, 'work')
+    assert.equal(form.fields.identity_id.value, 'alias', 'an identity with the mailbox address should be used')
+  }
+
+  // The identity made for the mailbox comes first, whatever its address is now.
+  const renamed = fixture({options: [...missing, {...shared, identityEmail: 'help@example.com'}]})
+  renamed.context.openNewCompose()
+  assert.equal(renamed.dialog.fields.identity_id.value, 'support')
+
+  // With neither, for example when that sender is turned off, the message
+  // starts from the usual one and can be saved and sent right away. Another
+  // account's identity for the same address is not this mailbox's.
+  for (const settings of [{options: without}, {initial: true, options: without}, {view: 'pane', pane: without}]) {
     const test = fixture(settings)
     test.context.openNewCompose()
     await tick()
     const inPane = !!settings.view
     const form = inPane ? test.ids['compose-pane-form'] : test.dialog
-    assert.equal(form.display.textContent, 'Choose a sender')
-    assert.equal(form.fields.account_id.value, '')
+    assert.equal(form.display.textContent, personal.accountEmail)
+    assert.equal(form.fields.account_id.value, 'home')
     assert.equal(form.fields.identity_id.value, '')
-    assert.ok(form.items.every(item => item.dataset.composeAccountSelected !== 'true'))
     form.fields.to.value = 'sam@example.org'
-    test.key('Enter', form)
-    test.context.scheduleCompose(inPane)
-    test.context.saveComposeDraft(inPane, false)
     test.context.saveComposeDraft(inPane, true)
-    assert.deepEqual(test.errors, Array(3).fill('Choose a sender'))
-    assert.deepEqual(test.requests, [])
-    if (inPane) {
-      test.context._writeComposeFormValues(test.dialog, test.context._readComposeFormValues(form), 'compose-')
-      assert.equal(test.dialog.fields.account_id.value, '', 'the older dialog must not restore the stale sender')
-      assert.equal(test.dialog.display.textContent, 'Choose a sender')
-    }
-    test.context.selectComposeAccount(form.items[0], inPane)
     test.context.sendCompose(inPane)
-    assert.equal(test.requests[1][0], '/compose')
-    assert.equal(new URLSearchParams(test.requests[1][1]).get('account_id'), 'home')
+    assert.deepEqual(test.errors, ['sending'])
+    assert.deepEqual(test.requests.slice(-2).map(request => request[0]), ['/compose/draft', '/compose'])
+    assert.equal(new URLSearchParams(test.requests.at(-1)[1]).get('account_id'), 'home')
   }
 
   for (const folder of ['inbox', 'personal']) {

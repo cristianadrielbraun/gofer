@@ -3772,7 +3772,6 @@
   "js.compose.forward.subject": "Asunto:",
   "js.compose.forward.title": "Mensaje reenviado",
   "js.compose.forward.to": "Para:",
-  "js.compose.from.choose": "Elige un remitente",
   "js.compose.from.custom": "Otro remitente",
   "js.compose.from.domains_only": "Este servidor solo envía desde direcciones de {domains}.",
   "js.compose.from.invalid": "Escribe una dirección válida desde la que enviar.",

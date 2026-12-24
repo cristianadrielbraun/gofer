@@ -748,8 +748,10 @@ templ ComposeField(label string, name string, placeholder string) {
 	</div>
 }
 
-// composeFromMenuItems groups each account's main address with its usable
-// identities, including the mailbox links used for new shared messages.
+// composeFromMenuItems lists every account in a From menu as a group headed
+// by its name and color: the account's own address first, marked "main",
+// then its identities. One made for a shared mailbox names that mailbox, so
+// a new message in its folders can start from it.
 templ composeFromMenuItems(accounts []models.Account, scope string) {
 	for i, acc := range accounts {
 		if i > 0 {

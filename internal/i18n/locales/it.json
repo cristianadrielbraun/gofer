@@ -3771,7 +3771,6 @@
   "js.compose.forward.subject": "Oggetto:",
   "js.compose.forward.title": "Messaggio inoltrato",
   "js.compose.forward.to": "A:",
-  "js.compose.from.choose": "Scegli un mittente",
   "js.compose.from.custom": "Mittente personalizzato",
   "js.compose.from.domains_only": "Questo server invia solo da indirizzi di {domains}.",
   "js.compose.from.invalid": "Inserisci un indirizzo valido da cui inviare.",

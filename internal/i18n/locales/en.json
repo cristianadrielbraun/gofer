@@ -3772,7 +3772,6 @@
   "js.compose.forward.subject": "Subject:",
   "js.compose.forward.title": "Forwarded message",
   "js.compose.forward.to": "To:",
-  "js.compose.from.choose": "Choose a sender",
   "js.compose.from.custom": "Custom From",
   "js.compose.from.domains_only": "This server sends only from addresses at {domains}.",
   "js.compose.from.invalid": "Enter a valid address to send from.",

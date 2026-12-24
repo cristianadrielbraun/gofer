@@ -3761,7 +3761,6 @@
   "js.compose.forward.subject": "Subiect:",
   "js.compose.forward.title": "Mesaj redirecționat",
   "js.compose.forward.to": "Către:",
-  "js.compose.from.choose": "Alege un expeditor",
   "js.compose.from.custom": "Adresă de expediere personalizată",
   "js.compose.from.domains_only": "Acest server trimite doar de la adrese din domeniile {domains}.",
   "js.compose.from.invalid": "Introdu o adresă de expediere validă.",
