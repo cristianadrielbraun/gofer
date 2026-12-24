@@ -71,5 +71,42 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0))
     assert.equal(state.missing.length, 1, 'and the missing folder is named')
     assert.equal(state.toasts.length, 0)
   }
+  // Move to inbox, in Local folders with no Inbox chosen: the server answers
+  // that it moved nothing and names the folder. The email goes back in the
+  // list, and the toast offers to choose one.
+  for (const missing of [null, {account: 'local', role: 'inbox'}]) {
+    const {context, state} = setup({ok: true, missing})
+    const list = []
+    Object.assign(context, {
+      mailActionCurrentFolderID: () => 'archive',
+      mailActionPayload: body => body,
+      beginOptimisticMailRemoval: id => { list.push('taken out ' + id) },
+      finishOptimisticMailRemoval: () => { list.push('gone') },
+      restoreOptimisticMailRemoval: id => { list.push('back ' + id) },
+      showMissingFolderToast: (folder, title) => state.missing.push(folder.role + ': ' + title),
+    })
+    context.window.mailRemovalBlocked = () => false
+    vm.runInContext(slice('function unarchiveThread(', 'var moveDialogSelection'), context)
+    context.unarchiveThread('202')
+    await settle()
+    assert.deepEqual(list, ['taken out 202', missing ? 'back 202' : 'gone'])
+    assert.deepEqual(state.missing, missing ? ['inbox: js.mail.move.email_failed'] : [])
+    assert.equal(state.toasts.length, 0)
+  }
+  // Not spam puts mail in the Inbox, so without one it couldn't be moved,
+  // while Mark as spam needs a Spam folder.
+  for (const [notSpam, role, title] of [[true, 'inbox', 'js.mail.move.email_failed'], [false, 'junk', 'js.mail.spam.failed']]) {
+    const {context, state} = setup({ok: false, status: 400, missing: {account: 'local', role}})
+    Object.assign(context, {
+      mailActionCurrentFolderID: () => 'archive',
+      mailActionPayload: body => body,
+      showMissingFolderToast: (folder, title) => state.missing.push(folder.role + ': ' + title),
+    })
+    context.window.mailRemovalBlocked = () => false
+    vm.runInContext(slice('function markSpamState(', '// The Labels dialog adds and removes labels'), context)
+    context.markSpamState('202', notSpam, false)
+    await settle()
+    assert.deepEqual(state.missing, [role + ': ' + title])
+  }
   console.log('Mail archive reader tests passed')
 })().catch(err => { console.error(err); process.exit(1) })

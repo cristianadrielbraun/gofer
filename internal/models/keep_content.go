@@ -13,7 +13,7 @@ type KeepContent string
 
 const (
 	// KeepContentWhenOpened downloads a message only when it is opened or
-	// about to be, and keeps it. It is the default.
+	// about to be, and keeps it as KeepOpened says. It is the default.
 	KeepContentWhenOpened KeepContent = ""
 	// KeepContentAll keeps every message of the account.
 	KeepContentAll KeepContent = "all"
@@ -89,6 +89,39 @@ func (k KeepContent) Rank() int {
 		}
 	}
 	return 0
+}
+
+// KeepOpened is how long an account's mail stays on disk after it was last
+// opened, unless its KeepContent level keeps it anyway.
+type KeepOpened string
+
+// KeepOpenedAlways never removes mail that was opened. It is the default.
+const KeepOpenedAlways KeepOpened = ""
+
+// KeepOpenedDays removes mail days days after it was last opened. Only the
+// KeepContentDayChoices are valid.
+func KeepOpenedDays(days int) KeepOpened {
+	return KeepOpened(KeepContentDays(days))
+}
+
+// ParseKeepOpened reads a stored or submitted choice. Anything but the known
+// choices is not valid and never removes anything.
+func ParseKeepOpened(value string) (KeepOpened, bool) {
+	choice := KeepOpened(strings.TrimSpace(value))
+	if choice == KeepOpenedAlways || choice.Days() > 0 {
+		return choice, true
+	}
+	return KeepOpenedAlways, false
+}
+
+// Days is after how many days without opening it mail is removed, or 0 when
+// it always stays.
+func (k KeepOpened) Days() int { return KeepContent(k).Days() }
+
+// Before is the time at now before which mail must have been last opened to
+// be removed. It is only meaningful when Days isn't 0.
+func (k KeepOpened) Before(now time.Time) time.Time {
+	return now.AddDate(0, 0, -k.Days())
 }
 
 // FolderKeepContent is a folder's own choice about keeping its mail.

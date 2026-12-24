@@ -169,6 +169,7 @@ func RunShared(rootCtx context.Context) error {
 	h := handler.New(db, accountStore, syncer, blobStore, authManager, vapidPublicKey, mailCredentials)
 	syncer.OnOutlookServiceChange(h.OutlookServiceChanged)
 	syncer.OnJMAPContactsChange(h.JMAPContactsChanged)
+	h.StartKeepMail(ctx)
 	h.SetTestPushSender(notificationService.SendTestPush)
 	h.SetNetworkConfig(httpConfig)
 	avatarProviders, _ := handler.AvatarProvidersFromEnv()
@@ -208,6 +209,7 @@ func RunShared(rootCtx context.Context) error {
 	h.StartMailExports(ctx)
 	h.StartMailImports(ctx)
 	h.StartMailTransfers(ctx)
+	h.StartMailRuleAgeChecks(ctx)
 	h.StartHealthCollector(ctx)
 	var outlookWebhooks http.Handler
 	if httpConfig.OutlookWebhooks {

@@ -2074,9 +2074,10 @@ document.addEventListener("DOMContentLoaded", function () {
       frame.dataset.translationProvider = currentProvider
       frame.dataset.translationTargetLanguage = target
       frame.dataset.translationCacheKey = cacheKey
-      setTranslationLoading(emailId)
-      if (button) button.classList.add("opacity-60")
-      if (typeof applyEmailBodyTheme === "function") applyEmailBodyTheme(frame)
+      if (typeof applyEmailBodyTheme === "function" && applyEmailBodyTheme(frame)) {
+        setTranslationLoading(emailId)
+        if (button) button.classList.add("opacity-60")
+      }
     }
 
     window.goferEmailTranslationFrameLoaded = function (emailId) {
@@ -9074,7 +9075,15 @@ document.addEventListener("DOMContentLoaded", function () {
       refreshSidebarUnread()
       showBrowserTabNewMailNotification(data)
       refreshSearchResultsFor(data)
-      withMailListForFolder(data.folder_id, data.folder_role || "", function (vml) { vml.onNewEmail() })
+      // A shared Inbox has role "custom". Match its arrivals here so the
+      // accompanying sync-complete cannot refresh the unified Inbox twice.
+      var role = data.folder_role || ""
+      var list = virtualMailList
+      if (data.shared_in_unified_inbox === true && list && list.folderID === "inbox" &&
+          !list.searchScope && mailListCanChangeForAccount(list, data.account_id)) {
+        role = "inbox"
+      }
+      withMailListForFolder(data.folder_id, role, function (vml) { vml.onNewEmail() })
     })
 
     source.addEventListener("send-result", function (e) {
@@ -12053,8 +12062,23 @@ document.addEventListener("DOMContentLoaded", function () {
     return '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="' + name + '" class="' + (className || "size-4") + '" aria-hidden="true">' + (MAIL_VIEW_SKELETON_ICONS[name] || "") + '</svg>'
   }
 
-  function mailViewSkeletonToolbarButton(name, className) {
-    return '<button type="button" disabled tabindex="-1" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink opacity-25">' + mailViewSkeletonIcon(name, className) + '</button>'
+  function mailViewSkeletonToolbarButton(name, label) {
+    return '<button type="button" disabled tabindex="-1" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink opacity-25">' + mailViewSkeletonIcon(name) +
+      '<span class="mail-view-action-label sr-only">' + escapeHTML(label) + '</span></button>'
+  }
+
+  // The names Express gives the lines of a message's header, as
+  // mailViewFieldLabel writes them. With them in place the header keeps its
+  // height, and its columns, when the message arrives.
+  function mailViewSkeletonFieldLabel(field, label) {
+    return '<span class="mail-view-field-label hidden" data-mail-field="' + field + '">' + escapeHTML(label) + '</span>'
+  }
+
+  // A line of the header with a bar where its text goes. The date and folder
+  // have lines of their own only in Express, so they pass "hidden".
+  function mailViewSkeletonField(field, label, className, barWidth) {
+    return mailViewSkeletonFieldLabel(field, label) +
+      '<div class="mail-view-field ' + className + '" data-mail-field="' + field + '"><div class="h-3 ' + barWidth + ' rounded bg-ink/5 animate-pulse"></div></div>'
   }
 
   function mailViewSkeletonReplyButton(name, label) {
@@ -12084,15 +12108,21 @@ document.addEventListener("DOMContentLoaded", function () {
     var avatar = avatarSrc
       ? '<img src="' + avatarSrc + '" alt="" class="mail-view-avatar size-11 rounded-full object-cover shrink-0 shadow-[0_2px_6px_rgba(0,0,0,0.2)]">'
       : '<div class="mail-view-avatar size-11 rounded-full bg-gradient-to-b from-amber-700/70 to-amber-900/70 flex items-center justify-center text-sm font-bold text-amber-100 shrink-0 shadow-[0_2px_6px_rgba(0,0,0,0.2)]' + (initials ? '' : ' animate-pulse') + '">' + initials + '</div>'
+    var inThread = mailViewTriggerOpensThread(trigger)
     var senderHTML =
-      '<div class="mail-view-sender flex items-start gap-4">' +
+      '<div class="' + (inThread ? 'mail-view-thread-sender' : 'mail-view-sender') + ' flex items-start gap-4">' +
         avatar +
-        '<div class="flex-1 min-w-0">' +
-          '<div class="flex items-center gap-2 flex-wrap min-h-6">' +
-            (sender ? '<span class="font-semibold text-ink">' + sender + '</span>' : '<span class="h-4 w-40 rounded bg-ink/5 animate-pulse"></span>') +
-            '<span class="mail-view-address h-3 w-48 rounded bg-ink/5 animate-pulse"></span>' +
+        '<div class="mail-view-fields flex-1 min-w-0">' +
+          '<div class="mail-view-fields flex items-center gap-2 flex-wrap min-h-6">' +
+            mailViewSkeletonFieldLabel("from", goferT("js.mail.header.from")) +
+            '<span class="mail-view-field contents" data-mail-field="from">' +
+              (sender ? '<span class="font-semibold text-ink">' + sender + '</span>' : '<span class="h-4 w-40 rounded bg-ink/5 animate-pulse"></span>') +
+              '<span class="mail-view-address h-3 w-48 rounded bg-ink/5 animate-pulse"></span>' +
+            '</span>' +
           '</div>' +
-          '<div class="mt-1.5 h-3 w-28 rounded bg-ink/5 animate-pulse"></div>' +
+          mailViewSkeletonField("to", goferT("js.mail.header.to"), "mt-1.5", "w-28") +
+          mailViewSkeletonField("date", goferT("js.mail.header.date"), "hidden", "w-[12em]") +
+          (inThread ? mailViewSkeletonField("folder", goferT("js.mail.header.folder"), "hidden", "w-16") : '') +
         '</div>' +
       '</div>'
     var bodyHTML =
@@ -12111,13 +12141,13 @@ document.addEventListener("DOMContentLoaded", function () {
       '<div class="mail-view-toolbar flex items-center justify-between px-6 py-2.5">' +
         '<div class="mail-view-actions flex items-center gap-1 min-w-0">' +
           '<button type="button" class="mobile-back-button h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-ink/5" data-on-click=\'["closeMobileMailView"]\' aria-label="' + goferT("js.mail.view.back") + '">' + mailViewSkeletonIcon("arrow-left", "size-5") + '</button>' +
-          mailViewSkeletonToolbarButton("archive") +
-          mailViewSkeletonToolbarButton("trash-2") +
-          mailViewSkeletonToolbarButton("folder-input") +
-          '<div>' + mailViewSkeletonToolbarButton("shield-alert").replace('<button ', '<button data-mail-action="spam" ') + '</div>' +
-          mailViewSkeletonToolbarButton("star", "size-4") +
-          mailViewSkeletonToolbarButton("tag") +
-          mailViewSkeletonToolbarButton("mail") +
+          mailViewSkeletonToolbarButton("trash-2", goferT("js.mail.action.delete")) +
+          mailViewSkeletonToolbarButton("archive", goferT("js.mail.action.archive")) +
+          mailViewSkeletonToolbarButton("folder-input", goferT("js.mail.move.confirm")) +
+          '<div>' + mailViewSkeletonToolbarButton("shield-alert", goferT("js.mail.card_field.spamAction")).replace('<button ', '<button data-mail-action="spam" ') + '</div>' +
+          mailViewSkeletonToolbarButton("star", goferT("js.mail.toolbar.star")) +
+          mailViewSkeletonToolbarButton("tag", goferT("js.mail.toolbar.tags")) +
+          mailViewSkeletonToolbarButton("mail", goferT("js.mail.toolbar.unread")) +
         '</div>' +
         '<div class="mail-view-meta flex items-center gap-2">' +
           (time ? '<span class="mail-view-date text-xs text-muted-foreground tabular-nums">' + time + '</span>' : '<span class="mail-view-date h-3 w-32 rounded bg-ink/5 animate-pulse"></span>') +
@@ -12172,9 +12202,10 @@ document.addEventListener("DOMContentLoaded", function () {
   // subject is already escaped.
   function mailViewSkeletonSubject(subject) {
     return '<div class="mail-view-subject-row flex items-start justify-between gap-4 mt-5">' +
+      mailViewSkeletonFieldLabel("subject", goferT("js.mail.header.subject")) +
       (subject
-        ? '<h1 class="text-xl font-bold tracking-tight text-ink min-w-0" style="font-family: var(--font-serif)">' + subject + '</h1>'
-        : '<div class="h-6 w-2/3 rounded bg-ink/5 animate-pulse"></div>') +
+        ? '<h1 class="mail-view-field text-xl font-bold tracking-tight text-ink min-w-0" data-mail-field="subject" style="font-family: var(--font-serif)">' + subject + '</h1>'
+        : '<div class="mail-view-field w-2/3" data-mail-field="subject"><div class="h-6 rounded bg-ink/5 animate-pulse"></div></div>') +
       '</div>'
   }
 
@@ -12201,9 +12232,14 @@ document.addEventListener("DOMContentLoaded", function () {
     var closedSender =
       '<div class="mail-view-thread-sender flex items-start gap-4">' +
         '<div class="mail-view-avatar size-11 rounded-full bg-ink/5 shrink-0 animate-pulse"></div>' +
-        '<div class="flex-1 min-w-0">' +
-          '<div class="flex items-center gap-2 min-h-6"><span class="h-4 w-36 rounded bg-ink/5 animate-pulse"></span><span class="mail-view-address h-3 w-44 rounded bg-ink/5 animate-pulse"></span></div>' +
-          '<div class="mt-1 h-3 w-28 rounded bg-ink/5 animate-pulse"></div>' +
+        '<div class="mail-view-fields flex-1 min-w-0">' +
+          '<div class="mail-view-fields flex items-center gap-2 min-h-6">' +
+            mailViewSkeletonFieldLabel("from", goferT("js.mail.header.from")) +
+            '<span class="mail-view-field contents" data-mail-field="from"><span class="h-4 w-36 rounded bg-ink/5 animate-pulse"></span><span class="mail-view-address h-3 w-44 rounded bg-ink/5 animate-pulse"></span></span>' +
+          '</div>' +
+          mailViewSkeletonField("to", goferT("js.mail.header.to"), "mt-1", "w-28") +
+          mailViewSkeletonField("date", goferT("js.mail.header.date"), "hidden", "w-[12em]") +
+          mailViewSkeletonField("folder", goferT("js.mail.header.folder"), "hidden", "w-16") +
         '</div>' +
       '</div>'
     var html = ""
@@ -12211,7 +12247,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var open = i === openIndex
       html += '<div class="shrink-0"' + (open ? ' data-thread-skeleton-open' : '') + '><article class="mail-thread-card surface-paper rounded-md">' +
         '<div class="mail-view-content mx-auto px-8 py-6">' +
-          (open ? senderHTML.replace("mail-view-sender", "mail-view-thread-sender") : closedSender) +
+          (open ? senderHTML : closedSender) +
           actions +
           '<div class="mt-4 flex items-center gap-1.5 text-xs text-muted-foreground/60 select-none"><span class="size-3.5"></span>' + (open ? goferT("js.mail.thread.hide") : goferT("js.mail.thread.show")) + '</div>' +
           (open ? '<div class="mt-3">' + bodyHTML + '</div>' : '') +
@@ -26895,6 +26931,9 @@ function showMailActionSkippedToast(action, totals) {
   if (totals && totals.kept_trash && totals.kept_trash.length) confirmPermanentSearchDelete(totals.kept_trash)
   var missing = totals && totals.missingFolder
   if (!missing) return
+  // Not spam and Move to inbox put mail back in the Inbox, which Local
+  // folders may not have.
+  if (action === "not-spam" || action === "unarchive") return showMissingFolderToast(missing, goferT("js.mail.move_failed"))
   var count = action === "delete" ? totals.no_trash : (action === "archive" ? totals.no_archive : totals.failed)
   var verb = action === "delete" ? "deleted" : (action === "archive" ? "archived" : "spam")
   var title = count ? goferTn("js.mail.skipped." + verb, Number(count)) : goferT("js.mail.skipped." + verb + ".some")
@@ -26918,7 +26957,7 @@ function parseMissingFolder(value) {
   return parts.length === 2 && parts[0] && parts[1] ? { account: parts[0], role: parts[1] } : null
 }
 
-var MISSING_FOLDER_ROLES = { sent: true, drafts: true, trash: true, junk: true, archive: true }
+var MISSING_FOLDER_ROLES = { inbox: true, sent: true, drafts: true, trash: true, junk: true, archive: true }
 
 // showMissingFolderToast says an account has no folder for a role and offers
 // to choose one. extra adds to the toast, such as a way around it.
@@ -26927,7 +26966,9 @@ function showMissingFolderToast(missing, title, extra) {
   // without a sentence of its own is not named: its id means nothing to
   // people.
   if (missing.role === "spam") missing.role = "junk"
-  var known = MISSING_FOLDER_ROLES[missing.role]
+  // Only Local folders can lack an Inbox that can be chosen; a shared
+  // mailbox's is the server's.
+  var known = MISSING_FOLDER_ROLES[missing.role] && !(missing.shared && missing.role === "inbox")
   if (missing.shared) {
     // None of the account's own folders is used instead. Where the server
     // names the mailbox, one of its folders can be chosen for the role.
@@ -27566,7 +27607,7 @@ function markSpamState(emailId, notSpam, thread) {
   })
     .then(function (response) {
       var missing = missingFolderFromResponse(response)
-      if (missing) showMissingFolderToast(missing, goferT("js.mail.spam.failed"))
+      if (missing) showMissingFolderToast(missing, goferT(notSpam ? "js.mail.move.email_failed" : "js.mail.spam.failed"))
       var mailView = document.getElementById("mail-view")
       if (mailView) setMailViewEmpty()
       var container = document.getElementById("mail-list-scroll")
@@ -27886,6 +27927,14 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
           throw err
         })
       }
+      // Local folders may have no Inbox to move the email to. It stayed where
+      // it was, so it goes back in the list.
+      var missing = missingFolderFromResponse(response)
+      if (missing) {
+        var err = new Error("no folder to move to")
+        err.missingFolder = missing
+        throw err
+      }
       if (completeRemoval) return response.json()
     })
     .then(function (result) {
@@ -27902,7 +27951,8 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
     .catch(function (err) {
       if (completeRemoval) completeRemoval(false)
       else restoreOptimisticMailRemoval(emailId, vml)
-      if (report) report.failed(err && err.reason ? err.reason : goferT("js.common.please_try_again"))
+      if (err && err.missingFolder) showMissingFolderToast(err.missingFolder, goferT("js.mail.move.email_failed"))
+      else if (report) report.failed(err && err.reason ? err.reason : goferT("js.common.please_try_again"))
     })
 }
 
@@ -28716,34 +28766,50 @@ window.addEventListener("message", function (e) {
   if (!iframe) return
   var emailId = iframe.getAttribute("data-email-id") || ""
   if (!/^\d+$/.test(emailId) || (e.data.emailId !== undefined && String(e.data.emailId) !== emailId)) return
-  if (e.data.type === "emailBodyResize") {
-    var height = Number(e.data.height)
-    if (!isFinite(height) || height < 0) return
+  var attempt = iframe._bodyAttempt
+  // WindowProxy survives a location replacement, and an old frame document
+  // can still have a queued report after the parent starts a new body request.
+  var type = e.data.type
+  if (attempt && (type === "emailBodyReady" || type === "emailBodyResize" || type === "emailBodyError") &&
+    e.data.requestId !== attempt.id) return
+  if (type === "emailBodyReady" && !iframe._bodyReported) {
+    if (attempt) stopEmailBodyWatchdog(attempt)
     iframe._bodyReported = true
-    // A collapsed thread message isn't laid out, so its body reports a height
-    // for no width at all. Expanding it waits for a report at its real width.
-    // The body sends the width it was laid out at; reading the frame's width
-    // here instead laid the page out for every report.
-    var reportedWidth = Number(e.data.width)
-    iframe._bodyMeasuredWidth = isFinite(reportedWidth) && e.data.width !== undefined ? Math.round(reportedWidth) : iframe.clientWidth
-    iframe.style.height = Math.ceil(height) + "px"
-    iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
-    iframe.classList.remove("opacity-0")
-    showEmailInMailvelope(iframe)
+    iframe.hidden = false
     var loader = document.querySelector('[data-email-body-loading="' + emailId + '"]')
-    if (loader) loader.remove()
+    if (loader) loader.classList.add("hidden")
     clearEmailBodyError(emailId)
+    // Attachments wait for this event because they may only be known after
+    // the body arrived. Geometry no longer decides whether it arrived.
+    iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
+    showEmailInMailvelope(iframe)
     if (iframe.dataset.translationActive === "true" && typeof window.goferEmailTranslationFrameLoaded === "function") {
       window.goferEmailTranslationFrameLoaded(emailId)
     }
+  }
+  if (type === "emailBodyResize") {
+    var height = Number(e.data.height)
+    var width = e.data.width === undefined ? iframe.clientWidth : Math.round(Number(e.data.width))
+    if ((attempt && attempt.failed) || !isFinite(height) || height <= 0 || !isFinite(width) || width <= 0) return
+    iframe._bodyMeasuredWidth = width
+    // A narrow reader scrolls within a stable frame. Sender CSS that depends
+    // on the frame's height cannot resize that viewport.
+    if (iframe.dataset.bodyScrollViewport !== "true" || !emailBodyWantsLargeText()) {
+      iframe.style.height = Math.ceil(height) + "px"
+    }
+    if (iframe._bodyReported) iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
   }
   if (e.data.type === "remoteContentBlocked") {
     var banners = document.querySelectorAll('[data-remote-content-banner="' + emailId + '"]')
     for (var b = 0; b < banners.length; b++) banners[b].classList.remove("hidden")
   }
   if (e.data.type === "emailBodyError") {
+    if (attempt) {
+      stopEmailBodyWatchdog(attempt)
+      attempt.failed = true
+    }
     iframe._bodyReported = true
-    showEmailBodyError(Object.assign({}, e.data, { emailId: emailId }))
+    showEmailBodyError(Object.assign({}, e.data, { emailId: emailId }), iframe, true)
   }
   if (e.data.type === "emailOpenFile") {
     downloadEmailFile(emailId, e.data.href)
@@ -28797,33 +28863,76 @@ function showEmailInMailvelope(iframe) {
 window.addEventListener("mailvelope", function () {
   var frames = document.querySelectorAll("[data-email-body-frame]")
   for (var i = 0; i < frames.length; i++) {
-    if (frames[i]._bodyReported) showEmailInMailvelope(frames[i])
+    var attempt = frames[i]._bodyAttempt
+    if (frames[i]._bodyReported && (!attempt || !attempt.failed)) showEmailInMailvelope(frames[i])
   }
 })
 
-// A body that loaded but never reported its height or an error would leave
-// the reader waiting forever. That happens when something keeps the body's own
-// scripts from running, such as a browser extension or a proxy that changes
-// the page's security policy, so after a short wait the pane says so. A report
-// that still arrives later removes the explanation again.
+function stopEmailBodyWatchdog(attempt) {
+  if (attempt.timer === null) return
+  clearTimeout(attempt.timer)
+  attempt.timer = null
+}
+
+// A request may never reach the iframe's load event. Give the request
+// longer than a loaded document, which should report readiness or an error soon.
+function startEmailBodyWatchdog(iframe) {
+  var attempt = iframe._bodyAttempt
+  if (!attempt || attempt.timer !== null || attempt.timedOut || iframe._bodyReported || document.hidden) return
+  var timer = setTimeout(function () {
+    if (iframe._bodyAttempt !== attempt || attempt.timer !== timer) return
+    attempt.timer = null
+    // A background page or closed thread can't give a useful measurement.
+    // Restoring it can restart this check without requesting the body again.
+    if (iframe._bodyReported || !iframe.isConnected || document.hidden || iframe.clientWidth <= 0) return
+    attempt.timedOut = true
+    var message = goferT(attempt.loaded ? "js.mail.body.no_response" : "js.common.please_try_again")
+    showEmailBodyError({ emailId: iframe.dataset.emailId, kind: "failed", message: message }, iframe)
+  }, attempt.loaded ? 2000 : 15000)
+  attempt.timer = timer
+}
+
 document.addEventListener("load", function (e) {
   var iframe = e.target
   if (!iframe || !iframe.matches || !iframe.matches("[data-email-body-frame]")) return
-  if (!iframe.dataset.bodySrc && !iframe.getAttribute("src")) return
-  clearTimeout(iframe._bodySilenceTimer)
-  if (iframe._bodyReported) return
-  iframe._bodySilenceTimer = setTimeout(function () {
-    if (iframe._bodyReported || !iframe.isConnected) return
-    showEmailBodyError({ emailId: iframe.getAttribute("data-email-id"), kind: "failed", message: goferT("js.mail.body.no_response") })
-  }, 2000)
+  var attempt = iframe._bodyAttempt
+  if (!attempt || iframe._bodyReported || attempt.loaded || attempt.timedOut) return
+  attempt.loaded = true
+  stopEmailBodyWatchdog(attempt)
+  startEmailBodyWatchdog(iframe)
 }, true)
 
-// The body iframe stays hidden until it reports a height, so a failed load
-// replaces the loader with an explanation here instead.
-function showEmailBodyError(failure) {
+function updateEmailBodyWatchdogs(root, paused) {
+  var frames = root.querySelectorAll("[data-email-body-frame]")
+  for (var i = 0; i < frames.length; i++) {
+    var frame = frames[i]
+    if (!frame._bodyAttempt) continue
+    if (paused) stopEmailBodyWatchdog(frame._bodyAttempt)
+    else startEmailBodyWatchdog(frame)
+  }
+}
+
+document.addEventListener("visibilitychange", function () {
+  updateEmailBodyWatchdogs(document, document.hidden)
+})
+window.addEventListener("pagehide", function () {
+  updateEmailBodyWatchdogs(document, true)
+})
+window.addEventListener("pageshow", function () {
+  updateEmailBodyWatchdogs(document, document.hidden)
+})
+document.addEventListener("toggle", function (e) {
+  if (e.target.matches && e.target.matches("[data-thread-details]")) {
+    updateEmailBodyWatchdogs(e.target, !e.target.open)
+  }
+}, true)
+
+// A timeout can explain the wait, but only a confirmed frame error
+// replaces the iframe with the retry action.
+function showEmailBodyError(failure, iframe, confirmedFrameError) {
   var emailId = String(failure.emailId)
-  var iframe = document.querySelector('[data-email-body-frame][data-email-id="' + emailId + '"]')
-  if (!iframe) return
+  if (!iframe.isConnected) return
+  if (confirmedFrameError) iframe.hidden = true
   clearEmailBodyError(emailId)
   var loader = document.querySelector('[data-email-body-loading="' + emailId + '"]')
   if (loader) loader.classList.add("hidden")
@@ -28901,7 +29010,7 @@ function showEmailBodyError(failure) {
             if (window.htmx && mailView && mailView.contains(iframe)) {
               htmx.ajax("GET", mailViewRequestURL(emailId), { target: "#mail-view", swap: "innerHTML" })
             } else {
-              applyEmailBodyTheme(iframe)
+              applyEmailBodyTheme(iframe, true)
             }
             return
           }
@@ -28923,7 +29032,7 @@ function showEmailBodyError(failure) {
     retry.textContent = goferT("js.mail.body.retry")
     retry.addEventListener("click", function () {
       if (failure.accountId) delete accountsNeedingReconnect[failure.accountId]
-      applyEmailBodyTheme(iframe)
+      applyEmailBodyTheme(iframe, true)
     })
     actions.appendChild(retry)
   }
@@ -28973,29 +29082,25 @@ function translatedEmailBodyURL(iframe, theme, bg, fg, link, original) {
   if (!original && bg) params.set("bg", bg)
   if (!original && fg) params.set("fg", fg)
   if (!original && link) params.set("link", link)
-  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
   if (emailBodyWantsLargeText()) params.set("text", "large")
   params.set("provider", iframe.dataset.translationProvider || "google_web_basic")
   params.set("target_language", iframe.dataset.translationTargetLanguage || "en")
+  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
   return "/email/" + iframe.dataset.emailId + "/body/translated?" + params.toString()
 }
 
-function applyEmailBodyTheme(targetFrame) {
+function applyEmailBodyTheme(targetFrame, forceReload) {
   if (!targetFrame) {
     var frames = document.querySelectorAll("[data-email-body-frame]")
     if (!frames.length) {
       var single = document.getElementById("email-body-frame")
       if (single) frames = [single]
     }
-    for (var i = 0; i < frames.length; i++) applyEmailBodyTheme(frames[i])
+    for (var i = 0; i < frames.length; i++) applyEmailBodyTheme(frames[i], forceReload)
     return
   }
   var iframe = targetFrame
   if (!iframe || !iframe.dataset.emailId) return
-  iframe.classList.add("opacity-0")
-  clearEmailBodyError(iframe.dataset.emailId)
-  var loader = document.querySelector('[data-email-body-loading="' + iframe.dataset.emailId + '"]')
-  if (loader) loader.classList.remove("hidden")
   var baseTheme = getEmailBodyBaseTheme()
   var bodyMode = iframe.dataset.bodyMode || (iframe.dataset.forceScheme === "opposite" ? oppositeEmailBodyTheme(baseTheme) : defaultEmailBodyMode())
   var original = bodyMode === "original"
@@ -29019,31 +29124,57 @@ function applyEmailBodyTheme(targetFrame) {
   if (!original && bg) params.set("bg", bg)
   if (!original && fg) params.set("fg", fg)
   if (!original && link) params.set("link", link)
-  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
   if (emailBodyWantsLargeText()) params.set("text", "large")
-  setEmailBodyFrameSrc(iframe, iframe.dataset.translationActive === "true" ?
+  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
+  var url = iframe.dataset.translationActive === "true" ?
     translatedEmailBodyURL(iframe, theme, bg, fg, link, original) :
-    "/email/" + iframe.dataset.emailId + "/body?" + params.toString())
+    "/email/" + iframe.dataset.emailId + "/body?" + params.toString()
+  var requested = setEmailBodyFrameSrc(iframe, url, forceReload)
   updateEmailBodySchemeButton(iframe, baseTheme, theme, bodyMode)
+  return requested
 }
+
+var emailBodyRequestID = 0
 
 // Reloading the body by assigning a new src adds an entry to the page's history, so
 // Back would step through every restyle, translation or remote-content load before
 // leaving the message. After the first load the frame's location is replaced instead,
 // and the current address is kept in data-body-src, since src then goes stale.
-function setEmailBodyFrameSrc(iframe, url) {
-  var absolute = new URL(url, window.location.origin).toString()
+function setEmailBodyFrameSrc(iframe, url, forceReload) {
+  if (!iframe.isConnected) return false
+  var address = new URL(url, window.location.origin)
+  address.searchParams.delete("body_request")
+  var absolute = address.toString()
+  if (!forceReload && iframe.dataset.bodySrc === absolute) return false
+
+  if (iframe._bodyAttempt) stopEmailBodyWatchdog(iframe._bodyAttempt)
+  var attempt = { id: String(++emailBodyRequestID), timer: null, loaded: false }
+  iframe._bodyAttempt = attempt
   iframe._bodyReported = false
-  clearTimeout(iframe._bodySilenceTimer)
+  iframe._bodyMeasuredWidth = undefined
+  iframe.dataset.bodySrc = absolute
+  // Fit the loaded document until a narrow request has enabled inner scrolling.
+  // Resizing the parent alone never clips a body loaded at desktop size.
+  iframe.dataset.bodyScrollViewport = String(address.searchParams.get("text") === "large")
+  iframe.hidden = false
+  iframe.classList.remove("opacity-0")
+  clearEmailBodyError(iframe.dataset.emailId)
+  var loader = document.querySelector('[data-email-body-loading="' + iframe.dataset.emailId + '"]')
+  if (loader) loader.classList.remove("hidden")
+  startEmailBodyWatchdog(iframe)
+
+  // Keep data-body-src independent of the attempt, so incidental updates
+  // reuse the requested body and an explicit Retry starts a new document.
+  address.searchParams.set("body_request", attempt.id)
+  var requestURL = address.toString()
   if (iframe.getAttribute("src") && iframe.contentWindow) {
     try {
-      iframe.contentWindow.location.replace(absolute)
-      iframe.dataset.bodySrc = absolute
-      return
+      iframe.contentWindow.location.replace(requestURL)
+      return true
     } catch (e) {}
   }
-  iframe.dataset.bodySrc = absolute
-  iframe.src = absolute
+  iframe.src = requestURL
+  return true
 }
 
 function emailBodyFrameSrc(iframe) {
@@ -29783,9 +29914,8 @@ function collapseComposeFullWidth() {
     var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     var openingContent = opening.map(contentOf)
 
-    // Open the new messages a pixel tall while their bodies measure: Chrome
-    // pauses rendering of a hidden cross-origin frame, and the body can only
-    // report its height while it renders.
+    // Open the new messages a pixel tall to start rendering their bodies
+    // before measuring the animation's target height.
     list._threadBusy = true
     opening.forEach(function (el, i) {
       var ct = openingContent[i]

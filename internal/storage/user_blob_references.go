@@ -9,8 +9,9 @@ import (
 )
 
 // BlobReferences is what keeps files in the blob store: the accounts whose
-// directories may be cleaned, the file paths the database points at, and the
-// messages each of those accounts still has, by local ID.
+// directories may be cleaned, the file paths the database points at, and
+// each of those accounts' messages that have saved files, by local ID. A
+// message whose content was removed from disk isn't among them.
 type BlobReferences struct {
 	Accounts []string
 	Paths    map[string]bool
@@ -78,7 +79,8 @@ func blobReferencesTx(ctx context.Context, tx *sql.Tx, scope string, args ...any
 	if err != nil {
 		return refs, err
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT m.account_id, m.id FROM messages m JOIN accounts a ON a.id=m.account_id WHERE `+scope, args...)
+	rows, err = tx.QueryContext(ctx, `SELECT m.account_id, m.id FROM messages m JOIN accounts a ON a.id=m.account_id WHERE `+scope+` AND (`+contentOnDiskSQL+`
+		OR COALESCE(m.body_html_original_path,'')<>'' OR EXISTS(SELECT 1 FROM attachments t WHERE t.message_id=m.id AND COALESCE(t.storage_path,'')<>''))`, args...)
 	if err != nil {
 		return refs, err
 	}

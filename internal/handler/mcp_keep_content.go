@@ -25,7 +25,8 @@ type mcpKeepMailIn struct {
 
 type mcpSetKeepMailIn struct {
 	AccountID string `json:"account_id"`
-	Level     string `json:"level" jsonschema:"when_opened, days:30, days:90, days:365 or all"`
+	Level     string `json:"level,omitempty" jsonschema:"when_opened, days:30, days:90, days:365 or all; left out, it stays as it is"`
+	Opened    string `json:"opened,omitempty" jsonschema:"how long mail stays after it was last opened: always, days:30, days:90 or days:365; left out, it stays as it is"`
 }
 
 type mcpSetFolderKeptIn struct {
@@ -42,6 +43,7 @@ type mcpKeepMailLevel struct {
 type mcpKeepMailOut struct {
 	AccountID string `json:"account_id"`
 	Level     string `json:"level" jsonschema:"when_opened (only mail that is opened is kept), days:30, days:90, days:365 or all"`
+	Opened    string `json:"opened" jsonschema:"how long mail stays after it was last opened: always, days:30, days:90 or days:365; mail the level keeps stays anyway"`
 	Running   bool   `json:"running" jsonschema:"whether mail is being downloaded or removed now, or is about to be"`
 	Kept      int    `json:"kept" jsonschema:"emails of the level's period kept so far"`
 	Wanted    int    `json:"wanted" jsonschema:"emails the level keeps"`
@@ -86,12 +88,12 @@ func mcpKeepsMail(account models.Account) error {
 }
 
 func (h *Handler) mcpKeepMailStatus(ctx context.Context, userID string, account models.Account) (mcpKeepMailOut, error) {
-	status, err := h.userIMAP.KeptContentStatus(ctx, userID, account.ID)
+	status, err := h.contentKeeper().KeptContentStatus(ctx, userID, account.ID)
 	if err != nil {
 		return mcpKeepMailOut{}, err
 	}
 	p := status.Progress
-	out := mcpKeepMailOut{AccountID: account.ID, Level: mcpKeepLevel(status.Level), Running: status.Running,
+	out := mcpKeepMailOut{AccountID: account.ID, Level: mcpKeepLevel(status.Level), Opened: views.KeepOpenedValue(status.Opened), Running: status.Running,
 		Kept: p.Kept, Wanted: p.Wanted, KeptBytes: p.KeptBytes, WantedBytes: p.WantedBytes, TooBig: p.TooBig, Failed: p.Failed,
 		MaxMessageBytes: status.MaxBytes, MaxLevel: mcpKeepLevel(status.Limits.MaxLevel), OverLimit: status.Limits.OverLimit, FolderSwitches: account.Provider != providers.ProviderGmail, Levels: []mcpKeepMailLevel{}}
 	for _, estimate := range status.Estimates {
@@ -103,10 +105,10 @@ func (h *Handler) mcpKeepMailStatus(ctx context.Context, userID string, account 
 // mcpAccountKeepLevel is how much of an account's mail is kept on the
 // server, for list_accounts; "" for accounts without a choice.
 func (h *Handler) mcpAccountKeepLevel(ctx context.Context, userID string, a models.Account) string {
-	if h.userIMAP == nil || mcpKeepsMail(a) != nil {
+	if h.contentKeeper() == nil || mcpKeepsMail(a) != nil {
 		return ""
 	}
-	level, _, err := h.userIMAP.KeepLevel(ctx, userID, a.ID)
+	level, _, err := h.contentKeeper().KeepLevel(ctx, userID, a.ID)
 	if err != nil {
 		return ""
 	}
@@ -117,10 +119,10 @@ func (h *Handler) mcpAccountKeepLevel(ctx context.Context, userID string, a mode
 // kept, when the account keeps mail ahead and has folders to choose, as the
 // Folders dialog shows it.
 func (h *Handler) mcpAddFolderKept(ctx context.Context, userID string, account models.Account, folders []mcpFolder) error {
-	if h.userIMAP == nil || mcpKeepsMail(account) != nil || account.Provider == providers.ProviderGmail {
+	if h.contentKeeper() == nil || mcpKeepsMail(account) != nil || account.Provider == providers.ProviderGmail {
 		return nil
 	}
-	level, limits, err := h.userIMAP.KeepLevel(ctx, userID, account.ID)
+	level, limits, err := h.contentKeeper().KeepLevel(ctx, userID, account.ID)
 	if err != nil || !level.KeepsAhead() {
 		return err
 	}
@@ -150,13 +152,13 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 	unavailable := errors.New("keeping mail on this server isn't available here")
 
 	mcp.AddTool(server, &mcp.Tool{Name: "get_keep_mail_locally", Title: "How much mail is kept on this server", Annotations: readOnly,
-		Description: "How much of an account's mail Gofer keeps on its own server, so it opens without the mail server: the level, how far downloading it has come, emails too big or that failed, and what each level would keep. With when_opened, only mail that is opened is kept."},
+		Description: "How much of an account's mail Gofer keeps on its own server, so it opens without the mail server: the level, how far downloading it has come, emails too big or that failed, what each level would keep, and how long mail stays after it was last opened. With when_opened, only mail that is opened is kept."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpKeepMailIn) (*mcp.CallToolResult, mcpKeepMailOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailRead)
 			if err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			if h.userIMAP == nil {
+			if h.contentKeeper() == nil {
 				return nil, mcpKeepMailOut{}, unavailable
 			}
 			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
@@ -171,13 +173,13 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "set_keep_mail_locally", Title: "Choose how much mail is kept on this server", Annotations: changes,
-		Description: "Choose how much of an account's mail Gofer keeps on its own server: when_opened (only mail that is opened, the default), the last days:30, days:90 or days:365, or all. Keeping more downloads it in the background, emails up to max_message_bytes; keeping less removes what Gofer downloaded on its own, never what was opened. Mail stays in its folders and on the mail server either way. get_keep_mail_locally shows what each level would keep; spam and trash aren't kept unless set_folder_kept_locally includes them."},
+		Description: "Choose how much of an account's mail Gofer keeps on its own server: when_opened (only mail that is opened, the default), the last days:30, days:90 or days:365, or all. Keeping more downloads it in the background, emails up to max_message_bytes; keeping less removes what Gofer downloaded on its own. opened says how long mail that was opened stays: always, the default, or until days:30, days:90 or days:365 after it was last opened; starred mail, drafts and mail the level keeps stay. Give level, opened or both. Mail stays in its folders and on the mail server either way, and removed mail downloads again when it is opened. get_keep_mail_locally shows what each level would keep; spam and trash aren't kept unless set_folder_kept_locally includes them."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSetKeepMailIn) (*mcp.CallToolResult, mcpKeepMailOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
 			if err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			if h.userIMAP == nil {
+			if h.contentKeeper() == nil {
 				return nil, mcpKeepMailOut{}, unavailable
 			}
 			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
@@ -187,20 +189,27 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err := mcpKeepsMail(account); err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			value := in.Level
-			if value == views.KeepContentWhenOpenedValue {
-				value = ""
+			if in.Level == "" && in.Opened == "" {
+				return nil, mcpKeepMailOut{}, errors.New("give level (when_opened, days:30, days:90, days:365 or all), opened (always, days:30, days:90 or days:365) or both")
 			}
-			level, ok := models.ParseKeepContent(value)
-			if !ok || (value == "" && in.Level == "") {
-				return nil, mcpKeepMailOut{}, errors.New("level must be when_opened, days:30, days:90, days:365 or all")
-			}
-			if err := h.userIMAP.SetKeepContent(ctx, userID, account.ID, level); err != nil {
-				if errors.Is(err, storage.ErrKeepContentInvalid) {
+			var change storage.KeepMailChange
+			if in.Level != "" {
+				level, ok := views.ParseKeepContentValue(in.Level)
+				if !ok {
 					return nil, mcpKeepMailOut{}, errors.New("level must be when_opened, days:30, days:90, days:365 or all")
 				}
+				change.Level = &level
+			}
+			if in.Opened != "" {
+				opened, ok := views.ParseKeepOpenedValue(in.Opened)
+				if !ok {
+					return nil, mcpKeepMailOut{}, errors.New("opened must be always, days:30, days:90 or days:365")
+				}
+				change.Opened = &opened
+			}
+			if err := h.contentKeeper().SetKeepMail(ctx, userID, account.ID, change); err != nil {
 				if errors.Is(err, mail.ErrKeepContentNotAllowed) {
-					limits, _ := h.userIMAP.KeepContentLimits(ctx, userID)
+					limits, _ := h.contentKeeper().KeepContentLimits(ctx, userID)
 					return nil, mcpKeepMailOut{}, errors.New("the administrator doesn't allow keeping this much mail: the most allowed is " + mcpKeepLevel(limits.MaxLevel))
 				}
 				return nil, mcpKeepMailOut{}, err
@@ -216,7 +225,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpFolder{}, err
 			}
-			if h.userIMAP == nil {
+			if h.contentKeeper() == nil {
 				return nil, mcpFolder{}, unavailable
 			}
 			accountID, err := h.mcpFolderAccount(ctx, userID, in.FolderID)
@@ -236,7 +245,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if account.Provider == providers.ProviderGmail {
 				return nil, mcpFolder{}, errors.New("Gmail's labels aren't folders: Gmail keeps the level's mail except spam and trash")
 			}
-			level, _, err := h.userIMAP.KeepLevel(ctx, userID, accountID)
+			level, _, err := h.contentKeeper().KeepLevel(ctx, userID, accountID)
 			if err != nil {
 				return nil, mcpFolder{}, err
 			}
@@ -278,7 +287,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			if h.userIMAP == nil {
+			if h.contentKeeper() == nil {
 				return nil, mcpKeepMailOut{}, unavailable
 			}
 			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
@@ -288,7 +297,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err := mcpKeepsMail(account); err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			if err := h.userIMAP.RetryKeptContent(ctx, userID, account.ID); err != nil {
+			if err := h.contentKeeper().RetryKeptContent(ctx, userID, account.ID); err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
 			out, err := h.mcpKeepMailStatus(ctx, userID, account)
@@ -302,7 +311,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			if h.userIMAP == nil {
+			if h.contentKeeper() == nil {
 				return nil, mcpKeepMailOut{}, unavailable
 			}
 			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
@@ -312,7 +321,7 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err := mcpKeepsMail(account); err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
-			err = h.userIMAP.DownloadKeptContentOverLimit(ctx, userID, account.ID)
+			err = h.contentKeeper().DownloadKeptContentOverLimit(ctx, userID, account.ID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, mcpKeepMailOut{}, errors.New("this account keeps only mail that is opened: choose a level with set_keep_mail_locally first")
 			}

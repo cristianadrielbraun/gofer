@@ -2,7 +2,6 @@
 
 [data-theme="minimal"] {
   --radius: 0px;
-  --background: #ffffff;
   --foreground: #0a0a0a;
   --card: #f2f2f2;
   --card-foreground: #0a0a0a;
@@ -53,7 +52,6 @@
 }
 
 [data-theme="minimal"].dark {
-  --background: #0a0a0a;
   --foreground: #fafafa;
   --card: #161616;
   --card-foreground: #fafafa;

@@ -18,6 +18,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 type mcpMessagesIn struct {
@@ -636,6 +637,9 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 	if err != nil {
 		return mcpSendOut{}, err
 	}
+	if in.AccountID == "" {
+		accounts = views.SendingAccounts(accounts)
+	}
 	from := strings.ToLower(strings.TrimSpace(in.From))
 	var account *models.Account
 	for i := range accounts {
@@ -685,6 +689,9 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 		if account == nil {
 			return mcpSendOut{}, errors.New("say which address to send from (from): this token may send only as its shared mailboxes")
 		}
+	}
+	if len(views.SendingAccounts([]models.Account{*account})) == 0 {
+		return mcpSendOut{}, fmt.Errorf("the account %s has no address to send from (see list_accounts)", account.Name)
 	}
 	form.Set("account_id", account.ID)
 	sender := account.Email

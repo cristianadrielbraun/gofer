@@ -1,0 +1,40 @@
+:where(:root),
+[data-theme="classic"] {
+  --background: #d6cfc2;
+}
+
+.dark,
+[data-theme="classic"].dark {
+  --background: #141210;
+}
+
+[data-theme="minimal"] {
+  --background: #ffffff;
+}
+
+[data-theme="minimal"].dark {
+  --background: #0a0a0a;
+}
+
+[data-theme="express"] {
+  --background: #d4d0c8;
+}
+
+[data-theme="express"].dark {
+  --background: #2b2b2b;
+}
+
+@media (display-mode: standalone) {
+  html[data-theme] {
+    background-color: var(--background);
+    color-scheme: light;
+  }
+
+  html[data-theme].dark {
+    color-scheme: dark;
+  }
+
+  body.surface-desk {
+    background-color: var(--background);
+  }
+}

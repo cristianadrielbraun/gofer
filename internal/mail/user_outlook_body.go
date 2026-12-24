@@ -17,7 +17,7 @@ import (
 
 const userOutlookRawMessageMaxBytes = message.MaxDownloadBytes
 
-func (s *UserIMAP) fetchOutlookRaw(ctx context.Context, scope *userIMAPScope, providerID string) ([]byte, error) {
+func fetchOutlookRaw(ctx context.Context, scope *userIMAPScope, providerID string) ([]byte, error) {
 	graph, ok := scope.tokens.(graphMailTokenProvider)
 	if !ok {
 		return nil, errors.New("Graph mail credentials are unavailable")

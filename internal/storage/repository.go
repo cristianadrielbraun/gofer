@@ -4773,6 +4773,35 @@ func (db *DB) GetFolderRole(ctx context.Context, folderID string) (string, error
 	return role, nil
 }
 
+// NewMailFolderRole returns the folder's own role and whether it is a
+// shared Inbox shown in the unified Inbox. It asks the same question as the
+// unified Inbox list (unifiedFolderRolePredicate and
+// unifiedFolderAccountFilter), so new mail refreshes that list exactly when
+// the list would show it. An unknown folder or a folder of another account
+// returns sql.ErrNoRows.
+func (db *DB) NewMailFolderRole(ctx context.Context, accountID, folderID string) (string, bool, error) {
+	var role, sharedMailbox, owner string
+	err := db.Read().QueryRowContext(ctx, `SELECT f.role, f.shared_mailbox, COALESCE(a.user_id, '')
+		FROM folders f LEFT JOIN accounts a ON a.id = f.account_id
+		WHERE f.id = ? AND f.account_id = ?`, folderID, accountID).Scan(&role, &sharedMailbox, &owner)
+	if err != nil || sharedMailbox == "" {
+		return role, false, err
+	}
+	accounts, accountArgs, err := db.unifiedFolderAccountFilter(ctx, owner, "inbox", "")
+	if err != nil {
+		return role, false, err
+	}
+	inbox, roleArgs := unifiedFolderRolePredicate("f", "inbox")
+	args := append(append([]any{folderID}, roleArgs...), accountArgs...)
+	var included bool
+	err = db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM folders f
+		WHERE f.id = ? AND f.shared_mailbox != '' AND `+inbox+accounts+`)`, args...).Scan(&included)
+	if err != nil {
+		return role, false, err
+	}
+	return role, included, nil
+}
+
 func (db *DB) RefreshFolderUnreadCount(ctx context.Context, folderID string) (int, error) {
 	if err := db.flushFolderThreadState(ctx, folderID); err != nil {
 		return 0, err
@@ -4952,6 +4981,7 @@ func (db *DB) GetAllFolderUnreadCounts(ctx context.Context, userID string) (map[
 		 FROM folders f
 		 JOIN accounts a ON f.account_id = a.id
 		 WHERE a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0 AND COALESCE(a.email_sync_enabled, 1) = 1
+		   AND COALESCE(a.hidden, 0) = 0
 		   AND (f.role IN ('inbox', 'sent', 'drafts', 'archive', 'spam', 'junk', 'trash')
 		     OR (f.shared_mailbox != '' AND f.shared_role IN ('inbox', 'sent', 'drafts', 'archive', 'junk', 'trash')
 		       AND `+sharedMailboxOnSQL("f")+` AND `+sharedMailboxesInUnifiedSQL("f")+`))`, userID)
@@ -5002,6 +5032,7 @@ func (db *DB) GetAllFolderUnreadCounts(ctx context.Context, userID string) (map[
 		 JOIN messages m ON mfs.message_id = m.id
 		 JOIN accounts a ON m.account_id = a.id
 		 WHERE a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0 AND COALESCE(a.email_sync_enabled, 1) = 1
+		 AND COALESCE(a.hidden, 0) = 0
 		 AND mfs.is_starred = 1 AND mfs.is_read = 0 AND mfs.is_deleted = 0
 		 GROUP BY a.id`, userID)
 	if err != nil {
@@ -5049,7 +5080,8 @@ func (db *DB) GetAllFolderUnreadCounts(ctx context.Context, userID string) (map[
 
 // CountUnreadOutsideSkippedFolders counts the user's unread messages in every
 // folder but Sent, Drafts, Spam and Trash, for the tab title. A message in
-// several folders, such as a Gmail label and All Mail, counts once.
+// several folders, such as a Gmail label and All Mail, counts once. Local
+// folders count only while they're enabled.
 func (db *DB) CountUnreadOutsideSkippedFolders(ctx context.Context, userID string) (int, error) {
 	var count int
 	err := db.Read().QueryRowContext(ctx,
@@ -5058,6 +5090,7 @@ func (db *DB) CountUnreadOutsideSkippedFolders(ctx context.Context, userID strin
 		 JOIN folders f ON mfs.folder_id = f.id
 		 JOIN accounts a ON f.account_id = a.id
 		 WHERE a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0 AND COALESCE(a.email_sync_enabled, 1) = 1
+		   AND COALESCE(a.hidden, 0) = 0
 		   AND COALESCE(f.role, '') NOT IN ('sent', 'drafts', 'spam', 'junk', 'trash')
 		   AND mfs.is_deleted = 0 AND mfs.is_read = 0`, userID).Scan(&count)
 	return count, err

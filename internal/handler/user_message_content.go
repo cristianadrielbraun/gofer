@@ -21,6 +21,8 @@ func (h *Handler) handleUserRefetchBody(w http.ResponseWriter, r *http.Request) 
 	h.handleUserFetchBody(w, r, true)
 }
 
+// handleUserFetchBody downloads a message: again with force, else ahead of
+// the reader, which doesn't count as opening it.
 func (h *Handler) handleUserFetchBody(w http.ResponseWriter, r *http.Request, force bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -30,7 +32,7 @@ func (h *Handler) handleUserFetchBody(w http.ResponseWriter, r *http.Request, fo
 	if force {
 		err = h.userIMAP.RefetchBody(r.Context(), h.userID(r.Context()), id)
 	} else {
-		err = h.userIMAP.EnsureBody(r.Context(), h.userID(r.Context()), id)
+		err = h.userIMAP.PrefetchBody(r.Context(), h.userID(r.Context()), id)
 	}
 	if err != nil {
 		if writeMessageTooLarge(w, r, err) {
