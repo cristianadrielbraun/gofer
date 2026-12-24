@@ -43,6 +43,42 @@ func TestParseMessageReadsSinglePartWithUnknownCharset(t *testing.T) {
 	}
 }
 
+// A part with an unknown charset is shown as it is, and the parts after it,
+// attachments included, are read too.
+func TestParseMessageReadsPartsWithUnknownCharset(t *testing.T) {
+	const headers = "From: Alex <alex@example.com>\r\nTo: sam@example.net\r\nSubject: Lunch on Friday?\r\nMessage-Id: <6@example.com>\r\nMIME-Version: 1.0\r\n"
+	const plain = "Content-Type: text/plain; charset=x-no-such-charset\r\nContent-Transfer-Encoding: base64\r\n\r\nU2VlIHlvdSBhdCBub29uLg==\r\n"
+	const html = "Content-Type: text/html; charset=x-no-such-charset\r\n\r\n<p>See you at noon.</p>\r\n"
+	const menu = "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=menu.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\naGVsbG8=\r\n"
+	tests := []struct {
+		name, raw, wantHTML string
+		wantAttachments     int
+	}{
+		{"attachment after the text", headers + "Content-Type: multipart/mixed; boundary=mix\r\n\r\n--mix\r\n" + plain + "--mix\r\n" + menu + "--mix--\r\n", "", 1},
+		{"text and HTML", headers + "Content-Type: multipart/alternative; boundary=alt\r\n\r\n--alt\r\n" + plain + "--alt\r\n" + html + "--alt--\r\n", "<p>See you at noon.</p>", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parsed, err := ParseMessage(context.Background(), strings.NewReader(tt.raw), store.NewBlobStore(t.TempDir()), "account", 1)
+			if err != nil {
+				t.Fatalf("ParseMessage() error = %v", err)
+			}
+			if parsed.ParseError != nil {
+				t.Errorf("ParseError = %v, want nil", parsed.ParseError)
+			}
+			if got := strings.TrimSpace(parsed.TextBody); got != "See you at noon." {
+				t.Errorf("TextBody = %q", got)
+			}
+			if got := strings.TrimSpace(string(parsed.HTMLBody)); got != tt.wantHTML {
+				t.Errorf("HTMLBody = %q, want %q", got, tt.wantHTML)
+			}
+			if len(parsed.Attachments) != tt.wantAttachments {
+				t.Errorf("Attachments = %+v, want %d", parsed.Attachments, tt.wantAttachments)
+			}
+		})
+	}
+}
+
 // Only the unknown-charset error is ignored. A message go-message cannot read
 // for another reason still falls back to its raw text, as before.
 func TestParseMessageKeepsRawFallbackForOtherReadErrors(t *testing.T) {

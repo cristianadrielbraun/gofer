@@ -132,7 +132,9 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
+		// A part whose charset is unknown can still be read, as the message
+		// above can. Stopping here would also lose the parts after it.
+		if err != nil && !message.IsUnknownCharset(err) {
 			parsed.ParseError = fmt.Errorf("read part: %w", err)
 			break
 		}
