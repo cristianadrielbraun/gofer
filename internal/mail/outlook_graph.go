@@ -1107,7 +1107,7 @@ func (o *SyncOrchestrator) syncOutlookGraphAttachmentMetadata(ctx context.Contex
 			continue
 		}
 		if !msg.HasAttachments {
-			if err := o.db.ReplaceAttachmentsInternal(ctx, localID, nil); err != nil {
+			if err := o.db.RemoveAttachedFiles(ctx, localID); err != nil {
 				return fmt.Errorf("outlook graph attachment metadata clear message=%s local=%d: %w", providerMessageID, localID, err)
 			}
 			continue

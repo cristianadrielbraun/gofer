@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -888,6 +889,49 @@ func TestReplaceAttachmentsPreservesProviderStoragePath(t *testing.T) {
 	}
 	if hasAttachmentFlag(t, db, msgID) || searchMatches(t, db, "attachment_names:new OR attachment_names:logo") != 0 {
 		t.Fatal("the inline image should leave no attachment flag or indexed filename")
+	}
+}
+
+func TestRemoveAttachedFilesKeepsWhatTheBodyShows(t *testing.T) {
+	db, ids := seedGmailMessages(t, "message")
+	id := ids["message"]
+	image := AttachmentRow{Filename: "logo.png", ContentType: "image/png", ContentID: "logo@example.com", Inline: true}
+	invitation := AttachmentRow{Filename: "invite.ics", ContentType: "text/calendar"}
+	attached := AttachmentRow{Filename: "team.ics", ContentType: "text/calendar", ProviderRemoteID: "team"}
+	report := AttachmentRow{Filename: "report.pdf", ContentType: "application/pdf"}
+	for _, test := range []struct {
+		name         string
+		stored, kept []AttachmentRow
+		marked       bool
+	}{
+		{"image and files", []AttachmentRow{image, report, attached}, []AttachmentRow{image}, false},
+		{"invitation", []AttachmentRow{image, invitation, report}, []AttachmentRow{image, invitation}, true},
+		{"files only", []AttachmentRow{report, attached}, nil, false},
+	} {
+		if err := db.ReplaceAttachmentsInternal(t.Context(), id, test.stored); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.RemoveAttachedFiles(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		left, err := db.GetAttachmentsInternal(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want []string
+		for _, a := range left {
+			got = append(got, a.Filename)
+		}
+		for _, a := range test.kept {
+			want = append(want, a.Filename)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: kept %q, want %q", test.name, got, want)
+		}
+		var marked bool
+		if err := db.Read().QueryRow(`SELECT has_attachments FROM messages WHERE id = ?`, id).Scan(&marked); err != nil || marked != test.marked {
+			t.Errorf("%s: marked as having attachments = %v, %v", test.name, marked, err)
+		}
 	}
 }
 
