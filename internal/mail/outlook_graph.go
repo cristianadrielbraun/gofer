@@ -268,6 +268,8 @@ func (o *SyncOrchestrator) syncOutlookGraphFolders(ctx context.Context, accountI
 		}
 		role := outlookGraphFolderRole(folder)
 		order := outlookGraphFolderSortOrder(role, i)
+		// The stored name is the folder's own: remoteName is its path, which the
+		// tree of parents already shows.
 		remoteName := outlookGraphFolderRemoteName(folder)
 		inputs = append(inputs, storage.UpsertFolderInput{
 			ID:               localID,
@@ -275,7 +277,7 @@ func (o *SyncOrchestrator) syncOutlookGraphFolders(ctx context.Context, accountI
 			ParentID:         parentID,
 			RemoteID:         remoteName,
 			ProviderRemoteID: folder.ID,
-			Name:             displayName(remoteName, role),
+			Name:             displayName(folder.DisplayName, role),
 			Icon:             imap.RoleIcon(role),
 			Role:             role,
 			Selectable:       true,
