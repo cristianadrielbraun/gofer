@@ -7056,31 +7056,22 @@ func (h *Handler) saveSentMessage(ctx context.Context, accountID string, msg *me
 
 // saveSentMessageRecordIn records a sent message in sentFolderID.
 func (h *Handler) saveSentMessageRecordIn(ctx context.Context, accountID, sentFolderID string, msg *message.OutgoingMessage) {
-
-	toRecipients := make([]storage.Recipient, 0, len(msg.To))
-	for _, addr := range msg.To {
-		toRecipients = append(toRecipients, storage.Recipient{Name: addr.Name, Email: addr.Address})
-	}
-	ccRecipients := make([]storage.Recipient, 0, len(msg.CC))
-	for _, addr := range msg.CC {
-		ccRecipients = append(ccRecipients, storage.Recipient{Name: addr.Name, Email: addr.Address})
-	}
-
 	snippet := sentSnippet(msg.TextBody, msg.Subject)
 	if err := h.db.UpsertSyncMessages(ctx, []storage.SyncMessage{{
-		AccountID:    accountID,
-		FolderID:     sentFolderID,
-		MessageID:    msg.MessageID,
-		InReplyTo:    msg.InReplyTo,
-		References:   msg.References,
-		Subject:      msg.Subject,
-		FromName:     msg.FromName,
-		FromEmail:    msg.FromEmail,
-		DateSent:     msg.Date,
-		Snippet:      snippet,
-		IsRead:       true,
-		ToRecipients: toRecipients,
-		CCRecipients: ccRecipients,
+		AccountID:     accountID,
+		FolderID:      sentFolderID,
+		MessageID:     msg.MessageID,
+		InReplyTo:     msg.InReplyTo,
+		References:    msg.References,
+		Subject:       msg.Subject,
+		FromName:      msg.FromName,
+		FromEmail:     msg.FromEmail,
+		DateSent:      msg.Date,
+		Snippet:       snippet,
+		IsRead:        true,
+		ToRecipients:  draftRecipients(msg.To),
+		CCRecipients:  draftRecipients(msg.CC),
+		BCCRecipients: draftRecipients(msg.Bcc),
 	}}); err != nil {
 		return
 	}

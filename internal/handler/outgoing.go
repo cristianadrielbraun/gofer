@@ -124,6 +124,16 @@ func (snapshot outgoingMessageSnapshot) outgoingMessage() *message.OutgoingMessa
 	}
 }
 
+// sentCopyMIME returns send's MIME data as the sender keeps it in Sent, with
+// the Bcc that mail sent over SMTP leaves out.
+func (snapshot outgoingMessageSnapshot) sentCopyMIME(send storage.OutgoingSend) ([]byte, error) {
+	raw, err := message.WithBcc(send.MIMEData, restoreOutgoingAddresses(snapshot.BCC))
+	if err != nil {
+		return nil, fmt.Errorf("add Bcc to Sent copy: %w", err)
+	}
+	return raw, nil
+}
+
 // datedForSendingNow returns a scheduled send's MIME data and snapshot with
 // the date it goes out when it is sent before its time. One whose time has
 // passed keeps its date, as every retry does: an earlier attempt may already
@@ -610,7 +620,12 @@ func (h *Handler) reconcileSentCopy(parent context.Context, send storage.Outgoin
 		}
 	}
 
-	result, err := client.AppendMessage(parent, remoteName, send.MIMEData, []goimap.Flag{goimap.FlagSeen}, snapshot.Date)
+	raw, err := snapshot.sentCopyMIME(send)
+	if err != nil {
+		h.finishSentCopy(send, storage.SentCopyFailed, err)
+		return
+	}
+	result, err := client.AppendMessage(parent, remoteName, raw, []goimap.Flag{goimap.FlagSeen}, snapshot.Date)
 	if err != nil {
 		status := storage.SentCopyFailed
 		if imapclient.IsAppendAmbiguous(err) {
@@ -641,8 +656,12 @@ func (h *Handler) fileProviderSentCopy(ctx context.Context, send storage.Outgoin
 		h.finishSentCopy(send, storage.SentCopyFailed, fmt.Errorf("decode Sent copy message: %w", err))
 		return
 	}
+	raw, err := snapshot.sentCopyMIME(send)
+	if err != nil {
+		h.finishSentCopy(send, storage.SentCopyFailed, err)
+		return
+	}
 	var providerID string
-	var err error
 	switch cfg.Provider {
 	case providers.ProviderGmail:
 		var token string
@@ -653,12 +672,12 @@ func (h *Handler) fileProviderSentCopy(ctx context.Context, send storage.Outgoin
 				return doGoogleJSON(ctx, method, endpoint, token, body, out)
 			}
 			threadID := mailpkg.GmailReplyThreadID(ctx, h.db, send.AccountID, send.MIMEData)
-			providerID, err = mailpkg.FileGmailSentCopy(ctx, gmailAPIBaseURL, request, send.MIMEData, snapshot.MessageID, threadID)
+			providerID, err = mailpkg.FileGmailSentCopy(ctx, gmailAPIBaseURL, request, raw, snapshot.MessageID, threadID)
 		}
 	case providers.ProviderJMAP:
 		var password string
 		if password, err = h.accountStore.DecryptPassword(ctx, send.AccountID); err == nil {
-			providerID, err = mailpkg.FileJMAPSentCopy(ctx, cfg, password, send.MIMEData, snapshot.MessageID, snapshot.Date)
+			providerID, err = mailpkg.FileJMAPSentCopy(ctx, cfg, password, raw, snapshot.MessageID, snapshot.Date)
 		}
 	default:
 		err = fmt.Errorf("Gofer can't keep a Sent copy in a %s account", cfg.Provider)
@@ -1141,7 +1160,8 @@ func (h *Handler) saveSentMessageSnapshot(ctx context.Context, accountID string,
 	h.saveSentMessageSnapshotIn(ctx, accountID, sentFolderID, msg, raw)
 }
 
-// saveSentMessageSnapshotIn is saveSentMessageSnapshot in sentFolderID.
+// saveSentMessageSnapshotIn is saveSentMessageSnapshot in sentFolderID. raw
+// may be the message as it went out, without its Bcc: the copy has it.
 func (h *Handler) saveSentMessageSnapshotIn(ctx context.Context, accountID, sentFolderID string, msg *message.OutgoingMessage, raw []byte) {
 	if sentFolderID == "" {
 		return
@@ -1149,6 +1169,11 @@ func (h *Handler) saveSentMessageSnapshotIn(ctx context.Context, accountID, sent
 	h.saveSentMessageRecordIn(ctx, accountID, sentFolderID, msg)
 	localID, err := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, msg.MessageID)
 	if err != nil || localID == 0 {
+		return
+	}
+	raw, err = message.WithBcc(raw, msg.Bcc)
+	if err != nil {
+		log.Printf("outgoing-send: add Bcc to sent MIME account=%s message=%s: %v", accountID, msg.MessageID, err)
 		return
 	}
 	parsed, err := message.ParseMessage(ctx, bytes.NewReader(raw), h.blobStore, accountID, localID)

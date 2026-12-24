@@ -22,6 +22,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/store"
 )
 
 // SMTP is real TCP, with acceptance and loss of final acknowledgement under
@@ -341,6 +342,42 @@ func TestUserComposeSMTPAndSentCopyReleaseLeaseAndOwnEvents(t *testing.T) {
 	}
 	if send := f.sendStatus(t, "alice", a["send_id"].(string)); len(send.MIMEData) != 0 {
 		t.Fatal("completed payload retained")
+	}
+}
+
+// The sender sees in Sent who a message was blind-copied to, and the people
+// who get it don't.
+func TestUserComposeSentCopyKeepsBcc(t *testing.T) {
+	f, imap, smtp := newUserComposeFixture(t)
+	sent := f.compose(t, "alice", "/compose", url.Values{"to": {"sam@example.com"}, "bcc": {"Casey Moore <casey@example.com>"}, "subject": {"Lunch on Friday?"}, "body": {"See you there"}})
+	waitUserIMAP(t, func() bool {
+		return f.sendStatus(t, "alice", sent["send_id"].(string)).SentCopyStatus == storage.SentCopyComplete
+	})
+	smtp.mu.Lock()
+	delivered := append([]string(nil), smtp.accepted["alice"]...)
+	smtp.mu.Unlock()
+	if len(delivered) != 1 || strings.Contains(delivered[0], "casey@example.com") {
+		t.Fatalf("delivered = %q, want one message that doesn't name its Bcc", delivered)
+	}
+	copies := imap.rawCopies("alice", "Sent")
+	if len(copies) != 1 || !strings.Contains(copies[0], "<casey@example.com>\r\n") {
+		t.Fatalf("Sent copies = %q, want one with its Bcc", copies)
+	}
+	if err := f.routing.WithAccountForUser(t.Context(), "alice", f.accounts["alice"].ID, func(db *storage.DB) error {
+		var bcc, rawPath string
+		if err := db.Read().QueryRow(`SELECT r.name || ' ' || r.email, m.raw_path FROM messages m JOIN message_recipients r ON r.message_id=m.id AND r.kind='bcc' WHERE m.subject='Lunch on Friday?'`).Scan(&bcc, &rawPath); err != nil {
+			return fmt.Errorf("saved Bcc: %w", err)
+		}
+		raw, err := store.ReadMessageFile(rawPath)
+		if err != nil {
+			return err
+		}
+		if bcc != "Casey Moore casey@example.com" || string(raw) != copies[0] {
+			t.Errorf("Bcc saved here = %q, message saved here:\n%s\nin Sent:\n%s", bcc, raw, copies[0])
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

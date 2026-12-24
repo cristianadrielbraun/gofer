@@ -1626,6 +1626,18 @@ func (db *DB) DeleteDraftMessage(ctx context.Context, accountID, internetMessage
 	return folderID, nil
 }
 
+// clearSyncedRecipientsSQL removes the recipients a synced copy of a message
+// replaces. A copy without Bcc leaves the Bcc saved before: Gofer knows who a
+// message it sent was blind-copied to, while the copy a server files itself,
+// or the one that arrives in the Inbox of someone who wrote to themselves,
+// doesn't say. A draft's copy is the whole draft, so a Bcc taken out of it
+// goes, also when the draft has since been sent. Its second value is whether
+// the copy says who the Bcc is: 1 for a draft or a copy with Bcc.
+const clearSyncedRecipientsSQL = `
+	DELETE FROM message_recipients
+	WHERE message_id = ? AND (kind != 'bcc' OR ? = 1 OR EXISTS (
+		SELECT 1 FROM message_folder_state s WHERE s.message_id = message_recipients.message_id AND s.is_draft = 1))`
+
 func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
@@ -1689,7 +1701,7 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 	}
 	defer recipStmt.Close()
 
-	delRecipStmt, err := tx.PrepareContext(ctx, `DELETE FROM message_recipients WHERE message_id = ?`)
+	delRecipStmt, err := tx.PrepareContext(ctx, clearSyncedRecipientsSQL)
 	if err != nil {
 		return fmt.Errorf("prepare recip delete: %w", err)
 	}
@@ -1834,7 +1846,7 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 		// being moved there from a conversation of its own.
 		if !preserveLocalDraft {
 			if !isNew {
-				if _, err := delRecipStmt.ExecContext(ctx, msgID); err != nil {
+				if _, err := delRecipStmt.ExecContext(ctx, msgID, boolInt(m.IsDraft || len(m.BCCRecipients) > 0)); err != nil {
 					return fmt.Errorf("delete recipients: %w", err)
 				}
 			}
@@ -2022,7 +2034,7 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 	}
 	defer recipStmt.Close()
 
-	delRecipStmt, err := tx.PrepareContext(ctx, `DELETE FROM message_recipients WHERE message_id = ?`)
+	delRecipStmt, err := tx.PrepareContext(ctx, clearSyncedRecipientsSQL)
 	if err != nil {
 		return nil, fmt.Errorf("prepare provider recip delete: %w", err)
 	}
@@ -2221,7 +2233,7 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 
 		hasRecipients := len(m.ToRecipients) > 0 || len(m.CCRecipients) > 0 || len(m.BCCRecipients) > 0
 		if wasNew || hasRecipients {
-			if _, err := delRecipStmt.ExecContext(ctx, msgID); err != nil {
+			if _, err := delRecipStmt.ExecContext(ctx, msgID, boolInt(m.IsDraft || len(m.BCCRecipients) > 0)); err != nil {
 				return nil, fmt.Errorf("delete provider recipients: %w", err)
 			}
 			for _, r := range m.ToRecipients {

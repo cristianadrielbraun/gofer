@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -9,6 +10,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -627,6 +630,42 @@ func TestSentCopyWorkerAppendsExactMIMEAndLinksRemoteUID(t *testing.T) {
 	}
 }
 
+// The message goes out without its Bcc, which its recipients may not see, and
+// the sender's copies have it: the one on the server and the one Gofer shows.
+func TestSentCopyKeepsBcc(t *testing.T) {
+	h, db, queued, localID := seedPendingSentCopy(t, "hidden@example.com")
+	if bytes.Contains(queued.MIMEData, []byte("hidden@example.com")) {
+		t.Fatalf("the message sent names its Bcc:\n%s", queued.MIMEData)
+	}
+	if !slices.Contains(queued.EnvelopeRecipients, "hidden@example.com") {
+		t.Fatalf("envelope = %q, want the Bcc in it", queued.EnvelopeRecipients)
+	}
+	fake := &fakeSentCopyIMAPClient{appendResult: imapclient.AppendResult{UID: 77, UIDValidity: 123}}
+	h.sentCopyIMAPFactory = func(context.Context, *models.AccountConfig, string) (sentCopyIMAPClient, error) {
+		return fake, nil
+	}
+
+	h.runDueSentCopies(t.Context())
+
+	email, err := db.GetEmailByIDInternal(t.Context(), strconv.FormatInt(localID, 10))
+	if err != nil || len(email.BCC) != 1 || email.BCC[0].Email != "hidden@example.com" {
+		t.Fatalf("Bcc shown = %v, %v", email.BCC, err)
+	}
+	var rawPath string
+	if err := db.Read().QueryRowContext(t.Context(), `SELECT raw_path FROM messages WHERE id = ?`, localID).Scan(&rawPath); err != nil {
+		t.Fatal(err)
+	}
+	local, err := store.ReadMessageFile(rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, raw := range map[string][]byte{"server": fake.raw, "local": local} {
+		if !bytes.Contains(raw, []byte("Bcc: <hidden@example.com>\r\n")) {
+			t.Fatalf("%s copy has no Bcc:\n%s", name, raw)
+		}
+	}
+}
+
 func TestInterruptedSentCopySearchesBeforeAppendingAgain(t *testing.T) {
 	h, db, queued, _ := seedPendingSentCopy(t)
 	claimed, err := db.ClaimDueSentCopies(t.Context(), time.Now(), 1)
@@ -652,7 +691,7 @@ func TestInterruptedSentCopySearchesBeforeAppendingAgain(t *testing.T) {
 	}
 }
 
-func seedPendingSentCopy(t *testing.T) (*Handler, *storage.DB, storage.OutgoingSend, int64) {
+func seedPendingSentCopy(t *testing.T, bcc ...string) (*Handler, *storage.DB, storage.OutgoingSend, int64) {
 	t.Helper()
 	h, db := newAccountOwnershipTestHandler(t)
 	h.blobStore = store.NewBlobStore(filepath.Join(t.TempDir(), "blobs"))
@@ -663,8 +702,9 @@ func seedPendingSentCopy(t *testing.T) (*Handler, *storage.DB, storage.OutgoingS
 		t.Fatalf("UpsertFolders() error = %v", err)
 	}
 	to, _ := message.ParseAddressList("recipient@example.com")
+	hidden, _ := message.ParseAddressList(strings.Join(bcc, ", "))
 	msg := &message.OutgoingMessage{
-		FromName: "Owner", FromEmail: "owner@example.com", To: to,
+		FromName: "Owner", FromEmail: "owner@example.com", To: to, Bcc: hidden,
 		Subject: "Sent copy", TextBody: "Sent copy body",
 		MessageID: "<sent-copy@example.com>", Date: time.Now().UTC(),
 	}

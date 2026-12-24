@@ -344,3 +344,42 @@ func TestWithDateChangesOnlyTheDate(t *testing.T) {
 		t.Fatalf("more than the date changed:\n%s\n---\n%s", raw, dated)
 	}
 }
+
+func TestWithBccAddsOnlyTheBcc(t *testing.T) {
+	to, _ := ParseAddressList("Zoë Example <zoe@example.com>")
+	bcc, _ := ParseAddressList("Žofie Hidden <zofie@example.com>, sam@example.net")
+	msg := &OutgoingMessage{
+		FromName: "Alex", FromEmail: "alex@example.com", To: to, Bcc: bcc,
+		Subject:   "Lunch on Friday? " + strings.Repeat("Müller’s café ", 12),
+		TextBody:  "Bcc: not a header\n\nSee you there",
+		HTMLBody:  "<p>See you there</p>",
+		MessageID: "<lunch@example.com>",
+		Date:      time.Date(2031, 5, 2, 9, 30, 0, 0, time.UTC),
+	}
+	sent, err := BuildMIMEMessage(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := WithBcc(sent, bcc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := readBuiltMail(t, kept)
+	list, err := reader.Header.AddressList("Bcc")
+	if err != nil || len(list) != 2 || list[0].Name != "Žofie Hidden" || list[0].Address != "zofie@example.com" || list[1].Address != "sam@example.net" {
+		t.Fatalf("Bcc = %v, %v in\n%s", list, err, kept)
+	}
+	field, rest, _ := strings.Cut(string(kept), "\r\n")
+	if !strings.HasPrefix(field, "Bcc: ") || rest != string(sent) {
+		t.Fatalf("more than the Bcc changed:\n%s\n---\n%s", sent, kept)
+	}
+
+	// Without a Bcc, or with one there already, as Gmail and JMAP mail is
+	// built, the message stays as it is.
+	if same, err := WithBcc(sent, nil); err != nil || !bytes.Equal(same, sent) {
+		t.Fatalf("no Bcc changed the message: %v\n%s", err, same)
+	}
+	if same, err := WithBcc(kept, to); err != nil || !bytes.Equal(same, kept) {
+		t.Fatalf("the Bcc already there changed: %v\n%s", err, same)
+	}
+}
