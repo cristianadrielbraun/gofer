@@ -472,13 +472,14 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.translation.target_description") }</p>
 				</div>
 				<div class="w-full sm:w-44 shrink-0" data-translation-language-picker>
-					@combobox.Combobox(combobox.Props{Name: "translation_target_language", DefaultValue: uiSettingGet(uiSettings, "translation_target_language", "en"), Disabled: !translationOn, Class: "settings-select"}) {
+					@combobox.Combobox(combobox.Props{Name: "translation_target_language", DefaultValue: uiSettingGet(uiSettings, "translation_target_language", "auto"), Disabled: !translationOn, Class: "settings-select"}) {
 						@combobox.SelectTrigger(combobox.SelectTriggerProps{Class: "bg-background"}) {
-							{ translationLanguageSettingLabel(ctx, uiSettingGet(uiSettings, "translation_target_language", "en")) }
+							{ translationLanguageSettingLabel(ctx, uiSettingGet(uiSettings, "translation_target_language", "auto")) }
 						}
 						@combobox.Content(combobox.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
 							@combobox.Search(combobox.SearchProps{Placeholder: i18n.T(ctx, "settings.translation.search_languages")})
 							@combobox.List() {
+								@combobox.Item(combobox.ItemProps{Value: "auto"}) { { translationLanguageSettingLabel(ctx, "auto") } }
 								for _, language := range translationLanguageOptions(ctx) {
 									@combobox.Item(combobox.ItemProps{Value: language.Value}) { { language.Label } }
 								}
@@ -4289,7 +4290,7 @@ templ AddAccountDialog() {
 							</div>
 							</div>
 							<div class="account-wizard-controls flex justify-end">
-								<button type="button" data-on-click='["wizardGo",1]' class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors">
+								<button type="button" data-on-click='["wizardNext",1]' class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors">
 									{ i18n.T(ctx, "common.next") }
 									@icon.ChevronRight(icon.Props{Class: "size-4"})
 								</button>
@@ -4396,10 +4397,9 @@ templ AddAccountDialog() {
 								<div class="col-span-2">
 									<label class="text-xs font-medium text-muted-foreground mb-1.5 block"><span data-add-mode="generic">{ i18n.T(ctx, "settings.wizard.password") }</span><span data-add-mode="jmap">{ i18n.T(ctx, "settings.wizard.password_or_token") }</span><span data-add-mode="icloud">{ i18n.T(ctx, "settings.wizard.app_password") }</span></label>
 									@input.Input(input.Props{
-										Name:        "password",
-										Type:        input.TypePassword,
-										Placeholder: "••••••••",
-										Required:    true,
+										Name:     "password",
+										Type:     input.TypePassword,
+										Required: true,
 									})
 									<p data-add-mode="jmap" class="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">{ i18n.T(ctx, "settings.wizard.token_hint") }</p>
 								</div>
@@ -4422,7 +4422,7 @@ templ AddAccountDialog() {
 									@icon.ArrowLeft(icon.Props{Class: "size-4"})
 									{ i18n.T(ctx, "settings.wizard.back") }
 								</button>
-								<button type="button" data-on-click='["wizardGo",2]' class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors">
+								<button type="button" data-on-click='["wizardNext",2]' class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors">
 									{ i18n.T(ctx, "common.next") }
 									@icon.ChevronRight(icon.Props{Class: "size-4"})
 								</button>
@@ -4499,10 +4499,9 @@ templ AddAccountDialog() {
 									<div class="col-span-2">
 										<label class="text-xs font-medium text-muted-foreground mb-1.5 block">{ i18n.T(ctx, "settings.wizard.smtp_password") }</label>
 										@input.Input(input.Props{
-											Name:        "smtp_password",
-											Type:        input.TypePassword,
-											Placeholder: "••••••••",
-											Disabled:    true,
+											Name:     "smtp_password",
+											Type:     input.TypePassword,
+											Disabled: true,
 										})
 									</div>
 								</div>
@@ -4514,7 +4513,7 @@ templ AddAccountDialog() {
 									@icon.ArrowLeft(icon.Props{Class: "size-4"})
 									{ i18n.T(ctx, "settings.wizard.back") }
 								</button>
-<button type="button" data-on-click='["wizardGo",3]' data-add-account-submit-button disabled class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:pointer-events-none disabled:opacity-50">
+<button type="button" data-on-click='["wizardNext",3]' class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors">
 									{ i18n.T(ctx, "common.next") }
 									@icon.ChevronRight(icon.Props{Class: "size-4"})
 								</button>
@@ -4895,7 +4894,7 @@ func mergeTemplAttrs(base templ.Attributes, extra templ.Attributes) templ.Attrib
 templ AddAccountWizardFooter() {
 	<div id="add-wizard-footer" class="account-wizard-card-footer">
 		<div data-wizard-footer-step="0" data-active="true" class="flex justify-end">
-			<button type="button" data-on-click='["wizardGo",1]' class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors">
+			<button type="button" data-on-click='["wizardNext",1]' class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors">
 				{ i18n.T(ctx, "common.next") }
 				@icon.ChevronRight(icon.Props{Class: "size-4"})
 			</button>
@@ -4905,7 +4904,7 @@ templ AddAccountWizardFooter() {
 				@icon.ArrowLeft(icon.Props{Class: "size-4"})
 				{ i18n.T(ctx, "settings.wizard.back") }
 			</button>
-			<button type="button" data-on-click='["wizardGo",2]' class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors">
+			<button type="button" data-on-click='["wizardNext",2]' class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors">
 				{ i18n.T(ctx, "common.next") }
 				@icon.ChevronRight(icon.Props{Class: "size-4"})
 			</button>
@@ -4915,7 +4914,7 @@ templ AddAccountWizardFooter() {
 				@icon.ArrowLeft(icon.Props{Class: "size-4"})
 				{ i18n.T(ctx, "settings.wizard.back") }
 			</button>
-			<button type="button" data-on-click='["wizardGo",3]' data-add-account-submit-button disabled class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:pointer-events-none disabled:opacity-50">
+			<button type="button" data-on-click='["wizardNext",3]' class="inline-flex items-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors">
 				{ i18n.T(ctx, "common.next") }
 				@icon.ChevronRight(icon.Props{Class: "size-4"})
 			</button>

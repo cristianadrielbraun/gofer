@@ -6821,6 +6821,23 @@ func contactsToAddressList(contacts []models.Contact) string {
 	return strings.Join(parts, ", ")
 }
 
+// composeRecipients reads who the message in the compose form goes to. One
+// recipient is enough, in To, Cc or Bcc. A list with an entry that isn't an
+// address is refused, rather than sending the message without that list. The
+// error is text for the person sending.
+func composeRecipients(r *http.Request) (to, cc, bcc []*netmail.Address, err error) {
+	to, toErr := message.ParseAddressList(r.FormValue("to"))
+	cc, ccErr := message.ParseAddressList(r.FormValue("cc"))
+	bcc, bccErr := message.ParseAddressList(r.FormValue("bcc"))
+	if errors.Join(toErr, ccErr, bccErr) != nil {
+		return nil, nil, nil, errors.New(i18n.T(r.Context(), "js.compose.send.invalid_recipients"))
+	}
+	if len(to)+len(cc)+len(bcc) == 0 {
+		return nil, nil, nil, errors.New("Please enter at least one recipient.")
+	}
+	return to, cc, bcc, nil
+}
+
 func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		writeComposeJSONError(w, r, http.StatusBadRequest, "invalid form data")
@@ -6843,13 +6860,11 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	toAddrs, err := message.ParseAddressList(r.FormValue("to"))
-	if err != nil || len(toAddrs) == 0 {
-		writeComposeJSONError(w, r, http.StatusBadRequest, "Please enter at least one recipient.")
+	toAddrs, ccAddrs, bccAddrs, err := composeRecipients(r)
+	if err != nil {
+		writeComposeJSONError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	ccAddrs, _ := message.ParseAddressList(r.FormValue("cc"))
-	bccAddrs, _ := message.ParseAddressList(r.FormValue("bcc"))
 	attachments, _, err := h.collectComposeAttachments(r)
 	if err != nil {
 		writeComposeJSONError(w, r, http.StatusNotFound, err.Error())
@@ -6940,8 +6955,8 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if toAddrs, err := message.ParseAddressList(r.FormValue("to")); err != nil || len(toAddrs) == 0 {
-		writeComposeJSONError(w, r, http.StatusBadRequest, "Please enter at least one recipient.")
+	if _, _, _, err := composeRecipients(r); err != nil {
+		writeComposeJSONError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -7077,31 +7092,22 @@ func (h *Handler) saveSentMessage(ctx context.Context, accountID string, msg *me
 
 // saveSentMessageRecordIn records a sent message in sentFolderID.
 func (h *Handler) saveSentMessageRecordIn(ctx context.Context, accountID, sentFolderID string, msg *message.OutgoingMessage) {
-
-	toRecipients := make([]storage.Recipient, 0, len(msg.To))
-	for _, addr := range msg.To {
-		toRecipients = append(toRecipients, storage.Recipient{Name: addr.Name, Email: addr.Address})
-	}
-	ccRecipients := make([]storage.Recipient, 0, len(msg.CC))
-	for _, addr := range msg.CC {
-		ccRecipients = append(ccRecipients, storage.Recipient{Name: addr.Name, Email: addr.Address})
-	}
-
 	snippet := sentSnippet(msg.TextBody, msg.Subject)
 	if err := h.db.UpsertSyncMessages(ctx, []storage.SyncMessage{{
-		AccountID:    accountID,
-		FolderID:     sentFolderID,
-		MessageID:    msg.MessageID,
-		InReplyTo:    msg.InReplyTo,
-		References:   msg.References,
-		Subject:      msg.Subject,
-		FromName:     msg.FromName,
-		FromEmail:    msg.FromEmail,
-		DateSent:     msg.Date,
-		Snippet:      snippet,
-		IsRead:       true,
-		ToRecipients: toRecipients,
-		CCRecipients: ccRecipients,
+		AccountID:     accountID,
+		FolderID:      sentFolderID,
+		MessageID:     msg.MessageID,
+		InReplyTo:     msg.InReplyTo,
+		References:    msg.References,
+		Subject:       msg.Subject,
+		FromName:      msg.FromName,
+		FromEmail:     msg.FromEmail,
+		DateSent:      msg.Date,
+		Snippet:       snippet,
+		IsRead:        true,
+		ToRecipients:  draftRecipients(msg.To),
+		CCRecipients:  draftRecipients(msg.CC),
+		BCCRecipients: draftRecipients(msg.Bcc),
 	}}); err != nil {
 		return
 	}

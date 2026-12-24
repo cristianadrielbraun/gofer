@@ -595,6 +595,7 @@ func TestGmailSentCopiesOfRepliesNameTheOriginalThread(t *testing.T) {
 
 	var mu sync.Mutex
 	var threads []string
+	var filedRaw []byte
 	refuseThreads := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -605,12 +606,14 @@ func TestGmailSentCopiesOfRepliesNameTheOriginalThread(t *testing.T) {
 		}
 		var payload struct {
 			ThreadID string `json:"threadId"`
+			Raw      string `json:"raw"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Errorf("decode payload: %v", err)
 		}
 		mu.Lock()
 		threads = append(threads, payload.ThreadID)
+		filedRaw, _ = base64.RawURLEncoding.DecodeString(strings.TrimRight(payload.Raw, "="))
 		refuse := refuseThreads && payload.ThreadID != ""
 		mu.Unlock()
 		if refuse {
@@ -633,7 +636,7 @@ func TestGmailSentCopiesOfRepliesNameTheOriginalThread(t *testing.T) {
 		if err != nil {
 			t.Fatalf("build MIME: %v", err)
 		}
-		snapshot, err := json.Marshal(outgoingMessageSnapshot{FromEmail: msg.FromEmail, Subject: msg.Subject, MessageID: msg.MessageID})
+		snapshot, err := json.Marshal(outgoingMessageSnapshot{FromEmail: msg.FromEmail, BCC: snapshotOutgoingAddresses(msg.Bcc), Subject: msg.Subject, MessageID: msg.MessageID})
 		if err != nil {
 			t.Fatalf("encode snapshot: %v", err)
 		}
@@ -650,8 +653,9 @@ func TestGmailSentCopiesOfRepliesNameTheOriginalThread(t *testing.T) {
 		FromEmail: "me@example.org", To: to, Subject: "Re: Lunch on Friday?", TextBody: "Count me in.",
 		InReplyTo: "<lunch@example.com>", References: "<lunch@example.com>", MessageID: "<reply@example.org>", Date: time.Now(),
 	}
+	bcc, _ := message.ParseAddressList("hidden@example.com")
 	fresh := &message.OutgoingMessage{
-		FromEmail: "me@example.org", To: to, Subject: "Plans", TextBody: "Free on Saturday?", MessageID: "<fresh@example.org>", Date: time.Now(),
+		FromEmail: "me@example.org", To: to, Bcc: bcc, Subject: "Plans", TextBody: "Free on Saturday?", MessageID: "<fresh@example.org>", Date: time.Now(),
 	}
 
 	file(reply)
@@ -659,6 +663,12 @@ func TestGmailSentCopiesOfRepliesNameTheOriginalThread(t *testing.T) {
 	if got, want := filed(), []string{"thread-lunch", ""}; !slices.Equal(got, want) {
 		t.Fatalf("threads named = %q, want %q", got, want)
 	}
+	// The identity's server gets the message without its Bcc; the copy has it.
+	mu.Lock()
+	if !strings.Contains(string(filedRaw), "Bcc: <hidden@example.com>\r\n") {
+		t.Errorf("filed copy has no Bcc:\n%s", filedRaw)
+	}
+	mu.Unlock()
 
 	// The original's thread can be gone from Gmail. The copy is still filed,
 	// asked again without the thread.

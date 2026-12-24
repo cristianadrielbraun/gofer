@@ -1870,7 +1870,11 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function targetLanguage() {
-      return setting("translation_target_language", "en") || "en"
+      var chosen = setting("translation_target_language", "auto")
+      if (chosen !== "auto") return chosen
+      // As i18n.TranslationTarget does on the server.
+      var locale = window.goferLocale || "en"
+      return locale === "zh-cn" ? "zh-CN" : locale.split("-")[0]
     }
 
     var translationLanguages = [
@@ -1883,6 +1887,7 @@ document.addEventListener("DOMContentLoaded", function () {
       { code: "nl", label: "Dutch" },
       { code: "pl", label: "Polish" },
       { code: "pt", label: "Portuguese" },
+      { code: "ro", label: "Romanian" },
       { code: "uk", label: "Ukrainian" },
       { code: "zh-cn", label: "Chinese" },
       { code: "ja", label: "Japanese" },
@@ -20991,6 +20996,15 @@ function finalizeComposeRecipients(form) {
   return valid
 }
 
+// composeHasRecipients says whether the message goes to anyone: one address is
+// enough, in To, Cc or Bcc.
+function composeHasRecipients(form) {
+  return ["to", "cc", "bcc"].some(function (name) {
+    var field = form.querySelector('input[name="' + name + '"]')
+    return !!field && !!field.value.trim()
+  })
+}
+
 function _composeFormFrom(el) {
   if (el && el.closest) {
     var form = el.closest("#compose-form, #compose-pane-form")
@@ -25642,8 +25656,7 @@ function sendCompose(fromPane) {
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
-  var toField = form.querySelector('input[name="to"]')
-  if (!toField || !toField.value.trim()) {
+  if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }
@@ -25870,8 +25883,7 @@ function scheduleCompose(fromPane, trigger) {
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
-  var toField = form.querySelector('input[name="to"]')
-  if (!toField || !toField.value.trim()) {
+  if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }

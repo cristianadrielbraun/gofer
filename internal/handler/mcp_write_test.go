@@ -627,6 +627,102 @@ func TestMCPSaveDraftUpdatesADraft(t *testing.T) {
 	}
 }
 
+// send_message sends the message in the call, never the one a draft holds. A
+// call that names a draft and has no text would send the message without it,
+// even under the draft's subject, so it is refused, and the draft stays.
+func TestMCPSendDraftNeedsItsText(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	to := []string{"alex@example.net"}
+	// send names a new draft each time, as one that is queued can't be sent
+	// again.
+	send := func(more map[string]any) (map[string]any, bool, string, int) {
+		t.Helper()
+		draft, isErr, text := call("save_draft", map[string]any{"to": to, "subject": "Lunch", "body": "Noon at the usual place?"})
+		if isErr {
+			t.Fatal(text)
+		}
+		args := map[string]any{"draft_id": draft["draft_id"], "to": to}
+		for key, value := range more {
+			args[key] = value
+		}
+		before := mcpWritten(t, db)
+		out, isErr, text := call("send_message", args)
+		return out, isErr, text, mcpWritten(t, db) - before
+	}
+
+	for _, more := range []map[string]any{
+		nil,
+		{"subject": "Lunch"},
+		{"subject": " ", "body": "\n", "html_body": " "},
+		{"html_body": "<p><br></p>"},
+		{"subject": "Lunch", "html_body": "<div>&nbsp;</div>"},
+		{"subject": "Lunch", "send_at": "2126-12-01T10:00:00Z"},
+	} {
+		_, isErr, text, written := send(more)
+		if !isErr || !strings.Contains(text, "the draft's subject, text and attachments are not used, so give them") {
+			t.Errorf("a draft sent with %v: %v %s", more, isErr, text)
+		}
+		if written != 0 {
+			t.Errorf("a draft sent with %v wrote %d messages or sends", more, written)
+		}
+	}
+
+	// A picture is a text to send, also without words for those who can't
+	// see it. The subject may be left out.
+	for want, more := range map[string]map[string]any{
+		"One o'clock?":           {"subject": "Lunch", "body": "One o'clock?"},
+		"Without a subject?":     {"body": "Without a subject?"},
+		"<p>In <b>HTML</b>?</p>": {"subject": "Lunch", "html_body": "<p>In <b>HTML</b>?</p>"},
+		"menu.png":               {"subject": "Lunch", "html_body": `<p><IMG src="https://example.com/menu.png"></p>`},
+	} {
+		out, isErr, text, _ := send(more)
+		if isErr {
+			t.Errorf("a draft sent with %v: %s", more, text)
+			continue
+		}
+		queued, err := db.GetOutgoingSend(t.Context(), out["send_id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := mimeParts(t, queued.MIMEData)
+		if all := parts["text/plain"] + parts["text/html"]; !strings.Contains(all, want) || strings.Contains(all, "Noon") {
+			t.Errorf("a draft sent with %v is queued as %q", more, all)
+		}
+	}
+
+	// A draft's attachments are not sent either, so the tools say to give them
+	// again.
+	menu := []map[string]any{{"filename": "menu.txt", "content_base64": "aGVsbG8="}}
+	for _, again := range []bool{false, true} {
+		draft, isErr, text := call("save_draft", map[string]any{"to": to, "subject": "Lunch", "body": "See the menu.", "attachments": menu})
+		if isErr {
+			t.Fatal(text)
+		}
+		args := map[string]any{"draft_id": draft["draft_id"], "to": to, "subject": "Lunch", "body": "See the menu."}
+		if again {
+			args["attachments"] = menu
+		}
+		out, isErr, text := call("send_message", args)
+		if isErr {
+			t.Fatal(text)
+		}
+		queued, err := db.GetOutgoingSend(t.Context(), out["send_id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(queued.MIMEData), "menu.txt"); got != again {
+			t.Errorf("the draft's attachment given again: %v, sent: %v", again, got)
+		}
+	}
+
+	// When no draft is named, an empty text is the caller's choice.
+	for _, args := range []map[string]any{{"to": to}, {"to": to, "subject": "Lunch"}} {
+		if _, isErr, text := call("send_message", args); isErr {
+			t.Errorf("a new message without a text, %v: %s", args, text)
+		}
+	}
+}
+
 // A draft waiting to be sent is not saved over: its send would go to the new
 // addresses, which only send_message may name.
 func TestMCPSaveDraftRefusesAQueuedDraft(t *testing.T) {
@@ -715,5 +811,72 @@ func TestMCPReplyFromCatchAllAddress(t *testing.T) {
 	out, isErr, text = call("reply_to_message", map[string]any{"message_id": order, "from": "owner@example.com", "recipients": []string{"store@example.net"}, "body": "Thanks.", "draft_only": true})
 	if isErr || out["from"] != "owner@example.com" {
 		t.Fatalf("reply with a From of its own: %+v %s", out, text)
+	}
+}
+
+// A reply written in HTML says the same to someone who reads plain text: the
+// answer first, then the quoted original.
+func TestMCPReplyInHTMLKeepsItsAnswerInTheTextPart(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend, MCPScopeMailRead)
+	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, nil)
+	const html = `<p>Yes, <b>one o'clock</b> at the usual place.</p><p>Bring the contract.</p>`
+	reply := func(more map[string]any) map[string]any {
+		args := map[string]any{"message_id": id, "recipients": []string{"alex@example.net"}, "html_body": html}
+		for key, value := range more {
+			args[key] = value
+		}
+		return args
+	}
+	sentParts := func(tool string, args map[string]any) map[string]string {
+		t.Helper()
+		out, isErr, text := call(tool, args)
+		if isErr {
+			t.Fatal(text)
+		}
+		send, err := db.GetOutgoingSend(t.Context(), out["send_id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mimeParts(t, send.MIMEData)
+	}
+	inOrder := func(text string) bool {
+		answer, contract, quote := strings.Index(text, "Yes, one o'clock at the usual place."), strings.Index(text, "Bring the contract."), strings.Index(text, "alex@example.net wrote:")
+		return answer == 0 && contract > answer && quote > contract && strings.Contains(text, "> ")
+	}
+
+	// A blank body is no body.
+	for _, more := range []map[string]any{nil, {"body": " \n"}} {
+		parts := sentParts("reply_to_message", reply(more))
+		if !inOrder(parts["text/plain"]) {
+			t.Errorf("text part with %v = %q, want the answer above the quote", more, parts["text/plain"])
+		}
+		if !strings.Contains(parts["text/html"], "Bring the contract.</p>") {
+			t.Errorf("HTML part with %v = %q", more, parts["text/html"])
+		}
+	}
+
+	// A draft reads back as what it says.
+	out, isErr, text := call("reply_to_message", reply(map[string]any{"draft_only": true}))
+	if isErr {
+		t.Fatal(text)
+	}
+	local, err := db.GetMessageLocalIDByInternetIDInternal(t.Context(), "victim-account", out["draft_id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, isErr, text := call("read_message", map[string]any{"message_id": strconv.FormatInt(local, 10)})
+	if body, _ := read["body"].(string); isErr || !inOrder(body) {
+		t.Errorf("the draft reads %q (%v %s)", body, isErr, text)
+	}
+
+	// Without a quote there is only the HTML, as in a new message.
+	for tool, args := range map[string]map[string]any{
+		"reply_to_message": reply(map[string]any{"body": " \n", "no_quote": true}),
+		"send_message":     {"to": []string{"alex@example.net"}, "subject": "Lunch", "body": " \n", "html_body": html},
+	} {
+		parts := sentParts(tool, args)
+		if text, found := parts["text/plain"]; found || !strings.Contains(parts["text/html"], "Bring the contract.") {
+			t.Errorf("%s with a blank body and no quote: text part %q, HTML part %q", tool, text, parts["text/html"])
+		}
 	}
 }

@@ -643,7 +643,7 @@ templ accountIdentitySendThrough(data models.AccountIdentitiesData) {
 				if editing.HasSMTPPassword {
 					@input.Input(input.Props{ID: "account-identity-smtp-password", Name: "smtp_password", Type: input.TypePassword, Placeholder: i18n.T(ctx, "identities.password_saved"), Attributes: templ.Attributes{"autocomplete": "new-password"}})
 				} else {
-					@input.Input(input.Props{ID: "account-identity-smtp-password", Name: "smtp_password", Type: input.TypePassword, Placeholder: "••••••••", Attributes: templ.Attributes{"autocomplete": "new-password"}})
+					@input.Input(input.Props{ID: "account-identity-smtp-password", Name: "smtp_password", Type: input.TypePassword, Attributes: templ.Attributes{"autocomplete": "new-password"}})
 				}
 			</div>
 			<div class="flex items-center gap-3 sm:col-span-2">
