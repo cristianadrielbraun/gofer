@@ -120,6 +120,30 @@ func addLocalTestMessage(t *testing.T, db *DB, accountID, folderID, subject stri
 	return id
 }
 
+// addLocalTestFolder makes a Local folder inside parent, "" for none, after
+// the others, as New folder does.
+func addLocalTestFolder(t *testing.T, db *DB, accountID, parent, name string) string {
+	t.Helper()
+	order, err := db.NextFolderSortOrder(t.Context(), accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := accountID + "/" + name
+	if err := db.UpsertFolders(t.Context(), []UpsertFolderInput{{ID: id, AccountID: accountID, ParentID: parent, RemoteID: name, Name: name, Icon: "folder", Role: "custom", Selectable: true, SortOrder: order, CountsKnown: true}}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// hideLocalFolders turns Local folders off or on, as their switch in the
+// Accounts settings does.
+func hideLocalFolders(t *testing.T, db *DB, accountID string, hidden bool) {
+	t.Helper()
+	if _, err := db.Write().Exec(`UPDATE accounts SET hidden = ? WHERE id = ?`, hidden, accountID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func localFolderMessages(t *testing.T, db *DB, folderID string) []int64 {
 	t.Helper()
 	rows, err := db.Read().Query(`SELECT message_id FROM message_folder_state WHERE folder_id = ? AND is_deleted = 0 ORDER BY message_id`, folderID)
@@ -187,5 +211,41 @@ func TestLocalFoldersChangesAreMadeHere(t *testing.T) {
 	}
 	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM message_mutations`).Scan(&queued); err != nil || queued != 0 {
 		t.Fatalf("queued %d changes, %v", queued, err)
+	}
+}
+
+// Local folders that are turned off leave the unread counts of the unified
+// folders, of Starred and of the tab title, as they leave their lists, and
+// come back when they're turned on again.
+func TestHiddenLocalFoldersAreNotCounted(t *testing.T) {
+	db := newLocalFoldersTestDB(t)
+	ctx := t.Context()
+	account, err := db.EnsureLocalFoldersAccount(ctx, "robin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := addLocalTestMessage(t, db, account, LocalFolderID(account, "archive"), "Garden plans")
+	if err := db.SetMessagesStarredAndQueueForUser(ctx, []int64{id}, true, "robin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		hidden bool
+		want   int
+	}{{false, 1}, {true, 0}, {false, 1}} {
+		hideLocalFolders(t, db, account, step.hidden)
+		counts, err := db.GetAllFolderUnreadCounts(ctx, "robin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if counts["archive"] != step.want || counts["starred"] != step.want {
+			t.Errorf("hidden %v: unread in Archive %d and Starred %d, want %d", step.hidden, counts["archive"], counts["starred"], step.want)
+		}
+		if title, err := db.CountUnreadOutsideSkippedFolders(ctx, "robin"); err != nil || title != step.want {
+			t.Errorf("hidden %v: unread in the title = %d, %v; want %d", step.hidden, title, err, step.want)
+		}
+		page, err := db.GetEmailsRangeForUser(ctx, "robin", "archive", 0, 10)
+		if err != nil || len(page.Emails) != step.want {
+			t.Errorf("hidden %v: unified Archive = %+v, %v; want %d", step.hidden, page, err, step.want)
+		}
 	}
 }

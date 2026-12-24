@@ -32,6 +32,7 @@ var mailRuleFields = []string{
 	models.MailRuleFieldListID,
 	models.MailRuleFieldFolder,
 	models.MailRuleFieldFlagColor,
+	models.MailRuleFieldAge,
 }
 
 // MailRuleTextOperators are the comparisons a condition on text can make.
@@ -44,6 +45,7 @@ var MailRuleTextOperators = []string{
 // offers them. Each one's label is the message "rules.action.<kind>".
 var mailRuleActionKinds = []string{
 	models.MailRuleActionMove,
+	models.MailRuleActionCopy,
 	models.MailRuleActionArchive,
 	models.MailRuleActionTrash,
 	models.MailRuleActionSpam,
@@ -78,10 +80,36 @@ func mailRuleFieldLabel(ctx context.Context, field string) string {
 }
 
 func mailRuleOperatorLabel(ctx context.Context, operator string) string {
-	if slices.Contains(MailRuleTextOperators, operator) {
+	if slices.Contains(MailRuleTextOperators, operator) || operator == models.MailRuleOpOlderThan {
 		return i18n.T(ctx, "rules.op."+operator)
 	}
 	return operator
+}
+
+// mailRuleAgeText writes the value of a condition on age in words: "12 months".
+func mailRuleAgeText(ctx context.Context, value string) string {
+	age, err := mailrules.ParseAge(value)
+	if err != nil {
+		return value
+	}
+	return mailRuleCountOf(ctx, "rules.age."+age.Unit, age.Count)
+}
+
+// mailRuleAgeUnitChoices are the units of a condition on age.
+func mailRuleAgeUnitChoices(ctx context.Context) []selectChoice {
+	choices := make([]selectChoice, 0, len(mailrules.AgeUnits))
+	for _, unit := range mailrules.AgeUnits {
+		choices = append(choices, selectChoice{Value: unit, Label: i18n.T(ctx, "rules.age.unit."+unit)})
+	}
+	return choices
+}
+
+// mailRuleDeletesForGood reports whether a rule moves mail to another account
+// and deletes the original for good.
+func mailRuleDeletesForGood(rule models.MailRule) bool {
+	return slices.ContainsFunc(rule.Actions, func(action models.MailRuleAction) bool {
+		return action.Kind == models.MailRuleActionMove && action.ForGood
+	})
 }
 
 // MailRuleActionKnown reports whether kind is a kind of action a rule can
@@ -174,7 +202,8 @@ func mailRuleAccountTitle(account models.MailRuleAccount) string {
 }
 
 // mailRuleWatchable reports whether a rule can run on an account's mail.
-// Mail never arrives in Local folders, so rules only move mail there.
+// Mail never arrives in Local folders, so rules only move or copy mail
+// there.
 func mailRuleWatchable(account models.MailRuleAccount) bool {
 	return account.Provider != "local"
 }
@@ -412,6 +441,8 @@ func mailRuleActionText(ctx context.Context, action models.MailRuleAction, accou
 	switch action.Kind {
 	case models.MailRuleActionMove:
 		return i18n.T(ctx, "rules.action_text.move", "folder", mailRuleFolderName(ctx, action.Folder, accounts))
+	case models.MailRuleActionCopy:
+		return i18n.T(ctx, "rules.action_text.copy", "folder", mailRuleFolderName(ctx, action.Folder, accounts))
 	case models.MailRuleActionLabel:
 		return i18n.T(ctx, "rules.action_text.label", "label", action.Label)
 	case models.MailRuleActionSetFlagColor, models.MailRuleActionRemoveFlagColor:
@@ -464,7 +495,11 @@ func mailRuleSearchText(ctx context.Context, rule models.MailRule, accounts []mo
 			parts = append(parts, mailRuleFieldLabel(ctx, condition.Field), mailRuleFolderName(ctx, condition.Folder, accounts), condition.Folder.Path)
 			continue
 		}
-		parts = append(parts, mailRuleFieldLabel(ctx, condition.Field), mailRuleOperatorLabel(ctx, condition.Operator), condition.Value)
+		value := condition.Value
+		if condition.Field == models.MailRuleFieldAge {
+			value = mailRuleAgeText(ctx, value)
+		}
+		parts = append(parts, mailRuleFieldLabel(ctx, condition.Field), mailRuleOperatorLabel(ctx, condition.Operator), value)
 	}
 	for _, action := range rule.Actions {
 		if action.Folder != nil {
@@ -602,8 +637,19 @@ func mailRuleDialogWidth(data models.MailRulesData) string {
 	return "sm:max-w-3xl"
 }
 
-// MailRuleRunDoneNotice says what a finished run by hand did.
+// MailRuleRunDoneNotice says what a finished run by hand did, or the run that
+// turning on a rule on the age of mail started.
 func MailRuleRunDoneNotice(ctx context.Context, run models.MailRuleRunData) string {
+	if run.TurnOn {
+		notice := i18n.T(ctx, "rules.turn_on.done.nothing")
+		if run.Changed > 0 {
+			notice = mailRuleCountOf(ctx, "rules.turn_on.done.changed", run.Changed)
+		}
+		if run.Failed > 0 {
+			notice += " " + mailRuleCountOf(ctx, "rules.run.done.failed", run.Failed)
+		}
+		return notice
+	}
 	if run.Changed == 0 {
 		return i18n.T(ctx, "rules.run.done.nothing")
 	}
@@ -619,8 +665,8 @@ func MailRuleRunDoneNotice(ctx context.Context, run models.MailRuleRunData) stri
 
 // MailRuleActionOffered reports whether the action at index may become kind:
 // mail goes to one place only, so once another action moves it, no further
-// move is offered, and an action already there isn't offered twice. Labels
-// can be added more than once.
+// move is offered, and an action already there isn't offered twice. A rule
+// can add several labels, and copy mail to several folders.
 func MailRuleActionOffered(actions []models.MailRuleAction, index int, kind string) bool {
 	for i, other := range actions {
 		if i == index {
@@ -629,7 +675,7 @@ func MailRuleActionOffered(actions []models.MailRuleAction, index int, kind stri
 		if mailrules.MovesMessage(kind) && mailrules.MovesMessage(other.Kind) {
 			return false
 		}
-		if kind != models.MailRuleActionLabel && other.Kind == kind {
+		if kind != models.MailRuleActionLabel && kind != models.MailRuleActionCopy && other.Kind == kind {
 			return false
 		}
 	}
@@ -675,8 +721,11 @@ func mailRuleActivityDetail(ctx context.Context, run models.MailRuleRun) string 
 	if run.FromEmail != "" {
 		parts = append(parts, i18n.T(ctx, "rules.activity.from", "email", run.FromEmail))
 	}
-	if run.Trigger == models.MailRuleTriggerManual {
+	switch run.Trigger {
+	case models.MailRuleTriggerManual:
 		parts = append(parts, i18n.T(ctx, "rules.activity.by_hand"))
+	case models.MailRuleTriggerSchedule:
+		parts = append(parts, i18n.T(ctx, "rules.activity.daily"))
 	}
 	if run.Detail != "" {
 		parts = append(parts, mailRuleSentence(mailrules.DetailText(ctx, run.Detail)))
@@ -806,6 +855,9 @@ func mailRuleOperatorChoices(ctx context.Context, condition models.MailRuleCondi
 func mailRuleActionChoices(ctx context.Context, data models.MailRulesData, rule models.MailRule, index int, action models.MailRuleAction) []selectChoice {
 	var choices []selectChoice
 	for _, kind := range mailRuleActionKinds {
+		if kind == models.MailRuleActionCopy && kind != action.Kind && !mailRuleOffersCopy(rule, data.Accounts) {
+			continue
+		}
 		if MailRuleActionOffered(rule.Actions, index, kind) && (kind == action.Kind || kind != models.MailRuleActionSetFlagColor && kind != models.MailRuleActionRemoveFlagColor || mailRuleOffersFlagColors(rule, data.Accounts)) {
 			choices = append(choices, selectChoice{Value: kind, Label: mailRuleActionLabel(ctx, kind)})
 		}

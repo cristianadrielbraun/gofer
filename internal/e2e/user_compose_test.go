@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	netmail "net/mail"
 	"net/textproto"
 	"net/url"
 	"os"
@@ -582,6 +583,14 @@ func TestUserComposeScheduledEditsAndRecoveryControls(t *testing.T) {
 	smtp.mu.Unlock()
 	if !strings.Contains(raw, "updated schedule") {
 		t.Fatal("old schedule contents were sent")
+	}
+	// Sent an hour before its time, it is dated when it went out.
+	parsed, err := netmail.ReadMessage(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dated, err := parsed.Header.Date(); err != nil || dated.After(time.Now()) {
+		t.Fatalf("sent now with the date %v, %v; want now, not the schedule's %v", dated, err, at)
 	}
 	form.Set("draft_id", "<cancel@example.com>")
 	f.compose(t, "alice", "/compose/schedule", form)

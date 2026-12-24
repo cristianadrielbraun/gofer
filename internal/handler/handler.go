@@ -159,6 +159,7 @@ type Handler struct {
 	sentCopyIMAPFactory        sentCopyIMAPClientFactory
 	messageMutationWake        chan struct{}
 	mailRuleRuns               *mailRuleRuns
+	mailRuleAges               *mailRuleAgeChecks
 	messageMutationIMAPFactory messageMutationIMAPClientFactory
 	remoteResourceDownloader   func(context.Context, string) ([]byte, error)
 	// messageFileKey signs the image addresses in message pages; see
@@ -187,6 +188,10 @@ type Handler struct {
 	// healthMark, on the handler of people's own stores, marks a person to
 	// refresh on the handler whose collector keeps the rows.
 	healthMark func(owner string)
+
+	// sharedKeeper keeps mail on this server in the open and personal modes;
+	// see contentKeeper.
+	sharedKeeper *mail.ContentKeeper
 
 	// calendarListRead is when each account's calendar list was last read
 	// in the background.
@@ -239,6 +244,7 @@ func New(db *storage.DB, accountStore *config.AccountStore, syncer *mail.SyncOrc
 		outgoingRandom:         rand.Float64,
 		messageMutationWake:    make(chan struct{}, 1),
 		mailRuleRuns:           newMailRuleRuns(),
+		mailRuleAges:           newMailRuleAgeChecks(),
 		jobs:                   newAdminJobs(adminJobsPublisher(syncer)),
 		authEventRetentionWake: make(chan struct{}, 1),
 		sentCopyIMAPFactory: func(ctx context.Context, cfg *models.AccountConfig, password string) (sentCopyIMAPClient, error) {
@@ -661,6 +667,12 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/accounts/{id}/folder-roles/create", h.handleCreateFolderRoleFolder)
 	mux.HandleFunc("POST /api/accounts/{id}/folders", h.handleCreateFolder)
 	mux.HandleFunc("GET /api/accounts/{id}/folders/manage", h.handleManageFolders)
+	mux.HandleFunc("POST /api/accounts/{id}/folders/{folder}/keep-content", h.handleSetFolderKeepContent)
+	mux.HandleFunc("GET /api/accounts/{id}/keep-content/manage", h.handleManageKeepContent)
+	mux.HandleFunc("GET /api/accounts/{id}/keep-content/progress", h.handleKeepContentProgress)
+	mux.HandleFunc("POST /api/accounts/{id}/keep-content", h.handleSetKeepContent)
+	mux.HandleFunc("POST /api/accounts/{id}/keep-content/retry", h.handleRetryKeepContent)
+	mux.HandleFunc("POST /api/accounts/{id}/keep-content/over-limit", h.handleDownloadKeepContentOverLimit)
 	mux.HandleFunc("POST /api/accounts/{id}/folders/order", h.handleFolderOrder)
 	mux.HandleFunc("POST /api/accounts/{id}/tags/order", h.handleTagOrder)
 	mux.HandleFunc("POST /api/unified-folders/order", h.handleUnifiedFolderOrder)
@@ -2090,6 +2102,8 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.messageOpened(ctx, userID, msgID)
+
 	if loadRemote {
 		body = message.RestoreRemoteContent(body, h.remoteContentLinks(r.Context(), userID, msgID))
 	}
@@ -2517,14 +2531,17 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMes
 }
 
 // ensureBodyFetched downloads and saves a message's body unless it is
-// saved already. The error says why it couldn't be, such as a
-// *message.TooLargeError; callers that show the body another way may
-// ignore it.
+// saved already, for a person who opens the message. The error says why it
+// couldn't be, such as a *message.TooLargeError; callers that show the body
+// another way may ignore it.
 func (h *Handler) ensureBodyFetched(ctx context.Context, msgID int64, accountID string) error {
-	if h.db.IsBodyFetchedInternal(ctx, msgID) {
-		return nil
+	if !h.db.IsBodyFetchedInternal(ctx, msgID) {
+		if err := h.fetchAndStoreBody(ctx, msgID, accountID); err != nil {
+			return err
+		}
 	}
-	return h.fetchAndStoreBody(ctx, msgID, accountID)
+	h.messageOpened(ctx, h.userID(ctx), msgID)
+	return nil
 }
 
 // errBodyNotFetched: another download of the same body, which this one
@@ -6895,6 +6912,7 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	}
 	queued, err := h.queueComposeMessage(ctx, composeDraftSaveResult{AccountID: accountID, MessageID: localDraftMessageID, DraftID: draftID, Version: r.FormValue("draft_version")}, msg, time.Now().UTC(), false)
 	if err != nil {
+		log.Printf("compose: queue account=%s: %v", accountID, err)
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to queue message")
 		return
 	}
@@ -6951,6 +6969,9 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 		// The form says how to send it, which the draft alone can't.
 		saved.Sender.apply(msg)
 	}
+	// Dated when it goes out, as Gmail and Outlook date a scheduled message:
+	// the MIME is built now and sent unchanged, Date header included.
+	msg.Date = scheduledFor.UTC()
 	scheduled, err := h.queueComposeMessage(r.Context(), saved, msg, scheduledFor, true)
 	if err != nil {
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to schedule message")
@@ -7139,6 +7160,14 @@ func (h *Handler) deleteComposeAttachmentPaths(paths []string) {
 	}
 }
 
+// How validComposeThreadHeaders finds the message a reply answers, in this
+// order. They are two queries because SQLite reads all of an account's
+// messages for one that asks for either ID.
+const (
+	replyParentByProviderID  = `SELECT subject, message_id_normalized FROM messages WHERE account_id = ? AND message_id_normalized = ? LIMIT 1`
+	replyParentBySubmittedID = `SELECT subject, message_id_normalized FROM messages WHERE account_id = ? AND internet_message_id = ? LIMIT 1`
+)
+
 func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subject, inReplyToRaw, referencesRaw string) (string, string) {
 	if !message.IsReplyOrForwardSubject(subject) {
 		return "", ""
@@ -7151,13 +7180,21 @@ func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subj
 
 	// The parent's own subject, not its stored normalized_subject: mail
 	// saved before Gofer knew a prefix, such as 答复:, still has it there.
-	var parentSubject string
-	err := h.db.Read().QueryRowContext(ctx,
-		`SELECT subject FROM messages WHERE account_id = ? AND message_id_normalized = ? LIMIT 1`, accountID, parentID,
-	).Scan(&parentSubject)
+	// A provider that renames what it sends, as Gmail does, leaves the ID
+	// Gofer submitted in internet_message_id, and its own, the one the
+	// recipients have, in message_id_normalized.
+	var parentSubject, sentID string
+	err := h.db.Read().QueryRowContext(ctx, replyParentByProviderID, accountID, parentID).Scan(&parentSubject, &sentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = h.db.Read().QueryRowContext(ctx, replyParentBySubmittedID, accountID, "<"+parentID+">").Scan(&parentSubject, &sentID)
+	}
 	parentSubject = message.BaseSubject(parentSubject)
 	if err != nil || parentSubject == "" || parentSubject != message.BaseSubject(subject) {
 		return "", ""
+	}
+	if sentID != "" && sentID != parentID {
+		referencesRaw = strings.ReplaceAll(referencesRaw, "<"+parentID+">", "<"+sentID+">")
+		parentID = sentID
 	}
 
 	inReplyTo := "<" + parentID + ">"
@@ -7570,7 +7607,9 @@ func (h *Handler) handleArchiveMessages(w http.ResponseWriter, r *http.Request) 
 }
 
 // handleUnarchiveMessages moves archived messages back to their account's Inbox.
-// Messages of a thread that sit in other folders, such as Sent, stay put.
+// Messages of a thread that sit in other folders, such as Sent, stay put. In
+// Local folders with no Inbox chosen they stay in Archive, and the answer
+// names the missing folder so the page offers to choose one.
 func (h *Handler) handleUnarchiveMessages(w http.ResponseWriter, r *http.Request) {
 	payload, err := decodeMessageBulkRequest(r)
 	if err != nil {
@@ -7597,6 +7636,9 @@ func (h *Handler) handleUnarchiveMessages(w http.ResponseWriter, r *http.Request
 		}
 		accountID := archived[0].AccountID
 		inboxFolderID, _, err := h.db.FolderIDByRoleNear(ctx, accountID, archived[0].FolderID, "inbox")
+		if err == nil && inboxFolderID == "" && archived[0].AccountProvider == providers.ProviderLocal {
+			noteMissingFolder(w, accountID, "inbox")
+		}
 		if err != nil || inboxFolderID == "" {
 			continue
 		}
@@ -8120,8 +8162,14 @@ func (h *Handler) handlePrefetchBody(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Downloading a message ahead of the reader doesn't count as opening it.
 	if !h.db.IsBodyFetchedInternal(ctx, msgID) {
-		h.ensureBodyFetched(message.WithDownloadLimit(ctx, message.AutoDownloadMaxBytes), msgID, info.AccountID)
+		err := h.fetchAndStoreBody(message.WithDownloadLimit(ctx, message.AutoDownloadMaxBytes), msgID, info.AccountID)
+		if err == nil && h.sharedKeeper != nil {
+			if err := h.sharedKeeper.Prefetched(ctx, h.userID(ctx), info.AccountID, msgID); err != nil && ctx.Err() == nil {
+				log.Printf("keep mail: message %d was downloaded early: %v", msgID, err)
+			}
+		}
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -8147,6 +8195,7 @@ func (h *Handler) handleDownloadFullBody(w http.ResponseWriter, r *http.Request)
 		}
 		h.storeParsedBody(ctx, parsed, msgID, info.AccountID)
 	}
+	h.messageOpened(ctx, h.userID(ctx), msgID)
 	w.WriteHeader(http.StatusNoContent)
 }
 

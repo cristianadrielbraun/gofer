@@ -1,6 +1,7 @@
 package message
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	gomessage "github.com/emersion/go-message"
 	gomail "github.com/emersion/go-message/mail"
+	gomsgtextproto "github.com/emersion/go-message/textproto"
 	"github.com/google/uuid"
 )
 
@@ -117,6 +119,27 @@ func buildMIMEMessage(msg *OutgoingMessage, includeBcc bool, extraHeaders map[st
 	}
 	if err := writeMIMEEntity(w, root); err != nil {
 		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// WithDate returns raw, a complete MIME message, with its Date header set to
+// date. Its other headers and its body stay byte for byte as they are.
+func WithDate(raw []byte, date time.Time) ([]byte, error) {
+	reader := bufio.NewReader(bytes.NewReader(raw))
+	fields, err := gomsgtextproto.ReadHeader(reader)
+	if err != nil {
+		return nil, fmt.Errorf("read message header: %w", err)
+	}
+	header := gomail.Header{Header: gomessage.Header{Header: fields}}
+	header.SetDate(date)
+	var buf bytes.Buffer
+	buf.Grow(len(raw))
+	if err := gomsgtextproto.WriteHeader(&buf, header.Header.Header); err != nil {
+		return nil, fmt.Errorf("write message header: %w", err)
+	}
+	if _, err := io.Copy(&buf, reader); err != nil {
+		return nil, fmt.Errorf("copy message body: %w", err)
 	}
 	return buf.Bytes(), nil
 }

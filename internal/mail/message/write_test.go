@@ -318,3 +318,29 @@ func TestBuildMIMEMessageWritesReplyToOnlyWhenSet(t *testing.T) {
 		t.Fatalf("Reply-To written without one: %s", raw)
 	}
 }
+
+func TestWithDateChangesOnlyTheDate(t *testing.T) {
+	to, _ := ParseAddressList("Zoë Example <zoe@example.com>, sam@example.net")
+	raw, err := BuildMIMEMessage(&OutgoingMessage{
+		FromName: "Alex", FromEmail: "alex@example.com", To: to,
+		Subject:   "Lunch on Friday? " + strings.Repeat("Müller’s café ", 12),
+		TextBody:  "Date: not a header\n\nSee you there",
+		HTMLBody:  "<p>See you there</p>",
+		MessageID: "<lunch@example.com>",
+		Date:      time.Date(2031, 5, 2, 9, 30, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dated, err := WithDate(raw, time.Date(2031, 4, 29, 16, 5, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const before, after = "Date: Fri, 02 May 2031 09:30:00 +0000\r\n", "Date: Tue, 29 Apr 2031 16:05:00 +0000\r\n"
+	if strings.Count(string(raw), before) != 1 || strings.Count(string(dated), after) != 1 {
+		t.Fatalf("dates:\n%s\n---\n%s", raw, dated)
+	}
+	if strings.Replace(string(dated), after, "", 1) != strings.Replace(string(raw), before, "", 1) {
+		t.Fatalf("more than the date changed:\n%s\n---\n%s", raw, dated)
+	}
+}

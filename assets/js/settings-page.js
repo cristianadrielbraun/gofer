@@ -1783,6 +1783,9 @@ function setWizardFooter(root, step, immediate) {
   if (!root) return;
   var footer = root.querySelector('.account-wizard-card-footer');
   if (!footer) return;
+  // The buttons change behind a short fade. Express has none on desktops, so
+  // there they change along with the step.
+  if (window.getComputedStyle(footer).transitionDuration === '0s') immediate = true;
   root.querySelectorAll('[data-wizard-footer-step]').forEach(function(item) {
     if (item.parentElement !== footer) item.remove();
   });
@@ -1907,6 +1910,9 @@ function accountWizardTest(options) {
     footer.querySelectorAll('[data-account-test-action]').forEach(function(button) {
       button.disabled = state === 'saving';
     });
+    // Closing the wizard now would not stop the save.
+    var cancel = footer.parentElement.querySelector('[data-wizard-cancel]');
+    if (cancel) cancel.disabled = state === 'saving';
     if (options.onState) options.onState(state);
   }
   function showError(message) {
@@ -3513,24 +3519,36 @@ function editToggleSmtpAuth(checked) {
   });
 })();
 
-// Keep mail dialog: "Confirm change" only works once another level is
-// chosen, and its confirm dialog says what changing to that level does.
+// Keep mail dialog: "Confirm change" only works once another level, or
+// another choice for opened mail, is chosen, and its confirm dialog says what
+// that changes.
 (function() {
   document.addEventListener('change', function(event) {
     var choice = event.target;
-    if (!choice || !choice.matches || !choice.matches('[data-keep-content-choice]')) return;
+    if (!choice || !choice.matches || !choice.matches('[data-keep-content-choice], [data-keep-opened-choice]')) return;
     var form = choice.closest('[data-keep-content-form]');
-    if (form) updateKeepContentForm(form, choice.value, document);
+    if (!form) return;
+    var level = form.querySelector('[data-keep-content-choice]');
+    var opened = form.querySelector('[data-keep-opened-choice]');
+    updateKeepContentForm(form, level ? level.value : form.getAttribute('data-saved-value'), opened ? opened.value : form.getAttribute('data-saved-opened'), document);
   });
 })();
 
 // The confirm dialog's texts are looked up in root: once opened, the dialog
-// lives outside the form.
-function updateKeepContentForm(form, value, root) {
+// lives outside the form. A level that keeps less no longer keeps opened mail
+// either, so what happens to that is said too.
+function updateKeepContentForm(form, level, opened, root) {
+  var levelChanged = level !== form.getAttribute('data-saved-value');
+  var openedChanged = opened !== form.getAttribute('data-saved-opened');
   var confirm = form.querySelector('[data-keep-content-confirm]');
-  if (confirm) confirm.disabled = value === form.getAttribute('data-saved-value');
+  if (confirm) confirm.disabled = !levelChanged && !openedChanged;
+  var keepsLess = false;
   root.querySelectorAll('[data-keep-content-confirm-for]').forEach(function(text) {
-    text.hidden = text.getAttribute('data-keep-content-confirm-for') !== value;
+    text.hidden = !levelChanged || text.getAttribute('data-keep-content-confirm-for') !== level;
+    if (!text.hidden && text.hasAttribute('data-keeps-less')) keepsLess = true;
+  });
+  root.querySelectorAll('[data-keep-opened-confirm-for]').forEach(function(text) {
+    text.hidden = !(openedChanged || keepsLess) || text.getAttribute('data-keep-opened-confirm-for') !== opened;
   });
 }
 

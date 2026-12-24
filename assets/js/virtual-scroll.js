@@ -54,6 +54,15 @@ function mailSearchBandRem(viewMode) {
   return viewMode === "table" ? 1.25 : 1.5
 }
 
+// listTableRowRem is the height of a table row (--list-table-row) or of a
+// row in a thread opened in the table (--list-table-sub-row), in rem, as
+// input.css sizes them; a style can make them shorter. fallback is used
+// when the page has no such size.
+function listTableRowRem(name, fallback) {
+  var rem = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue(name))
+  return rem > 0 ? rem : fallback
+}
+
 // Mail card rows are shorter on small screens, where they use a fixed phone layout
 // (see the small-screen mail list styles).
 function mailCardRowRem() {
@@ -65,7 +74,7 @@ function mailCardRowRem() {
 // uses (.contact-card in input.css); two lines, the default, is 3.875rem.
 function contactRowRem(viewMode, lines) {
   if (window.matchMedia("(max-width: 1023.98px)").matches) return 4
-  if (viewMode === "table") return 2.75
+  if (viewMode === "table") return listTableRowRem("--list-table-row", 2.75)
   return lines === 1 ? 3.125 : 3.875
 }
 
@@ -241,8 +250,8 @@ class VirtualMailList {
     try { this.searchScope = JSON.parse(this.root.dataset.mailSearchScope || "null") } catch (_) { this.searchScope = null }
     this.viewMode = options.viewMode || container.dataset.viewMode || "cards"
     this.navigationMode = (options.navigationMode || container.dataset.navigationMode) === "pagination" ? "pagination" : "infinite"
-    this.itemHeight = listRemPx(this.viewMode === "table" ? 2.75 : mailCardRowRem())
-    this.subItemHeight = listRemPx(this.viewMode === "table" ? 2 : 3)
+    this.itemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-row", 2.75) : mailCardRowRem())
+    this.subItemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-sub-row", 2) : 3)
     // The thread's margins, padding and bottom line, until it is measured.
     this.expandedThreadGap = 15
     // Thread messages being fetched, by the row's email id.
@@ -2446,8 +2455,8 @@ class VirtualMailList {
   // differs), so they are worked out again when the screen crosses the breakpoint.
   refreshRowMetrics() {
     var anchor = this.positionAtOffset(this.container.scrollTop)
-    this.itemHeight = listRemPx(this.viewMode === "table" ? 2.75 : mailCardRowRem())
-    this.subItemHeight = listRemPx(this.viewMode === "table" ? 2 : 3)
+    this.itemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-row", 2.75) : mailCardRowRem())
+    this.subItemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-sub-row", 2) : 3)
     this.forgetThreadHeights()
     this.invalidateOffsets()
     this.container.scrollTop = this.offsetAtPosition(anchor)
@@ -2459,8 +2468,8 @@ class VirtualMailList {
 
   setViewMode(viewMode, keepRows) {
     this.viewMode = viewMode === "table" ? "table" : "cards"
-    this.itemHeight = listRemPx(this.viewMode === "table" ? 2.75 : mailCardRowRem())
-    this.subItemHeight = listRemPx(this.viewMode === "table" ? 2 : 3)
+    this.itemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-row", 2.75) : mailCardRowRem())
+    this.subItemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-sub-row", 2) : 3)
     this.forgetThreadHeights()
     this.container.dataset.viewMode = this.viewMode
     var mailList = document.getElementById("mail-list")
