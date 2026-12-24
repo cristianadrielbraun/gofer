@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	mailmessage "github.com/cristianadrielbraun/gofer/internal/mail/message"
@@ -184,20 +185,59 @@ func (db *DB) PublishDraft(ctx context.Context, draft DraftMessageInput, stage f
 
 // DraftVersion identifies one saved draft. A provider revision survives
 // sync replacing the cached body and dates. Other drafts use the row and
-// the full time of the save, which also changes on an identical resave.
+// the full time of the save, which also changes on an identical resave. In
+// the shared store, a draft in a Gmail, Outlook or JMAP account adds the ID
+// of its copy there: every save makes a new copy. Provider is set for a
+// draft with a revision or a copy, whose stored body sync can drop.
 type DraftVersion struct {
 	Token    string
 	SavedAt  time.Time
 	Provider bool
 	First    bool
+	copyID   string
+}
+
+// Is reports whether version, which an editor or a send got earlier, is still
+// this version of the draft. Sync reading the copy of that save back gives
+// the draft the provider's date, which doesn't make it another version.
+func (v DraftVersion) Is(version string) bool {
+	if version == "" || version == v.Token {
+		return version != ""
+	}
+	saved, copyID, _ := strings.Cut(version, " ")
+	if !providerDate(v.SavedAt) {
+		// The time of a save in Gofer belongs to that save alone. Sends
+		// queued by older versions of Gofer have nothing else.
+		current, _, _ := strings.Cut(v.Token, " ")
+		return saved == current
+	}
+	_, date, _ := strings.Cut(saved, ":")
+	at, err := time.Parse(time.RFC3339Nano, date)
+	return copyID != "" && copyID == v.copyID && err == nil && !providerDate(at)
+}
+
+// providerDate tells a date that came from a provider from the time of a save
+// in Gofer. Providers give milliseconds at most, and Gofer's clock is finer.
+func providerDate(at time.Time) bool {
+	return at.Nanosecond()%int(time.Millisecond) == 0
 }
 
 // SavedSince reports whether the draft was saved again after an editor got
-// version. Reading a provider's copy back can also change the version, but it
-// leaves a date in whole seconds, which is no sign of another save. Neither is
-// an editor that doesn't say its version.
+// version. A sync may have read back this save or a later one, so compare
+// the saved copy, not just its date. An editor may omit the version.
 func (v DraftVersion) SavedSince(version string) bool {
-	return version != "" && v.Token != version && (v.Provider || v.SavedAt.Nanosecond() != 0)
+	if version == "" || v.Is(version) {
+		return false
+	}
+	// Only a draft with local timestamps on both sides still needs the
+	// whole-second sync exception. Don't ignore a missing or changed copy.
+	if !v.Provider && v.SavedAt.Nanosecond() == 0 {
+		row, _, _ := strings.Cut(v.Token, ":")
+		previous, stamp, _ := strings.Cut(version, ":")
+		_, err := time.Parse(time.RFC3339Nano, stamp)
+		return row != previous || err != nil
+	}
+	return true
 }
 
 // LocalDraftVersion returns the version of a locally saved message without
@@ -209,6 +249,16 @@ func LocalDraftVersion(id int64, date time.Time) string {
 	return fmt.Sprintf("%d:%s", id, date.UTC().Format(time.RFC3339Nano))
 }
 
+// ProviderDraftVersion is LocalDraftVersion for a draft that was also saved
+// to its Gmail, Outlook or JMAP account, as the copy with copyID.
+func ProviderDraftVersion(id int64, date time.Time, copyID string) string {
+	version := LocalDraftVersion(id, date)
+	if version == "" || copyID == "" {
+		return version
+	}
+	return version + " " + copyID
+}
+
 // DraftVersion returns the version of this exact draft, or sql.ErrNoRows
 // when the message no longer belongs to the draft.
 func (db *DB) DraftVersion(ctx context.Context, accountID, key string, id int64) (DraftVersion, error) {
@@ -216,17 +266,20 @@ func (db *DB) DraftVersion(ctx context.Context, accountID, key string, id int64)
 }
 
 func (db *DB) draftVersion(ctx context.Context, q queryRower, accountID, key string, id int64) (DraftVersion, error) {
-	revision := "''"
+	revision, copyID := "''", `CASE WHEN a.provider IN ('gmail','outlook','jmap') THEN `+anyProviderCopyIDSQL("m")+` ELSE '' END`
 	if db.userMailDelivery {
+		copyID = "''"
 		revision = `COALESCE((SELECT local_revision FROM gofer_provider_draft_states
 			WHERE account_id=m.account_id AND draft_key=m.internet_message_id AND local_message_id=m.id), '')`
 	}
 	var saved sqliteNullTime
 	var v DraftVersion
-	err := q.QueryRowContext(ctx, `SELECT m.date_received, COALESCE(m.created_at=m.date_received,0), `+revision+`
-		FROM messages m WHERE m.id=? AND m.account_id=? AND m.internet_message_id=?
+	var otherCopy bool
+	err := q.QueryRowContext(ctx, `SELECT m.date_received, COALESCE(m.created_at=m.date_received,0), `+revision+`, `+copyID+`,
+		EXISTS (SELECT 1 FROM message_folder_copies c WHERE c.message_id=m.id AND c.remote_message_id != `+anyProviderCopyIDSQL("m")+`)
+		FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.id=? AND m.account_id=? AND m.internet_message_id=?
 		AND EXISTS (SELECT 1 FROM message_folder_state WHERE message_id=m.id AND is_draft=1 AND is_deleted=0)`,
-		id, accountID, key).Scan(&saved, &v.First, &v.Token)
+		id, accountID, key).Scan(&saved, &v.First, &v.Token, &v.copyID, &otherCopy)
 	if err != nil {
 		return DraftVersion{}, err
 	}
@@ -234,9 +287,14 @@ func (db *DB) draftVersion(ctx context.Context, q queryRower, accountID, key str
 	// cannot distinguish two saves made in that second.
 	v.SavedAt = saved.Time
 	v.First = v.First && saved.Time.Nanosecond() != 0
-	v.Provider = v.Token != ""
-	if !v.Provider {
-		v.Token = LocalDraftVersion(id, saved.Time)
+	v.Provider = v.Token != "" || v.copyID != ""
+	if v.Token == "" {
+		v.Token = ProviderDraftVersion(id, saved.Time, v.copyID)
+	}
+	if otherCopy {
+		// Sync found a second copy, such as an edit made in another app, and
+		// the date can be that one's.
+		v.copyID = ""
 	}
 	return v, nil
 }
@@ -278,7 +336,7 @@ func (db *DB) discardDraft(ctx context.Context, accountID, draftKey string, deli
 			return "", nil
 		}
 		current, err := db.draftVersion(ctx, tx, accountID, draftKey, id)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && current.Token != version) {
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && !current.Is(version)) {
 			return "", nil
 		}
 		if err != nil {

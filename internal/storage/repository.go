@@ -7942,6 +7942,47 @@ func (db *DB) ReplaceAttachmentsInternal(ctx context.Context, messageID int64, a
 	return tx.Commit()
 }
 
+// RemoveAttachedFiles removes a message's attachments once Outlook reports
+// none. Outlook doesn't count what belongs to the body: images and other files
+// shown in it, and an invitation sent as another version of the text. Opening
+// the message stores those, and they stay for as long as the body does.
+func (db *DB) RemoveAttachedFiles(ctx context.Context, messageID int64) error {
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	// An invitation in the body has no ID at Outlook. One with an ID was
+	// attached as a file.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE message_id = ? AND inline = 0
+		AND (content_type != 'text/calendar' OR provider_remote_id != '')`, messageID); err != nil {
+		return fmt.Errorf("delete attached files: %w", err)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT filename, content_type, inline FROM attachments WHERE message_id = ?`, messageID)
+	if err != nil {
+		return fmt.Errorf("query files in the body: %w", err)
+	}
+	defer rows.Close()
+	var kept []AttachmentRow
+	for rows.Next() {
+		var a AttachmentRow
+		if err := rows.Scan(&a.Filename, &a.ContentType, &a.Inline); err != nil {
+			return fmt.Errorf("scan file in the body: %w", err)
+		}
+		kept = append(kept, a)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read files in the body: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, showsAttachments(kept), messageID); err != nil {
+		return fmt.Errorf("update has_attachments: %w", err)
+	}
+	if err := db.reindexMessagesSearchTx(ctx, tx, []int64{messageID}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 type AttachmentRow struct {
 	Filename         string
 	ContentType      string

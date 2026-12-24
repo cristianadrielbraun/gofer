@@ -273,7 +273,7 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		if err != nil {
 			return c, err
 		}
-		version = storage.LocalDraftVersion(id, msg.Date)
+		version = storage.ProviderDraftVersion(id, msg.Date, created)
 		if account.Provider == "imap" {
 			c.Sync = storage.QueueIMAPDraftUpsertInput{State: storage.IMAPDraftState{AccountID: accountID, DraftKey: draftID, FolderID: folder, FolderRemoteName: remote}, RevisionToken: revision, MIMEData: raw, MessageDate: msg.Date}
 		} else if created == "" {
@@ -301,8 +301,8 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 				return c, err
 			}
 			waiting := snapshotOutgoingMessage(&delivery)
-			if c.ProviderSync != nil {
-				waiting.DraftRevision = revision
+			if c.ProviderSync != nil || created != "" {
+				waiting.DraftRevision = version
 			} else {
 				waiting.DraftVersion = version
 			}

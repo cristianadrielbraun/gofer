@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -369,6 +370,7 @@ type outlookAttachmentReader struct {
 	read        bool
 	mimeFiles   string
 	files       string
+	image       bool // The body shows an image that comes with it.
 	downloads   []string
 	listErr     bool
 	beforeReply func(string) error
@@ -434,7 +436,13 @@ func newOutlookAttachmentReader(t *testing.T) *outlookAttachmentReader {
 				"subject":"Reports","receivedDateTime":"2026-01-02T03:04:05Z","from":{"emailAddress":{"address":"alex@example.com"}},
 				"toRecipients":[{"emailAddress":{"address":"owner@example.com"}}]}],"@odata.deltaLink":"https://graph.microsoft.com/v1.0/delta/%s"}`, f.read, f.files != "", next)
 		case "/v1.0/me/messages/m/$value":
-			fmt.Fprint(w, "Message-ID: <m@example.com>\r\nFrom: alex@example.com\r\nTo: owner@example.com\r\nSubject: Reports\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=report\r\n\r\n--report\r\nContent-Type: text/plain\r\n\r\nSee attached.\r\n")
+			fmt.Fprint(w, "Message-ID: <m@example.com>\r\nFrom: alex@example.com\r\nTo: owner@example.com\r\nSubject: Reports\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=report\r\n\r\n--report\r\n")
+			if f.image {
+				fmt.Fprint(w, "Content-Type: multipart/related; boundary=body\r\n\r\n--body\r\nContent-Type: text/html\r\n\r\n<p>See attached.</p><img src=\"cid:logo@example.com\">\r\n",
+					"--body\r\nContent-Type: image/png; name=logo.png\r\nContent-Disposition: inline; filename=logo.png\r\nContent-ID: <logo@example.com>\r\n\r\nPNG\r\n--body--\r\n")
+			} else {
+				fmt.Fprint(w, "Content-Type: text/plain\r\n\r\nSee attached.\r\n")
+			}
 			for _, file := range f.mimeFiles {
 				fmt.Fprintf(w, "--report\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=report.pdf\r\n\r\nPDF %c\r\n", file)
 			}
@@ -448,6 +456,9 @@ func newOutlookAttachmentReader(t *testing.T) *outlookAttachmentReader {
 			for _, file := range f.files {
 				files = append(files, map[string]any{"@odata.type": "#microsoft.graph.fileAttachment", "id": string(file), "name": "report.pdf", "contentType": "application/pdf", "size": 5})
 			}
+			if f.image {
+				files = append(files, map[string]any{"@odata.type": "#microsoft.graph.fileAttachment", "id": "logo", "name": "logo.png", "contentType": "image/png", "size": 3, "isInline": true, "contentId": "logo@example.com"})
+			}
 			if err := json.NewEncoder(w).Encode(map[string]any{"value": files}); err != nil {
 				return nil, err
 			}
@@ -455,6 +466,8 @@ func newOutlookAttachmentReader(t *testing.T) *outlookAttachmentReader {
 			file := strings.TrimSuffix(strings.TrimPrefix(path, "/v1.0/me/messages/m/attachments/"), "/$value")
 			f.downloads = append(f.downloads, file)
 			fmt.Fprint(w, "PDF "+file)
+		case "/v1.0/me/messages/m/attachments/logo/$value":
+			fmt.Fprint(w, "PNG")
 		default:
 			if !strings.HasPrefix(path, "/v1.0/me/mailFolders/") {
 				t.Errorf("unexpected Graph request %s %s", r.Method, r.URL)
@@ -552,6 +565,41 @@ func TestOutlookMIMEAttachmentDownloadSurvivesReadSync(t *testing.T) {
 	download("read delta")
 	if len(f.downloads) > 1 {
 		t.Errorf("cached file downloaded again: %v", f.downloads)
+	}
+}
+
+// Outlook says a message has no attachments when its only files are images
+// shown in the body. A sync must leave those images in place.
+func TestOutlookBodyImagesSurviveReadSync(t *testing.T) {
+	for _, files := range []string{"", "a"} {
+		t.Run("files "+files, func(t *testing.T) {
+			f := newOutlookAttachmentReader(t)
+			f.image, f.mimeFiles, f.files = true, files, files
+			id := f.receive(t)
+			f.open(t, id, len(files))
+			image := func(stage string) {
+				t.Helper()
+				body := f.request("GET", fmt.Sprintf("/email/%d/body", id))
+				link := html.UnescapeString(regexp.MustCompile(`/api/message-file/inline/[^"]+`).FindString(body.Body.String()))
+				if link == "" {
+					t.Fatalf("%s: no image in the body %s", stage, body.Body)
+				}
+				if w := f.request("GET", link); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "PNG" {
+					t.Fatalf("%s: image = %d %q", stage, w.Code, w.Body)
+				}
+			}
+			image("opened")
+			f.markRead(t, id)
+			// Somebody also takes the file off the message in Outlook.
+			f.files = ""
+			f.sync(t, "next")
+			image("read delta")
+			f.open(t, id, 0)
+			var marked bool
+			if err := f.h.db.Read().QueryRow(`SELECT has_attachments FROM messages WHERE id = ?`, id).Scan(&marked); err != nil || marked {
+				t.Fatalf("marked as having attachments = %v, %v", marked, err)
+			}
+		})
 	}
 }
 

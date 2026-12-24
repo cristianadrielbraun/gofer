@@ -357,6 +357,13 @@ func TestOutlookSharedMoveKeepsANewerSave(t *testing.T) {
 			if err := db.CheckOutlookDraftReplacement(ctx, move); err != nil {
 				t.Fatalf("refused after a sync: %v", err)
 			}
+			if !opened.Provider {
+				missing := move
+				missing.EditedVersion = ProviderDraftVersion(before.MessageID, day, "missing-copy")
+				if err := db.CheckOutlookDraftReplacement(ctx, missing); !errors.Is(err, ErrMessageMutationSuperseded) {
+					t.Errorf("allowed a move after losing the editor's copy ID: %v", err)
+				}
+			}
 
 			draft.Subject, draft.Date = "Dinner", day.Add(time.Minute)
 			if err := tc.save(db, draft); err != nil {

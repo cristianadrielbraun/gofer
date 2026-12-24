@@ -449,8 +449,8 @@ func testOutlookSharedActions(t *testing.T, retainOriginal bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.saveOutlookGraphDraft(ctx, account, draftID, msg); err != nil {
-		t.Fatal(err)
+	if copyID, err := h.saveOutlookGraphDraft(ctx, account, draftID, msg); err != nil || copyID != providers.GraphID(box, "draft") {
+		t.Fatalf("shared draft copy = %q, %v", copyID, err)
 	}
 	cfg := &models.AccountConfig{AccountID: account, Provider: "outlook"}
 	if _, err := db.Write().Exec(`UPDATE messages SET body_text_path='fixture' WHERE id=?`, draftID); err != nil {
@@ -666,20 +666,28 @@ func TestOutlookSharedFromChangeAndDraftVersions(t *testing.T) {
 		}
 	}
 	// Outlook gives its own time, in whole seconds, to a draft it is sent.
-	readBack := func(t *testing.T, f *fixture) {
+	readBack := func(t *testing.T, f *fixture, subject string) {
 		t.Helper()
 		info, err := f.db.GetDraftProviderInfoInternal(t.Context(), account, draft)
 		if err != nil || info == nil {
 			t.Fatalf("draft = %+v, %v", info, err)
 		}
+		before, err := f.db.DraftVersion(t.Context(), account, draft, info.MessageID)
+		if err != nil || info.ProviderMessageID == "" {
+			t.Fatalf("draft before sync = %+v, %v", info, err)
+		}
+		from, _ := providers.GraphObject(info.ProviderMessageID)
+		if from == "" {
+			from = "owner@example.com"
+		}
 		if _, err := f.db.UpsertProviderSyncMessages(t.Context(), []storage.ProviderSyncMessage{{
 			AccountID: account, FolderID: info.FolderID, ProviderMessageID: info.ProviderMessageID, InternetMessageID: draft, IsDraft: true,
-			Subject: "Lunch", FromEmail: "owner@example.com", DateReceived: time.Now().UTC().Truncate(time.Second),
+			Subject: subject, FromEmail: from, DateReceived: before.SavedAt.UTC().Truncate(time.Second),
 		}}); err != nil {
 			t.Fatal(err)
 		}
 		version, err := f.db.DraftVersion(t.Context(), account, draft, info.MessageID)
-		if err != nil || version.Token == f.form.Get("draft_version") {
+		if err != nil || version.Token == before.Token {
 			t.Fatalf("the sync left the version at %q, %v, so this test checks nothing", version.Token, err)
 		}
 	}
@@ -704,12 +712,39 @@ func TestOutlookSharedFromChangeAndDraftVersions(t *testing.T) {
 	})
 	t.Run("read back by a sync first", func(t *testing.T) {
 		f := setup(t)
-		readBack(t, f)
+		readBack(t, f, "Lunch")
 		f.post(t, f.h.handleComposeDraft, http.StatusOK)
 		want(t, f, box+": Lunch")
 		f = setup(t)
-		readBack(t, f)
+		readBack(t, f, "Lunch")
 		send(t, f)
+	})
+	t.Run("scheduled, moved and read back", func(t *testing.T) {
+		f := setup(t)
+		identity := f.form.Get("identity_id")
+		f.form.Del("identity_id")
+		f.form.Del("from_changed")
+		f.form.Set("schedule_at", time.Now().UTC().Add(time.Hour).Truncate(5*time.Minute).Format(time.RFC3339))
+		sendID := f.post(t, f.h.handleComposeSchedule, http.StatusOK)["send_id"].(string)
+		f.form.Del("schedule_at")
+		info, err := f.db.GetDraftProviderInfoInternal(t.Context(), account, draft)
+		if err != nil || info == nil {
+			t.Fatalf("scheduled draft = %+v, %v", info, err)
+		}
+		version, err := f.db.DraftVersion(t.Context(), account, draft, info.MessageID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.form.Set("draft_version", version.Token)
+		f.form.Set("identity_id", identity)
+		f.form.Set("from_changed", "true")
+		f.post(t, f.h.handleComposeDraft, http.StatusOK)
+		want(t, f, box+": Lunch")
+		readBack(t, f, "Lunch")
+		queued, err := f.db.GetOutgoingSend(t.Context(), sendID)
+		if err != nil || queued.EnvelopeFrom != box || !f.h.deliveredSnapshotMatchesDraft(t.Context(), queued) {
+			t.Fatalf("scheduled send no longer matches the shared draft: %v", err)
+		}
 	})
 	t.Run("saved again in another window", func(t *testing.T) {
 		f := setup(t)
@@ -719,9 +754,14 @@ func TestOutlookSharedFromChangeAndDraftVersions(t *testing.T) {
 		newer, _ := f.post(t, f.h.handleComposeDraft, http.StatusOK)["draft_version"].(string)
 		f.form = older
 		f.form.Set("schedule_at", time.Now().UTC().Add(time.Hour).Truncate(5*time.Minute).Format(time.RFC3339))
-		for _, handler := range []http.HandlerFunc{f.h.handleComposeDraft, f.h.handleComposeSchedule, f.h.handleCompose} {
-			f.post(t, handler, http.StatusConflict)
-			want(t, f, "me: Dinner")
+		for _, synced := range []bool{false, true} {
+			if synced {
+				readBack(t, f, "Dinner")
+			}
+			for _, handler := range []http.HandlerFunc{f.h.handleComposeDraft, f.h.handleComposeSchedule, f.h.handleCompose} {
+				f.post(t, handler, http.StatusConflict)
+				want(t, f, "me: Dinner")
+			}
 		}
 		var queued int
 		if err := f.db.Read().QueryRow(`SELECT COUNT(*) FROM outgoing_sends`).Scan(&queued); err != nil || queued != 0 {

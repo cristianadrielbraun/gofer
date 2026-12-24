@@ -24,31 +24,33 @@ type outlookGraphDraftResponse struct {
 	InternetMessageID string `json:"internetMessageId"`
 }
 
-func (h *Handler) saveOutlookGraphDraft(ctx context.Context, accountID string, localMessageID int64, msg *message.OutgoingMessage) error {
+// saveOutlookGraphDraft saves a draft to Outlook in place of the copy saved
+// before, and records and returns the new copy's ID.
+func (h *Handler) saveOutlookGraphDraft(ctx context.Context, accountID string, localMessageID int64, msg *message.OutgoingMessage) (string, error) {
 	if h.mailCredentials() == nil {
-		return fmt.Errorf("microsoft oauth not configured")
+		return "", fmt.Errorf("microsoft oauth not configured")
 	}
 	box, err := h.db.OutlookSenderMailbox(ctx, accountID, msg.FromEmail)
 	if err != nil {
-		return err
+		return "", err
 	}
 	token, err := h.outlookMailboxToken(ctx, accountID, box)
 	if err != nil {
-		return err
+		return "", err
 	}
 	existing, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, msg.MessageID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var previousID string
 	if existing != nil {
 		source, err := h.db.FolderSharedMailbox(ctx, existing.FolderID)
 		if err != nil || source != box || existing.MessageID != localMessageID {
-			return fmt.Errorf("Outlook draft mailbox changed")
+			return "", fmt.Errorf("Outlook draft mailbox changed")
 		}
 		if providerID := strings.TrimSpace(existing.ProviderMessageID); providerID != "" {
 			if previous, _ := providers.GraphObject(providerID); previous != box {
-				return fmt.Errorf("Outlook draft identity changed")
+				return "", fmt.Errorf("Outlook draft identity changed")
 			}
 			previousID = providerID
 		}
@@ -56,15 +58,15 @@ func (h *Handler) saveOutlookGraphDraft(ctx context.Context, accountID string, l
 
 	createdID, err := h.createOutlookDraft(ctx, token, box, msg)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := h.db.SetMessageProviderMessageID(ctx, localMessageID, createdID); err != nil {
-		return err
+		return "", err
 	}
 	if previousID != "" && previousID != createdID {
 		h.retireOutlookDraft(ctx, accountID, previousID)
 	}
-	return nil
+	return createdID, nil
 }
 
 func (h *Handler) sendOutlookGraphMessage(ctx context.Context, cfg *models.AccountConfig, msg *message.OutgoingMessage, draftID string) (bool, string, string) {

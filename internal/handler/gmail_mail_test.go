@@ -305,7 +305,7 @@ func TestSaveGmailAPIDraftCreatesMIMEDraftAndCachesProviderMessageID(t *testing.
 
 	to, _ := message.ParseAddressList("recipient@example.com")
 	bcc, _ := message.ParseAddressList("hidden@example.com")
-	err = h.saveGmailAPIDraft(ctx, "acc", msgID, &message.OutgoingMessage{
+	returnedID, err := h.saveGmailAPIDraft(ctx, "acc", msgID, &message.OutgoingMessage{
 		FromEmail: "user@example.com",
 		To:        to,
 		Bcc:       bcc,
@@ -324,8 +324,8 @@ func TestSaveGmailAPIDraftCreatesMIMEDraftAndCachesProviderMessageID(t *testing.
 	if err := db.Read().QueryRowContext(ctx, `SELECT COALESCE(MAX(remote_message_id), '') FROM message_folder_state WHERE message_id = ?`, msgID).Scan(&providerID); err != nil {
 		t.Fatalf("query provider id: %v", err)
 	}
-	if providerID != "gmail-draft-message-1" {
-		t.Fatalf("remote_message_id = %q, want gmail-draft-message-1", providerID)
+	if providerID != "gmail-draft-message-1" || returnedID != providerID {
+		t.Fatalf("remote_message_id = %q, returned %q, want gmail-draft-message-1", providerID, returnedID)
 	}
 }
 
@@ -541,7 +541,7 @@ func TestGmailRepliesNameTheOriginalThread(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SaveDraftMessage() error = %v", err)
 		}
-		if err := h.saveGmailAPIDraft(ctx, "acc", localID, &draft); err != nil {
+		if _, err := h.saveGmailAPIDraft(ctx, "acc", localID, &draft); err != nil {
 			t.Fatalf("saveGmailAPIDraft() error = %v", err)
 		}
 	}

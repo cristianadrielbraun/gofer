@@ -3,6 +3,7 @@ package e2e
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -298,6 +299,54 @@ func TestUserComposeDraftAttachmentsIsolationAndDiscard(t *testing.T) {
 	}
 	if len(server.rawCopies("alice", "Drafts")) != 0 || len(server.rawCopies("bob", "Drafts")) != 1 {
 		t.Fatal("discard crossed owners or failed remotely")
+	}
+}
+
+// Each save gives a draft's attachments new IDs. A window that reopened the
+// draft still has its file after several saves, and sends it.
+func TestUserComposeReopenedDraftKeepsItsFile(t *testing.T) {
+	f, _, _ := newUserComposeFixture(t)
+	id, _, err := f.blobs.StoreComposeAttachment(t.Context(), "alice", "report.txt", strings.NewReader("quarterly numbers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"draft_id": {"<report@example.com>"}, "to": {"recipient@example.com"}, "subject": {"Report"}, "body": {"Here it is"}, "attachment_id": {id}, "attachment_filename": {"report.txt"}, "attachment_content_type": {"text/plain"}}
+	f.compose(t, "alice", "/compose/draft", form)
+	var localID int64
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		var err error
+		localID, err = db.GetMessageLocalIDByInternetIDInternal(t.Context(), f.accounts["alice"].ID, form.Get("draft_id"))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.request("alice", http.MethodGet, fmt.Sprintf("/api/drafts/%d", localID), "")
+	var draft struct {
+		Version     string `json:"draft_version"`
+		Attachments []struct {
+			ID, Filename string
+			Existing     bool
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &draft); err != nil || len(draft.Attachments) != 1 || draft.Attachments[0].Existing {
+		t.Fatalf("open draft: %d %s, %v", rec.Code, rec.Body.String(), err)
+	}
+	form.Set("attachment_id", draft.Attachments[0].ID)
+	form.Set("draft_version", draft.Version)
+	for _, body := range []string{"Here it is again", "Here is the new one"} {
+		form.Set("body", body)
+		form.Set("draft_version", fmt.Sprint(f.compose(t, "alice", "/compose/draft", form)["draft_version"]))
+		if err := f.imap.Sync(t.Context(), "alice", f.accounts["alice"].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send := f.sendStatus(t, "alice", fmt.Sprint(f.compose(t, "alice", "/compose", form)["send_id"]))
+	if raw := string(send.MIMEData); !strings.Contains(raw, "report.txt") || !strings.Contains(raw, base64.StdEncoding.EncodeToString([]byte("quarterly numbers"))) {
+		t.Fatalf("sent %s", raw)
+	}
+	// The copy is the user's alone.
+	if rec := f.request("bob", http.MethodPost, "/compose/draft", url.Values{"account_id": {f.accounts["bob"].ID}, "to": {"recipient@example.com"}, "subject": {"Report"}, "attachment_id": {draft.Attachments[0].ID}}.Encode()); rec.Code != http.StatusNotFound {
+		t.Fatalf("another user's file accepted: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
