@@ -74,7 +74,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		RawPath: rawPath,
 	}
 
-	msgReader, err := mail.CreateReader(bytes.NewReader(raw))
+	msgReader, err := createPartReader(bytes.NewReader(raw))
 	// An unknown charset still leaves a reader that can be used, which
 	// ExtractHTMLBody already relies on.
 	if err != nil && !message.IsUnknownCharset(err) {
@@ -259,7 +259,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 }
 
 func ExtractHTMLBody(r io.Reader) ([]byte, error) {
-	entity, err := message.Read(r)
+	entity, err := readEntity(r)
 	if err != nil {
 		if !message.IsUnknownCharset(err) {
 			return nil, fmt.Errorf("parse message: %w", err)
@@ -275,7 +275,7 @@ func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
 	if disposition == "attachment" {
 		return nil, nil
 	}
-	multipartReader := entity.MultipartReader()
+	multipartReader := partsReader(entity)
 	if multipartReader == nil {
 		contentType, _, _ := entity.Header.ContentType()
 		if contentType != "text/html" {
@@ -292,7 +292,7 @@ func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
 	selectAlternative := contentType == "multipart/alternative"
 	var selected []byte
 	for {
-		part, err := multipartReader.NextPart()
+		part, err := nextEntity(multipartReader)
 		if err == io.EOF {
 			break
 		}
