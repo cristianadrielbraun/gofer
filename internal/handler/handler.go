@@ -6891,6 +6891,7 @@ func (h *Handler) handleCompose(w http.ResponseWriter, r *http.Request) {
 	}
 	queued, err := h.queueOutgoingMessage(ctx, accountID, localDraftMessageID, draftID, msg, time.Now().UTC(), false)
 	if err != nil {
+		log.Printf("compose: queue account=%s: %v", accountID, err)
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to queue message")
 		return
 	}
@@ -6947,6 +6948,9 @@ func (h *Handler) handleComposeSchedule(w http.ResponseWriter, r *http.Request) 
 		// The form says how to send it, which the draft alone can't.
 		saved.Sender.apply(msg)
 	}
+	// Dated when it goes out, as Gmail and Outlook date a scheduled message:
+	// the MIME is built now and sent unchanged, Date header included.
+	msg.Date = scheduledFor.UTC()
 	scheduled, err := h.queueOutgoingMessage(r.Context(), saved.AccountID, saved.MessageID, saved.DraftID, msg, scheduledFor, true)
 	if err != nil {
 		writeComposeJSONError(w, r, http.StatusInternalServerError, "failed to schedule message")

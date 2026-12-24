@@ -188,7 +188,7 @@ func (h *Handler) handleOutgoingSendRetryNow(w http.ResponseWriter, r *http.Requ
 		writeOutgoingSendError(w, r, http.StatusBadRequest, "outgoing send id is required", false)
 		return
 	}
-	send, err := h.db.RetryOutgoingSendNow(r.Context(), h.userID(r.Context()), id)
+	send, err := h.db.RetryOutgoingSendNow(r.Context(), h.userID(r.Context()), id, datedForSendingNow)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
