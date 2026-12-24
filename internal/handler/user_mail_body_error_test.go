@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -77,34 +75,27 @@ func TestEmailBodyErrorEscapesScriptContent(t *testing.T) {
 	}
 }
 
-// A message that was downloaded but holds nothing to show says so. It used to
-// claim the download had failed.
-func TestEmailBodyOfDownloadedMessageWithoutContentIsNotCalledAFailedDownload(t *testing.T) {
-	h, db := newAccountOwnershipTestHandler(t)
-	raw := "From: Rosa Vidal <rosa@example.com>\r\nSubject: Lunch on Friday?\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\n"
-	rawPath := filepath.Join(t.TempDir(), "raw.eml")
-	if err := os.WriteFile(rawPath, []byte(raw), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Write().ExecContext(t.Context(), `INSERT INTO folders (id, account_id, remote_id, name, role) VALUES ('owner-inbox', 'victim-account', 'INBOX', 'Inbox', 'inbox')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Write().ExecContext(t.Context(), `INSERT INTO messages (id, account_id, internet_message_id, thread_id, subject, from_email, raw_path) VALUES (8, 'victim-account', '<lunch@example.com>', 'lunch', 'Lunch on Friday?', 'rosa@example.com', ?)`, rawPath); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Write().ExecContext(t.Context(), `INSERT INTO message_folder_state (message_id, folder_id, remote_uid) VALUES (8, 'owner-inbox', 8)`); err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest(http.MethodGet, "/email/8/body", nil)
-	req.SetPathValue("id", "8")
-	rec := httptest.NewRecorder()
-	h.handleEmailBody(rec, ownerRequest(req))
-	body := rec.Body.String()
-	if !strings.Contains(body, "downloaded, but Gofer couldn't read its content") {
-		t.Fatalf("body = %d %s, want the downloaded-but-unreadable text", rec.Code, body)
-	}
-	if strings.Contains(body, "couldn't be downloaded") || strings.Contains(body, "not saved yet") {
-		t.Fatalf("body = %s, still describes a failed download", body)
+// A message that was downloaded but whose text can't be read says so. It used
+// to claim the download had failed.
+func TestEmailBodyOfUnreadableMessageIsNotCalledAFailedDownload(t *testing.T) {
+	for name, content := range map[string]string{
+		"cut off":     "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nNoon?",
+		"no boundary": "Content-Type: multipart/mixed\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nNoon?\r\n--b--\r\n",
+		"broken text": "Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n%%%%\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, open := openSavedMessage(t, content)
+			for i := 1; i <= 2; i++ {
+				rec := open()
+				body := rec.Body.String()
+				if !strings.Contains(body, "downloaded, but Gofer couldn't read its content") {
+					t.Fatalf("opening %d = %d %s, want the downloaded-but-unreadable text", i, rec.Code, body)
+				}
+				if strings.Contains(body, "couldn't be downloaded") || strings.Contains(body, "not saved yet") {
+					t.Fatalf("opening %d = %s, still describes a failed download", i, body)
+				}
+			}
+		})
 	}
 }
 

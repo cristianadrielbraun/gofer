@@ -34,8 +34,8 @@ type emailBodyFailure struct {
 	KeepAccountID string `json:"keepAccountId,omitempty"`
 }
 
-// errMessageBodyUnreadable means the message was obtained and parsed, but no
-// body came out of it.
+// errMessageBodyUnreadable means the message was obtained, but none of its
+// text could be read. A message without text is not an error: it opens empty.
 var errMessageBodyUnreadable = errors.New("message body could not be read")
 
 // writeEmailBodyError answers a body iframe with a page that posts the failure

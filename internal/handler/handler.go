@@ -2048,8 +2048,8 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 	// that never reports its height.
 	var fetchErr error
 	var fetchAccountID string
-	// Set once the message itself was obtained, so that an empty body is not
-	// blamed on the download.
+	// Set once the message itself was obtained, so that text that can't be
+	// read is not blamed on the download.
 	var parsedNow bool
 	if msgID > 0 && !h.db.IsBodyFetchedInternal(ctx, msgID) {
 		info, err := h.db.GetMessageFetchInfoForUser(ctx, msgID, userID)
