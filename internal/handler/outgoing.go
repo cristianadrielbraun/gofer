@@ -278,7 +278,7 @@ func (h *Handler) queueComposeMessage(ctx context.Context, draft composeDraftSav
 		// the initial save. Otherwise require the usual content match,
 		// except where sync drops the stored body: nothing would match.
 		switch {
-		case version.Token == "" || draft.Version != "" && draft.Version != version.Token:
+		case version.Token == "" || draft.Version != "" && !version.Is(draft.Version):
 			snapshot.KeepDraft = true
 		case version.Provider:
 			snapshot.DraftRevision = version.Token
@@ -1016,13 +1016,15 @@ func (h *Handler) cleanupDeliveredDraft(ctx context.Context, send storage.Outgoi
 	if draftProvider == nil || draftProvider.MessageID != send.MessageID || strings.TrimSpace(draftProvider.ProviderMessageID) == "" {
 		return
 	}
+	// The draft is in the account it was written in, also when the message
+	// went out through the server of one of its identities.
 	var deleteErr error
-	switch send.Transport {
-	case storage.OutgoingTransportGmail:
+	switch draftProvider.AccountProvider {
+	case providers.ProviderGmail:
 		deleteErr = h.deleteGmailAPIDraft(ctx, send.AccountID, draftProvider.ProviderMessageID)
-	case storage.OutgoingTransportOutlook:
+	case providers.ProviderOutlook:
 		deleteErr = h.deleteOutlookGraphDraft(ctx, send.AccountID, draftProvider.ProviderMessageID)
-	case storage.OutgoingTransportJMAP:
+	case providers.ProviderJMAP:
 		deleteErr = h.deleteJMAPDraft(ctx, send.AccountID, send.DraftID, draftProvider.ProviderMessageID)
 	}
 	if deleteErr != nil {
@@ -1082,9 +1084,9 @@ func (h *Handler) matchesDraftVersion(ctx context.Context, send storage.Outgoing
 		return false
 	}
 	if delivered.DraftRevision != "" {
-		return version.Provider && version.Token == delivered.DraftRevision
+		return version.Provider && version.Is(delivered.DraftRevision)
 	}
-	if delivered.DraftVersion != "" && delivered.DraftVersion != version.Token {
+	if delivered.DraftVersion != "" && !version.Is(delivered.DraftVersion) {
 		return false
 	}
 	if delivered.DraftContent != "" {
@@ -1213,7 +1215,12 @@ func (h *Handler) refreshPendingOutgoingSend(ctx context.Context, saved composeD
 		return fmt.Errorf("build outgoing message: %w", err)
 	}
 	waiting := snapshotOutgoingMessage(msg)
-	waiting.DraftVersion = saved.Version
+	switch cfg.Provider {
+	case providers.ProviderGmail, providers.ProviderOutlook, providers.ProviderJMAP:
+		waiting.DraftRevision = saved.Version
+	default:
+		waiting.DraftVersion = saved.Version
+	}
 	snapshotJSON, err := json.Marshal(waiting)
 	if err != nil {
 		return fmt.Errorf("encode outgoing message: %w", err)

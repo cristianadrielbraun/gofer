@@ -6233,20 +6233,21 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		Attachments: outgoingAttachments,
 	}
 	sender.apply(providerDraft)
+	var copyID string
 	switch strings.TrimSpace(account.Provider) {
 	case providers.ProviderOutlook:
-		if err := h.saveOutlookGraphDraft(ctx, accountID, msgID, providerDraft); err != nil {
+		if copyID, err = h.saveOutlookGraphDraft(ctx, accountID, msgID, providerDraft); err != nil {
 			log.Printf("outlook draft save account=%s message=%d: %v", accountID, msgID, err)
 			return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save Outlook draft"}
 		}
 	case providers.ProviderJMAP:
-		if err := h.saveJMAPDraft(ctx, accountID, msgID, providerDraft); err != nil {
+		if copyID, err = h.saveJMAPDraft(ctx, accountID, msgID, providerDraft); err != nil {
 			log.Printf("jmap draft save account=%s message=%d: %v", accountID, msgID, err)
 			return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save JMAP draft"}
 		}
 	case providers.ProviderGmail:
 		if gmailAPIMailRuntimeEnabled() {
-			if err := h.saveGmailAPIDraft(ctx, accountID, msgID, providerDraft); err != nil {
+			if copyID, err = h.saveGmailAPIDraft(ctx, accountID, msgID, providerDraft); err != nil {
 				log.Printf("gmail draft save account=%s message=%d: %v", accountID, msgID, err)
 				return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save Gmail draft"}
 			}
@@ -6264,7 +6265,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 	}
 	h.publishMutation(accountID, draftFolderID)
 
-	return composeDraftSaveResult{Version: storage.LocalDraftVersion(msgID, savedAt), AccountID: accountID, DraftID: draftID, MessageID: msgID, DraftFolderID: draftFolderID, Sender: &sender}, nil
+	return composeDraftSaveResult{Version: storage.ProviderDraftVersion(msgID, savedAt, copyID), AccountID: accountID, DraftID: draftID, MessageID: msgID, DraftFolderID: draftFolderID, Sender: &sender}, nil
 }
 
 func (h *Handler) handleDiscardComposeDraft(w http.ResponseWriter, r *http.Request) {
@@ -6756,18 +6757,16 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// A save between loading the message and reading its provider
-	// revision must not give this editor a version it never saw.
+	// A save between loading the message and reading its version must not
+	// give this editor a version it never saw.
 	version := storage.LocalDraftVersion(localID, email.ReceivedAt)
-	if h.userMutationState != nil {
-		current, err := h.db.DraftVersion(r.Context(), email.AccountID, email.InternetMessageID, localID)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		if current.SavedAt.Equal(email.ReceivedAt) {
-			version = current.Token
-		}
+	current, err := h.db.DraftVersion(r.Context(), email.AccountID, email.InternetMessageID, localID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if current.SavedAt.Equal(email.ReceivedAt) {
+		version = current.Token
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
