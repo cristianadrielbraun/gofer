@@ -1066,6 +1066,8 @@ type SyncMessage struct {
 	// Arrived marks mail that just came in, as opposed to mail a first or
 	// catch-up sync finds. Mail rules act on it.
 	Arrived bool
+	// OriginalMessageID is the submitted ID when the server renamed the copy.
+	OriginalMessageID string
 }
 
 type ProviderSyncMessage struct {
@@ -1746,6 +1748,17 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 		// Drafts are left out, and so is the copy Gofer saves of mail it
 		// sends, which has no UID and a Message-ID Gofer made.
 		if !m.IsDraft && m.RemoteUID != 0 {
+			// Keep the submitted ID for the send worker and the server's
+			// normalized ID for replies that refer to the renamed copy.
+			if m.OriginalMessageID != "" {
+				saved, err := renamedIMAPSentCopyTx(ctx, tx, m)
+				if err != nil {
+					return err
+				}
+				if saved != "" {
+					m.MessageID = saved
+				}
+			}
 			stored, err := imapCopyStoredTx(ctx, tx, m.AccountID, m.MessageID, m.FolderID, m.RemoteUID)
 			if err != nil {
 				return err
