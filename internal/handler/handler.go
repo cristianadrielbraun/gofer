@@ -2295,10 +2295,14 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 	}
 	layout := `html{overflow-x:auto!important;overflow-y:` + overflowY + `!important}body{overflow:visible!important}`
 	if !original {
+		// Tables and pictures wider than the pane shrink to it, less the 8px a
+		// message has on each side. The limit is the pane, not the parent: a
+		// percentage would also count toward column widths and squeeze a
+		// picture beside long text, in panes with room for both. Whatever
+		// can't shrink scrolls sideways.
 		layout += `
-:where(table[width]){max-width:100%}
-:where(table[width]:not(:has(> thead,> tfoot,> tbody > tr > th,> tbody > tr > :nth-child(2)))){table-layout:fixed}
-:where(img[width]:not([height])){max-width:100%}
+:where(table[width]:not([width$="%"])){max-width:calc(100vw - 16px)}
+:where(img[width]:not([height])){max-width:calc(100vw - 16px)}
 :where(img[data-remote-src][alt]){max-width:100%;white-space:normal;overflow-wrap:anywhere}
 `
 	}
