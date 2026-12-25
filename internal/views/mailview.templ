@@ -1508,8 +1508,9 @@ templ mailMoveNewRow(account models.Account) {
 // MailLabelsDialog adds and removes labels on one or more emails. Each label
 // is checked when all the emails have it and partly checked when some do;
 // Apply sends only what was changed. Typing a name that doesn't exist yet
-// offers to create it.
-templ MailLabelsDialog(options, colors []MailLabelOption, mixedProviders bool) {
+// offers to create it. archivable offers to archive the emails with it, for
+// when they aren't all in Archive or Trash already.
+templ MailLabelsDialog(options, colors []MailLabelOption, mixedProviders, archivable bool) {
 	@dialog.Dialog(dialog.Props{ID: "mail-labels-dialog"}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-sm"}) {
 			@dialog.Header() {
@@ -1561,9 +1562,19 @@ templ MailLabelsDialog(options, colors []MailLabelOption, mixedProviders bool) {
 			<template data-mail-labels-row-template>
 				@mailLabelsDialogRow("", MailLabelOnNone)
 			</template>
-			@dialog.Footer() {
+			@dialog.Footer(dialog.FooterProps{Class: "flex-wrap"}) {
 				@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline, Class: "h-8 px-3 text-xs"}) {
 					{ i18n.T(ctx, "common.cancel") }
+				}
+				if archivable {
+					@button.Button(button.Props{
+						Variant:    button.VariantOutline,
+						Class:      "h-8 px-3 text-xs",
+						Disabled:   true,
+						Attributes: templ.Attributes{"data-mail-labels-apply": "archive", "data-on-click": onAction("applyLabelsDialog", true)},
+					}) {
+						{ i18n.T(ctx, "mail.labels.apply_archive") }
+					}
 				}
 				@button.Button(button.Props{
 					Class:      "h-8 px-3 text-xs",

@@ -5135,6 +5135,7 @@
   "mail.folder_menu.spam_to_trash": "Alle in den Papierkorb verschieben",
   "mail.folder_menu.sync_account": "Dieses Konto synchronisieren",
   "mail.from_warning.gmail": "Gmail hat dies als {actual} gesendet: {wanted} ist in Gmail keine bestätigte Adresse zum Senden als.",
+  "mail.labels.apply_archive": "Übernehmen und archivieren",
   "mail.labels.create_prefix": "„",
   "mail.labels.create_suffix": "“",
   "mail.labels.empty": "Noch keine Labels. Gib einen Namen ein, um eines zu erstellen.",

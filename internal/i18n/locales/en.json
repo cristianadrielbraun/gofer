@@ -5146,6 +5146,7 @@
   "mail.folder_menu.spam_to_trash": "Move all to Trash",
   "mail.folder_menu.sync_account": "Sync this account",
   "mail.from_warning.gmail": "Gmail sent this as {actual}: {wanted} isn't a verified send-as address in Gmail.",
+  "mail.labels.apply_archive": "Apply and archive",
   "mail.labels.create_prefix": "Create “",
   "mail.labels.create_suffix": "”",
   "mail.labels.empty": "No labels yet. Type a name to create one.",

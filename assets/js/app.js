@@ -5783,15 +5783,19 @@ document.addEventListener("DOMContentLoaded", function () {
       // Separate Delete presses can advance immediately. Archive, Move and
       // search results need a fresh list to tell whether the row stayed.
       if (pending.optimistic) advance()
-      // The Move dialog can still be closing. It hands focus back once its
-      // exit animation is over, and says so with dialog-close; a hidden
-      // portal means it has gone already.
-      var dialog = document.getElementById("mail-move-dialog")
-      if (dialog && dialog.closest("[hidden]")) dialog = null
-      if (dialog) dialog.addEventListener("dialog-close", function () {
-        dialog = null
+      // The Move or Labels dialog can still be closing. It says dialog-close
+      // once its exit animation is over and hands focus back right after, so
+      // the promise lets that go first. A hidden portal means it has gone
+      // already.
+      var dialog = [document.getElementById("mail-move-dialog"), document.getElementById("mail-labels-dialog")].find(function (each) {
+        return each && !each.closest("[hidden]")
+      })
+      var closing = dialog && new Promise(function (resolve) {
+        dialog.addEventListener("dialog-close", resolve, { once: true })
+      }).then(function () {
+        closing = null
         active = document.activeElement
-      }, { once: true })
+      })
 
       // A refused mutation can roll back immediately. Once it succeeds,
       // only a successful refresh can tell us that a row is still present.
@@ -5827,16 +5831,13 @@ document.addEventListener("DOMContentLoaded", function () {
             })
             return
           }
-          settle(true)
+          return settle(true)
         }
       }
 
       function settle(updated) {
         if (list.pendingRemovals.get(emailId) !== pending) return false
-        if (updated && dialog && sameList()) {
-          dialog.addEventListener("dialog-close", function () { settle(true) }, { once: true })
-          return
-        }
+        if (updated && closing && sameList()) return closing.then(function () { return settle(true) })
         list.pendingRemovals.delete(emailId)
         if (pending.toast) removeGoferToastNow(pending.toast)
         if (!sameList()) return false
@@ -5870,7 +5871,8 @@ document.addEventListener("DOMContentLoaded", function () {
     // anchor is where the action was asked for, for a popover about it.
     // only, when given, is what to act on instead of the selection, as
     // { id, thread } targets, and the selection then stays as it is: a
-    // card's button on a card outside the selection.
+    // card's button on a card outside the selection. Archiving returns a promise
+    // for when the list shows the result, or nothing when it couldn't start.
     function performMailSelectionAction(action, anchor, only) {
       if (mailSelectionBusy || (!only && selectedMailIds.size === 0)) return
       var ids = only ? only.map(function (target) { return target.id }) : Array.from(selectedMailIds)
@@ -5880,8 +5882,8 @@ document.addEventListener("DOMContentLoaded", function () {
       if (action === "archive" && !mailFolderIsArchive(currentMailListFolderID()) && archiveSelectionBlocked(ids, anchor, only)) return
       if (action === "labels") {
         var labelTargets = actionTargets()
-        openLabelsDialog(labelTargets, function () {
-          finish()
+        var labelListKey = mailSelectAllKey(currentMailListController())
+        var refreshLabels = function () {
           if (virtualMailList && typeof virtualMailList.refreshCurrentFolder === "function") {
             virtualMailList.refreshCurrentFolder({ noAnimation: true }).catch(function () {})
           }
@@ -5889,6 +5891,21 @@ document.addEventListener("DOMContentLoaded", function () {
           if (currentEmail && ids.indexOf(currentEmail) !== -1 && window.htmx) {
             htmx.ajax("GET", mailViewRequestURL(currentEmail), { target: "#mail-view", swap: "innerHTML" })
           }
+        }
+        openLabelsDialog(labelTargets, function () {
+          finish()
+          refreshLabels()
+        }, function (request) {
+          // Saving labels can take a while, and the list or the selection can
+          // be another one by now. The emails the dialog was for still go. In
+          // an Archive folder the action below would bring them back instead.
+          if (mailSelectAllKey(currentMailListController()) !== labelListKey || mailFolderIsArchive(currentMailListFolderID())) {
+            return archiveOutsideList(request).then(refreshLabels)
+          }
+          var selected = !only && selectedMailIds.size === ids.length && ids.every(function (id) { return selectedMailIds.has(id) })
+          var archiving = performMailSelectionAction("archive", null, selected ? null : labelTargets)
+          // Search results and some folders keep archived mail in the list.
+          return archiving && archiving.then(function () { if (ids.some(mailRowById)) refreshLabels() })
         })
         return
       }
@@ -5924,23 +5941,24 @@ document.addEventListener("DOMContentLoaded", function () {
         var extra = starring ? { state: action === "star" ? "starred" : "unstarred" } : null
         if (action === "delete") extra = { folder_id: currentMailListFolderID() }
         if (action === "spam" || action === "not-spam" || action === "unarchive") extra = { folder_id: currentMailListFolderID() }
-        sendBulkMessageAction(path, targets, extra).then(function (totals) {
+        return sendBulkMessageAction(path, targets, extra).then(function (totals) {
+          var shown
           showMailActionSkippedToast(action, totals)
           if (completeRemoval) {
-            completeRemoval(!!totals.updated, true)
+            shown = completeRemoval(!!totals.updated, true)
             if (!totals.updated && !totals.missingFolder && !totals.kept_trash) showGoferToast({ title: goferT(action === "archive" ? "js.mail.archive.failed" : "js.mail.delete.failed"), variant: "error", duration: 5000 })
           } else if (virtualMailList && typeof virtualMailList.refreshCurrentFolder === "function") {
-            virtualMailList.refreshCurrentFolder({ noAnimation: starring }).catch(function () {}).then(function () { clearOptimisticRemove(ids) })
+            shown = virtualMailList.refreshCurrentFolder({ noAnimation: starring }).catch(function () {}).then(function () { clearOptimisticRemove(ids) })
           } else {
             clearOptimisticRemove(ids)
           }
           refreshSidebarUnread()
+          return shown
         }, function (err) {
           if (!completeRemoval) throw err
           completeRemoval(false)
           showGoferToast({ title: goferT(action === "archive" ? "js.mail.archive.failed" : "js.mail.delete.failed"), variant: "error", duration: 5000 })
         })
-        return
       }
 
       mailSelectionBusy = true
@@ -5963,6 +5981,18 @@ document.addEventListener("DOMContentLoaded", function () {
       }).finally(function () {
         mailSelectionBusy = false
         syncMailSelectionControls()
+      })
+    }
+
+    // archiveOutsideList archives what the Labels dialog was opened for without
+    // touching the rows and the selection on screen, which can be other mail's.
+    function archiveOutsideList(request) {
+      return sendBulkMessageAction("/api/messages/archive", request.targets, { folder_id: request.folderID, search_scope: request.searchScope }).then(function (totals) {
+        showMailActionSkippedToast("archive", totals)
+        return totals.updated || totals.missingFolder
+      }, function () {}).then(function (answered) {
+        if (!answered) showGoferToast({ title: goferT("js.mail.archive.failed"), variant: "error", duration: 5000 })
+        refreshSidebarUnread()
       })
     }
 
@@ -27066,8 +27096,9 @@ function beginOptimisticMailRemoval(emailId, keepReader) {
 // date once the server has done what was asked. The action has worked by
 // then, so nothing here may count as it failing.
 function finishOptimisticMailRemoval(vml, completeRemoval) {
+  var shown
   try {
-    if (completeRemoval) completeRemoval(true)
+    if (completeRemoval) shown = completeRemoval(true)
     else if (vml && typeof vml.refreshCurrentFolder === "function") {
       vml.refreshCurrentFolder({ noAnimation: true }).catch(function () {})
     }
@@ -27075,6 +27106,7 @@ function finishOptimisticMailRemoval(vml, completeRemoval) {
   } catch (err) {
     console.error("refresh after a mail action:", err)
   }
+  return shown
 }
 
 function restoreOptimisticMailRemoval(emailId, vml) {
@@ -27451,6 +27483,8 @@ function placeArchiveUnavailable(panel, anchor) {
 // in the same folder. thread says it has a conversation, for the wording of
 // a failure. Once done, a toast counts what went and names what stayed,
 // such as replies in Sent; when the server refuses, the email stays open.
+// Returns a promise for when the list shows the result, or nothing when it
+// couldn't start.
 function archiveThread(emailId, button, thread) {
   if (window.mailRemovalBlocked && window.mailRemovalBlocked(emailId)) return
   var account = button && button.dataset ? button.dataset.mailArchiveAccount : ""
@@ -27464,7 +27498,7 @@ function archiveThread(emailId, button, thread) {
     showGoferToast({ title: thread ? goferT("js.mail.archive.thread_failed") : goferT("js.mail.archive.failed"), description: reason || goferT("js.common.please_try_again"), variant: "error", icon: "error", duration: 8000 })
   }
   var completeRemoval = window.beginMailRemovalSelection && window.beginMailRemovalSelection(String(emailId), true)
-  fetch("/api/messages/" + emailId + "/thread/archive", { method: "POST" })
+  return fetch("/api/messages/" + emailId + "/thread/archive", { method: "POST" })
     .then(function (response) {
       if (!response.ok) {
         if (completeRemoval) completeRemoval(false)
@@ -27477,7 +27511,7 @@ function archiveThread(emailId, button, thread) {
       }
       return response.json().catch(function () { return {} }).then(function (result) {
         showMailArchivedToast(result)
-        archivedFromReader(emailId, completeRemoval)
+        return archivedFromReader(emailId, completeRemoval)
       })
     })
     .catch(function () {
@@ -27876,14 +27910,52 @@ var _labelsDialog = null
 // A message in a thread can sit in another folder than the one being read,
 // so its menu passes that folder along.
 function openMessageLabels(emailId, thread, folderID) {
+  var fromMenu = !!folderID
   if (!folderID) {
     var reader = document.querySelector("[data-mail-view-folder]")
     folderID = reader ? reader.getAttribute("data-mail-view-folder") : ""
   }
-  openLabelsDialog([{ id: String(emailId), thread: !!thread, folder_id: folderID }], function () { refreshAfterLabelMutation(emailId) })
+  var openEmailId = mailListOpenEmailID()
+  openLabelsDialog([{ id: String(emailId), thread: !!thread, folder_id: folderID }], function () { refreshAfterLabelMutation(emailId) }, function (request) {
+    if (typeof window.goferRefreshMailSidebarBody === "function") window.goferRefreshMailSidebarBody()
+    var archiving
+    if (fromMenu || request.searchScope || (window.GoferMailSearch && window.GoferMailSearch.scope())) {
+      archiving = archiveLabeledMessages(emailId, thread, request)
+    } else {
+      var button = document.querySelector('#mail-view [data-mail-view-email="' + CSS.escape(String(emailId)) + '"] [data-mail-archive-account]')
+      archiving = archiveThread(emailId, button, thread)
+    }
+    // The email stays open when it couldn't be archived, when the list keeps
+    // archived mail and when other messages of its conversation are left.
+    return archiving && archiving.then(function () {
+      if (openEmailId && mailListOpenEmailID() === openEmailId) refreshAfterLabelMutation(openEmailId)
+    })
+  })
 }
 
-function openLabelsDialog(targets, done) {
+// mailListOpenEmailID is the email the list shows as open in the reader, or ""
+// when there is none.
+function mailListOpenEmailID() {
+  var container = document.getElementById("mail-list-scroll")
+  var list = container && container._virtualMailList
+  return String(list && list.selectedEmailId || "")
+}
+
+// archiveLabeledMessages archives exactly what the reader's Labels dialog was
+// opened for: one message of a conversation, or what a search found of it.
+function archiveLabeledMessages(emailId, thread, request) {
+  return moveMessagesOutOfFolder(emailId, "/api/messages/archive", { targets: request.targets, folder_id: request.folderID, search_scope: request.searchScope }, {
+    moved: function () { if (!thread) showMailArchivedToast({ count: 1 }) },
+    failed: function (reason) {
+      showGoferToast({ title: thread ? goferT("js.mail.archive.thread_failed") : goferT("js.mail.archive.failed"), description: reason, variant: "error", icon: "error", duration: 8000 })
+    },
+  })
+}
+
+// done runs once the changes are saved and brings the page up to date. For
+// Apply and archive, archive runs in its place with what the dialog was opened
+// for, and returns nothing when it couldn't start.
+function openLabelsDialog(targets, done, archive) {
   var search = window.GoferMailSearch
   var selection = mailActionPayload({ targets: targets.map(function (target) {
     if (target.folder_id || !search) return target
@@ -27907,7 +27979,7 @@ function openLabelsDialog(targets, done) {
         document.body.appendChild(host)
       }
       host.innerHTML = html
-      _labelsDialog = { targets: selection.targets, folderID: selection.folder_id, searchScope: selection.search_scope || null, done: done }
+      _labelsDialog = { targets: selection.targets, folderID: selection.folder_id, searchScope: selection.search_scope || null, done: done, archive: archive }
       host.querySelectorAll('[data-mail-labels-check][data-state="some"]').forEach(function (check) { check.indeterminate = true })
       var search = host.querySelector("[data-mail-labels-search]")
       window.templ.dialog.open("mail-labels-dialog")
@@ -27968,8 +28040,7 @@ function syncLabelsDialogApply() {
   var changed = Array.prototype.some.call(root.querySelectorAll("[data-mail-labels-check]"), function (check) {
     return check.getAttribute("data-state") !== check.getAttribute("data-initial")
   })
-  var apply = root.querySelector("[data-mail-labels-apply]")
-  if (apply) apply.disabled = !changed
+  root.querySelectorAll("[data-mail-labels-apply]").forEach(function (apply) { apply.disabled = !changed })
 }
 
 function filterLabelsDialog() {
@@ -28034,7 +28105,9 @@ function createLabelFromSearch() {
   search.focus()
 }
 
-function applyLabelsDialog() {
+// With archive, the emails are archived too, but only once every change is
+// saved: an email that kept its old labels also stays where it is.
+function applyLabelsDialog(archive) {
   var root = labelsDialogRoot()
   var state = _labelsDialog
   if (!root || !state) return
@@ -28067,6 +28140,8 @@ function applyLabelsDialog() {
   run.then(function () {
     if (failures.length) {
       showGoferToast({ title: goferT("js.mail.labels.some_failed"), description: failures.join(" "), variant: "error", icon: "error", duration: 8000 })
+    } else if (archive && state.archive && state.archive(state)) {
+      return
     }
     if (typeof state.done === "function") state.done()
   })
@@ -28090,7 +28165,12 @@ function postLabelChunk(path, targets, label, folderID, flagColor, searchScope) 
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(mailActionPayload(body)),
   }).then(function (response) {
-    if (response.ok) return
+    if (response.ok) {
+      // The server answers OK when it could label at least one of the emails.
+      return response.json().then(function (result) {
+        if (result && result.failed) throw new Error("some labels weren't saved")
+      })
+    }
     return response.text().then(function (text) {
       var err = new Error("label change failed")
       err.reason = String(text || "").trim() || goferT("js.common.server_answered", { status: response.status })
@@ -28157,9 +28237,10 @@ function unarchiveThread(emailId) {
 // failed(reason) after the email is back in the list.
 function moveMessagesOutOfFolder(emailId, path, body, report) {
   if (window.mailRemovalBlocked(emailId)) return
-  var completeRemoval = path === "/api/messages/move" && window.beginMailRemovalSelection(String(emailId), body.targets[0].thread)
+  var archiving = path === "/api/messages/archive"
+  var completeRemoval = (archiving || path === "/api/messages/move") && window.beginMailRemovalSelection(String(emailId), body.targets[0].thread)
   var vml = beginOptimisticMailRemoval(emailId, !!completeRemoval)
-  fetch(path, {
+  return fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(mailActionPayload(body))
@@ -28190,13 +28271,14 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
         if (report) report.failed(goferT("js.common.please_try_again"))
         return
       }
-      finishOptimisticMailRemoval(vml, completeRemoval)
+      var shown = finishOptimisticMailRemoval(vml, completeRemoval)
       if (report) report.moved()
+      return shown
     })
     .catch(function (err) {
       if (completeRemoval) completeRemoval(false)
       else restoreOptimisticMailRemoval(emailId, vml)
-      if (err && err.missingFolder) showMissingFolderToast(err.missingFolder, goferT("js.mail.move.email_failed"))
+      if (err && err.missingFolder) showMissingFolderToast(err.missingFolder, goferT(archiving ? "js.mail.archive.failed" : "js.mail.move.email_failed"))
       else if (report) report.failed(err && err.reason ? err.reason : goferT("js.common.please_try_again"))
     })
 }

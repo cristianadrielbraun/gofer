@@ -5146,6 +5146,7 @@
   "mail.folder_menu.spam_to_trash": "Mover todo a la papelera",
   "mail.folder_menu.sync_account": "Sincronizar esta cuenta",
   "mail.from_warning.gmail": "Gmail lo envió como {actual}: {wanted} no es una dirección «Enviar como» verificada en Gmail.",
+  "mail.labels.apply_archive": "Aplicar y archivar",
   "mail.labels.create_prefix": "Crear «",
   "mail.labels.create_suffix": "»",
   "mail.labels.empty": "Todavía no hay etiquetas. Escribe un nombre para crear una.",

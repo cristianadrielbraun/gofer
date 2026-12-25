@@ -5145,6 +5145,7 @@
   "mail.folder_menu.spam_to_trash": "Sposta tutto nel Cestino",
   "mail.folder_menu.sync_account": "Sincronizza questo account",
   "mail.from_warning.gmail": "Gmail l'ha inviato come {actual}: {wanted} non è un indirizzo di invio verificato in Gmail.",
+  "mail.labels.apply_archive": "Applica e archivia",
   "mail.labels.create_prefix": "Crea “",
   "mail.labels.create_suffix": "”",
   "mail.labels.empty": "Ancora nessuna etichetta. Digita un nome per crearne una.",

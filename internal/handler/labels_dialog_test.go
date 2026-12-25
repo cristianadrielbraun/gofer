@@ -139,3 +139,68 @@ func TestLabelsDialogMarksLabelsOnAllSomeOrNoneOfTheEmails(t *testing.T) {
 		}
 	}
 }
+
+func TestLabelsDialogOffersToArchiveUnlessTheEmailsAreInArchiveOrTrash(t *testing.T) {
+	ctx := context.Background()
+	db, err := storage.New(filepath.Join(t.TempDir(), "gofer.db"))
+	if err != nil {
+		t.Fatalf("storage.New() error = %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Write().ExecContext(ctx, `INSERT OR IGNORE INTO users (id, username, username_normalized, name) VALUES ('default', 'default', 'default', 'Default')`); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `INSERT INTO accounts (id, user_id, provider, email_address) VALUES ('acc', 'default', ?, 'user@example.com')`, providers.ProviderIMAP); err != nil {
+		t.Fatalf("insert account: %v", err)
+	}
+	ids := make(map[string]string)
+	for _, role := range []string{"inbox", "sent", "archive", "trash"} {
+		if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: "acc_" + role, AccountID: "acc", RemoteID: role, Name: role, Role: role, Selectable: true}}); err != nil {
+			t.Fatalf("UpsertFolders(%s) error = %v", role, err)
+		}
+		messageID := "<" + role + "@example.com>"
+		if err := db.UpsertSyncMessages(ctx, []storage.SyncMessage{{
+			AccountID: "acc", FolderID: "acc_" + role, RemoteUID: 1, MessageID: messageID,
+			Subject: "Mail in " + role, FromEmail: "village@example.com", DateSent: time.Now(), IsRead: true,
+		}}); err != nil {
+			t.Fatalf("UpsertSyncMessages(%s) error = %v", role, err)
+		}
+		id, err := db.GetMessageLocalIDByInternetIDInternal(ctx, "acc", messageID)
+		if err != nil || id == 0 {
+			t.Fatalf("message in %s = %d, %v", role, id, err)
+		}
+		ids[role] = strconv.FormatInt(id, 10)
+	}
+
+	h := &Handler{db: db, syncer: mail.NewSyncOrchestrator(db, nil, nil, nil)}
+	for _, test := range []struct {
+		roles []string
+		want  bool
+	}{
+		{[]string{"inbox"}, true},
+		{[]string{"sent"}, true},
+		{[]string{"archive"}, false},
+		{[]string{"trash"}, false},
+		{[]string{"archive", "trash"}, false},
+		{[]string{"archive", "inbox"}, true},
+	} {
+		var targets []string
+		for _, role := range test.roles {
+			targets = append(targets, `{"id":"`+ids[role]+`","folder_id":"acc_`+role+`"}`)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/mail/labels-dialog", strings.NewReader(`{"targets":[`+strings.Join(targets, ",")+`]}`))
+		req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "default"}))
+		rec := httptest.NewRecorder()
+		h.handleLabelsDialog(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%v: status = %d; body=%s", test.roles, rec.Code, rec.Body.String())
+		}
+		html := rec.Body.String()
+		if !strings.Contains(html, `data-mail-labels-apply=""`) && !strings.Contains(html, `data-mail-labels-apply `) {
+			t.Fatalf("%v: the dialog has no Apply button", test.roles)
+		}
+		if got := strings.Contains(html, `data-mail-labels-apply="archive"`); got != test.want {
+			t.Errorf("%v: Apply and archive shown = %v, want %v", test.roles, got, test.want)
+		}
+	}
+}

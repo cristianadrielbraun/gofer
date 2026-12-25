@@ -5135,6 +5135,7 @@
   "mail.folder_menu.spam_to_trash": "Mută toate mesajele în coșul de gunoi",
   "mail.folder_menu.sync_account": "Sincronizează acest cont",
   "mail.from_warning.gmail": "Gmail a trimis acest mesaj de la {actual}. Adresa {wanted} nu a fost verificată ca adresă de expediere în Gmail.",
+  "mail.labels.apply_archive": "Aplică și arhivează",
   "mail.labels.create_prefix": "Creează „",
   "mail.labels.create_suffix": "”",
   "mail.labels.empty": "Încă nu există etichete. Introdu un nume pentru a crea una.",

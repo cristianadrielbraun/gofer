@@ -5146,6 +5146,7 @@
   "mail.folder_menu.spam_to_trash": "全部移到回收站",
   "mail.folder_menu.sync_account": "同步此账户",
   "mail.from_warning.gmail": "Gmail 以 {actual} 的身份发送了此邮件：{wanted} 不是 Gmail 中已验证的发件地址。",
+  "mail.labels.apply_archive": "应用并归档",
   "mail.labels.create_prefix": "创建“",
   "mail.labels.create_suffix": "”",
   "mail.labels.empty": "还没有标签。输入名称即可创建。",

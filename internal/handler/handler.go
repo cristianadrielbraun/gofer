@@ -1190,7 +1190,12 @@ func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 		slices.SortFunc(options, func(a, b views.MailLabelOption) int {
 			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 		})
-		return views.MailLabelsDialog(options, colorOptions, mixedProviders), nil
+		// The same mail handleArchiveMessages leaves where it is.
+		archivable := slices.ContainsFunc(targets, func(target ownedMessageTarget) bool {
+			role := target.Infos[0].FolderRole
+			return role != "archive" && role != "trash"
+		})
+		return views.MailLabelsDialog(options, colorOptions, mixedProviders, archivable), nil
 	})
 }
 
