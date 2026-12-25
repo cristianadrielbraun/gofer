@@ -5,6 +5,8 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,7 +31,7 @@ func TestAccountKeepContent(t *testing.T) {
 		t.Fatalf("new account keeps %q (%v), want when opened", got, err)
 	}
 	for _, level := range []models.KeepContent{models.KeepContentDays(90), models.KeepContentAll, models.KeepContentWhenOpened} {
-		if err := db.SetAccountKeepContentGuarded(ctx, "reader", "acct", level, nil); err != nil {
+		if err := db.SetAccountKeepMailGuarded(ctx, "reader", "acct", KeepMailChange{Level: new(level)}, nil); err != nil {
 			t.Fatalf("set %q: %v", level, err)
 		}
 		if got, err := db.AccountKeepContent(ctx, "reader", "acct"); err != nil || got != level {
@@ -37,17 +39,17 @@ func TestAccountKeepContent(t *testing.T) {
 		}
 	}
 	for _, level := range []models.KeepContent{"days:7", "days:", "everything"} {
-		if err := db.SetAccountKeepContentGuarded(ctx, "reader", "acct", level, nil); !errors.Is(err, ErrKeepContentInvalid) {
+		if err := db.SetAccountKeepMailGuarded(ctx, "reader", "acct", KeepMailChange{Level: new(level)}, nil); !errors.Is(err, ErrKeepContentInvalid) {
 			t.Errorf("level %q: %v, want ErrKeepContentInvalid", level, err)
 		}
 	}
-	if err := db.SetAccountKeepContentGuarded(ctx, "other", "acct", models.KeepContentAll, nil); !errors.Is(err, sql.ErrNoRows) {
+	if err := db.SetAccountKeepMailGuarded(ctx, "other", "acct", KeepMailChange{Level: new(models.KeepContentAll)}, nil); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("another owner's account: %v, want sql.ErrNoRows", err)
 	}
 	if _, err := db.AccountKeepContent(ctx, "other", "acct"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("read by another owner: %v, want sql.ErrNoRows", err)
 	}
-	if err := db.SetAccountKeepContentGuarded(ctx, "reader", "local", models.KeepContentAll, nil); !errors.Is(err, sql.ErrNoRows) {
+	if err := db.SetAccountKeepMailGuarded(ctx, "reader", "local", KeepMailChange{Level: new(models.KeepContentAll)}, nil); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("Local folders: %v, want sql.ErrNoRows", err)
 	}
 	// A value written by hand or by a newer Gofer keeps mail as before.
@@ -111,7 +113,7 @@ func TestKeptContentMigrationKeepsMailAsBefore(t *testing.T) {
 	if got, err := db.FolderKeepContent(t.Context(), "alice", "alice-inbox"); err != nil || got != models.FolderKeepContentAccount {
 		t.Fatalf("upgraded folder: %q (%v), want following the account", got, err)
 	}
-	if err := db.SetAccountKeepContentGuarded(t.Context(), "alice", "alice-mail", models.KeepContentDays(30), nil); err != nil {
+	if err := db.SetAccountKeepMailGuarded(t.Context(), "alice", "alice-mail", KeepMailChange{Level: new(models.KeepContentDays(30))}, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -179,24 +181,24 @@ func TestMessagesToKeep(t *testing.T) {
 	db, ids := keptContentFixture(t, now)
 	ctx := t.Context()
 	limit := int64(25 << 20)
-	got, err := keepIDs(db.MessagesToKeep(ctx, "acct", models.KeepContentDays(30).Since(now), limit, now, 10))
+	got, err := db.MessagesToKeep(ctx, "acct", models.KeepContentDays(30).Since(now), limit, now, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []int64{ids["newest"], ids["recent"]}; !slices.Equal(got, want) {
 		t.Fatalf("last 30 days: %v, want newest then recent %v", got, want)
 	}
-	got, err = keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, limit, now, 10))
+	got, err = db.MessagesToKeep(ctx, "acct", time.Time{}, limit, now, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []int64{ids["newest"], ids["recent"], ids["old"]}; !slices.Equal(got, want) {
 		t.Fatalf("all mail: %v, want %v", got, want)
 	}
-	if got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, 0, now, 1)); err != nil || !slices.Equal(got, []int64{ids["newest"]}) {
+	if got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, 0, now, 1); err != nil || !slices.Equal(got, []int64{ids["newest"]}) {
 		t.Fatalf("no size limit, one at a time: %v (%v)", got, err)
 	}
-	if got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, 0, now, 10)); err != nil || !slices.Contains(got, ids["big"]) {
+	if got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, 0, now, 10); err != nil || !slices.Contains(got, ids["big"]) {
 		t.Fatalf("no size limit leaves out the big message: %v (%v)", got, err)
 	}
 
@@ -207,7 +209,7 @@ func TestMessagesToKeep(t *testing.T) {
 	if err := db.SetFolderKeepContent(ctx, "reader", "acct", "box-inbox", models.FolderKeepContentOff); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, limit, now, 10)); err != nil || !slices.Equal(got, []int64{ids["trash"]}) {
+	if got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, limit, now, 10); err != nil || !slices.Equal(got, []int64{ids["trash"]}) {
 		t.Fatalf("Trash on, Inbox off: %v (%v), want only the Trash message", got, err)
 	}
 }
@@ -230,7 +232,7 @@ func TestKeptContentFailuresWaitToBeTriedAgain(t *testing.T) {
 		t.Fatalf("attempts passed on = %v, want 1 then 2", seen)
 	}
 	pick := func(at time.Time) []int64 {
-		got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, 25<<20, at, 10))
+		got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, 25<<20, at, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -285,15 +287,6 @@ func TestKeptContentProgress(t *testing.T) {
 	if recent.Wanted != 3 || recent.Kept != 1 || recent.TooBig != 1 {
 		t.Fatalf("last 30 days %+v, want 3 wanted with 1 kept and 1 too big", recent)
 	}
-}
-
-// keepIDs is the ids of MessagesToKeep's answer.
-func keepIDs(messages []MessageToKeep, err error) ([]int64, error) {
-	ids := make([]int64, 0, len(messages))
-	for _, m := range messages {
-		ids = append(ids, m.ID)
-	}
-	return ids, err
 }
 
 // stored gives a message of the fixture content on disk, as a download does:
@@ -355,7 +348,7 @@ func TestKeptAheadContentIsRemovedWhenNoLongerKept(t *testing.T) {
 	}
 
 	// The person opens "old" before the removal runs: it stays.
-	if err := db.ForgetKeptAhead(ctx, ids["old"]); err != nil {
+	if err := db.MarkOpened(ctx, ids["old"], now); err != nil {
 		t.Fatal(err)
 	}
 	removed, err := db.RemoveKeptAheadContent(ctx, "acct", []int64{ids["old"], ids["trash"], ids["recent"]})
@@ -383,7 +376,7 @@ func TestKeptAheadContentIsRemovedWhenNoLongerKept(t *testing.T) {
 	if err := db.SetFolderKeepContent(ctx, "reader", "acct", "box-trash", models.FolderKeepContentOn); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := keepIDs(db.MessagesToKeep(ctx, "acct", time.Time{}, 25<<20, now, 10)); err != nil || !slices.Contains(got, ids["trash"]) {
+	if got, err := db.MessagesToKeep(ctx, "acct", time.Time{}, 25<<20, now, 10); err != nil || !slices.Contains(got, ids["trash"]) {
 		t.Fatalf("Trash switched on: %v (%v), want its message downloaded again", got, err)
 	}
 }
@@ -484,7 +477,7 @@ func TestKeptContentLeavesOutJunkAndSharedTrash(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := keepIDs(db.MessagesToKeep(t.Context(), "acct", time.Time{}, 25<<20, now, 20))
+	got, err := db.MessagesToKeep(t.Context(), "acct", time.Time{}, 25<<20, now, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +487,7 @@ func TestKeptContentLeavesOutJunkAndSharedTrash(t *testing.T) {
 	if err := db.SetFolderKeepContent(t.Context(), "reader", "acct", "box-junk", models.FolderKeepContentOn); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := keepIDs(db.MessagesToKeep(t.Context(), "acct", time.Time{}, 25<<20, now, 20)); err != nil || !slices.Contains(got, ids["junk"]) {
+	if got, err := db.MessagesToKeep(t.Context(), "acct", time.Time{}, 25<<20, now, 20); err != nil || !slices.Contains(got, ids["junk"]) {
 		t.Fatalf("junk switched on: %v (%v)", got, err)
 	}
 }
@@ -627,5 +620,327 @@ func TestFolderKeepPresetsMigrationStartsEmpty(t *testing.T) {
 	var tables int
 	if err := raw.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'folder_keep_content_presets'`).Scan(&tables); err != nil || tables != 0 {
 		t.Fatalf("table created without accounts: %d (%v)", tables, err)
+	}
+}
+
+// openedRow is when a message was last opened, whether Gofer only found its
+// content, and whether Gofer lists it as downloaded on its own.
+func openedRow(t *testing.T, db *DB, id int64) (at string, found, ahead bool) {
+	t.Helper()
+	if err := db.Read().QueryRow(`SELECT COALESCE((SELECT strftime('%Y-%m-%d %H:%M:%S', opened_at) FROM opened_messages WHERE message_id = ?), ''),
+		COALESCE((SELECT found FROM opened_messages WHERE message_id = ?), 0),
+		EXISTS (SELECT 1 FROM kept_ahead_messages WHERE message_id = ?)`, id, id, id).Scan(&at, &found, &ahead); err != nil {
+		t.Fatal(err)
+	}
+	return at, found, ahead
+}
+
+func TestMarkOpenedDatesMail(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	db, ids := keptContentFixture(t, now)
+	ctx := t.Context()
+	id := ids["newest"]
+	if err := db.MarkKeptAhead(ctx, "acct", id); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name  string
+		after time.Duration
+		want  time.Duration
+	}{
+		{"opened", 0, 0},
+		{"opened again the same day", 23 * time.Hour, 0},
+		{"opened again later", 25 * time.Hour, 25 * time.Hour},
+	} {
+		if err := db.MarkOpened(ctx, id, now.Add(step.after)); err != nil {
+			t.Fatal(err)
+		}
+		if at, found, ahead := openedRow(t, db, id); at != keptContentTime(now.Add(step.want)) || found || ahead {
+			t.Fatalf("%s: opened %q, found %v, ahead %v; want %q and off the list", step.name, at, found, ahead, keptContentTime(now.Add(step.want)))
+		}
+	}
+	// Opened mail is the person's: downloading its original doesn't list it.
+	if err := db.MarkKeptAhead(ctx, "acct", id); err != nil {
+		t.Fatal(err)
+	}
+	if at, _, ahead := openedRow(t, db, id); at == "" || ahead {
+		t.Fatalf("downloaded after opening: opened %q, ahead %v; want still the person's", at, ahead)
+	}
+
+	// Content Gofer only found counts as opened once the person does, also on
+	// the day it was found, and as downloaded ahead once the level keeps it.
+	storeKeptContentForTest(t, db, ids["old"])
+	if err := db.DateFoundContent(ctx, "acct", now); err != nil {
+		t.Fatal(err)
+	}
+	for name, dated := range map[string]bool{"old": true, "stored": true, "recent": false} {
+		if at, found, _ := openedRow(t, db, ids[name]); found != dated || (at == keptContentTime(now)) != dated {
+			t.Fatalf("%s: dated %q, found %v; want %v", name, at, found, dated)
+		}
+	}
+	if err := db.MarkOpened(ctx, ids["old"], now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if at, found, _ := openedRow(t, db, ids["old"]); at != keptContentTime(now.Add(time.Hour)) || found {
+		t.Fatalf("found, then opened: %q, found %v", at, found)
+	}
+	if err := db.MarkKeptAhead(ctx, "acct", ids["stored"]); err != nil {
+		t.Fatal(err)
+	}
+	if at, _, ahead := openedRow(t, db, ids["stored"]); at != "" || !ahead {
+		t.Fatalf("found, then kept by the level: dated %q, ahead %v", at, ahead)
+	}
+	// Dating again changes nothing.
+	if err := db.DateFoundContent(ctx, "acct", now.Add(48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if at, _, _ := openedRow(t, db, ids["old"]); at != keptContentTime(now.Add(time.Hour)) {
+		t.Fatalf("dated again: %q", at)
+	}
+
+	// Local folders keep all their mail, and a message may be gone.
+	if _, err := db.Write().Exec(`UPDATE accounts SET provider = 'local' WHERE id = 'acct'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MarkOpened(ctx, ids["recent"], now); err != nil {
+		t.Fatal(err)
+	}
+	if at, _, _ := openedRow(t, db, ids["recent"]); at != "" {
+		t.Fatalf("mail in Local folders dated %q", at)
+	}
+	if err := db.MarkOpened(ctx, 9999, now); err != nil {
+		t.Fatalf("a message that is gone: %v", err)
+	}
+}
+
+// Found content is dated in batches, all of it.
+func TestDateFoundContentCoversEveryMessage(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	db, _ := keptContentFixture(t, now)
+	if _, err := db.Write().Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO messages(account_id, subject, body_text_path) SELECT 'acct', 'Letter ' || i, '/files/' || i FROM n`, undatedContentBatch+5); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DateFoundContent(t.Context(), "acct", now); err != nil {
+		t.Fatal(err)
+	}
+	var dated int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM opened_messages WHERE found = 1`).Scan(&dated); err != nil || dated != undatedContentBatch+6 {
+		t.Fatalf("dated %d (%v), want %d", dated, err, undatedContentBatch+6)
+	}
+}
+
+// Mail not opened for its account's period is taken off the disk, except what
+// the person marked, what is still theirs to finish, what the level keeps, and
+// what the mail server couldn't give back.
+func TestOpenedContentIsRemovedAfterItsPeriod(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	which := OpenedToRemove{Before: models.KeepOpenedDays(30).Before(now)}
+	for _, test := range []struct {
+		name string
+		// opened is how long ago the message was opened, 40 days when zero.
+		opened time.Duration
+		change string
+		which  func(*OpenedToRemove)
+		stays  bool
+	}{
+		{name: "not opened for 40 days"},
+		{name: "opened 29 days ago", opened: 29 * day, stays: true},
+		{name: "starred", change: `UPDATE message_folder_state SET is_starred = 1 WHERE message_id = :id`, stays: true},
+		{name: "draft flag", change: `UPDATE message_folder_state SET is_draft = 1 WHERE message_id = :id`, stays: true},
+		{name: "drafts folder", change: `UPDATE folders SET role = 'drafts' WHERE id = 'box-inbox'`, stays: true},
+		{name: "being moved", change: `INSERT INTO message_mutations(id, account_id, message_id, provider_type, kind, target_value, status) VALUES ('q', 'acct', :id, 'imap', 'move', 1, 'failed')`, stays: true},
+		{name: "moved", change: `INSERT INTO message_mutations(id, account_id, message_id, provider_type, kind, target_value, status) VALUES ('q', 'acct', :id, 'imap', 'move', 1, 'applied')`},
+		{name: "being marked read", change: `INSERT INTO message_mutations(id, account_id, message_id, provider_type, kind, target_value) VALUES ('q', 'acct', :id, 'imap', 'read', 1)`},
+		{name: "sync turned off", change: `UPDATE accounts SET email_sync_enabled = 0`, stays: true},
+		{name: "sync failing", change: `UPDATE accounts SET email_sync_error = 'sign-in failed'`, stays: true},
+		{name: "account being deleted", change: `UPDATE accounts SET is_deleting = 1`, stays: true},
+		{name: "no UID", change: `UPDATE message_folder_state SET remote_uid = NULL WHERE message_id = :id`, stays: true},
+		{name: "folder whose UIDs may have changed", change: `UPDATE folders SET uid_validity = NULL`, stays: true},
+		{name: "gone from its folder", change: `UPDATE message_folder_state SET is_deleted = 1 WHERE message_id = :id`, stays: true},
+		{name: "also in a folder it left", change: `INSERT INTO message_folder_state(message_id, folder_id, remote_uid, is_deleted) VALUES (:id, 'box-archive', 5, 1)`, stays: true},
+		{name: "Gmail message", change: `UPDATE accounts SET provider = 'gmail'; UPDATE message_folder_state SET remote_uid = NULL, remote_message_id = 'm1'`},
+		{name: "Gmail message without an ID", change: `UPDATE accounts SET provider = 'gmail'`, stays: true},
+		{name: "Local folders", change: `UPDATE accounts SET provider = 'local'; UPDATE message_folder_state SET remote_message_id = 'm1'`, stays: true},
+		{name: "only its body on disk", change: `UPDATE messages SET raw_path = NULL WHERE id = :id`},
+		{name: "kept by the level", which: func(w *OpenedToRemove) { w.Level = models.KeepContentAll }, stays: true},
+		{name: "older than the level's period", which: func(w *OpenedToRemove) {
+			w.Level, w.Since = models.KeepContentDays(30), models.KeepContentDays(30).Since(now)
+		}},
+		{name: "over the level's size limit", which: func(w *OpenedToRemove) { w.Level, w.MaxBytes = models.KeepContentAll, 2999 }},
+		{name: "in a folder the level leaves out", change: `UPDATE folders SET keep_content = 'off'`, which: func(w *OpenedToRemove) { w.Level = models.KeepContentAll }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db, ids := keptContentFixture(t, now)
+			// "old" was received 60 days ago and is 3000 bytes big.
+			id := ids["old"]
+			storeKeptContentForTest(t, db, id)
+			if _, err := db.Write().Exec(`UPDATE folders SET uid_validity = 7`); err != nil {
+				t.Fatal(err)
+			}
+			opened := test.opened
+			if opened == 0 {
+				opened = 40 * day
+			}
+			if err := db.MarkOpened(t.Context(), id, now.Add(-opened)); err != nil {
+				t.Fatal(err)
+			}
+			if test.change != "" {
+				if _, err := db.Write().Exec(strings.ReplaceAll(test.change, ":id", strconv.FormatInt(id, 10))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			which := which
+			if test.which != nil {
+				test.which(&which)
+			}
+			removed, err := db.RemoveOpenedContent(t.Context(), "acct", which, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var onDisk, attached, searchable, listed bool
+			if err := db.Read().QueryRow(`SELECT `+contentOnDiskSQL+`, EXISTS (SELECT 1 FROM attachments WHERE message_id = m.id),
+				EXISTS (SELECT 1 FROM message_search WHERE rowid = m.id AND message_search MATCH 'pancakes'),
+				EXISTS (SELECT 1 FROM opened_messages WHERE message_id = m.id) FROM messages m WHERE m.id = ?`, id).Scan(&onDisk, &attached, &searchable, &listed); err != nil {
+				t.Fatal(err)
+			}
+			if (removed == 0) != test.stays || onDisk != test.stays || attached != test.stays || searchable != test.stays || listed != test.stays {
+				t.Fatalf("removed %d; on disk %v, attachment %v, in search %v, dated %v; want it to stay: %v", removed, onDisk, attached, searchable, listed, test.stays)
+			}
+		})
+	}
+}
+
+// Opening a message between the choice and its removal keeps it, and a batch
+// takes the mail opened longest ago first.
+func TestRemoveOpenedContentInBatches(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	db, ids := keptContentFixture(t, now)
+	ctx := t.Context()
+	if _, err := db.Write().Exec(`UPDATE folders SET uid_validity = 7`); err != nil {
+		t.Fatal(err)
+	}
+	for name, days := range map[string]int{"newest": 50, "recent": 90, "old": 40} {
+		storeKeptContentForTest(t, db, ids[name])
+		if err := db.MarkOpened(ctx, ids[name], now.AddDate(0, 0, -days)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	which := OpenedToRemove{Before: models.KeepOpenedDays(30).Before(now)}
+	onDisk := func() (names []string) {
+		for _, name := range []string{"newest", "old", "recent"} {
+			var stored bool
+			if err := db.Read().QueryRow(`SELECT `+contentOnDiskSQL+` FROM messages m WHERE m.id = ?`, ids[name]).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+	if removed, err := db.RemoveOpenedContent(ctx, "acct", which, 1); err != nil || removed != 1 || !slices.Equal(onDisk(), []string{"newest", "old"}) {
+		t.Fatalf("first batch removed %d (%v), left %v; want only recent, opened longest ago, gone", removed, err, onDisk())
+	}
+	query, args := which.query("acct")
+	if err := db.MarkOpened(ctx, ids["newest"], now); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := db.removeContent(ctx, []int64{ids["newest"], ids["old"]}, query, args...); err != nil || removed != 1 || !slices.Equal(onDisk(), []string{"newest"}) {
+		t.Fatalf("after opening newest: removed %d (%v), left %v; want newest kept", removed, err, onDisk())
+	}
+	if removed, err := db.RemoveOpenedContent(ctx, "other", which, 10); err != nil || removed != 0 {
+		t.Fatalf("another account: removed %d (%v)", removed, err)
+	}
+}
+
+func TestAccountKeepOpenedIsStoredPerAccount(t *testing.T) {
+	db := newFolderThreadTestDB(t)
+	ctx := t.Context()
+	if got, err := db.AccountKeepOpened(ctx, "reader", "acct"); err != nil || got != models.KeepOpenedAlways {
+		t.Fatalf("new account keeps opened mail %q (%v), want always", got, err)
+	}
+	if err := db.SetAccountKeepMailGuarded(ctx, "reader", "acct", KeepMailChange{Level: new(models.KeepContentAll)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Each choice changes alone.
+	if err := db.SetAccountKeepMailGuarded(ctx, "reader", "acct", KeepMailChange{Opened: new(models.KeepOpenedDays(90))}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetAccountKeepMailGuarded(ctx, "reader", "acct", KeepMailChange{Opened: new(models.KeepOpened("days:7"))}, nil); !errors.Is(err, ErrKeepContentInvalid) {
+		t.Fatalf("a choice Gofer doesn't offer: %v", err)
+	}
+	if err := db.SetAccountKeepMailGuarded(ctx, "other", "acct", KeepMailChange{Opened: new(models.KeepOpenedAlways)}, nil); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("another person's account: %v", err)
+	}
+	level, err := db.AccountKeepContent(ctx, "reader", "acct")
+	if err != nil || level != models.KeepContentAll {
+		t.Fatalf("level = %q (%v), want all", level, err)
+	}
+	if got, err := db.AccountKeepOpened(ctx, "reader", "acct"); err != nil || got != models.KeepOpenedDays(90) {
+		t.Fatalf("opened mail = %q (%v), want days:90", got, err)
+	}
+	if _, err := db.AccountKeepOpened(ctx, "other", "acct"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("another person's account: %v", err)
+	}
+}
+
+// Mail already on disk counts as opened at the upgrade, but not what Gofer
+// downloaded on its own, mail without content, or Local folders.
+func TestOpenedMigrationDatesMailOnDisk(t *testing.T) {
+	db := sharedMigrationFixture(t)
+	migrationFixtureSQL(t, db, `INSERT INTO accounts(id, user_id, provider, email_address) VALUES ('alice-local', 'alice', 'local', '')`)
+	migrationFixtureSQL(t, db, `INSERT INTO messages(id, account_id, raw_path, body_text_path, body_html_path) VALUES
+		(101, 'alice-mail', '/files/101/raw.eml', '/files/101/body.txt', NULL), (102, 'alice-mail', NULL, NULL, '/files/102/body.html'),
+		(103, 'alice-mail', '/files/103/raw.eml', NULL, NULL), (104, 'alice-mail', '', '', NULL), (105, 'alice-local', '/files/105/raw.eml', NULL, NULL),
+		(106, 'bob-mail', NULL, '/files/106/body.txt', NULL)`)
+	migrationFixtureSQL(t, db, `INSERT INTO kept_ahead_messages(message_id, account_id) VALUES (103, 'alice-mail')`)
+	// More than one batch.
+	migrationFixtureSQL(t, db, `WITH RECURSIVE n(i) AS (SELECT 1000 UNION ALL SELECT i + 1 FROM n WHERE i < 7000)
+		INSERT INTO messages(id, account_id, raw_path) SELECT i, 'bob-mail', CASE WHEN i = 7000 THEN '/files/7000/raw.eml' END FROM n`)
+	migrationFixtureSQL(t, db, `DROP TABLE opened_messages; ALTER TABLE accounts DROP COLUMN keep_opened; DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(170)`)
+	for range 2 {
+		if err := migrateV170ToV171(db.Write()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var version int
+	if err := db.Read().QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 171 {
+		t.Fatalf("upgraded schema = %d (%v), want 171", version, err)
+	}
+	if got, err := db.AccountKeepOpened(t.Context(), "alice", "alice-mail"); err != nil || got != models.KeepOpenedAlways {
+		t.Fatalf("upgraded account keeps opened mail %q (%v), want always", got, err)
+	}
+	var dated, recent string
+	if err := db.Read().QueryRow(`SELECT group_concat(message_id || ' ' || account_id, ', '), MIN(opened_at) > datetime('now', '-1 hour') AND MAX(found) = 0
+		FROM (SELECT * FROM opened_messages ORDER BY message_id)`).Scan(&dated, &recent); err != nil {
+		t.Fatal(err)
+	}
+	if want := "101 alice-mail, 102 alice-mail, 106 bob-mail, 7000 bob-mail"; dated != want || recent != "1" {
+		t.Fatalf("dated %s (now and opened: %s), want %s", dated, recent, want)
+	}
+
+	// A database from before accounts existed only gets its version.
+	raw, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	raw.SetMaxOpenConns(1)
+	for _, query := range []string{
+		`CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP)`,
+		`INSERT INTO schema_version (version) VALUES (170)`,
+	} {
+		if _, err := raw.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrateV170ToV171(raw); err != nil {
+		t.Fatal(err)
+	}
+	var tables int
+	if err := raw.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'opened_messages'`).Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("table created without messages: %d (%v)", tables, err)
 	}
 }

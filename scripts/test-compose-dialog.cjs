@@ -35,6 +35,56 @@ async function main() {
     assert.deepEqual(steps, ['open compose-dialog', 'dialog picks its focus', 'cursor new'], 'the cursor is set once the dialog chose its focus')
   }
 
+  // A last edit can come after the autosave. Send must still identify
+  // the saved version this window saw, even when another tab saved later.
+  {
+    const draft = {name: 'draft_id', value: ''}
+    const account = {name: 'account_id', value: 'primary'}
+    const to = {name: 'to', value: 'alex@example.com'}
+    const body = {name: 'body', value: 'Lunch?'}
+    const form = {
+      id: 'compose-form', dataset: {},
+      querySelectorAll: () => [account, draft, to, body],
+      querySelector: selector => [account, draft, to, body].find(input => selector.includes(`name="${input.name}"`)),
+    }
+    let sent, scheduled
+    const saves = []
+    const context = vm.createContext({
+      URLSearchParams, document: {getElementById: () => form},
+      finalizeComposeRecipients: () => true, composeHasRecipients: () => true, _composeHasDraftContent: () => true,
+      validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
+      _composeSkipsField: () => false, composeOneTimeFromError: () => '',
+      _composePendingUploads: () => 0, validateComposeOneTimeFrom: () => true,
+      _syncComposeFormEditor() {}, showSendStatus() {}, goferT() {}, _setComposeSending() {},
+      getGoferTimezone: () => 'UTC', closeComposeSchedulePopover() {},
+      getComposeScheduleTimeInputs: () => ({hour: {value: '12'}, minute: {value: '00'}}),
+      zonedDateTimeToDate: () => new Date(Date.now() + 3600000),
+      fetch: async (url, options) => {
+        if (url === '/compose/draft') saves.push(new URLSearchParams(options.body))
+        if (url === '/compose/schedule') {
+          scheduled = new URLSearchParams(options.body)
+          return new Promise(() => {}) // Only inspect the request, not the dialog teardown.
+        }
+        if (url === '/compose') sent = new URLSearchParams(options.body)
+        return {ok: true, json: async () => ({draft_id: 'friday', draft_version: 'first'})}
+      },
+    })
+    vm.runInContext(slice('function handleComposeSendResult(', 'function saveActiveComposeDraft('), context)
+    vm.runInContext(slice('function sendCompose(', 'function prepareComposeSchedule('), context)
+    assert.equal(await context.saveComposeDraft(false, true), true)
+    assert.equal(saves[0].has('draft_version'), false)
+    body.value = 'Lunch at noon?'
+    assert.equal(await context.saveComposeDraft(false, true), true)
+    assert.equal(await context.saveComposeDraft(false, false), true)
+    vm.runInContext(slice('function scheduleCompose(', 'function composeAddress('), context)
+    context.scheduleCompose(false, {closest: () => ({querySelector: () => ({value: '2035-01-05'})})})
+    assert.deepEqual([saves[1], saves[2], scheduled].map(p => p.get('draft_version')), ['first', 'first', 'first'])
+    context.sendCompose(false)
+    assert.equal(sent.get('draft_id'), 'friday')
+    assert.equal(sent.get('draft_version'), 'first')
+    assert.equal(sent.get('body'), 'Lunch at noon?')
+  }
+
   // Esc asks to close the compose window only when it is open and on top
   // and nothing else took the key.
   {

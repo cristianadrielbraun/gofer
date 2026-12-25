@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
+	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -84,85 +86,198 @@ func ApplyJMAPMutationMoving(ctx context.Context, cfg *models.AccountConfig, pas
 // moveJMAPEmailAcross moves an email out of fromMailbox into a mailbox of
 // another JMAP account: the server copies it there, keywords and all, and
 // then the original goes, or, when it is in other mailboxes of its account
-// too, only leaves fromMailbox. Further copies of the message in the mailbox
-// it leaves go with it. A move tried again, after one that copied the email
-// but could not remove the original, finds the copy it made and makes no
-// second one.
+// too, only leaves fromMailbox. emailIDs are the email and further copies of
+// the message in that mailbox, which go with it: a copy that says something
+// else, such as one a mailing list added to, is copied too. Nothing goes
+// before each email has its copy. A move tried again, after one that copied
+// the email but could not remove the original, finds the copy it made and
+// makes no second one.
 func moveJMAPEmailAcross(ctx context.Context, client *jmap.Client, session *jmap.Session, fromAccount, toAccount string, emailIDs []string, fromMailbox, toMailbox string) (bool, string, error) {
-	current, err := client.GetEmails(ctx, session, fromAccount, emailIDs[:1], []string{"keywords", "mailboxIds", "messageId", "receivedAt"})
+	current, err := client.GetEmails(ctx, session, fromAccount, emailIDs, append([]string{"keywords", "mailboxIds", "receivedAt"}, jmapCompareProperties...))
 	if err != nil {
 		return false, "", err
 	}
-	if len(current.List) == 0 {
+	var originals []jmap.Email
+	for _, id := range emailIDs {
+		if i := slices.IndexFunc(current.List, func(email jmap.Email) bool { return email.ID == id }); i >= 0 {
+			originals = append(originals, current.List[i])
+		}
+	}
+	if len(originals) == 0 || originals[0].ID != emailIDs[0] {
 		return true, "", nil
 	}
-	original := current.List[0]
-	elsewhere := false
-	for mailbox, in := range original.MailboxIDs {
-		if in && mailbox != fromMailbox {
-			elsewhere = true
-		}
-	}
-	moved := ""
-	if len(original.MessageID) > 0 {
-		window := jmap.Window{From: original.ReceivedAt.Add(-time.Minute), To: original.ReceivedAt.Add(time.Minute)}
-		found, err := client.FindEmails(ctx, session, toAccount, toMailbox, original.MessageID[0], []jmap.Window{window})
-		if err != nil {
-			return false, "", fmt.Errorf("look for an earlier copy of the email: %w", err)
-		}
-		if len(found) > 0 {
-			moved = found[0]
-		}
-	}
-	if moved == "" {
-		moved, err = client.CopyEmail(ctx, session, fromAccount, toAccount, emailIDs[0], toMailbox, original.Keywords)
-		var exists *jmap.SetError
-		switch {
-		case errors.As(err, &exists) && exists.Type == "alreadyExists" && exists.ExistingID != "":
-			// The other account has this message already, as a shared
-			// mailbox has its own sent copy of a message sent to the login:
-			// it is put in the mailbox moved to, and the original goes.
-			moved = exists.ExistingID
-			result, err := client.SetEmails(ctx, session, jmap.EmailSet{AccountID: toAccount, Update: map[string]jmap.PatchObject{
-				moved: jmap.MovePatch("", toMailbox),
-			}})
-			if err == nil {
-				err = jmapSetFailure(result.NotUpdated, []string{moved}, false)
+	move := jmapMoveAcross{client: client, session: session, fromAccount: fromAccount, toAccount: toAccount, toMailbox: toMailbox}
+	ref := ""
+	leave := map[string]jmap.PatchObject{}
+	var left, destroy []string
+	for i, original := range originals {
+		copied := false
+		for _, earlier := range originals[:i] {
+			if copied, err = move.same(ctx, original, fromAccount, earlier); err != nil {
+				return false, ref, err
 			}
+			if copied {
+				break
+			}
+		}
+		if !copied {
+			moved, err := move.copy(ctx, original)
 			if err != nil {
-				return false, "", fmt.Errorf("put the email already there in the mailbox: %w", err)
+				return false, ref, err
 			}
-		case err != nil:
-			return false, "", err
-		}
-	}
-	ref := jmapRefIn(session, toAccount, moved)
-	if elsewhere {
-		// Kept for its other mailboxes, it only leaves this one, if known;
-		// it is never destroyed.
-		if fromMailbox != "" {
-			result, err := client.SetEmails(ctx, session, jmap.EmailSet{AccountID: fromAccount, Update: map[string]jmap.PatchObject{
-				emailIDs[0]: {"mailboxIds/" + fromMailbox: nil},
-			}})
-			if err == nil {
-				err = jmapSetFailure(result.NotUpdated, emailIDs[:1], false)
-			}
-			if err != nil {
-				return false, ref, fmt.Errorf("take the email out of the mailbox it left: %w", err)
+			if ref == "" {
+				ref = jmapRefIn(session, toAccount, moved)
 			}
 		}
-		emailIDs = emailIDs[1:]
+		elsewhere := false
+		for mailbox, in := range original.MailboxIDs {
+			if in && mailbox != fromMailbox {
+				elsewhere = true
+			}
+		}
+		if elsewhere {
+			// Kept for its other mailboxes, it only leaves this one; it is
+			// never destroyed.
+			leave[original.ID] = jmap.PatchObject{"mailboxIds/" + fromMailbox: nil}
+			left = append(left, original.ID)
+		} else {
+			destroy = append(destroy, original.ID)
+		}
 	}
-	if len(emailIDs) > 0 {
-		result, err := client.SetEmails(ctx, session, jmap.EmailSet{AccountID: fromAccount, Destroy: emailIDs})
+	if len(left) > 0 {
+		result, err := client.SetEmails(ctx, session, jmap.EmailSet{AccountID: fromAccount, Update: leave})
 		if err == nil {
-			err = jmapSetFailure(result.NotDestroyed, emailIDs, true)
+			err = jmapSetFailure(result.NotUpdated, left, false)
+		}
+		if err != nil {
+			return false, ref, fmt.Errorf("take the email out of the mailbox it left: %w", err)
+		}
+	}
+	if len(destroy) > 0 {
+		result, err := client.SetEmails(ctx, session, jmap.EmailSet{AccountID: fromAccount, Destroy: destroy})
+		if err == nil {
+			err = jmapSetFailure(result.NotDestroyed, destroy, true)
 		}
 		if err != nil {
 			return false, ref, fmt.Errorf("remove the original after the move: %w", err)
 		}
 	}
 	return false, ref, nil
+}
+
+// jmapCompareProperties are the properties jmapMoveAcross.same needs.
+var jmapCompareProperties = []string{"id", "blobId", "size", "messageId", "sentAt"}
+
+// jmapMoveAcross copies the emails of one move to a mailbox of another JMAP
+// account.
+type jmapMoveAcross struct {
+	client                 *jmap.Client
+	session                *jmap.Session
+	fromAccount, toAccount string
+	toMailbox              string
+	// digests are what the emails read so far say, by account and id.
+	digests map[string]string
+}
+
+// copy makes sure the mailbox has the email and returns the id it has there.
+// Different emails can have the same Message-ID, so one the account has
+// already only counts when it says the same.
+func (m *jmapMoveAcross) copy(ctx context.Context, original jmap.Email) (string, error) {
+	if len(original.MessageID) > 0 {
+		window := jmap.Window{From: original.ReceivedAt.Add(-time.Minute), To: original.ReceivedAt.Add(time.Minute)}
+		ids, err := m.client.FindEmails(ctx, m.session, m.toAccount, m.toMailbox, original.MessageID[0], []jmap.Window{window})
+		if err != nil {
+			return "", fmt.Errorf("look for an earlier copy of the email: %w", err)
+		}
+		if len(ids) > 0 {
+			found, err := m.client.GetEmails(ctx, m.session, m.toAccount, ids, jmapCompareProperties)
+			if err != nil {
+				return "", fmt.Errorf("look for an earlier copy of the email: %w", err)
+			}
+			for _, email := range found.List {
+				same, err := m.same(ctx, original, m.toAccount, email)
+				if err != nil {
+					return "", err
+				}
+				if same {
+					return email.ID, nil
+				}
+			}
+		}
+	}
+	moved, err := m.client.CopyEmail(ctx, m.session, m.fromAccount, m.toAccount, original.ID, m.toMailbox, original.Keywords)
+	var exists *jmap.SetError
+	if !errors.As(err, &exists) || exists.Type != "alreadyExists" || exists.ExistingID == "" {
+		return moved, err
+	}
+	// The other account has this message already, as a shared mailbox has
+	// its own sent copy of a message sent to the login: it is put in the
+	// mailbox moved to, and the original goes. A server that goes by the
+	// Message-ID can also mean a different one; then the original stays.
+	found, err := m.client.GetEmails(ctx, m.session, m.toAccount, []string{exists.ExistingID}, jmapCompareProperties)
+	if err != nil {
+		return "", fmt.Errorf("read the email already there: %w", err)
+	}
+	if len(found.List) == 0 {
+		return "", errors.New("the JMAP server no longer has the email it answered with")
+	}
+	same, err := m.same(ctx, original, m.toAccount, found.List[0])
+	if err != nil {
+		return "", err
+	}
+	if !same {
+		return "", ErrImportKeptOther
+	}
+	result, err := m.client.SetEmails(ctx, m.session, jmap.EmailSet{AccountID: m.toAccount, Update: map[string]jmap.PatchObject{
+		exists.ExistingID: jmap.MovePatch("", m.toMailbox),
+	}})
+	if err == nil {
+		err = jmapSetFailure(result.NotUpdated, []string{exists.ExistingID}, false)
+	}
+	if err != nil {
+		return "", fmt.Errorf("put the email already there in the mailbox: %w", err)
+	}
+	return exists.ExistingID, nil
+}
+
+// same reports whether an email of an account is the same message as the one
+// being moved. Emails sent at another time aren't, which saves reading them.
+func (m *jmapMoveAcross) same(ctx context.Context, original jmap.Email, account string, email jmap.Email) (bool, error) {
+	if !original.SentAt.Equal(email.SentAt) {
+		return false, nil
+	}
+	own, err := m.digest(ctx, m.fromAccount, original)
+	if err != nil {
+		return false, err
+	}
+	other, err := m.digest(ctx, account, email)
+	return err == nil && own == other, err
+}
+
+// digest returns what an email says, as message.ContentDigest does. One too
+// large to read goes by its Message-ID, date and exact size, which a copy
+// the server made shares.
+func (m *jmapMoveAcross) digest(ctx context.Context, account string, email jmap.Email) (string, error) {
+	key := account + ":" + email.ID
+	if digest, ok := m.digests[key]; ok {
+		return digest, nil
+	}
+	raw, err := downloadJMAPEmail(ctx, m.client, m.session, account, email)
+	var tooLarge *message.TooLargeError
+	var digest string
+	switch {
+	case errors.As(err, &tooLarge):
+		digest = fmt.Sprintf("%q sent %d, %d bytes", email.MessageID, email.SentAt.Unix(), email.Size)
+	case err != nil:
+		return "", fmt.Errorf("read the email to compare it: %w", err)
+	default:
+		digest = message.ContentDigest(raw)
+	}
+	if m.digests == nil {
+		m.digests = map[string]string{}
+	}
+	m.digests[key] = digest
+	return digest, nil
 }
 
 // jmapSetFailure is the first of ids a set call did not change, as its

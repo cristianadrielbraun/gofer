@@ -1662,6 +1662,10 @@ templ ContactsPage(contacts []models.Contact, selected *models.Contact, selected
 templ ContactsListPane(contacts []models.Contact, selected *models.Contact, filters models.ContactFilters, totalCount int, width string, accounts []models.Account) {
 	<section id="mail-list" class="w-full lg:flex flex-col border-r border-border bg-card h-full overflow-hidden" style={ "width:" + mailListWidthCSS(width) } data-view-mode={ contactViewMode(filters.View) } data-contact-list-shell data-panel-section="contacts">
 		@ContactCardLayoutDialog()
+		// The contact skeleton waits here rather than in the reader: on phones
+		// any child of the reader without data-mail-view-empty counts as an
+		// open contact, and covers this list.
+		@ContactDetailSkeleton()
 		// The table's header, for the list to draw again when it switches to
 		// the table (virtual-scroll.js) and while it loads (app.js).
 		<template data-contact-table-header-template>
@@ -2300,7 +2304,6 @@ templ contactsContextItem(action string, label string, class string) {
 templ ContactsViewPane(selected *models.Contact, selectedProfile *models.ContactProfile, showNew bool, syncQueued bool, accounts []models.Account) {
 	<section id="mail-view" class="hidden flex-1 min-w-0 bg-background surface-desk lg:flex lg:flex-col" data-mail-reader>
 		@ContactsDetail(selected, selectedProfile, showNew, syncQueued, accounts)
-		@ContactDetailSkeleton()
 	</section>
 }
 

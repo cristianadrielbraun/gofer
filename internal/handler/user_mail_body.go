@@ -128,4 +128,8 @@ load:
 		doc = h.printBodyDocument(ctx, w, owner, id, doc, nonce)
 	}
 	_, _ = w.Write(doc)
+	if !attempted {
+		// EnsureBody records the messages it downloads as opened.
+		h.messageOpened(ctx, owner, number)
+	}
 }

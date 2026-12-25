@@ -2138,10 +2138,18 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
   overflow: hidden;
 }
 
+/* Table rows, and the rows of a thread opened in the table. A style can make
+   them shorter (Express); virtual-scroll.js reads both to space the rows, so
+   they stay in rem. */
+:root {
+  --list-table-row: 2.75rem;
+  --list-table-sub-row: 2rem;
+}
+
 [data-view-mode="table"] .mail-list-item {
-  height: 2.75rem;
-  min-height: 2.75rem;
-  max-height: 2.75rem;
+  height: var(--list-table-row);
+  min-height: var(--list-table-row);
+  max-height: var(--list-table-row);
   padding: 0;
   border-bottom: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
 }
@@ -2515,6 +2523,11 @@ html #mail-list .thread-sub-item > .mail-row-check ~ a {
 
 .mail-list-item > a:focus {
   outline: none;
+}
+
+.thread-sub-item > a:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: -2px;
 }
 
 .mail-list-item > a:focus-visible {
@@ -3791,9 +3804,9 @@ body.mail-list-column-resizing {
 }
 
 [data-view-mode="table"] .mail-list-thread-main {
-  height: 2.75rem;
-  min-height: 2.75rem;
-  max-height: 2.75rem;
+  height: var(--list-table-row);
+  min-height: var(--list-table-row);
+  max-height: var(--list-table-row);
 }
 
 [data-view-mode="table"] .mail-list-thread-slot {
@@ -3872,7 +3885,7 @@ body.mail-list-column-resizing {
 }
 
 [data-view-mode="table"] .thread-sub-item {
-  height: 2rem;
+  height: var(--list-table-sub-row);
   border-bottom: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
   position: relative;
 }
@@ -4092,9 +4105,9 @@ body.mail-list-column-resizing {
 }
 
 .mail-list-table-skeleton {
-  height: 2.75rem;
-  min-height: 2.75rem;
-  max-height: 2.75rem;
+  height: var(--list-table-row);
+  min-height: var(--list-table-row);
+  max-height: var(--list-table-row);
   align-items: center;
   gap: 0;
   margin: 0;
@@ -4484,6 +4497,13 @@ body.mail-list-column-resizing {
 .mail-view-meta,
 .mail-view-reply-actions {
   flex-wrap: wrap;
+}
+
+/* The read button holds the names of both its states, and shows the one it
+   would change to. */
+[data-is-read="true"] > .mail-view-action-label[data-when-read="false"],
+[data-is-read="false"] > .mail-view-action-label[data-when-read="true"] {
+  display: none;
 }
 
 .mail-view-meta {
@@ -7864,8 +7884,11 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     translate: 0 0;
   }
 
+  /* What is taller than the screen scrolls under the title. */
   .mobile-page-dialog > [data-slot="dialog-panel"] {
+    max-height: 100%;
     gap: 0.75rem;
+    overflow-y: auto;
     padding: 0 1rem calc(0.75rem + env(safe-area-inset-bottom));
   }
 
@@ -7885,7 +7908,9 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     display: none;
   }
 
-  .mobile-page-dialog [data-slot="dialog-close"] {
+  /* The dialog's own close button. A Cancel or Close in the footer is marked
+     the same, and stays where it is. */
+  .mobile-page-dialog > [data-slot="dialog-panel"] > [data-slot="dialog-close"] {
     position: fixed;
     z-index: 31;
     top: calc(0.375rem + env(safe-area-inset-top));
@@ -7897,7 +7922,7 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     justify-content: center;
   }
 
-  .mobile-page-dialog [data-slot="dialog-close"] svg {
+  .mobile-page-dialog > [data-slot="dialog-panel"] > [data-slot="dialog-close"] svg {
     width: 1.25rem;
     height: 1.25rem;
   }
@@ -7912,6 +7937,14 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
   .account-wizard-dialog > [data-slot="dialog-panel"] {
     height: 100% !important;
     max-height: none !important;
+  }
+
+  /* The missing-passwords notice scrolls on a short screen, down to its first
+     line, so the form under it keeps room for a field. The rest of the wizard
+     takes 30.5rem with that field. */
+  .account-wizard-dialog [data-edit-account-reconnect-pending] {
+    max-height: max(2.25rem, 100dvh - 30.5rem);
+    overflow-y: auto;
   }
 
   .account-wizard-dialog .account-wizard-shell {
@@ -8031,6 +8064,7 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
   }
 
   .account-wizard-shell .account-wizard-step {
+    position: relative;
     min-height: 2.5rem;
     align-items: center;
     justify-content: center;
@@ -8054,8 +8088,16 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     white-space: nowrap;
   }
 
-  .account-wizard-shell .account-wizard-step .text-\[11px\] {
+  .account-wizard-shell .account-wizard-step > .min-w-0 .text-\[11px\] {
     display: none;
+  }
+
+  /* The mark on a step that needs a password sits on the cell's corner, which
+     leaves the name its room. */
+  .account-wizard-shell .account-wizard-step > [data-reconnect-mark] {
+    position: absolute;
+    top: -0.375rem;
+    right: -0.25rem;
   }
 
   .account-wizard-shell .account-wizard-step[data-active="true"] {
@@ -8143,15 +8185,14 @@ html:not([data-theme="express"]) [data-mode-dark-tip] {
     gap: 0.5rem;
   }
 
-  /* Back stays compact; the buttons after it share the rest of the row. */
+  /* Back stays compact; the buttons after it share the rest of the row. Those
+     that don't fit on it, as three with long names don't, go on one below. */
   .account-wizard-dialog .account-wizard-card-footer > [data-wizard-footer-step] {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
 
   .account-wizard-dialog .account-wizard-card-footer > [data-wizard-footer-step] > div {
-    display: flex;
-    flex: 1 1 0;
-    flex-wrap: nowrap;
+    display: contents;
   }
 
   .account-wizard-dialog .account-wizard-card-footer > [data-wizard-footer-step] :is(button, a) {

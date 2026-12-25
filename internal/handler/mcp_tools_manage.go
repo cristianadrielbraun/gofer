@@ -87,7 +87,7 @@ type mcpFolderOrderIn struct {
 
 type mcpFolderRolesIn struct {
 	AccountID string            `json:"account_id"`
-	Roles     map[string]string `json:"roles" jsonschema:"role (sent, drafts, trash, junk, archive) to folder ID"`
+	Roles     map[string]string `json:"roles" jsonschema:"role (sent, drafts, trash, junk or archive; in Local folders inbox or junk) to folder ID; a role left out goes back to what the server says, or in Local folders to no folder"`
 }
 
 type mcpTagIn2 struct {
@@ -421,7 +421,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "set_folder_roles", Title: "Choose special folders", Annotations: changes,
-		Description: "Choose which of an IMAP account's folders is its Sent, Drafts, Trash, Junk or Archive, when the server does not say."},
+		Description: "Choose which of an IMAP account's folders is its Sent, Drafts, Trash, Junk or Archive, when the server does not say, or which of the Local folders is the Inbox or Junk."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpFolderRolesIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {

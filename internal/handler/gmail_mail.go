@@ -198,27 +198,29 @@ func decodeGmailRaw(value string) ([]byte, error) {
 	return base64.URLEncoding.DecodeString(value)
 }
 
-func (h *Handler) saveGmailAPIDraft(ctx context.Context, accountID string, localMessageID int64, msg *message.OutgoingMessage) error {
+// saveGmailAPIDraft saves a draft to Gmail in place of the copy saved before,
+// and records and returns the new copy's message ID.
+func (h *Handler) saveGmailAPIDraft(ctx context.Context, accountID string, localMessageID int64, msg *message.OutgoingMessage) (string, error) {
 	if !gmailAPIMailRuntimeEnabled() {
-		return nil
+		return "", nil
 	}
 	if h.mailCredentials() == nil {
-		return fmt.Errorf("google oauth not configured")
+		return "", fmt.Errorf("google oauth not configured")
 	}
 	token, err := h.mailCredentials().GetOAuthTokenForAccount(ctx, accountID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if existing, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, msg.MessageID); err == nil && existing != nil {
 		if providerID := strings.TrimSpace(existing.ProviderMessageID); providerID != "" {
 			if err := h.deleteGmailAPIMessage(ctx, token, providerID); err != nil && !googleAPIStatus(err, http.StatusNotFound) {
-				return err
+				return "", err
 			}
 		}
 	}
 	raw, err := message.BuildMIMEMessageForGraph(msg)
 	if err != nil {
-		return err
+		return "", err
 	}
 	threadID := mailpkg.GmailReplyThreadID(ctx, h.db, accountID, raw)
 	var created gmailAPIDraftResponse
@@ -235,16 +237,16 @@ func (h *Handler) saveGmailAPIDraft(ctx context.Context, accountID string, local
 		err = create("")
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	providerID := strings.TrimSpace(created.Message.ID)
 	if providerID == "" {
 		providerID = strings.TrimSpace(created.ID)
 	}
 	if providerID == "" {
-		return fmt.Errorf("gmail draft response missing id")
+		return "", fmt.Errorf("gmail draft response missing id")
 	}
-	return h.db.SetMessageProviderMessageID(ctx, localMessageID, providerID)
+	return providerID, h.db.SetMessageProviderMessageID(ctx, localMessageID, providerID)
 }
 
 func (h *Handler) deleteGmailAPIDraft(ctx context.Context, accountID, providerMessageID string) error {

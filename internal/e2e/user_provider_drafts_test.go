@@ -849,7 +849,7 @@ func TestUserProviderDraftSendRemovesDraftWhoseBodySyncDropped(t *testing.T) {
 				if err := db.Read().QueryRow(`SELECT remote_message_id FROM message_folder_state WHERE message_id=?`, id).Scan(&remote); err != nil {
 					return err
 				}
-				if _, err := db.UpsertProviderSyncMessages(t.Context(), []storage.ProviderSyncMessage{{AccountID: f.accounts["alice"].ID, FolderID: f.accounts["alice"].ID + "-drafts", ProviderMessageID: remote, InternetMessageID: key, Subject: "alice private draft", IsDraft: true}}); err != nil {
+				if _, err := db.UpsertProviderSyncMessages(t.Context(), []storage.ProviderSyncMessage{{AccountID: f.accounts["alice"].ID, FolderID: f.accounts["alice"].ID + "-drafts", ProviderMessageID: remote, InternetMessageID: key, Subject: "alice private draft", IsDraft: true, DateReceived: time.Now().UTC().Truncate(time.Second)}}); err != nil {
 					return err
 				}
 				var dropped bool

@@ -11,30 +11,42 @@ function slice(from, to) {
   return page.slice(start, end)
 }
 
-// "Confirm change" works only once another level is chosen, and its
-// confirm dialog shows the text for that level.
+// "Confirm change" works only once another level, or another choice for opened
+// mail, is chosen, and its confirm dialog shows the texts for what changes.
 {
   const context = vm.createContext({})
   vm.runInContext(slice('function updateKeepContentForm(', '\n}\n') + '\n}', context)
   const confirm = { disabled: true }
-  const texts = ['when_opened', 'days:90', 'all'].map(value => ({ hidden: true, getAttribute: () => value }))
+  const text = (value, keepsLess) => ({ hidden: true, getAttribute: () => value, hasAttribute: name => name === 'data-keeps-less' && keepsLess })
+  const levels = [text('when_opened', true), text('days:90', false), text('all', false)]
+  const opened = [text('always', false), text('days:30', false)]
   const form = {
-    getAttribute: name => (name === 'data-saved-value' ? 'days:90' : null),
+    getAttribute: name => ({ 'data-saved-value': 'days:90', 'data-saved-opened': 'always' }[name] || null),
     querySelector: selector => (selector === '[data-keep-content-confirm]' ? confirm : null),
   }
-  const root = { querySelectorAll: selector => (selector === '[data-keep-content-confirm-for]' ? texts : []) }
-  const shown = () => texts.filter(text => !text.hidden).map(text => text.getAttribute())
+  const root = {
+    querySelectorAll: selector => ({ '[data-keep-content-confirm-for]': levels, '[data-keep-opened-confirm-for]': opened }[selector] || []),
+  }
+  const shown = () => [levels, opened].map(texts => texts.filter(text => !text.hidden).map(text => text.getAttribute()).join())
 
-  context.updateKeepContentForm(form, 'all', root)
+  context.updateKeepContentForm(form, 'all', 'always', root)
   assert.equal(confirm.disabled, false, 'confirm stayed off for everything')
-  assert.deepEqual(shown(), ['all'])
+  assert.deepEqual(shown(), ['all', ''])
 
-  context.updateKeepContentForm(form, 'when_opened', root)
+  context.updateKeepContentForm(form, 'when_opened', 'always', root)
   assert.equal(confirm.disabled, false, 'confirm stayed off for when opened')
-  assert.deepEqual(shown(), ['when_opened'])
+  assert.deepEqual(shown(), ['when_opened', 'always'], 'a level that keeps less must say what happens to opened mail')
 
-  context.updateKeepContentForm(form, 'days:90', root)
-  assert.equal(confirm.disabled, true, 'the saved level could be confirmed')
+  context.updateKeepContentForm(form, 'days:90', 'days:30', root)
+  assert.equal(confirm.disabled, false, 'confirm stayed off for opened mail alone')
+  assert.deepEqual(shown(), ['', 'days:30'])
+
+  context.updateKeepContentForm(form, 'all', 'days:30', root)
+  assert.deepEqual(shown(), ['all', 'days:30'], 'both changes must be said')
+
+  context.updateKeepContentForm(form, 'days:90', 'always', root)
+  assert.equal(confirm.disabled, true, 'the saved choices could be confirmed')
+  assert.deepEqual(shown(), ['', ''])
 }
 
 // The progress asks again only while its dialog is open.

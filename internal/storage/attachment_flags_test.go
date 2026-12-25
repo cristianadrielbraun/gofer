@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
@@ -335,5 +336,38 @@ func TestStoredAttachmentFlagCorrectionDoesNotNeedTheWriterToRead(t *testing.T) 
 	last, err := db.CorrectStoredAttachmentFlags(ctx, "acc", 0, 10)
 	if err != nil || last != local["m2"] {
 		t.Fatalf("checking correct flags = %d, %v, want to reach message %d without the writer", last, err, local["m2"])
+	}
+}
+
+// Storing a message's files again, as opening one without text did each time,
+// adds none and removes the copies already listed.
+func TestInsertAttachmentsListsAFileOnce(t *testing.T) {
+	db, err := New(filepath.Join(t.TempDir(), "gofer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, statement := range []string{
+		`INSERT INTO users (id, username, username_normalized, name) VALUES ('alex', 'alex', 'alex', 'Alex')`,
+		`INSERT INTO accounts (id, user_id, provider, email_address, display_name) VALUES ('acc', 'alex', 'imap', 'alex@example.com', 'Alex')`,
+		`INSERT INTO messages (id, account_id, internet_message_id, thread_id, subject, from_email) VALUES (1, 'acc', '<lunch@example.com>', 'lunch', 'Lunch on Friday?', 'rosa@example.com')`,
+		`INSERT INTO attachments (id, message_id, filename, storage_path) VALUES (5, 1, 'menu.pdf', '/1-menu.pdf'), (6, 1, 'menu.pdf', '/1-menu.pdf'), (7, 1, 'menu.pdf', '/2-menu.pdf')`,
+	} {
+		if _, err := db.Write().Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := []AttachmentRow{{Filename: "menu.pdf", StoragePath: "/1-menu.pdf"}, {Filename: "menu.pdf", StoragePath: "/2-menu.pdf"}, {Filename: "map.pdf", StoragePath: "/3-map.pdf"}}
+	for range 2 {
+		if err := db.InsertAttachmentsInternal(t.Context(), 1, files); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var listed string
+	if err := db.Read().QueryRow(`SELECT group_concat(id || storage_path, ' ') FROM (SELECT id, storage_path FROM attachments WHERE message_id = 1 ORDER BY id)`).Scan(&listed); err != nil {
+		t.Fatal(err)
+	}
+	if listed != "5/1-menu.pdf 7/2-menu.pdf 8/3-map.pdf" {
+		t.Fatalf("files = %q, want each once with its first ID", listed)
 	}
 }

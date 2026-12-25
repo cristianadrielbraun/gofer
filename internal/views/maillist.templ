@@ -682,7 +682,7 @@ templ MailFiltersPopover(accounts []models.Account, conversations bool) {
 					</div>
 					<form data-mail-advanced-filter-form class="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
 						<div class="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 sm:grid-cols-[9rem_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)]">
-							<nav class="flex shrink-0 gap-1 overflow-x-auto rounded-lg border border-border bg-muted/25 p-1.5 sm:self-start sm:flex-col sm:overflow-visible" aria-label={ i18n.T(ctx, "mail.filters.categories") }>
+							<nav class="flex shrink-0 gap-1 overflow-x-auto rounded-lg border border-border bg-muted/25 p-1.5 sm:self-start sm:flex-col sm:overflow-visible" data-mail-filter-categories aria-label={ i18n.T(ctx, "mail.filters.categories") }>
 								@MailFilterCategoryButton("calendar", i18n.T(ctx, "mail.filters.date_range"), true)
 								@MailFilterCategoryButton("audience", i18n.T(ctx, "mail.filters.cat.audience"), false)
 								@MailFilterCategoryButton("content", i18n.T(ctx, "mail.filters.cat.content"), false)
@@ -1280,6 +1280,9 @@ templ MailListCardItem(accounts []models.Account, email models.Email, position i
 		@mailRowCheck()
 		<a
 			href={ templ.URL(fmt.Sprintf("/?email=%s", email.ID)) }
+			if email.ThreadCount > 1 {
+				aria-expanded="false"
+			}
 			hx-get={ mailViewPartialURL(email.ID, email.FolderID, false) }
 			hx-target="#mail-view"
 			hx-swap="innerHTML"
@@ -1310,7 +1313,7 @@ templ MailListCardItem(accounts []models.Account, email models.Email, position i
 			</div>
 			<div class="mail-list-card-zone mail-list-card-zone-rail-bottom" data-mail-card-zone="railBottom">
 				if email.ThreadCount > 1 {
-					<button type="button" data-thread-toggle={ email.ID } data-mail-card-field="thread" class="flex items-center gap-0.5 text-xs text-muted-foreground shrink-0 hover:text-foreground transition-colors cursor-pointer">
+					<button type="button" data-thread-toggle={ email.ID } aria-expanded="false" aria-label={ i18n.N(ctx, "mail.thread.count", email.ThreadCount) } data-mail-card-field="thread" class="flex items-center gap-0.5 text-xs text-muted-foreground shrink-0 hover:text-foreground transition-colors cursor-pointer">
 						@icon.MessagesSquare(icon.Props{Class: "size-3"})
 						{ fmt.Sprintf("%d", email.ThreadCount) }
 						@icon.ChevronRight(icon.Props{Class: "size-3 transition-transform thread-toggle-chevron"})
@@ -1530,6 +1533,9 @@ templ MailListTableItem(accounts []models.Account, email models.Email, position 
 		@mailRowCheck()
 		<a
 			href={ templ.URL(fmt.Sprintf("/?email=%s", email.ID)) }
+			if email.ThreadCount > 1 {
+				aria-expanded="false"
+			}
 			hx-get={ mailViewPartialURL(email.ID, email.FolderID, false) }
 			hx-target="#mail-view"
 			hx-swap="innerHTML"
@@ -1570,7 +1576,7 @@ templ MailListTableItem(accounts []models.Account, email models.Email, position 
 			</div>
 			<div class="flex items-center justify-start min-w-0" data-mail-table-cell="thread">
 				if email.ThreadCount > 1 {
-					<button type="button" data-thread-toggle={ email.ID } class="flex items-center gap-0.5 text-[11px] text-muted-foreground shrink-0 hover:text-foreground transition-colors cursor-pointer">
+					<button type="button" data-thread-toggle={ email.ID } aria-expanded="false" aria-label={ i18n.N(ctx, "mail.thread.count", email.ThreadCount) } class="flex items-center gap-0.5 text-[11px] text-muted-foreground shrink-0 hover:text-foreground transition-colors cursor-pointer">
 						@icon.MessagesSquare(icon.Props{Class: "size-3"})
 						{ fmt.Sprintf("%d", email.ThreadCount) }
 						@icon.ChevronRight(icon.Props{Class: "size-3 transition-transform thread-toggle-chevron"})

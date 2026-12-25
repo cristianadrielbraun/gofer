@@ -123,7 +123,7 @@ func (s *UserIMAP) Start(options UserIMAPBackgroundOptions) error {
 	go s.backgroundLoop(options)
 	s.workers.Add(1)
 	go s.runFileCleanup(options.FileCleanupInterval)
-	s.startKeptContentLocked()
+	s.StartKeptContent()
 	return nil
 }
 

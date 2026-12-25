@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	imapclient "github.com/cristianadrielbraun/gofer/internal/mail/imap"
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
+	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
@@ -717,12 +720,16 @@ func (h *Handler) importMailEML(job *mailImportJob, source *mailImportSource, ha
 	return nil
 }
 
+// errMailImportUnchecked is a message the account may have saved, when what
+// it saved couldn't be read back. Sending it again could save it twice.
+var errMailImportUnchecked = errors.New("Gofer couldn't check that the account saved this email")
+
 // mailImportFinalError reports errors that trying again won't fix.
 func mailImportFinalError(err error) bool {
 	var statusErr *goimap.Error
 	var apiErr *mailImportAPIError
 	var jmapErr *jmap.ImportError
-	return errors.Is(err, errOutlookImportDraft) || errors.As(err, &statusErr) || errors.As(err, &jmapErr) || (errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Status != http.StatusTooManyRequests && apiErr.Status != http.StatusUnauthorized)
+	return errors.Is(err, errOutlookImportDraft) || errors.Is(err, mail.ErrImportKeptOther) || errors.Is(err, errMailImportUnchecked) || errors.As(err, &statusErr) || errors.As(err, &jmapErr) || (errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Status != http.StatusTooManyRequests && apiErr.Status != http.StatusUnauthorized)
 }
 
 // mailImportWriter uploads messages into an account's folders.
@@ -809,7 +816,11 @@ func (w *jmapImportWriter) upload(ctx context.Context, mailboxID string, msg mai
 	if msg.Draft {
 		keywords = append(keywords, jmap.KeywordDraft)
 	}
-	return w.imports.Import(ctx, mailboxID, msg.Raw, msg.MessageID, keywords, msg.Date)
+	messageID := msg.MessageID
+	if msg.IDTaken {
+		messageID = ""
+	}
+	return w.imports.Import(ctx, mailboxID, msg.Raw, messageID, keywords, msg.Date)
 }
 
 type imapImportWriter struct {
@@ -896,8 +907,10 @@ func (w *imapImportWriter) upload(ctx context.Context, remote string, msg mailIm
 		w.drop()
 	}
 	// The server may have saved the message before the connection broke;
-	// look for it before trying again.
-	if imapclient.IsAppendAmbiguous(err) && msg.MessageID != "" {
+	// look for it before trying again. When another message has its
+	// Message-ID, finding that one would say nothing about this one, and a
+	// second copy is better than none.
+	if imapclient.IsAppendAmbiguous(err) && msg.MessageID != "" && !msg.IDTaken {
 		if client, connectErr := w.connect(ctx); connectErr == nil {
 			if uid, _, findErr := client.FindUIDByMessageIDWithValidity(ctx, remote, "<"+msg.MessageID+">"); findErr == nil && uid != 0 {
 				return nil
@@ -961,6 +974,11 @@ func gmailUploadBaseURL() string {
 }
 
 func (w mailImportCaller) call(ctx context.Context, method, endpoint, contentType string, body func() io.Reader, out any) error {
+	return w.callUpTo(ctx, 1<<20, method, endpoint, contentType, body, out)
+}
+
+// callUpTo is call for answers of up to limit bytes.
+func (w mailImportCaller) callUpTo(ctx context.Context, limit int64, method, endpoint, contentType string, body func() io.Reader, out any) error {
 	for attempt := 0; ; attempt++ {
 		token, err := w.token(ctx, attempt > 0)
 		if err != nil {
@@ -978,7 +996,7 @@ func (w mailImportCaller) call(ctx context.Context, method, endpoint, contentTyp
 		if err != nil {
 			return err
 		}
-		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, limit))
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			continue
@@ -1048,8 +1066,62 @@ func (w *gmailImportWriter) upload(ctx context.Context, label string, msg mailIm
 	_ = parts.Close()
 	query := url.Values{"uploadType": {"multipart"}, "internalDateSource": {"dateHeader"}, "neverMarkSpam": {"true"}, "processForCalendar": {"false"}}
 	payload := body.Bytes()
-	return w.call(ctx, http.MethodPost, gmailUploadBaseURL()+"/users/me/messages/import?"+query.Encode(), "multipart/related; boundary="+parts.Boundary(),
-		func() io.Reader { return bytes.NewReader(payload) }, nil)
+	var imported struct {
+		ID string `json:"id"`
+	}
+	err := w.call(ctx, http.MethodPost, gmailUploadBaseURL()+"/users/me/messages/import?"+query.Encode(), "multipart/related; boundary="+parts.Boundary(),
+		func() io.Reader { return bytes.NewReader(payload) }, &imported)
+	if err != nil || !msg.IDTaken {
+		return err
+	}
+	return w.checkImported(ctx, imported.ID, label, msg)
+}
+
+// checkImported reads back the message Gmail answered an import with, when
+// it already had one with the same Message-ID: Google doesn't say whether it
+// then keeps both or answers with the one it had. That one is put under the
+// label too when it's the same message, and is no copy of this one when it
+// isn't.
+func (w *gmailImportWriter) checkImported(ctx context.Context, id, label string, msg mailImportMessage) error {
+	if id == "" {
+		return errMailImportUnchecked
+	}
+	endpoint := gmailAPIBaseURL + "/users/me/messages/" + url.PathEscape(id)
+	var saved struct {
+		Raw      string   `json:"raw"`
+		LabelIDs []string `json:"labelIds"`
+	}
+	// The original comes in base64. One that doesn't fit is longer than
+	// this message, and stays unread.
+	limit := int64(2*len(msg.Raw) + 1<<20)
+	err := retryMailJobStep(ctx, func() error {
+		return w.callUpTo(ctx, limit, http.MethodGet, endpoint+"?format=raw", "", func() io.Reader { return nil }, &saved)
+	}, mailImportFinalError)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	raw, decodeErr := base64.RawURLEncoding.DecodeString(strings.TrimRight(saved.Raw, "="))
+	if err != nil || decodeErr != nil || len(raw) == 0 {
+		log.Printf("gmail import: read message %s back: %v", id, errors.Join(err, decodeErr))
+		return errMailImportUnchecked
+	}
+	if message.ContentDigest(raw) != message.ContentDigest(msg.Raw) {
+		return mail.ErrImportKeptOther
+	}
+	changes := map[string][]string{}
+	if label != "" && label != "ARCHIVE" && !slices.Contains(saved.LabelIDs, label) {
+		changes["addLabelIds"] = []string{label}
+	}
+	for _, hidden := range []string{"TRASH", "SPAM"} {
+		if label != hidden && slices.Contains(saved.LabelIDs, hidden) {
+			changes["removeLabelIds"] = append(changes["removeLabelIds"], hidden)
+		}
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	payload, _ := json.Marshal(changes)
+	return w.call(ctx, http.MethodPost, endpoint+"/modify", "application/json", func() io.Reader { return bytes.NewReader(payload) }, nil)
 }
 
 func mailImportCount(n int, singular, plural string) string {

@@ -1,6 +1,7 @@
 package message
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	gomessage "github.com/emersion/go-message"
 	gomail "github.com/emersion/go-message/mail"
+	gomsgtextproto "github.com/emersion/go-message/textproto"
 	"github.com/google/uuid"
 )
 
@@ -121,6 +123,49 @@ func buildMIMEMessage(msg *OutgoingMessage, includeBcc bool, extraHeaders map[st
 	return buf.Bytes(), nil
 }
 
+// WithDate returns raw, a complete MIME message, with its Date header set to
+// date. Its other headers and its body stay byte for byte as they are.
+func WithDate(raw []byte, date time.Time) ([]byte, error) {
+	return withHeader(raw, func(header *gomail.Header) { header.SetDate(date) })
+}
+
+// WithBcc returns raw, a complete MIME message, with bcc in its Bcc header.
+// It is for the copy the sender keeps: SMTP mail is built without Bcc, which
+// nobody it is delivered to may see. The other headers and the body stay byte
+// for byte as they are, and so does all of raw when bcc is empty or raw has a
+// Bcc header already.
+func WithBcc(raw []byte, bcc []*mail.Address) ([]byte, error) {
+	if len(bcc) == 0 {
+		return raw, nil
+	}
+	return withHeader(raw, func(header *gomail.Header) {
+		if !header.Has("Bcc") {
+			header.SetAddressList("Bcc", bcc)
+		}
+	})
+}
+
+// withHeader returns raw with its header changed by change, and its body
+// copied as it is.
+func withHeader(raw []byte, change func(*gomail.Header)) ([]byte, error) {
+	reader := bufio.NewReader(bytes.NewReader(raw))
+	fields, err := gomsgtextproto.ReadHeader(reader)
+	if err != nil {
+		return nil, fmt.Errorf("read message header: %w", err)
+	}
+	header := gomail.Header{Header: gomessage.Header{Header: fields}}
+	change(&header)
+	var buf bytes.Buffer
+	buf.Grow(len(raw))
+	if err := gomsgtextproto.WriteHeader(&buf, header.Header.Header); err != nil {
+		return nil, fmt.Errorf("write message header: %w", err)
+	}
+	if _, err := io.Copy(&buf, reader); err != nil {
+		return nil, fmt.Errorf("copy message body: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
 type mimeEntity struct {
 	contentType       string
 	contentTypeParams map[string]string
@@ -143,6 +188,11 @@ func outgoingMIMEHeader(msg *OutgoingMessage, includeBcc bool, extraHeaders map[
 	}
 	if includeBcc {
 		header.SetAddressList("Bcc", msg.Bcc)
+	} else if len(msg.To) == 0 && len(msg.CC) == 0 && len(msg.Bcc) > 0 {
+		// Mail with only Bcc would say nothing about who it is for, which
+		// some spam filters count against it. This is the usual way to say
+		// that it leaves its recipients out.
+		header.Set("To", "undisclosed-recipients:;")
 	}
 	header.SetSubject(msg.Subject)
 	header.SetDate(msg.Date)
