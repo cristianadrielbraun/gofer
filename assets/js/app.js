@@ -11425,6 +11425,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function mailPendingTableHeaderHTML() {
     return '<div class="mail-list-table-header mail-list-table-grid grid items-center gap-3 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground bg-card/95 border-b border-border/70 sticky top-0 z-20 backdrop-blur-sm">' +
       '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="0" data-mail-table-column-id="accountMarker" data-mail-table-cell="accountMarker" title="' + goferT("js.mail.column.accountMarker") + '"><span class="account-color-marker size-2.5 bg-muted"></span><span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading" data-mail-table-column="9" data-mail-table-column-id="account" data-mail-table-cell="account">' + goferT("js.mail.column.account") + '<span class="mail-list-column-resize" data-mail-table-resize="9"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="1" data-mail-table-column-id="starred" data-mail-table-cell="starred" title="' + goferT("js.mail.column.starred") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="flagColor" data-mail-table-cell="flagColor" title="' + goferT("js.mail.flag_color.title") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="3" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title="' + goferT("js.mail.column.attachment") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
@@ -11476,8 +11477,9 @@ document.addEventListener("DOMContentLoaded", function () {
     var toWidths = ["60%", "76%", "48%", "68%"]
     var subjectWidths = ["88%", "72%", "95%", "58%"]
     return '<div class="mail-list-item mail-list-table-row" aria-hidden="true"><a tabindex="-1" class="mail-list-table-grid grid items-center gap-3 px-3 py-1.5 rounded-md cursor-default transition-all duration-150 group text-xs envelope">' +
-      '<div class="flex items-center justify-center" data-mail-table-cell="accountMarker"><span class="account-color-marker size-2.5 shrink-0 bg-muted"></span></div>' +
+      '<div data-mail-table-cell="account"><span class="block h-2.5 rounded bg-muted"></span></div>' +
       '<div class="flex items-center justify-center text-muted-foreground" data-mail-table-cell="starred">' + (i % 4 === 0 ? pendingIcon("size-3") : "") + '</div>' +
+      '<div data-mail-table-cell="flagColor"></div>' +
       '<div class="flex items-center justify-center text-muted-foreground" data-mail-table-cell="attachment">' + (i % 5 === 0 ? pendingIcon("size-3") : "") + '</div>' +
       '<div class="flex items-center justify-start min-w-0" data-mail-table-cell="thread">' + (i % 3 === 0 ? pendingBar("1.75rem", "block h-3") : "") + '</div>' +
       '<div class="flex items-center min-w-0" data-mail-table-cell="from">' + pendingBar(fromWidths[i % fromWidths.length], "block h-3") + '</div>' +
@@ -11863,6 +11865,18 @@ document.addEventListener("DOMContentLoaded", function () {
   function setupTableColumns() {
     var scrollLists = { "mail-list-scroll": "mail", "contacts-list-scroll": "contacts" }
 
+    // The row link already takes keyboard focus. Show the shared mailbox's
+    // parent there without adding a Tab stop to every message.
+    function sharedMailboxTip(e) {
+      if (!e.target.matches('#mail-list-scroll[data-view-mode="table"] :is([data-email-id], [data-sub-email-id]) > a')) return
+      var trigger = e.target.querySelector('[data-mail-table-cell="account"][data-templ-tooltip-trigger]')
+      if (!trigger || !trigger.getClientRects().length) return
+      if (e.type === "focusout") window.templ.tooltip.close(trigger)
+      else if (e.target.matches(":focus-visible")) window.templ.tooltip.open(trigger)
+    }
+    document.body.addEventListener("focusin", sharedMailboxTip)
+    document.body.addEventListener("focusout", sharedMailboxTip)
+
     function tableModel(list) {
       return window.GoferListLayouts && window.GoferListLayouts[list] && window.GoferListLayouts[list].table
     }
@@ -11879,13 +11893,18 @@ document.addEventListener("DOMContentLoaded", function () {
     function widthSetting(model, widths, ids, scroll) {
       var values = model.ratios(model.widths(scroll))
       var total = 0
+      var weight = 0
       for (var i = 0; i < widths.length; i++) {
-        if (!model.columns[columnIndex(model, ids[i])].fixed) total += widths[i]
+        total += widths[i]
+        weight += values[columnIndex(model, ids[i])]
       }
       if (total <= 0) return values.join(",")
+      // Keep hidden mail columns (including Account) on the same scale
+      // as the visible ones when the user resizes a different column.
+      if (model.scrollId !== "mail-list-scroll") weight = 1
       for (var j = 0; j < ids.length; j++) {
         var index = columnIndex(model, ids[j])
-        if (index !== -1 && !model.columns[index].fixed) values[index] = widths[j] / total
+        values[index] = weight * widths[j] / total
       }
       return values.map(function (value) { return value.toFixed(5) }).join(",")
     }
@@ -11898,7 +11917,8 @@ document.addEventListener("DOMContentLoaded", function () {
         if (cells[i].offsetParent === null) continue
         var id = cells[i].dataset.mailTableColumnId
         var index = columnIndex(model, id)
-        if (index === -1) continue
+        // Account resizes against the next flexible column, past the icons.
+        if (index === -1 || model.columns[index].fixed) continue
         widths.push(Math.max(minWidth(model, index), Math.round(cells[i].getBoundingClientRect().width)))
         ids.push(id)
       }
@@ -11923,7 +11943,6 @@ document.addEventListener("DOMContentLoaded", function () {
       if (visibleIndex < 0 || visibleIndex >= state.widths.length - 1) return
       var leftIndex = columnIndex(model, state.ids[visibleIndex])
       var rightIndex = columnIndex(model, state.ids[visibleIndex + 1])
-      if (model.columns[leftIndex].fixed || model.columns[rightIndex].fixed) return
 
       var startX = e.clientX
       var widths = state.widths.slice()
@@ -11962,15 +11981,13 @@ document.addEventListener("DOMContentLoaded", function () {
       return tableModel(menu.dataset.tableColumnsList || "mail")
     }
 
-    document.body.addEventListener("click", function (e) {
-      var button = e.target.closest("[data-mail-list-display-menu-button]")
-      if (button) {
-        var popup = menuPopupFor(button)
-        var menu = popup && (popup.matches("[data-mail-list-display-menu]") ? popup : popup.querySelector("[data-mail-list-display-menu]"))
-        if (menu) syncDisplayMenu(menu)
-        return
-      }
+    // Arrow keys can open the menu without a click. Set the checks before
+    // the dropdown moves focus to an item, however it was opened.
+    document.addEventListener("dropdownmenu-open-change", function (e) {
+      if (e.detail.open) syncDisplayMenu(e.target)
+    })
 
+    document.body.addEventListener("click", function (e) {
       // "Only for this folder" gives the folder or tag on screen columns of
       // its own, starting from the ones it shows, or takes them away.
       var placeItem = e.target.closest("[data-mail-table-place-item]")
@@ -12017,7 +12034,14 @@ document.addEventListener("DOMContentLoaded", function () {
       var selected = model.current()
       for (var i = 0; i < model.ids.length; i++) {
         var check = menu.querySelector('[data-mail-table-column-check="' + model.ids[i] + '"]')
-        if (check) check.classList.toggle("opacity-0", selected.indexOf(model.ids[i]) === -1)
+        if (!check) continue
+        var checked = selected.indexOf(model.ids[i]) !== -1
+        check.classList.toggle("opacity-0", !checked)
+        if (model.scrollId === "mail-list-scroll") {
+          var item = check.closest("[data-mail-table-column-item]")
+          item.setAttribute("role", "menuitemcheckbox")
+          item.setAttribute("aria-checked", String(checked))
+        }
       }
       var place = menu.querySelector("[data-mail-table-place-item]")
       if (place) {

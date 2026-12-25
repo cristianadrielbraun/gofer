@@ -1454,12 +1454,13 @@ class VirtualMailList {
     if (this.viewMode === "table") {
       row.innerHTML =
         '<div class="mail-list-table-grid grid items-center gap-3 w-full px-3 py-1.5">' +
-        '<div class="flex items-center justify-center shrink-0" data-mail-table-cell="accountMarker">' +
-        '<div class="h-2.5 w-2.5 rounded bg-muted animate-pulse"></div>' +
+        '<div data-mail-table-cell="account">' +
+        '<div class="h-2.5 rounded bg-muted animate-pulse"></div>' +
         "</div>" +
         '<div class="flex items-center justify-center shrink-0" data-mail-table-cell="starred">' +
         '<div class="h-3 w-3 rounded bg-muted animate-pulse"></div>' +
         "</div>" +
+        '<div data-mail-table-cell="flagColor"></div>' +
         '<div class="flex items-center justify-center shrink-0" data-mail-table-cell="attachment">' +
         '<div class="h-3 w-3 rounded bg-muted animate-pulse"></div>' +
         "</div>" +
@@ -2283,6 +2284,7 @@ class VirtualMailList {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]
     })
     return '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="0" data-mail-table-column-id="accountMarker" data-mail-table-cell="accountMarker" title="' + goferT("js.mail.column.accountMarker") + '"><span class="account-color-marker size-2.5" style="' + accountMarkerStyle + '"></span><span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading" data-mail-table-column="9" data-mail-table-column-id="account" data-mail-table-cell="account">' + goferT("js.mail.column.account") + '<span class="mail-list-column-resize" data-mail-table-resize="9"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="1" data-mail-table-column-id="starred" data-mail-table-cell="starred" title="' + goferT("js.mail.column.starred") + '"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="star" class="size-3 mx-auto"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.751a.53.53 0 0 1 .294.904l-3.736 3.643a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.75a2.12 2.12 0 0 0 1.596-1.16z"/></svg><span class="mail-list-column-separator"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="flagColor" data-mail-table-cell="flagColor" title="' + goferT("js.mail.flag_color.title") + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-lucide="flag" class="size-3 mx-auto" aria-hidden="true"><path d="M4 22V3c6-4 10 5 16 0v11c-6 4-10-5-16 0"/></svg><span class="mail-list-column-separator"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="3" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title="' + goferT("js.mail.column.attachment") + '"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="paperclip" class="size-3 mx-auto"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg><span class="mail-list-column-separator"></span></div>' +
@@ -3515,7 +3517,8 @@ class VirtualMailList {
   threadPlaceholderHTML(count) {
     var row =
       '<div class="thread-sub-item" data-thread-placeholder aria-hidden="true"><a class="flex items-start gap-2.5 px-3 py-1.5" tabindex="-1">' +
-      '<div class="flex items-center justify-center shrink-0" data-mail-table-cell="accountMarker"><span class="size-2.5 shrink-0 rounded-sm bg-muted animate-pulse"></span></div>' +
+      '<div data-mail-table-cell="account"><span class="block h-2.5 rounded bg-muted animate-pulse"></span></div>' +
+      (this.viewMode === "table" ? '<div data-mail-table-cell="starred"></div><div data-mail-table-cell="flagColor"></div><div data-mail-table-cell="attachment"></div><div data-mail-table-cell="to"></div>' : "") +
       '<div data-mail-table-cell="thread"><span class="block size-5 rounded-full bg-muted animate-pulse mt-0.5"></span></div>' +
       '<div class="flex-1 min-w-0"><div class="flex items-center justify-between gap-2"><span class="h-3 w-28 rounded bg-muted animate-pulse" data-mail-table-cell="from"></span><span class="h-2.5 w-10 rounded bg-muted animate-pulse" data-mail-table-cell="date"></span></div>' +
       '<p class="mt-1.5 h-2.5 w-44 max-w-full rounded bg-muted animate-pulse" data-mail-table-cell="subject"></p></div>' +
