@@ -43,7 +43,7 @@ async function main() {
     const to = {name: 'to', value: 'alex@example.com'}
     const body = {name: 'body', value: 'Lunch?'}
     const form = {
-      id: 'compose-form', dataset: {},
+      id: 'compose-form', isConnected: true, dataset: {},
       querySelectorAll: () => [account, draft, to, body],
       querySelector: selector => [account, draft, to, body].find(input => selector.includes(`name="${input.name}"`)),
     }

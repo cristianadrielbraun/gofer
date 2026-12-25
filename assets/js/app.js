@@ -20236,7 +20236,7 @@ function resetComposeForm(fromPane, skipCleanup) {
   var form = document.getElementById(prefix + "form")
   if (!form) return
   delete form._composeSharedFrom
-  cancelComposeAutosave(form)
+  resetComposeDraftSave(form)
   delete form.dataset.draftVersion
   if (!skipCleanup) cleanupComposeStagedUploads(form)
   var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
@@ -22332,8 +22332,8 @@ function _composeInsertHTMLAtSelection(editor, html) {
 }
 
 function composeChanged(editor) {
-  syncComposeEditor(editor)
   var form = _composeFormFrom(editor)
+  if (!composeWritesText(form)) _syncComposeChecklist(editor)
   syncComposeRemoteImagesNotice(form)
   _markComposeDirty(form)
 }
@@ -23845,8 +23845,9 @@ function _composeHasDraftContent(form) {
 function _markComposeDirty(form) {
   if (!form) return
   form.dataset.composeDirty = "true"
+  form._composeDraftRevision = (form._composeDraftRevision || 0) + 1
   var button = _composeDraftButton(form)
-  if (button && button.dataset.composeDraftState !== "saving") {
+  if (button && button.dataset.composeDraftState !== "saving" && button.dataset.composeDraftState !== "default") {
     _setComposeDraftButtonState(form, "default")
   }
   scheduleComposeAutosave(form)
@@ -23856,39 +23857,47 @@ function composeAutosaveEligible(form) {
   if (!form || form.dataset.composeDirty !== "true") return false
   if (composeAutosaveSetting("compose_autosave_enabled", "true") === "false") return false
   if (_composePendingUploads(form) > 0 || form.dataset.composeSending === "true") return false
-  _syncComposeFormEditor(form)
   var conditions = composeAutosaveConditions()
-  if (!conditions.length) return false
-  var text = ""
-  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], textarea[name="body"]')
+  if (conditions.indexOf("attachment") >= 0 && form.querySelector("[data-compose-attachment], [data-compose-editor] img[data-compose-inline-image]:not([data-compose-inline-quoted])")) return true
+  var to = form.querySelector('[data-recipient-name="to"] [data-compose-recipient-input]')
+  if (conditions.indexOf("to") >= 0 && (String((form.querySelector('input[name="to"]') || {}).value || "").trim() || (to && to.textContent.trim()))) return true
+  if (conditions.indexOf("chars") < 0) return false
+
+  var editor = form.querySelector("[data-compose-editor]")
+  var text = composeWritesText(form) ? _composePlainBody(editor) : _composeEditorText(editor)
+  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"]')
   for (var i = 0; i < fields.length; i++) text += " " + (fields[i].value || "")
-  var recipientInputs = form.querySelectorAll('[data-recipient-name="to"] [data-compose-recipient-input]')
-  for (var r = 0; r < recipientInputs.length; r++) text += " " + (recipientInputs[r].textContent || "")
-  var checks = {
-    chars: text.replace(/\s+/g, "").length >= composeAutosaveMinChars(),
-    attachment: !!form.querySelector("[data-compose-attachment], [data-compose-editor] img[data-compose-inline-image]:not([data-compose-inline-quoted])"),
-    to: !!String((form.querySelector('input[name="to"]') || {}).value || "").trim() || !!String((form.querySelector('[data-recipient-name="to"] [data-compose-recipient-input]') || {}).textContent || "").trim()
-  }
-  for (var c = 0; c < conditions.length; c++) {
-    if (checks[conditions[c]]) return true
-  }
-  return false
+  if (to) text += " " + (to.textContent || "")
+  return text.replace(/\s+/g, "").length >= composeAutosaveMinChars()
 }
 
 function scheduleComposeAutosave(form) {
-  if (!form || !composeAutosaveEligible(form)) return
-  clearTimeout(form._composeAutosaveTimer)
-  form._composeAutosaveTimer = setTimeout(function () {
-    if (!composeAutosaveEligible(form) || form._composeAutosaveInFlight) return
-    form._composeAutosaveInFlight = true
-    saveComposeDraft(form.id === "compose-pane-form", true).finally(function () {
-      form._composeAutosaveInFlight = false
-    })
+  if (!form) return
+  cancelComposeAutosave(form)
+  if (form.dataset.composeDirty !== "true" || composeAutosaveSetting("compose_autosave_enabled", "true") === "false") return
+  var timer = setTimeout(function save() {
+    if (form._composeAutosaveTimer !== timer) return
+    if (form._composeDraftSave) {
+      form._composeDraftSave.then(save)
+      return
+    }
+    form._composeAutosaveTimer = null
+    if (form.isConnected && composeAutosaveEligible(form)) saveComposeDraft(form.id === "compose-pane-form", true)
   }, composeAutosaveDebounceMS())
+  form._composeAutosaveTimer = timer
 }
 
 function cancelComposeAutosave(form) {
-  if (form && form._composeAutosaveTimer) clearTimeout(form._composeAutosaveTimer)
+  if (!form) return
+  clearTimeout(form._composeAutosaveTimer)
+  form._composeAutosaveTimer = null
+}
+
+function resetComposeDraftSave(form) {
+  cancelComposeAutosave(form)
+  form._composeDraftSave = null
+  form._composeDraftRevision = (form._composeDraftRevision || 0) + 1
+  form._composeDraftSession = (form._composeDraftSession || 0) + 1
 }
 
 function composeAutosaveSetting(key, fallback) {
@@ -24022,7 +24031,15 @@ function handleComposeSendResult(status, data) {
 
 function saveComposeDraft(fromPane, auto) {
   var form = document.getElementById(fromPane ? "compose-pane-form" : "compose-form")
-  if (form && auto && form._composeManualDraftSave) return Promise.resolve(false)
+  if (form && form._composeDraftSave) {
+    // Edits made while waiting go into this save too. Only a window that has
+    // moved on to another message drops it.
+    var session = form._composeDraftSession
+    return form._composeDraftSave.then(function () {
+      if (!form.isConnected || form._composeDraftSession !== session) return false
+      return saveComposeDraft(fromPane, auto)
+    })
+  }
   finalizeComposeRecipients(form)
   if (!form || !_composeHasDraftContent(form)) {
     if (!auto) _setComposeDraftButtonState(form, "empty")
@@ -24032,9 +24049,6 @@ function saveComposeDraft(fromPane, auto) {
     if (!auto) _setComposeDraftButtonState(form, "failed")
     return Promise.resolve(false)
   }
-  _setComposeDraftButtonState(form, "saving")
-  if (form) form._composeManualDraftSave = !auto
-
   var params = new URLSearchParams()
   var inputs = form.querySelectorAll("input, textarea")
   for (var i = 0; inputs && i < inputs.length; i++) {
@@ -24046,7 +24060,6 @@ function saveComposeDraft(fromPane, auto) {
     // A draft may keep an address a server would refuse, but not one that
     // isn't an address: an autosave waits for it, a manual save says so.
     if (!auto) {
-      form._composeManualDraftSave = false
       _setComposeDraftButtonState(form, "failed")
       validateComposeOneTimeFrom(form)
       return Promise.resolve(false)
@@ -24054,11 +24067,14 @@ function saveComposeDraft(fromPane, auto) {
     ;["one_time_from", "from_name", "from_email", "send_via"].forEach(function (name) { params.delete(name) })
   }
 
-  return fetch("/compose/draft", {
+  _setComposeDraftButtonState(form, "saving")
+  var revision = form._composeDraftRevision
+  var request = fetch("/compose/draft", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: params.toString()
   }).then(function (r) {
+    if (!form.isConnected || form._composeDraftSave !== request) return
     if (!r.ok) {
       var missing = missingFolderFromResponse(r)
       if (missing) showMissingFolderToast(missing, goferT("js.compose.draft.no_folder"), { description: goferT("js.compose.draft.no_folder_help") })
@@ -24070,22 +24086,27 @@ function saveComposeDraft(fromPane, auto) {
     }
     return r.json()
   }).then(function (data) {
+    if (!form.isConnected || form._composeDraftSave !== request) return false
     var draftField = form.querySelector('input[name="draft_id"]')
     if (draftField && data.draft_id) {
       draftField.value = data.draft_id
       form.dataset.draftVersion = data.draft_version || ""
     }
-    form.dataset.composeDirty = "false"
-    _setComposeDraftButtonState(form, "saved")
-    form._composeManualDraftSave = false
-    return true
+    var current = form._composeDraftRevision === revision
+    if (current) form.dataset.composeDirty = "false"
+    _setComposeDraftButtonState(form, current ? "saved" : "default")
+    return current
   }).catch(function (err) {
+    if (!form.isConnected || form._composeDraftSave !== request) return false
     form.dataset.composeDirty = "true"
     _setComposeDraftButtonState(form, "failed")
-    form._composeManualDraftSave = false
     if (!(err && err.toastShown)) showSendStatus("failed", err && err.message ? err.message : goferT("js.compose.draft.save_failed"))
     return false
+  }).finally(function () {
+    if (form._composeDraftSave === request) form._composeDraftSave = null
   })
+  form._composeDraftSave = request
+  return request
 }
 
 function saveActiveComposeDraft(auto) {
@@ -24186,7 +24207,6 @@ function _composeMessageLimitLabel() {
 
 function estimateComposeEncodedSize(form) {
   if (!form) return 0
-  _syncComposeFormEditor(form)
   var body = form.querySelector('textarea[name="body"]')
   var html = form.querySelector('textarea[name="html_body"]')
   var total = String((body && body.value) || "").length + String((html && html.value) || "").length + 4096
@@ -29732,6 +29752,7 @@ function _readComposeFormValues(form) {
 function _writeComposeFormValues(form, vals, prefix) {
   if (!form || !vals) return
   form.dataset.draftVersion = vals.draft_version || ""
+  resetComposeDraftSave(form)
   var inputs = form.querySelectorAll("input, textarea")
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && vals[inputs[i].name] !== undefined) {

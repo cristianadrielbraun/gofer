@@ -80,7 +80,7 @@ function fixture({view = 'dialog', folder = 'orders', options = senders, initial
     CSS: {escape: String}, URLSearchParams, _composeSignatureCache: {}, _composeActive: false,
     composeDefaultFormat: () => 'html', _composeKnownFormat: String, _composeRootForForm: noop, _composePendingUploads: () => 0,
     _composeHasDraftContent: form => !!form.fields.to.value, _composeSkipsField: () => false, _syncComposeFormEditor: noop, _setComposeEditorValue: noop,
-    _applyComposeFormat: noop, cancelComposeAutosave: noop, cleanupComposeStagedUploads: noop, deactivateComposeOneTimeFrom: noop,
+    _applyComposeFormat: noop, resetComposeDraftSave: noop, cleanupComposeStagedUploads: noop, deactivateComposeOneTimeFrom: noop,
     hideComposeLinkToolbar: noop, hideComposeTableToolbar: noop, syncComposeInlineImageInputs: noop, syncComposeRemoteImagesNotice: noop,
     renderComposeAttachments: noop, renderComposeRecipientFields: noop, readComposeAttachments: noop, readComposeInlineImages: noop,
     _setComposeDraftButtonState: noop, updateComposeSendState: noop, _updateComposeBtn: noop, _showComposeOptionalFields: noop,
