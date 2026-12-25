@@ -69,6 +69,22 @@ func TestUserLabelsAllowOrdinaryKeywordWithStatusDisplayName(t *testing.T) {
 	}
 }
 
+func TestUserLabelsOnMailInLocalFoldersAreSavedWithoutQueuing(t *testing.T) {
+	db, info := seedUserLabelTest(t, "local")
+	for _, step := range []struct {
+		operation string
+		labels    int
+	}{{LabelMutationAdd, 1}, {LabelMutationRemove, 0}} {
+		if err := db.QueueUserLabels(t.Context(), "alice", []ThreadMessageMutationInfo{info}, "Family trip", step.operation); err != nil {
+			t.Fatal(err)
+		}
+		var mutations, labels int
+		if err := db.Read().QueryRow(`SELECT (SELECT count(*) FROM label_mutation_queue), (SELECT count(*) FROM message_labels)`).Scan(&mutations, &labels); err != nil || mutations != 0 || labels != step.labels {
+			t.Fatalf("%s: %d queued changes and %d labels, want 0 and %d (%v)", step.operation, mutations, labels, step.labels, err)
+		}
+	}
+}
+
 func TestUserLabelsTransactionCoalescesIntentAndRejectsStaleCompletion(t *testing.T) {
 	db, info := seedUserLabelTest(t, "gmail")
 	if err := db.QueueUserLabels(t.Context(), "alice", []ThreadMessageMutationInfo{info}, "Projects", LabelMutationAdd); err != nil {
