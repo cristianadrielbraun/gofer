@@ -76,7 +76,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		avatarWarmupOwner:        h,
 		jobs:                     h.jobs,
 		userBackfills:            make(map[string]struct{}), contactSyncRunning: make(map[string]struct{}),
-		mailRuleRuns: newMailRuleRuns()}
+		mailRuleRuns: newMailRuleRuns(), mailRuleAges: newMailRuleAgeChecks()}
 	if option.IMAP != nil {
 		if h.blobStore != nil && h.blobStore != option.IMAP.Blobs() {
 			return errors.New("routed compose must use the IMAP blob store")
@@ -92,6 +92,8 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		}
 		// Provider pushes reach the handler that routes to the owners' stores.
 		option.IMAP.OnOutlookServiceChange(routed.OutlookServiceChanged)
+		option.IMAP.OnKeptContentRun(routed.keptContentJob)
+		option.IMAP.OnAccountSynced(routed.mailRuleAges.add)
 		option.IMAP.OnJMAPContactsChange(routed.JMAPContactsChanged)
 		created, updated := routed.userAccountHooks.Created, routed.userAccountHooks.Updated
 		routed.userAccountHooks.Created = func(ctx context.Context, id string) error {
@@ -355,6 +357,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 			routed.StartMailImports(ctx)
 			routed.registerMailImportRoutes(private)
 			routed.StartMailTransfers(ctx)
+			routed.StartMailRuleAgeChecks(ctx)
 			routed.registerMailTransferRoutes(private)
 		}
 		private("POST /api/accounts", routed.handleUserCreateAccount)
@@ -365,10 +368,16 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/accounts/{id}/shared-mailboxes/discover", routed.handleDiscoverSharedMailboxes)
 		private("POST /api/accounts/{id}/shared-mailboxes/enabled", routed.handleSetSharedMailboxEnabled)
 		private("POST /api/accounts/{id}/shared-mailboxes/name", routed.handleSetSharedMailboxName)
+		private("GET /api/accounts/{id}/keep-content/manage", routed.handleManageKeepContent)
+		private("GET /api/accounts/{id}/keep-content/progress", routed.handleKeepContentProgress)
+		private("POST /api/accounts/{id}/keep-content", routed.handleSetKeepContent)
+		private("POST /api/accounts/{id}/keep-content/retry", routed.handleRetryKeepContent)
+		private("POST /api/accounts/{id}/keep-content/over-limit", routed.handleDownloadKeepContentOverLimit)
 		private("POST /api/accounts/{id}/edit", routed.handleUserUpdateAccount)
 		private("POST /api/accounts/{id}/color", routed.handleUserAccountColor)
 		private("POST /api/accounts/{id}/proxy", routed.handleUserSaveAccountProxy)
 		private("POST /api/accounts/{id}/shown", routed.handleUserLocalFoldersShown)
+		private("POST /api/accounts/{id}/sync-paused", routed.handleUserAccountSyncPaused)
 		private("DELETE /api/accounts/{id}", routed.handleUserDeleteAccount)
 		if option.Credentials != nil {
 			private("POST /api/accounts/oauth2/authorize", routed.handleUserAccountOAuthAuthorize)
@@ -382,6 +391,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/messages/{id}/prefetch-body", routed.handleUserPrefetchBody)
 		private("POST /api/messages/{id}/download-full", routed.handleUserDownloadFullBody)
 		private("GET /api/messages/{id}/source", routed.handleUserMessageSource)
+		private("GET /api/messages/{id}/pgp", routed.handleUserMessagePGP)
 		private("GET /email/{id}/source", routed.handleUserMessageSourceDialog)
 		private("POST /api/messages/{id}/translate", routed.handleUserTranslateMessage)
 		private("GET /email/{id}/body/translated", routed.handleUserTranslatedEmailBody)
@@ -471,6 +481,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/accounts/{id}/folder-roles/create", routed.handleCreateFolderRoleFolder)
 		private("POST /api/accounts/{id}/folders", routed.handleCreateFolder)
 		private("GET /api/accounts/{id}/folders/manage", routed.handleManageFolders)
+		private("POST /api/accounts/{id}/folders/{folder}/keep-content", routed.handleSetFolderKeepContent)
 		private("POST /api/accounts/{id}/folders/order", routed.handleFolderOrder)
 		private("POST /api/accounts/{id}/tags/order", routed.handleTagOrder)
 		private("GET /api/folders/{id}/manage", routed.handleFolderInfo)
@@ -504,6 +515,12 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		}
 	}
 	routed.healthMark = h.markHealthStale
+	if option.IMAP != nil && option.Accounts != nil {
+		// Who may use it is each person's AI access policy (mcpAllowed).
+		routed.registerMCPRoutes(mux)
+		routed.registerMCPSettingsRoutes(mux)
+		routed.registerMCPOAuthRoutes(mux)
+	}
 	h.ownedMailbox = routed
 	return nil
 }

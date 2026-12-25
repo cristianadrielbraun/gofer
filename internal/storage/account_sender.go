@@ -50,9 +50,9 @@ func migrateV143ToV144(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// normalizeAccountSenderName trims a sender name and keeps it to one line,
-// since it goes into a From header.
-func normalizeAccountSenderName(name string) string {
+// NormalizeAccountSenderName trims a sender name and keeps it to one line,
+// since it goes into a From header, and to at most 200 characters.
+func NormalizeAccountSenderName(name string) string {
 	name = strings.Join(strings.Fields(name), " ")
 	if utf8.RuneCountInString(name) > maxAccountSenderName {
 		name = string([]rune(name)[:maxAccountSenderName])
@@ -65,7 +65,7 @@ func normalizeAccountSenderName(name string) string {
 // account is sql.ErrNoRows.
 func (db *DB) SetAccountSenderNameGuarded(ctx context.Context, userID, accountID, name string, guard func(*sql.Tx) error) error {
 	return db.updateAccountGuarded(ctx, guard, `UPDATE accounts SET sender_name = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND user_id = ? AND COALESCE(is_deleting, 0) = 0`, normalizeAccountSenderName(name), accountID, userID)
+		WHERE id = ? AND user_id = ? AND COALESCE(is_deleting, 0) = 0`, NormalizeAccountSenderName(name), accountID, userID)
 }
 
 // SetAccountDefaultIdentityGuarded makes identityID the identity new messages

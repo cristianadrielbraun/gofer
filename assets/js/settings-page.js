@@ -1783,6 +1783,9 @@ function setWizardFooter(root, step, immediate) {
   if (!root) return;
   var footer = root.querySelector('.account-wizard-card-footer');
   if (!footer) return;
+  // The buttons change behind a short fade. Express has none on desktops, so
+  // there they change along with the step.
+  if (window.getComputedStyle(footer).transitionDuration === '0s') immediate = true;
   root.querySelectorAll('[data-wizard-footer-step]').forEach(function(item) {
     if (item.parentElement !== footer) item.remove();
   });
@@ -1819,6 +1822,67 @@ function wizardSkipSending(step, from, skip) {
   if (step !== 2 || !skip) return step;
   return from > 2 ? 1 : 3;
 }
+// wizardMissingField is the first field of the new account that is empty but
+// needed, or holds something it can't, such as an address without its "@".
+// Given a step, only the fields there count. A field outside the steps, such
+// as the proxy beside them, belongs to the open one.
+function wizardMissingField(step) {
+  var form = document.getElementById('account-form');
+  if (!form) return null;
+  return Array.prototype.find.call(form.elements, function(field) {
+    return field.willValidate && !field.validity.valid && (step === undefined || wizardFieldStep(field) === step);
+  }) || null;
+}
+function wizardFieldStep(field) {
+  var panel = field.closest('[data-wizard-step]');
+  return panel ? Number(panel.dataset.wizardStep) : _wizStep;
+}
+// Focusing a field that is still out of view scrolls the steps out of place,
+// so what does that waits until they have stopped sliding.
+var _wizardSlideEnds = 0;
+var _wizardSlideTimer = 0;
+function afterWizardSlide(run) {
+  window.clearTimeout(_wizardSlideTimer);
+  var step = _wizStep, wait = _wizardSlideEnds - Date.now();
+  if (wait <= 0) {
+    run();
+    return;
+  }
+  _wizardSlideTimer = window.setTimeout(function() {
+    if (_wizStep === step) run();
+  }, wait);
+}
+// wizardShowMissingField opens the step field is on, where the browser says
+// what is wrong with it.
+function wizardShowMissingField(field) {
+  var step = wizardFieldStep(field);
+  if (step !== _wizStep) wizardGo(step);
+  afterWizardSlide(function() { field.reportValidity(); });
+}
+// wizardNext is the Next button of the steps that set up the account: it goes
+// on once the open step has all it needs, or shows what is missing.
+function wizardNext(step) {
+  var missing = wizardMissingField(_wizStep);
+  if (missing) wizardShowMissingField(missing);
+  else wizardGo(step);
+}
+// Enter in one of their fields does the same as Next, and goes on to the first
+// field of the step it opens. Left to the browser, it would create the account
+// without testing it.
+document.addEventListener('keydown', function(event) {
+  if (event.key !== 'Enter' || event.isComposing || event.defaultPrevented) return;
+  if (!event.target || !event.target.matches || !event.target.matches('#account-form input')) return;
+  event.preventDefault();
+  var from = _wizStep;
+  wizardNext(from + 1);
+  if (_wizStep === from) return;
+  event.target.blur();
+  afterWizardSlide(function() {
+    var first = document.querySelectorAll('#account-form [data-wizard-step="' + _wizStep + '"] input');
+    first = Array.prototype.find.call(first, function(field) { return field.willValidate && field.offsetParent; });
+    if (first) first.focus();
+  });
+});
 function wizardGo(step, immediate) {
   var track = document.getElementById('wizard-track');
   var root = document.getElementById('add-account-dialog');
@@ -1831,10 +1895,15 @@ function wizardGo(step, immediate) {
   // create it again, so after that its settings belong to Edit account.
   if (step <= 3 && addAccountCreated()) return;
   if (step === 3) {
-    var form = document.getElementById('account-form');
-    if (!form || !form.reportValidity()) return;
+    // The test needs the whole form, and the sidebar opens it from any step.
+    var missing = wizardMissingField();
+    if (missing) {
+      wizardShowMissingField(missing);
+      return;
+    }
   }
   if (step >= 4 && !addAccountCreated()) return;
+  if (step !== _wizStep) _wizardSlideEnds = Date.now() + parseFloat(window.getComputedStyle(track).transitionDuration) * 1000;
   _wizStep = step;
   track.style.transform = 'translateX(-' + (step * (100 / 6)) + '%)';
   root.querySelectorAll('[data-account-wizard-step]').forEach(function(item) {
@@ -1851,18 +1920,8 @@ function addStepContentReady(id) {
   var content = document.getElementById(id);
   return !!(content && content.children.length);
 }
-function addAccountFormReady() {
-  var form = document.getElementById('account-form');
-  return !!(form && form.checkValidity());
-}
 function addAccountCreated() {
   return !!document.querySelector('#add-contacts-content [data-add-account-created]');
-}
-function syncAddAccountSubmitButtons() {
-  var disabled = !addAccountFormReady();
-  document.querySelectorAll('#add-account-dialog [data-add-account-submit-button]').forEach(function(button) {
-    button.disabled = disabled;
-  });
 }
 // Both account wizards end their mail steps with step 1.d, which tests the
 // typed settings before the account is created or saved. Its footer follows
@@ -1907,6 +1966,9 @@ function accountWizardTest(options) {
     footer.querySelectorAll('[data-account-test-action]').forEach(function(button) {
       button.disabled = state === 'saving';
     });
+    // Closing the wizard now would not stop the save.
+    var cancel = footer.parentElement.querySelector('[data-wizard-cancel]');
+    if (cancel) cancel.disabled = state === 'saving';
     if (options.onState) options.onState(state);
   }
   function showError(message) {
@@ -2024,16 +2086,18 @@ goferOnContent('#add-account-dialog', function() {
   _wizardFooterTimers = {};
   addAccountTest = newAddAccountTest();
 });
-// The shared mailboxes panel asks again while a search for them runs, only
-// as long as its dialog is open: closed, the panel stays in the page and
-// would otherwise keep asking.
+// The shared mailboxes panel asks again while a search for them runs, and
+// the Keep mail progress while a download runs, only as long as their
+// dialog is open: closed, the panel stays in the page and would otherwise
+// keep asking.
 function sharedMailboxesPanelShown(panel) {
   var dialog = panel.closest('[data-slot="dialog-content"]');
   return !!(dialog && window.templ.dialog.isOpen(dialog));
 }
 document.body.addEventListener('htmx:beforeRequest', function(event) {
   var panel = event.detail && event.detail.elt;
-  if (!panel || !panel.hasAttribute || !panel.hasAttribute('data-shared-mailboxes-panel')) return;
+  if (!panel || !panel.hasAttribute) return;
+  if (!panel.hasAttribute('data-shared-mailboxes-panel') && !panel.hasAttribute('data-keep-content-progress')) return;
   if (!sharedMailboxesPanelShown(panel)) event.preventDefault();
 });
 document.body.addEventListener('htmx:beforeRequest', function(event) {
@@ -2083,7 +2147,6 @@ function syncAddContactStep() {
   });
   setWizardStepDisabled(contactStep, !created);
   setWizardStepDisabled(calendarStep, !created);
-  syncAddAccountSubmitButtons();
 }
 // Runs after the contacts step of the add dialog has been loaded.
 function syncAddContactStepAfterSwap() {
@@ -2288,20 +2351,32 @@ function wizardServiceNext(button, service, step) {
 document.addEventListener('click', function(event) {
   var button = event.target && event.target.closest ? event.target.closest('[data-account-wizard-action]') : null;
   if (!button) return;
-  if (button.hasAttribute('onclick')) return;
+  if (button.hasAttribute('data-on-click')) return;
   var step = Number(button.dataset.accountWizardTargetStep || 0);
   if (button.dataset.accountWizardAction === 'wizardGo') wizardGo(step);
   if (button.dataset.accountWizardAction === 'editWizardGo' && typeof editWizardGo === 'function') editWizardGo(step);
 });
 document.addEventListener('change', function(event) {
   if (event.target && event.target.matches && event.target.matches('[data-add-contact-sync-switch]')) syncAddContactStep();
-  if (event.target && event.target.closest && event.target.closest('#account-form')) syncAddContactStep();
   if (event.target && event.target.matches && event.target.matches('[data-wizard-service-switch]')) {
     var root = event.target.closest('#add-account-dialog,#edit-account-dialog') || document;
     syncWizardServiceContent(root);
     if (root.id === 'edit-account-dialog') setWizardFooter(root, _editWizStep, true);
   }
 });
+// toggleSenderNameChoice shows a new account's own sender name field while
+// "Use as sender name" is off. The hidden field is disabled, so the form
+// doesn't send a name it no longer uses.
+function toggleSenderNameChoice(input, same) {
+  var choice = input && input.closest('[data-sender-name-choice]');
+  var custom = choice && choice.querySelector('[data-sender-name-custom]');
+  if (!custom) return;
+  custom.classList.toggle('hidden', same);
+  var field = custom.querySelector('input[name="sender_name"]');
+  if (!field) return;
+  field.disabled = same;
+  if (!same) field.focus();
+}
 function toggleSmtpAuth(checked) {
   var fields = document.getElementById('smtp-auth-fields');
   var inputs = fields.querySelectorAll('input');
@@ -2482,6 +2557,10 @@ function setAddAccountMailService(service) {
     var field = form.querySelector('input[name="' + name + '"]');
     if (field) field.required = !jmap;
   });
+  // Neither may a port left half typed before choosing JMAP.
+  if (jmap) {
+    ['imap_port', 'smtp_port'].forEach(function(name) { mailDiscoverySetField(form, name, addAccountDefaultServers[name]); });
+  }
   setAddAccountJMAPSessionURL('');
   if (icloud || wasICloud) {
     var servers = icloud ? addAccountICloudServers : addAccountDefaultServers;
@@ -2493,7 +2572,6 @@ function setAddAccountMailService(service) {
       toggleSmtpAuth(true);
     }
   }
-  syncAddAccountSubmitButtons();
 }
 function openAddAccountWizard(service) {
   setAddAccountMailService(service);
@@ -3181,7 +3259,6 @@ document.addEventListener('click', function(event) {
   if (input) input.focus();
 });
 document.addEventListener('input', function(event) {
-  if (event.target && event.target.closest && event.target.closest('#account-form')) syncAddContactStep();
   var form = event.target && event.target.closest ? event.target.closest('[data-contact-sync-form]') : null;
   if (form) contactSyncResetSave(form.dataset.accountId || '');
 });
@@ -3497,6 +3574,39 @@ function editToggleSmtpAuth(checked) {
     });
   });
 })();
+
+// Keep mail dialog: "Confirm change" only works once another level, or
+// another choice for opened mail, is chosen, and its confirm dialog says what
+// that changes.
+(function() {
+  document.addEventListener('change', function(event) {
+    var choice = event.target;
+    if (!choice || !choice.matches || !choice.matches('[data-keep-content-choice], [data-keep-opened-choice]')) return;
+    var form = choice.closest('[data-keep-content-form]');
+    if (!form) return;
+    var level = form.querySelector('[data-keep-content-choice]');
+    var opened = form.querySelector('[data-keep-opened-choice]');
+    updateKeepContentForm(form, level ? level.value : form.getAttribute('data-saved-value'), opened ? opened.value : form.getAttribute('data-saved-opened'), document);
+  });
+})();
+
+// The confirm dialog's texts are looked up in root: once opened, the dialog
+// lives outside the form. A level that keeps less no longer keeps opened mail
+// either, so what happens to that is said too.
+function updateKeepContentForm(form, level, opened, root) {
+  var levelChanged = level !== form.getAttribute('data-saved-value');
+  var openedChanged = opened !== form.getAttribute('data-saved-opened');
+  var confirm = form.querySelector('[data-keep-content-confirm]');
+  if (confirm) confirm.disabled = !levelChanged && !openedChanged;
+  var keepsLess = false;
+  root.querySelectorAll('[data-keep-content-confirm-for]').forEach(function(text) {
+    text.hidden = !levelChanged || text.getAttribute('data-keep-content-confirm-for') !== level;
+    if (!text.hidden && text.hasAttribute('data-keeps-less')) keepsLess = true;
+  });
+  root.querySelectorAll('[data-keep-opened-confirm-for]').forEach(function(text) {
+    text.hidden = !(openedChanged || keepsLess) || text.getAttribute('data-keep-opened-confirm-for') !== opened;
+  });
+}
 
 // The account wizards move between steps with a transform; their viewport
 // never scrolls. Focus moving into a hidden step, as Tab from a step's last

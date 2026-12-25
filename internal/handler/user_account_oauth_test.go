@@ -655,3 +655,35 @@ func TestUserOAuthSignInGivesTheAccountItsNewAddress(t *testing.T) {
 		t.Fatalf("reconnect with another Google account: %s", rec.Header())
 	}
 }
+
+// The sender name chosen in the wizard comes back from the provider's
+// sign-in with the new account. Signing in again keeps the account's own.
+func TestUserOAuthKeepsTheWizardsSenderName(t *testing.T) {
+	for _, provider := range []string{"gmail", "outlook"} {
+		t.Run(provider, func(t *testing.T) {
+			f := newUserOAuthFixture(t, nil)
+			start := func(action, senderName string) string {
+				t.Helper()
+				path := "/api/accounts/oauth2/authorize"
+				form := url.Values{"provider": {provider}, "email_address": {"shared@mail.test"}, "display_name": {"Alex (Work)"}, "flow_action": {action},
+					"sender_name_choice": {"1"}, "sender_name": {senderName}, auth.CSRFFormFieldName: {csrfProofForSession(t, f.h.auth, f.sessions["alice"].Token, path)}}
+				rec := httptest.NewRecorder()
+				f.h.auth.Middleware(http.HandlerFunc(f.h.handleUserAccountOAuthAuthorize)).ServeHTTP(rec, f.request("alice", "POST", path, form.Encode()))
+				location, err := url.Parse(rec.Header().Get("Location"))
+				if rec.Code != 303 || err != nil {
+					t.Fatalf("start: %d %s", rec.Code, rec.Body.String())
+				}
+				return location.Query().Get("state")
+			}
+			assertOAuthSuccess(t, f.callback("alice", provider, start("add", "Alex Rivera"), "alice-grant"))
+			accounts := f.accounts(t, "alice")
+			if len(accounts) != 1 || accounts[0].SenderName != "Alex Rivera" || accounts[0].Name != "Alex (Work)" {
+				t.Fatalf("new account: %+v", accounts)
+			}
+			assertOAuthSuccess(t, f.callback("alice", provider, start("reconnect", "Someone else"), "alice-new"))
+			if accounts = f.accounts(t, "alice"); len(accounts) != 1 || accounts[0].SenderName != "Alex Rivera" {
+				t.Fatalf("after signing in again: %+v", accounts)
+			}
+		})
+	}
+}

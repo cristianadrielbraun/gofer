@@ -35,7 +35,7 @@ func (h *Handler) adminUserMailboxes(ctx context.Context, actor *auth.User, pers
 		view := views.AdminUserMailboxData{
 			Provider: mailbox.Provider, Email: mailbox.Email, DisplayName: mailbox.DisplayName,
 			Servers:     adminUserMailboxServers(ctx, mailbox.DiagnosticTransportAccount),
-			SyncEnabled: mailbox.SyncEnabled, SyncError: mailbox.SyncError, SyncErrorAt: mailbox.SyncErrorAt,
+			SyncEnabled: mailbox.SyncEnabled, SyncPaused: mailbox.SyncPaused, SyncError: mailbox.SyncError, SyncErrorAt: mailbox.SyncErrorAt,
 			Hidden: mailbox.Hidden, CreatedAt: mailbox.CreatedAt, Unlimited: !allowlist.Limited(),
 		}
 		if view.Proxy, err = proxies.label(mailbox.ProxyID); err != nil {

@@ -46,7 +46,7 @@ Gofer looks up sender pictures from Gravatar, Libravatar, BIMI, and the sender d
 
 Set `GOFER_GOOGLE_FONTS=true` to let people pick text and heading fonts from the Google Fonts library under Settings, Appearance. The fonts apply to every style except Express. Gofer fetches the family list, stylesheets and font files itself, keeps them in `google-fonts/` next to the database, and serves them from its own address.
 
-Runtime data is stored in `data/` by default. Protect the data directory, configuration, and secrets, and back them up together before upgrades. Shared databases apply schema migrations at startup, and managed mode converts them to per-user storage as described in [pre-0.5.0-migration.md](./pre-0.5.0-migration.md). Going back to an older version may require restoring its matching backup, and the retained shared database does not include changes made after conversion. I recommend testing your providers and access setup before relying on Gofer for anything critical.
+Runtime data is stored in `data/` by default. Protect the data directory, configuration, and secrets, and back them up together before upgrades. Except on Windows, Gofer creates its databases and message files so that no other user but root can read them, so make the backup as the user Gofer runs as or as root. Shared databases apply schema migrations at startup, and managed mode converts them to per-user storage as described in [pre-0.5.0-migration.md](./pre-0.5.0-migration.md). Going back to an older version may require restoring its matching backup, and the retained shared database does not include changes made after conversion. I recommend testing your providers and access setup before relying on Gofer for anything critical.
 
 ## outlook change notifications
 
@@ -93,3 +93,21 @@ docker compose exec gofer gofer auth invite create --name "Ada Example" --userna
 It prints the enrollment address and a one-time invitation token. `--expires-in` defaults to 24 hours and can be at most 168 hours (7 days). Add `--administrator` to invite an administrator instead: they sign up at `/admin/enroll` and set up two-factor authentication the first time they sign in.
 
 The `gofer auth` commands that change something (`invite create`, `recover`, `sessions revoke` and `setup-token rotate`) are handed to the running Gofer through a private socket next to the database, `gofer.db.control/socket`. When Gofer is stopped they change the database directly, so `docker compose run --rm gofer auth …` works too. Run them as the same user as Gofer. If the database path is too long for a socket (about 100 characters), Gofer logs that at startup and these commands need it stopped.
+
+## lost password
+
+If you can't sign in, get a reset token from the command line, with Gofer running or stopped:
+
+```sh
+docker compose exec gofer gofer auth recover --username ada --confirm ada
+```
+
+Without Docker, run `gofer auth recover --username ada --confirm ada` as the user Gofer runs as. `--confirm` repeats the username so a typo can't reset someone else. The command signs that person out everywhere and prints a `reset_token`, which works once and for 30 minutes.
+
+Then, on the sign-in page:
+
+1. Type the username, and **Forgot password?** appears.
+2. Choose it, then **I already have a reset token**.
+3. Paste the token and choose a new password.
+
+In managed mode, an administrator can also issue the token from the admin console, and someone who chose **Forgot password?** shows up there as a reset request. Gofer never sends reset tokens by email.

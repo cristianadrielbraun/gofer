@@ -2,9 +2,9 @@ package views
 
 import (
 	"context"
-	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"encoding/json"
 
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 

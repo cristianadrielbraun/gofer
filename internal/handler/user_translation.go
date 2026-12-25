@@ -108,8 +108,9 @@ func (h *Handler) handleUserTranslation(w http.ResponseWriter, r *http.Request, 
 		if err := h.checkTranslationProvider(ctx, owner, providerName); err != nil {
 			return err
 		}
-		status = http.StatusBadGateway
-		result, translatedHTML, err = translateMessageBody(ctx, provider, normalizeTranslationLanguage(request.SourceLanguage, "auto"), normalizeTranslationLanguage(firstNonEmptyString(request.TargetLanguage, settings["translation_target_language"]), "en"), text, sourceHTML)
+		// Not 502: a proxy such as Cloudflare puts its own page in its place, and the reason is lost.
+		status = http.StatusServiceUnavailable
+		result, translatedHTML, err = translateMessageBody(ctx, provider, normalizeTranslationLanguage(request.SourceLanguage, "auto"), normalizeTranslationLanguage(i18n.TranslationTarget(ctx, firstNonEmptyString(request.TargetLanguage, settings["translation_target_language"])), "en"), text, sourceHTML)
 		if err != nil {
 			return err
 		}

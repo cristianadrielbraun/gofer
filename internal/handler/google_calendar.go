@@ -557,6 +557,9 @@ func (h *Handler) discoverAccountCalendars(ctx context.Context, w http.ResponseW
 		}
 		autodiscover := r.FormValue("autodiscover") == "1"
 		useAccountCredentials := r.FormValue("use_account_credentials") == "1"
+		// A saved password only goes to the servers the account already
+		// uses; another needs the password typed.
+		savedPasswordHosts := accountServerHosts(*data)
 		baseURL := strings.TrimSpace(r.FormValue("caldav_url"))
 		if baseURL == "" && !autodiscover {
 			baseURL = data.CalendarSync.CalDAVBaseURL
@@ -576,6 +579,7 @@ func (h *Handler) discoverAccountCalendars(ctx context.Context, w http.ResponseW
 				statusError = true
 				break
 			}
+			ctx = withSavedPasswordHosts(ctx, savedPasswordHosts)
 			data.CalendarSync.CalDAVUsername = ""
 		} else {
 			if username == "" {
@@ -589,6 +593,7 @@ func (h *Handler) discoverAccountCalendars(ctx context.Context, w http.ResponseW
 					statusError = true
 					break
 				}
+				ctx = withSavedPasswordHosts(ctx, savedPasswordHosts)
 			}
 			if username == "" || strings.TrimSpace(password) == "" {
 				statusMessage = i18n.T(r.Context(), "server.msg.enter_the_caldav_username_and_password_or")

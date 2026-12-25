@@ -1,0 +1,49 @@
+name: Go formatting
+
+on:
+  pull_request:
+    paths:
+      - "**.go"
+      - "go.mod"
+      - ".github/workflows/go-format.yml"
+  push:
+    branches:
+      - master
+    paths:
+      - "**.go"
+      - "go.mod"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-format-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gofmt:
+    name: gofmt
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # gofmt's output can change between Go releases, so use the version
+      # go.mod names, the same one contributors build with.
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "${unformatted}" ]; then
+            for file in ${unformatted}; do
+              echo "::error file=${file}::Not formatted with gofmt. Run gofmt -w ${file}"
+            done
+            gofmt -d .
+            exit 1
+          fi

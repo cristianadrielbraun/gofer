@@ -10,14 +10,14 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
-// emailBodyFailure is what the reading pane needs to replace its loader with an
-// explanation. The iframe cannot show the error itself because it stays hidden
-// until the body reports its height.
+// emailBodyFailure gives the reading pane enough information to show a
+// download error and the actions available to the user.
 type emailBodyFailure struct {
 	Type      string `json:"type"`
 	EmailID   string `json:"emailId"`
@@ -28,10 +28,18 @@ type emailBodyFailure struct {
 	Provider  string `json:"provider,omitempty"`
 	Email     string `json:"email,omitempty"`
 	Name      string `json:"name,omitempty"`
+	// KeepAccountID names the account whose Keep mail dialog would have
+	// kept this message, when the mail server couldn't be reached and the
+	// account's level doesn't keep it.
+	KeepAccountID string `json:"keepAccountId,omitempty"`
 }
 
+// errMessageBodyUnreadable means the message was obtained, but none of its
+// text could be read. A message without text is not an error: it opens empty.
+var errMessageBodyUnreadable = errors.New("message body could not be read")
+
 // writeEmailBodyError answers a body iframe with a page that posts the failure
-// to the reading pane. Without it the pane waits for a resize that never comes.
+// to the reading pane so it can end the pending request.
 func (h *Handler) writeEmailBodyError(w http.ResponseWriter, ctx context.Context, owner, emailID, accountID string, err error) {
 	failure := emailBodyFailure{Type: "emailBodyError", EmailID: emailID, Kind: "unavailable", Message: "This message couldn't be downloaded from the mail server."}
 	status := http.StatusServiceUnavailable
@@ -55,9 +63,15 @@ func (h *Handler) writeEmailBodyError(w http.ResponseWriter, ctx context.Context
 			failure.Provider, failure.Email, failure.Name = data.Provider, data.EmailAddress, data.DisplayName
 			failure.Message = data.EmailAddress + " needs to be reconnected before this message can be downloaded."
 		}
+	case errors.Is(err, errMessageBodyUnreadable):
+		log.Printf("message %s body unreadable: %v", emailID, err)
+		failure.Message = "This message was downloaded, but Gofer couldn't read its content."
 	default:
 		log.Printf("message %s body unavailable: %v", emailID, err)
 		failure.Detail = err.Error()
+		if h.keepWouldHaveHelped(ctx, owner, emailID, accountID, err) {
+			failure.KeepAccountID = accountID
+		}
 	}
 	failure.Message, failure.Detail = serverText(ctx, failure.Message), serverText(ctx, failure.Detail)
 	payload, _ := json.Marshal(failure) // HTML-escaped, safe inside <script>.
@@ -66,7 +80,22 @@ func (h *Handler) writeEmailBodyError(w http.ResponseWriter, ctx context.Context
 		w.Header().Set(accountReconnectHeader, "true")
 	}
 	w.WriteHeader(status)
-	_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script nonce="` + nonce + `">parent.postMessage(` + string(payload) + `,'*')</script></body></html>`))
+	_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script nonce="` + nonce + `">var failure=` + string(payload) + `;failure.requestId=new URLSearchParams(window.location.search).get('body_request');parent.postMessage(failure,'*')</script></body></html>`))
+}
+
+// keepWouldHaveHelped reports whether keeping the account's mail on this
+// server would have shown the message: the mail server couldn't be reached,
+// and the account's level doesn't keep the message ahead.
+func (h *Handler) keepWouldHaveHelped(ctx context.Context, owner, emailID, accountID string, err error) bool {
+	if h.contentKeeper() == nil || accountID == "" || !mail.MailServerUnreachable(err) {
+		return false
+	}
+	id, parseErr := strconv.ParseInt(emailID, 10, 64)
+	if parseErr != nil {
+		return false
+	}
+	keeps, keepErr := h.contentKeeper().KeepsMessageAhead(ctx, owner, accountID, id)
+	return keepErr == nil && !keeps
 }
 
 // messageTooLargeFailure explains a message that wasn't downloaded because of

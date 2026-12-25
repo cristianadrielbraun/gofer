@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -368,7 +369,7 @@ func (p *userContactPull) dav(ctx context.Context) (int, error) {
 		}
 		page := storage.InboundContactBookPage{Full: result.Fallback, SyncToken: result.SyncToken}
 		for _, response := range result.Responses {
-			remote := absoluteDAVHref(book.URL, response.Href)
+			remote, _ := cardDAVHref(book.URL, response.Href)
 			if remote == "" {
 				continue
 			}
@@ -455,6 +456,22 @@ func (h *Handler) handleUserSyncAccountContacts(w http.ResponseWriter, r *http.R
 	if len(accounts) == 0 {
 		htmlStatus(w, r, http.StatusBadRequest, "Connect an account with contact sync before syncing contacts.")
 		return
+	}
+	if id == "" {
+		var paused map[string]bool
+		if err := h.withUserDB(r.Context(), owner, func(db *storage.DB) error {
+			var err error
+			paused, err = db.PausedAccountIDs(r.Context(), owner)
+			return err
+		}); err != nil {
+			userContactSetupError(w, r, err)
+			return
+		}
+		accounts = slices.DeleteFunc(accounts, func(account contactSyncAccount) bool { return paused[account.ID] })
+		if len(accounts) == 0 {
+			nothingSyncedPaused(w, r)
+			return
+		}
 	}
 	total := 0
 	var failures []string

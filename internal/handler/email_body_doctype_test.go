@@ -85,3 +85,47 @@ func TestBuildBodyDocumentFragmentKeepsStandardsWrapper(t *testing.T) {
 		t.Fatalf("fragment wrapper = %q, want standards document", got[:min(len(got), 48)])
 	}
 }
+
+// Wide mail is limited by the reader's pane. Limits relative to the parent, and
+// fixed table layout, also change newsletters that already fit.
+func TestBuildBodyDocumentLimitsWideContentToThePane(t *testing.T) {
+	const paneLimit = `max-width:calc(100vw - 16px)`
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "fragment", body: `<table width="600"><tr><td><img src="cid:logo" width="600"></td></tr></table>`},
+		{name: "full document", body: `<html><head></head><body><table width="600"><tr><td><img src="cid:logo" width="600"></td></tr></table></body></html>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			build := func(original bool, textSize int) string {
+				return string(buildBodyDocument(context.Background(), []byte(tc.body), nil, "light", "", "", "", original, textSize, ""))
+			}
+			got := build(false, 14)
+			for _, rule := range []string{
+				`:where(table[width]:not([width$="%"])){` + paneLimit + `}`,
+				`:where(img[width]:not([height])){` + paneLimit + `}`,
+				`html{overflow-x:auto!important;overflow-y:hidden!important}body{overflow:visible!important}`,
+			} {
+				if !strings.Contains(got, rule) {
+					t.Errorf("document is missing %q", rule)
+				}
+			}
+			if strings.Contains(got, "table-layout") {
+				t.Error("document changes how the message's tables lay out their columns")
+			}
+			if phone := build(false, narrowEmailBodyTextSize); !strings.Contains(phone, `html{overflow-x:auto!important;overflow-y:auto!important}`) {
+				t.Error("phone document does not scroll in its own frame")
+			}
+
+			// Original mode keeps the sender's sizes and only scrolls.
+			original := build(true, 14)
+			if strings.Contains(original, paneLimit) {
+				t.Error("Original mode changes the message's sizes")
+			}
+			if !strings.Contains(original, `html{overflow-x:auto!important;overflow-y:hidden!important}`) {
+				t.Error("Original mode cannot scroll sideways")
+			}
+		})
+	}
+}

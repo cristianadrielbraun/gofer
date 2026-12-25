@@ -7,8 +7,14 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
+	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
+
+// ErrImportKeptOther is a server answering the upload of a message with a
+// different one it already has under the same ID. The message uploaded isn't
+// in the account, and sending it again won't change that.
+var ErrImportKeptOther = errors.New("The account already has a different email with the same ID and doesn't keep both")
 
 // JMAPImport adds messages to a JMAP account's mailboxes, for imports and
 // for mail moved in from another account. It signs in on first use and keeps
@@ -55,7 +61,7 @@ func (j *JMAPImport) open(ctx context.Context) error {
 // again. A refusal leaves it: the server answered.
 func (j *JMAPImport) drop(err error) {
 	var refused *jmap.ImportError
-	if err != nil && !errors.As(err, &refused) {
+	if err != nil && !errors.As(err, &refused) && !errors.Is(err, ErrImportKeptOther) {
 		j.session = nil
 	}
 }
@@ -108,9 +114,11 @@ func (j *JMAPImport) EnsureMailbox(ctx context.Context, path string) (id string,
 
 // Import uploads raw and stores it in the mailbox with the keywords given,
 // received at receivedAt when it isn't zero. A message the server already
-// has counts as imported. messageID, without angle brackets, lets a retry
-// after an import that got no answer find the copy the server may have
-// stored, rather than storing it twice.
+// has counts as imported, and is put in the mailbox too; when what it has is
+// a different message, the import fails with ErrImportKeptOther. messageID,
+// without angle brackets, lets a retry after an import that got no answer
+// find the copy the server may have stored, rather than storing it twice.
+// Leave it empty when the account has another message under it.
 func (j *JMAPImport) Import(ctx context.Context, mailboxID string, raw []byte, messageID string, keywords []string, receivedAt time.Time) (err error) {
 	defer func() { j.drop(err) }()
 	if err := j.open(ctx); err != nil {
@@ -133,11 +141,53 @@ func (j *JMAPImport) Import(ctx context.Context, mailboxID string, raw []byte, m
 		return err
 	}
 	sent := time.Now()
-	_, err = j.client.ImportEmail(ctx, j.session, account, blob, mailboxID, keywords, receivedAt)
+	imported, err := j.client.ImportEmail(ctx, j.session, account, blob, mailboxID, keywords, receivedAt)
 	if messageID != "" && jmapImportUnanswered(err) {
 		j.unanswered = &jmapUnansweredImport{mailboxID: mailboxID, messageID: messageID, receivedAt: receivedAt, sent: sent}
 	}
+	if err == nil && imported.Existed {
+		return j.keepExisting(ctx, account, mailboxID, imported.ID, blob, raw)
+	}
 	return err
+}
+
+// keepExisting puts the email the server has instead of storing raw, which
+// was uploaded as blob, in the mailbox asked for, once it's sure to be the
+// same message: a server can go by the Message-ID alone, and different
+// messages can have the same one.
+func (j *JMAPImport) keepExisting(ctx context.Context, account, mailboxID, emailID, blob string, raw []byte) error {
+	got, err := j.client.GetEmails(ctx, j.session, account, []string{emailID}, []string{"id", "blobId", "size", "mailboxIds"})
+	if err != nil {
+		return err
+	}
+	if len(got.List) == 0 {
+		return errors.New("the JMAP server no longer has the email it answered with")
+	}
+	existing := got.List[0]
+	if existing.BlobID != blob {
+		stored, err := downloadJMAPEmail(ctx, j.client, j.session, account, existing)
+		var tooLarge *message.TooLargeError
+		if errors.As(err, &tooLarge) {
+			// Gofer read this message, so the bigger one isn't it.
+			return ErrImportKeptOther
+		}
+		if err != nil {
+			return err
+		}
+		if message.ContentDigest(stored) != message.ContentDigest(raw) {
+			return ErrImportKeptOther
+		}
+	}
+	if existing.MailboxIDs[mailboxID] {
+		return nil
+	}
+	result, err := j.client.SetEmails(ctx, j.session, jmap.EmailSet{AccountID: account, Update: map[string]jmap.PatchObject{
+		emailID: jmap.MovePatch("", mailboxID),
+	}})
+	if err != nil {
+		return err
+	}
+	return jmapSetFailure(result.NotUpdated, []string{emailID}, false)
 }
 
 // storedBefore reports whether this message is the one whose last import got

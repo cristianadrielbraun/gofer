@@ -1,6 +1,7 @@
 package models
 
 import (
+	"crypto/x509"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
@@ -25,6 +26,9 @@ type AccountConfig struct {
 	Username           string
 	AuthMethod         string
 	SmtpUsername       string
+	// SMTPRootCAs are the authorities the SMTP server's certificate is
+	// checked against, nil for the system's. Only tests set them.
+	SMTPRootCAs *x509.CertPool
 	// JMAPSessionURL is where a JMAP account's session is fetched from; it is
 	// empty for every other provider.
 	JMAPSessionURL string
@@ -71,6 +75,8 @@ type EditAccountData struct {
 	ProxyID          string
 	SameSmtpAuth     bool
 	EmailSyncEnabled bool
+	// SyncPaused is set while the person has paused the account's sync.
+	SyncPaused bool
 	// ReconnectPending is set for an account imported from a profile that
 	// still needs its password or sign-in.
 	ReconnectPending bool
@@ -114,6 +120,10 @@ type CreateAccountRequest struct {
 	// EmailSyncDisabled creates the account with mail sync off, for accounts
 	// imported without their credentials.
 	EmailSyncDisabled bool `json:"-"`
+	// SenderName is the name a new account's own address sends under, as
+	// the account wizard chose it. Empty sends under DisplayName. Only
+	// creating an account, or adding mail to one, saves it.
+	SenderName string `json:"-"`
 }
 
 type SyncSettings struct {
@@ -121,7 +131,7 @@ type SyncSettings struct {
 	// MinSyncIntervalMinutes is the shortest interval the person's policies
 	// let them choose, 0 for no minimum.
 	MinSyncIntervalMinutes int
-	Accounts            []AccountSyncStatus
+	Accounts               []AccountSyncStatus
 	// UnifiedAccounts are the accounts whose folders the unified folders can
 	// gather: those with mail, Local folders included unless disabled.
 	UnifiedAccounts []AccountSyncStatus
@@ -140,6 +150,9 @@ type AccountSyncStatus struct {
 	// IdleLimit is set for IMAP accounts: how many of their folders may be
 	// watched in real time.
 	IdleLimit *IdleLimitStatus
+	// Paused is set while the person has paused the account's sync, so none
+	// of its folders is checked.
+	Paused bool
 }
 
 // IdleLimitStatus is an IMAP account's real-time folder limit and, when Gofer
@@ -175,6 +188,9 @@ type OutlookPushSettings struct {
 	// SignInRequired is set when the account has to sign in again before its
 	// folders can be watched with IMAP IDLE.
 	SignInRequired bool
+	// Paused is set while the person has paused the account's sync, which
+	// ends its subscriptions.
+	Paused bool
 }
 
 // OutlookPushServiceState is the state of an Outlook account's calendar or
@@ -282,11 +298,11 @@ type AccountSignatureSettings struct {
 	ForwardPlacement   string `json:"forward_placement"`
 }
 
-// FolderRolesData is what the folder roles dialog of an IMAP account shows:
-// each role and its folder, and the folders a role can be given. Error says
-// why the last change failed; Saved is set right after a change, and Created
-// names a folder just made for a role. The account's folders follow either
-// at its next sync.
+// FolderRolesData is what the folder roles dialog of an IMAP account, or of
+// Local folders, shows: each role and its folder, and the folders a role can
+// be given. Error says why the last change failed; Saved is set right after a
+// change, and Created names a folder just made for a role. An IMAP account's
+// folders follow either at its next sync.
 type FolderRolesData struct {
 	Account Account
 	Roles   []FolderRole
@@ -318,6 +334,11 @@ type FoldersData struct {
 	Account Account
 	Folders []Folder
 	Labels  []Label
+	// KeepContent is how much of the account's mail is kept on the server,
+	// and FolderKept each folder's share of it by folder id, set only when
+	// that level keeps mail ahead and the account has folders to choose.
+	KeepContent KeepContent
+	FolderKept  map[string]FolderKept
 }
 
 // FolderMoveData is the dialog that picks where one of an account's
@@ -379,6 +400,14 @@ type AccountIdentitiesData struct {
 	// EditingSender shows the form for the account's sender name in place
 	// of the list.
 	EditingSender bool
+	// CanChooseCatchAll is set when catch-all domains can be chosen for
+	// the account: its way of sending takes any address. ChosenCatchAll
+	// are the ones chosen, and EditingCatchAll shows the form for them in
+	// place of the list, with CatchAllText as it was typed.
+	CanChooseCatchAll bool
+	ChosenCatchAll    []string
+	EditingCatchAll   bool
+	CatchAllText      string
 }
 
 type AccountSignatureData struct {

@@ -37,7 +37,7 @@ Gofer 会从 Gravatar、Libravatar、BIMI 以及发件人域名的网站图标�
 
 设置 `GOFER_GOOGLE_FONTS=true` 后，用户可以在 **设置 → 外观** 中从 Google Fonts 字体库选择正文和标题字体。这些字体适用于除 Express 以外的所有样式。Gofer 会自己获取字体系列列表、样式表和字体文件，把它们保存在数据库旁边的 `google-fonts/` 中，并从自己的地址提供这些文件。
 
-运行时数据默认存储在 `data/` 中。请保护好数据目录、配置和密钥，并在升级前把它们一起备份。共享数据库会在启动时执行架构迁移，managed 模式会按照 [pre-0.5.0-migration.md](./pre-0.5.0-migration.md)（英文）中的说明，把它们转换为按用户存储。回退到旧版本可能需要恢复与之匹配的备份，而且保留下来的共享数据库不包含转换之后所做的更改。在把任何重要的事情交给 Gofer 之前，我建议先测试你的服务商和访问设置。
+运行时数据默认存储在 `data/` 中。请保护好数据目录、配置和密钥，并在升级前把它们一起备份。除 Windows 外，Gofer 创建的数据库和邮件文件只有运行 Gofer 的用户和 root 才能读取，因此请以该用户或 root 身份进行备份。共享数据库会在启动时执行架构迁移，managed 模式会按照 [pre-0.5.0-migration.md](./pre-0.5.0-migration.md)（英文）中的说明，把它们转换为按用户存储。回退到旧版本可能需要恢复与之匹配的备份，而且保留下来的共享数据库不包含转换之后所做的更改。在把任何重要的事情交给 Gofer 之前，我建议先测试你的服务商和访问设置。
 
 ## Outlook 变更通知
 
@@ -84,3 +84,21 @@ docker compose exec gofer gofer auth invite create --name "Ada Example" --userna
 它会打印注册地址和一次性邀请令牌。`--expires-in` 默认为 24 小时，最长为 168 小时（7 天）。加上 `--administrator` 则改为邀请管理员：对方在 `/admin/enroll` 注册，并在首次登录时设置双重验证。
 
 会更改内容的 `gofer auth` 命令（`invite create`、`recover`、`sessions revoke` 和 `setup-token rotate`）会通过数据库旁边的私有套接字 `gofer.db.control/socket` 交给正在运行的 Gofer 执行。Gofer 停止时，这些命令会直接修改数据库，因此 `docker compose run --rm gofer auth …` 也可以使用。请以与 Gofer 相同的用户身份运行它们。如果数据库路径对套接字来说太长（大约 100 个字符），Gofer 会在启动时记录这一情况，此时这些命令需要在 Gofer 停止后运行。
+
+## 忘记密码
+
+如果无法登录，可以在命令行中获取重置令牌（Gofer 运行或停止时都可以）：
+
+```sh
+docker compose exec gofer gofer auth recover --username ada --confirm ada
+```
+
+不使用 Docker 时，请以运行 Gofer 的用户身份执行 `gofer auth recover --username ada --confirm ada`。`--confirm` 需要再输入一次用户名，以免打错字重置了别人的账户。该命令会让此用户在所有地方退出登录，并输出一个 `reset_token`，它只能使用一次，有效期为 30 分钟。
+
+然后在登录页面：
+
+1. 输入用户名后，会出现 **忘记密码？**。
+2. 点击它，然后选择 **我已有重置令牌**。
+3. 粘贴令牌并设置新密码。
+
+在托管模式下，管理员也可以在管理控制台中签发令牌；点击了 **忘记密码？** 的用户会在那里显示为重置请求。Gofer 从不通过电子邮件发送重置令牌。

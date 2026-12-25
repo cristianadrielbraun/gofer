@@ -22,7 +22,7 @@ func (s *userMailDeliveryScope) sendProvider(ctx context.Context, send storage.O
 	}
 	if err == nil {
 		work, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		result = s.providerMail.Send(work, send.MIMEData)
+		result = s.providerMail.Send(work, send.EnvelopeFrom, send.EnvelopeRecipients, send.MIMEData)
 		cancel()
 		err = result.Error
 	}
@@ -113,12 +113,9 @@ func (s *userMailDeliveryScope) cacheProviderSent(ctx context.Context, send stor
 		}
 		if send.DraftID != "" {
 			local := &Handler{db: db, accountStore: accounts, auth: s.runner.h.auth, blobStore: s.runner.h.blobStore}
-			if local.deliveredSnapshotMatchesDraft(ctx, send) {
-				var err error
-				drafts, err = db.DiscardIMAPDraft(ctx, s.id, send.DraftID)
-				if err != nil {
-					return err
-				}
+			drafts, err = local.discardDeliveredDraft(ctx, send)
+			if err != nil {
+				return err
 			}
 		}
 		return db.CompleteUserProviderSentCache(ctx, send, s.cfg.ProviderAccountID, snapshot.MessageID, folder, providerID)

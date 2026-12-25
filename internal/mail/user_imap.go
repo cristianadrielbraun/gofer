@@ -27,6 +27,8 @@ import (
 // A session holds an account activity guard, but leases user storage only for
 // snapshots and commits. Background discovery/IDLE require explicit Start.
 type UserIMAP struct {
+	// ContentKeeper keeps people's mail on this server.
+	*ContentKeeper
 	accounts          *config.UserAccountStore
 	blobs             *store.BlobStore
 	events            *EventBus
@@ -78,6 +80,8 @@ type UserIMAP struct {
 	// jmapContactsChange refreshes the contacts a JMAP server pushed changes
 	// for.
 	jmapContactsChange JMAPContactsChange
+	// accountSynced hears about each account sync that went well.
+	accountSynced func(owner, accountID string)
 }
 type userIMAPJob struct{ owner, account string }
 type userIMAPKey struct {
@@ -121,6 +125,17 @@ func NewUserIMAP(ctx context.Context, accounts *config.UserAccountStore, blobs *
 		return nil, errors.New("user IMAP requires lifecycle context, accounts, blobs and events")
 	}
 	s := &UserIMAP{accounts: accounts, blobs: blobs, events: events, ctx: ctx, slots: make(chan struct{}, interactiveSlots), contactSlots: make(chan struct{}, 2), calendarSlots: make(chan struct{}, calendarServiceSlots), queue: make(chan userIMAPJob, syncQueueSize), queueOnline: make(chan userIMAPJob, syncQueueSize), onlineUsers: make(map[string]int), offlineTimers: make(map[string]*time.Timer), idleByHost: make(map[string]int), maxIdlePerServer: defaultIdlePerServer, serverSlots: make(map[string]*serverSlot), maxPerServer: defaultSyncsPerServer, queueLimit: syncQueueSize, gates: make(map[userIMAPKey]*userIMAPGate), queued: make(map[string]*userIMAPQueueState), backgroundWake: make(chan struct{}, 1), activePollQueue: make(chan userActivePollJob, 32), activePollWake: make(chan struct{}, 1), activePollUsers: make(map[string]*userActivePollSession), activePollPending: make(map[string]*userActivePollSession), watches: make(map[userIMAPWatchKey]*userIMAPWatch)}
+	s.ContentKeeper = NewContentKeeper(ctx, KeptContentSource{
+		WithAccount: accounts.Routing().WithAccountForUser,
+		Limits: func(ctx context.Context, owner string) (policy.KeepContentLimits, error) {
+			return policy.KeepContentForUser(ctx, accounts.Routing().System(), owner)
+		},
+		Download: func(ctx context.Context, owner, _ string, msgID int64) error {
+			_, err := s.ensureBody(ctx, owner, msgID, bodyKeep)
+			return err
+		},
+		Events: events,
+	})
 	s.mu.Lock()
 	s.setSyncWorkersLocked(syncWorkersBeforeStart)
 	s.mu.Unlock()
@@ -152,6 +167,7 @@ func (s *UserIMAP) Wait() {
 	s.closing = true
 	s.mu.Unlock()
 	s.workers.Wait()
+	s.waitKeptContent()
 	s.operations.Wait()
 	s.watchRuns.Wait()
 }
@@ -235,6 +251,12 @@ func (s *UserIMAP) StopMailSecuritySessions() {
 	}
 }
 
+// OnAccountSynced sets what hears about each account sync that went well. It
+// is called before the background service starts.
+func (s *UserIMAP) OnAccountSynced(synced func(owner, accountID string)) {
+	s.accountSynced = synced
+}
+
 func (s *UserIMAP) work(index int) {
 	defer s.workers.Done()
 	for {
@@ -250,8 +272,19 @@ func (s *UserIMAP) work(index int) {
 			s.startJobLocked(job)
 			s.mu.Unlock()
 			s.wakeBackground()
-			if err := s.Sync(s.ctx, job.owner, job.account); err != nil && s.ctx.Err() == nil {
-				log.Printf("user IMAP sync %s: %v", job.account, err)
+			err := s.sync(s.ctx, job.owner, job.account, userSyncOptions{background: true, automatic: true})
+			if errors.Is(err, errAccountSyncPaused) {
+				// Nothing was fetched, so there is nothing to follow up on.
+			} else if err != nil {
+				if s.ctx.Err() == nil {
+					log.Printf("user IMAP sync %s: %v", job.account, err)
+				}
+			} else {
+				// New mail may be mail to keep.
+				s.RequestKeptContent(job.owner, job.account)
+				if s.accountSynced != nil {
+					s.accountSynced(job.owner, job.account)
+				}
 			}
 			next := s.finishJob(job)
 			s.wakeBackground()
@@ -414,16 +447,29 @@ func (s *UserIMAP) snapshotAccount(ctx context.Context, owner, id string, allowJ
 // by the worker count and the per-server limit rather than the interactive
 // slots, so they never hold up work people are waiting for.
 func (s *UserIMAP) Sync(ctx context.Context, owner, id string) error {
-	return s.sync(ctx, owner, id, false, true)
+	return s.sync(ctx, owner, id, userSyncOptions{background: true})
 }
 
-func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, background bool) error {
+// userSyncOptions is how one sync of an account runs.
+type userSyncOptions struct {
+	// repair reads all the account's mail again.
+	repair bool
+	// background bounds the sync as Sync says, rather than by the
+	// interactive slots.
+	background bool
+	// automatic is set for a sync nobody asked for. While the person has
+	// the account paused, it only sends what they changed and ends with
+	// errAccountSyncPaused.
+	automatic bool
+}
+
+func (s *UserIMAP) sync(ctx context.Context, owner, id string, options userSyncOptions) error {
 	timeout := manualSyncTimeout
-	if repair {
+	if options.repair {
 		timeout = manualRepairSyncTimeout
 	}
 	slots := s.slots
-	if background {
+	if options.background {
 		slots = nil
 	}
 	return s.operationWithSlots(ctx, owner, id, 0, 0, timeout, slots, func(ctx context.Context) error {
@@ -437,9 +483,9 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 		s.mu.Unlock()
 		var scope *userIMAPScope
 		queueFailed := false
-		// paused is an account with no mail to sync: nothing is sent or
+		// noMail is an account with no mail to sync: nothing is sent or
 		// fetched.
-		paused := false
+		noMail := false
 		var receiveErr error
 		defer func() {
 			if ctx.Err() != nil {
@@ -450,7 +496,7 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 				next = minTime(next, time.Now().Add(30*time.Second))
 				queueFailed = true
 			}
-			if scope != nil && !paused {
+			if scope != nil && !noMail {
 				var queued time.Time
 				err := scope.call(ctx, func(db *storage.DB) error {
 					var err error
@@ -523,7 +569,7 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 			// Its calendars and contacts sync on their own; there is no mail.
 			// Local folders have no mail server to sync with.
 			scope = nil
-			paused = true
+			noMail = true
 			return nil
 		}
 		if err != nil {
@@ -537,7 +583,7 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 			return err
 		}
 		interval = scope.pollInterval
-		if background && scope.config.Provider == providers.ProviderIMAP {
+		if options.background && scope.config.Provider == providers.ProviderIMAP {
 			release, err := s.acquireServer(ctx, scope.config.IMAPHost)
 			if err != nil {
 				return err
@@ -582,11 +628,21 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 				return mutationErr
 			}
 		}
-		var enabled, push int
+		var enabled, push, paused int
 		if err := scope.call(ctx, func(db *storage.DB) error {
-			return db.Read().QueryRowContext(ctx, `SELECT COALESCE(email_sync_enabled,1),provider_push_enabled FROM accounts WHERE id=?`, id).Scan(&enabled, &push)
+			return db.Read().QueryRowContext(ctx, `SELECT COALESCE(email_sync_enabled,1),provider_push_enabled,sync_paused FROM accounts WHERE id=?`, id).Scan(&enabled, &push, &paused)
 		}); err != nil {
 			return err
+		}
+		if enabled == 1 && paused == 1 && options.automatic {
+			s.mu.Lock()
+			s.stopWatchesLocked(id)
+			s.mu.Unlock()
+			s.dropOutlookSubscription(ctx, scope)
+			if mutationErr != nil {
+				return mutationErr
+			}
+			return errAccountSyncPaused
 		}
 		if enabled != 1 {
 			s.mu.Lock()
@@ -602,13 +658,14 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 		o := NewSyncOrchestrator(nil, nil, s.blobs, scope.tokens)
 		o.imapScope = scope
 		o.events = s.events
-		if repair {
+		if options.repair {
 			err = o.repairGmailAPIAccount(ctx, id)
 		} else {
 			err = o.syncAccount(ctx, id, true)
 		}
 		receiveErr = err
-		if err == nil {
+		// A paused account the person synced themselves isn't watched after.
+		if err == nil && paused != 1 {
 			s.keepOutlookSubscription(ctx, o, scope, push == 1)
 			err = s.reconcileWatches(ctx, scope, s.outlookSubs != nil && push == 1)
 		}
@@ -639,21 +696,57 @@ func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, backgroun
 // never mistakes a partial cache for success. The account gate coalesces readers.
 func (s *UserIMAP) EnsureBody(ctx context.Context, owner string, msgID int64) error {
 	_, err := s.ensureBody(ctx, owner, msgID, bodyEnsure)
-	return err
+	return s.opened(ctx, owner, msgID, err)
 }
 
 // EnsureFullBody is EnsureBody for a message the reader asked to see although
 // it is larger than Gofer downloads on its own.
 func (s *UserIMAP) EnsureFullBody(ctx context.Context, owner string, msgID int64) error {
 	_, err := s.ensureBody(ctx, owner, msgID, bodyEnsureFull)
-	return err
+	return s.opened(ctx, owner, msgID, err)
 }
 
 // RefetchBody bypasses saved MIME and replaces the cache only after a complete,
 // verified fetch. Failed refreshes leave the readable body and attachments intact.
 func (s *UserIMAP) RefetchBody(ctx context.Context, owner string, msgID int64) error {
 	_, err := s.ensureBody(ctx, owner, msgID, bodyRefetch)
-	return err
+	return s.opened(ctx, owner, msgID, err)
+}
+
+// PrefetchBody downloads a message the person may open next, as EnsureBody
+// does. It doesn't count as opening it.
+func (s *UserIMAP) PrefetchBody(ctx context.Context, owner string, msgID int64) error {
+	var accountID string
+	var fetched bool
+	err := s.Routing().WithUser(ctx, owner, func(db *storage.DB) error {
+		info, err := db.GetMessageStorageInfoForUser(ctx, msgID, owner)
+		if err != nil {
+			return err
+		}
+		if info == nil {
+			return sql.ErrNoRows
+		}
+		accountID, fetched = info.AccountID, db.IsBodyFetchedInternal(ctx, msgID)
+		return nil
+	})
+	if err != nil || fetched {
+		return err
+	}
+	if _, err := s.ensureBody(ctx, owner, msgID, bodyEnsure); err != nil {
+		return err
+	}
+	return s.Prefetched(ctx, owner, accountID, msgID)
+}
+
+// opened finishes a body the person asked for: once it is on disk, it is
+// theirs, even if Gofer downloaded it on its own before.
+func (s *UserIMAP) opened(ctx context.Context, owner string, msgID int64, err error) error {
+	if err != nil {
+		return err
+	}
+	return s.Routing().WithUser(ctx, owner, func(db *storage.DB) error {
+		return db.MarkOpened(ctx, msgID, time.Now())
+	})
 }
 
 // RepairCalendarBody re-parses the saved MIME of a message the old parser
@@ -671,6 +764,10 @@ const (
 	bodyEnsureFull
 	bodyRefetch
 	bodyRepairCalendar
+	// bodyKeep downloads a message to keep it on disk: it counts as stored
+	// only once its original is, since bodies cached without it can't
+	// give the attachments again. The caller sets the size limit.
+	bodyKeep
 )
 
 func (s *UserIMAP) ensureBody(ctx context.Context, owner string, msgID int64, mode bodyMode) (repaired bool, err error) {
@@ -721,6 +818,8 @@ func (s *UserIMAP) ensureBody(ctx context.Context, owner string, msgID int64, mo
 					return err
 				}
 				fetched = !legacy
+			} else if mode == bodyKeep {
+				fetched = rawPath != ""
 			} else {
 				fetched = !force && db.IsBodyFetchedInternal(ctx, msgID)
 			}
@@ -768,34 +867,9 @@ func (s *UserIMAP) ensureBody(ctx context.Context, owner string, msgID int64, mo
 			return nil // Repair only uses the saved original.
 		}
 		if len(raw) == 0 {
-			if scope.config.Provider == providers.ProviderOutlook {
-				raw, err = s.fetchOutlookRaw(ctx, scope, providerID)
-				if err != nil {
-					return err
-				}
-			} else if scope.config.Provider == providers.ProviderGmail {
-				raw, err = s.fetchGmailRaw(ctx, scope, providerID)
-				if err != nil {
-					return err
-				}
-			} else if scope.config.Provider == providers.ProviderJMAP {
-				raw, err = FetchJMAPRawMessage(ctx, scope.config, scope.password, providerID)
-				if err != nil {
-					return err
-				}
-			} else {
-				if info == nil || validity == 0 || info.RemoteUID == 0 {
-					return errors.New("message has no verified IMAP body identity")
-				}
-				client, err := imap.DefaultPool.Get(ctx, scope.config, scope.password)
-				if err != nil {
-					return err
-				}
-				defer client.Close()
-				raw, err = client.FetchBodyWithValidity(ctx, info.FolderRemoteID, info.RemoteUID, validity)
-				if err != nil {
-					return err
-				}
+			raw, err = fetchOriginal(ctx, scope, providerID, info, validity)
+			if err != nil {
+				return err
 			}
 		}
 		if ctx.Err() != nil {
@@ -853,6 +927,29 @@ func (s *UserIMAP) ensureBody(ctx context.Context, owner string, msgID int64, mo
 		return err
 	})
 	return repaired, err
+}
+
+// fetchOriginal downloads a message from its account's server as it was
+// received: by providerID from Gmail, Outlook and JMAP, and by its folder and
+// UID in info from IMAP, where validity tells a folder that was rebuilt.
+func fetchOriginal(ctx context.Context, scope *userIMAPScope, providerID string, info *storage.MessageFetchInfo, validity uint32) ([]byte, error) {
+	switch scope.config.Provider {
+	case providers.ProviderOutlook:
+		return fetchOutlookRaw(ctx, scope, providerID)
+	case providers.ProviderGmail:
+		return fetchGmailRaw(ctx, scope, providerID)
+	case providers.ProviderJMAP:
+		return FetchJMAPRawMessage(ctx, scope.config, scope.password, providerID)
+	}
+	if info == nil || validity == 0 || info.RemoteUID == 0 {
+		return nil, errors.New("message has no verified IMAP body identity")
+	}
+	client, err := imap.DefaultPool.Get(ctx, scope.config, scope.password)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.FetchBodyWithValidity(ctx, info.FolderRemoteID, info.RemoteUID, validity)
 }
 
 func hasCalendarPart(parsed *message.ParsedMessage) bool {

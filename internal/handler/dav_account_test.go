@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
@@ -271,5 +272,59 @@ func TestImportedCalendarOnlyAccountTakesItsPassword(t *testing.T) {
 	}
 	if data.ReconnectPending || data.CalendarSync.SelectedSourceCount != 1 || davSelectedCalendar(data) != "Home" {
 		t.Fatalf("after its password: pending %v, %+v", data.ReconnectPending, data.CalendarSync)
+	}
+}
+
+// The saved password of a calendar-only or contacts-only account only goes to
+// the server it was saved for: finding or saving with another server and the
+// password left blank is refused before anything connects there.
+func TestDAVAccountPasswordStaysWithItsServer(t *testing.T) {
+	var otherHits atomic.Int32
+	dav := davAccountTestServer(t)
+	f := newUserContactPushFixture(t, "carddav", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.Host, "localhost:") {
+			otherHits.Add(1)
+		}
+		dav.ServeHTTP(w, r)
+	}))
+	f.h.userAccountHooks = UserAccountHooks{Created: func(context.Context, string) error { return nil }}
+	form := url.Values{"service": {"calendar"}, "display_name": {"Home server"}, "server_url": {f.server.URL}, "username": {"dav-user"}, "password": {"dav-pass"}, "item": {f.server.URL + "/calendars/club/"}}
+	rec := httptest.NewRecorder()
+	f.h.handleCreateDAVAccount(rec, davAccountRequest("/api/accounts/dav", form))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("create: %d %q", rec.Code, rec.Body.String())
+	}
+	id := rec.Header().Get("X-Gofer-Account-ID")
+	// The same server under another name stands in for someone else's.
+	other := strings.Replace(f.server.URL, "127.0.0.1", "localhost", 1)
+	edit := url.Values{"display_name": {"Home server"}, "server_url": {other}, "username": {"dav-user"}, "item": {other + "/calendars/home/"}}
+
+	for name, handle := range map[string]http.HandlerFunc{"find": f.h.handleFindDAVItems, "save": f.h.handleUpdateDAVAccount} {
+		r := davAccountRequest("/api/accounts/"+id+"/dav", edit)
+		r.SetPathValue("id", id)
+		rec = httptest.NewRecorder()
+		handle(rec, r)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Enter the password again") {
+			t.Fatalf("%s with another server and a blank password: %d %q, want it refused", name, rec.Code, rec.Body.String())
+		}
+	}
+	if otherHits.Load() != 0 {
+		t.Fatalf("the other server was asked %d times with the saved password", otherHits.Load())
+	}
+	data, err := f.h.userEditData(t.Context(), "alice", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.CalendarSync.CalDAVBaseURL != f.server.URL && !strings.HasPrefix(data.CalendarSync.CalDAVBaseURL, f.server.URL+"/") {
+		t.Fatalf("server = %q after a refused change", data.CalendarSync.CalDAVBaseURL)
+	}
+
+	edit.Set("password", "dav-pass")
+	r := davAccountRequest("/api/accounts/"+id+"/dav", edit)
+	r.SetPathValue("id", id)
+	rec = httptest.NewRecorder()
+	f.h.handleUpdateDAVAccount(rec, r)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("save with another server and the typed password: %d %q", rec.Code, rec.Body.String())
 	}
 }

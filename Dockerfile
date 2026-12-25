@@ -4,7 +4,7 @@
 
 # The build stage runs on the build machine's architecture and cross-compiles
 # for the target, so multi-architecture images build without emulation.
-FROM --platform=$BUILDPLATFORM golang:1.27.1-alpine3.24 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24 AS build
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -53,7 +53,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 FROM alpine:3.24
 
-RUN apk add --no-cache ca-certificates tzdata \
+# Upgrade the base image's packages too, so a cached alpine:3.24 still gets
+# Alpine's security fixes (OpenSSL, zlib, busybox) when the image is rebuilt.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates tzdata \
     && addgroup -S -g 1000 gofer \
     && adduser -S -D -H -u 1000 -G gofer gofer \
     && mkdir /data \

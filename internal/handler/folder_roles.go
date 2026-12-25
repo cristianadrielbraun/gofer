@@ -66,7 +66,7 @@ func missingFolderText(ctx context.Context, err error, ownKey string) string {
 }
 
 // loadFolderRolesData gathers what the folder roles dialog of an IMAP account
-// shows, or writes the error response and returns false.
+// or of Local folders shows, or writes the error response and returns false.
 func (h *Handler) loadFolderRolesData(w http.ResponseWriter, r *http.Request) (models.FolderRolesData, bool) {
 	ctx := r.Context()
 	accountID := r.PathValue("id")
@@ -88,16 +88,16 @@ func (h *Handler) loadFolderRolesData(w http.ResponseWriter, r *http.Request) (m
 	return data, true
 }
 
-// errFolderRolesAccount means the account isn't one of the owner's IMAP
-// accounts.
-var errFolderRolesAccount = errors.New("not an IMAP account of the owner")
+// errFolderRolesAccount means the account isn't one of the owner's whose
+// folders' roles can be chosen: an IMAP account or Local folders.
+var errFolderRolesAccount = errors.New("not an account of the owner with folder roles to choose")
 
 func folderRolesData(ctx context.Context, accounts *config.AccountStore, db *storage.DB, owner, accountID string) (models.FolderRolesData, error) {
 	account, err := accounts.GetAccountByIDForUser(ctx, owner, accountID)
 	if err != nil {
 		return models.FolderRolesData{}, err
 	}
-	if account == nil || account.Provider != providers.ProviderIMAP {
+	if account == nil || len(storage.FolderRolesFor(account.Provider)) == 0 {
 		return models.FolderRolesData{}, errFolderRolesAccount
 	}
 	folders, err := db.ListFolderRoleFolders(ctx, accountID)
@@ -108,6 +108,11 @@ func folderRolesData(ctx context.Context, accounts *config.AccountStore, db *sto
 	// The folder picker shows the account's folders as a tree.
 	if data.Account.Folders, err = db.AccountFolderTree(ctx, accountID); err != nil {
 		return models.FolderRolesData{}, err
+	}
+	if account.Provider == providers.ProviderLocal {
+		data.Account.Name = i18n.AccountName(ctx, account.Provider, account.Name)
+		data.Roles, data.Folders = localFolderRoleSet(folders, data.Account.Folders)
+		return data, nil
 	}
 	// Each set of folders gives its roles among its own folders: the
 	// account's own, then each shared mailbox's, by the role the folder has
@@ -171,7 +176,40 @@ func folderRoleSet(folders []storage.FolderRoleFolder, role func(storage.FolderR
 	return roles, options
 }
 
-// handleManageFolderRoles renders the folder roles dialog of an IMAP account.
+// localFolderRoleSet gives the roles of Local folders, with the folder
+// chosen for each, and the folders that can be given one: those people made,
+// outside Trash. tree is the same folders as the sidebar nests them.
+func localFolderRoleSet(folders []storage.FolderRoleFolder, tree []models.Folder) ([]models.FolderRole, []models.FolderOption) {
+	inTrash := map[string]bool{}
+	var walk func([]models.Folder, bool)
+	walk = func(folders []models.Folder, trashed bool) {
+		for _, folder := range folders {
+			inTrash[folder.ID] = trashed
+			walk(folder.Children, trashed || folder.Role == "trash")
+		}
+	}
+	walk(tree, false)
+	roles := make([]models.FolderRole, len(storage.LocalChoosableFolderRoles))
+	for i, name := range storage.LocalChoosableFolderRoles {
+		roles[i].Role = name
+	}
+	var options []models.FolderOption
+	for _, folder := range folders {
+		choosable := folder.Role == "custom"
+		for i := range roles {
+			if folder.Role == roles[i].Role {
+				roles[i].Chosen, choosable = folder.ID, true
+			}
+		}
+		if choosable && folder.Selectable && !inTrash[folder.ID] {
+			options = append(options, models.FolderOption{ID: folder.ID, Name: folder.RemoteID})
+		}
+	}
+	return roles, options
+}
+
+// handleManageFolderRoles renders the folder roles dialog of an IMAP account
+// or of Local folders.
 func (h *Handler) handleManageFolderRoles(w http.ResponseWriter, r *http.Request) {
 	data, ok := h.loadFolderRolesData(w, r)
 	if !ok {
@@ -198,10 +236,10 @@ func (h *Handler) handleSaveFolderRoles(w http.ResponseWriter, r *http.Request) 
 	// shared_role_<role> with the mailbox shown named by shared_mailbox in
 	// the same order. Only the mailboxes shown are saved, so one turned
 	// off meanwhile keeps its choices.
-	choices := map[string]map[string]string{"": folderRoleChoicesFromForm(r, "role_", -1)}
+	choices := map[string]map[string]string{"": folderRoleChoicesFromForm(r, storage.FolderRolesFor(data.Account.Provider), "role_", -1)}
 	for i, mailbox := range r.PostForm["shared_mailbox"] {
 		if mailbox = strings.TrimSpace(mailbox); mailbox != "" {
-			choices[mailbox] = folderRoleChoicesFromForm(r, "shared_role_", i)
+			choices[mailbox] = folderRoleChoicesFromForm(r, storage.ChoosableFolderRoles, "shared_role_", i)
 		}
 	}
 	err := h.db.SetFolderRoleChoicesIn(r.Context(), h.userID(r.Context()), data.Account.ID, choices)
@@ -230,13 +268,13 @@ func (h *Handler) handleSaveFolderRoles(w http.ResponseWriter, r *http.Request) 
 	h.renderFolderRolesPanel(w, r, data)
 }
 
-// folderRoleChoicesFromForm reads one set's choices from the folder roles
-// form: prefix plus the role, and for a shared mailbox the index of its
+// folderRoleChoicesFromForm reads one set's choices of roles from the folder
+// roles form: prefix plus the role, and for a shared mailbox the index of its
 // place among the shared_mailbox fields (prefix<role>_<index>), -1 for the
-// account's own. A role left on Automatic is left out.
-func folderRoleChoicesFromForm(r *http.Request, prefix string, index int) map[string]string {
+// account's own. A role left on Automatic, or with no folder, is left out.
+func folderRoleChoicesFromForm(r *http.Request, roles []string, prefix string, index int) map[string]string {
 	choices := map[string]string{}
-	for _, role := range storage.ChoosableFolderRoles {
+	for _, role := range roles {
 		name := prefix + role
 		if index >= 0 {
 			name += "_" + strconv.Itoa(index)
@@ -255,7 +293,8 @@ func (h *Handler) renderFolderRolesPanel(w http.ResponseWriter, r *http.Request,
 
 // handleCreateFolderRoleFolder makes a folder on the server for a role no
 // folder has, such as Trash, and syncs the account, which gives it the role.
-// The dialog shows the roles again, with why it failed if it did.
+// The dialog shows the roles again, with why it failed if it did. Local
+// folders have no server; their folder picker makes folders instead.
 func (h *Handler) handleCreateFolderRoleFolder(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	owner := h.userID(ctx)
@@ -268,6 +307,9 @@ func (h *Handler) handleCreateFolderRoleFolder(w http.ResponseWriter, r *http.Re
 		var err error
 		if data, err = folderRolesData(ctx, accounts, db, owner, accountID); err != nil {
 			return err
+		}
+		if data.Account.Provider != providers.ProviderIMAP {
+			return errFolderRolesAccount
 		}
 		if cfg, err = accounts.GetConfig(ctx, accountID); err != nil {
 			return err

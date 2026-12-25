@@ -194,6 +194,15 @@ func sanitizeElement(n *html.Node) {
 			css, found := sanitizeCSS(a.Val)
 			a.Val = css
 			remote = remote || found
+		case key == "href" && isSVGLink(n):
+			// An SVG link keeps only a place in the message: the reading
+			// pane can't open it in a new tab without the page it leads
+			// to, so it would load inside the message's frame instead.
+			if value := cleanURL(a.Val); strings.HasPrefix(value, "#") {
+				a = html.Attribute{Key: "href", Val: value}
+			} else {
+				continue
+			}
 		case key == "href" && isLinkElement(n):
 			value, ok := safeLinkURL(a.Val)
 			if !ok {
@@ -242,9 +251,15 @@ func markRemote(n *html.Node) {
 	n.Attr = append(n.Attr, html.Attribute{Key: remoteMarkerAttr})
 }
 
+// isLinkElement reports whether n is an HTML link, which the reading pane
+// opens in a new tab.
 func isLinkElement(n *html.Node) bool {
 	name := strings.ToLower(n.Data)
-	return name == "a" || (n.Namespace == "" && name == "area")
+	return n.Namespace == "" && (name == "a" || name == "area")
+}
+
+func isSVGLink(n *html.Node) bool {
+	return n.Namespace == "svg" && strings.ToLower(n.Data) == "a"
 }
 
 // cleanURL strips what browsers ignore before reading a URL's scheme, so

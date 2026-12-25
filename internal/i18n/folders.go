@@ -10,7 +10,7 @@ import (
 var folderRoleNames = map[string]string{
 	"inbox": "Inbox", "sent": "Sent", "drafts": "Drafts", "trash": "Trash",
 	"junk": "Spam", "spam": "Spam", "archive": "Archive", "starred": "Starred",
-	"scheduled": "Scheduled",
+	"scheduled": "Scheduled", "all": "All",
 }
 
 // FolderName shows a folder's name in the context's language. A special

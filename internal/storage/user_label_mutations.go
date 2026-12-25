@@ -19,6 +19,8 @@ func userLabelProvider(provider string) (string, error) {
 		return LabelProviderGmail, nil
 	case "outlook":
 		return LabelProviderOutlook, nil
+	case "local":
+		return LabelProviderLocal, nil
 	}
 	return "", fmt.Errorf("unsupported label provider %q", provider)
 }
@@ -83,8 +85,11 @@ func (db *DB) QueueUserLabels(ctx context.Context, owner string, infos []ThreadM
 				return fmt.Errorf("label %q is a status keyword", keyword)
 			}
 		}
-		if err := queueUserLabelTx(ctx, tx, info.AccountID, info.MessageID, folder, provider, operation, name); err != nil {
-			return err
+		// Local folders have no server to send the change to.
+		if provider != LabelProviderLocal {
+			if err := queueUserLabelTx(ctx, tx, info.AccountID, info.MessageID, folder, provider, operation, name); err != nil {
+				return err
+			}
 		}
 		if operation == LabelMutationAdd {
 			if err := db.addMessageLabelsTx(ctx, tx, info.MessageID, info.AccountID, []LabelInput{{AccountID: info.AccountID, ProviderType: LabelProviderLocal, Name: name}}); err != nil {

@@ -101,6 +101,23 @@ function _settingsEventElement(event) {
   return (event && event.detail && event.detail.elt) || (event && event.currentTarget) || (event && event.target)
 }
 
+// Pausing or resuming an account's sync redraws its card; when that fails the
+// card stays as it was, so say so.
+function handleAccountPauseResult(event) {
+  if (event.detail && event.detail.successful) return
+  showGoferToast({ title: goferT("js.settings.account.save_failed"), description: goferT("js.settings.check_connection"), variant: "error", icon: "error", duration: 6000 })
+}
+
+// The card is redrawn with its menu, before the closing menu gives the focus
+// back to its button, so the new button takes it.
+document.body.addEventListener("htmx:afterSettle", function (event) {
+  var path = event.detail && event.detail.pathInfo ? event.detail.pathInfo.requestPath : ""
+  var match = /^\/api\/accounts\/([^/]+)\/sync-paused$/.exec(path || "")
+  if (!match || document.activeElement !== document.body) return
+  var button = document.getElementById("account-actions-menu-" + match[1] + "-trigger")
+  if (button) button.focus({ preventScroll: true })
+})
+
 // The edit wizard saves mail changes from its test step (1.d). Saving shows
 // progress there; a failure explains itself there and offers to save anyway or
 // test again; success offers to close the window or continue to contacts.
@@ -838,7 +855,7 @@ function saveMailRuleOrder(list, previous) {
     if (res.ok) return
     if (res.status === 409) {
       showGoferToast({ title: goferT("js.settings.order.rules_changed"), description: goferT("js.settings.order.rules_reloaded"), variant: "error", icon: "error", duration: 6000 })
-      if (window.htmx) window.htmx.ajax("GET", "/api/settings/rules/panel", { target: "#mail-rules-panel", swap: "outerHTML" })
+      refreshMailRules()
       return
     }
     throw new Error("save rule order: " + res.status)
@@ -1021,6 +1038,27 @@ document.addEventListener("htmx:afterSettle", function (e) {
 
 document.body.addEventListener("mail-rule-dialog-done", function () {
   if (window.templ && window.templ.dialog && document.getElementById("mail-rule-dialog")) window.templ.dialog.close("mail-rule-dialog")
+})
+
+// Draws the list of rules again, after a change made in a dialog.
+function refreshMailRules() {
+  if (window.htmx) window.htmx.ajax("GET", "/api/settings/rules/panel", { target: "#mail-rules-panel", swap: "outerHTML" })
+}
+document.body.addEventListener("mail-rules-refresh", refreshMailRules)
+
+// A rule on the age of mail turns on in a dialog that first counts what it
+// would change (handler mailRuleTurnOn). After saving such a rule, it waits
+// for the rule's own dialog to be gone.
+document.body.addEventListener("mail-rule-turn-on", function (e) {
+  var id = e.detail && e.detail.id
+  if (!id || !window.htmx) return
+  function open() {
+    window.htmx.ajax("GET", "/api/settings/rules/" + encodeURIComponent(id) + "/run?turn_on=1", { target: "#mail-rule-dialog-container", swap: "innerHTML" })
+  }
+  var panel = document.getElementById("mail-rule-dialog-panel")
+  var dialog = panel && panel.closest('[data-slot="dialog-content"]')
+  if (dialog && !dialog.closest("[hidden]")) dialog.addEventListener("dialog-close", open, { once: true })
+  else open()
 })
 
 // Conditions, groups and actions added to a rule's form grow and fade in;
@@ -2968,6 +3006,14 @@ document.addEventListener("htmx:afterSettle", function (e) {
   }
 })
 
+// Opens an account's Keep mail dialog once it has been loaded. Saving swaps
+// only its form, and its progress swaps itself, so the dialog stays open.
+document.addEventListener("htmx:afterSettle", function (e) {
+  if (e.target && e.target.querySelector && e.target.querySelector("#keep-content-dialog") && window.templ && window.templ.dialog) {
+    setTimeout(function () { window.templ.dialog.open("keep-content-dialog") }, 20)
+  }
+})
+
 // Opens an account's folders dialog once it has been loaded. Its list loads
 // again after each change made from it, or from the sidebar while it's open.
 document.addEventListener("htmx:afterSettle", function (e) {
@@ -3084,8 +3130,8 @@ document.addEventListener("htmx:afterSettle", function (e) {
   })
 })()
 
-// Opens an IMAP account's folder roles dialog once it has been loaded. Saving
-// swaps only its panel, so it stays open.
+// Opens the folder roles dialog of an IMAP account, or of Local folders, once
+// it has been loaded. Saving swaps only its panel, so it stays open.
 document.addEventListener("htmx:afterSettle", function (e) {
   if (e.target && e.target.querySelector && e.target.querySelector("#folder-roles-dialog") && window.templ && window.templ.dialog) {
     setTimeout(function () {

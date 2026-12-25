@@ -45,7 +45,16 @@ CREATE TABLE IF NOT EXISTS accounts (
     sender_name TEXT NOT NULL DEFAULT '',
     -- The account_identities id new messages start from; '' is the account's
     -- own address.
-    default_identity_id TEXT NOT NULL DEFAULT ''
+    default_identity_id TEXT NOT NULL DEFAULT '',
+    -- How much mail is downloaded ahead of time and kept on disk: '' when
+    -- opened, 'days:N' the last N days, 'all' everything.
+    keep_content TEXT NOT NULL DEFAULT '',
+    -- How long mail stays on disk after it was last opened: '' always,
+    -- 'days:N' N days.
+    keep_opened TEXT NOT NULL DEFAULT '',
+    -- Set while the person has paused the account: Gofer syncs it only when
+    -- they ask.
+    sync_paused INTEGER NOT NULL DEFAULT 0 CHECK (sync_paused IN (0, 1))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_local_folders ON accounts(COALESCE(user_id, '')) WHERE provider = 'local';
 
@@ -88,7 +97,8 @@ CREATE TABLE IF NOT EXISTS folders (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- A role the user gave an IMAP folder by hand, which the folder sync puts
-    -- before the one the server reports; '' for none.
+    -- before the one the server reports, or gave a Local folder, which has no
+    -- server to report one; '' for none.
     role_choice TEXT NOT NULL DEFAULT '',
     mailbox_attributes TEXT,
     flags_metadata_synced INTEGER NOT NULL DEFAULT 0,
@@ -98,7 +108,10 @@ CREATE TABLE IF NOT EXISTS folders (
     -- The folder's role inside that shared mailbox: a folder role, or 'root'
     -- for the mailbox's own folder and 'namespace' for the folder that holds
     -- the shared mailboxes. Its role column stays 'custom'.
-    shared_role TEXT NOT NULL DEFAULT ''
+    shared_role TEXT NOT NULL DEFAULT '',
+    -- The folder's own choice about keeping its mail on disk: '' follows the
+    -- account (Spam and Trash keep nothing), 'on' or 'off'.
+    keep_content TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS folder_id_aliases (
@@ -2115,6 +2128,8 @@ CREATE TABLE IF NOT EXISTS mail_rule_transfers (
     source_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     source_folder_id TEXT NOT NULL,
     target_folder_id TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    -- What happens to the original: 0 puts it in its account's Trash, 1
+    -- deletes it for good, and 2 leaves it where it is, for a copy.
     for_good INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (message_id, target_folder_id)
@@ -2138,12 +2153,19 @@ CREATE TABLE IF NOT EXISTS mail_rule_runs (
     message_id INTEGER NOT NULL DEFAULT 0,
     subject TEXT NOT NULL DEFAULT '',
     from_email TEXT NOT NULL DEFAULT '',
-    source TEXT NOT NULL CHECK (source IN ('arrival', 'manual')),
+    source TEXT NOT NULL CHECK (source IN ('arrival', 'manual', 'schedule')),
     status TEXT NOT NULL CHECK (status IN ('applied', 'skipped', 'failed')),
     detail TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_mail_rule_runs_user ON mail_rule_runs(user_id, id);
+
+-- When Gofer last checked an account's mail against its owner's rules on how
+-- old mail is, which it does once a day.
+CREATE TABLE IF NOT EXISTS mail_rule_age_checks (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    checked_at DATETIME NOT NULL
+);
 
 -- Outbound proxies accounts connect through: an administrator's, which
 -- policies offer to people (mail.proxies, mail.default_proxy), or a
@@ -2193,6 +2215,67 @@ CREATE TABLE IF NOT EXISTS account_idle_limits (
     stable_at INTEGER NOT NULL DEFAULT 0,
     stable_since DATETIME,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- IMAP accounts whose server Gofer caught reporting a UIDNEXT that was
+-- already in use, which hides new mail from STATUS for a while. Their
+-- folders are checked for new mail on every poll.
+CREATE TABLE IF NOT EXISTS account_stale_uidnext (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    caught_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Domains where every address belongs to the account, chosen in Gofer.
+-- A reply to a message sent to such an address is sent from it.
+CREATE TABLE IF NOT EXISTS account_catch_all_domains (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    domain TEXT NOT NULL,
+    PRIMARY KEY (account_id, domain)
+);
+
+-- Messages Gofer could not download to keep on disk, tried again at retry_at.
+CREATE TABLE IF NOT EXISTS kept_content_failures (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    retry_at DATETIME NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kept_content_failures_account
+    ON kept_content_failures(account_id, retry_at);
+
+-- Messages whose content Gofer downloaded on its own to keep them, and that
+-- haven't been opened since; only their content is removed again.
+CREATE TABLE IF NOT EXISTS kept_ahead_messages (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_kept_ahead_messages_account
+    ON kept_ahead_messages(account_id);
+
+-- When the messages whose content is on disk for another reason were last
+-- opened. With found set nobody opened the message as far as Gofer knows, and
+-- opened_at is when Gofer first noticed its content.
+CREATE TABLE IF NOT EXISTS opened_messages (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    opened_at DATETIME NOT NULL,
+    found INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_opened_messages_account
+    ON opened_messages(account_id, opened_at);
+
+-- Folders' choices about keeping their mail that a profile import brought,
+-- waiting for the account's sync to find the folders, named as mail rules
+-- name them.
+CREATE TABLE IF NOT EXISTS folder_keep_content_presets (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    folder TEXT NOT NULL,
+    keep_content TEXT NOT NULL,
+    PRIMARY KEY (account_id, folder)
 );
 
 CREATE INDEX IF NOT EXISTS idx_folders_shared_mailbox
@@ -2307,4 +2390,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (165);
+INSERT OR REPLACE INTO schema_version (version) VALUES (173);

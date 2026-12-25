@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -66,11 +67,22 @@ type ThreadingState struct {
 	Total      int  `json:"total"`
 }
 
-const CurrentSchemaVersion = 165
+const CurrentSchemaVersion = 173
 
 func New(dbPath string) (*DB, error) {
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
 		return nil, fmt.Errorf("create db directory: %w", err)
+	}
+	// SQLite would make a new database readable by every user of the machine.
+	// Its -wal and -shm files take their permissions from the database. One
+	// that exists isn't opened here: closing it again would release the locks
+	// SQLite holds on it in this process.
+	file, err := os.OpenFile(dbPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err == nil {
+		err = file.Close()
+	}
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("create database: %w", err)
 	}
 
 	watch := watchContactChanges(dbPath)
@@ -1338,6 +1350,46 @@ func (db *DB) migrate() error {
 	if currentVersion <= 164 {
 		if err := migrateV164ToV165(db.write); err != nil {
 			return fmt.Errorf("migrate v164 to v165: %w", err)
+		}
+	}
+	if currentVersion <= 165 {
+		if err := migrateV165ToV166(db.write); err != nil {
+			return fmt.Errorf("migrate v165 to v166: %w", err)
+		}
+	}
+	if currentVersion <= 166 {
+		if err := migrateV166ToV167(db.write); err != nil {
+			return fmt.Errorf("migrate v166 to v167: %w", err)
+		}
+	}
+	if currentVersion <= 167 {
+		if err := migrateV167ToV168(db.write); err != nil {
+			return fmt.Errorf("migrate v167 to v168: %w", err)
+		}
+	}
+	if currentVersion <= 168 {
+		if err := migrateV168ToV169(db.write); err != nil {
+			return fmt.Errorf("migrate v168 to v169: %w", err)
+		}
+	}
+	if currentVersion <= 169 {
+		if err := migrateV169ToV170(db.write); err != nil {
+			return fmt.Errorf("migrate v169 to v170: %w", err)
+		}
+	}
+	if currentVersion <= 170 {
+		if err := migrateV170ToV171(db.write); err != nil {
+			return fmt.Errorf("migrate v170 to v171: %w", err)
+		}
+	}
+	if currentVersion <= 171 {
+		if err := migrateV171ToV172(db.write); err != nil {
+			return fmt.Errorf("migrate v171 to v172: %w", err)
+		}
+	}
+	if currentVersion <= 172 {
+		if err := migrateV172ToV173(db.write); err != nil {
+			return fmt.Errorf("migrate v172 to v173: %w", err)
 		}
 	}
 

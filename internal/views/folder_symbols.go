@@ -20,7 +20,7 @@ func folderAppearanceSymbol(name string) templ.Component {
 		normalized = "trash-2"
 	case "alert-circle":
 		normalized = "circle-alert"
-	case "inbox", "star", "send", "file", "calendar-clock", "archive":
+	case "inbox", "star", "send", "file", "calendar-clock", "archive", "mails":
 	default:
 		if name == "" || !models.ValidFolderIcon(name) {
 			normalized = "folder"

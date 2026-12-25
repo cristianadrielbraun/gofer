@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -119,7 +120,7 @@ func TestMicrosoftDeviceSignInWaitsThenReturnsGrant(t *testing.T) {
 	m := newMicrosoftDeviceService(server)
 	ctx := context.Background()
 
-	signIn, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session")
+	signIn, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session", false)
 	if err != nil {
 		t.Fatalf("StartMicrosoftDeviceSignIn() error = %v", err)
 	}
@@ -171,7 +172,7 @@ func TestMicrosoftDeviceSignInAsksForOneServiceOnly(t *testing.T) {
 	server := newMicrosoftDeviceServer(t, "success")
 	m := newMicrosoftDeviceService(server)
 
-	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session"); err != nil {
+	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session", false); err != nil {
 		t.Fatalf("StartMicrosoftDeviceSignIn() error = %v", err)
 	}
 	for _, scope := range strings.Fields(server.scope) {
@@ -182,13 +183,29 @@ func TestMicrosoftDeviceSignInAsksForOneServiceOnly(t *testing.T) {
 	if !strings.Contains(server.scope, microsoftGraphIMAPScope) || !strings.Contains(server.scope, microsoftGraphMailScope) {
 		t.Fatalf("device scope = %q, want Graph mail and IMAP", server.scope)
 	}
+	if strings.Contains(server.scope, "SMTP.Send") {
+		t.Fatalf("device scope = %q, asks for SMTP sending unasked", server.scope)
+	}
+}
+
+// Allowing SMTP sending adds it under Graph's name, as IMAP is.
+func TestMicrosoftDeviceSignInAsksForSMTPWhenAllowed(t *testing.T) {
+	server := newMicrosoftDeviceServer(t, "success")
+	m := newMicrosoftDeviceService(server)
+	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session", true); err != nil {
+		t.Fatalf("StartMicrosoftDeviceSignIn() error = %v", err)
+	}
+	scopes := strings.Fields(server.scope)
+	if !slices.Contains(scopes, microsoftGraphSMTPScope) || !slices.Contains(scopes, microsoftGraphIMAPScope) || slices.Contains(scopes, microsoftSMTPScope) {
+		t.Fatalf("device scope = %q, want Graph's SMTP and IMAP names only", server.scope)
+	}
 }
 
 func TestMicrosoftDeviceSignInBelongsToItsSession(t *testing.T) {
 	server := newMicrosoftDeviceServer(t, "success")
 	m := newMicrosoftDeviceService(server)
 	ctx := context.Background()
-	if _, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session"); err != nil {
+	if _, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.MicrosoftDeviceSignIn(ctx, "state", "bob", "session"); !errors.Is(err, ErrAccountOAuthFlowUserMismatch) {
@@ -209,7 +226,7 @@ func TestMicrosoftDeviceSignInEndsWhenDeclined(t *testing.T) {
 	server := newMicrosoftDeviceServer(t, "authorization_declined")
 	m := newMicrosoftDeviceService(server)
 	ctx := context.Background()
-	if _, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session"); err != nil {
+	if _, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.PollMicrosoftDeviceSignIn(ctx, "state", "alice", "session"); !errors.Is(err, ErrMicrosoftDeviceDeclined) {
@@ -224,7 +241,7 @@ func TestMicrosoftDeviceSignInRequiresDeviceMode(t *testing.T) {
 	server := newMicrosoftDeviceServer(t, "success")
 	m := newMicrosoftDeviceService(server)
 	m.config.MicrosoftDeviceCode = false
-	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session"); err == nil {
+	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session", false); err == nil {
 		t.Fatal("redirect configuration started a device sign-in")
 	}
 }

@@ -196,7 +196,7 @@ func TestFlagColorEditNeverFollowsAnInvalidatedIMAPUID(t *testing.T) {
 	}
 	if err := db.UpsertSyncMessages(ctx, []SyncMessage{{
 		AccountID: "acc", FolderID: "inbox", RemoteUID: 2, MessageID: "<label@test.invalid>",
-		Subject: "Another copy", KeywordSnapshot: []string{},
+		Subject: "Label", KeywordSnapshot: []string{},
 	}}); err != nil {
 		t.Fatal(err)
 	}

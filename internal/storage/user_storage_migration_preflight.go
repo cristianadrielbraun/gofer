@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 165
+	return version >= 105 && version <= 173
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -481,6 +481,15 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	if version < 165 && table.Name == "message_mutations" {
 		missing = append(missing, "target_flag_color", "target_flag_copy")
 	}
+	if version < 168 && (table.Name == "accounts" || table.Name == "folders") {
+		missing = append(missing, "keep_content")
+	}
+	if version < 171 && table.Name == "accounts" {
+		missing = append(missing, "keep_opened")
+	}
+	if version < 173 && table.Name == "accounts" {
+		missing = append(missing, "sync_paused")
+	}
 	for _, name := range missing {
 		if actual[name] {
 			continue
@@ -544,6 +553,26 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			if name == "account_idle_limits" && version < 146 {
 				continue // Added empty by migrateV145ToV146; destinations learn again.
 			}
+			if name == "account_stale_uidnext" && version < 166 {
+				continue // Added empty by migrateV165ToV166; destinations learn again.
+			}
+			if name == "account_catch_all_domains" && version < 167 {
+				continue // Added empty by migrateV166ToV167.
+			}
+			if name == "kept_content_failures" && version < 168 {
+				continue // Added empty by migrateV167ToV168.
+			}
+			if name == "kept_ahead_messages" && version < 169 {
+				continue // Added empty by migrateV168ToV169.
+			}
+			if name == "folder_keep_content_presets" && version < 170 {
+				continue // Added empty by migrateV169ToV170.
+			}
+			if name == "opened_messages" && version < 171 {
+				// Added by migrateV170ToV171; the copied mail is dated when
+				// its account first removes opened mail.
+				continue
+			}
 			if name == "calendar_invitation_messages" && version < 113 {
 				continue // Added by migrateV112ToV113; destinations rebuild it.
 			}
@@ -564,6 +593,9 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			}
 			if (name == "mail_rule_accounts" || name == "mail_rule_transfers") && version < 135 {
 				continue // Added by migrateV134ToV135.
+			}
+			if name == "mail_rule_age_checks" && version < 172 {
+				continue // Added empty by migrateV171ToV172.
 			}
 			if name == "mail_rule_tags" && version < 153 {
 				continue // Added empty by migrateV152ToV153.

@@ -204,6 +204,15 @@ func TestValidate(t *testing.T) {
 		{"move to sent", func(r *models.MailRule) {
 			r.Actions = []models.MailRuleAction{{Kind: "move", Folder: &models.MailRuleFolderTarget{Role: "sent"}}}
 		}, "Sent"},
+		{"copy without folder", func(r *models.MailRule) {
+			r.Actions = []models.MailRuleAction{{Kind: "copy"}}
+		}, "copy mail to"},
+		{"copy to a folder of its own account", func(r *models.MailRule) {
+			r.Actions = []models.MailRuleAction{{Kind: "copy", Folder: &models.MailRuleFolderTarget{Role: "archive"}}}
+		}, "another account"},
+		{"copy twice to one folder", func(r *models.MailRule) {
+			r.Actions = []models.MailRuleAction{{Kind: "copy", Folder: &models.MailRuleFolderTarget{FolderID: "keep"}}, {Kind: "copy", Folder: &models.MailRuleFolderTarget{FolderID: "keep"}}}
+		}, "twice"},
 		{"accounts chosen but none", func(r *models.MailRule) {
 			r.AccountsChosen, r.AccountIDs = true, []string{" "}
 		}, "choose the accounts"},
@@ -228,6 +237,21 @@ func TestValidate(t *testing.T) {
 	labels.Actions = []models.MailRuleAction{{Kind: "label", Label: "Bread"}, {Kind: "label", Label: "Shops"}}
 	if err := Validate(&labels); err != nil {
 		t.Fatalf("two different labels refused: %v", err)
+	}
+
+	// Copies go to several folders, beside the one move a rule makes. A copy
+	// keeps the original, so there is nothing to delete for good.
+	copies := valid()
+	copies.Actions = []models.MailRuleAction{
+		{Kind: "copy", Label: "ignored", ForGood: true, Folder: &models.MailRuleFolderTarget{FolderID: "keep"}},
+		{Kind: "copy", Folder: &models.MailRuleFolderTarget{FolderID: "trips"}},
+		{Kind: "trash"},
+	}
+	if err := Validate(&copies); err != nil {
+		t.Fatalf("two copies and a move refused: %v", err)
+	}
+	if first := copies.Actions[0]; first.ForGood || first.Label != "" || first.Folder.FolderID != "keep" {
+		t.Fatalf("copy not normalized: %+v", first)
 	}
 }
 

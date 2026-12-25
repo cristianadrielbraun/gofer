@@ -227,3 +227,55 @@ func TestDraftDeletionKeepsUIDAndValidityTogether(t *testing.T) {
 		t.Fatalf("tracked UID relabeled with replacement mailbox validity: %+v", claimed[0].State)
 	}
 }
+
+// An editor can save between the worker's content check and its delete.
+// Neither the new row contents nor the remote upsert may be discarded.
+func TestDiscardDeliveredDraftChecksVersionInTransaction(t *testing.T) {
+	ctx := t.Context()
+	t.Run("IMAP", func(t *testing.T) {
+		db, id, state := seedIMAPDraftSyncTest(t)
+		first, err := db.DraftVersion(ctx, state.AccountID, state.DraftKey, id)
+		if err != nil || !first.First || first.Token == "" {
+			t.Fatalf("first save = %+v, %v", first, err)
+		}
+		if _, err := db.SaveDraftMessage(ctx, DraftMessageInput{AccountID: state.AccountID, FolderID: state.FolderID, InternetMessageID: state.DraftKey, Subject: "Local draft", FromEmail: "user@example.com"}); err != nil {
+			t.Fatal(err)
+		}
+		op := queueDraftRevision(t, db, state, "new", []byte("new draft"))
+		send := OutgoingSend{AccountID: state.AccountID, DraftID: state.DraftKey, MessageID: id}
+		if folder, err := db.DiscardDeliveredDraft(ctx, send, first.Token); err != nil || folder != "" {
+			t.Fatalf("discarded another save: %q, %v", folder, err)
+		}
+		still, err := db.GetIMAPDraftOperation(ctx, op.ID)
+		if err != nil || still.Kind != "upsert" || still.RevisionToken != "new" {
+			t.Fatalf("new upsert lost: %+v, %v", still, err)
+		}
+		current, err := db.DraftVersion(ctx, state.AccountID, state.DraftKey, id)
+		if err != nil || current.First || current.Token == first.Token {
+			t.Fatalf("second save = %+v, %v", current, err)
+		}
+		if folder, err := db.DiscardDeliveredDraft(ctx, send, current.Token); err != nil || folder != state.FolderID {
+			t.Fatalf("matching draft not removed: %q, %v", folder, err)
+		}
+	})
+	t.Run("provider", func(t *testing.T) {
+		db := seedUserProviderDraft(t)
+		id, err := publishUserProviderDraft(t, db, "old")
+		if err != nil {
+			t.Fatal(err)
+		}
+		send := OutgoingSend{AccountID: "acc", DraftID: "<draft@mail.test>", MessageID: id}
+		if _, err := publishUserProviderDraft(t, db, "new"); err != nil {
+			t.Fatal(err)
+		}
+		if folder, err := db.DiscardDeliveredDraft(ctx, send, "old"); err != nil || folder != "" {
+			t.Fatalf("discarded a newer provider revision: %q, %v", folder, err)
+		}
+		if current, err := db.UserProviderDraftLocalRevision(ctx, send.AccountID, send.DraftID); err != nil || current != "new" {
+			t.Fatalf("new provider revision lost: %q, %v", current, err)
+		}
+		if folder, err := db.DiscardDeliveredDraft(ctx, send, "new"); err != nil || folder != "drafts" {
+			t.Fatalf("matching provider draft not removed: %q, %v", folder, err)
+		}
+	})
+}

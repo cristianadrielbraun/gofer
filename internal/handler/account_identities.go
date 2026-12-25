@@ -64,6 +64,16 @@ func (h *Handler) loadAccountIdentitiesData(w http.ResponseWriter, r *http.Reque
 		Unusable:      map[string]bool{},
 	}
 	data.CanAddIdentities = data.AccountSendsAnyAddress || data.CanUseOwnSMTP
+	// A provider that sends only from the addresses it lists reports its
+	// catch-all domains itself.
+	if rule.Kind == models.FromUnknown {
+		data.CanChooseCatchAll = true
+		if data.ChosenCatchAll, err = h.db.ChosenCatchAllDomains(ctx, userID, accountID); err != nil {
+			http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_identities"), http.StatusInternalServerError)
+			return models.AccountIdentitiesData{}, false
+		}
+		data.CatchAllText = strings.Join(data.ChosenCatchAll, ", ")
+	}
 	for _, identity := range identities {
 		// A shared mailbox's identity sends from that mailbox, which allows
 		// its own address whatever the account's provider lists.
@@ -93,6 +103,7 @@ func (h *Handler) handleAccountIdentitiesPanel(w http.ResponseWriter, r *http.Re
 	}
 	data.Adding = r.URL.Query().Get("add") != "" && data.CanAddIdentities
 	data.EditingSender = r.URL.Query().Get("sender") != ""
+	data.EditingCatchAll = r.URL.Query().Get("catch_all") != "" && data.CanChooseCatchAll
 	if id := strings.TrimSpace(r.URL.Query().Get("edit")); id != "" {
 		index := slices.IndexFunc(data.Identities, func(identity models.Identity) bool { return identity.ID == id })
 		if index < 0 {
@@ -200,6 +211,51 @@ func (h *Handler) handleSaveAccountSenderName(w http.ResponseWriter, r *http.Req
 		data.Error = i18n.T(r.Context(), "server.msg.the_sender_name_could_not_be_saved")
 		data.EditingSender = true
 		data.Account.SenderName = r.PostFormValue("sender_name")
+	}
+	h.renderAccountIdentitiesPanel(w, r, data)
+}
+
+// handleSaveAccountCatchAllDomains sets the account's catch-all domains, as
+// typed. A list Gofer can't read shows its reason with the form as it was
+// sent.
+func (h *Handler) handleSaveAccountCatchAllDomains(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, i18n.T(r.Context(), "server.error.invalid_form_data"), http.StatusBadRequest)
+		return
+	}
+	before, ok := h.loadAccountIdentitiesData(w, r)
+	if !ok {
+		return
+	}
+	if !before.CanChooseCatchAll {
+		http.Error(w, i18n.T(r.Context(), "identities.catch_all_unavailable"), http.StatusBadRequest)
+		return
+	}
+	typed := r.PostFormValue("catch_all_domains")
+	domains, bad, err := storage.ParseCatchAllDomains(typed)
+	if err == nil {
+		err = h.db.SetChosenCatchAllDomainsGuarded(r.Context(), h.userID(r.Context()), r.PathValue("id"), domains, h.signatureGuard)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	data, ok := h.loadAccountIdentitiesData(w, r)
+	if !ok {
+		return
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, storage.ErrCatchAllDomainInvalid):
+			data.Error = i18n.T(r.Context(), "identities.catch_all_invalid", "domain", bad)
+		case errors.Is(err, storage.ErrTooManyCatchAllDomains):
+			data.Error = i18n.T(r.Context(), "identities.catch_all_too_many", "count", strconv.Itoa(storage.MaxCatchAllDomains))
+		default:
+			log.Printf("save catch-all domains account=%s: %v", r.PathValue("id"), err)
+			data.Error = i18n.T(r.Context(), "identities.catch_all_not_saved")
+		}
+		data.EditingCatchAll = true
+		data.CatchAllText = typed
 	}
 	h.renderAccountIdentitiesPanel(w, r, data)
 }

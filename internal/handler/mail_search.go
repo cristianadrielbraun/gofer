@@ -8,7 +8,6 @@ import (
 	"errors"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -276,27 +275,20 @@ func (h *Handler) handleMailSearchThreadSubItems(w http.ResponseWriter, r *http.
 		if err != nil {
 			return nil, err
 		}
-		folders := make(map[string]string, len(members))
+		folders := make(map[string]storage.MailSearchMember, len(members))
 		for _, member := range members {
-			folders[strconv.FormatInt(member.MessageID, 10)] = member.FolderID
+			folders[strconv.FormatInt(member.MessageID, 10)] = member
 		}
 		visible := make([]models.ThreadItem, 0, len(members))
 		for _, item := range items {
-			if folderID, ok := folders[item.ID]; ok {
-				item.FolderID = folderID
+			if member, ok := folders[item.ID]; ok {
+				item.FolderID = member.FolderID
+				item.InSharedMailbox = member.InSharedMailbox
 				visible = append(visible, item)
 			}
 		}
 		// A search groups its rows by folder: here is the row's.
-		if err := local.nameThreadItemsElsewhere(ctx, userID, r.URL.Query().Get("folder"), visible); err != nil {
-			return nil, err
-		}
-		settings := local.db.GetUISettings(ctx, userID)
-		// Expanded in the list, a conversation keeps the reading pane's order.
-		if views.ThreadNewestFirst(settings) {
-			slices.Reverse(visible)
-		}
-		return views.MailListThreadSubItems(visible, settings["sender_display"]), nil
+		return local.mailListThreadSubItems(ctx, userID, r.URL.Query().Get("folder"), visible)
 	})
 }
 

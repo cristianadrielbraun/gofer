@@ -268,20 +268,35 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	fail := func(code, description string) {
 		oauthRedirect(w, r, q.RedirectURI, url.Values{"error": {code}, "error_description": {description}, "state": {q.State}, "iss": {h.oauthBaseURL()}})
 	}
+	// Any app may register, with any address to come back to, so a request
+	// Gofer can't answer gets an error page, not a trip back: otherwise a
+	// link to this page would send whoever opened it to the app's address
+	// straight away, with Gofer's name on the link.
+	badRequest := func(reason string) {
+		log.Printf("oauth: authorization request from client %s refused: %s", q.ClientID, reason)
+		fatal(i18n.T(ctx, "mcp.consent.bad_request"))
+	}
 	if source.Get("response_type") != "code" {
-		fail("unsupported_response_type", "only response_type=code is supported")
+		badRequest("only response_type=code is supported")
 		return
 	}
 	if q.CodeChallenge == "" || q.Method != "S256" {
-		fail("invalid_request", "PKCE with code_challenge_method=S256 is required")
+		badRequest("PKCE with code_challenge_method=S256 is required")
 		return
 	}
 	if q.Resource != "" && strings.TrimRight(q.Resource, "/") != h.oauthResource() {
-		fail("invalid_target", "the resource is not this server's MCP endpoint")
+		badRequest("the resource is not this server's MCP endpoint")
 		return
 	}
 	if user == nil {
 		fatal(i18n.T(ctx, "mcp.consent.not_signed_in"))
+		return
+	}
+	if allowed, err := h.mcpAllowed(ctx, user.ID); err != nil || !allowed {
+		if err != nil {
+			log.Printf("oauth: check AI access: %v", err)
+		}
+		fatal(i18n.T(ctx, "mcp.consent.not_allowed"))
 		return
 	}
 	if h.mcpNeedsVerification(r) {

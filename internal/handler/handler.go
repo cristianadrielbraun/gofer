@@ -620,6 +620,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/accounts/{id}/edit", h.handleGetEditAccount)
 	mux.HandleFunc("POST /api/accounts/{id}/edit", h.handleUpdateAccount)
 	mux.HandleFunc("POST /api/accounts/{id}/services", h.handleUpdateAccountService)
+	mux.HandleFunc("POST /api/accounts/{id}/sync-paused", h.handleAccountSyncPaused)
 	mux.HandleFunc("POST /api/accounts/{id}/color", h.handleUpdateAccountColor)
 	mux.HandleFunc("GET /api/accounts/proxy-choice", h.handleAccountProxyChoice)
 	mux.HandleFunc("GET /api/accounts/proxy-dialog", h.handleAccountProxyAddDialog)
@@ -1118,7 +1119,9 @@ func (h *Handler) threadScope(ctx context.Context, accountID, threadID string, m
 }
 
 // handleLabelsDialog lists the labels of the emails' accounts for the Labels
-// dialog, each marked as on all, some or none of the emails.
+// dialog, each marked as on all, some or none of the emails. The labels of the
+// user's other accounts follow when these emails can have them too: choosing
+// one creates it in the email's account.
 func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 	payload, err := decodeMessageBulkRequest(r)
 	if err != nil {
@@ -1164,16 +1167,32 @@ func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
+		fits, err := labelFitsTargets(ctx, h.db, targets)
+		if err != nil {
+			return nil, err
+		}
+		// The emails' own accounts go first, so a label several accounts have
+		// keeps the spelling it has there.
+		slices.SortStableFunc(accounts, func(a, b models.Account) int {
+			switch {
+			case accountIDs[a.ID] == accountIDs[b.ID]:
+				return 0
+			case accountIDs[a.ID]:
+				return -1
+			}
+			return 1
+		})
 		var options []views.MailLabelOption
 		seen := make(map[string]bool)
 		for _, account := range accounts {
-			if !accountIDs[account.ID] {
+			own := accountIDs[account.ID]
+			if !own && (account.IsDeleting || !account.EmailSyncEnabled) {
 				continue
 			}
 			for _, label := range account.Labels {
 				name := strings.TrimSpace(label.Name)
 				key := strings.ToLower(name)
-				if name == "" || seen[key] {
+				if name == "" || seen[key] || (!own && !fits(name)) {
 					continue
 				}
 				seen[key] = true
@@ -1190,7 +1209,12 @@ func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 		slices.SortFunc(options, func(a, b views.MailLabelOption) int {
 			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 		})
-		return views.MailLabelsDialog(options, colorOptions, mixedProviders), nil
+		// The same mail handleArchiveMessages leaves where it is.
+		archivable := slices.ContainsFunc(targets, func(target ownedMessageTarget) bool {
+			role := target.Infos[0].FolderRole
+			return role != "archive" && role != "trash"
+		})
+		return views.MailLabelsDialog(options, colorOptions, mixedProviders, archivable), nil
 	})
 }
 
@@ -3636,14 +3660,8 @@ func (h *Handler) handleUpdateAccountService(w http.ResponseWriter, r *http.Requ
 			http.Error(w, i18n.T(r.Context(), "server.error.could_not_update_contact_sync"), http.StatusInternalServerError)
 			return
 		}
-		if enabled {
-			go func() {
-				bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-				defer cancel()
-				if _, err := h.SyncContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
-					log.Printf("contacts sync %s after service enable: %v", accountID, err)
-				}
-			}()
+		if enabled && !h.accountSyncPaused(ctx, accountID) {
+			h.syncContactsInBackground(accountID)
 		}
 	case "calendar":
 		if enabled {
@@ -4597,6 +4615,7 @@ func (h *Handler) buildSyncSettings(ctx context.Context, accounts []models.Accou
 		status.Provider = account.Provider
 		status.Color = account.Color
 		status.Initials = account.Initials
+		status.Paused = account.SyncPaused
 
 		var ranks map[string]int
 		// Outlook's IMAP IDLE folders are watched over IMAP too, with the same
@@ -4626,7 +4645,8 @@ func (h *Handler) buildSyncSettings(ctx context.Context, accounts []models.Accou
 
 			configuredIDLE := idleFolderIDs[f.ID]
 			runtime, hasRuntime := idleRuntime[f.ID]
-			if h.userIdleStatuses != nil && configuredIDLE && !hasRuntime {
+			// A paused account watches no folder, and nothing is wrong with it.
+			if h.userIdleStatuses != nil && configuredIDLE && !hasRuntime && !account.SyncPaused {
 				runtime.Reason = i18n.T(ctx, "server.msg.real_time_notifications_are_unavailable_periodic_polling")
 				hasRuntime = true
 			}
@@ -5927,6 +5947,14 @@ func (h *Handler) handleSyncMail(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(accountIDs) == 0 {
 		htmlStatus(w, r, http.StatusBadRequest, "Connect an email account before syncing mail.")
+		return
+	}
+	if accountIDs, err = accountsNotPaused(ctx, h.db, userID, accountIDs); err != nil {
+		htmlStatus(w, r, http.StatusInternalServerError, "Could not find email-sync accounts.")
+		return
+	}
+	if len(accountIDs) == 0 {
+		nothingSyncedPaused(w, r)
 		return
 	}
 

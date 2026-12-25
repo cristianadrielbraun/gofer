@@ -45,6 +45,18 @@ func startInboxServerWith(t *testing.T, count int, intercept func(tag, command s
 // every line of the server's replies that drop matches.
 func startInboxProxy(t *testing.T, count int, intercept func(tag, command string) (string, bool), drop func(line string) bool) (*models.AccountConfig, []uint32, *commandRecorder) {
 	t.Helper()
+	return startInboxRewritingProxy(t, count, intercept, func(line string) string {
+		if drop != nil && drop(line) {
+			return ""
+		}
+		return line
+	})
+}
+
+// startInboxRewritingProxy is startInboxProxy with each server line passed
+// through rewrite first; an empty result drops the line.
+func startInboxRewritingProxy(t *testing.T, count int, intercept func(tag, command string) (string, bool), rewrite func(line string) string) (*models.AccountConfig, []uint32, *commandRecorder) {
+	t.Helper()
 	mem := imapmemserver.New()
 	user := imapmemserver.NewUser("user@example.com", "secret")
 	if err := user.Create("INBOX", nil); err != nil {
@@ -117,7 +129,7 @@ func startInboxProxy(t *testing.T, count int, intercept func(tag, command string
 				for {
 					line, err := reader.ReadString('\n')
 					var writeErr error
-					if drop == nil || !drop(line) {
+					if line = rewrite(line); line != "" {
 						writeMu.Lock()
 						_, writeErr = io.WriteString(down, line)
 						writeMu.Unlock()
@@ -257,15 +269,77 @@ func TestClientFindsHeaderWhenServerRefusesHeaderSearch(t *testing.T) {
 			if uid != uids[1] || validity == 0 {
 				t.Fatalf("FindUIDByMessageIDWithValidity() = %d, %d; want %d with a UIDVALIDITY", uid, validity, uids[1])
 			}
+			fellBack := strings.Contains(strings.ToUpper(recorder.String()), "HEADER.FIELDS (")
+			if fellBack != tt.wantFallback {
+				t.Fatalf("read headers = %v, want %v; client sent:\n%s", fellBack, tt.wantFallback, recorder.String())
+			}
 			uid, _, err = client.FindUIDByMessageIDWithValidity(context.Background(), "INBOX", "<missing@example.com>")
 			if err != nil || uid != 0 {
 				t.Fatalf("FindUIDByMessageIDWithValidity(missing) = %d, %v; want 0, nil", uid, err)
 			}
-
-			fellBack := strings.Contains(strings.ToUpper(recorder.String()), "HEADER.FIELDS (MESSAGE-ID)")
-			if fellBack != tt.wantFallback {
-				t.Fatalf("read headers = %v, want %v; client sent:\n%s", fellBack, tt.wantFallback, recorder.String())
-			}
 		})
+	}
+}
+
+func emptyHeaderSearch(tag, command string) (string, bool) {
+	if strings.HasPrefix(strings.ToUpper(command), "UID SEARCH HEADER") {
+		return "* SEARCH\r\n" + tag + " OK SEARCH completed.\r\n", true
+	}
+	return "", false
+}
+
+func TestEmptyHeaderSearchReadsOnlyRecentMessageIDs(t *testing.T) {
+	cfg, uids, recorder := startInboxServerWith(t, headerFetchWindow+1, emptyHeaderSearch)
+	client, err := NewClient(t.Context(), cfg, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	uid, _, err := client.FindUIDByHeaderWithValidity(t.Context(), "INBOX", "X-Draft-Revision", "missing")
+	if err != nil || uid != 0 || strings.Contains(recorder.String(), "FETCH") {
+		t.Fatalf("draft lookup = %d, %v; commands = %s", uid, err, recorder.String())
+	}
+	for id, want := range map[string]uint32{"<inbox-0@example.com>": 0, "<inbox-1@example.com>": uids[1], "<missing@example.com>": 0} {
+		uid, validity, err := client.FindUIDByMessageIDWithValidity(t.Context(), "INBOX", id)
+		if err != nil || uid != want || validity == 0 {
+			t.Errorf("lookup %s = %d, %d, %v; want %d with UIDVALIDITY", id, uid, validity, err, want)
+		}
+	}
+}
+
+func TestEmptyHeaderSearchFindsTheSubmittedMessageID(t *testing.T) {
+	ctx := t.Context()
+	cfg, uids, _ := startInboxServerWith(t, 1, emptyHeaderSearch)
+	client, err := NewClient(ctx, cfg, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	validity := inboxUIDValidity(t, client)
+	raw := []byte("Message-ID: <tencent_example@qq.com>\r\nX-OQ-MSGID: <sent-1@gofer>\r\n\r\nBody")
+	if _, err := client.AppendMessage(ctx, "INBOX", raw, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var msgs []storage.SyncMessage
+	_, err = client.SyncFolderIncremental(ctx, "inbox", "INBOX", uids[0], validity, func(batch []storage.SyncMessage) error {
+		msgs = append(msgs, batch...)
+		return nil
+	})
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("incremental sync = %#v, %v", msgs, err)
+	}
+	if msgs[0].OriginalMessageID != "<sent-1@gofer>" || msgs[0].MessageID != "tencent_example@qq.com" {
+		t.Errorf("synced IDs = %q, %q", msgs[0].OriginalMessageID, msgs[0].MessageID)
+	}
+	uid, epoch, err := client.FindUniqueUIDByMessageIDWithValidity(ctx, "INBOX", "sent-1@gofer")
+	if err != nil || uid != msgs[0].RemoteUID || epoch != validity {
+		t.Errorf("submitted ID lookup = %d, %d, %v", uid, epoch, err)
+	}
+	if _, err := client.AppendMessage(ctx, "INBOX", []byte("Message-ID: <sent-1@gofer>\r\n\r\nBody"), nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	uid, _, err = client.FindUniqueUIDByMessageIDWithValidity(ctx, "INBOX", "<sent-1@gofer>")
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") || uid != 0 {
+		t.Fatalf("ambiguous lookup = %d, %v", uid, err)
 	}
 }

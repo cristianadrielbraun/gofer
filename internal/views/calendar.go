@@ -45,6 +45,7 @@ type CalendarMonthData struct {
 	AllSourcesHidden bool
 	AutoSync         bool
 	Syncing          bool
+	SyncPaused       bool // Every calendar belongs to an account whose sync is paused.
 	PendingSources   int
 	LastSyncedAt     *time.Time
 	SyncSourcesJSON  string
@@ -382,7 +383,7 @@ func calendarAgendaStatusDotClass(month CalendarMonthData) string {
 	if month.SyncError {
 		return "size-2 rounded-full bg-destructive"
 	}
-	if month.LastSyncedAt != nil && month.PendingSources == 0 {
+	if !month.SyncPaused && month.LastSyncedAt != nil && month.PendingSources == 0 {
 		return "size-2 rounded-full bg-emerald-500"
 	}
 	return "size-2 rounded-full bg-muted-foreground/50"
@@ -395,7 +396,7 @@ func calendarSyncMessageClass(month CalendarMonthData) string {
 	if month.SyncError {
 		return "inline-flex items-center gap-1.5 text-destructive"
 	}
-	if month.LastSyncedAt != nil && month.PendingSources == 0 {
+	if !month.SyncPaused && month.LastSyncedAt != nil && month.PendingSources == 0 {
 		return "inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300"
 	}
 	return "inline-flex items-center gap-1.5 text-muted-foreground"
@@ -404,6 +405,9 @@ func calendarSyncMessageClass(month CalendarMonthData) string {
 func calendarSyncMessage(ctx context.Context, month CalendarMonthData) string {
 	if month.Syncing {
 		return i18n.T(ctx, "calendar.status.refreshing_all")
+	}
+	if month.SyncPaused && !month.SyncError {
+		return i18n.T(ctx, "sync.paused")
 	}
 	if month.SyncMessage != "" {
 		return month.SyncMessage
@@ -710,11 +714,11 @@ func calendarSubscriptions(accounts []models.Account) ([]models.AccountCalendarS
 // with a subscription's settings.
 func calendarSubscriptionEditAttributes(source models.AccountCalendarSource) templ.Attributes {
 	return templ.Attributes{
-		"type":                              "button",
-		"data-calendar-subscription-edit":   source.ID,
-		"data-calendar-subscription-url":    source.SubscriptionURL,
-		"data-calendar-subscription-name":   source.Name,
-		"data-calendar-subscription-color":  source.Color,
+		"type":                               "button",
+		"data-calendar-subscription-edit":    source.ID,
+		"data-calendar-subscription-url":     source.SubscriptionURL,
+		"data-calendar-subscription-name":    source.Name,
+		"data-calendar-subscription-color":   source.Color,
 		"data-calendar-subscription-minutes": strconv.Itoa(source.RefreshMinutes),
 	}
 }

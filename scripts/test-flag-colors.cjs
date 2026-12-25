@@ -31,8 +31,10 @@ function fixture(colorStates, ordinaryState = 'none') {
   const apply = {disabled: true}
   const sent = []
   const root = {
-    querySelectorAll(selector) { return selector.startsWith('[data-mail-flag-color-option]') ? colors : [...colors, ordinary] },
-    querySelector(selector) { return selector === '[data-mail-labels-apply]' ? apply : null },
+    querySelectorAll(selector) {
+      if (selector === '[data-mail-labels-apply]') return [apply]
+      return selector.startsWith('[data-mail-flag-color-option]') ? colors : [...colors, ordinary]
+    },
   }
   const context = vm.createContext({
     document: {getElementById() { return root }},
@@ -40,7 +42,7 @@ function fixture(colorStates, ordinaryState = 'none') {
     mailActionPayload(body) { return body },
     fetch(url, req) {
       sent.push({url, body: JSON.parse(req.body)})
-      return Promise.resolve({ok: true})
+      return Promise.resolve({ok: true, json: async () => ({updated: 1, messages: 1})})
     },
   })
   vm.runInContext(source.slice(start, end), context)

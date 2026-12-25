@@ -18,6 +18,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/store"
 	"github.com/cristianadrielbraun/gofer/internal/views"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -86,7 +87,7 @@ func RunShared(rootCtx context.Context) error {
 	log.Printf("boot: database path resolved to %s", dbPath)
 
 	dataDir := filepath.Dir(dbPath)
-	if err := os.MkdirAll(dataDir, 0755); err != nil {
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		log.Fatalf("failed to create database directory: %v", err)
 	}
 	runtimeLock, err := runtimeguard.Acquire(dbPath)
@@ -98,6 +99,7 @@ func RunShared(rootCtx context.Context) error {
 	if err := storage.VerifySharedStorageRuntime(context.Background(), dbPath); err != nil {
 		log.Fatalf("incompatible storage layout: %v", err)
 	}
+	closeDataToOtherUsers(dbPath, filepath.Join(dataDir, "accounts"))
 
 	db, err := storage.New(dbPath)
 	if err != nil {
@@ -168,6 +170,7 @@ func RunShared(rootCtx context.Context) error {
 	h := handler.New(db, accountStore, syncer, blobStore, authManager, vapidPublicKey, mailCredentials)
 	syncer.OnOutlookServiceChange(h.OutlookServiceChanged)
 	syncer.OnJMAPContactsChange(h.JMAPContactsChanged)
+	h.StartKeepMail(ctx)
 	h.SetTestPushSender(notificationService.SendTestPush)
 	h.SetNetworkConfig(httpConfig)
 	avatarProviders, _ := handler.AvatarProvidersFromEnv()
@@ -207,11 +210,13 @@ func RunShared(rootCtx context.Context) error {
 	h.StartMailExports(ctx)
 	h.StartMailImports(ctx)
 	h.StartMailTransfers(ctx)
+	h.StartMailRuleAgeChecks(ctx)
 	h.StartHealthCollector(ctx)
-	h.RegisterRoutes(mux)
+	var outlookWebhooks http.Handler
 	if httpConfig.OutlookWebhooks {
-		mux.Handle("POST "+httpguard.OutlookWebhookPath, mail.OutlookWebhookHandler(syncer))
+		outlookWebhooks = mail.OutlookWebhookHandler(syncer)
 	}
+	registerSharedRoutes(mux, h, outlookWebhooks)
 	log.Printf("boot: HTTP routes registered")
 	h.StartAccountDeletionCleanup(ctx)
 
@@ -280,6 +285,17 @@ func RunShared(rootCtx context.Context) error {
 	return err
 }
 
+// registerSharedRoutes mounts the open and personal modes' routes, with
+// Outlook's notifications when outlookWebhooks is set, and runs MCP tools
+// through them.
+func registerSharedRoutes(mux *http.ServeMux, h *handler.Handler, outlookWebhooks http.Handler) {
+	h.RegisterRoutes(mux)
+	if outlookWebhooks != nil {
+		mux.Handle("POST "+httpguard.OutlookWebhookPath, outlookWebhooks)
+	}
+	h.SetMCPDispatch(mux)
+}
+
 func loadOrGenerateVAPIDKeys(privatePath, publicPath string) (string, string) {
 	public, private, err := loadVAPIDKeys(privatePath, publicPath)
 	if err != nil {
@@ -303,7 +319,7 @@ func loadVAPIDKeys(privatePath, publicPath string) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("generate VAPID keys: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(privatePath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(privatePath), 0700); err != nil {
 		return "", "", err
 	}
 	if err := os.WriteFile(privatePath, []byte(privateKey), 0600); err != nil {
@@ -325,21 +341,48 @@ func loadOrGenerateSecretKey(path string) []byte {
 		return key
 	}
 
+	key, err := secretKeyAt(path)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	return key
+}
+
+// secretKeyAt reads the 32-byte key at path, or makes one when there is no
+// file there yet. Saved mailbox passwords can be read only with the key they
+// were saved with, so a file that is there but can't be read, or isn't 32
+// bytes, is an error: replacing it would lose them all.
+func secretKeyAt(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
-	if err == nil && len(data) == 32 {
-		return data
+	if err == nil {
+		if len(data) != 32 {
+			return nil, fmt.Errorf("secret key %s is %d bytes, not 32. Gofer needs the original file to read saved passwords: restore it from a backup, or set GOFER_SECRET_KEY to the key in hex", path, len(data))
+		}
+		return data, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read secret key: %w", err)
 	}
 
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
-		log.Fatalf("generate secret key: %v", err)
+		return nil, fmt.Errorf("generate secret key: %w", err)
 	}
-
-	os.MkdirAll(filepath.Dir(path), 0755)
-	if err := os.WriteFile(path, key, 0600); err != nil {
-		log.Fatalf("write secret key: %v", err)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, fmt.Errorf("create the folder for the secret key: %w", err)
 	}
-
+	// O_EXCL: a key that appeared meanwhile is kept, never overwritten.
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("write secret key: %w", err)
+	}
+	if _, err := file.Write(key); err != nil {
+		file.Close()
+		return nil, fmt.Errorf("write secret key: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return nil, fmt.Errorf("write secret key: %w", err)
+	}
 	log.Printf("generated new secret key at %s", path)
-	return key
+	return key, nil
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -35,6 +36,9 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func mcpTestServer(t *testing.T) (*Handler, *storage.DB, *httptest.Server) {
 	t.Helper()
 	h, db := newAccountOwnershipTestHandler(t)
+	// Set before any mail is saved: half a second after that, storage tells
+	// the handler whose contacts changed, on a goroutine that reads syncer.
+	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
 	h.auth = auth.NewManager(&auth.Config{Enabled: true, BaseURL: "https://gofer.example"}, db)
 	ctx := t.Context()
 	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
@@ -56,6 +60,7 @@ func mcpTestServer(t *testing.T) (*Handler, *storage.DB, *httptest.Server) {
 	// Every route, as Gofer serves them, so a clash shows here.
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
+	h.SetMCPDispatch(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return h, db, srv
@@ -236,6 +241,72 @@ func TestMCPReadToolsSeeOnlyTheTokensUser(t *testing.T) {
 	attackerID, _ := db.GetMessageLocalIDByInternetIDInternal(t.Context(), "attacker-account", "<secret@example.com>")
 	if _, r := mcpCall[mcpMessage](t, session, "read_message", map[string]any{"message_id": attackerID}); !r.IsError {
 		t.Fatal("read another user's message")
+	}
+}
+
+// A message row says which mailing list the message came from, so a client
+// can set newsletters apart, and which conversation it is in, the same in
+// Sent as in the inbox, so a client can tell a reply to something the user
+// wrote. Personal mail has no list.
+func TestMCPMessageRowsCarryTheListAndConversationIDs(t *testing.T) {
+	_, db, srv := mcpTestServer(t)
+	ctx := t.Context()
+	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+		{ID: "own-sent", AccountID: "victim-account", RemoteID: "Sent", Name: "Sent", Role: "sent", Selectable: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := db.UpsertSyncMessages(ctx, []storage.SyncMessage{
+		{AccountID: "victim-account", FolderID: "own-inbox", RemoteUID: 10, MessageID: "<picnic-1@example.com>", Subject: "Picnic on Saturday?", FromEmail: "sam@example.com", DateSent: now.Add(-2 * time.Hour)},
+		{AccountID: "victim-account", FolderID: "own-sent", RemoteUID: 1, MessageID: "<picnic-2@example.com>", InReplyTo: "<picnic-1@example.com>", References: "<picnic-1@example.com>", Subject: "Re: Picnic on Saturday?", FromEmail: "owner@example.com", DateSent: now.Add(-time.Hour)},
+		{AccountID: "victim-account", FolderID: "own-inbox", RemoteUID: 11, MessageID: "<news-1@lists.example.org>", Subject: "Garden club news", FromEmail: "news@lists.example.org", DateSent: now, ListID: "<garden.lists.example.org>"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mcpSaveTestBodies(t, db)
+	_, secret, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "owner", Name: "Claude", Scopes: []string{MCPScopeMailRead}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := mcpConnect(t, srv, secret)
+
+	rows := map[string]mcpMessageSummary{}
+	for _, folder := range []string{"own-inbox", "own-sent"} {
+		page, r := mcpCall[mcpMessagePage](t, session, "list_messages", map[string]any{"folder_id": folder})
+		if r.IsError {
+			t.Fatalf("list_messages %s: %s", folder, mcpResultText(r))
+		}
+		for _, m := range page.Messages {
+			rows[folder+"|"+m.Subject] = m
+		}
+	}
+	question, reply, news := rows["own-inbox|Picnic on Saturday?"], rows["own-sent|Re: Picnic on Saturday?"], rows["own-inbox|Garden club news"]
+	if question.ID == "" || reply.ID == "" || news.ID == "" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if question.ThreadID == "" || question.ThreadID != reply.ThreadID {
+		t.Fatalf("conversation of the question %q and of the reply in Sent %q, want the same", question.ThreadID, reply.ThreadID)
+	}
+	if news.ThreadID == "" || news.ThreadID == question.ThreadID {
+		t.Fatalf("conversation of an unrelated message = %q, the question's = %q", news.ThreadID, question.ThreadID)
+	}
+	if news.ListID != "<garden.lists.example.org>" {
+		t.Fatalf("list of the newsletter row = %q", news.ListID)
+	}
+	if question.ListID != "" || reply.ListID != "" {
+		t.Fatalf("personal mail with a list: %q, %q", question.ListID, reply.ListID)
+	}
+
+	found, _ := mcpCall[mcpMessagePage](t, session, "search_messages", map[string]any{"subject": "Garden club"})
+	if len(found.Messages) != 1 || found.Messages[0].ListID != "<garden.lists.example.org>" {
+		t.Fatalf("search = %+v", found)
+	}
+	for _, want := range []mcpMessageSummary{news, question} {
+		msg, r := mcpCall[mcpMessage](t, session, "read_message", map[string]any{"message_id": want.ID})
+		if r.IsError || msg.ListID != want.ListID || msg.ThreadID != want.ThreadID {
+			t.Fatalf("read %s = list %q, conversation %q; want %q, %q %s", want.Subject, msg.ListID, msg.ThreadID, want.ListID, want.ThreadID, mcpResultText(r))
+		}
 	}
 }
 
@@ -493,7 +564,7 @@ func TestMCPReadMessageSaysWhenTheBodyIsMissing(t *testing.T) {
 		args map[string]any
 	}{
 		{"read_message", map[string]any{"message_id": ticket}},
-		{"reply_to_message", map[string]any{"message_id": ticket, "body": "On it."}},
+		{"reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "On it."}},
 	} {
 		if out, isErr, text := call(try.tool, try.args); !isErr || !strings.Contains(text, "couldn't be downloaded") {
 			t.Fatalf("%s without a body: %+v %v %s", try.tool, out, isErr, text)

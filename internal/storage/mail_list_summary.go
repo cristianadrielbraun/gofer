@@ -118,10 +118,12 @@ type mailListScope struct {
 // per row: read, starred and attachment state, size, account and the head
 // message. Such lists then cost the same as the unfiltered list instead of
 // grouping every message in the folder. It reports false for anything else
-// (search, sender, dates, tags, the Starred and Scheduled views), which keep
+// (search, sender, dates, tags, the Starred, Scheduled and All views), which keep
 // the general query.
 func (db *DB) summaryListScope(ctx context.Context, userID, folderID string, filters models.EmailFilters) (mailListScope, bool, error) {
-	if !summaryFiltersOnly(filters) || isStarredFolder(folderID) || folderID == "scheduled" {
+	// All has no summary: its summaries are kept per folder, and a
+	// conversation in several of its folders would be listed once for each.
+	if !summaryFiltersOnly(filters) || isStarredFolder(folderID) || folderID == "scheduled" || folderID == "all" {
 		return mailListScope{}, false, nil
 	}
 	src := mailListSourceFor(filters)
@@ -318,7 +320,8 @@ func (db *DB) listSummaryEmails(ctx context.Context, scope mailListScope, order 
 	query := `SELECT m.id, m.account_id, a.color AS account_color, m.subject, m.from_name, m.from_email,
 		       m.date_received, m.snippet, m.has_attachments, m.body_text_path, m.body_html_path,
 		       ` + src.attachments + `, s.folder_id, ` + src.read + `, ` + src.starred + `,
-		       m.thread_id, ` + src.count + `
+		       m.thread_id, ` + src.count + `,
+		       ` + mailboxColumnsSQL(src == &messageListSource, "m.account_id", "m.thread_id", "s.folder_id") + `
 		` + from
 	args := append(append([]any{}, scope.args...), limit, offset)
 	rows, err := db.Read().QueryContext(ctx, query, args...)
@@ -327,6 +330,26 @@ func (db *DB) listSummaryEmails(ctx context.Context, scope mailListScope, order 
 	}
 	defer rows.Close()
 	return db.scanEmailRows(ctx, rows)
+}
+
+// mailboxColumnsSQL supplies the last two fields of scanEmailRows for
+// folder lists. A hidden mailbox must still be distinguishable from a
+// personal folder, without returning its name or address.
+func mailboxColumnsSQL(byMessage bool, account, thread, folder string) string {
+	shared := `EXISTS (SELECT 1 FROM folders f WHERE f.id = ` + folder + ` AND f.account_id = ` + account + ` AND f.shared_mailbox != '')`
+	if byMessage {
+		return "0, " + shared
+	}
+	// Most accounts have no shared folders. An indexed lookup skips
+	// reading those conversations entirely.
+	return `CASE WHEN COALESCE(` + thread + `, '') != '' AND EXISTS (
+		SELECT 1 FROM folders shared WHERE shared.account_id = ` + account + ` AND shared.shared_mailbox != ''
+	) THEN EXISTS (
+		SELECT 1 FROM messages member
+		JOIN folders place ON place.id = ` + threadItemFolderSQL("member") + `
+		WHERE member.account_id = ` + account + ` AND member.thread_id = ` + thread + `
+		  AND place.shared_mailbox != (SELECT shared_mailbox FROM folders WHERE id = ` + folder + ` AND account_id = ` + account + `)
+	) ELSE 0 END, ` + shared
 }
 
 // summaryPosition returns how many rows come before the row of messageID in

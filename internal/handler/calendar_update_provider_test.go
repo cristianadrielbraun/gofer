@@ -17,7 +17,7 @@ import (
 
 func TestCalendarJSONProviderUpdateConditionalAndPreserving(t *testing.T) {
 	for _, graph := range []bool{false, true} {
-		for _, mode := range []string{"timed", "all-day", "stale", "race", "guests", "unconfirmed", "recurring", "recurring-all-day", "recurring-mismatch", "recurring-missing", "already-recurring", "series", "series-all-day", "series-stale", "series-instance", "series-complex", "series-guests", "series-organizer-guests", "series-guest-change", "recurring-organizer-guests", "series-meeting", "series-remove-meet", "series-race"} {
+		for _, mode := range []string{"timed", "all-day", "stale", "race", "guests", "unconfirmed", "recurring", "recurring-all-day", "recurring-mismatch", "recurring-missing", "already-recurring", "series", "series-all-day", "series-stale", "series-instance", "series-complex", "series-guests", "series-organizer-guests", "series-guest-change", "series-guest-change-declared", "series-guest-change-undeclared", "recurring-organizer-guests", "series-meeting", "series-remove-meet", "series-race"} {
 			t.Run(fmt.Sprintf("graph=%v/%s", graph, mode), func(t *testing.T) {
 				draft := calendarProviderDraft(t, strings.HasSuffix(mode, "all-day"))
 				series := strings.HasPrefix(mode, "series")
@@ -88,7 +88,7 @@ func TestCalendarJSONProviderUpdateConditionalAndPreserving(t *testing.T) {
 				}
 				// The organizer of a recurring meeting can change the series or turn
 				// a meeting into one; Google and Outlook send guests the update.
-				organizerGuests := mode == "series-organizer-guests" || mode == "series-guest-change" || mode == "recurring-organizer-guests"
+				organizerGuests := mode == "series-organizer-guests" || strings.HasPrefix(mode, "series-guest-change") || mode == "recurring-organizer-guests"
 				if organizerGuests {
 					current["organizer"], current["isOrganizer"] = map[string]any{"self": true, "email": "owner@example.com", "emailAddress": map[string]string{"address": "owner@example.com"}}, true
 					current["attendees"] = []any{map[string]any{"email": "guest@example.com", "emailAddress": map[string]string{"address": "guest@example.com"}, "type": "required"}}
@@ -113,7 +113,7 @@ func TestCalendarJSONProviderUpdateConditionalAndPreserving(t *testing.T) {
 				if removingMeet {
 					draft.GoogleMeetMeetingSet = true
 				}
-				if mode == "series-guest-change" {
+				if strings.HasPrefix(mode, "series-guest-change") {
 					draft.GuestsSet = true
 					draft.Guests = []calendar.GuestDraft{{Email: "second@example.com"}}
 				}
@@ -162,7 +162,7 @@ func TestCalendarJSONProviderUpdateConditionalAndPreserving(t *testing.T) {
 							}
 							continue
 						}
-						if key == "attendees" && mode == "series-guest-change" {
+						if key == "attendees" && strings.HasPrefix(mode, "series-guest-change") {
 							if _, exists := payload[key]; !exists {
 								t.Error("changed guests missing from update")
 							}
@@ -210,18 +210,25 @@ func TestCalendarJSONProviderUpdateConditionalAndPreserving(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(current)
 				}))
 				defer server.Close()
+				ctx := davTestContext(t)
+				switch mode {
+				case "series-guest-change-declared":
+					ctx = withMCPRecipients(ctx, []string{"guest@example.com", "Second <SECOND@example.com>"}, nil)
+				case "series-guest-change-undeclared":
+					ctx = withMCPRecipients(ctx, []string{"second@example.com"}, nil)
+				}
 				var remote calendar.RemoteEvent
 				var err error
 				if graph {
 					old := outlookGraphBaseURL
 					outlookGraphBaseURL = server.URL
 					defer func() { outlookGraphBaseURL = old }()
-					remote, err = updateOutlookCalendarEventScope(davTestContext(t), "test-token", "work", existing, draft, series)
+					remote, err = updateOutlookCalendarEventScope(ctx, "test-token", "work", existing, draft, series)
 				} else {
 					old := googleCalendarAPIBaseURL
 					googleCalendarAPIBaseURL = server.URL
 					defer func() { googleCalendarAPIBaseURL = old }()
-					remote, err = updateGoogleCalendarEventScope(davTestContext(t), "test-token", "work", existing, draft, series)
+					remote, err = updateGoogleCalendarEventScope(ctx, "test-token", "work", existing, draft, series)
 				}
 				switch mode {
 				case "stale", "race", "series-stale", "series-race":
@@ -234,6 +241,10 @@ func TestCalendarJSONProviderUpdateConditionalAndPreserving(t *testing.T) {
 				case "guests", "already-recurring", "series-instance", "series-complex", "series-guests":
 					if !errors.Is(err, errCalendarUpdateUnsupported) || patches != 0 {
 						t.Fatalf("meeting update: patches=%d err=%v", patches, err)
+					}
+				case "series-guest-change-undeclared":
+					if !errors.Is(err, errCalendarUpdateUnsupported) || patches != 0 || !strings.Contains(err.Error(), "this change emails: guest@example.com, second@example.com") {
+						t.Fatalf("undeclared guest change: patches=%d err=%v", patches, err)
 					}
 				case "unconfirmed", "recurring-missing", "recurring-mismatch":
 					if err == nil || !calendarCreateUncertain(err) {
@@ -252,7 +263,7 @@ func TestCalendarJSONProviderUpdateConditionalAndPreserving(t *testing.T) {
 					if meeting && (calendar.MeetingJoinURL(string(remote.OnlineMeeting)) == "") != removingMeet {
 						t.Fatalf("series meeting after save: %s", remote.OnlineMeeting)
 					}
-					if mode == "series-guest-change" && !calendarMeetingGuestsMatch(remote.Attendees, draft.Guests, "owner@example.com") {
+					if strings.HasPrefix(mode, "series-guest-change") && !calendarMeetingGuestsMatch(remote.Attendees, draft.Guests, "owner@example.com") {
 						t.Fatalf("series guests not saved: %s", remote.Attendees)
 					}
 				}

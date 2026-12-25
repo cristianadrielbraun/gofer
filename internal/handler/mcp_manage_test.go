@@ -7,14 +7,13 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/directory"
-	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMCPManageFoldersIdentitiesSettings(t *testing.T) {
-	h, db, srv := mcpTestServer(t)
-	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
+	_, db, srv := mcpTestServer(t)
 	ctx := t.Context()
 	// From addresses for shared mailboxes are made only once chosen.
 	if err := db.MergeUISettings(ctx, "owner", map[string]string{sharedmailbox.KeyAutoIdentities: "true"}); err != nil {
@@ -154,11 +153,10 @@ func TestMCPSyncIntervalFollowsTheMinimum(t *testing.T) {
 // update_account takes for each kind of account only what Gofer's settings
 // let people change, and changes nothing when any part doesn't fit.
 func TestMCPUpdateAccountFollowsTheAccountKind(t *testing.T) {
-	h, db, srv := mcpTestServer(t)
+	_, db, srv := mcpTestServer(t)
+	ctx := t.Context()
 	// Saving an account restarts its sync; these have mail sync off, so
 	// nothing tries to reach their servers.
-	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
-	ctx := t.Context()
 	for _, insert := range []string{
 		`INSERT INTO accounts (email_sync_enabled, id, user_id, provider, email_address, display_name, auth_method) VALUES (0, 'gmail-account', 'owner', 'gmail', 'sam@gmail.example', 'Sam', 'oauth2')`,
 		`INSERT INTO accounts (email_sync_enabled, id, user_id, provider, email_address, display_name, auth_method) VALUES (0, 'outlook-account', 'owner', 'outlook', 'sam@outlook.example', 'Sam', 'oauth2')`,
@@ -223,5 +221,54 @@ func TestMCPUpdateAccountFollowsTheAccountKind(t *testing.T) {
 	}
 	if _, host, _ := stored("icloud-account"); host != "imap.mail.me.com" {
 		t.Errorf("renaming iCloud changed its server to %q", host)
+	}
+}
+
+// update_account can't send a saved password to a server the call names: a
+// new server needs the password in the same call.
+func TestMCPUpdateAccountNeedsThePasswordForANewServer(t *testing.T) {
+	h, db, srv := mcpTestServer(t)
+	ctx := t.Context()
+	account, err := h.accountStore.CreateAccount(ctx, "owner", &models.CreateAccountRequest{
+		Provider: "imap", AuthMethod: "plain", EmailAddress: "alex@example.com", DisplayName: "Alex",
+		IMAPHost: "imap.example.com", IMAPPort: 993, IMAPTLSMode: "tls",
+		SMTPHost: "smtp.example.com", SMTPPort: 465, SMTPTLSMode: "tls",
+		Username: "alex@example.com", Password: "saved-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mail sync is off, so saving doesn't try to reach the servers.
+	if err := h.accountStore.SetEmailSyncEnabled(ctx, "owner", account.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	_, secret, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeAccounts, MCPScopeMailRead}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := mcpConnect(t, srv, secret)
+	servers := func() (imapHost, smtpHost string) {
+		t.Helper()
+		if err := db.Read().QueryRowContext(ctx, `SELECT imap_host, smtp_host FROM accounts WHERE id = ?`, account.ID).Scan(&imapHost, &smtpHost); err != nil {
+			t.Fatal(err)
+		}
+		return imapHost, smtpHost
+	}
+
+	for _, args := range []map[string]any{{"imap_host": "mail.other.example"}, {"smtp_host": "mail.other.example"}} {
+		args["account_id"] = account.ID
+		_, r := mcpCall[mcpAccount](t, session, "update_account", args)
+		if !r.IsError || !strings.Contains(mcpResultText(r), "Enter the password again") {
+			t.Errorf("update_account %v without the password: %s", args, mcpResultText(r))
+		}
+		if imapHost, smtpHost := servers(); imapHost != "imap.example.com" || smtpHost != "smtp.example.com" {
+			t.Fatalf("servers changed to %q, %q after a refusal", imapHost, smtpHost)
+		}
+	}
+	if _, r := mcpCall[mcpAccount](t, session, "update_account", map[string]any{"account_id": account.ID, "imap_host": "mail.other.example", "password": "typed-secret"}); r.IsError {
+		t.Fatalf("update_account with the password: %s", mcpResultText(r))
+	}
+	if imapHost, _ := servers(); imapHost != "mail.other.example" {
+		t.Fatalf("IMAP server = %q, want the new one", imapHost)
 	}
 }

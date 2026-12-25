@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 
+	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 )
 
 // davHTTPTransport carries every CalDAV and CardDAV request. People enter
@@ -87,8 +91,88 @@ var davRequireProxyChoice atomic.Bool
 // code never calls it.
 func RequireDAVProxyChoiceForTests() { davRequireProxyChoice.Store(true) }
 
-// davPlaintextGuard refuses plain HTTP to a DAV server nobody approved, and
-// any request to a server the allowed mail servers leave out.
+// savedPasswordHostsKey marks a context whose DAV requests sign in with a
+// saved password, which only goes to the hosts it carries.
+type savedPasswordHostsKey struct{}
+
+// withSavedPasswordHosts limits the DAV requests made with ctx to hosts, the
+// servers an account already uses: they sign in with a saved password that
+// the person didn't type, so it mustn't go anywhere else. The limit holds
+// for every request, including redirects and servers that discovery finds.
+func withSavedPasswordHosts(ctx context.Context, hosts []string) context.Context {
+	return context.WithValue(ctx, savedPasswordHostsKey{}, slices.Clone(hosts))
+}
+
+// checkSavedPasswordHost refuses a request made with a saved password to a
+// host the context doesn't list. A listed name starting with a dot stands
+// for every host under that domain.
+func checkSavedPasswordHost(ctx context.Context, host string) error {
+	hosts, ok := ctx.Value(savedPasswordHostsKey{}).([]string)
+	if !ok || slices.ContainsFunc(hosts, func(allowed string) bool {
+		if domain, isDomain := strings.CutPrefix(allowed, "."); isDomain {
+			host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+			return strings.HasSuffix(host, "."+strings.ToLower(domain))
+		}
+		return config.SameServerHost(allowed, host)
+	}) {
+		return nil
+	}
+	return config.ErrPasswordForNewServer
+}
+
+// withICloudDAVServers adds iCloud's CardDAV and CalDAV servers to hosts for
+// an account whose mail is on iCloud: Gofer names them itself, and the
+// app-specific password is for all of them.
+func withICloudDAVServers(hosts []string, imapHost string) []string {
+	if providers.IsICloudMailHost(imapHost) {
+		hosts = append(hosts, "."+providers.ICloudDAVDomain)
+	}
+	return hosts
+}
+
+// accountServerHosts are the servers an account already uses: its mail
+// servers and the CardDAV and CalDAV servers it syncs with.
+func accountServerHosts(data models.EditAccountData) []string {
+	hosts := []string{
+		data.IMAPHost, data.SMTPHost, config.ServerURLHost(data.JMAPSessionURL),
+		config.ServerURLHost(data.ContactSync.BaseURL), config.ServerURLHost(data.ContactSync.AddressBookURL),
+		config.ServerURLHost(data.CalendarSync.CalDAVBaseURL),
+	}
+	for _, book := range data.ContactSync.AddressBooks {
+		hosts = append(hosts, config.ServerURLHost(book.URL))
+	}
+	for _, source := range data.CalendarSync.Sources {
+		if strings.Contains(source.RemoteID, "://") {
+			hosts = append(hosts, config.ServerURLHost(source.RemoteID))
+		}
+	}
+	hosts = withICloudDAVServers(hosts, data.IMAPHost)
+	return slices.DeleteFunc(hosts, func(host string) bool { return strings.TrimSpace(host) == "" })
+}
+
+// savedPasswordContext limits the DAV requests made with ctx to the servers
+// owner's account id already uses, for work that signs in with a saved
+// password the person left blank.
+func (h *Handler) savedPasswordContext(ctx context.Context, owner, id string) (context.Context, error) {
+	hosts, err := h.accountServerHostsFor(ctx, owner, id)
+	if err != nil {
+		return ctx, err
+	}
+	return withSavedPasswordHosts(ctx, hosts), nil
+}
+
+// accountServerHostsFor is accountServerHosts for owner's account id.
+func (h *Handler) accountServerHostsFor(ctx context.Context, owner, id string) ([]string, error) {
+	data, err := h.accountEditData(ctx, owner, id)
+	if err != nil {
+		return nil, fmt.Errorf("read the account's servers: %w", err)
+	}
+	return accountServerHosts(*data), nil
+}
+
+// davPlaintextGuard refuses plain HTTP to a DAV server nobody approved, any
+// request to a server the allowed mail servers leave out, and a saved
+// password sent to a server the account doesn't use.
 type davPlaintextGuard struct{ service string }
 
 func (g davPlaintextGuard) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -105,6 +189,9 @@ func (g davPlaintextGuard) RoundTrip(req *http.Request) (*http.Response, error) 
 		return nil, fmt.Errorf("%s request to %s was not given its account's proxy", g.service, req.URL.Host)
 	}
 	if err := davServerCheck(req.Context(), req.URL.Hostname()); err != nil {
+		return nil, err
+	}
+	if err := checkSavedPasswordHost(req.Context(), req.URL.Hostname()); err != nil {
 		return nil, err
 	}
 	switch strings.ToLower(req.URL.Scheme) {

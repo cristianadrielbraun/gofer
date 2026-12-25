@@ -270,7 +270,9 @@ func TestPullJMAPContactsLiveServer(t *testing.T) {
 		t.Fatalf("create = %+v, %v", created, err)
 	}
 	id := created.Created["new"].ID
-	t.Cleanup(func() { _, _ = client.SetContactCards(ctx, session, jmap.ContactCardSet{AccountID: account, Destroy: []string{id}}) })
+	t.Cleanup(func() {
+		_, _ = client.SetContactCards(ctx, session, jmap.ContactCardSet{AccountID: account, Destroy: []string{id}})
+	})
 
 	changed, err := PullJMAPContacts(ctx, cfg, password, full.State, []string{book})
 	if err != nil || changed.Full {

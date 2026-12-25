@@ -88,7 +88,7 @@ func TestScanAndRunMailRuleOnExistingMail(t *testing.T) {
 	if runs := ruleRuns(t, db); len(runs) != 0 {
 		t.Fatalf("activity = %+v", runs)
 	}
-	if err := db.RecordMailRuleRunSummary(ctx, "default", rule.ID, "acc", "Run by hand on Inbox: changed 2 messages", 2); err != nil {
+	if err := db.RecordMailRuleRunSummary(ctx, "default", rule.ID, "acc", models.MailRuleTriggerManual, "Run by hand on Inbox: changed 2 messages", 2); err != nil {
 		t.Fatal(err)
 	}
 	if runs := ruleRuns(t, db); len(runs) != 1 || runs[0].Trigger != models.MailRuleTriggerManual || runs[0].Status != models.MailRuleRunApplied || runs[0].MessageID != 0 {
