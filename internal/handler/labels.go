@@ -818,6 +818,43 @@ func (h *Handler) keywordForMessageLabel(ctx context.Context, messageID int64, a
 	return h.keywordForAccountLabel(ctx, accountID, labelName)
 }
 
+// labelFitsTargets returns a check for whether a label of another account can
+// go on every message of targets. IMAP and JMAP servers don't take spaces or
+// special characters in a name, unless the account knows the name under a
+// keyword of its own. Gmail, Outlook and Local folders take any name.
+func labelFitsTargets(ctx context.Context, db *storage.DB, targets []ownedMessageTarget) (func(name string) bool, error) {
+	seen := make(map[string]bool)
+	var aliases []map[string]string
+	for _, target := range targets {
+		for _, info := range target.Infos {
+			if seen[info.AccountID] {
+				continue
+			}
+			seen[info.AccountID] = true
+			if labelProviderTypeForAccountProvider(info.AccountProvider) != storage.LabelProviderKeyword {
+				continue
+			}
+			names, err := db.GetKeywordLabelAliases(ctx, info.AccountID)
+			if err != nil {
+				return nil, err
+			}
+			aliases = append(aliases, names)
+		}
+	}
+	return func(name string) bool {
+		for _, names := range aliases {
+			keyword, ok := names[strings.ToLower(strings.TrimSpace(name))]
+			if !ok {
+				keyword = name
+			}
+			if _, err := keywords.Validate(keyword); err != nil {
+				return false
+			}
+		}
+		return true
+	}, nil
+}
+
 func keywordFromLabel(labelName string) (string, error) {
 	return keywords.Validate(labelName)
 }

@@ -1137,6 +1137,10 @@ func (o *SyncOrchestrator) startAccount(ctx context.Context, accountID string) {
 		log.Printf("sync: account %s email sync disabled", accountID)
 		return
 	}
+	if o.syncPaused(ctx, accountID) {
+		log.Printf("sync: account %s is paused", accountID)
+		return
+	}
 	accountCtx, cancel := context.WithCancel(ctx)
 	worker := &accountWorker{cancel: cancel, ctx: accountCtx, done: make(chan struct{})}
 	o.mu.Lock()
@@ -1239,6 +1243,11 @@ func (o *SyncOrchestrator) scheduledSync(ctx context.Context) {
 
 	accountsByUser := make(map[string][]string)
 	for _, accountID := range accountIDs {
+		if o.syncPaused(ctx, accountID) {
+			// What the person changed still goes out.
+			o.sendLabelChanges(ctx, accountID)
+			continue
+		}
 		userID, err := o.db.GetAccountUserID(ctx, accountID)
 		if err != nil || userID == "" {
 			log.Printf("scheduled sync %s: get user: %v", accountID, err)
@@ -1323,8 +1332,17 @@ func (o *SyncOrchestrator) runScheduledSyncForUser(ctx context.Context, userID s
 
 				status := "synced"
 				errorText := ""
-				accountCtx, finish, ok := o.beginAccountSync(accountCtx, job.accountID, accountSyncBackground)
-				if !ok {
+				// The person may have paused the account while it waited its turn.
+				paused := o.syncPaused(accountCtx, job.accountID)
+				var finish func()
+				ok := false
+				if !paused {
+					accountCtx, finish, ok = o.beginAccountSync(accountCtx, job.accountID, accountSyncBackground)
+				}
+				if paused {
+					status = "skipped"
+					errorText = "sync is paused"
+				} else if !ok {
 					status = "skipped"
 					errorText = "account is already syncing"
 					log.Printf("scheduled sync: account %s skipped, account already syncing", job.accountID)

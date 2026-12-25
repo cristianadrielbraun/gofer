@@ -51,7 +51,10 @@ CREATE TABLE IF NOT EXISTS accounts (
     keep_content TEXT NOT NULL DEFAULT '',
     -- How long mail stays on disk after it was last opened: '' always,
     -- 'days:N' N days.
-    keep_opened TEXT NOT NULL DEFAULT ''
+    keep_opened TEXT NOT NULL DEFAULT '',
+    -- Set while the person has paused the account: Gofer syncs it only when
+    -- they ask.
+    sync_paused INTEGER NOT NULL DEFAULT 0 CHECK (sync_paused IN (0, 1))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_local_folders ON accounts(COALESCE(user_id, '')) WHERE provider = 'local';
 
@@ -2388,4 +2391,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (173);
+INSERT OR REPLACE INTO schema_version (version) VALUES (174);

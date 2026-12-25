@@ -244,7 +244,7 @@ func (s *UserIMAP) pollActiveGmailAccount(job userActivePollJob) error {
 			if err != nil {
 				return err
 			}
-			if scope.config.AuthMethod != "oauth2" || scope.tokens == nil || !scope.account.EmailSyncEnabled {
+			if scope.config.AuthMethod != "oauth2" || scope.tokens == nil || !scope.account.EmailSyncEnabled || scope.account.SyncPaused {
 				interval = gmailAPIPollMaxBackoff
 				return nil
 			}

@@ -168,7 +168,7 @@ func (o *SyncOrchestrator) pollGmailAPIForUsers(ctx context.Context, userIDs []s
 			}
 			for _, accountID := range ids {
 				accountID = strings.TrimSpace(accountID)
-				if accountID == "" || seen[accountID] {
+				if accountID == "" || seen[accountID] || o.syncPaused(ctx, accountID) {
 					continue
 				}
 				seen[accountID] = true

@@ -136,6 +136,10 @@ func calendarListSources(ctx context.Context, db *storage.DB, owner, accountID s
 		if seen[source.AccountID] || (accountID != "" && source.AccountID != accountID) {
 			continue
 		}
+		// A paused account's list is read only when it is the one asked for.
+		if accountID == "" && source.SyncPaused {
+			continue
+		}
 		seen[source.AccountID] = true
 		out = append(out, source)
 	}

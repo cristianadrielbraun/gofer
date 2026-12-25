@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 173
+	return version >= 105 && version <= 174
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -478,7 +478,7 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	if version < 163 && table.Name == "folders" {
 		missing = append(missing, "shared_mailbox", "shared_role")
 	}
-	if version < 173 && table.Name == "messages" {
+	if version < 174 && table.Name == "messages" {
 		missing = append(missing, "graph_mailbox")
 	}
 	if version < 165 && table.Name == "message_mutations" {
@@ -489,6 +489,9 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	}
 	if version < 171 && table.Name == "accounts" {
 		missing = append(missing, "keep_opened")
+	}
+	if version < 173 && table.Name == "accounts" {
+		missing = append(missing, "sync_paused")
 	}
 	for _, name := range missing {
 		if actual[name] {

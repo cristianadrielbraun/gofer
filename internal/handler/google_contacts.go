@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -153,6 +154,18 @@ func (h *Handler) handleSyncAccountContacts(w http.ResponseWriter, r *http.Reque
 		htmlStatus(w, r, http.StatusBadRequest, "Connect an account with contact sync before syncing contacts.")
 		return
 	}
+	if accountID == "" {
+		paused, err := h.db.PausedAccountIDs(ctx, userID)
+		if err != nil {
+			htmlStatus(w, r, http.StatusInternalServerError, "Could not find contact-sync accounts.")
+			return
+		}
+		accounts = slices.DeleteFunc(accounts, func(account contactSyncAccount) bool { return paused[account.ID] })
+		if len(accounts) == 0 {
+			nothingSyncedPaused(w, r)
+			return
+		}
+	}
 
 	totalImported := 0
 	failures := make([]string, 0)
@@ -186,6 +199,8 @@ func (h *Handler) handleSyncGmailContacts(w http.ResponseWriter, r *http.Request
 	h.handleSyncAccountContacts(w, r)
 }
 
+// contactSyncAccounts are the user's accounts with contact sync, paused or
+// not, or only accountID when it is given.
 func (h *Handler) contactSyncAccounts(ctx context.Context, userID, accountID string) ([]contactSyncAccount, error) {
 	if accountID != "" {
 		var account contactSyncAccount

@@ -54,7 +54,7 @@ function setup(ids = 'ABCD') {
   }
   const handlers = []
   const document = {
-    body: {closest: () => null}, getElementById: id => id === 'calendar-main' ? null : id === 'mail-move-dialog' ? list.dialog || null : {_virtualMailList: list},
+    body: {closest: () => null}, getElementById: id => id === 'calendar-main' ? null : id === 'mail-move-dialog' ? list.dialog || null : id === 'mail-labels-dialog' ? list.labelsDialog || null : {_virtualMailList: list},
     addEventListener(name, fn) {
       if (name === 'keydown') handlers.push(fn)
       if (name === 'gofer:mail-view-closed') this.closeReader = fn
@@ -99,6 +99,7 @@ function setup(ids = 'ABCD') {
     slice('function runScopedMailAction(', 'function mailActionCurrentFolderID(') +
     slice('function moveMessage(', 'function showMailMovedToast(') +
     slice('function moveMessagesOutOfFolder(', 'var moveDialogSelection') +
+    slice('function openMessageLabels(', 'function openLabelsDialog(') +
     slice('function confirmMoveDialog(', 'function loadFolderRulesCount('), context)
   context.window.applyOptimisticMailRemove = context.applyOptimisticRemove
   context.window.mailRemovalBlocked = context.mailRemovalBlocked
@@ -853,6 +854,21 @@ test('Move waits for dialog-close, even when the dialog already returned focus',
   document.activeElement = {}
   await respond()
   close.forEach(fn => fn())
+  await settle()
+  expectSelection('C')
+})
+
+test('Move selects the next row when the dialog returned focus before the list was refreshed', async () => {
+  const close = []
+  const dialog = {closest: () => null, addEventListener(event, fn) { close.push(fn) }}
+  const {document, respond, expectSelection} = startAction('move', 'ABCD', dialog)
+  // Focus comes back a moment after dialog-close, to the reader's Move button.
+  document.activeElement = {inside: 'the dialog'}
+  Promise.resolve().then(() => { document.activeElement = {inside: 'the reader'} })
+  close.forEach(fn => fn())
+  await settle()
+  await respond()
+  await settle()
   expectSelection('C')
 })
 
@@ -1164,4 +1180,142 @@ test('only fresh rows release the target after a failed refresh, even if an earl
   expectSelection('C')
   keydown('Delete')
   assert.deepEqual(requests.map(r => r.targets[0].id), ['B', 'C'])
+})
+
+// Apply and archive in the Labels dialog: once the labels are saved, the
+// emails the dialog was opened for are archived like with Archive.
+function openLabels(open, ids) {
+  const state = setup(ids)
+  const {context, list, row} = state
+  const labels = state.labels = {refreshed: [], toasts: []}
+  Object.assign(context, {
+    CSS: {escape: id => id},
+    openLabelsDialog(targets, done, archive) { Object.assign(labels, {targets, done, archive}) },
+    refreshAfterLabelMutation: id => labels.refreshed.push(id),
+    showMailArchivedToast: result => labels.toasts.push(result.count),
+    showGoferToast: toast => labels.toasts.push(toast.title),
+  })
+  context.selectKeyboardMailRow(row('B'))
+  open(context, list)
+  state.archive = () => labels.archive({targets: labels.targets, folderID: 'inbox', searchScope: null})
+  state.respond = async (data = {updated: 1, count: 1}) => {
+    const request = state.requests.at(-1)
+    request.resolve(request.path === '/api/messages/archive' && !labels.fetched ? data : {ok: true, json: async () => data})
+    await settle()
+  }
+  return state
+}
+const fromList = context => context.performMailSelectionAction('labels')
+const fromCard = context => context.performMailSelectionAction('labels', null, [{id: 'B', thread: false}])
+
+test('Apply and archive archives the selection and selects the next row', async () => {
+  const {archive, requests, respond, row, expectSelection} = openLabels(fromList)
+  const archived = archive()
+  assert.deepEqual(requests.map(r => r.path), ['/api/messages/archive'])
+  assert.deepEqual(Array.from(requests[0].targets, t => t.id), ['B'])
+  await respond()
+  await archived
+  assert.equal(row('B'), undefined)
+  expectSelection('C')
+})
+
+test('Apply and archive leaves the selection alone when the labels came from a card', async () => {
+  const {context, archive, requests, respond, expectSelection} = openLabels(fromCard)
+  context.selectKeyboardMailRow(context.mailRowById('D'))
+  archive()
+  assert.deepEqual(Array.from(requests[0].targets, t => t.id), ['B'])
+  await respond()
+  expectSelection('D')
+})
+
+test('Apply and archive still archives the right email after the selection changed', async () => {
+  const {context, archive, requests, respond, expectSelection} = openLabels(fromList)
+  context.selectKeyboardMailRow(context.mailRowById('D'))
+  archive()
+  assert.deepEqual(Array.from(requests[0].targets, t => t.id), ['B'])
+  await respond()
+  expectSelection('D')
+})
+
+test('Apply and archive never brings mail back after going to Archive or another folder', async () => {
+  for (const folder of ['projects', 'archive']) {
+    const {context, list, archive, requests, respond, expectSelection} = openLabels(fromList)
+    context.mailFolderIsArchive = id => id === 'archive'
+    list.folderID = folder
+    context.selectKeyboardMailRow(context.mailRowById('D'))
+    archive()
+    assert.deepEqual(requests.map(r => r.path), ['/api/messages/archive'])
+    assert.deepEqual(Array.from(requests[0].targets, t => t.id), ['B'])
+    await respond()
+    expectSelection('D')
+  }
+})
+
+test('Apply and archive waits for the closing Labels dialog before it moves the selection', async () => {
+  const close = []
+  const {context, list, archive, respond, expectSelection} = openLabels(fromList)
+  list.labelsDialog = {closest: () => null, addEventListener(event, fn) { assert.equal(event, 'dialog-close'); close.push(fn) }}
+  let shown = false
+  archive().then(() => { shown = true })
+  await respond()
+  assert.deepEqual([...context.selectedMailIds], ['B'])
+  assert.equal(shown, false)
+  close.forEach(fn => fn())
+  await settle()
+  expectSelection('C')
+  assert.equal(shown, true)
+})
+
+test('Apply and archive reports that it could not start without an Archive folder', () => {
+  const {context, archive, requests} = openLabels(fromList)
+  context.archiveSelectionBlocked = () => true
+  assert.ok(!archive(), 'the Labels dialog refreshes the page itself')
+  assert.equal(requests.length, 0)
+})
+
+test('Apply and archive in the reader archives the conversation like its Archive button', async () => {
+  for (const kept of [false, true]) {
+    const {list, labels, archive, requests, respond} = openLabels((context, list) => {
+      list.selectedEmailId = 'B'
+      context.openMessageLabels('B', true)
+    })
+    list.keepRow = kept
+    const archived = archive()
+    assert.deepEqual(requests.map(r => r.path), ['/api/messages/B/thread/archive'])
+    await respond()
+    await archived
+    assert.equal(list.selectedEmailId, kept ? 'B' : null)
+    assert.deepEqual(labels.refreshed, kept ? ['B'] : [], 'an email that stays open shows its new labels')
+    assert.deepEqual(labels.toasts, [1])
+  }
+})
+
+test('Apply and archive in a message menu archives only that message', async () => {
+  const {list, labels, archive, requests, respond} = openLabels((context, list) => {
+    context.selectKeyboardMailRow(context.mailRowById('A'))
+    list.selectedEmailId = 'A'
+    context.openMessageLabels('B', false, 'projects')
+  })
+  labels.fetched = true
+  const archived = archive()
+  assert.deepEqual(requests.map(r => r.path), ['/api/messages/archive'])
+  assert.deepEqual({...requests[0].targets[0]}, {id: 'B', thread: false, folder_id: 'projects'})
+  await respond()
+  await archived
+  assert.equal(list.selectedEmailId, 'A')
+  assert.deepEqual(labels.refreshed, ['A'], 'the conversation stays open and shows the new label')
+  assert.deepEqual(labels.toasts, [1])
+})
+
+test('Apply and archive says when the server archived nothing', async () => {
+  const {labels, archive, respond, expectSelection} = openLabels((context, list) => {
+    list.selectedEmailId = 'B'
+    context.openMessageLabels('B', false, 'projects')
+  })
+  labels.fetched = true
+  archive()
+  await respond({updated: 0, no_archive: 0})
+  expectSelection('B')
+  assert.deepEqual(labels.toasts, ['js.mail.archive.failed'])
+  assert.deepEqual(labels.refreshed, ['B'])
 })

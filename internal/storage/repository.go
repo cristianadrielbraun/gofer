@@ -3063,6 +3063,41 @@ func (db *DB) ResolveLabelAliasProviderID(ctx context.Context, accountID, provid
 	return providerID, found, nil
 }
 
+// GetKeywordLabelAliases returns the keywords an IMAP or JMAP account stores
+// its named labels under, by lowercase name. It only reads: the default names
+// are included even when the account doesn't have them saved yet.
+func (db *DB) GetKeywordLabelAliases(ctx context.Context, accountID string) (map[string]string, error) {
+	rows, err := db.Read().QueryContext(ctx, `
+		SELECT display_name, provider_id
+		FROM label_aliases
+		WHERE account_id = ? AND provider_type = ?
+		ORDER BY CASE source WHEN 'user' THEN 0 WHEN 'default' THEN 1 ELSE 2 END, provider_id`, accountID, LabelProviderKeyword)
+	if err != nil {
+		return nil, fmt.Errorf("query label aliases: %w", err)
+	}
+	defer rows.Close()
+	aliases := make(map[string]string)
+	add := func(name, keyword string) {
+		if key := strings.ToLower(strings.TrimSpace(name)); aliases[key] == "" {
+			aliases[key] = keyword
+		}
+	}
+	for rows.Next() {
+		var name, keyword string
+		if err := rows.Scan(&name, &keyword); err != nil {
+			return nil, fmt.Errorf("scan label alias: %w", err)
+		}
+		add(name, keyword)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate label aliases: %w", err)
+	}
+	for _, alias := range defaultKeywordAliases {
+		add(alias.DisplayName, alias.ProviderID)
+	}
+	return aliases, nil
+}
+
 func (db *DB) resolveLabelAliasProviderIDTx(ctx context.Context, tx *sql.Tx, accountID, providerType, displayName string) (string, bool, error) {
 	if err := db.ensureDefaultLabelAliasesTx(ctx, tx, accountID, providerType); err != nil {
 		return "", false, err
@@ -5288,7 +5323,7 @@ const DAVAccountColumns = `CASE WHEN a.provider != 'dav' THEN ''
 func (db *DB) GetAccounts(ctx context.Context, userID string) ([]models.Account, error) {
 	rows, err := db.Read().QueryContext(ctx,
 		`SELECT a.id, a.provider, a.email_address, a.display_name, a.sender_name, a.default_identity_id, a.color, a.initials, COALESCE(a.is_deleting, 0), COALESCE(a.email_sync_enabled, 1),
-		        COALESCE(a.email_sync_error, ''), COALESCE(a.email_sync_error_at, ''), COALESCE(a.hidden, 0),
+		        COALESCE(a.email_sync_error, ''), COALESCE(a.email_sync_error_at, ''), COALESCE(a.hidden, 0), COALESCE(a.sync_paused, 0),
 		        CASE WHEN a.provider IN ('gmail', 'outlook') THEN COALESCE(acc.enabled, 1) ELSE COALESCE(acc.enabled, 0) END AS contact_sync_enabled,
 		        CASE WHEN a.provider IN ('gmail', 'outlook') THEN a.provider ELSE COALESCE(acc.provider, '') END AS contact_sync_provider,
 		        CASE WHEN EXISTS (
@@ -5312,7 +5347,7 @@ func (db *DB) GetAccounts(ctx context.Context, userID string) ([]models.Account,
 		var a models.Account
 		var isDeleting, emailSyncEnabled, contactSyncEnabled, calendarSyncEnabled int
 		var imapHost, authMethod, smtpHost string
-		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &a.SenderName, &a.DefaultIdentityID, &a.Color, &a.Initials, &isDeleting, &emailSyncEnabled, &a.EmailSyncError, &a.EmailSyncErrorAt, &a.Hidden, &contactSyncEnabled, &a.ContactSyncProvider, &calendarSyncEnabled, &imapHost, &authMethod, &smtpHost, &a.DAVService, &a.DAVLogin, &a.DAVServer); err != nil {
+		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &a.SenderName, &a.DefaultIdentityID, &a.Color, &a.Initials, &isDeleting, &emailSyncEnabled, &a.EmailSyncError, &a.EmailSyncErrorAt, &a.Hidden, &a.SyncPaused, &contactSyncEnabled, &a.ContactSyncProvider, &calendarSyncEnabled, &imapHost, &authMethod, &smtpHost, &a.DAVService, &a.DAVLogin, &a.DAVServer); err != nil {
 			return nil, fmt.Errorf("scan account: %w", err)
 		}
 		a.Name = i18n.AccountName(ctx, a.Provider, a.Name)
@@ -5363,7 +5398,7 @@ func (db *DB) GetAccounts(ctx context.Context, userID string) ([]models.Account,
 func (db *DB) GetAccountsIncludingDeleting(ctx context.Context, userID string) ([]models.Account, error) {
 	rows, err := db.Read().QueryContext(ctx,
 		`SELECT a.id, a.provider, a.email_address, a.display_name, a.sender_name, a.default_identity_id, a.color, a.initials, COALESCE(a.is_deleting, 0), COALESCE(a.email_sync_enabled, 1),
-		        COALESCE(a.email_sync_error, ''), COALESCE(a.email_sync_error_at, ''), COALESCE(a.hidden, 0),
+		        COALESCE(a.email_sync_error, ''), COALESCE(a.email_sync_error_at, ''), COALESCE(a.hidden, 0), COALESCE(a.sync_paused, 0),
 		        CASE WHEN a.provider IN ('gmail', 'outlook') THEN COALESCE(acc.enabled, 1) ELSE COALESCE(acc.enabled, 0) END AS contact_sync_enabled,
 		        CASE WHEN a.provider IN ('gmail', 'outlook') THEN a.provider ELSE COALESCE(acc.provider, '') END AS contact_sync_provider,
 		        CASE WHEN EXISTS (
@@ -5387,7 +5422,7 @@ func (db *DB) GetAccountsIncludingDeleting(ctx context.Context, userID string) (
 		var a models.Account
 		var isDeleting, emailSyncEnabled, contactSyncEnabled, calendarSyncEnabled int
 		var imapHost, authMethod string
-		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &a.SenderName, &a.DefaultIdentityID, &a.Color, &a.Initials, &isDeleting, &emailSyncEnabled, &a.EmailSyncError, &a.EmailSyncErrorAt, &a.Hidden, &contactSyncEnabled, &a.ContactSyncProvider, &calendarSyncEnabled, &imapHost, &authMethod, &a.DAVService, &a.DAVLogin, &a.DAVServer); err != nil {
+		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &a.SenderName, &a.DefaultIdentityID, &a.Color, &a.Initials, &isDeleting, &emailSyncEnabled, &a.EmailSyncError, &a.EmailSyncErrorAt, &a.Hidden, &a.SyncPaused, &contactSyncEnabled, &a.ContactSyncProvider, &calendarSyncEnabled, &imapHost, &authMethod, &a.DAVService, &a.DAVLogin, &a.DAVServer); err != nil {
 			return nil, fmt.Errorf("scan account: %w", err)
 		}
 		a.Name = i18n.AccountName(ctx, a.Provider, a.Name)

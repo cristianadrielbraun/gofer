@@ -53,7 +53,7 @@ func (s *UserIMAP) keepOutlookSubscription(ctx context.Context, o *SyncOrchestra
 }
 
 // dropOutlookSubscription deletes the subscription of an account that
-// stopped receiving mail.
+// stopped receiving mail or was paused.
 func (s *UserIMAP) dropOutlookSubscription(ctx context.Context, scope *userIMAPScope) {
 	if s.outlookSubs == nil || scope.tokens == nil {
 		return
@@ -142,9 +142,12 @@ func (s *UserIMAP) CheckOutlookPushServices(ctx context.Context, owner, accountI
 		if scope.config.Provider != providers.ProviderOutlook || scope.tokens == nil {
 			return errors.New("only Outlook accounts can use change notifications")
 		}
-		var push, calendar, contacts bool
+		var push, paused, calendar, contacts bool
 		if err := scope.call(ctx, func(db *storage.DB) error {
 			if push, err = db.ProviderPushEnabled(ctx, accountID); err != nil {
+				return err
+			}
+			if paused, err = db.AccountSyncPaused(ctx, accountID); err != nil {
 				return err
 			}
 			calendar, contacts, err = db.OutlookPushServices(ctx, accountID)
@@ -154,6 +157,9 @@ func (s *UserIMAP) CheckOutlookPushServices(ctx context.Context, owner, accountI
 		}
 		if !push {
 			return errOutlookPushOff
+		}
+		if paused {
+			return errAccountSyncPaused
 		}
 		o := NewSyncOrchestrator(nil, nil, s.blobs, scope.tokens)
 		o.imapScope = scope
@@ -177,15 +183,21 @@ func (s *UserIMAP) CheckOutlookPush(ctx context.Context, owner, accountID string
 		if scope.config.Provider != providers.ProviderOutlook || scope.tokens == nil {
 			return errors.New("only Outlook accounts can use change notifications")
 		}
-		var push bool
+		var push, paused bool
 		if err := scope.call(ctx, func(db *storage.DB) error {
-			push, err = db.ProviderPushEnabled(ctx, accountID)
+			if push, err = db.ProviderPushEnabled(ctx, accountID); err != nil {
+				return err
+			}
+			paused, err = db.AccountSyncPaused(ctx, accountID)
 			return err
 		}); err != nil {
 			return err
 		}
 		if !push {
 			return errOutlookPushOff
+		}
+		if paused {
+			return errAccountSyncPaused
 		}
 		o := NewSyncOrchestrator(nil, nil, s.blobs, scope.tokens)
 		o.imapScope = scope

@@ -329,8 +329,13 @@ func (w *userContactWorkers) process(parent context.Context, job userContactJob)
 		}
 		return
 	}
-	_, pullErr := w.h.SyncUserContactAccount(ctx, job.owner, job.account)
-	w.report(ctx, "pull provider contacts", pullErr)
+	var pullErr error
+	// A paused account keeps its turn, so it is refreshed soon after it is
+	// resumed; until then only the person's own refresh reads its contacts.
+	if !w.h.accountSyncPaused(ctx, job.account) {
+		_, pullErr = w.h.SyncUserContactAccount(ctx, job.owner, job.account)
+		w.report(ctx, "pull provider contacts", pullErr)
+	}
 	if ctx.Err() != nil {
 		return
 	}

@@ -101,6 +101,23 @@ function _settingsEventElement(event) {
   return (event && event.detail && event.detail.elt) || (event && event.currentTarget) || (event && event.target)
 }
 
+// Pausing or resuming an account's sync redraws its card; when that fails the
+// card stays as it was, so say so.
+function handleAccountPauseResult(event) {
+  if (event.detail && event.detail.successful) return
+  showGoferToast({ title: goferT("js.settings.account.save_failed"), description: goferT("js.settings.check_connection"), variant: "error", icon: "error", duration: 6000 })
+}
+
+// The card is redrawn with its menu, before the closing menu gives the focus
+// back to its button, so the new button takes it.
+document.body.addEventListener("htmx:afterSettle", function (event) {
+  var path = event.detail && event.detail.pathInfo ? event.detail.pathInfo.requestPath : ""
+  var match = /^\/api\/accounts\/([^/]+)\/sync-paused$/.exec(path || "")
+  if (!match || document.activeElement !== document.body) return
+  var button = document.getElementById("account-actions-menu-" + match[1] + "-trigger")
+  if (button) button.focus({ preventScroll: true })
+})
+
 // The edit wizard saves mail changes from its test step (1.d). Saving shows
 // progress there; a failure explains itself there and offers to save anyway or
 // test again; success offers to close the window or continue to contacts.

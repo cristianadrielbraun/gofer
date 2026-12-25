@@ -54,7 +54,7 @@ func (o *SyncOrchestrator) runOutlookSubscriptions(ctx context.Context) {
 // sweepOutlookSubscriptions subscribes Outlook accounts that receive mail to
 // their mailbox changes, and to those of the calendars and contacts they
 // sync, renews subscriptions nearing their end, and drops those of accounts
-// that were removed or stopped receiving mail.
+// that were removed, paused or stopped receiving mail.
 func (o *SyncOrchestrator) sweepOutlookSubscriptions(ctx context.Context, now time.Time) {
 	if o.outlookSubs == nil {
 		return
@@ -77,7 +77,7 @@ func (o *SyncOrchestrator) sweepOutlookSubscriptions(ctx context.Context, now ti
 			wanted[accountID] = true
 			continue
 		}
-		if push {
+		if push && !o.syncPaused(ctx, accountID) {
 			wanted[accountID] = true
 			o.outlookSubs.keep(ctx, accountID, o.outlookSubscriptionToken(accountID), o.outlookSubscriptionRequest(), now)
 			if calendar, contacts, err := o.db.OutlookPushServices(ctx, accountID); err == nil {
@@ -102,7 +102,7 @@ func (o *SyncOrchestrator) ReceiveOutlookNotifications(notifications []OutlookNo
 	ctx := o.accountLifecycleContext(context.Background())
 	go func() {
 		for _, accountID := range changed[OutlookPushMail] {
-			if o.db.IsEmailSyncEnabled(ctx, accountID) {
+			if o.db.IsEmailSyncEnabled(ctx, accountID) && !o.syncPaused(ctx, accountID) {
 				o.requestPushSync(ctx, accountID)
 			}
 		}
@@ -130,6 +130,9 @@ func (o *SyncOrchestrator) CheckOutlookPush(ctx context.Context, accountID strin
 	} else if !push {
 		return errOutlookPushOff
 	}
+	if o.syncPaused(ctx, accountID) {
+		return errAccountSyncPaused
+	}
 	return o.outlookSubs.check(ctx, accountID, o.outlookSubscriptionToken(accountID), o.outlookSubscriptionRequest(), time.Now().UTC())
 }
 
@@ -149,6 +152,9 @@ func (o *SyncOrchestrator) CheckOutlookPushServices(ctx context.Context, account
 		return nil, err
 	} else if !push {
 		return nil, errOutlookPushOff
+	}
+	if o.syncPaused(ctx, accountID) {
+		return nil, errAccountSyncPaused
 	}
 	calendar, contacts, err := o.db.OutlookPushServices(ctx, accountID)
 	if err != nil {

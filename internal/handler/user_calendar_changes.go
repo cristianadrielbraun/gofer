@@ -185,7 +185,7 @@ func (h *Handler) checkUserCalendarChanges(ctx context.Context, owner, account s
 			}
 			mark, ok := h.calendarChanges.get(source)
 			now := time.Now()
-			if source.AccountID != account || !calendarChangeDue(source, mark, ok, now) {
+			if source.AccountID != account || source.SyncPaused || !calendarChangeDue(source, mark, ok, now) {
 				continue
 			}
 			changed, err := h.userCalendarSourceChanged(ctx, source, mark)

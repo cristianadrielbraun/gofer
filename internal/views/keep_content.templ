@@ -29,6 +29,9 @@ type KeepContentData struct {
 	// Progress is how much of what Level keeps is on disk.
 	Progress storage.KeptContentProgress
 	Running  bool
+	// Paused is set while the person has the account's sync paused, which
+	// stops the downloads too.
+	Paused bool
 	// MaxBytes is the largest message kept on its own.
 	MaxBytes int64
 	// MaxLevel is the most the owner's policies let them keep; levels above
@@ -370,7 +373,10 @@ templ KeepContentProgress(data KeepContentData) {
 			{{ p := data.Progress }}
 			<div class="space-y-2 rounded-lg border border-border/60 bg-background/40 p-3">
 				<p class="flex items-center gap-2 text-sm text-foreground">
-					if data.Running && !p.Done() {
+					if data.Paused && !p.Done() {
+						@icon.Pause(icon.Props{Class: "size-4 shrink-0 text-muted-foreground"})
+						{ i18n.T(ctx, "settings.keep_content.progress_paused", "kept", i18n.Number(ctx, p.Kept), "wanted", i18n.Number(ctx, p.Wanted)) }
+					} else if data.Running && !p.Done() {
 						@icon.LoaderCircle(icon.Props{Class: "size-4 shrink-0 animate-spin text-muted-foreground"})
 						{ i18n.T(ctx, "settings.keep_content.progress_running", "kept", i18n.Number(ctx, p.Kept), "wanted", i18n.Number(ctx, p.Wanted)) }
 					} else if p.Done() {
@@ -387,7 +393,7 @@ templ KeepContentProgress(data KeepContentData) {
 				if p.TooBig > 0 {
 					<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" data-keep-content-too-big>
 						<p class="text-xs text-muted-foreground">{ keepContentCount(ctx, "settings.keep_content.too_big", p.TooBig, "size", formatMailboxBytes(ctx, data.MaxBytes)) }</p>
-						if data.OverLimit {
+						if data.OverLimit && !data.Paused {
 						@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Class: "shrink-0", Attributes: templ.Attributes{
 							"hx-post":                      fmt.Sprintf("/api/accounts/%s/keep-content/over-limit", data.AccountID),
 							"hx-target":                    "#" + keepContentProgressID(data.AccountID),
@@ -403,13 +409,15 @@ templ KeepContentProgress(data KeepContentData) {
 				if p.Failed > 0 {
 					<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" data-keep-content-failed>
 						<p class="text-xs text-muted-foreground">{ keepContentCount(ctx, "settings.keep_content.failed", p.Failed) }</p>
-						@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Class: "shrink-0", Attributes: templ.Attributes{
-							"hx-post":   fmt.Sprintf("/api/accounts/%s/keep-content/retry", data.AccountID),
-							"hx-target": "#" + keepContentProgressID(data.AccountID),
-							"hx-swap":   "outerHTML",
-						}}) {
-							@icon.RefreshCw(icon.Props{Class: "size-3.5"})
-							{ i18n.T(ctx, "settings.keep_content.try_again") }
+						if !data.Paused {
+							@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Class: "shrink-0", Attributes: templ.Attributes{
+								"hx-post":   fmt.Sprintf("/api/accounts/%s/keep-content/retry", data.AccountID),
+								"hx-target": "#" + keepContentProgressID(data.AccountID),
+								"hx-swap":   "outerHTML",
+							}}) {
+								@icon.RefreshCw(icon.Props{Class: "size-3.5"})
+								{ i18n.T(ctx, "settings.keep_content.try_again") }
+							}
 						}
 					</div>
 				}

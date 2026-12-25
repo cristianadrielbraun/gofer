@@ -18,6 +18,10 @@ import (
 // doesn't know yet.
 func (h *Handler) OutlookServiceChanged(ctx context.Context, service mail.OutlookPushService, accountIDs []string) {
 	for _, accountID := range accountIDs {
+		if h.accountSyncPaused(ctx, accountID) {
+			// Paused just now; Microsoft stops announcing its changes.
+			continue
+		}
 		var err error
 		switch {
 		case h.userStorage != nil && service == mail.OutlookPushCalendar:

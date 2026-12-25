@@ -2438,6 +2438,12 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   --xp-icon-paths: hidden;
 }
 
+/* Tango's pause isn't in the folder; this one is drawn to pair with its play. */
+[data-theme="express"] svg[data-lucide="pause"] {
+  --xp-icon: url("/assets/icons/express/pause.svg");
+  --xp-icon-paths: hidden;
+}
+
 [data-theme="express"] svg[data-lucide="maximize-2"] {
   --xp-icon: image-set(url("/assets/icons/express/view-fullscreen-16.png") 1x, url("/assets/icons/express/view-fullscreen-32.png") 2x);
   --xp-icon-paths: hidden;

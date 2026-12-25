@@ -568,6 +568,45 @@ func TestOutlookSharedInboxWithPersonalSubscription(t *testing.T) {
 	}
 }
 
+// A paused account asks for no mail by itself while Gofer is open, and that
+// goes for the mailboxes shared with it too.
+func TestOutlookSharedInboxWaitsWhilePaused(t *testing.T) {
+	for _, mode := range []string{"single", "managed"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newSharedInboxFixture(t, mode)
+			const box = "help@example.com"
+			const delta = "/users/" + box + "/mailFolders/in/messages/delta"
+			f.subscribe()
+			var checks atomic.Int32
+			sharedInboxServer(t, func(w http.ResponseWriter, r *http.Request) {
+				checks.Add(1)
+				if r.URL.Path == delta {
+					fmt.Fprintf(w, `{"value":[],"@odata.deltaLink":%q}`, outlookGraphBaseURL+delta+"?$deltatoken=advanced")
+					return
+				}
+				fmt.Fprint(w, `{"id":"in","totalItemCount":0,"unreadItemCount":0}`)
+			})
+			f.add(t, box)
+			pause := func(paused bool) {
+				t.Helper()
+				f.store(func(db *storage.DB) error {
+					return db.SetAccountSyncPausedGuarded(t.Context(), f.owner, f.id, paused, nil)
+				})
+			}
+			pause(true)
+			f.active()
+			if n := checks.Load(); n != 0 {
+				t.Fatalf("a paused account sent %d requests", n)
+			}
+			pause(false)
+			f.active()
+			if checks.Load() == 0 {
+				t.Fatal("the shared Inbox wasn't checked after resuming")
+			}
+		})
+	}
+}
+
 // The single store fetches attachment metadata during an incremental
 // read. A Retry-After on that request also belongs to this mailbox.
 func TestOutlookSharedInboxAttachmentCooldown(t *testing.T) {

@@ -45,6 +45,15 @@ func TestCalendarInvitationMessagesInOrderOnce(t *testing.T) {
 	if len(messages) != 2 || messages[0].ID != 3 || messages[1].ID != 1 || messages[0].Retry {
 		t.Fatalf("candidates: %+v", messages)
 	}
+	// Invitations wait while the person has the account paused.
+	for _, paused := range []bool{true, false} {
+		if err := db.SetAccountSyncPausedGuarded(t.Context(), "owner", "account", paused, nil); err != nil {
+			t.Fatal(err)
+		}
+		if found := list(); (len(found) == 0) != paused {
+			t.Fatalf("paused %t: %+v", paused, found)
+		}
+	}
 	// A retry keeps its place, and isn't due until later.
 	if err := db.FinishCalendarInvitationMessage(t.Context(), messages[0], "retry", "offline"); err != nil {
 		t.Fatal(err)

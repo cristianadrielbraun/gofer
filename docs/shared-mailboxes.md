@@ -157,20 +157,20 @@ Check that personal mail and the other shared Inbox keep updating.
 
 ### Upgrading and rolling back
 
-Schema 173 adds one column, `messages.graph_mailbox`, and rebuilds the
+Schema 174 adds one column, `messages.graph_mailbox`, and rebuilds the
 unique index on the account and Internet Message-ID to include that column.
 It is empty for all mail outside shared Outlook mailboxes. Copies in
 separate mailboxes can now keep the same original Message-ID without
 sharing read status, threads or attachments. Allow time and disk space
 for SQLite to rebuild the index on large stores.
 
-If you tried an earlier shared Outlook build with schema 171 or 172,
+If you tried an earlier shared Outlook build with schema 171, 172 or 173,
 start this version before switching to per-user storage. It keeps mailbox
 assignments and rule history, adds support for daily rule checks and
 records when mail was opened if the earlier build did not track it.
 
 Back up the complete data directory before upgrading, including the system
-database, each user store and message files. Versions using schema 172 or
+database, each user store and message files. Versions using schema 173 or
 earlier cannot open an upgraded store. To roll back, restore a consistent
 pre-upgrade backup with the older version. Lowering the schema number
 cannot restore the old uniqueness rule. Local changes since the backup
