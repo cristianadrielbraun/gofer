@@ -28,8 +28,11 @@ type Account struct {
 	IsDeleting        bool
 	// Hidden is set when the user hid the account, which so far only Local
 	// folders can be: it leaves the sidebar and the places mail can go.
-	Hidden              bool
-	EmailSyncEnabled    bool
+	Hidden           bool
+	EmailSyncEnabled bool
+	// SyncPaused is set while the person has paused the account: Gofer syncs
+	// it only when they ask.
+	SyncPaused          bool
 	EmailSyncError      string
 	EmailSyncErrorAt    string
 	ContactSyncEnabled  bool

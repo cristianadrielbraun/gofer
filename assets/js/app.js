@@ -14316,6 +14316,11 @@ function updateMailSyncFolderProgress(phase, data) {
 
 function handleAccountSyncStatus(data) {
   if (!data || !data.account_id) return
+  // The person paused or resumed the account's sync: only its icon changes.
+  if (data.status === "paused" || data.status === "resumed") {
+    refreshSidebarAccountForSync(data.account_id)
+    return
+  }
   applyMailSyncIssueStatus(data)
   if (_mailSyncIsScheduledEvent(data) && _mailSyncHasActiveManualRun()) return
   var status = data.status || ""
@@ -14622,6 +14627,12 @@ function handleMailSidebarSyncStart(context, mode) {
   })
 }
 
+// _syncAnswerPaused reports whether nothing was synced because the person
+// paused every account, which is no failure.
+function _syncAnswerPaused(xhr) {
+  return !!xhr && xhr.getResponseHeader("X-Gofer-Sync-Paused") === "true"
+}
+
 function handleMailSidebarSyncResult(event) {
   var xhr = event && event.detail ? event.detail.xhr : null
   var ok = !!(event && event.detail && event.detail.successful) && (!xhr || xhr.getResponseHeader("X-Gofer-Status") !== "error")
@@ -14635,12 +14646,13 @@ function handleMailSidebarSyncResult(event) {
     }
     _setMailSyncButtonBusy(_mailSyncState.active)
     if (!_mailSyncState.active) _mailSyncScopedBusyAccountID = ""
+    var paused = _syncAnswerPaused(xhr)
     showGoferToast({
       id: "mail-sync-toast",
-      title: goferT("js.sync.sync_failed"),
-      description: message,
-      variant: "error",
-      icon: "error",
+      title: paused ? goferT("js.sync.paused") : goferT("js.sync.sync_failed"),
+      description: paused ? "" : message,
+      variant: paused ? "warning" : "error",
+      icon: paused ? "warning" : "error",
       position: "bottom-right",
       duration: 8000,
       dismissible: true,
@@ -18554,6 +18566,8 @@ var _calendarCacheRefreshTimer = null
 function mergeCalendarSyncState(data) {
   var previous = _calendarSyncStates.get(data.source_id)
   data.attempt = Number(data.attempt) || 0
+  // The calendars listed in the sidebar don't say whether they are paused.
+  if (data.paused === undefined && previous) data.paused = previous.paused
   if (previous && (previous.attempt > data.attempt || (previous.attempt === data.attempt &&
       (previous.state === "ok" || previous.state === "failed") && (data.state === "syncing" || data.state === "pending")))) return previous
   _calendarSyncStates.set(data.source_id, data)
@@ -18606,15 +18620,17 @@ function updateCalendarSyncPresentation() {
   }
   if (!calendar || calendar.hasAttribute("data-calendar-loading") || !sources.length) return
   var busy = !!_calendarSyncRequest || sources.some(function (state) { return state.state === "syncing" })
-  var failed = sources.filter(function (state) { return state.state === "failed" }).length
+  // The page only lists calendars of paused accounts when all of them are.
+  var paused = sources.every(function (state) { return state.paused })
+  var failed = paused ? 0 : sources.filter(function (state) { return state.state === "failed" }).length
   var pending = sources.some(function (state) { return !state.last_synced_at })
   var last = sources.reduce(function (oldest, state) {
     var stamp = Date.parse(state.last_synced_at)
     return isNaN(stamp) ? oldest : Math.min(oldest, stamp)
   }, Infinity)
-  var synced = !pending && isFinite(last)
+  var synced = !paused && !pending && isFinite(last)
   _setCalendarSyncBusy(busy)
-  var message = busy ? goferT("js.calendar.sync.refreshing") : failed ? goferTn("js.calendar.sync.failed_count", failed) :
+  var message = busy ? goferT("js.calendar.sync.refreshing") : paused ? goferT("js.sync.paused") : failed ? goferTn("js.calendar.sync.failed_count", failed) :
     synced ? goferT("js.calendar.sync.last", { time: formatCalendarSyncTime(last, false) }) : goferT("js.calendar.sync.waiting")
   document.querySelectorAll("[data-calendar-sync-status]").forEach(function (node) {
     node.textContent = message
@@ -19856,12 +19872,13 @@ function handleContactSidebarSyncResult(event) {
     div.innerHTML = xhr.responseText
     message = (div.textContent || "").trim() || message
   }
+  var paused = _syncAnswerPaused(xhr)
   showGoferToast({
     id: "contact-sync-toast",
-    title: ok ? goferT("js.contacts.sidebar_sync.done") : goferT("js.contacts.sidebar_sync.failed"),
-    description: message,
-    variant: ok ? "success" : "error",
-    icon: ok ? "success" : "error",
+    title: paused ? goferT("js.sync.paused") : ok ? goferT("js.contacts.sidebar_sync.done") : goferT("js.contacts.sidebar_sync.failed"),
+    description: paused ? "" : message,
+    variant: paused ? "warning" : ok ? "success" : "error",
+    icon: paused ? "warning" : ok ? "success" : "error",
     position: "bottom-right",
     duration: ok ? 4500 : 8000,
     dismissible: true,

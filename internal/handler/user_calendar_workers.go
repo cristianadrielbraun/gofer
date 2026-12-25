@@ -160,13 +160,13 @@ func (h *Handler) userAccountHasCalDAVCalendar(ctx context.Context, owner, accou
 
 // userAccountHasProviderCalendar reports whether the account syncs a
 // calendar its provider lists, rather than only subscriptions, which have no
-// calendar list to read again.
+// calendar list to read again. A paused account's list waits.
 func (h *Handler) userAccountHasProviderCalendar(ctx context.Context, owner, account string) bool {
 	found := false
 	_ = h.userAccounts.WithAccountForUser(ctx, owner, account, func(_ *config.AccountStore, db *storage.DB) error {
 		sources, err := db.ListSelectedCalendarSources(ctx, owner)
 		for _, source := range sources {
-			found = found || (source.AccountID == account && source.Provider != storage.CalendarSourceProviderICS)
+			found = found || (source.AccountID == account && source.Provider != storage.CalendarSourceProviderICS && !source.SyncPaused)
 		}
 		return err
 	})
@@ -432,7 +432,7 @@ func (w *userCalendarWorkers) process(parent context.Context, job userCalendarJo
 			return err
 		}
 		for _, source := range sources {
-			if source.AccountID != job.account {
+			if source.AccountID != job.account || source.SyncPaused {
 				continue
 			}
 			candidate := time.Now().Add(w.options.ScanInterval)

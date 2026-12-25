@@ -1678,6 +1678,12 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 											<p class="text-sm font-medium leading-tight truncate">{ account.AccountName }</p>
 											<p class="text-xs text-muted-foreground truncate">{ account.AccountEmail }</p>
 										</div>
+										if account.Paused {
+											<p class="ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" data-account-sync-paused={ account.AccountID }>
+												@icon.Pause(icon.Props{Class: "size-3.5 shrink-0"})
+												{ i18n.T(ctx, "sync.paused") }
+											</p>
+										}
 									</div>
 									if account.OutlookPush != nil {
 										@OutlookPushControl(account, settings.SyncIntervalMinutes)
@@ -2133,6 +2139,12 @@ templ SettingsAccountCard(account models.Account) {
 							<p class="mt-1.5 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-account-reconnect-pending>
 								@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
 								<span>{ accountReconnectPendingMessage(ctx, account) }</span>
+							</p>
+						}
+						if account.SyncPaused && !account.IsDeleting {
+							<p class="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground" data-account-sync-paused={ account.ID }>
+								@icon.Pause(icon.Props{Class: "size-3.5 shrink-0"})
+								<span>{ i18n.T(ctx, "sync.paused") }</span>
 							</p>
 						}
 					</div>
@@ -2600,6 +2612,31 @@ templ SettingsAccountMoveItem(direction string) {
 	}
 }
 
+// settingsAccountPauseItem pauses the account's sync, or resumes it while it
+// is paused, and redraws the account's card.
+templ settingsAccountPauseItem(account models.Account) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{
+		Class: "justify-start gap-2",
+		Attributes: templ.Attributes{
+			"type":                       "button",
+			"hx-post":                    fmt.Sprintf("/api/accounts/%s/sync-paused", account.ID),
+			"hx-vals":                    fmt.Sprintf(`{"paused":"%t"}`, !account.SyncPaused),
+			"hx-target":                  "#account-card-" + account.ID,
+			"hx-swap":                    "outerHTML",
+			"data-on-htmx-after-request": onAction("handleAccountPauseResult", actionEvent),
+			"data-account-pause-sync":    account.ID,
+		},
+	}) {
+		if account.SyncPaused {
+			@icon.Play(icon.Props{Class: "size-3.5"})
+			{ i18n.T(ctx, "settings.account.resume_sync") }
+		} else {
+			@icon.Pause(icon.Props{Class: "size-3.5"})
+			{ i18n.T(ctx, "settings.account.pause_sync") }
+		}
+	}
+}
+
 templ SettingsAccountActionsMenu(account models.Account) {
 	<div class="contents">
 		@dropdownmenu.DropdownMenu(dropdownmenu.Props{ID: fmt.Sprintf("account-actions-menu-%s", account.ID)}) {
@@ -2716,6 +2753,9 @@ templ SettingsAccountActionsMenu(account models.Account) {
 					}
 				} else if account.Provider == "outlook" {
 					@OutlookReauthForm(account)
+				}
+				if account.Provider != providers.ProviderLocal {
+					@settingsAccountPauseItem(account)
 				}
 				@dropdownmenu.Separator()
 				@SettingsAccountMoveItem("up")
@@ -6579,7 +6619,10 @@ templ OutlookPushControl(account models.AccountSyncStatus, interval int) {
 templ OutlookPushWebhooks(push models.OutlookPushSettings) {
 	{{ id := "outlook-push-" + push.AccountID }}
 	<div id={ id + "-webhooks" } class="space-y-2 sm:pl-[1.625rem]">
-		if push.Available {
+		if push.Available && push.Paused {
+			// Nothing to test: a paused account has no subscriptions, and the
+			// card says that it is paused.
+		} else if push.Available {
 			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
 				<div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs" data-outlook-push-services>
 					@outlookPushStatus(id, push)

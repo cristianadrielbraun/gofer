@@ -262,6 +262,9 @@ func (h *Handler) publishUserCalendarSync(ctx context.Context, source storage.Ca
 	}
 }
 
+// syncUserCalendarWindow refreshes the owner's synced calendars, or those of
+// one account when given. Calendars of a paused account are refreshed only
+// when the person asks for that account.
 func (h *Handler) syncUserCalendarWindow(ctx context.Context, owner string, start, end time.Time, account string, scheduled, forced bool) (count int, err error) {
 	if start.IsZero() || end.IsZero() || !end.After(start) {
 		return 0, errors.New("invalid calendar synchronization window")
@@ -291,6 +294,9 @@ func (h *Handler) syncUserCalendarWindow(ctx context.Context, owner string, star
 				continue
 			}
 			matched = true
+			if source.SyncPaused && (account == "" || scheduled) {
+				continue
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

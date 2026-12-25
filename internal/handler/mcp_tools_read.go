@@ -30,6 +30,7 @@ type mcpAccount struct {
 	MailSync        bool     `json:"mail_sync"`
 	ContactsSync    bool     `json:"contacts_sync"`
 	CalendarSync    bool     `json:"calendar_sync"`
+	SyncPaused      bool     `json:"sync_paused,omitempty" jsonschema:"the user paused the account: Gofer doesn't check it for new mail, contacts or events by itself"`
 	SyncError       string   `json:"sync_error,omitempty"`
 	SharedMailboxes []string `json:"shared_mailboxes,omitempty" jsonschema:"addresses of the shared mailboxes the account opens and uses"`
 	// SharedMailboxesOff are shared mailboxes the user turned off.
@@ -626,7 +627,7 @@ func (h *Handler) mcpSearchFolders(ctx context.Context, userID string, asked []s
 func (h *Handler) mcpAccountDetails(ctx context.Context, userID string, a models.Account) mcpAccount {
 	policy := mcpPolicy(ctx)
 	view := mcpAccount{ID: a.ID, Name: a.Name, Email: a.Email, Provider: a.Provider, Color: a.Color, Hidden: a.Hidden,
-		MailSync: a.EmailSyncEnabled, ContactsSync: a.ContactSyncEnabled, CalendarSync: a.CalendarSyncEnabled, SyncError: a.EmailSyncError,
+		MailSync: a.EmailSyncEnabled, ContactsSync: a.ContactSyncEnabled, CalendarSync: a.CalendarSyncEnabled, SyncPaused: a.SyncPaused, SyncError: a.EmailSyncError,
 		KeepMailLocally: h.mcpAccountKeepLevel(ctx, userID, a)}
 	seen := map[string]bool{}
 	for _, f := range a.Folders {

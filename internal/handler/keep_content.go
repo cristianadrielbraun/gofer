@@ -39,7 +39,7 @@ func (h *Handler) keepContentData(w http.ResponseWriter, r *http.Request) (views
 		return data, false
 	}
 	data.Level, data.Estimates, data.Progress, data.Running, data.MaxBytes = status.Level, status.Estimates, status.Progress, status.Running, status.MaxBytes
-	data.Opened = status.Opened
+	data.Opened, data.Paused = status.Opened, status.Paused
 	data.MaxLevel, data.OverLimit = status.Limits.MaxLevel, status.Limits.OverLimit
 	// Gmail's labels aren't folders, so it has none to choose.
 	data.ChooseFolders = status.Provider != providers.ProviderGmail

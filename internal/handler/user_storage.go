@@ -377,6 +377,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/accounts/{id}/color", routed.handleUserAccountColor)
 		private("POST /api/accounts/{id}/proxy", routed.handleUserSaveAccountProxy)
 		private("POST /api/accounts/{id}/shown", routed.handleUserLocalFoldersShown)
+		private("POST /api/accounts/{id}/sync-paused", routed.handleUserAccountSyncPaused)
 		private("DELETE /api/accounts/{id}", routed.handleUserDeleteAccount)
 		if option.Credentials != nil {
 			private("POST /api/accounts/oauth2/authorize", routed.handleUserAccountOAuthAuthorize)

@@ -298,7 +298,8 @@ func (k *ContentKeeper) keptContentWorker(kept *keptContentState) {
 // downloads what its level keeps and isn't on disk yet, newest first, and
 // returns when everything up to the size limit is, when failures in a row
 // suggest the server is down, or when ctx ends. An account that keeps mail
-// only when opened downloads nothing. One message failing is remembered and
+// only when opened, or that the person paused, downloads nothing; the sync
+// after it is resumed goes on. One message failing is remembered and
 // tried again later; it doesn't stop the run.
 func (k *ContentKeeper) KeepContent(ctx context.Context, owner, accountID string) (KeptContentResult, error) {
 	return k.keepContent(ctx, owner, accountID, keptContentOptions{removeOpened: true})
@@ -400,7 +401,10 @@ func (k *ContentKeeper) keepContentRun(ctx context.Context, owner, accountID str
 		now := time.Now()
 		var batch []int64
 		err := k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
-			var err error
+			paused, err := db.AccountSyncPaused(ctx, accountID)
+			if err != nil || paused {
+				return err
+			}
 			batch, err = db.MessagesToKeep(ctx, accountID, level.Since(now), runMaxBytes, now, keptContentBatch)
 			return err
 		})
@@ -738,6 +742,9 @@ type KeptContentStatus struct {
 	// Estimates is how much each level that keeps mail ahead would keep.
 	Estimates []storage.KeptContentEstimate
 	Running   bool
+	// Paused is set while the person has the account paused, when nothing is
+	// downloaded ahead.
+	Paused bool
 	// MaxBytes is the largest message kept on its own.
 	MaxBytes int64
 	// Provider is the account's kind, such as "imap" or "gmail".
@@ -760,6 +767,9 @@ func (k *ContentKeeper) KeptContentStatus(ctx context.Context, owner, accountID 
 			return err
 		}
 		if status.Opened, err = db.AccountKeepOpened(ctx, owner, accountID); err != nil {
+			return err
+		}
+		if status.Paused, err = db.AccountSyncPaused(ctx, accountID); err != nil {
 			return err
 		}
 		if status.Estimates, err = db.KeptContentEstimates(ctx, accountID, now, status.MaxBytes); err != nil {

@@ -52,6 +52,9 @@ type CalendarSource struct {
 	// shown instead of Color until discovery finds the provider's color
 	// changed. Discovery never reads it.
 	ChosenColor string
+	// SyncPaused is set while the person has the calendar's account paused:
+	// the calendar is refreshed only when they ask.
+	SyncPaused bool
 }
 
 // ShownColor is the color Gofer shows for the calendar: the one picked in
@@ -400,7 +403,8 @@ func (db *DB) ListSelectedCalendarSources(ctx context.Context, userID string) ([
 // discovered but aren't synced, for the Calendar sidebar to offer.
 func (db *DB) ListUnselectedCalendarSources(ctx context.Context, userID string) ([]CalendarSource, error) {
 	rows, err := db.Read().QueryContext(ctx, `
-		SELECT source.id, source.account_id, source.provider, source.name, source.color, source.chosen_color
+		SELECT source.id, source.account_id, source.provider, source.name, source.color, source.chosen_color,
+		       COALESCE(account.sync_paused, 0)
 		FROM calendar_sources source
 		JOIN accounts account ON account.id = source.account_id AND account.user_id = source.user_id
 		WHERE source.user_id = ? AND COALESCE(account.is_deleting, 0) = 0
@@ -414,7 +418,7 @@ func (db *DB) ListUnselectedCalendarSources(ctx context.Context, userID string) 
 	for rows.Next() {
 		var source CalendarSource
 		source.UserID = userID
-		if err := rows.Scan(&source.ID, &source.AccountID, &source.Provider, &source.Name, &source.Color, &source.ChosenColor); err != nil {
+		if err := rows.Scan(&source.ID, &source.AccountID, &source.Provider, &source.Name, &source.Color, &source.ChosenColor, &source.SyncPaused); err != nil {
 			return nil, err
 		}
 		sources = append(sources, source)
@@ -435,7 +439,8 @@ func (db *DB) listSelectedCalendarSources(ctx context.Context, userID string, in
 		       source.is_selected, source.is_deleted, source.is_hidden,
 		       COALESCE(sync.state, 'pending'), COALESCE(sync.attempt_count, 0), COALESCE(sync.last_error, ''),
 		       sync.last_started_at, sync.last_success_at, sync.next_attempt_at,
-		       sync.window_start, sync.window_end, source.created_in_gofer, source.refresh_minutes, source.chosen_color
+		       sync.window_start, sync.window_end, source.created_in_gofer, source.refresh_minutes, source.chosen_color,
+		       COALESCE(account.sync_paused, 0)
 		FROM calendar_sources source
 		JOIN accounts account ON account.id = source.account_id
 		LEFT JOIN calendar_sync_state sync ON sync.source_id = source.id
@@ -459,7 +464,7 @@ func (db *DB) listSelectedCalendarSources(ctx context.Context, userID string, in
 			&source.ID, &source.UserID, &source.AccountID, &source.Provider,
 			&source.RemoteID, &source.Name, &source.Description, &source.TimeZone,
 			&source.Color, &source.AccessRole, &isPrimary, &isSelected, &isDeleted, &isHidden,
-			&source.SyncState, &source.SyncAttempt, &source.SyncError, &started, &success, &next, &windowStart, &windowEnd, &source.CreatedInGofer, &source.RefreshMinutes, &source.ChosenColor,
+			&source.SyncState, &source.SyncAttempt, &source.SyncError, &started, &success, &next, &windowStart, &windowEnd, &source.CreatedInGofer, &source.RefreshMinutes, &source.ChosenColor, &source.SyncPaused,
 		); err != nil {
 			return nil, err
 		}

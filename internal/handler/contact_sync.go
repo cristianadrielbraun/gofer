@@ -45,6 +45,8 @@ func (h *Handler) contactSyncInterval(ctx context.Context) time.Duration {
 	return 5 * time.Minute
 }
 
+// SyncContactsForAllAccounts refreshes the contacts of every account whose
+// sync isn't paused.
 func (h *Handler) SyncContactsForAllAccounts(ctx context.Context) {
 	accounts, err := h.db.GetAllAccountIDs(ctx)
 	if err != nil {
@@ -56,6 +58,9 @@ func (h *Handler) SyncContactsForAllAccounts(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		default:
+		}
+		if h.accountSyncPaused(ctx, accountID) {
+			continue
 		}
 		if _, err := h.SyncContactAccount(ctx, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
 			log.Printf("contacts sync %s: %v", accountID, err)

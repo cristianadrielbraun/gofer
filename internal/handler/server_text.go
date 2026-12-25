@@ -778,6 +778,7 @@ var serverTextKeys = map[string]string{
 	"Completed successfully.":                                                                        "server.text.completed_successfully",
 	"Configure contact sync before enabling Contacts.":                                               "server.error.configure_contact_sync_before_enabling_contacts",
 	"Connect an account with contact sync before syncing contacts.":                                  "server.text.connect_an_account_with_contact_sync_before_syncing",
+	"Nothing was synced because sync is paused.":                                                     "server.text.nothing_was_synced_because_sync_is_paused",
 	"Connect an email account before syncing mail.":                                                  "server.text.connect_an_email_account_before_syncing_mail",
 	"Connection successful":                                                                          "server.msg.connection_successful",
 	"Contact could not be loaded":                                                                    "server.error.contact_could_not_be_loaded",
