@@ -23897,6 +23897,7 @@ function resetComposeDraftSave(form) {
   cancelComposeAutosave(form)
   form._composeDraftSave = null
   form._composeDraftRevision = (form._composeDraftRevision || 0) + 1
+  form._composeDraftSession = (form._composeDraftSession || 0) + 1
 }
 
 function composeAutosaveSetting(key, fallback) {
@@ -24031,9 +24032,11 @@ function handleComposeSendResult(status, data) {
 function saveComposeDraft(fromPane, auto) {
   var form = document.getElementById(fromPane ? "compose-pane-form" : "compose-form")
   if (form && form._composeDraftSave) {
-    var queuedRevision = form._composeDraftRevision
+    // Edits made while waiting go into this save too. Only a window that has
+    // moved on to another message drops it.
+    var session = form._composeDraftSession
     return form._composeDraftSave.then(function () {
-      if (!form.isConnected || form._composeDraftRevision !== queuedRevision) return false
+      if (!form.isConnected || form._composeDraftSession !== session) return false
       return saveComposeDraft(fromPane, auto)
     })
   }
