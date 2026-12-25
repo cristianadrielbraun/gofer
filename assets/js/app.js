@@ -1870,7 +1870,11 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function targetLanguage() {
-      return setting("translation_target_language", "en") || "en"
+      var chosen = setting("translation_target_language", "auto")
+      if (chosen !== "auto") return chosen
+      // As i18n.TranslationTarget does on the server.
+      var locale = window.goferLocale || "en"
+      return locale === "zh-cn" ? "zh-CN" : locale.split("-")[0]
     }
 
     var translationLanguages = [
@@ -1883,6 +1887,7 @@ document.addEventListener("DOMContentLoaded", function () {
       { code: "nl", label: "Dutch" },
       { code: "pl", label: "Polish" },
       { code: "pt", label: "Portuguese" },
+      { code: "ro", label: "Romanian" },
       { code: "uk", label: "Ukrainian" },
       { code: "zh-cn", label: "Chinese" },
       { code: "ja", label: "Japanese" },
@@ -2074,9 +2079,10 @@ document.addEventListener("DOMContentLoaded", function () {
       frame.dataset.translationProvider = currentProvider
       frame.dataset.translationTargetLanguage = target
       frame.dataset.translationCacheKey = cacheKey
-      setTranslationLoading(emailId)
-      if (button) button.classList.add("opacity-60")
-      if (typeof applyEmailBodyTheme === "function") applyEmailBodyTheme(frame)
+      if (typeof applyEmailBodyTheme === "function" && applyEmailBodyTheme(frame)) {
+        setTranslationLoading(emailId)
+        if (button) button.classList.add("opacity-60")
+      }
     }
 
     window.goferEmailTranslationFrameLoaded = function (emailId) {
@@ -2303,6 +2309,7 @@ document.addEventListener("DOMContentLoaded", function () {
     window.beginMailRemovalSelection = beginMailRemovalSelection
 
     var suppressMailRowClickUntil = 0
+    var openingKeyboardMailLink = null
     var mobileMailList = window.matchMedia("(max-width: 1023.98px)")
     var mailSwipeActive = false
     setupMailTouchSelection()
@@ -2351,6 +2358,8 @@ document.addEventListener("DOMContentLoaded", function () {
     }, { passive: true })
 
     document.addEventListener("click", function (e) {
+      // Enter opens the focused link even while clicks are picking messages.
+      if (e.target === openingKeyboardMailLink) return
       // A click on a drawn checkbox comes again as a click on its hidden
       // input (components/checkbox): this listener captures both, so it
       // acts on the input's, the one a native checkbox had.
@@ -2546,17 +2555,16 @@ document.addEventListener("DOMContentLoaded", function () {
     document.addEventListener("gofer:mail-view-closed", function (evt) {
       var emailId = evt.detail && evt.detail.emailId
       if (emailId && mailListOnlyLayout()) {
-        selectedMailIds.clear()
-        setMailSelected(emailId, true)
-        lastSelectedMailId = emailId
-        syncMailSelectionControls()
-        var row = document.querySelector('#mail-list-scroll .mail-list-item[data-email-id="' + cssEscape(emailId) + '"]')
+        var list = currentMailListController()
+        var row = list && list.selectedInThread ? mailThreadChildById(emailId) : mailRowById(emailId)
+        if (row && !mailSelectionCounts()) selectSingleMailRow(row)
         var link = row && row.querySelector(":scope > a")
+        var active = document.activeElement
         // The row's transitions carry the list's coming back into view, so
         // it takes focus only once it shows, a frame or two later.
         var tries = 0
         var focusRow = function () {
-          if (!link.isConnected) return
+          if (!link.isConnected || (document.activeElement !== active && document.activeElement !== document.body)) return
           if (tries === 0) row.scrollIntoView({ block: "nearest" })
           link.focus({ preventScroll: true })
           if (document.activeElement !== link && ++tries < 20) requestAnimationFrame(focusRow)
@@ -2628,10 +2636,9 @@ document.addEventListener("DOMContentLoaded", function () {
       setMailSelected(rowId, state === "none")
     }
 
-    function mailThreadSubRowId(sub) {
+    function mailThreadParent(sub) {
       var slot = sub.closest(".mail-list-thread-slot")
-      var row = slot && slot.querySelector(".mail-list-item[data-email-id]")
-      return row ? row.dataset.emailId : ""
+      return slot && slot.querySelector(".mail-list-item[data-email-id]")
     }
 
     // rememberMailThreadSubs keeps the thread's other messages: the row's own
@@ -2653,12 +2660,12 @@ document.addEventListener("DOMContentLoaded", function () {
     // the row takes the whole thread back.
     function toggleMailThreadSubSelected(sub) {
       var subId = sub.dataset.subEmailId
-      var rowId = mailThreadSubRowId(sub)
-      if (!subId || !rowId) return
+      var row = mailThreadParent(sub)
+      if (!subId || !row) return
+      var rowId = row.dataset.emailId
       rememberMailThreadSubs(sub.closest(".mail-list-thread-slot"))
       var subs = mailThreadSubIds.get(rowId) || []
-      var row = document.querySelector('#mail-list-scroll .mail-list-item[data-email-id="' + cssEscape(rowId) + '"]')
-      var account = row ? row.dataset.accountId : ""
+      var account = row.dataset.accountId
       mailSelectAllMatching = null
       keepMailSelectionModeWhenEmpty = mobileMailList.matches
       if (mailThreadSelectionState(rowId) === "all") {
@@ -5249,7 +5256,8 @@ document.addEventListener("DOMContentLoaded", function () {
     function syncMailRowSelection(root) {
       var rows = root ? root.querySelectorAll(".mail-list-item[data-email-id]") : renderedMailRows()
       for (var i = 0; i < rows.length; i++) {
-        var selected = selectedMailIds.has(rows[i].dataset.emailId)
+        var id = rows[i].dataset.emailId
+        var selected = selectedMailIds.has(id) && !(selectedMailThreads.get(id) === false && rows[i].closest(".mail-list-thread-slot"))
         rows[i].toggleAttribute("data-mail-selected", selected)
         var anchor = rows[i].querySelector(":scope > a")
         if (anchor) anchor.toggleAttribute("data-mail-selected", selected)
@@ -5438,6 +5446,7 @@ document.addEventListener("DOMContentLoaded", function () {
               virtualMailList.refreshCurrentFolder().catch(function () {})
             }
             refreshSidebarUnread()
+            showDeletedSendToast(data)
             if (data.skipped_accounts || data.no_trash) {
               showGoferToast({ id: "mail-delete-all-partial", title: all.partial, description: data.no_trash ? all.noTrash : goferT("js.mail.changes_pending"), variant: "warning", position: "bottom-right", duration: 8000, dismissible: true })
             }
@@ -5703,13 +5712,17 @@ document.addEventListener("DOMContentLoaded", function () {
       var list = currentMailListController()
       if (!list) return
       var rows = sortedRenderedMailRows(true)
-      var index = rows.findIndex(function (row) { return row.dataset.emailId === emailId })
+      // A child has no virtual position. After removing it, return to its
+      // conversation if it survived, otherwise use that row's neighbors.
+      var child = !thread && selectedMailThreads.get(emailId) === false && mailThreadChildById(emailId)
+      var parentId = child && mailThreadParent(child).dataset.emailId
+      var index = rows.findIndex(function (row) { return row.dataset.emailId === (parentId || emailId) })
       // The reader can still show B after the user has selected D. Protect
       // B against duplicate requests without taking over D's selection.
       var follow = index >= 0 && selectedMailIds.size === 1 && selectedMailIds.has(emailId) &&
-        (thread || rows[index].dataset.hasThread !== "true")
+        (thread || parentId || rows[index].dataset.hasThread !== "true")
       var key = mailSelectAllKey(list)
-      var pending = { folderID: list.folderID, optimistic: follow && advanceNow && !list.searchScope }
+      var pending = { folderID: list.folderID, optimistic: follow && !parentId && advanceNow && !list.searchScope }
       if (!list.pendingRemovals) list.pendingRemovals = new Map()
       list.pendingRemovals.set(emailId, pending)
       var reader = list.selectedEmailId
@@ -5738,7 +5751,7 @@ document.addEventListener("DOMContentLoaded", function () {
       }
 
       function advance() {
-        var row = mailRowById(nextId)
+        var row = mailRowById(parentId) || mailRowById(nextId)
         var pos = cachedPosition(nextId)
         if (!row && pos !== undefined) {
           list.scrollToOffset(list.offsetAtPosition(pos))
@@ -5785,6 +5798,14 @@ document.addEventListener("DOMContentLoaded", function () {
       // only a successful refresh can tell us that a row is still present.
       return function (updated, animate) {
         if (!updated) return settle(false)
+        // A later selection may still need the other messages in this thread.
+        if (parentId && sameList() && list.expandedThreads.has(parentId)) {
+          if (unchanged(emailId) && selectedMailThreads.get(emailId) === false && document.activeElement === active) {
+            list.toggleThreadExpand(parentId, { select: false })
+          } else {
+            list.removeThreadMessage(parentId, emailId)
+          }
+        }
         return refresh(true)
 
         async function refresh(retry) {
@@ -5828,14 +5849,20 @@ document.addEventListener("DOMContentLoaded", function () {
           if (document.activeElement !== active && document.activeElement !== (current ? current.querySelector(":scope > a") : document.body)) return false
           return selectKeyboardMailRow(original)
         }
-        if (!updated || original || cachedPosition(emailId) !== undefined) return
-        var selected = unchanged(emailId)
+        if (!updated || (!parentId && (original || cachedPosition(emailId) !== undefined))) return
+        var selected = unchanged(emailId) && (!parentId || selectedMailThreads.get(emailId) === false)
         if (follow && selected && (document.activeElement === active || document.activeElement === document.body)) {
           advance()
           return
         }
-        // Arrow keys may have moved the selection while the old message
-        // was still open. Only clear what belonged to the removed row.
+        // A sibling picked meanwhile can also disappear if the conversation
+        // becomes a single row. Don't leave it on the toolbar as a target.
+        if (parentId && !list.expandedThreads.has(parentId) && !mailSelectionCounts()) {
+          var id = selectedMailIdForKeyboard()
+          var siblings = mailThreadSubIds.get(parentId) || []
+          if (selectedMailThreads.get(id) === false && (id === parentId || siblings.indexOf(id) !== -1) &&
+            !selectedKeyboardMailRow(keyboardMailRows())) selected = true
+        }
         if (selected) clearMailSelection()
         if (reader === emailId && list.selectedEmailId === emailId) clearActiveMailSelection()
       }
@@ -6644,11 +6671,15 @@ document.addEventListener("DOMContentLoaded", function () {
       clearMailSelection()
 
       var run = Promise.resolve()
+      var sends = { sends_canceled: 0, sends_sending: 0 }
       for (var start = 0; start < targets.length; start += MAIL_BULK_CHUNK_SIZE) {
-        run = run.then(postMoveChunk.bind(null, targets.slice(start, start + MAIL_BULK_CHUNK_SIZE), folderID, sourceFolderID))
+        run = run.then(postMoveChunk.bind(null, targets.slice(start, start + MAIL_BULK_CHUNK_SIZE), folderID, sourceFolderID)).then(function (data) {
+          if (data) { sends.sends_canceled += data.sends_canceled || 0; sends.sends_sending += data.sends_sending || 0 }
+        })
       }
       run.then(function () {
         showMailMovedToast(targets, folderID)
+        showDeletedSendToast(sends)
       }, function (err) {
         var reason = err && err.reason ? err.reason : goferT("js.common.please_try_again")
         showGoferToast({ title: goferT("js.mail.move_failed"), description: reason, variant: "error", icon: "error", duration: 8000 })
@@ -6667,7 +6698,7 @@ document.addEventListener("DOMContentLoaded", function () {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(mailActionPayload({ targets: targets, folder_id: folderID, source_folder_id: sourceFolderID })),
       }).then(function (response) {
-        if (response.ok) return
+        if (response.ok) return response.json().catch(function () { return null })
         return response.text().then(function (text) {
           var err = new Error("move failed")
           err.reason = String(text || "").trim() || goferT("js.common.server_answered", { status: response.status })
@@ -6722,7 +6753,30 @@ document.addEventListener("DOMContentLoaded", function () {
         }
 
         var key = String(e.key || "").toLowerCase()
-        if (listOnlyReader && (key === "j" || key === "k" || key === "arrowdown" || key === "arrowup" || key === "enter" || key === "o")) return
+        var right = key === "arrowright" || key === "l"
+        var left = key === "arrowleft" || key === "h"
+        var navigate = right || left || key === "j" || key === "k" || key === "arrowdown" || key === "arrowup" || key === "enter" || key === "o"
+        if (navigate && (listOnlyReader || !document.getElementById("mail-list-scroll"))) return
+        var action = key === "e" || key === "delete" || key === "#" || key === "s" || key === "u"
+        var target = e.target
+        if ((navigate || action) && target && target.closest) {
+          if (target.closest("[role='menu'], [role='listbox'], [data-slot='dialog-content']")) return
+          var control = target.closest("a, button, [role='button']")
+          if (control && control.matches("#mail-list-scroll :is(.mail-list-item, .thread-sub-item) > a")) control = null
+          // A click on a folder or a button leaves the focus there. It keeps
+          // Enter and the side arrows, and the other keys still work the list.
+          if (control && key === "enter") return
+          if ((key === "arrowright" || key === "arrowleft") && (control || target.closest("#mail-view")) &&
+            !target.closest("#mail-list-scroll [data-thread-toggle]")) return
+          // The star of one message must not act on the whole conversation
+          // selected above it.
+          var message = action && control && control.closest("#mail-list-scroll .thread-sub-item")
+          if (message && message !== selectedKeyboardMailRow(keyboardMailRows())) return
+        }
+        if (right || left) {
+          if (navigateKeyboardMailThread(right)) e.preventDefault()
+          return
+        }
         if (key === "j" || key === "arrowdown") {
           e.preventDefault()
           moveKeyboardMailSelection(1)
@@ -6763,30 +6817,22 @@ document.addEventListener("DOMContentLoaded", function () {
           if (typeof handleReply === "function") handleReply(null, "forward")
           return
         }
-        if (key === "e" || key === "delete" || key === "#") {
+        if (action) {
           e.preventDefault()
           if (e.repeat || !ensureKeyboardMailSelection()) return
-          performMailSelectionAction(key === "e" ? "archive" : "delete")
-          return
-        }
-        if (key === "s") {
-          e.preventDefault()
-          ensureKeyboardMailSelection()
-          performMailSelectionAction("star")
-          return
-        }
-        if (key === "u") {
-          e.preventDefault()
-          toggleKeyboardSelectedRead()
+          if (key === "u") toggleKeyboardSelectedRead()
+          else if (key === "s") performMailSelectionAction("star")
+          else performMailSelectionAction(key === "e" ? "archive" : "delete")
         }
       })
     }
 
     function isShortcutIgnored(e) {
-      if (!e || e.defaultPrevented) return true
+      if (!e || e.defaultPrevented || e.isComposing) return true
       if (e.metaKey || e.ctrlKey || e.altKey) return true
       var target = e.target
       if (!target || !target.closest) return false
+      if (target.isContentEditable) return true
 
       // A row's checkbox, focused once clicked, is the list's own.
       if (target.closest("input, textarea, select, [contenteditable='true'], [data-compose-editor], [data-compose-pane]") && !target.closest("[data-mail-row-check]")) return true
@@ -6843,22 +6889,110 @@ document.addEventListener("DOMContentLoaded", function () {
       })
     }
 
+    // Only the parents have virtual positions. Each one's real messages
+    // follow it in display order, including its own message under the same ID.
+    function keyboardMailRows() {
+      var rows = []
+      sortedRenderedMailRows().forEach(function (row) {
+        rows.push(row)
+        var slot = row.closest(".mail-list-thread-slot")
+        if (!slot) return
+        var subs = slot.querySelectorAll(".thread-sub-item[data-sub-email-id]")
+        for (var i = 0; i < subs.length; i++) {
+          if (!subs[i].closest("[hidden]")) rows.push(subs[i])
+        }
+      })
+      return rows
+    }
+
+    function mailThreadChildById(emailId) {
+      return keyboardMailRows().find(function (row) { return row.dataset.subEmailId === emailId })
+    }
+
+    // The expand arrow keeps the focus once clicked, so moving on from there
+    // starts at its conversation.
+    function keyboardMailRowToMoveFrom(rows) {
+      var active = document.activeElement
+      var toggle = active && active.closest && active.closest("#mail-list-scroll [data-thread-toggle]")
+      var row = toggle && toggle.closest(".mail-list-item")
+      return row && rows.indexOf(row) !== -1 ? row : currentKeyboardMailRow(rows)
+    }
+
+    function currentKeyboardMailRow(rows) {
+      var link = document.activeElement
+      if (link && rows.indexOf(link.parentElement) !== -1 && link.parentElement.querySelector(":scope > a") === link) return link.parentElement
+      return selectedKeyboardMailRow(rows)
+    }
+
+    function selectedKeyboardMailRow(rows) {
+      var id = selectedMailIdForKeyboard()
+      if (!id) return
+      var list = currentMailListController()
+      var single = selectedMailIds.has(id) ? selectedMailThreads.get(id) === false : list && list.selectedInThread
+      return rows.find(function (row) {
+        if (row.dataset.subEmailId) return single && row.dataset.subEmailId === id
+        return row.dataset.emailId === id && !(single && row.dataset.hasThread === "true")
+      })
+    }
+
     function selectKeyboardMailRow(row) {
-      if (!row || !row.dataset.emailId) return false
-      selectedMailIds.clear()
-      setMailSelected(row.dataset.emailId, true)
-      lastSelectedMailId = row.dataset.emailId
-      syncMailSelectionControls()
+      if (!row) return false
+      // Moving focus must not replace a selection made with the checkboxes.
+      if (!mailSelectionCounts()) selectSingleMailRow(row)
       row.scrollIntoView({ block: "nearest" })
       var anchor = row.querySelector(":scope > a")
       if (anchor && typeof anchor.focus === "function") anchor.focus({ preventScroll: true })
       return true
     }
 
+    function selectSingleMailRow(row) {
+      var id = row.dataset.subEmailId || row.dataset.emailId
+      selectedMailIds.clear()
+      selectedMailThreads.clear()
+      setMailSelected(id, true)
+      if (row.dataset.subEmailId) {
+        var parent = mailThreadParent(row)
+        selectedMailThreads.set(id, false)
+        if (parent.dataset.accountId) selectedMailAccounts.set(id, parent.dataset.accountId)
+      }
+      lastSelectedMailId = id
+      syncMailSelectionControls()
+    }
+
     function ensureKeyboardMailSelection() {
-      if (selectedMailIds.size > 0) return true
-      var row = mailRowById(selectedMailIdForKeyboard()) || sortedRenderedMailRows()[0]
+      if (mailSelectionCounts()) return true
+      var rows = keyboardMailRows()
+      var row = currentKeyboardMailRow(rows)
+      // Tab can reach a child without first moving the list selection.
+      if (row && row.dataset.subEmailId) {
+        selectSingleMailRow(row)
+        return true
+      }
+      // A refresh may have removed the focused child and its entire slot.
+      // Never send an action to a hidden message or substitute the first row.
+      if (selectedMailIds.size > 0) return !!selectedKeyboardMailRow(rows)
       return selectKeyboardMailRow(row)
+    }
+
+    function navigateKeyboardMailThread(right) {
+      var rows = keyboardMailRows()
+      var row = keyboardMailRowToMoveFrom(rows)
+      if (!row) return false
+      if (row.dataset.subEmailId) {
+        if (!right) selectKeyboardMailRow(mailThreadParent(row))
+        return true
+      }
+      var list = currentMailListController()
+      if (row.dataset.hasThread !== "true" || !list) return false
+      var id = row.dataset.emailId
+      var open = list.expandedThreads.has(id)
+      if (open !== right) {
+        list.toggleThreadExpand(id, { select: false })
+      } else if (right) {
+        var next = rows[rows.indexOf(row) + 1]
+        if (next && next.dataset.subEmailId) selectKeyboardMailRow(next)
+      }
+      return true
     }
 
     function clearKeyboardMailSelection() {
@@ -6871,18 +7005,9 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function moveKeyboardMailSelection(delta) {
-      var rows = sortedRenderedMailRows()
+      var rows = keyboardMailRows()
       if (!rows.length) return
-
-      var currentId = selectedMailIdForKeyboard()
-      var currentIndex = -1
-      for (var i = 0; i < rows.length; i++) {
-        if (rows[i].dataset.emailId === currentId) {
-          currentIndex = i
-          break
-        }
-      }
-
+      var currentIndex = rows.indexOf(keyboardMailRowToMoveFrom(rows))
       if (currentIndex === -1) {
         selectKeyboardMailRow(delta < 0 ? rows[rows.length - 1] : rows[0])
         return
@@ -6899,14 +7024,20 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function moveKeyboardMailSelectionPastRenderedEdge(currentRow, delta) {
       var vml = currentMailListController()
-      var currentPos = currentRow ? parseInt(currentRow.dataset.position, 10) : NaN
-      if (!vml || isNaN(currentPos)) return
+      if (!vml) return
+      var active = document.activeElement
+      var folder = vml.folderID
+      function stillCurrent() {
+        return currentMailListController() === vml && vml.folderID === folder &&
+          (document.activeElement === active || (active && !active.isConnected && document.activeElement === document.body))
+      }
 
       if (vml.navigationMode === "pagination") {
         var nextStart = vml.pageStart + (delta > 0 ? vml.pageSize : -vml.pageSize)
-        if (typeof vml.loadPage !== "function" || nextStart < 0 || (delta > 0 && vml.pageStart + vml.pageSize >= vml.totalCount)) return
+        if (vml.isLoading || typeof vml.loadPage !== "function" || nextStart < 0 || (delta > 0 && vml.pageStart + vml.pageSize >= vml.totalCount)) return
         vml.loadPage(nextStart, { preserveSelection: false, loadSelected: false }).then(function () {
-          var rows = sortedRenderedMailRows()
+          if (!stillCurrent() || vml.pageStart !== nextStart) return
+          var rows = keyboardMailRows()
           selectKeyboardMailRow(delta > 0 ? rows[0] : rows[rows.length - 1])
         }).catch(function () {})
         return
@@ -6915,23 +7046,28 @@ document.addEventListener("DOMContentLoaded", function () {
       vml.container.scrollTop += delta * vml.itemHeight
       requestAnimationFrame(function () {
         requestAnimationFrame(function () {
-          var rows = sortedRenderedMailRows()
-          for (var i = 0; i < rows.length; i++) {
-            var pos = parseInt(rows[i].dataset.position, 10)
-            if ((delta > 0 && pos > currentPos) || (delta < 0 && pos < currentPos)) {
-              selectKeyboardMailRow(rows[i])
-              return
-            }
-          }
+          if (!stillCurrent()) return
+          var rows = keyboardMailRows()
+          var index = rows.indexOf(currentRow)
+          if (index >= 0) selectKeyboardMailRow(rows[index + delta])
         })
       })
     }
 
     function openKeyboardSelectedMail() {
-      ensureKeyboardMailSelection()
-      var row = mailRowById(selectedMailIdForKeyboard())
-      var anchor = row && row.querySelector(":scope > a")
-      if (anchor) anchor.click()
+      var rows = keyboardMailRows()
+      var row = keyboardMailRowToMoveFrom(rows)
+      if (!row && !selectedMailIds.size) row = rows[0]
+      if (!row) return
+      selectKeyboardMailRow(row)
+      var anchor = row.querySelector(":scope > a")
+      if (!anchor) return
+      openingKeyboardMailLink = anchor
+      try {
+        anchor.click()
+      } finally {
+        openingKeyboardMailLink = null
+      }
     }
 
     function focusMailSearch() {
@@ -6942,11 +7078,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function toggleKeyboardSelectedRead() {
-      ensureKeyboardMailSelection()
       var id = selectedMailIdForKeyboard()
       if (!id) return
       var row = mailRowById(id)
-      if (row && row.dataset.hasThread === "true" && typeof toggleThreadRead === "function") toggleThreadRead(id, row.dataset.threadId)
+      if (row && mailRowIsThread(id) && typeof toggleThreadRead === "function") toggleThreadRead(id, row.dataset.threadId)
       else if (typeof toggleRead === "function") toggleRead(id)
     }
 
@@ -8955,6 +9090,40 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
+  // Keeping an account's mail on the server runs in the background; when the
+  // runs the person asked for end, one toast says how it went, on every open
+  // page.
+  function showKeptContentDoneToast(data) {
+    if (!data) return
+    var account = data.account_name || ""
+    var toast = { id: "kept-content-done-" + (data.account_id || ""), position: "bottom-right", dismissible: true }
+    if (data.failed || data.stopped) {
+      toast.title = goferT(data.failed ? "js.kept_content.failed" : "js.kept_content.stopped")
+      toast.description = goferT(data.failed ? "js.kept_content.failed_detail" : "js.kept_content.stopped_detail", { account: account })
+      toast.variant = "error"
+      toast.icon = "error"
+    } else if (!data.keeps_ahead) {
+      toast.title = goferT("js.kept_content.removed")
+      toast.description = goferT("js.kept_content.removed_detail", { account: account })
+      toast.variant = "success"
+      toast.icon = "success"
+    } else {
+      var kept = data.kept || 0
+      var wanted = data.wanted || 0
+      toast.title = goferT("js.kept_content.done")
+      if (!wanted) {
+        toast.description = goferT("js.kept_content.done_none", { account: account })
+      } else if (kept >= wanted) {
+        toast.description = goferTn("js.kept_content.done_all", wanted, { count: goferNumber(wanted), account: account })
+      } else {
+        toast.description = goferT("js.kept_content.done_some", { kept: goferNumber(kept), wanted: goferNumber(wanted), account: account })
+      }
+      toast.variant = "success"
+      toast.icon = "success"
+    }
+    showGoferToast(toast)
+  }
+
   function setupSSE() {
     if (appEventSource) return
 
@@ -9019,6 +9188,12 @@ document.addEventListener("DOMContentLoaded", function () {
       showGoferToast(toast)
     })
 
+    source.addEventListener("kept-content-done", function (e) {
+      var data
+      try { data = JSON.parse(e.data) } catch (_) { return }
+      showKeptContentDoneToast(data)
+    })
+
     source.addEventListener("calendar-reminder", function (e) {
       var data
       try { data = JSON.parse(e.data) } catch (_) { return }
@@ -9034,7 +9209,15 @@ document.addEventListener("DOMContentLoaded", function () {
       refreshSidebarUnread()
       showBrowserTabNewMailNotification(data)
       refreshSearchResultsFor(data)
-      withMailListForFolder(data.folder_id, data.folder_role || "", function (vml) { vml.onNewEmail() })
+      // A shared Inbox has role "custom". Match its arrivals here so the
+      // accompanying sync-complete cannot refresh the unified Inbox twice.
+      var role = data.folder_role || ""
+      var list = virtualMailList
+      if (data.shared_in_unified_inbox === true && list && list.folderID === "inbox" &&
+          !list.searchScope && mailListCanChangeForAccount(list, data.account_id)) {
+        role = "inbox"
+      }
+      withMailListForFolder(data.folder_id, role, function (vml) { vml.onNewEmail() })
     })
 
     source.addEventListener("send-result", function (e) {
@@ -10321,7 +10504,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var base = counted ? counted[1] : title
     var scope = (window.GoferSettings && GoferSettings.get("title_unread_count")) || "inboxes"
     var n = 0
-    if (titleUnreadCounts && scope !== "off") n = Number(titleUnreadCounts[scope === "all" ? "all" : "inbox"] || 0)
+    if (titleUnreadCounts && scope !== "off") n = Number(titleUnreadCounts[scope === "all" ? "title_all" : "inbox"] || 0)
     var next = n > 0 ? goferT("js.page.title_unread", { count: n > 99 ? "99+" : String(n), title: base }) : base
     titleUnreadWritten = next
     if (next !== title) document.title = next
@@ -11247,6 +11430,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function mailPendingTableHeaderHTML() {
     return '<div class="mail-list-table-header mail-list-table-grid grid items-center gap-3 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground bg-card/95 border-b border-border/70 sticky top-0 z-20 backdrop-blur-sm">' +
       '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="0" data-mail-table-column-id="accountMarker" data-mail-table-cell="accountMarker" title="' + goferT("js.mail.column.accountMarker") + '"><span class="account-color-marker size-2.5 bg-muted"></span><span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading" data-mail-table-column="9" data-mail-table-column-id="account" data-mail-table-cell="account">' + goferT("js.mail.column.account") + '<span class="mail-list-column-resize" data-mail-table-resize="9"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="1" data-mail-table-column-id="starred" data-mail-table-cell="starred" title="' + goferT("js.mail.column.starred") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="flagColor" data-mail-table-cell="flagColor" title="' + goferT("js.mail.flag_color.title") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="3" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title="' + goferT("js.mail.column.attachment") + '">' + pendingIcon("mx-auto size-3") + '<span class="mail-list-column-separator"></span></div>' +
@@ -11298,8 +11482,9 @@ document.addEventListener("DOMContentLoaded", function () {
     var toWidths = ["60%", "76%", "48%", "68%"]
     var subjectWidths = ["88%", "72%", "95%", "58%"]
     return '<div class="mail-list-item mail-list-table-row" aria-hidden="true"><a tabindex="-1" class="mail-list-table-grid grid items-center gap-3 px-3 py-1.5 rounded-md cursor-default transition-all duration-150 group text-xs envelope">' +
-      '<div class="flex items-center justify-center" data-mail-table-cell="accountMarker"><span class="account-color-marker size-2.5 shrink-0 bg-muted"></span></div>' +
+      '<div data-mail-table-cell="account"><span class="block h-2.5 rounded bg-muted"></span></div>' +
       '<div class="flex items-center justify-center text-muted-foreground" data-mail-table-cell="starred">' + (i % 4 === 0 ? pendingIcon("size-3") : "") + '</div>' +
+      '<div data-mail-table-cell="flagColor"></div>' +
       '<div class="flex items-center justify-center text-muted-foreground" data-mail-table-cell="attachment">' + (i % 5 === 0 ? pendingIcon("size-3") : "") + '</div>' +
       '<div class="flex items-center justify-start min-w-0" data-mail-table-cell="thread">' + (i % 3 === 0 ? pendingBar("1.75rem", "block h-3") : "") + '</div>' +
       '<div class="flex items-center min-w-0" data-mail-table-cell="from">' + pendingBar(fromWidths[i % fromWidths.length], "block h-3") + '</div>' +
@@ -11685,6 +11870,18 @@ document.addEventListener("DOMContentLoaded", function () {
   function setupTableColumns() {
     var scrollLists = { "mail-list-scroll": "mail", "contacts-list-scroll": "contacts" }
 
+    // The row link already takes keyboard focus. Show the shared mailbox's
+    // parent there without adding a Tab stop to every message.
+    function sharedMailboxTip(e) {
+      if (!e.target.matches('#mail-list-scroll[data-view-mode="table"] :is([data-email-id], [data-sub-email-id]) > a')) return
+      var trigger = e.target.querySelector('[data-mail-table-cell="account"][data-templ-tooltip-trigger]')
+      if (!trigger || !trigger.getClientRects().length) return
+      if (e.type === "focusout") window.templ.tooltip.close(trigger)
+      else if (e.target.matches(":focus-visible")) window.templ.tooltip.open(trigger)
+    }
+    document.body.addEventListener("focusin", sharedMailboxTip)
+    document.body.addEventListener("focusout", sharedMailboxTip)
+
     function tableModel(list) {
       return window.GoferListLayouts && window.GoferListLayouts[list] && window.GoferListLayouts[list].table
     }
@@ -11701,13 +11898,18 @@ document.addEventListener("DOMContentLoaded", function () {
     function widthSetting(model, widths, ids, scroll) {
       var values = model.ratios(model.widths(scroll))
       var total = 0
+      var weight = 0
       for (var i = 0; i < widths.length; i++) {
-        if (!model.columns[columnIndex(model, ids[i])].fixed) total += widths[i]
+        total += widths[i]
+        weight += values[columnIndex(model, ids[i])]
       }
       if (total <= 0) return values.join(",")
+      // Keep hidden mail columns (including Account) on the same scale
+      // as the visible ones when the user resizes a different column.
+      if (model.scrollId !== "mail-list-scroll") weight = 1
       for (var j = 0; j < ids.length; j++) {
         var index = columnIndex(model, ids[j])
-        if (index !== -1 && !model.columns[index].fixed) values[index] = widths[j] / total
+        values[index] = weight * widths[j] / total
       }
       return values.map(function (value) { return value.toFixed(5) }).join(",")
     }
@@ -11720,7 +11922,8 @@ document.addEventListener("DOMContentLoaded", function () {
         if (cells[i].offsetParent === null) continue
         var id = cells[i].dataset.mailTableColumnId
         var index = columnIndex(model, id)
-        if (index === -1) continue
+        // Account resizes against the next flexible column, past the icons.
+        if (index === -1 || model.columns[index].fixed) continue
         widths.push(Math.max(minWidth(model, index), Math.round(cells[i].getBoundingClientRect().width)))
         ids.push(id)
       }
@@ -11745,7 +11948,6 @@ document.addEventListener("DOMContentLoaded", function () {
       if (visibleIndex < 0 || visibleIndex >= state.widths.length - 1) return
       var leftIndex = columnIndex(model, state.ids[visibleIndex])
       var rightIndex = columnIndex(model, state.ids[visibleIndex + 1])
-      if (model.columns[leftIndex].fixed || model.columns[rightIndex].fixed) return
 
       var startX = e.clientX
       var widths = state.widths.slice()
@@ -11784,15 +11986,13 @@ document.addEventListener("DOMContentLoaded", function () {
       return tableModel(menu.dataset.tableColumnsList || "mail")
     }
 
-    document.body.addEventListener("click", function (e) {
-      var button = e.target.closest("[data-mail-list-display-menu-button]")
-      if (button) {
-        var popup = menuPopupFor(button)
-        var menu = popup && (popup.matches("[data-mail-list-display-menu]") ? popup : popup.querySelector("[data-mail-list-display-menu]"))
-        if (menu) syncDisplayMenu(menu)
-        return
-      }
+    // Arrow keys can open the menu without a click. Set the checks before
+    // the dropdown moves focus to an item, however it was opened.
+    document.addEventListener("dropdownmenu-open-change", function (e) {
+      if (e.detail.open) syncDisplayMenu(e.target)
+    })
 
+    document.body.addEventListener("click", function (e) {
       // "Only for this folder" gives the folder or tag on screen columns of
       // its own, starting from the ones it shows, or takes them away.
       var placeItem = e.target.closest("[data-mail-table-place-item]")
@@ -11839,7 +12039,14 @@ document.addEventListener("DOMContentLoaded", function () {
       var selected = model.current()
       for (var i = 0; i < model.ids.length; i++) {
         var check = menu.querySelector('[data-mail-table-column-check="' + model.ids[i] + '"]')
-        if (check) check.classList.toggle("opacity-0", selected.indexOf(model.ids[i]) === -1)
+        if (!check) continue
+        var checked = selected.indexOf(model.ids[i]) !== -1
+        check.classList.toggle("opacity-0", !checked)
+        if (model.scrollId === "mail-list-scroll") {
+          var item = check.closest("[data-mail-table-column-item]")
+          item.setAttribute("role", "menuitemcheckbox")
+          item.setAttribute("aria-checked", String(checked))
+        }
       }
       var place = menu.querySelector("[data-mail-table-place-item]")
       if (place) {
@@ -12013,8 +12220,23 @@ document.addEventListener("DOMContentLoaded", function () {
     return '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="' + name + '" class="' + (className || "size-4") + '" aria-hidden="true">' + (MAIL_VIEW_SKELETON_ICONS[name] || "") + '</svg>'
   }
 
-  function mailViewSkeletonToolbarButton(name, className) {
-    return '<button type="button" disabled tabindex="-1" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink opacity-25">' + mailViewSkeletonIcon(name, className) + '</button>'
+  function mailViewSkeletonToolbarButton(name, label) {
+    return '<button type="button" disabled tabindex="-1" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink opacity-25">' + mailViewSkeletonIcon(name) +
+      '<span class="mail-view-action-label sr-only">' + escapeHTML(label) + '</span></button>'
+  }
+
+  // The names Express gives the lines of a message's header, as
+  // mailViewFieldLabel writes them. With them in place the header keeps its
+  // height, and its columns, when the message arrives.
+  function mailViewSkeletonFieldLabel(field, label) {
+    return '<span class="mail-view-field-label hidden" data-mail-field="' + field + '">' + escapeHTML(label) + '</span>'
+  }
+
+  // A line of the header with a bar where its text goes. The date and folder
+  // have lines of their own only in Express, so they pass "hidden".
+  function mailViewSkeletonField(field, label, className, barWidth) {
+    return mailViewSkeletonFieldLabel(field, label) +
+      '<div class="mail-view-field ' + className + '" data-mail-field="' + field + '"><div class="h-3 ' + barWidth + ' rounded bg-ink/5 animate-pulse"></div></div>'
   }
 
   function mailViewSkeletonReplyButton(name, label) {
@@ -12044,15 +12266,21 @@ document.addEventListener("DOMContentLoaded", function () {
     var avatar = avatarSrc
       ? '<img src="' + avatarSrc + '" alt="" class="mail-view-avatar size-11 rounded-full object-cover shrink-0 shadow-[0_2px_6px_rgba(0,0,0,0.2)]">'
       : '<div class="mail-view-avatar size-11 rounded-full bg-gradient-to-b from-amber-700/70 to-amber-900/70 flex items-center justify-center text-sm font-bold text-amber-100 shrink-0 shadow-[0_2px_6px_rgba(0,0,0,0.2)]' + (initials ? '' : ' animate-pulse') + '">' + initials + '</div>'
+    var inThread = mailViewTriggerOpensThread(trigger)
     var senderHTML =
-      '<div class="mail-view-sender flex items-start gap-4">' +
+      '<div class="' + (inThread ? 'mail-view-thread-sender' : 'mail-view-sender') + ' flex items-start gap-4">' +
         avatar +
-        '<div class="flex-1 min-w-0">' +
-          '<div class="flex items-center gap-2 flex-wrap min-h-6">' +
-            (sender ? '<span class="font-semibold text-ink">' + sender + '</span>' : '<span class="h-4 w-40 rounded bg-ink/5 animate-pulse"></span>') +
-            '<span class="mail-view-address h-3 w-48 rounded bg-ink/5 animate-pulse"></span>' +
+        '<div class="mail-view-fields flex-1 min-w-0">' +
+          '<div class="mail-view-fields flex items-center gap-2 flex-wrap min-h-6">' +
+            mailViewSkeletonFieldLabel("from", goferT("js.mail.header.from")) +
+            '<span class="mail-view-field contents" data-mail-field="from">' +
+              (sender ? '<span class="font-semibold text-ink">' + sender + '</span>' : '<span class="h-4 w-40 rounded bg-ink/5 animate-pulse"></span>') +
+              '<span class="mail-view-address h-3 w-48 rounded bg-ink/5 animate-pulse"></span>' +
+            '</span>' +
           '</div>' +
-          '<div class="mt-1.5 h-3 w-28 rounded bg-ink/5 animate-pulse"></div>' +
+          mailViewSkeletonField("to", goferT("js.mail.header.to"), "mt-1.5", "w-28") +
+          mailViewSkeletonField("date", goferT("js.mail.header.date"), "hidden", "w-[12em]") +
+          (inThread ? mailViewSkeletonField("folder", goferT("js.mail.header.folder"), "hidden", "w-16") : '') +
         '</div>' +
       '</div>'
     var bodyHTML =
@@ -12071,13 +12299,13 @@ document.addEventListener("DOMContentLoaded", function () {
       '<div class="mail-view-toolbar flex items-center justify-between px-6 py-2.5">' +
         '<div class="mail-view-actions flex items-center gap-1 min-w-0">' +
           '<button type="button" class="mobile-back-button h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-ink/5" data-on-click=\'["closeMobileMailView"]\' aria-label="' + goferT("js.mail.view.back") + '">' + mailViewSkeletonIcon("arrow-left", "size-5") + '</button>' +
-          mailViewSkeletonToolbarButton("archive") +
-          mailViewSkeletonToolbarButton("trash-2") +
-          mailViewSkeletonToolbarButton("folder-input") +
-          '<div>' + mailViewSkeletonToolbarButton("shield-alert").replace('<button ', '<button data-mail-action="spam" ') + '</div>' +
-          mailViewSkeletonToolbarButton("star", "size-4") +
-          mailViewSkeletonToolbarButton("tag") +
-          mailViewSkeletonToolbarButton("mail") +
+          mailViewSkeletonToolbarButton("trash-2", goferT("js.mail.action.delete")) +
+          mailViewSkeletonToolbarButton("archive", goferT("js.mail.action.archive")) +
+          mailViewSkeletonToolbarButton("folder-input", goferT("js.mail.move.confirm")) +
+          '<div>' + mailViewSkeletonToolbarButton("shield-alert", goferT("js.mail.card_field.spamAction")).replace('<button ', '<button data-mail-action="spam" ') + '</div>' +
+          mailViewSkeletonToolbarButton("star", goferT("js.mail.toolbar.star")) +
+          mailViewSkeletonToolbarButton("tag", goferT("js.mail.toolbar.tags")) +
+          mailViewSkeletonToolbarButton("mail", goferT("js.mail.toolbar.unread")) +
         '</div>' +
         '<div class="mail-view-meta flex items-center gap-2">' +
           (time ? '<span class="mail-view-date text-xs text-muted-foreground tabular-nums">' + time + '</span>' : '<span class="mail-view-date h-3 w-32 rounded bg-ink/5 animate-pulse"></span>') +
@@ -12132,9 +12360,10 @@ document.addEventListener("DOMContentLoaded", function () {
   // subject is already escaped.
   function mailViewSkeletonSubject(subject) {
     return '<div class="mail-view-subject-row flex items-start justify-between gap-4 mt-5">' +
+      mailViewSkeletonFieldLabel("subject", goferT("js.mail.header.subject")) +
       (subject
-        ? '<h1 class="text-xl font-bold tracking-tight text-ink min-w-0" style="font-family: var(--font-serif)">' + subject + '</h1>'
-        : '<div class="h-6 w-2/3 rounded bg-ink/5 animate-pulse"></div>') +
+        ? '<h1 class="mail-view-field text-xl font-bold tracking-tight text-ink min-w-0" data-mail-field="subject" style="font-family: var(--font-serif)">' + subject + '</h1>'
+        : '<div class="mail-view-field w-2/3" data-mail-field="subject"><div class="h-6 rounded bg-ink/5 animate-pulse"></div></div>') +
       '</div>'
   }
 
@@ -12161,9 +12390,14 @@ document.addEventListener("DOMContentLoaded", function () {
     var closedSender =
       '<div class="mail-view-thread-sender flex items-start gap-4">' +
         '<div class="mail-view-avatar size-11 rounded-full bg-ink/5 shrink-0 animate-pulse"></div>' +
-        '<div class="flex-1 min-w-0">' +
-          '<div class="flex items-center gap-2 min-h-6"><span class="h-4 w-36 rounded bg-ink/5 animate-pulse"></span><span class="mail-view-address h-3 w-44 rounded bg-ink/5 animate-pulse"></span></div>' +
-          '<div class="mt-1 h-3 w-28 rounded bg-ink/5 animate-pulse"></div>' +
+        '<div class="mail-view-fields flex-1 min-w-0">' +
+          '<div class="mail-view-fields flex items-center gap-2 min-h-6">' +
+            mailViewSkeletonFieldLabel("from", goferT("js.mail.header.from")) +
+            '<span class="mail-view-field contents" data-mail-field="from"><span class="h-4 w-36 rounded bg-ink/5 animate-pulse"></span><span class="mail-view-address h-3 w-44 rounded bg-ink/5 animate-pulse"></span></span>' +
+          '</div>' +
+          mailViewSkeletonField("to", goferT("js.mail.header.to"), "mt-1", "w-28") +
+          mailViewSkeletonField("date", goferT("js.mail.header.date"), "hidden", "w-[12em]") +
+          mailViewSkeletonField("folder", goferT("js.mail.header.folder"), "hidden", "w-16") +
         '</div>' +
       '</div>'
     var html = ""
@@ -12171,7 +12405,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var open = i === openIndex
       html += '<div class="shrink-0"' + (open ? ' data-thread-skeleton-open' : '') + '><article class="mail-thread-card surface-paper rounded-md">' +
         '<div class="mail-view-content mx-auto px-8 py-6">' +
-          (open ? senderHTML.replace("mail-view-sender", "mail-view-thread-sender") : closedSender) +
+          (open ? senderHTML : closedSender) +
           actions +
           '<div class="mt-4 flex items-center gap-1.5 text-xs text-muted-foreground/60 select-none"><span class="size-3.5"></span>' + (open ? goferT("js.mail.thread.hide") : goferT("js.mail.thread.show")) + '</div>' +
           (open ? '<div class="mt-3">' + bodyHTML + '</div>' : '') +
@@ -19646,8 +19880,23 @@ function selectComposeAccount(el, fromPane) {
   if (identityField) identityField.value = identityId
   if (display) display.textContent = (name ? name + " <" : "") + email + (name ? ">" : "")
   syncComposeAccountItems(fromPane ? "pane" : "dialog", accountId, identityId)
-  _markComposeDirty(document.getElementById(prefix + "form"))
-  applyDefaultComposeSignature(document.getElementById(prefix + "form"), true)
+  var form = document.getElementById(prefix + "form")
+  clearSharedComposeFrom(form)
+  _markComposeDirty(form)
+  applyDefaultComposeSignature(form, true)
+}
+
+// A sender chosen by hand stays chosen when the message moves between
+// views. It may have no signature, so remove only the untouched shared one.
+function clearSharedComposeFrom(form) {
+  if (!form._composeSharedFrom) return
+  delete form._composeSharedFrom
+  var editor = form.querySelector("[data-compose-editor]")
+  var signature = existingComposeSignature(editor)
+  if (signature && signature.getAttribute("data-gofer-signature") === "auto" && !autoComposeSignatureWasEdited(signature)) {
+    signature.remove()
+    syncComposeEditor(editor)
+  }
 }
 
 function syncComposeAccountItems(scope, accountId, identityId) {
@@ -19919,6 +20168,7 @@ function _renderComposeOneTimeNote(form, showError) {
 function selectComposeOneTimeFrom(el, fromPane) {
   var form = document.getElementById(fromPane ? "compose-pane-form" : "compose-form")
   if (!form) return
+  clearSharedComposeFrom(form)
   var wasActive = composeOneTimeActive(form)
   if (!wasActive) activateComposeOneTimeFrom(form, true)
   var accountField = form.querySelector('input[name="account_id"]')
@@ -19990,9 +20240,11 @@ function resetComposeForm(fromPane, skipCleanup) {
   var prefix = fromPane ? "compose-pane-" : "compose-"
   var form = document.getElementById(prefix + "form")
   if (!form) return
-  cancelComposeAutosave(form)
+  delete form._composeSharedFrom
+  resetComposeDraftSave(form)
+  delete form.dataset.draftVersion
   if (!skipCleanup) cleanupComposeStagedUploads(form)
-  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
+  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
   for (var i = 0; i < fields.length; i++) fields[i].value = ""
   var modeField = form.querySelector('input[name="compose_mode"]')
   if (modeField) modeField.value = "new"
@@ -20022,7 +20274,14 @@ function refreshComposeAccountData(reset) {
   var form = document.getElementById("compose-form")
   var template = document.getElementById("compose-account-data")
   var data = template && template.content.querySelector("[data-compose-default-account]")
-  if (!form || !data) return
+  if (!form) return
+  // Before the first page switch the template is empty. Restore the
+  // original menu's default even after composing in a shared folder.
+  if (!data) {
+    var first = reset && form.querySelector("[data-compose-account-item][data-account-email]")
+    if (first) setComposeAccount(form, first.dataset.accountId, first.dataset.accountDefaultIdentity || "")
+    return
+  }
   if (!reset && ((window.templ && window.templ.dialog && window.templ.dialog.isOpen("compose-dialog")) || _composeHasDraftContent(form) || _composePendingUploads(form) > 0 || form.dataset.composeSending === "true")) return
   var menu = form.querySelector(".compose-from-menu")
   if (menu) menu.replaceChildren(data.querySelector("[data-compose-from-options]").cloneNode(true))
@@ -20302,8 +20561,9 @@ function composeSignaturePlacement(form, data) {
 
 function applyDefaultComposeSignature(form, refresh) {
   if (!form) return Promise.resolve(false)
+  var key = composeSignatureCacheKey(form)
   return loadComposeSignatures(form, refresh).then(function (data) {
-    if (!data || !data.default_signature) return
+    if (key !== composeSignatureCacheKey(form) || !data || !data.default_signature) return
     return insertComposeSignatureWithPlacement(form, data.default_signature, "auto", composeSignaturePlacement(form, data))
   })
 }
@@ -20912,6 +21172,15 @@ function finalizeComposeRecipients(form) {
     }
   }
   return valid
+}
+
+// composeHasRecipients says whether the message goes to anyone: one address is
+// enough, in To, Cc or Bcc.
+function composeHasRecipients(form) {
+  return ["to", "cc", "bcc"].some(function (name) {
+    var field = form.querySelector('input[name="' + name + '"]')
+    return !!field && !!field.value.trim()
+  })
 }
 
 function _composeFormFrom(el) {
@@ -22068,8 +22337,8 @@ function _composeInsertHTMLAtSelection(editor, html) {
 }
 
 function composeChanged(editor) {
-  syncComposeEditor(editor)
   var form = _composeFormFrom(editor)
+  if (!composeWritesText(form)) _syncComposeChecklist(editor)
   syncComposeRemoteImagesNotice(form)
   _markComposeDirty(form)
 }
@@ -23581,8 +23850,9 @@ function _composeHasDraftContent(form) {
 function _markComposeDirty(form) {
   if (!form) return
   form.dataset.composeDirty = "true"
+  form._composeDraftRevision = (form._composeDraftRevision || 0) + 1
   var button = _composeDraftButton(form)
-  if (button && button.dataset.composeDraftState !== "saving") {
+  if (button && button.dataset.composeDraftState !== "saving" && button.dataset.composeDraftState !== "default") {
     _setComposeDraftButtonState(form, "default")
   }
   scheduleComposeAutosave(form)
@@ -23592,39 +23862,47 @@ function composeAutosaveEligible(form) {
   if (!form || form.dataset.composeDirty !== "true") return false
   if (composeAutosaveSetting("compose_autosave_enabled", "true") === "false") return false
   if (_composePendingUploads(form) > 0 || form.dataset.composeSending === "true") return false
-  _syncComposeFormEditor(form)
   var conditions = composeAutosaveConditions()
-  if (!conditions.length) return false
-  var text = ""
-  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], textarea[name="body"]')
+  if (conditions.indexOf("attachment") >= 0 && form.querySelector("[data-compose-attachment], [data-compose-editor] img[data-compose-inline-image]:not([data-compose-inline-quoted])")) return true
+  var to = form.querySelector('[data-recipient-name="to"] [data-compose-recipient-input]')
+  if (conditions.indexOf("to") >= 0 && (String((form.querySelector('input[name="to"]') || {}).value || "").trim() || (to && to.textContent.trim()))) return true
+  if (conditions.indexOf("chars") < 0) return false
+
+  var editor = form.querySelector("[data-compose-editor]")
+  var text = composeWritesText(form) ? _composePlainBody(editor) : _composeEditorText(editor)
+  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"]')
   for (var i = 0; i < fields.length; i++) text += " " + (fields[i].value || "")
-  var recipientInputs = form.querySelectorAll('[data-recipient-name="to"] [data-compose-recipient-input]')
-  for (var r = 0; r < recipientInputs.length; r++) text += " " + (recipientInputs[r].textContent || "")
-  var checks = {
-    chars: text.replace(/\s+/g, "").length >= composeAutosaveMinChars(),
-    attachment: !!form.querySelector("[data-compose-attachment], [data-compose-editor] img[data-compose-inline-image]:not([data-compose-inline-quoted])"),
-    to: !!String((form.querySelector('input[name="to"]') || {}).value || "").trim() || !!String((form.querySelector('[data-recipient-name="to"] [data-compose-recipient-input]') || {}).textContent || "").trim()
-  }
-  for (var c = 0; c < conditions.length; c++) {
-    if (checks[conditions[c]]) return true
-  }
-  return false
+  if (to) text += " " + (to.textContent || "")
+  return text.replace(/\s+/g, "").length >= composeAutosaveMinChars()
 }
 
 function scheduleComposeAutosave(form) {
-  if (!form || !composeAutosaveEligible(form)) return
-  clearTimeout(form._composeAutosaveTimer)
-  form._composeAutosaveTimer = setTimeout(function () {
-    if (!composeAutosaveEligible(form) || form._composeAutosaveInFlight) return
-    form._composeAutosaveInFlight = true
-    saveComposeDraft(form.id === "compose-pane-form", true).finally(function () {
-      form._composeAutosaveInFlight = false
-    })
+  if (!form) return
+  cancelComposeAutosave(form)
+  if (form.dataset.composeDirty !== "true" || composeAutosaveSetting("compose_autosave_enabled", "true") === "false") return
+  var timer = setTimeout(function save() {
+    if (form._composeAutosaveTimer !== timer) return
+    if (form._composeDraftSave) {
+      form._composeDraftSave.then(save)
+      return
+    }
+    form._composeAutosaveTimer = null
+    if (form.isConnected && composeAutosaveEligible(form)) saveComposeDraft(form.id === "compose-pane-form", true)
   }, composeAutosaveDebounceMS())
+  form._composeAutosaveTimer = timer
 }
 
 function cancelComposeAutosave(form) {
-  if (form && form._composeAutosaveTimer) clearTimeout(form._composeAutosaveTimer)
+  if (!form) return
+  clearTimeout(form._composeAutosaveTimer)
+  form._composeAutosaveTimer = null
+}
+
+function resetComposeDraftSave(form) {
+  cancelComposeAutosave(form)
+  form._composeDraftSave = null
+  form._composeDraftRevision = (form._composeDraftRevision || 0) + 1
+  form._composeDraftSession = (form._composeDraftSession || 0) + 1
 }
 
 function composeAutosaveSetting(key, fallback) {
@@ -23758,7 +24036,15 @@ function handleComposeSendResult(status, data) {
 
 function saveComposeDraft(fromPane, auto) {
   var form = document.getElementById(fromPane ? "compose-pane-form" : "compose-form")
-  if (form && auto && form._composeManualDraftSave) return Promise.resolve(false)
+  if (form && form._composeDraftSave) {
+    // Edits made while waiting go into this save too. Only a window that has
+    // moved on to another message drops it.
+    var session = form._composeDraftSession
+    return form._composeDraftSave.then(function () {
+      if (!form.isConnected || form._composeDraftSession !== session) return false
+      return saveComposeDraft(fromPane, auto)
+    })
+  }
   finalizeComposeRecipients(form)
   if (!form || !_composeHasDraftContent(form)) {
     if (!auto) _setComposeDraftButtonState(form, "empty")
@@ -23768,20 +24054,17 @@ function saveComposeDraft(fromPane, auto) {
     if (!auto) _setComposeDraftButtonState(form, "failed")
     return Promise.resolve(false)
   }
-  _setComposeDraftButtonState(form, "saving")
-  if (form) form._composeManualDraftSave = !auto
-
   var params = new URLSearchParams()
   var inputs = form.querySelectorAll("input, textarea")
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   var oneTimeError = composeOneTimeFromError(form)
   if (oneTimeError && /valid address|address to send/.test(oneTimeError)) {
     // A draft may keep an address a server would refuse, but not one that
     // isn't an address: an autosave waits for it, a manual save says so.
     if (!auto) {
-      form._composeManualDraftSave = false
       _setComposeDraftButtonState(form, "failed")
       validateComposeOneTimeFrom(form)
       return Promise.resolve(false)
@@ -23789,11 +24072,14 @@ function saveComposeDraft(fromPane, auto) {
     ;["one_time_from", "from_name", "from_email", "send_via"].forEach(function (name) { params.delete(name) })
   }
 
-  return fetch("/compose/draft", {
+  _setComposeDraftButtonState(form, "saving")
+  var revision = form._composeDraftRevision
+  var request = fetch("/compose/draft", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: params.toString()
   }).then(function (r) {
+    if (!form.isConnected || form._composeDraftSave !== request) return
     if (!r.ok) {
       var missing = missingFolderFromResponse(r)
       if (missing) showMissingFolderToast(missing, goferT("js.compose.draft.no_folder"), { description: goferT("js.compose.draft.no_folder_help") })
@@ -23805,19 +24091,27 @@ function saveComposeDraft(fromPane, auto) {
     }
     return r.json()
   }).then(function (data) {
+    if (!form.isConnected || form._composeDraftSave !== request) return false
     var draftField = form.querySelector('input[name="draft_id"]')
-    if (draftField && data.draft_id) draftField.value = data.draft_id
-    form.dataset.composeDirty = "false"
-    _setComposeDraftButtonState(form, "saved")
-    form._composeManualDraftSave = false
-    return true
+    if (draftField && data.draft_id) {
+      draftField.value = data.draft_id
+      form.dataset.draftVersion = data.draft_version || ""
+    }
+    var current = form._composeDraftRevision === revision
+    if (current) form.dataset.composeDirty = "false"
+    _setComposeDraftButtonState(form, current ? "saved" : "default")
+    return current
   }).catch(function (err) {
+    if (!form.isConnected || form._composeDraftSave !== request) return false
     form.dataset.composeDirty = "true"
     _setComposeDraftButtonState(form, "failed")
-    form._composeManualDraftSave = false
     if (!(err && err.toastShown)) showSendStatus("failed", err && err.message ? err.message : goferT("js.compose.draft.save_failed"))
     return false
+  }).finally(function () {
+    if (form._composeDraftSave === request) form._composeDraftSave = null
   })
+  form._composeDraftSave = request
+  return request
 }
 
 function saveActiveComposeDraft(auto) {
@@ -23918,7 +24212,6 @@ function _composeMessageLimitLabel() {
 
 function estimateComposeEncodedSize(form) {
   if (!form) return 0
-  _syncComposeFormEditor(form)
   var body = form.querySelector('textarea[name="body"]')
   var html = form.querySelector('textarea[name="html_body"]')
   var total = String((body && body.value) || "").length + String((html && html.value) || "").length + 4096
@@ -25242,6 +25535,8 @@ function _composeValsFromDraft(draft) {
     from_email: oneTime ? oneTime.email || "" : "",
     send_via: oneTime ? oneTime.send_via || "" : "",
     draft_id: draft.draft_id || "",
+    source_email_id: "",
+    draft_version: draft.draft_version || "",
     to: draft.to || "",
     cc: draft.cc || "",
     bcc: draft.bcc || "",
@@ -25559,8 +25854,7 @@ function sendCompose(fromPane) {
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
-  var toField = form.querySelector('input[name="to"]')
-  if (!toField || !toField.value.trim()) {
+  if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }
@@ -25571,6 +25865,7 @@ function sendCompose(fromPane) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
 
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   showSendStatus("sending", goferT("js.compose.sending"))
   _setComposeSending(form, true)
   delete form.dataset.composeOutgoingStatus
@@ -25786,8 +26081,7 @@ function scheduleCompose(fromPane, trigger) {
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
-  var toField = form.querySelector('input[name="to"]')
-  if (!toField || !toField.value.trim()) {
+  if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }
@@ -25821,6 +26115,7 @@ function scheduleCompose(fromPane, trigger) {
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   params.set("schedule_date", dateValue)
   params.set("schedule_hour", hourValue)
   params.set("schedule_minute", minuteValue)
@@ -26048,8 +26343,24 @@ function _composeQuotedInlineImages(html) {
   return template.innerHTML
 }
 
+// _composeDropImageRefs takes Gofer's compose attributes off the images of a
+// message's own HTML. Compose sets them only for the message's own inline
+// parts, from the list the server sends; ones the sender wrote could name
+// another stored attachment for the reply to send.
+function _composeDropImageRefs(html) {
+  var template = document.createElement("template")
+  template.innerHTML = html || ""
+  var names = ["data-compose-inline-image", "data-attachment-id", "data-existing-attachment-id", "data-content-id", "data-filename", "data-content-type", "data-size", "data-preview-url", "data-compose-inline-quoted", "data-compose-remote-src"]
+  var imgs = template.content.querySelectorAll("img")
+  for (var i = 0; i < imgs.length; i++) {
+    for (var n = 0; n < names.length; n++) imgs[i].removeAttribute(names[n])
+  }
+  return template.innerHTML
+}
+
 function composeSourceBodyHTML(source) {
   var raw = source.html_body || ""
+  if (raw) raw = _composeDropImageRefs(raw)
   if (raw && !composeSourceRemoteAllowed(source)) raw = _composeHoldRemoteImages(raw)
   var html = raw ? _composeQuotedInlineImages(_composeHTMLForEditor(_sanitizeComposeHTML(raw), source.inline_images || [])) : ""
   if (html && html.trim()) return html
@@ -26144,6 +26455,8 @@ function composeValuesFromSource(source, mode) {
     from_email: "",
     send_via: "",
     draft_id: "",
+    // The server sends the source's attachments again only for it.
+    source_email_id: String(source.email_id || ""),
     to: "",
     cc: "",
     bcc: "",
@@ -26160,6 +26473,14 @@ function composeValuesFromSource(source, mode) {
     _ccVisible: false,
     _bccVisible: false,
     _composeDirty: "true"
+  }
+  // A message sent to an address at one of the account's catch-all domains
+  // is answered from that address, typed as a one-time From.
+  var oneTime = source.one_time_from
+  if (oneTime && oneTime.email) {
+    vals.one_time_from = "1"
+    vals.from_name = oneTime.name || ""
+    vals.from_email = oneTime.email
   }
   if (mode === "reply" || mode === "reply-all") {
     var replyTo = composeRecipientAddress(source.from_name, source.from_email)
@@ -26304,6 +26625,7 @@ function parseMailtoIntent(raw) {
   var bcc = joinedHeader("bcc")
   return {
     draft_id: "",
+    source_email_id: "",
     to: to,
     cc: cc,
     bcc: bcc,
@@ -26404,15 +26726,47 @@ function handleReply(el, mode) {
     })
 }
 
+// Only a concrete folder in a shared mailbox supplies a sender. Capture
+// it when Compose opens, since the list can change while the pane loads.
+function newComposeSharedFolder() {
+  var id = mailActionCurrentFolderID()
+  var link = id && document.querySelector('aside [data-sidebar-shared-mailbox] [data-mail-drop-folder="' + CSS.escape(id) + '"]')
+  if (!link) return null
+  return { accountId: link.dataset.mailDropAccount, mailbox: link.closest("[data-sidebar-shared-mailbox]").dataset.sidebarSharedMailbox }
+}
+
+// A new message in a shared folder goes out as a reply there does (see
+// replyFrom): by the identity made for the mailbox, or by one of the
+// account's with its address. With neither, the usual sender stays. The menu
+// lists only identities that can be used.
+function setSharedComposeFrom(form, folder) {
+  var mailbox = (folder.mailbox || "").trim().toLowerCase()
+  var items = Array.from(form.querySelectorAll("[data-compose-account-item][data-identity-id]"))
+  function identityBy(field) {
+    return items.find(function (item) {
+      return item.dataset.accountId === folder.accountId && item.dataset.identityId &&
+        mailbox && (item.dataset[field] || "").trim().toLowerCase() === mailbox
+    })
+  }
+  var match = identityBy("identityMailbox") || identityBy("identityEmail")
+  form._composeSharedFrom = match ? folder : null
+  if (match) setComposeAccount(form, match.dataset.accountId, match.dataset.identityId)
+}
+
 function openNewCompose() {
+  if (composeDialogOpen() || document.getElementById("compose-pane-form")) return
   resetComposeForm(false)
+  var form = document.getElementById("compose-form")
+  if (!form) return
+  form._composeSharedFrom = newComposeSharedFolder()
   var view = composeViewPreference("new")
   if (view === "pane" || view === "full") {
     openComposeInMain(view === "full", view === "full")
     return
   }
+  if (form._composeSharedFrom) setSharedComposeFrom(form, form._composeSharedFrom)
   openComposeDialog("new")
-  applyDefaultComposeSignatureWhenReady(document.getElementById("compose-form"), true)
+  applyDefaultComposeSignatureWhenReady(form, true)
 }
 
 function composeOpeningHTML() {
@@ -26787,14 +27141,21 @@ function confirmPermanentSearchDelete(targets) {
       if (targets.some(function (target) { return window.mailRemovalBlocked(target.id) })) return
       var completeRemoval = one && window.beginMailRemovalSelection(String(targets[0].id), targets[0].thread)
       var run = Promise.resolve()
+      var sends = { sends_canceled: 0, sends_sending: 0 }
       for (var start = 0; start < targets.length; start += 200) {
         run = run.then(function (chunk) {
           return fetch("/api/messages/delete", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify(mailActionPayload({ targets: chunk, permanent: true })),
-          }).then(function (response) { if (!response.ok) return mailDeleteResponseError(response) })
+          }).then(function (response) {
+            if (!response.ok) return mailDeleteResponseError(response)
+            return response.json().catch(function () { return null }).then(function (data) {
+              if (data) { sends.sends_canceled += data.sends_canceled || 0; sends.sends_sending += data.sends_sending || 0 }
+            })
+          })
         }.bind(null, targets.slice(start, start + 200)))
       }
+      run = run.then(function () { showDeletedSendToast(sends) })
       run.then(function () {
         var container = document.getElementById("mail-list-scroll")
         var controller = container && container._virtualMailList
@@ -26823,10 +27184,27 @@ function mailDeleteResponseError(response) {
 
 // A batch of mail actions that skipped mail of an account without the folder
 // it needs says so, and offers to choose the folder.
+// Deleting a message that was still waiting to be sent calls the send off,
+// and the person hears that it won't go out. One already being sent can't
+// be called back, and they hear that instead.
+function showDeletedSendToast(result) {
+  if (!result) return
+  if (result.sends_sending) {
+    showGoferToast({ id: "mail-send-sending", title: goferTn("js.mail.send_already_sending", Number(result.sends_sending)), variant: "warning", icon: "warning", position: "bottom-right", duration: 8000, dismissible: true })
+  }
+  if (result.sends_canceled) {
+    showGoferToast({ id: "mail-send-canceled", title: goferTn("js.mail.send_canceled", Number(result.sends_canceled)), variant: "info", icon: "info", position: "bottom-right", duration: 5000, dismissible: true })
+  }
+}
+
 function showMailActionSkippedToast(action, totals) {
+  showDeletedSendToast(totals)
   if (totals && totals.kept_trash && totals.kept_trash.length) confirmPermanentSearchDelete(totals.kept_trash)
   var missing = totals && totals.missingFolder
   if (!missing) return
+  // Not spam and Move to inbox put mail back in the Inbox, which Local
+  // folders may not have.
+  if (action === "not-spam" || action === "unarchive") return showMissingFolderToast(missing, goferT("js.mail.move_failed"))
   var count = action === "delete" ? totals.no_trash : (action === "archive" ? totals.no_archive : totals.failed)
   var verb = action === "delete" ? "deleted" : (action === "archive" ? "archived" : "spam")
   var title = count ? goferTn("js.mail.skipped." + verb, Number(count)) : goferT("js.mail.skipped." + verb + ".some")
@@ -26850,7 +27228,7 @@ function parseMissingFolder(value) {
   return parts.length === 2 && parts[0] && parts[1] ? { account: parts[0], role: parts[1] } : null
 }
 
-var MISSING_FOLDER_ROLES = { sent: true, drafts: true, trash: true, junk: true, archive: true }
+var MISSING_FOLDER_ROLES = { inbox: true, sent: true, drafts: true, trash: true, junk: true, archive: true }
 
 // showMissingFolderToast says an account has no folder for a role and offers
 // to choose one. extra adds to the toast, such as a way around it.
@@ -26859,7 +27237,9 @@ function showMissingFolderToast(missing, title, extra) {
   // without a sentence of its own is not named: its id means nothing to
   // people.
   if (missing.role === "spam") missing.role = "junk"
-  var known = MISSING_FOLDER_ROLES[missing.role]
+  // Only Local folders can lack an Inbox that can be chosen; a shared
+  // mailbox's is the server's.
+  var known = MISSING_FOLDER_ROLES[missing.role] && !(missing.shared && missing.role === "inbox")
   if (missing.shared) {
     // None of the account's own folders is used instead. Where the server
     // names the mailbox, one of its folders can be chosen for the role.
@@ -26911,8 +27291,11 @@ function requestMailDelete(emailId, url, thread, permanent) {
   fetch(url, { method: "DELETE" })
     .then(function (response) {
       if (!response.ok) return mailDeleteResponseError(response)
-      finishOptimisticMailRemoval(vml, completeRemoval)
-      showMailDeletedToast(thread, permanent)
+      return response.json().catch(function () { return null }).then(function (result) {
+        finishOptimisticMailRemoval(vml, completeRemoval)
+        showMailDeletedToast(thread, permanent)
+        showDeletedSendToast(result)
+      })
     })
     .catch(function (err) { failMailDelete(emailId, vml, err, permanent ? url : mailPermanentDeleteURL(url), completeRemoval) })
 }
@@ -27498,7 +27881,7 @@ function markSpamState(emailId, notSpam, thread) {
   })
     .then(function (response) {
       var missing = missingFolderFromResponse(response)
-      if (missing) showMissingFolderToast(missing, goferT("js.mail.spam.failed"))
+      if (missing) showMissingFolderToast(missing, goferT(notSpam ? "js.mail.move.email_failed" : "js.mail.spam.failed"))
       var mailView = document.getElementById("mail-view")
       if (mailView) setMailViewEmpty()
       var container = document.getElementById("mail-list-scroll")
@@ -27818,7 +28201,15 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
           throw err
         })
       }
-      if (completeRemoval) return response.json()
+      // Local folders may have no Inbox to move the email to. It stayed where
+      // it was, so it goes back in the list.
+      var missing = missingFolderFromResponse(response)
+      if (missing) {
+        var err = new Error("no folder to move to")
+        err.missingFolder = missing
+        throw err
+      }
+      return response.json().catch(function () { return null })
     })
     .then(function (result) {
       if (completeRemoval && !result.updated) {
@@ -27829,12 +28220,14 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
         return
       }
       finishOptimisticMailRemoval(vml, completeRemoval)
+      showDeletedSendToast(result)
       if (report) report.moved()
     })
     .catch(function (err) {
       if (completeRemoval) completeRemoval(false)
       else restoreOptimisticMailRemoval(emailId, vml)
-      if (report) report.failed(err && err.reason ? err.reason : goferT("js.common.please_try_again"))
+      if (err && err.missingFolder) showMissingFolderToast(err.missingFolder, goferT("js.mail.move.email_failed"))
+      else if (report) report.failed(err && err.reason ? err.reason : goferT("js.common.please_try_again"))
     })
 }
 
@@ -28648,62 +29041,173 @@ window.addEventListener("message", function (e) {
   if (!iframe) return
   var emailId = iframe.getAttribute("data-email-id") || ""
   if (!/^\d+$/.test(emailId) || (e.data.emailId !== undefined && String(e.data.emailId) !== emailId)) return
-  if (e.data.type === "emailBodyResize") {
-    var height = Number(e.data.height)
-    if (!isFinite(height) || height < 0) return
+  var attempt = iframe._bodyAttempt
+  // WindowProxy survives a location replacement, and an old frame document
+  // can still have a queued report after the parent starts a new body request.
+  var type = e.data.type
+  if (attempt && (type === "emailBodyReady" || type === "emailBodyResize" || type === "emailBodyError") &&
+    e.data.requestId !== attempt.id) return
+  if (type === "emailBodyReady" && !iframe._bodyReported) {
+    if (attempt) stopEmailBodyWatchdog(attempt)
     iframe._bodyReported = true
-    // A collapsed thread message isn't laid out, so its body reports a height
-    // for no width at all. Expanding it waits for a report at its real width.
-    // The body sends the width it was laid out at; reading the frame's width
-    // here instead laid the page out for every report.
-    var reportedWidth = Number(e.data.width)
-    iframe._bodyMeasuredWidth = isFinite(reportedWidth) && e.data.width !== undefined ? Math.round(reportedWidth) : iframe.clientWidth
-    iframe.style.height = Math.ceil(height) + "px"
-    iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
-    iframe.classList.remove("opacity-0")
+    iframe.hidden = false
     var loader = document.querySelector('[data-email-body-loading="' + emailId + '"]')
-    if (loader) loader.remove()
+    if (loader) loader.classList.add("hidden")
     clearEmailBodyError(emailId)
+    // Attachments wait for this event because they may only be known after
+    // the body arrived. Geometry no longer decides whether it arrived.
+    iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
+    showEmailInMailvelope(iframe)
     if (iframe.dataset.translationActive === "true" && typeof window.goferEmailTranslationFrameLoaded === "function") {
       window.goferEmailTranslationFrameLoaded(emailId)
     }
+  }
+  if (type === "emailBodyResize") {
+    var height = Number(e.data.height)
+    var width = e.data.width === undefined ? iframe.clientWidth : Math.round(Number(e.data.width))
+    if ((attempt && attempt.failed) || !isFinite(height) || height <= 0 || !isFinite(width) || width <= 0) return
+    iframe._bodyMeasuredWidth = width
+    // A narrow reader scrolls within a stable frame. Sender CSS that depends
+    // on the frame's height cannot resize that viewport.
+    if (iframe.dataset.bodyScrollViewport !== "true" || !emailBodyWantsLargeText()) {
+      iframe.style.height = Math.ceil(height) + "px"
+    }
+    if (iframe._bodyReported) iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
   }
   if (e.data.type === "remoteContentBlocked") {
     var banners = document.querySelectorAll('[data-remote-content-banner="' + emailId + '"]')
     for (var b = 0; b < banners.length; b++) banners[b].classList.remove("hidden")
   }
   if (e.data.type === "emailBodyError") {
+    if (attempt) {
+      stopEmailBodyWatchdog(attempt)
+      attempt.failed = true
+    }
     iframe._bodyReported = true
-    showEmailBodyError(Object.assign({}, e.data, { emailId: emailId }))
+    showEmailBodyError(Object.assign({}, e.data, { emailId: emailId }), iframe, true)
   }
   if (e.data.type === "emailOpenFile") {
     downloadEmailFile(emailId, e.data.href)
   }
 })
 
-// A body that loaded but never reported its height or an error would leave
-// the reader waiting forever. That happens when something keeps the body's own
-// scripts from running, such as a browser extension or a proxy that changes
-// the page's security policy, so after a short wait the pane says so. A report
-// that still arrives later removes the explanation again.
+// Mailvelope can't decrypt inside a message's frame: the frame is sandboxed,
+// and Mailvelope's own frame inside it loses its access to the extension and
+// stays blank. When someone has allowed Mailvelope's API for Gofer, an
+// encrypted message is shown in Mailvelope's frame on the page instead, in
+// place of the message frame and the style and translation controls, which
+// would act on the hidden frame. Without the API nothing changes. When the
+// message can't be opened in Mailvelope, the message frame stays and a notice
+// says why.
+function showEmailInMailvelope(iframe) {
+  var mailvelope = window.mailvelope
+  if (iframe._mailvelopeChecked || !mailvelope || typeof mailvelope.createDisplayContainer !== "function") return
+  iframe._mailvelopeChecked = true
+  var emailId = iframe.getAttribute("data-email-id") || ""
+  var scope = iframe.parentNode
+  if (!/^\d+$/.test(emailId) || !scope) return
+  var container = scope.querySelector('[data-email-mailvelope="' + emailId + '"]')
+  var notice = scope.querySelector('[data-email-mailvelope-error="' + emailId + '"]')
+  if (!container || !notice) return
+  var tools = document.querySelectorAll('[data-email-translation-shell="' + emailId + '"], [data-email-body-tools="' + emailId + '"]')
+  var setShown = function (shown) {
+    container.classList.toggle("hidden", !shown)
+    iframe.classList.toggle("hidden", shown)
+    for (var i = 0; i < tools.length; i++) tools[i].classList.toggle("hidden", shown)
+  }
+  var fail = function () {
+    setShown(false)
+    container.textContent = ""
+    notice.classList.remove("hidden")
+  }
+  fetch("/api/messages/" + emailId + "/pgp", { credentials: "same-origin" }).then(function (res) {
+    if (res.status === 204) return ""
+    if (!res.ok) throw new Error("encrypted message unavailable: " + res.status)
+    return res.text()
+  }).then(function (armored) {
+    if (!armored || !iframe.isConnected) return
+    setShown(true)
+    // Mailvelope shows its own errors, such as a missing key, in its frame
+    // and resolves with them. It rejects only when it couldn't start at all.
+    return mailvelope.createDisplayContainer("#" + container.id, armored)
+  }).catch(fail)
+}
+
+// Mailvelope adds its API after the page has loaded, often after the first
+// message is already open.
+window.addEventListener("mailvelope", function () {
+  var frames = document.querySelectorAll("[data-email-body-frame]")
+  for (var i = 0; i < frames.length; i++) {
+    var attempt = frames[i]._bodyAttempt
+    if (frames[i]._bodyReported && (!attempt || !attempt.failed)) showEmailInMailvelope(frames[i])
+  }
+})
+
+function stopEmailBodyWatchdog(attempt) {
+  if (attempt.timer === null) return
+  clearTimeout(attempt.timer)
+  attempt.timer = null
+}
+
+// A request may never reach the iframe's load event. Give the request
+// longer than a loaded document, which should report readiness or an error soon.
+function startEmailBodyWatchdog(iframe) {
+  var attempt = iframe._bodyAttempt
+  if (!attempt || attempt.timer !== null || attempt.timedOut || iframe._bodyReported || document.hidden) return
+  var timer = setTimeout(function () {
+    if (iframe._bodyAttempt !== attempt || attempt.timer !== timer) return
+    attempt.timer = null
+    // A background page or closed thread can't give a useful measurement.
+    // Restoring it can restart this check without requesting the body again.
+    if (iframe._bodyReported || !iframe.isConnected || document.hidden || iframe.clientWidth <= 0) return
+    attempt.timedOut = true
+    var message = goferT(attempt.loaded ? "js.mail.body.no_response" : "js.common.please_try_again")
+    showEmailBodyError({ emailId: iframe.dataset.emailId, kind: "failed", message: message }, iframe)
+  }, attempt.loaded ? 2000 : 15000)
+  attempt.timer = timer
+}
+
 document.addEventListener("load", function (e) {
   var iframe = e.target
   if (!iframe || !iframe.matches || !iframe.matches("[data-email-body-frame]")) return
-  if (!iframe.dataset.bodySrc && !iframe.getAttribute("src")) return
-  clearTimeout(iframe._bodySilenceTimer)
-  if (iframe._bodyReported) return
-  iframe._bodySilenceTimer = setTimeout(function () {
-    if (iframe._bodyReported || !iframe.isConnected) return
-    showEmailBodyError({ emailId: iframe.getAttribute("data-email-id"), kind: "failed", message: goferT("js.mail.body.no_response") })
-  }, 2000)
+  var attempt = iframe._bodyAttempt
+  if (!attempt || iframe._bodyReported || attempt.loaded || attempt.timedOut) return
+  attempt.loaded = true
+  stopEmailBodyWatchdog(attempt)
+  startEmailBodyWatchdog(iframe)
 }, true)
 
-// The body iframe stays hidden until it reports a height, so a failed load
-// replaces the loader with an explanation here instead.
-function showEmailBodyError(failure) {
+function updateEmailBodyWatchdogs(root, paused) {
+  var frames = root.querySelectorAll("[data-email-body-frame]")
+  for (var i = 0; i < frames.length; i++) {
+    var frame = frames[i]
+    if (!frame._bodyAttempt) continue
+    if (paused) stopEmailBodyWatchdog(frame._bodyAttempt)
+    else startEmailBodyWatchdog(frame)
+  }
+}
+
+document.addEventListener("visibilitychange", function () {
+  updateEmailBodyWatchdogs(document, document.hidden)
+})
+window.addEventListener("pagehide", function () {
+  updateEmailBodyWatchdogs(document, true)
+})
+window.addEventListener("pageshow", function () {
+  updateEmailBodyWatchdogs(document, document.hidden)
+})
+document.addEventListener("toggle", function (e) {
+  if (e.target.matches && e.target.matches("[data-thread-details]")) {
+    updateEmailBodyWatchdogs(e.target, !e.target.open)
+  }
+}, true)
+
+// A timeout can explain the wait, but only a confirmed frame error
+// replaces the iframe with the retry action.
+function showEmailBodyError(failure, iframe, confirmedFrameError) {
   var emailId = String(failure.emailId)
-  var iframe = document.querySelector('[data-email-body-frame][data-email-id="' + emailId + '"]')
-  if (!iframe) return
+  if (!iframe.isConnected) return
+  if (confirmedFrameError) iframe.hidden = true
   clearEmailBodyError(emailId)
   var loader = document.querySelector('[data-email-body-loading="' + emailId + '"]')
   if (loader) loader.classList.add("hidden")
@@ -28781,7 +29285,7 @@ function showEmailBodyError(failure) {
             if (window.htmx && mailView && mailView.contains(iframe)) {
               htmx.ajax("GET", mailViewRequestURL(emailId), { target: "#mail-view", swap: "innerHTML" })
             } else {
-              applyEmailBodyTheme(iframe)
+              applyEmailBodyTheme(iframe, true)
             }
             return
           }
@@ -28803,9 +29307,26 @@ function showEmailBodyError(failure) {
     retry.textContent = goferT("js.mail.body.retry")
     retry.addEventListener("click", function () {
       if (failure.accountId) delete accountsNeedingReconnect[failure.accountId]
-      applyEmailBodyTheme(iframe)
+      applyEmailBodyTheme(iframe, true)
     })
     actions.appendChild(retry)
+  }
+  // The mail server couldn't be reached, and keeping the account's mail on
+  // this server would have shown the message.
+  if (failure.keepAccountId) {
+    var keepNote = document.createElement("p")
+    keepNote.className = "mt-2 text-xs leading-relaxed text-muted-foreground"
+    keepNote.setAttribute("data-email-body-keep-hint", "")
+    keepNote.textContent = goferT("js.mail.body.keep_hint")
+    card.appendChild(keepNote)
+    var keep = document.createElement("button")
+    keep.type = "button"
+    keep.className = buttonClass
+    keep.textContent = goferT("js.mail.body.keep_mail")
+    keep.addEventListener("click", function () {
+      if (window.htmx) htmx.ajax("GET", "/api/accounts/" + encodeURIComponent(failure.keepAccountId) + "/keep-content/manage", { target: "#edit-account-container", swap: "innerHTML" })
+    })
+    actions.appendChild(keep)
   }
   if (actions.childNodes.length) card.appendChild(actions)
   iframe.parentNode.insertBefore(card, iframe)
@@ -28836,29 +29357,25 @@ function translatedEmailBodyURL(iframe, theme, bg, fg, link, original) {
   if (!original && bg) params.set("bg", bg)
   if (!original && fg) params.set("fg", fg)
   if (!original && link) params.set("link", link)
-  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
   if (emailBodyWantsLargeText()) params.set("text", "large")
   params.set("provider", iframe.dataset.translationProvider || "google_web_basic")
   params.set("target_language", iframe.dataset.translationTargetLanguage || "en")
+  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
   return "/email/" + iframe.dataset.emailId + "/body/translated?" + params.toString()
 }
 
-function applyEmailBodyTheme(targetFrame) {
+function applyEmailBodyTheme(targetFrame, forceReload) {
   if (!targetFrame) {
     var frames = document.querySelectorAll("[data-email-body-frame]")
     if (!frames.length) {
       var single = document.getElementById("email-body-frame")
       if (single) frames = [single]
     }
-    for (var i = 0; i < frames.length; i++) applyEmailBodyTheme(frames[i])
+    for (var i = 0; i < frames.length; i++) applyEmailBodyTheme(frames[i], forceReload)
     return
   }
   var iframe = targetFrame
   if (!iframe || !iframe.dataset.emailId) return
-  iframe.classList.add("opacity-0")
-  clearEmailBodyError(iframe.dataset.emailId)
-  var loader = document.querySelector('[data-email-body-loading="' + iframe.dataset.emailId + '"]')
-  if (loader) loader.classList.remove("hidden")
   var baseTheme = getEmailBodyBaseTheme()
   var bodyMode = iframe.dataset.bodyMode || (iframe.dataset.forceScheme === "opposite" ? oppositeEmailBodyTheme(baseTheme) : defaultEmailBodyMode())
   var original = bodyMode === "original"
@@ -28882,31 +29399,57 @@ function applyEmailBodyTheme(targetFrame) {
   if (!original && bg) params.set("bg", bg)
   if (!original && fg) params.set("fg", fg)
   if (!original && link) params.set("link", link)
-  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
   if (emailBodyWantsLargeText()) params.set("text", "large")
-  setEmailBodyFrameSrc(iframe, iframe.dataset.translationActive === "true" ?
+  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
+  var url = iframe.dataset.translationActive === "true" ?
     translatedEmailBodyURL(iframe, theme, bg, fg, link, original) :
-    "/email/" + iframe.dataset.emailId + "/body?" + params.toString())
+    "/email/" + iframe.dataset.emailId + "/body?" + params.toString()
+  var requested = setEmailBodyFrameSrc(iframe, url, forceReload)
   updateEmailBodySchemeButton(iframe, baseTheme, theme, bodyMode)
+  return requested
 }
+
+var emailBodyRequestID = 0
 
 // Reloading the body by assigning a new src adds an entry to the page's history, so
 // Back would step through every restyle, translation or remote-content load before
 // leaving the message. After the first load the frame's location is replaced instead,
 // and the current address is kept in data-body-src, since src then goes stale.
-function setEmailBodyFrameSrc(iframe, url) {
-  var absolute = new URL(url, window.location.origin).toString()
+function setEmailBodyFrameSrc(iframe, url, forceReload) {
+  if (!iframe.isConnected) return false
+  var address = new URL(url, window.location.origin)
+  address.searchParams.delete("body_request")
+  var absolute = address.toString()
+  if (!forceReload && iframe.dataset.bodySrc === absolute) return false
+
+  if (iframe._bodyAttempt) stopEmailBodyWatchdog(iframe._bodyAttempt)
+  var attempt = { id: String(++emailBodyRequestID), timer: null, loaded: false }
+  iframe._bodyAttempt = attempt
   iframe._bodyReported = false
-  clearTimeout(iframe._bodySilenceTimer)
+  iframe._bodyMeasuredWidth = undefined
+  iframe.dataset.bodySrc = absolute
+  // Fit the loaded document until a narrow request has enabled inner scrolling.
+  // Resizing the parent alone never clips a body loaded at desktop size.
+  iframe.dataset.bodyScrollViewport = String(address.searchParams.get("text") === "large")
+  iframe.hidden = false
+  iframe.classList.remove("opacity-0")
+  clearEmailBodyError(iframe.dataset.emailId)
+  var loader = document.querySelector('[data-email-body-loading="' + iframe.dataset.emailId + '"]')
+  if (loader) loader.classList.remove("hidden")
+  startEmailBodyWatchdog(iframe)
+
+  // Keep data-body-src independent of the attempt, so incidental updates
+  // reuse the requested body and an explicit Retry starts a new document.
+  address.searchParams.set("body_request", attempt.id)
+  var requestURL = address.toString()
   if (iframe.getAttribute("src") && iframe.contentWindow) {
     try {
-      iframe.contentWindow.location.replace(absolute)
-      iframe.dataset.bodySrc = absolute
-      return
+      iframe.contentWindow.location.replace(requestURL)
+      return true
     } catch (e) {}
   }
-  iframe.dataset.bodySrc = absolute
-  iframe.src = absolute
+  iframe.src = requestURL
+  return true
 }
 
 function emailBodyFrameSrc(iframe) {
@@ -29227,8 +29770,10 @@ function _readComposeFormValues(form) {
   }
   vals._ccVisible = ccVisible
   vals._bccVisible = bccVisible
+  vals.draft_version = form.dataset.draftVersion || ""
   vals._composeDirty = form.dataset.composeDirty || "false"
   vals._kind = form.dataset.composeKind || ""
+  vals._sharedFrom = form._composeSharedFrom
   vals.attachments = readComposeAttachments(form)
   vals.inline_images = readComposeInlineImages(form)
   return vals
@@ -29236,6 +29781,8 @@ function _readComposeFormValues(form) {
 
 function _writeComposeFormValues(form, vals, prefix) {
   if (!form || !vals) return
+  form.dataset.draftVersion = vals.draft_version || ""
+  resetComposeDraftSave(form)
   var inputs = form.querySelectorAll("input, textarea")
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && vals[inputs[i].name] !== undefined) {
@@ -29250,6 +29797,10 @@ function _writeComposeFormValues(form, vals, prefix) {
     setComposeAccount(form, vals.account_id, vals.identity_id)
   }
   if (vals.account_id) syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", vals.account_id, vals.identity_id)
+  // The pane's menu was just rendered, so it can know the shared sender when
+  // the window's older one didn't.
+  form._composeSharedFrom = null
+  if (vals._sharedFrom) setSharedComposeFrom(form, vals._sharedFrom)
   syncComposeOneTimeFrom(form)
   _applyComposeFormat(form, _composeKnownFormat(vals.compose_format) || composeDefaultFormat())
   _setComposeEditorValue(form, vals.body || "", vals.html_body || "", vals.inline_images || [])
@@ -29290,7 +29841,7 @@ function writeComposePane(html, vals, fullWidth, instantFullWidth) {
 
   var paneForm = document.getElementById("compose-pane-form")
   _writeComposeFormValues(paneForm, vals, "compose-pane-")
-  if (!vals || !vals._skipDefaultSignature) applyDefaultComposeSignatureWhenReady(paneForm, false)
+  if (!vals || !vals._skipDefaultSignature) applyDefaultComposeSignatureWhenReady(paneForm, !!(vals && vals._sharedFrom))
 
   if (vals._ccVisible) {
     var ccField = document.getElementById("pane-cc-field")
@@ -29646,9 +30197,8 @@ function collapseComposeFullWidth() {
     var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     var openingContent = opening.map(contentOf)
 
-    // Open the new messages a pixel tall while their bodies measure: Chrome
-    // pauses rendering of a hidden cross-origin frame, and the body can only
-    // report its height while it renders.
+    // Open the new messages a pixel tall to start rendering their bodies
+    // before measuring the animation's target height.
     list._threadBusy = true
     opening.forEach(function (el, i) {
       var ct = openingContent[i]
