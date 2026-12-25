@@ -16,7 +16,7 @@ assert(start >= 0 && end > start)
 
 const toasts = []
 const window = { location: { href: '' } }
-const context = vm.createContext(loadI18n({ showGoferToast(toast) { toasts.push(toast) }, window }))
+const context = vm.createContext(loadI18n({ showDeletedSendToast() {}, showGoferToast(toast) { toasts.push(toast) }, window }))
 vm.runInContext(source.slice(start, end), context)
 const response = value => ({ headers: { get: name => (name === 'X-Gofer-Missing-Folder' ? value : null) } })
 

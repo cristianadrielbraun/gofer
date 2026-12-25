@@ -94,7 +94,7 @@ func (h *Handler) handleMarkMessagesSpamState(w http.ResponseWriter, r *http.Req
 				}
 			}
 			if len(moving) > 0 {
-				if err := h.queueMessageMoves(ctx, moving, destFolderID); err != nil {
+				if _, err := h.queueMessageMoves(ctx, moving, destFolderID); err != nil {
 					if firstErr == nil {
 						firstErr = err
 					}

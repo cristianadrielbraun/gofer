@@ -22,6 +22,7 @@ function setup(response) {
     mailAccountsWithoutArchive: () => [],
     missingFolderFromResponse: r => r.missing || null,
     showMissingFolderToast: missing => state.missing.push(missing),
+    showDeletedSendToast() {},
     goferT: key => key,
     goferTn: (key, n) => key + ':' + n,
     showGoferToast: toast => state.toasts.push(toast),

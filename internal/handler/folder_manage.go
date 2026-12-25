@@ -575,17 +575,18 @@ func (h *Handler) handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 		writeFolderError(w, r, "delete the folder", err)
 		return
 	}
+	var sends storage.DeletedSendOutcome
 	if r.PostFormValue("permanent") == "1" {
-		err = h.deleteFolder(ctx, owner, folder, provider)
+		sends, err = h.deleteFolder(ctx, owner, folder, provider)
 	} else {
-		err = h.trashFolder(ctx, owner, folder, provider)
+		sends, err = h.trashFolder(ctx, owner, folder, provider)
 	}
 	if err != nil {
 		writeFolderError(w, r, "delete the folder", err)
 		return
 	}
 	h.folderMailboxesChanged(ctx, owner, folder.AccountID)
-	writeFolderJSON(w, folderChange{ID: folder.ID})
+	writeFolderJSON(w, withSendOutcome(map[string]any{"id": folder.ID}, sends))
 }
 
 // folderTrashRefusal is a folder that can't go into Trash; the page offers
@@ -626,16 +627,18 @@ func ownFolderRefusal(folder storage.ManagedFolder, inside, action string) folde
 // trashFolder moves a folder into its account's Trash, or a shared
 // mailbox's folder into that mailbox's own Trash. It never moves a folder
 // out of its shared mailbox: with no Trash there, the page offers to delete
-// it for good instead.
-func (h *Handler) trashFolder(ctx context.Context, owner string, folder storage.ManagedFolder, provider string) error {
+// it for good instead. It says what that did to sends still waiting on the
+// messages in the folder.
+func (h *Handler) trashFolder(ctx context.Context, owner string, folder storage.ManagedFolder, provider string) (storage.DeletedSendOutcome, error) {
+	var sends storage.DeletedSendOutcome
 	if err := checkFolderChangeable(folder, "deleted"); err != nil {
-		return err
+		return sends, err
 	}
 	if provider == providers.ProviderGmail {
-		return folderRefusal("Gmail has labels instead of folders.")
+		return sends, folderRefusal("Gmail has labels instead of folders.")
 	}
 	if folder.InTrash {
-		return folderTrashRefusal("“" + folder.Name + "” is already in Trash.")
+		return sends, folderTrashRefusal("“" + folder.Name + "” is already in Trash.")
 	}
 	var trash storage.ManagedFolder
 	err := h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
@@ -645,20 +648,20 @@ func (h *Handler) trashFolder(ctx context.Context, owner string, folder storage.
 	})
 	var missing *storage.SharedFolderMissingError
 	if errors.As(err, &missing) {
-		return folderTrashRefusal("This shared mailbox has no Trash folder to put “" + folder.Name + "” in.")
+		return sends, folderTrashRefusal("This shared mailbox has no Trash folder to put “" + folder.Name + "” in.")
 	}
 	if errors.Is(err, storage.ErrFolderNotManaged) {
-		return folderTrashRefusal("This account has no Trash folder to put “" + folder.Name + "” in.")
+		return sends, folderTrashRefusal("This account has no Trash folder to put “" + folder.Name + "” in.")
 	}
 	if err != nil {
-		return err
+		return sends, err
 	}
-	err = h.moveFolder(ctx, owner, folder, provider, &trash)
+	sends, err = h.moveFolder(ctx, owner, folder, provider, &trash)
 	var refusal folderRefusal
 	if errors.As(err, &refusal) || errors.Is(err, errFolderServer) {
-		return folderTrashRefusal("“" + folder.Name + "” couldn't be moved to Trash. " + strings.TrimSuffix(err.Error(), ".") + ".")
+		return sends, folderTrashRefusal("“" + folder.Name + "” couldn't be moved to Trash. " + strings.TrimSuffix(err.Error(), ".") + ".")
 	}
-	return err
+	return sends, err
 }
 
 // handleRestoreFolder moves a folder out of Trash, to the top of its
@@ -676,15 +679,16 @@ func (h *Handler) handleRestoreFolder(w http.ResponseWriter, r *http.Request) {
 	if err == nil && folder.SharedMailbox != "" {
 		target, err = h.sharedMailboxTop(ctx, owner, folder, provider)
 	}
+	var sends storage.DeletedSendOutcome
 	if err == nil {
-		err = h.moveFolder(ctx, owner, folder, provider, target)
+		sends, err = h.moveFolder(ctx, owner, folder, provider, target)
 	}
 	if err != nil {
 		writeFolderError(w, r, "move the folder out of Trash", err)
 		return
 	}
 	h.folderMailboxesChanged(ctx, owner, folder.AccountID)
-	writeFolderJSON(w, folderChange{ID: folder.ID})
+	writeFolderJSON(w, withSendOutcome(map[string]any{"id": folder.ID}, sends))
 }
 
 // sharedMailboxTop is where a folder of a shared mailbox goes when it
@@ -762,15 +766,16 @@ func (h *Handler) handleMoveFolderTo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	owner := h.userID(ctx)
 	folder, provider, err := h.managedFolder(ctx, owner, r.PathValue("id"))
+	var sends storage.DeletedSendOutcome
 	if err == nil {
-		err = h.moveFolderTo(ctx, owner, folder, provider, strings.TrimSpace(r.PostFormValue("parent")))
+		sends, err = h.moveFolderTo(ctx, owner, folder, provider, strings.TrimSpace(r.PostFormValue("parent")))
 	}
 	if err != nil {
 		writeFolderError(w, r, "move the folder", err)
 		return
 	}
 	h.folderMailboxesChanged(ctx, owner, folder.AccountID)
-	writeFolderJSON(w, folderChange{ID: folder.ID, Name: folder.Name})
+	writeFolderJSON(w, withSendOutcome(map[string]any{"id": folder.ID, "name": folder.Name}, sends))
 }
 
 // checkFolderMovable says whether a folder can be moved to another place in
@@ -783,29 +788,30 @@ func checkFolderMovable(folder storage.ManagedFolder, provider string) error {
 	return checkFolderChangeable(folder, "moved")
 }
 
-func (h *Handler) moveFolderTo(ctx context.Context, owner string, folder storage.ManagedFolder, provider, parentID string) error {
+func (h *Handler) moveFolderTo(ctx context.Context, owner string, folder storage.ManagedFolder, provider, parentID string) (storage.DeletedSendOutcome, error) {
+	var sends storage.DeletedSendOutcome
 	if err := checkFolderMovable(folder, provider); err != nil {
-		return err
+		return sends, err
 	}
 	if parentID == folder.ParentID {
-		return nil
+		return sends, nil
 	}
 	var target *storage.ManagedFolder
 	if parentID != "" {
 		if parentID == folder.ID {
-			return folderRefusal("A folder can't be moved into itself.")
+			return sends, folderRefusal("A folder can't be moved into itself.")
 		}
 		for _, child := range folder.Descendants {
 			if child.ID == parentID {
-				return folderRefusal("A folder can't be moved into one of its own subfolders.")
+				return sends, folderRefusal("A folder can't be moved into one of its own subfolders.")
 			}
 		}
 		parent, _, err := h.managedFolder(ctx, owner, parentID)
 		if err != nil {
-			return err
+			return sends, err
 		}
 		if parent.AccountID != folder.AccountID {
-			return storage.ErrFolderNotManaged
+			return sends, storage.ErrFolderNotManaged
 		}
 		target = &parent
 	}
@@ -817,7 +823,7 @@ func (h *Handler) moveFolderTo(ctx context.Context, owner string, folder storage
 		return err
 	})
 	if err != nil {
-		return err
+		return sends, err
 	}
 	return h.moveFolder(ctx, owner, folder, provider, target)
 }
@@ -840,41 +846,46 @@ func (h *Handler) freeFolderName(ctx context.Context, owner, accountID, parentID
 
 // moveFolder moves a folder, with what's in it, inside target, or to the
 // top of the account when target is nil. It keeps its name unless a folder
-// there has it already.
-func (h *Handler) moveFolder(ctx context.Context, owner string, folder storage.ManagedFolder, provider string, target *storage.ManagedFolder) error {
+// there has it already. It says what a move into Trash did to sends still
+// waiting on the messages in the folder.
+func (h *Handler) moveFolder(ctx context.Context, owner string, folder storage.ManagedFolder, provider string, target *storage.ManagedFolder) (storage.DeletedSendOutcome, error) {
+	var sends storage.DeletedSendOutcome
 	targetID := ""
 	if target != nil {
 		targetID = target.ID
 	}
 	name, err := h.freeFolderName(ctx, owner, folder.AccountID, targetID, folder.Name, folder.ID)
 	if err != nil {
-		return err
+		return sends, err
 	}
 	path := name
 	if target != nil {
 		path = target.RemoteID + "/" + name
 	}
-	saveMove := func(parentID, newRemote, shown string, delimiter rune) error {
-		return h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
-			return db.MoveFolder(ctx, folder.AccountID, folder.ID, parentID, folder.RemoteID, newRemote, shown, delimiter)
+	saveMove := func(parentID, newRemote, shown string, delimiter rune) (storage.DeletedSendOutcome, error) {
+		err := h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
+			var err error
+			sends, err = db.MoveFolder(ctx, folder.AccountID, folder.ID, parentID, folder.RemoteID, newRemote, shown, delimiter)
+			return err
 		})
+		return sends, err
 	}
 	cfg, password, err := h.mailAccountAccess(ctx, owner, folder.AccountID)
 	if err != nil {
-		return err
+		return sends, err
 	}
 
 	switch provider {
 	case providers.ProviderLocal:
 		return saveMove(targetID, path, name, '/')
 	case providers.ProviderGmail:
-		return folderRefusal("Gmail has labels instead of folders.")
+		return sends, folderRefusal("Gmail has labels instead of folders.")
 	case providers.ProviderOutlook:
 		api := h.folderAPI(owner, folder.AccountID)
 		folderURL := outlookGraphBaseURL + "/me/mailFolders/" + url.PathEscape(folder.ProviderRemoteID)
 		if name != folder.Name {
 			if err := api.send(ctx, http.MethodPatch, folderURL, map[string]string{"displayName": name}, nil); err != nil {
-				return folderServerError(err)
+				return sends, folderServerError(err)
 			}
 		}
 		destination := "msgfolderroot"
@@ -885,39 +896,42 @@ func (h *Handler) moveFolder(ctx context.Context, owner string, folder storage.M
 			ID string `json:"id"`
 		}
 		if err := api.send(ctx, http.MethodPost, folderURL+"/move", map[string]string{"destinationId": destination}, &moved); err != nil {
-			return folderServerError(err)
+			return sends, folderServerError(err)
 		}
 		if moved.ID != "" && moved.ID != folder.ProviderRemoteID {
 			// Outlook gave the moved folder a new id, so it's a new folder
 			// here: the old one goes, and sync brings the new one.
-			return h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
-				return db.RemoveDeletedFolders(ctx, folder.AccountID, storage.FolderDiscoveryOutlook, folderAndDescendantIDs(folder))
+			err := h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
+				var err error
+				sends, err = db.RemoveDeletedFolders(ctx, folder.AccountID, storage.FolderDiscoveryOutlook, folderAndDescendantIDs(folder))
+				return err
 			})
+			return sends, err
 		}
 		return saveMove(targetID, path, name, '/')
 	case providers.ProviderJMAP:
 		folders, err := mail.OpenJMAPFolders(ctx, cfg, password)
 		if err != nil {
-			return folderServerError(err)
+			return sends, folderServerError(err)
 		}
 		parent := ""
 		if target != nil {
 			parent = target.ProviderRemoteID
 		}
 		if err := folders.Move(ctx, folder.ProviderRemoteID, parent, name); err != nil {
-			return folderServerError(err)
+			return sends, folderServerError(err)
 		}
 		return saveMove(targetID, path, name, '/')
 	}
 
 	client, err := imapclient.NewContextClient(ctx, cfg, password)
 	if err != nil {
-		return folderServerError(err)
+		return sends, folderServerError(err)
 	}
 	defer client.Close()
 	delimiter, err := client.Delimiter(ctx)
 	if err != nil {
-		return folderServerError(err)
+		return sends, folderServerError(err)
 	}
 	// A top folder Gofer shows by its whole mailbox name moves by its own.
 	if i := strings.LastIndex(name, string(delimiter)); delimiter != 0 && i >= 0 {
@@ -926,23 +940,25 @@ func (h *Handler) moveFolder(ctx context.Context, owner string, folder storage.M
 	var mailbox string
 	if target != nil {
 		if delimiter == 0 {
-			return folderRefusal("This server doesn't have folders inside folders.")
+			return sends, folderRefusal("This server doesn't have folders inside folders.")
 		}
 		mailbox = target.RemoteID + string(delimiter) + name
 	} else if mailbox, err = client.NewMailboxName(ctx, "", name); err != nil {
-		return folderRefusal(capitalize(err.Error()) + ".")
+		return sends, folderRefusal(capitalize(err.Error()) + ".")
 	}
 	if err := client.RenameMailbox(ctx, folder.RemoteID, mailbox); err != nil {
-		return folderServerError(err)
+		return sends, folderServerError(err)
 	}
-	return h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
+	err = h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
 		ids, err := db.IMAPFolderIDs(ctx, folder.AccountID)
 		if err != nil {
 			return err
 		}
 		parentID, shown := imapFolderPlace(mailbox, delimiter, ids)
-		return db.MoveFolder(ctx, folder.AccountID, folder.ID, parentID, folder.RemoteID, mailbox, shown, delimiter)
+		sends, err = db.MoveFolder(ctx, folder.AccountID, folder.ID, parentID, folder.RemoteID, mailbox, shown, delimiter)
+		return err
 	})
+	return sends, err
 }
 
 func folderAndDescendantIDs(folder storage.ManagedFolder) []string {
@@ -970,11 +986,14 @@ func (h *Handler) handleDeleteTrashFolders(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	deleted, failed := 0, 0
+	var sends storage.DeletedSendOutcome
 	changed := map[string]bool{}
 	for _, id := range ids {
 		folder, provider, err := h.managedFolder(ctx, owner, id)
 		if err == nil {
-			err = h.deleteFolder(ctx, owner, folder, provider)
+			var called storage.DeletedSendOutcome
+			called, err = h.deleteFolder(ctx, owner, folder, provider)
+			sends.Add(called)
 		}
 		if err != nil {
 			log.Printf("delete folder %s in Trash: %v", id, err)
@@ -987,19 +1006,21 @@ func (h *Handler) handleDeleteTrashFolders(w http.ResponseWriter, r *http.Reques
 	for accountID := range changed {
 		h.folderMailboxesChanged(ctx, owner, accountID)
 	}
-	writeFolderJSON(w, map[string]int{"deleted": deleted, "failed": failed})
+	writeFolderJSON(w, withSendOutcome(map[string]any{"deleted": deleted, "failed": failed}, sends))
 }
 
 // deleteFolder deletes a folder, the folders under it and their messages
 // for good. On Outlook the folder goes to Deleted Items, or out of reach
-// from there.
-func (h *Handler) deleteFolder(ctx context.Context, owner string, folder storage.ManagedFolder, provider string) error {
+// from there. It says what that did to sends still waiting on the messages,
+// also when only some of the folders could be deleted.
+func (h *Handler) deleteFolder(ctx context.Context, owner string, folder storage.ManagedFolder, provider string) (storage.DeletedSendOutcome, error) {
+	var sends storage.DeletedSendOutcome
 	if err := checkFolderChangeable(folder, "deleted"); err != nil {
-		return err
+		return sends, err
 	}
 	cfg, password, err := h.mailAccountAccess(ctx, owner, folder.AccountID)
 	if err != nil {
-		return err
+		return sends, err
 	}
 	// Children come first, deepest first, then the folder itself.
 	all := append(append([]storage.ManagedFolder{}, folder.Descendants...), folder)
@@ -1007,10 +1028,13 @@ func (h *Handler) deleteFolder(ctx context.Context, owner string, folder storage
 	for _, entry := range all {
 		ids = append(ids, entry.ID)
 	}
-	forget := func(kind string, deleted []string) error {
-		return h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
-			return db.RemoveDeletedFolders(ctx, folder.AccountID, kind, deleted)
+	forget := func(kind string, deleted []string) (storage.DeletedSendOutcome, error) {
+		err := h.withProfileAccount(ctx, owner, folder.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
+			var err error
+			sends, err = db.RemoveDeletedFolders(ctx, folder.AccountID, kind, deleted)
+			return err
 		})
+		return sends, err
 	}
 
 	switch provider {
@@ -1018,19 +1042,19 @@ func (h *Handler) deleteFolder(ctx context.Context, owner string, folder storage
 		// Its messages go with it, and their files with the next cleanup.
 		return forget(storage.FolderDiscoveryLocal, ids)
 	case providers.ProviderGmail:
-		return folderRefusal("Gmail has labels instead of folders.")
+		return sends, folderRefusal("Gmail has labels instead of folders.")
 	case providers.ProviderOutlook:
 		// Outlook moves a folder outside Deleted Items there, and one inside
 		// it out of reach.
 		endpoint := outlookGraphBaseURL + "/me/mailFolders/" + url.PathEscape(folder.ProviderRemoteID)
 		if err := h.folderAPI(owner, folder.AccountID).send(ctx, http.MethodDelete, endpoint, nil, nil); err != nil {
-			return folderServerError(err)
+			return sends, folderServerError(err)
 		}
 		return forget(storage.FolderDiscoveryOutlook, ids)
 	case providers.ProviderJMAP:
 		folders, err := mail.OpenJMAPFolders(ctx, cfg, password)
 		if err != nil {
-			return folderServerError(err)
+			return sends, folderServerError(err)
 		}
 		mailboxes := make([]string, 0, len(all))
 		for _, entry := range all {
@@ -1038,23 +1062,23 @@ func (h *Handler) deleteFolder(ctx context.Context, owner string, folder storage
 		}
 		if err := folders.Delete(ctx, mailboxes); err != nil {
 			// Some may be gone; the sync that follows shows which.
-			return folderServerError(err)
+			return sends, folderServerError(err)
 		}
 		return forget(storage.FolderDiscoveryJMAP, ids)
 	}
 
 	client, err := imapclient.NewContextClient(ctx, cfg, password)
 	if err != nil {
-		return folderServerError(err)
+		return sends, folderServerError(err)
 	}
 	defer client.Close()
 	var deleted []string
 	for _, entry := range all {
 		if err := client.DeleteMailbox(ctx, entry.RemoteID); err != nil {
-			if forgetErr := forget(storage.FolderDiscoveryIMAP, deleted); forgetErr != nil {
+			if _, forgetErr := forget(storage.FolderDiscoveryIMAP, deleted); forgetErr != nil {
 				log.Printf("forget deleted folders account=%s: %v", folder.AccountID, forgetErr)
 			}
-			return folderServerError(err)
+			return sends, folderServerError(err)
 		}
 		deleted = append(deleted, entry.ID)
 	}
