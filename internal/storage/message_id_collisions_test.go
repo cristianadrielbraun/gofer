@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -185,5 +186,126 @@ func TestCopiesWithoutASubjectJoin(t *testing.T) {
 	}
 	if got := storedMessages(t, db); len(got) != 1 {
 		t.Fatalf("stored messages = %#v, want one message", got)
+	}
+}
+
+// The messages of a folder under a Message-ID are found, and so is the one
+// kept under an ID of Gofer's own because another had its Message-ID.
+func TestFindMessagesThatShareAMessageID(t *testing.T) {
+	db := newMessageIDCollisionDB(t, "imap")
+	ctx := t.Context()
+	other := invoiceCopy("archive", 12)
+	other.Subject = "Invoice 7731, corrected"
+	later := invoiceCopy("archive", 13)
+	later.Subject, later.DateSent = other.Subject, invoiceDate.Add(time.Hour)
+	upsertSync(t, db, invoiceCopy("archive", 11), other, later)
+
+	uids := func(messages []MailExportMessage, err error) []uint32 {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []uint32
+		for _, message := range messages {
+			if message.FolderRemoteID != "Archive" {
+				t.Fatalf("message %d is in %q", message.RemoteUID, message.FolderRemoteID)
+			}
+			found = append(found, message.RemoteUID)
+		}
+		return found
+	}
+	if found := uids(db.FolderMessagesUnderID(ctx, "acc", "archive", "invoice-7731@example.com")); !slices.Equal(found, []uint32{11}) {
+		t.Fatalf("under the Message-ID: %v", found)
+	}
+	if found := uids(db.FolderMessagesUnderID(ctx, "acc", "inbox", "invoice-7731@example.com")); len(found) != 0 {
+		t.Fatalf("in another folder: %v", found)
+	}
+	if found := uids(db.FolderMessagesUnderMadeUpID(ctx, "acc", "archive", " "+other.Subject, invoiceDate)); !slices.Equal(found, []uint32{12}) {
+		t.Fatalf("under an ID made up: %v", found)
+	}
+	for id, want := range map[string]bool{"invoice-7731@example.com": true, "invoice-7732@example.com": false} {
+		if found, err := db.HasMessageID(ctx, "acc", id); err != nil || found != want {
+			t.Fatalf("has %s = %v, %v", id, found, err)
+		}
+	}
+}
+
+func TestIMAPSyncLinksTheRenamedSentCopy(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		folder   string
+		uid      uint32
+		sender   string
+		wantRows int
+	}{
+		{"waiting for a UID", "sent", 0, "alex@example.com", 1},
+		{"already linked", "sent", 7, "alex@example.com", 1},
+		{"different UID", "sent", 8, "alex@example.com", 2},
+		{"outside Sent", "inbox", 0, "alex@example.com", 2},
+		{"different sender", "sent", 0, "other@example.com", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newMessageIDCollisionDB(t, "imap")
+			local := SyncMessage{AccountID: "acc", FolderID: tc.folder, RemoteUID: tc.uid,
+				MessageID: "<sent-1@gofer>", Subject: "Lunch", FromEmail: "alex@example.com", DateSent: invoiceDate}
+			upsertSync(t, db, local)
+			var id int64
+			var thread string
+			if err := db.Read().QueryRow("SELECT id, thread_id FROM messages").Scan(&id, &thread); err != nil || thread == "" {
+				t.Fatalf("local thread = %q, %v", thread, err)
+			}
+			remote := local
+			remote.RemoteUID, remote.FromEmail = 7, tc.sender
+			remote.OriginalMessageID, remote.MessageID = local.MessageID, "tencent_example@qq.com"
+			upsertSync(t, db, remote)
+			upsertSync(t, db, remote)
+			var rows int
+			var uid uint32
+			var normalized string
+			if err := db.Read().QueryRow(`SELECT (SELECT COUNT(*) FROM messages), COALESCE(s.remote_uid, 0), m.message_id_normalized
+				FROM messages m JOIN message_folder_state s ON s.message_id = m.id
+				WHERE m.id = ? AND m.internet_message_id = ? AND s.folder_id = ? AND m.thread_id = ?`, id, local.MessageID, tc.folder, thread).Scan(&rows, &uid, &normalized); err != nil {
+				t.Fatal(err)
+			}
+			wantUID, wantID := tc.uid, "sent-1@gofer"
+			if tc.wantRows == 1 {
+				wantUID, wantID = remote.RemoteUID, remote.MessageID
+			}
+			if rows != tc.wantRows || uid != wantUID || normalized != wantID {
+				t.Fatalf("rows, UID, normalized ID = %d, %d, %q; want %d, %d, %q", rows, uid, normalized, tc.wantRows, wantUID, wantID)
+			}
+		})
+	}
+}
+
+// A renamed Sent copy stays the message Gofer sent after it goes to another
+// folder: moved in Gofer, when the server tells its new UID or doesn't, or in
+// another mail app.
+func TestRenamedSentCopyStaysOneMessageAfterAMove(t *testing.T) {
+	for name, move := range map[string]string{
+		"new UID known":       `UPDATE message_folder_state SET folder_id = 'archive', remote_uid = 20`,
+		"new UID not known":   `UPDATE message_folder_state SET folder_id = 'archive', remote_uid = NULL`,
+		"in another mail app": `DELETE FROM message_folder_state`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newMessageIDCollisionDB(t, "imap")
+			local := SyncMessage{AccountID: "acc", FolderID: "sent", MessageID: "<sent-1@gofer>",
+				Subject: "Lunch", FromEmail: "alex@example.com", DateSent: invoiceDate}
+			upsertSync(t, db, local)
+			remote := local
+			remote.RemoteUID, remote.OriginalMessageID, remote.MessageID = 7, local.MessageID, "tencent_example@qq.com"
+			upsertSync(t, db, remote)
+			if _, err := db.Write().Exec(move); err != nil {
+				t.Fatal(err)
+			}
+			remote.FolderID, remote.RemoteUID = "archive", 20
+			upsertSync(t, db, remote)
+			var rows, uid int
+			if err := db.Read().QueryRow(`SELECT (SELECT COUNT(*) FROM messages), s.remote_uid
+				FROM messages m JOIN message_folder_state s ON s.message_id = m.id
+				WHERE m.internet_message_id = ? AND s.folder_id = 'archive'`, local.MessageID).Scan(&rows, &uid); err != nil || rows != 1 || uid != 20 {
+				t.Fatalf("messages, UID = %d, %d, %v; want one message with UID 20", rows, uid, err)
+			}
+		})
 	}
 }

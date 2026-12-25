@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
@@ -330,9 +331,10 @@ func nextMailRuleAction(actions []models.MailRuleAction) string {
 }
 
 // fitMailRuleForm makes each condition and action of a rule in the form
-// fit what it has become: a folder condition compares with is, a move has a
-// folder that is still there, and a move to Local folders starts out
-// deleting mail it moves from another account for good.
+// fit what it has become: a folder condition compares with is, one on age
+// starts at a year, a move has a folder that is still there, a copy has one of another account, and a move
+// to Local folders starts out deleting mail it moves from another account
+// for good.
 // forGoodChosen says, by action, whether the form already showed the choice
 // of what happens to mail from another account, which is then kept.
 func fitMailRuleForm(rule *models.MailRule, accounts []models.MailRuleAccount, forGoodChosen []bool) {
@@ -363,6 +365,14 @@ func fitMailRuleForm(rule *models.MailRule, accounts []models.MailRuleAccount, f
 			}
 			continue
 		}
+		if condition.Field == models.MailRuleFieldAge {
+			condition.Folder, condition.Operator = nil, models.MailRuleOpOlderThan
+			// What was typed stays, even when it can't be saved.
+			if unit, _, ok := strings.Cut(condition.Value, ":"); !ok || !slices.Contains(mailrules.AgeUnits, unit) {
+				condition.Value = mailrules.DefaultAge.String()
+			}
+			continue
+		}
 		if condition.Field == models.MailRuleFieldFolder {
 			if condition.Operator != models.MailRuleOpIs && condition.Operator != models.MailRuleOpIsNot {
 				condition.Operator = models.MailRuleOpIs
@@ -379,7 +389,8 @@ func fitMailRuleForm(rule *models.MailRule, accounts []models.MailRuleAccount, f
 	}
 	for i := range rule.Actions {
 		action := &rule.Actions[i]
-		if action.Kind == models.MailRuleActionMove {
+		switch action.Kind {
+		case models.MailRuleActionMove:
 			if action.Folder != nil && !ownFolder(action.Folder) {
 				action.Folder = nil
 			}
@@ -389,7 +400,17 @@ func fitMailRuleForm(rule *models.MailRule, accounts []models.MailRuleAccount, f
 				account, _ := folderAccount(action.Folder)
 				action.ForGood = account.Provider == providers.ProviderLocal
 			}
-		} else {
+		case models.MailRuleActionCopy:
+			action.ForGood = false
+			if action.Folder == nil || action.Folder.Missing() {
+				continue
+			}
+			// A folder every account has is in the message's own account.
+			account, ok := folderAccount(action.Folder)
+			if !ok || !views.MailRuleCopiesTo(*rule, account, accounts) {
+				action.Folder = nil
+			}
+		default:
 			action.Folder = nil
 		}
 	}
@@ -415,6 +436,7 @@ func mailRuleFromForm(r *http.Request) (models.MailRule, []bool) {
 		return ""
 	}
 	fields, operators, values, folders, groups := r.PostForm["cond_field"], r.PostForm["cond_op"], r.PostForm["cond_value"], r.PostForm["cond_folder"], r.PostForm["cond_group"]
+	units := r.PostForm["cond_unit"]
 	for i, field := range fields {
 		if i == mailrules.MaxConditions+1 {
 			break
@@ -424,6 +446,16 @@ func mailRuleFromForm(r *http.Request) (models.MailRule, []bool) {
 		if field == models.MailRuleFieldFolder {
 			condition.Value = ""
 			condition.Folder = mailRuleFolderFromValue(at(folders, i))
+		}
+		// A row that was on something else has no unit yet, and what it held
+		// is no age.
+		if unit := at(units, i); field == models.MailRuleFieldAge {
+			condition.Value = ""
+			if unit != "" {
+				condition.Value = unit + ":" + strings.TrimSpace(at(values, i))
+			}
+		} else if unit != "" {
+			condition.Value = ""
 		}
 		rule.Conditions = append(rule.Conditions, condition)
 	}
@@ -452,6 +484,8 @@ func mailRuleFromForm(r *http.Request) (models.MailRule, []bool) {
 		case models.MailRuleActionMove:
 			action.Folder = mailRuleFolderFromValue(at(actionFolders, i))
 			action.ForGood = at(forGood, i) == "1"
+		case models.MailRuleActionCopy:
+			action.Folder = mailRuleFolderFromValue(at(actionFolders, i))
 		case models.MailRuleActionLabel:
 			action.Label = at(labels, i)
 		case models.MailRuleActionSetFlagColor, models.MailRuleActionRemoveFlagColor:
@@ -482,8 +516,32 @@ func mailRuleFolderFromValue(value string) *models.MailRuleFolderTarget {
 	return nil
 }
 
+// mailRuleTurnOn is the event that has the page open the dialog for turning on
+// a rule on the age of mail, named by id (settings.js).
+const mailRuleTurnOn = "mail-rule-turn-on"
+
+// turnMailRuleOnLater reports whether a rule being saved turned on has to be
+// saved turned off, for its owner to turn on once they saw what it would
+// change: a rule on the age of mail acts on mail that is here already. One that
+// is on and still changes the same mail stays on.
+func (h *Handler) turnMailRuleOnLater(ctx context.Context, rule models.MailRule) (bool, error) {
+	// A rule that can't be saved says so instead.
+	if !rule.Enabled || !rule.HasAge() || mailrules.Validate(&rule) != nil {
+		return false, nil
+	}
+	if rule.ID == "" {
+		return true, nil
+	}
+	before, err := h.db.GetMailRule(ctx, h.userID(ctx), rule.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return !before.Enabled || !mailrules.ChangesSameMail(before, rule), err
+}
+
 // handleSaveMailRule adds a rule, or changes the one named by id. A refused
-// rule shows why, with the form as it was sent.
+// rule shows why, with the form as it was sent. A rule on the age of mail is
+// saved turned off, and the dialog for turning it on opens.
 func (h *Handler) handleSaveMailRule(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_form_data"), http.StatusBadRequest)
@@ -504,6 +562,13 @@ func (h *Handler) handleSaveMailRule(w http.ResponseWriter, r *http.Request) {
 		h.renderMailRuleDialogPanel(w, r, data)
 		return
 	}
+	turnOn, err := h.turnMailRuleOnLater(r.Context(), rule)
+	if err != nil {
+		log.Printf("mail rule %s before saving: %v", rule.ID, err)
+		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_rules"), http.StatusInternalServerError)
+		return
+	}
+	rule.Enabled = rule.Enabled && !turnOn
 	saved, saveErr := h.db.SaveMailRuleGuarded(r.Context(), h.userID(r.Context()), rule, h.signatureGuard)
 	if errors.Is(saveErr, sql.ErrNoRows) && rule.ID != "" {
 		http.NotFound(w, r)
@@ -519,7 +584,7 @@ func (h *Handler) handleSaveMailRule(w http.ResponseWriter, r *http.Request) {
 			data.Error = i18n.T(r.Context(), "server.msg.that_account_is_no_longer_here_choose")
 		case errors.Is(saveErr, storage.ErrMailRuleFolder):
 			data.Error = i18n.T(r.Context(), "server.msg.a_folder_condition_names_a_folder_of")
-		case errors.Is(saveErr, storage.ErrTooManyMailRules):
+		case errors.Is(saveErr, storage.ErrTooManyMailRules), errors.Is(saveErr, mailrules.ErrCopyFolder):
 			data.Error = serverText(r.Context(), sentence(saveErr.Error()))
 		case errors.Is(saveErr, mailrules.ErrFlagColor):
 			data.Error = i18n.T(r.Context(), "mail.flag_color.choose")
@@ -548,7 +613,29 @@ func (h *Handler) handleSaveMailRule(w http.ResponseWriter, r *http.Request) {
 			data.FolderFilter, data.TagFilter, data.AccountFilter, data.StatusFilter, data.ActionFilter = "", nil, nil, "", nil
 		}
 	}
+	if turnOn {
+		h.renderMailRuleTurnOn(w, r, data, saved.ID, true)
+		return
+	}
 	h.renderMailRulesDone(w, r, data)
+}
+
+// renderMailRuleTurnOn shows the list with a rule still off, and has the page
+// open the dialog for turning it on, once the rule dialog, with done, is
+// closed.
+func (h *Handler) renderMailRuleTurnOn(w http.ResponseWriter, r *http.Request, data models.MailRulesData, ruleID string, done bool) {
+	events := map[string]any{mailRuleTurnOn: map[string]string{"id": ruleID}}
+	if done {
+		events["mail-rule-dialog-done"] = ""
+	}
+	header, err := json.Marshal(events)
+	if err != nil {
+		log.Printf("turn on mail rule %s: %v", ruleID, err)
+	}
+	w.Header().Set("HX-Retarget", "#mail-rules-panel")
+	w.Header().Set("HX-Reswap", "outerHTML")
+	w.Header().Set("HX-Trigger", string(header))
+	h.renderMailRulesPanel(w, r, data)
 }
 
 // mailRuleMissingFolderName names the first folder of a rule that an
@@ -599,11 +686,21 @@ func (h *Handler) handleDeleteMailRule(w http.ResponseWriter, r *http.Request) {
 	h.renderMailRulesPanel(w, r, data)
 }
 
-// handleMailRuleEnabled makes a rule active or inactive.
+// handleMailRuleEnabled makes a rule active or inactive. One on the age of
+// mail first says what it would change, in a dialog of its own.
 func (h *Handler) handleMailRuleEnabled(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_form_data"), http.StatusBadRequest)
 		return
+	}
+	if r.FormValue("enabled") != "" {
+		rule, err := h.db.GetMailRule(r.Context(), h.userID(r.Context()), r.PathValue("id"))
+		if err == nil && rule.HasAge() && !rule.Enabled && !rule.MissingFolders() {
+			if data, ok := h.loadMailRulesData(w, r); ok {
+				h.renderMailRuleTurnOn(w, r, data, rule.ID, false)
+			}
+			return
+		}
 	}
 	err := h.db.SetMailRuleEnabledGuarded(r.Context(), h.userID(r.Context()), r.PathValue("id"), r.FormValue("enabled") != "", h.signatureGuard)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -667,15 +764,23 @@ func (h *Handler) handleMailRulesEnabled(w http.ResponseWriter, r *http.Request)
 		data.Error = i18n.T(r.Context(), "rules.bulk.failed")
 	case enabled:
 		data.Notice = i18n.N(r.Context(), "rules.bulk.turned_on", changed)
-		// Rules that name a folder an import didn't find stay off.
-		missing := 0
+		// Rules that name a folder an import didn't find stay off, and so
+		// do those on the age of mail, which are turned on one at a time.
+		missing, aged := 0, 0
 		for _, rule := range data.Rules {
-			if slices.Contains(ids, rule.ID) && !rule.Enabled && rule.MissingFolders() {
+			switch {
+			case !slices.Contains(ids, rule.ID) || rule.Enabled:
+			case rule.MissingFolders():
 				missing++
+			case rule.HasAge():
+				aged++
 			}
 		}
 		if missing > 0 {
 			data.Notice += " " + i18n.N(r.Context(), "rules.bulk.missing_folders", missing, "count", i18n.Number(r.Context(), missing))
+		}
+		if aged > 0 {
+			data.Notice += " " + i18n.N(r.Context(), "rules.bulk.aged", aged, "count", i18n.Number(r.Context(), aged))
 		}
 	default:
 		data.Notice = i18n.N(r.Context(), "rules.bulk.turned_off", changed)

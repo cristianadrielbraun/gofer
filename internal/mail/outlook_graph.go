@@ -268,6 +268,8 @@ func (o *SyncOrchestrator) syncOutlookGraphFolders(ctx context.Context, accountI
 		}
 		role := outlookGraphFolderRole(folder)
 		order := outlookGraphFolderSortOrder(role, i)
+		// The stored name is the folder's own: remoteName is its path, which the
+		// tree of parents already shows.
 		remoteName := outlookGraphFolderRemoteName(folder)
 		inputs = append(inputs, storage.UpsertFolderInput{
 			ID:               localID,
@@ -275,7 +277,7 @@ func (o *SyncOrchestrator) syncOutlookGraphFolders(ctx context.Context, accountI
 			ParentID:         parentID,
 			RemoteID:         remoteName,
 			ProviderRemoteID: folder.ID,
-			Name:             displayName(remoteName, role),
+			Name:             displayName(folder.DisplayName, role),
 			Icon:             imap.RoleIcon(role),
 			Role:             role,
 			Selectable:       true,
@@ -1107,38 +1109,14 @@ func (o *SyncOrchestrator) syncOutlookGraphAttachmentMetadata(ctx context.Contex
 			continue
 		}
 		if !msg.HasAttachments {
-			if err := o.db.ReplaceAttachmentsInternal(ctx, localID, nil); err != nil {
+			if err := o.db.RemoveAttachedFiles(ctx, localID); err != nil {
 				return fmt.Errorf("outlook graph attachment metadata clear message=%s local=%d: %w", providerMessageID, localID, err)
 			}
 			continue
 		}
-		attachments, err := listOutlookGraphMessageAttachments(ctx, token, providerMessageID)
+		rows, err := OutlookGraphAttachmentRows(ctx, token, providerMessageID)
 		if err != nil {
 			return fmt.Errorf("outlook graph attachment metadata message=%s local=%d: %w", providerMessageID, localID, err)
-		}
-		rows := make([]storage.AttachmentRow, 0, len(attachments))
-		for _, att := range attachments {
-			providerAttachmentID := strings.TrimSpace(att.ID)
-			if providerAttachmentID == "" {
-				continue
-			}
-			filename := strings.TrimSpace(att.Name)
-			if filename == "" {
-				filename = providerAttachmentID
-			}
-			contentType := strings.TrimSpace(att.ContentType)
-			if contentType == "" {
-				contentType = "application/octet-stream"
-			}
-			rows = append(rows, storage.AttachmentRow{
-				Filename:         filename,
-				ContentType:      contentType,
-				SizeBytes:        att.Size,
-				ContentID:        strings.Trim(strings.TrimSpace(att.ContentID), "<>"),
-				Inline:           att.IsInline,
-				StoragePath:      "",
-				ProviderRemoteID: providerAttachmentID,
-			})
 		}
 		if err := o.db.ReplaceAttachmentsInternal(ctx, localID, rows); err != nil {
 			return fmt.Errorf("outlook graph attachment metadata store message=%s local=%d: %w", providerMessageID, localID, err)
@@ -1147,10 +1125,52 @@ func (o *SyncOrchestrator) syncOutlookGraphAttachmentMetadata(ctx context.Contex
 	return nil
 }
 
+// OutlookGraphAttachmentRows lists the attachments that Graph can address on
+// this message. Missing or repeated IDs can't identify a download, even if
+// the corresponding filenames differ.
+func OutlookGraphAttachmentRows(ctx context.Context, token, providerMessageID string) ([]storage.AttachmentRow, error) {
+	attachments, err := listOutlookGraphMessageAttachments(ctx, token, providerMessageID)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int, len(attachments))
+	for _, att := range attachments {
+		counts[strings.TrimSpace(att.ID)]++
+	}
+	rows := make([]storage.AttachmentRow, 0, len(attachments))
+	for _, att := range attachments {
+		providerAttachmentID := strings.TrimSpace(att.ID)
+		if providerAttachmentID == "" || counts[providerAttachmentID] != 1 {
+			continue
+		}
+		filename := strings.TrimSpace(att.Name)
+		if filename == "" {
+			filename = providerAttachmentID
+		}
+		contentType := strings.TrimSpace(att.ContentType)
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+		rows = append(rows, storage.AttachmentRow{
+			Filename:         filename,
+			ContentType:      contentType,
+			SizeBytes:        att.Size,
+			ContentID:        strings.Trim(strings.TrimSpace(att.ContentID), "<>"),
+			Inline:           att.IsInline,
+			StoragePath:      "",
+			ProviderRemoteID: providerAttachmentID,
+		})
+	}
+	return rows, nil
+}
+
 func listOutlookGraphMessageAttachments(ctx context.Context, token, providerMessageID string) ([]outlookGraphAttachment, error) {
 	endpoint := outlookGraphMessageAttachmentsEndpoint(providerMessageID)
 	var out []outlookGraphAttachment
 	for endpoint != "" {
+		if err := validateUserGraphEndpoint(endpoint); err != nil {
+			return nil, err
+		}
 		var response outlookGraphAttachmentsResponse
 		if err := providerJSON(ctx, http.MethodGet, endpoint, token, outlookGraphHeaders(0), nil, &response); err != nil {
 			return nil, err

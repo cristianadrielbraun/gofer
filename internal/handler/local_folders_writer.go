@@ -67,11 +67,17 @@ func (w *localImportWriter) upload(ctx context.Context, folderID string, msg mai
 		return errors.New("no message storage")
 	}
 	copyID := uuid.NewString()
+	// Saved under a Message-ID another message has, this one could take that
+	// message's place, so it gets an ID of its own instead.
+	messageID := msg.MessageID
+	if msg.IDTaken {
+		messageID = ""
+	}
 	var msgID int64
 	err := w.h.withProfileAccount(ctx, w.owner, w.accountID, func(_ *config.AccountStore, db *storage.DB) error {
 		ids, err := db.UpsertProviderSyncMessages(ctx, []storage.ProviderSyncMessage{{
 			AccountID: w.accountID, FolderID: folderID, ProviderMessageID: copyID,
-			InternetMessageID: msg.MessageID, Subject: msg.Subject,
+			InternetMessageID: messageID, Subject: msg.Subject,
 			DateSent: msg.Date, DateReceived: msg.Date,
 			IsRead: msg.Read, IsStarred: msg.Flagged, IsDraft: msg.Draft,
 			SizeBytes: int64(len(msg.Raw)),

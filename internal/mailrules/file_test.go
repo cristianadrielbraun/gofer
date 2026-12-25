@@ -156,6 +156,27 @@ func TestImportFindsAccountsAndFoldersElsewhere(t *testing.T) {
 	}
 }
 
+// A copy finds its folder in the other installation as a move does, and one
+// into the only account the rule is for there is refused.
+func TestCopySurvivesExportAndImport(t *testing.T) {
+	copyTo := func(accounts []string, account, folder, path string) models.MailRule {
+		return models.MailRule{Name: "Keep a copy", Enabled: true, MatchAll: true, AccountsChosen: true, AccountIDs: accounts,
+			Conditions: []models.MailRuleCondition{{Field: "from", Operator: "contains", Value: "harbor-bakery"}},
+			Actions:    []models.MailRuleAction{{Kind: "copy", Folder: &models.MailRuleFolderTarget{FolderID: folder, AccountID: account, Path: path}}}}
+	}
+	plan := PlanImport(exportAndRead(t, []models.MailRule{copyTo([]string{"acc-robin"}, "acc-local", "f-local-keep", "Keep")}, homeAccounts), workAccounts, nil)[0]
+	if plan.Err != nil || plan.Missing() || !plan.Rule.Enabled {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if action := plan.Rule.Actions[0]; action.Kind != "copy" || action.Folder.FolderID != "w-local-keep" || action.Folder.AccountID != "w-local" {
+		t.Fatalf("copy = %+v, folder %+v", action, action.Folder)
+	}
+	plan = PlanImport(exportAndRead(t, []models.MailRule{copyTo([]string{"acc-robin"}, "acc-robin", "f-receipts", "Lists/Receipts")}, homeAccounts), workAccounts, nil)[0]
+	if !errors.Is(plan.Err, ErrCopyFolder) {
+		t.Fatalf("copy within the rule's only account = %v", plan.Err)
+	}
+}
+
 // What isn't found is said, and the rule comes in turned off: the account
 // isn't here, so neither are its folders, and nothing is guessed.
 func TestImportSaysWhatIsMissing(t *testing.T) {

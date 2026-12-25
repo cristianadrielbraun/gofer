@@ -67,11 +67,28 @@ context.showMissingFolderToast({ account: 'acc', role: 'spam', shared: true, mai
 const spam = toasts.pop()
 assert.equal(spam.description, 'This shared mailbox has no Spam folder. Its mail stays in the shared mailbox.')
 assert.equal(spam.actionLabel, 'Choose a Spam folder')
-for (const shared of [true, false]) {
-  context.showMissingFolderToast({ account: 'acc', role: 'inbox', shared, mailbox: shared ? 'support@example.com' : undefined }, 'Not moved')
-  const unknown = toasts.pop()
-  assert.doesNotMatch(unknown.description, /inbox|\{role\}/, 'the role id is shown')
-  assert.doesNotMatch(unknown.actionLabel, /inbox|\{role\}/, 'the role id is shown')
-  assert.match(unknown.description, shared ? /^This shared mailbox is missing a folder/ : /^This account is missing a folder/)
+const noInbox = { account: 'acc', role: 'inbox', shared: true, mailbox: 'support@example.com' }
+context.showMissingFolderToast(noInbox, 'Not moved')
+const unknown = toasts.pop()
+assert.match(unknown.description, /^This shared mailbox is missing a folder/)
+for (const text of [unknown.description, unknown.actionLabel]) assert.doesNotMatch(text, /inbox|\{role\}/, 'the role id is shown')
+context.showMissingFolderToast({ account: 'acc', role: 'outbox' }, 'Not moved')
+const other = toasts.pop()
+assert.match(other.description, /^This account is missing a folder/)
+for (const text of [other.description, other.actionLabel]) assert.doesNotMatch(text, /outbox|\{role\}/, 'the role id is shown')
+
+// Local folders have no Inbox until one is chosen. Not spam and Move to inbox
+// say so, not that the mail couldn't be marked as spam, and offer to choose.
+const skippedStart = source.indexOf('function showMailActionSkippedToast(')
+assert(skippedStart >= 0)
+vm.runInContext(source.slice(skippedStart, source.indexOf('\n}\n', skippedStart) + 3), context)
+for (const action of ['not-spam', 'unarchive']) {
+  context.showMailActionSkippedToast(action, { failed: 2, missingFolder: { account: 'local', role: 'inbox' } })
+  const local = toasts.pop()
+  assert.equal(local.title, "Couldn't move the emails")
+  assert.equal(local.description, 'This account has no Inbox folder.')
+  assert.equal(local.actionLabel, 'Choose an Inbox folder')
+  local.onClick()
+  assert.equal(window.location.href, '/settings/accounts?folder_roles=local')
 }
 console.log('shared missing folder: ok')

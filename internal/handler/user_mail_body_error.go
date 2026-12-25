@@ -34,6 +34,10 @@ type emailBodyFailure struct {
 	KeepAccountID string `json:"keepAccountId,omitempty"`
 }
 
+// errMessageBodyUnreadable means the message was obtained, but none of its
+// text could be read. A message without text is not an error: it opens empty.
+var errMessageBodyUnreadable = errors.New("message body could not be read")
+
 // writeEmailBodyError answers a body iframe with a page that posts the failure
 // to the reading pane so it can end the pending request.
 func (h *Handler) writeEmailBodyError(w http.ResponseWriter, ctx context.Context, owner, emailID, accountID string, err error) {
@@ -59,6 +63,9 @@ func (h *Handler) writeEmailBodyError(w http.ResponseWriter, ctx context.Context
 			failure.Provider, failure.Email, failure.Name = data.Provider, data.EmailAddress, data.DisplayName
 			failure.Message = data.EmailAddress + " needs to be reconnected before this message can be downloaded."
 		}
+	case errors.Is(err, errMessageBodyUnreadable):
+		log.Printf("message %s body unreadable: %v", emailID, err)
+		failure.Message = "This message was downloaded, but Gofer couldn't read its content."
 	default:
 		log.Printf("message %s body unavailable: %v", emailID, err)
 		failure.Detail = err.Error()
@@ -80,14 +87,14 @@ func (h *Handler) writeEmailBodyError(w http.ResponseWriter, ctx context.Context
 // server would have shown the message: the mail server couldn't be reached,
 // and the account's level doesn't keep the message ahead.
 func (h *Handler) keepWouldHaveHelped(ctx context.Context, owner, emailID, accountID string, err error) bool {
-	if h.userIMAP == nil || accountID == "" || !mail.MailServerUnreachable(err) {
+	if h.contentKeeper() == nil || accountID == "" || !mail.MailServerUnreachable(err) {
 		return false
 	}
 	id, parseErr := strconv.ParseInt(emailID, 10, 64)
 	if parseErr != nil {
 		return false
 	}
-	keeps, keepErr := h.userIMAP.KeepsMessageAhead(ctx, owner, accountID, id)
+	keeps, keepErr := h.contentKeeper().KeepsMessageAhead(ctx, owner, accountID, id)
 	return keepErr == nil && !keeps
 }
 

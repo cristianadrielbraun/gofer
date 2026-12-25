@@ -119,6 +119,9 @@ type profileKeep struct {
 	// Level is "when_opened", "days:N" or "all", as the Keep mail dialog
 	// offers them.
 	Level string `json:"level"`
+	// Opened is how long mail stays after it was last opened: "always" or
+	// "days:N". Older exports don't have it.
+	Opened string `json:"opened,omitempty"`
 	// Folders are the folders whose switch differs from what their role
 	// does anyway, by their name on the server, as rules name them.
 	Folders []profileFolderKeep `json:"folders,omitempty"`
@@ -361,7 +364,11 @@ func exportProfileKeep(ctx context.Context, db *storage.DB, owner, provider, acc
 	if err != nil {
 		return nil, fmt.Errorf("read how much mail is kept: %w", err)
 	}
-	keep := &profileKeep{Level: string(level)}
+	opened, err := db.AccountKeepOpened(ctx, owner, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("read how long opened mail is kept: %w", err)
+	}
+	keep := &profileKeep{Level: string(level), Opened: views.KeepOpenedValue(opened)}
 	if level == models.KeepContentWhenOpened {
 		keep.Level = views.KeepContentWhenOpenedValue
 	}
@@ -376,19 +383,23 @@ func exportProfileKeep(ctx context.Context, db *storage.DB, owner, provider, acc
 }
 
 // importProfileKeep gives an account how much of its mail the profile keeps
-// on the server, and its folders' switches, in place of its own. A level
-// Gofer doesn't offer, as from a file edited by hand, leaves the account's
-// level as it is; Local folders have none.
+// on the server, how long opened mail stays, and its folders' switches, in
+// place of its own. A choice Gofer doesn't offer, as from a file edited by
+// hand, or that the profile doesn't have, as from an older Gofer, leaves the
+// account's as it is; Local folders have none.
 func importProfileKeep(ctx context.Context, db *storage.DB, owner, accountID string, keep *profileKeep) error {
 	if keep == nil {
 		return nil
 	}
-	value := keep.Level
-	if value == views.KeepContentWhenOpenedValue {
-		value = ""
+	var change storage.KeepMailChange
+	if level, ok := views.ParseKeepContentValue(keep.Level); ok {
+		change.Level = &level
 	}
-	if level, ok := models.ParseKeepContent(value); ok {
-		err := db.SetAccountKeepContentGuarded(ctx, owner, accountID, level, nil)
+	if opened, ok := views.ParseKeepOpenedValue(keep.Opened); ok {
+		change.Opened = &opened
+	}
+	if change != (storage.KeepMailChange{}) {
+		err := db.SetAccountKeepMailGuarded(ctx, owner, accountID, change, nil)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("import how much mail is kept: %w", err)
 		}

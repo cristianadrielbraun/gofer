@@ -81,7 +81,8 @@ func Anchor(ctx context.Context) templ.Attributes {
 
 // HoverTrigger is an Anchor that opens the popover while the mouse rests on
 // it, and closes it once the mouse has left both (Gofer: templUI's hover
-// popover, 100 ms in and 200 ms out).
+// popover, 100 ms in and 200 ms out). A tap or the keyboard opens and closes
+// it too.
 func HoverTrigger(ctx context.Context) templ.Attributes {
 	attributes := Anchor(ctx)
 	attributes["data-popover-open-on-hover"] = true

@@ -19,7 +19,7 @@ import (
 )
 
 templ ComposeDialog(accounts []models.Account) {
-	{{ accounts = sendingAccounts(accounts) }}
+	{{ accounts = SendingAccounts(accounts) }}
 	@dialog.Dialog(dialog.Props{
 		ID: "compose-dialog",
 		// A click outside or Esc goes through discardComposeDialog, like the
@@ -37,7 +37,7 @@ templ ComposeDialog(accounts []models.Account) {
 				}
 			}
 			<div class="compose-dialog-corner absolute top-4 right-4 flex items-center gap-1">
-				<button type="button" data-on-click='["expandToPane"]' class="hidden lg:inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors px-3 py-1.5 rounded-md hover:bg-accent" aria-label={ i18n.T(ctx, "compose.inline") }>
+				<button type="button" data-on-click='["expandToPane"]' data-compose-inline class="hidden lg:inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors px-3 py-1.5 rounded-md hover:bg-accent" aria-label={ i18n.T(ctx, "compose.inline") }>
 					@icon.PanelLeftOpen(icon.Props{Class: "size-3.5"})
 					{ i18n.T(ctx, "compose.inline") }
 				</button>
@@ -750,7 +750,8 @@ templ ComposeField(label string, name string, placeholder string) {
 
 // composeFromMenuItems lists every account in a From menu as a group headed
 // by its name and color: the account's own address first, marked "main",
-// then its identities.
+// then its identities. One made for a shared mailbox names that mailbox, so
+// a new message in its folders can start from it.
 templ composeFromMenuItems(accounts []models.Account, scope string) {
 	for i, acc := range accounts {
 		if i > 0 {
@@ -791,6 +792,7 @@ templ composeFromMenuItems(accounts []models.Account, scope string) {
 							"data-account-id":               acc.ID,
 							"data-identity-id":              identity.ID,
 							"data-identity-email":           identity.Email,
+							"data-identity-mailbox":         identity.SharedMailbox,
 							"data-identity-name":            identity.Name,
 							"data-on-click":                 onAction("selectComposeAccount", actionElement, scope == "pane"),
 						},
@@ -912,7 +914,7 @@ templ composeFromAddressText(name, email string) {
 }
 
 templ ComposePane(accounts []models.Account) {
-	{{ accounts = sendingAccounts(accounts) }}
+	{{ accounts = SendingAccounts(accounts) }}
 	<div class="flex flex-col h-full p-2" data-compose-pane>
 		<div class="surface-paper rounded-md flex flex-col h-full overflow-hidden">
 			<div class="flex items-center justify-between px-6 py-2.5">

@@ -9,6 +9,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,8 +23,8 @@ import (
 )
 
 // An account whose level keeps mail ahead of time (models.KeepContent) has its
-// mail downloaded in the background, newest first, through the same path as
-// opening a message. A run goes until everything the level keeps is on disk,
+// mail downloaded in the background, newest first, and saved as opening a
+// message saves it. A run goes until everything the level keeps is on disk,
 // or the server keeps failing; it starts after each sync of the account and
 // when its level changes, and picks up from what is still missing.
 //
@@ -30,7 +32,8 @@ import (
 // it. Before downloading, a run removes the listed content the level no
 // longer keeps: older than its window, in a folder that doesn't keep mail,
 // or all of it once the level is back to "when opened". What people open
-// themselves stays, as it always has.
+// themselves stays for as long as they chose (models.KeepOpened), and a run
+// removes what they haven't opened for longer than that.
 
 const (
 	// keptContentWorkers bounds the accounts downloading at once across all
@@ -46,6 +49,9 @@ const (
 	// failures in a row: the server is likely down, and the next sync starts
 	// a new run.
 	keptContentFailuresInARow = 5
+	// removeOpenedEvery is how often the runs that follow syncs look for
+	// mail that wasn't opened for a while.
+	removeOpenedEvery = time.Hour
 	// keptContentRetryLater is when a message that can't be downloaded as it
 	// is, being too big or gone from the server, is tried again.
 	keptContentRetryLater = 7 * 24 * time.Hour
@@ -68,6 +74,40 @@ const EventKeptContent EventType = "kept-content"
 // failures in a row or failed.
 const EventKeptContentDone EventType = "kept-content-done"
 
+// KeptContentSource is what keeping mail needs from the rest of Gofer, which
+// differs between one shared database and a database for each person.
+type KeptContentSource struct {
+	// WithAccount runs work with the database that holds one of owner's
+	// accounts. An account that isn't theirs, or is being deleted, is an
+	// error.
+	WithAccount func(ctx context.Context, owner, accountID string, work func(*storage.DB) error) error
+	// Limits are how much of their mail owner may keep, from their policies.
+	Limits func(ctx context.Context, owner string) (policy.KeepContentLimits, error)
+	// Download saves a message of one of owner's accounts with its original,
+	// downloading it unless its original is saved already. ctx sets the size
+	// limit (message.WithDownloadLimit).
+	Download func(ctx context.Context, owner, accountID string, msgID int64) error
+	Events   *EventBus
+}
+
+// ContentKeeper keeps accounts' mail on this server as their levels say. It
+// answers what is kept and changes the levels at any time; it downloads in
+// the background only once StartKeptContent is called.
+type ContentKeeper struct {
+	ctx    context.Context
+	source KeptContentSource
+	// runs hears about runs that download mail.
+	runs    atomic.Pointer[KeptContentRunReporter]
+	workers sync.WaitGroup
+	mu      sync.Mutex
+	kept    *keptContentState
+}
+
+// NewContentKeeper returns a keeper whose work ends with ctx.
+func NewContentKeeper(ctx context.Context, source KeptContentSource) *ContentKeeper {
+	return &ContentKeeper{ctx: ctx, source: source}
+}
+
 type keptContentKey struct{ owner, account string }
 
 type keptContentState struct {
@@ -80,7 +120,11 @@ type keptContentState struct {
 	// overLimit marks accounts whose next run also downloads the mail over
 	// the size limit, once.
 	overLimit map[keptContentKey]bool
-	queue     chan keptContentKey
+	// removeOpened marks accounts whose next run also removes the mail not
+	// opened for a while, and openedRemovedAt is when a run last did.
+	removeOpened    map[keptContentKey]bool
+	openedRemovedAt map[keptContentKey]time.Time
+	queue           chan keptContentKey
 }
 
 // KeptContentResult is what one run downloaded and removed.
@@ -93,35 +137,51 @@ type KeptContentResult struct {
 	Progress storage.KeptContentProgress
 }
 
-// startKeptContentLocked starts the download workers. Caller holds mu.
-func (s *UserIMAP) startKeptContentLocked() {
-	s.kept = &keptContentState{
+// StartKeptContent starts the background downloads, once: later calls do
+// nothing.
+func (k *ContentKeeper) StartKeptContent() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.kept != nil {
+		return
+	}
+	k.kept = &keptContentState{
 		queued:    make(map[keptContentKey]bool),
 		running:   make(map[keptContentKey]bool),
 		again:     make(map[keptContentKey]bool),
 		asked:     make(map[keptContentKey]bool),
 		overLimit: make(map[keptContentKey]bool),
-		queue:     make(chan keptContentKey, keptContentQueueSize),
+
+		removeOpened:    make(map[keptContentKey]bool),
+		openedRemovedAt: make(map[keptContentKey]time.Time),
+		queue:           make(chan keptContentKey, keptContentQueueSize),
 	}
 	for range keptContentWorkers {
-		s.workers.Add(1)
-		go s.keptContentWorker(s.kept)
+		k.workers.Add(1)
+		go k.keptContentWorker(k.kept)
+	}
+}
+
+// waitKeptContent waits for the background downloads to end, after ctx has.
+func (k *ContentKeeper) waitKeptContent() {
+	if k != nil {
+		k.workers.Wait()
 	}
 }
 
 // RequestKeptContent asks for an account's mail to be downloaded to keep it,
 // when its level says so. It returns at once; the work happens in the
-// background, after any run already going for the account. Without the
-// background service it does nothing.
-func (s *UserIMAP) RequestKeptContent(owner, accountID string) {
-	s.requestKeptContent(owner, accountID, false, false)
+// background, after any run already going for the account. Before
+// StartKeptContent it does nothing.
+func (k *ContentKeeper) RequestKeptContent(owner, accountID string) {
+	k.requestKeptContent(owner, accountID, keptContentRequest{})
 }
 
 // RequestKeptContentForUser is RequestKeptContent for a run the person asked
 // for. When it ends, with any run asked for while it went, their pages get
 // one EventKeptContentDone.
-func (s *UserIMAP) RequestKeptContentForUser(owner, accountID string) {
-	s.requestKeptContent(owner, accountID, true, false)
+func (k *ContentKeeper) RequestKeptContentForUser(owner, accountID string) {
+	k.requestKeptContent(owner, accountID, keptContentRequest{asked: true, removeOpened: true})
 }
 
 // DownloadKeptContentOverLimit asks for one run that also downloads the
@@ -131,8 +191,8 @@ func (s *UserIMAP) RequestKeptContentForUser(owner, accountID string) {
 // the level no longer keeps it. An unknown account, or one that keeps only
 // what is opened, is sql.ErrNoRows; ErrKeepContentOverLimitOff when the
 // owner's policies don't allow it.
-func (s *UserIMAP) DownloadKeptContentOverLimit(ctx context.Context, owner, accountID string) error {
-	level, limits, err := s.KeepLevel(ctx, owner, accountID)
+func (k *ContentKeeper) DownloadKeptContentOverLimit(ctx context.Context, owner, accountID string) error {
+	level, limits, err := k.KeepLevel(ctx, owner, accountID)
 	if err != nil {
 		return err
 	}
@@ -142,21 +202,28 @@ func (s *UserIMAP) DownloadKeptContentOverLimit(ctx context.Context, owner, acco
 	if !limits.OverLimit {
 		return ErrKeepContentOverLimitOff
 	}
-	s.requestKeptContent(owner, accountID, true, true)
+	k.requestKeptContent(owner, accountID, keptContentRequest{asked: true, overLimit: true})
 	return nil
 }
 
-func (s *UserIMAP) requestKeptContent(owner, accountID string, asked, overLimit bool) {
+// keptContentRequest is what the run asked for does besides the usual, as
+// the marks of keptContentState with the same names say.
+type keptContentRequest struct {
+	asked, overLimit, removeOpened bool
+}
+
+func (k *ContentKeeper) requestKeptContent(owner, accountID string, request keptContentRequest) {
 	key := keptContentKey{owner: owner, account: accountID}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	kept := s.kept
-	if kept == nil || s.closing || owner == "" || accountID == "" {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	kept := k.kept
+	if kept == nil || k.ctx.Err() != nil || owner == "" || accountID == "" {
 		return
 	}
 	mark := func() {
-		kept.asked[key] = kept.asked[key] || asked
-		kept.overLimit[key] = kept.overLimit[key] || overLimit
+		kept.asked[key] = kept.asked[key] || request.asked
+		kept.overLimit[key] = kept.overLimit[key] || request.overLimit
+		kept.removeOpened[key] = kept.removeOpened[key] || request.removeOpened
 	}
 	if kept.running[key] {
 		kept.again[key] = true
@@ -176,27 +243,35 @@ func (s *UserIMAP) requestKeptContent(owner, accountID string, asked, overLimit 
 	}
 }
 
-func (s *UserIMAP) keptContentWorker(kept *keptContentState) {
-	defer s.workers.Done()
+func (k *ContentKeeper) keptContentWorker(kept *keptContentState) {
+	defer k.workers.Done()
 	for {
 		var key keptContentKey
 		select {
-		case <-s.ctx.Done():
+		case <-k.ctx.Done():
 			return
 		case key = <-kept.queue:
 		}
 		for {
-			s.mu.Lock()
+			k.mu.Lock()
 			delete(kept.queued, key)
 			kept.running[key] = true
-			overLimit := kept.overLimit[key]
+			options := keptContentOptions{overLimit: kept.overLimit[key]}
 			delete(kept.overLimit, key)
-			s.mu.Unlock()
-			result, err := s.keepContent(s.ctx, key.owner, key.account, overLimit)
-			if err != nil && s.ctx.Err() == nil {
+			// A run follows every sync, and looking for mail not opened for
+			// a while reads the whole account.
+			started := time.Now()
+			options.removeOpened = kept.removeOpened[key] || started.Sub(kept.openedRemovedAt[key]) >= removeOpenedEvery
+			delete(kept.removeOpened, key)
+			if options.removeOpened {
+				kept.openedRemovedAt[key] = started
+			}
+			k.mu.Unlock()
+			result, err := k.keepContent(k.ctx, key.owner, key.account, options)
+			if err != nil && k.ctx.Err() == nil {
 				log.Printf("keep mail %s: %v", key.account, err)
 			}
-			s.mu.Lock()
+			k.mu.Lock()
 			delete(kept.running, key)
 			again := kept.again[key]
 			delete(kept.again, key)
@@ -205,12 +280,12 @@ func (s *UserIMAP) keptContentWorker(kept *keptContentState) {
 				asked = kept.asked[key]
 				delete(kept.asked, key)
 			}
-			s.mu.Unlock()
-			if s.ctx.Err() != nil {
+			k.mu.Unlock()
+			if k.ctx.Err() != nil {
 				break
 			}
 			if asked {
-				s.publishKeptContentDone(key.owner, key.account, result, err)
+				k.publishKeptContentDone(key.owner, key.account, result, err)
 			}
 			if !again {
 				break
@@ -219,13 +294,24 @@ func (s *UserIMAP) keptContentWorker(kept *keptContentState) {
 	}
 }
 
-// KeepContent downloads what an account's level keeps and isn't on disk yet,
-// newest first, and returns when everything up to the size limit is, when
-// failures in a row suggest the server is down, or when ctx ends. An account
-// that keeps mail only when opened downloads nothing. One message failing is
-// remembered and tried again later; it doesn't stop the run.
-func (s *UserIMAP) KeepContent(ctx context.Context, owner, accountID string) (KeptContentResult, error) {
-	return s.keepContent(ctx, owner, accountID, false)
+// KeepContent removes from disk what an account no longer keeps, then
+// downloads what its level keeps and isn't on disk yet, newest first, and
+// returns when everything up to the size limit is, when failures in a row
+// suggest the server is down, or when ctx ends. An account that keeps mail
+// only when opened downloads nothing. One message failing is remembered and
+// tried again later; it doesn't stop the run.
+func (k *ContentKeeper) KeepContent(ctx context.Context, owner, accountID string) (KeptContentResult, error) {
+	return k.keepContent(ctx, owner, accountID, keptContentOptions{removeOpened: true})
+}
+
+// keptContentOptions is what one run does besides removing what the level no
+// longer keeps and downloading what it does.
+type keptContentOptions struct {
+	// overLimit downloads mail over the size limit too.
+	overLimit bool
+	// removeOpened removes the mail not opened for longer than the account
+	// keeps it.
+	removeOpened bool
 }
 
 // KeptContentRunReporter is told when a keep-mail run starts downloading
@@ -236,8 +322,8 @@ type KeptContentRunReporter func(owner, accountID string) (progress func(kept, w
 
 // OnKeptContentRun sets what hears about runs that download mail. Runs
 // with nothing to download aren't reported: one follows every sync.
-func (s *UserIMAP) OnKeptContentRun(report KeptContentRunReporter) {
-	s.keptContentRuns.Store(&report)
+func (k *ContentKeeper) OnKeptContentRun(report KeptContentRunReporter) {
+	k.runs.Store(&report)
 }
 
 // keptContentRun reports one run, once it has mail to download.
@@ -269,24 +355,30 @@ func (r *keptContentRun) end(err error) {
 	}
 }
 
-// keepContent is KeepContent, with mail over the size limit too when
-// overLimit is set.
-func (s *UserIMAP) keepContent(ctx context.Context, owner, accountID string, overLimit bool) (KeptContentResult, error) {
-	run := &keptContentRun{report: s.keptContentRuns.Load(), owner: owner, account: accountID}
-	result, err := s.keepContentRun(ctx, owner, accountID, overLimit, run)
+// keepContent is KeepContent with options.
+func (k *ContentKeeper) keepContent(ctx context.Context, owner, accountID string, options keptContentOptions) (KeptContentResult, error) {
+	run := &keptContentRun{report: k.runs.Load(), owner: owner, account: accountID}
+	result, err := k.keepContentRun(ctx, owner, accountID, options, run)
 	run.end(err)
 	return result, err
 }
 
-func (s *UserIMAP) keepContentRun(ctx context.Context, owner, accountID string, overLimit bool, run *keptContentRun) (KeptContentResult, error) {
+func (k *ContentKeeper) keepContentRun(ctx context.Context, owner, accountID string, options keptContentOptions, run *keptContentRun) (KeptContentResult, error) {
 	var result KeptContentResult
-	level, limits, err := s.KeepLevel(ctx, owner, accountID)
+	level, limits, err := k.KeepLevel(ctx, owner, accountID)
 	if err != nil {
 		return result, fmt.Errorf("read how much mail to keep: %w", err)
 	}
 	result.Level = level
-	if result.Removed, err = s.removeKeptAhead(ctx, owner, accountID, level); err != nil {
+	if result.Removed, err = k.removeKeptAhead(ctx, owner, accountID, level); err != nil {
 		return result, err
+	}
+	if options.removeOpened {
+		removed, err := k.removeOpened(ctx, owner, accountID, level, limits.MaxMessageBytes)
+		result.Removed += removed
+		if err != nil {
+			return result, err
+		}
 	}
 	if !level.KeepsAhead() {
 		return result, nil
@@ -296,7 +388,7 @@ func (s *UserIMAP) keepContentRun(ctx context.Context, owner, accountID string, 
 	// what is over it and the policies still allow it; progress still
 	// counts against the usual one.
 	runMaxBytes := maxBytes
-	if overLimit && limits.OverLimit {
+	if options.overLimit && limits.OverLimit {
 		runMaxBytes = 0
 	}
 	inARow := 0
@@ -304,10 +396,10 @@ func (s *UserIMAP) keepContentRun(ctx context.Context, owner, accountID string, 
 	// leaving its original on disk can't keep the run going.
 	tried := make(map[int64]bool)
 	started := time.Now()
-	for ctx.Err() == nil && s.ctx.Err() == nil {
+	for ctx.Err() == nil && k.ctx.Err() == nil {
 		now := time.Now()
-		var batch []storage.MessageToKeep
-		err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+		var batch []int64
+		err := k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
 			var err error
 			batch, err = db.MessagesToKeep(ctx, accountID, level.Since(now), runMaxBytes, now, keptContentBatch)
 			return err
@@ -316,31 +408,30 @@ func (s *UserIMAP) keepContentRun(ctx context.Context, owner, accountID string, 
 			return result, err
 		}
 		fresh := batch[:0]
-		for _, m := range batch {
-			if !tried[m.ID] {
-				fresh = append(fresh, m)
+		for _, id := range batch {
+			if !tried[id] {
+				fresh = append(fresh, id)
 			}
 		}
 		if len(fresh) == 0 {
 			break
 		}
 		run.downloading()
-		for _, m := range fresh {
-			if ctx.Err() != nil || s.ctx.Err() != nil {
+		for _, id := range fresh {
+			if ctx.Err() != nil || k.ctx.Err() != nil {
 				break
 			}
-			id := m.ID
 			tried[id] = true
-			err := s.keepBody(ctx, owner, id, runMaxBytes)
+			err := k.keepBody(ctx, owner, accountID, id, runMaxBytes)
 			if err == nil {
 				result.Downloaded++
 				inARow = 0
-				if err := s.keptContentDownloaded(ctx, owner, accountID, m); err != nil {
+				if err := k.keptContentDownloaded(ctx, owner, accountID, id); err != nil {
 					return result, err
 				}
 				continue
 			}
-			if ctx.Err() != nil || s.ctx.Err() != nil {
+			if ctx.Err() != nil || k.ctx.Err() != nil {
 				break
 			}
 			result.Failed++
@@ -350,7 +441,7 @@ func (s *UserIMAP) keepContentRun(ctx context.Context, owner, accountID string, 
 			} else {
 				inARow = 0
 			}
-			if err := s.recordKeptContentFailure(ctx, owner, accountID, id, err, retry); err != nil {
+			if err := k.recordKeptContentFailure(ctx, owner, accountID, id, err, retry); err != nil {
 				return result, err
 			}
 			if inARow >= keptContentFailuresInARow {
@@ -358,7 +449,7 @@ func (s *UserIMAP) keepContentRun(ctx context.Context, owner, accountID string, 
 				break
 			}
 		}
-		if err := s.publishKeptContent(ctx, owner, accountID, level, maxBytes, &result, true); err != nil {
+		if err := k.publishKeptContent(ctx, owner, accountID, level, maxBytes, &result, true); err != nil {
 			return result, err
 		}
 		run.at(result.Progress)
@@ -367,10 +458,10 @@ func (s *UserIMAP) keepContentRun(ctx context.Context, owner, accountID string, 
 			break
 		}
 	}
-	if ctx.Err() != nil || s.ctx.Err() != nil {
-		return result, errors.Join(ctx.Err(), s.ctx.Err())
+	if ctx.Err() != nil || k.ctx.Err() != nil {
+		return result, errors.Join(ctx.Err(), k.ctx.Err())
 	}
-	if err := s.publishKeptContent(ctx, owner, accountID, level, maxBytes, &result, false); err != nil {
+	if err := k.publishKeptContent(ctx, owner, accountID, level, maxBytes, &result, false); err != nil {
 		return result, err
 	}
 	if result.Downloaded > 0 || result.Failed > 0 {
@@ -389,16 +480,16 @@ var ErrKeepContentOverLimitOff = errors.New("downloading mail over the size limi
 
 // KeepContentLimits are how much of their mail owner may keep on this
 // server, from their policies.
-func (s *UserIMAP) KeepContentLimits(ctx context.Context, owner string) (policy.KeepContentLimits, error) {
-	return policy.KeepContentForUser(ctx, s.Routing().System(), owner)
+func (k *ContentKeeper) KeepContentLimits(ctx context.Context, owner string) (policy.KeepContentLimits, error) {
+	return k.source.Limits(ctx, owner)
 }
 
 // KeepLevel is how much of an account's mail is kept: the level its owner
 // chose, or less when their policies allow less, with those limits. An
 // unknown account is sql.ErrNoRows.
-func (s *UserIMAP) KeepLevel(ctx context.Context, owner, accountID string) (models.KeepContent, policy.KeepContentLimits, error) {
+func (k *ContentKeeper) KeepLevel(ctx context.Context, owner, accountID string) (models.KeepContent, policy.KeepContentLimits, error) {
 	var chosen models.KeepContent
-	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+	err := k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
 		var err error
 		chosen, err = db.AccountKeepContent(ctx, owner, accountID)
 		return err
@@ -406,7 +497,7 @@ func (s *UserIMAP) KeepLevel(ctx context.Context, owner, accountID string) (mode
 	if err != nil {
 		return chosen, policy.KeepContentLimits{}, err
 	}
-	limits, err := s.KeepContentLimits(ctx, owner)
+	limits, err := k.KeepContentLimits(ctx, owner)
 	if err != nil {
 		return chosen, limits, err
 	}
@@ -414,11 +505,10 @@ func (s *UserIMAP) KeepLevel(ctx context.Context, owner, accountID string) (mode
 }
 
 // keepBody downloads one message to keep it, behind the reader.
-func (s *UserIMAP) keepBody(ctx context.Context, owner string, msgID, maxBytes int64) error {
+func (k *ContentKeeper) keepBody(ctx context.Context, owner, accountID string, msgID, maxBytes int64) error {
 	ctx = providerquota.Background(ctx)
 	ctx = message.WithDownloadLimit(ctx, maxBytes)
-	_, err := s.ensureBody(ctx, owner, msgID, bodyKeep)
-	return err
+	return k.source.Download(ctx, owner, accountID, msgID)
 }
 
 // keptContentRetry is when a message that failed is tried again, and whether
@@ -469,13 +559,13 @@ func MailServerUnreachable(err error) bool {
 // disk before it is opened: in its period, in a folder that keeps mail, and
 // within the size limit. It is false for an account that keeps only what is
 // opened. An unknown account is sql.ErrNoRows.
-func (s *UserIMAP) KeepsMessageAhead(ctx context.Context, owner, accountID string, msgID int64) (bool, error) {
-	level, limits, err := s.KeepLevel(ctx, owner, accountID)
+func (k *ContentKeeper) KeepsMessageAhead(ctx context.Context, owner, accountID string, msgID int64) (bool, error) {
+	level, limits, err := k.KeepLevel(ctx, owner, accountID)
 	if err != nil || !level.KeepsAhead() {
 		return false, err
 	}
 	keeps := false
-	err = s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+	err = k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
 		var err error
 		keeps, err = db.KeepContentWantsMessage(ctx, accountID, msgID, level.Since(time.Now()), limits.MaxMessageBytes)
 		return err
@@ -483,40 +573,87 @@ func (s *UserIMAP) KeepsMessageAhead(ctx context.Context, owner, accountID strin
 	return keeps, err
 }
 
-func (s *UserIMAP) recordKeptContentFailure(ctx context.Context, owner, accountID string, msgID int64, failure error, retry func(int) time.Time) error {
-	return s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+func (k *ContentKeeper) recordKeptContentFailure(ctx context.Context, owner, accountID string, msgID int64, failure error, retry func(int) time.Time) error {
+	return k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
 		return db.RecordKeptContentFailure(ctx, accountID, msgID, failure.Error(), retry)
 	})
 }
 
 // keptContentDownloaded forgets a downloaded message's failures and, unless
-// it was opened before, lists it as downloaded ahead.
-func (s *UserIMAP) keptContentDownloaded(ctx context.Context, owner, accountID string, m storage.MessageToKeep) error {
-	return s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
-		if err := db.ForgetKeptContentFailure(ctx, m.ID); err != nil {
+// the person opened it, lists it as downloaded ahead.
+func (k *ContentKeeper) keptContentDownloaded(ctx context.Context, owner, accountID string, msgID int64) error {
+	return k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
+		if err := db.ForgetKeptContentFailure(ctx, msgID); err != nil {
 			return err
 		}
-		if m.Opened {
-			return nil
-		}
-		return db.MarkKeptAhead(ctx, accountID, m.ID)
+		return db.MarkKeptAhead(ctx, accountID, msgID)
+	})
+}
+
+// Prefetched tells the keeper that a message was downloaded because the
+// person may open it next. When the account's level keeps it, it counts as
+// downloaded ahead: the keeper would have downloaded it too, and it goes
+// again once the level no longer keeps it.
+func (k *ContentKeeper) Prefetched(ctx context.Context, owner, accountID string, msgID int64) error {
+	keeps, err := k.KeepsMessageAhead(ctx, owner, accountID, msgID)
+	if err != nil || !keeps {
+		return err
+	}
+	return k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
+		return db.MarkKeptAhead(ctx, accountID, msgID)
 	})
 }
 
 // removeKeptAhead removes the content Gofer downloaded on its own that the
 // level no longer keeps, in batches, and returns how many messages it
 // changed.
-func (s *UserIMAP) removeKeptAhead(ctx context.Context, owner, accountID string, level models.KeepContent) (int, error) {
+func (k *ContentKeeper) removeKeptAhead(ctx context.Context, owner, accountID string, level models.KeepContent) (int, error) {
+	return k.removeInBatches(ctx, owner, accountID, "no longer kept", func(db *storage.DB) (int, error) {
+		ids, err := db.KeptAheadToRemove(ctx, accountID, level, time.Now(), keptContentBatch)
+		if err != nil || len(ids) == 0 {
+			return 0, err
+		}
+		return db.RemoveKeptAheadContent(ctx, accountID, ids)
+	})
+}
+
+// removeOpened removes the content of the mail the person hasn't opened for
+// longer than the account keeps it, unless its level, up to maxBytes a
+// message, keeps it anyway. Content that was saved without them opening it
+// counts from when it was first noticed here. It returns how many messages
+// it changed: none for an account that always keeps opened mail.
+func (k *ContentKeeper) removeOpened(ctx context.Context, owner, accountID string, level models.KeepContent, maxBytes int64) (int, error) {
+	now := time.Now()
+	var opened models.KeepOpened
+	err := k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
+		var err error
+		if opened, err = db.AccountKeepOpened(ctx, owner, accountID); err != nil || opened == models.KeepOpenedAlways {
+			return err
+		}
+		return db.DateFoundContent(ctx, accountID, now)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("remove opened mail: %w", err)
+	}
+	if opened == models.KeepOpenedAlways {
+		return 0, nil
+	}
+	which := storage.OpenedToRemove{Before: opened.Before(now), Level: level, Since: level.Since(now), MaxBytes: maxBytes}
+	return k.removeInBatches(ctx, owner, accountID, fmt.Sprintf("not opened for %d days", opened.Days()), func(db *storage.DB) (int, error) {
+		return db.RemoveOpenedContent(ctx, accountID, which, keptContentBatch)
+	})
+}
+
+// removeInBatches calls remove until it changes no more messages of an
+// account, logging how many it has with why, and returns their number.
+func (k *ContentKeeper) removeInBatches(ctx context.Context, owner, accountID, why string, remove func(*storage.DB) (int, error)) (int, error) {
 	removed := 0
 	started := time.Now()
-	for ctx.Err() == nil && s.ctx.Err() == nil {
+	for ctx.Err() == nil && k.ctx.Err() == nil {
 		var changed int
-		err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
-			ids, err := db.KeptAheadToRemove(ctx, accountID, level, time.Now(), keptContentBatch)
-			if err != nil || len(ids) == 0 {
-				return err
-			}
-			changed, err = db.RemoveKeptAheadContent(ctx, accountID, ids)
+		err := k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
+			var err error
+			changed, err = remove(db)
 			return err
 		})
 		if err != nil {
@@ -526,26 +663,18 @@ func (s *UserIMAP) removeKeptAhead(ctx context.Context, owner, accountID string,
 			break
 		}
 		removed += changed
-		log.Printf("keep mail %s: removed %d no longer kept", accountID, removed)
+		log.Printf("keep mail %s: removed %d %s", accountID, removed, why)
 	}
 	if removed > 0 {
-		log.Printf("keep mail %s: removed %d no longer kept, done in %s", accountID, removed, time.Since(started).Round(time.Second))
+		log.Printf("keep mail %s: removed %d %s, done in %s", accountID, removed, why, time.Since(started).Round(time.Second))
 	}
 	return removed, nil
 }
 
-// forgetKeptAhead takes a message the person opened off the list of mail
-// Gofer downloaded on its own, so it stays whatever the level.
-func (s *UserIMAP) forgetKeptAhead(ctx context.Context, owner string, msgID int64) error {
-	return s.Routing().WithUser(ctx, owner, func(db *storage.DB) error {
-		return db.ForgetKeptAhead(ctx, msgID)
-	})
-}
-
 // publishKeptContent counts how far the account has come into result and
 // tells the owner's pages; running is false once the run has ended.
-func (s *UserIMAP) publishKeptContent(ctx context.Context, owner, accountID string, level models.KeepContent, maxBytes int64, result *KeptContentResult, running bool) error {
-	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+func (k *ContentKeeper) publishKeptContent(ctx context.Context, owner, accountID string, level models.KeepContent, maxBytes int64, result *KeptContentResult, running bool) error {
+	err := k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
 		var err error
 		result.Progress, err = db.KeptContentProgress(ctx, accountID, level.Since(time.Now()), maxBytes)
 		return err
@@ -553,11 +682,11 @@ func (s *UserIMAP) publishKeptContent(ctx context.Context, owner, accountID stri
 	if err != nil {
 		return err
 	}
-	if s.events == nil {
+	if k.source.Events == nil {
 		return nil
 	}
 	p := result.Progress
-	s.events.Publish(Event{Type: EventKeptContent, UserID: owner, AccountID: accountID, Current: p.Kept, Total: p.Wanted, Payload: map[string]any{
+	k.source.Events.Publish(Event{Type: EventKeptContent, UserID: owner, AccountID: accountID, Current: p.Kept, Total: p.Wanted, Payload: map[string]any{
 		"kept_bytes": p.KeptBytes, "wanted_bytes": p.WantedBytes, "too_big": p.TooBig, "failed": p.Failed,
 		"running": running, "stopped": result.Stopped,
 	}})
@@ -566,20 +695,20 @@ func (s *UserIMAP) publishKeptContent(ctx context.Context, owner, accountID stri
 
 // publishKeptContentDone tells the owner's pages how the runs they asked for
 // went, naming the account as they see it.
-func (s *UserIMAP) publishKeptContentDone(owner, accountID string, result KeptContentResult, runErr error) {
-	if s.events == nil {
+func (k *ContentKeeper) publishKeptContentDone(owner, accountID string, result KeptContentResult, runErr error) {
+	if k.source.Events == nil {
 		return
 	}
 	var name string
-	err := s.Routing().WithAccountForUser(s.ctx, owner, accountID, func(db *storage.DB) error {
-		return db.Read().QueryRowContext(s.ctx, `SELECT CASE WHEN display_name <> '' THEN display_name ELSE email_address END FROM accounts WHERE id = ?`, accountID).Scan(&name)
+	err := k.source.WithAccount(k.ctx, owner, accountID, func(db *storage.DB) error {
+		return db.Read().QueryRowContext(k.ctx, `SELECT CASE WHEN display_name <> '' THEN display_name ELSE email_address END FROM accounts WHERE id = ?`, accountID).Scan(&name)
 	})
 	if err != nil {
 		// The account is gone; nobody is waiting for it.
 		return
 	}
 	p := result.Progress
-	s.events.Publish(Event{Type: EventKeptContentDone, UserID: owner, AccountID: accountID, Payload: map[string]any{
+	k.source.Events.Publish(Event{Type: EventKeptContentDone, UserID: owner, AccountID: accountID, Payload: map[string]any{
 		"account_name": name, "keeps_ahead": result.Level.KeepsAhead(),
 		"kept": p.Kept, "wanted": p.Wanted, "removed": result.Removed,
 		"stopped": result.Stopped, "failed": runErr != nil,
@@ -588,17 +717,19 @@ func (s *UserIMAP) publishKeptContentDone(owner, accountID string, result KeptCo
 
 // KeptContentRunning reports whether keeping an account's mail is running or
 // waiting to run.
-func (s *UserIMAP) KeptContentRunning(owner, accountID string) bool {
+func (k *ContentKeeper) KeptContentRunning(owner, accountID string) bool {
 	key := keptContentKey{owner: owner, account: accountID}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.kept != nil && (s.kept.running[key] || s.kept.queued[key])
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.kept != nil && (k.kept.running[key] || k.kept.queued[key])
 }
 
 // KeptContentStatus is what the Keep mail dialog shows of an account.
 type KeptContentStatus struct {
 	// Level is how much is kept: the level chosen, within Limits.
 	Level models.KeepContent
+	// Opened is how long mail stays after it was last opened.
+	Opened models.KeepOpened
 	// Limits are how much the owner's policies let them keep.
 	Limits policy.KeepContentLimits
 	// Progress is how much of what Level keeps is on disk; it is empty
@@ -615,17 +746,20 @@ type KeptContentStatus struct {
 
 // KeptContentStatus reads how much of an account is kept and how much each
 // level would keep. An unknown account is sql.ErrNoRows.
-func (s *UserIMAP) KeptContentStatus(ctx context.Context, owner, accountID string) (KeptContentStatus, error) {
-	status := KeptContentStatus{Running: s.KeptContentRunning(owner, accountID)}
+func (k *ContentKeeper) KeptContentStatus(ctx context.Context, owner, accountID string) (KeptContentStatus, error) {
+	status := KeptContentStatus{Running: k.KeptContentRunning(owner, accountID)}
 	var err error
-	if status.Level, status.Limits, err = s.KeepLevel(ctx, owner, accountID); err != nil {
+	if status.Level, status.Limits, err = k.KeepLevel(ctx, owner, accountID); err != nil {
 		return status, err
 	}
 	status.MaxBytes = status.Limits.MaxMessageBytes
 	now := time.Now()
-	err = s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+	err = k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
 		var err error
 		if err := db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&status.Provider); err != nil {
+			return err
+		}
+		if status.Opened, err = db.AccountKeepOpened(ctx, owner, accountID); err != nil {
 			return err
 		}
 		if status.Estimates, err = db.KeptContentEstimates(ctx, accountID, now, status.MaxBytes); err != nil {
@@ -639,38 +773,42 @@ func (s *UserIMAP) KeptContentStatus(ctx context.Context, owner, accountID strin
 	return status, err
 }
 
-// SetKeepContent sets how much of an account's mail is kept, and starts
-// downloading or removing what the new level asks for. A level Gofer doesn't
-// offer is storage.ErrKeepContentInvalid, and one more than the owner's
-// policies allow ErrKeepContentNotAllowed; an unknown account, or Local
-// folders, is sql.ErrNoRows.
-func (s *UserIMAP) SetKeepContent(ctx context.Context, owner, accountID string, level models.KeepContent) error {
-	limits, err := s.KeepContentLimits(ctx, owner)
-	if err != nil {
-		return err
+// SetKeepMail changes how much of an account's mail is kept, how long opened
+// mail stays, or both, and starts downloading or removing what that asks
+// for. A choice Gofer doesn't offer is storage.ErrKeepContentInvalid, and a
+// level more than the owner's policies allow ErrKeepContentNotAllowed; an
+// unknown account, or Local folders, is sql.ErrNoRows.
+func (k *ContentKeeper) SetKeepMail(ctx context.Context, owner, accountID string, change storage.KeepMailChange) error {
+	if change.Level != nil {
+		limits, err := k.KeepContentLimits(ctx, owner)
+		if err != nil {
+			return err
+		}
+		if !limits.Allows(*change.Level) {
+			return ErrKeepContentNotAllowed
+		}
 	}
-	if !limits.Allows(level) {
-		return ErrKeepContentNotAllowed
-	}
-	err = s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
-		return db.SetAccountKeepContentGuarded(ctx, owner, accountID, level, nil)
+	err := k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
+		return db.SetAccountKeepMailGuarded(ctx, owner, accountID, change, nil)
 	})
 	if err != nil {
 		return err
 	}
-	s.RequestKeptContentForUser(owner, accountID)
+	// The notice at the end of a run says how much of the level's mail is
+	// kept, so it only follows a change of the level.
+	k.requestKeptContent(owner, accountID, keptContentRequest{asked: change.Level != nil, removeOpened: true})
 	return nil
 }
 
 // RetryKeptContent tries the messages of an account that couldn't be
 // downloaded again now, instead of when they were due.
-func (s *UserIMAP) RetryKeptContent(ctx context.Context, owner, accountID string) error {
-	err := s.Routing().WithAccountForUser(ctx, owner, accountID, func(db *storage.DB) error {
+func (k *ContentKeeper) RetryKeptContent(ctx context.Context, owner, accountID string) error {
+	err := k.source.WithAccount(ctx, owner, accountID, func(db *storage.DB) error {
 		return db.ForgetKeptContentFailures(ctx, accountID)
 	})
 	if err != nil {
 		return err
 	}
-	s.RequestKeptContentForUser(owner, accountID)
+	k.RequestKeptContentForUser(owner, accountID)
 	return nil
 }

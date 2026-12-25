@@ -6,9 +6,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 func TestFolderRoleRoutes(t *testing.T) {
@@ -163,5 +167,179 @@ func TestFolderRolesForSharedMailboxes(t *testing.T) {
 	want = map[string]string{"Corbeille": "trash", "Shared/sales/Bin": "trash"}
 	if got, _ := db.FolderRoleChoices(ctx, "victim-account"); !maps.Equal(got, want) {
 		t.Fatalf("choices after saving without sales = %v", got)
+	}
+}
+
+// Local folders have the dialog too, for the Inbox and the Spam folder. It
+// offers the folders people made, not the ones Gofer made or those in Trash,
+// says nothing about a server, and starts no sync.
+func TestFolderRolesForLocalFolders(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	ctx := t.Context()
+	local, err := db.EnsureLocalFoldersAccount(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := ownerRequest(httptest.NewRequest(http.MethodGet, "/", nil)).Context()
+	folder := func(parent, name string) string {
+		t.Helper()
+		change, err := h.createFolder(owner, "owner", local, parent, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return change.ID
+	}
+	received, unwanted := folder("", "Received"), folder("", "Unwanted")
+	discarded := folder("", "Discarded")
+	managed, provider, err := h.managedFolder(owner, "owner", discarded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.trashFolder(owner, "owner", managed, provider); err != nil {
+		t.Fatal(err)
+	}
+	account := map[string]string{"id": local}
+
+	rec := identityRequest(t, h, h.handleManageFolderRoles, http.MethodGet, "/", account, nil, true)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("manage = %d %q", rec.Code, body)
+	}
+	for _, want := range []string{`data-folder-role="inbox"`, `data-folder-role="junk"`, `name="role_inbox"`, `name="role_junk"`, "No folder", "Its mail also shows in the unified Inbox.", "data-folder-picker-create-account"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("manage has no %q", want)
+		}
+	}
+	for _, not := range []string{`data-folder-role="sent"`, `data-folder-role="trash"`, "INBOX", "Automatic", "data-folder-role-missing", "data-folder-role-create", "other mail apps", "&lt;"} {
+		if strings.Contains(body, not) {
+			t.Errorf("manage has %q", not)
+		}
+	}
+	for id, offered := range map[string]bool{received: true, unwanted: true, discarded: false, storage.LocalFolderID(local, "archive"): false, storage.LocalFolderID(local, "trash"): false} {
+		choice := `data-folder-field-choice="` + regexp.QuoteMeta(id) + `"`
+		disabled := regexp.MustCompile(`<button [^>]*\bdisabled [^>]*` + choice).MatchString(body)
+		if shown := regexp.MustCompile(choice).MatchString(body); offered && (!shown || disabled) || !offered && shown && !disabled {
+			t.Errorf("folder %s: shown %v, disabled %v; want offered %v", id, shown, disabled, offered)
+		}
+	}
+
+	rec = identityRequest(t, h, h.handleSaveFolderRoles, http.MethodPost, "/", account, url.Values{"role_inbox": {received}, "role_junk": {unwanted}}, true)
+	body = rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "data-folder-roles-saved") || strings.Contains(body, "syncing") || strings.Contains(body, "data-folder-roles-sync") || strings.Contains(body, "hx-swap-oob") {
+		t.Fatalf("save = %d %q", rec.Code, body)
+	}
+	if !strings.Contains(body, `value="`+received+`" data-folder-field-value`) || !strings.Contains(body, `value="`+unwanted+`" data-folder-field-value`) {
+		t.Fatalf("saved choices aren't shown: %q", body)
+	}
+	for role, want := range map[string]string{"inbox": received, "junk": unwanted} {
+		if got, _, err := db.GetFolderIDByRole(ctx, local, role); err != nil || got != want {
+			t.Fatalf("%s folder = %q, %v; want %q", role, got, err, want)
+		}
+	}
+	// As in other accounts, a folder with a role keeps its name.
+	managed, provider, err = h.managedFolder(owner, "owner", received)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.renameFolder(owner, "owner", managed, provider, "Old mail"); err == nil {
+		t.Fatal("renamed the Inbox")
+	}
+
+	rec = identityRequest(t, h, h.handleSaveFolderRoles, http.MethodPost, "/", account, url.Values{"role_inbox": {received}, "role_junk": {received}}, true)
+	if body = rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, "data-folder-roles-error") {
+		t.Fatalf("refused save = %d %q", rec.Code, body)
+	}
+	if got, _, _ := db.GetFolderIDByRole(ctx, local, "junk"); got != unwanted {
+		t.Fatalf("Spam after a refused save = %q", got)
+	}
+
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"another's manage": identityRequest(t, h, h.handleManageFolderRoles, http.MethodGet, "/", account, nil, false),
+		"another's save":   identityRequest(t, h, h.handleSaveFolderRoles, http.MethodPost, "/", account, url.Values{}, false),
+		"create":           identityRequest(t, h, h.handleCreateFolderRoleFolder, http.MethodPost, "/?role=junk", account, nil, true),
+	} {
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s = %d %q, want 404", name, rec.Code, rec.Body.String())
+		}
+	}
+	if got, _, _ := db.GetFolderIDByRole(ctx, local, "inbox"); got != received {
+		t.Fatalf("Inbox after another's save = %q", got)
+	}
+}
+
+// Mark as spam, Not spam and Move to inbox move mail in Local folders between
+// the folders chosen for it. With none chosen the mail stays where it is, and
+// the answer names the missing folder so the page can offer to choose one.
+// It works the same in a shared database and in a user's own.
+func TestLocalFoldersSpamAndInbox(t *testing.T) {
+	for name, state := range map[string]*userMessageMutationState{
+		"shared database": nil,
+		"user's own":      {owner: "owner", checked: map[string]bool{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, db := newAccountOwnershipTestHandler(t)
+			ctx := t.Context()
+			local, err := db.EnsureLocalFoldersAccount(ctx, "owner")
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.syncer = mail.NewSyncOrchestrator(db, nil, nil, nil)
+			if state != nil {
+				state.checked[local] = true
+				h.userMutationState = state
+			}
+			archive := storage.LocalFolderID(local, "archive")
+			if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+				{ID: "l-received", AccountID: local, RemoteID: "Received", Name: "Received", Role: "custom", Selectable: true},
+				{ID: "l-unwanted", AccountID: local, RemoteID: "Unwanted", Name: "Unwanted", Role: "custom", Selectable: true},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			result, err := db.Write().Exec(`INSERT INTO messages (account_id, subject) VALUES (?, 'A great offer')`, local)
+			if err != nil {
+				t.Fatal(err)
+			}
+			messageID, _ := result.LastInsertId()
+			if _, err := db.Write().Exec(`INSERT INTO message_folder_state (message_id, folder_id) VALUES (?, ?)`, messageID, archive); err != nil {
+				t.Fatal(err)
+			}
+			where := func() string {
+				t.Helper()
+				var folderID string
+				if err := db.Read().QueryRow(`SELECT folder_id FROM message_folder_state WHERE message_id = ? AND is_deleted = 0`, messageID).Scan(&folderID); err != nil {
+					t.Fatal(err)
+				}
+				return folderID
+			}
+			act := func(action string, status int, missing, to string) {
+				t.Helper()
+				from := where()
+				req := ownerRequest(httptest.NewRequest(http.MethodPost, "/api/messages/"+action, strings.NewReader(`{"targets":[{"id":"`+strconv.FormatInt(messageID, 10)+`"}],"folder_id":"`+from+`"}`)))
+				rec := httptest.NewRecorder()
+				map[string]http.HandlerFunc{"spam": h.handleMarkMessagesSpam, "not-spam": h.handleMarkMessagesNotSpam, "unarchive": h.handleUnarchiveMessages}[action](rec, req)
+				if rec.Code != status || rec.Header().Get(missingFolderHeader) != missing {
+					t.Fatalf("%s from %s = %d %q, missing folder %q; want %d, %q", action, from, rec.Code, rec.Body.String(), rec.Header().Get(missingFolderHeader), status, missing)
+				}
+				if got := where(); got != to {
+					t.Fatalf("%s from %s left the mail in %s, want %s", action, from, got, to)
+				}
+			}
+
+			act("spam", http.StatusBadRequest, local+" junk", archive)
+			act("not-spam", http.StatusBadRequest, local+" inbox", archive)
+			act("unarchive", http.StatusOK, local+" inbox", archive)
+			if err := db.SetFolderRoleChoices(ctx, "owner", local, map[string]string{"inbox": "l-received", "junk": "l-unwanted"}); err != nil {
+				t.Fatal(err)
+			}
+			act("unarchive", http.StatusOK, "", "l-received")
+			act("spam", http.StatusOK, "", "l-unwanted")
+			act("not-spam", http.StatusOK, "", "l-received")
+			for _, queue := range []string{"message_mutations", "label_mutation_queue"} {
+				var queued int
+				if err := db.Read().QueryRow(`SELECT COUNT(*) FROM ` + queue).Scan(&queued); err != nil || queued != 0 {
+					t.Fatalf("%s holds %d changes, %v; Local folders have no server", queue, queued, err)
+				}
+			}
+		})
 	}
 }

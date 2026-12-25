@@ -54,6 +54,15 @@ function mailSearchBandRem(viewMode) {
   return viewMode === "table" ? 1.25 : 1.5
 }
 
+// listTableRowRem is the height of a table row (--list-table-row) or of a
+// row in a thread opened in the table (--list-table-sub-row), in rem, as
+// input.css sizes them; a style can make them shorter. fallback is used
+// when the page has no such size.
+function listTableRowRem(name, fallback) {
+  var rem = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue(name))
+  return rem > 0 ? rem : fallback
+}
+
 // Mail card rows are shorter on small screens, where they use a fixed phone layout
 // (see the small-screen mail list styles).
 function mailCardRowRem() {
@@ -65,7 +74,7 @@ function mailCardRowRem() {
 // uses (.contact-card in input.css); two lines, the default, is 3.875rem.
 function contactRowRem(viewMode, lines) {
   if (window.matchMedia("(max-width: 1023.98px)").matches) return 4
-  if (viewMode === "table") return 2.75
+  if (viewMode === "table") return listTableRowRem("--list-table-row", 2.75)
   return lines === 1 ? 3.125 : 3.875
 }
 
@@ -241,8 +250,8 @@ class VirtualMailList {
     try { this.searchScope = JSON.parse(this.root.dataset.mailSearchScope || "null") } catch (_) { this.searchScope = null }
     this.viewMode = options.viewMode || container.dataset.viewMode || "cards"
     this.navigationMode = (options.navigationMode || container.dataset.navigationMode) === "pagination" ? "pagination" : "infinite"
-    this.itemHeight = listRemPx(this.viewMode === "table" ? 2.75 : mailCardRowRem())
-    this.subItemHeight = listRemPx(this.viewMode === "table" ? 2 : 3)
+    this.itemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-row", 2.75) : mailCardRowRem())
+    this.subItemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-sub-row", 2) : 3)
     // The thread's margins, padding and bottom line, until it is measured.
     this.expandedThreadGap = 15
     // Thread messages being fetched, by the row's email id.
@@ -446,7 +455,7 @@ class VirtualMailList {
     if (!item) return this.itemHeight
     var rowHeight = this.itemHeight + (item.searchGroup ? listRemPx(mailSearchBandRem(this.viewMode)) : 0)
     var expanded = this.expandedThreads.get(item.id)
-    if (expanded) {
+    if (expanded && expanded.subCount) {
       if (expanded.measuredHeight) return expanded.measuredHeight
       var gap = this.viewMode === "table" ? 0 : this.expandedThreadGap
       return rowHeight + expanded.subCount * this.subItemHeight + gap
@@ -464,12 +473,13 @@ class VirtualMailList {
     if (!this.expandedThreads || this.expandedThreads.size === 0) return null
     var snapshot = new Map()
     this.expandedThreads.forEach(function (thread, emailId) {
-      if (!thread || !thread.html || thread.collapsing || thread.placeholder) return
+      if (!thread || thread.collapsing) return
+      // An in-flight response belongs to this exact expansion. Keep its
+      // identity across a refresh, including before the placeholders appear.
       snapshot.set(emailId, {
-        html: thread.html,
-        subCount: thread.subCount || 0,
+        thread: thread,
         threadId: this.getThreadDataAttr(emailId) || "",
-        measuredHeight: thread.measuredHeight || 0,
+        fetch: this.threadFetches.get(emailId),
       })
     }, this)
     return snapshot.size > 0 ? snapshot : null
@@ -478,8 +488,7 @@ class VirtualMailList {
   restoreExpandedThreads(snapshot) {
     if (!snapshot || typeof snapshot.forEach !== "function") return
     var restored = new Map()
-    snapshot.forEach(function (thread, emailId) {
-      if (!thread || !thread.html) return
+    snapshot.forEach(function (entry, emailId) {
       var pos = this.indexById.get(emailId)
       if (pos === undefined) return
       var item = this.cache.get(pos)
@@ -489,13 +498,9 @@ class VirtualMailList {
       var node = tmp.firstElementChild
       if (!node || node.dataset.hasThread !== "true") return
       var nextThreadId = node.dataset.threadId || ""
-      if (thread.threadId && nextThreadId && thread.threadId !== nextThreadId) return
-      restored.set(emailId, {
-        html: thread.html,
-        subCount: thread.subCount || 0,
-        entering: false,
-        measuredHeight: thread.measuredHeight || 0,
-      })
+      if (entry.threadId && nextThreadId && entry.threadId !== nextThreadId) return
+      restored.set(emailId, entry.thread)
+      if (entry.fetch) this.threadFetches.set(emailId, entry.fetch)
     }, this)
     this.expandedThreads = restored
     this.invalidateOffsets()
@@ -618,12 +623,17 @@ class VirtualMailList {
 
   // Capture focus just before replacing the rows. A request may have been
   // in flight while the user moved to a different message or the search box.
-  focusedMailRowId() {
-    var link = document.activeElement
-    if (link && link.matches(".mail-list-item > a[data-mail-selected]") && this.itemsContainer.contains(link)) {
-      return link.parentElement.dataset.emailId
+  focusedMailRowSelector() {
+    var control = document.activeElement
+    if (!control || !this.itemsContainer.contains(control)) return null
+    if (control.matches("[data-thread-toggle]")) {
+      return '[data-thread-toggle="' + this.cssEscape(control.dataset.threadToggle) + '"]:not([hidden] *)'
     }
-    return null
+    // The row's own message can also be one of its children.
+    if (!control.matches(".mail-list-item > a, .thread-sub-item > a")) return null
+    var row = control.parentElement.dataset
+    if (row.subEmailId) return '[data-sub-email-id="' + this.cssEscape(row.subEmailId) + '"]:not([hidden] *) > a'
+    return '.mail-list-item[data-email-id="' + this.cssEscape(row.emailId) + '"]:not([hidden] *) > a'
   }
 
   // While scrolling, only rows coming into view change: they get their selection
@@ -695,7 +705,7 @@ class VirtualMailList {
     var height = this.totalHeight() + "px"
     if (this.itemsContainer.style.height !== height) this.itemsContainer.style.height = height
 
-    var focusedId = (options && options.focusedId) || this.focusedMailRowId()
+    var focusSelector = (options && options.focusSelector) || this.focusedMailRowSelector()
     this._renderDepth = (this._renderDepth || 0) + 1
     var stamped
     try {
@@ -723,9 +733,9 @@ class VirtualMailList {
       if (typeof htmx !== "undefined") htmx.process(this.itemsContainer)
     }
 
-    if (focusedId) {
-      var link = this.itemsContainer.querySelector('.mail-list-item[data-email-id="' + this.cssEscape(focusedId) + '"]:not([hidden] *) > a[data-mail-selected]')
-      if (link && document.activeElement !== link) link.focus({ preventScroll: true })
+    if (focusSelector) {
+      var control = this.itemsContainer.querySelector(focusSelector)
+      if (control && document.activeElement !== control) control.focus({ preventScroll: true })
     }
     if (this.container.scrollTop !== scrollTop) {
       this.container.scrollTop = scrollTop
@@ -866,7 +876,12 @@ class VirtualMailList {
       mainRow.className = "mail-list-thread-main"
       if (item.searchGroup) mainRow.setAttribute("data-search-group", "")
       anchor.style.height = ""
-      if (toggle) toggle.setAttribute("data-expanded", "")
+      anchor.setAttribute("aria-expanded", "true")
+      if (expanded.placeholder) anchor.setAttribute("aria-busy", "true")
+      if (toggle) {
+        toggle.setAttribute("data-expanded", "")
+        toggle.setAttribute("aria-expanded", "true")
+      }
       mainRow.appendChild(row)
 
       var subContainer = document.createElement("div")
@@ -879,7 +894,12 @@ class VirtualMailList {
       this.updateExpandedThreadMeasuredHeight(item.id, shell)
       return true
     }
-    if (toggle) toggle.removeAttribute("data-expanded")
+    if (toggle) {
+      toggle.removeAttribute("data-expanded")
+      toggle.setAttribute("aria-expanded", "false")
+      anchor.setAttribute("aria-expanded", "false")
+      anchor.removeAttribute("aria-busy")
+    }
     anchor.style.height = ""
     return true
   }
@@ -1434,12 +1454,13 @@ class VirtualMailList {
     if (this.viewMode === "table") {
       row.innerHTML =
         '<div class="mail-list-table-grid grid items-center gap-3 w-full px-3 py-1.5">' +
-        '<div class="flex items-center justify-center shrink-0" data-mail-table-cell="accountMarker">' +
-        '<div class="h-2.5 w-2.5 rounded bg-muted animate-pulse"></div>' +
+        '<div data-mail-table-cell="account">' +
+        '<div class="h-2.5 rounded bg-muted animate-pulse"></div>' +
         "</div>" +
         '<div class="flex items-center justify-center shrink-0" data-mail-table-cell="starred">' +
         '<div class="h-3 w-3 rounded bg-muted animate-pulse"></div>' +
         "</div>" +
+        '<div data-mail-table-cell="flagColor"></div>' +
         '<div class="flex items-center justify-center shrink-0" data-mail-table-cell="attachment">' +
         '<div class="h-3 w-3 rounded bg-muted animate-pulse"></div>' +
         "</div>" +
@@ -1933,6 +1954,7 @@ class VirtualMailList {
       this.indexById.clear()
       this.loadedRanges = []
       this.expandedThreads.clear()
+      this.threadFetches.clear()
       this.rowPool = []
       this.visibleRows.clear()
       this.rowByIndex.clear()
@@ -2059,8 +2081,6 @@ class VirtualMailList {
     start = this.clampPageStart(start)
     var targetViewMode = options.viewMode === "table" ? "table" : (options.viewMode === "cards" ? "cards" : this.viewMode)
     var transition = options.noAnimation ? null : this.captureListTransition()
-    var scrollAnchor = options.preserveScroll ? this.captureScrollAnchor() : null
-    var expandedSnapshot = options.preserveExpandedThreads ? this.captureExpandedThreads() : null
     var selected = options.preserveSelection ? this.selectedEmailId : null
     var folderID = this.folderID
     this.setPaginationLoading(true)
@@ -2068,7 +2088,10 @@ class VirtualMailList {
       var html = await this.fetchHTML(this.itemsURLForView(targetViewMode, start, this.pageSize, { selected: selected, knownTotal: options.knownTotal !== false }))
       if (options.pendingStartedAt !== undefined) await this.waitForViewSwitchPending(options.pendingStartedAt)
       if (this.folderID !== folderID) return
-      var focusedId = this.focusedMailRowId()
+      // The user may have moved or toggled a thread while the page loaded.
+      var scrollAnchor = options.preserveScroll ? this.captureScrollAnchor() : null
+      var expandedSnapshot = options.preserveExpandedThreads ? this.captureExpandedThreads() : null
+      var focusSelector = this.focusedMailRowSelector()
       if (options.preserveSelection) selected = this.selectedEmailId
       this.ingestHTML(html)
       if (expandedSnapshot) this.restoreExpandedThreads(expandedSnapshot)
@@ -2078,7 +2101,7 @@ class VirtualMailList {
       else if (!options.keepSelection) this.selectedEmailId = null
       this.prevFirst = null
       this.prevLast = null
-      this.render({ focusedId: focusedId })
+      this.render({ focusSelector: focusSelector })
       this.syncSelectionClasses(this.itemsContainer)
       if (typeof htmx !== "undefined") htmx.process(this.itemsContainer)
       if (typeof window.applyMailTableColumnSettings === "function") window.applyMailTableColumnSettings(this.container)
@@ -2261,6 +2284,7 @@ class VirtualMailList {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]
     })
     return '<div class="mail-list-table-heading flex items-center justify-center" data-mail-table-column="0" data-mail-table-column-id="accountMarker" data-mail-table-cell="accountMarker" title="' + goferT("js.mail.column.accountMarker") + '"><span class="account-color-marker size-2.5" style="' + accountMarkerStyle + '"></span><span class="mail-list-column-separator"></span></div>' +
+      '<div class="mail-list-table-heading" data-mail-table-column="9" data-mail-table-column-id="account" data-mail-table-cell="account">' + goferT("js.mail.column.account") + '<span class="mail-list-column-resize" data-mail-table-resize="9"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="1" data-mail-table-column-id="starred" data-mail-table-cell="starred" title="' + goferT("js.mail.column.starred") + '"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="star" class="size-3 mx-auto"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.751a.53.53 0 0 1 .294.904l-3.736 3.643a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.75a2.12 2.12 0 0 0 1.596-1.16z"/></svg><span class="mail-list-column-separator"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="2" data-mail-table-column-id="flagColor" data-mail-table-cell="flagColor" title="' + goferT("js.mail.flag_color.title") + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-lucide="flag" class="size-3 mx-auto" aria-hidden="true"><path d="M4 22V3c6-4 10 5 16 0v11c-6 4-10-5-16 0"/></svg><span class="mail-list-column-separator"></span></div>' +
       '<div class="mail-list-table-heading text-center" data-mail-table-column="3" data-mail-table-column-id="attachment" data-mail-table-cell="attachment" title="' + goferT("js.mail.column.attachment") + '"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="paperclip" class="size-3 mx-auto"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg><span class="mail-list-column-separator"></span></div>' +
@@ -2341,7 +2365,7 @@ class VirtualMailList {
       var expandedSnapshot = self.captureExpandedThreads()
       var rebaseTopWindow = !!options.rebase || (!options.afterRemoval && (self.filterCount() > 0 || self.container.scrollTop < self.itemHeight * 2))
       var hardRebaseTopWindow = rebaseTopWindow && (self.windowStart !== 0 || self.frontierUp !== 0)
-      var focusedId = self.focusedMailRowId()
+      var focusSelector = self.focusedMailRowSelector()
       if (hardRebaseTopWindow) {
         self.reset()
         self.selectedEmailId = selected
@@ -2351,7 +2375,7 @@ class VirtualMailList {
       if (expandedSnapshot) self.restoreExpandedThreads(expandedSnapshot)
       self.prevFirst = null
       self.prevLast = null
-      self.render({ focusedId: focusedId })
+      self.render({ focusSelector: focusSelector })
       if (transition) self.animateListTransition(transition, { enterFrom: -12, exitTo: 12 })
       self.updateHeader()
       self.updateSyncHeader()
@@ -2429,6 +2453,7 @@ class VirtualMailList {
     this.prevFirst = null
     this.prevLast = null
     this.expandedThreads.clear()
+    this.threadFetches.clear()
     this.rowPool = []
     this.hideEdgeSkeleton()
     this.visibleRows.clear()
@@ -2446,8 +2471,8 @@ class VirtualMailList {
   // differs), so they are worked out again when the screen crosses the breakpoint.
   refreshRowMetrics() {
     var anchor = this.positionAtOffset(this.container.scrollTop)
-    this.itemHeight = listRemPx(this.viewMode === "table" ? 2.75 : mailCardRowRem())
-    this.subItemHeight = listRemPx(this.viewMode === "table" ? 2 : 3)
+    this.itemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-row", 2.75) : mailCardRowRem())
+    this.subItemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-sub-row", 2) : 3)
     this.forgetThreadHeights()
     this.invalidateOffsets()
     this.container.scrollTop = this.offsetAtPosition(anchor)
@@ -2459,8 +2484,8 @@ class VirtualMailList {
 
   setViewMode(viewMode, keepRows) {
     this.viewMode = viewMode === "table" ? "table" : "cards"
-    this.itemHeight = listRemPx(this.viewMode === "table" ? 2.75 : mailCardRowRem())
-    this.subItemHeight = listRemPx(this.viewMode === "table" ? 2 : 3)
+    this.itemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-row", 2.75) : mailCardRowRem())
+    this.subItemHeight = listRemPx(this.viewMode === "table" ? listTableRowRem("--list-table-sub-row", 2) : 3)
     this.forgetThreadHeights()
     this.container.dataset.viewMode = this.viewMode
     var mailList = document.getElementById("mail-list")
@@ -3335,9 +3360,8 @@ class VirtualMailList {
     if (pos === undefined) return
     // Small screens expand a thread in place without selecting (and so opening) it.
     if (!options || options.select !== false) this.onEmailSelected(emailId)
-    var previousLayout = this.captureRenderedLayout()
-
     if (this.expandedThreads.has(emailId)) {
+      var previousLayout = this.captureRenderedLayout()
       this.threadFetches.delete(emailId)
       this.expandedThreads.delete(emailId)
       this.redrawThreads(previousLayout, emailId)
@@ -3347,60 +3371,47 @@ class VirtualMailList {
     if (!this.cache.get(pos)) return
     var request = this.prefetchThreadSubItems(emailId)
     if (!request) return
-    var quick = await Promise.race([
-      request.then(function (html) { return { html: html } }, function () { return { failed: true } }),
-      new Promise(function (resolve) { setTimeout(resolve, THREAD_PLACEHOLDER_WAIT) }),
-    ])
-    if (quick) {
-      this.threadFetches.delete(emailId)
-      if (this.expandedThreads.has(emailId)) return
-      var quickSub = quick.html ? this.threadSubItemsHTML(quick.html, emailId) : null
-      if (!quickSub) return
-      var quickLayout = this.captureRenderedLayout()
-      this.expandedThreads.set(emailId, { subCount: quickSub.count, html: quickSub.html, entering: true })
-      this.redrawThreads(quickLayout, emailId)
-      var quickSelf = this
-      if (this.viewMode === "table") requestAnimationFrame(function () { quickSelf.finishThreadEnter(emailId) })
-      else setTimeout(function () { quickSelf.finishThreadEnter(emailId) }, 130)
-      return
-    }
-    if (this.expandedThreads.has(emailId)) return
-    previousLayout = this.captureRenderedLayout()
-    var expanded = {
-      subCount: this.threadPlaceholderCount(emailId),
-      html: "",
-      entering: true,
-      placeholder: true,
-    }
-    expanded.html = this.threadPlaceholderHTML(expanded.subCount)
+
+    // A close can arrive even before the placeholders appear. Only this
+    // opening may draw its response or release its request.
+    var expanded = { subCount: 0, html: "", placeholder: true }
     this.expandedThreads.set(emailId, expanded)
-    this.redrawThreads(previousLayout, emailId)
     var self = this
-    if (this.viewMode === "table") requestAnimationFrame(function () { self.finishThreadEnter(emailId) })
-    else setTimeout(function () { self.finishThreadEnter(emailId) }, 130)
+    function showItems(html, count, placeholder) {
+      var layout = self.captureRenderedLayout()
+      var entering = !expanded.html
+      expanded.entering = entering
+      expanded.html = html
+      expanded.subCount = count
+      expanded.placeholder = placeholder
+      expanded.measuredHeight = 0
+      self.redrawThreads(layout, emailId)
+      if (!entering) return
+      if (self.viewMode === "table") requestAnimationFrame(function () { self.finishThreadEnter(emailId) })
+      else setTimeout(function () { self.finishThreadEnter(emailId) }, 130)
+    }
+    setTimeout(function () {
+      if (self.expandedThreads.get(emailId) !== expanded || !expanded.placeholder) return
+      var count = self.threadPlaceholderCount(emailId)
+      showItems(self.threadPlaceholderHTML(count), count, true)
+    }, THREAD_PLACEHOLDER_WAIT)
 
     var html
     try {
       html = await request
     } catch (e) {
-      console.error("Failed to expand thread:", e)
       html = null
     }
-    this.threadFetches.delete(emailId)
-    // Closed, or opened again, while the messages were on their way.
     if (this.expandedThreads.get(emailId) !== expanded) return
+    this.threadFetches.delete(emailId)
     var sub = html ? this.threadSubItemsHTML(html, emailId) : null
-    var arrivedLayout = this.captureRenderedLayout()
-    if (!sub) {
+    if (sub) {
+      showItems(sub.html, sub.count, false)
+    } else {
+      var layout = this.captureRenderedLayout()
       this.expandedThreads.delete(emailId)
-      this.redrawThreads(arrivedLayout, emailId)
-      return
+      if (expanded.html) this.redrawThreads(layout, emailId)
     }
-    expanded.html = sub.html
-    expanded.subCount = sub.count
-    expanded.placeholder = false
-    expanded.measuredHeight = 0
-    this.redrawThreads(arrivedLayout, emailId)
   }
 
   // threadSubItemsHTML is the whole thread from the server's answer, in the
@@ -3422,13 +3433,50 @@ class VirtualMailList {
     return others ? { html: out, count: subItems.length } : null
   }
 
+  // A folder refresh keeps expanded messages from the cache. Remove just
+  // the confirmed message so a sibling can keep focus through the redraw.
+  removeThreadMessage(parentId, emailId) {
+    var thread = this.expandedThreads.get(parentId)
+    if (!thread || thread.placeholder) return
+    var tmp = document.createElement("template")
+    tmp.innerHTML = thread.html
+    var message = tmp.content.querySelector('[data-sub-email-id="' + this.cssEscape(emailId) + '"]')
+    if (!message) return
+    var layout = this.captureRenderedLayout()
+    message.remove()
+    thread.html = tmp.innerHTML
+    thread.subCount--
+    thread.measuredHeight = 0
+    this.redrawThreads(layout, parentId)
+  }
+
   // redrawThreads draws the list after the thread threadId opened, closed or
   // filled in, and slides the rows that moved from where they were.
   redrawThreads(previousLayout, threadId) {
+    // A slow thread can grow by more than the entire rendered window after
+    // the user has moved past it. Keep the focused row at its screen position
+    // before choosing which shells to recycle, then account for measurement.
+    var before = previousLayout.get(threadId)
+    var active = document.activeElement
+    var pos = this.indexById.get(threadId)
+    var anchor
+    if (before && pos !== undefined && active && this.itemsContainer.contains(active)) {
+      // During a slide the next row may still overlap the placeholders.
+      // Its virtual position already reflects the order of the messages.
+      var slot = active.closest(".mail-list-thread-slot")
+      var row = slot ? slot.querySelector(".mail-list-item") : active.closest(".mail-list-item")
+      var rect = active.getBoundingClientRect()
+      var viewport = this.container.getBoundingClientRect()
+      if (row && Number(row.dataset.position) > pos && rect.top < viewport.bottom && rect.bottom > viewport.top) {
+        anchor = this.container.scrollTop - before.height
+      }
+    }
     this.invalidateOffsets()
     this.prevFirst = null
     this.prevLast = null
+    if (anchor !== undefined) this.scrollToOffset(anchor + this.getHeight(pos))
     this.render()
+    if (anchor !== undefined) this.container.scrollTop = anchor + this.getHeight(pos)
     this.animateLayoutShift(previousLayout, threadId)
   }
 
@@ -3469,7 +3517,8 @@ class VirtualMailList {
   threadPlaceholderHTML(count) {
     var row =
       '<div class="thread-sub-item" data-thread-placeholder aria-hidden="true"><a class="flex items-start gap-2.5 px-3 py-1.5" tabindex="-1">' +
-      '<div class="flex items-center justify-center shrink-0" data-mail-table-cell="accountMarker"><span class="size-2.5 shrink-0 rounded-sm bg-muted animate-pulse"></span></div>' +
+      '<div data-mail-table-cell="account"><span class="block h-2.5 rounded bg-muted animate-pulse"></span></div>' +
+      (this.viewMode === "table" ? '<div data-mail-table-cell="starred"></div><div data-mail-table-cell="flagColor"></div><div data-mail-table-cell="attachment"></div><div data-mail-table-cell="to"></div>' : "") +
       '<div data-mail-table-cell="thread"><span class="block size-5 rounded-full bg-muted animate-pulse mt-0.5"></span></div>' +
       '<div class="flex-1 min-w-0"><div class="flex items-center justify-between gap-2"><span class="h-3 w-28 rounded bg-muted animate-pulse" data-mail-table-cell="from"></span><span class="h-2.5 w-10 rounded bg-muted animate-pulse" data-mail-table-cell="date"></span></div>' +
       '<p class="mt-1.5 h-2.5 w-44 max-w-full rounded bg-muted animate-pulse" data-mail-table-cell="subject"></p></div>' +

@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -35,6 +36,9 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func mcpTestServer(t *testing.T) (*Handler, *storage.DB, *httptest.Server) {
 	t.Helper()
 	h, db := newAccountOwnershipTestHandler(t)
+	// Set before any mail is saved: half a second after that, storage tells
+	// the handler whose contacts changed, on a goroutine that reads syncer.
+	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
 	h.auth = auth.NewManager(&auth.Config{Enabled: true, BaseURL: "https://gofer.example"}, db)
 	ctx := t.Context()
 	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{

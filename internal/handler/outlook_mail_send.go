@@ -25,34 +25,37 @@ type outlookGraphDraftResponse struct {
 	InternetMessageID string `json:"internetMessageId"`
 }
 
-func (h *Handler) saveOutlookGraphDraft(ctx context.Context, accountID string, localMessageID int64, msg *message.OutgoingMessage) error {
+// saveOutlookGraphDraft saves a draft to Outlook in place of the copy saved
+// before, and records and returns the new copy's ID.
+func (h *Handler) saveOutlookGraphDraft(ctx context.Context, accountID string, localMessageID int64, msg *message.OutgoingMessage) (string, error) {
 	if h.mailCredentials() == nil {
-		return fmt.Errorf("microsoft oauth not configured")
+		return "", fmt.Errorf("microsoft oauth not configured")
 	}
 	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, accountID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if existing, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, msg.MessageID); err == nil && existing != nil {
 		if providerID := strings.TrimSpace(existing.ProviderMessageID); providerID != "" {
 			if err := h.deleteOutlookGraphMessage(ctx, token, providerID); err != nil && !outlookAPIStatus(err, http.StatusNotFound) {
-				return err
+				return "", err
 			}
 		}
 	}
 
 	raw, err := message.BuildMIMEMessageForGraph(msg)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var created outlookGraphDraftResponse
 	if err := h.doOutlookRaw(ctx, http.MethodPost, outlookGraphBaseURL+"/me/messages", token, "text/plain", []byte(base64.StdEncoding.EncodeToString(raw)), &created); err != nil {
-		return err
+		return "", err
 	}
-	if strings.TrimSpace(created.ID) == "" {
-		return fmt.Errorf("graph draft response missing id")
+	providerID := strings.TrimSpace(created.ID)
+	if providerID == "" {
+		return "", fmt.Errorf("graph draft response missing id")
 	}
-	return h.db.SetMessageProviderMessageID(ctx, localMessageID, strings.TrimSpace(created.ID))
+	return providerID, h.db.SetMessageProviderMessageID(ctx, localMessageID, providerID)
 }
 
 func (h *Handler) sendOutlookGraphMessage(ctx context.Context, cfg *models.AccountConfig, msg *message.OutgoingMessage, draftID string) (bool, string, string) {
