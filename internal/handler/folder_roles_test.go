@@ -195,7 +195,7 @@ func TestFolderRolesForLocalFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.trashFolder(owner, "owner", managed, provider); err != nil {
+	if _, err := h.trashFolder(owner, "owner", managed, provider); err != nil {
 		t.Fatal(err)
 	}
 	account := map[string]string{"id": local}

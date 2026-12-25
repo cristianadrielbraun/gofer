@@ -44,6 +44,15 @@ func (h *Handler) signalMessageMutationWorker() {
 	}
 }
 
+// withSendOutcome adds to a delete's or move's answer what it did to sends
+// still waiting on the messages, so the page and MCP can say so.
+func withSendOutcome(answer map[string]any, sends storage.DeletedSendOutcome) map[string]any {
+	answer["sends_canceled"] = sends.Canceled
+	answer["sends_sending"] = sends.Sending
+	answer["sends_uncertain"] = sends.Uncertain
+	return answer
+}
+
 // queueMessageMoves moves the messages and says what that did to sends
 // still waiting on them. Only a move into Trash calls a send off.
 func (h *Handler) queueMessageMoves(ctx context.Context, infos []storage.ThreadMessageMutationInfo, destinationFolderID string) (storage.DeletedSendOutcome, error) {

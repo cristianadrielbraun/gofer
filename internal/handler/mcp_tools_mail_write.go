@@ -235,7 +235,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "move_messages", Title: "Move messages", Annotations: organize,
-		Description: "Move messages to another folder, of the same account or another one. Moving to Trash calls off a send still waiting on the message; archiving and moving anywhere else keep it. The result says how many sends were canceled (sends_canceled) or were already being sent (sends_sending)."},
+		Description: "Move messages to another folder, of the same account or another one. Moving to Trash calls off a send still waiting on the message; archiving and moving anywhere else keep it. The result says how many sends were canceled (sends_canceled), were already being sent (sends_sending), or were canceled but may have gone out earlier (sends_uncertain)."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpMoveIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -281,7 +281,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages", Title: "Delete messages", Annotations: destructive,
-		Description: "Move messages to Trash. Deleting also calls off a send still waiting on the message, and the result says how many sends were canceled (sends_canceled) or were already being sent and could not be called back (sends_sending). Deleting for good, with permanent or for messages already in Trash, cannot be undone and needs confirm: true once the user agreed."},
+		Description: "Move messages to Trash. Deleting also calls off a send still waiting on the message, and the result says how many sends were canceled (sends_canceled), were already being sent and could not be called back (sends_sending), or were canceled but may have gone out earlier (sends_uncertain). Deleting for good, with permanent or for messages already in Trash, cannot be undone and needs confirm: true once the user agreed."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {

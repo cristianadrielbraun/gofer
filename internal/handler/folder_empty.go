@@ -67,5 +67,5 @@ func (h *Handler) handleEmptyFolder(w http.ResponseWriter, r *http.Request) {
 		missingFolder(w, result.MissingTrashAccount, "trash", "", result.MissingTrash)
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"removed": result.Removed, "skipped_accounts": refused != nil, "no_trash": result.NoTrash, "sends_canceled": result.SendsCanceled, "sends_sending": result.SendsSending})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"removed": result.Removed, "skipped_accounts": refused != nil, "no_trash": result.NoTrash}, result.Sends))
 }

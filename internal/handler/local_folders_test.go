@@ -127,14 +127,14 @@ func TestManageLocalFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.trashFolder(ctx, "owner", folder, provider); err != nil {
+	if _, err := h.trashFolder(ctx, "owner", folder, provider); err != nil {
 		t.Fatal(err)
 	}
 	folder, provider, err = h.managedFolder(ctx, "owner", trips.ID)
 	if err != nil || !folder.InTrash {
 		t.Fatalf("after trash = %+v %v", folder, err)
 	}
-	if err := h.deleteFolder(ctx, "owner", folder, provider); err != nil {
+	if _, err := h.deleteFolder(ctx, "owner", folder, provider); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.managedFolder(ctx, "owner", trips.ID); err == nil {

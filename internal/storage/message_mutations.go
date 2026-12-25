@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -36,17 +37,23 @@ const (
 )
 
 // DeletedSendOutcome says what deleting messages did to sends that were
-// still waiting on them. Canceled sends will not go out. Sending sends were
-// already under way, so the delete went through but could not call them back.
+// still waiting on them. The JSON names are the ones the page and MCP read.
 type DeletedSendOutcome struct {
-	Canceled int
-	Sending  int
+	// Canceled sends will not go out.
+	Canceled int `json:"sends_canceled"`
+	// Sending sends were already under way, so the delete went through but
+	// could not call them back.
+	Sending int `json:"sends_sending"`
+	// Uncertain sends won't be tried again, but an earlier try was cut off,
+	// so the message may already have gone out.
+	Uncertain int `json:"sends_uncertain"`
 }
 
 // Add folds another outcome into this one.
 func (o *DeletedSendOutcome) Add(other DeletedSendOutcome) {
 	o.Canceled += other.Canceled
 	o.Sending += other.Sending
+	o.Uncertain += other.Uncertain
 }
 
 // cancelOutgoingSendsTx calls off the waiting sends of the given messages,
@@ -57,20 +64,67 @@ func (o *DeletedSendOutcome) Add(other DeletedSendOutcome) {
 func cancelOutgoingSendsTx(ctx context.Context, tx *sql.Tx, messageIDs []int64) (DeletedSendOutcome, error) {
 	var outcome DeletedSendOutcome
 	for _, messageID := range messageIDs {
-		var sending int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM outgoing_sends WHERE message_id = ? AND status = ?`, messageID, OutgoingSendSending).Scan(&sending); err != nil {
+		var status string
+		err := tx.QueryRowContext(ctx, `SELECT status FROM outgoing_sends WHERE message_id = ?`, messageID).Scan(&status)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
 			return outcome, fmt.Errorf("check send of message %d: %w", messageID, err)
 		}
-		outcome.Sending += sending
-		result, err := tx.ExecContext(ctx, `UPDATE outgoing_sends SET status = ?, locked_at = NULL, envelope_recipients = '[]', mime_data = NULL, message_json = '', updated_at = CURRENT_TIMESTAMP WHERE message_id = ? AND status IN (?, ?, ?)`,
-			OutgoingSendCanceled, messageID, OutgoingSendPending, OutgoingSendFailed, OutgoingSendAmbiguous)
-		if err != nil {
+		switch status {
+		case OutgoingSendPending, OutgoingSendFailed:
+			outcome.Canceled++
+		case OutgoingSendAmbiguous:
+			outcome.Uncertain++
+		case OutgoingSendSending:
+			outcome.Sending++
+			continue
+		default:
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE outgoing_sends SET status = ?, locked_at = NULL, envelope_recipients = '[]', mime_data = NULL, message_json = '', updated_at = CURRENT_TIMESTAMP WHERE message_id = ?`,
+			OutgoingSendCanceled, messageID); err != nil {
 			return outcome, fmt.Errorf("cancel send of message %d: %w", messageID, err)
 		}
-		changed, _ := result.RowsAffected()
-		outcome.Canceled += int(changed)
 	}
 	return outcome, nil
+}
+
+// cancelFolderSendsTx calls off the waiting sends of the messages that are
+// in the given folders and nowhere else, before those folders go into Trash
+// or are deleted for good. A message another folder also holds keeps its
+// send.
+func cancelFolderSendsTx(ctx context.Context, tx *sql.Tx, folderIDs []string) (DeletedSendOutcome, error) {
+	if len(folderIDs) == 0 {
+		return DeletedSendOutcome{}, nil
+	}
+	in := `(` + sqlPlaceholders(len(folderIDs)) + `)`
+	args := []any{OutgoingSendPending, OutgoingSendFailed, OutgoingSendAmbiguous, OutgoingSendSending}
+	args = append(append(args, stringsToAny(folderIDs)...), stringsToAny(folderIDs)...)
+	rows, err := tx.QueryContext(ctx, `SELECT send.message_id FROM outgoing_sends send
+		WHERE send.message_id IS NOT NULL AND send.status IN (?, ?, ?, ?)
+		  AND EXISTS (SELECT 1 FROM message_folder_state s
+			WHERE s.message_id = send.message_id AND s.is_deleted = 0 AND s.folder_id IN `+in+`)
+		  AND NOT EXISTS (SELECT 1 FROM message_folder_state s
+			WHERE s.message_id = send.message_id AND s.is_deleted = 0 AND s.folder_id NOT IN `+in+`)`, args...)
+	if err != nil {
+		return DeletedSendOutcome{}, fmt.Errorf("find sends in deleted folders: %w", err)
+	}
+	defer rows.Close()
+	var messageIDs []int64
+	for rows.Next() {
+		var messageID int64
+		if err := rows.Scan(&messageID); err != nil {
+			return DeletedSendOutcome{}, err
+		}
+		messageIDs = append(messageIDs, messageID)
+	}
+	if err := rows.Err(); err != nil {
+		return DeletedSendOutcome{}, err
+	}
+	rows.Close()
+	return cancelOutgoingSendsTx(ctx, tx, messageIDs)
 }
 
 type MessageMutation struct {

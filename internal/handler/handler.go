@@ -7860,7 +7860,7 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	result := map[string]any{"updated": updated, "no_trash": noTrash, "sends_canceled": sends.Canceled, "sends_sending": sends.Sending}
+	result := withSendOutcome(map[string]any{"updated": updated, "no_trash": noTrash}, sends)
 	if payload.SearchScope != nil {
 		result["kept_trash"] = keptTrash
 	}
@@ -7960,7 +7960,7 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]int{"updated": updated, "sends_canceled": sends.Canceled, "sends_sending": sends.Sending})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"updated": updated}, sends))
 }
 
 // moveRefused answers a refused move and logs why, since the browser only
@@ -8161,8 +8161,7 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	// when the account has none.
 	if currentInfo.FolderRole == "trash" || r.URL.Query().Get("permanent") == "1" {
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		deleted, err := h.queuePermanentDeletes(ctx, infos)
-		sends.Add(deleted)
+		sends, err = h.queuePermanentDeletes(ctx, infos)
 		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -8175,8 +8174,7 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		moved, err := h.queueMessageMoves(ctx, infos, trashFolderID)
-		sends.Add(moved)
+		sends, err = h.queueMessageMoves(ctx, infos, trashFolderID)
 		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -8187,7 +8185,7 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]any{"status": "deleted", "sends_canceled": sends.Canceled, "sends_sending": sends.Sending})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"status": "deleted"}, sends))
 }
 
 func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
@@ -8205,8 +8203,7 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 	// when the account has none.
 	if info.FolderRole == "trash" || r.URL.Query().Get("permanent") == "1" {
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		deleted, err := h.db.PermanentlyDeleteMessageAndQueueForUserOutcome(ctx, msgID, info.FolderID, h.userID(ctx))
-		sends.Add(deleted)
+		sends, err = h.db.PermanentlyDeleteMessageAndQueueForUserOutcome(ctx, msgID, info.FolderID, h.userID(ctx))
 		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -8221,8 +8218,7 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		}
 
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		moved, err := h.db.MoveMessageAndQueueForUserOutcome(ctx, msgID, info.FolderID, trashFolderID, h.userID(ctx))
-		sends.Add(moved)
+		sends, err = h.db.MoveMessageAndQueueForUserOutcome(ctx, msgID, info.FolderID, trashFolderID, h.userID(ctx))
 		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
@@ -8235,7 +8231,7 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]any{"status": "deleted", "sends_canceled": sends.Canceled, "sends_sending": sends.Sending})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"status": "deleted"}, sends))
 }
 
 func (h *Handler) handleMoveMessage(w http.ResponseWriter, r *http.Request) {
@@ -8283,7 +8279,7 @@ func (h *Handler) handleMoveMessage(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]any{"status": "moved", "sends_canceled": sends.Canceled, "sends_sending": sends.Sending})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"status": "moved"}, sends))
 }
 
 func (h *Handler) handleRefetchBody(w http.ResponseWriter, r *http.Request) {

@@ -80,17 +80,21 @@ func TestDeletingScheduledMessageCancelsItsSend(t *testing.T) {
 }
 
 // A send that failed or is waiting for another try is called off too, as
-// discarding the draft does.
+// discarding the draft does. One that was cut off may already have gone out,
+// so it isn't counted as one that won't.
 func TestDeletingMessageCancelsFailedAndAmbiguousSends(t *testing.T) {
-	for _, status := range []string{OutgoingSendFailed, OutgoingSendAmbiguous} {
+	for status, want := range map[string]DeletedSendOutcome{
+		OutgoingSendFailed:    {Canceled: 1},
+		OutgoingSendAmbiguous: {Uncertain: 1},
+	} {
 		t.Run(status, func(t *testing.T) {
 			db, msgID, _ := seedScheduledSendTest(t, "imap", status)
 			outcome, err := db.MoveMessagesAndQueueForUserOutcome(context.Background(), []int64{msgID}, "drafts", "trash", "default")
 			if err != nil {
 				t.Fatalf("move to Trash error = %v", err)
 			}
-			if outcome.Canceled != 1 || outcome.Sending != 0 {
-				t.Fatalf("outcome = %#v, want one canceled", outcome)
+			if outcome != want {
+				t.Fatalf("outcome = %#v, want %#v", outcome, want)
 			}
 			if got := outgoingStatus(t, db, msgID); got != OutgoingSendCanceled {
 				t.Fatalf("send status = %q, want canceled", got)
@@ -107,7 +111,7 @@ func TestDeletingMessageAlreadySendingReportsIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("permanent delete error = %v", err)
 	}
-	if outcome.Canceled != 0 || outcome.Sending != 1 {
+	if outcome != (DeletedSendOutcome{Sending: 1}) {
 		t.Fatalf("outcome = %#v, want one sending", outcome)
 	}
 	if got := outgoingStatus(t, db, msgID); got != OutgoingSendSending {
@@ -124,7 +128,7 @@ func TestArchivingOrMovingScheduledMessageKeepsItsSend(t *testing.T) {
 			if err != nil {
 				t.Fatalf("move to %s error = %v", destination, err)
 			}
-			if outcome.Canceled != 0 || outcome.Sending != 0 {
+			if outcome != (DeletedSendOutcome{}) {
 				t.Fatalf("outcome = %#v, want no send touched", outcome)
 			}
 			if got := outgoingStatus(t, db, msgID); got != OutgoingSendPending {
@@ -154,11 +158,69 @@ func TestEmptyingTrashCancelsWaitingSend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EmptyFolderForUser() error = %v", err)
 	}
-	if result.SendsCanceled != 1 {
+	if result.Sends != (DeletedSendOutcome{Canceled: 1}) {
 		t.Fatalf("empty result = %#v, want one send canceled", result)
 	}
 	claimed, err := db.ClaimDueOutgoingSends(ctx, due.Add(time.Second), 10)
 	if err != nil || len(claimed) != 0 {
 		t.Fatalf("claimed = %d, %v, want none after emptying Trash", len(claimed), err)
+	}
+}
+
+// Deleting a folder deletes the messages in it and in the folders under it,
+// so it calls off their sends: when it goes into Trash, and when it is
+// deleted for good. A folder moved anywhere else keeps them, and so does a
+// message another folder also holds.
+func TestDeletingFolderCancelsWaitingSends(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		elsewhere bool
+		change    func(ctx context.Context, db *DB) (DeletedSendOutcome, error)
+		want      DeletedSendOutcome
+	}{
+		{"into Trash", false, func(ctx context.Context, db *DB) (DeletedSendOutcome, error) {
+			return db.MoveFolder(ctx, "acc", "projects", "trash", "Projects", "Trash/Projects", "Projects", '/')
+		}, DeletedSendOutcome{Canceled: 1}},
+		{"for good", false, func(ctx context.Context, db *DB) (DeletedSendOutcome, error) {
+			return db.RemoveDeletedFolders(ctx, "acc", FolderDiscoveryIMAP, []string{"summer", "projects"})
+		}, DeletedSendOutcome{Canceled: 1}},
+		{"into another folder", false, func(ctx context.Context, db *DB) (DeletedSendOutcome, error) {
+			return db.MoveFolder(ctx, "acc", "projects", "archive", "Projects", "Archive/Projects", "Projects", '/')
+		}, DeletedSendOutcome{}},
+		{"into Trash, also in Archive", true, func(ctx context.Context, db *DB) (DeletedSendOutcome, error) {
+			return db.MoveFolder(ctx, "acc", "projects", "trash", "Projects", "Trash/Projects", "Projects", '/')
+		}, DeletedSendOutcome{}},
+		{"for good, also in Archive", true, func(ctx context.Context, db *DB) (DeletedSendOutcome, error) {
+			return db.RemoveDeletedFolders(ctx, "acc", FolderDiscoveryIMAP, []string{"summer", "projects"})
+		}, DeletedSendOutcome{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db, msgID, due := seedScheduledSendTest(t, "imap", OutgoingSendPending)
+			ctx := context.Background()
+			if err := db.UpsertFolders(ctx, []UpsertFolderInput{
+				{ID: "summer", AccountID: "acc", ParentID: "projects", RemoteID: "Projects/Summer", Name: "Summer", Role: "custom", Selectable: true},
+			}); err != nil {
+				t.Fatalf("UpsertFolders() error = %v", err)
+			}
+			if err := db.MoveMessageAndQueueForUser(ctx, msgID, "drafts", "summer", "default"); err != nil {
+				t.Fatalf("move to a folder error = %v", err)
+			}
+			if test.elsewhere {
+				if _, err := db.Write().ExecContext(ctx, `INSERT INTO message_folder_state (message_id, folder_id, remote_uid) VALUES (?, 'archive', 7)`, msgID); err != nil {
+					t.Fatalf("add to Archive: %v", err)
+				}
+			}
+			outcome, err := test.change(ctx, db)
+			if err != nil {
+				t.Fatalf("folder change error = %v", err)
+			}
+			if outcome != test.want {
+				t.Fatalf("outcome = %#v, want %#v", outcome, test.want)
+			}
+			claimed, err := db.ClaimDueOutgoingSends(ctx, due.Add(time.Second), 10)
+			if want := 1 - test.want.Canceled; err != nil || len(claimed) != want {
+				t.Fatalf("claimed = %d, %v, want %d", len(claimed), err, want)
+			}
+		})
 	}
 }
