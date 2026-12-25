@@ -23,6 +23,11 @@ type FolderEmptyResult struct {
 	// account has no Trash folder to move it to. MissingTrash is set, with
 	// the account it is in, when that was a shared mailbox's Spam, whose
 	// mail never goes to the account's own Trash.
+	// SendsCanceled and SendsSending say what emptying did to sends still
+	// waiting on the messages: canceled ones will not go out, sending ones
+	// were already under way.
+	SendsCanceled       int
+	SendsSending        int
 	NoTrash             bool
 	MissingTrash        *SharedFolderMissingError
 	MissingTrashAccount string
@@ -146,11 +151,14 @@ func (db *DB) EmptyFolderForUser(ctx context.Context, folderID, userID string, a
 			if err != nil {
 				return result, err
 			}
+			var outcome DeletedSendOutcome
 			if destination == "" {
-				err = db.permanentlyDeleteMessagesAndQueue(ctx, chunk, group.folder.FolderID, userID)
+				outcome, err = db.permanentlyDeleteMessagesAndQueue(ctx, chunk, group.folder.FolderID, userID)
 			} else {
-				err = db.moveMessagesAndQueue(ctx, chunk, group.folder.FolderID, destination, userID)
+				outcome, err = db.moveMessagesAndQueue(ctx, chunk, group.folder.FolderID, destination, userID)
 			}
+			result.SendsCanceled += outcome.Canceled
+			result.SendsSending += outcome.Sending
 			if err != nil {
 				return result, err
 			}

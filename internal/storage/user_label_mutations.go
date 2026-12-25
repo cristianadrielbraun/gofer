@@ -137,7 +137,7 @@ func (db *DB) QueueUserIMAPSpam(ctx context.Context, owner string, infos []Threa
 	}
 	refresh := map[string]struct{}{}
 	for source, ids := range bySource {
-		folders, err := moveMessagesAndQueueTx(ctx, tx, ids, source, destination, owner)
+		folders, _, err := moveMessagesAndQueueTx(ctx, tx, ids, source, destination, owner)
 		if err != nil {
 			return err
 		}
