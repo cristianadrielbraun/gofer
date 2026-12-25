@@ -710,6 +710,28 @@ func TestSentCopyKeepsBcc(t *testing.T) {
 	}
 }
 
+func TestSentCopyWorkerLinksTheUIDFoundAfterAppend(t *testing.T) {
+	h, db, queued, localID := seedPendingSentCopy(t)
+	fake := &fakeSentCopyIMAPClient{findUID: 77, findUIDValidity: 123}
+	h.sentCopyIMAPFactory = func(context.Context, *models.AccountConfig, string) (sentCopyIMAPClient, error) {
+		return fake, nil
+	}
+	h.runDueSentCopies(t.Context())
+	if fake.appendCalls != 1 || fake.findCalls != 1 {
+		t.Fatalf("append calls = %d, lookup calls = %d", fake.appendCalls, fake.findCalls)
+	}
+	completed, err := db.GetOutgoingSend(t.Context(), queued.ID)
+	if err != nil || completed.SentCopyStatus != storage.SentCopyComplete || completed.SentCopyUID != 77 || completed.SentCopyUIDValidity != 123 {
+		t.Fatalf("Sent copy = %s, %d, %d, %v", completed.SentCopyStatus, completed.SentCopyUID, completed.SentCopyUIDValidity, err)
+	}
+	var uid uint32
+	if err := db.Read().QueryRowContext(t.Context(), `
+		SELECT remote_uid FROM message_folder_state
+		WHERE message_id = ? AND folder_id = 'victim-sent'`, localID).Scan(&uid); err != nil || uid != 77 {
+		t.Fatalf("linked UID = %d, %v", uid, err)
+	}
+}
+
 func TestInterruptedSentCopySearchesBeforeAppendingAgain(t *testing.T) {
 	h, db, queued, _ := seedPendingSentCopy(t)
 	claimed, err := db.ClaimDueSentCopies(t.Context(), time.Now(), 1)

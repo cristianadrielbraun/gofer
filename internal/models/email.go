@@ -211,6 +211,12 @@ type Email struct {
 	IsSelected      bool
 	ThreadCount     int
 	ThreadID        string
+	// MultipleMailboxes means the conversation spans personal and shared
+	// mailboxes or more than one shared mailbox of the same account.
+	MultipleMailboxes bool
+	// InSharedMailbox remains true for cached messages even when the
+	// shared folder is no longer available to name in the account list.
+	InSharedMailbox bool
 	// ListID is the List-Id of mailing-list mail; empty on personal mail.
 	ListID            string
 	Attachments       []Attachment
@@ -528,6 +534,8 @@ type ThreadItem struct {
 	FolderName    string
 	FolderID      string
 	FolderRole    string
+	// InSharedMailbox follows the copy selected for this row, including in scoped searches.
+	InSharedMailbox bool
 	// ElsewhereFolder names the folder the message is filed in when an
 	// expanded conversation's list isn't that folder, like Sent in Inbox.
 	ElsewhereFolder   string

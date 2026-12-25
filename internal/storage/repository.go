@@ -1088,6 +1088,8 @@ type SyncMessage struct {
 	// Arrived marks mail that just came in, as opposed to mail a first or
 	// catch-up sync finds. Mail rules act on it.
 	Arrived bool
+	// OriginalMessageID is the submitted ID when the server renamed the copy.
+	OriginalMessageID string
 }
 
 type ProviderSyncMessage struct {
@@ -1812,6 +1814,17 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 		// Drafts are left out, and so is the copy Gofer saves of mail it
 		// sends, which has no UID and a Message-ID Gofer made.
 		if !m.IsDraft && m.RemoteUID != 0 {
+			// Keep the submitted ID for the send worker and the server's
+			// normalized ID for replies that refer to the renamed copy.
+			if m.OriginalMessageID != "" {
+				saved, err := renamedIMAPSentCopyTx(ctx, tx, m)
+				if err != nil {
+					return err
+				}
+				if saved != "" {
+					m.MessageID = saved
+				}
+			}
 			stored, err := imapCopyStoredTx(ctx, tx, m.AccountID, m.MessageID, m.FolderID, m.RemoteUID)
 			if err != nil {
 				return err
@@ -5225,14 +5238,19 @@ func (db *DB) GetFolderHighestUID(ctx context.Context, folderID string) (uint32,
 	return uid, err
 }
 
-// GetAccountNames returns the user's accounts with only their ID, address and
-// display name, without folders or sync settings: enough to label the rows of
-// a mail list.
+// GetAccountNames returns active accounts and just the shared folders
+// needed to label mail rows. The folders are flat, without the sidebar's
+// hierarchy, unread counts or appearance settings.
 func (db *DB) GetAccountNames(ctx context.Context, userID string) ([]models.Account, error) {
 	rows, err := db.Read().QueryContext(ctx,
-		`SELECT id, provider, email_address, display_name FROM accounts
-		 WHERE user_id = ? AND COALESCE(is_deleting, 0) = 0
-		 ORDER BY id`, userID)
+		`SELECT a.id, a.provider, a.email_address, a.display_name,
+		        COALESCE(f.id, ''), COALESCE(f.shared_mailbox, ''), `+sharedMailboxNameSQL("f")+`
+		 FROM accounts a
+		 LEFT JOIN folders f ON f.account_id = a.id AND f.shared_mailbox != ''
+		   AND f.discovery_state = 'active' AND f.selectable = 1
+		   AND f.shared_role NOT IN ('root', 'namespace') AND `+sharedMailboxOnSQL("f")+`
+		 WHERE a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0
+		 ORDER BY a.id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("query account names: %w", err)
 	}
@@ -5240,11 +5258,18 @@ func (db *DB) GetAccountNames(ctx context.Context, userID string) ([]models.Acco
 	var accounts []models.Account
 	for rows.Next() {
 		var a models.Account
-		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name); err != nil {
+		var folder models.Folder
+		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &folder.ID, &folder.SharedMailbox, &folder.SharedMailboxName); err != nil {
 			return nil, fmt.Errorf("scan account name: %w", err)
 		}
-		a.Name = i18n.AccountName(ctx, a.Provider, a.Name)
-		accounts = append(accounts, a)
+		if len(accounts) == 0 || accounts[len(accounts)-1].ID != a.ID {
+			a.Name = i18n.AccountName(ctx, a.Provider, a.Name)
+			accounts = append(accounts, a)
+		}
+		if folder.ID != "" {
+			account := &accounts[len(accounts)-1]
+			account.Folders = append(account.Folders, folder)
+		}
 	}
 	return accounts, rows.Err()
 }
@@ -6168,16 +6193,14 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		        COALESCE((SELECT is_read FROM message_folder_state WHERE message_id = m.id LIMIT 1), 1),
 		        COALESCE((SELECT is_starred FROM message_folder_state WHERE message_id = m.id LIMIT 1), 0),
 		        COALESCE((SELECT MAX(is_draft) FROM message_folder_state WHERE message_id = m.id AND is_deleted = 0), 0),
-		        COALESCE((SELECT f.name FROM message_folder_state mfs JOIN folders f ON mfs.folder_id = f.id WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
-		        COALESCE((SELECT mfs.folder_id FROM message_folder_state mfs WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
-		        COALESCE((SELECT ` + effectiveFolderRoleSQL("f") + ` FROM message_folder_state mfs JOIN folders f ON mfs.folder_id = f.id WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
+		        CASE WHEN ` + sharedMailboxOnSQL("place") + ` THEN place.name ELSE '' END,
+		        place.id, ` + effectiveFolderRoleSQL("place") + `, place.shared_mailbox != '',
 		        m.internet_message_id, m."references", m.body_text_path,
 		        COALESCE((SELECT ` + flagColorSQL("mfs", "a.provider") + ` FROM message_folder_state mfs WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), 0)
 		 FROM messages m
 		 JOIN accounts a ON m.account_id = a.id
-		 WHERE m.account_id = ? AND m.thread_id = ?
-		   -- As the conversation is counted: messages some folder still lists.
-		   AND EXISTS(SELECT 1 FROM message_folder_state listed WHERE listed.message_id = m.id AND listed.is_deleted = 0)`
+		 JOIN folders place ON place.id = ` + threadItemFolderSQL("m") + `
+		 WHERE m.account_id = ? AND m.thread_id = ?`
 	args := []any{accountID, threadID}
 	if userID != "" {
 		query += ` AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0`
@@ -6207,7 +6230,7 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 			bodyTextPath  sql.NullString
 		)
 		if err := rows.Scan(&item.ID, &item.AccountID, &item.AccountColor, &item.Subject, &fromName, &fromEmail, &item.Preview,
-			&dateReceived, &hasAttach, &isRead, &isStarred, &isDraft, &item.FolderName, &item.FolderID, &item.FolderRole,
+			&dateReceived, &hasAttach, &isRead, &isStarred, &isDraft, &item.FolderName, &item.FolderID, &item.FolderRole, &item.InSharedMailbox,
 			&internetMsgID, &refs, &bodyTextPath, &item.FlagColor); err != nil {
 			return nil, err
 		}
@@ -6656,7 +6679,8 @@ func (db *DB) listEmailsUnfilteredFrom(ctx context.Context, fromWhere string, ar
 		SELECT b.id, b.account_id, b.account_color, b.subject, b.from_name, b.from_email,
 		       b.date_received, b.snippet, b.has_attachments, b.body_text_path, b.body_html_path,
 		       g.thread_has_attachments, b.folder_id, g.thread_is_read, g.thread_is_starred,
-		       b.thread_id, ` + listThreadCountSQL(filters, "b", "g.thread_count") + `
+		       b.thread_id, ` + listThreadCountSQL(filters, "b", "g.thread_count") + `,
+		       ` + mailboxColumnsSQL(filters.ByMessage, "b.account_id", "b.thread_id", "b.folder_id") + `
 		FROM grouped g
 		JOIN base b ON b.thread_key = g.thread_key AND b.row_key = g.row_key
 		ORDER BY b.date_received DESC, b.id DESC
@@ -6775,7 +6799,8 @@ func (db *DB) listFilteredRows(ctx context.Context, userID, folderID string, off
 		return nil, err
 	}
 	query := visible + `SELECT id, account_id, account_color, subject, from_name, from_email, date_received, snippet, has_attachments, body_text_path, body_html_path,
-			       thread_has_attachments, folder_id, thread_is_read, thread_is_starred, thread_id, thread_count
+			       thread_has_attachments, folder_id, thread_is_read, thread_is_starred, thread_id, thread_count,
+			       ` + mailboxColumnsSQL(filters.ByMessage, "visible.account_id", "visible.thread_id", "visible.folder_id") + `
 			FROM visible WHERE rn = 1` + filterSQL.outerClause + `
 			ORDER BY ` + emailOrderSQL(filters) + `
 			LIMIT ? OFFSET ?`
@@ -6835,7 +6860,7 @@ func (db *DB) scanEmailRows(ctx context.Context, rows *sql.Rows) ([]models.Email
 		if err := rows.Scan(&r.msgID, &accountID, &accountColor, &subject, &fromName, &fromEmail,
 			&dateReceived, &snippet, &hasAttach, &textPath, &htmlPath,
 			&threadHasAttach, &r.email.FolderID, &isRead, &isStarred,
-			&threadID, &threadCount); err != nil {
+			&threadID, &threadCount, &r.email.MultipleMailboxes, &r.email.InSharedMailbox); err != nil {
 			return nil, fmt.Errorf("scan email: %w", err)
 		}
 
@@ -7828,6 +7853,21 @@ func (db *DB) insertAttachments(ctx context.Context, messageID int64, atts []Att
 	defer stmt.Close()
 
 	for _, a := range atts {
+		if a.StoragePath != "" {
+			// A message whose text isn't saved is stored each time it is
+			// opened. Its files keep one row, with the same download link, and
+			// lose the ones earlier openings added.
+			var kept sql.NullInt64
+			if err := tx.QueryRowContext(ctx, `SELECT MIN(id) FROM attachments WHERE message_id = ? AND storage_path = ?`, messageID, a.StoragePath).Scan(&kept); err != nil {
+				return fmt.Errorf("find stored attachment: %w", err)
+			}
+			if kept.Valid {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE message_id = ? AND storage_path = ? AND id != ?`, messageID, a.StoragePath, kept.Int64); err != nil {
+					return fmt.Errorf("remove repeated attachment: %w", err)
+				}
+				continue
+			}
+		}
 		var inline int
 		if a.Inline {
 			inline = 1
@@ -9464,7 +9504,7 @@ func defaultUISettings() map[string]string {
 		"mail_card_account_marker":          "true",
 		"mail_card_actions_on_hover":        "true",
 		"mail_table_columns":                "accountMarker,starred,flagColor,attachment,thread,from,to,subject,date",
-		"mail_table_column_widths":          "0.8,0.8,0.8,0.8,1,3,3,5,2",
+		"mail_table_column_widths":          "0.8,2,0.8,0.8,0.8,1,3,3,5,2",
 		"sidebar_account_collapsed":         "{}",
 		"sidebar_folder_collapsed":          "{}",
 		"sidebar_tag_group_collapsed":       "{}",

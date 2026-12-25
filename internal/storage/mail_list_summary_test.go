@@ -318,3 +318,55 @@ func TestSummaryPositionMatchesListOrder(t *testing.T) {
 		}
 	}
 }
+
+// A reply in another folder can still be in the same mailbox. Only a
+// conversation spanning mailboxes needs a different label from its head.
+func TestMailTableAccountAcrossMailboxes(t *testing.T) {
+	db := newFolderThreadTestDB(t)
+	if _, err := db.Write().Exec(`
+		UPDATE folders SET shared_mailbox='desk@example.org' WHERE id='box-archive';
+		INSERT INTO messages(id, account_id, thread_id, subject, date_received) VALUES
+			(1, 'acct', 'mixed', 'First', '2026-03-01'), (2, 'acct', 'mixed', 'Next', '2026-03-02'),
+			(3, 'acct', 'own', 'Lunch', '2026-03-03'), (4, 'acct', 'own', 'Re: Lunch', '2026-03-04');
+		INSERT INTO message_folder_state(message_id, folder_id) VALUES
+			(1, 'box-archive'), (2, 'box-inbox'), (3, 'box-inbox'), (4, 'box-trash');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for _, filters := range []models.EmailFilters{{}, {SortBy: "size"}, {ByMessage: true}} {
+		page, err := db.GetEmailsRangeFilteredForUser(t.Context(), "reader", "inbox", 0, 10, filters)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Emails) != 2 {
+			t.Fatalf("unified inbox has %d rows, want 2", len(page.Emails))
+		}
+		for _, email := range page.Emails {
+			if want := email.ThreadID == "mixed" && !filters.ByMessage; email.MultipleMailboxes != want {
+				t.Errorf("thread %q, by message %t: multiple mailboxes = %t, want %t", email.ThreadID, filters.ByMessage, email.MultipleMailboxes, want)
+			}
+		}
+	}
+}
+
+func TestMailTableAccountIgnoresDisabledCopyOfPersonalMessage(t *testing.T) {
+	db := newFolderThreadTestDB(t)
+	if _, err := db.Write().Exec(`
+		UPDATE folders SET shared_mailbox='desk@example.org' WHERE id='box-archive';
+		INSERT INTO shared_mailboxes(account_id, email, enabled) VALUES ('acct', 'desk@example.org', 0);
+		INSERT INTO messages(id, account_id, thread_id, subject, date_received) VALUES
+			(1, 'acct', 'copies', 'First', '2026-03-01'), (2, 'acct', 'copies', 'Next', '2026-03-02');
+		INSERT INTO message_folder_state(message_id, folder_id) VALUES
+			(1, 'box-archive'), (1, 'box-inbox'), (2, 'box-inbox');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	page, err := db.GetEmailsRangeForUser(t.Context(), "reader", "inbox", 0, 10)
+	if err != nil || len(page.Emails) != 1 || page.Emails[0].MultipleMailboxes {
+		t.Errorf("expected a personal conversation, got %+v, %v", page, err)
+	}
+	items, err := db.GetThreadMessagesForUser(t.Context(), "acct", "copies", "reader")
+	if err != nil || len(items) != 2 || items[0].FolderID != "box-inbox" || items[1].FolderID != "box-inbox" {
+		t.Errorf("expected the two personal copies, got %+v, %v", items, err)
+	}
+}

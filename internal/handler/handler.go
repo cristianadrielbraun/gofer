@@ -2000,7 +2000,7 @@ func (h *Handler) handleContactSearch(w http.ResponseWriter, r *http.Request) {
 // with the frame's last height and settles on it, so switching the message's
 // colors doesn't add one either.
 func emailResizeScript(emailID string) []byte {
-	return []byte(fmt.Sprintf(`<script>(function(){var id=%q,requestId=new URLSearchParams(window.location.search).get('body_request'),last=-1,sent=-1,pf=-1,pg=0,hold=null;parent.postMessage({type:'emailBodyReady',emailId:id,requestId:requestId},'*');function r(){var b=document.body;if(!b)return;var rg=document.createRange();rg.selectNodeContents(b);var cs=getComputedStyle(b);var end=Math.ceil(rg.getBoundingClientRect().bottom+(window.scrollY||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0));var w=window.innerWidth,f=window.innerHeight,g=f-end,h=end+16;if(!isFinite(w)||w<=0||!isFinite(f)||f<=0||!isFinite(h)||h<=0)return;if(pf>0&&f-pf>1&&Math.abs(g-pg)<=1){hold=g;h=pf}else if(hold!==null&&Math.abs(g-hold)>1)hold=null;else if(hold!==null&&h>sent)h=sent;pf=f;pg=g;var k=h+'x'+w;if(k===last)return;last=k;sent=h;parent.postMessage({type:'emailBodyResize',emailId:id,requestId:requestId,height:h,width:w},'*')}requestAnimationFrame(function(){requestAnimationFrame(r)});window.addEventListener('load',r);window.addEventListener('resize',r);window.addEventListener('pageshow',function(e){if(e.persisted){last=-1;r()}});document.addEventListener('visibilitychange',function(){if(!document.hidden){last=-1;r()}});document.querySelectorAll('img').forEach(function(i){i.onload=r});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(r);if(typeof MutationObserver!=='undefined'){new MutationObserver(function(){setTimeout(r,0)}).observe(document.body,{childList:true,subtree:true,attributes:true})}if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(){r()});ro.observe(document.documentElement);ro.observe(document.body)}setTimeout(r,300)})();</script>`, emailID))
+	return []byte(fmt.Sprintf(`<script>(function(){var id=%q,requestId=new URLSearchParams(window.location.search).get('body_request'),last=-1,sent=-1,pf=-1,pg=0,hold=null;parent.postMessage({type:'emailBodyReady',emailId:id,requestId:requestId},'*');function r(){var b=document.body;if(!b)return;var rg=document.createRange();rg.selectNodeContents(b);var cs=getComputedStyle(b);var end=Math.ceil(rg.getBoundingClientRect().bottom+(window.scrollY||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0));var w=window.innerWidth,f=window.innerHeight;var viewport=document.compatMode==="BackCompat"?b:document.documentElement;var ch=viewport.clientHeight;var scrollbar=ch>0?Math.max(0,f-ch):0;var g=f-end,h=end+16+scrollbar;if(!isFinite(w)||w<=0||!isFinite(f)||f<=0||!isFinite(h)||h<=0)return;if(pf>0&&f-pf>1&&Math.abs(g-pg)<=1){hold=g;h=pf}else if(hold!==null&&Math.abs(g-hold)>1)hold=null;else if(hold!==null&&h>sent)h=sent;pf=f;pg=g;var k=h+'x'+w;if(k===last)return;last=k;sent=h;parent.postMessage({type:'emailBodyResize',emailId:id,requestId:requestId,height:h,width:w},'*')}requestAnimationFrame(function(){requestAnimationFrame(r)});window.addEventListener('load',r);window.addEventListener('resize',r);window.addEventListener('pageshow',function(e){if(e.persisted){last=-1;r()}});document.addEventListener('visibilitychange',function(){if(!document.hidden){last=-1;r()}});document.querySelectorAll('img').forEach(function(i){i.onload=r});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(r);if(typeof MutationObserver!=='undefined'){new MutationObserver(function(){setTimeout(r,0)}).observe(document.body,{childList:true,subtree:true,attributes:true})}if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(){r()});ro.observe(document.documentElement);ro.observe(document.body)}setTimeout(r,300)})();</script>`, emailID))
 }
 
 func remoteImagesDetectScript(emailID string) []byte {
@@ -2050,6 +2050,9 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 	// that never reports its height.
 	var fetchErr error
 	var fetchAccountID string
+	// Set once the message itself was obtained, so that text that can't be
+	// read is not blamed on the download.
+	var parsedNow bool
 	if msgID > 0 && !h.db.IsBodyFetchedInternal(ctx, msgID) {
 		info, err := h.db.GetMessageFetchInfoForUser(ctx, msgID, userID)
 		if err == nil && info != nil {
@@ -2063,10 +2066,16 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				fetchErr = err
 			} else if parsed != nil {
+				parsedNow = true
 				if original {
 					body = originalBodyFromParsedMessage(parsed.ParsedMessage, msgID)
 				} else {
 					body = bodyFromParsedMessage(parsed.ParsedMessage, msgID)
+				}
+				if body == nil && parsed.Unreadable() == nil {
+					// A message without text, such as one that is only a file,
+					// opens empty.
+					body = []byte{}
 				}
 				h.persistParsedBodyAsync(msgID, info.AccountID, parsed)
 			}
@@ -2085,6 +2094,8 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case fetchErr != nil:
 				err = fetchErr
+			case err == nil && parsedNow:
+				err = errMessageBodyUnreadable
 			case err == nil:
 				err = errors.New("message body is not saved yet")
 			}
@@ -2304,12 +2315,26 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 		lower = strings.ToLower(s)
 	}
 	isDark := theme == "dark"
-	// Narrow frames use their own scrollable viewport. Place this after
-	// the sender's styles so their page overflow does not clip the message.
-	injection := nonced(emailExternalLinksScript()) + nonced(emailQuoteScript(ctx)) + nonced(resizeScript)
+	// Mobile uses a bounded iframe. Desktop measures its content height.
+	overflowY := "hidden"
 	if textSize == narrowEmailBodyTextSize {
-		injection = "<style>@media screen{html{overflow:auto!important}body{overflow:visible!important}}</style>" + injection
+		overflowY = "auto"
 	}
+	layout := `html{overflow-x:auto!important;overflow-y:` + overflowY + `!important}body{overflow:visible!important}`
+	if !original {
+		// Tables and pictures wider than the pane shrink to it, less the 8px a
+		// message has on each side. The limit is the pane, not the parent: a
+		// percentage would also count toward column widths and squeeze a
+		// picture beside long text, in panes with room for both. Whatever
+		// can't shrink scrolls sideways.
+		layout += `
+:where(table[width]:not([width$="%"])){max-width:calc(100vw - 16px)}
+:where(img[width]:not([height])){max-width:calc(100vw - 16px)}
+:where(img[data-remote-src][alt]){max-width:100%;white-space:normal;overflow-wrap:anywhere}
+`
+	}
+	injection := "<style>@media screen{" + layout + "}</style>" +
+		nonced(emailExternalLinksScript()) + nonced(emailQuoteScript(ctx)) + nonced(resizeScript)
 
 	if original {
 		if strings.Contains(lower, "<html") {
@@ -2490,7 +2515,9 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *fetchedBody, msgI
 	}
 
 	var textPath, htmlPath, originalHTMLPath string
-	if parsed.TextBody != "" {
+	// A message without text is saved with an empty one, so that opening it
+	// again doesn't download it again.
+	if parsed.TextBody != "" || (len(parsed.HTMLBody) == 0 && parsed.Unreadable() == nil) {
 		p, err := h.blobStore.StoreBodyText(ctx, accountID, msgID, []byte(parsed.TextBody))
 		if err == nil {
 			textPath = p
@@ -3296,16 +3323,26 @@ func (h *Handler) handleThreadSubItems(w http.ResponseWriter, r *http.Request) {
 		if len(items) == 0 {
 			return nil, sql.ErrNoRows
 		}
-		if err := h.nameThreadItemsElsewhere(ctx, userID, r.URL.Query().Get("folder"), items); err != nil {
-			return nil, err
-		}
-		settings := h.db.GetUISettings(ctx, userID)
-		// Expanded in the list, a conversation keeps the reading pane's order.
-		if views.ThreadNewestFirst(settings) {
-			slices.Reverse(items)
-		}
-		return views.MailListThreadSubItems(items, settings["sender_display"]), nil
+		return h.mailListThreadSubItems(ctx, userID, r.URL.Query().Get("folder"), items)
 	})
+}
+
+// mailListThreadSubItems labels each expanded message by its own mailbox
+// and folder, in the reading pane's order. Search supplies only the items
+// and folders within its scope.
+func (h *Handler) mailListThreadSubItems(ctx context.Context, userID, folderID string, items []models.ThreadItem) (templ.Component, error) {
+	if err := h.nameThreadItemsElsewhere(ctx, userID, folderID, items); err != nil {
+		return nil, err
+	}
+	accounts, err := h.db.GetAccountNames(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	settings := h.db.GetUISettings(ctx, userID)
+	if views.ThreadNewestFirst(settings) {
+		slices.Reverse(items)
+	}
+	return views.MailListThreadSubItems(accounts, items, settings["sender_display"]), nil
 }
 
 // nameThreadItemsElsewhere names, on each message of an expanded

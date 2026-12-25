@@ -46,15 +46,17 @@ for (const pane of [true, false]) {
 }
 
 // A change made while saving must remain dirty. Send waits for the server
-// to assign a draft ID, even when the user clicks twice.
+// to assign a draft ID, even when the user clicks twice. A From chosen while
+// saving goes out with the message.
 async function testDeferredSave(pane, reset = false, fail = false) {
   const draft = {name: "draft_id", value: ""}
   const recipient = {name: "to", value: "lee@example.com"}
   const sender = {name: "identity_id", value: ""}
+  const changed = {name: "from_changed", value: ""}
   const form = {
-    id: pane ? "compose-pane-form" : "compose-form", dataset: {},
-    querySelectorAll: () => [draft, recipient, sender],
-    querySelector: key => key.includes("draft_id") ? draft : (key.includes("missing-from") ? null : recipient),
+    id: pane ? "compose-pane-form" : "compose-form", isConnected: true, dataset: {},
+    querySelectorAll: () => [draft, recipient, sender, changed],
+    querySelector: key => key.includes("missing-from") ? null : [draft, recipient, sender, changed].find(input => key.includes('name="' + input.name + '"')),
   }
   let finish
   const sent = []
@@ -64,7 +66,7 @@ async function testDeferredSave(pane, reset = false, fail = false) {
     validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true,
     _setComposeDraftButtonState() {}, _composeSkipsField() {}, composeOneTimeAddressError() {},
     _composeDraftButton() {}, scheduleComposeAutosave() {}, _composePendingUploads: () => 0,
-    composeHasRecipients: () => true,
+    composeHasRecipients: () => true, clearTimeout() {},
     _syncComposeFormEditor() {}, showSendStatus() {}, goferT() {},
     _setComposeSending(f, value) { f.dataset.composeSending = String(value) },
     missingFolderFromResponse() {},
@@ -74,16 +76,17 @@ async function testDeferredSave(pane, reset = false, fail = false) {
       return new Promise(() => {})
     },
   }
-  for (const name of ["_markComposeDirty", "saveComposeDraft", "sendCompose"]) {
+  for (const name of ["_markComposeDirty", "cancelComposeAutosave", "resetComposeDraftSave", "saveComposeDraft", "sendCompose"]) {
     vm.runInNewContext(app.match(new RegExp("function " + name + "\\([\\s\\S]*?\\n}"))[0], ctx)
   }
   if (pane) form.dataset.composeOutgoingStatus = "Scheduled"
   const saving = ctx.saveComposeDraft(pane, true)
   sender.value = "sales"
+  if (!fail) changed.value = "true"
   ctx._markComposeDirty(form)
   const sends = [ctx.sendCompose(pane), ctx.sendCompose(pane)]
   assert.equal(sent.length, 0)
-  if (reset) form._composeSession = 1
+  if (reset) ctx.resetComposeDraftSave(form)
   if (fail) finish({ok: false, json: () => Promise.resolve({error: "Couldn't save the draft."})})
   else finish({ok: true, json: () => ({draft_id: "persisted", draft_version: "saved"})})
   await saving
@@ -101,6 +104,7 @@ async function testDeferredSave(pane, reset = false, fail = false) {
   assert.equal(form.dataset.composeDirty, "true")
   assert.equal(sent.length, 1)
   assert.equal(sent[0].get("identity_id"), "sales")
+  assert.equal(sent[0].get("from_changed"), "true")
   assert.equal(sent[0].get("draft_id"), "persisted")
   assert.equal(sent[0].get("draft_version"), "saved")
 }
@@ -110,7 +114,7 @@ async function testDeferredSave(pane, reset = false, fail = false) {
 async function testMissingFromAutosave() {
   const warning = {classList: {contains: name => name !== "hidden"}}
   const form = {
-    id: "compose-form", dataset: {},
+    id: "compose-form", isConnected: true, dataset: {},
     querySelectorAll: () => [{name: "to", value: "lee@example.com"}],
     querySelector: key => key === "[data-compose-missing-from]" ? warning : null,
   }
@@ -139,7 +143,7 @@ async function testFromChangedClears() {
   const changed = {name: "from_changed", value: "true"}
   const draft = {name: "draft_id", value: "<d@example.com>"}
   const form = {
-    id: "compose-form", dataset: {draftVersion: "opened"},
+    id: "compose-form", isConnected: true, dataset: {draftVersion: "opened"},
     querySelectorAll: () => [{name: "to", value: "lee@example.com"}, changed, draft],
     querySelector: key => [changed, draft].find(input => key.includes('name="' + input.name + '"')),
   }
@@ -161,7 +165,7 @@ async function testUncommittedSender(pane) {
   const changed = {name: "from_changed", value: "true"}
   const inputs = [changed, {name: "one_time_from", value: "1"}, {name: "account_id", value: "work"}]
   const form = {
-    id: pane ? "compose-pane-form" : "compose-form", dataset: {composeDirty: "true"},
+    id: pane ? "compose-pane-form" : "compose-form", isConnected: true, dataset: {composeDirty: "true"},
     querySelectorAll: () => inputs,
     querySelector: key => inputs.find(input => key.includes('name="' + input.name + '"')),
   }
