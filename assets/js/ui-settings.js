@@ -1015,7 +1015,26 @@ var GoferSettings;
     style.textContent = css ? ":root{" + css + "}" : "";
   }
 
+  function applyAttachmentPosition(root) {
+    var bottom = _cache.attachment_position === "bottom";
+    root.querySelectorAll(".mail-view-content > [data-mail-attachments]").forEach(function (tray) {
+      var content = tray.parentElement;
+      var details = content.querySelector(":scope > [data-thread-details]");
+      var before = bottom ? null : (details || content.firstElementChild);
+      if (before === tray || tray.nextElementSibling === before) return;
+
+      var focused = tray.contains(document.activeElement) ? document.activeElement : null;
+      content.insertBefore(tray, before);
+      if (!details) {
+        tray.classList.toggle("mb-6", !bottom);
+        tray.classList.toggle("mt-6", bottom);
+      }
+      if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    });
+  }
+
   function applySetting(key, value) {
+    if (key === "attachment_position") applyAttachmentPosition(document);
     if (key === "theme") {
       applyTheme(value);
       if (typeof applyEmailBodyTheme === "function") applyEmailBodyTheme();
@@ -1260,6 +1279,10 @@ var GoferSettings;
       area.removeAttribute("data-scrollbar-active");
     }, 1000));
   }, { capture: true, passive: true });
+
+  document.addEventListener("htmx:afterSwap", function (event) {
+    if (_cache.attachment_position === "bottom") applyAttachmentPosition(event.target);
+  });
 
   GoferSettings.init();
 })();

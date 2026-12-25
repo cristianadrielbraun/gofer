@@ -1452,6 +1452,31 @@ func TestSettingsAppearanceShowsTheMessageStyle(t *testing.T) {
 	}
 }
 
+func TestSettingsAppearanceAttachmentPosition(t *testing.T) {
+	for _, tt := range []struct{ saved, selected string }{
+		{"", "top"},
+		{"bottom", "bottom"},
+		{"unknown", "top"},
+	} {
+		t.Run(tt.saved, func(t *testing.T) {
+			var out bytes.Buffer
+			settings := map[string]string{"attachment_position": tt.saved}
+			if err := attachmentPositionSettingRow(settings).Render(t.Context(), &out); err != nil {
+				t.Fatal(err)
+			}
+			markup := out.String()
+			for _, want := range []string{"Attachment position", "Top", "Bottom", `name="attachment_position"`, `aria-labelledby="attachment-position-label"`} {
+				if !strings.Contains(markup, want) {
+					t.Errorf("attachment position control lacks %q", want)
+				}
+			}
+			if !selectedItem(markup, tt.selected) {
+				t.Errorf("expected %q to be selected", tt.selected)
+			}
+		})
+	}
+}
+
 // Mail settings offer grouping mail by conversation, on until turned off,
 // and the thread order only matters while it is on.
 func TestSettingsMailOffersConversationGrouping(t *testing.T) {
