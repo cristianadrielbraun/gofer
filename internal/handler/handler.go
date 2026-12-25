@@ -7839,7 +7839,7 @@ func (h *Handler) handleArchiveMessages(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionArchive)
-		if err := h.queueMessageMoves(ctx, target.Infos, archiveFolderID); err != nil {
+		if _, err := h.queueMessageMoves(ctx, target.Infos, archiveFolderID); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -7890,7 +7890,7 @@ func (h *Handler) handleUnarchiveMessages(w http.ResponseWriter, r *http.Request
 			continue
 		}
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionUnarchive)
-		if err := h.queueMessageMoves(ctx, archived, inboxFolderID); err != nil {
+		if _, err := h.queueMessageMoves(ctx, archived, inboxFolderID); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -7919,6 +7919,7 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	updated := 0
 	noTrash := 0
+	var sends storage.DeletedSendOutcome
 	// Search results can hold mail already in Trash. Deleting it again is for
 	// good, so it is kept and named back until the reader confirms.
 	keptTrash := []messageBulkTarget{}
@@ -7927,20 +7928,24 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 		currentInfo := target.Infos[0].MessageMutationInfo
 		if payload.ForGood && currentInfo.FolderRole != "trash" {
 			ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-			if err := h.queuePermanentDeletes(ctx, target.Infos); err != nil {
+			deleted, err := h.queuePermanentDeletes(ctx, target.Infos)
+			if err != nil {
 				http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 				return
 			}
+			sends.Add(deleted)
 		} else if currentInfo.FolderRole == "trash" {
 			if payload.SearchScope != nil && !payload.Permanent {
 				keptTrash = append(keptTrash, target.Target)
 				continue
 			}
 			ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-			if err := h.queuePermanentDeletes(ctx, target.Infos); err != nil {
+			deleted, err := h.queuePermanentDeletes(ctx, target.Infos)
+			if err != nil {
 				http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 				return
 			}
+			sends.Add(deleted)
 		} else {
 			trashFolderID, _, err := h.db.FolderIDByRoleNear(ctx, currentInfo.AccountID, currentInfo.FolderID, "trash")
 			if err != nil || trashFolderID == "" {
@@ -7949,10 +7954,12 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-			if err := h.queueMessageMoves(ctx, target.Infos, trashFolderID); err != nil {
+			moved, err := h.queueMessageMoves(ctx, target.Infos, trashFolderID)
+			if err != nil {
 				http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 				return
 			}
+			sends.Add(moved)
 			h.publishMutation(currentInfo.AccountID, trashFolderID)
 		}
 		updated++
@@ -7961,7 +7968,7 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	result := map[string]any{"updated": updated, "no_trash": noTrash}
+	result := withSendOutcome(map[string]any{"updated": updated, "no_trash": noTrash}, sends)
 	if payload.SearchScope != nil {
 		result["kept_trash"] = keptTrash
 	}
@@ -8049,6 +8056,7 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	updated := 0
+	var sends storage.DeletedSendOutcome
 	for i, target := range targets {
 		var moving []storage.ThreadMessageMutationInfo
 		for _, info := range target.Infos {
@@ -8060,10 +8068,12 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionMove)
-		if err := h.queueMessageMoves(ctx, moving, destinations[i]); err != nil {
+		moved, err := h.queueMessageMoves(ctx, moving, destinations[i])
+		if err != nil {
 			moveRefused(w, r, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		sends.Add(moved)
 		updated++
 		h.publishThreadMutation(moving)
 		h.publishMutation(moving[0].AccountID, destinations[i])
@@ -8071,7 +8081,7 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]int{"updated": updated})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"updated": updated}, sends))
 }
 
 // moveRefused answers a refused move and logs why, since the browser only
@@ -8244,7 +8254,7 @@ func (h *Handler) handleArchiveThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx = storage.WithUserMailAction(ctx, storage.MailActionArchive)
-	if err := h.queueMessageMoves(ctx, infos, archiveFolderID); err != nil {
+	if _, err := h.queueMessageMoves(ctx, infos, archiveFolderID); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 		return
 	}
@@ -8266,12 +8276,14 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	}
 	infos := targets[0].Infos
 	currentInfo := infos[0].MessageMutationInfo
+	var sends storage.DeletedSendOutcome
 
 	// permanent=1 deletes for good without a Trash folder, as the page offers
 	// when the account has none.
 	if currentInfo.FolderRole == "trash" || r.URL.Query().Get("permanent") == "1" {
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		if err := h.queuePermanentDeletes(ctx, infos); err != nil {
+		sends, err = h.queuePermanentDeletes(ctx, infos)
+		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -8283,7 +8295,8 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		if err := h.queueMessageMoves(ctx, infos, trashFolderID); err != nil {
+		sends, err = h.queueMessageMoves(ctx, infos, trashFolderID)
+		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -8293,7 +8306,7 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"status": "deleted"})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"status": "deleted"}, sends))
 }
 
 func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
@@ -8305,12 +8318,14 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		writeMessageTargetError(w, r, err)
 		return
 	}
+	var sends storage.DeletedSendOutcome
 
 	// permanent=1 deletes for good without a Trash folder, as the page offers
 	// when the account has none.
 	if info.FolderRole == "trash" || r.URL.Query().Get("permanent") == "1" {
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		if err := h.db.PermanentlyDeleteMessageAndQueueForUser(ctx, msgID, info.FolderID, h.userID(ctx)); err != nil {
+		sends, err = h.db.PermanentlyDeleteMessageAndQueueForUserOutcome(ctx, msgID, info.FolderID, h.userID(ctx))
+		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -8324,7 +8339,8 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		}
 
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		if err := h.db.MoveMessageAndQueueForUser(ctx, msgID, info.FolderID, trashFolderID, h.userID(ctx)); err != nil {
+		sends, err = h.db.MoveMessageAndQueueForUserOutcome(ctx, msgID, info.FolderID, trashFolderID, h.userID(ctx))
+		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -8336,7 +8352,7 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"status": "deleted"})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"status": "deleted"}, sends))
 }
 
 func (h *Handler) handleMoveMessage(w http.ResponseWriter, r *http.Request) {
@@ -8380,7 +8396,8 @@ func (h *Handler) handleMoveMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx = storage.WithUserMailAction(ctx, storage.MailActionMove)
-	if err := h.db.MoveMessageAndQueueForUser(ctx, msgID, info.FolderID, destFolderID, h.userID(ctx)); err != nil {
+	sends, err := h.db.MoveMessageAndQueueForUserOutcome(ctx, msgID, info.FolderID, destFolderID, h.userID(ctx))
+	if err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 		return
 	}
@@ -8390,7 +8407,7 @@ func (h *Handler) handleMoveMessage(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"status": "moved"})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"status": "moved"}, sends))
 }
 
 func (h *Handler) handleRefetchBody(w http.ResponseWriter, r *http.Request) {

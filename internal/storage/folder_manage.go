@@ -201,29 +201,36 @@ func (db *DB) NextFolderSortOrder(ctx context.Context, accountID string) (int, e
 // folders under it, whose remote names start with its own and the
 // delimiter, change with it. Every folder keeps its ID.
 func (db *DB) RenameFolder(ctx context.Context, accountID, folderID, oldRemote, newRemote, name string, delimiter rune) error {
-	return db.moveFolder(ctx, accountID, folderID, nil, oldRemote, newRemote, name, delimiter)
+	_, err := db.moveFolder(ctx, accountID, folderID, nil, oldRemote, newRemote, name, delimiter)
+	return err
 }
 
 // MoveFolder records a folder moved on the server to under parentID, or to
-// the top when it's "", as RenameFolder records a rename.
-func (db *DB) MoveFolder(ctx context.Context, accountID, folderID, parentID, oldRemote, newRemote, name string, delimiter rune) error {
+// the top when it's "", as RenameFolder records a rename. A move into Trash
+// deletes the messages in the folder and the folders under it, so it calls
+// off the sends still waiting on them and says what became of those.
+func (db *DB) MoveFolder(ctx context.Context, accountID, folderID, parentID, oldRemote, newRemote, name string, delimiter rune) (DeletedSendOutcome, error) {
 	return db.moveFolder(ctx, accountID, folderID, &parentID, oldRemote, newRemote, name, delimiter)
 }
 
-func (db *DB) moveFolder(ctx context.Context, accountID, folderID string, parentID *string, oldRemote, newRemote, name string, delimiter rune) error {
+func (db *DB) moveFolder(ctx context.Context, accountID, folderID string, parentID *string, oldRemote, newRemote, name string, delimiter rune) (DeletedSendOutcome, error) {
+	var sends DeletedSendOutcome
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return sends, err
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `UPDATE folders SET remote_id = ?, name = ?, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ? AND account_id = ?`, newRemote, name, folderID, accountID); err != nil {
-		return fmt.Errorf("rename folder: %w", err)
+		return sends, fmt.Errorf("rename folder: %w", err)
 	}
 	if parentID != nil {
 		if _, err := tx.ExecContext(ctx, `UPDATE folders SET parent_id = NULLIF(?, '') WHERE id = ? AND account_id = ?`,
 			*parentID, folderID, accountID); err != nil {
-			return fmt.Errorf("move folder: %w", err)
+			return sends, fmt.Errorf("move folder: %w", err)
+		}
+		if sends, err = cancelTrashedFolderSendsTx(ctx, tx, accountID, folderID); err != nil {
+			return DeletedSendOutcome{}, err
 		}
 	}
 	if delimiter != 0 {
@@ -233,10 +240,47 @@ func (db *DB) moveFolder(ctx context.Context, accountID, folderID string, parent
 			SET remote_id = ? || substr(remote_id, ?), updated_at = CURRENT_TIMESTAMP
 			WHERE account_id = ? AND id != ? AND substr(remote_id, 1, ?) = ?`,
 			newRemote+string(delimiter), length+1, accountID, folderID, length, oldPrefix); err != nil {
-			return fmt.Errorf("rename subfolders: %w", err)
+			return DeletedSendOutcome{}, fmt.Errorf("rename subfolders: %w", err)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return DeletedSendOutcome{}, err
+	}
+	return sends, nil
+}
+
+// cancelTrashedFolderSendsTx calls off the sends waiting on messages in a
+// folder that is now inside a Trash, and in the folders under it. Anywhere
+// else the folder keeps them.
+func cancelTrashedFolderSendsTx(ctx context.Context, tx *sql.Tx, accountID, folderID string) (DeletedSendOutcome, error) {
+	var inTrash bool
+	if err := tx.QueryRowContext(ctx, `
+		WITH RECURSIVE up(id, parent_id, role, shared_role) AS (
+			SELECT id, parent_id, role, shared_role FROM folders WHERE id = ? AND account_id = ?
+			UNION
+			SELECT f.id, f.parent_id, f.role, f.shared_role FROM folders f JOIN up ON f.id = up.parent_id
+		)
+		SELECT EXISTS(SELECT 1 FROM up WHERE id != ? AND (role = 'trash' OR shared_role = 'trash'))`, folderID, accountID, folderID).Scan(&inTrash); err != nil {
+		return DeletedSendOutcome{}, fmt.Errorf("find the moved folder's Trash: %w", err)
+	}
+	if !inTrash {
+		return DeletedSendOutcome{}, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		WITH RECURSIVE tree(id) AS (
+			SELECT id FROM folders WHERE id = ? AND account_id = ?
+			UNION
+			SELECT f.id FROM folders f JOIN tree ON f.parent_id = tree.id
+		)
+		SELECT id FROM tree`, folderID, accountID)
+	if err != nil {
+		return DeletedSendOutcome{}, fmt.Errorf("find the moved folder's subfolders: %w", err)
+	}
+	folderIDs, err := scanFolderIDs(rows)
+	if err != nil {
+		return DeletedSendOutcome{}, err
+	}
+	return cancelFolderSendsTx(ctx, tx, folderIDs)
 }
 
 // TrashFolder returns the Trash a folder of the account goes into: for one
@@ -280,28 +324,39 @@ func (db *DB) FoldersInTrash(ctx context.Context, userID, trashID string) ([]str
 
 // RemoveDeletedFolders drops folders deleted on the server at once, with
 // their messages, rather than after the wait a folder that vanished gets.
-func (db *DB) RemoveDeletedFolders(ctx context.Context, accountID, providerKind string, folderIDs []string) error {
+// It calls off the sends still waiting on those messages and says what
+// became of them.
+func (db *DB) RemoveDeletedFolders(ctx context.Context, accountID, providerKind string, folderIDs []string) (DeletedSendOutcome, error) {
 	if len(folderIDs) == 0 {
-		return nil
+		return DeletedSendOutcome{}, nil
 	}
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return DeletedSendOutcome{}, err
 	}
 	defer tx.Rollback()
 	args := append([]any{accountID}, stringsToAny(folderIDs)...)
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM folders WHERE account_id = ? AND id IN (`+sqlPlaceholders(len(folderIDs))+`)`, args...)
 	if err != nil {
-		return err
+		return DeletedSendOutcome{}, err
 	}
 	owned, err := scanFolderIDs(rows)
 	if err != nil {
-		return err
+		return DeletedSendOutcome{}, err
+	}
+	// Before the folders go: a send whose message is gone could no longer be
+	// found, and would still go out.
+	sends, err := cancelFolderSendsTx(ctx, tx, owned)
+	if err != nil {
+		return DeletedSendOutcome{}, err
 	}
 	if err := removeFoldersTx(ctx, tx, owned, providerKind, "folder deleted"); err != nil {
-		return err
+		return DeletedSendOutcome{}, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return DeletedSendOutcome{}, err
+	}
+	return sends, nil
 }
 
 // ProviderLabelForUser returns one of the owner's provider labels, such as

@@ -313,7 +313,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_folder", Title: "Delete a folder", Annotations: destructive,
-		Description: "Delete a folder: to Trash with its mail, or for good with permanent. Needs confirm: true."},
+		Description: "Delete a folder: to Trash with its mail, or for good with permanent. It also calls off sends still waiting on that mail, counted in the result as delete_messages does. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
@@ -334,7 +334,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "empty_folder", Title: "Empty Trash or Spam", Annotations: destructive,
-		Description: "Delete for good every message in a Trash or Spam folder. Needs confirm: true."},
+		Description: "Delete for good every message in a Trash or Spam folder. It also calls off sends still waiting on them, counted in the result as delete_messages does. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpEmptyFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {

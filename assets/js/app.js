@@ -4861,6 +4861,7 @@ document.addEventListener("DOMContentLoaded", function () {
           var inbox = gone && document.querySelector('[data-sidebar-account="' + cssEscape(target.accountID) + '"] a[data-folder-role="inbox"]')
           if (inbox) inbox.click()
           folderChangeDone("mail-folder-delete", permanent ? goferT("js.folders.deleted", { name: info.name }) : goferT("js.folders.moved_to", { name: info.name, folder: info.trash_name || goferT("js.folders.trash") }), target.accountID, false)
+          return response.json().then(showDeletedSendToast, function () {})
         })
       })
       if (!run) return
@@ -4876,8 +4877,9 @@ document.addEventListener("DOMContentLoaded", function () {
     function restoreMailFolder(target) {
       if (!target.folderID || folderChangeBusy) return
       return runFolderChange("mail-folder-restore", goferT("js.folders.restore_failed"), function () {
-        return postFolderChange("/api/folders/" + encodeURIComponent(target.folderID) + "/restore", {}).then(function () {
+        return postFolderChange("/api/folders/" + encodeURIComponent(target.folderID) + "/restore", {}).then(function (data) {
           folderChangeDone("mail-folder-restore", goferT("js.folders.restored", { name: target.name }), target.accountID, false)
+          showDeletedSendToast(data)
         })
       })
     }
@@ -4912,8 +4914,9 @@ document.addEventListener("DOMContentLoaded", function () {
     function moveMailFolder(target, parentID, placeName) {
       if (!target.folderID || folderChangeBusy) return
       return runFolderChange("mail-folder-move", goferT("js.folders.move_failed"), function () {
-        return postFolderChange("/api/folders/" + encodeURIComponent(target.folderID) + "/move", { parent: parentID || "" }).then(function () {
+        return postFolderChange("/api/folders/" + encodeURIComponent(target.folderID) + "/move", { parent: parentID || "" }).then(function (data) {
           folderChangeDone("mail-folder-move", goferT("js.folders.moved_into", { name: target.name, folder: placeName }), target.accountID, false)
+          showDeletedSendToast(data)
         })
       })
     }
@@ -5419,11 +5422,13 @@ document.addEventListener("DOMContentLoaded", function () {
                 data = data || {}
                 data.folders_deleted = folders.deleted || 0
                 if (folders.failed) data.skipped_folders = true
+                addDeletedSends(data, folders)
                 if (data.folders_deleted) refreshMailSidebarBody()
                 return data
               })
           })
           .then(function (data) {
+            showDeletedSendToast(data)
             if (data && data.skipped_folders) {
               showGoferToast({ id: "mail-delete-all-folders", title: goferT("js.mail.delete_all.folders_left"), description: goferT("js.common.try_again"), variant: "warning", position: "bottom-right", duration: 8000, dismissible: true })
             }
@@ -6700,11 +6705,15 @@ document.addEventListener("DOMContentLoaded", function () {
       clearMailSelection()
 
       var run = Promise.resolve()
+      var sends = {}
       for (var start = 0; start < targets.length; start += MAIL_BULK_CHUNK_SIZE) {
-        run = run.then(postMoveChunk.bind(null, targets.slice(start, start + MAIL_BULK_CHUNK_SIZE), folderID, sourceFolderID))
+        run = run.then(postMoveChunk.bind(null, targets.slice(start, start + MAIL_BULK_CHUNK_SIZE), folderID, sourceFolderID)).then(function (data) {
+          addDeletedSends(sends, data)
+        })
       }
       run.then(function () {
         showMailMovedToast(targets, folderID)
+        showDeletedSendToast(sends)
       }, function (err) {
         var reason = err && err.reason ? err.reason : goferT("js.common.please_try_again")
         showGoferToast({ title: goferT("js.mail.move_failed"), description: reason, variant: "error", icon: "error", duration: 8000 })
@@ -6723,7 +6732,7 @@ document.addEventListener("DOMContentLoaded", function () {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(mailActionPayload({ targets: targets, folder_id: folderID, source_folder_id: sourceFolderID })),
       }).then(function (response) {
-        if (response.ok) return
+        if (response.ok) return response.json().catch(function () { return null })
         return response.text().then(function (text) {
           var err = new Error("move failed")
           err.reason = String(text || "").trim() || goferT("js.common.server_answered", { status: response.status })
@@ -27258,14 +27267,21 @@ function confirmPermanentSearchDelete(targets) {
       if (targets.some(function (target) { return window.mailRemovalBlocked(target.id) })) return
       var completeRemoval = one && window.beginMailRemovalSelection(String(targets[0].id), targets[0].thread)
       var run = Promise.resolve()
+      var sends = {}
       for (var start = 0; start < targets.length; start += 200) {
         run = run.then(function (chunk) {
           return fetch("/api/messages/delete", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify(mailActionPayload({ targets: chunk, permanent: true })),
-          }).then(function (response) { if (!response.ok) return mailDeleteResponseError(response) })
+          }).then(function (response) {
+            if (!response.ok) return mailDeleteResponseError(response)
+            return response.json().catch(function () { return null }).then(function (data) {
+              addDeletedSends(sends, data)
+            })
+          })
         }.bind(null, targets.slice(start, start + 200)))
       }
+      run = run.then(function () { showDeletedSendToast(sends) })
       run.then(function () {
         var container = document.getElementById("mail-list-scroll")
         var controller = container && container._virtualMailList
@@ -27292,9 +27308,36 @@ function mailDeleteResponseError(response) {
   })
 }
 
+// showDeletedSendToast says what deleting messages did to sends still waiting
+// on them, as the server counted it: one waiting won't go out, one already
+// being sent can't be called back, and one that was cut off earlier may
+// already have gone out. The sidebar's Scheduled count goes down with them.
+function showDeletedSendToast(result) {
+  if (!result) return
+  if ((result.sends_canceled || result.sends_uncertain) && window.goferRefreshMailSidebarBody) window.goferRefreshMailSidebarBody()
+  if (result.sends_sending) {
+    showGoferToast({ id: "mail-send-sending", title: goferTn("js.mail.send_already_sending", Number(result.sends_sending)), variant: "warning", icon: "warning", position: "bottom-right", duration: 8000, dismissible: true })
+  }
+  if (result.sends_uncertain) {
+    showGoferToast({ id: "mail-send-uncertain", title: goferTn("js.mail.send_uncertain", Number(result.sends_uncertain)), variant: "warning", icon: "warning", position: "bottom-right", duration: 8000, dismissible: true })
+  }
+  if (result.sends_canceled) {
+    showGoferToast({ id: "mail-send-canceled", title: goferTn("js.mail.send_canceled", Number(result.sends_canceled)), variant: "info", icon: "info", position: "bottom-right", duration: 5000, dismissible: true })
+  }
+}
+
+// addDeletedSends adds one answer's counts for showDeletedSendToast to
+// another's, for an action sent in several requests.
+function addDeletedSends(sum, answer) {
+  ;["sends_canceled", "sends_sending", "sends_uncertain"].forEach(function (key) {
+    sum[key] = (sum[key] || 0) + (answer && answer[key] || 0)
+  })
+}
+
 // A batch of mail actions that skipped mail of an account without the folder
 // it needs says so, and offers to choose the folder.
 function showMailActionSkippedToast(action, totals) {
+  showDeletedSendToast(totals)
   if (totals && totals.kept_trash && totals.kept_trash.length) confirmPermanentSearchDelete(totals.kept_trash)
   var missing = totals && totals.missingFolder
   if (!missing) return
@@ -27387,8 +27430,11 @@ function requestMailDelete(emailId, url, thread, permanent) {
   fetch(url, { method: "DELETE" })
     .then(function (response) {
       if (!response.ok) return mailDeleteResponseError(response)
-      finishOptimisticMailRemoval(vml, completeRemoval)
-      showMailDeletedToast(thread, permanent)
+      return response.json().catch(function () { return null }).then(function (result) {
+        finishOptimisticMailRemoval(vml, completeRemoval)
+        showMailDeletedToast(thread, permanent)
+        showDeletedSendToast(result)
+      })
     })
     .catch(function (err) { failMailDelete(emailId, vml, err, permanent ? url : mailPermanentDeleteURL(url), completeRemoval) })
 }
@@ -28362,6 +28408,7 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
         return
       }
       var shown = finishOptimisticMailRemoval(vml, completeRemoval)
+      showDeletedSendToast(result)
       if (report) report.moved()
       return shown
     })
@@ -28971,7 +29018,7 @@ function followMailTransfer(entry, resumed) {
           finish()
           return
         }
-        var sum = { processed: 0, total: 0, copied: 0, duplicates: 0, failed: 0, deleted: 0 }
+        var sum = { processed: 0, total: 0, copied: 0, duplicates: 0, failed: 0, deleted: 0, sends_canceled: 0, sends_sending: 0, sends_uncertain: 0 }
         var running = false, waiting = true, folder = "", problem = "", paused = false, canceled = false
         statuses.forEach(function (status) {
           for (var key in sum) sum[key] += status[key] || 0
@@ -29004,6 +29051,7 @@ function followMailTransfer(entry, resumed) {
         // Export and import shows how it ended in its own list.
         if (!onMailTransfersPage()) {
           showMailTransferResult(toastID, sum, { copy: entry.copy, emails: entry.emails, account: entry.account, folder: entry.folder, paused: paused, canceled: canceled, problem: problem })
+          showDeletedSendToast(sum)
         }
       })
       .catch(function () { setTimeout(poll, mailTransferPollDelay * 2) })

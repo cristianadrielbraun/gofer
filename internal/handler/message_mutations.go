@@ -43,34 +43,53 @@ func (h *Handler) signalMessageMutationWorker() {
 	}
 }
 
-func (h *Handler) queueMessageMoves(ctx context.Context, infos []storage.ThreadMessageMutationInfo, destinationFolderID string) error {
+// withSendOutcome adds to a delete's or move's answer what it did to sends
+// still waiting on the messages, so the page and MCP can say so.
+func withSendOutcome(answer map[string]any, sends storage.DeletedSendOutcome) map[string]any {
+	answer["sends_canceled"] = sends.Canceled
+	answer["sends_sending"] = sends.Sending
+	answer["sends_uncertain"] = sends.Uncertain
+	return answer
+}
+
+// queueMessageMoves moves the messages and says what that did to sends
+// still waiting on them. Only a move into Trash calls a send off.
+func (h *Handler) queueMessageMoves(ctx context.Context, infos []storage.ThreadMessageMutationInfo, destinationFolderID string) (storage.DeletedSendOutcome, error) {
 	userID := h.userID(ctx)
 	bySource := make(map[string][]int64)
 	for _, info := range infos {
 		bySource[info.FolderID] = append(bySource[info.FolderID], info.MessageID)
 	}
+	var outcome storage.DeletedSendOutcome
 	for sourceFolderID, messageIDs := range bySource {
-		if err := h.db.MoveMessagesAndQueueForUser(ctx, messageIDs, sourceFolderID, destinationFolderID, userID); err != nil {
-			return err
+		moved, err := h.db.MoveMessagesAndQueueForUserOutcome(ctx, messageIDs, sourceFolderID, destinationFolderID, userID)
+		if err != nil {
+			return outcome, err
 		}
+		outcome.Add(moved)
 	}
 	h.signalMessageMutationWorker()
-	return nil
+	return outcome, nil
 }
 
-func (h *Handler) queuePermanentDeletes(ctx context.Context, infos []storage.ThreadMessageMutationInfo) error {
+// queuePermanentDeletes deletes the messages for good and says what that
+// did to sends still waiting on them.
+func (h *Handler) queuePermanentDeletes(ctx context.Context, infos []storage.ThreadMessageMutationInfo) (storage.DeletedSendOutcome, error) {
 	userID := h.userID(ctx)
 	byFolder := make(map[string][]int64)
 	for _, info := range infos {
 		byFolder[info.FolderID] = append(byFolder[info.FolderID], info.MessageID)
 	}
+	var outcome storage.DeletedSendOutcome
 	for folderID, messageIDs := range byFolder {
-		if err := h.db.PermanentlyDeleteMessagesAndQueueForUser(ctx, messageIDs, folderID, userID); err != nil {
-			return err
+		deleted, err := h.db.PermanentlyDeleteMessagesAndQueueForUserOutcome(ctx, messageIDs, folderID, userID)
+		if err != nil {
+			return outcome, err
 		}
+		outcome.Add(deleted)
 	}
 	h.signalMessageMutationWorker()
-	return nil
+	return outcome, nil
 }
 
 func (h *Handler) StartMessageMutationWorker(ctx context.Context) {

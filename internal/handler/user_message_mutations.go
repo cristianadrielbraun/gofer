@@ -220,7 +220,7 @@ func (h *Handler) queueUserSpamTargets(w http.ResponseWriter, r *http.Request, t
 			if len(moving) == 0 {
 				continue
 			}
-			if err := h.queueMessageMoves(r.Context(), moving, destination); err != nil {
+			if _, err := h.queueMessageMoves(r.Context(), moving, destination); err != nil {
 				failed += len(moving)
 				continue
 			}

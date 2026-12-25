@@ -73,7 +73,7 @@ function setup(ids = 'ABCD') {
     goferT: key => key, showGoferToast() {}, showMailActionSkippedToast() {}, refreshSidebarUnread() {},
     mailFolderIsArchive: () => false, archiveSelectionBlocked: () => false,
     mailAccountsWithoutArchive: () => [], goferTn: key => key, missingFolderFromResponse: () => null,
-    moveDialogSelection: null, closeMoveDialog() {}, showMailMovedToast() {},
+    moveDialogSelection: null, closeMoveDialog() {}, showMailMovedToast() {}, showDeletedSendToast() {},
     fetch(path, options) {
       const targets = options.body && JSON.parse(options.body).targets
       return new Promise((resolve, reject) => requests.push({path, targets, resolve, reject}))
@@ -925,7 +925,7 @@ test('deleting from the reader respects a later selection on rollback', async ()
     assert.equal(list.empty, true)
     assert.equal(requests[0].path, '/api/messages/B?folder_id=inbox')
     if (result === 'navigate') context.moveKeyboardMailSelection(1)
-    if (result === 'success') requests[0].resolve({ok: true})
+    if (result === 'success') requests[0].resolve({ok: true, json: async () => ({status: 'deleted'})})
     else requests[0].reject(new Error('Offline'))
     await new Promise(resolve => setImmediate(resolve))
     expectSelection(result === 'failure' ? 'B' : result === 'navigate' ? 'D' : 'C')

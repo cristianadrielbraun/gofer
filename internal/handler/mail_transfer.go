@@ -108,7 +108,10 @@ type mailTransferJob struct {
 	// PendingDelete holds moved messages whose copies are saved but which
 	// are not yet deleted from the first account.
 	PendingDelete []mailTransferDelete `json:"pending_delete,omitempty"`
-	Skipped       []mailImportSkip     `json:"skipped,omitempty"`
+	// Sends says what deleting the moved messages did to sends that were
+	// still waiting on them.
+	Sends   storage.DeletedSendOutcome `json:"sends"`
+	Skipped []mailImportSkip           `json:"skipped,omitempty"`
 }
 
 func (j *mailTransferJob) totals() (done, total, copied, duplicates, failed, deleted int) {
@@ -496,7 +499,8 @@ func (h *Handler) deleteTransferredMessages(ctx context.Context, job *mailTransf
 			ids = append(ids, job.PendingDelete[count].ID)
 			count++
 		}
-		deleted, err := h.deleteFolderMessages(ctx, job.Owner, folderID, ids, job.ForGood)
+		deleted, sends, err := h.deleteFolderMessages(ctx, job.Owner, folderID, ids, job.ForGood)
+		job.Sends.Add(sends)
 		if err != nil {
 			log.Printf("mail transfer %s: delete: %v", job.ID, err)
 			return errMailTransferDelete
@@ -516,46 +520,48 @@ func (h *Handler) deleteTransferredMessages(ctx context.Context, job *mailTransf
 }
 
 // deleteFolderMessages deletes messages from a folder the way the message
-// list does, and returns how many it deleted. Messages already gone from the
-// folder are skipped.
-func (h *Handler) deleteFolderMessages(ctx context.Context, owner, folderID string, ids []int64, forGood bool) (int, error) {
-	status, err := h.deleteMessagesAs(ctx, owner, folderID, ids, forGood)
+// list does, and returns how many it deleted and what that did to sends still
+// waiting on them. Messages already gone from the folder are skipped.
+func (h *Handler) deleteFolderMessages(ctx context.Context, owner, folderID string, ids []int64, forGood bool) (int, storage.DeletedSendOutcome, error) {
+	status, sends, err := h.deleteMessagesAs(ctx, owner, folderID, ids, forGood)
 	if err != nil {
-		return 0, err
+		return 0, sends, err
 	}
 	if status == http.StatusOK {
-		return len(ids), nil
+		return len(ids), sends, nil
 	}
 	if len(ids) == 1 {
-		return 0, nil
+		return 0, sends, nil
 	}
 	// One message that is gone refuses the whole group, so delete the rest
 	// one at a time.
 	deleted := 0
 	for _, id := range ids {
-		status, err := h.deleteMessagesAs(ctx, owner, folderID, []int64{id}, forGood)
+		status, one, err := h.deleteMessagesAs(ctx, owner, folderID, []int64{id}, forGood)
+		sends.Add(one)
 		if err != nil {
-			return deleted, err
+			return deleted, sends, err
 		}
 		if status == http.StatusOK {
 			deleted++
 		}
 	}
-	return deleted, nil
+	return deleted, sends, nil
 }
 
-func (h *Handler) deleteMessagesAs(ctx context.Context, owner, folderID string, ids []int64, forGood bool) (int, error) {
+func (h *Handler) deleteMessagesAs(ctx context.Context, owner, folderID string, ids []int64, forGood bool) (int, storage.DeletedSendOutcome, error) {
+	var sends storage.DeletedSendOutcome
 	targets := make([]map[string]string, 0, len(ids))
 	for _, id := range ids {
 		targets = append(targets, map[string]string{"id": strconv.FormatInt(id, 10)})
 	}
 	body, err := json.Marshal(map[string]any{"targets": targets, "folder_id": folderID, "for_good": forGood})
 	if err != nil {
-		return 0, err
+		return 0, sends, err
 	}
 	req, err := http.NewRequestWithContext(auth.ContextWithUser(ctx, &auth.User{ID: owner, Username: owner}), http.MethodPost, "/api/messages/delete", bytes.NewReader(body))
 	if err != nil {
-		return 0, err
+		return 0, sends, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	response := &userMutationResponse{header: make(http.Header)}
@@ -566,11 +572,15 @@ func (h *Handler) deleteMessagesAs(ctx context.Context, owner, folderID string, 
 	}
 	switch {
 	case response.status == 0, response.status == http.StatusOK:
-		return http.StatusOK, nil
+		if err := json.Unmarshal(response.body.Bytes(), &sends); err != nil {
+			// The messages are deleted, so the transfer goes on without it.
+			log.Printf("mail transfer: read delete answer: %v", err)
+		}
+		return http.StatusOK, sends, nil
 	case response.status == http.StatusNotFound:
-		return response.status, nil
+		return response.status, sends, nil
 	}
-	return response.status, fmt.Errorf("delete answered %d: %s", response.status, strings.TrimSpace(response.body.String()))
+	return response.status, sends, fmt.Errorf("delete answered %d: %s", response.status, strings.TrimSpace(response.body.String()))
 }
 
 // mailTransferNextIDs returns up to limit of the sorted ids after afterID.
