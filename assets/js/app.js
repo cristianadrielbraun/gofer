@@ -6748,12 +6748,20 @@ document.addEventListener("DOMContentLoaded", function () {
         var navigate = right || left || key === "j" || key === "k" || key === "arrowdown" || key === "arrowup" || key === "enter" || key === "o"
         if (navigate && (listOnlyReader || !document.getElementById("mail-list-scroll"))) return
         var action = key === "e" || key === "delete" || key === "#" || key === "s" || key === "u"
-        if (navigate || action) {
-          // A button inside a message link owns its keys, even when the
-          // selection still points at the conversation above it.
-          var target = e.target
-          if (target && target.closest && target.closest("a, button, [role='button'], [role='menu'], [role='listbox'], [data-mail-row-check], #mail-view, [data-slot='dialog-content']") &&
-            !target.matches("#mail-list-scroll :is(.mail-list-item, .thread-sub-item) > a")) return
+        var target = e.target
+        if ((navigate || action) && target && target.closest) {
+          if (target.closest("[role='menu'], [role='listbox'], [data-slot='dialog-content']")) return
+          var control = target.closest("a, button, [role='button']")
+          if (control && control.matches("#mail-list-scroll :is(.mail-list-item, .thread-sub-item) > a")) control = null
+          // A click on a folder or a button leaves the focus there. It keeps
+          // Enter and the side arrows, and the other keys still work the list.
+          if (control && key === "enter") return
+          if ((key === "arrowright" || key === "arrowleft") && (control || target.closest("#mail-view")) &&
+            !target.closest("#mail-list-scroll [data-thread-toggle]")) return
+          // The star of one message must not act on the whole conversation
+          // selected above it.
+          var message = action && control && control.closest("#mail-list-scroll .thread-sub-item")
+          if (message && message !== selectedKeyboardMailRow(keyboardMailRows())) return
         }
         if (right || left) {
           if (navigateKeyboardMailThread(right)) e.preventDefault()
@@ -6891,6 +6899,15 @@ document.addEventListener("DOMContentLoaded", function () {
       return keyboardMailRows().find(function (row) { return row.dataset.subEmailId === emailId })
     }
 
+    // The expand arrow keeps the focus once clicked, so moving on from there
+    // starts at its conversation.
+    function keyboardMailRowToMoveFrom(rows) {
+      var active = document.activeElement
+      var toggle = active && active.closest && active.closest("#mail-list-scroll [data-thread-toggle]")
+      var row = toggle && toggle.closest(".mail-list-item")
+      return row && rows.indexOf(row) !== -1 ? row : currentKeyboardMailRow(rows)
+    }
+
     function currentKeyboardMailRow(rows) {
       var link = document.activeElement
       if (link && rows.indexOf(link.parentElement) !== -1 && link.parentElement.querySelector(":scope > a") === link) return link.parentElement
@@ -6943,13 +6960,13 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       // A refresh may have removed the focused child and its entire slot.
       // Never send an action to a hidden message or substitute the first row.
-      if (selectedMailIds.size > 0) return !!row && row === selectedKeyboardMailRow(rows)
+      if (selectedMailIds.size > 0) return !!selectedKeyboardMailRow(rows)
       return selectKeyboardMailRow(row)
     }
 
     function navigateKeyboardMailThread(right) {
       var rows = keyboardMailRows()
-      var row = currentKeyboardMailRow(rows)
+      var row = keyboardMailRowToMoveFrom(rows)
       if (!row) return false
       if (row.dataset.subEmailId) {
         if (!right) selectKeyboardMailRow(mailThreadParent(row))
@@ -6980,7 +6997,7 @@ document.addEventListener("DOMContentLoaded", function () {
     function moveKeyboardMailSelection(delta) {
       var rows = keyboardMailRows()
       if (!rows.length) return
-      var currentIndex = rows.indexOf(currentKeyboardMailRow(rows))
+      var currentIndex = rows.indexOf(keyboardMailRowToMoveFrom(rows))
       if (currentIndex === -1) {
         selectKeyboardMailRow(delta < 0 ? rows[rows.length - 1] : rows[0])
         return
@@ -7029,7 +7046,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function openKeyboardSelectedMail() {
       var rows = keyboardMailRows()
-      var row = currentKeyboardMailRow(rows)
+      var row = keyboardMailRowToMoveFrom(rows)
       if (!row && !selectedMailIds.size) row = rows[0]
       if (!row) return
       selectKeyboardMailRow(row)

@@ -219,12 +219,24 @@ test('expansion leaves a multiple selection intact and skips loading rows', () =
   expectSelection('C')
 })
 
-test('list shortcuts leave native controls, editors and the reader alone', () => {
+// A focused element outside the rows, which only matches the given selector.
+function focusedControl(name) {
+  const control = {closest: selector => selector.split(', ').includes(name) ? control : null, matches: () => false}
+  return control
+}
+
+test('list shortcuts leave fields, editors and menus alone', () => {
   const {list, keydown, context, document, opened, expectSelection, row} = conversation()
-  for (const control of ['input', 'button', 'select', 'textarea', '[data-compose-editor]', '#mail-view']) {
-    document.activeElement = {closest: selector => selector.includes(control) ? {} : null, matches: () => false}
-    for (const key of ['Enter', 'j', 'h', 'ArrowRight']) assert.equal(keydown(key), false, control + ' ' + key)
+  for (const control of ['input', 'select', 'textarea', '[data-compose-editor]', "[role='menu']", "[role='listbox']"]) {
+    document.activeElement = focusedControl(control)
+    for (const key of ['Enter', 'j', 'h', 'ArrowRight', 'e', 'Delete']) assert.equal(keydown(key), false, control + ' ' + key)
   }
+  for (const control of ['a', 'button', "[role='button']"]) {
+    document.activeElement = focusedControl(control)
+    for (const key of ['Enter', 'ArrowLeft', 'ArrowRight']) assert.equal(keydown(key), false, control + ' ' + key)
+  }
+  document.activeElement = focusedControl('#mail-view')
+  for (const key of ['ArrowLeft', 'ArrowRight']) assert.equal(keydown(key), false, 'the reader scrolls sideways')
   document.activeElement = {isContentEditable: true, closest: () => null}
   assert.equal(keydown('l'), false)
   row('B').querySelector(':scope > a').focus()
@@ -247,15 +259,71 @@ test('Tab to a message with the parent ID must not delete the whole conversation
   assert.equal(requests[0].targets[0].thread, false)
 })
 
-test('a child star button leaves mail shortcuts and the parent selection alone', () => {
-  for (const key of ['Delete', '#', 'e', 's', 'u', 'Enter', 'o', 'ArrowRight', 'j']) {
+// Clicking a folder, a toolbar button or a button in the open message leaves
+// the focus there.
+test('the mail shortcuts still work after a click on a link or a button', () => {
+  for (const control of ['a', 'button', "[role='button']", '#mail-view']) {
+    for (const [key, id] of [['j', 'C'], ['ArrowDown', 'C'], ['k', 'A'], ['ArrowUp', 'A']]) {
+      const {keydown, document, expectSelection} = conversation()
+      document.activeElement = focusedControl(control)
+      assert.equal(keydown(key), true, control + ' ' + key)
+      expectSelection(id)
+    }
+    for (const key of ['e', 'Delete', '#', 's', 'u']) {
+      const {keydown, document, requests, context} = conversation()
+      context.toggleThreadRead = id => requests.push({targets: [{id, thread: true}]})
+      document.activeElement = focusedControl(control)
+      assert.equal(keydown(key), true, control + ' ' + key)
+      assert.deepEqual(Array.from(requests[0].targets, t => [t.id, t.thread]), [['B', true]], control + ' ' + key)
+    }
+    const {keydown, document, list, opened} = conversation()
+    document.activeElement = focusedControl(control)
+    keydown('l')
+    assert.ok(list.expandedThreads.has('B'))
+    document.activeElement = focusedControl(control)
+    keydown('o')
+    assert.deepEqual(opened, ['B'])
+  }
+})
+
+test('Tab to another row leaves the actions with the selected one', () => {
+  const {keydown, row, requests} = conversation()
+  row('C').querySelector(':scope > a').focus()
+  keydown('e')
+  assert.deepEqual(requests.map(r => r.targets[0].id), ['B'])
+})
+
+test('the keys go on from an expand arrow that was clicked', () => {
+  for (const [key, check] of [
+    ['j', s => s.expectChild(0)], ['ArrowRight', s => s.expectChild(0)], ['k', s => s.expectSelection('A')],
+    ['ArrowLeft', s => assert.equal(s.list.expandedThreads.size, 0)],
+    // Expanding a conversation doesn't select it.
+    ['Delete', s => assert.deepEqual(s.requests.map(r => r.targets[0].id), ['D'])],
+  ]) {
+    const state = conversation()
+    const {context, list, row, document, keydown} = state
+    context.selectKeyboardMailRow(row('D'))
+    list.expandedThreads.set('B', {})
+    const toggle = {
+      parentElement: row('B').querySelector(':scope > a'), matches: () => false,
+      closest: selector => selector.includes('[data-thread-toggle]') || selector.includes('button') ? toggle
+        : selector === '.mail-list-item' ? row('B') : null,
+    }
+    document.activeElement = toggle
+    keydown(key)
+    check(state)
+  }
+})
+
+test('the star of one message never acts on the whole conversation', () => {
+  for (const key of ['Delete', '#', 'e', 's', 'u', 'Enter', 'ArrowRight']) {
     const {children, keydown, requests, opened, document, context} = conversation()
     keydown('l')
     const link = children[0].querySelector(':scope > a')
     const star = {
       parentElement: link, dataset: {emailId: 'X'}, blur: link.blur,
       matches: () => false,
-      closest: selector => selector.includes('button') ? star : link.closest(selector),
+      closest: selector => selector.includes('button') ? star : selector.endsWith('.thread-sub-item') ? children[0] : null,
     }
     document.activeElement = star
     context.toggleRead = id => requests.push({id})
@@ -267,6 +335,11 @@ test('a child star button leaves mail shortcuts and the parent selection alone',
     assert.equal(document.activeElement, star)
     assert.deepEqual([...context.selectedMailIds], ['B'])
     assert.deepEqual(opened, [])
+    if (key !== 'Delete') continue
+    context.selectKeyboardMailRow(children[0])
+    document.activeElement = star
+    keydown(key)
+    assert.deepEqual(requests.map(r => [r.targets[0].id, r.targets[0].thread]), [['X', false]])
   }
 })
 
