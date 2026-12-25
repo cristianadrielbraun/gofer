@@ -1368,6 +1368,8 @@ templ SidebarFooter() {
 						<div class="space-y-1 text-[12px] leading-relaxed">
 							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.next"), "j / "+i18n.T(ctx, "shortcuts.key.down"))
 							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.previous"), "k / "+i18n.T(ctx, "shortcuts.key.up"))
+							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.expand_thread"), "l / "+i18n.T(ctx, "shortcuts.key.right"))
+							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.collapse_thread"), "h / "+i18n.T(ctx, "shortcuts.key.left"))
 							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.open"), "Enter / o")
 							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.search"), "/")
 							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.compose"), "c")
@@ -1391,7 +1393,7 @@ templ SidebarFooter() {
 
 templ SidebarShortcutHint(label string, keys string) {
 	<div class="flex items-center justify-between gap-3 rounded-md px-1.5 py-1 transition-colors hover:bg-sidebar-accent/25">
-		<span class="min-w-0 truncate text-sidebar-foreground">{ label }</span>
+		<span class="min-w-0 text-sidebar-foreground">{ label }</span>
 		<kbd class="shrink-0 rounded-md border border-sidebar-border bg-sidebar px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sidebar-accent-foreground shadow-[0_1px_0_rgba(0,0,0,0.18)]">{ keys }</kbd>
 	</div>
 }

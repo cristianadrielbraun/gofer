@@ -1,4 +1,4 @@
-// Removing a single selected row keeps the keyboard in the list, with the reader empty.
+// Keyboard focus and selection in the virtual mail list, including after removal.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -16,19 +16,29 @@ function setup(ids = 'ABCD') {
   const opened = []
   const requests = []
   const selected = new Set()
-  const rows = [...ids].map((emailId, position) => {
+  function makeRow(emailId, position) {
     const anchor = {
+      isConnected: true,
       focus() { document.activeElement = anchor },
-      closest: selector => selector === '#mail-list-scroll' ? list : null,
+      closest(selector) {
+        if (selector === '#mail-list-scroll') return list
+        if (selector.split(', ').includes('a')) return anchor
+        if (selector === '.mail-list-item' && item.dataset.emailId) return item
+        return item.closest(selector)
+      },
+      matches: selector => selector.includes('> a'),
       blur() { document.activeElement = document.body },
       click() { opened.push(emailId) },
     }
-    return {
+    const item = {
       dataset: {emailId, position: String(position), isRead: String(position < 2)},
       style: {}, closest: () => null, scrollIntoView() {},
       querySelector: selector => selector === ':scope > a' ? anchor : null,
     }
-  })
+    anchor.parentElement = item
+    return item
+  }
+  const rows = [...ids].map(makeRow)
   // The virtual list reuses rows, so DOM order can differ from display order.
   const row = id => rows.find(r => r.dataset.emailId === id)
   const list = {
@@ -44,18 +54,22 @@ function setup(ids = 'ABCD') {
   }
   const handlers = []
   const document = {
-    body: {}, getElementById: id => id === 'calendar-main' ? null : id === 'mail-move-dialog' ? list.dialog || null : {_virtualMailList: list},
-    addEventListener(name, fn) { if (name === 'keydown') handlers.push(fn) },
+    body: {closest: () => null}, getElementById: id => id === 'calendar-main' ? null : id === 'mail-move-dialog' ? list.dialog || null : {_virtualMailList: list},
+    addEventListener(name, fn) {
+      if (name === 'keydown') handlers.push(fn)
+      if (name === 'gofer:mail-view-closed') this.closeReader = fn
+    },
     querySelectorAll: selector => selector.includes('data-email-id') ? rows.slice().reverse() : [],
     querySelector: selector => selector.includes('[data-mail-move-folder]') && list.destination
       ? {getAttribute: () => list.destination} : row(selector.match(/data-email-id="([^"]+)"/)?.[1]) || null,
   }
   const context = vm.createContext({
     window: {}, document, virtualMailList: list, cssEscape: id => id,
+    requestAnimationFrame: fn => fn(), mailListOnlyLayout: () => true,
     selectedMailIds: selected, lastSelectedMailId: null, mailSelectionBusy: false,
-    selectedMailThreads: new Map(), mailThreadSubIds: new Map(),
+    selectedMailThreads: new Map(), mailThreadSubIds: new Map(), selectedMailAccounts: new Map(),
     syncMailSelectionControls() {}, setMailViewEmpty() { list.empty = true },
-    mailActionCurrentFolderID: () => list.folderID, mailListOnlyReaderOpen: () => false,
+    mailActionCurrentFolderID: () => list.folderID, mailListOnlyReaderOpen: () => false, mailSelectionModeActive: () => false,
     goferT: key => key, showGoferToast() {}, showMailActionSkippedToast() {}, refreshSidebarUnread() {},
     mailFolderIsArchive: () => false, archiveSelectionBlocked: () => false,
     mailAccountsWithoutArchive: () => [], goferTn: key => key, missingFolderFromResponse: () => null,
@@ -69,13 +83,16 @@ function setup(ids = 'ABCD') {
     },
   })
   vm.runInContext(
+    slice('document.addEventListener("gofer:mail-view-closed"', 'document.body.addEventListener("htmx:afterSettle"') +
     slice('function renderedMailRows()', 'function mailThreadSelectionState(') +
+    slice('function mailThreadParent(', 'function toggleMailThreadSubSelected(') +
+    slice('function mailSelectionCounts()', 'function syncMailSelectAllControls(') +
     slice('function clearMailSelection(', 'function mailRowInfoFromHTML(') +
     slice('function mailRowIsThread(', 'function applyMailSelectChoice(') +
     slice('function mailSelectAllKey(', 'function selectAllMatchingMail(') +
     slice('function selectedMailTargets(', 'function mailSelectionActionName(') +
     slice('function applyOptimisticRemove(', 'function selectionWithoutArchive(') +
-    slice('function setupMailKeyboardShortcuts()', 'function focusMailSearch(') +
+    slice('function setupMailKeyboardShortcuts()', 'function toggleShortcutHelp(') +
     slice('function mailDeleteFolderQuery(', 'function confirmPermanentMailDelete(') +
     slice('function deleteMessage(', 'function mailAccountsWithoutArchive(') +
     slice('function archiveThread(', 'function deleteThread(') +
@@ -87,16 +104,300 @@ function setup(ids = 'ABCD') {
   context.window.mailRemovalBlocked = context.mailRemovalBlocked
   context.window.beginMailRemovalSelection = context.beginMailRemovalSelection
   context.setupMailKeyboardShortcuts()
-  function keydown(key, repeat = false) {
-    const event = {key, repeat, target: document.activeElement, preventDefault() { this.defaultPrevented = true }}
+  function keydown(key, repeat = false, modifiers = {}) {
+    const event = {key, repeat, ...modifiers, target: document.activeElement || document.body, preventDefault() { this.defaultPrevented = true }}
     handlers.forEach(handle => handle(event))
+    return !!event.defaultPrevented
   }
   function expectSelection(id) {
     assert.deepEqual([...selected], id ? [id] : [], 'the adjacent row is selected')
     if (id) assert.equal(document.activeElement, row(id).querySelector(':scope > a'), 'the selected link has focus')
   }
-  return {context, list, row, opened, requests, expectSelection, document, keydown}
+  return {context, list, row, opened, requests, expectSelection, document, keydown, makeRow}
 }
+
+// The second message has the same ID as the conversation row. Only the
+// conversation row stands for the entire thread.
+function conversation() {
+  const state = setup()
+  const {context, list, row, makeRow, document, opened} = state
+  const parent = row('B')
+  Object.assign(parent.dataset, {hasThread: 'true', accountId: 'demo'})
+  list.expandedThreads = new Map()
+  const children = ['X', 'B', 'Y'].map(id => {
+    const child = makeRow(id)
+    child.dataset = {subEmailId: id}
+    child.querySelector(':scope > a').click = () => opened.push('single:' + id)
+    return child
+  })
+  const slot = {
+    querySelector: () => parent,
+    querySelectorAll: () => list.expandedThreads.get('B')?.placeholder ? [] : children,
+  }
+  for (const item of [parent, ...children]) {
+    item.closest = selector => selector === '.mail-list-thread-slot' && list.expandedThreads.has('B') ? slot : null
+  }
+  list.toggleThreadExpand = (id, options) => {
+    assert.equal(id, 'B')
+    assert.equal(options.select, false)
+    if (list.expandedThreads.has(id)) list.expandedThreads.delete(id)
+    else list.expandedThreads.set(id, {})
+    list.renderedChildren = list.expandedThreads.has(id) ? children.length : 0
+  }
+  context.selectKeyboardMailRow(parent)
+  function expectChild(index) {
+    const child = children[index]
+    const id = child.dataset.subEmailId
+    assert.deepEqual([...context.selectedMailIds], [id])
+    assert.equal(document.activeElement, child.querySelector(':scope > a'))
+    assert.equal(context.mailRowIsThread(id), false)
+    assert.equal(context.selectedMailAccounts.get(id), 'demo')
+  }
+  return {...state, children, expectChild, slot}
+}
+
+for (const [right, down, up, left] of [['ArrowRight', 'ArrowDown', 'ArrowUp', 'ArrowLeft'], ['l', 'j', 'k', 'h']]) {
+  test(right + ' expands in place and the keys follow visible messages both ways', () => {
+    const {keydown, list, expectSelection, expectChild, opened, requests, context} = conversation()
+    keydown(right)
+    assert.ok(list.expandedThreads.has('B'))
+    expectSelection('B')
+    keydown(right)
+    expectChild(0)
+    keydown(up)
+    expectSelection('B')
+    keydown(down)
+    expectChild(0)
+    keydown(down, true)
+    expectChild(1)
+    keydown(down, true)
+    expectChild(2)
+    keydown(down)
+    expectSelection('C')
+    keydown(up)
+    expectChild(2)
+    keydown(left)
+    expectSelection('B')
+    assert.equal(context.mailRowIsThread('B'), true)
+    assert.ok(list.expandedThreads.has('B'))
+    keydown(left)
+    expectSelection('B')
+    assert.equal(list.expandedThreads.size, 0)
+    assert.deepEqual([opened, requests, list.selectedEmailId], [[], [], null])
+  })
+}
+
+test('the focused child owns open, read and removal even when its ID matches the parent', () => {
+  for (const [index, id] of [[0, 'X'], [1, 'B']]) {
+    const {list, keydown, opened, context, requests, expectChild} = conversation()
+    list.expandedThreads.set('B', {})
+    for (let i = 0; i <= index; i++) keydown('j')
+    expectChild(index)
+    context.toggleRead = id => opened.push('read:' + id)
+    context.toggleThreadRead = () => assert.fail('marked the whole conversation')
+    keydown('Enter')
+    keydown('o')
+    keydown('u')
+    assert.deepEqual(opened, ['single:' + id, 'single:' + id, 'read:' + id])
+    keydown('Delete')
+    assert.equal(requests[0].targets[0].id, id)
+    assert.equal(requests[0].targets[0].thread, false)
+  }
+})
+
+test('expansion leaves a multiple selection intact and skips loading rows', () => {
+  const {list, keydown, context, expectSelection} = conversation()
+  context.setMailSelected('A', true)
+  keydown('l')
+  assert.deepEqual([...context.selectedMailIds], ['B', 'A'])
+  assert.ok(list.expandedThreads.has('B'))
+  list.expandedThreads.set('B', {placeholder: true})
+  keydown('l', true)
+  assert.ok(list.expandedThreads.has('B'))
+  context.setMailSelected('A', false)
+  keydown('j')
+  expectSelection('C')
+})
+
+// A focused element outside the rows, which only matches the given selector.
+function focusedControl(name) {
+  const control = {closest: selector => selector.split(', ').includes(name) ? control : null, matches: () => false}
+  return control
+}
+
+test('list shortcuts leave fields, editors and menus alone', () => {
+  const {list, keydown, context, document, opened, expectSelection, row} = conversation()
+  for (const control of ['input', 'select', 'textarea', '[data-compose-editor]', "[role='menu']", "[role='listbox']"]) {
+    document.activeElement = focusedControl(control)
+    for (const key of ['Enter', 'j', 'h', 'ArrowRight', 'e', 'Delete']) assert.equal(keydown(key), false, control + ' ' + key)
+  }
+  for (const control of ['a', 'button', "[role='button']"]) {
+    document.activeElement = focusedControl(control)
+    for (const key of ['Enter', 'ArrowLeft', 'ArrowRight']) assert.equal(keydown(key), false, control + ' ' + key)
+  }
+  document.activeElement = focusedControl('#mail-view')
+  for (const key of ['ArrowLeft', 'ArrowRight']) assert.equal(keydown(key), false, 'the reader scrolls sideways')
+  document.activeElement = {isContentEditable: true, closest: () => null}
+  assert.equal(keydown('l'), false)
+  row('B').querySelector(':scope > a').focus()
+  for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'isComposing']) {
+    assert.equal(keydown('ArrowRight', false, {[modifier]: true}), false)
+  }
+  context.mailListOnlyReaderOpen = () => true
+  for (const key of ['Enter', 'j', 'h', 'ArrowRight']) assert.equal(keydown(key), false)
+  expectSelection('B')
+  assert.deepEqual(opened, [])
+  assert.equal(list.expandedThreads.size, 0)
+})
+
+test('Tab to a message with the parent ID must not delete the whole conversation', () => {
+  const {children, keydown, requests} = conversation()
+  keydown('l')
+  children[1].querySelector(':scope > a').focus()
+  keydown('Delete')
+  assert.equal(requests[0].targets[0].id, 'B')
+  assert.equal(requests[0].targets[0].thread, false)
+})
+
+// Clicking a folder, a toolbar button or a button in the open message leaves
+// the focus there.
+test('the mail shortcuts still work after a click on a link or a button', () => {
+  for (const control of ['a', 'button', "[role='button']", '#mail-view']) {
+    for (const [key, id] of [['j', 'C'], ['ArrowDown', 'C'], ['k', 'A'], ['ArrowUp', 'A']]) {
+      const {keydown, document, expectSelection} = conversation()
+      document.activeElement = focusedControl(control)
+      assert.equal(keydown(key), true, control + ' ' + key)
+      expectSelection(id)
+    }
+    for (const key of ['e', 'Delete', '#', 's', 'u']) {
+      const {keydown, document, requests, context} = conversation()
+      context.toggleThreadRead = id => requests.push({targets: [{id, thread: true}]})
+      document.activeElement = focusedControl(control)
+      assert.equal(keydown(key), true, control + ' ' + key)
+      assert.deepEqual(Array.from(requests[0].targets, t => [t.id, t.thread]), [['B', true]], control + ' ' + key)
+    }
+    const {keydown, document, list, opened} = conversation()
+    document.activeElement = focusedControl(control)
+    keydown('l')
+    assert.ok(list.expandedThreads.has('B'))
+    document.activeElement = focusedControl(control)
+    keydown('o')
+    assert.deepEqual(opened, ['B'])
+  }
+})
+
+test('Tab to another row leaves the actions with the selected one', () => {
+  const {keydown, row, requests} = conversation()
+  row('C').querySelector(':scope > a').focus()
+  keydown('e')
+  assert.deepEqual(requests.map(r => r.targets[0].id), ['B'])
+})
+
+test('the keys go on from an expand arrow that was clicked', () => {
+  for (const [key, check] of [
+    ['j', s => s.expectChild(0)], ['ArrowRight', s => s.expectChild(0)], ['k', s => s.expectSelection('A')],
+    ['ArrowLeft', s => assert.equal(s.list.expandedThreads.size, 0)],
+    // Expanding a conversation doesn't select it.
+    ['Delete', s => assert.deepEqual(s.requests.map(r => r.targets[0].id), ['D'])],
+  ]) {
+    const state = conversation()
+    const {context, list, row, document, keydown} = state
+    context.selectKeyboardMailRow(row('D'))
+    list.expandedThreads.set('B', {})
+    const toggle = {
+      parentElement: row('B').querySelector(':scope > a'), matches: () => false,
+      closest: selector => selector.includes('[data-thread-toggle]') || selector.includes('button') ? toggle
+        : selector === '.mail-list-item' ? row('B') : null,
+    }
+    document.activeElement = toggle
+    keydown(key)
+    check(state)
+  }
+})
+
+test('the star of one message never acts on the whole conversation', () => {
+  for (const key of ['Delete', '#', 'e', 's', 'u', 'Enter', 'ArrowRight']) {
+    const {children, keydown, requests, opened, document, context} = conversation()
+    keydown('l')
+    const link = children[0].querySelector(':scope > a')
+    const star = {
+      parentElement: link, dataset: {emailId: 'X'}, blur: link.blur,
+      matches: () => false,
+      closest: selector => selector.includes('button') ? star : selector.endsWith('.thread-sub-item') ? children[0] : null,
+    }
+    document.activeElement = star
+    context.toggleRead = id => requests.push({id})
+    context.toggleThreadRead = id => requests.push({id, thread: true})
+    const handled = keydown(key)
+    keydown(key, true)
+    assert.deepEqual(requests, [], key)
+    assert.equal(handled, false, key)
+    assert.equal(document.activeElement, star)
+    assert.deepEqual([...context.selectedMailIds], ['B'])
+    assert.deepEqual(opened, [])
+    if (key !== 'Delete') continue
+    context.selectKeyboardMailRow(children[0])
+    document.activeElement = star
+    keydown(key)
+    assert.deepEqual(requests.map(r => [r.targets[0].id, r.targets[0].thread]), [['X', false]])
+  }
+})
+
+test('moving focus within a multiple selection keeps the explicit targets', () => {
+  const {context, keydown, requests} = conversation()
+  context.setMailSelected('A', true)
+  keydown('l')
+  keydown('j')
+  keydown('Delete')
+  assert.deepEqual(Array.from(requests[0].targets, t => [t.id, t.thread]), [['B', true], ['A', false]])
+})
+
+test('removing a child keeps focus in the list without opening a message', async () => {
+  for (const id of ['X', 'B']) {
+    const {list, keydown, expectSelection, requests, opened} = conversation()
+    list.keepRow = id === 'X'
+    keydown('l')
+    keydown('j')
+    if (id === 'B') keydown('j')
+    keydown('Delete')
+    assert.equal(requests[0].targets[0].thread, false)
+    requests[0].resolve({updated: 1})
+    await settle()
+    expectSelection(id === 'X' ? 'B' : 'C')
+    assert.equal(list.renderedChildren, 0, 'the virtual list recalculates the row height')
+    assert.deepEqual(opened, [])
+  }
+})
+
+test('returning to the list preserves the individual message and its action scope', () => {
+  const {list, keydown, document, expectChild} = conversation()
+  keydown('l')
+  keydown('j')
+  keydown('j')
+  list.selectedInThread = true
+  document.activeElement = document.body
+  document.closeReader({detail: {emailId: 'B'}})
+  expectChild(1)
+})
+
+test('a late page of messages must not redirect focus from the search box', async () => {
+  const {list, keydown, document, context, row} = setup()
+  let respond
+  Object.assign(list, {
+    navigationMode: 'pagination', pageStart: 0, pageSize: 4, totalCount: 8,
+    loadPage: start => new Promise(resolve => {
+      list.isLoading = true
+      respond = () => { list.pageStart = start; resolve() }
+    }),
+  })
+  context.selectKeyboardMailRow(row('D'))
+  keydown('j')
+  const input = {}
+  document.activeElement = input
+  respond()
+  await settle()
+  assert.equal(document.activeElement, input)
+})
 
 for (const [direction, next] of [[1, 'D'], [-1, 'A']]) {
   const {context, list, row, opened, requests, expectSelection} = setup()
@@ -194,12 +495,222 @@ async function checkRollback() {
   }
 }
 
-function virtualList(document = {}) {
+function virtualList(document = {}, timers = {}) {
   const window = {addEventListener() {}}
-  Object.assign(document, {getElementById() {}, querySelector() {}, addEventListener() {}})
+  document.getElementById ??= () => null
+  document.querySelector ??= () => null
+  document.addEventListener ??= () => {}
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/js/virtual-scroll.js'), 'utf8'),
-    {window, document, URLSearchParams, setTimeout() {}})
+    {window, document, URLSearchParams, setTimeout() {}, requestAnimationFrame() {}, ...timers})
   return Object.create(window.VirtualMailList.prototype)
+}
+
+// Use the real loading, positioning, focus restoration and keyboard handlers.
+// The pool drops focus when the current link leaves the rendered range.
+function virtualConversation(viewMode) {
+  const state = conversation()
+  const {list, row, slot, children, document} = state
+  const parents = [...'ABCD'].map(row)
+  const links = [...parents, ...children].map(r => r.querySelector(':scope > a'))
+  const loads = []
+  let placeholders
+  Object.setPrototypeOf(list, virtualList(document, {
+    setTimeout(fn, delay) { if (delay === 100) placeholders = fn },
+  }))
+  delete list.toggleThreadExpand
+  delete list.refreshCurrentFolder
+  const rect = pos => {
+    const top = list.offsetAtPosition(pos) - list.container.scrollTop
+    const height = list.getHeight(pos)
+    return {top, height, bottom: top + height}
+  }
+  for (const [pos, parent] of parents.entries()) {
+    const closest = parent.closest
+    parent.closest = selector => selector.includes('[hidden]') && parent.hidden ? parent : closest(selector)
+    parent.getBoundingClientRect = () => rect(pos)
+    parent.querySelector(':scope > a').getBoundingClientRect = () => rect(pos)
+  }
+  for (const child of children) child.querySelector(':scope > a').getBoundingClientRect = () => rect(1)
+  document.createElement = tag => {
+    if (tag !== 'template') return {firstElementChild: row('B')}
+    // Each character represents one cached message.
+    const tmp = {content: {querySelector(selector) {
+      const id = selector.match(/data-sub-email-id="([^"]+)"/)[1]
+      return tmp.innerHTML.includes(id) ? {remove() { tmp.innerHTML = tmp.innerHTML.replace(id, '') }} : null
+    }}}
+    return tmp
+  }
+  Object.assign(list, {
+    viewMode, navigationMode: 'pagination', pageStart: 0, pageSize: 4, totalCount: 4,
+    itemHeight: viewMode === 'cards' ? 113 : 44, subItemHeight: viewMode === 'cards' ? 48 : 32,
+    container: {scrollTop: 0, clientHeight: 480, dataset: {}, getBoundingClientRect: () => ({top: 0, bottom: 480})},
+    spacerTop: {style: {}}, spacerBottom: {style: {}}, expandedThreadGap: 15,
+    windowStart: 0, effectiveCount: 4, overscan: 10, threadFetches: new Map(),
+    cache: new Map(parents.map((r, pos) => [pos, {id: r.dataset.emailId, html: 'row'}])),
+    indexById: new Map(parents.map((r, pos) => [r.dataset.emailId, pos])),
+    itemsContainer: {
+      style: {}, contains: node => links.includes(node),
+      querySelector: selector => links.find(link => {
+        const r = link.parentElement
+        if (r.dataset.subEmailId) return slot.querySelectorAll().includes(r) && selector.includes('data-sub-email-id="' + r.dataset.subEmailId + '"')
+        return !r.hidden && selector.includes('data-email-id="' + r.dataset.emailId + '"')
+      }),
+    },
+    renderPooled(first, last) {
+      parents.forEach((r, pos) => { r.hidden = pos < first || pos > last })
+      if (list.expandedThreads.has('B')) state.context.rememberMailThreadSubs(slot)
+      const active = document.activeElement?.parentElement
+      if (active && (active.hidden || (active.dataset.subEmailId && !slot.querySelectorAll().includes(active)))) {
+        document.activeElement = document.body
+      }
+      return []
+    },
+    captureRenderedLayout: () => new Map(parents.map((r, i) => [r.dataset.emailId, rect(i)])),
+    animateLayoutShift() {}, captureListTransition() {}, captureScrollAnchor() {}, restoreScrollAnchor() {},
+    applyPaneLayoutDensity() {}, updateStickySearchGroup() {}, ensureRangeLoaded() {},
+    maybeLoadAtEdges() {}, evictFarChunks() {}, syncSelectionClasses() {}, replaceUrl() {}, updateHeader() {}, updateSyncHeader() {},
+    getThreadDataAttr: () => 'thread', threadPlaceholderCount: () => 3,
+    threadSubItemsHTML: html => ({html, count: html.length}),
+    fetchHTML: url => new Promise(resolve => loads.push({url, resolve})),
+    ingestHTML() {
+      list.expandedThreads.clear()
+      list.threadFetches.clear()
+      list.invalidateOffsets()
+      if (links.includes(document.activeElement)) document.activeElement = document.body
+    },
+  })
+  slot.querySelectorAll = () => {
+    const thread = list.expandedThreads.get('B')
+    return thread && !thread.placeholder ? children.filter(r => thread.html.includes(r.dataset.subEmailId)) : []
+  }
+  list.render()
+  return {...state, loads, showPlaceholders: () => placeholders()}
+}
+
+for (const view of ['cards', 'table']) {
+  test(view + ' keeps the next row focused when a tall thread arrives', async () => {
+    for (const slow of [false, true]) {
+      const {list, loads, keydown, expectSelection, opened, requests, showPlaceholders, row} = virtualConversation(view)
+      keydown('l')
+      keydown('l', true)
+      assert.equal(loads.length, 1)
+      if (slow) showPlaceholders()
+      keydown('j')
+      expectSelection('C')
+      if (slow) {
+        // The placeholders pushed C down, but it's still sliding into place.
+        const link = row('C').querySelector(':scope > a')
+        const {top, bottom} = link.getBoundingClientRect()
+        link.getBoundingClientRect = () => ({top: top - 20, bottom: bottom - 20})
+      }
+      loads[0].resolve('XBY'.padEnd(50, 'Z'))
+      await settle()
+      assert.equal(list.expandedThreads.get('B').subCount, 50)
+      expectSelection('C')
+      const top = list.offsetAtPosition(2) - list.container.scrollTop
+      assert.ok(top >= 0 && top < list.container.clientHeight)
+      keydown('j', true)
+      expectSelection('D')
+      assert.deepEqual([opened, requests, list.selectedEmailId], [[], [], null])
+    }
+  })
+
+  test(view + ' page refresh respects a later collapse', async () => {
+    const {list, loads, keydown, expectSelection, requests, opened} = virtualConversation(view)
+    keydown('l')
+    loads[0].resolve('XBY')
+    await settle()
+    const refresh = list.refreshCurrentFolder({noAnimation: true})
+    keydown('h')
+    loads[1].resolve('page')
+    await refresh
+    assert.equal(list.expandedThreads.has('B'), false)
+    expectSelection('B')
+    keydown('j')
+    expectSelection('C')
+    assert.deepEqual([requests, opened], [[], []])
+  })
+
+  test(view + ' page refresh keeps a later expansion in either response order', async () => {
+    for (const pageFirst of [true, false]) {
+      const {list, loads, keydown, expectSelection, expectChild, requests, opened, showPlaceholders} = virtualConversation(view)
+      const refresh = list.refreshCurrentFolder({noAnimation: true})
+      keydown('l')
+      showPlaceholders()
+      assert.equal(loads.length, 2)
+      if (pageFirst) {
+        loads[0].resolve('page')
+        await refresh
+        keydown('l', true)
+        assert.equal(loads.length, 2)
+      }
+      loads[1].resolve('XBY')
+      await settle()
+      expectSelection('B')
+      keydown('l')
+      expectChild(0)
+      if (!pageFirst) {
+        loads[0].resolve('page')
+        await refresh
+      }
+      expectChild(0)
+      assert.deepEqual([requests, opened], [[], []])
+      keydown('Delete')
+      keydown('Delete', true)
+      assert.deepEqual(requests.map(r => [r.targets[0].id, r.targets[0].thread]), [['X', false]])
+    }
+  })
+
+  test(view + ' deleting a child keeps a later sibling focused through refresh', async () => {
+    const {list, loads, keydown, expectChild, requests, opened, slot} = virtualConversation(view)
+    keydown('l')
+    loads[0].resolve('XBY')
+    await settle()
+    keydown('j')
+    keydown('Delete')
+    keydown('j')
+    keydown('j', true)
+    expectChild(2)
+    requests[0].resolve({updated: 1})
+    await settle()
+    expectChild(2)
+    assert.deepEqual(slot.querySelectorAll().map(r => r.dataset.subEmailId), ['B', 'Y'])
+    loads[1].resolve('page')
+    await settle()
+    expectChild(2)
+    assert.equal(list.expandedThreads.get('B').subCount, 2)
+    keydown('Delete', true)
+    keydown('Delete')
+    assert.deepEqual(requests.map(r => [r.targets[0].id, r.targets[0].thread]), [['X', false], ['Y', false]])
+    assert.deepEqual(opened, [])
+  })
+
+  test(view + ' a vanished child cannot receive actions after Tab to another row', async () => {
+    const {list, loads, keydown, expectChild, requests, row, document, opened, context} = virtualConversation(view)
+    keydown('l')
+    loads[0].resolve('XBY')
+    await settle()
+    keydown('j')
+    keydown('Delete')
+    keydown('j')
+    requests[0].resolve({updated: 1})
+    await settle()
+    keydown('j')
+    expectChild(2)
+    // The page now has a single message in place of the conversation.
+    row('B').dataset.hasThread = 'false'
+    loads[1].resolve('page')
+    await settle()
+    assert.equal(list.expandedThreads.size, 0)
+    assert.equal(document.activeElement, document.body)
+    assert.deepEqual([...context.selectedMailIds], [], 'the toolbar has no invisible target')
+    keydown('Delete')
+    assert.deepEqual(requests.map(r => [r.targets[0].id, r.targets[0].thread]), [['X', false]])
+    row('C').querySelector(':scope > a').focus()
+    keydown('Delete')
+    assert.deepEqual(requests.map(r => [r.targets[0].id, r.targets[0].thread]), [['X', false], ['C', false]])
+    assert.deepEqual(opened, [])
+  })
 }
 
 // Replacing the list destroys the focused link. Restore focus by ID only
@@ -217,10 +728,18 @@ async function checkRefresh() {
   }
   assert.equal(scrolled.indexById.get('C'), 1, 'replacing the old row does not drop the new index')
 
-  for (const moveFocus of [false, true]) {
+  for (const moveFocus of [false, true]) for (const [attribute, selector, data] of [
+    ['data-email-id', '.mail-list-item', {emailId: 'C'}],
+    ['data-sub-email-id', '.thread-sub-item', {subEmailId: 'C'}],
+    ['data-thread-toggle', '[data-thread-toggle]', {}],
+  ]) {
     const list = virtualList(document)
     const input = {matches: () => false}
-    const link = {matches: () => true, parentElement: {dataset: {emailId: 'C'}}}
+    const link = {
+      matches: query => query.includes(selector),
+      dataset: attribute === 'data-thread-toggle' ? {threadToggle: 'C'} : {},
+      parentElement: {dataset: data},
+    }
     const replacement = {focus() { document.activeElement = replacement }}
     document.activeElement = link
     let respond
@@ -229,7 +748,7 @@ async function checkRefresh() {
       windowStart: 0, frontierUp: 0, overscan: 10, spacerTop: {style: {}}, spacerBottom: {style: {}},
       itemsContainer: {
         style: {}, contains: node => node === link,
-        querySelector: selector => selector.includes('data-email-id="C"') ? replacement : null,
+        querySelector: selector => selector.includes(attribute + '="C"') ? replacement : null,
       },
       applyPaneLayoutDensity() {}, updateStickySearchGroup() {}, _rebuildOffsets() {},
       positionAtOffset: offset => offset / 100, totalHeight: () => 300,

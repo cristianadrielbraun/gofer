@@ -2309,6 +2309,7 @@ document.addEventListener("DOMContentLoaded", function () {
     window.beginMailRemovalSelection = beginMailRemovalSelection
 
     var suppressMailRowClickUntil = 0
+    var openingKeyboardMailLink = null
     var mobileMailList = window.matchMedia("(max-width: 1023.98px)")
     var mailSwipeActive = false
     setupMailTouchSelection()
@@ -2357,6 +2358,8 @@ document.addEventListener("DOMContentLoaded", function () {
     }, { passive: true })
 
     document.addEventListener("click", function (e) {
+      // Enter opens the focused link even while clicks are picking messages.
+      if (e.target === openingKeyboardMailLink) return
       // A click on a drawn checkbox comes again as a click on its hidden
       // input (components/checkbox): this listener captures both, so it
       // acts on the input's, the one a native checkbox had.
@@ -2552,17 +2555,16 @@ document.addEventListener("DOMContentLoaded", function () {
     document.addEventListener("gofer:mail-view-closed", function (evt) {
       var emailId = evt.detail && evt.detail.emailId
       if (emailId && mailListOnlyLayout()) {
-        selectedMailIds.clear()
-        setMailSelected(emailId, true)
-        lastSelectedMailId = emailId
-        syncMailSelectionControls()
-        var row = document.querySelector('#mail-list-scroll .mail-list-item[data-email-id="' + cssEscape(emailId) + '"]')
+        var list = currentMailListController()
+        var row = list && list.selectedInThread ? mailThreadChildById(emailId) : mailRowById(emailId)
+        if (row && !mailSelectionCounts()) selectSingleMailRow(row)
         var link = row && row.querySelector(":scope > a")
+        var active = document.activeElement
         // The row's transitions carry the list's coming back into view, so
         // it takes focus only once it shows, a frame or two later.
         var tries = 0
         var focusRow = function () {
-          if (!link.isConnected) return
+          if (!link.isConnected || (document.activeElement !== active && document.activeElement !== document.body)) return
           if (tries === 0) row.scrollIntoView({ block: "nearest" })
           link.focus({ preventScroll: true })
           if (document.activeElement !== link && ++tries < 20) requestAnimationFrame(focusRow)
@@ -2634,10 +2636,9 @@ document.addEventListener("DOMContentLoaded", function () {
       setMailSelected(rowId, state === "none")
     }
 
-    function mailThreadSubRowId(sub) {
+    function mailThreadParent(sub) {
       var slot = sub.closest(".mail-list-thread-slot")
-      var row = slot && slot.querySelector(".mail-list-item[data-email-id]")
-      return row ? row.dataset.emailId : ""
+      return slot && slot.querySelector(".mail-list-item[data-email-id]")
     }
 
     // rememberMailThreadSubs keeps the thread's other messages: the row's own
@@ -2659,12 +2660,12 @@ document.addEventListener("DOMContentLoaded", function () {
     // the row takes the whole thread back.
     function toggleMailThreadSubSelected(sub) {
       var subId = sub.dataset.subEmailId
-      var rowId = mailThreadSubRowId(sub)
-      if (!subId || !rowId) return
+      var row = mailThreadParent(sub)
+      if (!subId || !row) return
+      var rowId = row.dataset.emailId
       rememberMailThreadSubs(sub.closest(".mail-list-thread-slot"))
       var subs = mailThreadSubIds.get(rowId) || []
-      var row = document.querySelector('#mail-list-scroll .mail-list-item[data-email-id="' + cssEscape(rowId) + '"]')
-      var account = row ? row.dataset.accountId : ""
+      var account = row.dataset.accountId
       mailSelectAllMatching = null
       keepMailSelectionModeWhenEmpty = mobileMailList.matches
       if (mailThreadSelectionState(rowId) === "all") {
@@ -5255,7 +5256,8 @@ document.addEventListener("DOMContentLoaded", function () {
     function syncMailRowSelection(root) {
       var rows = root ? root.querySelectorAll(".mail-list-item[data-email-id]") : renderedMailRows()
       for (var i = 0; i < rows.length; i++) {
-        var selected = selectedMailIds.has(rows[i].dataset.emailId)
+        var id = rows[i].dataset.emailId
+        var selected = selectedMailIds.has(id) && !(selectedMailThreads.get(id) === false && rows[i].closest(".mail-list-thread-slot"))
         rows[i].toggleAttribute("data-mail-selected", selected)
         var anchor = rows[i].querySelector(":scope > a")
         if (anchor) anchor.toggleAttribute("data-mail-selected", selected)
@@ -5709,13 +5711,17 @@ document.addEventListener("DOMContentLoaded", function () {
       var list = currentMailListController()
       if (!list) return
       var rows = sortedRenderedMailRows(true)
-      var index = rows.findIndex(function (row) { return row.dataset.emailId === emailId })
+      // A child has no virtual position. After removing it, return to its
+      // conversation if it survived, otherwise use that row's neighbors.
+      var child = !thread && selectedMailThreads.get(emailId) === false && mailThreadChildById(emailId)
+      var parentId = child && mailThreadParent(child).dataset.emailId
+      var index = rows.findIndex(function (row) { return row.dataset.emailId === (parentId || emailId) })
       // The reader can still show B after the user has selected D. Protect
       // B against duplicate requests without taking over D's selection.
       var follow = index >= 0 && selectedMailIds.size === 1 && selectedMailIds.has(emailId) &&
-        (thread || rows[index].dataset.hasThread !== "true")
+        (thread || parentId || rows[index].dataset.hasThread !== "true")
       var key = mailSelectAllKey(list)
-      var pending = { folderID: list.folderID, optimistic: follow && advanceNow && !list.searchScope }
+      var pending = { folderID: list.folderID, optimistic: follow && !parentId && advanceNow && !list.searchScope }
       if (!list.pendingRemovals) list.pendingRemovals = new Map()
       list.pendingRemovals.set(emailId, pending)
       var reader = list.selectedEmailId
@@ -5744,7 +5750,7 @@ document.addEventListener("DOMContentLoaded", function () {
       }
 
       function advance() {
-        var row = mailRowById(nextId)
+        var row = mailRowById(parentId) || mailRowById(nextId)
         var pos = cachedPosition(nextId)
         if (!row && pos !== undefined) {
           list.scrollToOffset(list.offsetAtPosition(pos))
@@ -5791,6 +5797,14 @@ document.addEventListener("DOMContentLoaded", function () {
       // only a successful refresh can tell us that a row is still present.
       return function (updated, animate) {
         if (!updated) return settle(false)
+        // A later selection may still need the other messages in this thread.
+        if (parentId && sameList() && list.expandedThreads.has(parentId)) {
+          if (unchanged(emailId) && selectedMailThreads.get(emailId) === false && document.activeElement === active) {
+            list.toggleThreadExpand(parentId, { select: false })
+          } else {
+            list.removeThreadMessage(parentId, emailId)
+          }
+        }
         return refresh(true)
 
         async function refresh(retry) {
@@ -5834,14 +5848,20 @@ document.addEventListener("DOMContentLoaded", function () {
           if (document.activeElement !== active && document.activeElement !== (current ? current.querySelector(":scope > a") : document.body)) return false
           return selectKeyboardMailRow(original)
         }
-        if (!updated || original || cachedPosition(emailId) !== undefined) return
-        var selected = unchanged(emailId)
+        if (!updated || (!parentId && (original || cachedPosition(emailId) !== undefined))) return
+        var selected = unchanged(emailId) && (!parentId || selectedMailThreads.get(emailId) === false)
         if (follow && selected && (document.activeElement === active || document.activeElement === document.body)) {
           advance()
           return
         }
-        // Arrow keys may have moved the selection while the old message
-        // was still open. Only clear what belonged to the removed row.
+        // A sibling picked meanwhile can also disappear if the conversation
+        // becomes a single row. Don't leave it on the toolbar as a target.
+        if (parentId && !list.expandedThreads.has(parentId) && !mailSelectionCounts()) {
+          var id = selectedMailIdForKeyboard()
+          var siblings = mailThreadSubIds.get(parentId) || []
+          if (selectedMailThreads.get(id) === false && (id === parentId || siblings.indexOf(id) !== -1) &&
+            !selectedKeyboardMailRow(keyboardMailRows())) selected = true
+        }
         if (selected) clearMailSelection()
         if (reader === emailId && list.selectedEmailId === emailId) clearActiveMailSelection()
       }
@@ -6728,7 +6748,30 @@ document.addEventListener("DOMContentLoaded", function () {
         }
 
         var key = String(e.key || "").toLowerCase()
-        if (listOnlyReader && (key === "j" || key === "k" || key === "arrowdown" || key === "arrowup" || key === "enter" || key === "o")) return
+        var right = key === "arrowright" || key === "l"
+        var left = key === "arrowleft" || key === "h"
+        var navigate = right || left || key === "j" || key === "k" || key === "arrowdown" || key === "arrowup" || key === "enter" || key === "o"
+        if (navigate && (listOnlyReader || !document.getElementById("mail-list-scroll"))) return
+        var action = key === "e" || key === "delete" || key === "#" || key === "s" || key === "u"
+        var target = e.target
+        if ((navigate || action) && target && target.closest) {
+          if (target.closest("[role='menu'], [role='listbox'], [data-slot='dialog-content']")) return
+          var control = target.closest("a, button, [role='button']")
+          if (control && control.matches("#mail-list-scroll :is(.mail-list-item, .thread-sub-item) > a")) control = null
+          // A click on a folder or a button leaves the focus there. It keeps
+          // Enter and the side arrows, and the other keys still work the list.
+          if (control && key === "enter") return
+          if ((key === "arrowright" || key === "arrowleft") && (control || target.closest("#mail-view")) &&
+            !target.closest("#mail-list-scroll [data-thread-toggle]")) return
+          // The star of one message must not act on the whole conversation
+          // selected above it.
+          var message = action && control && control.closest("#mail-list-scroll .thread-sub-item")
+          if (message && message !== selectedKeyboardMailRow(keyboardMailRows())) return
+        }
+        if (right || left) {
+          if (navigateKeyboardMailThread(right)) e.preventDefault()
+          return
+        }
         if (key === "j" || key === "arrowdown") {
           e.preventDefault()
           moveKeyboardMailSelection(1)
@@ -6769,30 +6812,22 @@ document.addEventListener("DOMContentLoaded", function () {
           if (typeof handleReply === "function") handleReply(null, "forward")
           return
         }
-        if (key === "e" || key === "delete" || key === "#") {
+        if (action) {
           e.preventDefault()
           if (e.repeat || !ensureKeyboardMailSelection()) return
-          performMailSelectionAction(key === "e" ? "archive" : "delete")
-          return
-        }
-        if (key === "s") {
-          e.preventDefault()
-          ensureKeyboardMailSelection()
-          performMailSelectionAction("star")
-          return
-        }
-        if (key === "u") {
-          e.preventDefault()
-          toggleKeyboardSelectedRead()
+          if (key === "u") toggleKeyboardSelectedRead()
+          else if (key === "s") performMailSelectionAction("star")
+          else performMailSelectionAction(key === "e" ? "archive" : "delete")
         }
       })
     }
 
     function isShortcutIgnored(e) {
-      if (!e || e.defaultPrevented) return true
+      if (!e || e.defaultPrevented || e.isComposing) return true
       if (e.metaKey || e.ctrlKey || e.altKey) return true
       var target = e.target
       if (!target || !target.closest) return false
+      if (target.isContentEditable) return true
 
       // A row's checkbox, focused once clicked, is the list's own.
       if (target.closest("input, textarea, select, [contenteditable='true'], [data-compose-editor], [data-compose-pane]") && !target.closest("[data-mail-row-check]")) return true
@@ -6849,22 +6884,110 @@ document.addEventListener("DOMContentLoaded", function () {
       })
     }
 
+    // Only the parents have virtual positions. Each one's real messages
+    // follow it in display order, including its own message under the same ID.
+    function keyboardMailRows() {
+      var rows = []
+      sortedRenderedMailRows().forEach(function (row) {
+        rows.push(row)
+        var slot = row.closest(".mail-list-thread-slot")
+        if (!slot) return
+        var subs = slot.querySelectorAll(".thread-sub-item[data-sub-email-id]")
+        for (var i = 0; i < subs.length; i++) {
+          if (!subs[i].closest("[hidden]")) rows.push(subs[i])
+        }
+      })
+      return rows
+    }
+
+    function mailThreadChildById(emailId) {
+      return keyboardMailRows().find(function (row) { return row.dataset.subEmailId === emailId })
+    }
+
+    // The expand arrow keeps the focus once clicked, so moving on from there
+    // starts at its conversation.
+    function keyboardMailRowToMoveFrom(rows) {
+      var active = document.activeElement
+      var toggle = active && active.closest && active.closest("#mail-list-scroll [data-thread-toggle]")
+      var row = toggle && toggle.closest(".mail-list-item")
+      return row && rows.indexOf(row) !== -1 ? row : currentKeyboardMailRow(rows)
+    }
+
+    function currentKeyboardMailRow(rows) {
+      var link = document.activeElement
+      if (link && rows.indexOf(link.parentElement) !== -1 && link.parentElement.querySelector(":scope > a") === link) return link.parentElement
+      return selectedKeyboardMailRow(rows)
+    }
+
+    function selectedKeyboardMailRow(rows) {
+      var id = selectedMailIdForKeyboard()
+      if (!id) return
+      var list = currentMailListController()
+      var single = selectedMailIds.has(id) ? selectedMailThreads.get(id) === false : list && list.selectedInThread
+      return rows.find(function (row) {
+        if (row.dataset.subEmailId) return single && row.dataset.subEmailId === id
+        return row.dataset.emailId === id && !(single && row.dataset.hasThread === "true")
+      })
+    }
+
     function selectKeyboardMailRow(row) {
-      if (!row || !row.dataset.emailId) return false
-      selectedMailIds.clear()
-      setMailSelected(row.dataset.emailId, true)
-      lastSelectedMailId = row.dataset.emailId
-      syncMailSelectionControls()
+      if (!row) return false
+      // Moving focus must not replace a selection made with the checkboxes.
+      if (!mailSelectionCounts()) selectSingleMailRow(row)
       row.scrollIntoView({ block: "nearest" })
       var anchor = row.querySelector(":scope > a")
       if (anchor && typeof anchor.focus === "function") anchor.focus({ preventScroll: true })
       return true
     }
 
+    function selectSingleMailRow(row) {
+      var id = row.dataset.subEmailId || row.dataset.emailId
+      selectedMailIds.clear()
+      selectedMailThreads.clear()
+      setMailSelected(id, true)
+      if (row.dataset.subEmailId) {
+        var parent = mailThreadParent(row)
+        selectedMailThreads.set(id, false)
+        if (parent.dataset.accountId) selectedMailAccounts.set(id, parent.dataset.accountId)
+      }
+      lastSelectedMailId = id
+      syncMailSelectionControls()
+    }
+
     function ensureKeyboardMailSelection() {
-      if (selectedMailIds.size > 0) return true
-      var row = mailRowById(selectedMailIdForKeyboard()) || sortedRenderedMailRows()[0]
+      if (mailSelectionCounts()) return true
+      var rows = keyboardMailRows()
+      var row = currentKeyboardMailRow(rows)
+      // Tab can reach a child without first moving the list selection.
+      if (row && row.dataset.subEmailId) {
+        selectSingleMailRow(row)
+        return true
+      }
+      // A refresh may have removed the focused child and its entire slot.
+      // Never send an action to a hidden message or substitute the first row.
+      if (selectedMailIds.size > 0) return !!selectedKeyboardMailRow(rows)
       return selectKeyboardMailRow(row)
+    }
+
+    function navigateKeyboardMailThread(right) {
+      var rows = keyboardMailRows()
+      var row = keyboardMailRowToMoveFrom(rows)
+      if (!row) return false
+      if (row.dataset.subEmailId) {
+        if (!right) selectKeyboardMailRow(mailThreadParent(row))
+        return true
+      }
+      var list = currentMailListController()
+      if (row.dataset.hasThread !== "true" || !list) return false
+      var id = row.dataset.emailId
+      var open = list.expandedThreads.has(id)
+      if (open !== right) {
+        list.toggleThreadExpand(id, { select: false })
+      } else if (right) {
+        var next = rows[rows.indexOf(row) + 1]
+        if (next && next.dataset.subEmailId) selectKeyboardMailRow(next)
+      }
+      return true
     }
 
     function clearKeyboardMailSelection() {
@@ -6877,18 +7000,9 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function moveKeyboardMailSelection(delta) {
-      var rows = sortedRenderedMailRows()
+      var rows = keyboardMailRows()
       if (!rows.length) return
-
-      var currentId = selectedMailIdForKeyboard()
-      var currentIndex = -1
-      for (var i = 0; i < rows.length; i++) {
-        if (rows[i].dataset.emailId === currentId) {
-          currentIndex = i
-          break
-        }
-      }
-
+      var currentIndex = rows.indexOf(keyboardMailRowToMoveFrom(rows))
       if (currentIndex === -1) {
         selectKeyboardMailRow(delta < 0 ? rows[rows.length - 1] : rows[0])
         return
@@ -6905,14 +7019,20 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function moveKeyboardMailSelectionPastRenderedEdge(currentRow, delta) {
       var vml = currentMailListController()
-      var currentPos = currentRow ? parseInt(currentRow.dataset.position, 10) : NaN
-      if (!vml || isNaN(currentPos)) return
+      if (!vml) return
+      var active = document.activeElement
+      var folder = vml.folderID
+      function stillCurrent() {
+        return currentMailListController() === vml && vml.folderID === folder &&
+          (document.activeElement === active || (active && !active.isConnected && document.activeElement === document.body))
+      }
 
       if (vml.navigationMode === "pagination") {
         var nextStart = vml.pageStart + (delta > 0 ? vml.pageSize : -vml.pageSize)
-        if (typeof vml.loadPage !== "function" || nextStart < 0 || (delta > 0 && vml.pageStart + vml.pageSize >= vml.totalCount)) return
+        if (vml.isLoading || typeof vml.loadPage !== "function" || nextStart < 0 || (delta > 0 && vml.pageStart + vml.pageSize >= vml.totalCount)) return
         vml.loadPage(nextStart, { preserveSelection: false, loadSelected: false }).then(function () {
-          var rows = sortedRenderedMailRows()
+          if (!stillCurrent() || vml.pageStart !== nextStart) return
+          var rows = keyboardMailRows()
           selectKeyboardMailRow(delta > 0 ? rows[0] : rows[rows.length - 1])
         }).catch(function () {})
         return
@@ -6921,23 +7041,28 @@ document.addEventListener("DOMContentLoaded", function () {
       vml.container.scrollTop += delta * vml.itemHeight
       requestAnimationFrame(function () {
         requestAnimationFrame(function () {
-          var rows = sortedRenderedMailRows()
-          for (var i = 0; i < rows.length; i++) {
-            var pos = parseInt(rows[i].dataset.position, 10)
-            if ((delta > 0 && pos > currentPos) || (delta < 0 && pos < currentPos)) {
-              selectKeyboardMailRow(rows[i])
-              return
-            }
-          }
+          if (!stillCurrent()) return
+          var rows = keyboardMailRows()
+          var index = rows.indexOf(currentRow)
+          if (index >= 0) selectKeyboardMailRow(rows[index + delta])
         })
       })
     }
 
     function openKeyboardSelectedMail() {
-      ensureKeyboardMailSelection()
-      var row = mailRowById(selectedMailIdForKeyboard())
-      var anchor = row && row.querySelector(":scope > a")
-      if (anchor) anchor.click()
+      var rows = keyboardMailRows()
+      var row = keyboardMailRowToMoveFrom(rows)
+      if (!row && !selectedMailIds.size) row = rows[0]
+      if (!row) return
+      selectKeyboardMailRow(row)
+      var anchor = row.querySelector(":scope > a")
+      if (!anchor) return
+      openingKeyboardMailLink = anchor
+      try {
+        anchor.click()
+      } finally {
+        openingKeyboardMailLink = null
+      }
     }
 
     function focusMailSearch() {
@@ -6948,11 +7073,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function toggleKeyboardSelectedRead() {
-      ensureKeyboardMailSelection()
       var id = selectedMailIdForKeyboard()
       if (!id) return
       var row = mailRowById(id)
-      if (row && row.dataset.hasThread === "true" && typeof toggleThreadRead === "function") toggleThreadRead(id, row.dataset.threadId)
+      if (row && mailRowIsThread(id) && typeof toggleThreadRead === "function") toggleThreadRead(id, row.dataset.threadId)
       else if (typeof toggleRead === "function") toggleRead(id)
     }
 

@@ -2525,6 +2525,11 @@ html #mail-list .thread-sub-item > .mail-row-check ~ a {
   outline: none;
 }
 
+.thread-sub-item > a:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: -2px;
+}
+
 .mail-list-item > a:focus-visible {
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-ring) 55%, transparent);
 }
