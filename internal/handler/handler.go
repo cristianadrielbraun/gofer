@@ -1998,7 +1998,7 @@ func (h *Handler) handleContactSearch(w http.ResponseWriter, r *http.Request) {
 // with the frame's last height and settles on it, so switching the message's
 // colors doesn't add one either.
 func emailResizeScript(emailID string) []byte {
-	return []byte(fmt.Sprintf(`<script>(function(){var id=%q,requestId=new URLSearchParams(window.location.search).get('body_request'),last=-1,sent=-1,pf=-1,pg=0,hold=null;parent.postMessage({type:'emailBodyReady',emailId:id,requestId:requestId},'*');function r(){var b=document.body;if(!b)return;var rg=document.createRange();rg.selectNodeContents(b);var cs=getComputedStyle(b);var end=Math.ceil(rg.getBoundingClientRect().bottom+(window.scrollY||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0));var w=window.innerWidth,f=window.innerHeight,g=f-end,h=end+16;if(!isFinite(w)||w<=0||!isFinite(f)||f<=0||!isFinite(h)||h<=0)return;if(pf>0&&f-pf>1&&Math.abs(g-pg)<=1){hold=g;h=pf}else if(hold!==null&&Math.abs(g-hold)>1)hold=null;else if(hold!==null&&h>sent)h=sent;pf=f;pg=g;var k=h+'x'+w;if(k===last)return;last=k;sent=h;parent.postMessage({type:'emailBodyResize',emailId:id,requestId:requestId,height:h,width:w},'*')}requestAnimationFrame(function(){requestAnimationFrame(r)});window.addEventListener('load',r);window.addEventListener('resize',r);window.addEventListener('pageshow',function(e){if(e.persisted){last=-1;r()}});document.addEventListener('visibilitychange',function(){if(!document.hidden){last=-1;r()}});document.querySelectorAll('img').forEach(function(i){i.onload=r});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(r);if(typeof MutationObserver!=='undefined'){new MutationObserver(function(){setTimeout(r,0)}).observe(document.body,{childList:true,subtree:true,attributes:true})}if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(){r()});ro.observe(document.documentElement);ro.observe(document.body)}setTimeout(r,300)})();</script>`, emailID))
+	return []byte(fmt.Sprintf(`<script>(function(){var id=%q,requestId=new URLSearchParams(window.location.search).get('body_request'),last=-1,sent=-1,pf=-1,pg=0,hold=null;parent.postMessage({type:'emailBodyReady',emailId:id,requestId:requestId},'*');function r(){var b=document.body;if(!b)return;var rg=document.createRange();rg.selectNodeContents(b);var cs=getComputedStyle(b);var end=Math.ceil(rg.getBoundingClientRect().bottom+(window.scrollY||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0));var w=window.innerWidth,f=window.innerHeight;var viewport=document.compatMode==="BackCompat"?b:document.documentElement;var ch=viewport.clientHeight;var scrollbar=ch>0?Math.max(0,f-ch):0;var g=f-end,h=end+16+scrollbar;if(!isFinite(w)||w<=0||!isFinite(f)||f<=0||!isFinite(h)||h<=0)return;if(pf>0&&f-pf>1&&Math.abs(g-pg)<=1){hold=g;h=pf}else if(hold!==null&&Math.abs(g-hold)>1)hold=null;else if(hold!==null&&h>sent)h=sent;pf=f;pg=g;var k=h+'x'+w;if(k===last)return;last=k;sent=h;parent.postMessage({type:'emailBodyResize',emailId:id,requestId:requestId,height:h,width:w},'*')}requestAnimationFrame(function(){requestAnimationFrame(r)});window.addEventListener('load',r);window.addEventListener('resize',r);window.addEventListener('pageshow',function(e){if(e.persisted){last=-1;r()}});document.addEventListener('visibilitychange',function(){if(!document.hidden){last=-1;r()}});document.querySelectorAll('img').forEach(function(i){i.onload=r});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(r);if(typeof MutationObserver!=='undefined'){new MutationObserver(function(){setTimeout(r,0)}).observe(document.body,{childList:true,subtree:true,attributes:true})}if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(){r()});ro.observe(document.documentElement);ro.observe(document.body)}setTimeout(r,300)})();</script>`, emailID))
 }
 
 func remoteImagesDetectScript(emailID string) []byte {
@@ -2313,12 +2313,26 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 		lower = strings.ToLower(s)
 	}
 	isDark := theme == "dark"
-	// Narrow frames use their own scrollable viewport. Place this after
-	// the sender's styles so their page overflow does not clip the message.
-	injection := nonced(emailExternalLinksScript()) + nonced(emailQuoteScript(ctx)) + nonced(resizeScript)
+	// Mobile uses a bounded iframe. Desktop measures its content height.
+	overflowY := "hidden"
 	if textSize == narrowEmailBodyTextSize {
-		injection = "<style>@media screen{html{overflow:auto!important}body{overflow:visible!important}}</style>" + injection
+		overflowY = "auto"
 	}
+	layout := `html{overflow-x:auto!important;overflow-y:` + overflowY + `!important}body{overflow:visible!important}`
+	if !original {
+		// Tables and pictures wider than the pane shrink to it, less the 8px a
+		// message has on each side. The limit is the pane, not the parent: a
+		// percentage would also count toward column widths and squeeze a
+		// picture beside long text, in panes with room for both. Whatever
+		// can't shrink scrolls sideways.
+		layout += `
+:where(table[width]:not([width$="%"])){max-width:calc(100vw - 16px)}
+:where(img[width]:not([height])){max-width:calc(100vw - 16px)}
+:where(img[data-remote-src][alt]){max-width:100%;white-space:normal;overflow-wrap:anywhere}
+`
+	}
+	injection := "<style>@media screen{" + layout + "}</style>" +
+		nonced(emailExternalLinksScript()) + nonced(emailQuoteScript(ctx)) + nonced(resizeScript)
 
 	if original {
 		if strings.Contains(lower, "<html") {
