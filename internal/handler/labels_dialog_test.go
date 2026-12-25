@@ -204,3 +204,95 @@ func TestLabelsDialogOffersToArchiveUnlessTheEmailsAreInArchiveOrTrash(t *testin
 		}
 	}
 }
+
+func TestLabelsDialogListsLabelsOfOtherAccountsTheEmailCanHave(t *testing.T) {
+	ctx := context.Background()
+	db, err := storage.New(filepath.Join(t.TempDir(), "gofer.db"))
+	if err != nil {
+		t.Fatalf("storage.New() error = %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Write().ExecContext(ctx, query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	for _, user := range []string{"default", "sam"} {
+		exec(`INSERT OR IGNORE INTO users (id, username, username_normalized, name) VALUES (?, ?, ?, ?)`, user, user, user, user)
+	}
+	ids := make(map[string]string)
+	for _, account := range []struct{ id, user, provider string }{
+		{"home", "default", providers.ProviderIMAP},
+		{"work", "default", providers.ProviderIMAP},
+		{"gmail", "default", providers.ProviderGmail},
+		{"local", "default", providers.ProviderLocal},
+		{"off", "default", providers.ProviderIMAP},
+		{"sams", "sam", providers.ProviderIMAP},
+	} {
+		exec(`INSERT INTO accounts (id, user_id, provider, email_address, email_sync_enabled) VALUES (?, ?, ?, ?, ?)`,
+			account.id, account.user, account.provider, account.id+"@example.com", account.id != "off")
+		if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: account.id + "_inbox", AccountID: account.id, RemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true}}); err != nil {
+			t.Fatalf("UpsertFolders(%s) error = %v", account.id, err)
+		}
+		messageID := "<" + account.id + "@example.com>"
+		if err := db.UpsertSyncMessages(ctx, []storage.SyncMessage{{
+			AccountID: account.id, FolderID: account.id + "_inbox", RemoteUID: 1, MessageID: messageID,
+			Subject: "Mail in " + account.id, FromEmail: "village@example.com", DateSent: time.Now(), IsRead: true,
+		}}); err != nil {
+			t.Fatalf("UpsertSyncMessages(%s) error = %v", account.id, err)
+		}
+		id, err := db.GetMessageLocalIDByInternetIDInternal(ctx, account.id, messageID)
+		if err != nil || id == 0 {
+			t.Fatalf("message in %s = %d, %v", account.id, id, err)
+		}
+		ids[account.id] = strconv.FormatInt(id, 10)
+	}
+	label := func(account, provider, name, keyword string) {
+		t.Helper()
+		id, _ := strconv.ParseInt(ids[account], 10, 64)
+		if _, err := db.AddMessageLabel(ctx, id, account, storage.LabelInput{AccountID: account, Name: name, ProviderID: keyword, ProviderType: provider}); err != nil {
+			t.Fatalf("AddMessageLabel(%s, %s) error = %v", account, name, err)
+		}
+	}
+	label("home", storage.LabelProviderKeyword, "projects", "projects")
+	label("home", storage.LabelProviderKeyword, "To Do", "$label4")
+	label("work", storage.LabelProviderKeyword, "Projects", "Projects")
+	label("work", storage.LabelProviderKeyword, "Invoices", "Invoices")
+	label("gmail", storage.LabelProviderGmail, "Family trip", "Label_1")
+	label("gmail", storage.LabelProviderGmail, "Travel", "Label_2")
+	label("off", storage.LabelProviderKeyword, "Forgotten", "Forgotten")
+	label("sams", storage.LabelProviderKeyword, "Private", "Private")
+
+	h := &Handler{db: db, syncer: mail.NewSyncOrchestrator(db, nil, nil, nil)}
+	for _, test := range []struct {
+		name   string
+		emails []string
+		want   string
+	}{
+		{"home", []string{"home"}, "Invoices=none projects=all To Do=all Travel=none"},
+		{"work keeps its own spelling", []string{"work"}, "Invoices=all Projects=all To Do=none Travel=none"},
+		{"Gmail takes any name", []string{"gmail"}, "Family trip=all Invoices=none projects=none To Do=none Travel=all"},
+		{"Gmail and IMAP together", []string{"gmail", "work"}, "Family trip=some Invoices=some Projects=some To Do=none Travel=some"},
+		{"Local folders", []string{"local"}, "Family trip=none Invoices=none projects=none To Do=none Travel=none"},
+	} {
+		var targets []string
+		for _, account := range test.emails {
+			targets = append(targets, `{"id":"`+ids[account]+`","folder_id":"`+account+`_inbox"}`)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/mail/labels-dialog", strings.NewReader(`{"targets":[`+strings.Join(targets, ",")+`]}`))
+		req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "default"}))
+		rec := httptest.NewRecorder()
+		h.handleLabelsDialog(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d; body=%s", test.name, rec.Code, rec.Body.String())
+		}
+		var got []string
+		for _, row := range regexp.MustCompile(`data-mail-label-option="([^"]+)"[\s\S]*?data-state="([a-z]+)"`).FindAllStringSubmatch(rec.Body.String(), -1) {
+			got = append(got, row[1]+"="+row[2])
+		}
+		if strings.Join(got, " ") != test.want {
+			t.Errorf("%s: labels = %q, want %q", test.name, strings.Join(got, " "), test.want)
+		}
+	}
+}

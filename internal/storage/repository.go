@@ -2974,6 +2974,41 @@ func (db *DB) ResolveLabelAliasProviderID(ctx context.Context, accountID, provid
 	return providerID, found, nil
 }
 
+// GetKeywordLabelAliases returns the keywords an IMAP or JMAP account stores
+// its named labels under, by lowercase name. It only reads: the default names
+// are included even when the account doesn't have them saved yet.
+func (db *DB) GetKeywordLabelAliases(ctx context.Context, accountID string) (map[string]string, error) {
+	rows, err := db.Read().QueryContext(ctx, `
+		SELECT display_name, provider_id
+		FROM label_aliases
+		WHERE account_id = ? AND provider_type = ?
+		ORDER BY CASE source WHEN 'user' THEN 0 WHEN 'default' THEN 1 ELSE 2 END, provider_id`, accountID, LabelProviderKeyword)
+	if err != nil {
+		return nil, fmt.Errorf("query label aliases: %w", err)
+	}
+	defer rows.Close()
+	aliases := make(map[string]string)
+	add := func(name, keyword string) {
+		if key := strings.ToLower(strings.TrimSpace(name)); aliases[key] == "" {
+			aliases[key] = keyword
+		}
+	}
+	for rows.Next() {
+		var name, keyword string
+		if err := rows.Scan(&name, &keyword); err != nil {
+			return nil, fmt.Errorf("scan label alias: %w", err)
+		}
+		add(name, keyword)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate label aliases: %w", err)
+	}
+	for _, alias := range defaultKeywordAliases {
+		add(alias.DisplayName, alias.ProviderID)
+	}
+	return aliases, nil
+}
+
 func (db *DB) resolveLabelAliasProviderIDTx(ctx context.Context, tx *sql.Tx, accountID, providerType, displayName string) (string, bool, error) {
 	if err := db.ensureDefaultLabelAliasesTx(ctx, tx, accountID, providerType); err != nil {
 		return "", false, err

@@ -1118,7 +1118,9 @@ func (h *Handler) threadScope(ctx context.Context, accountID, threadID string, m
 }
 
 // handleLabelsDialog lists the labels of the emails' accounts for the Labels
-// dialog, each marked as on all, some or none of the emails.
+// dialog, each marked as on all, some or none of the emails. The labels of the
+// user's other accounts follow when these emails can have them too: choosing
+// one creates it in the email's account.
 func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 	payload, err := decodeMessageBulkRequest(r)
 	if err != nil {
@@ -1164,16 +1166,32 @@ func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
+		fits, err := labelFitsTargets(ctx, h.db, targets)
+		if err != nil {
+			return nil, err
+		}
+		// The emails' own accounts go first, so a label several accounts have
+		// keeps the spelling it has there.
+		slices.SortStableFunc(accounts, func(a, b models.Account) int {
+			switch {
+			case accountIDs[a.ID] == accountIDs[b.ID]:
+				return 0
+			case accountIDs[a.ID]:
+				return -1
+			}
+			return 1
+		})
 		var options []views.MailLabelOption
 		seen := make(map[string]bool)
 		for _, account := range accounts {
-			if !accountIDs[account.ID] {
+			own := accountIDs[account.ID]
+			if !own && (account.IsDeleting || !account.EmailSyncEnabled) {
 				continue
 			}
 			for _, label := range account.Labels {
 				name := strings.TrimSpace(label.Name)
 				key := strings.ToLower(name)
-				if name == "" || seen[key] {
+				if name == "" || seen[key] || (!own && !fits(name)) {
 					continue
 				}
 				seen[key] = true
