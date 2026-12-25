@@ -28209,7 +28209,7 @@ function moveMessagesOutOfFolder(emailId, path, body, report) {
         err.missingFolder = missing
         throw err
       }
-      return response.json().catch(function () { return null })
+      if (completeRemoval) return response.json()
     })
     .then(function (result) {
       if (completeRemoval && !result.updated) {
