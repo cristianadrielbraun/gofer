@@ -90,11 +90,16 @@ func unifiedFolderAccountEnabled(settings map[string]string, folderID, accountID
 	return uiSettingGet(settings, unifiedFolderAccountSettingKey(folderID, accountID), "true") != "false"
 }
 
-func folderDisplayName(ctx context.Context, folderID string) string {
-	for _, folder := range unifiedFolderOptions() {
+// folderDisplayName names a folder as the sidebar does: a unified one,
+// Scheduled, or an account's own.
+func folderDisplayName(ctx context.Context, accounts []models.Account, folderID string) string {
+	for _, folder := range models.VirtualFolders() {
 		if folder.ID == folderID {
-			return i18n.FolderName(ctx, folder.ID, folder.Name)
+			return i18n.FolderName(ctx, folder.Role, folder.Name)
 		}
+	}
+	if folder, ok := mailFolderByID(accounts, folderID); ok {
+		return i18n.FolderName(ctx, folder.Role, folder.Name)
 	}
 	return i18n.T(ctx, "folder.inbox")
 }

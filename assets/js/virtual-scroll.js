@@ -3157,33 +3157,34 @@ class VirtualMailList {
   }
 
   updateHeader() {
+    // A list that is off the page can still finish a refresh, such as the
+    // one a step back in the history left. The header is another list's then.
+    if (!this.container.isConnected) return
     if (window.GoferMailSearch) window.GoferMailSearch.sync()
     this.syncTableColumnsPlace()
     var nameEl = document.getElementById("mail-folder-name")
-    // Search results are named so, a tag's among them, as the server does.
+    var folderName = document.querySelector('aside a[hx-get="/folder/' + this.folderID + '"] span.truncate')
+    // Changing the filters shows this name (syncMailFolderHeading in app.js).
+    if (nameEl && folderName) nameEl.setAttribute("data-mail-folder-default-name", folderName.textContent.trim())
+    // Search results are named so, a tag's among them, and so is a contact's
+    // mail, as the server does.
     if (nameEl && this.searchScope) {
       nameEl.textContent = goferT("js.mail.search_results")
+    } else if (nameEl && this.filters && this.filters.participant) {
+      nameEl.textContent = goferT("js.mail.all_mail")
     } else if (nameEl) {
-      var link = null
+      var name = folderName
       var tag = this.sidebarTag || this.emptySidebarTag()
       if (tag.label) {
         var tagLinks = document.querySelectorAll("aside a[data-sidebar-tag-filter]")
         for (var i = 0; i < tagLinks.length; i++) {
           if ((tagLinks[i].dataset.sidebarTagLabel || "") === tag.label && (tagLinks[i].dataset.sidebarTagAccount || "") === tag.accountId) {
-            link = tagLinks[i]
+            name = tagLinks[i].querySelector("span.truncate")
             break
           }
         }
       }
-      if (!link) {
-        link = document.querySelector(
-          'aside a[hx-get="/folder/' + this.folderID + '"]'
-        )
-      }
-      if (link) {
-        var span = link.querySelector("span.truncate")
-        if (span) nameEl.textContent = span.textContent.trim()
-      }
+      if (name) nameEl.textContent = name.textContent.trim()
     }
     var countEl = document.getElementById("mail-folder-count")
     if (countEl) {

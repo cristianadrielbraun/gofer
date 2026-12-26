@@ -166,21 +166,21 @@ templ mailContextItem(action string, label string) {
 	}
 }
 
-func mailListFolderHeading(ctx context.Context, activeFolder string, filters models.EmailFilters) string {
+func mailListFolderHeading(ctx context.Context, accounts []models.Account, activeFolder string, filters models.EmailFilters) string {
 	if filters.SearchScope != nil {
 		return i18n.T(ctx, "mail.search.results")
 	}
 	if strings.TrimSpace(filters.Participant) != "" {
 		return i18n.T(ctx, "mail.all_mail")
 	}
-	return folderDisplayName(ctx, activeFolder)
+	return folderDisplayName(ctx, accounts, activeFolder)
 }
 
 templ MailListHeader(accounts []models.Account, activeFolder string, totalCount int, filters models.EmailFilters) {
 	<div class="mail-list-header px-4 py-4 space-y-3">
 		<div class="mail-list-title-row flex items-center justify-between">
 			<div class="mail-list-title flex items-center gap-2 min-w-0">
-				<h2 id="mail-folder-name" data-mail-folder-default-name={ folderDisplayName(ctx, activeFolder) } class="text-lg font-bold tracking-tight" style="font-family: var(--font-serif)">{ mailListFolderHeading(ctx, activeFolder, filters) }</h2>
+				<h2 id="mail-folder-name" data-mail-folder-default-name={ folderDisplayName(ctx, accounts, activeFolder) } class="text-lg font-bold tracking-tight" style="font-family: var(--font-serif)">{ mailListFolderHeading(ctx, accounts, activeFolder, filters) }</h2>
 				if totalCount >= 0 {
 					<span id="mail-folder-count" class="inline-flex h-5 min-w-10 items-center justify-center rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)]">{ fmt.Sprintf("%d", totalCount) }</span>
 				} else {
