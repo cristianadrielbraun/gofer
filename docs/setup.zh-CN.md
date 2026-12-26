@@ -27,6 +27,8 @@ iCloud 是预先填好 Apple 服务器的 IMAP/SMTP 账户。Apple 不允许其�
 
 在服务器上部署时，请使用 personal 或 managed 身份验证，通过 HTTPS 反向代理提供服务，并根据你的部署配置 `GOFER_ADDR` 和 `GOFER_BASE_URL`。监听器默认绑定到回环地址。只为你实际使用的代理设置 `GOFER_TRUSTED_PROXY_CIDRS`；需要限制客户端网络时，请使用 `GOFER_ALLOWED_CIDRS`。
 
+如果 `GOFER_BASE_URL` 是你自己域名上使用标准端口的 `https` 地址，Gofer 会告诉浏览器在接下来一年内只通过 HTTPS 访问该主机名（`Strict-Transport-Security` 标头）。浏览器会把这一规则应用到该主机名的所有端口，因此如果你还在同一主机名上通过普通 HTTP 打开其他服务，请给 Gofer 单独分配一个主机名，或者让反向代理移除该标头。要在已经收到该标头的浏览器中撤销它，可以让代理在一段时间内改为发送 `max-age=0`。对于 IP 地址、其他端口、本地名称，以及 Tailscale 或动态 DNS 服务提供的名称，Gofer 不会发送该标头。
+
 要在家庭或办公室网络中通过普通 HTTP 登录，请将 `GOFER_BASE_URL` 设置为服务器的内网地址，并设置 `GOFER_ALLOW_INSECURE_LAN=true`。这样一来，登录 Cookie 会在该网络中以未加密的形式传输，Gofer 也会在启动时记录一条警告；公网地址和主机名仍然需要 HTTPS。
 
 除非经过批准，Gofer 不会连接位于内网地址的服务器。如果你的邮件、日历或联系人服务器位于本地网络，请在“邮件安全”中批准它：personal 和 open 实例在 **设置 → 安全** 中，managed 模式则在管理面板中。

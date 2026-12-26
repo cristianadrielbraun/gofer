@@ -503,3 +503,46 @@ func TestTranslatedBodyNeedsGofersOwnPage(t *testing.T) {
 		t.Errorf("the plain body, which sends nothing anywhere = %d", code)
 	}
 }
+
+func TestBrowsersAreToldToUseOnlyHTTPS(t *testing.T) {
+	answer := func(baseURL, host string) string {
+		t.Helper()
+		cfg, err := newConfig("127.0.0.1:8090", baseURL, false)
+		if err != nil {
+			t.Fatalf("newConfig(%q) error = %v", baseURL, err)
+		}
+		handler := cfg.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.Host = host
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		return recorder.Header().Get("Strict-Transport-Security")
+	}
+
+	// Without includeSubDomains, because those may not be Gofer's.
+	for _, host := range []string{"mail.example.com", "MAIL.example.com:443"} {
+		if got := answer("https://mail.example.com", host); got != "max-age=31536000" {
+			t.Errorf("%s = %q", host, got)
+		}
+	}
+	// The rule covers every port of a host name, so it stays off where the
+	// name is likely shared with something on plain HTTP.
+	for baseURL, host := range map[string]string{
+		"http://127.0.0.1:8090":             "127.0.0.1:8090",
+		"http://192.168.0.10:8090":          "192.168.0.10:8090",
+		"https://192.168.0.10":              "192.168.0.10",
+		"https://localhost":                 "localhost",
+		"https://mail.example.com:8443":     "mail.example.com:8443",
+		"https://gofer.your-tailnet.ts.net": "gofer.your-tailnet.ts.net",
+		"https://nas.local":                 "nas.local",
+		"https://nas.home.arpa":             "nas.home.arpa",
+		"https://mail.duckdns.org":          "mail.duckdns.org",
+		"https://nas":                       "nas",
+		"https://mail.example.com/":         "localhost",
+		"https://webmail.example.com":       "mail.example.com",
+	} {
+		if got := answer(baseURL, host); got != "" {
+			t.Errorf("%s asked as %s = %q, want no header", baseURL, host, got)
+		}
+	}
+}

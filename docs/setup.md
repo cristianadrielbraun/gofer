@@ -36,6 +36,8 @@ Configure Calendar under **Settings → Accounts**: enable it for an account, di
 
 For server deployments, use personal or managed authentication, serve the application through an HTTPS reverse proxy, and configure `GOFER_ADDR` and `GOFER_BASE_URL` for your deployment. The listener binds to loopback by default. Set `GOFER_TRUSTED_PROXY_CIDRS` only for your actual proxy peers; use `GOFER_ALLOWED_CIDRS` when you need to restrict client networks.
 
+When `GOFER_BASE_URL` is an `https` address on your own domain and the standard port, Gofer tells browsers to use only HTTPS for that host name for the next year (the `Strict-Transport-Security` header). Browsers apply this to every port of the name, so if you also open something else there over plain HTTP, give Gofer a host name of its own or have your reverse proxy remove the header. To undo it in browsers that already have it, let the proxy send `max-age=0` in its place for a while. Gofer doesn't send the header for IP addresses, other ports, local names, or names from Tailscale or a dynamic DNS service.
+
 To sign in over plain HTTP on a home or office network, see [private network access](./lan-access.md). Public addresses and host names still require HTTPS.
 
 Gofer doesn't connect to servers on private network addresses unless they are approved. If your mail, calendar, or contacts server is on your local network, approve it under Mail security: in Settings, Security for personal and open installations, or in the admin panel in managed mode.
