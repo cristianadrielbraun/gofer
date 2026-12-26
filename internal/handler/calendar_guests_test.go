@@ -284,14 +284,14 @@ func TestCalendarGuestCalDAVSchedulingAndDurableFallback(t *testing.T) {
 				if _, err := h.db.Write().Exec(`UPDATE accounts SET smtp_host='' WHERE id='one-account'`); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := h.createCalDAVMeeting(t.Context(), source, credentials, draft); err == nil || calendarCreateUncertain(err) || writes != 0 {
+				if _, err := h.createCalDAVMeeting(davTestContext(t), source, credentials, draft); err == nil || calendarCreateUncertain(err) || writes != 0 {
 					t.Fatalf("missing SMTP reached a write or was reported uncertain: %v", err)
 				}
 				if _, err := h.db.Write().Exec(`UPDATE accounts SET smtp_host='smtp.example.com' WHERE id='one-account'`); err != nil {
 					t.Fatal(err)
 				}
 			}
-			event, err := h.createCalDAVMeeting(t.Context(), source, credentials, draft)
+			event, err := h.createCalDAVMeeting(davTestContext(t), source, credentials, draft)
 			if err != nil || event.ResponseStatus != "organizer" {
 				t.Fatalf("create=%#v err=%v", event, err)
 			}
@@ -324,7 +324,7 @@ func TestCalendarGuestCalDAVSchedulingAndDurableFallback(t *testing.T) {
 				body = ""
 				checkSend(send, false) // no notification before confirmed DAV save
 				body = createdBody
-				if _, err := h.createCalDAVMeeting(t.Context(), source, credentials, draft); err != nil {
+				if _, err := h.createCalDAVMeeting(davTestContext(t), source, credentials, draft); err != nil {
 					t.Fatal(err)
 				}
 				var count int
@@ -340,12 +340,12 @@ func TestCalendarGuestCalDAVSchedulingAndDurableFallback(t *testing.T) {
 			// A concurrent provider edit must stop before staging another email.
 			stale := existing
 			stale.ETag = `"outdated"`
-			if _, err := h.updateCalDAVMeeting(t.Context(), source, credentials, stale, draft); !errors.Is(err, errCalendarUpdateConflict) || writes != 1 {
+			if _, err := h.updateCalDAVMeeting(davTestContext(t), source, credentials, stale, draft); !errors.Is(err, errCalendarUpdateConflict) || writes != 1 {
 				t.Fatalf("stale meeting write: %v", err)
 			}
 			draft.Summary = "Updated meeting"
 			draft.Guests = append(draft.Guests, calendar.GuestDraft{Email: "new@example.com"})
-			event, err = h.updateCalDAVMeeting(t.Context(), source, credentials, existing, draft)
+			event, err = h.updateCalDAVMeeting(davTestContext(t), source, credentials, existing, draft)
 			if err != nil || !strings.Contains(body, "PARTSTAT=ACCEPTED") || !strings.Contains(body, "X-PRIVATE:keep") || !strings.Contains(body, "BEGIN:VALARM") {
 				t.Fatalf("update err=%v body=%s", err, body)
 			}
@@ -375,7 +375,7 @@ func TestCalendarGuestCalDAVSchedulingAndDurableFallback(t *testing.T) {
 			}
 			existing = calendarStorageEvent("one", "one-source", event)
 			draft.Guests = []calendar.GuestDraft{{Email: "new@example.com"}}
-			event, err = h.updateCalDAVMeeting(t.Context(), source, credentials, existing, draft)
+			event, err = h.updateCalDAVMeeting(davTestContext(t), source, credentials, existing, draft)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -391,7 +391,7 @@ func TestCalendarGuestCalDAVSchedulingAndDurableFallback(t *testing.T) {
 				checkSend(send, true)
 			}
 			existing = calendarStorageEvent("one", "one-source", event)
-			if err := h.deleteCalDAVMeeting(t.Context(), source, credentials, existing); err != nil {
+			if err := h.deleteCalDAVMeeting(davTestContext(t), source, credentials, existing); err != nil {
 				t.Fatal(err)
 			}
 			if !automatic {

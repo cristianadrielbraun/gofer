@@ -111,22 +111,22 @@ func TestCalDAVInvitationAddUpdateAndCancel(t *testing.T) {
 
 	// Adding: the invitation becomes a calendar event, without its METHOD.
 	weekly := invitationTestEvent("0", "RRULE:FREQ=WEEKLY;COUNT=4\r\n")
-	endpoint, err := applyCalDAVInvitation(t.Context(), source, credentials, invitation("REQUEST", weekly), storage.CalendarEvent{})
+	endpoint, err := applyCalDAVInvitation(davTestContext(t), source, credentials, invitation("REQUEST", weekly), storage.CalendarEvent{})
 	if err != nil || !strings.Contains(body(endpoint), "RRULE:FREQ=WEEKLY") || strings.Contains(body(endpoint), "METHOD") {
 		t.Fatalf("add: %v %s", err, body(endpoint))
 	}
 	// A newer version replaces it; an older one is refused.
 	moved := strings.Replace(strings.Replace(weekly, "SEQUENCE:0", "SEQUENCE:1", 1), "SUMMARY:Planning", "SUMMARY:Moved planning", 1)
-	if _, err := applyCalDAVInvitation(t.Context(), source, credentials, invitation("REQUEST", moved), cached(endpoint)); err != nil || !strings.Contains(body(endpoint), "Moved planning") {
+	if _, err := applyCalDAVInvitation(davTestContext(t), source, credentials, invitation("REQUEST", moved), cached(endpoint)); err != nil || !strings.Contains(body(endpoint), "Moved planning") {
 		t.Fatalf("update: %v %s", err, body(endpoint))
 	}
 	var refusal calendarInvitationRefusal
-	if _, err := applyCalDAVInvitation(t.Context(), source, credentials, invitation("REQUEST", weekly), cached(endpoint)); !errors.As(err, &refusal) {
+	if _, err := applyCalDAVInvitation(davTestContext(t), source, credentials, invitation("REQUEST", weekly), cached(endpoint)); !errors.As(err, &refusal) {
 		t.Fatalf("older version accepted: %v", err)
 	}
 	// Cancelling one date removes just that date.
 	date := "BEGIN:VEVENT\r\nUID:invite-uid\r\nSEQUENCE:2\r\nDTSTAMP:20261001T000000Z\r\nRECURRENCE-ID:20261009T070000Z\r\nDTSTART:20261009T070000Z\r\nDTEND:20261009T080000Z\r\nSUMMARY:Moved planning\r\nORGANIZER:mailto:host@example.com\r\nATTENDEE:mailto:guest@example.com\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n"
-	if _, err := applyCalDAVInvitation(t.Context(), source, credentials, invitation("CANCEL", date), cached(endpoint)); err != nil || !strings.Contains(body(endpoint), "EXDATE:20261009T070000Z") {
+	if _, err := applyCalDAVInvitation(davTestContext(t), source, credentials, invitation("CANCEL", date), cached(endpoint)); err != nil || !strings.Contains(body(endpoint), "EXDATE:20261009T070000Z") {
 		t.Fatalf("date cancel: %v %s", err, body(endpoint))
 	}
 	// Someone else's event with the same UID is never changed.
@@ -134,18 +134,18 @@ func TestCalDAVInvitationAddUpdateAndCancel(t *testing.T) {
 	mu.Lock()
 	resources[strings.TrimPrefix(endpoint, server.URL)] = strings.ReplaceAll(resources[strings.TrimPrefix(endpoint, server.URL)], "mailto:host@example.com", "mailto:intruder@example.com")
 	mu.Unlock()
-	if _, err := applyCalDAVInvitation(t.Context(), source, credentials, invitation("CANCEL", invitationTestEvent("3", "STATUS:CANCELLED\r\n")), other); !errors.As(err, &refusal) {
+	if _, err := applyCalDAVInvitation(davTestContext(t), source, credentials, invitation("CANCEL", invitationTestEvent("3", "STATUS:CANCELLED\r\n")), other); !errors.As(err, &refusal) {
 		t.Fatalf("another organizer's event changed: %v", err)
 	}
 	mu.Lock()
 	resources[strings.TrimPrefix(endpoint, server.URL)] = strings.ReplaceAll(resources[strings.TrimPrefix(endpoint, server.URL)], "mailto:intruder@example.com", "mailto:host@example.com")
 	mu.Unlock()
 	// Cancelling the whole event removes it.
-	if _, err := applyCalDAVInvitation(t.Context(), source, credentials, invitation("CANCEL", invitationTestEvent("3", "STATUS:CANCELLED\r\n")), cached(endpoint)); err != nil || body(endpoint) != "" {
+	if _, err := applyCalDAVInvitation(davTestContext(t), source, credentials, invitation("CANCEL", invitationTestEvent("3", "STATUS:CANCELLED\r\n")), cached(endpoint)); err != nil || body(endpoint) != "" {
 		t.Fatalf("cancel: %v %s", err, body(endpoint))
 	}
 	// A cancellation can't add an event.
-	if _, err := applyCalDAVInvitation(t.Context(), source, credentials, invitation("CANCEL", invitationTestEvent("4", "")), storage.CalendarEvent{}); !errors.As(err, &refusal) {
+	if _, err := applyCalDAVInvitation(davTestContext(t), source, credentials, invitation("CANCEL", invitationTestEvent("4", "")), storage.CalendarEvent{}); !errors.As(err, &refusal) {
 		t.Fatalf("cancellation added an event: %v", err)
 	}
 }

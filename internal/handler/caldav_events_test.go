@@ -138,7 +138,7 @@ func TestCalDAVReportRejectsCrossOriginRedirect(t *testing.T) {
 	previousTransport := davHTTPTransport
 	davHTTPTransport = server.Client().Transport
 	t.Cleanup(func() { davHTTPTransport = previousTransport })
-	if _, err := calDAVRequest(t.Context(), "REPORT", server.URL+"/calendar/", "username", "password", "1", "<query/>", time.Second); err == nil {
+	if _, err := calDAVRequest(davTestContext(t), "REPORT", server.URL+"/calendar/", "username", "password", "1", "<query/>", time.Second); err == nil {
 		t.Fatal("accepted a redirect to a different origin")
 	}
 	if foreignRequests.Load() != 0 {
