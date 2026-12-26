@@ -17,9 +17,16 @@ import (
 // services to turn back on once the account is reconnected.
 const ProfileImportPendingKey = "profile_import_pending"
 
-// RemoteContentSenderSettingPrefix starts the settings that allow remote
-// content from one sender. The rest of the key is a hash of the address.
+// RemoteContentSenderSettingPrefix starts the settings that allow or block
+// remote content from one sender. The rest of the key is a hash of the
+// address.
 const RemoteContentSenderSettingPrefix = "remote_content_sender_allow_"
+
+// The choices kept for a sender's remote content. No setting is no choice.
+const (
+	RemoteContentSenderAllowed = "1"
+	RemoteContentSenderBlocked = "0"
+)
 
 // The logins an imported account can be waiting for. Gmail and Outlook
 // accounts wait for a new sign-in; other accounts wait for their mail

@@ -80,7 +80,7 @@ func (h *Handler) ownerMailSecurityData(r *http.Request) (*models.MailSecurityAd
 
 // renderOpenSecurityTab shows the Security tab when Gofer runs without
 // sign-in. With no sign-in methods or sessions to manage, it holds only the
-// owner's Mail security card.
+// Privacy card and the owner's Mail security card.
 func (h *Handler) renderOpenSecurityTab(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	data, err := h.ownerMailSecurityData(r)
@@ -89,16 +89,16 @@ func (h *Handler) renderOpenSecurityTab(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if r.Header.Get("HX-Request") == "true" {
-		_ = views.OpenSecurityPartial(*data).Render(ctx, w)
-		return
-	}
 	uiSettings, err := h.securityUISettings(ctx, h.userID(ctx))
 	if err != nil {
 		log.Printf("load security display preferences: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.user_settings_unavailable"), http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if r.Header.Get("HX-Request") == "true" {
+		_ = views.OpenSecurityPartial(uiSettings, *data).Render(ctx, w)
 		return
 	}
 	_ = views.OpenSecurityLayout(uiSettings, *data).Render(ctx, w)

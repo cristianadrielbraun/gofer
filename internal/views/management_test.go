@@ -191,6 +191,9 @@ func TestAdminAccountShellSuppressesExternalSignInSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := out.String()
+	if strings.Contains(html, "data-privacy-settings") {
+		t.Fatal("the administrator's own account page shows a mail setting")
+	}
 	if !strings.Contains(html, `[data-management-shell] [data-federated\-identity-settings]{display:none!important}`) {
 		t.Fatal("management security layout did not suppress the webmail identity settings card")
 	}

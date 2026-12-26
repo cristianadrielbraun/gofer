@@ -161,21 +161,11 @@ func (h *Handler) handleTranslatedEmailBody(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	loadRemote := r.URL.Query().Get("remote") == "true"
-	if !loadRemote {
-		if h.db.IsRemoteContentAllowedForMessageForUser(ctx, msgID, h.userID(ctx)) {
-			loadRemote = true
-		} else {
-			senderEmail, _ := h.db.GetMessageSenderEmailForUser(ctx, msgID, h.userID(ctx))
-			if senderEmail != "" && h.db.IsRemoteContentAllowedForSenderForUser(ctx, senderEmail, h.userID(ctx)) {
-				loadRemote = true
-			}
-		}
-	}
-	h.writeTranslatedBody(w, r, result, translatedHTML, loadRemote)
+	always := h.db.ShowsRemoteContentForUser(ctx, msgID, h.userID(ctx))
+	h.writeTranslatedBody(w, r, result, translatedHTML, r.URL.Query().Get("remote") == "true" || always, always)
 }
 
-func (h *Handler) writeTranslatedBody(w http.ResponseWriter, r *http.Request, result translation.Result, translatedHTML string, loadRemote bool) {
+func (h *Handler) writeTranslatedBody(w http.ResponseWriter, r *http.Request, result translation.Result, translatedHTML string, showRemote, alwaysRemote bool) {
 	emailID := r.PathValue("id")
 	var body []byte
 	if translatedHTML != "" {
@@ -184,9 +174,7 @@ func (h *Handler) writeTranslatedBody(w http.ResponseWriter, r *http.Request, re
 		body = []byte(`<pre style="white-space:pre-wrap;word-wrap:break-word;font-family:inherit;margin:0;padding:8px">` + stdhtml.EscapeString(result.Text) + `</pre>`)
 	}
 	id, _ := strconv.ParseInt(emailID, 10, 64)
-	if loadRemote {
-		body = mailmessage.RestoreRemoteContent(body, h.remoteContentLinks(r.Context(), h.userID(r.Context()), id))
-	}
+	body, remoteScript := h.bodyRemoteContent(r.Context(), body, h.userID(r.Context()), id, showRemote, alwaysRemote)
 	body = h.signMessageFileLinks(r.Context(), body, h.userID(r.Context()), id)
 
 	theme := r.URL.Query().Get("theme")
@@ -197,9 +185,7 @@ func (h *Handler) writeTranslatedBody(w http.ResponseWriter, r *http.Request, re
 
 	nonce := setEmailBodyDocumentHeaders(w)
 	doc := buildBodyDocument(r.Context(), body, emailResizeScript(emailID), theme, bg, fg, link, original, emailBodyTextSize(r), nonce)
-	if !loadRemote {
-		doc = append(doc, scriptWithNonce(remoteImagesDetectScript(emailID), nonce)...)
-	}
+	doc = append(doc, scriptWithNonce(remoteScript, nonce)...)
 	w.Write(doc)
 }
 

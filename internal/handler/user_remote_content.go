@@ -128,6 +128,26 @@ func (h *Handler) handleUserAllowRemoteContent(w http.ResponseWriter, r *http.Re
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }
 
+// handleBlockRemoteSender makes the mail of a message's sender ask before it
+// shows remote content.
+func (h *Handler) handleBlockRemoteSender(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, i18n.T(r.Context(), "server.error.invalid_id"), http.StatusBadRequest)
+		return
+	}
+	ctx, owner := r.Context(), h.userID(r.Context())
+	if err := h.withUserDB(ctx, owner, func(db *storage.DB) error {
+		return db.BlockRemoteContentForSenderFromMessageForUser(ctx, id, owner)
+	}); err != nil {
+		userAccountError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
 func (h *Handler) publishUserRemoteContent(ctx context.Context, snapshot *storage.MessageContentSnapshot, path, mode string) error {
 	return h.userStorage.WithAccountForUser(ctx, snapshot.Owner, snapshot.AccountID, func(db *storage.DB) error {
 		guard := func(*sql.Tx) error {

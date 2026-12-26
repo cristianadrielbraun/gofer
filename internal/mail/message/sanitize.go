@@ -815,6 +815,22 @@ func IsRemoteImagesBlocked(html string) bool {
 	return strings.Contains(html, remoteImageSrcAttr) || strings.Contains(html, remoteMarkerAttr) || strings.Contains(html, remoteCSSURLPrefix)
 }
 
+// savedRemoteImage matches the images that RewriteToLocalAssets pointed at
+// their saved copies.
+var savedRemoteImage = regexp.MustCompile(`\ssrc="(/api/remote-assets/[^"]*")`)
+
+// HasRemoteContent reports whether a sanitized body has remote content,
+// blocked or saved with the message.
+func HasRemoteContent(body []byte) bool {
+	return IsRemoteImagesBlocked(string(body)) || savedRemoteImage.Match(body)
+}
+
+// HideSavedRemoteContent marks the remote images saved with a message as
+// blocked, for a message whose sender was blocked after they were saved.
+func HideSavedRemoteContent(body []byte) []byte {
+	return savedRemoteImage.ReplaceAll(body, []byte(` src="" `+remoteImageSrcAttr+`="$1`))
+}
+
 var reExtractRemoteSrcs = regexp.MustCompile(`(?i)data-remote-src=["']([^"']+)["']`)
 
 // ExtractRemoteURLs lists the marked remote images to download, decoded from

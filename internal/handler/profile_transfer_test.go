@@ -142,6 +142,7 @@ func seedProfileSource(t *testing.T, h *Handler) (imapID, outlookID string) {
 		"sync_interval_minutes": "15",
 		"idle_folders":          `{"` + imap.ID + `":["inbox","` + imap.ID + `_f_0011aabb"],"outlook-account":["none"]}`,
 		storage.RemoteContentSenderSettingPrefix + strings.Repeat("ab", 32): "1",
+		storage.RemoteContentSenderSettingPrefix + strings.Repeat("cd", 32): "0",
 	}); err != nil {
 		t.Fatalf("save settings: %v", err)
 	}
@@ -321,6 +322,9 @@ func TestProfileImportAddsAccountsWaitingForReconnect(t *testing.T) {
 	}
 	if allowed, _ := target.db.GetSetting(ctx, "default", storage.RemoteContentSenderSettingPrefix+strings.Repeat("ab", 32)); allowed != "1" {
 		t.Fatalf("allowed sender was not imported")
+	}
+	if blocked, _ := target.db.GetSetting(ctx, "default", storage.RemoteContentSenderSettingPrefix+strings.Repeat("cd", 32)); blocked != "0" {
+		t.Fatalf("blocked sender was not imported")
 	}
 	contacts, err := target.db.ListContactsForExport(ctx, "default")
 	if err != nil || len(contacts) != 1 || contacts[0].Email != "jordan@example.test" {

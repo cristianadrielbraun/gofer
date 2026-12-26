@@ -130,7 +130,7 @@ func (h *Handler) handlePreviewProfileImport(w http.ResponseWriter, r *http.Requ
 
 	preview := views.ProfileImportPreviewData{
 		Profile:        string(data),
-		HasPreferences: len(file.Preferences.UI) > 0 || file.Preferences.SyncIntervalMinutes != "" || file.Preferences.IdleFolders != "" || len(file.Preferences.AllowedSenders) > 0,
+		HasPreferences: len(file.Preferences.UI) > 0 || file.Preferences.SyncIntervalMinutes != "" || file.Preferences.IdleFolders != "" || len(file.Preferences.AllowedSenders) > 0 || len(file.Preferences.BlockedSenders) > 0,
 		MailRules:      rules,
 	}
 	if exported, err := time.Parse(time.RFC3339, file.ExportedAt); err == nil {

@@ -976,7 +976,7 @@ templ mailViewRecipientRow(field, label, key string, contacts []models.Contact) 
 // thread each message has its own, so Tags and Move act on that message,
 // never the whole thread; the mail list's menu does those for a thread.
 templ mailViewMessageMenu(emailID string, folderID string) {
-	<div class="contents" data-lazy-scope>
+	<div class="contents" data-lazy-scope data-mail-message-scope={ emailID }>
 		@dropdownmenu.DropdownMenu() {
 			<button { dropdownmenu.Trigger(ctx)... } class="shrink-0 size-7 rounded flex items-center justify-center text-icon hover:text-ink hover:bg-ink/5 transition-colors mt-0.5" aria-label={ i18n.T(ctx, "mail.actions.more_label") } data-mail-message-menu>
 				@icon.EllipsisVertical(icon.Props{Class: "size-3.5"})
@@ -1018,6 +1018,14 @@ templ mailViewMessageMenu(emailID string, folderID string) {
 						<span class="flex items-center gap-2" data-refetch-email={ emailID }>
 							@icon.RefreshCw(icon.Props{Class: "size-4"})
 							{ i18n.T(ctx, "mail.actions.refetch") }
+						</span>
+					}
+					// Shown while the message's remote content shows without
+					// asking, which its body reports (remoteContentShown in app.js).
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{"data-block-remote-sender": emailID, "hidden": true}}) {
+						<span class="flex items-center gap-2">
+							@icon.ImageOff(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "mail.remote.block_sender") }
 						</span>
 					}
 				}

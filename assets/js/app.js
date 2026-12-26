@@ -29201,6 +29201,7 @@ window.addEventListener("message", function (e) {
     var banners = document.querySelectorAll('[data-remote-content-banner="' + emailId + '"]')
     for (var b = 0; b < banners.length; b++) banners[b].classList.remove("hidden")
   }
+  if (e.data.type === "remoteContentShown") showBlockRemoteSender(emailId, true)
   if (e.data.type === "emailBodyError") {
     if (attempt) {
       stopEmailBodyWatchdog(attempt)
@@ -29587,15 +29588,16 @@ function loadRemoteContent(emailId) {
   var url = new URL(src, window.location.origin)
   url.searchParams.set("remote", "true")
   setEmailBodyFrameSrc(iframe, url.toString())
-  removeRemoteContentBanners(emailId)
+  hideRemoteContentBanners(emailId)
   iframe.dataset.remoteLoaded = "true"
 }
 
-// removeRemoteContentBanners removes both versions of a message's blocked
-// images notice: the wide bar and the small screens' icon.
-function removeRemoteContentBanners(emailId) {
+// hideRemoteContentBanners hides both versions of a message's blocked images
+// notice: the wide bar and the small screens' icon. They stay in the page, as
+// blocking the sender shows them again.
+function hideRemoteContentBanners(emailId) {
   var banners = document.querySelectorAll('[data-remote-content-banner="' + emailId + '"]')
-  for (var i = 0; i < banners.length; i++) banners[i].remove()
+  for (var i = 0; i < banners.length; i++) banners[i].classList.add("hidden")
 }
 
 function allowRemoteContent(emailId, mode) {
@@ -29608,7 +29610,7 @@ function allowRemoteContent(emailId, mode) {
   })
     .then(function (r) { return r.json() })
     .then(function () {
-      removeRemoteContentBanners(emailId)
+      hideRemoteContentBanners(emailId)
       if (iframe) iframe.dataset.remoteLoaded = "true"
       if (iframe && emailBodyFrameSrc(iframe)) {
         var url = new URL(emailBodyFrameSrc(iframe), window.location.origin)
@@ -29617,6 +29619,41 @@ function allowRemoteContent(emailId, mode) {
       }
     })
     .catch(function () {})
+}
+
+// showBlockRemoteSender shows or hides the message menu's item that blocks
+// the sender's remote images. The menu may not be built yet (lazyContent).
+function showBlockRemoteSender(emailId, shown) {
+  var selector = '[data-block-remote-sender="' + emailId + '"]'
+  var roots = [document]
+  var templates = document.querySelectorAll('[data-mail-message-scope="' + emailId + '"] template[data-lazy-content]')
+  for (var t = 0; t < templates.length; t++) roots.push(templates[t].content)
+  for (var r = 0; r < roots.length; r++) {
+    var items = roots[r].querySelectorAll(selector)
+    for (var i = 0; i < items.length; i++) items[i].hidden = !shown
+  }
+}
+
+// blockRemoteSender makes the sender's mail ask before it shows remote
+// content, and loads the message again without it.
+function blockRemoteSender(emailId) {
+  fetch("/api/remote-content/" + emailId + "/block-sender", { method: "POST" })
+    .then(function (r) {
+      if (!r.ok) throw new Error("block remote sender: " + r.status)
+      showBlockRemoteSender(emailId, false)
+      var iframe = document.querySelector('[data-email-body-frame][data-email-id="' + emailId + '"]')
+      if (!iframe) return
+      delete iframe.dataset.remoteLoaded
+      var src = emailBodyFrameSrc(iframe)
+      if (!src) return
+      var url = new URL(src, window.location.origin)
+      url.searchParams.delete("remote")
+      setEmailBodyFrameSrc(iframe, url.toString(), true)
+    })
+    .catch(function (err) {
+      console.warn(err)
+      showGoferToast({ id: "remote-sender-error", title: goferT("js.mail.remote.block_failed"), description: goferT("js.common.try_again"), variant: "error", icon: "error", position: "bottom-right", duration: 6000, dismissible: true })
+    })
 }
 
 function getEmailBodyBaseTheme() {
@@ -29814,6 +29851,14 @@ function refetchBody(emailId) {
     if (el) {
       e.preventDefault()
       allowRemoteContent(el.dataset.allowRemote, el.dataset.allowMode)
+    }
+  })
+
+  document.addEventListener("click", function (e) {
+    var el = e.target.closest("[data-block-remote-sender]")
+    if (el) {
+      e.preventDefault()
+      blockRemoteSender(el.dataset.blockRemoteSender)
     }
   })
 

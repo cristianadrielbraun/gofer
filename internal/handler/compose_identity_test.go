@@ -602,6 +602,14 @@ func TestComposeSourceQuotesInlineImagesAndRemoteState(t *testing.T) {
 		t.Fatalf("email_id = %v", out["email_id"])
 	}
 
+	// The setting is for reading. What a reply sends on is still asked.
+	if err := db.SetUISettings(t.Context(), "owner", map[string]string{storage.RemoteImagesSetting: storage.RemoteImagesAlways}); err != nil {
+		t.Fatal(err)
+	}
+	if got := source()["remote_allowed"]; got != false {
+		t.Fatalf("remote_allowed = %v with images shown in all mail", got)
+	}
+
 	if err := db.AllowRemoteContentForMessageForUser(t.Context(), 7, "owner"); err != nil {
 		t.Fatalf("allow remote content: %v", err)
 	}

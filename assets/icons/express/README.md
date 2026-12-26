@@ -25,6 +25,7 @@ project's own license. They are used as masks, so they take the text color.
 
 `folder-cog`, `folder-pen` and `folder-output` put a Tango picture, scaled
 down, on the corner of Tango's `folder`, as Tango puts emblems on icons: the
-`emblem-system` gear, `accessories-text-editor` and the `go-up` arrow. All
-of them are Tango's public-domain pictures. `user-48.png` and `user-96.png` are
+`emblem-system` gear, `accessories-text-editor` and the `go-up` arrow.
+`image-off` is `image-x-generic` with `process-stop` in the same way. All of
+them are Tango's public-domain pictures. `user-48.png` and `user-96.png` are
 the front person of Tango's `system-users`, on their own and a little larger.

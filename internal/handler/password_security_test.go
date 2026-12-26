@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 const passwordSecurityNewPassword = "a different excellent local passphrase"
@@ -120,6 +121,33 @@ func TestPasswordSecurityPageRequiresReauthenticationAfterPasswordStepUpExpires(
 	if proof == "" {
 		t.Fatal("sign-in-again action omitted its endpoint-bound CSRF proof")
 	}
+}
+
+// The Privacy card holds no sign-in details, so it's there before verifying
+// too, with what the person chose.
+func TestSecurityPageShowsThePrivacyCardBeforeVerifying(t *testing.T) {
+	handler, manager, mux, current, _ := passwordSecurityStack(t)
+	check := func(when, choice string) {
+		t.Helper()
+		html := getPasswordSecurityPage(t, manager, mux, current.Token).Body.String()
+		if strings.Count(html, "data-privacy-settings") != 1 || !strings.Contains(html, `data-ui-setting-input="remote_images"`) {
+			t.Fatalf("%s: the page has no Privacy card: %s", when, html)
+		}
+		if !strings.Contains(html, `value="`+choice+`"`) {
+			t.Errorf("%s: remote images aren't set to %q", when, choice)
+		}
+	}
+	check("verified", storage.RemoteImagesAsk)
+	if _, err := manager.DB().Write().ExecContext(t.Context(), `
+		UPDATE sessions SET step_up_at = ? WHERE id = ?`, time.Now().UTC().Add(-11*time.Minute), current.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	check("before verifying", storage.RemoteImagesAsk)
+	if err := handler.db.SetUISettings(t.Context(), "person", map[string]string{storage.RemoteImagesSetting: storage.RemoteImagesAlways}); err != nil {
+		t.Fatal(err)
+	}
+	check("before verifying, changed", storage.RemoteImagesAlways)
 }
 
 func TestPasswordChangeRequiresCSRFAndRotatesOnlyAfterValidCurrentPassword(t *testing.T) {

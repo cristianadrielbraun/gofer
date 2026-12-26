@@ -290,6 +290,31 @@ func TestRemoteImageDownloadsUseDecodedAddresses(t *testing.T) {
 	}
 }
 
+// Blocking a sender hides the images saved with their mail as well, and they
+// show from their copies once they are loaded again.
+func TestSavedRemoteImagesCanBeHiddenAgain(t *testing.T) {
+	const copied = "/api/remote-assets/1/0123456789abcdef.png"
+	out := SanitizeHTML([]byte(`<p>Lunch on Friday?</p><img src="https://images.example/menu.png" alt="Menu"><img src="cid:sun@example.com">`))
+	saved := RewriteToLocalAssets(out, map[string]string{"https://images.example/menu.png": copied})
+	// Bodies saved by older versions have no mark on the image.
+	unmarked := bytes.ReplaceAll(saved, []byte(` `+remoteMarkerAttr+`=""`), nil)
+	for _, body := range [][]byte{saved, unmarked} {
+		if !bytes.Contains(body, []byte(` src="`+copied)) || !HasRemoteContent(body) {
+			t.Fatalf("saved image not seen as remote content that shows: %s", body)
+		}
+		hidden := HideSavedRemoteContent(body)
+		if !bytes.Contains(hidden, []byte(remoteImageSrcAttr+`="`+copied)) || bytes.Contains(hidden, []byte(` src="`+copied)) {
+			t.Fatalf("saved image still shows: %s", hidden)
+		}
+	}
+	if want := HideSavedRemoteContent(out); !bytes.Equal(want, out) {
+		t.Fatalf("a message with nothing saved changed: %s", want)
+	}
+	if HasRemoteContent(SanitizeHTML([]byte(`<p>Lunch on Friday?</p><img src="cid:sun@example.com">`))) {
+		t.Fatal("a message's own image counts as remote content")
+	}
+}
+
 // An image that could not be downloaded when remote content was saved must
 // still load through Gofer, and older bodies that marked it removed load it
 // again once restored.

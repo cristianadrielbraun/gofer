@@ -1931,6 +1931,11 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   --xp-icon-paths: hidden;
 }
 
+[data-theme="express"] svg[data-lucide="image-off"] {
+  --xp-icon: image-set(url("/assets/icons/express/image-off-16.png") 1x, url("/assets/icons/express/image-off-32.png") 2x);
+  --xp-icon-paths: hidden;
+}
+
 [data-theme="express"] svg[data-lucide="calendar-plus"] {
   --xp-icon: image-set(url("/assets/icons/express/appointment-new-16.png") 1x, url("/assets/icons/express/appointment-new-32.png") 2x);
   --xp-icon-paths: hidden;

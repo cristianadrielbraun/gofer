@@ -9435,6 +9435,7 @@ func defaultUISettings() map[string]string {
 		"subject_threading_late_replies":    "true",
 		"thread_order":                      "newest",
 		"email_body_style":                  "theme",
+		"remote_images":                     "ask",
 		"translation_button_enabled":        "true",
 		"translation_provider":              "google_web_basic",
 		"translation_target_language":       "auto",
@@ -9869,6 +9870,63 @@ func (db *DB) GetMessageAllFolderStates(ctx context.Context, messageID int64) ([
 	return results, nil
 }
 
+// RemoteImagesSetting is the setting that says whether a message's remote
+// content shows without asking: RemoteImagesAlways, or anything else to ask
+// first.
+const (
+	RemoteImagesSetting = "remote_images"
+	RemoteImagesAsk     = "ask"
+	RemoteImagesAlways  = "always"
+)
+
+// ShowsRemoteContentForUser reports whether a message's remote content shows
+// without asking. What the user chose for the message comes first, then for
+// its sender, and then the setting for all mail. The setting leaves out mail
+// in Spam, and mail that names no sender, who couldn't be blocked again.
+func (db *DB) ShowsRemoteContentForUser(ctx context.Context, messageID int64, userID string) bool {
+	if db.IsRemoteContentAllowedForMessageForUser(ctx, messageID, userID) {
+		return true
+	}
+	sender, err := db.GetMessageSenderEmailForUser(ctx, messageID, userID)
+	if err != nil || strings.TrimSpace(sender) == "" {
+		return false
+	}
+	if db.IsRemoteContentAllowedForSenderForUser(ctx, sender, userID) {
+		return true
+	}
+	if db.getStoredUISettings(ctx, userID)[RemoteImagesSetting] != RemoteImagesAlways {
+		return false
+	}
+	if choice, err := db.remoteContentSenderChoice(ctx, sender, userID); err != nil || choice != "" {
+		return false
+	}
+	var inSpam int
+	err = db.Read().QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1
+			FROM message_folder_state mfs
+			JOIN folders f ON f.id = mfs.folder_id
+			WHERE mfs.message_id = ? AND COALESCE(mfs.is_deleted, 0) = 0 AND f.role IN ('spam', 'junk')
+		)`, messageID).Scan(&inSpam)
+	return err == nil && inSpam == 0
+}
+
+// remoteContentSenderChoice is RemoteContentSenderAllowed,
+// RemoteContentSenderBlocked, or "" for a sender without a choice.
+func (db *DB) remoteContentSenderChoice(ctx context.Context, email, userID string) (string, error) {
+	var choice string
+	err := db.Read().QueryRowContext(ctx,
+		`SELECT value FROM app_settings WHERE user_id = ? AND key = ?`,
+		userID, remoteContentSenderSettingKey(email),
+	).Scan(&choice)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return choice, err
+}
+
+// IsRemoteContentAllowedForSenderForUser reports whether the user chose to
+// always show the remote content of this sender's mail.
 func (db *DB) IsRemoteContentAllowedForSenderForUser(ctx context.Context, email, userID string) bool {
 	email = strings.ToLower(strings.TrimSpace(email))
 	userID = strings.TrimSpace(userID)
@@ -9876,23 +9934,16 @@ func (db *DB) IsRemoteContentAllowedForSenderForUser(ctx context.Context, email,
 		return false
 	}
 
-	var allowed int
-	err := db.Read().QueryRowContext(ctx,
-		`SELECT EXISTS(
-			SELECT 1
-			FROM app_settings
-			WHERE user_id = ? AND key = ? AND value = '1'
-		)`,
-		userID, remoteContentSenderSettingKey(email),
-	).Scan(&allowed)
-	if err == nil && allowed == 1 {
-		return true
+	choice, err := db.remoteContentSenderChoice(ctx, email, userID)
+	if err == nil && choice != "" {
+		return choice == RemoteContentSenderAllowed
 	}
 
 	// Legacy sender approvals predate user ownership. Preserve them only while
 	// the installation has a single account owner, and only for the owner with
 	// an approved message from this sender. Multi-user installations must
 	// re-approve the sender to create the per-user marker above.
+	var allowed int
 	err = db.Read().QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1
@@ -9917,7 +9968,7 @@ func (db *DB) IsRemoteContentAllowedForSenderForUser(ctx context.Context, email,
 
 func remoteContentSenderSettingKey(email string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
-	return "remote_content_sender_allow_" + hex.EncodeToString(sum[:])
+	return RemoteContentSenderSettingPrefix + hex.EncodeToString(sum[:])
 }
 
 func (db *DB) IsRemoteContentAllowedForMessageForUser(ctx context.Context, messageID int64, userID string) bool {
@@ -10021,6 +10072,62 @@ func (db *DB) AllowRemoteContentForSenderFromMessageForUser(ctx context.Context,
 				value = excluded.value,
 				updated_at = CURRENT_TIMESTAMP`,
 			userID, remoteContentSenderSettingKey(senderEmail),
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// BlockRemoteContentForSenderFromMessageForUser makes the mail of a message's
+// sender ask before it shows remote content, also with the setting that shows
+// it for all mail. It takes back what the user allowed before, for the sender
+// and for any of their messages. An unknown message is sql.ErrNoRows.
+func (db *DB) BlockRemoteContentForSenderFromMessageForUser(ctx context.Context, messageID int64, userID string) error {
+	userID = strings.TrimSpace(userID)
+	if messageID <= 0 || userID == "" {
+		return sql.ErrNoRows
+	}
+
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var senderEmail string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT LOWER(TRIM(COALESCE(m.from_email, '')))
+		FROM messages m
+		JOIN accounts a ON a.id = m.account_id
+		WHERE m.id = ? AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0`,
+		messageID, userID,
+	).Scan(&senderEmail); err != nil {
+		return err
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM remote_content_messages WHERE message_id = ?`, messageID); err != nil {
+		return err
+	}
+	if senderEmail != "" {
+		// The few allowed messages are read first, not all of the mail.
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM remote_content_messages WHERE message_id IN (
+				SELECT rcm.message_id
+				FROM remote_content_messages rcm
+				CROSS JOIN messages m ON m.id = rcm.message_id
+				JOIN accounts a ON a.id = m.account_id
+				WHERE a.user_id = ? AND LOWER(TRIM(COALESCE(m.from_email, ''))) = ?
+			)`, userID, senderEmail); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO app_settings (user_id, key, value, updated_at)
+			VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+			ON CONFLICT(user_id, key) DO UPDATE SET
+				value = excluded.value,
+				updated_at = CURRENT_TIMESTAMP`,
+			userID, remoteContentSenderSettingKey(senderEmail), RemoteContentSenderBlocked,
 		); err != nil {
 			return err
 		}

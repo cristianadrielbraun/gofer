@@ -58,7 +58,7 @@ func (h *Handler) handleUserTranslation(w http.ResponseWriter, r *http.Request, 
 	}
 	var result translation.Result
 	var text, translatedHTML string
-	remote := r.URL.Query().Get("remote") == "true"
+	alwaysRemote := false
 	status := http.StatusServiceUnavailable
 	err = h.userIMAP.RunMessageWork(ctx, owner, id, func(ctx context.Context, account string) error {
 		var settings map[string]string
@@ -124,9 +124,7 @@ func (h *Handler) handleUserTranslation(w http.ResponseWriter, r *http.Request, 
 			if *before != *after {
 				return storage.ErrMessageContentChanged
 			}
-			if !remote {
-				remote = db.IsRemoteContentAllowedForMessageForUser(ctx, id, owner) || db.IsRemoteContentAllowedForSenderForUser(ctx, after.SenderEmail, owner)
-			}
+			alwaysRemote = db.ShowsRemoteContentForUser(ctx, id, owner)
 			return nil
 		})
 	})
@@ -152,7 +150,7 @@ func (h *Handler) handleUserTranslation(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if document {
-		h.writeTranslatedBody(w, r, result, translatedHTML, remote)
+		h.writeTranslatedBody(w, r, result, translatedHTML, r.URL.Query().Get("remote") == "true" || alwaysRemote, alwaysRemote)
 		return
 	}
 	translatedText := result.Text
